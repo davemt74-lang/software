@@ -25,6 +25,8 @@ require_once __DIR__ . '/includes/profile-image-catalog-v1.php';
 require_once __DIR__ . '/includes/profile-image-edit-v1.php';
 require_once __DIR__ . '/includes/profile-agent-knowledge-v1.php';
 require_once __DIR__ . '/includes/profile-browser-phone-schema-v1.php';
+require_once __DIR__ . '/includes/profile-browser-voice-schema-v1.php';
+require_once __DIR__ . '/includes/profile-response-followthrough-v1.php';
 require_once __DIR__.'/includes/social-feed-v1.php';
 require_once __DIR__ . '/includes/cognitive-memory-v570.php';
 require_once __DIR__ . '/includes/homeserver-account-pairing-v1210.php';
@@ -327,6 +329,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_profile_responses_ready_v1($schemaConnection)
         && vp3_profile_knowledge_ready_v1($schemaConnection)
         && vp3_profile_browser_phone_ready_v1($schemaConnection)
+        && vp3_profile_browser_voice_ready_v1($schemaConnection)
+        && vp3_profile_response_followthrough_ready_v1($schemaConnection)
         && vp3_agent_phone_shell_ready_v1($schemaConnection)
         && vp3_managed_control_ready_v1($schemaConnection)
         && vp3_managed_recording_ready_v1($schemaConnection)
@@ -589,6 +593,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_profile_responses_install_v1($pdo);
             vp3_profile_knowledge_install_v1($pdo);
             vp3_profile_browser_phone_install_v1($pdo);
+            vp3_profile_browser_voice_install_v1($pdo);
+            vp3_profile_response_followthrough_install_v1($pdo);
             vp3_profile_event_clock_install_v1($pdo);
             vp3_profile_handoff_ensure_schema_pa3($pdo);
             vp3_profile_image_edit_install_v1($pdo);

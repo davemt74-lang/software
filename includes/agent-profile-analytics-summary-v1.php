@@ -31,13 +31,19 @@ function vp3_profile_analytics_metric_text_v1(array $metric,string $side='curren
         'owner_response_messages'=>'owner replies answering submitted questions',
         'median_owner_response_seconds'=>'seconds median owner response time from first submission',
         'p90_owner_response_seconds'=>'seconds 90th percentile owner response time from first submission',
+        'browser_calls_requested'=>'browser phone calls requested','browser_calls_connected'=>'browser phone calls with verified connection evidence',
+        'browser_calls_owner_answered'=>'browser phone calls answered by the owner','browser_calls_agent_routed'=>'browser phone calls routed to the Agent',
+        'browser_calls_voicemail_routed'=>'browser phone calls routed to voicemail','browser_calls_terminal'=>'browser phone calls finished or stopped',
+        'browser_calls_completed'=>'completed browser phone calls','browser_calls_unsuccessful'=>'unanswered or stopped browser phone calls','browser_call_seconds'=>'recorded browser phone seconds',
+        'owner_answers_with_target'=>'answered cycles with a frozen response target','owner_answers_within_target'=>'owner answers within target',
+        'owner_answers_after_target'=>'owner answers after target','owner_answers_target_off'=>'owner answers with target off','owner_answers_target_unknown'=>'owner answers with unknown target evidence',
     ];
     $key=$metric['key']??null;$row=$metric[$side]??null;
     if(!is_string($key)||!isset($labels[$key])||!is_array($row))return null;
     $coverage=$row['coverage']??null;
     $value=$coverage==='complete'?($row['value']??null):($coverage==='partial'?($row['observed_value']??null):null);
     if((!is_int($value)&&!is_float($value))||!is_finite((float)$value)||$value<0||$value>9007199254740991)return null;
-    $seconds=in_array($key,['median_first_reply_seconds','median_call_accept_seconds','median_owner_response_seconds','p90_owner_response_seconds'],true);
+    $seconds=in_array($key,['median_first_reply_seconds','median_call_accept_seconds','median_owner_response_seconds','p90_owner_response_seconds','browser_call_seconds'],true);
     if(!$seconds&&floor((float)$value)!=(float)$value)return null;
     $number=$seconds?rtrim(rtrim(number_format((float)$value,2,'.',''),'0'),'.'):number_format((float)$value,0,'.',',');
     $label=$labels[$key];
@@ -163,7 +169,9 @@ function vp3_profile_analytics_money_text_v1(array $row,string $side='current'):
 function vp3_profile_analytics_discoverable_v1(array $data): bool
 {
     if(!in_array($data['coverage']??null,['ready','limited'],true))return false;
-    foreach(array_merge($data['metrics']??[],($data['response_activity']['contract']??null)==='vp3.profile-response-analytics.v1'?($data['response_activity']['metrics']??[]):[]) as $metric){
+    foreach(array_merge($data['metrics']??[],($data['response_activity']['contract']??null)==='vp3.profile-response-analytics.v1'?($data['response_activity']['metrics']??[]):[],
+        ($data['browser_voice_activity']['contract']??null)==='vp3.profile-voice-analytics.v1'?($data['browser_voice_activity']['metrics']??[]):[],
+        ($data['response_targets']['contract']??null)==='vp3.profile-response-target-analytics.v1'?($data['response_targets']['metrics']??[]):[]) as $metric){
         if(!is_array($metric))continue;
         foreach(['current','previous'] as $side){
             if(vp3_profile_analytics_metric_text_v1($metric,$side)===null)continue;
@@ -236,6 +244,19 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
     foreach($data['metrics'] as $metric)if(is_array($metric)&&is_string($metric['key']??null))$metrics[$metric['key']]=$metric;
     $images=vp3_profile_analytics_image_report_v1($metrics,$data['image_usage']??null);
     $responses=vp3_profile_analytics_response_report_v1($data['response_activity']??null);
+    $additional=[];$shortLabels=['browser_calls_requested'=>'requested','browser_calls_connected'=>'connected','browser_calls_owner_answered'=>'owner answered',
+        'browser_calls_agent_routed'=>'Agent routed','browser_calls_voicemail_routed'=>'voicemail routed','browser_calls_terminal'=>'finished or stopped',
+        'browser_calls_completed'=>'completed','browser_calls_unsuccessful'=>'unanswered or stopped','browser_call_seconds'=>'seconds recorded',
+        'owner_answers_with_target'=>'answered with a target','owner_answers_within_target'=>'within target','owner_answers_after_target'=>'after target',
+        'owner_answers_target_off'=>'target off','owner_answers_target_unknown'=>'target unknown'];
+    foreach(['browser_voice_activity'=>'vp3.profile-voice-analytics.v1','response_targets'=>'vp3.profile-response-target-analytics.v1'] as $field=>$expected){
+        $block=$data[$field]??null;if(!is_array($block)||($block['contract']??null)!==$expected)continue;
+        $parts=[];foreach($block['metrics']??[] as $metric){if(!is_array($metric))continue;$point=$metric['current']??[];
+            $n=($point['coverage']??null)==='complete'?($point['value']??null):($point['observed_value']??null);
+            if(isset($shortLabels[$metric['key']??''])&&is_numeric($n)&&$n>0&&vp3_profile_analytics_metric_text_v1($metric)!==null)$parts[]=number_format((float)$n,0,'.',',').' '.$shortLabels[$metric['key']];}
+        if($parts)$additional[]=(($block['coverage']??null)==='partial'?'Observed partial evidence. ':'')
+            .($field==='browser_voice_activity'?'Browser phone updates (separate from native calls): ':'Frozen response targets: ').implode('; ',$parts).'.';
+    }
     $facts=[$period];
     $groups=$images['facts']?[
         ['visit_records','recognized_browser_contacts','new_conversations','accepted_visitor_turns'],
@@ -260,7 +281,13 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
     if($images['facts'])$facts=array_merge([$period],$images['facts'],$detail!==null?[$detail]:[],array_slice($facts,1));
     elseif($detail!==null)$facts[]=$detail;
     if($responses['facts'])$facts=array_merge([$period],$responses['facts'],array_slice($facts,1));
-    $summary=array_merge($responses['summary'],$images['summary']);$fallback=[];
+    if($additional){
+        // Keep the six bounded findings in a useful order: period, image
+        // overview, owner requests, browser calls and target attainment. The
+        // remaining findings fill any spare slots without repeating a fact.
+        $facts=array_values(array_unique(array_merge([$period],array_slice($images['facts'],0,1),array_slice($responses['facts'],0,1),$additional,array_slice($facts,1))));
+    }
+    $summary=$additional?array_merge(array_slice($images['summary'],0,1),array_slice($responses['summary'],0,1),$additional):array_merge($responses['summary'],$images['summary']);$fallback=[];
     $keys=array_values(array_unique(array_merge(['visit_records','accepted_visitor_turns','calls_accepted','verified_paid_orders'],array_keys($metrics))));
     foreach($keys as $key){
         if(count($summary)>=3)break;

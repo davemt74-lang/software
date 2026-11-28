@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/profile-agent-responses-v1.php';
+require_once __DIR__.'/profile-response-target-analytics-v1.php';
 
 /** Query-only adapters for the existing private Profile completed-period reader. */
 const VP3_PROFILE_RESPONSE_ANALYTICS_V1='vp3.profile-response-analytics.v1';
@@ -41,7 +42,8 @@ function vp3_profile_response_analytics_empty_v1(string $reason='storage_unconfi
             'waiting_count'=>null,'observed_waiting_count'=>null,'delegated_count'=>null,'observed_delegated_count'=>null,
             'oldest_wait_seconds'=>null,'median_wait_seconds'=>null,'unknown_count'=>null,'reasons'=>[],
             'oldest'=>[],'questions'=>[],'topics'=>[],'questions_truncated'=>false,'topics_truncated'=>false,'oldest_truncated'=>false,
-            'knowledge'=>['coverage'=>'unavailable','reason'=>$reason,'candidates_truncated'=>false]],'evidence'=>[]];
+            'knowledge'=>['coverage'=>'unavailable','reason'=>$reason,'candidates_truncated'=>false]],'evidence'=>[],
+        'targets'=>vp3_profile_response_targets_empty_v1($reason)];
 }
 
 function vp3_profile_response_analytics_text_v1(mixed $text,int $limit=240): string
@@ -123,7 +125,7 @@ function vp3_profile_response_analytics_v1(PDO $pdo,int $owner,array $window,arr
     $counts=[];$gaps=[];$answeredGaps=[];$samples=[];$replyIds=[];$questions=[];$allQuestions=[];
     foreach(['current','previous'] as $side){$counts[$side]=array_fill_keys(array_keys($catalog),0);$gaps[$side]=$answeredGaps[$side]=$truncated;
         $samples[$side]=$replyIds[$side]=$questions[$side]=$allQuestions[$side]=[];}
-    $waiting=[];$delegated=0;$waitingReasons=[];$unverified=0;$liveGap=$truncated;$liveQuestions=[];$seen=[];
+    $waiting=[];$delegated=0;$waitingReasons=[];$unverified=0;$liveGap=$truncated;$liveQuestions=[];$seen=[];$validIds=[];
     $mark=static function(array &$values,?int $at)use($window):void{
         if($at===null){$values['current']=$values['previous']=true;return;}
         $side=vp3_profile_analytics_window_key_v1($at,$window);if($side!==null)$values[$side]=true;
@@ -160,7 +162,7 @@ function vp3_profile_response_analytics_v1(PDO $pdo,int $owner,array $window,arr
         }
         if(!$valid){$mark($gaps,$created);if($status==='answered')$mark($answeredGaps,vp3_profile_analytics_epoch_v1($request['settled_at_ms']??null));
             if(in_array($status,['waiting','delegated'],true)||!in_array($status,['answered','resolved'],true)){$unverified++;$liveGap=true;}continue;}
-        $seen[$mid]=true;$question=['request_id'=>$id,'conversation_id'=>$cid,'visitor_message_id'=>$mid,'question'=>(string)$message['message']];
+        $seen[$mid]=true;$validIds[$id]=true;$question=['request_id'=>$id,'conversation_id'=>$cid,'visitor_message_id'=>$mid,'question'=>(string)$message['message']];
         $originalReason='unknown';
         if(count($original)===1){
             $first=$original[0]['context'];$recorded=$first['reason']??null;
@@ -228,7 +230,9 @@ function vp3_profile_response_analytics_v1(PDO $pdo,int $owner,array $window,arr
         'unknown_count'=>$unverified,'reasons'=>$reasonRows,'oldest'=>$oldest,'oldest_truncated'=>count($waiting)>10]
         +vp3_profile_response_analytics_groups_v1($liveQuestions);
     $backlog['knowledge']=['coverage'=>'unavailable','reason'=>'authority_unavailable','candidates_truncated'=>false];
-    return ['activity'=>$activity,'backlog'=>$backlog,'evidence'=>$out['evidence']];
+    try{$targets=vp3_profile_response_targets_analytics_v1($pdo,$owner,$window,$history,$turns,$ops,$requests,$receipts,$validIds,$now,$truncated);}
+    catch(Throwable $error){if(vp3_profile_analytics_retryable_v1($error))throw $error;$targets=vp3_profile_response_targets_empty_v1('storage_unavailable');}
+    return ['activity'=>$activity,'backlog'=>$backlog,'evidence'=>$out['evidence'],'targets'=>$targets];
 }
 
 /** Existing policy precedence, evaluated from current locking reads, without touching indexes. */

@@ -1,0 +1,57 @@
+PROFILE VOICE CONTINUITY AND OWNER FOLLOW-THROUGH — V1
+
+Install the complete production package for this release, preserving the site's
+existing configuration, private encryption keys, media and uploads. Run the
+existing authenticated Database Upgrade after the files are in place. Fresh
+setup and Database Upgrade install the additive browser voice/event tables and
+owner response target/reminder storage. Upgrade readiness checks these tables;
+public callbacks never create or backfill them.
+
+The existing approved Twilio line, Voice application, callback signature checks,
+browser SDK and Phone routing remain required. This release does not provision a
+telephone number, change provider credentials or enable recording. Existing
+recording consent, retention, transcription and report permissions still apply.
+
+For supported automatic voice answers, the exact Profile Agent must have a
+currently verifiable Cloud route and foreground conversation usage accounting.
+The voice callback uses a ten-second inference budget and one provider attempt.
+It does not wait on HomeServer retrieval or inference. HomeServer-only, and an
+Automatic route that needs a paired HomeServer scope check, submit to the owner
+when an answer cannot be produced under that boundary. Text retains its existing
+route. The current Knowledge Access Allow/audience and item policies apply; no
+Knowledge permissions are enabled by installation.
+
+Owner response targets start disabled. Owners can select a target for future
+submitted questions and set a reminder on an exact waiting request. Reminder
+times are displayed in the browser's named timezone and stored as UTC. Existing
+targets remain attached to their submission cycles when defaults change.
+Existing owner reply, resolve and delegation actions settle/pause the matching
+follow-through. Reminder delivery uses the existing native Profile owner cards.
+
+Browser-phone outcome reports are separate from native call totals. They use
+verified event receipts created after this schema is installed. Older calls
+without those receipts remain uncovered. Completed target reports use frozen
+submission/reply evidence; current overdue questions appear in the live backlog.
+The existing Images-first report order and 21+10 metrics remain available.
+
+Installed-site acceptance after deployment:
+1. In User responses, submit a text question and a browser voice question. Each
+   must receive a saved waiting receipt and one exact owner request, with no
+   automatic answer.
+2. In Automated mode on a permitted Cloud route, ask one question supported by
+   permitted Knowledge and one unsupported question. The first can be answered;
+   the second must appear in the owner's existing Inbox/Main Chat cards.
+3. Move from text into voice and back in the same Profile widget. Confirm the
+   exact spoken question and Agent answer/owner-request receipt in that thread.
+4. Set a response target and a near-term reminder. Confirm one reminder on the
+   correct question, then reply/resolve and confirm it stops resurfacing.
+5. With an owner-approved test destination, check the real browser microphone,
+   selected line, owner pickup/Agent fallback, hangup and carrier callbacks. The
+   connected, owner answered, Agent route and terminal report fields should
+   reflect their own verified evidence, not infer one outcome from another.
+6. Where existing Phone recording/transcription is already consented and enabled,
+   check the owner-only report link. A visitor must not receive private report
+   links or recording content.
+
+Deterministic test suites use simulated transports and isolated databases. They
+do not make telephone calls or prove a site's installed Twilio configuration.

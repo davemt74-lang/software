@@ -126,9 +126,10 @@ try{
   r=await profile('POST',legacyReply,otherOwner);
   check(r.status===404&&JSON.stringify(state())===afterLegacy,'current conversation ownership is still required to recover a saved reply');
 
-  const responseSettings={action:'save_profile_agent',csrf_token:csrf,profile_agent_id:7,profile_agent_enabled:1,profile_agent_greeting:'',profile_agent_instructions:'Use approved facts',profile_agent_response_mode:'user_responses',profile_agent_response_revision:0};
+  const responseSettings={action:'save_profile_agent',csrf_token:csrf,profile_agent_id:7,profile_agent_enabled:1,profile_agent_greeting:'',profile_agent_instructions:'Use approved facts',profile_agent_response_mode:'user_responses',profile_agent_response_revision:0,profile_agent_response_target_seconds:3600};
   r=await profile('POST',responseSettings,owner);
   check(r.status===200&&r.data.state.profile.profile_agent_response_mode==='user_responses'&&r.data.state.profile.profile_agent_response_revision===1,'actual owner HTTP saves and returns the selected response mode ('+r.status+' '+(r.data.error||'')+')');
+  check(r.data.state.profile.profile_agent_response_target_ready===true&&r.data.state.profile.profile_agent_response_target_seconds===3600,'actual owner HTTP saves the optional response target through the same settings transaction');
   const selectedMode=JSON.stringify(state());
   r=await profile('POST',{...responseSettings,profile_agent_response_mode:'automated'},owner);
   check(r.status===409&&JSON.stringify(state())===selectedMode,'stale settings revision cannot overwrite mode through HTTP');
@@ -152,6 +153,33 @@ try{
   check(r.status===200&&JSON.stringify([modelCalls(),homeCalls()])===JSON.stringify(providersBefore),'expired pickup interval and explicit HTTP dispatch start neither Cloud nor HomeServer inference');
   r=await profile('GET',{...waitingBase,action:'poll',conversation_id:waiting.conversation_id},waitingVisitor);
   check(r.status===200&&r.data.response.request.status==='waiting'&&r.data.handoff.state==='owner_requested'&&r.data.messages.filter(m=>m.sender_type==='system'&&m.id===waitingRequest.receipt_message_id).length===1&&r.data.messages.every(m=>m.sender_type!=='agent'),'fresh HTTP poll preserves waiting status and the submission receipt without an Agent answer');
+
+  r=await profile('GET',{action:'conversation_messages',conversation_id:waiting.conversation_id},owner);
+  const timing=r.data.conversation.response_followthrough,item=timing.items.find(item=>item.request_id===waitingRequest.id);
+  check(r.status===200&&timing.contract==='vp3.profile-response-followthrough.v1'&&item.target_seconds===3600&&item.due_at_ms===item.waiting_since_ms+3600000,'real owner conversation GET returns the frozen exact-question target');
+  const reminder={action:'owner_response_reminder',csrf_token:csrf,conversation_id:waiting.conversation_id,owner_request_id:waitingRequest.id,request_revision:item.request_revision,followthrough_revision:item.revision,remind_at_ms:Date.now()+600000,request_id:'6'.repeat(32),chat_conversation_id:11,chat_agent_id:7};
+  const beforeReminders=JSON.stringify(state());
+  for(const method of ['GET','HEAD','PUT','DELETE']){r=await profile(method,reminder,owner);check(r.status===405,method+' cannot save a response reminder through the real endpoint');}
+  for(const token of ['', 'wrong', []]){r=await profile('POST',{...reminder,csrf_token:token},owner);check(r.status===419,'real response reminder mutation requires body CSRF');}
+  for(const fields of [{owner_request_id:waitingRequest.id+9999},{conversation_id:cid},{request_revision:999},{followthrough_revision:999},{chat_conversation_id:13,chat_agent_id:9},{chat_agent_id:8}]){
+    r=await profile('POST',{...reminder,...fields},owner);check([403,404,409].includes(r.status),'real reminder route rejects a substituted question, revision, Chat or Agent ('+r.status+')');
+  }
+  r=await profile('POST',reminder,otherOwner);check([403,404].includes(r.status),'another owner cannot change the exact request reminder');
+  r=await profile('POST',reminder,waitingVisitor);check(r.status===401,'anonymous visitor cannot change owner follow-through');
+  r=await profile('POST',{...reminder,remind_at_ms:String(reminder.remind_at_ms)},owner);check(r.status===422,'real reminder route rejects string timestamps instead of coercing them');
+  check(JSON.stringify(state())===beforeReminders,'denied reminder HTTP requests preserve requests, attention, conversations and operations');
+  r=await profile('POST',reminder,owner);
+  check(r.status===200&&!r.data.duplicate&&r.data.followthrough.items[0].remind_at_ms===reminder.remind_at_ms&&r.data.followthrough.items[0].due_at_ms===item.due_at_ms,'real reminder POST saves the exact custom instant without moving its target ('+r.status+' '+(r.data.error||'')+')');
+  const afterReminder=JSON.stringify(state()),savedItem=r.data.followthrough.items[0];
+  r=await profile('POST',reminder,owner);check(r.status===200&&r.data.duplicate&&JSON.stringify(state())===afterReminder,'real lost-result reminder retry recovers one saved operation without extra state changes');
+  r=await profile('POST',{...reminder,request_id:'5'.repeat(32)},owner);check(r.status===409&&JSON.stringify(state())===afterReminder,'real competing-tab stale schedule cannot overwrite a saved reminder');
+  const pausedReminder={...reminder,request_id:'4'.repeat(32),followthrough_revision:savedItem.revision,remind_at_ms:null};
+  delete pausedReminder.chat_conversation_id;delete pausedReminder.chat_agent_id;
+  r=await profile('POST',pausedReminder,owner);
+  check(r.status===200&&r.data.followthrough.items[0].remind_at_ms===null&&r.data.followthrough.items[0].due_at_ms===item.due_at_ms,'Profile Inbox scope can explicitly pause this reminder without a private Chat binding');
+  const pausedItem=r.data.followthrough.items[0];
+  check(JSON.stringify([modelCalls(),homeCalls()])===JSON.stringify(providersBefore),'all reminder HTTP interactions remain outside Cloud and HomeServer inference');
+
   const ownerResponse={action:'owner_reply',csrf_token:csrf,conversation_id:waiting.conversation_id,request_id:'8'.repeat(32),message:'The opening time is 9am, confirmed by the owner.'};
   r=await profile('POST',ownerResponse,owner);
   check(r.status===200&&r.data.message_id>0,'owner HTTP reply completes the selected waiting conversation');
@@ -160,6 +188,8 @@ try{
   check(r.status===200&&r.data.response.request.status==='answered'&&r.data.response.request.reply_message_id===answeredMessage&&r.data.messages.filter(m=>m.sender_type==='owner'&&m.id===answeredMessage).length===1,'fresh visitor HTTP poll distinguishes the owner answer from the retained submission receipt');
   responseRows=state();r=await profile('POST',ownerResponse,owner);
   check(r.status===200&&r.data.duplicate&&JSON.stringify(state())===JSON.stringify(responseRows)&&JSON.stringify([modelCalls(),homeCalls()])===JSON.stringify(providersBefore),'owner HTTP reply retry preserves exact settlement and never dispatches competing inference');
+  r=await profile('POST',{...reminder,request_id:'3'.repeat(32),followthrough_revision:pausedItem.revision},owner);
+  check(r.status===409&&JSON.stringify(state())===JSON.stringify(responseRows),'answered question cannot be rescheduled by an old owner reminder control');
 
   const knowledgeSource={conversation_id:waiting.conversation_id,owner_request_id:waitingRequest.id};
   const beforeKnowledge=state();

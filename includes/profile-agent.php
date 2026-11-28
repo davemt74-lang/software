@@ -260,13 +260,14 @@ function profile_active_agent(PDO $pdo, array $profile): ?array
 
 function profile_configure_agent(PDO $pdo, array $user, array $input): array
 {
-    $uid=(int)$user['id'];$changeMode=array_key_exists('profile_agent_response_mode',$input);
+    $uid=(int)$user['id'];$changeMode=array_key_exists('profile_agent_response_mode',$input);$changeTarget=array_key_exists('profile_agent_response_target_seconds',$input);
     if($changeMode&&(!is_string($input['profile_agent_response_mode'])||!in_array($input['profile_agent_response_mode'],['automated','user_responses'],true)
         ||!is_int($input['profile_agent_response_revision']??null)||$input['profile_agent_response_revision']<0))throw new VP3ProfileResponseException('PROFILE_RESPONSE_SETTINGS_INVALID','Choose Automated or User responses and reload the current settings before saving.',422);
-    return vp3_profile_responses_atomic_v1($pdo,function()use($pdo,$uid,$input,$changeMode){
+    if($changeTarget){vp3_profile_response_target_seconds_v1($input['profile_agent_response_target_seconds']);if(!is_int($input['profile_agent_response_revision']??null)||$input['profile_agent_response_revision']<0)throw new VP3ProfileResponseException('PROFILE_RESPONSE_SETTINGS_INVALID','Reload the current Profile response settings before saving.',422);}
+    return vp3_profile_responses_atomic_v1($pdo,function()use($pdo,$uid,$input,$changeMode,$changeTarget){
         // Serialize the entire configuration, including a first response-policy
         // save, and roll every field back if the revision or any write fails.
-        if($changeMode)vp3_profile_responses_require_v1($pdo);
+        if($changeMode||$changeTarget)vp3_profile_responses_require_v1($pdo);
         vp3_profile_responses_owner_lock_v1($pdo,$uid);
         profile_for_user($pdo,$uid,true)?:throw new RuntimeException('Profile could not be loaded.');
         $q=$pdo->prepare('SELECT user_id FROM user_profiles WHERE user_id=?'.vp3_profile_responses_lock_v1($pdo));$q->execute([$uid]);$q->fetchColumn();
@@ -276,7 +277,7 @@ function profile_configure_agent(PDO $pdo, array $user, array $input): array
             $q=$pdo->prepare('SELECT id,is_active FROM user_agents WHERE id=? AND owner_user_id=?'.vp3_profile_responses_lock_v1($pdo));$q->execute([$agentId,$uid]);$agent=$q->fetch(PDO::FETCH_ASSOC);
             if(!$agent||empty($agent['is_active']))throw new RuntimeException('That agent is not available.');
         }
-        if($changeMode)vp3_profile_response_settings_save_v1($pdo,$uid,$input['profile_agent_response_mode'],$input['profile_agent_response_revision']);
+        if($changeMode||$changeTarget)vp3_profile_response_settings_save_v1($pdo,$uid,$changeMode?$input['profile_agent_response_mode']:vp3_profile_response_mode_v1($pdo,$uid,true),$input['profile_agent_response_revision'],$changeTarget?$input['profile_agent_response_target_seconds']:null);
         $pdo->prepare('UPDATE user_agents SET is_profile_agent=0 WHERE owner_user_id=?')->execute([$uid]);
         if($agentId>0)$pdo->prepare('UPDATE user_agents SET is_profile_agent=1 WHERE id=? AND owner_user_id=?')->execute([$agentId,$uid]);
         $greeting=mb_strimwidth(trim((string)($input['profile_agent_greeting']??'')),0,500,'…');
@@ -284,7 +285,9 @@ function profile_configure_agent(PDO $pdo, array $user, array $input): array
         $pdo->prepare('UPDATE user_profiles SET profile_agent_id=?,profile_agent_enabled=?,profile_agent_greeting=?,profile_agent_instructions=? WHERE user_id=?')->execute([$agentId?:null,$enabled?1:0,$greeting,$instructions,$uid]);
         $profile=profile_for_user($pdo,$uid,false)?:throw new RuntimeException('Profile Agent settings could not be saved.');
         $responses=vp3_profile_response_settings_v1($pdo,$uid);
-        return $profile+['profile_agent_response_mode'=>$responses['mode'],'profile_agent_response_revision'=>$responses['revision'],'profile_agent_response_ready'=>$responses['ready']];
+        $target=vp3_profile_response_target_settings_v1($pdo,$uid);
+        return $profile+['profile_agent_response_mode'=>$responses['mode'],'profile_agent_response_revision'=>$responses['revision'],'profile_agent_response_ready'=>$responses['ready'],
+            'profile_agent_response_target_ready'=>$target['ready'],'profile_agent_response_target_seconds'=>$target['target_seconds']];
     });
 }
 
@@ -416,7 +419,7 @@ function profile_context_match(string $query,string $text): bool
     $terms=chat_policy_terms_v236($query);if(!$terms)return true;$hay=mb_strtolower($text);foreach($terms as $term)if(str_contains($hay,$term))return true;return false;
 }
 
-function profile_agent_context(PDO $pdo,array $profile,array $agent,?array $viewer,string $query): array
+function profile_agent_context(PDO $pdo,array $profile,array $agent,?array $viewer,string $query,bool $includeHomeServer=true): array
 {
     $owner=(int)$profile['user_id'];$principal=user_agent_principal_v236($viewer,$agent,true);$context=[];
     $identity=trim((string)$profile['display_name']);$bio=trim((string)($profile['bio']??''));
@@ -461,7 +464,9 @@ function profile_agent_context(PDO $pdo,array $profile,array $agent,?array $view
     // HomeServer v2.1 participates in the same owner data-policy system. The
     // public Profile Agent gets no HomeServer data by default: each dataset must
     // be explicitly enabled for the Profile Agent and allowed for this viewer.
-    if(function_exists('homeserver_shared_v210_exchange')&&count($context)<24){
+    // Carrier voice callbacks use the same local permission policy but cannot
+    // spend their answer deadline waiting for a HomeServer exchange.
+    if($includeHomeServer&&function_exists('homeserver_shared_v210_exchange')&&count($context)<24){
         $home=homeserver_shared_v210_exchange($owner,$query);
         $datasets=is_array($home['datasets']??null)?$home['datasets']:[];
         $policyMap=[

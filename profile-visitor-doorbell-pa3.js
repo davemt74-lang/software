@@ -13,6 +13,7 @@
   let stopped=false,epoch=0,contextKey='',availability=null,reachable=false,presenceAt=0;
   let pumping=false,queued=false,preferenceBusy=false,settingsPending=false,initializedBlank=false,listSequence=0,actionSequence=0;
   let errorText='',availabilityDraft=null,interval=0,countdownInterval=0;
+  let reminderSummary=null,reminderSummaryKey='';
   const availabilityField=document.getElementById('chatSettingsVisitorAvailability');
   const availabilityNode=document.getElementById('profileDoorbellAvailability');
   const presenceText=document.getElementById('profileDoorbellAvailabilityStatus');
@@ -77,6 +78,7 @@
         ||request.conversation_id!==value.conversation_id||!nonnegative(request.reply_message_id)
         ||!['waiting','answered','resolved','delegated'].includes(request.status)
         ||!['user_responses','knowledge_gap','service_unavailable','quota_exhausted'].includes(request.reason)))))return null;
+    if(value.response_followthrough!==undefined&&window.VP3ProfileOwnerFollowthroughV1&&!window.VP3ProfileOwnerFollowthroughV1.validEnvelope(value.response_followthrough,value.conversation_id))return null;
     return {...value,...(chat?{chat:{...chat}}:{}),execution_paused:value.execution_paused===true,dispatch_execution_paused:value.dispatch_execution_paused===true,history:value.history.map(row=>({id:row.id,sender_type:row.sender_type,message:row.message,created_at:row.created_at,attachment:row.attachment,...(row.sender_type==='owner'?{knowledge_requests:knowledgeRequests(row,value.conversation_id)}:{})}))};
   }
   function updatePresence(){
@@ -131,7 +133,7 @@
   function resetAvailability(){availabilityDraft=null;updatePresence();}
   function syncContext(){
     const ctx=current(),key=ctx.chat_conversation_id+':'+ctx.chat_agent_id;
-    if(key!==contextKey){if(ctx.chat_conversation_id===0&&contextKey&&!contextKey.startsWith('0:'))initializedBlank=false;contextKey=key;epoch++;projections.clear();presenceAt=0;reachable=false;errorText='';for(const record of cards.values())refreshControls(record);}
+    if(key!==contextKey){if(ctx.chat_conversation_id===0&&contextKey&&!contextKey.startsWith('0:'))initializedBlank=false;contextKey=key;epoch++;projections.clear();presenceAt=0;reachable=false;errorText='';for(const record of cards.values())refreshControls(record);clearReminderSummary();}
     return ctx;
   }
   function invalidate(){
@@ -139,7 +141,7 @@
     for(const record of cards.values())saveDraft(record);
     void heartbeat(null,true,true);
     epoch++;contextKey='';projections.clear();presenceAt=0;reachable=false;initializedBlank=false;
-    for(const record of cards.values())refreshControls(record);updatePresence();
+    for(const record of cards.values())refreshControls(record);clearReminderSummary();updatePresence();
   }
   function remaining(record){const deadline=record.data.pickup_deadline_ms;return deadline===null?null:Math.max(0,Math.ceil((deadline-record.clockServer-(now()-record.clockLocal))/1000));}
   function writable(record){return active()&&record.node.isConnected&&!record.blocked&&record.binding.chat_conversation_id===current().chat_conversation_id&&record.binding.chat_agent_id===current().chat_agent_id&&record.epoch===epoch&&!record.superseded;}
@@ -181,6 +183,7 @@
     record.countdown.hidden=requested||record.data.state!=='awaiting_owner';
     record.countdown.textContent=seconds>0?seconds+'s to pick up':seconds===0?'Checking the current responder…':'';
     for(const entry of record.historyItems?.values()||[])entry.knowledge?.refresh();
+    record.followthrough?.refresh();
   }
   function attachmentLink(file,cid,mid){
     if(!file||typeof file.name!=='string'||!file.name||!positive(cid)||!positive(mid))return null;
@@ -236,8 +239,9 @@
     const form=node('form','profile-doorbell-reply'),label=node('label','','Reply to this visitor'),input=node('textarea');
     input.rows=2;input.maxLength=4000;input.id='profileDoorbellReply'+data.turn_id;label.setAttribute('for',input.id);input.setAttribute('aria-label','Reply to '+(data.visitor_label||'this visitor'));input.placeholder='Your reply goes only to this visitor';
     const send=node('button','','Send to visitor');send.type='submit';send.dataset.doorbellAction='reply';buttons.reply=send;form.append(label,input,send);
-    const notice=node('p','profile-doorbell-notice');notice.setAttribute('role','status');card.append(header,status,countdown,question,details,controls,form,notice);
-    const record={data,node:card,element,binding,epoch,clockServer:data.server_now_ms,clockLocal:now(),status,countdown,question,history,input,buttons,notice,controls,pending:false,attempt:null,ackBusy:false,ackRevision:0,historySignature:'',superseded:false};
+    const followthroughHost=node('div');followthroughHost.dataset.profileOwnerFollowthrough='';
+    const notice=node('p','profile-doorbell-notice');notice.setAttribute('role','status');card.append(header,status,countdown,question,details,followthroughHost,controls,form,notice);
+    const record={data,node:card,element,binding,epoch,clockServer:data.server_now_ms,clockLocal:now(),status,countdown,question,history,input,buttons,notice,controls,followthroughHost,followthrough:null,pending:false,attempt:null,ackBusy:false,ackRevision:0,historySignature:'',superseded:false};
     const saved=drafts[data.turn_id];if(saved&&typeof saved.text==='string'&&saved.text.length<=8000){input.value=saved.text;if(saved.text.length>4000)notice.textContent='Your saved reply is longer than 4,000 characters. Shorten it before sending.';if(saved.attempt&&token(saved.attempt.request_id))record.attempt=saved.attempt;}
     input.addEventListener('input',()=>{record.notice.textContent='';saveDraft(record);});
     for(const operation of ['claim','delegate','resolve'])buttons[operation].addEventListener('click',()=>void perform(record,operation));
@@ -248,8 +252,27 @@
       conversation_id:record.data.conversation_id,chat_conversation_id:record.binding.chat_conversation_id,chat_agent_id:record.binding.chat_agent_id
     }:null});
     attachSpeech(record);
+    attachFollowthrough(record);
     return record;
   }
+  function attachFollowthrough(record){
+    if(record.followthrough||!window.VP3ProfileOwnerFollowthroughV1)return;
+    record.followthrough=window.VP3ProfileOwnerFollowthroughV1.attach(record.followthroughHost,{endpoint:cfg.ownerEndpoint,csrf:cfg.csrf,
+      source:()=>writable(record)&&!record.pending?{conversation_id:record.data.conversation_id,chat_conversation_id:record.binding.chat_conversation_id,chat_agent_id:record.binding.chat_agent_id,followthrough:record.data.response_followthrough}:null,
+      onSaved:result=>{if(!writable(record))return;record.data.response_followthrough=result.followthrough;refreshControls(record);void pump();}});
+  }
+  function refreshReminderSummary(){
+    if(!reminderSummary){reminderSummary=node('section','profile-doorbell-reminder-summary');reminderSummary.setAttribute('aria-label','Profile response reminders');reminderSummary.hidden=true;thread.parentNode?.insertBefore?.(reminderSummary,thread);}
+    if(!active()){reminderSummary.hidden=true;reminderSummaryKey='';return;}
+    const due=[];for(const record of cards.values())if(writable(record))for(const item of record.data.response_followthrough?.items||[]){
+      if(item.reminder_due||item.reminder_fired)due.push({record,item});
+    }
+    const signature=JSON.stringify(due.map(({record,item})=>[record.data.turn_id,item.request_id,item.revision]));
+    reminderSummary.hidden=due.length===0;if(signature===reminderSummaryKey)return;reminderSummaryKey=signature;reminderSummary.replaceChildren();
+    if(!due.length)return;reminderSummary.append(node('strong','',due.length+' Profile question'+(due.length===1?' is':'s are')+' waiting for your response.'));
+    for(const {record,item} of due.slice(0,5)){const button=node('button','','Review '+(item.question_excerpt||'submitted question').slice(0,70));button.type='button';button.addEventListener('click',()=>{if(!writable(record))return;record.node.scrollIntoView({block:'nearest'});const target=record.followthroughHost.querySelector('[data-owner-request="'+item.request_id+'"]');target?.querySelector('summary')?.focus();});reminderSummary.append(button);}
+  }
+  function clearReminderSummary(){if(reminderSummary){reminderSummary.hidden=true;reminderSummary.replaceChildren();}reminderSummaryKey='';}
   function speechTarget(id){
     const record=cards.get(id);
     if(!record||!visible(record)||!allowed(record,'reply')||record.attempt||record.data.chat?.media_call_active===true)return null;
@@ -291,8 +314,8 @@
     const identity=binding||{chat_conversation_id:Number(element.dataset.chatConversationId),chat_message_id:Number(element.dataset.chatMessageId),chat_agent_id:current().chat_agent_id,delivery_id:typeof data.delivery_id==='string'?data.delivery_id:''};
     if(!positive(identity.chat_message_id)||identity.chat_conversation_id!==current().chat_conversation_id||identity.chat_agent_id!==current().chat_agent_id||Number(element.dataset.profileHandoffConversation)!==data.conversation_id)return null;
     let record=cards.get(data.turn_id);
-    if(record&&!record.node.isConnected){record=null;cards.delete(data.turn_id);}
-    if(record&&record.element!==element){saveDraft(record);for(const entry of record.historyItems?.values()||[])entry.knowledge?.destroy();record.node.remove();const old=record.element.querySelector('.message-text');if(old){old.hidden=false;old.textContent='The visitor conversation is shown in its current card.';}cards.delete(data.turn_id);record=null;}
+    if(record&&!record.node.isConnected){record.followthrough?.destroy();record=null;cards.delete(data.turn_id);}
+    if(record&&record.element!==element){saveDraft(record);for(const entry of record.historyItems?.values()||[])entry.knowledge?.destroy();record.followthrough?.destroy();record.node.remove();const old=record.element.querySelector('.message-text');if(old){old.hidden=false;old.textContent='The visitor conversation is shown in its current card.';}cards.delete(data.turn_id);record=null;}
     record=record?updateCard(record,data,identity):createCard(data,element,identity);
     if([...projections.values()].some(next=>next.conversation_id===data.conversation_id&&next.turn_id>data.turn_id)){record.superseded=true;record.node.hidden=true;refreshControls(record);}
     if(retainedDraft){record.notice.textContent='Draft kept from the previous visitor message. Review it before sending.';saveDraft(record);}
@@ -383,7 +406,7 @@
   async function deliver(data,snapshot,isCurrent=()=>same(snapshot)){
     if(!isCurrent())return;
     const prior=cards.get(data.turn_id);
-    if(prior&&prior.node.isConnected&&prior.binding.delivery_id&&prior.binding.chat_conversation_id===snapshot.chat_conversation_id&&prior.binding.chat_agent_id===snapshot.chat_agent_id){applyProjection(data,prior.binding,prior.element);return;}
+    if(prior&&prior.node.isConnected&&prior.binding.delivery_id&&prior.binding.chat_conversation_id===snapshot.chat_conversation_id&&prior.binding.chat_agent_id===snapshot.chat_agent_id&&!data.response_followthrough?.items.some(item=>item.reminder_delivery_needed===true)){applyProjection(data,prior.binding,prior.element);return;}
     const result=await request('doorbell_delivery',{turn_id:data.turn_id,revision:data.revision,tab_id:tab.id,chat_conversation_id:snapshot.chat_conversation_id,chat_agent_id:snapshot.chat_agent_id});
     if(!isCurrent())return;
     const next=normalize(result.turn),messageId=Number(result.chat_message_id||result.message_id);
@@ -401,7 +424,8 @@
       syncContext();snapshot=capture();
       const seq=++listSequence,actionsAtStart=actionSequence;
       const isCurrent=()=>same(snapshot)&&seq===listSequence&&actionsAtStart===actionSequence;
-      const result=await request('doorbell_list',{...current(),tab_id:tab.id});
+      const retained=[...cards.values()].filter(record=>writable(record)&&record.data.response_followthrough?.items.some(item=>item.reminder_fired===true)).slice(-20).map(record=>record.data.turn_id);
+      const result=await request('doorbell_list',{...current(),tab_id:tab.id,retained_turn_ids:retained});
       if(!isCurrent())return;
       if(!['available','away','dnd'].includes(result.availability)||!Array.isArray(result.turns)||result.turns.length>50)throw new Error('Invalid visitor list.');
       availability=result.availability;
@@ -413,8 +437,9 @@
       settingsPending=false;
       for(const record of cards.values())if(record.node.isConnected&&!returned.has(record.data.turn_id)){saveDraft(record);record.blocked=true;record.node.hidden=true;const text=record.element.querySelector('.message-text');if(text){text.hidden=false;text.textContent='Review this visitor conversation in Profile Activity.';}}
       for(const record of cards.values())refreshControls(record);
+      refreshReminderSummary();
       updatePresence();scheduleAcks();
-    }catch(error){if(snapshot&&same(snapshot)){errorText='Visitor connection is unavailable. Your private Chat is unchanged.';reachable=false;if([401,403,404,419].includes(error.status)){projections.clear();for(const record of cards.values()){saveDraft(record);record.blocked=true;record.node.hidden=true;refreshControls(record);}}updatePresence();}}
+    }catch(error){if(snapshot&&same(snapshot)){errorText='Visitor connection is unavailable. Your private Chat is unchanged.';reachable=false;if([401,403,404,419].includes(error.status)){projections.clear();for(const record of cards.values()){saveDraft(record);record.blocked=true;record.node.hidden=true;refreshControls(record);}clearReminderSummary();}updatePresence();}}
     finally{pumping=false;if(queued&&!stopped){queued=false;window.setTimeout(()=>void pump(),0);}}
   }
   function restoreMarkers(){for(const [id,data] of projections){const record=cards.get(id);if(!record?.node.isConnected)applyProjection(data);}scheduleAcks();}
@@ -430,8 +455,9 @@
   window.addEventListener('pagehide',()=>{invalidate();stopped=true;window.clearInterval(interval);window.clearInterval(countdownInterval);}, {once:true});
   setupPresence();
   interval=window.setInterval(()=>void pump(),3000);
-  countdownInterval=window.setInterval(()=>{for(const record of cards.values())refreshControls(record);},500);
+  countdownInterval=window.setInterval(()=>{for(const record of cards.values())refreshControls(record);if(!active()&&reminderSummary)reminderSummary.hidden=true;},500);
   window.VP3_PROFILE_DOORBELL_PA3_RUNTIME={refresh:()=>pump(),saveAvailability,resetAvailability,speechTarget,stageVoiceDraft,speechContext:()=>({...current(),tab_id:tab.id,availability,reachable,active:active()&&positive(current().chat_conversation_id)})};
   window.addEventListener('vp3:profile-speech-ready',()=>{for(const record of cards.values())attachSpeech(record);});
+  window.addEventListener('vp3:profile-owner-followthrough-ready',()=>{for(const record of cards.values())attachFollowthrough(record);});
   void pump();
 })();

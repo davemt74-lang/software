@@ -193,6 +193,26 @@ jobs:
         run: |
           php tests/profile-browser-phone-v1.php
           node tests/profile-browser-phone-api-v1.mjs
+      - name: Bounded Profile voice inference and private context boundary
+        run: php tests/profile-voice-inference-v1.php
+      - name: Profile voice continuity, response targets and verified reporting
+        run: |
+          php tests/profile-browser-voice-v1.php
+          php tests/profile-voice-owner-view-v1.php
+          node tests/profile-browser-voice-api-v1.mjs
+          php tests/profile-response-followthrough-v1.php
+          php tests/profile-voice-reporting-v1.php
+      - name: Profile voice and follow-through on native MySQL
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=profile_authority_ci;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: pa1-fixture
+        run: |
+          php tests/profile-browser-voice-v1.php
+          php tests/profile-voice-owner-view-v1.php
+          node tests/profile-browser-voice-api-v1.mjs
+          php tests/profile-response-followthrough-v1.php
+          php tests/profile-voice-reporting-v1.php
       - name: Profile owner image reference authority, private job and composer contract
         run: |
           php -l includes/profile-image-owner-generation-v1.php
@@ -590,6 +610,18 @@ jobs:
         run: node tests/profile-analytics-period-browser.mjs
       - name: Profile owner response and Knowledge review reports
         run: node tests/profile-response-analytics-browser-v1.mjs
+      - name: Profile voice reports and exact-question reminder controls
+        run: |
+          node tests/profile-voice-reporting-browser-v1.mjs
+          node tests/profile-response-followthrough-browser-v1.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-voice-followthrough-evidence
+          path: |
+            artifacts/profile-voice-reporting/
+            artifacts/profile-response-followthrough/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:

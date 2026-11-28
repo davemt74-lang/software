@@ -5,6 +5,7 @@ require_once __DIR__.'/agent-activity-scope-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
 require_once __DIR__.'/agent-coordination-profile-v1.php';
 require_once __DIR__.'/profile-owner-reply-v1.php';
+require_once __DIR__.'/profile-voice-owner-view-v1.php';
 
 const VP3_PROFILE_WORKSPACE_V1='vp3.profile-workspace.v1';
 
@@ -164,6 +165,7 @@ function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,in
     }
     $agent=vp3_profile_workspace_query_v1($pdo,'SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=?',[(int)$row['profile_agent_id'],(int)$scope['user']['id']]);
     $turn=$source['turn'];
+    $voice=vp3_profile_voice_owner_view_v1($pdo,$scope['user'],$row,$messages);$messages=$voice['messages'];
     return ['public_conversation_id'=>$cid,'conversation'=>[
         'public_conversation_id'=>$cid,'profile_agent_id'=>(int)$row['profile_agent_id'],'profile_agent_name'=>mb_substr((string)($agent[0]['display_name']??'Profile Agent'),0,100),
         'status'=>$row['status'],'mode'=>(string)($source['thread']['mode']??($row['status']==='owner_joined'?'owner':'none')),
@@ -173,7 +175,9 @@ function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,in
         'current_turn'=>$source['current_turn'],'source'=>['source_revision'=>$source['source_revision'],
             'conversation_epoch'=>(int)($source['thread']['epoch']??0),'latest_message_id'=>$source['latest_message_id'],
             'visitor_message_id'=>(int)($turn['visitor_message_id']??0),'history_complete'=>$source['history_complete']],
-        'assistance'=>['can_prepare'=>$source['can_prepare'],'reason'=>$source['assistance_reason']]];
+        'assistance'=>['can_prepare'=>$source['can_prepare'],'reason'=>$source['assistance_reason']],
+        'voice_timeline'=>$voice['voice_timeline'],
+        'response_followthrough'=>vp3_profile_response_followthrough_conversation_v1($pdo,(int)$scope['user']['id'],$cid)];
 }
 
 function vp3_profile_workspace_overview_v1(PDO $pdo,array $scope): array

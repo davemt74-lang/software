@@ -39,7 +39,7 @@ function profile_phone_fixture_settings_v1(): void
 function profile_phone_fixture_reset_v1(): void
 {
     pa3_reset();$p=db();$GLOBALS['profilePhoneDeniedEntitlements']=[];profile_phone_fixture_settings_v1();
-    foreach(['profile_browser_phone_cancellations_v1','profile_browser_phone_calls_v1','profile_phone_settings_v1',
+    foreach(['profile_browser_voice_turns_v1','profile_browser_phone_events_v1','profile_browser_phone_cancellations_v1','profile_browser_phone_calls_v1','profile_phone_settings_v1',
         'phone_browser_deliveries_v1','phone_browser_presence_v1','phone_browser_calls_v1','phone_browser_numbers_v1',
         'phone_voice_recordings_v130','phone_voice_calls_v130','phone_sms_threads_v110','phone_cloud_numbers_v100',
         'phone_voice_turns_v140','phone_voice_modes_v140','phone_voice_stream_routes_v150','phone_voice_stream_claims_v150',
@@ -65,7 +65,7 @@ function profile_phone_fixture_reset_v1(): void
     $p->exec("INSERT INTO phone_cloud_numbers_v100(id,provider,provider_sid,phone_e164,owner_user_id,agent_id,status,voice_enabled) VALUES
         (61,'twilio','PNaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','+16025550101',1,8,'ready',1),
         (62,'twilio','PNbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','+16025550102',4,9,'ready',1)");
-    vp3_phone_workspace_ensure_schema_v1($p);vp3_profile_phone_install_v1($p);vp3_profile_browser_phone_install_v1($p);vp3_profile_call_ensure_schema_pa3c($p);
+    vp3_phone_workspace_ensure_schema_v1($p);vp3_profile_phone_install_v1($p);vp3_profile_browser_phone_install_v1($p);vp3_profile_browser_voice_install_v1($p);vp3_profile_call_ensure_schema_pa3c($p);
     vp3_phone_browser_number_policy_set_v1($p,61,true,false);
     vp3_profile_phone_save_v1($p,pa3_owner(),['enabled'=>true,'number_id'=>61,'revision'=>0]);
     pa3_context();

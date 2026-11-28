@@ -4,7 +4,8 @@ declare(strict_types=1);
 /**
  * PH3F: Cloud-hosted, turn-based voice conversations.
  * Carrier callbacks prove the call, never the caller's VP3 account identity.
- * No owner chat, Agent Brain, tools, HomeServer, or private knowledge is exposed.
+ * General Phone calls stay isolated. A separately admitted Profile browser call
+ * uses only that exact Profile conversation and its existing Knowledge Access.
  */
 function vp3_phone_voice_ready_v140(): bool
 {
@@ -128,6 +129,14 @@ function vp3_phone_voice_turn_v140(PDO $pdo,array $form,string $signature,string
         throw new InvalidArgumentException('Invalid carrier speech text.');
     $speech=trim((string)($form['SpeechResult']??''));
     if (mb_strlen($speech)>1200) $speech=mb_substr($speech,0,1200);
+    require_once __DIR__.'/profile-browser-phone-schema-v1.php';
+    $profileCall=vp3_profile_browser_phone_find_sid_v1($pdo,$sid);
+    if($profileCall!==null){
+        require_once __DIR__.'/profile-browser-phone-v1.php';
+        require_once __DIR__.'/profile-browser-voice-v1.php';
+        require_once __DIR__.'/agent-inference-budget-v1.php';
+        return vp3_ai_with_budget_v1(10,static fn()=>vp3_profile_browser_voice_turn_v1($pdo,$profileCall,$speech,$step,$callback,$generator));
+    }
     // Empty speech is a Twilio timeout, not consent to keep charging tokens.
     if ($speech==='') {
         $pdo->prepare("UPDATE phone_voice_calls_v130 SET state='voicemail_fallback'

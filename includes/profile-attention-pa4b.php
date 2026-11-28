@@ -325,6 +325,15 @@ function vp3_profile_attention_wake_locked_pa4b(PDO $pdo,array $row): array
     $pdo->prepare("UPDATE notifications SET is_read=0,read_at=NULL WHERE user_id=? AND source_type='profile_event' AND source_id=?")->execute([(int)$row['owner_user_id'],(int)$row['source_event_id']]);
     return vp3_profile_attention_row_pa4b($pdo,(int)$row['owner_user_id'],(int)$row['id'],true)??throw new RuntimeException('Attention wake was not saved.');
 }
+/** An exact pending owner request may renew its native attention once per saved reminder. */
+function vp3_profile_attention_request_wake_pa4b(PDO $pdo,array $row,int $now): array
+{
+    if(!$pdo->inTransaction()||!in_array($row['status'],['pending','seen','snoozed'],true))vp3_profile_attention_error_pa4b();
+    $q=$pdo->prepare("UPDATE agent_attention_items SET status='pending',snoozed_until=NULL,state_revision=state_revision+1,wake_generation=wake_generation+1,state_changed_at_ms=? WHERE id=? AND owner_user_id=? AND state_revision=? AND status IN ('pending','seen','snoozed')");
+    $q->execute([$now,(int)$row['id'],(int)$row['owner_user_id'],(int)$row['state_revision']]);if($q->rowCount()!==1)vp3_profile_attention_error_pa4b();
+    $pdo->prepare("UPDATE notifications SET is_read=0,read_at=NULL WHERE user_id=? AND source_type='profile_event' AND source_id=?")->execute([(int)$row['owner_user_id'],(int)$row['source_event_id']]);
+    return vp3_profile_attention_row_pa4b($pdo,(int)$row['owner_user_id'],(int)$row['id'],true)??throw new RuntimeException('Owner request attention wake was not saved.');
+}
 function vp3_profile_attention_action_pa4b(PDO $pdo,array $user,array $input,string $operation): array
 {
     vp3_profile_attention_require_pa4b($pdo);if(!in_array($operation,['present','ack','read','snooze','handled','ignored'],true))vp3_profile_attention_error_pa4b('PROFILE_ATTENTION_INVALID',422);
@@ -393,6 +402,7 @@ function vp3_profile_attention_update_pa4b(PDO $pdo,array $user,array $input): a
 function vp3_profile_attention_maintenance_pa4b(PDO $pdo,int $limit=20): array
 {
     if(!vp3_profile_attention_schema_ready_pa4b($pdo))return ['ready'=>false,'reason'=>'upgrade_required','woken'=>0,'notifications_repaired'=>0];$limit=max(1,min(50,$limit));$now=gmdate('Y-m-d H:i:s',intdiv(vp3_profile_attention_now_pa4b(),1000));$counts=['ready'=>true,'reason'=>'','woken'=>0,'notifications_repaired'=>0];
+    if(function_exists('vp3_profile_response_followthrough_maintenance_v1'))$counts['owner_request_reminders']=vp3_profile_response_followthrough_maintenance_v1($pdo,$limit);
     $q=$pdo->prepare("SELECT id,owner_user_id FROM agent_attention_items WHERE status='snoozed' AND snoozed_until<=? ORDER BY snoozed_until,id LIMIT ".$limit);$q->execute([$now]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $entry){$counts['woken']+=vp3_profile_attention_atomic_pa4b($pdo,function()use($pdo,$entry){$row=vp3_profile_attention_row_pa4b($pdo,(int)$entry['owner_user_id'],(int)$entry['id'],true);if(!$row||!vp3_profile_attention_due_pa4b($row))return 0;vp3_profile_attention_wake_locked_pa4b($pdo,$row);return 1;});}
     $q=$pdo->query("SELECT a.id,a.owner_user_id FROM agent_attention_items a INNER JOIN users u ON u.id=a.owner_user_id AND u.is_active=1 WHERE a.status IN ('pending','seen','snoozed') AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.user_id=a.owner_user_id AND n.source_type='profile_event' AND n.source_id=a.source_event_id) ORDER BY a.id LIMIT ".$limit);

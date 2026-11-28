@@ -193,7 +193,7 @@ function vp3_profile_handoff_thread_pa3(PDO $pdo,int $owner,int $cid,bool $lock=
 {
     $q=$pdo->prepare('SELECT * FROM profile_agent_handoff_conversations_pa3 WHERE conversation_id=? AND owner_user_id=?'.($lock?vp3_profile_handoff_lock_pa3($pdo):''));$q->execute([$cid,$owner]);$row=$q->fetch(PDO::FETCH_ASSOC);return $row?:null;
 }
-function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,int $visitorMessageId,string $clientRequestId,array $acceptedSnapshot=[],string $chatMode='auto',bool $continueLive=false): array
+function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,int $visitorMessageId,string $clientRequestId,array $acceptedSnapshot=[],string $chatMode='auto',bool $continueLive=false,?array $profileVoiceCall=null): array
 {
     vp3_profile_handoff_require_pa3($pdo);if(!$pdo->inTransaction())throw new RuntimeException('Visitor turn admission requires an active transaction.');
     vp3_profile_handoff_token_pa3($clientRequestId);vp3_profile_handoff_chat_mode_pa3d($chatMode);if($continueLive&&$chatMode!=='live')vp3_profile_handoff_error_pa3('HANDOFF_INVALID',422);$uid=(int)$ctx['owner_user_id'];$cid=(int)$conversation['id'];$conversation=vp3_profile_handoff_conversation_pa3($pdo,$uid,$cid,true);
@@ -207,7 +207,20 @@ function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,i
     $staleContinuation=$continueLive&&!$continuationActive;
     $mediaActive=vp3_profile_handoff_call_active_pa3d($pdo,$uid,$cid,true);
     $ownerRequired=!isset($ctx['profile_image_edit_fingerprint'])&&(vp3_profile_response_mode_v1($pdo,$uid,true)==='user_responses'||vp3_profile_owner_request_pending_v1($pdo,$uid,$cid));
-    if($mediaActive){
+    $voiceAdmitted=$profileVoiceCall!==null;
+    if($voiceAdmitted){
+        // Only the server-bound carrier step may share its own browser call.
+        // A browser flag, foreign call or native media session grants nothing.
+        if(!function_exists('vp3_profile_browser_voice_admission_v1')||!vp3_profile_browser_voice_admission_v1($pdo,$ctx,$conversation,$visitorMessageId,$profileVoiceCall))vp3_profile_handoff_error_pa3('HANDOFF_MEDIA_ACTIVE',409);
+        $ownerRequired=$ownerRequired||($thread&&$thread['mode']!=='agent')||($conversation['status']??'')==='owner_joined';
+        if(!$thread){
+            $mode=($conversation['status']??'')==='owner_joined'?'owner':($ownerRequired?'owner_waiting':'agent');
+            $pdo->prepare("INSERT INTO profile_agent_handoff_conversations_pa3(conversation_id,owner_user_id,mode,requested_mode,live_status,epoch,updated_at_ms) VALUES(?,?,?,'auto','none',1,?)")->execute([$cid,$uid,$mode,$now]);
+            $thread=vp3_profile_handoff_thread_pa3($pdo,$uid,$cid,true);
+        }
+        // Preserve a pending/claimed owner and the current responder epoch.
+        // Settlement applies owner waiting after this exact media hold ends.
+    }elseif($mediaActive){
         // Older clients still submit agent/live choices with ordinary messages.
         // An accepted human call owns those messages until its explicit end path.
         if(!$thread||$thread['mode']!=='owner')vp3_profile_handoff_error_pa3('HANDOFF_MEDIA_ACTIVE',409);
@@ -247,6 +260,7 @@ function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,i
         $mode=vp3_profile_handoff_reachable_pa3($pdo,$uid,true)?'pending':'agent';$thread=vp3_profile_handoff_mode_pa3($pdo,$uid,$cid,$mode,'none','auto');
     }
     $state=match($thread['mode']){'owner'=>'owner_claimed','owner_waiting'=>'owner_requested','agent'=>'agent_ready',default=>$thread['acknowledged_at_ms']!==null?'awaiting_owner':'awaiting_delivery'};
+    if($voiceAdmitted&&$ownerRequired&&$thread['mode']!=='owner')$state='owner_requested';
     $storedMode=$mediaActive?'auto':($continueLive&&$thread['mode']==='agent'?'agent':$chatMode);
     $a=$ctx['conversation_authority'];$q=$pdo->prepare('INSERT INTO profile_agent_handoff_turns_pa3(owner_user_id,profile_agent_id,profile_session_id,conversation_id,visitor_message_id,visitor_user_id,transport,credential_hash,client_request_id,request_hash,chat_mode,accepted_json,state,conversation_epoch,delivery_until_ms,acknowledged_at_ms,pickup_deadline_ms,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     $q->execute([$uid,(int)$ctx['agent_id'],(int)$ctx['session_id'],$cid,$visitorMessageId,(int)$a['visitor_user_id'],(string)$a['transport'],(string)$a['credential_hash'],$clientRequestId,vp3_profile_handoff_request_hash_pa3($ctx,(string)$message['message'],$chatMode,$continueLive),$storedMode,$accepted,$state,(int)$thread['epoch'],$thread['delivery_until_ms'],$thread['acknowledged_at_ms'],$thread['pickup_deadline_ms'],vp3_profile_handoff_date_pa3($now),vp3_profile_handoff_date_pa3($now)]);$turnId=(int)$pdo->lastInsertId();
@@ -261,7 +275,7 @@ function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,i
     }
     vp3_profile_handoff_schedule_pa3($pdo,$uid,$cid);
     $savedTurn=vp3_profile_handoff_row_pa3($pdo,$turnId)??throw new RuntimeException('Visitor turn was not saved.');
-    if(!isset($ctx['profile_attachment_fingerprint'])&&!isset($ctx['profile_image_edit_fingerprint'])&&function_exists('vp3_profile_speech_message_pa4a')){
+    if(!$voiceAdmitted&&!isset($ctx['profile_attachment_fingerprint'])&&!isset($ctx['profile_image_edit_fingerprint'])&&function_exists('vp3_profile_speech_message_pa4a')){
         // Optional narration never grants or changes the public responder.
         try{vp3_profile_speech_message_pa4a($pdo,$ctx,$savedTurn);}catch(VP3ProfileSpeechException $e){if($e->httpStatus!==403)throw $e;}
     }
@@ -311,6 +325,7 @@ function vp3_profile_handoff_owner_card_pa3(PDO $pdo,array $turn,int $chatCid=0,
     if(vp3_profile_handoff_execution_paused_pa3($pdo,$turn)){$out['execution_paused']=true;$out['reason']='execution_paused';}
     $out+=vp3_profile_handoff_dispatch_projection_pa3($pdo,$owner,$cid);$out['chat']=vp3_profile_handoff_chat_pa3d($pdo,$owner,$cid);
     $out['response']=vp3_profile_response_projection_v1($pdo,$owner,$cid);
+    $out['response_followthrough']=vp3_profile_response_followthrough_conversation_v1($pdo,$owner,$cid);
     if($out['response']['mode']==='user_responses')$out['can_delegate']=false;
     $thread=vp3_profile_handoff_thread_pa3($pdo,$owner,$cid);$conversation=vp3_profile_handoff_conversation_pa3($pdo,$owner,$cid);
     if($turn['state']==='replied'&&($thread['mode']??'resolved')!=='resolved'&&($conversation['status']??'resolved')!=='resolved'){
@@ -345,10 +360,16 @@ function vp3_profile_handoff_owner_card_pa3(PDO $pdo,array $turn,int $chatCid=0,
 function vp3_profile_handoff_owner_list_pa3(PDO $pdo,array $user,array $input=[]): array
 {
     vp3_profile_handoff_require_pa3($pdo);$cid=vp3_profile_handoff_id_pa3($input['chat_conversation_id']??0,true);$aid=vp3_profile_handoff_id_pa3($input['chat_agent_id']??0,true);$live=vp3_profile_handoff_owner_pa3($pdo,$user,$cid,$aid);$owner=(int)$live['id'];
+    $retained=$input['retained_turn_ids']??[];if(!is_array($retained)||count($retained)>20)vp3_profile_handoff_error_pa3('HANDOFF_INVALID',422);
+    $retained=array_values(array_unique(array_map(static fn($id):int=>vp3_profile_handoff_id_pa3($id),$retained)));
     $out=['contract'=>VP3_PROFILE_HANDOFF_PA3,'availability'=>vp3_profile_handoff_availability_pa3($pdo,$owner),'reachable'=>$cid>0&&vp3_profile_handoff_reachable_pa3($pdo,$owner),'server_now_ms'=>vp3_profile_handoff_now_pa3(),'turns'=>[]];
     if($cid>0){
+        vp3_profile_response_followthrough_maintenance_v1($pdo,20,$owner);
         $q=$pdo->prepare("SELECT t.* FROM profile_agent_handoff_turns_pa3 t INNER JOIN profile_agent_conversations c ON c.id=t.conversation_id AND c.owner_user_id=t.owner_user_id WHERE t.owner_user_id=? AND (((t.state IN ('owner_requested','owner_claimed')) OR (t.chat_mode<>'agent' AND NOT EXISTS (SELECT 1 FROM profile_agent_handoff_conversations_pa3 chosen WHERE chosen.conversation_id=t.conversation_id AND chosen.owner_user_id=t.owner_user_id AND chosen.requested_mode='agent') AND t.state NOT IN ('replied','blocked','cancelled'))) OR EXISTS (SELECT 1 FROM profile_agent_handoff_deliveries_pa3 delivered INNER JOIN profile_agent_handoff_turns_pa3 original ON original.id=delivered.turn_id AND original.conversation_id=t.conversation_id AND original.owner_user_id=t.owner_user_id WHERE delivered.owner_user_id=t.owner_user_id AND delivered.chat_conversation_id=? AND delivered.chat_agent_id=?)) AND NOT EXISTS (SELECT 1 FROM profile_agent_handoff_turns_pa3 newer WHERE newer.conversation_id=t.conversation_id AND newer.owner_user_id=t.owner_user_id AND newer.id>t.id) ORDER BY t.id DESC LIMIT 20");$q->execute([$owner,$cid,$aid]);
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $turn){$card=vp3_profile_handoff_owner_card_pa3($pdo,$turn,$cid,$aid);$card['chat_conversation_id']=$cid;$card['chat_agent_id']=$aid;$card['chat_message_id']=0;$out['turns'][]=$card;}
+        $recent=$q->fetchAll(PDO::FETCH_ASSOC);$kept=[];
+        if($retained){$q=$pdo->prepare('SELECT t.* FROM profile_agent_handoff_turns_pa3 t WHERE t.owner_user_id=? AND t.id IN ('.implode(',',array_fill(0,count($retained),'?')).') AND EXISTS(SELECT 1 FROM profile_agent_handoff_deliveries_pa3 d WHERE d.turn_id=t.id AND d.owner_user_id=t.owner_user_id AND d.chat_conversation_id=? AND d.chat_agent_id=?) AND NOT EXISTS(SELECT 1 FROM profile_agent_handoff_turns_pa3 newer WHERE newer.owner_user_id=t.owner_user_id AND newer.conversation_id=t.conversation_id AND newer.id>t.id)');$q->execute(array_merge([$owner],$retained,[$cid,$aid]));$kept=$q->fetchAll(PDO::FETCH_ASSOC);}
+        $turns=[];foreach(array_merge(vp3_profile_response_followthrough_due_turns_v1($pdo,$owner),$kept,$recent) as $turn)$turns[(int)$turn['id']]=$turn;
+        foreach($turns as $turn){$card=vp3_profile_handoff_owner_card_pa3($pdo,$turn,$cid,$aid);$card['chat_conversation_id']=$cid;$card['chat_agent_id']=$aid;$card['chat_message_id']=0;$out['turns'][]=$card;}
     }
     vp3_profile_handoff_owner_pa3($pdo,$live,$cid,$aid);return $out;
 }
@@ -390,7 +411,9 @@ function vp3_profile_handoff_delivery_pa3(PDO $pdo,array $user,array $input): ar
             $deliveryId=bin2hex(random_bytes(16));$pdo->prepare('INSERT INTO profile_agent_handoff_deliveries_pa3(delivery_id,turn_id,owner_user_id,tab_id,chat_conversation_id,chat_agent_id,chat_message_id,turn_version,conversation_epoch,created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?)')->execute([$deliveryId,$turnId,$uid,$tab,$cid,$aid,$messageId,$revision,(int)$turn['conversation_epoch'],vp3_profile_handoff_now_pa3()]);
             $delivery=['delivery_id'=>$deliveryId,'chat_message_id'=>$messageId];
         }
-        vp3_profile_handoff_card_identity_pa3($pdo,$uid,$cid,(int)$delivery['chat_message_id'],$turnId,(int)$turn['conversation_id']);$card=vp3_profile_handoff_owner_card_pa3($pdo,$turn,$cid,$aid);$card+=['chat_conversation_id'=>$cid,'chat_agent_id'=>$aid,'chat_message_id'=>(int)$delivery['chat_message_id']];vp3_profile_handoff_owner_pa3($pdo,$live,$cid,$aid);
+        vp3_profile_handoff_card_identity_pa3($pdo,$uid,$cid,(int)$delivery['chat_message_id'],$turnId,(int)$turn['conversation_id']);
+        vp3_profile_response_followthrough_delivered_v1($pdo,$live,$turn,$delivery,$cid,$aid);
+        $card=vp3_profile_handoff_owner_card_pa3($pdo,$turn,$cid,$aid);$card+=['chat_conversation_id'=>$cid,'chat_agent_id'=>$aid,'chat_message_id'=>(int)$delivery['chat_message_id']];vp3_profile_handoff_owner_pa3($pdo,$live,$cid,$aid);
         if(function_exists('vp3_profile_projection_oblige_message_marker_pa4b'))vp3_profile_projection_oblige_message_marker_pa4b($pdo,$uid,(int)$turn['visitor_message_id'],['chat_conversation_id'=>$cid,'chat_agent_id'=>$aid,'chat_message_id'=>(int)$delivery['chat_message_id']]);
         vp3_profile_handoff_owner_pa3($pdo,$live,$cid,$aid);
         return ['contract'=>VP3_PROFILE_HANDOFF_PA3,'turn'=>$card,'delivery_id'=>(string)$delivery['delivery_id'],'chat_conversation_id'=>$cid,'chat_agent_id'=>$aid,'chat_message_id'=>(int)$delivery['chat_message_id'],'message_id'=>(int)$delivery['chat_message_id']];

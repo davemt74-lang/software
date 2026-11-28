@@ -103,7 +103,7 @@ if($attachmentUpload){
     if(!is_array($input)||($input['action']??null)!=='message')profile_agent_json(false,['error'=>'The attachment request is invalid.','code'=>'PROFILE_ATTACHMENT_INVALID'],422);
 }
 $action=$input['action']??'state';if(!is_string($action))profile_agent_json(false,['error'=>'Choose a Profile Agent action.','code'=>'VALIDATION_FAILED'],422);$action=trim($action);
-$ownerActions=['owner_state','save_profile','save_profile_media','save_profile_agent','save_profile_access','attention_action','conversation_messages','conversation_status','owner_reply','owner_attachment','owner_image','owner_knowledge_preview','owner_knowledge_save','doorbell_claim','doorbell_reply','doorbell_delegate','doorbell_resolve'];
+$ownerActions=['owner_state','save_profile','save_profile_media','save_profile_agent','save_profile_access','attention_action','conversation_messages','conversation_status','owner_reply','owner_attachment','owner_image','owner_knowledge_preview','owner_knowledge_save','owner_response_reminder','doorbell_claim','doorbell_reply','doorbell_delegate','doorbell_resolve'];
 $ownerReads=['owner_state','conversation_messages','owner_attachment','owner_image','owner_knowledge_preview'];
 // A URL, preload, HEAD request or cross-site navigation must never send an
 // owner reply or change Profile settings, attention or conversation status.
@@ -116,6 +116,10 @@ if(in_array($action,$ownerActions,true)){
     if(!$user||!has_permission('account.access',$user))profile_agent_json(false,['error'=>'Sign in to manage your Profile Agent.'],401);
     if(!personal_capability_has_v242('profile_agent.access',$user))profile_agent_json(false,['error'=>'Profile Agent access is unavailable for this account.'],403);
     $uid=(int)$user['id'];if($method==='POST')profile_agent_require_csrf($input);
+    if($action==='owner_response_reminder'){
+        require_once dirname(__DIR__).'/includes/profile-response-followthrough-v1.php';
+        profile_agent_json(true,vp3_profile_response_reminder_save_v1($pdo,$user,$input));
+    }
     if(in_array($action,['owner_knowledge_preview','owner_knowledge_save'],true)){
         require_once dirname(__DIR__).'/includes/profile-agent-knowledge-v1.php';
         if($action==='owner_knowledge_preview'){
