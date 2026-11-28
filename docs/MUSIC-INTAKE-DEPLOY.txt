@@ -1,6 +1,8 @@
 MUSIC INTAKE AND PROJECT RECOVERY
 
-Install the complete Cloud ZIP and run the existing Database Upgrade once.
+Install the complete Cloud ZIP and run the existing Database Upgrade.
+If its shared Specialist Management migration has more accounts to process,
+run it again until complete; see docs/SPECIALIST-MANAGEMENT-DEPLOY.txt.
 The upgrade adds intake sessions, project recovery sessions and per-operation
 receipts/indexes. Ordinary reads never install schema. Existing Music Workspace
 and Music Metadata upgrades remain required.
