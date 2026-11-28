@@ -1,0 +1,18 @@
+.vp3-music-session-panel{margin:14px 0;padding:16px;border:1px solid #d8e0e7;border-radius:14px;background:#fff;color:#17202c;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.vp3-music-session-panel *{box-sizing:border-box}
+.vp3-music-session-panel [hidden]{display:none!important}
+.vp3-music-session-summary,.vp3-music-session-status{font-size:.9rem;line-height:1.55;margin:0 0 12px;color:#465c74}
+.vp3-music-session-status{margin-top:12px}
+.vp3-music-session-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.vp3-music-session-panel button,.vp3-music-session-launch{min-height:44px;min-width:44px;max-width:100%;padding:9px 13px;border:1px solid #c6d2df;border-radius:9px;background:#fff;color:#24384e;font:inherit;font-size:.88rem;font-weight:600;line-height:1.3;cursor:pointer}
+.vp3-music-session-panel button:disabled{opacity:.5;cursor:default}
+.vp3-music-session-panel button:hover:not(:disabled),.vp3-music-session-launch:hover{background:#edf3fa;border-color:#8fa9c7}
+.vp3-music-session-panel button:focus-visible,.vp3-music-session-panel input:focus-visible,.vp3-music-session-launch:focus-visible{outline:3px solid #91b8ed;outline-offset:2px}
+.vp3-music-session-panel .vp3-music-session-primary{background:#265ca0;color:#fff;border-color:#265ca0}
+.vp3-music-session-panel .vp3-music-session-primary:hover:not(:disabled){background:#1e4b84;color:#fff}
+.vp3-music-session-save{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:16px 0}
+.vp3-music-session-save label{display:grid;gap:6px;flex:1 1 200px;min-width:0;font-size:.85rem;color:#465c74}
+.vp3-music-session-save input{width:100%;min-height:44px;padding:10px 12px;border:1px solid #c6d2df;border-radius:8px;background:#fff;color:#17202c;font:inherit}
+.vp3-music-session-content>.vp3-music-chat{padding:12px 0 0;border:0;border-radius:0;margin-bottom:0}
+.vp3-music-session-launch{margin-top:8px}
+@media(max-width:520px){.vp3-music-session-panel{padding:12px}.vp3-music-session-panel button{padding:9px 11px}.vp3-music-session-save>button{width:100%}}

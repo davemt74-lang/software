@@ -41,6 +41,7 @@ function vp3_tool_receipt_normalize_v1(mixed $value): ?array
         'music.library.read'=>['status','search'],
         'music.history.read'=>['list'],
         'music.preferences'=>['read','set'],
+        'music.sessions'=>['read','resume','end','save_playlist'],
         'music.playlists.manage'=>['create','add'],
         'photos.library.read'=>['status','search'],
         'media.assets.read'=>['search'],
@@ -94,7 +95,7 @@ function vp3_tool_receipt_normalize_v1(mixed $value): ?array
     foreach(['record_id','count'] as $key)if(!is_int($value[$key]??null)||$value[$key]<0)return null;
     if($reason==='active_request'&&($cap!=='images.generate'||$op!=='queue'||$status!=='blocked'||$value['record_id']!==0||$value['count']!==0))return null;
     // A read, clarification or failed operation can never be a successful mutation.
-    $write=$cap==='email.followups'||($cap==='music.preferences'&&$op==='set')||($cap==='music.playlists.manage'&&in_array($op,['create','add'],true))
+    $write=$cap==='email.followups'||($cap==='music.preferences'&&$op==='set')||($cap==='music.sessions'&&in_array($op,['end','save_playlist'],true))||($cap==='music.playlists.manage'&&in_array($op,['create','add'],true))
         ||($cap==='email.send'&&$op==='send')||($cap==='music.releases.create'&&$op==='create')||($cap==='tracky.perception.request'&&$op==='request')||($cap==='radar.gateway.manage'&&$op==='set_policy')||($cap==='images.generate'&&$op==='queue')||($cap==='participants.setup'&&$op==='confirm')||($cap==='tasks.lists'&&in_array($op,['add','create_list','create_task','confirm'],true))||($cap==='system_apps.manage'&&$op==='confirm')||($cap==='tasks.manage')||($cap==='workflows.manage')||(in_array($cap,['scheduling.manage','team_scheduling.manage'],true)&&$op!=='prepare')||($cap==='transcripts.highlight'&&in_array($op,['highlight','review_item','item_action'],true))||($cap==='transcripts.analyze'&&in_array($op,['run_analysis','run_research'],true))||($cap==='reminders.manage'&&in_array($op,['create','update','complete','snooze','dismiss','cancel','delete'],true))||($cap==='calendar.manage'&&in_array($op,['create','update','cancel'],true));
     if($status==='completed'&&(!$write||$reason!==''))return null;
     if(in_array($status,['read_complete','no_matches'],true)&&$reason!=='')return null;
@@ -149,6 +150,13 @@ function vp3_tool_last_receipt_v1(PDO $pdo,array $user,array $context): ?array
 
 function vp3_tool_diagnosis_v1(?array $last): string
 {
+    if(($last['receipt']['capability']??'')==='music.sessions'&&in_array($last['receipt']['status']??'',['completed','read_complete','no_matches'],true)){
+        return match($last['receipt']['operation']){
+            'save_playlist'=>($last['receipt']['status']==='completed'?'The listening session was saved as a private playlist.':'The saved session and private playlist state were refreshed; no second playlist was created.'),
+            'end'=>($last['receipt']['status']==='completed'?'The saved listening session was ended.':'The saved listening session state was refreshed; no new session was ended.'),
+            default=>'The saved listening session was checked. Select Resume to request playback; this read does not confirm that audio played.',
+        };
+    }
     if(($last['receipt']['capability']??'')==='music.playlists.manage'&&($last['receipt']['operation']??'')==='add'
         &&in_array($last['receipt']['status']??'',['completed','read_complete'],true))return
         (($last['receipt']['status']??'')==='completed'?'The selected song was added to the private playlist.':'The selected song is already in the private playlist; no duplicate was added.')

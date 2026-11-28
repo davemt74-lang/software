@@ -1,4 +1,4 @@
-name: Music Chat, History and Playlists
+name: Music Chat, History, Sessions and Playlists
 
 on:
   pull_request:
@@ -6,6 +6,12 @@ on:
       - 'includes/music-chat-*.php'
       - 'includes/music-history-*.php'
       - 'includes/music-preferences-*.php'
+      - 'includes/music-session-*.php'
+      - 'api/music-session-*.php'
+      - 'assets/js/music-session-*.js'
+      - 'assets/css/music-session-*.css'
+      - 'tests/music-session-*'
+      - 'tests/fixtures/music-session-*'
       - 'api/music-preferences-*.php'
       - 'assets/js/music-preferences-*.js'
       - 'assets/css/music-preferences-*.css'
@@ -26,6 +32,8 @@ on:
       - 'tests/fixtures/music-history-*'
       - 'includes/player-v76.php'
       - 'includes/music-listening-v1.php'
+      - 'assets/js/music-listening-v1.js'
+      - 'tests/music-listening-client-v1.mjs'
       - 'api/playback.php'
       - 'api/music-chat-*.php'
       - 'assets/js/music-chat-*.js'
@@ -52,6 +60,12 @@ on:
       - 'includes/music-chat-*.php'
       - 'includes/music-history-*.php'
       - 'includes/music-preferences-*.php'
+      - 'includes/music-session-*.php'
+      - 'api/music-session-*.php'
+      - 'assets/js/music-session-*.js'
+      - 'assets/css/music-session-*.css'
+      - 'tests/music-session-*'
+      - 'tests/fixtures/music-session-*'
       - 'api/music-preferences-*.php'
       - 'assets/js/music-preferences-*.js'
       - 'assets/css/music-preferences-*.css'
@@ -72,6 +86,8 @@ on:
       - 'tests/fixtures/music-history-*'
       - 'includes/player-v76.php'
       - 'includes/music-listening-v1.php'
+      - 'assets/js/music-listening-v1.js'
+      - 'tests/music-listening-client-v1.mjs'
       - 'api/playback.php'
       - 'api/music-chat-*.php'
       - 'assets/js/music-chat-*.js'
@@ -139,6 +155,7 @@ jobs:
       - name: Shared source controller and canonical voice transport
         run: |
           node tests/music-chat-controller-v1.mjs
+          node tests/music-listening-client-v1.mjs
           node tests/chat-fast-voice-v144.mjs
       - name: Native MySQL playlist transactions and request races
         env:
@@ -182,6 +199,23 @@ jobs:
           MUSIC_TEST_MYSQL_USER: root
           MUSIC_TEST_MYSQL_PASSWORD: music-test-only
         run: php tests/music-preferences-mysql-v1.php
+      - name: Durable exact sessions, current authority and independent request races
+        run: |
+          php tests/music-session-v1.php
+          php tests/music-session-chat-v1.php
+      - name: Actual session HTTP and typed voice recovery
+        run: |
+          node tests/music-session-api-v1.mjs
+          node tests/music-session-runtime-v1.mjs
+      - name: Native MySQL session transactions and request races
+        env:
+          MUSIC_SESSION_RESET_TEST_DB: "1"
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+        run: php tests/music-session-mysql-v1.php
+      - name: Session client checkpoints, quiet restoration and stale responses
+        run: node tests/music-session-client-v1.mjs
       - name: Preference client behavior and quiet restoration
         run: node tests/music-preferences-client-v1.mjs
       - name: Production JavaScript syntax
@@ -189,6 +223,7 @@ jobs:
           node --check assets/js/music-chat-v1.js
           node --check assets/js/music-history-v1.js
           node --check assets/js/music-preferences-v1.js
+          node --check assets/js/music-session-v1.js
           node --check chat.js
           node --check chat-youtube-v1.js
           node --check chat-voice.js
@@ -212,6 +247,8 @@ jobs:
           php tests/music-preferences-v1.php
           php tests/music-preferences-chat-v1.php
           php tests/music-preferences-specialist-v1.php
+          php tests/music-session-v1.php
+          php tests/music-session-chat-v1.php
 
   music-chat-browser:
     runs-on: ubuntu-latest
@@ -224,9 +261,11 @@ jobs:
       MUSIC_CHAT_BROWSER: ${{ matrix.browser }}
       MUSIC_HISTORY_BROWSER: ${{ matrix.browser }}
       MUSIC_PREFERENCES_BROWSER: ${{ matrix.browser }}
+      MUSIC_SESSION_BROWSER: ${{ matrix.browser }}
       MUSIC_CHAT_ARTIFACT_DIR: artifacts/music-chat-v1/${{ matrix.browser }}
       MUSIC_HISTORY_ARTIFACT_DIR: artifacts/music-history-v1/${{ matrix.browser }}
       MUSIC_PREFERENCES_ARTIFACT_DIR: artifacts/music-preferences-v1/${{ matrix.browser }}
+      MUSIC_SESSION_ARTIFACT_DIR: artifacts/music-session-v1/${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -247,6 +286,8 @@ jobs:
         run: node tests/music-history-browser-v1.mjs
       - name: Actual PHP and browser explicit taste, quiet review and deliberate skip
         run: node tests/music-preferences-browser-v1.mjs
+      - name: Actual PHP and browser saved sessions, explicit Resume and quiet reload
+        run: node tests/music-session-browser-v1.mjs
       - name: Publish screenshots and assertion evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -269,5 +310,13 @@ jobs:
         with:
           name: music-history-${{ matrix.browser }}
           path: artifacts/music-history-v1/${{ matrix.browser }}/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Publish session screenshots and assertion evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-session-${{ matrix.browser }}
+          path: artifacts/music-session-v1/${{ matrix.browser }}/
           if-no-files-found: warn
           retention-days: 14
