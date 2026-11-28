@@ -26,6 +26,7 @@ let screenshotCapture=null,mediaReference=null,commentaryCapture=null,recorder=n
 let thisCursor='',followingCursor='',thisBusy=false,followingBusy=false,activeView='now';
 let cognitiveBusy=false,cognitiveData=null,cognitiveTimer=null;
 let agentConversationId=0,agentWorkspaceAgentId=0,agentLastMessageId=0,agentPollTimer=null,agentBusy=false,agentConversations=[];
+let orbAgentCaptureV1=null,agentScopeEpochV1=0;
 let delegationBusy=false,delegationRunnerBusy=false,delegationPreviewData=null,delegationActiveData=null,delegationRecentData=[],delegationCheckpointData=null;
 let runtimeBusyV2200=false,runtimeRunnerBusyV2200=false,runtimeDataV2200=null,runtimeSkillsV2200=[],runtimeOpenedTabsV2200=[];
 let runtimeControlDataV2280=null,runtimeControlLastLoadV2280=0;
@@ -515,7 +516,7 @@ async function loadAgentConversationsV2160(){
   renderAgentConversationsV2160(payload);return payload;
 }
 async function loadAgentConversationV2160(id){
-  id=Math.max(0,Number(id||0));agentConversationId=id;
+  id=Math.max(0,Number(id||0));if(id!==agentConversationId){agentScopeEpochV1++;agentBusy=false;renderCaps();chrome.runtime.sendMessage({type:'orb_busy',busy:false}).catch(()=>{});}agentConversationId=id;window.VP3PageActionsV1?.scopeChanged();
   if(!id){renderAgentMessagesV2160([],false);ui.agentConversationSelect.value='';return;}
   const payload=await agentWorkspaceRequestV2160('load',{conversation_id:id});
   if(payload&&payload.agent){
@@ -547,7 +548,7 @@ async function refreshAgentWorkspaceV2160(){
 }
 async function sendAgentMessageV2160(){
   const message=String(ui.agentMessageInput.value||'').trim();if(!message||agentBusy)return;
-  agentBusy=true;renderCaps();
+  const scopeEpoch=agentScopeEpochV1;agentBusy=true;renderCaps();chrome.runtime.sendMessage({type:'orb_busy',busy:true}).catch(()=>{});
   const optimistic=agentMessageNodeV2160({id:0,role:'user',message:message,created_at:new Date().toISOString()});
   optimistic.dataset.pending='1';ui.agentMessages.append(optimistic);ui.agentEmpty.hidden=true;ui.agentMessages.scrollTop=ui.agentMessages.scrollHeight;
   ui.agentMessageInput.value='';
@@ -557,10 +558,11 @@ async function sendAgentMessageV2160(){
       project_knowledge_r6:window.VP3ProjectKnowledgeR6?.value(),
       knowledge_revision:window.VP3KnowledgeRevisionsR11?.value(message),
       message:message,
-      use_context:Boolean(ui.agentUsePageContext.checked&&capture&&capture.available),
-      capture:capture&&capture.available?capture:null
+      use_context:Boolean(ui.agentUsePageContext.checked&&(orbAgentCaptureV1||capture)?.available),
+      capture:orbAgentCaptureV1||(capture&&capture.available?capture:null)
     });
-    optimistic.remove();
+    if(scopeEpoch!==agentScopeEpochV1){optimistic.remove();return;}
+    optimistic.remove();orbAgentCaptureV1=null;
     window.VP3ProjectKnowledgeR6?.consume(payload.project_knowledge_r6);window.VP3KnowledgeRevisionsR11?.consume();
     agentConversationId=Number(payload&&payload.conversation_id||0);
     agentWorkspaceAgentId=Math.max(0,Number(payload&&payload.agent_id||agentWorkspaceAgentId||0));
@@ -572,8 +574,8 @@ async function sendAgentMessageV2160(){
     await loadAgentConversationsV2160();
     ui.agentConversationSelect.value=String(agentConversationId);
   }catch(e){
-    optimistic.remove();ui.agentMessageInput.value=message;await fail(e);
-  }finally{agentBusy=false;renderCaps();}
+    optimistic.remove();if(scopeEpoch===agentScopeEpochV1){ui.agentMessageInput.value=message;await fail(e);}
+  }finally{if(scopeEpoch===agentScopeEpochV1){agentBusy=false;renderCaps();chrome.runtime.sendMessage({type:'orb_busy',busy:false}).catch(()=>{});}}
 }
 function normalizeDomainV2220(value){return String(value||'').trim().toLowerCase().replace(/^www\./,'');}
 function runtimeMultiResetV2220(){
@@ -2425,6 +2427,7 @@ async function refreshState(){
     else if(c.has('agent.message')&&activeView==='execution')await loadExecutionV2180();
     else if(c.has('agent.message')&&activeView==='memory')await loadMemoryV2170();
   }
+  window.VP3PageActionsV1?.receive().catch(()=>{});
 }
 function clip(changed){if(!mediaReference)return;const d=Math.max(0,Number(mediaReference.metadata.duration_seconds||0));let s=Math.max(0,Number(ui.mediaStart.value||0)),e=Math.max(s,Number(ui.mediaEnd.value||s));if(d){s=Math.min(s,d);e=Math.min(e,d);}if(e-s>MAX_CLIP){if(changed==='start')s=Math.max(0,e-MAX_CLIP);else e=s+MAX_CLIP;}mediaReference.metadata.start_seconds=Number(s.toFixed(3));mediaReference.metadata.end_seconds=Number(e.toFixed(3));ui.mediaStart.value=s;ui.mediaEnd.value=e;ui.mediaClipHint.textContent='Clip '+sec(s)+'–'+sec(e)+' · '+(e-s).toFixed(1)+'s · source timestamps only · maximum 90s.';}
 async function record(){
@@ -2530,7 +2533,7 @@ ui.agentOpenFullBtn.onclick=()=>{
   msg('open_url',{url:absolute('/chat.php?'+params.toString())});
 };
 ui.agentSendBtn.onclick=()=>sendAgentMessageV2160().catch(fail);
-ui.agentMessageInput.oninput=renderCaps;
+ui.agentMessageInput.oninput=()=>{if(!ui.agentMessageInput.value.trim())orbAgentCaptureV1=null;renderCaps();};
 ui.agentMessageInput.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendAgentMessageV2160().catch(fail);}};
 ui.agentUsePageContext.onchange=()=>{ui.agentContextLabel.textContent=ui.agentUsePageContext.checked?(capture&&capture.available?'Temporary context: '+(capture.title||host(capture.source_url)||'current page'):'No current page context.'):'Page context disabled for this turn.';};
 ui.visibilitySelect.onchange=()=>{ui.visibilityTeamField.hidden=ui.visibilitySelect.value!=='team';renderCaps();};ui.visibilityTeamSelect.onchange=renderCaps;ui.destinationSelect.onchange=renderCaps;
@@ -2589,3 +2592,15 @@ function pageWatch(){clearInterval(pageTimer);let identity=(capture&&capture.sou
 window.addEventListener('focus',()=>{if(state&&state.connected)refreshState().catch(()=>{});});
 window.onbeforeunload=()=>{clearInterval(pageTimer);clearInterval(livePollTimer);clearInterval(liveHeartbeatTimer);clearInterval(cognitiveTimer);clearInterval(agentPollTimer);stream&&stream.getTracks().forEach(t=>t.stop());};
 refreshState().then(async()=>{await loadRuntimeControlV2280(true).catch(()=>{});await scanRuntimeContinuityV2260(true).catch(()=>{});await loadRuntimeIntelligenceV2270().catch(()=>{});pageWatch();}).catch(fail);
+
+// The on-page launcher uses this existing protected Agent workspace, not a second Chat.
+window.VP3PageAgentBridgeV1={
+ hasDraft:()=>!!ui.agentMessageInput.value.trim(),
+ scope:()=>({connected:!!state?.connected,agent_id:agentWorkspaceAgentId,conversation_id:agentConversationId,base_url:state?.base_url||'',busy:agentBusy}),
+ async open(){setView('agent');document.body.classList.add('orb-compact-v1');await refreshAgentWorkspaceV2160();},
+ async adoptChat(id){await loadAgentConversationsV2160();await loadAgentConversationV2160(id);},
+ draft(text,source){const before=ui.agentMessageInput.value.trim();const joined=before?before+'\n\n'+text:text;if(joined.length>6000)throw new Error('Your Chat draft is kept. Send or shorten it before adding this request.');ui.agentMessageInput.value=joined;orbAgentCaptureV1=structuredClone(source);ui.agentUsePageContext.checked=true;setView('agent');renderCaps();ui.agentMessageInput.focus();},
+ annotate(source,region){renderCapture(structuredClone(source));if(region){screenshotCapture=region;ui.screenshotImage.src=region.data_url;ui.screenshotMeta.textContent=region.metadata.width+' × '+region.metadata.height+' px';ui.screenshotPreview.hidden=false;setView('this_page');document.body.classList.remove('orb-compact-v1');ui.shareNote.focus();renderCaps();}else{setView('agent');window.VP3_OPEN_CAPTURE_R4?.();}},
+ clear(){if(orbAgentCaptureV1){orbAgentCaptureV1=null;ui.agentUsePageContext.checked=false;ui.agentContextLabel.textContent='Selected page context cleared.';}},
+ clearPrivateScope(){agentScopeEpochV1++;orbAgentCaptureV1=null;agentConversationId=0;agentWorkspaceAgentId=0;agentBusy=false;ui.agentMessageInput.value='';renderAgentMessagesV2160([],false);renderCaps();}
+};

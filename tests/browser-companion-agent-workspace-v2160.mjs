@@ -74,7 +74,7 @@ must(!runtime.includes('chat_v236_'),'shared runtime must not depend on web-endp
 // Page context stays bounded, server-revalidated and non-persistent.
 must(background.includes("function browserAgentContextV2160(capture)"),'Browser Agent page-context adapter missing');
 must(background.includes("const page = browserContextPayload(capture);"),'Browser Agent context must reuse v21.30 bounded payload');
-must(panel.includes("use_context:Boolean(ui.agentUsePageContext.checked&&capture&&capture.available)"),'per-turn page context toggle missing');
+must(panel.includes("use_context:Boolean(ui.agentUsePageContext.checked&&(orbAgentCaptureV1||capture)?.available)"),'per-turn page context toggle missing');
 must(runtime.includes("vp3_browser_context_validate_v2130"),'shared runtime must server-revalidate Browser page context');
 must(runtime.includes("vp3_browser_context_relationships_v2130($pdo,$user,$browserContext)"),'shared runtime must reauthorize page relationships');
 must(runtime.includes("unset($persistedAgentContext['browser_context']);"),'full Browser context must not persist into Agent message metadata');

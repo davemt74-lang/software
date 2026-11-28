@@ -1,0 +1,69 @@
+name: Browser Agent Page Actions
+on:
+  pull_request:
+    paths: [browser-companion/**, api/extension-page-capture-v1.php, includes/browser-page-capture-v1.php, includes/ai-settings.php, includes/agent-tool-json-v1.php, includes/agent-connections-v1.php, tests/browser-page-*, tests/browser-orb-*, .github/workflows/browser-page-actions-v1.yml]
+  push:
+    branches: [main]
+    paths: [browser-companion/**, api/extension-page-capture-v1.php, includes/browser-page-capture-v1.php, includes/ai-settings.php, includes/agent-tool-json-v1.php, includes/agent-connections-v1.php, tests/browser-page-*, tests/browser-orb-*, .github/workflows/browser-page-actions-v1.yml]
+permissions:
+  contents: read
+concurrency:
+  group: browser-page-actions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: browser-fixture-only
+          MYSQL_DATABASE: browser_page_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -pbrowser-fixture-only"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, pcntl, posix, curl
+          coverage: none
+      - name: Native records, authority, paid response recovery and competing saves
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=browser_page_ci;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: browser-fixture-only
+        run: |
+          php tests/browser-page-capture-v1.php
+          php tests/browser-page-capture-provider-v1.php
+      - name: Actual HTTP controller and Chrome worker boundaries
+        run: |
+          node tests/browser-page-capture-api-v1.mjs
+          node tests/browser-orb-worker-v1.mjs
+      - name: Retained Gmail selected-area provider contracts
+        run: php tests/gmail-email-capture-provider-v1.php
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Actual orb and canonical Chat review workflows
+        env:
+          VP3_ORB_SCREENSHOTS: browser-orb-review
+        run: node tests/browser-orb-browser-v1.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-orb-review
+          path: browser-orb-review/
