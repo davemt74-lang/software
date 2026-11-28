@@ -2,7 +2,6 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/music-listening-totals-v1.php';
-require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/music-performance-report-destination-v1.php';
 
 const VP3_MUSIC_PERFORMANCE_PROTOCOL_V1='vp3_music_performance_v1';
@@ -78,6 +77,9 @@ function vp3_music_performance_scope_v1(PDO $pdo,array $user,int $agentId,int $c
         if(!$q->fetchColumn())throw new RuntimeException('Account access changed.',403);
         if($agentId>0){$q=$pdo->prepare('SELECT id FROM user_agents WHERE id=? AND owner_user_id=? AND is_active=1'.vp3_music_performance_lock_v1($pdo));$q->execute([$agentId,(int)$user['id']]);if(!$q->fetchColumn())throw new RuntimeException('Agent access changed.',403);}
     }
+    // Capability discovery and schema installation do not enter a Chat. Load
+    // its boundary only when an actual performance operation needs that scope.
+    require_once __DIR__.'/agent-chat-boundary-v380.php';
     require_once __DIR__.'/agent-capability-chat-v1.php';
     try{$agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$agentId);$principal=vp3_agent_chat_principal_v380($user,$agent);
         $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$conversationId],null);}
