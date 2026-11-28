@@ -122,7 +122,8 @@ function media_research_fixture_run_v1(PDO $pdo,array $scope,array $interest,str
             return json_encode(['findings'=>[['source'=>$input['sources'][0]['source'],'quote'=>$quote]]],JSON_THROW_ON_ERROR);
         },
     ];
-    $done=vp3_initiative_execute_v1($pdo,$user,$claim,static fn():string=>'{}',$transport,allowDelivery:false);
+    // Public synthesis uses the leased model argument, not the transport bag.
+    $done=vp3_initiative_execute_v1($pdo,$user,$claim,$transport['model'],$transport,allowDelivery:false);
     if(empty($done['ok']))throw new RuntimeException('Research fixture worker failed: '.json_encode($done));
     $q=$pdo->prepare('SELECT id,result_json FROM agent_workflow_actions WHERE run_id=? AND sequence_no=1');$q->execute([$run]);$action=$q->fetch(PDO::FETCH_ASSOC);
     $result=json_decode($action['result_json'],true,512,JSON_THROW_ON_ERROR);$message=0;

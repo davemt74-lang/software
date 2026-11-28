@@ -11,7 +11,7 @@ assert.ok(['chromium','webkit'].includes(engine));
 const artifacts=path.resolve(process.env.MEDIA_RESEARCH_ARTIFACT_DIR||'test-results/media-research-'+engine);
 await fs.mkdir(artifacts,{recursive:true});
 const fixture=await startMediaResearchFixture();
-const errors=[],captures=[],contexts=[],requests=[];
+const errors=[],captures=[],contexts=[],requests=[],clearances=[];
 let browser,checks=0;
 const check=(value,label)=>{assert.ok(value,label);checks++;};
 const equal=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
@@ -37,6 +37,31 @@ async function pageFor(viewport={width:1280,height:900},suffix=''){
     &&!window.STONEFELLOW_CHAT_CONTINUITY?.isRestoring?.()&&window.STONEFELLOW_CHAT_CONTINUITY?.conversationId?.()===14);
   return page;
 }
+async function visibleBrief(page,research){
+  const heading=reader(page).getByRole('heading',{level:3,name:research.title,exact:true});
+  await heading.scrollIntoViewIfNeeded();
+  check(await heading.isVisible(),'The selected canonical subject is visible in the reader heading.');
+  equal(await reader(page).locator('time').getAttribute('datetime'),research.checked_at,
+    'The reader displays the exact canonical evidence check time.');
+  equal(research.brief?.version,1,'The selected result has the canonical version1 structured brief.');
+  const findings=research.brief.sections.flatMap(section=>section.findings);
+  check(findings.length>0,'The real worker fixture produced at least one validated canonical finding.');
+  for(const section of research.brief.sections){
+    const block=reader(page).locator('[data-research-section="'+section.key+'"]');
+    equal(await block.getByRole('heading',{level:4}).textContent(),section.title,'The canonical brief section heading is displayed.');
+    const quotes=block.locator('blockquote');
+    equal(await quotes.count(),section.findings.length,'Every canonical finding has exactly one rendered quotation in its section.');
+    for(const [index,finding] of section.findings.entries()){
+      const quote=quotes.nth(index),source=research.sources.find(item=>item.source===finding.source);
+      check(source&&source.coverage==='page_excerpt','A displayed finding is bound to a checked canonical page source.');
+      await quote.scrollIntoViewIfNeeded();
+      check(await quote.isVisible(),'The exact canonical quotation and its attribution are visible.');
+      equal(await quote.locator('p').textContent(),finding.quote,'The quotation exactly matches the canonical finding.');
+      equal(await quote.locator('a').getAttribute('href'),source.url,'The quotation links to its exact canonical source URL.');
+      equal(await quote.locator('a').textContent(),source.title+' · Page excerpt','The quotation displays the canonical source title and coverage.');
+    }
+  }
+}
 async function capture(page,name,anchor){
   if(anchor){
     await anchor.scrollIntoViewIfNeeded();
@@ -46,11 +71,21 @@ async function capture(page,name,anchor){
       const top=Math.max(0,header?.bottom||0)+8,bottom=Math.min(innerHeight,composer?.top||innerHeight)-8;
       return box.bottom>bottom?box.bottom-bottom:box.top<top?box.top-top:0;
     });
-    if(delta)await page.locator('#chatThread').evaluate((element,amount)=>{element.scrollTop+=amount;},delta);
-    const hit=await anchor.evaluate(element=>{
-      const box=element.getBoundingClientRect(),x=box.left+box.width/2,y=box.top+box.height/2,hit=document.elementFromPoint(x,y);
-      return box.width>0&&box.height>0&&x>=0&&x<innerWidth&&y>=0&&y<innerHeight&&(hit===element||element.contains(hit));
-    });check(hit,name+' has a visible, unobstructed control');
+    if(delta)await page.locator('#chatThread').evaluate((element,amount)=>{element.scrollBy({top:amount,behavior:'instant'});},delta);
+    const clearance=await anchor.evaluate(element=>{
+      const header=document.querySelector('.chat-topbar')?.getBoundingClientRect(),composer=document.querySelector('#chatComposerShell')?.getBoundingClientRect();
+      const top=Math.max(0,header?.bottom||0)+8,bottom=Math.min(innerHeight,composer?.top||innerHeight)-8;
+      const nested=[...element.querySelectorAll('button,a,input,textarea')].filter(item=>item.getBoundingClientRect().height>0);
+      const controls=(nested.length?nested:[element]).map(control=>{
+        const box=control.getBoundingClientRect(),cx=box.left+box.width/2,cy=box.top+box.height/2;
+        const points=[[cx,box.top+2],[box.left+2,cy],[cx,cy],[box.right-2,cy],[cx,box.bottom-2]];
+        const clear=box.width>4&&box.height>4&&box.top>=top-1&&box.bottom<=bottom+1&&box.left>=0&&box.right<=innerWidth
+          &&points.every(([x,y])=>{const hit=document.elementFromPoint(x,y);return hit===control||control.contains(hit);});
+        return {label:control.textContent.trim(),top:box.top,bottom:box.bottom,left:box.left,right:box.right,clear};
+      });return {top,bottom,controls};
+    });
+    clearances.push({name,...clearance});
+    check(clearance.controls.every(control=>control.clear),name+' controls are fully visible and unobstructed by the real header/composer: '+JSON.stringify(clearance));
   }
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' fits the viewport without horizontal scrolling');
   const file=path.join(artifacts,name+'.png');await page.screenshot({path:file,fullPage:false});captures.push(file);
@@ -72,16 +107,17 @@ try{
   const ready=await result(readyRead);equal(ready.research.reference,fixture.seed.pending.reference);
   await settled(page);await reader(page).getByText('Ready · private result · From this Chat',{exact:true}).waitFor();
   equal(ready.research.origin.message_id,null,'A ready result works without a delivered Chat message.');
-  check((await reader(page).locator('[data-research-body]').textContent()).includes('wood fired oven temperature'));
-  equal(ready.research.brief.version,1);
+  equal(ready.research.title,'wood fired oven temperature','Open result resolves the selected pending report subject.');
+  await visibleBrief(page,ready.research);
   check((await reader(page).locator('[data-research-section="topic"]').textContent()).includes('Page excerpt checked'),
     'The reader distinguishes checked page excerpts from search leads in the canonical structured brief.');
-  equal(await reader(page).locator('.vp3-media-research-sources a').count(),2);
+  equal(await reader(page).locator('.vp3-media-research-sources a').count(),ready.research.sources.length,
+    'The Sources list retains every canonical source alongside the structured findings.');
   for(const link of await reader(page).locator('.vp3-media-research-sources a').all()){
     check((await link.getAttribute('href')).startsWith('https://research.example/'));
     check((await link.getAttribute('rel')).includes('noopener'));
   }
-  await capture(page,'desktop-private-ready',reader(page).locator('[data-research-save]'));
+  await capture(page,'desktop-private-ready',reader(page).locator('.vp3-media-research-actions'));
   const beforeSave=await count('agent_reminders_v1'),workflowCount=await count('agent_workflow_runs');
   const saveWaiting=changed(page,'save');await reader(page).getByRole('button',{name:'Save for later',exact:true}).click();
   const saved=await result(saveWaiting);await settled(page);
@@ -138,22 +174,26 @@ try{
   const directOpen=changed(page,'read');await directCard.getByRole('button',{name:'Open result',exact:true}).click();const direct=await result(directOpen);await settled(page);
   equal(direct.research.reference,{kind:'chat',message_id:typedData.assistant_message_id});
   equal(direct.research.sources.map(source=>source.coverage),['page_excerpt','page_excerpt']);
+  await visibleBrief(page,direct.research);
 
   const phone=await pageFor({width:390,height:844},'&media_research_run='+fixture.seed.private.run_id);
   await reader(phone).waitFor({state:'visible'});await settled(phone);
   check((await reader(phone).textContent()).includes('wood fired oven temperature'),'An exact report URL opens after initial Chat restoration.');
   check(!new URL(phone.url()).searchParams.has('media_research_run'),'The one-use report route is consumed.');
-  await capture(phone,'mobile390-reader',reader(phone).locator('[data-research-save]'));
+  await capture(phone,'mobile390-reader',reader(phone).locator('.vp3-media-research-actions'));
   const narrow=await pageFor({width:320,height:720});await library(narrow,'saved');
   equal(await rows(narrow).count(),2);await capture(narrow,'mobile320-library',rows(narrow).first().getByRole('button',{name:'Open result'}));
-  const narrowRead=changed(narrow,'read');await rows(narrow).first().getByRole('button',{name:'Open result'}).click();await result(narrowRead);await settled(narrow);
+  const narrowRead=changed(narrow,'read');await rows(narrow).first().getByRole('button',{name:'Open result'}).click();
+  const narrowResult=await result(narrowRead);await settled(narrow);
+  await visibleBrief(narrow,narrowResult.research);
+  await capture(narrow,'mobile320-reader',reader(narrow).locator('.vp3-media-research-actions'));
   await fixture.control("UPDATE settings SET setting_value='0' WHERE setting_key='youtube_topic_research_owner_1'");
   const refresh=changed(narrow,'read');await panel(narrow).getByRole('button',{name:'Refresh',exact:true}).click();await result(refresh,403);await settled(narrow);
   equal(await reader(narrow).textContent(),'','Revoked results clear body and sources before showing recovery.');
   check(!(await panel(narrow).textContent()).includes('wood fired oven temperature'));
   await capture(narrow,'mobile320-unavailable',panel(narrow).getByRole('button',{name:'Refresh',exact:true}));
   equal(errors,[],'The shipped browser controllers produce no JavaScript errors.');
-  await fs.writeFile(path.join(artifacts,'evidence.json'),JSON.stringify({engine,checks,captures:captures.map(file=>path.basename(file)),
+  await fs.writeFile(path.join(artifacts,'evidence.json'),JSON.stringify({engine,checks,captures:captures.map(file=>path.basename(file)),clearances,
     real_http:true,provider_transport:'controlled fixtures',physical_device:false},null,2));
   console.log('MEDIA_RESEARCH_BROWSER_V1=PASS '+engine+' ('+checks+' checks; '+captures.length+' screenshots; real HTTP)');
 }catch(error){
