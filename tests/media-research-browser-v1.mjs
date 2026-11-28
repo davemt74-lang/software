@@ -11,7 +11,7 @@ assert.ok(['chromium','webkit'].includes(engine));
 const artifacts=path.resolve(process.env.MEDIA_RESEARCH_ARTIFACT_DIR||'test-results/media-research-'+engine);
 await fs.mkdir(artifacts,{recursive:true});
 const fixture=await startMediaResearchFixture();
-const errors=[],captures=[],contexts=[],requests=[],clearances=[];
+const errors=[],captures=[],contexts=[],requests=[],clearances=[],contrasts=[];
 let browser,checks=0;
 const check=(value,label)=>{assert.ok(value,label);checks++;};
 const equal=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
@@ -61,6 +61,43 @@ async function visibleBrief(page,research){
       equal(await quote.locator('a').textContent(),source.title+' · Page excerpt','The quotation displays the canonical source title and coverage.');
     }
   }
+}
+async function selectedTabContrast(page,view){
+  const button=panel(page).locator('[data-research-view="'+view+'"]');
+  const search=panel(page).locator('[data-research-search]');
+  equal(await button.getAttribute('aria-pressed'),'true',view+' is selected before checking its text contrast.');
+  const measure=async state=>{
+    const style=await button.evaluate(async element=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const css=getComputedStyle(element);
+      let opacity=1;for(let node=element;node;node=node.parentElement)opacity*=Number(getComputedStyle(node).opacity);
+      return {color:css.color,backgroundColor:css.backgroundColor,backgroundImage:css.backgroundImage,opacity,
+        hover:element.matches(':hover'),focus:element.matches(':focus'),focusVisible:element.matches(':focus-visible'),
+        outlineStyle:css.outlineStyle,outlineWidth:css.outlineWidth};
+    });
+    equal([style.hover,style.focus],[state==='hovered',state==='focused'],view+' has the actual '+state+' interaction state.');
+    const rgb=value=>/^rgba?\(/.test(value)?value.match(/[\d.]+/g).map(Number):[];
+    const foreground=rgb(style.color),background=rgb(style.backgroundColor);
+    const luminance=channels=>channels.slice(0,3).map(value=>{
+      const channel=value/255;return channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4;
+    }).reduce((total,value,index)=>total+value*[.2126,.7152,.0722][index],0);
+    // These controls have opaque, solid backgrounds. Reject an unsupported
+    // rendered surface instead of claiming a ratio for an unseen backdrop.
+    const measurable=foreground.length>=3&&background.length>=3&&(foreground[3]??1)===1&&(background[3]??1)===1
+      &&style.opacity===1&&style.backgroundImage==='none';
+    const first=luminance(foreground),second=luminance(background);
+    const ratio=measurable?(Math.max(first,second)+.05)/(Math.min(first,second)+.05):null;
+    const evidence={view,state,...style,ratio};contrasts.push(evidence);
+    check(measurable&&ratio>=4.5,view+' selected '+state+' text has at least 4.5:1 computed contrast: '+JSON.stringify(evidence));
+    if(state==='focused')check(style.focusVisible&&style.outlineStyle!=='none'&&parseFloat(style.outlineWidth)>0,
+      view+' selected tab retains a visible outline after real keyboard navigation.');
+  };
+  await search.click();await page.mouse.move(0,0);await measure('normal');
+  // The search field follows the two view controls in the real page tab order.
+  // Navigate with the keyboard so :focus-visible is exercised in both engines.
+  for(let i=0;i<3&&!await button.evaluate(element=>element===document.activeElement);i++)await page.keyboard.press('Shift+Tab');
+  await measure('focused');
+  await search.click();await page.mouse.move(0,0);await button.hover();await measure('hovered');
 }
 async function capture(page,name,anchor){
   if(anchor){
@@ -124,6 +161,7 @@ try{
   equal(saved.research.saved.saved,true);equal(await count('agent_reminders_v1'),beforeSave);
   equal(await count('agent_workflow_runs'),workflowCount,'Bookmarking does not schedule research.');
   await library(page,'saved');equal(await rows(page).count(),1);
+  await selectedTabContrast(page,'saved');
   await capture(page,'desktop-saved-library',rows(page).first().getByRole('button',{name:'Open result'}));
   const reopen=changed(page,'read');await rows(page).first().getByRole('button',{name:'Open result'}).click();await result(reopen);await settled(page);
   await reader(page).getByRole('button',{name:'Remind me',exact:true}).click();
@@ -156,6 +194,7 @@ try{
 
   await fixture.helper('more',{title:'public garden planning',count:21});
   await library(page);equal(await rows(page).count(),10);check(await panel(page).getByRole('button',{name:'Next',exact:true}).isEnabled());
+  await selectedTabContrast(page,'recent');
   const next=changed(page,'list');await panel(page).getByRole('button',{name:'Next',exact:true}).click();await result(next);await settled(page);
   check(await rows(page).count()>0);check(await panel(page).getByRole('button',{name:'Previous',exact:true}).isEnabled());
   await panel(page).locator('[data-research-search]').fill('public garden');
@@ -193,7 +232,7 @@ try{
   check(!(await panel(narrow).textContent()).includes('wood fired oven temperature'));
   await capture(narrow,'mobile320-unavailable',panel(narrow).getByRole('button',{name:'Refresh',exact:true}));
   equal(errors,[],'The shipped browser controllers produce no JavaScript errors.');
-  await fs.writeFile(path.join(artifacts,'evidence.json'),JSON.stringify({engine,checks,captures:captures.map(file=>path.basename(file)),clearances,
+  await fs.writeFile(path.join(artifacts,'evidence.json'),JSON.stringify({engine,checks,captures:captures.map(file=>path.basename(file)),clearances,contrasts,
     real_http:true,provider_transport:'controlled fixtures',physical_device:false},null,2));
   console.log('MEDIA_RESEARCH_BROWSER_V1=PASS '+engine+' ('+checks+' checks; '+captures.length+' screenshots; real HTTP)');
 }catch(error){

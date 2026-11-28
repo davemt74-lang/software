@@ -42,6 +42,7 @@
 .vp3-media-research button:hover:not(:disabled), .vp3-media-research-launch:hover,
 .vp3-media-research-actions button:hover:not(:disabled) { background: #eef4fb; border-color: #6682a5; }
 .vp3-media-research button[aria-pressed="true"] { color: #fff; background: #234a74; border-color: #234a74; }
+.vp3-media-research button[aria-pressed="true"]:hover:not(:disabled) { background: #1b3e64; border-color: #1b3e64; }
 .vp3-media-research button:disabled { opacity: .6; cursor: default; }
 .vp3-media-research button:focus-visible, .vp3-media-research input:focus-visible,
 .vp3-media-research a:focus-visible, .vp3-media-research-launch:focus-visible,
