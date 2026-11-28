@@ -157,6 +157,7 @@ try {
     const cancel=await nativeStart('region');await nativeHome.locator('#vp3-region-capture-overlay').waitFor();await nativeHome.keyboard.press('Escape');
     await cancel.preview.locator('#localScreenshotStatus').filter({hasText:'cancelled'}).waitFor();
     console.log('PASS: shipping popup and stable ID in two folders; real Chrome visible/entire/nested/region capture; exact PNG download; region cancellation (temporary test-only capture grant).');
+    async function waitPending(test){for(let i=0;i<150;i++){const p=await nativeMenu.evaluate(async()=>(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1);if(test(p))return p;await new Promise(r=>setTimeout(r,50));}throw Error('Native selected-page handoff did not reach the expected state.');}
     await nativeHome.goto(base+'/homeserver');await nativeHome.bringToFront();
     await nativeMenu.evaluate(async site=>{await chrome.storage.local.set({base_url:site,device_token:'a'.repeat(64)});const r=await chrome.runtime.sendMessage({type:'orb_configure',preferences:{site}});if(!r.ok)throw Error(r.error);},base);
     await nativeHome.locator('#vp3-on-page-agent').waitFor();
@@ -165,17 +166,15 @@ try {
     assert.equal(privateResponse.ok,false,'Real content scripts cannot read protected account state');
     await nativeHome.evaluate(()=>{const range=document.createRange();range.selectNodeContents(document.body.firstElementChild);getSelection().removeAllRanges();getSelection().addRange(range);});await nativeHome.keyboard.press('Shift');
     await nativeHome.getByRole('menuitem',{name:'Research this',exact:true}).click();
-    await nativeMenu.waitForFunction(async()=>!!(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1);
-    const pending=await nativeMenu.evaluate(async()=>(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1);
+    const pending=await waitPending(p=>p?.action==='research');
     assert.equal(pending.action,'research');assert.equal(pending.capture.source_url,base+'/homeserver');assert.equal(pending.capture.selected_text,'Top');assert.ok(pending.document_id);
     const persisted=await nativeMenu.evaluate(()=>chrome.storage.local.get(null));assert.ok(!JSON.stringify(persisted).includes('selected_text'),'Selections are session-only');
     await nativeHome.bringToFront();await nativeHome.getByRole('button',{name:'Open VP3 Agent actions'}).click();await nativeHome.getByRole('menuitem',{name:'Capture area',exact:true}).click();
     await nativeHome.locator('#vp3-region-capture-overlay').waitFor();await nativeHome.mouse.move(30,40);await nativeHome.mouse.down();await nativeHome.mouse.move(130,120);await nativeHome.mouse.up();
-    await nativeMenu.waitForFunction(async()=>!!(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1?.region);
-    const regionPending=await nativeMenu.evaluate(async()=>(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1);
+    const regionPending=await waitPending(p=>p?.action==='explain'&&!!p.region&&p.request_id!==pending.request_id);
     assert.equal(regionPending.action,'explain');assert.equal(regionPending.capture.selected_text,'');assert.equal(regionPending.region.metadata.width,100);assert.equal(regionPending.region.metadata.height,80);assert.match(regionPending.region.data_url,/^data:image\/jpeg;base64,/);assert.equal(regionPending.document_id,pending.document_id);
     await nativeHome.reload();await nativeHome.locator('#vp3-on-page-agent').waitFor();
-    await nativeMenu.waitForFunction(async()=>!(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1);
+    await waitPending(p=>!p);
     await nativeHome.getByRole('button',{name:'Open VP3 Agent actions'}).click();await nativeHome.getByRole('menuitem',{name:'Hide on this site',exact:true}).click();await nativeHome.locator('#vp3-on-page-agent').waitFor({state:'detached'});
     await nativeHome.reload();await nativeHome.waitForTimeout(250);assert.equal(await nativeHome.locator('#vp3-on-page-agent').count(),0);
     await nativeMenu.evaluate(async site=>{const r=await chrome.runtime.sendMessage({type:'orb_configure',preferences:{site}});if(!r.ok)throw Error(r.error);},base);await nativeHome.locator('#vp3-on-page-agent').waitFor();
