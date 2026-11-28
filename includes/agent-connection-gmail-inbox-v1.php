@@ -5,6 +5,7 @@ require_once __DIR__.'/agent-connection-gmail-inbox-settings-v1.php';
 require_once __DIR__.'/agent-connection-gmail-inbox-notice-v1.php';
 require_once __DIR__.'/agent-email-matters-v1.php';
 require_once __DIR__.'/agent-commerce-recovery-pa2.php';
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
 
 function agent_connection_gmail_inbox_receipts_install_v1(PDO $pdo): void
 {
@@ -188,6 +189,10 @@ function agent_connection_gmail_inbox_key_v1(array $policy, string $value): stri
 /** A stale worker stops making provider calls as soon as it observes a revoked claim. */
 function agent_connection_gmail_inbox_claim_current_v1(PDO $pdo, array $policy, string $claim, bool $github=false): bool
 {
+    try{
+        vp3_specialist_runtime_assert_v1($pdo,['id'=>$policy['owner_user_id']],'gmail',
+            ($policy['_specialist_background']??true)!==false,$policy['_specialist_management']??null);
+    }catch(Vp3SpecialistUnavailableV1){return false;}
     $table = $github ? 'agent_connection_gmail_github_v1' : 'agent_connection_gmail_inbox_v1';
     $query = $pdo->prepare("SELECT 1 FROM {$table} p
         INNER JOIN agent_connections_v1 c ON c.id=p.connection_id AND c.owner_user_id=p.owner_user_id
@@ -425,10 +430,14 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
 {
     if (!agent_commerce_sqlite_pa2($pdo)) $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     return agent_commerce_atomic_pa2($pdo,static function() use ($pdo,$policy,$claim,$scan): bool {
+        vp3_specialist_runtime_assert_v1($pdo,['id'=>$policy['owner_user_id']],'gmail',
+            ($policy['_specialist_background']??true)!==false,$policy['_specialist_management']??null);
         $owner = (int)$policy['owner_user_id'];
         $user = agent_connection_gmail_inbox_user_v1($pdo,$owner,true);
         $connection = agent_connections_find_v1($pdo,$owner,(int)$policy['connection_id'],!agent_commerce_sqlite_pa2($pdo));
         $live = agent_connection_gmail_inbox_policy_v1($pdo,$owner,true);
+        $live['_specialist_background']=($policy['_specialist_background']??true)!==false;
+        if(isset($policy['_specialist_management']))$live['_specialist_management']=$policy['_specialist_management'];
         $now = agent_commerce_time_pa2();
         if (!$live || empty($live['enabled']) || (int)$live['connection_id'] !== (int)$policy['connection_id']
             || !hash_equals((string)$live['authorization_key'],(string)$policy['authorization_key'])
@@ -541,9 +550,13 @@ function agent_connection_gmail_inbox_finish_v1(PDO $pdo, array $policy, string 
 }
 
 /** Process one exact due checkpoint outside inbox state locks. Null means the claim changed. */
-function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?callable $http=null): ?bool
+function agent_connection_gmail_inbox_run_due_v1(PDO $pdo, array $policy, ?callable $http=null, bool $background=true): ?bool
 {
     if ($pdo->inTransaction()) return null;
+    try{$specialistState=vp3_specialist_runtime_assert_v1($pdo,['id'=>$policy['owner_user_id']],'gmail',$background);}
+    catch(Vp3SpecialistUnavailableV1){return null;}
+    $policy['_specialist_management']=vp3_specialist_runtime_stamp_v1($specialistState);
+    $policy['_specialist_background']=$background;
     $now = agent_commerce_time_pa2();
     $claim = bin2hex(random_bytes(16));
     $reserve = $pdo->prepare("UPDATE agent_connection_gmail_inbox_v1 SET claim_key=?,next_check_at=?
@@ -620,6 +633,7 @@ function agent_connection_gmail_inbox_content_unseeded_v1(PDO $pdo,array $policy
 function agent_connection_gmail_inbox_analyze_recent_v1(PDO $pdo,array $user,int $agentId,int $conversationId,
     ?callable $http=null,?callable $model=null,?string $unseededRevision=null): void
 {
+    vp3_specialist_runtime_assert_v1($pdo,$user,'gmail');
     if ($pdo->inTransaction()) throw new LogicException('Inbox analysis cannot start inside a transaction.');
     require_once __DIR__.'/agent-connection-gmail-inbox-chat-delivery-v1.php';
     $scheduled = agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$user,$agentId,$conversationId,$unseededRevision): ?array {
@@ -666,8 +680,8 @@ function agent_connection_gmail_inbox_analyze_recent_v1(PDO $pdo,array $user,int
     });
     if ($scheduled === null) return;
     [$policy,$runScan] = $scheduled;
-    if ($runScan) agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http);
-    agent_email_running_report_sweep_v1($pdo,$http,$model,(int)$policy['owner_user_id'],$policy['revision']);
+    if ($runScan) agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http,false);
+    agent_email_running_report_sweep_v1($pdo,$http,$model,(int)$policy['owner_user_id'],$policy['revision'],false);
 }
 
 /** Find due reviews on the Cloud worker. */

@@ -84,13 +84,14 @@ function agent_email_followthrough_prepare_v1(PDO $pdo,array $row,array $watch,a
     }
     $attempt=bin2hex(random_bytes(16));$claimed=false;$dispatched=false;
     try{
+        $specialistRuntime=vp3_specialist_native_job_v1($pdo,$scope['user'],'gmail',true,'gmail-followthrough',$row['id'].':'.$row['source_revision']);
         $source=agent_email_followthrough_source_v1($pdo,$row,$watch,$http,true);
         $request=$pdo->prepare("SELECT message FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'");
         $request->execute([(int)$row['user_message_id'],(int)$row['conversation_id'],(int)$row['owner_user_id']]);
         $ownerRequest=$request->fetchColumn();
         if(!is_string($ownerRequest) || trim($ownerRequest)==='')throw new DomainException('The owner deadline request is unavailable.',409);
         require_once __DIR__.'/agent-brain-soul-v1.php';
-        $soul=agent_brain_soul_profile_v1($scope['user'],'email');
+        $soul=$specialistRuntime->soulProfile()?:agent_brain_soul_profile_v1($scope['user'],'email');
         $claimed=agent_commerce_atomic_pa2($pdo,static function()use($pdo,$row,$watchClaim,$attempt,$policy):bool{
             $current=agent_email_followthrough_current_v1($pdo,$row,$watchClaim,true);$saved=$current['row'];
             if(!agent_email_followthrough_draft_eligible_v1($saved)
@@ -107,7 +108,8 @@ function agent_email_followthrough_prepare_v1(PDO $pdo,array $row,array $watch,a
             return true;
         });
         if(!$claimed)return;
-        $beforeInference=static function()use($pdo,$row,$watchClaim,$attempt,$source,$policy,$http,&$dispatched):void{
+        $beforeInference=static function()use($pdo,$row,$watchClaim,$attempt,$source,$policy,$http,$specialistRuntime,&$dispatched):void{
+            $specialistRuntime->assertCurrent();
             if($dispatched)throw new RuntimeException('dispatch_uncertain',409);
             $current=agent_email_followthrough_draft_attempt_v1($pdo,$row,$watchClaim,$attempt);
             if(agent_email_followthrough_draft_policy_v1($pdo,$current)!==$policy)throw new DomainException('The Agent preparation policy changed.',409);
@@ -121,6 +123,7 @@ function agent_email_followthrough_prepare_v1(PDO $pdo,array $row,array $watch,a
                     WHERE id=? AND revision=? AND draft_attempt_key=? AND draft_attempt_state='preparing'")
                     ->execute([$row['id'],(int)$row['revision'],$attempt]);
             });
+            $specialistRuntime->assertCurrent();
             $dispatched=true;
         };
         $prompt=json_encode(['response_kind'=>'gmail_followthrough_draft',
@@ -132,9 +135,11 @@ function agent_email_followthrough_prepare_v1(PDO $pdo,array $row,array $watch,a
             JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $job=['background'=>true,'gmail_followthrough_draft'=>true,'conversation_id'=>(int)$row['conversation_id'],
             'job_key'=>'gmail-followthrough:'.$row['id'].':'.$row['source_revision']];
+        if($specialistRuntime->receipt())$job['_specialist_runtime']=$specialistRuntime;
         $protocol='vp3.initiative-draft.v1';
         $answer=$inference!==null?$inference($prompt,$protocol,$beforeInference,$job,true):
             vp3_initiative_infer_v1($pdo,$scope['user'],(int)$row['agent_id'],$prompt,$protocol,true,$beforeInference,$job);
+        $specialistRuntime->assertCurrent();
         if(!$dispatched)throw new DomainException('The email draft inference was not authorized.',409);
         try{
             $value=vp3_tool_json_object_v1($answer,['draft'],30000);
@@ -153,7 +158,8 @@ function agent_email_followthrough_prepare_v1(PDO $pdo,array $row,array $watch,a
             'soul_version'=>$soul['version'],'soul_revision'=>$soul['revision'],
             'composer'=>['version'=>3,'saved_at'=>$created,'created_at'=>$created,'origin'=>'outbound_followup','source'=>$metadata]];
         agent_email_composer_validate_v1(['expires_at'=>0],$payload);
-        agent_commerce_atomic_pa2($pdo,static function()use($pdo,$row,$watchClaim,$attempt,$policy,$source,$payload,$id):void{
+        agent_commerce_atomic_pa2($pdo,static function()use($pdo,$row,$watchClaim,$attempt,$policy,$source,$payload,$id,$specialistRuntime):void{
+            $specialistRuntime->assertCurrent();
             $current=agent_email_followthrough_draft_attempt_v1($pdo,$row,$watchClaim,$attempt,true);$saved=$current['row'];
             if(agent_email_followthrough_draft_policy_v1($pdo,$current)!==$policy)throw new DomainException('The Agent preparation policy changed.',409);
             $pdo->prepare("INSERT INTO agent_connection_email_drafts_v1

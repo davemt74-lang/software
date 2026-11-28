@@ -169,6 +169,16 @@ function ai_usage_accounting_v032_record(PDO $pdo,array $user,int $agentId,int $
             if(preg_match('/\A[a-f0-9]{64}\z/D',$attempt))$metadata['service_attempt_key']=$attempt;
             foreach($metadata as $key=>$value){$columns[]=$key;$base[]=$value;}
         }
+        if(is_string($execution['specialist_key']??null)&&preg_match('/\A[a-z][a-z0-9-]{0,39}\z/D',$execution['specialist_key'])
+            &&is_string($execution['specialist_soul_revision']??null)&&preg_match('/\A[a-f0-9]{64}\z/D',$execution['specialist_soul_revision'])
+            &&is_int($execution['specialist_soul_version']??null)&&$execution['specialist_soul_version']>=0
+            &&vp3_ai_service_usage_specialist_ready_v1($pdo)){
+            // Store the selected version on this existing attempt, atomically
+            // with its accounting row. Never persist the private Soul content.
+            foreach(['specialist_key','specialist_soul_revision','specialist_soul_version'] as $key){
+                $columns[]=$key;$base[]=$execution[$key];
+            }
+        }
         $stmt=$pdo->prepare('INSERT INTO ai_execution_ledger ('.implode(',',$columns).') VALUES ('.implode(',',array_fill(0,count($columns),'?')).')');
         $stmt->execute($base);
     }catch(PDOException $e){if((string)$e->getCode()==='23000')return;error_log('VP3 AI execution accounting failed: '.$e->getMessage());}catch(Throwable $e){error_log('VP3 AI execution accounting failed: '.$e->getMessage());}

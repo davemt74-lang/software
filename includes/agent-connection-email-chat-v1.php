@@ -8,6 +8,7 @@ require_once __DIR__.'/agent-tool-receipts-v1.php';
 require_once __DIR__.'/initiative-workbench-v1.php';
 require_once __DIR__.'/agent-connection-email-conversation-v1.php';
 require_once __DIR__.'/agent-email-composer-v1.php';
+require_once __DIR__.'/agent-specialist-native-v1.php';
 
 function agent_connection_email_draft_schema_v1(PDO $pdo): void
 {
@@ -588,7 +589,7 @@ function agent_connection_email_chat_reply_v1(PDO $pdo, array $user, array $prin
         require_once __DIR__.'/agent-connection-gmail-autosend-v1.php';
         $payload['auto_revision'] = agent_connection_gmail_autosend_authorize_v1($pdo,$live,$connectionId,$grant,$source['to']);
     }
-    if ($compose && !$auto) $payload['write'] = agent_connection_email_chat_write_request_v1('compose',$plan['instruction']);
+    if ($compose && !$auto) $payload['write'] = agent_connection_email_chat_write_request_v1('compose',$plan['instruction'],$pdo,$live);
     $encoded = ai_encrypt_secret(json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
     $insert = $pdo->prepare('INSERT INTO agent_connection_email_drafts_v1
         (id,owner_user_id,agent_id,conversation_id,user_message_id,connection_id,authorization_key,account_email,recipient,message_enc,status,expires_at)
@@ -646,9 +647,12 @@ function agent_connection_email_chat_reply_v1(PDO $pdo, array $user, array $prin
 
 /** One isolated, metered draft. Neither the source text nor the result enters Chat history. */
 function agent_connection_email_chat_reply_body_v1(PDO $pdo, array $user, int $agent, int $conversation, string $id,
-    array $plan, array $source, Closure $current, ?callable $model, ?array &$soulUsed = null): string
+    array $plan, array $source, Closure $current, ?callable $model, ?array &$soulUsed = null,
+    ?Vp3SpecialistRuntimeV1 $specialistRuntime = null): string
 {
     try {
+        $specialistRuntime ??= Vp3SpecialistRuntimeV1::begin($pdo,$user,'gmail',($plan['mode']??null)==='auto');
+        $specialistRuntime->assertCurrent();
         if ($model === null) {
             $route = vp3_agent_runtime_plan_v420($pdo,$user,$agent,'chat');
             if (($route['route'] ?? '') !== 'vp3_cloud' || empty($route['cloud']['ready'])) return '';
@@ -657,15 +661,17 @@ function agent_connection_email_chat_reply_body_v1(PDO $pdo, array $user, int $a
         }
         $protocol = 'vp3.gmail-reply-draft.v1';
         require_once __DIR__.'/agent-brain-v82.php';
-        $soul = agent_brain_soul_profile_v1($user,'email');
+        $soul = $specialistRuntime->soulProfile() ?: agent_brain_soul_profile_v1($user,'email');
         $soulUsed = ['soul_version'=>$soul['version'],'soul_revision'=>$soul['revision']];
         $data = json_encode([
             'owner_instruction'=>$plan['instruction'], 'mode'=>$plan['mode'], 'email_soul'=>$soul['content'],
         ] + ($plan['mode'] === 'revise' ? ['current_draft'=>['subject'=>$source['subject'],'body'=>$source['body']]]
             : ['original_message'=>['subject'=>$source['subject'],'excerpt'=>$source['body']]]), JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $dispatched = false;
-        $beforeDispatch = static function () use ($current,&$dispatched): bool {
+        $beforeDispatch = static function () use ($current,&$dispatched,$specialistRuntime): bool {
+            $specialistRuntime->assertCurrent();
             if ($dispatched || !$current()) return false;
+            $specialistRuntime->assertCurrent();
             $dispatched = true;
             return true;
         };
@@ -673,7 +679,8 @@ function agent_connection_email_chat_reply_body_v1(PDO $pdo, array $user, int $a
             'service'=>'conversation','stage'=>$protocol,'agent_id'=>$agent,'conversation_id'=>$conversation,'job_key'=>'gmail-reply:'.$id,
         ],[
             'surface'=>'tool_json','protocol'=>$protocol,'before_gmail_reply_dispatch'=>$beforeDispatch,
-        ]);
+        ] + ($specialistRuntime->receipt() ? ['_specialist_runtime'=>$specialistRuntime] : []));
+        $specialistRuntime->assertCurrent();
         if (empty($result['ok'])) return '';
         $draft = vp3_tool_json_object_v1((string)($result['answer'] ?? ''),['body'],25000);
         $auto = $plan['mode'] === 'auto';
@@ -686,9 +693,11 @@ function agent_connection_email_chat_reply_body_v1(PDO $pdo, array $user, int $a
     }
 }
 
-function agent_connection_email_chat_write_request_v1(string $kind, string $instruction): array
+function agent_connection_email_chat_write_request_v1(string $kind, string $instruction, ?PDO $pdo=null, ?array $user=null): array
 {
-    return ['kind'=>$kind,'instruction'=>$instruction,'attempt'=>bin2hex(random_bytes(16)),'lease_until'=>0];
+    $request=['kind'=>$kind,'instruction'=>$instruction,'attempt'=>bin2hex(random_bytes(16)),'lease_until'=>0];
+    if($pdo!==null&&$user!==null)vp3_specialist_native_job_v1($pdo,$user,'gmail',false,'gmail-write',$request['attempt'],true);
+    return $request;
 }
 
 function agent_connection_email_chat_write_replace_v1(PDO $pdo, array $draft, array $payload, string $status): ?string
@@ -724,11 +733,19 @@ function agent_connection_email_chat_advance_write_v1(PDO $pdo, array $user, arr
         return $live;
     };
     $live = $authorize();
+    try{
+        $specialistRuntime=vp3_specialist_native_job_v1($pdo,$live,'gmail',false,'gmail-write',$payload['write']['attempt']);
+    }catch(Vp3SpecialistUnavailableV1){
+        $payload['write']['lease_until']=0;
+        agent_connection_email_chat_write_replace_v1($pdo,$draft,$payload,'write_failed');
+        return $read();
+    }
     $payload['write']['lease_until'] = time()+120;
     $claimed = agent_connection_email_chat_write_replace_v1($pdo,$draft,$payload,'writing');
     if ($claimed === null) return $read();
     $active = array_replace($draft,['status'=>'writing','message_enc'=>$claimed]);
-    $current = static function () use ($read,$authorize,$claimed,$payload): bool {
+    $current = static function () use ($read,$authorize,$claimed,$payload,$specialistRuntime): bool {
+        $specialistRuntime->assertCurrent();
         $row = $read();
         if ($row['status'] !== 'writing' || $payload['write']['lease_until'] <= time()
             || !hash_equals($claimed,$row['message_enc'])) return false;
@@ -748,21 +765,22 @@ function agent_connection_email_chat_advance_write_v1(PDO $pdo, array $user, arr
         $soulUsed = [];
         $finished = $payload;
         if ($kind === 'compose_new') {
-            $written = agent_email_composer_write_v1($pdo,$live,$agent,$conversation,$payload['write']['attempt'],$payload,$current,$model,$soulUsed);
+            $written = agent_email_composer_write_v1($pdo,$live,$agent,$conversation,$payload['write']['attempt'],$payload,$current,$model,$soulUsed,$specialistRuntime);
             if (!$written || !$current()) throw new DomainException('AI could not finish this Gmail draft.',503);
             $finished['subject'] = $written['subject'];
             $finished['body'] = $written['body'];
         } else {
             $body = agent_connection_email_chat_reply_body_v1($pdo,$live,$agent,$conversation,$payload['write']['attempt'],[
                 'mode'=>$kind === 'compose' ? 'draft' : 'revise','instruction'=>$payload['write']['instruction'],
-            ],$source,$current,$model,$soulUsed);
+            ],$source,$current,$model,$soulUsed,$specialistRuntime);
             if ($body === '' || !$current()) throw new DomainException('AI could not finish this Gmail draft.',503);
             $finished['body'] = $body;
         }
         $finished = $soulUsed + $finished;
         if (isset($finished['composer'])) $finished['composer']['saved_at'] = time();
         unset($finished['write']);
-        agent_commerce_atomic_pa2($pdo,static function() use($pdo,$active,$finished,$payload,$read): void {
+        agent_commerce_atomic_pa2($pdo,static function() use($pdo,$active,$finished,$payload,$read,$specialistRuntime): void {
+            $specialistRuntime->assertCurrent();
             if (agent_connection_email_chat_write_replace_v1($pdo,$active,$finished,'prepared')!==null) {
                 require_once __DIR__.'/agent-email-preferences-v1.php';
                 agent_email_preferences_capture_generated_v1($pdo,$read(),$payload['write']['attempt']);
@@ -1308,7 +1326,7 @@ function agent_connection_email_chat_action_v1(PDO $pdo, array $user, array $pri
                     throw new DomainException('Enter up to 600 characters of directions for the revision.',422);
                 }
             }
-            $payload['write'] = agent_connection_email_chat_write_request_v1($kind,trim($instruction));
+            $payload['write'] = agent_connection_email_chat_write_request_v1($kind,trim($instruction),$pdo,$user);
             $next = 'write_queued';
         }
         if (agent_connection_email_chat_write_replace_v1($pdo,$draft,$payload,$next) === null) {

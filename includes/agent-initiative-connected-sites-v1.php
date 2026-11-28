@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
+
 /** Queue connection reads on the existing Initiative worker. Discovery stays local. */
 function vp3_initiative_connected_sites_schedule_v1(PDO $pdo,array $user,array $binding): void
 {
@@ -71,6 +74,7 @@ function vp3_initiative_connected_sites_execute_v1(PDO $pdo,array $user,array $c
     }
     $authorize=static function()use($pdo,$user,$claim,$goal):array{
         $live=vp3_initiative_access_v1($pdo,$user,$goal['binding']);
+        vp3_specialist_runtime_assert_v1($pdo,$live,vp3_initiative_goal_specialist_v1($goal),true,$goal['_specialist_management']??null,true);
         if(!agent_worker_cloud_active_row_v1910($pdo,$live,$claim,$pdo->inTransaction())){
             throw new RuntimeException('Connected Sites assignment lease changed.',409);
         }

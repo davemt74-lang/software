@@ -52,6 +52,7 @@ function vp3_initiative_knowledge_scope_v1(mixed $scope): array
 /** Only safe reason codes from the governed assessment and inference paths may escape. */
 function vp3_initiative_failure_reason_v1(Throwable $error,bool $assessment=false): string
 {
+    if($error instanceof Vp3SpecialistUnavailableV1)return 'specialist_unavailable';
     if($assessment&&$error instanceof Vp3InitiativeSourcesChangedV1)return 'assessment_sources_changed';
     if($assessment&&$error instanceof Vp3InitiativeInvalidAssessmentV1)return 'assessment_unverified';
     if($error instanceof Vp3InitiativeSourceProofUnavailableV1)return 'source_unavailable';

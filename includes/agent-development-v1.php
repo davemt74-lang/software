@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/section12-data.php';
 require_once __DIR__.'/agent-tool-json-v1.php';
+require_once __DIR__.'/agent-specialist-native-v1.php';
 
 const VP3_DEV_MODES_V1 = ['off', 'outline', 'code_stage'];
 const VP3_DEV_BUILD_LEASE_V1 = 1800;
@@ -204,7 +205,8 @@ function vp3_dev_create_v1(PDO $pdo, array $user, string $request, int $expected
     $owner = vp3_dev_require_admin_v1($user);
     $request = vp3_dev_text_v1($request, 1500);
     $id = bin2hex(random_bytes(16));
-    $mode = section12_owner_transaction($pdo, $owner, static function () use ($pdo, $user, $owner, $id, $expectedEpoch, $request, $conversationId): string {
+    $specialist = null;
+    $mode = section12_owner_transaction($pdo, $owner, static function () use ($pdo, $user, $owner, $id, $expectedEpoch, $request, $conversationId, &$specialist): string {
         vp3_dev_require_admin_v1($user);
         $control = vp3_dev_control_v1($pdo, $owner);
         if ($control['epoch'] !== $expectedEpoch) throw new DomainException('The automation level changed. Reload and try again.', 409);
@@ -229,6 +231,7 @@ function vp3_dev_create_v1(PDO $pdo, array $user, string $request, int $expected
             (status='queued' OR (status IN ('outlining','building') AND lease_expires_at>?)) LIMIT 1");
         $active->execute([$owner, $now]);
         if ($active->fetchColumn()) throw new DomainException('A development revision is already in progress.', 409);
+        $specialist = vp3_specialist_native_job_v1($pdo,$user,'development',false,'development',$id,true);
         $pdo->prepare('INSERT INTO agent_development_revisions_v1
             (id,owner_user_id,conversation_id,epoch,mode,status,request_text,base_sha,lease_expires_at,created_at,updated_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?)')->execute([$id, $owner, $conversationId, $expectedEpoch, $mode,
@@ -239,19 +242,27 @@ function vp3_dev_create_v1(PDO $pdo, array $user, string $request, int $expected
         $status = 'proposed';
         try {
             $input = json_encode(['request'=>$request, 'repository'=>'davemt74-lang/software'], JSON_THROW_ON_ERROR);
-            $output = $generate ? $generate($input) : ai_generate_chat_response($input, [], [], $user, 'main_ai',
-                ['surface'=>'tool_json','protocol'=>'vp3.agent-development-outline.v1']);
+            $specialist->assertCurrent();
+            $output = $generate ? $generate($input.$specialist->instructions()) : ai_generate_chat_response($input, [], [], $user, 'main_ai',
+                ['surface'=>'tool_json','protocol'=>'vp3.agent-development-outline.v1','_specialist_runtime'=>$specialist]);
+            $specialist->assertCurrent();
             if (empty($output['ok'])) throw new RuntimeException('Provider unavailable.');
             $draft = vp3_tool_json_object_v1((string)($output['answer'] ?? ''), ['summary','plan','checks'], 12000);
             $result = ['summary'=>vp3_dev_text_v1($draft['summary'] ?? null, 500),
-                'plan'=>vp3_dev_lines_v1($draft['plan'] ?? null), 'checks'=>vp3_dev_lines_v1($draft['checks'] ?? null)];
+                'plan'=>vp3_dev_lines_v1($draft['plan'] ?? null), 'checks'=>vp3_dev_lines_v1($draft['checks'] ?? null)] + $specialist->receipt();
         } catch (Throwable) {
             $status = 'failed';
             $result = ['summary'=>'The outline could not be verified. Check the configured model and retry.'];
         }
-        section12_owner_transaction($pdo, $owner, static function () use ($pdo, $user, $owner, $id, $expectedEpoch, $status, $result): void {
+        section12_owner_transaction($pdo, $owner, static function () use ($pdo, $user, $owner, $id, $expectedEpoch, $status, $result, $specialist): void {
             vp3_dev_require_admin_v1($user);
             if (vp3_dev_control_v1($pdo, $owner) !== ['mode'=>'outline','epoch'=>$expectedEpoch]) return;
+            try { $specialist->assertCurrent(); }
+            catch (RuntimeException $error) {
+                $pdo->prepare("UPDATE agent_development_revisions_v1 SET status='cancelled',lease_expires_at=0,updated_at=? WHERE id=? AND owner_user_id=? AND status='outlining'")
+                    ->execute([time(),$id,$owner]);
+                return;
+            }
             $pdo->prepare("UPDATE agent_development_revisions_v1 SET status=?,result_json=?,lease_expires_at=0,updated_at=?
                 WHERE id=? AND owner_user_id=? AND status='outlining' AND lease_expires_at>?")
                 ->execute([$status, json_encode($result, JSON_THROW_ON_ERROR), time(), $id, $owner, time()]);
@@ -308,10 +319,16 @@ function vp3_dev_claim_v1(PDO $pdo): ?array
                     ->execute([time(), $row['id']]);
                 return null;
             }
+            try { $specialist = vp3_specialist_native_job_v1($pdo,['id'=>$owner],'development',false,'development',(string)$row['id']); }
+            catch (RuntimeException $error) {
+                $pdo->prepare("UPDATE agent_development_revisions_v1 SET status='cancelled',updated_at=? WHERE id=? AND status='queued'")
+                    ->execute([time(),$row['id']]);
+                return null;
+            }
             $lease = bin2hex(random_bytes(32));
             $pdo->prepare("UPDATE agent_development_revisions_v1 SET status='building',lease_hash=?,lease_expires_at=?,updated_at=? WHERE id=?")
                 ->execute([hash('sha256', $lease), time() + VP3_DEV_BUILD_LEASE_V1, time(), $row['id']]);
-            return ['id'=>$row['id'], 'lease'=>$lease, 'request'=>$row['request_text'], 'base_sha'=>$row['base_sha']];
+            return ['id'=>$row['id'], 'lease'=>$lease, 'request'=>$row['request_text'].$specialist->instructions(), 'base_sha'=>$row['base_sha']];
         });
         if ($claimed) return $claimed;
     }
@@ -335,6 +352,7 @@ function vp3_dev_finish_v1(PDO $pdo, string $id, string $lease, ?array $result):
             || $row['base_sha'] !== vp3_dev_base_sha_v1()) {
             throw new DomainException('Development lease is unavailable.', 409);
         }
+        vp3_specialist_native_job_v1($pdo,['id'=>$owner],'development',false,'development',$id)->assertCurrent();
         $now = time();
         $expires = 0;
         if ($result === null) {

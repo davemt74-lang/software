@@ -24,12 +24,12 @@ function personal_capability_default_roles_v242(): array
 
 function personal_capability_seeded_v242(): bool{return (string)setting(STONEFELLOW_PERSONAL_CAPABILITIES_SEED,'')==='1';}
 
-function personal_capability_has_v242(string $permission,?array $user=null): bool
+function personal_capability_has_v242(string $permission,?array $user=null,bool $currentRead=false): bool
 {
-    $user??=current_user();$catalog=personal_capability_catalog_v242();if(!$user||!isset($catalog[$permission]))return false;if(user_has_role('admin',$user))return true;
-    $roles=user_roles_for_user($user);if(!$roles)return false;$pdo=db();
+    $user??=current_user();$catalog=personal_capability_catalog_v242();if(!$user||!isset($catalog[$permission]))return false;if(user_has_role('admin',$user,$currentRead))return true;
+    $roles=user_roles_for_user($user,$currentRead);if(!$roles)return false;$pdo=db();
     if($pdo&&permissions_schema_ready()&&personal_capability_seeded_v242()){
-        try{$marks=implode(',',array_fill(0,count($roles),'?'));$stmt=$pdo->prepare("SELECT 1 FROM role_permissions WHERE permission_key=? AND role IN ($marks) LIMIT 1");$stmt->execute([$permission,...$roles]);return (bool)$stmt->fetchColumn();}catch(Throwable $e){}
+        try{$marks=implode(',',array_fill(0,count($roles),'?'));$stmt=$pdo->prepare("SELECT 1 FROM role_permissions WHERE permission_key=? AND role IN ($marks) LIMIT 1".permission_current_read_suffix_v1($pdo,$currentRead));$stmt->execute([$permission,...$roles]);return (bool)$stmt->fetchColumn();}catch(Throwable $e){if($currentRead)return false;}
     }
     $defaults=personal_capability_default_roles_v242();foreach($roles as $role)if(in_array($role,$defaults[$permission]??[],true))return true;return false;
 }

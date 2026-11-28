@@ -1,9 +1,16 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
+require_once __DIR__.'/agent-specialist-souls-v1.php';
+
 function agent_brain_soul_roles_v1(): array
 {
-    return ['main' => 'Main Agent', 'email' => 'Email Specialist'];
+    $roles = ['main' => 'Main Agent', 'email' => 'Email Specialist'];
+    foreach (vp3_specialist_catalog_v1() as $specialist) {
+        $roles[$specialist['soul_role']] ??= $specialist['label'];
+    }
+    return $roles;
 }
 
 function agent_brain_soul_default_v1(string $role): string
@@ -19,7 +26,7 @@ Read the relevant message and thread. Identify what changed, who owes the next s
 
 Use VP3's available tools, mailbox access and review requirements. Report outcomes supported by saved evidence or tool receipts.
 SOUL,
-        default => throw new InvalidArgumentException('Choose an available Agent Soul.'),
+        default => vp3_specialist_default_soul_v1($role),
     };
 }
 
@@ -135,7 +142,7 @@ function agent_brain_soul_update_v1(array $user, string $role, string $revision,
         if (!flock($lock, LOCK_EX)) throw new RuntimeException('Could not lock Agent Soul history.');
         $current = agent_brain_soul_profile_v1($user, $role);
         if (!hash_equals($current['revision'], $revision)) {
-            throw new RuntimeException('This Agent Soul changed in another tab. Reload the current version before editing.');
+            throw new RuntimeException('This Agent Soul changed in another tab. Reload the current version before editing.', 409);
         }
         switch ($action) {
             case 'save':

@@ -178,6 +178,16 @@ function transcription_workflow_contexts_v304(
 function transcription_app_analyze_v304(
     PDO $pdo,array $user,int $sessionId,string $mode,array $requestedApps,mixed $workflowInput=[]
 ): array {
+    require_once __DIR__.'/agent-specialist-native-v1.php';
+    $registry = transcription_app_registry_v301();
+    $hasAi = (bool)array_filter($requestedApps, static fn($id): bool=>is_string($id) && ($registry[$id]['execution'] ?? '') === 'ai');
+    $work = static fn()=>transcription_app_analyze_native_v304($pdo,$user,$sessionId,$mode,$requestedApps,$workflowInput);
+    return $hasAi ? Vp3SpecialistNativeScopeV1::run($pdo,$user,'transcripts',$mode==='live',$work) : $work();
+}
+
+function transcription_app_analyze_native_v304(
+    PDO $pdo,array $user,int $sessionId,string $mode,array $requestedApps,mixed $workflowInput=[]
+): array {
     $workflow=transcription_workflow_normalize_v304($workflowInput);
     $registry=transcription_app_registry_v301();
     $requested=transcription_app_ids_v301($requestedApps);
