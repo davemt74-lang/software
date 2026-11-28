@@ -15,6 +15,9 @@ $transport=vp3_profile_webmcp_telemetry_v130([
         'correlation_id'=>'Correlation_12345678',
         'agent_referral'=>strtoupper($ref),
         'extra_secret'=>'do-not-copy',
+        'registered_tool_count'=>0,
+        'expected_tool_count'=>'2',
+        'server_expected_tool_count'=>0,
     ],
     'client_versions'=>[
         'manifest_versions'=>['vp3.profile.webmcp.v1'],
@@ -29,6 +32,8 @@ t($transport['interaction_id']===$validInteraction,'interaction id');
 t($transport['correlation_id']==='Correlation_12345678','correlation id');
 t($transport['agent_referral']===$ref,'referral normalization');
 t(!array_key_exists('extra_secret',$transport),'transport allowlist');
+t($transport['client_registered_tool_count']===0&&$transport['client_expected_tool_count']===2,'bounded zero and numeric registration reports survive the transport codec');
+t(!array_key_exists('server_expected_tool_count',$transport),'a client cannot forge the authoritative server count');
 t($transport['client_manifest_version']==='vp3.profile.webmcp.v1','manifest version');
 t($transport['client_release_version']==='profile-webmcp-release-v196-20260929','release version');
 t($transport['client_runtime_build']==='profile-webmcp-runtime-v100-20260928','runtime build');
@@ -61,6 +66,9 @@ $context=[
     'client_runtime_build'=>'profile-webmcp-runtime-v100-20260928',
     'negotiation_contract'=>'vp3.profile.webmcp.negotiation.v1',
     'negotiation_mode'=>'negotiated',
+    'client_registered_tool_count'=>0,
+    'client_expected_tool_count'=>2,
+    'server_expected_tool_count'=>2,
 ];
 $envelope=vp3_profile_webmcp_event_envelope_v130(
     $context,'webmcp_tool_completed','vp3.profile.get','completed',123,
@@ -84,6 +92,8 @@ t($envelope['order_id']===55,'future link support');
 t($envelope['result_code']==='OK','result code');
 t($envelope['client_runtime_build']==='profile-webmcp-runtime-v100-20260928','durable runtime build');
 t($envelope['negotiation_mode']==='negotiated','durable negotiation mode');
+t($envelope['client_registered_tool_count']===0&&$envelope['server_expected_tool_count']===2,'registration metadata remains bounded and separate from server expectations');
+t(!array_key_exists('extra_secret',$envelope),'unapproved telemetry never enters the durable envelope');
 t(!array_key_exists('agent_referral',$envelope),'raw referral token must never enter durable envelope');
 t(!array_key_exists('input',$envelope),'tool input must never enter durable envelope');
 t(!array_key_exists('message',$envelope),'message text must never enter durable envelope');

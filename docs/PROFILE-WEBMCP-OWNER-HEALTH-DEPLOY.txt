@@ -1,0 +1,80 @@
+PROFILE WEBMCP OWNER HEALTH — SECTION 11B COMPLETION
+
+This completes the owner-private Runtime Health & Diagnostics service from
+legacy PR #452 against current main. It is Profile WebMCP integration health:
+resolver, router, confirmations, continuity, protocol/release compatibility,
+operational telemetry and property verification. It is not a medical service.
+
+OWNER API
+GET /api/profile-webmcp-health-v201.php using the signed-in profile owner's
+existing session. Omit property_id for that owner's native profile only;
+?property_id=123 selects an exact owned native or connected-site property.
+There is no owner selector or admin cross-owner exception. Participant sessions,
+inactive accounts and accounts without current account/Profile access are denied.
+Responses and errors are private, no-store. The bounded read retains the session
+lock and checks current canonical identity, grants, profile and property again
+after reading operational history. Changed scope fails closed. An inherited
+database transaction is rejected rather than trusting a stale snapshot.
+
+PUBLIC SAFETY
+The public vp3.profile.capabilities.get health projection now contains only
+contract, version, status, healthy, surface and contains_sensitive_payload.
+It does not read or return owner activity, counts, components or client history,
+including when the caller happens to be the owner. The private diagnostic API
+is not a WebMCP tool. No domain actions, model calls or credentials are involved.
+
+OBSERVATIONS AND LIMITS
+Private history is a bounded last-80-event sample for the exact owner/property
+and runtime surface, not all-time totals. Only operational tool names, status,
+result codes, duration, timestamps and bounded runtime/release strings are
+projected. Arguments, message bodies, raw metadata, credentials, referral tokens,
+confirmation tokens and payment/receipt/management secrets are excluded.
+
+Both browser runtimes send bounded registered/expected tool counts through the
+existing operational telemetry on normal calls. The connected-site runtime can
+also report completed registration on a subsequent manifest refresh. Startup
+does not manufacture a registration result. Server expectations are derived
+from the authorized manifest; client input cannot overwrite them.
+
+These are explicitly client-reported diagnostic claims, not independent proof
+that a browser registered or executed a tool and never authorization. The owner
+response labels actual_registration_verified=false. Server expected counts at
+observation and at the current read are shown separately. Policy/count changes
+invalidate a formerly matching report. Reports older than one hour, with invalid
+timestamps or unreasonably future-dated timestamps are stale. Missing, invalid
+count reports or newer unobserved reports
+are unknown; they never borrow an older client's healthy counts. Components
+ready plus fresh matching counts yields healthy. A mismatch or unavailable
+component yields degraded. Ready components with missing/stale reports yields
+unknown. No dedicated heartbeat or actual-browser registration probe is added.
+
+DEPLOY
+Use the complete merged Cloud deployment ZIP. No schema migration, new table,
+provider or secret is required; existing Radar and confirmation storage must
+already be available. Diagnostic reads do not create/reactivate properties.
+An absent native property remains absent; a paused site remains paused.
+Native and generated connected-site script URLs use content hashes. Reload
+existing Profile pages/sites after deploying; externally pinned script URLs
+may need their site snippet refreshed. Old clients remain publicly safe but
+registration diagnostics stay unknown until a current runtime reports counts.
+This service does not add a separate dashboard or change calling/send approvals.
+
+TEN ACCEPTANCE GATES
+1. Guests, participants and other users (including admins) cannot read owner data.
+2. Current account and Profile grants are checked before and after projection.
+3. Exact property/surface isolation and transfers cannot release stale scope.
+4. Native/external public capability dispatch never reads private event history.
+5. Operational projections exclude input, PII, credentials and action secrets.
+6. Native/external real runtime wire reports preserve zero/failure and omit startup.
+7. Server-derived expected counts cannot be forged by client metadata.
+8. Missing, stale and changed-policy reports cannot claim a current healthy match.
+9. Read-only diagnostics preserve canonical rows and paused/missing properties.
+10. PHP 8.1/8.3 SQLite/HTTP/MySQL, WebMCP regressions, Recovery Baseline and the
+    exact merged production package pass; the ZIP matches merged source.
+
+Executable coverage: tests/profile-webmcp-owner-health-v201.php (SQLite and native
+MySQL), tests/profile-webmcp-owner-health-v201-api.mjs (real PHP HTTP endpoint and
+public dispatcher), health-v201 runtime/contract tests, analytics-v130 tests and
+existing WebMCP suites. Fixtures explicitly supply authentication and unrelated
+business readiness; production endpoint/service/dispatcher/SQL remain real.
+Repository qualification is not a claim of live vp3.me or physical-device testing.
