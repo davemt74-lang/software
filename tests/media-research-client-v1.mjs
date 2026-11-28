@@ -400,4 +400,75 @@ equal((await deepLink('https://research.test/chat.php?agent=7&conversation_id=42
 const deferred=await deepLink('https://research.test/chat.php?agent=7&media_research_run=10',
   {preserved:{runId:10,conversationId:42,agentId:7}});
 equal(deferred.opened.map(item=>item.input.reference),[{kind:'initiative',run_id:10}],'deferred module consumes canonical destination after Chat strips URL conversation');
+
+// Execute the production desktop rail too: a ready private result must be
+// reachable before Chat delivery, while keeping the existing expiry/scope gates.
+{
+  let railDocument,now=Date.now(),sequence=0,participant=null,opened=0;
+  class RailElement extends Element {
+    get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this)+1]??null; }
+    insertBefore(child,before) {
+      if(!before)return this.append(child);
+      child.remove();child.parentNode=this;this.children.splice(this.children.indexOf(before),0,child);
+    }
+    contains(child) { while(child){if(child===this)return true;child=child.parentNode;}return false; }
+    toggleAttribute(key,on) { if(on)this.setAttribute(key,'');else this.removeAttribute(key); }
+    querySelector(selector) {
+      if(selector.startsWith(':scope > #'))return this.children.find(child=>child.id===selector.slice(':scope > #'.length))??null;
+      return super.querySelector(selector);
+    }
+    focus() { railDocument.activeElement=this; }
+  }
+  const railBody=new RailElement('body'),desktopRail=new RailElement('aside'),settings=new RailElement('div'),composer=new RailElement('textarea');
+  desktopRail.id='sfOnlineRailV109';settings.id='sfChatSettingsRailSlotV132';composer.id='chatInput';
+  desktopRail.append(settings);railBody.append(desktopRail,composer);
+  railDocument={body:railBody,activeElement:null,createElement:tag=>new RailElement(tag),createElementNS:(_ns,tag)=>new RailElement(tag),
+    getElementById:id=>railBody.all(child=>child.id===id)[0]??null,querySelector:selector=>railBody.querySelector(selector),addEventListener(){}};
+  const railEvents={},railTimers=new Map();
+  const railWindow={matchMedia:()=>({matches:false,addEventListener(){}}),
+    addEventListener:(type,fn)=>{(railEvents[type]??=[]).push(fn);},
+    dispatchEvent:event=>{for(const fn of railEvents[event.type]??[])fn(event);},
+    VP3ParticipantContinuity:{selectedContext:()=>participant}};
+  vm.runInNewContext(await fs.readFile(new URL('../chat-specialist-rail-v1.js',import.meta.url),'utf8'),{
+    window:railWindow,document:railDocument,Event,Date:class extends Date{static now(){return now;}},
+    MutationObserver:class{observe(){}disconnect(){}},
+    setTimeout:(fn,delay)=>{const id=++sequence;railTimers.set(id,{fn,delay});return id;},clearTimeout:id=>railTimers.delete(id)
+  });
+  const rail=railWindow.VP3ChatSpecialists,key='research:27';
+  const resultOptions=()=>({type:'research',state:'ready',label:'Research Specialist',title:'Private ready result',
+    status:'Research is ready to open',desktop:true,desktopResult:true,expiresAt:now+10000,
+    viewLabel:'Open result',onView:()=>{opened++;}});
+  const button=()=>railBody.querySelector('[data-chat-specialist="research:27"]');
+  rail.update(key,resultOptions());
+  check(button()?.isConnected&&!button().hidden,'ready private research has a visible desktop result control');
+  check(desktopRail.children.at(-1)===settings,'result rail keeps the existing settings slot after it');
+  equal(opened,0,'ready result never opens automatically');
+  equal(rail.snapshot().length,0,'ready result does not claim a running specialist');
+  equal(rail.snapshot({includeResults:true})[0]?.state,'ready','ready result remains available to result-aware surfaces');
+  equal(rail.view(key),true,'ready result accepts an explicit Open result');
+  equal(opened,1,'explicit result action invokes its exact handler once');
+  rail.remove(key);
+  for(const invalid of [{desktopResult:false},{onView:null},{expiresAt:0},{expiresAt:now},{desktop:false},{state:'failed'}]){
+    rail.update(key,{...resultOptions(),...invalid});
+    equal(Boolean(button()?.isConnected&&!button().hidden),false,'desktop result retains explicit handler, freshness and eligible-state gates');
+    rail.remove(key);
+  }
+  rail.update(key,{...resultOptions(),state:'completed'});
+  check(button()?.isConnected&&!button().hidden,'completed results retain their existing desktop control');
+  rail.remove(key);
+  rail.update(key,resultOptions());now+=10001;
+  equal(rail.view(key),false,'expired result cannot invoke its handler');
+  equal(opened,1,'expiry does not open a result');
+  for(const timer of [...railTimers.values()])timer.fn();
+  equal(rail.snapshot({includeResults:true}).length,0,'expiry removes the result from every rail projection');
+  equal(button(),null,'expired result is removed from the DOM');
+  rail.update(key,resultOptions());participant={participant_id:9};
+  railWindow.dispatchEvent(new Event('vp3:participant-selection-changed'));
+  equal(button(),null,'participant selection removes the private result control');
+  rail.update(key,resultOptions());
+  equal(rail.snapshot({includeResults:true}).length,0,'late private update is rejected in participant context');
+  participant=null;rail.update(key,resultOptions());
+  railWindow.dispatchEvent(new Event('pagehide'));rail.update(key,resultOptions());
+  equal(button(),null,'page cleanup rejects a late result until a new page context is active');
+}
 console.log('MEDIA_RESEARCH_CLIENT_V1=PASS ('+checks+' checks)');

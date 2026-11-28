@@ -236,7 +236,7 @@
     entry.fallbackFor = entry.presence && Array.isArray(options.fallbackFor) ? options.fallbackFor : [];
     entry.state = (entry.presence ? presenceStates : assignmentStates).has(options.state) ? options.state : 'running';
     entry.progress = Number.isFinite(options.progress) && options.progress >= 0 && options.progress <= 100 ? options.progress : null;
-    const desktopResult = entry.state === 'completed' && options.desktopResult === true && expiresAt > Date.now()
+    const desktopResult = ['ready','completed'].includes(entry.state) && options.desktopResult === true && expiresAt > Date.now()
       && typeof options.onView === 'function';
     entry.desktop = options.desktop !== false && (entry.presence || activeStates.has(entry.state) || desktopResult);
     entry.inline = options.inline !== false;

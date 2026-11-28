@@ -61,7 +61,12 @@ try{
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})}:{})});
   const page=await pageFor();
   const readyButton=page.locator('[data-chat-specialist="research:'+fixture.seed.pending.run_id+'"]');
-  await readyButton.waitFor({state:'visible'});await readyButton.click();
+  await readyButton.waitFor({state:'visible'});
+  check(await readyButton.evaluate(element=>{
+    const box=element.getBoundingClientRect();
+    return box.width>0&&box.height>0&&box.top>=0&&box.left>=0&&box.bottom<=innerHeight&&box.right<=innerWidth;
+  }),'The ready-result launcher is visible in the normal desktop specialist rail.');
+  await readyButton.click();
   const specialist=page.locator('[data-chat-specialist-panel="research:'+fixture.seed.pending.run_id+'"]');
   const readyRead=changed(page,'read');await specialist.getByRole('button',{name:'Open result',exact:true}).click();
   const ready=await result(readyRead);equal(ready.research.reference,fixture.seed.pending.reference);

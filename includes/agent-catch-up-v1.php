@@ -32,7 +32,8 @@ function vp3_catch_up_timestamp_v1(mixed $value,DateTimeZone $timezone): ?int
     try{
         $date=new DateTimeImmutable($value,$timezone);
         $errors=DateTimeImmutable::getLastErrors();
-        return $errors===false?$date->getTimestamp():null;
+        // PHP 8.1 reports a clean parse as zero counts; PHP 8.2+ returns false.
+        return $errors===false||($errors['warning_count']===0&&$errors['error_count']===0)?$date->getTimestamp():null;
     }catch(Exception $e){return null;}
 }
 

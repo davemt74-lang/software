@@ -42,7 +42,7 @@ export async function startMediaResearchFixture(){
     for(const file of ['api/media-research-v1.php','api/media-research-reminder-v1.php','api/agent-reminders-v1.php',
       'api/initiative-research-status-v1.php','tests/fixtures/media-research-v1.php'])
       if(existsSync(join(repo,file)))copyFileSync(join(repo,file),join(f.root,file));
-    const assets=['chat.js','chat.css','chat-media-research-v1.js','chat-media-research-v1.css',
+    const assets=['chat.js','chat.css','team-chat-v109.css','chat-media-research-v1.js','chat-media-research-v1.css',
       'chat-specialist-rail-v1.js','chat-specialist-rail-v1.css','chat-research-specialist-v1.js','chat-research-specialist-v1.css'];
     for(const file of assets)if(existsSync(join(repo,file)))copyFileSync(join(repo,file),join(f.root,file));
     writeFileSync(join(f.root,'api/_fixture-media-research.php'),`<?php
@@ -98,7 +98,7 @@ $research=['endpoint'=>'/api/media-research-v1.php','reminderEndpoint'=>'/api/me
  'ownerKey'=>(string)$owner,'agentId'=>$agent,'csrfToken'=>csrf_token(),'workingAttentionBinding'=>$binding,'timezone'=>'UTC'];
 header('Content-Type: text/html; charset=UTF-8');
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Media research acceptance</title><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/chat-media-research-v1.css">
+<title>Media research acceptance</title><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/team-chat-v109.css"><link rel="stylesheet" href="/chat-media-research-v1.css">
 <link rel="stylesheet" href="/chat-specialist-rail-v1.css"><link rel="stylesheet" href="/chat-research-specialist-v1.css">
 <style>body{margin:0;background:#f4f6f9;font-family:Arial,sans-serif}.chat-app{min-height:100vh;grid-template-columns:minmax(0,1fr)}.chat-main{min-width:0}.chat-topbar{padding:12px 16px;background:#fff;border-bottom:1px solid #d9e1e8}#chatForm{display:flex;gap:8px;padding:12px}#chatInput{flex:1;min-width:0;min-height:48px}#sendChatButton{min-height:48px}[hidden]{display:none!important}</style>
 </head><body><nav hidden aria-label="Chat history"><button id="newChatButton">New Chat</button><div id="chatHistory"></div></nav>
