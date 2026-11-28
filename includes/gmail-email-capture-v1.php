@@ -114,6 +114,25 @@ function gmail_email_capture_get_v1(PDO $pdo,array $user,array $principal,int $c
         ['actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$source,$id)]);
 }
 
+/** An explicit private source-link click rechecks the current native email before returning presentation data. */
+function gmail_email_capture_reopen_v1(PDO $pdo,array $user,array $principal,int $chat,string $id,Closure $current,?callable $http=null): array
+{
+    if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Choose a saved email analysis.',422);
+    if($current()===false)throw new DomainException('Private email access changed.',403);
+    agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
+    if(!gmail_email_capture_ready_v1($pdo))throw new DomainException('Run Database Upgrade to reopen saved email analyses.',503);
+    $row=gmail_email_capture_row_v1($pdo,(int)$user['id'],(int)($principal['agent_id']??0),$chat,$id);
+    $origin=$row===null?null:gmail_email_capture_origin_v1($pdo,$user,$principal,$chat,$row);
+    if($origin===null)throw new DomainException('This saved email analysis is unavailable in this Chat.',404);
+    $source=$origin['source'];$mail=gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$source,$current,$http,true);
+    $token=gmail_email_capture_source_v1($pdo,$user,$source['connection'],$source['grant'],$mail);
+    if($token===null)throw new DomainException('Reopen the original email to view this analysis.',409);
+    $result=gmail_email_capture_result_v1(ai_decrypt_secret((string)$row['result_enc']));
+    $capture=array_replace(gmail_email_capture_public_v1($row),['result'=>$result,'actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$source,$id)]);
+    gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current);
+    return ['message'=>array_intersect_key($mail,array_flip(['subject','from','body','display']))+['capture_source'=>$token], 'capture'=>$capture];
+}
+
 /** Explicit reviewed fields use the existing native mutation kernels, with no inference. */
 function gmail_email_capture_save_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,string $action,array $input,Closure $current,?callable $http=null): array
 {

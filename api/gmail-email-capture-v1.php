@@ -14,9 +14,10 @@ try {
     if (!is_string($raw)||strlen($raw)>460000) throw new DomainException('The email selection is too large.',413);
     $input=json_decode($raw,true,12,JSON_THROW_ON_ERROR);
     if (!is_array($input)||array_is_list($input)) throw new DomainException('Choose a valid email selection action.',422);
-    $base=['action','owner_key','agent_id','conversation_id','csrf_token','source_ref'];
-    $fields=match($input['action']??null){'analyze'=>['request_id','mode','text','image','timezone'],'get'=>['capture_id','request_id'],'history'=>['cursor'],'calendar','reminder','task','chat'=>['text','fields','capture_id'],default=>throw new DomainException('Choose an email selection action.',422)};
-    if (!is_array($input)||array_is_list($input)||array_diff(array_keys($input),[...$base,...$fields])||!is_string($input['source_ref']??null)) throw new DomainException('Choose a valid email selection action.',422);
+    $reopen=($input['action']??null)==='reopen';
+    $base=['action','owner_key','agent_id','conversation_id','csrf_token',...($reopen?[]:['source_ref'])];
+    $fields=match($input['action']??null){'analyze'=>['request_id','mode','text','image','timezone'],'get'=>['capture_id','request_id'],'reopen'=>['capture_id'],'history'=>['cursor'],'calendar','reminder','task','chat'=>['text','fields','capture_id'],default=>throw new DomainException('Choose an email selection action.',422)};
+    if (!is_array($input)||array_is_list($input)||array_diff(array_keys($input),[...$base,...$fields])||(!$reopen&&!is_string($input['source_ref']??null))) throw new DomainException('Choose a valid email selection action.',422);
     if (defined('VP3_PHONE_AGENT_NATIVE_V1')||vp3_participant_scope_v1()!==null) throw new DomainException('Open your private owner Chat to use email selections.',403);
     $user=current_user();
     if (!$user||!has_permission('chat.access',$user)) throw new DomainException('Sign in to use email selections.',401);
@@ -27,17 +28,18 @@ try {
     $agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$input['agent_id']);$principal=vp3_agent_chat_principal_v380($user,$agent);
     $_SESSION['agent_connection_email_review_v1']??=bin2hex(random_bytes(32));
     $current=agent_email_preferences_http_current_v1($pdo,$user,$principal,$input['conversation_id']);
-    $source=gmail_email_capture_source_open_v1($user,$input['source_ref']);session_write_close();
+    $source=$reopen?null:gmail_email_capture_source_open_v1($user,$input['source_ref']);session_write_close();
     if ($input['action']==='get'&&isset($input['request_id'])) {
         if (isset($input['capture_id'])||!is_string($input['request_id'])||!preg_match('/\A[a-f0-9]{32}\z/D',$input['request_id'])) throw new DomainException('Choose one saved analysis request.',422);
         $input['capture_id']=substr(gmail_email_capture_hash_v1([(int)$user['id'],$input['agent_id'],$input['conversation_id'],$input['request_id']]),0,32);
     }
-    if ($input['action']==='get'&&(!is_string($input['capture_id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$input['capture_id']))) throw new DomainException('Choose a saved email analysis.',422);
+    if (in_array($input['action'],['get','reopen'],true)&&(!is_string($input['capture_id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$input['capture_id']))) throw new DomainException('Choose a saved email analysis.',422);
     if ($input['action']==='history'&&isset($input['cursor'])&&!is_string($input['cursor'])) throw new DomainException('Refresh the saved analysis list.',422);
     if ($input['action']==='analyze') ignore_user_abort(true);
     $result=match($input['action']) {
         'analyze'=>['capture'=>gmail_email_capture_analyze_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input,$current)],
         'get'=>['capture'=>gmail_email_capture_get_v1($pdo,$user,$principal,$input['conversation_id'],$source,(string)($input['capture_id']??''),$current)],
+        'reopen'=>gmail_email_capture_reopen_v1($pdo,$user,$principal,$input['conversation_id'],$input['capture_id'],$current),
         'history'=>['history'=>gmail_email_capture_history_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input['cursor']??null,$current)],
         'task','chat'=>['saved'=>gmail_email_capture_finding_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input['action'],$input,$current)],
         default=>['saved'=>gmail_email_capture_save_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input['action'],$input,$current)],

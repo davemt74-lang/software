@@ -7,6 +7,7 @@ require_once __DIR__.'/agent-curiosity-screen-v1.php';
 require_once __DIR__.'/phone-tracking-v1.php';
 require_once __DIR__.'/agent-curiosity-analysis-threads-v1.php';
 require_once __DIR__.'/agent-curiosity-gmail-outcomes-v1.php';
+require_once __DIR__.'/agent-gmail-capture-findings-v1.php';
 
 function vp3_curiosity_analysis_ref_v1(array $user,array $binding): string
 {
@@ -23,29 +24,31 @@ function vp3_curiosity_analysis_snapshot_v1(PDO $pdo,array $user,array $binding)
     $liveScreen=vp3_curiosity_live_screen_v1($pdo,$user,$binding);
     $locations=vp3_location_specialist_checkin_context_v1($pdo,$user);
     $documents=vp3_curiosity_document_reports_v1($pdo,$user,$binding);
+    $captures=vp3_gmail_capture_findings_v1($pdo,$user,$binding);
     $answers=vp3_curiosity_analysis_answers_v1($pdo,$user,$binding,$documents);
     require_once __DIR__.'/agent-curiosity-gmail-outcomes-v1.php';
     $replies=vp3_curiosity_gmail_responses_v1($pdo,$user,$binding,$base['evidence']);
     // Proposed questions and our own reports are output, not a reason to pay for another pass.
     $base['evidence']=array_filter($base['evidence'],static fn(array $row):bool=>
-        !str_starts_with($row['ref']??'','curiosity:')&&($row['specialist']??null)!=='curiosity');
+        !str_starts_with($row['ref']??'','curiosity:')&&($row['specialist']??null)!=='curiosity'
+        &&($row['kind']??null)!=='email_capture_finding');
     $base['reports']=array_values(array_filter($base['reports'],static fn(array $row):bool=>($row['specialist']??null)!=='curiosity'));
     unset($base['briefs']['curiosity']);
     $meaningful=array_filter($base['evidence'],static fn(array $row):bool=>!in_array($row['kind']??null,
         ['creative_starter','chat_history','account_readiness','scheduling_readiness','calendar_readiness','product_readiness','business_readiness'],true));
     $inputs=array_keys(array_filter($base['briefs'],static fn(array $brief):bool=>$brief['state']==='current_context'));
-    if(($activity||$mail||$documents)&&!in_array('gmail',$inputs,true))$inputs[]='gmail';
+    if(($activity||$mail||$documents||$captures)&&!in_array('gmail',$inputs,true))$inputs[]='gmail';
     if(($screens||$liveScreen)&&!in_array('eyes',$inputs,true))$inputs[]='eyes';
     if($locations&&!in_array('location',$inputs,true))$inputs[]='location';
     sort($inputs);
     return ['revision'=>vp3_initiative_brainstorm_semantic_v1(['binding'=>$binding,
         'sources'=>array_column($base['evidence'],'revision','ref'),
         'reports'=>vp3_initiative_brainstorm_report_keys_v1($base['reports']),'email_activity'=>$activity,'email_candidates'=>$mail,'screens'=>$screens,'live_screen'=>$liveScreen,
-        'attachment_reviews'=>$documents,'owner_answers'=>$answers,'email_replies'=>$replies,'location_checkins'=>$locations,'feedback'=>$base['feedback']]),
-        'ready'=>(bool)($meaningful||$mail||$activity||$screens||$liveScreen||$documents||$locations),
+        'attachment_reviews'=>$documents,...($captures?['email_captures'=>$captures]:[]),'owner_answers'=>$answers,'email_replies'=>$replies,'location_checkins'=>$locations,'feedback'=>$base['feedback']]),
+        'ready'=>(bool)($meaningful||$mail||$activity||$screens||$liveScreen||$documents||$captures||$locations),
         'evidence'=>$base['evidence'],'briefs'=>$base['briefs'],'reports'=>$base['reports'],
         'email_activity'=>$activity,'email_candidates'=>$mail,'screen_findings'=>$screens,'live_screen'=>$liveScreen,
-        'attachment_reviews'=>$documents,'owner_answers'=>$answers,'email_replies'=>$replies,
+        'attachment_reviews'=>$documents,'email_captures'=>$captures,'owner_answers'=>$answers,'email_replies'=>$replies,
         'location_checkins'=>$locations,'input_specialists'=>$inputs,'feedback'=>$base['feedback']];
 }
 
@@ -136,6 +139,10 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
         .'Neither establishes a preference, a verified business fact, hidden-page access or permission to act. '
         .'Location check-in counts are opt-in observations from the owner’s paired phone. Work, school and other place purposes remain tentative until explicitly labeled. Never infer sensitive traits or turn a guess into a confirmed place. Suggest one useful clarification for a repeat pattern. '
         .'Saved attachment reviews are historical model interpretations, not freshly rechecked files; preserve partial coverage and uncertainty. '
+        .'Saved email_captures are historical owner-selected text/photo interpretations, not current mailbox facts, confirmed preferences or permission to act. '
+        .'Reuse their summaries, dates and product clues; do not reanalyze a capture or request its pixels, selected text or private links. '
+        .'Their saved_actions read current native records. Do not propose an equivalent calendar entry, reminder, task or Chat handoff that is already saved. '
+        .'Preserve cancellation, completion and unavailable states; unavailable does not establish completion or authorize recreation. '
         .'Owner answers, skips and deferrals close their exact gap. Do not repeat it or infer a preference from a factual answer. '
         .'For watched_email_replies, compare the original owner objective with the actual sent wording (which may include owner edits) and the sender response. '
         .'Optionally return email_outcomes as at most two objects with exactly source_ref, state (answered, partial, conflict or unclear), summary (900 characters) and question (500 characters, empty when no owner decision is useful). '
@@ -152,6 +159,7 @@ function vp3_curiosity_analysis_prepare_v1(PDO $pdo,array $user,array $binding,a
         'email_activity'=>array_map(static fn(array $row):array=>array_diff_key($row,['item_ref'=>true]),$snapshot['email_activity']),
         'email_samples'=>$mail,'budget'=>['max_jobs'=>0,'max_emails'=>3,'max_watched_replies'=>2]];
     $input['attachment_reviews']=array_map(static fn(array $row):array=>array_diff_key($row,array_flip(['document_key','revision','href'])),array_values($snapshot['attachment_reviews']));
+    $input['email_captures']=array_map(static fn(array $row):array=>array_diff_key($row,array_flip(['url','revision'])),array_values($snapshot['email_captures']));
     $input['owner_answers']=$snapshot['owner_answers'];
     $input['watched_email_replies']=array_map(static fn(array $row):array=>array_diff_key($row,['content_digest'=>true]),array_values($replyReads));
     $authorize();

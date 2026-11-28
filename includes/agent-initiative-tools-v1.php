@@ -193,7 +193,7 @@ function vp3_initiative_tools_catalog_v1(PDO $pdo,array $user,array $binding,arr
     $canvasRefs=[];
     foreach($evidence as $ref=>$source){
         if(($source['kind']??null)==='creative_starter'&&!in_array('canvas.prepare',$source['starter_tools']??[],true))continue;
-        if(isset($source['meeting_prep'])||in_array($source['kind']??'',['transcript_research','youtube_interest_checkin'],true)
+        if(isset($source['meeting_prep'])||in_array($source['kind']??'',['transcript_research','youtube_interest_checkin','email_capture_finding'],true)
             ||($canvasFeedback[$ref]['disposition']??'')==='suppress'
             ||!vp3_initiative_canvas_media_allowed_v1($pdo,(int)$scope['user']['id'],$source))continue;
         $canvasRefs[]=$ref;

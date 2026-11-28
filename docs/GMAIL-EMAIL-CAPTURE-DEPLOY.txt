@@ -98,6 +98,67 @@ URL or remote image URL is fetched by this feature. Raw screenshot pixels are no
 stored in the capture ledger or copied into ordinary Chat history. Source tokens
 are not saved as durable permission grants in calendar/reminder records.
 
+Specialist follow-through
+Saved capture interpretations now feed the existing Gmail, Curiosity,
+Brainstorming and OB1 loop in the exact private Agent and linked Chat. Existing
+proactive opt-in, compute routing, privacy policy, quotas and delivery spacing
+apply. Explicit captures do not require automatic Inbox monitoring to be enabled.
+
+Discovery reuses up to six recent, different ready interpretations from a bounded
+48-row / 30-day window. Repeated selections contribute their latest ready result.
+Exact references may resolve older retained findings but cannot revive a
+superseded interpretation. Failed, pending, unreadable, malformed or unsafe
+passive summaries are excluded. Empty capture storage preserves existing
+Curiosity revisions rather than starting an unrelated new paid pass.
+
+These are historical text/photo model interpretations with their original
+coverage and uncertainty. Discovery does not re-read Gmail, request a model,
+retain pixels, expose raw selected text/received answers, or copy a new findings
+ledger. It checks the stored owner/Agent/Chat and source hash against current
+Gmail read authority, account and client fingerprint. Current original-message
+content is checked only when the owner explicitly reopens its source link.
+Curiosity's normal leased combined-context analysis can still use its configured
+model and allowance; it does not rerun the paid capture interpretation.
+
+Saved calendar, reminder, task and Chat actions are read from their canonical
+records. Their current titles, availability and states contribute to the source
+revision. Completed/cancelled work is preserved as such; unavailable does not mean
+completed and does not authorize recreation. Curiosity receives that context,
+Brainstorming can suggest a useful private next step, and OB1 alone admits the
+proposal. The existing presenter can put it in Chat with its exact source link.
+The existing follow-through handles discussion, deferral, decline and resolution.
+An unchanged declined proposal is suppressed using the existing decision records.
+
+Capture findings support private preparation and a source-backed conversational
+proposal. They grant no send, public research, image, Canvas, calendar or task
+mutation authority. Reviewed actions remain in the original email controls.
+Reading status, reopening a result, the analyst's own receipt, or its delivered
+proposal cannot manufacture another analysis. A source or native-action revision
+change, revoked grant, replacement account/client or source deletion invalidates
+derived reports. Mid-inference changes fence the stale result before commit.
+
+A proposal's email_capture link reopens the original formatted/plain email and
+its exact saved result after fresh native source checks. It starts no new capture
+analysis, restores no old screenshot pixels, preserves the current Chat draft,
+and clears late private results on an owner/Agent/Chat change. The iframe reader
+binds capture tools only to the actual email document, never its initial blank
+document. Genuine owner turns remain context when followed by an assistant
+report; participant/shared provenance and owner recall exclusions remain strict.
+
+Acceptance rubric for this slice (baseline 3/10)
+1. Reuse the existing encrypted interpretation and provenance.
+2. Preserve exact owner, Agent, Chat and live Gmail authority.
+3. Read status without HTTP, inference, DDL or new persistence.
+4. Bound/deduplicate ready findings and preserve coverage/uncertainty.
+5. Include current canonical saved-action state, including completed tasks.
+6. Run one existing leased Curiosity analysis for unchanged context.
+7. Carry its current receipt into Brainstorming and OB1; deliver one proposal.
+8. Preserve owner decisions and prevent self-generated novelty/repeated delivery.
+9. Reopen the actual source/result without paying for capture analysis again.
+10. Withdraw/fence stale, revoked, foreign or replaced source contexts.
+The new native SQL integration acceptance and existing capture HTTP/browser
+acceptance cover these checks; the PR records the exact release qualification.
+
 Validation
 Native MySQL acceptance covers encrypted results, single-use dispatch, replay,
 source/owner/Agent/Chat fences, revocation and real calendar/reminder kernels.

@@ -114,6 +114,10 @@ function vp3_initiative_jobs_v1(string $answer,array $evidence,array $allowedToo
                 &&($job['tool']!=='canvas.prepare'||$ref!==$primary||count($job['refs'])!==1)){
                 throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Email Canvas preparation requires its exact workflow source.');
             }
+            if(($evidence[$ref]['kind']??null)==='email_capture_finding'
+                &&!in_array($job['tool'],['work.prepare_private','chat.check_in'],true)){
+                throw new Vp3InitiativePlanValidationV1('invalid_job_sources','Saved email captures support private proposals only. Review the original email before choosing an action.');
+            }
             if(($evidence[$ref]['kind']??null)==='curiosity_finding'
                 &&!in_array($job['tool'],['work.prepare_private','canvas.prepare','image.prepare','gmail.prepare_reply','chat.check_in'],true)){
                 throw new Vp3InitiativePlanValidationV1('invalid_job_sources','This Curiosity finding supports only private preparation or creative proposals.');
@@ -232,6 +236,12 @@ function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutabl
         }
     }
     if(!empty($binding['enabled'])&&(int)($binding['conversation_id']??0)>0){
+        if($selectedRefs===null||array_filter($selectedRefs,static fn($ref):bool=>is_string($ref)&&str_starts_with($ref,'email-capture:'))){
+            require_once __DIR__.'/agent-gmail-capture-findings-v1.php';
+            try{$evidence+=vp3_gmail_capture_findings_v1($pdo,$user,$binding,$selectedRefs);$coverage['email_captures']='ready';}
+            catch(PDOException $error){$coverage['email_captures']='unavailable';}
+            catch(RuntimeException|DomainException $error){$coverage['email_captures']='forbidden';}
+        }
         try{$evidence+=vp3_initiative_specialist_evidence_v1($pdo,$user,$binding,$now,$selectedRefs,$coverage);}
         catch(RuntimeException $error){$coverage['specialist_reports']=$error->getCode()===403?'forbidden':'unavailable';}
         try{$evidence+=vp3_initiative_result_evidence_v1($pdo,$user,$binding,$now,$selectedRefs,$coverage);}

@@ -17,7 +17,14 @@ async function setup(viewport={width:1100,height:900},modal=false){
     if(request.method()==='POST'){
       const body=request.postDataJSON();requests.push(body);
       const denied=await page.evaluate(()=>window.denyStatus||0);if(denied)return route.fulfill({status:denied,json:{ok:false,error:'Email access changed.'}});
-      assert.equal(body.owner_key,'1');assert.equal(body.agent_id,7);assert.equal(body.conversation_id,11);assert.equal(body.csrf_token,'capture-csrf');assert.equal(body.source_ref,'ab'.repeat(100));
+      assert.equal(body.owner_key,'1');assert.equal(body.agent_id,7);assert.equal(body.conversation_id,11);assert.equal(body.csrf_token,'capture-csrf');
+      if(body.action==='reopen'){
+        assert.equal('source_ref' in body,false);
+        if(await page.evaluate(()=>window.deferReopen||false)){await page.evaluate(()=>window.reopenWaiting=true);await page.waitForFunction(()=>window.releaseReopen,{timeout:5000});}
+        const capture=records.get(body.capture_id);if(!capture)return route.fulfill({status:404,json:{ok:false,error:'Saved analysis unavailable.'}});
+        return route.fulfill({json:{ok:true,message:await page.evaluate(()=>window.emailMessage),capture}});
+      }
+      assert.equal(body.source_ref,'ab'.repeat(100));
       if(body.action==='analyze'){
         const value={id:body.request_id,state:'ready',reason:null,result:analysis,received_text:'',received_response_retained:true,selected_text:body.text,mode:body.mode,created_at:new Date().toISOString(),actions:[]};records.set(body.request_id,value);
         if(await page.evaluate(()=>window.loseAnalysisBody)){await page.evaluate(()=>window.loseAnalysisBody=false);return route.fulfill({status:503,json:{ok:false,error:'Lost response'}});}
@@ -317,5 +324,32 @@ try{
     assert.equal(await pp.locator('.vp3-email-capture-dialog [data-suggested]').first().getAttribute('data-email-capture-action'),'photo');assert.equal(photoContext.requests.length,0);
   });
   assert.deepEqual(photoContext.errors,[]);await pp.close();
+  const linked=await setup(),lp=linked.page;
+  await check('a saved capture URL reopens the exact original email and paid interpretation after a full reload',async()=>{
+    await lp.getByRole('button',{name:'Email actions',exact:true}).click();await lp.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await lp.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();
+    const id=[...linked.records.keys()][0];await lp.evaluate(id=>history.replaceState({},'',`?agent=7&conversation_id=11&email_capture=${id}`),id);await linked.reload();
+    await lp.getByRole('dialog',{name:'Saved email capture',exact:true}).waitFor();await lp.getByText('Saved analysis reopened.',{exact:true}).last().waitFor();
+    assert.equal(linked.requests.filter(r=>r.action==='analyze').length,1);assert.equal(linked.requests.filter(r=>r.action==='reopen').length,1);assert.match(await lp.locator('.vp3-email-capture-source-dialog .vp3-email-capture-result').innerText(),/Camera launch/);
+  });
+  await check('returning to the source uses the normal formatted email reader without clearing a typed Chat draft',async()=>{
+    await lp.evaluate(()=>document.getElementById('chatInput').value='Keep this Chat draft');await lp.getByRole('button',{name:'Back to email',exact:true}).click();
+    assert.match(await lp.frameLocator('.vp3-email-capture-source-dialog iframe').locator('#date').innerText(),/December 12/);assert.equal(await lp.getByLabel('Chat draft').inputValue(),'Keep this Chat draft');
+    assert.equal(await lp.evaluate(()=>pickers.length+popups.length),0);await lp.getByRole('button',{name:'Close email',exact:true}).click();assert.equal(await lp.locator('.vp3-email-capture-source-dialog').count(),0);
+  });
+  await check('saved source reopening fits a phone and retains its text actions',async()=>{
+    await lp.setViewportSize({width:390,height:844});const id=[...linked.records.keys()][0];await lp.evaluate(id=>VP3GmailEmailCaptureV1.openSavedCapture(id),id);await lp.getByText('Saved analysis reopened.',{exact:true}).last().waitFor();
+    assert.ok(await lp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const box=await lp.locator('.vp3-email-capture-dialog[open]').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=391);assert.equal(await lp.getByRole('button',{name:'Analyze photo (uses AI)',exact:true}).isDisabled(),true);
+    if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await lp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-specialist-source-phone.png',fullPage:true});
+    await lp.getByRole('button',{name:'Back to email',exact:true}).click();await lp.getByRole('button',{name:'Close email',exact:true}).click();
+  });
+  await check('an unavailable source link displays its error without exposing a reader or starting inference',async()=>{
+    const before=linked.requests.filter(r=>r.action==='analyze').length;await lp.evaluate(()=>VP3GmailEmailCaptureV1.openSavedCapture('f'.repeat(32)));await lp.getByText('Saved analysis unavailable.',{exact:true}).waitFor();
+    assert.equal(await lp.locator('.vp3-email-capture-source-dialog iframe,.vp3-email-capture-source-dialog .vp3-email-capture-dialog').count(),0);assert.equal(linked.requests.filter(r=>r.action==='analyze').length,before);await lp.getByRole('button',{name:'Close email',exact:true}).click();
+  });
+  await check('a late saved-source response cannot restore private content after the Chat changes',async()=>{
+    const id=[...linked.records.keys()][0];await lp.evaluate(id=>{window.deferReopen=true;void VP3GmailEmailCaptureV1.openSavedCapture(id);},id);await lp.waitForFunction(()=>window.reopenWaiting);
+    await lp.evaluate(()=>{dispatchEvent(new Event('stonefellow:chat-context-changing'));window.releaseReopen=true;});await lp.waitForTimeout(50);assert.equal(await lp.locator('.vp3-email-capture-source-dialog,.vp3-email-capture-dialog').count(),0);
+  });
+  assert.deepEqual(linked.errors,[]);await lp.close();
   console.log(`GMAIL_EMAIL_CAPTURE_BROWSER=PASS (${checks} workflows)`);
 }finally{await browser.close();}

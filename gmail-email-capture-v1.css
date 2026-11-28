@@ -33,4 +33,10 @@
 .vp3-email-capture-history-item p,.vp3-email-capture-receipt p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
 .vp3-email-capture-receipt a{display:inline-block;margin-top:8px;color:#245fae}
 .vp3-email-capture-source-actions{margin-top:14px}
+.vp3-email-capture-source-dialog{box-sizing:border-box;width:min(940px,calc(100vw - 16px));max-height:90dvh;overflow:auto;padding:16px;border:1px solid #cad3df;border-radius:14px;background:#fff;color:#172032}
+.vp3-email-capture-source-dialog::backdrop{background:#0f172a70}
+.vp3-email-capture-source-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.vp3-email-capture-source-dialog>header h2{font:600 1.1rem Arial,sans-serif;margin:0}
+.vp3-email-capture-source-dialog>header button{font:inherit;padding:9px 12px;border:1px solid #b9c6d6;border-radius:7px;background:#f8fafc;color:#172032}
+.vp3-email-capture-source-dialog>p{font-size:.9rem;color:#526174}
 @media(max-width:600px){.vp3-email-capture-dialog{padding:14px;width:calc(100vw - 16px)}.vp3-email-capture-actions button{flex:1 1 46%;font-size:.85rem}}

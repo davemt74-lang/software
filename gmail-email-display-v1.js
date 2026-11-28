@@ -130,8 +130,14 @@
         ? (images ? 'Remote images loaded.' : 'Remote images are hidden.') : '';
       const installCapture = (body, frame = null) => {
         capture?.destroy();
-        captureFactory = () => window.VP3GmailEmailCaptureV1?.mount({root,toolbar,content,body,frame,message,
-          source:options.captureSource ?? message.capture_source,isCurrent:() => !disposed && (options.isCurrent?.() ?? true)});
+        const installedDoc=body.ownerDocument;
+        captureFactory = () => {
+          const entry=window.VP3GmailEmailCaptureV1?.mount({root,toolbar,content,body,frame,message,
+            source:options.captureSource ?? message.capture_source,isCurrent:() => !disposed && body.isConnected
+              &&(!frame||frame.contentDocument===installedDoc)&&(options.isCurrent?.() ?? true)});
+          if(entry)options.onCaptureMount?.(entry);
+          return entry;
+        };
         capture = captureFactory();
       };
       if (!formatted) { content.replaceChildren(plain); installCapture(plain); return; }
@@ -146,7 +152,8 @@
       currentFrame.addEventListener('load', () => {
         if (disposed || frame !== currentFrame || !root.isConnected) return;
         const doc = currentFrame.contentDocument;
-        if (!doc?.body) return;
+        // Ignore the initial about:blank load; it is not the selected email document.
+        if (!doc?.body || doc.URL !== 'about:srcdoc') return;
         const resize = () => {
           if (disposed || frame !== currentFrame || !root.isConnected) return;
           const height = Math.max(100, Math.ceil(Math.max(doc.body.scrollHeight, doc.body.getBoundingClientRect().height)) + 4);

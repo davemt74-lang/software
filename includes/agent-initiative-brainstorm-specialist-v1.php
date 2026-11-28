@@ -87,7 +87,8 @@ function vp3_brainstorm_sources_v1(array $base,array $binding): array
     $evidence=[];$counts=[];
     foreach($base as $ref=>$source){
         if(in_array($source['kind']??null,['brainstorm_context','live_context','eyes_visit','screen_followup','email_canvas_opportunity'],true)
-            ||in_array($source['specialist']??null,['gmail','operator','brainstorm','ob1'],true))continue;
+            ||in_array($source['specialist']??null,['operator','brainstorm','ob1'],true)
+            ||(($source['specialist']??null)==='gmail'&&($source['kind']??null)!=='email_capture_finding'))continue;
         $id=vp3_initiative_source_specialist_v1($source)??'context:'.($source['kind']??'unknown');
         if(($counts[$id]??0)>=2)continue;
         $counts[$id]=($counts[$id]??0)+1;
