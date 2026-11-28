@@ -68,6 +68,9 @@ const CATALOG=deepFreeze({
     inputSchema:{type:'object',properties:{goal:{type:'string',minLength:1,maxLength:1000}},required:['goal'],additionalProperties:false},
     annotations:{readOnlyHint:true,untrustedContentHint:true,consequentialHint:false,debugging:false}
   },
+  'vp3.profile.links.list':{title:'List public profile links',description:'Return explicitly public links published on this VP3 profile.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true,consequentialHint:false,debugging:false}},
+  'vp3.profile.media.get':{title:'Get public profile media',description:'Return the public avatar and cover media for this VP3 profile when available.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true,consequentialHint:false,debugging:false}},
+  'vp3.profile.public_state.get':{title:'Get public profile state',description:'Return availability booleans for public profile experiences without private or transactional data.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:false,consequentialHint:false,debugging:false}},
   'vp3.agent.get':{
     title:'Get Profile Agent',
     description:'Return the public VP3 Profile Agent identity connected to this website.',
@@ -215,6 +218,7 @@ class ExternalRuntime{
     this.chatGrantExpiresAt=0;
     this.manifest=null;
     this.registrations=new Map();
+    this.registrationObserved=false;
   }
 
   get supported(){
@@ -249,6 +253,10 @@ class ExternalRuntime{
     u.searchParams.set('release_versions',RELEASE);
     u.searchParams.set('runtime_build',BUILD);
     u.searchParams.set('negotiation_contract',NEGOTIATION);
+    if(this.registrationObserved){
+      u.searchParams.set('registered_tool_count',String(this.registrations.size));
+      u.searchParams.set('expected_tool_count',String(this.effectiveToolNames().length));
+    }
     return u.href;
   }
 
@@ -293,6 +301,7 @@ class ExternalRuntime{
   }
 
   async syncManifest(manifest){
+    this.registrationObserved=false;
     this.manifest=structuredClone(manifest);
     const desired=new Set(this.effectiveToolNames(this.manifest));
 
@@ -324,6 +333,7 @@ class ExternalRuntime{
         this.onEvent({event:'tool_registration_failed',tool:name});
       }
     }
+    this.registrationObserved=true;
     return [...this.registrations.keys()].sort();
   }
 
@@ -374,7 +384,8 @@ class ExternalRuntime{
           webmcp_session_id:this.webmcpSessionId,
           interaction_id:interactionId,
           correlation_id:interactionId,
-          agent_referral:referralTokenV130()
+          agent_referral:referralTokenV130(),
+          ...(this.registrationObserved?{registered_tool_count:this.registrations.size,expected_tool_count:this.effectiveToolNames().length}:{})
         }
       };
       if(isChatToolV140(name))payload.chat_grant=this.chatGrant;
@@ -417,6 +428,7 @@ class ExternalRuntime{
   stop(){
     for(const entry of this.registrations.values())entry.controller.abort();
     this.registrations.clear();
+    this.registrationObserved=false;
     this.onEvent({event:'runtime_stopped'});
   }
 }

@@ -31,6 +31,13 @@ function vp3_profile_webmcp_referral_token_v130(string $value): string
     return preg_match('/^[a-f0-9]{48}$/',$value)?$value:'';
 }
 
+/** Client counts are diagnostic claims, never authorization or proof of execution. */
+function vp3_profile_webmcp_health_count_v201(mixed $value): ?int
+{
+    if(is_string($value)&&preg_match('/\A(?:0|[1-9][0-9]{0,2})\z/D',$value))$value=(int)$value;
+    return is_int($value)&&$value>=0&&$value<=512?$value:null;
+}
+
 function vp3_profile_webmcp_telemetry_v130(array $input): array
 {
     $row=is_array($input['telemetry']??null)?$input['telemetry']:[];
@@ -48,6 +55,8 @@ function vp3_profile_webmcp_telemetry_v130(array $input): array
         'client_release_version'=>$pick($versions['release_versions']??''),
         'client_runtime_build'=>$pick($versions['runtime_build']??''),
         'negotiation_contract'=>$pick($versions['negotiation_contract']??''),
+        'client_registered_tool_count'=>vp3_profile_webmcp_health_count_v201($row['registered_tool_count']??null),
+        'client_expected_tool_count'=>vp3_profile_webmcp_health_count_v201($row['expected_tool_count']??null),
     ];
 }
 
@@ -79,6 +88,9 @@ function vp3_profile_webmcp_event_envelope_v130(array $context,string $eventName
         'client_runtime_build'=>mb_strimwidth((string)($context['client_runtime_build']??''),0,160,''),
         'negotiation_contract'=>mb_strimwidth((string)($context['negotiation_contract']??''),0,160,''),
         'negotiation_mode'=>mb_strimwidth((string)($context['negotiation_mode']??''),0,40,''),
+        'client_registered_tool_count'=>vp3_profile_webmcp_health_count_v201($context['client_registered_tool_count']??null),
+        'client_expected_tool_count'=>vp3_profile_webmcp_health_count_v201($context['client_expected_tool_count']??null),
+        'server_expected_tool_count'=>vp3_profile_webmcp_health_count_v201($context['server_expected_tool_count']??null),
     ];
     foreach([
         'visitor_user_id','profile_session_id','conversation_id','referral_id','referral_agent_contact_id',
@@ -141,7 +153,7 @@ function vp3_profile_webmcp_referral_lineage_v130(PDO $pdo,array $referral,array
     }
 }
 
-function vp3_profile_webmcp_context_v130(PDO $pdo,array $profile,string $surface,array $telemetry,?array $property=null,?array $viewer=null): ?array
+function vp3_profile_webmcp_context_v130(PDO $pdo,array $profile,string $surface,array $telemetry,?array $property=null,?array $viewer=null,?int $expectedToolCount=null): ?array
 {
     try{
         if(!vp3_radar_schema_ready($pdo))return null;
@@ -175,6 +187,9 @@ function vp3_profile_webmcp_context_v130(PDO $pdo,array $profile,string $surface
             'client_runtime_build'=>(string)($telemetry['client_runtime_build']??''),
             'negotiation_contract'=>(string)($telemetry['negotiation_contract']??''),
             'negotiation_mode'=>(string)($telemetry['negotiation_mode']??''),
+            'client_registered_tool_count'=>vp3_profile_webmcp_health_count_v201($telemetry['client_registered_tool_count']??null),
+            'client_expected_tool_count'=>vp3_profile_webmcp_health_count_v201($telemetry['client_expected_tool_count']??null),
+            'server_expected_tool_count'=>vp3_profile_webmcp_health_count_v201($expectedToolCount),
             'risk_score'=>(int)($contact['risk_score']??0),
         ];
     }catch(Throwable $e){

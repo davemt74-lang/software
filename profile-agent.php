@@ -173,7 +173,7 @@ $personalKnowledgeAllowed = personal_capability_has_v242('personal_knowledge.acc
   'revenueEndpoint'=>url('/api/profile-revenue-intelligence.php'),
   'radarScriptUrl'=>url('/vp3-radar.js?v=agent-radar-external-sites-20260906'),
   'analyticsScriptUrl'=>url('/vp3-analytics.js?v=vp3-analytics-20260906'),
-  'webmcpExternalScriptUrl'=>url('/profile-webmcp-external-v120.js?v=profile-webmcp-external-v120-20260928'),
+  'webmcpExternalScriptUrl'=>url('/profile-webmcp-external-v120.js?v=profile-webmcp-external-v120-20260928-'.substr(hash_file('sha256',__DIR__.'/profile-webmcp-external-v120.js'),0,12)),
   'csrf'=>csrf_token(),
   'profileUrl'=>$profileUrl,
   'profileChatAllowed'=>$profileChatAllowed,

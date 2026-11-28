@@ -50,6 +50,17 @@ function vp3_profile_webmcp_dispatch_v191(
     $origin=(string)($transport['origin']??'');
     $agentCtx=is_array($transport['agent_context']??null)?$transport['agent_context']:null;
 
+    if(in_array($tool,['vp3.profile.links.list','vp3.profile.media.get','vp3.profile.public_state.get','vp3.agent.get'],true)){
+        if($args!==[])vp3_profile_webmcp_action_respond_v192($respond,$tool,false,['error'=>['code'=>'INVALID_INPUT','message'=>'This discovery tool takes no input.']],400,'INVALID_INPUT');
+        try{$discovery=vp3_profile_webmcp_discover_v110($pdo,$profile,$viewer,$manifest,$surface,$tool,$transport);}
+        catch(Throwable $error){
+            $status=in_array($error->getCode(),[403,404,409],true)?(int)$error->getCode():503;
+            $code=match($status){403=>'CAPABILITY_UNAVAILABLE',404=>'PROFILE_NOT_FOUND',409=>'DISCOVERY_CHANGED',default=>'DISCOVERY_UNAVAILABLE'};
+            vp3_profile_webmcp_action_respond_v192($respond,$tool,false,['error'=>['code'=>$code,'message'=>'Public discovery is unavailable. Refresh the public profile before continuing.','retryable'=>in_array($status,[409,503],true)]],$status,$code);
+        }
+        vp3_profile_webmcp_action_respond_v192($respond,$tool,true,$discovery);
+    }
+
     if($tool==='vp3.profile.capabilities.get'){
         vp3_profile_webmcp_action_respond_v192($respond,$tool,true,[
             'manifest_version'=>VP3_PROFILE_WEBMCP_MANIFEST_V100,
@@ -77,15 +88,6 @@ function vp3_profile_webmcp_dispatch_v191(
             throw new RuntimeException('Connected-site Profile Agent context is unavailable.');
         }
 
-        if($tool==='vp3.agent.get'){
-            if($surface==='external_site'){
-                $agent=vp3_profile_webmcp_external_agent_v120($pdo,$profile);
-                if(!$agent)vp3_profile_webmcp_action_respond_v192($respond,$tool,false,['error'=>['code'=>'PROFILE_AGENT_UNAVAILABLE','message'=>'This Profile Agent is unavailable.']],404,'PROFILE_AGENT_UNAVAILABLE');
-                vp3_profile_webmcp_action_respond_v192($respond,$tool,true,['agent'=>$agent]);
-            }
-            $state=vp3_profile_agent_public_state_service_v110($pdo,$agentCtx,0);
-            vp3_profile_webmcp_action_respond_v192($respond,$tool,true,['agent'=>$state['agent']]);
-        }
         if($tool==='vp3.agent.chat.start'){
             vp3_profile_webmcp_action_respond_v192($respond,$tool,true,vp3_profile_webmcp_chat_start_v140($pdo,$agentCtx));
         }

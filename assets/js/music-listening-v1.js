@@ -139,7 +139,12 @@
         if (start) {
           play.token = result.data.session_token;
           play.sessionId = result.data.session_id;
-          if (active === play && !play.terminal && !detached) notify('onStart', result.data);
+          if (active === play && !play.terminal && !detached) {
+            notify('onStart', result.data);
+            // Consumers can checkpoint the acknowledged opaque receipt now;
+            // no bearer token or private server response is dispatched.
+            audio.dispatchEvent(new Event('vp3:music-listening-receipt'));
+          }
         } else {
           play.queue.shift();
           notify('onReceipt', result.data);

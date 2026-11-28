@@ -80,6 +80,39 @@ jobs:
         run: |
           php tests/tracky-visual-order-mysql-v1f6.php
           php tests/tracky-shared-scene-mysql-v1g3d.php
+  owner-health-mysql:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.1','8.3']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: healthci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -phealthci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql,mbstring
+          coverage: none
+      - name: Owner health and public discovery privacy on native MySQL 8
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: healthci
+        run: |
+          php tests/profile-webmcp-owner-health-v201.php
+          php tests/profile-webmcp-discovery-v110.php
+
   contract:
     runs-on: ubuntu-latest
     strategy:
@@ -151,6 +184,9 @@ jobs:
           php -l includes/profile-webmcp-release-v196.php
           php -l includes/profile-webmcp-negotiation-v200.php
           php -l includes/profile-webmcp-health-v201.php
+          php -l includes/profile-webmcp-owner-health-v201.php
+          php -l includes/profile-webmcp-discovery-v110.php
+          php -l api/profile-webmcp-health-v201.php
           php -l includes/profile-webmcp-admin-v202.php
           php -l includes/profile-webmcp-compatibility-v203.php
           php -l includes/profile-webmcp-sites-v204.php
@@ -181,6 +217,10 @@ jobs:
           php -l tests/profile-webmcp-release-v196.php
           php -l tests/profile-webmcp-negotiation-v200.php
           php -l tests/profile-webmcp-health-v201.php
+          php -l tests/profile-webmcp-owner-health-v201.php
+          php -l tests/profile-webmcp-discovery-v110.php
+          php -l tests/fixtures/profile-webmcp-discovery-v110.php
+          php -l tests/fixtures/profile-webmcp-owner-health-v201.php
           php -l tests/profile-webmcp-admin-v202.php
           php -l tests/profile-webmcp-compatibility-v203.php
           php -l tests/profile-webmcp-sites-v204.php
@@ -212,6 +252,10 @@ jobs:
           php tests/profile-webmcp-release-v196.php
           php tests/profile-webmcp-negotiation-v200.php
           php tests/profile-webmcp-health-v201.php
+          php tests/profile-webmcp-owner-health-v201.php
+          node tests/profile-webmcp-owner-health-v201-api.mjs
+          php tests/profile-webmcp-discovery-v110.php
+          node tests/profile-webmcp-discovery-v110-runtime.mjs
           php tests/profile-webmcp-admin-v202.php
           php tests/profile-webmcp-compatibility-v203.php
           php tests/profile-webmcp-sites-v204.php
@@ -305,6 +349,11 @@ jobs:
           test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-release-v196.php
           test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-negotiation-v200.php
           test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-health-v201.php
+          test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-owner-health-v201.php
+          test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-discovery-v110.php
+          test -f /tmp/vp3-webmcp-package/docs/PROFILE-WEBMCP-DISCOVERY-DEPLOY.txt
+          test -f /tmp/vp3-webmcp-package/api/profile-webmcp-health-v201.php
+          test -f /tmp/vp3-webmcp-package/docs/PROFILE-WEBMCP-OWNER-HEALTH-DEPLOY.txt
           test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-admin-v202.php
           test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-compatibility-v203.php
           test -f /tmp/vp3-webmcp-package/includes/profile-webmcp-sites-v204.php

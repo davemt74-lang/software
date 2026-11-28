@@ -159,7 +159,7 @@ function vp3_profile_webmcp_site_state_v204(PDO $pdo,array $property): array
         'reverify_required'=>$active&&!$verified,
         'reconnect_required'=>$active&&$stale,
         'management_path'=>'/profile-agent.php',
-        'runtime_url'=>function_exists('url')?url('/profile-webmcp-external-v120.js?v='.rawurlencode($expected)):'/profile-webmcp-external-v120.js',
+        'runtime_url'=>function_exists('url')?url('/profile-webmcp-external-v120.js?v='.rawurlencode($expected).'-'.substr(hash_file('sha256',dirname(__DIR__).'/profile-webmcp-external-v120.js'),0,12)):'/profile-webmcp-external-v120.js',
         'upgrade_guidance'=>'Open Profile Agent → Connected Sites and copy the current VP3 Tracking + WebMCP install snippet to this site.',
         'reverify_guidance'=>'Confirm the registered domain is correct, reinstall the current snippet, and load the site from its registered Origin.',
         'contains_sensitive_payload'=>false,

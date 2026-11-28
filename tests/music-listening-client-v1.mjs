@@ -105,15 +105,20 @@ export async function runMusicListeningClientTests({silent = false} = {}) {
 
   {
     const f = fixture(), pending = deferred();
+    const acknowledged = [];
+    f.audio.addEventListener('vp3:music-listening-receipt', event => acknowledged.push({receipt:f.tracker.receipt(),detail:event.detail}));
     f.setHandler(call => call.input.action === 'start' ? pending.promise : response(f.receive(call.body)));
     f.audio.emit('waiting'); f.audio.emit('play'); f.tracker.flush(); await turn();
     check(f.calls.length === 0, 'Loading, play intent and buffering before actual playing must not allocate a listen');
     await f.play(); f.audio.emit('playing'); await turn();
     check(f.tracker.receipt() === null, 'An unacknowledged start cannot provide an authoritative preference receipt');
+    check(acknowledged.length === 0, 'An unacknowledged start does not announce a session checkpoint');
     check(f.calls.length === 1, 'Overlapping playing observations must coalesce to one start');
     await f.advance(5000, {timeupdate: false}); await f.pause();
     check(f.calls.length === 1, 'Events must wait for the session acknowledgement');
     pending.resolve(response(f.receive(f.calls[0].body))); await turn();
+    check(acknowledged.length === 1 && acknowledged[0].receipt?.kind === 'n', 'The accepted start immediately announces its canonical receipt');
+    check(acknowledged[0].detail === undefined, 'The checkpoint notification exposes no session bearer token or response metadata');
     check(JSON.stringify(f.tracker.receipt()) === JSON.stringify({kind:'n',id:String(f.starts[0].session_id)}),
       'An acknowledged native start exposes only its history address, without the session bearer token');
     assert.deepEqual(f.events().map(row => [row.action, row.cumulative_played_ms]), [['resume', 0], ['pause', 5000]]); checks++;

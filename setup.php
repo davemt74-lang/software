@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
+require_once __DIR__.'/includes/music-session-v1.php';
 require_once __DIR__.'/includes/agent-operator-owner-phone-v1.php';
 require_once __DIR__ . '/includes/phone-tracking-v1.php';
 require_once __DIR__ . '/includes/phone-tracking-chat-v1.php';
@@ -116,6 +117,7 @@ try {
     vp3_youtube_picks_install_v1($pdo);
     vp3_music_chat_schema_v1($pdo);
     vp3_music_preferences_schema_v1($pdo);
+    vp3_music_session_schema_v1($pdo);
     profile_agent_ensure_schema($pdo);
     vp3_profile_responses_install_v1($pdo);
     vp3_profile_knowledge_install_v1($pdo);

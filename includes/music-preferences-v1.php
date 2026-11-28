@@ -148,7 +148,17 @@ function vp3_music_preferences_selection_v1(PDO $pdo,array $user,int $agent,int 
         return ['scope'=>$scope,'sources'=>$sources,'selection'=>$selection,'row'=>$row,'item'=>$item,
             'source'=>$row['source'],'source_key'=>$row['source_key'],'native_track_id'=>$row['native_track_id']===null?null:(int)$row['native_track_id']];
     }
-    if($kind==='history'){
+    if($kind==='session'){
+        vp3_music_preferences_fields_v1($selection,['kind','session_id','revision','index']);
+        if(!is_string($selection['session_id']??null)||!is_int($selection['revision']??null)||!is_int($selection['index']??null))throw new RuntimeException('Choose an exact listening session entry.',422);
+        require_once __DIR__.'/music-session-v1.php';
+        $sessionScope=vp3_music_session_scope_v1($pdo,$user,$agent,$cid);$session=vp3_music_session_row_v1($pdo,$sessionScope);
+        vp3_music_session_expected_v1($session,$selection['session_id'],$selection['revision']);
+        $entries=$session?vp3_music_session_entries_v1($session):[];$index=$selection['index'];
+        if($index<0||!isset($entries[$index])||$session['status']!=='active')throw new RuntimeException('Choose an exact listening session entry.',422);
+        $item=vp3_music_session_item_v1($pdo,$sessionScope,$sources,$entries[$index]);
+        if(!$item)throw new RuntimeException('This listening session item is unavailable. Remove it or refresh its source.',409);
+    }elseif($kind==='history'){
         vp3_music_preferences_fields_v1($selection,['kind','source_message_id','revision','entry_ref']);
         if(!is_int($selection['source_message_id']??null)||!is_string($selection['revision']??null)||!is_string($selection['entry_ref']??null))throw new RuntimeException('Choose an exact history entry.',422);
         require_once __DIR__.'/music-history-chat-v1.php';
@@ -159,7 +169,7 @@ function vp3_music_preferences_selection_v1(PDO $pdo,array $user,int $agent,int 
     }elseif($kind==='result'||$kind==='playlist'){
         vp3_music_preferences_fields_v1($selection,['kind',$kind.'_id','revision','index']);
         $index=$selection['index']??null;
-        if(!is_int($index)||$index<0||$index>=VP3_MUSIC_CHAT_LIMIT_V1||!is_string($selection[$kind.'_id']??null))throw new RuntimeException('Choose an exact displayed music item.',422);
+        if(!is_int($index)||$index<0||$index>=($kind==='playlist'?VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1:VP3_MUSIC_CHAT_LIMIT_V1)||!is_string($selection[$kind.'_id']??null))throw new RuntimeException('Choose an exact displayed music item.',422);
         $scope=vp3_music_chat_scope_v1($pdo,$user,$agent,$cid);
         if($kind==='result'){
             $result=vp3_music_chat_result_row_v1($pdo,$scope,$selection['result_id']);

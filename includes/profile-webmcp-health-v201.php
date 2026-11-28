@@ -14,47 +14,10 @@ function vp3_profile_webmcp_health_component_v201(bool $ready,string $version=''
     ];
 }
 
-function vp3_profile_webmcp_health_recent_v201(PDO $pdo,int $ownerUserId,int $propertyId=0): array
-{
-    $rows=function_exists('vp3_profile_webmcp_owner_activity_v130')
-        ?vp3_profile_webmcp_owner_activity_v130($pdo,$ownerUserId,$propertyId,80)
-        :[];
-    $lastSuccess=null;$lastFailure=null;$lastCall=null;$failures=0;$completed=0;
-    foreach($rows as $row){
-        $event=(string)($row['event_name']??'');
-        if($lastCall===null&&$event==='webmcp_tool_called')$lastCall=$row;
-        if($lastSuccess===null&&$event==='webmcp_tool_completed')$lastSuccess=$row;
-        if($lastFailure===null&&in_array($event,['webmcp_tool_failed','webmcp_tool_denied'],true))$lastFailure=$row;
-        if($event==='webmcp_tool_completed')$completed++;
-        if(in_array($event,['webmcp_tool_failed','webmcp_tool_denied'],true))$failures++;
-    }
-    $project=static function(?array $row): ?array {
-        if(!$row)return null;
-        return [
-            'event_name'=>(string)($row['event_name']??''),
-            'tool'=>(string)($row['tool']??''),
-            'status'=>(string)($row['status']??''),
-            'surface'=>(string)($row['surface']??''),
-            'result_code'=>(string)($row['result_code']??''),
-            'duration_ms'=>(int)($row['duration_ms']??0),
-            'occurred_at'=>(string)($row['occurred_at']??''),
-        ];
-    };
-    return [
-        'sample_size'=>count($rows),
-        'completed_count'=>$completed,
-        'failure_count'=>$failures,
-        'last_call'=>$project($lastCall),
-        'last_success'=>$project($lastSuccess),
-        'last_failure'=>$project($lastFailure),
-    ];
-}
-
-function vp3_profile_webmcp_health_v201(
+/** Readiness only: this reader must never query owner activity. */
+function vp3_profile_webmcp_health_readiness_v201(
     PDO $pdo,array $profile,?array $viewer,string $surface,array $manifest,?array $property=null
 ): array {
-    $owner=(int)($profile['user_id']??0);
-    $propertyId=(int)($property['id']??0);
     $release=function_exists('vp3_profile_webmcp_release_audit_v196')?vp3_profile_webmcp_release_audit_v196():['ok'=>false];
     $negotiation=is_array($manifest['negotiation']??null)?$manifest['negotiation']:(
         function_exists('vp3_profile_webmcp_negotiate_v200')?vp3_profile_webmcp_negotiate_v200($surface,[]):['compatible'=>false]
@@ -64,7 +27,7 @@ function vp3_profile_webmcp_health_v201(
     $confirmationReady=function_exists('vp3_profile_webmcp_actions_schema_ready_v150')&&vp3_profile_webmcp_actions_schema_ready_v150($pdo);
     $continuityReady=function_exists('vp3_profile_webmcp_resume_issue_v194')&&function_exists('vp3_profile_webmcp_return_consume_v195');
     $telemetryReady=function_exists('vp3_radar_schema_ready')&&vp3_radar_schema_ready($pdo)&&function_exists('vp3_profile_webmcp_record_v130');
-    $propertyReady=$surface!=='external_site'||($propertyId>0&&!empty($property['is_active']));
+    $propertyReady=$surface!=='external_site'||((int)($property['id']??0)>0&&!empty($property['is_active']));
     $catalogCount=count(function_exists('vp3_profile_webmcp_tool_catalog_v100')?vp3_profile_webmcp_tool_catalog_v100():[]);
     $allowedCount=count((array)($manifest['allowed_tools']??[]));
     $components=[
@@ -89,7 +52,14 @@ function vp3_profile_webmcp_health_v201(
         'release_ok'=>!empty($release['ok']),
         'negotiation_compatible'=>!empty($negotiation['compatible']),
         'components'=>$components,
-        'recent'=>$owner>0?vp3_profile_webmcp_health_recent_v201($pdo,$owner,$propertyId):[],
         'contains_sensitive_payload'=>false,
     ];
+}
+
+/** Strict public projection, including when the visitor happens to be the owner. */
+function vp3_profile_webmcp_health_v201(
+    PDO $pdo,array $profile,?array $viewer,string $surface,array $manifest,?array $property=null
+): array {
+    $readiness=vp3_profile_webmcp_health_readiness_v201($pdo,$profile,$viewer,$surface,$manifest,$property);
+    return array_intersect_key($readiness,array_flip(['contract','version','status','healthy','surface','contains_sensitive_payload']));
 }

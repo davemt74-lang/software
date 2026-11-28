@@ -111,7 +111,7 @@ try {
 }
 $tool = trim((string)($input['tool'] ?? ''));
 $catalog = vp3_profile_webmcp_tool_catalog_v100();
-$telemetryContext=vp3_profile_webmcp_context_v130($pdo,$profile,'native_profile',$telemetry,null,$viewer);
+$telemetryContext=vp3_profile_webmcp_context_v130($pdo,$profile,'native_profile',$telemetry,null,$viewer,count($manifest['allowed_tools']));
 if (!isset($catalog[$tool]) || !in_array($tool, $manifest['allowed_tools'], true)) {
     vp3_profile_webmcp_record_v130($pdo,$telemetryContext,'webmcp_tool_denied',$tool,'denied',0,['result_code'=>'CAPABILITY_UNAVAILABLE']);
     vp3_profile_webmcp_json_v100(false,['error'=>['code'=>'CAPABILITY_UNAVAILABLE','message'=>'That profile capability is unavailable.']],404);

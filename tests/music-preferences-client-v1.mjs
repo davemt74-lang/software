@@ -203,6 +203,21 @@ const listMessage=new Node('article');body.append(listMessage);
 await preferences.attach(listMessage,{protocol:'vp3_music_preferences_v1',...scope,action:'list'});await settle();
 check(message.isConnected&&listMessage.querySelector('.vp3-music-preferences-panel'),
   'Restored list and feedback cards coexist in ordinary Chat');
+const sessionSelection={kind:'session',session_id:'f'.repeat(32),revision:2,index:4};
+const sessionRow=attach({selection:sessionSelection});await settle();
+loseSet=true;sessionRow.buttons.like.click();await settle();
+const uncertainSessionBody=requests.filter(row=>row.input.action==='set').at(-1).body;
+const reboundSelection={...sessionSelection,revision:3,index:0};
+check(preferences.rebindItem(sessionRow.host.parentNode,{payload:scope,item,selection:reboundSelection}),
+  'An acknowledged session checkpoint rebinds the same song preference selector');
+sessionRow.retryButton.click();await settle();
+equal(requests.filter(row=>row.input.action==='set').at(-1).body,uncertainSessionBody,
+  'Rebinding retains an uncertain preference mutation’s exact original retry body');
+sessionRow.buttons.clear.click();await settle();
+equal(json(requests.filter(row=>row.input.action==='set').at(-1).input.selection),reboundSelection,
+  'The next deliberate preference change uses the new session revision and index');
+check(!preferences.rebindItem(sessionRow.host.parentNode,{payload:scope,item:{...item,source_id:'72'},selection:reboundSelection}),
+  'Rebinding cannot change the song identity represented by existing controls');
 const stale=attach();await settle();
 pendingSet=new Promise(resolve=>{release=resolve;});stale.buttons.like.click();await settle();
 currentConversation=44;window.dispatchEvent({type:'stonefellow:chat-context-changing'});release();pendingSet=null;await settle();
