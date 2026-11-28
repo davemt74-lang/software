@@ -549,15 +549,51 @@
     }
     return value.coverage!=='unavailable'||value.calls.length===0;
   }
+  function imageNoticeUrl(value,item,kind,referenceId=0,download=false) {
+    const href=localUrl(value),endpoint=localUrl(window.VP3_PROFILE_WORKSPACE_V1?.endpoint);
+    if(!href||!endpoint)return false;
+    const url=new URL(href,location.origin),api=new URL(endpoint,location.origin).pathname.replace(/\/profile-specialist-workspace-v1\.php$/,'/profile-agent.php');
+    const keys=['action','conversation_id','request_id','kind',...(kind==='reference'?['reference_id']:[]),...(download?[]:['preview'])];
+    return url.pathname===api&&[...url.searchParams.keys()].length===keys.length&&keys.every(key=>url.searchParams.has(key))
+      &&url.searchParams.get('action')==='owner_image_notice'&&url.searchParams.get('conversation_id')===String(item.public_conversation_id)
+      &&url.searchParams.get('request_id')===item.request_id&&url.searchParams.get('kind')===kind
+      &&(kind!=='reference'||url.searchParams.get('reference_id')===String(referenceId))&&(download||url.searchParams.get('preview')==='1');
+  }
+  function imageUsesModel(value,id) {
+    if(value===undefined)return true;
+    if(value?.contract!=='vp3.profile-image-owner-notices.v1'||typeof value.ready!=='boolean'||typeof value.truncated!=='boolean'
+      ||!Array.isArray(value.items)||value.items.length>100||!value.ready&&value.items.length)return false;
+    const requests=new Set(),results=new Set(),turns=new Set();
+    for(const item of value.items){
+      if(!token(item?.request_id)||requests.has(item.request_id)||item.public_conversation_id!==id||!positive(item.turn_id)||turns.has(item.turn_id)
+        ||!positive(item.visitor_message_id)||!positive(item.result_message_id)||item.result_message_id<=item.visitor_message_id||results.has(item.result_message_id)
+        ||!revision(item.source_hash)||!plain(item.completed_at,80)||!plain(item.visitor_prompt,4000)||!plain(item.collection_name,100)
+        ||typeof item.is_revision!=='boolean'||typeof item.result?.available!=='boolean'
+        ||!Array.isArray(item.references)||item.references.length<1||item.references.length>3)return false;
+      if(item.result.available?!imageNoticeUrl(item.result.preview_url,item,'result')||!imageNoticeUrl(item.result.download_url,item,'result',0,true)
+        :item.result.preview_url!==null||item.result.download_url!==null)return false;
+      const references=new Set();
+      for(const ref of item.references){
+        if(!positive(ref?.asset_id)||references.has(ref.asset_id)||!plain(ref.title,500)||typeof ref.available!=='boolean'
+          ||(ref.available?!imageNoticeUrl(ref.preview_url,item,'reference',ref.asset_id):ref.preview_url!==null))return false;
+        references.add(ref.asset_id);
+      }
+      requests.add(item.request_id);results.add(item.result_message_id);turns.add(item.turn_id);
+    }
+    return true;
+  }
   function conversationView(value,id) {
     if (value?.public_conversation_id!==id || !value.conversation || !revision(value.conversation.source_revision)
       || !value.messages || !Array.isArray(value.messages.items) || value.messages.items.length>100
-      || typeof value.messages.has_more!=='boolean'||!voiceTimelineModel(value.voice_timeline)) return null;
+      || typeof value.messages.has_more!=='boolean'||!voiceTimelineModel(value.voice_timeline)||!imageUsesModel(value.image_uses,id)) return null;
     const ids=new Set();
     for (const message of value.messages.items) {
       if (!positive(message?.message_id) || ids.has(message.message_id) || !['visitor','owner','agent'].includes(message.sender_type)
         || typeof message.text!=='string' || message.text.length>32000 || typeof message.created_at!=='string') return null;
       ids.add(message.message_id);
+      const imageUse=value.image_uses?.items.find(item=>item.result_message_id===message.message_id);
+      if(imageUse&&(message.sender_type!=='agent'||message.image_edit?.kind!=='result'||message.image_edit.request_id!==imageUse.request_id
+        ||message.image_edit.source_message_id!==imageUse.visitor_message_id))return null;
       if(message.voice!==undefined){const marker=message.voice,call=value.voice_timeline?.calls.find(row=>row.call_id===marker?.call_id),turn=call?.turns.find(row=>row.step_number===marker?.step_number);
         if(marker?.contract!=='vp3.profile-browser-voice.v1'||!turn||!['visitor_question','agent_answer'].includes(marker.kind)
           ||marker.kind==='visitor_question'&&(message.sender_type!=='visitor'||turn.visitor_message_id!==message.message_id)
@@ -603,7 +639,7 @@
     const analyticsSelection={analyticsView:selection.analyticsView,analyticsRef:selection.analyticsRef};
     let callListHost=null,callListFooter=null,callListNotice=null,callDetailHost=null,callDetailKey='',callOutcome=null,callPageBusy=false,callDetailEpoch=0;
     const outcomeHosts=new Map(),outcomeBusy=new Set();
-    const requests=new Map();
+    const requests=new Map(),imagePreviews=new Map(),imagePreviewObservers=new Set();
     const initial=captureScope(scope);
     const initialKey=scopeKey(initial);
     function selected(value) {
@@ -644,7 +680,17 @@
       if (instruction) threadEntry.instruction=instruction.value;
     }
     function abortReads() { for (const [controller,mutation] of requests) if (!mutation) controller.abort(); }
+    function dropImagePreview(key) {
+      const preview=imagePreviews.get(key);if(!preview)return;
+      preview.controller.abort();if(preview.url)URL.revokeObjectURL(preview.url);imagePreviews.delete(key);
+    }
+    function clearImagePreviews() {
+      for(const observer of imagePreviewObservers)observer.disconnect();imagePreviewObservers.clear();
+      for(const image of content.querySelectorAll('[data-profile-image-use] img'))image.removeAttribute('src');
+      for(const key of imagePreviews.keys())dropImagePreview(key);
+    }
     function disposeTab() {
+      clearImagePreviews();
       analyticsView?.dispose();analyticsView=null;
       callActivity?.dispose();callActivity=null;
       followthroughView?.destroy();followthroughView=null;
@@ -795,6 +841,7 @@
       if (before&&threadData) {
         const messages=new Map([...value.messages.items,...threadData.messages.items].map(row=>[row.message_id,row]));
         value.messages={...value.messages,items:[...messages.values()].sort((a,b)=>a.message_id-b.message_id)};
+        // Retain text history, but only the fresh projection may authorize pixels.
       }
       threadData=value;threadEntry=saved;selectedData=value;renderThread(value,saved);
       if (!before) {
@@ -844,6 +891,77 @@
       if(view.truncated)section.append(node('p','Showing up to twenty calls and one hundred spoken turns.','vp3-profile-note'));
       content.append(section);
     }
+    function renderImageNotice(item,id) {
+      const section=node('section','','vp3-profile-image-use');section.dataset.profileImageUse=item.request_id;
+      section.setAttribute('aria-label','Visitor image creation');
+      section.append(node('h4',item.is_revision?'Visitor image revision':'Visitor image creation'));
+      const prompt=node('blockquote',item.visitor_prompt);prompt.dataset.profileImagePrompt='';section.append(node('p','Visitor’s request'),prompt);
+      const mine=generation,active=()=>current(mine)&&selection.tab==='conversations'&&selection.publicConversationId===id;
+      const preview=(file,label,kind)=>{
+        const frame=node('figure','','vp3-profile-image-preview');frame.dataset.profileImagePreview=kind;
+        frame.append(node('figcaption',label));
+        const unavailable=()=>{delete frame.dataset.profileImageLoading;frame.querySelectorAll('a,img,[data-profile-image-loading-text]').forEach(element=>element.remove());if(!frame.querySelector('[data-profile-image-unavailable]')){
+          const text=node('p','Preview unavailable.','vp3-profile-image-unavailable');text.dataset.profileImageUnavailable='';frame.append(text);}};
+        if(!file.available){unavailable();return frame;}
+        const scope=currentScope();if(!scope){unavailable();return frame;}
+        const scopedUrl=value=>{const url=new URL(value,location.origin);if(positive(scope.chatConversationId)){url.searchParams.set('chat_conversation_id',String(scope.chatConversationId));url.searchParams.set('chat_agent_id',String(scope.chatAgentId));}return url.pathname+url.search;};
+        const previewUrl=scopedUrl(file.preview_url),downloadUrl=file.download_url?scopedUrl(file.download_url):null;
+        frame.dataset.profileImageLoading='';const loading=node('p','Loading preview…');loading.dataset.profileImageLoadingText='';frame.append(loading);
+        const key=item.source_hash+':'+file.preview_url;
+        const start=()=>{
+          if(!active()||!frame.isConnected)return;
+          let saved=imagePreviews.get(key);
+          if(!saved){
+            saved={controller:new AbortController(),url:null,promise:null};imagePreviews.set(key,saved);
+            const timer=setTimeout(()=>saved.controller.abort(),20000);
+            // A direct img URL can reuse decoded pixels without a new authority check.
+            // Keep one verified object URL for this view; refresh/dispose revokes it.
+            saved.promise=(async()=>{
+              try{
+                const response=await fetch(previewUrl,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:saved.controller.signal});
+                const mime=(response.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase(),length=response.headers.get('Content-Length');
+                if(!response.ok||!['image/png','image/jpeg','image/webp'].includes(mime)
+                  ||length!==null&&(!/^[1-9][0-9]*$/.test(length)||Number(length)>25*1024*1024))throw new Error('Preview unavailable.');
+                const bytes=await response.blob();
+                if(!bytes.size||bytes.size>25*1024*1024||saved.controller.signal.aborted||!active()||imagePreviews.get(key)!==saved)throw new Error('Preview unavailable.');
+                saved.url=URL.createObjectURL(bytes);return saved.url;
+              }finally{clearTimeout(timer);}
+            })();
+          }
+          const visible=()=>active()&&frame.isConnected&&imagePreviews.get(key)===saved;
+          saved.promise.then(url=>{
+            if(!visible())return;
+            const link=node('a');link.href=previewUrl;link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open '+label);
+            const image=node('img','','vp3-profile-edit-image');image.alt=label;image.decoding='async';
+            image.addEventListener('error',()=>{if(visible()){unavailable();dropImagePreview(key);}},{once:true});
+            image.addEventListener('load',()=>{if(visible()){delete frame.dataset.profileImageLoading;loading.remove();}else{image.removeAttribute('src');image.remove();}},{once:true});
+            link.addEventListener('click',event=>{if(!visible())event.preventDefault();});image.src=url;link.append(image);frame.append(link);
+            if(downloadUrl){const download=node('a','Download creation');download.href=downloadUrl;download.download='';
+              download.addEventListener('click',event=>{if(!visible())event.preventDefault();});frame.append(download);}
+          },()=>{if(visible())unavailable();});
+        };
+        if(typeof IntersectionObserver==='function'){
+          const observer=new IntersectionObserver(entries=>{
+            if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();imagePreviewObservers.delete(observer);start();}
+          },{rootMargin:'200px'});imagePreviewObservers.add(observer);observer.observe(frame);
+        }else queueMicrotask(start);
+        return frame;
+      };
+      section.append(preview(item.result,'Visitor’s saved creation','result'));
+      const references=node('section','','vp3-profile-image-references vp3-profile-image-credit');references.dataset.profileImageSourceCredit='';references.setAttribute('aria-label','Image source credit');
+      references.append(node('h5','Reference images used'));
+      const credit=item.source_credit;
+      if(credit?.contract==='vp3.profile-image-credit.v1'&&credit.price_cents===0&&plain(credit.owner_name,200)
+        &&credit.catalog_name===item.collection_name&&Array.isArray(credit.references)&&credit.references.length===item.references.length
+        &&credit.references.every(ref=>plain(ref?.title,500))){
+        references.append(node('p','Profile owner: '+credit.owner_name),node('p','Free use · $0.00'));
+      }
+      references.append(node('p','Collection: '+item.collection_name));
+      const grid=node('div','','vp3-profile-image-reference-grid');
+      for(const ref of item.references)grid.append(preview(ref,ref.title,'reference'));
+      references.append(grid);section.append(references);
+      return section;
+    }
     function renderThread(value,saved) {
       if (!value || selection.tab!=='conversations'||selection.publicConversationId!==value.public_conversation_id||!currentScope()) return;
       const previousInput=content.querySelector('[data-profile-reply-body]');
@@ -857,6 +975,10 @@
       const staleText=textIsStale();
       const followKey=generation+':'+id,followFocus=followthroughHost?.contains(document.activeElement)?document.activeElement:null;
       if(followthroughKey!==followKey||!value.response_followthrough){followthroughView?.destroy();followthroughView=null;followthroughHost=null;followthroughKey='';}
+      const previewKeys=new Set((value.image_uses?.items||[]).flatMap(item=>[item.result,...item.references]
+        .filter(file=>file.available).map(file=>item.source_hash+':'+file.preview_url)));
+      for(const observer of imagePreviewObservers)observer.disconnect();imagePreviewObservers.clear();
+      for(const key of imagePreviews.keys())if(!previewKeys.has(key))dropImagePreview(key);
       content.replaceChildren();
       content.append(button('Back to conversations',()=>select({tab:'conversations'})));
       const who=plain(value.conversation.visitor_label,240)||'Visitor conversation';
@@ -873,8 +995,13 @@
           link.addEventListener('click',event=>{if(!currentScope()||selection.publicConversationId!==id)event.preventDefault();});row.append(link);
         }
         const edit=message.image_edit;
+        const imageUse=value.image_uses?.items.find(item=>item.result_message_id===message.message_id);
         const editUrl=localUrl(edit?.url),downloadUrl=localUrl(edit?.download_url);
-        if (editUrl&&['input','result'].includes(edit?.kind)) {
+        if(imageUse)row.append(renderImageNotice(imageUse,id));
+        else if(edit?.kind==='result'&&value.image_uses!==undefined){
+          const unavailable=node('p','The saved creation could not be verified. Its image preview is unavailable.','vp3-profile-image-unavailable');
+          unavailable.dataset.profileImageUnavailable='';row.append(unavailable);
+        }else if (editUrl&&['input','result'].includes(edit?.kind)) {
           const image=node('img','','vp3-profile-edit-image');image.src=editUrl;image.alt=edit.kind==='result'?'Edited visitor photo':'Original visitor photo';image.loading='lazy';
           const link=node('a');link.href=editUrl;link.target='_blank';link.rel='noopener';link.append(image);
           link.addEventListener('click',event=>{if(!currentScope()||selection.publicConversationId!==id)event.preventDefault();});row.append(link);

@@ -6,6 +6,7 @@ require_once __DIR__.'/agent-catch-up-v1.php';
 require_once __DIR__.'/agent-coordination-profile-v1.php';
 require_once __DIR__.'/profile-owner-reply-v1.php';
 require_once __DIR__.'/profile-voice-owner-view-v1.php';
+require_once __DIR__.'/profile-image-owner-notice-v1.php';
 
 const VP3_PROFILE_WORKSPACE_V1='vp3.profile-workspace.v1';
 
@@ -136,11 +137,14 @@ function vp3_profile_workspace_source_v1(PDO $pdo,array $scope,int $cid,bool $lo
     $projected=vp3_profile_chat_attachment_messages_v1($pdo,$rows);
     require_once __DIR__.'/profile-image-edit-v1.php';
     $projected=vp3_profile_image_edit_messages_v1($pdo,$owner,$cid,$projected,true);
+    $imageUses=$card['image_uses']??vp3_profile_image_owner_notices_v1($pdo,$owner,$cid);
+    $imageProof=array_map(static fn(array $item):array=>array_intersect_key($item,array_flip(['request_id','source_hash','result','references'])),$imageUses['items']);
+    usort($imageProof,static fn(array $a,array $b):int=>strcmp($a['request_id'],$b['request_id']));
     $sourceHash=hash('sha256',json_encode([$owner,$scope['agent_id'],$scope['conversation_id'],$cid,
         array_intersect_key($conversation,array_flip(['profile_agent_id','profile_session_id','visitor_user_id','status'])),
         $thread?array_intersect_key($thread,array_flip(['mode','epoch','requested_mode','live_status'])):null,
         $turn?array_intersect_key($turn,array_flip(['id','visitor_message_id','version','conversation_epoch','state','accepted_json','credential_hash'])):null,
-        $bindings,$rows,$projected,$agentProof],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+        $bindings,$rows,$projected,$imageProof,$agentProof],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
     $messages=[];
     foreach($projected as $row){$item=['message_id'=>(int)$row['id'],'sender_type'=>(string)$row['sender_type'],
         'text'=>mb_substr((string)$row['message'],0,8000),'created_at'=>(string)$row['created_at']];
@@ -149,7 +153,7 @@ function vp3_profile_workspace_source_v1(PDO $pdo,array $scope,int $cid,bool $lo
         $messages[]=$item;}
     return ['conversation'=>$conversation,'turn'=>$turn,'thread'=>$thread,'current_turn'=>$card,'messages'=>$messages,
         'history_complete'=>!$more,'source_revision'=>$sourceHash,'latest_message_id'=>$rows?(int)end($rows)['id']:0,
-        'can_prepare'=>$canPrepare,'assistance_reason'=>$reason,'agent_proof'=>$agentProof];
+        'can_prepare'=>$canPrepare,'assistance_reason'=>$reason,'agent_proof'=>$agentProof,'image_uses'=>$imageUses];
 }
 
 function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,int $before=0): array
@@ -162,6 +166,15 @@ function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,in
         foreach($rows as $message){$item=['message_id'=>(int)$message['id'],'sender_type'=>$message['sender_type'],'text'=>mb_substr($message['message'],0,8000),'created_at'=>$message['created_at']];
             if(isset($message['attachment']))$item['attachment']=$message['attachment']+['url'=>url('/api/profile-agent.php?action=owner_attachment&conversation_id='.$cid.'&message_id='.(int)$message['id'])];
             if(isset($message['image_edit']))$item['image_edit']=$message['image_edit'];$messages[]=$item;}
+    }
+    // A visible older result keeps its exact reference proof even when it is
+    // outside the latest notice page. Never substitute a current catalog image.
+    $imageUses=$source['image_uses'];$imageIds=array_fill_keys(array_column($imageUses['items'],'request_id'),true);
+    foreach($messages as $message){
+        $edit=$message['image_edit']??null;$request=is_array($edit)?($edit['request_id']??null):null;
+        if(($edit['kind']??null)!=='result'||!is_string($request)||isset($imageIds[$request]))continue;
+        $notice=vp3_profile_image_owner_notice_v1($pdo,(int)$scope['user']['id'],$cid,$request);
+        if($notice!==null){$imageUses['items'][]=$notice;$imageIds[$request]=true;}
     }
     $agent=vp3_profile_workspace_query_v1($pdo,'SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=?',[(int)$row['profile_agent_id'],(int)$scope['user']['id']]);
     $turn=$source['turn'];
@@ -176,6 +189,7 @@ function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,in
             'conversation_epoch'=>(int)($source['thread']['epoch']??0),'latest_message_id'=>$source['latest_message_id'],
             'visitor_message_id'=>(int)($turn['visitor_message_id']??0),'history_complete'=>$source['history_complete']],
         'assistance'=>['can_prepare'=>$source['can_prepare'],'reason'=>$source['assistance_reason']],
+        'image_uses'=>$imageUses,
         'voice_timeline'=>$voice['voice_timeline'],
         'response_followthrough'=>vp3_profile_response_followthrough_conversation_v1($pdo,(int)$scope['user']['id'],$cid)];
 }

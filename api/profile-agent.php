@@ -103,8 +103,8 @@ if($attachmentUpload){
     if(!is_array($input)||($input['action']??null)!=='message')profile_agent_json(false,['error'=>'The attachment request is invalid.','code'=>'PROFILE_ATTACHMENT_INVALID'],422);
 }
 $action=$input['action']??'state';if(!is_string($action))profile_agent_json(false,['error'=>'Choose a Profile Agent action.','code'=>'VALIDATION_FAILED'],422);$action=trim($action);
-$ownerActions=['owner_state','save_profile','save_profile_media','save_profile_agent','save_profile_access','attention_action','conversation_messages','conversation_status','owner_reply','owner_attachment','owner_image','owner_knowledge_preview','owner_knowledge_save','owner_response_reminder','doorbell_claim','doorbell_reply','doorbell_delegate','doorbell_resolve'];
-$ownerReads=['owner_state','conversation_messages','owner_attachment','owner_image','owner_knowledge_preview'];
+$ownerActions=['owner_state','save_profile','save_profile_media','save_profile_agent','save_profile_access','attention_action','conversation_messages','conversation_status','owner_reply','owner_attachment','owner_image','owner_image_notice','owner_knowledge_preview','owner_knowledge_save','owner_response_reminder','doorbell_claim','doorbell_reply','doorbell_delegate','doorbell_resolve'];
+$ownerReads=['owner_state','conversation_messages','owner_attachment','owner_image','owner_image_notice','owner_knowledge_preview'];
 // A URL, preload, HEAD request or cross-site navigation must never send an
 // owner reply or change Profile settings, attention or conversation status.
 if($method!=='POST'&&in_array($action,$ownerActions,true)&&!in_array($action,$ownerReads,true))profile_agent_method_required('POST');
@@ -185,6 +185,37 @@ if(in_array($action,$ownerActions,true)){
         if($method!=='GET')profile_agent_method_required('GET');
         if(!personal_capability_has_v242('profile_chat.access',$user)||!vp3_profile_agent_owner_conversation_v390($pdo,$cid,$uid))profile_agent_json(false,['error'=>'Image not found.'],404);
         vp3_profile_image_edit_output_v1($pdo,$uid,$cid,(int)($input['message_id']??0),($input['preview']??null)==='1');
+    }
+    if($action==='owner_image_notice'){
+        if($method!=='GET')profile_agent_method_required('GET');
+        require_once dirname(__DIR__).'/includes/profile-image-owner-notice-v1.php';
+        $notFound=static fn()=>vp3_profile_image_edit_error_v1('Image not found.','PROFILE_IMAGE_NOT_FOUND',404);
+        $allowed=['action','conversation_id','request_id','kind','reference_id','preview','chat_conversation_id','chat_agent_id'];
+        if(array_diff(array_keys($input),$allowed))$notFound();
+        $id=static function(mixed $value,bool $zero=false)use($notFound):int{
+            if(!is_string($value)||!preg_match('/^(0|[1-9][0-9]{0,14})$/D',$value))$notFound();
+            $number=(int)$value;if($number<($zero?0:1)||$number>9007199254740991)$notFound();return $number;
+        };
+        $cid=$id($input['conversation_id']??null);$request=$input['request_id']??null;$kind=$input['kind']??null;
+        if(!is_string($request)||!preg_match('/^[a-f0-9]{32}$/D',$request)||!in_array($kind,['result','reference'],true))$notFound();
+        if(isset($input['preview'])&&$input['preview']!=='1')$notFound();
+        $reference=$kind==='reference'?$id($input['reference_id']??null):0;
+        if($kind==='result'&&array_key_exists('reference_id',$input))$notFound();
+        $chatCid=0;$chatAid=0;
+        if(array_key_exists('chat_conversation_id',$input)||array_key_exists('chat_agent_id',$input)){
+            $chatCid=$id($input['chat_conversation_id']??null);$chatAid=$id($input['chat_agent_id']??null,true);
+            require_once dirname(__DIR__).'/includes/profile-agent-handoff-pa3.php';
+            vp3_profile_handoff_owner_pa3($pdo,$user,$chatCid,$chatAid);
+        }
+        // The request-bound reader verifies saved completion and the frozen
+        // source bytes, with fresh private owner authority on both sides.
+        $file=vp3_profile_image_owner_notice_file_v1($pdo,$uid,$cid,$request,$kind,$reference);
+        if($chatCid>0)vp3_profile_handoff_owner_pa3($pdo,$user,$chatCid,$chatAid);
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        $preview=($input['preview']??null)==='1';
+        header('Content-Type: '.($preview?$file['mime']:'application/octet-stream'));header('Content-Length: '.strlen($file['bytes']));
+        header('Content-Disposition: '.($preview?'inline':'attachment').'; filename="photo.'.pathinfo($file['name'],PATHINFO_EXTENSION).'"; filename*=UTF-8\'\''.rawurlencode($file['name']));
+        header('Cache-Control: private, no-store');header('Cross-Origin-Resource-Policy: same-origin');header("Content-Security-Policy: default-src 'none'; sandbox");header('X-Content-Type-Options: nosniff');echo $file['bytes'];exit;
     }
     if($action==='conversation_status'){
         $cid=max(0,(int)($input['conversation_id']??0));$status=(string)($input['status']??'');if(!in_array($status,['open','owner_joined','resolved'],true))throw new VP3ProfileAgentPublicException('VALIDATION_FAILED','Unknown conversation status.',422);

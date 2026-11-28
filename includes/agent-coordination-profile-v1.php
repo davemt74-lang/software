@@ -255,6 +255,9 @@ function vp3_coordination_profile_conversation_v1(PDO $pdo,array $scope,int $id,
     if(!in_array($state,['none','awaiting_delivery','awaiting_owner','owner_requested','owner_claimed','agent_ready','agent_running','replied','blocked','cancelled'],true))vp3_coordination_profile_changed_v1();
     $semanticState=in_array($state,['awaiting_delivery','awaiting_owner','owner_requested'],true)?'waiting':$state;
     $activeTurn=in_array($semanticState,['waiting','owner_claimed','agent_ready','agent_running'],true);
+    require_once __DIR__.'/profile-image-owner-notice-v1.php';
+    $imageUses=vp3_profile_image_owner_notices_v1($pdo,$owner,$id,1);
+    $nativeImageUse=!empty($imageUses['items']);
     $canonicalNeedsOwner=$attention!==null&&!$attention['suppressed']&&($attention['source']['event_type']??'')==='needs_owner';
     $settled=$conversation['status']==='resolved'||($message&&in_array($source['sender_type'],['owner','agent'],true)&&!$activeTurn&&!$canonicalNeedsOwner);
     // A disposition is not a new report. Without an independently ordered newer
@@ -277,6 +280,7 @@ function vp3_coordination_profile_conversation_v1(PDO $pdo,array $scope,int $id,
     $semantic=[$source['source_hash'],$conversation['status'],$thread?[$thread['mode'],$thread['requested_mode'],$thread['live_status'],$thread['epoch']]:null,
         $turn?[(int)$turn['id'],(int)$turn['visitor_message_id'],$semanticState,(int)($turn['answer_message_id']??0),(int)($turn['last_owner_message_id']??0)]:null,
         $attention['semantic']??null,$needsOwner?null:($attention['read']??null)];
+    if($nativeImageUse)$semantic[]=['native_image_use'=>array_map(static fn(array $item):array=>[$item['request_id'],$item['result_message_id'],$item['source_hash']],$imageUses['items'])];
     $delivered=($attention['delivered']??false)&&($attention['source']['profile_event_id']??0)===$eventId;
     if($turn){
         $deliveries=vp3_coordination_profile_query_v1($pdo,'SELECT d.*,m.role,m.user_id,m.message,m.context_json,c.user_id chat_owner,c.user_agent_id FROM profile_agent_handoff_deliveries_pa3 d JOIN chat_messages m ON m.id=d.chat_message_id AND m.conversation_id=d.chat_conversation_id JOIN chat_conversations c ON c.id=d.chat_conversation_id WHERE d.owner_user_id=? AND d.turn_id=? ORDER BY d.created_at_ms DESC LIMIT 24',[$owner,(int)$turn['id']]);
@@ -294,7 +298,9 @@ function vp3_coordination_profile_conversation_v1(PDO $pdo,array $scope,int $id,
     $callsAvailable=vp3_profile_call_schema_ready_pa3c($pdo);
     $liveCall=$callsAvailable?vp3_coordination_profile_query_v1($pdo,"SELECT id FROM profile_calls_pa3c WHERE owner_user_id=? AND conversation_id=? AND state IN ('offered','preparing','ready','active','ending') LIMIT 1",[$owner,$id]):[['unverified'=>true]];
     $activeAttention=$attention!==null&&!$attention['suppressed']&&(!$attention['read']||$attention['wake_due']||$needsOwner);
-    $presentationOwner=$activeTurn?'profile_handoff_pa3':($liveCall?'profile_calls_pa3c':($activeAttention?($attention['presentation_owner']??'profile_attention_pa4b'):''));
+    // Image completion has one native visitor card even after the Agent's
+    // answering turn settles. A generic coordination message must not compete.
+    $presentationOwner=($activeTurn||$nativeImageUse)?'profile_handoff_pa3':($liveCall?'profile_calls_pa3c':($activeAttention?($attention['presentation_owner']??'profile_attention_pa4b'):''));
     if(!$settled&&$presentationOwner==='')$presentationOwner=$attention['presentation_owner']??'profile_attention_pa4b';
     $historicalDelivery=$delivered;
     if($settled&&$presentationOwner==='')$delivered=false;

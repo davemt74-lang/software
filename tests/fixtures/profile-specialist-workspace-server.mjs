@@ -7,8 +7,9 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
 /** Persistent isolated SQL fixture serving unchanged production Profile APIs. */
-export async function startProfileWorkspaceServer({analytics=true,imageAnalytics=false,responseAnalytics=false,voiceReporting=false,marketing=false,marketingAgent=7}={}){
+export async function startProfileWorkspaceServer({analytics=true,imageAnalytics=false,responseAnalytics=false,voiceReporting=false,imageNotices=false,marketing=false,marketingAgent=7}={}){
   if(![0,7].includes(marketingAgent)||marketing&&marketingAgent===0&&!analytics)throw new Error('Unsupported isolated Marketing fixture scope.');
+  if(imageNotices&&!analytics)throw new Error('The image notice fixture requires the canonical analytics schema.');
   const root=fileURLToPath(new URL('../../',import.meta.url));
   const temp=mkdtempSync(join(tmpdir(),'vp3-profile-workspace-'));
   const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
@@ -20,15 +21,16 @@ export async function startProfileWorkspaceServer({analytics=true,imageAnalytics
     copyFileSync(join(root,'api',file),join(temp,'api',file));
     writeFileSync(join(temp,'includes',file),'<?php require_once '+quote(join(root,'includes',file))+';');
   }
-  if(voiceReporting){
+  if(voiceReporting||imageNotices){
     copyFileSync(join(root,'api/profile-agent.php'),join(temp,'api/profile-agent.php'));
-    for(const name of ['profile-agent-transcription-context.php','profile-agent-public-service-v110.php','profile-chat-attachments-v1.php','profile-image-edit-v1.php','profile-response-followthrough-v1.php'])
+    for(const name of ['profile-agent-transcription-context.php','profile-agent-public-service-v110.php','profile-agent-handoff-pa3.php','profile-chat-attachments-v1.php','profile-image-edit-v1.php','profile-response-followthrough-v1.php','profile-image-owner-notice-v1.php'])
       writeFileSync(join(temp,'includes',name),'<?php require_once '+quote(join(root,'includes',name))+';');
   }
   if(marketing)for(const name of ['initiative-work-marketing-v1.php','initiative-work-marketing-promotion-v1.php','initiative-marketing-plans-v1.php'])writeFileSync(join(temp,'includes',name),'<?php require_once '+quote(join(root,'includes',name))+';');
   if(marketing)writeFileSync(join(temp,'includes','profile-analytics-authority-v1.php'),'<?php require_once '+quote(join(root,'includes/profile-analytics-authority-v1.php'))+';');
   writeFileSync(join(temp,'fixture.php'),`<?php
-    ${marketing?"if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',__DIR__);":''}
+    ${marketing||imageNotices?"if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',__DIR__);":''}
+    ${imageNotices?'require '+quote(join(root,'tests/fixtures/profile-image-notice-workspace-v1.php'))+';':''}
     function vp3_profile_owner_draft_model_v1(PDO $pdo,array $scope,array $wire,string $prompt,Closure $dispatch):array{
       if(!$dispatch())return ['ok'=>false];
       file_put_contents(${quote(join(temp,'provider-dispatches'))},$wire['prepare_request_id']."\\n",FILE_APPEND);
@@ -98,6 +100,7 @@ export async function startProfileWorkspaceServer({analytics=true,imageAnalytics
         'click_id'=>md5('marketing-hub-current-profile-click'),'publication_id'=>$seed['followthrough']['publication_id'],
         'placement'=>'profile','created_at'=>gmdate('Y-m-d H:i:s',$today-3600)],'click_id');
       pa3_login(1);`:''}
+      ${imageNotices?"$seed['image_notice']=pwin_seed(db());":''}
       $seed['clock']=$GLOBALS['pa3Now'];
       file_put_contents(${quote(join(temp,'seed.json'))},json_encode($seed,JSON_THROW_ON_ERROR));
       file_put_contents(${quote(join(temp,'provider-dispatches'))},'');
@@ -231,7 +234,7 @@ ${marketing?['media-library-picker-v1.js','chat-marketing-creative-render-v1.js'
     if($path==='/health'){echo 'ready';return;}
     $assets=${JSON.stringify([...assets,'chat.js','chat.css'])};
     if(in_array(ltrim($path,'/'),$assets,true)){header('Content-Type: '.(str_ends_with($path,'.css')?'text/css':'text/javascript').'; charset=utf-8');readfile(${quote(root)}.ltrim($path,'/'));return;}
-    if(in_array($path,${JSON.stringify(['/api/profile-specialist-workspace-v1.php','/api/agent-activity-hub-v1.php',...(voiceReporting?['/api/profile-agent.php']:[]),...(marketing?['/api/marketing-followthrough-v1.php','/api/initiative-workbench-v1.php']:[])])},true)){require __DIR__.$path;return;}
+    if(in_array($path,${JSON.stringify(['/api/profile-specialist-workspace-v1.php','/api/agent-activity-hub-v1.php',...(voiceReporting||imageNotices?['/api/profile-agent.php']:[]),...(marketing?['/api/marketing-followthrough-v1.php','/api/initiative-workbench-v1.php']:[])])},true)){require __DIR__.$path;return;}
     require __DIR__.'/includes/bootstrap.php';
     if(in_array($path,['/session','/','/chat.php'],true)&&!current_user())pa3_login(1);
     if($path==='/session'){header('Content-Type:application/json');echo json_encode(['binding'=>vp3_catch_up_page_binding_v1(current_user()),'csrf'=>csrf_token(),'seed'=>$seed]);return;}
@@ -268,6 +271,7 @@ ${marketing?['media-library-picker-v1.js','chat-marketing-creative-render-v1.js'
     }
     if($path==='/fixture/state'){
       $state=[];foreach(['profile_agent_messages','profile_agent_handoff_operations_pa3','profile_owner_drafts_v1','profile_calls_pa3c','chat_messages'] as $table)$state[$table]=db()->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);
+      ${imageNotices?"$state['image_edits']=db()->query('SELECT request_id,state,result_message_id FROM profile_image_edits_v1')->fetchAll(PDO::FETCH_ASSOC);":''}
       $dispatches=file_get_contents(${quote(join(temp,'provider-dispatches'))});$state['provider_dispatches']=$dispatches===''?[]:explode("\\n",trim($dispatches));
       header('Content-Type:application/json');echo json_encode($state,JSON_THROW_ON_ERROR);return;
     }
@@ -275,6 +279,13 @@ ${marketing?['media-library-picker-v1.js','chat-marketing-creative-render-v1.js'
       $input=json_decode(file_get_contents('php://input'),true);$action=$input['action']??'';
       if($action==='revoke')db()->exec("DELETE FROM role_permissions WHERE role=(SELECT role FROM users WHERE id=1) AND permission_key='profile_chat.access'");
       elseif($action==='restore')db()->exec("INSERT OR IGNORE INTO role_permissions(role,permission_key) SELECT role,'profile_chat.access' FROM users WHERE id=1");
+      ${imageNotices?`elseif($action==='image_notice_reference_change')file_put_contents(media_studio_user_root(1).'/notice-reference-193001.png',pwin_png(192,5));
+      elseif($action==='image_notice_reference_same_size'){$bytes=pwin_png(192,1);$bytes[50]=chr(ord($bytes[50])^1);file_put_contents(media_studio_user_root(1).'/notice-reference-193001.png',$bytes);}
+      elseif($action==='image_notice_reference_restore')file_put_contents(media_studio_user_root(1).'/notice-reference-193001.png',pwin_png(192,1));
+      elseif($action==='image_notice_result_remove')unlink(vp3_profile_image_edit_path_v1(1,$seed['image_notice']['request_id']));
+      elseif($action==='image_notice_result_restore')file_put_contents(vp3_profile_image_edit_path_v1(1,$seed['image_notice']['request_id']),pwin_png(1024,3));
+      elseif($action==='image_notice_reference_owner_change')db()->exec('UPDATE user_media_assets SET user_id=4 WHERE id=193001');
+      elseif($action==='image_notice_reference_owner_restore')db()->exec('UPDATE user_media_assets SET user_id=1 WHERE id=193001');`:''}
       elseif($action==='timezone_change')db()->exec("UPDATE users SET timezone='Asia/Tokyo' WHERE id=1");
       elseif($action==='analytics_events_off')db()->exec('ALTER TABLE profile_events RENAME TO fixture_unavailable_profile_events');
       elseif($action==='analytics_events_restore')db()->exec('ALTER TABLE fixture_unavailable_profile_events RENAME TO profile_events');

@@ -8,6 +8,10 @@ the visitor's existing Profile conversation, optional owner response targets,
 exact-question reminders, and evidence-based reporting. It does not create a
 second knowledge store or grant visitor access to private Phone recordings.
 
+The same pending release also includes
+[Profile image-use notices in owner Chat](PROFILE-IMAGE-OWNER-NOTICES-V1.md),
+with exact reference/result previews and the existing visitor reply controls.
+
 ## Acceptance score
 
 Engineering acceptance is scored against ten independent requirements. A point

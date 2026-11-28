@@ -63,6 +63,52 @@
     if(row.sender_type!=='owner'||!Array.isArray(values)||values.some(value=>!value||!['id','conversation_id','visitor_message_id','reply_message_id','revision'].every(key=>positive(value[key]))||value.conversation_id!==cid||value.reply_message_id!==row.id||typeof value.question_excerpt!=='string'))return null;
     return values.map(value=>({id:value.id,conversation_id:value.conversation_id,visitor_message_id:value.visitor_message_id,reply_message_id:value.reply_message_id,revision:value.revision,question_excerpt:value.question_excerpt}));
   }
+  function imageUseUrl(value,item,kind,referenceId,preview,binding=null){
+    if(typeof value!=='string'||!value)return null;
+    try{
+      const url=new URL(value,location.href),endpoint=new URL(cfg.ownerEndpoint,location.href);
+      const keys=[...url.searchParams.keys()],allowedKeys=['action','conversation_id','request_id','kind',...(kind==='reference'?['reference_id']:[]),...(preview?['preview']:[])];
+      if(url.origin!==location.origin||url.pathname!==endpoint.pathname||url.hash||url.username||url.password
+        ||keys.length!==allowedKeys.length||new Set(keys).size!==keys.length||keys.some(key=>!allowedKeys.includes(key))
+        ||url.searchParams.get('action')!=='owner_image_notice'||url.searchParams.get('conversation_id')!==String(item.public_conversation_id)
+        ||url.searchParams.get('request_id')!==item.request_id||url.searchParams.get('kind')!==kind
+        ||(kind==='reference'&&url.searchParams.get('reference_id')!==String(referenceId))||(preview&&url.searchParams.get('preview')!=='1'))return null;
+      if(binding){
+        if(!positive(binding.chat_conversation_id)||!nonnegative(binding.chat_agent_id))return null;
+        url.searchParams.set('chat_conversation_id',String(binding.chat_conversation_id));url.searchParams.set('chat_agent_id',String(binding.chat_agent_id));
+      }
+      return url.pathname+url.search;
+    }catch(_){return null;}
+  }
+  function imageUses(value,cid){
+    if(value===undefined)return undefined;
+    if(!value||value.contract!=='vp3.profile-image-owner-notices.v1'||typeof value.ready!=='boolean'||typeof value.truncated!=='boolean'
+      ||!Array.isArray(value.items)||value.items.length>20||(!value.ready&&value.items.length))return null;
+    const requests=new Set(),results=new Set();
+    for(const item of value.items){
+      if(!item||!token(item.request_id)||requests.has(item.request_id)||!positive(item.public_conversation_id)||item.public_conversation_id!==cid
+        ||!['turn_id','visitor_message_id','result_message_id'].every(key=>positive(item[key]))||results.has(item.result_message_id)
+        ||!['attention_id','notification_id','state_revision','wake_generation'].every(key=>nonnegative(item[key]))
+        ||typeof item.source_hash!=='string'||!/^[a-f0-9]{64}$/.test(item.source_hash)||typeof item.is_revision!=='boolean'
+        ||typeof item.read!=='boolean'||typeof item.delivery_needed!=='boolean'||typeof item.presentation_needed!=='boolean'||!['pending','seen','snoozed','handled','ignored','unavailable'].includes(item.disposition)
+        ||typeof item.completed_at!=='string'||item.completed_at.length>64||typeof item.visitor_prompt!=='string'||item.visitor_prompt.length>16000
+        ||typeof item.collection_name!=='string'||item.collection_name.length>2000||!item.result||typeof item.result.available!=='boolean'
+        ||!Array.isArray(item.references)||item.references.length<1||item.references.length>3)return null;
+      if(item.disposition==='unavailable'&&(['attention_id','notification_id','state_revision','wake_generation'].some(key=>item[key]!==0)||item.delivery_needed||item.presentation_needed))return null;
+      if(item.disposition!=='unavailable'&&['attention_id','notification_id','state_revision','wake_generation'].some(key=>!positive(item[key])))return null;
+      if((item.delivery_needed&&!item.presentation_needed)||(item.read&&item.presentation_needed))return null;
+      if(item.result.available?(!imageUseUrl(item.result.preview_url,item,'result',0,true)||!imageUseUrl(item.result.download_url,item,'result',0,false))
+        :(item.result.preview_url!==null||item.result.download_url!==null))return null;
+      const references=new Set();
+      for(const ref of item.references){
+        if(!ref||!positive(ref.asset_id)||references.has(ref.asset_id)||typeof ref.title!=='string'||ref.title.length>2000||typeof ref.available!=='boolean'
+          ||(ref.available?!imageUseUrl(ref.preview_url,item,'reference',ref.asset_id,true):ref.preview_url!==null))return null;
+        references.add(ref.asset_id);
+      }
+      requests.add(item.request_id);results.add(item.result_message_id);
+    }
+    return value;
+  }
   function normalize(value){
     if(!value||value.contract!==contract||!['turn_id','revision','conversation_id','profile_agent_id','visitor_message_id'].every(k=>positive(value[k]))||!states.has(value.state)||!['waiting','agent','owner','none'].includes(value.responder))return null;
     if(!['can_claim','can_reply','can_delegate','can_resolve'].every(k=>typeof value[k]==='boolean'))return null;
@@ -79,6 +125,7 @@
         ||!['waiting','answered','resolved','delegated'].includes(request.status)
         ||!['user_responses','knowledge_gap','service_unavailable','quota_exhausted'].includes(request.reason)))))return null;
     if(value.response_followthrough!==undefined&&window.VP3ProfileOwnerFollowthroughV1&&!window.VP3ProfileOwnerFollowthroughV1.validEnvelope(value.response_followthrough,value.conversation_id))return null;
+    if(imageUses(value.image_uses,value.conversation_id)===null)return null;
     return {...value,...(chat?{chat:{...chat}}:{}),execution_paused:value.execution_paused===true,dispatch_execution_paused:value.dispatch_execution_paused===true,history:value.history.map(row=>({id:row.id,sender_type:row.sender_type,message:row.message,created_at:row.created_at,attachment:row.attachment,...(row.sender_type==='owner'?{knowledge_requests:knowledgeRequests(row,value.conversation_id)}:{})}))};
   }
   function updatePresence(){
@@ -138,7 +185,7 @@
   }
   function invalidate(){
     if(stopped)return;
-    for(const record of cards.values())saveDraft(record);
+    for(const record of cards.values()){saveDraft(record);clearImageUses(record);}
     void heartbeat(null,true,true);
     epoch++;contextKey='';projections.clear();presenceAt=0;reachable=false;initializedBlank=false;
     for(const record of cards.values())refreshControls(record);clearReminderSummary();updatePresence();
@@ -163,6 +210,7 @@
     record.buttons.delegate.textContent=waiting?'Decline':accepted?'End live chat':'Let Agent reply';
     for(const [operation,button] of Object.entries(record.buttons))button.disabled=!allowed(record,operation);
     record.input.disabled=!allowed(record,'reply');
+    if(record.imageReply)record.imageReply.disabled=!allowed(record,'reply');
     if(record.pending)record.status.textContent='Saving your visitor action…';
     else if(record.superseded)record.status.textContent='A newer message from this visitor is shown in this Chat.';
     else if(media)record.status.textContent='A direct call is handling this visitor. You can keep messaging here. Use the call controls to end the call or return to the Agent.';
@@ -198,6 +246,71 @@
     const link=attachmentLink(data.visitor_attachment,data.conversation_id,data.visitor_message_id);
     if(link)question.append(node('br'),link);
   }
+  function clearImageUses(record){
+    if(!record.imageUses)return;
+    record.imageObserver?.disconnect();record.imageObserver=null;
+    for(const controller of record.imageRequests||[])controller.abort();record.imageRequests=new Set();
+    for(const url of record.imageObjectUrls||[])URL.revokeObjectURL(url);record.imageObjectUrls=new Set();
+    for(const img of record.imageUses.querySelectorAll('img'))img.removeAttribute('src');
+    record.imageUses.replaceChildren();record.imageUses.hidden=true;record.imageUsesSignature='';record.imageReply=null;
+  }
+  function renderImageUses(record){
+    const envelope=record.data.image_uses;
+    if(!envelope?.ready||!envelope.items.length){clearImageUses(record);return;}
+    // Read/delivery receipts change during a poll; unchanged verified media
+    // must not be downloaded again merely because its receipt advanced.
+    const signature=JSON.stringify([envelope.items.map(item=>[item.request_id,item.source_hash,item.visitor_prompt,item.collection_name,item.is_revision,item.result,item.references]),envelope.truncated,record.binding.chat_conversation_id,record.binding.chat_agent_id]);
+    if(record.imageUsesSignature===signature)return;
+    clearImageUses(record);record.imageUsesSignature=signature;record.imageUses.hidden=false;
+    record.imageUses.append(node('h4','','Images made with your references'));
+    const media=(item,caption,source,kind,referenceId=0)=>{
+      const figure=node('figure','profile-doorbell-image-preview'),label=node('figcaption','',caption);
+      figure.append(label);
+      const url=source.available?imageUseUrl(source.preview_url,item,kind,referenceId,true,record.binding):null;
+      if(url){
+        const img=node('img');img.alt=caption;img.loading='lazy';img.decoding='async';img.referrerPolicy='same-origin';
+        const snapshot=capture(),current=()=>same(snapshot)&&record.imageUsesSignature===signature&&record.imageUses.contains(img)&&!record.superseded;
+        const unavailable=()=>{if(current()){if(img.src.startsWith('blob:')){URL.revokeObjectURL(img.src);record.imageObjectUrls.delete(img.src);}img.removeAttribute('src');img.remove();for(const link of figure.querySelectorAll('a'))link.remove();figure.append(node('p','profile-doorbell-image-unavailable','Preview unavailable.'));}};
+        img.addEventListener('error',unavailable,{once:true});figure.append(img);
+        const load=async()=>{
+          if(!current())return;const controller=new AbortController();record.imageRequests.add(controller);const timer=window.setTimeout(()=>controller.abort(),12000);
+          try{
+            // Bypass decoded same-URL browser image caches on each new mount.
+            // The owner endpoint verifies the frozen pixels and current access.
+            const response=await fetch(url,{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal});
+            const mime=(response.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase(),length=Number(response.headers.get('Content-Length')||0);
+            if(!response.ok||!['image/png','image/jpeg','image/webp'].includes(mime)||length>25*1024*1024)throw new Error('Image preview unavailable.');
+            const blob=await response.blob();if(!blob.size||blob.size>25*1024*1024)throw new Error('Image preview unavailable.');
+            if(!current())return;const objectUrl=URL.createObjectURL(blob);record.imageObjectUrls.add(objectUrl);img.src=objectUrl;
+          }catch(_){unavailable();}
+          finally{window.clearTimeout(timer);record.imageRequests.delete(controller);}
+        };
+        if(typeof IntersectionObserver==='function'){
+          record.imageLoads??=new WeakMap();record.imageLoads.set(img,load);
+          record.imageObserver??=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){record.imageObserver?.unobserve(entry.target);const work=record.imageLoads.get(entry.target);if(work){record.imageLoads.delete(entry.target);void work();}}},{root:thread,rootMargin:'200px'});
+          record.imageObserver.observe(img);
+        }else void load();
+      }else figure.append(node('p','profile-doorbell-image-unavailable','Preview unavailable.'));
+      return figure;
+    };
+    for(const item of envelope.items){
+      const group=node('section','profile-doorbell-image-use');group.dataset.profileImageUse=item.request_id;
+      group.append(node('strong','',item.is_revision?'Image revision':'Created image'),node('p','profile-doorbell-image-collection',item.collection_name));
+      group.append(node('blockquote','profile-doorbell-image-prompt',item.visitor_prompt));
+      const previews=node('div','profile-doorbell-image-previews');
+      for(const ref of item.references)previews.append(media(item,'Your reference: '+ref.title,ref,'reference',ref.asset_id));
+      const result=media(item,'Visitor’s result',item.result,'result');
+      if(item.result.available){const url=imageUseUrl(item.result.download_url,item,'result',0,false,record.binding);if(url){const link=node('a','','Download result');link.href=url;link.download='';result.append(link);}}
+      previews.append(result);group.append(previews);record.imageUses.append(group);
+    }
+    if(envelope.truncated){
+      const more=node('p','profile-doorbell-image-more','More saved image uses are available in this visitor conversation. '),link=node('a','','Open visitor conversation');
+      link.href=new URL(cfg.ownerEndpoint,location.href).pathname.replace(/\/api\/profile-agent\.php$/,'/profile-agent.php')+'?tab=inbox&conversation='+record.data.conversation_id;
+      more.append(link);record.imageUses.append(more);
+    }
+    const reply=node('button','','Reply to visitor');reply.type='button';reply.dataset.profileImageReply='';reply.addEventListener('click',()=>{if(allowed(record,'reply')){record.input.focus();record.input.scrollIntoView?.({block:'nearest'});}});
+    record.imageReply=reply;record.imageUses.append(reply);
+  }
   function renderHistory(record){
     const signature=JSON.stringify(record.data.history);
     if(signature===record.historySignature)return;
@@ -232,7 +345,7 @@
     const header=node('header'),heading=node('h3','',data.visitor_label||'Profile visitor');
     header.append(node('span','profile-doorbell-eyebrow','Visitor on your Profile'),heading,node('p','profile-doorbell-agent','With '+(data.agent_name||'your Profile Agent')));
     const status=node('p','profile-doorbell-status'),countdown=node('span','profile-doorbell-countdown');status.setAttribute('role','status');
-    const question=node('blockquote','profile-doorbell-question',data.visitor_message);
+    const question=node('blockquote','profile-doorbell-question',data.visitor_message),imageUses=node('section','profile-doorbell-image-uses');imageUses.hidden=true;imageUses.setAttribute('aria-label','Visitor image use');
     const details=node('details','profile-doorbell-history'),summary=node('summary','','Visitor conversation'),history=node('ol');details.append(summary,history);
     const controls=node('div','profile-doorbell-controls'),buttons={};
     for(const [operation,title] of [['claim',"I'll reply"],['delegate','Let Agent reply'],['resolve','Resolve']]){const button=node('button','',title);button.type='button';button.dataset.doorbellAction=operation;buttons[operation]=button;controls.appendChild(button);}
@@ -240,14 +353,14 @@
     input.rows=2;input.maxLength=4000;input.id='profileDoorbellReply'+data.turn_id;label.setAttribute('for',input.id);input.setAttribute('aria-label','Reply to '+(data.visitor_label||'this visitor'));input.placeholder='Your reply goes only to this visitor';
     const send=node('button','','Send to visitor');send.type='submit';send.dataset.doorbellAction='reply';buttons.reply=send;form.append(label,input,send);
     const followthroughHost=node('div');followthroughHost.dataset.profileOwnerFollowthrough='';
-    const notice=node('p','profile-doorbell-notice');notice.setAttribute('role','status');card.append(header,status,countdown,question,details,followthroughHost,controls,form,notice);
-    const record={data,node:card,element,binding,epoch,clockServer:data.server_now_ms,clockLocal:now(),status,countdown,question,history,input,buttons,notice,controls,followthroughHost,followthrough:null,pending:false,attempt:null,ackBusy:false,ackRevision:0,historySignature:'',superseded:false};
+    const notice=node('p','profile-doorbell-notice');notice.setAttribute('role','status');card.append(header,status,countdown,question,imageUses,details,followthroughHost,controls,form,notice);
+    const record={data,node:card,element,binding,epoch,clockServer:data.server_now_ms,clockLocal:now(),status,countdown,question,imageUses,imageUsesSignature:'',imageReply:null,history,input,buttons,notice,controls,followthroughHost,followthrough:null,pending:false,attempt:null,ackBusy:false,ackRevision:0,historySignature:'',superseded:false};
     const saved=drafts[data.turn_id];if(saved&&typeof saved.text==='string'&&saved.text.length<=8000){input.value=saved.text;if(saved.text.length>4000)notice.textContent='Your saved reply is longer than 4,000 characters. Shorten it before sending.';if(saved.attempt&&token(saved.attempt.request_id))record.attempt=saved.attempt;}
     input.addEventListener('input',()=>{record.notice.textContent='';saveDraft(record);});
     for(const operation of ['claim','delegate','resolve'])buttons[operation].addEventListener('click',()=>void perform(record,operation));
     form.addEventListener('submit',event=>{event.preventDefault();event.stopPropagation();void perform(record,'reply');});
     body.appendChild(card);const placeholder=element.querySelector('.message-text');if(placeholder)placeholder.hidden=true;
-    cards.set(data.turn_id,record);renderQuestion(record);renderHistory(record);refreshControls(record);
+    cards.set(data.turn_id,record);renderQuestion(record);renderImageUses(record);renderHistory(record);refreshControls(record);
     window.VP3ProfileCallsPa3c?.attachOwnerThread(controls,{binding:()=>writable(record)?{
       conversation_id:record.data.conversation_id,chat_conversation_id:record.binding.chat_conversation_id,chat_agent_id:record.binding.chat_agent_id
     }:null});
@@ -296,7 +409,7 @@
     if(data.revision<record.data.revision)return record;
     if(data.conversation_id!==record.data.conversation_id||data.visitor_message_id!==record.data.visitor_message_id)return record;
     record.data=data;record.binding=binding;record.epoch=epoch;record.blocked=false;record.node.hidden=record.superseded;record.clockServer=data.server_now_ms;record.clockLocal=now();renderQuestion(record);
-    renderHistory(record);refreshControls(record);return record;
+    renderImageUses(record);renderHistory(record);refreshControls(record);return record;
   }
   function applyProjection(value,binding=null,element=null){
     const data=normalize(value);if(!data)return null;
@@ -308,43 +421,49 @@
     if(prior&&prior.epoch===epoch&&prior.binding.chat_conversation_id===ctx.chat_conversation_id&&prior.binding.chat_agent_id===ctx.chat_agent_id&&!prior.pending&&!prior.attempt&&!drafts[data.turn_id]?.text&&prior.input.value.trim()&&prior.input.value.length<=4000){
       drafts[data.turn_id]={text:prior.input.value,at:Date.now(),attempt:null};retainedDraft=true;
     }
-    for(const record of earlier){saveDraft(record);record.superseded=true;record.node.hidden=true;const text=record.element.querySelector('.message-text');if(text){text.hidden=false;text.textContent='An earlier message from this visitor. The current conversation card is below.';}refreshControls(record);}
+    for(const record of earlier){saveDraft(record);record.superseded=true;clearImageUses(record);record.node.hidden=true;const text=record.element.querySelector('.message-text');if(text){text.hidden=false;text.textContent='An earlier message from this visitor. The current conversation card is below.';}refreshControls(record);}
     if(!element)element=thread.querySelector('[data-profile-handoff-turn="'+data.turn_id+'"]');
     if(!element||Number(element.dataset.chatConversationId)!==current().chat_conversation_id)return null;
     const identity=binding||{chat_conversation_id:Number(element.dataset.chatConversationId),chat_message_id:Number(element.dataset.chatMessageId),chat_agent_id:current().chat_agent_id,delivery_id:typeof data.delivery_id==='string'?data.delivery_id:''};
     if(!positive(identity.chat_message_id)||identity.chat_conversation_id!==current().chat_conversation_id||identity.chat_agent_id!==current().chat_agent_id||Number(element.dataset.profileHandoffConversation)!==data.conversation_id)return null;
     let record=cards.get(data.turn_id);
     if(record&&!record.node.isConnected){record.followthrough?.destroy();record=null;cards.delete(data.turn_id);}
-    if(record&&record.element!==element){saveDraft(record);for(const entry of record.historyItems?.values()||[])entry.knowledge?.destroy();record.followthrough?.destroy();record.node.remove();const old=record.element.querySelector('.message-text');if(old){old.hidden=false;old.textContent='The visitor conversation is shown in its current card.';}cards.delete(data.turn_id);record=null;}
+    if(record&&record.element!==element){saveDraft(record);for(const entry of record.historyItems?.values()||[])entry.knowledge?.destroy();record.followthrough?.destroy();clearImageUses(record);record.node.remove();const old=record.element.querySelector('.message-text');if(old){old.hidden=false;old.textContent='The visitor conversation is shown in its current card.';}cards.delete(data.turn_id);record=null;}
     record=record?updateCard(record,data,identity):createCard(data,element,identity);
-    if([...projections.values()].some(next=>next.conversation_id===data.conversation_id&&next.turn_id>data.turn_id)){record.superseded=true;record.node.hidden=true;refreshControls(record);}
+    if([...projections.values()].some(next=>next.conversation_id===data.conversation_id&&next.turn_id>data.turn_id)){record.superseded=true;clearImageUses(record);record.node.hidden=true;refreshControls(record);}
     if(retainedDraft){record.notice.textContent='Draft kept from the previous visitor message. Review it before sending.';saveDraft(record);}
     return record;
   }
-  function visible(record){
-    if(!writable(record)||!reachable||availability!=='available'||record.node.closest('[hidden]'))return false;
-    const box=record.node.getBoundingClientRect(),canvas=thread.getBoundingClientRect();
+  function visible(record,target=record.node){
+    if(!writable(record)||record.node.closest('[hidden]'))return false;
+    if(!target||!record.node.contains(target)||target.closest('[hidden]'))return false;
+    const box=target.getBoundingClientRect(),canvas=thread.getBoundingClientRect();
     if(box.width<=0||box.height<=0||canvas.width<=0||canvas.height<=0)return false;
-    const style=window.getComputedStyle?.(record.node);if(style&&(style.display==='none'||style.visibility==='hidden'))return false;
+    const style=window.getComputedStyle?.(target);if(style&&(style.display==='none'||style.visibility==='hidden'))return false;
     const height=window.innerHeight||document.documentElement?.clientHeight||0,width=window.innerWidth||document.documentElement?.clientWidth||0;
     const top=Math.max(box.top,canvas.top,0),bottom=Math.min(box.bottom,canvas.bottom,height),left=Math.max(box.left,canvas.left,0),right=Math.min(box.right,canvas.right,width);
     if(bottom-top<Math.min(48,box.height)||right<=left)return false;
     if(typeof document.elementFromPoint==='function'){
       const hit=document.elementFromPoint((left+right)/2,(top+bottom)/2);
-      if(!hit||!record.node.contains(hit))return false;
+      if(!hit||!target.contains(hit))return false;
     }
     return true;
   }
   async function acknowledge(record){
-    if(record.ackBusy||record.ackRevision===record.data.revision||record.data.state!=='awaiting_delivery'||!token(record.binding.delivery_id)||!visible(record))return;
+    if(record.ackBusy||!token(record.binding.delivery_id)||!visible(record))return;
+    const pickup=reachable&&availability==='available'&&record.data.state==='awaiting_delivery'&&record.ackRevision!==record.data.revision;
+    const image_uses=(record.binding.turn_revision===record.data.revision?record.data.image_uses?.items||[]:[]).filter(item=>item.presentation_needed&&!item.delivery_needed&&visible(record,record.imageUses.querySelector('[data-profile-image-use="'+item.request_id+'"]')))
+      .map(item=>({request_id:item.request_id,source_hash:item.source_hash,attention_id:item.attention_id,wake_generation:item.wake_generation}));
+    if(!pickup&&!image_uses.length)return;
     const snapshot=capture(),revision=record.data.revision;
     record.ackBusy=true;
     try{
-      const result=await request('doorbell_ack',{...record.binding,tab_id:tab.id,turn_id:record.data.turn_id,revision});
+      const {delivery_id,chat_conversation_id,chat_agent_id,chat_message_id}=record.binding;
+      const result=await request('doorbell_ack',{delivery_id,chat_conversation_id,chat_agent_id,chat_message_id,tab_id:tab.id,turn_id:record.data.turn_id,revision,...(image_uses.length?{image_uses}: {})});
       if(!same(snapshot)||!record.node.isConnected)return;
       const card=normalize(result.turn);if(!card||card.turn_id!==record.data.turn_id||card.conversation_id!==record.data.conversation_id||card.revision<revision)throw new Error('Invalid delivery acknowledgment.');
       record.ackRevision=revision;applyProjection(card,record.binding,record.element);
-    }catch(_){if(same(snapshot))record.notice.textContent='Checking visitor delivery. The response window starts only after confirmation.';}
+    }catch(_){if(same(snapshot))record.notice.textContent=pickup?'Checking visitor delivery. The response window starts only after confirmation.':'Checking image notice delivery. Your visitor reply is unchanged.';}
     finally{record.ackBusy=false;}
   }
   function scheduleAcks(){
@@ -406,14 +525,15 @@
   async function deliver(data,snapshot,isCurrent=()=>same(snapshot)){
     if(!isCurrent())return;
     const prior=cards.get(data.turn_id);
-    if(prior&&prior.node.isConnected&&prior.binding.delivery_id&&prior.binding.chat_conversation_id===snapshot.chat_conversation_id&&prior.binding.chat_agent_id===snapshot.chat_agent_id&&!data.response_followthrough?.items.some(item=>item.reminder_delivery_needed===true)){applyProjection(data,prior.binding,prior.element);return;}
+    const imageBindingChanged=data.image_uses?.items.some(item=>item.presentation_needed===true)&&prior?.binding.turn_revision!==data.revision;
+    if(prior&&prior.node.isConnected&&prior.binding.delivery_id&&prior.binding.chat_conversation_id===snapshot.chat_conversation_id&&prior.binding.chat_agent_id===snapshot.chat_agent_id&&!data.response_followthrough?.items.some(item=>item.reminder_delivery_needed===true)&&!data.image_uses?.items.some(item=>item.delivery_needed===true)&&!imageBindingChanged){applyProjection(data,prior.binding,prior.element);return;}
     const result=await request('doorbell_delivery',{turn_id:data.turn_id,revision:data.revision,tab_id:tab.id,chat_conversation_id:snapshot.chat_conversation_id,chat_agent_id:snapshot.chat_agent_id});
     if(!isCurrent())return;
     const next=normalize(result.turn),messageId=Number(result.chat_message_id||result.message_id);
     if(!next||next.turn_id!==data.turn_id||next.conversation_id!==data.conversation_id||result.chat_conversation_id!==snapshot.chat_conversation_id||next.chat_agent_id!==snapshot.chat_agent_id||!positive(messageId)||!token(result.delivery_id))return;
     const element=continuity().mountProfileHandoff?.({...result,turn:next});
     if(!element)return;
-    applyProjection(next,{delivery_id:result.delivery_id,chat_conversation_id:snapshot.chat_conversation_id,chat_agent_id:snapshot.chat_agent_id,chat_message_id:messageId},element);
+    applyProjection(next,{delivery_id:result.delivery_id,chat_conversation_id:snapshot.chat_conversation_id,chat_agent_id:snapshot.chat_agent_id,chat_message_id:messageId,turn_revision:next.revision},element);
   }
   async function pump(){
     if(stopped)return;
@@ -424,7 +544,7 @@
       syncContext();snapshot=capture();
       const seq=++listSequence,actionsAtStart=actionSequence;
       const isCurrent=()=>same(snapshot)&&seq===listSequence&&actionsAtStart===actionSequence;
-      const retained=[...cards.values()].filter(record=>writable(record)&&record.data.response_followthrough?.items.some(item=>item.reminder_fired===true)).slice(-20).map(record=>record.data.turn_id);
+      const retained=[...cards.values()].filter(record=>writable(record)&&(record.data.response_followthrough?.items.some(item=>item.reminder_fired===true)||record.data.image_uses?.items.length)).slice(-20).map(record=>record.data.turn_id);
       const result=await request('doorbell_list',{...current(),tab_id:tab.id,retained_turn_ids:retained});
       if(!isCurrent())return;
       if(!['available','away','dnd'].includes(result.availability)||!Array.isArray(result.turns)||result.turns.length>50)throw new Error('Invalid visitor list.');
@@ -435,11 +555,11 @@
       const returned=new Set();
       for(const value of result.turns){const data=normalize(value);if(!data)continue;returned.add(data.turn_id);projections.set(data.turn_id,data);try{await deliver(data,snapshot,isCurrent);}catch(_){if(isCurrent())errorText='Visitor cards are reconnecting. Your drafts are kept.';}if(!isCurrent())return;}
       settingsPending=false;
-      for(const record of cards.values())if(record.node.isConnected&&!returned.has(record.data.turn_id)){saveDraft(record);record.blocked=true;record.node.hidden=true;const text=record.element.querySelector('.message-text');if(text){text.hidden=false;text.textContent='Review this visitor conversation in Profile Activity.';}}
+      for(const record of cards.values())if(record.node.isConnected&&!returned.has(record.data.turn_id)){saveDraft(record);clearImageUses(record);record.blocked=true;record.node.hidden=true;const text=record.element.querySelector('.message-text');if(text){text.hidden=false;text.textContent='Review this visitor conversation in Profile Activity.';}}
       for(const record of cards.values())refreshControls(record);
       refreshReminderSummary();
       updatePresence();scheduleAcks();
-    }catch(error){if(snapshot&&same(snapshot)){errorText='Visitor connection is unavailable. Your private Chat is unchanged.';reachable=false;if([401,403,404,419].includes(error.status)){projections.clear();for(const record of cards.values()){saveDraft(record);record.blocked=true;record.node.hidden=true;refreshControls(record);}clearReminderSummary();}updatePresence();}}
+    }catch(error){if(snapshot&&same(snapshot)){errorText='Visitor connection is unavailable. Your private Chat is unchanged.';reachable=false;if([401,403,404,419].includes(error.status)){projections.clear();for(const record of cards.values()){saveDraft(record);clearImageUses(record);record.blocked=true;record.node.hidden=true;refreshControls(record);}clearReminderSummary();}updatePresence();}}
     finally{pumping=false;if(queued&&!stopped){queued=false;window.setTimeout(()=>void pump(),0);}}
   }
   function restoreMarkers(){for(const [id,data] of projections){const record=cards.get(id);if(!record?.node.isConnected)applyProjection(data);}scheduleAcks();}

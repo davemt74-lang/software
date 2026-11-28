@@ -620,6 +620,12 @@ function profile_agent_reconcile_notifications_v1341(PDO $pdo,array $user): void
       ORDER BY a.id ASC LIMIT 50");
     $s->execute([$owner]);
     foreach($s->fetchAll()?:[] as $a){
+        if($a['attention_type']==='message_sent'||str_contains((string)($a['context_json']??''),'profile_image_notice')){
+            require_once __DIR__.'/profile-image-owner-notice-v1.php';
+            // Image completion repair belongs to the proof-aware worker. A
+            // legacy page must not recast missing or damaged image evidence.
+            if(vp3_profile_image_owner_notice_owns_attention_v1($pdo,$a))continue;
+        }
         $target=(int)($a['source_conversation_id']??0)>0?url('/profile-agent.php?tab=inbox&conversation='.(int)$a['source_conversation_id']):url('/profile-agent.php?tab=visitors&session='.(int)$a['profile_session_id']);
         create_notification($owner,'profile_'.(string)$a['attention_type'],(string)$a['headline'],(string)$a['summary'],$target,'profile_event',(int)$a['source_event_id'],(string)$a['created_at']);
     }
