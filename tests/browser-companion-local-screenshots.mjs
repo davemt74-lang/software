@@ -157,7 +157,47 @@ try {
     const cancel=await nativeStart('region');await nativeHome.locator('#vp3-region-capture-overlay').waitFor();await nativeHome.keyboard.press('Escape');
     await cancel.preview.locator('#localScreenshotStatus').filter({hasText:'cancelled'}).waitFor();
     console.log('PASS: shipping popup and stable ID in two folders; real Chrome visible/entire/nested/region capture; exact PNG download; region cancellation (temporary test-only capture grant).');
-    async function waitPending(test){for(let i=0;i<150;i++){const p=await nativeMenu.evaluate(async()=>(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1);if(test(p))return p;await new Promise(r=>setTimeout(r,50));}throw Error('Native selected-page handoff did not reach the expected state.');}
+    // Observe the actual worker response and lifecycle without replacing its
+    // transport, returned promise, trusted gesture or authority checks. Keep
+    // connection credentials and captured page material out of diagnostics.
+    await worker.evaluate(()=>{
+      const trace=globalThis.__nativeHandoffTrace=[];
+      const note=entry=>{trace.push({at:Date.now(),...entry});if(trace.length>32)trace.shift();};
+      const dispatch=vp3OrbMessageV1;
+      vp3OrbMessageV1=(message,sender,...rest)=>{
+        const result=dispatch(message,sender,...rest);
+        if(message?.type==='orb_action'){
+          note({event:'action',action:message.action,tab_id:sender.tab?.id,document_id:sender.documentId});
+          result.then(()=>note({event:'action_completed',action:message.action}),error=>{
+            note({event:'action_rejected',action:message.action,error:String(error?.message||error)});
+            chrome.tabs.get(sender.tab.id).then(tab=>note({event:'rejected_tab',id:tab.id,active:tab.active,url:tab.url}),()=>{});
+          });
+        }
+        return result;
+      };
+      chrome.storage.onChanged.addListener((changes,area)=>{
+        if(area==='session'&&changes.pending_orb_action_v1){
+          const {oldValue,newValue}=changes.pending_orb_action_v1;
+          note({event:'pending_changed',old:oldValue?.action,next:newValue?.action,request_id:newValue?.request_id});
+        }
+        if(area==='local'&&(changes.device_token||changes.base_url))note({event:'connection_changed',keys:Object.keys(changes).filter(key=>['device_token','base_url'].includes(key))});
+      });
+      chrome.tabs.onActivated.addListener(tab=>note({event:'tab_activated',id:tab.tabId,window_id:tab.windowId}));
+      chrome.tabs.onUpdated.addListener((id,change)=>{if(change.url||change.status==='loading')note({event:'tab_updated',id,url:change.url,status:change.status});});
+      globalThis.addEventListener('unhandledrejection',event=>note({event:'unhandled_rejection',error:String(event.reason?.message||event.reason)}));
+    });
+    async function waitPending(test){
+      for(let i=0;i<150;i++){
+        const p=await nativeMenu.evaluate(async()=>(await chrome.storage.session.get('pending_orb_action_v1')).pending_orb_action_v1);
+        if(test(p))return p;
+        await new Promise(r=>setTimeout(r,50));
+      }
+      console.error('Native selected-page diagnostic',JSON.stringify({
+        trace:await worker.evaluate(()=>globalThis.__nativeHandoffTrace).catch(error=>({worker_error:error.message})),
+        tabs:await nativeMenu.evaluate(async()=>(await chrome.tabs.query({})).map(tab=>({id:tab.id,active:tab.active,url:tab.url})))
+      }));
+      throw Error('Native selected-page handoff did not reach the expected state.');
+    }
     await nativeHome.goto(base+'/homeserver');await nativeHome.bringToFront();
     await nativeMenu.evaluate(async site=>{await chrome.storage.local.set({base_url:site,device_token:'a'.repeat(64)});const r=await chrome.runtime.sendMessage({type:'orb_configure',preferences:{site}});if(!r.ok)throw Error(r.error);},base);
     await nativeHome.locator('#vp3-on-page-agent').waitFor();
