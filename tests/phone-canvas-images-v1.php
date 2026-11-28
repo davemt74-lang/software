@@ -10,6 +10,11 @@ function denied(int $code,callable $fn,string $label): void{try{$fn();}catch(Thr
 try{
     $pdo->exec("ALTER TABLE users ADD COLUMN password_hash VARCHAR(190) DEFAULT 'fixture'");
     $pdo->exec("ALTER TABLE users ADD COLUMN display_name VARCHAR(100) DEFAULT 'Fixture owner'");
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+        // The shared image fixture uses minimal signed keys; Phone uses production unsigned Chat keys.
+        $pdo->exec('ALTER TABLE chat_conversations MODIFY id BIGINT UNSIGNED NOT NULL');
+        $pdo->exec('ALTER TABLE chat_messages MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT');
+    }
     vp3_phone_schema_v1($pdo);vp3_phone_agent_workspace_install_v1($pdo);
     $app=canvas_images_fixture_app();$id=$app['canvas']['id'];$grant=canvas_images_fixture_settings($app,['phone_enabled'=>true]);
     $ownerOnly=canvas_images_fixture_app();$ownerGrant=canvas_images_fixture_settings($ownerOnly);
