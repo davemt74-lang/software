@@ -10,6 +10,7 @@ require_once __DIR__.'/schema-metadata.php';
 require_once __DIR__.'/coding-canvas-checks-contract-v1.php';
 require_once __DIR__.'/coding-canvas-checks-schema-v1.php';
 require_once __DIR__.'/coding-canvas-response-schema-v1.php';
+require_once __DIR__.'/coding-canvas-images-schema-v1.php';
 
 function vp3_coding_canvas_schema_v1(PDO $pdo): void
 {
@@ -57,6 +58,7 @@ function vp3_coding_canvas_schema_v1(PDO $pdo): void
     vp3_coding_canvas_source_schema_v1($pdo);
     vp3_coding_canvas_checks_schema_v1($pdo);
     vp3_coding_canvas_response_schema_v1($pdo);
+    vp3_coding_canvas_images_schema_v1($pdo);
 }
 
 function vp3_coding_canvas_visibility_ready_v1(PDO $pdo): bool

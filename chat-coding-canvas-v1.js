@@ -283,6 +283,16 @@
   gmailAccess.addEventListener('change',updateGmailScope);
   gmailMode.addEventListener('change',updateGmailScope);
   permissions.append(permissionFields,permissionStatus);
+  const imagePermissionContext = () => current?.revision ? {
+    key:[owner,agent,scope(),current.canvas.id,current.revision.id,current.revision.source_hash].join(':'),
+    canvasId:current.canvas.id,revision:current.revision.id,settings:current.image_generation
+  } : null;
+  const imagePermissions = window.VP3CanvasImagesHostV1?.createPermissions({host:permissions,
+    getContext:imagePermissionContext,request:(action,fields) => api(action,fields),onSaved:settings => {
+      if (!current) return;
+      current.image_generation = {...settings,can_generate:settings.enabled === true};
+      closePreview();if (shown() && current.revision) startPreview(false);
+    }});
   const publishing = node('details','','vp3-coding-canvas-commands vp3-coding-canvas-publishing');
   const publishingSummary = node('summary','Public publishing');
   const publishingBody = node('div','','vp3-coding-canvas-publishing-body');
@@ -1200,6 +1210,7 @@
   function closePreview() {
     if (!frame) return;
     clearTimeout(frame.timer);
+    frame.images?.close();
     frame.element.remove();
     frame = null;
   }
@@ -1423,6 +1434,7 @@
     updateBuildProgress();
     updatePreviewCheck();
     updateLibraryImageControls();
+    imagePermissions?.setBlocked(locked || working || workflowBusy || uncertain);
     updatePublicationControls();
     testAndRepair.disabled=!workflowEditor||test.disabled||workflowBusy||!current?.workflow_testing?.ready||!current?.revision?.workflow_checks?.length;
     if(workflowBusy)for(const control of [build,emailStart,repair,test,apply,remove,hideApp,sourceMakeChange])control.disabled=true;
@@ -1622,7 +1634,7 @@
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort',abort,{once:true});
     const timeout = Object.assign(new Error('The Canvas connection timed out. Check the saved build status before retrying.'),{code:'canvas_timeout'});
-    const timer = setTimeout(() => { cancellation = timeout; controller.abort(timeout); },action === 'tick' ? 110000 : 15000);
+    const timer = setTimeout(() => { cancellation = timeout; controller.abort(timeout); },['tick','image_advance'].includes(action) ? 110000 : 15000);
     try {
       const cancelled = new Promise((_,reject) => {
         if (controller.signal.aborted) reject(cancellation);
@@ -1735,7 +1747,14 @@
       stateRevision:current.state.revision,imageToken:libraryImageSettings()?.token,isActive,testing,state,snapshot,links,canSaveState,
       ready:false,saving:false,timer:0,localSource,workflowMode:workflowOptions?.mode??null,channel
     };
-    const payload = {channel,nonce,parentOrigin:location.origin,artifact,state,workerKey:token(),maxText,stateLimit,email,
+    const imageMode = !isActive ? 'sample' : current.image_generation?.can_generate === true && window.VP3CanvasImagesHostV1 ? 'live' : 'unavailable';
+    if (imageMode === 'live') candidate.images = window.VP3CanvasImagesHostV1.createBridge({
+      context:{owner,agent,canvasId:candidate.canvasId,revision:candidate.revision,sourceHash:current.revision.source_hash,
+        permission:current.image_generation.revision_token},
+      request:(action,fields,signal) => api(action,fields,candidate.scope,signal),isCurrent:() => validFrame(candidate),
+      reply:message => candidate.element.contentWindow?.postMessage({channel,nonce,...message},'*'),report
+    });
+    const payload = {channel,nonce,parentOrigin:location.origin,artifact,state,workerKey:token(),maxText,stateLimit,email,images:{mode:imageMode},
       emailCheck:connected && (testing||workflowOptions?.mode==='check') ? emailFixtureSubjects : null,gmail,canSaveState,sources,
       workflowMode:workflowOptions?.mode??null,
       libraryImage:current.library_image?.image,
@@ -1821,6 +1840,7 @@
     if (event.data.kind === 'error') failPreview(candidate,event.data.reason);
     if (event.data.kind === 'email_test_failed' && (candidate.testing||candidate.workflowMode==='check')) failPreview(candidate,'email_workflow');
     if (event.data.kind === 'save') void saveFromPreview(candidate,event.data);
+    if (event.data.kind === 'image_rpc' && (candidate.ready || event.data.action !== 'generate')) void candidate.images?.receive(event.data);
     if (event.data.kind === 'open_email' && candidate.snapshot && !candidate.testing && !candidate.workflowMode) {
       const row = candidate.snapshot.rows.find(item => item.id === event.data.id);
       const binding = window.STONEFELLOW_CHAT?.workingAttentionBinding;
@@ -1882,6 +1902,7 @@
     closePreview();
     resetLibraryImagePicker();
     current = data;
+    imagePermissions?.bind(imagePermissionContext());
     clearSourceContext();
     sourceEditor?.bind(data?.revision?{scopeKey:[owner,agent,scope()].join(':'),canvasId:data.canvas.id,revision:data.revision.id,
       sourceHash:data.revision.source_hash||'',expectedDraft:data.canvas.draft_revision,expectedActive:data.canvas.active_revision,

@@ -193,12 +193,16 @@ function vp3_phone_agent_source_canvas_v1(PDO $pdo,array $scope,string $id,int $
     require_once __DIR__.'/coding-canvas-command-grants-v1.php';
     $settings=vp3_coding_canvas_command_settings_v1($pdo,$row);
     $native=$view['revision'];
+    require_once __DIR__.'/coding-canvas-images-v1.php';
+    $images=vp3_coding_canvas_images_settings_v1($pdo,$row,$native);
     $created=vp3_phone_agent_source_epoch_v1($row['created_at'],$now);
     $updated=vp3_phone_agent_source_epoch_v1($native['created_at'],$created);
     $summary='Private canvas version '.$revision.' is ready to open.';
     if(!$native['test_passed'])$summary='Private canvas version '.$revision.' is saved. Preview checks are still pending.';
-    return vp3_phone_agent_source_item_v1($scope,'canvas',$id,[$revision,hash('sha256',json_encode($native['artifact'],JSON_THROW_ON_ERROR)),
-        $native['commands'],$settings['revision'],(int)($row['active_revision']??0),(int)($row['draft_revision']??0)],$row['title']?:'Private canvas',
+    $semantic=[$revision,hash('sha256',json_encode($native['artifact'],JSON_THROW_ON_ERROR)),
+        $native['commands'],$settings['revision'],(int)($row['active_revision']??0),(int)($row['draft_revision']??0)];
+    if($images['grant_generation']>0)$semantic[]=['canvas_images',$images['grant_generation'],$images['enabled'],$images['phone_enabled']];
+    return vp3_phone_agent_source_item_v1($scope,'canvas',$id,$semantic,$row['title']?:'Private canvas',
         $summary,'ready',false,'normal',$updated,$updated,['kind'=>'canvas','canvas_id'=>$id,'revision'=>$revision]);
 }
 

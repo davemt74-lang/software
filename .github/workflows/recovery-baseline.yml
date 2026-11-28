@@ -89,6 +89,9 @@ jobs:
           php tests/agent-media-read-v1.php
           php tests/agent-photo-media-v1.php
           php tests/agent-image-generation-v1.php
+          php tests/coding-canvas-images-v1.php
+          php tests/phone-canvas-images-v1.php
+          node tests/coding-canvas-images-http-v1.mjs
           php tests/agent-image-transport-v1.php
           node tests/chat-canvas-media-api.mjs
           php tests/agent-app-read-v1.php
@@ -365,6 +368,9 @@ jobs:
             ./node_modules/.bin/playwright install-deps webkit
             check_webkit_launch
           fi
+      - name: Test private Canvas image interactions and phone-sized previews
+        run: node tests/coding-canvas-images-browser.mjs
+
       - name: Test pairing, the installed agent name and disconnect in Chat
         run: node tests/connected-sites-browser.mjs
 

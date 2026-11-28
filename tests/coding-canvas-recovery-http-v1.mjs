@@ -17,7 +17,7 @@ try{
   await fs.mkdir(path.join(root,'api'));await fs.mkdir(path.join(root,'includes'));
   await fs.copyFile(path.join(source,'api/coding-canvas-v1.php'),path.join(root,'api/coding-canvas-v1.php'));
   await fs.copyFile(path.join(source,'tests/fixtures/coding-canvas-recovery-http-v1.php'),path.join(root,'includes/bootstrap.php'));
-  for(const name of ['coding-canvas-jobs-v1.php','coding-canvas-command-grants-v1.php']){
+  for(const name of ['coding-canvas-jobs-v1.php','coding-canvas-command-grants-v1.php','coding-canvas-images-v1.php']){
     await fs.writeFile(path.join(root,'includes',name),'<?php require_once getenv("VP3_CANVAS_RECOVERY_SOURCE")."/includes/'+name+'";');
   }
   await fs.writeFile(path.join(root,'ready.txt'),'ready');

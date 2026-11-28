@@ -1,0 +1,69 @@
+name: Canvas Image Generation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: canvas-images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  private-images:
+    name: Private app images · PHP ${{ matrix.php }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.3']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: canvas-images-fixture
+          MYSQL_DATABASE: image_fixture
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pcanvas-images-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, pdo_sqlite, mbstring, fileinfo, curl
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: SQLite permissions, canonical queue, accounting and no-login phone authority
+        run: |
+          php tests/coding-canvas-images-v1.php
+          php tests/phone-canvas-images-v1.php
+          node tests/coding-canvas-images-http-v1.mjs
+      - name: Native MySQL transaction, quota and concurrent admission
+        env:
+          VP3_SECTION7_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=image_fixture;charset=utf8mb4
+          VP3_SECTION7_MYSQL_PASSWORD: canvas-images-fixture
+        run: |
+          php tests/coding-canvas-images-v1.php
+          php tests/phone-canvas-images-v1.php
+      - name: Preserve existing image generation, attachments, usage and replay protection
+        run: php tests/agent-image-generation-v1.php
+  app-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.62.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Genuine interactions, private rendering, recovery and phone-sized previews
+        run: node tests/coding-canvas-images-browser.mjs
+      - name: Preserve editor, workflow, and source previews
+        run: |
+          node tests/coding-canvas-workflow-runtime-browser.mjs
+          node tests/coding-canvas-recovery-browser.mjs

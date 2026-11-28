@@ -140,6 +140,10 @@ function vp3_image_run_v1(PDO $pdo,array $user,array $row,bool $lock=false): arr
 function vp3_image_reconcile_expired_v1(PDO $pdo,array $user): void
 {
     if($pdo->inTransaction())throw new LogicException('Recover image leases before opening the admission transaction.');
+    if(table_exists('vp3_coding_canvas_image_requests_v1')){
+        require_once __DIR__.'/coding-canvas-images-v1.php';
+        vp3_coding_canvas_images_reconcile_v1($pdo,$user);
+    }
     $q=$pdo->prepare("SELECT g.* FROM agent_image_generations_v1 g
         JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=g.owner_user_id
         WHERE g.owner_user_id=? AND r.status='executing' AND r.lease_expires_at IS NOT NULL
@@ -232,6 +236,7 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
         'image_reference_changed'=>'The attached base image changed or was removed. No edited images were saved.',
         'marketing_source_changed'=>'The reviewed marketing variant or product photo changed. No image was saved.',
         'canvas_icon_source_changed'=>'The private Canvas or its icon changed before this image finished.',
+        'canvas_app_source_changed'=>'The app version, image permission or connected-phone access changed. No app image was published.',
     ];
     $error=$row['error_code'];$message=$error!==''?($messages[$error]??'The image result could not be confirmed. The provider may already have processed the request; it was not automatically retried.'):($status==='failed'?'The image job stopped without a confirmed result. It was not automatically retried.':'');
     if($error===''&&$status==='failed'&&($run['last_error_class']??'')==='lease_expired'){
@@ -339,6 +344,7 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
         }
         $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
         $icon=($config['mode']??null)==='canvas_icon';
+        $canvasApp=($config['mode']??null)==='canvas_app';
         $hash=hash('sha256',json_encode([$cid,$aid,$config],JSON_THROW_ON_ERROR));
         if($old){if(!hash_equals($old['request_hash'],$hash))throw new RuntimeException($turn===null?'This approval already has a different image request.':'This user turn already has a different image request.',409);$pdo->commit();return vp3_image_view_v1($pdo,$user,$old);}
         $conflict=vp3_image_active_conflict_v1($pdo,$user);
@@ -346,13 +352,13 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
             $error=new Vp3ImageActiveRequestExceptionV1($conflict);
             throw $edit?new DomainException($error->getMessage(),409,$error):$error;
         }
-        $title=mb_substr(($edit&&!$marketing&&!$icon?'Edit capture: ':'Generate image: ').$config['title'],0,190);
-        $label=match(true){$icon=>'Create Canvas app icon',$marketing=>'Create marketing image',$edit=>'Edit selected screen capture',default=>'Generate requested image'};
-        $instruction=match(true){$icon=>'Create one private icon for the tested Canvas.',$marketing=>'Prepare one private image for the exact reviewed marketing variant.',$edit=>'Edit one reviewed capture with the frozen owner instruction.',default=>'Create one image from the frozen owner prompt.'};
+        $title=mb_substr(($edit&&!$marketing&&!$icon&&!$canvasApp?'Edit capture: ':'Generate image: ').$config['title'],0,190);
+        $label=match(true){$canvasApp=>'Create image for approved Canvas app',$icon=>'Create Canvas app icon',$marketing=>'Create marketing image',$edit=>'Edit selected screen capture',default=>'Generate requested image'};
+        $instruction=match(true){$canvasApp=>'Create one image for the exact saved app, permission and user interaction.',$icon=>'Create one private icon for the tested Canvas.',$marketing=>'Prepare one private image for the exact reviewed marketing variant.',$edit=>'Edit one reviewed capture with the frozen owner instruction.',default=>'Create one image from the frozen owner prompt.'};
         $pdo->prepare("INSERT INTO agent_workflow_runs(owner_user_id,agent_id,workflow_type,origin,source_kind,source_key,source_hash,dedupe_key,title,goal,decision_summary,status,risk_level,requires_approval,approval_status,execution_target,capability_key,max_attempts,retry_backoff_seconds,timeout_seconds,current_action_id) VALUES(?,?,'image_generation',?,'image_generation',?,?,?,?,?,?,'approved','low',0,'not_required','cloud','images.generate',1,60,300,NULL)")->execute([$uid,$aid?:null,$workspace?'media_library':'chat',$id,sha1($config['prompt']),$key,$title,$config['title'],'Explicit owner image request. One provider call; no automatic replay.']);$run=(int)$pdo->lastInsertId();
         $pdo->prepare("INSERT INTO agent_workflow_actions(run_id,owner_user_id,sequence_no,action_key,action_type,label,summary,status,requires_approval,execution_target,capability_key,max_attempts,timeout_seconds) VALUES(?,?,1,?,'execute',?,?,'queued',0,'cloud','images.generate',1,300)")->execute([$run,$uid,$id,$label,$instruction]);
         $pdo->prepare('INSERT INTO agent_image_generations_v1(generation_id,owner_user_id,agent_id,conversation_id,user_message_id,request_hash,run_id,config_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)')->execute([$id,$uid,$aid,$cid,$turn,$hash,$run,json_encode($config,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
-        $summary=match(true){$icon=>'App icon queued for the tested owner Canvas.',$workspace=>'Image request approved in the owner Media Library.',$marketing=>'Marketing image queued for the exact owner-reviewed variant.',$edit=>'Image edit queued from the current owner Workbench approval.',default=>'Image request queued from the current owner Chat turn.'};
+        $summary=match(true){$canvasApp=>'App image queued under the owner-enabled saved Canvas permission.',$icon=>'App icon queued for the tested owner Canvas.',$workspace=>'Image request approved in the owner Media Library.',$marketing=>'Marketing image queued for the exact owner-reviewed variant.',$edit=>'Image edit queued from the current owner Workbench approval.',default=>'Image request queued from the current owner Chat turn.'};
         agent_workflow_event_v1400($pdo,$uid,$run,'image_requested','','approved','user',$summary,['generation_id'=>$id]);$pdo->commit();return vp3_image_view_v1($pdo,$user,vp3_image_row_v1($pdo,$user,$id));
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
@@ -362,7 +368,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
     require_once __DIR__.'/agent-worker-cloud-v1910.php';
     $run=agent_worker_cloud_active_row_v1910($pdo,$user,$claim);if(!$run||$run['action_capability_key']!=='images.generate'||$run['source_kind']!=='image_generation')throw new RuntimeException('Image execution lease is unavailable.',409);
     $row=vp3_image_row_v1($pdo,$user,$run['source_key']);$bound=vp3_image_run_v1($pdo,$user,$row);if((int)$bound['id']!==(int)$run['id']||$run['action_key']!==$row['generation_id'])throw new RuntimeException('Image action binding changed.',409);$reservation=0;$createdFiles=[];$committed=false;$sent=false;
-    $edit=$row['user_message_id']===null&&!vp3_image_workspace_row_v1($row);$sourceImage=null;$marketing=false;$icon=false;$reference=false;$count=1;$confirmedImages=0;
+    $edit=$row['user_message_id']===null&&!vp3_image_workspace_row_v1($row);$sourceImage=null;$marketing=false;$icon=false;$canvasApp=false;$reference=false;$count=1;$confirmedImages=0;
     $ticket=[];$reportedUsage=[];$usageSettled=false;$startedAt=null;$target=[];$funding='';
     $settleUsage=static function(string $status,bool $confirmedNoCharge=false)use($pdo,$row,&$user,&$target,&$funding,&$ticket,&$reservation,&$reportedUsage,&$usageSettled,&$startedAt,&$confirmedImages):void{
         if($usageSettled)return;
@@ -393,6 +399,12 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         if($icon){
             require_once __DIR__.'/coding-canvas-icon-v1.php';
             vp3_coding_canvas_icon_job_source_v1($pdo,$user,$row,$config);
+            $edit=false;
+        }
+        $canvasApp=($config['mode']??null)==='canvas_app';
+        if($canvasApp){
+            require_once __DIR__.'/coding-canvas-images-v1.php';
+            vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
             $edit=false;
         }
         $route=vp3_image_route_v1($pdo,$user,$config);$target=$route['target'];$funding=$route['funding'];$policy=$route['policy'];
@@ -442,6 +454,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             $sourceImage=$resolveSource($pdo,$user,$row,$config,true,true);
         }
         if($icon)vp3_coding_canvas_icon_job_source_v1($pdo,$user,$row,$config);
+        if($canvasApp)vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
         if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim,true))throw new RuntimeException('execution_cancelled');
         $route=vp3_image_route_v1($pdo,$user,$config);
         if (defined('VP3_PHONE_AGENT_NATIVE_V1')) vp3_phone_agent_native_execution_current_v1($pdo);
@@ -453,6 +466,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         // Record actual paid usage even if the owner cancels while the provider runs.
         $settleUsage('completed');
         $user=vp3_image_authority_v1($pdo,$user,$row);if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim))throw new RuntimeException('execution_cancelled');
+        if($canvasApp)vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
         if($edit)$resolveSource($pdo,$user,$row,$config);
         $root=media_studio_ensure_user_root((int)$user['id']);$base=realpath(media_studio_private_root());if(!$base||realpath($root)!==$base.DIRECTORY_SEPARATOR.(int)$user['id'])throw new RuntimeException('image_storage_unavailable');
         foreach($output['images'] as $index=>$image){
@@ -461,9 +475,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             try{if(fwrite($handle,$image['bytes'])!==strlen($image['bytes']))throw new RuntimeException('image_storage_unavailable');}finally{fclose($handle);}@chmod($file,0600);
         }
         $pdo->beginTransaction();
-        if($marketing||$icon||$reference)vp3_image_lock_owner_v1($pdo,(int)$user['id']);
-        vp3_image_run_v1($pdo,$user,$row,true);$user=vp3_image_authority_v1($pdo,$user,$row);if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim,$edit||$icon))throw new RuntimeException('execution_cancelled');
+        if($marketing||$icon||$canvasApp||$reference)vp3_image_lock_owner_v1($pdo,(int)$user['id']);
+        vp3_image_run_v1($pdo,$user,$row,true);$user=vp3_image_authority_v1($pdo,$user,$row);if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim,$edit||$icon||$canvasApp))throw new RuntimeException('execution_cancelled');
         if($icon)vp3_coding_canvas_icon_job_source_v1($pdo,$user,$row,$config);
+        if($canvasApp)vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
         if($edit){
             if(!$ownerProfileReference)vp3_image_lock_conversation_v1($pdo,(int)$user['id'],(int)$row['conversation_id'],(int)$row['agent_id']);
             $resolveSource($pdo,$user,$row,$config,true);
@@ -474,12 +489,19 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
                 'usage_scope'=>'generation','generation_count'=>$count,'generation_index'=>$index+1];
             if($edit)$meta['edit_mode']=$config['mode'];
             if($icon)$meta['canvas_id']=$config['canvas_icon']['id'];
+            if($canvasApp)$meta['canvas_id']=$config['canvas_app']['id'];
             if($marketing)$meta['marketing_variant_id']=$config['marketing']['id'];
             if($reference)$meta['reference_asset_id']=$config['reference']['asset_id'];
             $relative='private/user-media/'.(int)$user['id'].'/'.basename($createdFiles[$index]);
             $title=$count>1?mb_substr($config['title'],0,175).' · '.($index+1).' of '.$count:$config['title'];
             $pdo->prepare("INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,metadata_json,created_at,updated_at) VALUES(?,'photo',?,'image/png',?,?,0,'openai_image',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")->execute([(int)$user['id'],$title,$relative,strlen($image['bytes']),json_encode($meta,JSON_THROW_ON_ERROR)]);
             $asset=(int)$pdo->lastInsertId();$assets[]=$asset;
+            if($canvasApp){
+                $saved=$pdo->prepare('UPDATE vp3_coding_canvas_image_requests_v1 SET output_asset_id=?,output_hash=?
+                    WHERE request_key=? AND owner_user_id=? AND generation_id=? AND output_asset_id IS NULL');
+                $saved->execute([$asset,$image['sha256'],$config['canvas_app']['request_key'],(int)$user['id'],$row['generation_id']]);
+                if($saved->rowCount()!==1)throw new RuntimeException('canvas_app_source_changed');
+            }
             $pdo->prepare('INSERT INTO agent_image_generation_assets_v1(generation_id,owner_user_id,sequence_no,asset_id) VALUES(?,?,?,?)')->execute([$row['generation_id'],(int)$user['id'],$index+1,$asset]);
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
@@ -507,11 +529,11 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             'provider_access_denied','provider_rate_limited','provider_request_rejected','provider_outcome_unconfirmed',
             'provider_image_unconfirmed','provider_usage_unconfirmed','image_too_large','image_storage_unavailable',
             'subscription_required','provider_unavailable','provider_route_changed','service_policy_denied','service_budget_exceeded',
-            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed',
+            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
         ],true)?$e->getMessage():($sent?'provider_outcome_unconfirmed':'quota_preflight_failed');
         if($edit&&$e instanceof DomainException)$code=$e->getCode()===503?'provider_unavailable':($marketing?'marketing_source_changed':($reference?'image_reference_changed':'image_source_changed'));
         $providerRejected=in_array($code,['provider_access_denied','provider_rate_limited','provider_request_rejected'],true);
-        $knownFailure=$providerRejected||in_array($code,['image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed'],true);
+        $knownFailure=$providerRejected||in_array($code,['image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed'],true);
         try{$settleUsage(!$sent?'aborted':($reportedUsage!==[]||$knownFailure?'failed':'unknown'),$sent&&$providerRejected&&$reportedUsage===[]);}
         catch(Throwable $ignored){$code='service_usage_unavailable';}
         $pdo->prepare('UPDATE agent_image_generations_v1 SET error_code=? WHERE generation_id=? AND owner_user_id=?')->execute([$code,$row['generation_id'],(int)$user['id']]);

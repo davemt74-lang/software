@@ -89,7 +89,7 @@
   function hostRuntime(payload, workerBootstrap, captureThumbnail, workflowBootstrap) {
     'use strict';
     const {channel,nonce,parentOrigin,artifact,state,workerKey,maxText,stateLimit,email,emailCheck,gmail,canSaveState,
-      sources,openableSources,libraryImage} = payload;
+      sources,openableSources,libraryImage,images} = payload;
     const clickable = new Set(['publicProducts','publicEvents','publicBooking','publicCampaigns','publicRewards','publicMedia']);
     const root = document.getElementById('app');
     root.inert = true;
@@ -113,6 +113,48 @@
     const listeners = new Map();
     const issued = new Map();
     const pending = new Set();
+    const imagePending = new Map();
+    const samples = new Map();
+    const imageMode = ['live','sample'].includes(images?.mode) ? images.mode : 'unavailable';
+    const imageId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+    // A local fixture is only rendered by the trusted host. App code never receives pixels.
+    const samplePixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAYAAADl5PURAAAFXElEQVR4nO3UQY5cRRBF0d6Tl8KEiSWWwQpYFgtiYCQ2YGRDicZuml9V/+eLyDiDM08p492X3/74/TPARC/pBwCkCCAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAMIGPv368W7pN1cggNDYI+ETwn8IIDR0RviEUAChnSviNzWCAghNXBm+qSEUQGhgZfwmRVAAobhE/KZEUAChOAG8jgBCYcn4TYigAEJR6fBNiKAAQlHp6AkgEJEO3oQI/vjLzwIIFaVjt3MAv4TvRgChmHTodo3g6/AJIBSVjtxuAXwrfAIIRaUjt0sA3wufAEJR6ch1D+CR8AkgFJWOXNcA3hM+AYSi0pHrFsBHwieAUFQ6cl0C+Ez4BBCKSkeuegDPCJ8AQlHpyFUN4JnhE0AoKh25agG8InwCCEWlI1clgFeGTwChqHTk0gFcET4BhKLSkUsFcGX4BBAKS4duZfwS4RNAKCwduxUBTIZPAKG4dPCuil86egIIDaSjd3YA07ETQGgmHb4z4peOnABCY13jl46bAMIGugUwHTUBhM10iF86ZgIIG6sav3TEBBAGET4BhNGS8UtHSwCBr4RPAGE84RNA4ETpOAkgsFw6SgIILJeOkQACy6UjJIDAcun4VPDy4acfPt+kPwS4Xjo6lfwrgEII+0rHpqI3AyiGsI90ZCr73wAKIfSUjksHhwMohtBDOiqdPBRAIYR60jHp6KkAiiHkpSPS2WkBFEJYKx2PHZweQDGEa6WjsZNLAyiEcJ50LHa0JIBiCI9LR2JnywMohHBMOg4TxAIohvC2dBQmKRFAIQThGx9AMWSidAQmKxtAIWR36fHTIIBiyG7So6dpAIWQztJjZ5MAiiGdpEfOxgEUQqpKj5tBARRDqkiPmuEBFEIS0mNGAMWQ5dIjRgCFkOXS40UAxZDl0qNFAIWQ5dJjRQDFkOXSI0UAhZDl0uNEAEtIDxHhQwDj0sNE+BDAEtJjRfgQwLj0eBE+BLCE9KARPu4jgEI4Rnps1COAYri99MioSwCFcFvpcVGfAIrhdtKjog8BFMJtpMdEPwJYRDoenaVHRF8CWEw6Jp2kx0N/AlhYOjBVpUfDPgSwgXRwqkiPhf0IYDPpCAkfOxHAptJREj52IIAbSIdK+OhKADeSDpfw0Y0AbiodM+GjAwHcXDpuwkdlAjhIOnjCRzUCOJDwwV8EcDjhYzIB5CvhYyIB5DvCxxQCyH8SPnYngBwifOxIALmL8LETAeRh6eOFR91uWAB5WvqY4ahvb1cAOVX6wOFb792rAHKJ9NHDkTsVQC6XHgJz3HubAsgy6XGwr0dvUgCJSA+G/s64QwEkKj0i+jnz/gSQMtLDoq6rbk4AKSc9Nuq4+tYEkNLSA2S/6L0mgLSQHiV7he9GAGknPVR6R+81AaSt9HjpG74bAWQL6UHTJ3qvCSBbSY+cHuG7EUC2lR7+ZOm/P0oA2V46BpOk//peAsgo6UDsKP2nzxBARkpHYwfpPzyDADJeOiSdpP/qbAIIf0vHpbL031xFAOEN6eBUkP6DFQQQ3pGOkPBdSwDhoHSYRO98Agh3SsdK+M4jgPCEdMBE7zkCCCdIR034HiOAcLJ06ETvOAGEiwhffQIIC4heTQIICwlfLQIIIaKXJ4AQJnw5AgiFiN5aAggFCd8aAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiM9Scy2nP17eKdtwAAAABJRU5ErkJggg==';
+    function finishImage(id,value,error,pixels) {
+      const entry = imagePending.get(id);
+      if (!entry) return;
+      imagePending.delete(id);pending.delete(id);
+      if (!error && entry.action === 'show') {
+        try {
+          if (pixels?.id !== entry.generationId || typeof pixels.title !== 'string' || typeof pixels.data !== 'string'
+            || pixels.data.length > 34952558 || !/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(pixels.data)) throw new Error();
+          const slots = select(entry.selector);
+          if (slots.length !== 1 || !['div','section','article','output'].includes(slots[0].localName)) throw new Error();
+          const existing = root.querySelectorAll('[data-canvas-generated-image]');
+          if (existing.length >= 4 && !slots[0].querySelector('[data-canvas-generated-image]')) throw new Error();
+          const figure = document.createElement('div');figure.dataset.canvasGeneratedImage = 'true';
+          const image = document.createElement('img');image.className = 'vp3-canvas-generated-image';image.alt = pixels.title;image.decoding = 'async';image.src = pixels.data;
+          figure.append(image);
+          const caption = document.createElement('p');caption.textContent = imageMode === 'sample' ? 'Preview sample · no image generated or credits used.' : pixels.title;
+          figure.append(caption);slots[0].replaceChildren(figure);value = {shown:true};workflow?.changed();
+        } catch {error = 'Choose one image container in this app. At most four images can be displayed.';value = null;}
+      }
+      // In particular, do not forward the trusted pixels field into the generated worker.
+      reply('image_result',{id,value,error});
+    }
+    function sampleImage(data) {
+      if (data.action === 'generate') {
+        const id = crypto.randomUUID();
+        const job = {id,request_id:id,status:'completed',title:data.options?.title || 'Canvas preview sample',
+          message:'Preview sample. No image was generated and no credits were used.',image_available:true,saved_to_library:false,sample:true};
+        samples.set(id,job);if (samples.size > 12) samples.delete(samples.keys().next().value);
+        finishImage(data.id,job);
+      } else if (data.action === 'list') finishImage(data.id,[...samples.values()].reverse());
+      else if (samples.has(data.generationId)) {
+        const job = samples.get(data.generationId);
+        finishImage(data.id,data.action === 'show' ? {shown:true} : job,null,
+          data.action === 'show' ? {id:job.id,title:job.title,data:samplePixel} : null);
+      } else finishImage(data.id,null,'Choose a sample image from this preview.');
+    }
     let healthy = true;
     let started = false;
     let worker;
@@ -234,6 +276,22 @@
         pending.add(data.id);
         send('save',{id:data.id,json:data.json});
       }
+      if (data.kind === 'image_rpc' && Number.isSafeInteger(data.id) && data.id > 0) {
+        let error = '';
+        if (imageMode === 'unavailable') error = 'Image generation is not enabled in this app.';
+        else if (imagePending.size >= 6 || imagePending.has(data.id)) error = 'Wait for the current image request.';
+        else if (!['generate','list','status','show'].includes(data.action)) error = 'Unknown image action.';
+        else if (['status','show'].includes(data.action) && !imageId.test(data.generationId || '')) error = 'Choose an image from this app.';
+        if (!error && data.action === 'generate') {
+          const activation = issued.get(data.gesture);issued.delete(data.gesture);
+          if (activation?.type !== 'click' || activation.expires < Date.now()) error = 'Use a button to generate an image.';
+          else if (!data.options || typeof data.options.prompt !== 'string' || data.options.prompt.length > 4000) error = 'Choose an image prompt.';
+        }
+        if (error) {reply('image_result',{id:data.id,error});return;}
+        imagePending.set(data.id,{action:data.action,selector:data.selector,generationId:data.generationId});pending.add(data.id);
+        if (imageMode === 'sample') sampleImage(data);
+        else send('image_rpc',{id:data.id,action:data.action,options:data.options,generationId:data.generationId});
+      }
       if (data.kind === 'open_email' && email?.status === 'ready' && typeof data.gesture === 'string') {
         const expires = issued.get(data.gesture)?.expires;
         if (expires) issued.delete(data.gesture);
@@ -262,7 +320,7 @@
         JSON.stringify(JSON.stringify(state)) + ',' + JSON.stringify(appUrl) + ',' + maxText + ',' + stateLimit + ',' +
         JSON.stringify(JSON.stringify(email ?? null)) + ',' + JSON.stringify(JSON.stringify(gmail ?? null)) + ',' +
         JSON.stringify(canSaveState === true) + ',' + JSON.stringify(JSON.stringify(sources ?? {})) + ',' +
-        JSON.stringify(JSON.stringify(openableSources ?? {})) + ','+JSON.stringify(Boolean(workflow))+');';
+        JSON.stringify(JSON.stringify(openableSources ?? {})) + ','+JSON.stringify(Boolean(workflow))+','+JSON.stringify(imageMode)+');';
       workerUrl = URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'}));
       try { worker = new Worker(workerUrl); }
       catch (_error) { fault('worker_start'); return; }
@@ -286,6 +344,7 @@
         if (event.source !== parent || event.origin !== parentOrigin || event.data?.channel !== channel || event.data?.nonce !== nonce) return;
         const {id,kind,value,error} = event.data;
         if (kind === 'saved' && pending.delete(id)) {workflow?.saved(value,error);reply('saved',{id,value,error});}
+        if (kind === 'image_result') finishImage(id,value,error,event.data.pixels);
         if (kind === 'workflow_run' && payload.workflowMode==='check') void workflow?.run(event.data);
         if (kind === 'workflow_record_stop' && payload.workflowMode==='record') send('workflow_record',{steps:workflow?.stopRecord()??[]});
       });
@@ -307,7 +366,7 @@
   }
 
   // This function is the only code prepended to generated worker source.
-  function workerRuntime(key,initialState,appUrl,maxText,stateLimit,emailSource,gmailSource,canSaveState,sourceData,sourceControls,workflowEnabled) {
+  function workerRuntime(key,initialState,appUrl,maxText,stateLimit,emailSource,gmailSource,canSaveState,sourceData,sourceControls,workflowEnabled,imageMode) {
     'use strict';
     let state = JSON.parse(initialState);
     const email = JSON.parse(emailSource);
@@ -323,6 +382,7 @@
     const events = new Set(['click','input','change']);
     const callbacks = new Map();
     const saves = new Map();
+    const imageRequests = new Map();
     let nextId = 0;
     let gesture = '';
     const clock = performance.now.bind(performance);
@@ -381,6 +441,10 @@
           pending.resolve(clone(state));
         }
       }
+      if (data.kind === 'image_result') {
+        const pending = imageRequests.get(data.id);if (!pending) return;imageRequests.delete(data.id);
+        if (data.error) pending.reject(new Error(data.error));else pending.resolve(clone(data.value));
+      }
     });
 
     const validSelector = selector => typeof selector === 'string' && selector.length > 0 && selector.length <= 200;
@@ -420,7 +484,18 @@
       }
     });
     setInterval(() => send('heartbeat'),700);
-    Object.defineProperties(self,{CanvasUI:{value:ui},CanvasData:{value:data}});
+    const imageRequest = (action,fields = {}) => {
+      if (!['live','sample'].includes(imageMode)) return Promise.reject(new Error('Image generation is not enabled in this app.'));
+      if (imageRequests.size >= 6) return Promise.reject(new Error('Wait for the current image request.'));
+      if (action === 'generate' && !gesture) return Promise.reject(new Error('Use a button to generate an image.'));
+      const activation = gesture;if (action === 'generate') gesture = '';
+      return new Promise((resolve,reject) => {const id = ++nextId;imageRequests.set(id,{resolve,reject});send('image_rpc',{id,action,...fields,gesture:activation});});
+    };
+    const images = Object.freeze({available:['live','sample'].includes(imageMode),mode:imageMode,
+      generate:options => imageRequest('generate',{options}),list:() => imageRequest('list'),
+      status:id => imageRequest('status',{generationId:id}),
+      show:(selector,id) => validSelector(selector) ? imageRequest('show',{selector,generationId:id}) : Promise.reject(new Error('Choose an image container.'))});
+    Object.defineProperties(self,{CanvasUI:{value:ui},CanvasData:{value:data},CanvasImages:{value:images}});
     const sources = {};
     if (email) {
       sources.email = Object.freeze({
@@ -464,10 +539,10 @@
     const libraryImage = normalizeLibraryImage(payload.libraryImage);
     const csp = "default-src 'none'; script-src 'nonce-" + nonce + "' blob:; style-src 'nonce-" + nonce +
       "'; worker-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'" +
-      (libraryImage ? '; img-src data:' : '');
+      (libraryImage || ['live','sample'].includes(payload.images?.mode) ? '; img-src data:' : '');
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
       '<meta http-equiv="Content-Security-Policy" content="' + csp + '">' +
-      '<style nonce="' + nonce + '">:root{color-scheme:light;font:16px system-ui,sans-serif}body{margin:' + (payload.fullPage === true ? '0' : '1rem') + '}[hidden]{display:none!important}.vp3-canvas-library-image{display:block;max-width:100%;max-height:420px;object-fit:contain;margin:0 auto 1rem}</style>' +
+      '<style nonce="' + nonce + '">:root{color-scheme:light;font:16px system-ui,sans-serif}body{margin:' + (payload.fullPage === true ? '0' : '1rem') + '}[hidden]{display:none!important}.vp3-canvas-library-image,.vp3-canvas-generated-image{display:block;max-width:100%;max-height:65vh;object-fit:contain;margin:0 auto 1rem}div[data-canvas-generated-image]>p{font:14px system-ui,sans-serif;line-height:1.4}.vp3-canvas-generated-image[src^="data:"]{min-width:80px;min-height:80px}</style>' +
       '</head><body><main id="app"></main><script nonce="' + nonce + '">(' + hostRuntime.toString() + ')(' +
       scriptData({...payload,libraryImage}) + ',' + workerRuntime.toString() + (capture ? ',' + capture.toString() : ',null') +
       (window.VP3CanvasWorkflowRuntimeV1?.createHost ? ','+window.VP3CanvasWorkflowRuntimeV1.createHost.toString() : '') +

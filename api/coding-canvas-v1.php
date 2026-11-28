@@ -46,7 +46,37 @@ try {
     if (($revision !== null || in_array($action, ['repair', 'test', 'apply', 'save_state', 'save_source','save_checks','begin_check','finish_check','check_repair', 'email_data','command_data','publish','save_library_image'], true))
         && (!is_int($revision) || $revision < 1)) throw new InvalidArgumentException('Choose an exact Canvas revision.');
 
-    if(in_array($action,['save_checks','begin_check','finish_check','check_repair'],true)){
+    if(in_array($action,['image_permissions','save_image_permissions','image_generate','image_status','image_advance','image_list','image_pixels'],true)){
+        require_once dirname(__DIR__).'/includes/coding-canvas-images-v1.php';
+        if(!is_string($canvasId)||!is_int($revision)||$revision<1)throw new InvalidArgumentException('Choose a saved app version.',422);
+        $specific=match($action){
+            'image_permissions'=>[], 'save_image_permissions'=>['expected_permission','settings'],
+            'image_generate'=>['expected_permission','request_id','options'],
+            'image_list'=>['expected_permission'],default=>['expected_permission','generation_id'],
+        };
+        if(array_diff(array_keys((array)$input),['action','csrf_token','agent_id','conversation_id','canvas_id','revision',...$specific]))throw new InvalidArgumentException('Choose an exact app image operation.',422);
+        if($action==='image_permissions'){
+            $ctx=vp3_coding_canvas_images_context_v1($pdo,$user,$aid,$cid,$canvasId,$revision);
+            $result=['image_generation'=>vp3_coding_canvas_images_settings_v1($pdo,$ctx['canvas'],$ctx['version'])];
+        }elseif($action==='save_image_permissions'){
+            if(!is_string($input->expected_permission??null)||!($input->settings??null) instanceof stdClass)throw new InvalidArgumentException('Choose image permissions.',422);
+            $result=['image_generation'=>vp3_coding_canvas_images_settings_save_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,(array)$input->settings)];
+        }else{
+            if(!is_string($input->expected_permission??null))throw new InvalidArgumentException('Reopen the app image permissions.',422);
+            if($action==='image_generate'){
+                if(!is_string($input->request_id??null)||!($input->options??null) instanceof stdClass)throw new InvalidArgumentException('Choose an image prompt.',422);
+                $result=['image_job'=>vp3_coding_canvas_images_generate_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,$input->request_id,(array)$input->options)];
+            }elseif($action==='image_list'){
+                $result=['image_jobs'=>vp3_coding_canvas_images_list_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission)];
+            }else{
+                if(!is_string($input->generation_id??null))throw new InvalidArgumentException('Choose an app image request.',422);
+                if($action==='image_advance'){ignore_user_abort(true);@set_time_limit(150);}
+                $result=$action==='image_pixels'
+                    ?['image_pixels'=>vp3_coding_canvas_images_pixels_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,$input->generation_id)]
+                    :['image_job'=>vp3_coding_canvas_images_view_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,$input->generation_id,$action==='image_advance')];
+            }
+        }
+    }elseif(in_array($action,['save_checks','begin_check','finish_check','check_repair'],true)){
         require_once dirname(__DIR__).'/includes/coding-canvas-checks-v1.php';
         if(defined('VP3_PHONE_AGENT_NATIVE_V1'))throw new RuntimeException('Open the owner Canvas editor to manage workflow checks.',403);
         if(!is_string($input->request_id??null))throw new InvalidArgumentException('Choose an exact workflow check request.',422);
@@ -226,6 +256,11 @@ try {
             $canvas=vp3_coding_canvas_require_row_v1($pdo,(int)$user['id'],$aid,vp3_coding_canvas_id_v1($canvasId));
             $result['library_image']=vp3_coding_canvas_library_image_view_v1($pdo,$user,$canvas,$cid,$result['revision']['id']);
             $result['command_grants']=vp3_coding_canvas_command_settings_v1($pdo,$canvas);
+            require_once dirname(__DIR__).'/includes/coding-canvas-images-v1.php';
+            $result['image_generation']=vp3_coding_canvas_images_settings_v1($pdo,$canvas,$result['revision']);
+            $result['image_generation']['can_manage']=!defined('VP3_PHONE_AGENT_NATIVE_V1')&&personal_capability_has_v242('personal_knowledge.manage',$user);
+            $result['image_generation']['can_generate']=$result['image_generation']['enabled']
+                &&(!defined('VP3_PHONE_AGENT_NATIVE_V1')||$result['image_generation']['phone_enabled']);
             if(empty($result['command_grants']['app_data']['app_access'])){
                 $result['state']['value']=(object)[];
             }
@@ -243,7 +278,7 @@ try {
     $status = match (true) {
         $error instanceof InvalidArgumentException, $error instanceof JsonException => 422,
         $error instanceof PDOException => 503,
-        in_array($code, [401, 402, 403, 404, 405, 409, 413, 419, 422, 503], true) => $code,
+        in_array($code, [401, 402, 403, 404, 405, 409, 413, 419, 422, 429, 503], true) => $code,
         default => 503,
     };
     http_response_code($status);
