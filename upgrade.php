@@ -4,6 +4,7 @@ require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
 require_once __DIR__.'/includes/music-session-v1.php';
+require_once __DIR__.'/includes/music-performance-v1.php';
 require_once __DIR__.'/includes/agent-media-research-v1.php';
 require_once __DIR__.'/includes/agent-operator-owner-phone-v1.php';
 require_once __DIR__.'/includes/agent-phone-shell-v1.php';
@@ -325,6 +326,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && music_provider_v1_schema_ready($schemaConnection)
         && vp3_music_chat_ready_v1($schemaConnection)
         && vp3_music_preferences_ready_v1($schemaConnection)
+        && vp3_music_performance_ready_v1($schemaConnection)
         && vp3_phone_sms_assignment_schema_ready_v111($schemaConnection)
         && vp3_phone_workspace_schema_ready_v1($schemaConnection)
         && vp3_profile_phone_ready_v1($schemaConnection)
@@ -515,6 +517,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_music_chat_schema_v1($pdo);
             vp3_music_preferences_schema_v1($pdo);
             vp3_music_session_schema_v1($pdo);
+            vp3_music_performance_schema_v1($pdo);
             vp3_media_research_schema_v1($pdo);
             vp3_phone_ensure_schema_v100($pdo);
             vp3_phone_sms_ensure_schema_v110($pdo);

@@ -11,8 +11,8 @@ refinement remains on hold. It is not a dependency of this sequence.
 
 | Order | Section | Intended result | State |
 | --- | --- | --- | --- |
-| 1 | [Media research and follow-through](MEDIA-RESEARCH-FOLLOWTHROUGH.md) | Exact ready results, useful sourced briefs, durable saved research and explicit timed reminders | Active implementation |
-| 2 | Artist performance assistant | Explain existing authorized workspace listening reports/totals in Chat and Top of Mind, with period, coverage, sources and useful next actions | Approved; current-source audit next |
+| 1 | [Media research and follow-through](MEDIA-RESEARCH-FOLLOWTHROUGH.md) | Exact ready results, useful sourced briefs, durable saved research and explicit timed reminders | Merged in #978; 9/10, actual-main release checks blocked by GitHub billing |
+| 2 | [Artist performance assistant](ARTIST-PERFORMANCE-ASSISTANT.md) | Explain existing authorized workspace listening reports/totals in Chat and Top of Mind, with period, coverage, sources and useful next actions | Implemented locally; 7/10, browser/native/release gates pending |
 | 3 | Catalog metadata review | Search and filter the catalog for credits, identifiers, artwork and audio review; correct exact fields and review common contributor updates | Approved; current-source audit before implementation |
 | 4 | Song and stem intake/recovery | Intake several songs, associate masters/stems/artwork and recover interrupted uploads across reloads | Approved; current-source audit before implementation |
 | 5 | Artist and album discovery | Connect authorized music results to native artist profiles, albums, recordings and sourced research | Approved; current-source audit before implementation |

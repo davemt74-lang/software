@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
 import {Document,Element} from './fixtures/profile-attention-pa4b.mjs';
 
 // Chat's canvas-media marker uses this standard DOM insertion primitive.
@@ -17,7 +18,7 @@ function chatFunction(name){
 const presenter=section('  function recoveryStatus(', '  function leaveChat(');
 const helpers=['bindStoredMessagePa3','initiativeIdentityMatchesV1','validInitiativeReplyV1','initiativeReplyForSendV1',
  'showParkedReplyAfterSend','bindFoodMonsterResultIcon','bindGmailResultTime','bindPrivateGmailDisplayV1','applyInitiativeFollowthroughV1',
- 'bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','bindResearchCanvasV1','bindMediaResearchV1','messageElement','addMessage','addTyping',
+ 'bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','bindResearchCanvasV1','bindMediaResearchV1','bindMusicPerformanceV1','musicPerformanceRequestIdV1','completeMusicPerformanceRequestV1','messageElement','addMessage','addTyping',
  'catchUpSourceLinks','publicResearchSourceLinks','attachAudioTracking'].map(chatFunction).join('');
 const sendOwner=['gmailReviewActionLabel','activeImageConflictV1','recoverBlockedImageDraftV1','cancelEmailInstructionTurnV1','sendMessage'].map(chatFunction).join('');
 const initiativeIdentity=section('  const initiativePage =', '  const thread =');
@@ -352,6 +353,77 @@ for(const boundary of ['valid','owner','agent','participant','busy','late_owner'
  if(boundary==='late_load_failure'){
   assert.equal(f.ctx.thread.dataset.view,'email');assert.equal(f.ctx.input.value,'New destination draft');assert.equal(f.notice,null);checks+=3;
  }
+}
+// Every actual typed turn has a separate performance identity. Uncertain retries
+// retain the original query and CID, including a first turn starting without a Chat.
+{
+ const f=fixture(),payloads=[];f.ctx.crypto=webcrypto;f.ctx.conversationId=0;
+ let attempts=0;
+ f.reply(async payload=>{
+  payloads.push(JSON.parse(JSON.stringify(payload)));attempts++;
+  if(attempts===1)throw new TypeError('Lost completed reply');
+  return {ok:true,conversation_id:73,user_message_id:100+attempts,assistant_message_id:200+attempts,answer:'Your report is ready.'};
+ });
+ f.ctx.input.value='Show performance for workspace 10';
+ await f.ctx.submit(f.ctx.input.value);
+ assert.match(payloads[0].music_performance_request_id,/^[a-f0-9-]{36}$/);
+ assert.equal(payloads[0].conversation_id,0);assert.equal(f.ctx.conversationId,0);
+ await f.ctx.submit(f.ctx.input.value);
+ assert.equal(payloads[1].music_performance_request_id,payloads[0].music_performance_request_id);
+ assert.equal(payloads[1].conversation_id,0,'Original CID0 remains frozen until verified completion');
+ assert.equal(f.ctx.conversationId,73);assert.equal(f.ctx.input.value,'');
+ await f.ctx.submit('Show performance for workspace 10');
+ assert.notEqual(payloads[2].music_performance_request_id,payloads[0].music_performance_request_id,'A completed identical next turn receives a new UUID');
+ assert.equal(payloads[2].conversation_id,73);checks+=9;
+}
+{
+ const f=fixture(),payloads=[];f.ctx.crypto=webcrypto;
+ f.reply(async payload=>{payloads.push(JSON.parse(JSON.stringify(payload)));throw new TypeError('Offline');});
+ await f.ctx.submit('First question');await f.ctx.submit('Changed question');
+ assert.notEqual(payloads[0].music_performance_request_id,payloads[1].music_performance_request_id,'Explicit changed query starts a new identity');
+ f.ctx.cfg.workingAttentionBinding='new-owner-session';await f.ctx.submit('Changed question');
+ assert.notEqual(payloads[1].music_performance_request_id,payloads[2].music_performance_request_id,'Different authority cannot reuse a retry identity');checks+=2;
+}
+{
+ const f=fixture(),ids=[];f.ctx.crypto=webcrypto;
+ f.reply(async payload=>{ids.push(payload.music_performance_request_id);throw new TypeError('Offline');});
+ await f.ctx.submit('Artist report');
+ f.ctx.window.STONEFELLOW_CHAT_CONTINUITY={pendingVoiceSubmit:()=>true};
+ await f.ctx.submit('Artist report');
+ assert.equal(ids[1],undefined,'Voice retains its canonical transport identity instead of a typed candidate UUID');
+ f.ctx.window.STONEFELLOW_CHAT_CONTINUITY={pendingVoiceSubmit:()=>false};
+ await f.ctx.submit('Artist report');
+ assert.notEqual(ids[2],ids[0],'A distinct explicit voice turn retires the previous typed retry identity');checks+=2;
+}
+for(const loaded of [false,true]){
+ const f=fixture(),seen=[];f.ctx.crypto=webcrypto;
+ const marker={protocol:'vp3_music_performance_v1',owner_user_id:1,agent_id:0,conversation_id:42,
+  reference:{kind:'snapshot',id:'b'.repeat(32)},result_hash:'c'.repeat(64)};
+ const review={reference:marker.reference,result_hash:marker.result_hash,token:'d'.repeat(64),generation:'9007199254740993123',expires_at:'2099-01-01T00:00:00Z'};
+ if(loaded)f.ctx.window.VP3MusicPerformanceV1={attachMessage:(element,value,options)=>seen.push({element,value,options})};
+ f.reply(async()=>({ok:true,conversation_id:42,user_message_id:301,assistant_message_id:302,answer:'Unvalidated old summary: 200 people.',
+  music_performance_v1:marker,music_performance_review_v1:review}));
+ await f.ctx.submit('Read artist performance');
+ const reply=f.messageElements.find(element=>element.dataset.chatMessageId==='302');
+ assert.ok(reply);assert.equal(reply.querySelector('.message-text').textContent,'Artist workspace performance.');
+ assert.equal(reply._vp3MusicPerformanceV1.reference.id,marker.reference.id);
+ assert.equal(reply._vp3MusicPerformanceReviewV1.generation,review.generation);
+ assert.equal(seen.length,loaded?1:0);assert.equal(f.ctx.input.value,'');assert.equal(f.notice,null);
+ if(loaded){assert.equal(seen[0].options.live,true);assert.equal(seen[0].options.review.token,review.token);checks+=2;}
+ checks+=7;
+}
+{
+ const f=fixture(),ids=[];f.ctx.crypto=webcrypto;
+ f.reply(async payload=>{
+  ids.push(payload.music_performance_request_id);
+  return {ok:true,conversation_id:55,user_message_id:401,assistant_message_id:402,answer:'Old metrics',
+   music_performance_v1:{protocol:'vp3_music_performance_v1',owner_user_id:1,agent_id:0,conversation_id:55,
+    reference:{kind:'snapshot',id:'b'.repeat(32)},result_hash:'c'.repeat(64)}};
+ });
+ await f.ctx.submit('Show artist report');await f.ctx.submit('Show artist report');
+ assert.equal(ids[1],ids[0],'Mismatched report completion cannot clear the frozen request UUID');
+ assert.equal(f.ctx.conversationId,42);assert.equal(f.ctx.input.value,'Show artist report');
+ assert.match(f.notice.querySelector('.message-text').textContent,/could not be matched/);checks+=4;
 }
 console.log(`CHAT_SEND_RECOVERY=PASS (${checks} assertions; actual send owner; transport mocked)`);
 

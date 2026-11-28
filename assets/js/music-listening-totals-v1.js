@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const protocol = 'vp3_music_listening_totals_v1';
+  const destination = window.VP3_MUSIC_REPORT_DESTINATION_V1 || null;
   const safeCount = value => Number.isSafeInteger(value) && value >= 0;
   const integer = value => safeCount(value) ? value.toLocaleString() : 'Unavailable';
   const quantity = (value, singular, plural = singular + 's') => integer(value) + ' ' + (value === 1 ? singular : plural);
@@ -51,7 +52,8 @@
     let generation = 0;
     let controller = null;
     let report = null;
-    const limit = 25;
+    const limit = !platform && destination?.view === 'totals' ? 20 : 25;
+    let destinationFocused = false;
 
     root.querySelector('.mlt-heading').append(button('Refresh', 'Refresh totals', () => load()));
     const context = identified('div', 'Context', null, 'mlt-context');
@@ -246,7 +248,10 @@
       refs.Pagination.hidden = groups.total === 0;
     }
     function validate(data, input) {
-      const metrics = value => value && ['playback_requests','starts','qualified_plays','listening_ms'].every(key => safeCount(value[key]));
+      const metrics = value => value && ['playback_requests','starts','qualified_plays','listening_ms','completed_plays',
+        'completion_known_plays','legacy_sessions','legacy_listening_ms','emitted_bytes','reserved_bytes','media_requests']
+        .every(key => safeCount(value[key])) && (value.completion_percent === null || typeof value.completion_percent === 'number'
+          && Number.isFinite(value.completion_percent) && value.completion_percent >= 0 && value.completion_percent <= 100);
       const groups = data?.groups;
       if (!data?.ok || data.protocol !== protocol || !metrics(data.summary) || !data.availability || !data.filters
         || !['native','provider'].every(channel => ['available','unavailable','not_selected'].includes(data.availability[channel])
@@ -256,8 +261,18 @@
         || !groups || groups.type !== input.group || !Array.isArray(groups.rows) || groups.rows.length > input.limit
         || !safeCount(groups.total) || groups.offset !== input.offset || groups.limit !== input.limit || typeof groups.has_more !== 'boolean'
         || !groups.rows.every(item => metrics(item.metrics) && safeCount(item.workspace_id) && item.workspace_id > 0 && (!input.workspace_id || item.workspace_id === input.workspace_id))
+        || data.history?.basis !== 'all_retained_measured_history_v1' || data.history.complete_lifetime !== false
         || !Number.isFinite(new Date(data.snapshot_at).getTime())) throw new Error('invalid_report');
       return data;
+    }
+    function focusDestination() {
+      if (platform || destination?.view !== 'totals' || destinationFocused) return;
+      destinationFocused = true;
+      const heading = document.getElementById('musicListeningTotalsTitle');
+      if (!heading) return;
+      root.style.scrollMarginTop = Math.ceil(document.querySelector('.music-main > .chat-topbar')?.getBoundingClientRect().height || 58) + 16 + 'px';
+      heading.tabIndex = -1; heading.focus({preventScroll:true});
+      root.scrollIntoView({block:'start'});
     }
     async function load() {
       controller?.abort();
@@ -297,11 +312,13 @@
         else if (!available.complete) setStatus('Partial total: a selected measurement source is unavailable. The figures include only available measured history.', 'pending');
         else if (report.summary.playback_requests === 0) setStatus('No matching measured listening has been recorded for these filters. Catalog songs remain available below.', 'pending');
         else setStatus('All-time totals updated. Date filters in the separate historical report do not change these figures.');
+        focusDestination();
       } catch (error) {
         if (current !== generation) return;
         report = null;
         root.dataset.reportState = 'error';
         refs.Data.hidden = true;
+        for (const key of ['Metrics','Sources','History','Freshness','CoverageNotes','Table']) refs[key].replaceChildren();
         const code = response?.status;
         const canRetry = !code || code >= 500 || code === 429 || response?.ok;
         refs.Retry.hidden = !canRetry;
@@ -313,6 +330,28 @@
         clearTimeout(timeout);
         if (current === generation) root.setAttribute('aria-busy', 'false');
       }
+    }
+    if (destination && !platform) {
+      if (destination.workspace_id !== workspace || !['dated','totals'].includes(destination.view)) {
+        root.dataset.reportState = 'error';
+        setStatus('This report link does not match the selected workspace. Open the original report again.', 'error');
+        continue;
+      }
+      if (destination.view === 'dated') {
+        root.dataset.reportState = 'waiting';
+        setStatus('The linked dated report is below. Choose Refresh totals to load this separate all-time report.', 'pending');
+        continue;
+      }
+      const input = destination.input;
+      if (!input || input.protocol !== protocol || input.action !== 'report' || input.scope !== 'workspace'
+        || input.workspace_id !== workspace || input.group !== 'tracks' || input.limit !== 20 || input.offset !== 0
+        || !['all','native','provider'].includes(input.channel) || !['audience','tests','all'].includes(input.traffic)
+        || Object.keys(input).some(key => !['protocol','action','scope','workspace_id','channel','traffic','group','limit','offset'].includes(key))) {
+        root.dataset.reportState = 'error';
+        setStatus('This all-time report link could not be verified. Open the original report again.', 'error');
+        continue;
+      }
+      refs.Channel.value = input.channel; refs.Traffic.value = input.traffic;
     }
     load();
   }

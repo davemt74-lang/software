@@ -2,12 +2,15 @@
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/music-analytics-v1.php';
+require_once __DIR__.'/includes/music-performance-report-destination-v1.php';
 require_login();
 header('Cache-Control: no-store, private');
 $user=current_user();$pdo=db();
 if(!$pdo){http_response_code(503);exit('Database unavailable.');}
 if(!music_workspace_resources_v330_schema_ready($pdo)){http_response_code(503);exit('Music Workspace database upgrade is required.');}
-$requested=max(0,(int)($_GET['workspace']??0));
+try{$musicReportDestination=vp3_music_performance_destination_parse_v1((string)($_SERVER['QUERY_STRING']??''));}
+catch(Throwable $error){http_response_code(422);exit('This report link is invalid. Open the original report and try again.');}
+$requested=$musicReportDestination!==null?(int)$musicReportDestination['workspace_id']:max(0,(int)($_GET['workspace']??0));
 $workspace=music_workspace_resources_v330_resolve_active($pdo,$user,$requested);
 if(!$workspace&&$requested>0){http_response_code(403);exit('Choose a Music Workspace that you can access.');}
 if(!$workspace&&music_workspace_enabled_v320($user)){
@@ -25,6 +28,7 @@ if(table_exists('release_plans')&&column_exists('release_plans','workspace_id'))
 if(table_exists('artist_team_members')){try{$s=$pdo->prepare('SELECT COUNT(*) FROM artist_team_members atm INNER JOIN users u ON u.id=atm.member_user_id AND u.is_active=1 WHERE atm.artist_user_id=?');$s->execute([$ownerId]);$counts['team']=(int)$s->fetchColumn();}catch(Throwable $e){}}
 $canManageSongs=music_workspace_resources_v330_can_manage($pdo,$workspaceId,'tracks',$user);
 $canAnalytics=music_analytics_v1_can_view($pdo,$user,$workspaceId);
+if($musicReportDestination!==null&&!$canAnalytics){http_response_code(403);exit('This workspace report is unavailable to your current account.');}
 $metadataReady=music_song_metadata_v1_schema_ready($pdo);
 if($metadataReady){$s=$pdo->prepare('SELECT COUNT(*) FROM artist_catalog_tracks_v181 t LEFT JOIN music_recordings_v1 m ON m.catalog_track_id=t.id AND m.workspace_id=t.workspace_id WHERE t.workspace_id=? AND m.archived_at IS NULL');$s->execute([$workspaceId]);$counts['tracks']=(int)$s->fetchColumn();}
 $canListening=has_permission('artist_listening.access',$user);
@@ -74,4 +78,4 @@ $libraryUrl=url('/music-library.php?workspace='.$workspaceId);
 </div>
 <div class="music-financial-grid"><section id="musicEarnings" class="music-section" aria-labelledby="musicEarningsTitle"><p class="music-kicker">Music earnings</p><h2 id="musicEarningsTitle">Earnings</h2><span class="music-badge">Not configured</span><p>Music earnings need a funded model, an approved rate or allocation rule, and the applicable artist agreements. Listening totals do not create a payable balance.</p></section><section id="musicPayments" class="music-section" aria-labelledby="musicPaymentsTitle"><p class="music-kicker">Artist settlement</p><h2 id="musicPaymentsTitle">Payments</h2><span class="music-badge">Not configured</span><p>Artist statements, payout destinations and payment reconciliation will appear after music earnings and settlement are configured.</p></section></div>
 <p class="music-ownership">This workspace’s reporting is separate from your personal Agent conversations, transcriptions, favorites and listening history.</p>
-</div></main></div><?php if($canAnalytics): ?><script src="<?= e(url('/assets/js/music-listening-totals-v1.js?v='.$totalsScriptVersion)) ?>" defer></script><script src="<?= e(url('/assets/js/music-analytics-v1.js?v='.$scriptVersion)) ?>" defer></script><?php endif; ?></body></html>
+</div></main></div><?php if($canAnalytics): ?><?php if($musicReportDestination!==null): ?><script>window.VP3_MUSIC_REPORT_DESTINATION_V1=<?= json_encode($musicReportDestination,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES) ?>;</script><?php endif; ?><script src="<?= e(url('/assets/js/music-listening-totals-v1.js?v='.$totalsScriptVersion)) ?>" defer></script><script src="<?= e(url('/assets/js/music-analytics-v1.js?v='.$scriptVersion)) ?>" defer></script><?php endif; ?></body></html>

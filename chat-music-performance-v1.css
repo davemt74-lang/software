@@ -1,0 +1,55 @@
+.vp3-music-performance {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  margin: 1rem 0;
+  padding: clamp(.85rem, 2vw, 1.35rem);
+  color: #24334a;
+  background: #fff;
+  border: 1px solid #ccd8e7;
+  border-radius: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vp3-music-performance *, .vp3-music-performance *::before, .vp3-music-performance *::after { box-sizing: border-box; }
+.vp3-performance-heading { display: block; }
+.vp3-performance-kicker { margin: 0 0 .35rem; color: #52617a; font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.vp3-performance-heading h3 { margin: 0 0 .55rem; font-size: clamp(1.15rem, 2vw, 1.45rem); line-height: 1.3; color: #182c46; }
+.vp3-performance-period { margin: 0 0 .4rem; font-weight: 650; }
+.vp3-performance-meta { display: block; margin: .35rem 0; color: #52617a; font-size: .87rem; }
+.vp3-performance-filters { margin:.6rem 0; font-size:.87rem; }
+.vp3-performance-filters > div { display:flex; gap:.5rem; flex-wrap:wrap; margin:.25rem 0; }
+.vp3-performance-filters dt { color:#52617a; }
+.vp3-performance-filters dd { margin:0; color:#24334a; font-weight:600; }
+.vp3-performance-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin: 1.1rem 0; }
+.vp3-performance-metric { min-width: 0; padding: .85rem; background: #f3f7fc; border: 1px solid #d9e3f0; border-radius: .65rem; }
+.vp3-performance-metric dt { font-size: .87rem; font-weight: 600; }
+.vp3-performance-metric dd { margin: .3rem 0; color: #182c46; font-size: clamp(1.2rem, 3vw, 1.6rem); font-weight: 750; line-height: 1.25; }
+.vp3-performance-metric small { display: block; color: #52617a; font-size: .78rem; }
+.vp3-performance-status:not([hidden]), .vp3-performance-note { margin: .9rem 0; padding: .75rem; border-radius: .6rem; color: #253d5c; background: #edf4fc; }
+.vp3-performance-ranking { margin-top: 1.25rem; }
+.vp3-performance-ranking h4 { font-size: 1rem; margin: 0 0 .7rem; }
+.vp3-performance-ranking ol { margin: 0 0 .75rem; padding-left: 1.35rem; }
+.vp3-performance-ranking li { padding: .7rem 0 .7rem .15rem; border-top: 1px solid #dce4ee; }
+.vp3-performance-song strong, .vp3-performance-song small { display: block; }
+.vp3-performance-song small, .vp3-performance-ranking li > span { color: #52617a; font-size: .87rem; }
+.vp3-performance-coverage { margin: 1rem 0; border-top: 1px solid #dce4ee; padding-top: .5rem; }
+.vp3-performance-coverage summary { min-height: 44px; padding: .65rem 0; cursor: pointer; font-weight: 650; }
+.vp3-performance-coverage p { margin: .6rem 0; font-size: .9rem; }
+.vp3-performance-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+.vp3-music-performance button, .vp3-performance-actions a {
+  display: inline-flex; justify-content: center; align-items: center; min-height: 44px; max-width: 100%;
+  padding: .6rem .9rem; border: 1px solid #9fb2cb; border-radius: .6rem;
+  color: #234467; background: #fff; font: inherit; font-size: .9rem; line-height: 1.35;
+  text-align: center; white-space: normal; text-decoration: none; cursor: pointer;
+}
+.vp3-music-performance button:hover:not(:disabled), .vp3-performance-actions a:hover { background: #edf4fc; border-color: #5e7da2; color: #193d64; }
+.vp3-music-performance button:disabled { opacity: .65; cursor: wait; }
+.vp3-music-performance button:focus-visible, .vp3-music-performance a:focus-visible,
+.vp3-performance-coverage summary:focus-visible { outline: 3px solid #2e72b8; outline-offset: 3px; }
+.vp3-music-performance [hidden] { display: none !important; }
+@media (max-width: 380px) {
+  .vp3-performance-metrics { grid-template-columns: minmax(0, 1fr); }
+  .vp3-performance-actions { align-items: stretch; }
+  .vp3-performance-actions > * { flex: 1 1 100%; }
+}

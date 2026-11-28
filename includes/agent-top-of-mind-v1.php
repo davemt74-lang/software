@@ -339,6 +339,12 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                 $out['coordination']['finding']=$out['coordination_finding']['text'];
                 unset($out['coordination_finding']);
             }
+            // Other collectors can perform slow reads. Resolve private report
+            // authority only at the final release boundary, after those reads.
+            if($cid>0){
+                require_once __DIR__.'/music-performance-v1.php';
+                $out['music_performance_v1']=vp3_music_performance_latest_reviewed_v1($pdo,$live,$agentId,$cid);
+            }
             return $out;
         };
         if($out['state']!=='ready')return $finish($out,$live);

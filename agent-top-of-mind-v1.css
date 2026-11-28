@@ -98,3 +98,14 @@
 .agent-top-of-mind [data-work-state=working]>.agent-top-of-mind-track[data-indeterminate]{
   width:100%;height:4px;border-radius:99px;background:#c7dbea;
 }
+
+/* Artist reports retain their own readable controls inside the compact feed. */
+.agent-top-of-mind [data-top-of-mind-performance] { min-width:0; }
+.agent-top-of-mind .vp3-music-performance { margin:.8rem 0; padding:.9rem; }
+.agent-top-of-mind .vp3-performance-heading { display:block; }
+.agent-top-of-mind .vp3-performance-heading h3 { font-size:1.05rem; }
+.agent-top-of-mind .vp3-performance-heading p { margin:.35rem 0; }
+.agent-top-of-mind .vp3-performance-kicker { font-size:.75rem; }
+.agent-top-of-mind .vp3-performance-metric small { color:#52617a; font-size:.78rem; }
+.agent-top-of-mind .vp3-performance-actions > * { min-height:44px; margin:0; font-size:.9rem; }
+.agent-top-of-mind .vp3-performance-coverage summary { min-height:44px; font-size:.9rem; }

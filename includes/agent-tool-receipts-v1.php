@@ -39,6 +39,7 @@ function vp3_tool_receipt_normalize_v1(mixed $value): ?array
         'tv.capture.manage'=>['prepare'],
         'media.library.read'=>['status','search'],
         'music.library.read'=>['status','search'],
+        'music.performance.read'=>['report','read'],
         'music.history.read'=>['list'],
         'music.preferences'=>['read','set'],
         'music.sessions'=>['read','resume','end','save_playlist'],

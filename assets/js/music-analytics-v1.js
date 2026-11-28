@@ -8,6 +8,7 @@
   const byId = suffix => document.getElementById('musicAnalytics' + suffix);
   const form = byId('Filters');
   if (!form || !Number.isSafeInteger(workspace) || workspace < 1) return;
+  const destination = window.VP3_MUSIC_REPORT_DESTINATION_V1 || null;
   const count = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
   const integer = value => Math.floor(count(value)).toLocaleString();
   const percent = value => value === null || value === undefined ? 'Unavailable' : count(value).toLocaleString(undefined, {maximumFractionDigits: 1}) + '%';
@@ -37,6 +38,7 @@
   let lastInput = null;
   let offset = 0;
   let dirty = false;
+  let destinationFocused = false;
   const limit = 20;
   const dataSections = ['OverviewData', 'BreakdownData', 'CatalogData', 'SitesData'];
   const commonZones = ['UTC', 'America/Phoenix', 'America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York', 'Europe/London', 'Europe/Berlin', 'Asia/Tokyo', 'Australia/Sydney'];
@@ -280,10 +282,32 @@
     showData(true);
   }
   function readInput() {
-    const input = {protocol, action:'report', workspace_id:workspace, period:byId('Period').value, timezone:byId('Timezone').value, channel:byId('Channel').value, recording_id:byId('Recording').value, site_id:byId('Site').value, traffic:byId('Traffic').value, limit, offset};
-    if (byId('Album').value) input.album_id = Number(byId('Album').value);
+    const input = {protocol, action:'report', workspace_id:workspace, period:byId('Period').value, timezone:byId('Timezone').value, channel:byId('Channel').value, recording_id:byId('Recording').value, album_id:Number(byId('Album').value || 0), site_id:byId('Site').value, traffic:byId('Traffic').value, limit, offset};
     if (input.period === 'custom') { input.start_date = byId('Start').value; input.end_date = byId('End').value; }
     return input;
+  }
+  function verifiedReport(data, input) {
+    const numeric = ['playback_requests','starts','qualified_plays','listening_ms','completed_plays',
+      'completion_known_plays','legacy_sessions','legacy_listening_ms','emitted_bytes','reserved_bytes','media_requests'];
+    const summary = data?.summary, filters = data?.filters, period = data?.period;
+    return data?.protocol === protocol && data.workspace?.id === workspace && period?.basis === 'session_start_cohort_v1'
+      && period.timezone === input.timezone && filters?.period === input.period
+      && ['channel','traffic','recording_id','site_id','limit','offset'].every(key => filters[key] === input[key])
+      && filters.album_id === (input.album_id || 0)
+      && (input.period !== 'custom' || period.start_date === input.start_date && period.end_date === input.end_date)
+      && numeric.every(key => Number.isSafeInteger(summary?.[key]) && summary[key] >= 0)
+      && (summary.completion_percent === null || typeof summary.completion_percent === 'number'
+        && Number.isFinite(summary.completion_percent) && summary.completion_percent >= 0 && summary.completion_percent <= 100)
+      && data.availability && ['native','provider','legacy'].every(key => ['available','unavailable'].includes(data.availability[key]));
+  }
+  function focusDestination() {
+    if (destination?.view !== 'dated' || destinationFocused) return;
+    destinationFocused = true;
+    const section = document.getElementById('musicOverview'), heading = document.getElementById('musicOverviewTitle');
+    if (!section || !heading) return;
+    section.style.scrollMarginTop = Math.ceil(document.querySelector('.music-main > .chat-topbar')?.getBoundingClientRect().height || 58) + 16 + 'px';
+    heading.tabIndex = -1; heading.focus({preventScroll:true});
+    section.scrollIntoView({block:'start'});
   }
   async function load(input) {
     request?.abort();
@@ -305,11 +329,14 @@
         error.retryable = data?.retryable !== false && ![401,403,419,422].includes(response.status);
         throw error;
       }
-      if (data.protocol !== protocol || Number(data.workspace?.id) !== workspace || data.period?.basis !== 'session_start_cohort_v1' || !data.summary || !data.availability) throw new Error('The report response could not be verified.');
+      if (!verifiedReport(data, input)) throw new Error('The report response could not be verified for the requested workspace and filters.');
       render(data);
       status(''); root.dataset.reportState = 'ready';
+      focusDestination();
     } catch (error) {
       if (id !== generation || dirty) return;
+      report = null;
+      for (const key of ['Metrics','Coverage','Trend','Daily','Table','Readiness','Attention','SitesData','Freshness']) byId(key)?.replaceChildren();
       showData(false);
       status(error?.name === 'AbortError' ? 'The listening report took too long. Retry when the connection is ready.' : error?.message || 'The listening report could not be loaded.', 'error');
       byId('Retry').hidden = error?.retryable === false;
@@ -351,6 +378,41 @@
   byId('Previous').addEventListener('click', () => {if (!report || dirty || request) return; offset = Math.max(0, offset - limit); load({...lastInput, offset});});
   byId('Next').addEventListener('click', () => {if (!report || dirty || request || !report.pagination?.[byId('Breakdown').value]?.has_more) return; offset += limit; load({...lastInput, offset});});
   window.addEventListener('pagehide', () => {generation++; request?.abort();});
+  if (destination) {
+    if (destination.workspace_id !== workspace || !['dated','totals'].includes(destination.view)) {
+      status('This report link does not match the selected workspace. Open the original report again.', 'error');
+      root.dataset.reportState = 'error'; showData(false);
+      return;
+    }
+    if (destination.view === 'totals') {
+      updateDates(); showData(false); root.dataset.reportState = 'waiting';
+      status('The linked all-time report is above. Choose Refresh report to load this separate dated report.', 'pending');
+      return;
+    }
+    const input = destination.input;
+    if (!input || input.protocol !== protocol || input.action !== 'report' || input.workspace_id !== workspace
+      || input.period !== 'custom' || input.limit !== 20 || input.offset !== 0
+      || !['all','native','provider','legacy'].includes(input.channel) || !['audience','tests','all'].includes(input.traffic)
+      || typeof input.timezone !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.start_date)
+      || !/^\d{4}-\d{2}-\d{2}$/.test(input.end_date)) {
+      status('This dated report link could not be verified. Open the original report again.', 'error');
+      root.dataset.reportState = 'error'; showData(false);
+      return;
+    }
+    const exactOption = (control, value, label) => {
+      const selected = String(value || '');
+      if (selected && ![...control.options].some(option => option.value === selected)) {
+        const option = node('option', label); option.value = selected; control.append(option);
+      }
+      control.value = selected;
+    };
+    byId('Period').value = 'custom'; byId('Start').value = input.start_date; byId('End').value = input.end_date;
+    exactOption(byId('Timezone'), input.timezone, input.timezone.replaceAll('_',' '));
+    byId('Channel').value = input.channel; byId('Traffic').value = input.traffic;
+    exactOption(byId('Recording'), input.recording_id, 'Selected song');
+    exactOption(byId('Album'), input.album_id, 'Selected album');
+    exactOption(byId('Site'), input.site_id, 'Selected artist site');
+  }
   updateDates();
   load(readInput());
 })();

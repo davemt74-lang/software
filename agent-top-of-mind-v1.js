@@ -5,6 +5,7 @@
   let gmailUpdating=false,gmailStatus='';
   let triageView=null,triageRequest=null;
   let renderedHost=null,renderedMarkup='';
+  let performanceAcknowledgment=null,snapshotPerformanceAcknowledgment=null;
   const initialOwner=Number(window.STONEFELLOW_CHAT?.userId||window.VP3_ORB_CONFIG?.ownerKey||window.STONEFELLOW_NOTIFICATION_DRAWER?.userId||0);
   const initialAgent=Number(window.STONEFELLOW_CHAT?.agentId??window.STONEFELLOW_NOTIFICATION_DRAWER?.agentId??window.VP3_ORB_CONFIG?.agentId??0);
   const initialBinding=String(window.STONEFELLOW_CHAT?.workingAttentionBinding||window.STONEFELLOW_NOTIFICATION_DRAWER?.workingAttentionBinding||window.VP3_ORB_CONFIG?.workingAttentionBinding||'');
@@ -640,10 +641,11 @@
   function render(){
     if(!host?.isConnected)return;
     const current=scope();
-    if(!current){renderedHost=null;renderedMarkup='';host.innerHTML='<div class="agent-top-of-mind-error" role="status">Your Agent session changed. Reload to see current work.</div>';return;}
+    if(!current){window.VP3MusicPerformanceV1?.clearLastReport?.();renderedHost=null;renderedMarkup='';host.innerHTML='<div class="agent-top-of-mind-error" role="status">Your Agent session changed. Reload to see current work.</div>';return;}
     const activeElement=document.activeElement;
     const triageFocus=host.contains(activeElement)?activeElement.dataset.triageFocus:null;
     const specialistFocus=host.contains(activeElement)?activeElement.dataset.topOfMindSpecialistView:null;
+    const performanceFocus=host.contains(activeElement)?activeElement.dataset.performanceFocus:null;
     if(snapshot&&current.hasChat&&snapshot.conversation_id!==current.cid)snapshot=null;
     const observed=snapshot?.observed_at?new Date(snapshot.observed_at):null;
     const checked=observed&&!Number.isNaN(observed.getTime())?observed.toLocaleTimeString():'';
@@ -659,6 +661,8 @@
       const state=snapshot.state;
       if(state!=='ready')markup+='<p>'+esc({no_chat:'No saved work is attached to this Agent yet.',starting:'This Chat is connecting to the Agent loop.',paused:'Agent background work is paused.',linked_elsewhere:'The Agent is following another saved Chat.'}[state]||'Work status could not be verified.')+'</p>';
       const currentContext=!staleSnapshot&&!participantSelected();
+      if(currentContext&&current.hasChat&&current.cid>0&&snapshot.music_performance_v1
+        &&window.VP3MusicPerformanceV1)markup+='<div data-top-of-mind-performance></div>';
       const youtubeActivity=currentContext?renderYoutubeActivity(current,snapshot.youtube_activity,snapshot.music):'';
       const mediaActivity=(currentContext?renderYoutubePlaylist(current,snapshot.youtube_activity)
         +renderMediaFindings(current,snapshot.media_findings)+renderRecentListening(snapshot.recent_listening):'')+youtubeActivity;
@@ -743,6 +747,14 @@
       if(specialistFocus)Array.from(host.querySelectorAll('[data-top-of-mind-specialist-view]'))
         .find(button=>button.dataset.topOfMindSpecialistView===specialistFocus)?.focus({preventScroll:true});
     }
+    const performanceHost=host.querySelector('[data-top-of-mind-performance]');
+    if(performanceHost)window.VP3MusicPerformanceV1?.attachLastReport?.(performanceHost,snapshot?.music_performance_v1,
+      {afterReview:snapshotPerformanceAcknowledgment});
+    else window.VP3MusicPerformanceV1?.clearLastReport?.();
+    if(performanceFocus&&performanceHost&&!performanceHost.contains(document.activeElement)){
+      Array.from(performanceHost.querySelectorAll('[data-performance-focus]'))
+        .find(item=>item.dataset.performanceFocus===performanceFocus&&!item.disabled)?.focus({preventScroll:true});
+    }
     const footer=host.querySelector('[data-top-of-mind-verified]');
     const verification=checked?'Verified at '+checked+' · Verified Agent work':'';
     if(footer&&footer.textContent!==verification)footer.textContent=verification;
@@ -765,6 +777,7 @@
     if(!sent){stop();snapshot=null;render();return;}
     if(!sent.endpoint){snapshot=null;render();return;}
     const sentKey=key(sent),mine=++generation,request=new AbortController();controller=request;
+    const performanceReadAfter=performanceAcknowledgment;
     let timeout=0;
     try{
       const url=new URL(sent.endpoint,location.href);url.searchParams.set('agent_id',String(sent.agent));url.searchParams.set('conversation_id',String(sent.cid));
@@ -783,7 +796,7 @@
         throw Object.assign(new Error('Work status does not match this Agent.'),{status:403});
       }
       if(triageView&&triageView.mailbox!==next.gmail_inbox?.triage?.generation)clearTriage();
-      snapshot=next;error='';failures=0;
+      snapshot=next;snapshotPerformanceAcknowledgment=performanceReadAfter;error='';failures=0;
       render();
     }catch(failure){
       if(mine!==generation||!visible()||sentKey!==key(scope()))return;
@@ -799,7 +812,7 @@
   function mount(nextHost,isOpen){
     const wasVisible=visible();
     const changed=host!==nextHost;host=nextHost;open=isOpen===true&&!!host;
-    if(!visible()){stop();clearTriage();return;}
+    if(!visible()){stop();clearTriage();window.VP3MusicPerformanceV1?.clearLastReport?.();return;}
     if(!changed&&wasVisible)return;
     if(changed){stop();clearTriage();}
     render();void refresh();
@@ -994,7 +1007,16 @@
     }
   }
   window.addEventListener('vp3:activity-center-view',event=>mount(event.detail?.topOfMindHost,event.detail?.open===true&&event.detail?.tab==='brain'));
+  window.addEventListener('vp3:music-performance-reviewed',event=>{
+    const current=scope(),detail=event.detail;
+    if(!current||!visible()||detail?.owner_user_id!==current.owner||detail.agent_id!==current.agent
+      ||detail.conversation_id!==current.cid)return;
+    performanceAcknowledgment={reference:detail.reference,result_hash:detail.result_hash};
+    // Cancel a poll begun before the acknowledgment; it cannot reinsert an older Last report.
+    stop();void refresh();
+  });
   window.addEventListener('vp3:chat-specialists-changed',()=>{if(visible())render();});
+  window.addEventListener('vp3:music-performance-ready',()=>{if(visible())render();});
   window.addEventListener('vp3:orb-conversation-changed',()=>{if(visible())render();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();clearTriage();}else if(visible()){render();void refresh();}});
   window.addEventListener('pagehide',()=>{closed=true;stop();clearTriage();});

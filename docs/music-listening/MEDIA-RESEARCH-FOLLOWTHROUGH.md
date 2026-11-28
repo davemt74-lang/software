@@ -2,7 +2,7 @@
 
 ## Status and purpose
 
-Section 1 of the [approved sequence](NEXT-SECTIONS.md) is under implementation.
+Section 1 of the [approved sequence](NEXT-SECTIONS.md) is merged in [PR #978](https://github.com/davemt74-lang/software/pull/978) as `d87dc9578badf427ee1433f197b7a5d7f8ad06fa`. Its final candidate and visual gates passed, and its original full archive is source-verified. The release score remains 9/10 while GitHub account billing blocks eight actual-main jobs before a runner starts. Criterion 10 is not waived.
 The initial audit found that a private ready research result could have no usable
 Open result action, transient specialist progress was not a research archive,
 and overview research opened only two pages after searching four subject areas.

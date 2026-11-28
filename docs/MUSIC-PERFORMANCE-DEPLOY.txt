@@ -1,0 +1,32 @@
+ARTIST PERFORMANCE ASSISTANT — ADDITIVE UPGRADE
+
+Feature protocol: vp3_music_performance_v1.
+
+Use the untouched official full Cloud archive for the exact qualified release.
+Preserve host configuration, private data and uploads through the normal backup
+and upgrade process. Run the authorized VP3 database upgrade before using the
+new Music Workspace performance reports in Chat.
+
+Setup/upgrade adds music_performance_results_v1. It stores bounded immutable
+snapshots of the existing canonical dated/totals readers, current-access
+provenance, frozen request identities, exact Chat bindings and render proofs.
+It does not create another listening event ledger, alter existing counts,
+activate earnings or change native/Stoneward playback measurement. Runtime
+reads do not perform schema installation. Setup/upgrade is rerunnable.
+
+Named Agents require the requesting account's explicit music_performance data
+policy for the exact workspace in addition to current workspace management
+permission. This policy does not grant access to another account's workspace.
+System Agent reporting still requires the same current workspace authority.
+
+Last report means the most recent server generation acknowledged after the
+exact report rendered in the current private Chat. It is not user approval.
+Opening history or polling Top of Mind does not rerun a report. Refresh is an
+explicit new snapshot with the same selectors. Open report hydrates the exact
+native dated/totals panel and fails closed for malformed or changed scope.
+
+Verify dated, retained-history, exact song/site filters, explicit refresh,
+original-Chat retry and current-access clearing in the intended account after
+deployment. Automated isolated fixtures and narrow browser viewports do not
+certify a live deployment or physical phone. This development change performs
+no live database migration or application deployment.

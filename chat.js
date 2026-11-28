@@ -1765,18 +1765,19 @@
         ? 'foodmonster' : null,
       tool_receipt:raw.tool_receipt,
       sources:Array.isArray(raw.sources) ? raw.sources : [],
-      media:raw.music_chat_v1 || raw.music_history_v1 || raw.music_preferences_v1 || raw.music_session_v1 ? [] : Array.isArray(raw.media) ? raw.media : [],
+      media:raw.music_chat_v1 || raw.music_history_v1 || raw.music_preferences_v1 || raw.music_session_v1 || raw.music_performance_v1 ? [] : Array.isArray(raw.media) ? raw.media : [],
       stem_media:Array.isArray(raw.stem_media) ? raw.stem_media : [],
       actions:Array.isArray(raw.actions) ? raw.actions : [],
       cards:Array.isArray(raw.cards) ? raw.cards : (Array.isArray(raw.cognitive_cards) ? raw.cognitive_cards : []),
       system_app_action_card:raw.system_app_action_card && typeof raw.system_app_action_card === 'object' ? raw.system_app_action_card : null,
       knowledge_actions_r9:raw.knowledge_actions_r9 || null,
       canvas_media:raw.canvas_media && typeof raw.canvas_media==='object' ? raw.canvas_media : null,
-      youtube_results:!raw.music_chat_v1 && !raw.music_history_v1 && !raw.music_preferences_v1 && !raw.music_session_v1 && raw.youtube_results && typeof raw.youtube_results==='object' ? raw.youtube_results : null,
+      youtube_results:!raw.music_chat_v1 && !raw.music_history_v1 && !raw.music_preferences_v1 && !raw.music_session_v1 && !raw.music_performance_v1 && raw.youtube_results && typeof raw.youtube_results==='object' ? raw.youtube_results : null,
       music_chat_v1:raw.music_chat_v1 && typeof raw.music_chat_v1==='object' ? raw.music_chat_v1 : null,
       music_history_v1:raw.music_history_v1 && typeof raw.music_history_v1==='object' ? raw.music_history_v1 : null,
       music_preferences_v1:raw.music_preferences_v1 && typeof raw.music_preferences_v1==='object' ? raw.music_preferences_v1 : null,
       music_session_v1:raw.music_session_v1 && typeof raw.music_session_v1==='object' ? raw.music_session_v1 : null,
+      music_performance_v1:raw.music_performance_v1 && typeof raw.music_performance_v1==='object' ? raw.music_performance_v1 : null,
       profile_handoff:raw.profile_handoff && typeof raw.profile_handoff==='object' ? raw.profile_handoff : null,
       profile_call:raw.profile_call && typeof raw.profile_call==='object' ? raw.profile_call : null,
       phone_v1:raw.phone_v1 && typeof raw.phone_v1==='object' ? raw.phone_v1 : null,
@@ -2152,6 +2153,44 @@
     link.href = meetingUrl.href;
     link.textContent = 'Meeting follow-up · ' + (typeof meeting.commitment === 'string' && meeting.commitment ? meeting.commitment : meeting.title);
     canvas.append(link);
+  }
+
+  function musicPerformanceRequestIdV1(message, requestedConversationId, voiceSubmission = false) {
+    if (voiceSubmission) { delete musicPerformanceRequestIdV1.pending; return undefined; }
+    const identity = JSON.stringify([Number(cfg.userId), Number(cfg.agentId || 0), String(cfg.workingAttentionBinding || ''),
+      requestedConversationId, message.trim()]);
+    const previous = musicPerformanceRequestIdV1.pending;
+    if (previous?.identity === identity) return previous.id;
+    const id = globalThis.crypto?.randomUUID?.();
+    if (typeof id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)) return undefined;
+    musicPerformanceRequestIdV1.pending = {identity, id};
+    return id;
+  }
+
+  function completeMusicPerformanceRequestV1(id) {
+    if (musicPerformanceRequestIdV1.pending?.id === id) delete musicPerformanceRequestIdV1.pending;
+  }
+
+  window.addEventListener('stonefellow:chat-context-changing', () => { delete musicPerformanceRequestIdV1.pending; });
+  window.addEventListener('vp3:participant-selection-changed', () => { delete musicPerformanceRequestIdV1.pending; });
+  window.addEventListener('pagehide', () => { delete musicPerformanceRequestIdV1.pending; });
+
+  function bindMusicPerformanceV1(element, context, live = false) {
+    const marker = context?.music_performance_v1;
+    if (!marker) return;
+    const summary = element.querySelector('.message-text');
+    if (summary) summary.textContent = 'Artist workspace performance.';
+    if (marker.protocol !== 'vp3_music_performance_v1' || marker.owner_user_id !== Number(cfg.userId)
+      || marker.agent_id !== Number(cfg.agentId || 0) || marker.conversation_id !== conversationId
+      || marker.reference?.kind !== 'snapshot' || !/^[a-f0-9]{32}$/.test(marker.reference.id || '')
+      || !/^[a-f0-9]{64}$/.test(marker.result_hash || '')) {
+      if (summary) summary.textContent = 'This artist performance report could not be verified for the current private Chat.';
+      return;
+    }
+    element._vp3MusicPerformanceV1 = marker;
+    const review = live ? context.music_performance_review_v1 : null;
+    if (review) element._vp3MusicPerformanceReviewV1 = review;
+    window.VP3MusicPerformanceV1?.attachMessage?.(element, marker, {live, review});
   }
 
   function bindMediaResearchV1(element, context) {
@@ -4781,6 +4820,7 @@
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
+      if(message.role==='assistant')bindMusicPerformanceV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
       if(message.role==='assistant'&&context.music_preferences_v1)void window.VP3_MUSIC_PREFERENCES_V1?.attach(renderedMessage,context.music_preferences_v1,{live:false});
@@ -4950,6 +4990,7 @@
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
+      if(message.role==='assistant')bindMusicPerformanceV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
       if(message.role==='assistant'&&context.music_preferences_v1)void window.VP3_MUSIC_PREFERENCES_V1?.attach(renderedMessage,context.music_preferences_v1,{live:false});
@@ -5327,6 +5368,7 @@
         reminder_request_id:globalThis.crypto?.randomUUID?.()||('reminder:'+Date.now().toString(36)+Math.random().toString(36).slice(2)),
         reminder_timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
         music_request_id:window.VP3_MUSIC_CHAT_V1?.requestId(message,conversationId),
+        music_performance_request_id:musicPerformanceRequestIdV1(message,request.conversationId,voiceSubmission),
         conversation_id:conversationId,
         message:message.trim(),
         input_mode:inputMode === 'voice' ? 'voice' : 'text'
@@ -5411,7 +5453,20 @@
         const invalidReply=new Error('The Agent reply could not be matched to this Chat. Your message is kept.');invalidReply.status=422;throw invalidReply;
       }
       if (!Number(data.conversation_id) || typeof data.answer !== 'string') throw new Error('Invalid chat response.');
+      if (data.music_performance_v1) {
+        const performance = data.music_performance_v1;
+        if (performance.protocol !== 'vp3_music_performance_v1' || performance.owner_user_id !== Number(cfg.userId)
+          || performance.agent_id !== Number(cfg.agentId || 0) || performance.conversation_id !== data.conversation_id
+          || !Number.isSafeInteger(data.conversation_id) || data.conversation_id < 1
+          || request.conversationId > 0 && data.conversation_id !== request.conversationId
+          || performance.reference?.kind !== 'snapshot' || !/^[a-f0-9]{32}$/.test(performance.reference.id || '')
+          || !/^[a-f0-9]{64}$/.test(performance.result_hash || '')
+          || ![data.user_message_id,data.assistant_message_id].every(id => Number.isSafeInteger(id) && id > 0)) {
+          throw Object.assign(new Error('The artist performance result could not be matched to this Chat. Retry the same request.'), {status:422});
+        }
+      }
       window.VP3_MUSIC_CHAT_V1?.completeRequest(payload.music_request_id);
+      completeMusicPerformanceRequestV1(payload.music_performance_request_id);
       if(voiceReplyId)window.VP3VoiceDiagnostics?.record('reply',detachedImageReply?'closed':returnedFollowthrough?'received':'failed',
         detachedImageReply?'reply_cancelled':returnedFollowthrough?'reply_received':'reply_send_failed',voiceReplyId);
       if(initiativeReply)clearInitiativeReplyV1();
@@ -5452,7 +5507,7 @@
         'assistant',
         data.answer,
         data.sources || [],
-        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 ? [] : data.media || [],
+        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 || data.music_performance_v1 ? [] : data.media || [],
         data.playlist_title || '',
         data.stem_media || [],
         data.actions || [],
@@ -5460,11 +5515,12 @@
         data.system_app_action_card || null,
         data.knowledge_actions_r9 || null,
         data.canvas_media || null,
-        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 ? null : data.youtube_results || null
+        data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 || data.music_performance_v1 ? null : data.youtube_results || null
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
       bindResearchCanvasV1(reply,data.research_canvas_v1,data.media_research_v1);
       bindMediaResearchV1(reply,data);
+      bindMusicPerformanceV1(reply,data,true);
       if(!existingReply&&data.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(reply,data.music_chat_v1,{live:data.replayed!==true});
       if(existingReply&&data.music_chat_v1?.history_operation)void window.VP3_MUSIC_CHAT_V1?.refreshMessage?.(reply);
       if(data.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(reply,data.music_history_v1,{live:!existingReply&&data.replayed!==true});
@@ -5502,7 +5558,7 @@
       if(autoAction){window.setTimeout(()=>{window.location.href=withStudioReturn(String(autoAction.url));},450);}
       const autoMediaAction=(data.actions||[]).find(action=>action && action.auto && action.type==='media_capture');
       if(autoMediaAction){window.setTimeout(()=>{window.StonefellowMediaStudio?.open(autoMediaAction.mode||'camera',Number(autoMediaAction.camera_index||0));},260);}
-      if (!existingReply && !data.music_chat_v1 && !data.music_history_v1 && !data.music_preferences_v1 && !data.music_session_v1 && data.media_playback) {
+      if (!existingReply && !data.music_chat_v1 && !data.music_history_v1 && !data.music_preferences_v1 && !data.music_session_v1 && !data.music_performance_v1 && data.media_playback) {
         void window.STONEFELLOW_CHAT_CONTINUITY?.applyMediaPlayback?.(data.media_playback,reply);
       }
 
