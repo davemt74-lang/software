@@ -9,6 +9,7 @@ require_once __DIR__.'/agent-commerce-recovery-pa2.php';
 const VP3_MUSIC_CHAT_PROTOCOL_V1='vp3_music_chat_v1';
 const VP3_MUSIC_CHAT_LIMIT_V1=25;
 const VP3_MUSIC_CHAT_PLAYLIST_LIMIT_V1=100;
+const VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1=100;
 const VP3_MUSIC_CHAT_RESULT_TTL_V1=604800;
 
 final class MusicChatUpgradeRequiredV1 extends RuntimeException
@@ -130,7 +131,7 @@ function vp3_music_chat_id_v1(mixed $value): string
     return $value;
 }
 
-function vp3_music_chat_json_v1(mixed $json,int $max=131072): array
+function vp3_music_chat_json_v1(mixed $json,int $max=524288): array
 {
     if(!is_string($json)||strlen($json)>$max)throw new RuntimeException('Music selection is unavailable.',503);
     try{$value=json_decode($json,true,24,JSON_THROW_ON_ERROR);}catch(JsonException $e){throw new RuntimeException('Music selection is unavailable.',503,$e);}
@@ -190,15 +191,15 @@ function vp3_music_chat_native_item_v1(PDO $pdo,array $scope,string $id,?string 
         'cover'=>is_string($payload['cover']??null)?$payload['cover']:'','native_revision'=>$current];
 }
 
-function vp3_music_chat_items_normalize_v1(PDO $pdo,array $scope,array $items): array
+function vp3_music_chat_items_normalize_v1(PDO $pdo,array $scope,array $items,bool $savedPlaylist=false): array
 {
-    if(!array_is_list($items)||count($items)>VP3_MUSIC_CHAT_LIMIT_V1)throw new RuntimeException('Choose at most 25 songs.',422);
+    if(!array_is_list($items)||count($items)>($savedPlaylist?VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1:VP3_MUSIC_CHAT_LIMIT_V1))throw new RuntimeException($savedPlaylist?'A saved playlist can contain up to 100 entries.':'Choose at most 25 songs.',422);
     $out=[];$seen=[];$now=time();
     foreach($items as $item){
         if(!is_array($item)||!in_array($item['source']??null,['vp3','youtube'],true))throw new RuntimeException('Choose a VP3 or YouTube song.',422);
         $source=$item['source'];$id=$item['source_id']??null;
         if(is_int($id))$id=(string)$id;
-        if(!is_string($id)||isset($seen[$source.':'.$id]))throw new RuntimeException('A selection contains duplicate or invalid songs.',422);
+        if(!is_string($id)||(!$savedPlaylist&&isset($seen[$source.':'.$id])))throw new RuntimeException('A selection contains duplicate or invalid songs.',422);
         if($source==='vp3'){
             $row=vp3_music_chat_native_item_v1($pdo,$scope,$id,is_string($item['native_revision']??null)?$item['native_revision']:null);
             if(!$row)throw new RuntimeException('A VP3 song changed or is no longer available.',409);
@@ -219,14 +220,15 @@ function vp3_music_chat_items_normalize_v1(PDO $pdo,array $scope,array $items): 
 function vp3_music_chat_meta_v1(array $meta): array
 {
     $intent=$meta['intent']??'show';$source=$meta['source']??'both';$count=$meta['requested_count']??1;
+    $limit=isset($meta['existing_playlist_id'])?VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1:VP3_MUSIC_CHAT_LIMIT_V1;
     if(!is_string($intent)||preg_match('/\A[a-z_]{1,32}\z/D',$intent)!==1||!in_array($source,['vp3','youtube','both'],true)
-        ||!is_int($count)||$count<1||$count>VP3_MUSIC_CHAT_LIMIT_V1)throw new RuntimeException('Invalid music request.',422);
+        ||!is_int($count)||$count<1||$count>$limit)throw new RuntimeException('Invalid music request.',422);
     $coverage=is_array($meta['coverage']??null)?$meta['coverage']:[];
     if(strlen(json_encode($coverage,JSON_THROW_ON_ERROR))>6000)throw new RuntimeException('Music coverage is too large.',422);
     $coverage=vp3_music_chat_coverage_v1($coverage);
     $status=in_array($meta['status']??null,['ready','no_matches','ambiguous','partial','unavailable'],true)?$meta['status']:'ready';
     $selection=$meta['selection_index']??0;
-    if(!is_int($selection)||$selection<0||$selection>=VP3_MUSIC_CHAT_LIMIT_V1)$selection=0;
+    if(!is_int($selection)||$selection<0||$selection>=$limit)$selection=0;
     $existing=$meta['existing_playlist_id']??null;$playlistRevision=$meta['expected_playlist_revision']??null;
     if($existing!==null){
         $existing=vp3_music_chat_id_v1($existing);
@@ -371,7 +373,7 @@ function vp3_music_chat_result_store_v1(PDO $pdo,array $user,int $agent,int $cid
             if((int)$existing['expires_at']<=time())throw new RuntimeException('This music request expired. Send a new request.',410);
             return vp3_music_chat_result_projection_v1($pdo,$scope,$existing,true);
         }
-        $normalized=vp3_music_chat_items_normalize_v1($pdo,$scope,$items);
+        $normalized=vp3_music_chat_items_normalize_v1($pdo,$scope,$items,$meta['existing_playlist_id']!==null);
         if(isset($meta['history_ref'])){
             vp3_music_chat_history_selection_v1($pdo,$scope,['meta_json'=>json_encode($meta,JSON_THROW_ON_ERROR),
                 'items_json'=>json_encode($normalized,JSON_THROW_ON_ERROR)]);
@@ -446,7 +448,9 @@ function vp3_music_chat_result_bind_v1(PDO $pdo,array $user,int $agent,int $cid,
         }
         foreach($items as $item){
             if(!vp3_music_chat_result_item_v1($pdo,$scope,$item)['available'])throw new RuntimeException('A selected song changed before saving. Search again.',409);
-            if($item['source']==='youtube'){$videos[]=$item['youtube_video'];$expires=min($expires,$item['expires_at']);}
+            // Existing saved playlists already own their canonical YouTube children.
+            // A new Chat view must not duplicate their provider cache or turn repeated entries into new results.
+            if($item['source']==='youtube'&&($meta['existing_playlist_id']??null)===null){$videos[]=$item['youtube_video'];$expires=min($expires,$item['expires_at']);}
         }
         if($videos){
             if(!agent_connection_youtube_results_ready_v1($pdo))throw new RuntimeException('YouTube storage needs the application upgrade.',503);
@@ -589,6 +593,39 @@ function vp3_music_chat_playlist_refs_v1(array $items,?string $youtube): array
         :['item_id'=>$item['item_id'],'source'=>'youtube','source_key'=>hash('sha256',$item['source_id']),'youtube_playlist_id'=>$youtube],$items);
 }
 
+/** Internal canonical writer. Callers resolve every reference under the shared owner lock. */
+function vp3_music_chat_playlist_persist_locked_v1(PDO $pdo,array $scope,string $sourceResultId,string $title,string $requestKey,string $requestHash,array $refs): array
+{
+    if(!$pdo->inTransaction())throw new LogicException('Playlist writes require a transaction.');
+    vp3_music_chat_id_v1($sourceResultId);$title=vp3_music_chat_text_v1($title,200);
+    if($title===''||$requestKey===''||strlen($requestKey)>256||preg_match('/[\x00-\x1f\x7f]/',$requestKey)
+        ||!preg_match('/\A[a-f0-9]{64}\z/D',$requestHash))throw new RuntimeException('Give the playlist a title and valid request identity.',422);
+    $key=hash('sha256',$requestKey);$q=$pdo->prepare('SELECT * FROM music_chat_playlists_v1 WHERE owner_user_id=? AND request_key=?');$q->execute([$scope['owner_user_id'],$key]);
+    if($prior=$q->fetch(PDO::FETCH_ASSOC)){
+        if($prior['source_result_id']!==$sourceResultId||!hash_equals($prior['request_hash'],$requestHash))throw new RuntimeException('Playlist request identity changed.',409);
+        return $prior;
+    }
+    if(!array_is_list($refs)||!$refs||count($refs)>VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1)throw new RuntimeException('A playlist can contain 1 to 100 entries.',422);
+    $seen=[];
+    foreach($refs as $ref){
+        if(!is_array($ref)||!is_string($ref['item_id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$ref['item_id'])
+            ||isset($seen[$ref['item_id']])||!in_array($ref['source']??null,['vp3','youtube'],true))throw new RuntimeException('Invalid saved playlist reference.',422);
+        $seen[$ref['item_id']]=true;
+        if($ref['source']==='vp3'){
+            if(array_diff(array_keys($ref),['item_id','source','source_id'])||!is_string($ref['source_id']??null)
+                ||!preg_match('/\A[1-9][0-9]{0,15}\z/D',$ref['source_id']))throw new RuntimeException('Invalid VP3 playlist reference.',422);
+        }elseif(array_diff(array_keys($ref),['item_id','source','source_key','youtube_playlist_id'])
+            ||!is_string($ref['source_key']??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$ref['source_key'])
+            ||!is_string($ref['youtube_playlist_id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$ref['youtube_playlist_id']))throw new RuntimeException('Invalid YouTube playlist reference.',422);
+    }
+    $q=$pdo->prepare('SELECT COUNT(*) FROM music_chat_playlists_v1 WHERE owner_user_id=?');$q->execute([$scope['owner_user_id']]);
+    if((int)$q->fetchColumn()>=VP3_MUSIC_CHAT_PLAYLIST_LIMIT_V1)throw new RuntimeException('Your private playlist limit has been reached. Remove an unused playlist before saving another.',409);
+    $id=bin2hex(random_bytes(16));$now=time();
+    $pdo->prepare('INSERT INTO music_chat_playlists_v1(playlist_id,owner_user_id,agent_id,conversation_id,source_result_id,request_key,request_hash,title,revision,items_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+        ->execute([$id,$scope['owner_user_id'],$scope['agent_id'],$scope['conversation_id'],$sourceResultId,$key,$requestHash,$title,1,json_encode($refs,JSON_THROW_ON_ERROR),$now,$now]);
+    return vp3_music_chat_playlist_row_v1($pdo,$scope,$id,true);
+}
+
 function vp3_music_chat_playlist_create_locked_v1(PDO $pdo,array $scope,array $result,string $title,string $requestKey): array
 {
     if((int)$result['assistant_message_id']<1)throw new RuntimeException('The music selection has not been saved to Chat.',409);
@@ -610,11 +647,10 @@ function vp3_music_chat_playlist_create_locked_v1(PDO $pdo,array $scope,array $r
     if((int)$q->fetchColumn()>=VP3_MUSIC_CHAT_PLAYLIST_LIMIT_V1)throw new RuntimeException('Your private playlist limit has been reached. Remove an unused playlist before saving another.',409);
     foreach($items as $item)if(!vp3_music_chat_result_item_v1($pdo,$scope,$item)['available'])throw new RuntimeException('A selected song changed.',409);
     $youtube=vp3_music_chat_youtube_child_v1($pdo,$scope,$result);
-    $refs=vp3_music_chat_playlist_refs_v1($items,$youtube);$id=bin2hex(random_bytes(16));$now=time();
-    $pdo->prepare('INSERT INTO music_chat_playlists_v1(playlist_id,owner_user_id,agent_id,conversation_id,source_result_id,request_key,request_hash,title,revision,items_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-        ->execute([$id,$scope['owner_user_id'],$scope['agent_id'],$scope['conversation_id'],$result['result_id'],$key,$requestHash,$title,1,json_encode($refs,JSON_THROW_ON_ERROR),$now,$now]);
-    $pdo->prepare('UPDATE music_chat_results_v1 SET playlist_id=? WHERE result_id=?')->execute([$id,$result['result_id']]);
-    return vp3_music_chat_playlist_row_v1($pdo,$scope,$id,true);
+    $refs=vp3_music_chat_playlist_refs_v1($items,$youtube);
+    $playlist=vp3_music_chat_playlist_persist_locked_v1($pdo,$scope,$result['result_id'],$title,$requestKey,$requestHash,$refs);
+    $pdo->prepare('UPDATE music_chat_results_v1 SET playlist_id=? WHERE result_id=?')->execute([$playlist['playlist_id'],$result['result_id']]);
+    return $playlist;
 }
 
 function vp3_music_chat_playlist_create_v1(PDO $pdo,array $user,int $agent,int $cid,string $resultId,string $title,string $requestKey): array
@@ -775,7 +811,7 @@ function vp3_music_chat_playlist_update_v1(PDO $pdo,array $user,int $agent,int $
         $items=vp3_music_chat_json_v1($row['items_json']);$next=$items;$name=$row['title'];
         if($title!==null){$name=vp3_music_chat_text_v1($title,200);if($name==='')throw new RuntimeException('Give the playlist a title.',422);}
         if($order!==null){
-            if(!array_is_list($order)||count($order)>VP3_MUSIC_CHAT_LIMIT_V1)throw new RuntimeException('Invalid playlist order.',422);
+            if(!array_is_list($order)||count($order)>VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1)throw new RuntimeException('Invalid playlist order.',422);
             $map=array_column($items,null,'item_id');$next=[];$seen=[];
             foreach($order as $itemId){
                 if(!is_string($itemId)||!isset($map[$itemId])||isset($seen[$itemId]))throw new RuntimeException('Playlist order contains an unknown or duplicate song.',422);
@@ -808,7 +844,7 @@ function vp3_music_chat_playlist_add_v1(PDO $pdo,array $user,int $agent,int $cid
             ?($ref['source_id']??null)===$item['source_id']:($ref['source_key']??null)===hash('sha256',$item['source_id']))){
                 $out=vp3_music_chat_playlist_projection_v1($pdo,$scope,$row);vp3_music_chat_scope_v1($pdo,$user,$agent,$cid);return $out;
             }
-        if(count($refs)>=VP3_MUSIC_CHAT_LIMIT_V1)throw new RuntimeException('A playlist can contain up to 25 songs.',422);
+        if(count($refs)>=VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1)throw new RuntimeException('A playlist can contain up to 100 entries.',422);
         $youtube=$item['source']==='youtube'?vp3_music_chat_youtube_child_v1($pdo,$scope,$result):null;
         $item['item_id']=bin2hex(random_bytes(16));$refs[]=vp3_music_chat_playlist_refs_v1([$item],$youtube)[0];
         $pdo->prepare('UPDATE music_chat_playlists_v1 SET items_json=?,revision=revision+1,updated_at=? WHERE playlist_id=? AND owner_user_id=? AND revision=?')
@@ -832,7 +868,7 @@ function vp3_music_chat_playlist_remove_v1(PDO $pdo,array $user,int $agent,int $
 function vp3_music_chat_resolve_v1(PDO $pdo,array $user,int $agent,int $cid,array $input,?callable $http=null): array
 {
     $scope=vp3_music_chat_scope_v1($pdo,$user,$agent,$cid);$index=$input['index']??null;
-    if(!is_int($index)||$index<0||$index>=VP3_MUSIC_CHAT_LIMIT_V1)throw new RuntimeException('Choose a song from the selection.',422);
+    if(!is_int($index)||$index<0||$index>=(isset($input['playlist_id'])?VP3_MUSIC_CHAT_PLAYLIST_ITEMS_V1:VP3_MUSIC_CHAT_LIMIT_V1))throw new RuntimeException('Choose a song from the selection.',422);
     $hasResult=is_string($input['result_id']??null);$hasPlaylist=is_string($input['playlist_id']??null);
     if($hasResult===$hasPlaylist)throw new RuntimeException('Choose one saved selection.',422);
     $result=null;$playlist=null;$youtubeChild=null;$messageId=0;$history=null;

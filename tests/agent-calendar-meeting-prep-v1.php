@@ -28,6 +28,18 @@ function meeting_prep_check_v1(bool $condition,string $name): void
     echo 'PASS '.$name.PHP_EOL;
 }
 
+function meeting_prep_same_answer_v1(array $actual,array $expected): bool
+{
+    foreach ([$actual,$expected] as $result) {
+        $receipt=$result['tool_receipt']??null;
+        if (!is_array($receipt)||vp3_tool_receipt_normalize_v1($receipt)!==$receipt) return false;
+    }
+    if ($actual['tool_receipt']['checked_at']<$expected['tool_receipt']['checked_at']) return false;
+    // Replay checks current authority again, so its receipt has a fresh clock.
+    unset($actual['tool_receipt']['checked_at'],$expected['tool_receipt']['checked_at']);
+    return $actual===$expected;
+}
+
 $pdo=$GLOBALS['pdo']=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,is_active INTEGER); INSERT INTO users VALUES(1,1),(2,1);
     CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,is_active INTEGER);
@@ -58,8 +70,10 @@ meeting_prep_check_v1(str_contains($answer['answer'],$quote)&&str_contains($answ
 meeting_prep_check_v1($answer['transcript_context']===vp3_transcript_attachment_v1($ids['transcript_id'])
     &&!str_contains(json_encode($answer['transcript_context'],JSON_THROW_ON_ERROR),$quote),
     'ordinary transcript follow-up uses an exact server attachment without retaining speech');
+// Exercise a different receipt second deterministically without waiting on the wall clock.
+$answer['tool_receipt']['checked_at']=gmdate('Y-m-d\TH:i:s\Z',strtotime($answer['tool_receipt']['checked_at'])-1);
 $replay=static fn():array=>vp3_calendar_prep_replay_v1($pdo,$user,7,11,$answer['meeting_prep'],null,$now);
-meeting_prep_check_v1($replay()===$answer,'unchanged exact replay returns the same current authorized result');
+meeting_prep_check_v1(meeting_prep_same_answer_v1($replay(),$answer),'unchanged exact replay returns the same current authorized result with a fresh receipt');
 $pdo->exec('PRAGMA query_only=OFF');
 
 $stamp=static fn(string $offset):string=>$now->modify($offset)->format('Y-m-d H:i:s');
@@ -70,7 +84,7 @@ $pdo->prepare("INSERT INTO video_meetings(id,owner_user_id,organizer_agent_id,pu
     VALUES(7914,1,7,'44444444444444444444444444444444','room','notes',7902,'ready','Earlier meeting',?,?)")
     ->execute([$stamp('+5 minutes'),$stamp('+15 minutes')]);
 $pdo->exec("INSERT INTO video_meeting_participants(meeting_id,user_id,role,invitation_status) VALUES(7914,1,'organizer','accepted')");
-meeting_prep_check_v1($read()['meeting_id']===7914&&$replay()===$answer,'a newly earlier meeting changes new selection but never redirects an existing replay');
+meeting_prep_check_v1($read()['meeting_id']===7914&&meeting_prep_same_answer_v1($replay(),$answer),'a newly earlier meeting changes new selection but never redirects an existing replay');
 $pdo->exec("UPDATE video_meetings SET status='cancelled' WHERE id=7914");
 $authorityChecks=0;
 $rechecked=vp3_calendar_prep_replay_v1($pdo,$user,7,11,$answer['meeting_prep'],static function()use($pdo,&$authorityChecks):void{

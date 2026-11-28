@@ -431,6 +431,14 @@ function vp3_music_chat_execute_v1(PDO $pdo,array $user,array $principal,int $ci
                 'answer'=>'Those displayed songs include another source. Choose that full selection or request songs from the source you want.',
                 'actions'=>[],'sources'=>[],'music_chat_handled_v1'=>true];
             $plan['requested_count']=max(1,count($items));$plan['query']=$prior['query']??'';
+            if(is_array($prior['playlist']??null)){
+                // "Save this playlist" may refer to an already saved session
+                // mix, including repeated entries. Keep that exact list rather
+                // than turning its contents into a new, count-limited search.
+                $selectedPlaylist=$prior['playlist'];
+                $plan['intent']=$plan['autoplay']?'play_playlist':'show_playlist';
+                $plan['query']=$selectedPlaylist['title'];
+            }
         }elseif(!empty($plan['selection']['playlist'])){
             if(!is_array($prior['playlist']??null))return vp3_music_chat_clarify_v1($prior,
                 'Those songs are search results. Create a playlist first, then ask me to play that playlist.');
