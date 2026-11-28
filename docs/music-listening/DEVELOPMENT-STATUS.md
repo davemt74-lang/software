@@ -2,21 +2,21 @@
 
 ## Current state
 
-**Catalog metadata review is the active build.** The owner approved
-[all five next sections](NEXT-SECTIONS.md) on 2026-11-28, with scored acceptance,
-PR, qualified merge and continuation after each section. Its
-[contract](CATALOG-METADATA-REVIEW.md) covers bounded findings, exact native editor
-fields, complete shared contributor previews, atomic reviewed changes and durable
-receipt recovery. Local and hosted release qualification remain explicit gates.
+**Song intake and project recovery is implemented and under final qualification.**
+The owner approved [all five next sections](NEXT-SECTIONS.md) on 2026-11-28,
+with scored acceptance, PR, qualified merge and continuation after each section.
+The [intake contract](SONG-INTAKE-RECOVERY.md) covers explicit master/artwork/project
+associations, unpublished canonical drafts, read-only reload, content-verified
+Resume and durable completion receipts. Native tests exercise process interruption,
+real lock waits, current authority and reference-safe cleanup. Final browser,
+current-source CI, merge and original full Cloud ZIP gates remain required.
 
-**Artist performance is in [PR #980](https://github.com/davemt74-lang/software/pull/980).**
-The [contract](ARTIST-PERFORMANCE-ASSISTANT.md) covers private canonical workspace
-reports in Chat, preceding-period comparisons, source-page activity, exact report
-destinations and the last reviewed report in Top of Mind. Actual typed/voice/API,
-Chromium/WebKit and native database checks pass. Hosted CI exposed an eager Chat
-boundary include that was moved to the actual performance execution boundary;
-the affected retained record/capture checks and performance checks pass again.
-Exact candidate, actual merge and archive qualification determine its final score.
+[Catalog review](CATALOG-METADATA-REVIEW.md) has completed its local service, actual
+HTTP, native concurrency and Chromium/WebKit qualification. Its focused release
+follows the performance PR. [Artist performance](ARTIST-PERFORMANCE-ASSISTANT.md)
+is in [PR #980](https://github.com/davemt74-lang/software/pull/980); its release
+candidate also fixes missing saved-session, research and performance upgrade
+readiness checks. Catalog and intake extend the same real-schema regression.
 
 **Media research and follow-through is merged in
 [PR #978](https://github.com/davemt74-lang/software/pull/978)** as
@@ -146,6 +146,8 @@ The original documentation checks resolved 40 relative links and 49 pinned sourc
 | MC4A — Saved listening sessions | Released in [PR #972](https://github.com/davemt74-lang/software/pull/972) at `841a4855`, all ten criteria and exact release qualification passed. [Contract](MC4A-MUSIC-SESSIONS.md). |
 | Media research and follow-through | Section 1 merged in [PR #978](https://github.com/davemt74-lang/software/pull/978) at `d87dc957`; actual-main release qualification follows the verified candidate and archive. [Contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md). |
 | Artist performance assistant | Section 2 implemented and undergoing final qualification. Existing workspace reports feed private Chat and reviewed Top of Mind evidence. [Contract](ARTIST-PERFORMANCE-ASSISTANT.md). |
+| Catalog metadata review | Section 3 implemented and locally qualified; exact PR/merge/package gates pending. [Contract](CATALOG-METADATA-REVIEW.md). |
+| Song and stem intake/recovery | Section 4 implemented; actual transport, native process interruption and paired-browser qualification. [Contract](SONG-INTAKE-RECOVERY.md). |
 | ML4 — Funded earnings and statements | Not started; policy decisions required before real accrual |
 | ML5 — Payouts and reconciliation | Not started; settlement/provider decisions required |
 | ML6 — Artist Agent, support and release acceptance | Artist performance is active in Section 2; remaining support and joint live release acceptance keep their separate gates. |

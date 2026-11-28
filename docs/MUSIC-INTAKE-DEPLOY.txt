@@ -1,0 +1,35 @@
+MUSIC INTAKE AND PROJECT RECOVERY
+
+Install the complete Cloud ZIP and run the existing Database Upgrade once.
+The upgrade adds intake sessions, project recovery sessions and per-operation
+receipts/indexes. Ordinary reads never install schema. Existing Music Workspace
+and Music Metadata upgrades remain required.
+The upgrade readiness check includes all three new tables. An older installation
+keeps Run Upgrade visible until its current intake and recovery schema is ready.
+
+In Music Library, choose Add several songs. Confirm one row for each intended
+song: title, existing album if desired, required listening master, optional
+artwork and optional REAPER ZIP. Each successful row is an unpublished draft.
+An optional project error does not remove the already saved draft/master.
+
+Pause retains staging for the displayed seven-day absolute lease. Cancel removes
+only unfinished staging. Reload reads current progress; it does not start work.
+Reselect the same files and choose Resume. Exact content fingerprints must match.
+Completed song/project receipts remain available after staging cleanup or expiry.
+Reopening the project-import page reads the existing production mapping without
+touching its timestamp or invalidating a resumable upload's captured revision.
+
+The current v79 REAPER importer uses the same reusable engine. It reviews parsed
+project/stem metadata before Save Import and preserves current song metadata,
+listening master, artwork and publication. Replacing an existing project requires
+explicit confirmation against its current revision. A changed target requires a
+new review; a lost response retries the original operation and completion receipt.
+
+Server staging and deterministic copied files are cleaned only after a durable
+completion/cancellation/expiry. Pending cleanup remains recorded and reserves its
+quota until a bounded retry succeeds. Referenced current and historical listening
+assets and active project media are protected. No new cron task is required.
+
+Host upload/post, per-file, expanded-package, staging quota and free-space limits
+apply. A reduced upload limit can require new staging; chunk geometry is immutable.
+This package does not itself deploy to a host or run a production migration.

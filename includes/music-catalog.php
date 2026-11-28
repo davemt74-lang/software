@@ -34,15 +34,22 @@ function music_catalog_revision(array $row): string
 /** Stable request content: transport fields and upload filenames are not identity. */
 function music_catalog_request_hash(string $kind,string $action,array $input,array $files): string
 {
-    $fields=['id','title','album_id','description','genre','duration_seconds','duration','track_number','cover_photo_id','visibility','is_published','release_date','sort_order','credits','mood','energy','tempo_bpm','keywords','revision','metadata_revision','music_metadata'];
-    $content=['kind'=>$kind,'action'=>$action,'fields'=>array_intersect_key($input,array_flip($fields)),'files'=>[]];
+    $digests=[];
     foreach(['audio_file','cover_file'] as $name){
         $file=$files[$name]??[];
         if((int)($file['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE)continue;
         $tmp=(string)($file['tmp_name']??'');
         if((int)($file['error']??UPLOAD_ERR_OK)!==UPLOAD_ERR_OK||!is_uploaded_file($tmp))throw new RuntimeException('The upload did not complete. Choose the file again.',422);
-        $content['files'][$name]=hash_file('sha256',$tmp);
+        $digests[$name]=hash_file('sha256',$tmp);
     }
+    return music_catalog_request_hash_values_v1($kind,$action,$input,$digests);
+}
+
+/** Canonical request identity shared by HTTP uploads and verified intake assets. */
+function music_catalog_request_hash_values_v1(string $kind,string $action,array $input,array $digests): string
+{
+    $fields=['id','title','album_id','description','genre','duration_seconds','duration','track_number','cover_photo_id','visibility','is_published','release_date','sort_order','credits','mood','energy','tempo_bpm','keywords','revision','metadata_revision','music_metadata'];
+    $content=['kind'=>$kind,'action'=>$action,'fields'=>array_intersect_key($input,array_flip($fields)),'files'=>$digests];
     $sort=static function(array $value)use(&$sort):array{
         if(!array_is_list($value))ksort($value,SORT_STRING);
         foreach($value as $key=>$item)if(is_array($item))$value[$key]=$sort($item);
@@ -61,8 +68,14 @@ function music_catalog_check_song_revision(PDO $pdo,int $workspaceId,array $exis
 }
 
 /** Shared catalog/metadata writer for Add Track, the artist CMS and workspace. */
-function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,string $action,array $input,array $files=[]): int
+function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,string $action,array $input,array $files=[],?MusicIntakeVerifiedAssetsV1 $staged=null): int
 {
+    // Only the server-created, session-locked intake object can reach this seam.
+    // Ordinary multipart callers still pass the existing upload provenance gate.
+    if($staged!==null){
+        if($pdo->inTransaction())throw new RuntimeException('Commit staged intake in its own canonical transaction.',409);
+        $staged->assertContext($pdo,$workspaceId,$user,$kind,$action,$input,$files);
+    }
     if(!in_array($kind,['track','album'],true)||!in_array($action,['save','delete','restore'],true)||($kind!=='track'&&$action==='restore'))throw new RuntimeException('Unknown music action.',422);
     $capability=$kind==='track'?'tracks':'albums';
     if(!music_workspace_resources_v330_can_manage($pdo,$workspaceId,$capability,$user))throw new RuntimeException('Catalog management is not available to your workspace role.',403);
@@ -100,15 +113,16 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
     if($pdo->inTransaction())foreach(['audio_file','cover_file'] as $field){
         if((int)($files[$field]['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_NO_FILE)throw new RuntimeException('Save an audio or artwork upload in its own transaction so failed saves can clean up the files.',409);
     }
-    $payloadHash=$requestKey!==''?music_catalog_request_hash($kind,$action,$input,$files):'';
+    $payloadHash=$staged!==null?$staged->payloadHash():($requestKey!==''?music_catalog_request_hash($kind,$action,$input,$files):'');
     $newAudio='';$newCover='';$replayed=false;
     try{
         if($kind==='track'&&$action==='save'){
-            $newAudio=artist_music_v185_store_audio($files['audio_file']??[],$workspaceId);
-            $newCover=artist_media_v182_store_photo($files['cover_file']??[],$workspaceId);
+            $newAudio=$staged!==null?$staged->store('master'):artist_music_v185_store_audio($files['audio_file']??[],$workspaceId);
+            $newCover=$staged!==null?$staged->store('artwork'):artist_media_v182_store_photo($files['cover_file']??[],$workspaceId);
         }
-        $result=music_catalog_transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,&$replayed):int{
+        $result=music_catalog_transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,$staged,&$replayed):int{
             // Current membership is checked under the workspace write lock, including replays.
+            if($staged!==null)$user=$staged->currentUser($pdo,$workspaceId,$user);
             if(!music_workspace_resources_v330_can_manage($pdo,$workspaceId,$kind==='track'?'tracks':'albums',$user))throw new RuntimeException('Workspace access changed.',403);
             if($requestKey!==''){
                 $receipt=$pdo->prepare('SELECT payload_hash,catalog_track_id FROM music_catalog_requests_v1 WHERE workspace_id=? AND user_id=? AND request_key=?');
@@ -116,7 +130,7 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
                 if($saved){
                     if(!hash_equals((string)$saved['payload_hash'],$payloadHash))throw new RuntimeException('This save request already completed with different content. Reload the song to begin a new edit.',409);
                     if(!artist_music_v185_track($pdo,$workspaceId,(int)$saved['catalog_track_id']))throw new RuntimeException('The previously saved song is no longer available.',409);
-                    $replayed=true;return (int)$saved['catalog_track_id'];
+                    $replayed=true;if($staged!==null)$staged->recordReceipt($pdo,$workspaceId,$user,(int)$saved['catalog_track_id']);return (int)$saved['catalog_track_id'];
                 }
             }
             $existing=$id>0?($kind==='track'?artist_music_v185_track($pdo,$workspaceId,$id):artist_music_v185_album($pdo,$workspaceId,$id)):null;
@@ -191,16 +205,17 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
                 }
             }
             if($requestKey!=='')$pdo->prepare('INSERT INTO music_catalog_requests_v1 (workspace_id,user_id,request_key,payload_hash,catalog_track_id) VALUES (?,?,?,?,?)')->execute([$workspaceId,(int)$user['id'],$requestKey,$payloadHash,$id]);
+            if($staged!==null)$staged->recordReceipt($pdo,$workspaceId,$user,$id);
             return $id;
         });
     }catch(Throwable $e){
         if($newAudio!=='')artist_music_v185_delete_owned_audio($workspaceId,$newAudio);
-        if($newCover!=='')artist_media_v182_delete_owned_photo($workspaceId,$newCover);
+        if($newCover!==''){if($staged!==null)$staged->deleteUnreferencedCopy('artwork');else artist_media_v182_delete_owned_photo($workspaceId,$newCover);}
         throw $e;
     }
     if($replayed){
         if($newAudio!=='')artist_music_v185_delete_owned_audio($workspaceId,$newAudio);
-        if($newCover!=='')artist_media_v182_delete_owned_photo($workspaceId,$newCover);
+        if($newCover!==''){if($staged!==null)$staged->deleteUnreferencedCopy('artwork');else artist_media_v182_delete_owned_photo($workspaceId,$newCover);}
     }
     if(!$replayed&&$kind==='track'&&$action==='save'&&$id===0&&!empty($input['is_published'])&&!$pdo->inTransaction()&&function_exists('player_notify_new_release')){
         $track=artist_music_v185_track($pdo,$workspaceId,$result);

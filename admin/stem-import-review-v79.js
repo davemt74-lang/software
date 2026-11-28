@@ -366,6 +366,20 @@
       .stem-import-review-actions{display:flex;gap:9px;flex-shrink:0}
       .stem-import-review-actions button{border:1px solid #473c30;border-radius:9px;padding:10px 15px;font-weight:700;cursor:pointer;background:#17130f;color:#ded3c5}
       .stem-import-review-actions .primary{background:#e2c49e;border-color:#e2c49e;color:#17110b}
+      .stem-import-review-shell.is-project-only{background:rgba(20,30,45,.6)}
+      .is-project-only .stem-import-review{background:#fff;border-color:#ccd7e5;color:#233047}
+      .is-project-only .stem-import-review header,.is-project-only .stem-import-review footer{background:#f6f8fb;border-color:#dbe3ed}
+      .is-project-only .stem-import-review header h2,.is-project-only .stem-import-stem-head strong{color:#233047}
+      .is-project-only .stem-import-review :is(header p,header span,h3,h4 span,label,footer small),.is-project-only .stem-import-stem-head :is(small,em),.is-project-only .stem-import-stem-stats{color:#52627a}
+      .is-project-only .stem-import-review :is(input,select,textarea){min-height:44px;background:#fff;color:#233047;border-color:#bdccde}
+      .is-project-only .stem-import-review :is(input,textarea)[readonly],.is-project-only .stem-import-review select:disabled{background:#f0f3f7;color:#52627a}
+      .is-project-only .stem-import-review select{min-inline-size:0;max-inline-size:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+      .is-project-only .stem-import-review button{min-height:44px;background:#fff;color:#234663;border-color:#b7c7da}
+      .is-project-only .stem-import-review button.primary{background:#234663;color:#fff;border-color:#234663}
+      .is-project-only .stem-import-review :is(button,input,select,textarea):focus-visible{outline:3px solid #7d9fc9;outline-offset:2px}
+      .is-project-only .stem-import-stem{background:#fafbfd;border-color:#dbe3ed}
+      .is-project-only .stem-import-review-badges b,.is-project-only .stem-import-stem-stats span{background:#edf2f8;color:#52627a;border-color:#d4dfeb}
+      .is-project-only .stem-import-review-warning{padding:12px 24px;margin:0;background:#edf3f9;color:#385871;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
       @media(max-width:820px){.stem-import-review-shell{padding:10px}.stem-import-review-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stem-import-stem-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stem-import-review header{flex-direction:column}.stem-import-review-badges{justify-content:flex-start}.stem-import-review footer{align-items:flex-start;flex-direction:column}.stem-import-review-actions{width:100%}.stem-import-review-actions button{flex:1}}
       @media(max-width:520px){.stem-import-review-main{padding:16px 14px 2px}.stem-import-review header,.stem-import-review footer{padding:16px 14px}.stem-import-review-grid,.stem-import-stem-grid{grid-template-columns:1fr}.stem-import-review label.wide,.stem-import-stem-grid .description{grid-column:auto}.stem-import-review label.full{grid-column:1}.stem-import-review-actions{flex-direction:column}}
     `;
@@ -382,6 +396,7 @@
   }
 
   function review(preview, options = {}) {
+    if(options.signal?.aborted)return Promise.resolve(null);
     addStyles();
 
     const defaults = JSON.parse(JSON.stringify(preview || {}));
@@ -391,8 +406,11 @@
     const plugins = unique(defaults.plugins || []);
 
     return new Promise(resolve => {
+      const previousFocus=document.activeElement;
+      let finished=false;
+      const background=[];
       const shell = document.createElement('div');
-      shell.className = 'stem-import-review-shell'+(options.beforeSave?' is-before-save':'');
+      shell.className = 'stem-import-review-shell'+(options.beforeSave?' is-before-save':'')+(options.projectOnly?' is-project-only':'');
       shell.setAttribute('role', 'dialog');
       shell.setAttribute('aria-modal', 'true');
       shell.setAttribute('aria-label', 'Review imported track metadata');
@@ -406,7 +424,7 @@
               <p>${options.beforeSave?'Review the parsed project and stems. Save Import activates this package; Cancel Import keeps the current project.':'Stonefellow has already saved its best parsed mapping. Adjust anything below to correct or enrich the saved Track Library and recommendation metadata.'}</p>
             </div>
             <div class="stem-import-review-badges">
-              <b>${stems.length} stems</b>
+              <b>${stems.length} ${stems.length===1?'stem':'stems'}</b>
               <b>${esc(numberText(project.tempo_bpm, 1))} BPM</b>
               <b>${esc(project.time_signature || '—')}</b>
               <b>${plugins.length} plugins</b>
@@ -477,12 +495,24 @@
         </section>`;
 
       document.body.appendChild(shell);
-      const first = shell.querySelector('[data-review-track="title"]');
-      window.setTimeout(() => first?.focus(), 0);
+      if (options.projectOnly) {
+        for(const child of document.body.children)if(child!==shell){background.push([child,child.inert]);child.inert=true;}
+        shell.querySelectorAll('[data-review-track]').forEach(input => {if(input.tagName==='SELECT')input.disabled=true;else input.readOnly=true;input.setAttribute('aria-readonly','true');});
+        const explanation=document.createElement('p');
+        explanation.className='stem-import-review-warning';
+        explanation.textContent='Song details stay as currently saved. This review changes the REAPER project and stem mapping; use Edit song details for the song itself.';
+        shell.querySelector('header').after(explanation);
+      }
+      const first = shell.querySelector(options.projectOnly?'[data-review-project="project_name"]':'[data-review-track="title"]');
+      window.setTimeout(() => {if(!finished)first?.focus();}, 0);
 
       function finish(value) {
+        if(finished)return;finished=true;
         document.removeEventListener('keydown', onKey);
+        options.signal?.removeEventListener('abort',onAbort);
+        for(const [child,inert]of background)child.inert=inert;
         shell.remove();
+        if(options.projectOnly&&previousFocus?.isConnected)previousFocus.focus({preventScroll:true});
         resolve(value);
       }
 
@@ -536,8 +566,16 @@
       }
 
       function onKey(event) {
-        if (event.key === 'Escape') finish(null);
+        if (event.key === 'Escape') {if(options.projectOnly)event.preventDefault();finish(null);}
+        if(options.projectOnly&&event.key==='Tab'){
+          const controls=[...shell.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]')].filter(node=>node.getClientRects().length);
+          const first=controls[0],last=controls.at(-1);
+          if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+          else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+        }
       }
+      function onAbort(){finish(null);}
+      options.signal?.addEventListener('abort',onAbort,{once:true});
       document.addEventListener('keydown', onKey);
       shell.querySelector('[data-review-autofill]')?.addEventListener('click', assignDefaults);
       shell.querySelector('[data-review-cancel]')?.addEventListener('click', () => finish(null));

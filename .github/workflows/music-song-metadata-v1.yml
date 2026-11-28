@@ -25,6 +25,11 @@ on:
       - 'includes/functions.php'
       - 'includes/permissions.php'
       - 'includes/stem-import-media.php'
+      - 'api/stem-direct-v79.php'
+      - 'admin/stem-browser-zip-v79.js'
+      - 'admin/stem-import-review-v79.js'
+      - 'music-import-progress-v1.js'
+      - 'music-import-progress-v1.css'
       - 'includes/stem-mp3-metadata-v1.php'
       - 'stem-media-v34.php'
       - 'tests/music-*'
@@ -56,6 +61,11 @@ on:
       - 'includes/functions.php'
       - 'includes/permissions.php'
       - 'includes/stem-import-media.php'
+      - 'api/stem-direct-v79.php'
+      - 'admin/stem-browser-zip-v79.js'
+      - 'admin/stem-import-review-v79.js'
+      - 'music-import-progress-v1.js'
+      - 'music-import-progress-v1.css'
       - 'includes/stem-mp3-metadata-v1.php'
       - 'stem-media-v34.php'
       - 'tests/music-*'
@@ -204,3 +214,79 @@ jobs:
         run: |
           php tests/music-song-metadata-v1.php
           php tests/music-catalog-review-v1.php
+          php tests/music-intake-v1.php
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Intake and project HTTP compatibility
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          node tests/music-intake-api-v1.mjs
+          node tests/music-stem-recovery-api-v1.mjs
+
+  intake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: music-test-only
+          MYSQL_DATABASE: vp3_music_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -pmusic-test-only"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql, pdo_sqlite, fileinfo, pcntl
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Intake, actual multipart HTTP and retained REAPER import
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          php tests/music-intake-v1.php
+          node tests/music-intake-client-v1.mjs
+          node tests/music-intake-api-v1.mjs
+          node tests/music-stem-recovery-api-v1.mjs
+          node tests/stem-reaper-recovery-v235.mjs
+      - name: Native MySQL interruption, locking and durable receipts
+        env:
+          MUSIC_INTAKE_RESET_TEST_DB: "1"
+          MUSIC_STEM_RECOVERY_RESET_TEST_DB: "1"
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+        run: |
+          php tests/music-intake-mysql-v1.php
+          php tests/music-stem-recovery-mysql-v1.php
+      - name: Install browser fixture runtime
+        id: browser_runtime
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps chromium webkit
+      - name: Several songs and explicit reload recovery in both engines
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          MUSIC_INTAKE_BROWSER=chromium MUSIC_INTAKE_ARTIFACT_DIR=artifacts/music-intake-v1/chromium node tests/music-intake-browser-v1.mjs
+          MUSIC_INTAKE_BROWSER=webkit MUSIC_INTAKE_ARTIFACT_DIR=artifacts/music-intake-v1/webkit node tests/music-intake-browser-v1.mjs
+      - name: Save intake qualification images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-intake-recovery
+          path: artifacts/music-intake-v1/
+          if-no-files-found: error
