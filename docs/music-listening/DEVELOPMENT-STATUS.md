@@ -2,13 +2,21 @@
 
 ## Current state
 
-**Artist performance is the active build.** The owner approved
+**Catalog metadata review is the active build.** The owner approved
 [all five next sections](NEXT-SECTIONS.md) on 2026-11-28, with scored acceptance,
-PR, qualified merge and continuation after each section. Section 2's
-[contract](ARTIST-PERFORMANCE-ASSISTANT.md) covers private canonical workspace
+PR, qualified merge and continuation after each section. Its
+[contract](CATALOG-METADATA-REVIEW.md) covers bounded findings, exact native editor
+fields, complete shared contributor previews, atomic reviewed changes and durable
+receipt recovery. Local and hosted release qualification remain explicit gates.
+
+**Artist performance is in [PR #980](https://github.com/davemt74-lang/software/pull/980).**
+The [contract](ARTIST-PERFORMANCE-ASSISTANT.md) covers private canonical workspace
 reports in Chat, preceding-period comparisons, source-page activity, exact report
-destinations and the last reviewed report in Top of Mind. Its final release score
-requires actual transport/browser/native database evidence and exact release gates.
+destinations and the last reviewed report in Top of Mind. Actual typed/voice/API,
+Chromium/WebKit and native database checks pass. Hosted CI exposed an eager Chat
+boundary include that was moved to the actual performance execution boundary;
+the affected retained record/capture checks and performance checks pass again.
+Exact candidate, actual merge and archive qualification determine its final score.
 
 **Media research and follow-through is merged in
 [PR #978](https://github.com/davemt74-lang/software/pull/978)** as
