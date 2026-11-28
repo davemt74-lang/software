@@ -17,7 +17,7 @@
   const statuses = {
     queued: 'Waiting for the research worker',
     running: 'Researching public sources',
-    ready: 'Research is ready to report',
+    ready: 'Research is ready to open',
     completed: 'Research is ready in Chat',
     failed: 'Research did not finish'
   };
@@ -60,8 +60,13 @@
     return Number.isSafeInteger(conversationId) && conversationId > 0 ? conversationId : 0;
   }
 
-  function showResult(conversationId, messageId) {
+  function showResult(conversationId, messageId, runId) {
     if (currentConversation() !== conversationId) return;
+    if (window.VP3MediaResearchV1?.openResult) {
+      void window.VP3MediaResearchV1.openResult({kind:'initiative',run_id:runId});
+      return;
+    }
+    if (!Number.isSafeInteger(messageId) || messageId < 1) return;
     const row = thread.querySelector(`[data-chat-message-id="${messageId}"][data-chat-conversation-id="${conversationId}"]`);
     if (row) row.scrollIntoView({block:'center'});
     else {
@@ -86,16 +91,17 @@
       const followup = [meeting?.commitment,meeting?.title].find(value =>
         typeof value === 'string' && value.trim() && Array.from(value).length <= 240) || '';
       const linkedResult = Boolean(followup && messageId && expiresAt > now);
-      if (status.state === 'completed' && ((!assignments.has(id) && !linkedResult) || !Number.isSafeInteger(messageId) || messageId < 1)) continue;
+      if (status.state === 'completed' && (!Number.isSafeInteger(messageId) || messageId < 1)) continue;
+      const resultReady = status.state === 'ready' || status.state === 'completed';
       const signature = JSON.stringify([status.state,status.kind,status.subject,expiresAt,messageId,followup]);
       const row = {status,expiresAt,signature};
       next.set(id,row);
       if (assignments.get(id)?.signature === signature) continue;
       window.VP3ChatSpecialists?.update(keyFor(id), {
         type:'research', state:status.state, label, title:status.subject, status:statuses[status.state], expiresAt,
-        desktop:status.state === 'running' || linkedResult, desktopResult:linkedResult,
+        desktop:status.state === 'running' || resultReady, desktopResult:resultReady,
         detail:followup ? `Meeting follow-up · ${followup}` : status.kind === 'artist' ? 'Artist research' : 'Topic research',
-        ...(messageId ? {viewLabel:'View result', onView:() => showResult(conversationId,messageId)} : {})
+        ...(resultReady ? {viewLabel:'Open result', onView:() => showResult(conversationId,messageId,id)} : {})
       });
     }
     for (const id of assignments.keys()) {

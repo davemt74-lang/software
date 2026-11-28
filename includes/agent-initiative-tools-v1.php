@@ -694,7 +694,8 @@ function vp3_initiative_tool_execute_v1(PDO $pdo,array $user,array $binding,arra
                 'tool_receipt'=>vp3_tool_receipt_v1($tool,$plan===null?'prepare':'search',$research['status'],'',0,count($research['sources'])),
                 'output'=>['type'=>'initiative_'.$kind.'_research','status'=>$research['status'],'reason'=>$research['reason'],
                     'checked_at'=>$research['checked_at'],'source_ref'=>$primary,'source_revision'=>$source['revision']]
-                    +($plan===null?['public_topic_unavailable'=>true]:($scopedTopic?['public_topic'=>$plan['topic']]:[]))];
+                    +($plan===null?['public_topic_unavailable'=>true]:($scopedTopic?['public_topic'=>$plan['topic']]:[]))
+                    +(isset($research['brief'])?['public_subject'=>$plan[$kind],'research_focus'=>$kind==='artist'?$plan['focus']:'topic','brief_v1'=>$research['brief']]:[])];
             if(!$scopedTopic&&($job['report']??null)===true&&$research['status']==='read_complete'){
                 require_once __DIR__.'/agent-initiative-youtube-playlist-v1.php';
                 $playlist=vp3_initiative_youtube_playlist_prepare_v1($pdo,(int)$scope['user']['id'],$source['title'],$kind,

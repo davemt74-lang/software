@@ -2,14 +2,24 @@
 
 ## Current state
 
-**MC4A saved listening sessions is the active build.** The user approved it on
-2026-11-28 after MC3 completed. It starts from main
-`6b3126daa272c399cab769c04771cd7186a53103`, preserving the grounded Gmail/Media
-invitations in [PR #970](https://github.com/davemt74-lang/software/pull/970).
-[The MC4A contract](MC4A-MUSIC-SESSIONS.md) owns exact queue persistence,
-confirmed progress, quiet restoration, explicit Resume, unavailable-entry
-handling, existing-playlist saving and ten scored criteria. Its implementation
-PR owns final source, CI, merge and official full Cloud archive qualification.
+**Media research and follow-through is the active build.** The owner approved
+[all five next sections](NEXT-SECTIONS.md) on 2026-11-28, with scored acceptance,
+PR, qualified merge and continuation after each section. Section 1 starts from
+main `8f1a0a02f99f67195ae2701f7fbf56698195acbe`. Its
+[contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md) owns exact ready results, captured
+research rediscovery, sourced briefs, separate bookmarks and timed reminders.
+Its implementation PR will record the final candidate, ten-point evidence,
+actual merge and verified full Cloud archive. MC4B queue refinement is on hold.
+
+**MC4A saved listening sessions is released.**
+[PR #972](https://github.com/davemt74-lang/software/pull/972) merged as
+`841a485557decde13153289142c59f7a87fe1b7e`. Its ten criteria passed with
+21 successful final candidate workflows (58 successful jobs and four justified
+conditional skips), 20 actual-main workflows (55 successful jobs and four
+justified conditional skips), exact checkout/tree proof, final visual review and
+the untouched full Cloud ZIP verified. The [MC4A contract](MC4A-MUSIC-SESSIONS.md)
+retains the behavior and evidence boundaries. No live host migration or
+physical-device certification was claimed.
 
 **MC3 preferences, suggestions and shared Agent context is released.**
 [PR #968](https://github.com/davemt74-lang/software/pull/968) merged as
@@ -114,7 +124,8 @@ The original documentation checks resolved 40 relative links and 49 pinned sourc
 | MC1 — Two-source music Chat and private playlists | Implementation and exact release qualification: [PR #957](https://github.com/davemt74-lang/software/pull/957). [Contract and acceptance score](MC1-MUSIC-CHAT.md). The PR records final candidate checks, merged source and full archive verification. |
 | MC2 — Personal listening history and Agent retrieval | Implementation and exact release qualification: [PR #962](https://github.com/davemt74-lang/software/pull/962). [Contract and acceptance criteria](MC2-MUSIC-HISTORY.md). The PR records final candidate checks, merged source and full archive verification. |
 | MC3 — Preferences, suggestions and Agent learning | Released in [PR #968](https://github.com/davemt74-lang/software/pull/968) at `ffe4ec31`, with all ten criteria and exact release qualification passed. [Contract](MC3-MUSIC-PREFERENCES.md) and [deployment note](../MUSIC-PREFERENCES-DEPLOY.txt). |
-| MC4A — Saved listening sessions | Active implementation from `6b3126da`. [Contract](MC4A-MUSIC-SESSIONS.md) and [deployment note](../MUSIC-SESSIONS-DEPLOY.txt); final CI/merge/package qualification belongs to the implementation PR. |
+| MC4A — Saved listening sessions | Released in [PR #972](https://github.com/davemt74-lang/software/pull/972) at `841a4855`, all ten criteria and exact release qualification passed. [Contract](MC4A-MUSIC-SESSIONS.md). |
+| Media research and follow-through | Active Section 1 of the [approved sequence](NEXT-SECTIONS.md). [Contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md) and [deployment note](../MEDIA-RESEARCH-DEPLOY.txt). |
 | ML4 — Funded earnings and statements | Not started; policy decisions required before real accrual |
 | ML5 — Payouts and reconciliation | Not started; settlement/provider decisions required |
 | ML6 — Artist Agent, support and release acceptance | Not started |

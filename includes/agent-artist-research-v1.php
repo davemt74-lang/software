@@ -19,6 +19,81 @@ function vp3_artist_research_query_v1(array $plan,string $focus): string
     };
 }
 
+function vp3_public_research_brief_labels_v1(): array
+{
+    return ['news'=>'News and releases','shows'=>'Upcoming shows','merch'=>'Merchandise','videos'=>'Performance videos','topic'=>'Public findings'];
+}
+
+function vp3_public_research_brief_steps_v1(array $sections): array
+{
+    $labels=['news'=>'Read the release or news details at the source.',
+        'shows'=>'Check current dates, venue and ticket availability at the source.',
+        'merch'=>'Check the seller, current stock and price before buying.',
+        'videos'=>'Open the source to review the performance or video.',
+        'topic'=>'Review the source details and confirm anything time-sensitive.'];
+    $steps=[];
+    foreach($sections as $section)if($section['source_ids'])$steps[]=['label'=>$labels[$section['key']],'source'=>$section['source_ids'][0]];
+    return $steps;
+}
+
+/** A brief remains a source-bound view of the same immutable draft. It adds no
+ * unsupported model claims, current-price promises or hidden action authority. */
+function vp3_public_research_brief_v1(array $plan,string $checkedAt,array $groups,array $attempts,array $sources,array $findings): array
+{
+    $kind=array_key_exists('topic',$plan)?'topic':'artist';$focus=$kind==='topic'?'topic':$plan['focus'];
+    $topics=$kind==='topic'?['topic']:($focus==='overview'?['news','shows','merch','videos']:[$focus]);
+    $labels=vp3_public_research_brief_labels_v1();$byId=array_column($sources,null,'source');$sections=[];
+    foreach($topics as $key){
+        $ids=array_values(array_intersect(array_keys($groups[$key]??[]),array_keys($byId)));
+        $quotes=array_values(array_filter($findings,static fn(array $row):bool=>in_array($row['source'],$ids,true)));
+        $pages=array_filter($ids,static fn(string $id):bool=>$byId[$id]['coverage']==='page_excerpt');
+        $sections[]=['key'=>$key,'title'=>$labels[$key],'coverage'=>$pages?'page_excerpt':($ids?'search_match':(($attempts[$key]??false)?'no_matches':'unavailable')),
+            'source_ids'=>$ids,'findings'=>$quotes];
+    }
+    return ['version'=>1,'subject'=>$plan[$kind],'focus'=>$focus,'checked_at'=>$checkedAt,'sections'=>$sections,
+        'next_steps'=>vp3_public_research_brief_steps_v1($sections),
+        'limitations'=>['These public sources were checked at the stated time. Dates, availability and prices can change.',
+            'Search-only links are leads; their page contents were not verified.']];
+}
+
+function vp3_public_research_brief_valid_v1(mixed $brief,array $result,?array $plan=null): bool
+{
+    if(!is_array($brief)||array_diff(array_keys($brief),['version','subject','focus','checked_at','sections','next_steps','limitations'])
+        ||($brief['version']??null)!==1||!is_string($brief['subject']??null)||!vp3_topic_research_subject_valid_v1($brief['subject'])
+        ||($brief['checked_at']??null)!==($result['checked_at']??null)||!is_array($brief['sections']??null)||!array_is_list($brief['sections'])
+        ||!in_array($brief['focus']??null,['overview','news','shows','merch','videos','topic'],true))return false;
+    if($plan!==null){
+        $kind=array_key_exists('topic',$plan)?'topic':'artist';
+        if($brief['subject']!==($plan[$kind]??null)||$brief['focus']!==($kind==='topic'?'topic':($plan['focus']??null)))return false;
+    }
+    $expected=$brief['focus']==='overview'?['news','shows','merch','videos']:[$brief['focus']];
+    if(count($brief['sections'])!==count($expected)||array_column($brief['sections'],'key')!==$expected)return false;
+    $sources=array_column($result['sources']??[],null,'source');$labels=vp3_public_research_brief_labels_v1();
+    foreach($brief['sections'] as $section){
+        if(!is_array($section)||array_diff(array_keys($section),['key','title','coverage','source_ids','findings'])
+            ||($section['title']??null)!==$labels[$section['key']]||!is_array($section['source_ids']??null)
+            ||!array_is_list($section['source_ids'])||count($section['source_ids'])>6
+            ||!is_array($section['findings']??null)||!array_is_list($section['findings'])||count($section['findings'])>4)return false;
+        $seen=[];$pages=false;
+        foreach($section['source_ids'] as $id){
+            if(!is_string($id)||!isset($sources[$id])||isset($seen[$id]))return false;
+            $seen[$id]=true;if($sources[$id]['coverage']==='page_excerpt')$pages=true;
+        }
+        if($section['source_ids']){if(($section['coverage']??null)!==($pages?'page_excerpt':'search_match'))return false;}
+        elseif(!in_array($section['coverage']??null,['no_matches','unavailable'],true))return false;
+        foreach($section['findings'] as $finding){
+            if(!is_array($finding)||array_keys($finding)!==['source','quote']||!is_string($finding['source'])||!isset($seen[$finding['source']])
+                ||$sources[$finding['source']]['coverage']!=='page_excerpt'||!is_string($finding['quote'])
+                ||mb_strlen($finding['quote'])<12||mb_strlen($finding['quote'])>220||vp3_artist_research_text_v1($finding['quote'],220)!==$finding['quote']
+                ||preg_match('~https?://|[<>]~iu',$finding['quote'])
+                ||!str_contains((string)($result['answer']??''),'“'.$finding['quote'].'” — '.$sources[$finding['source']]['title']))return false;
+        }
+    }
+    return ($brief['next_steps']??null)===vp3_public_research_brief_steps_v1($brief['sections'])
+        &&($brief['limitations']??null)===['These public sources were checked at the stated time. Dates, availability and prices can change.',
+            'Search-only links are leads; their page contents were not verified.'];
+}
+
 /** Bounded public retrieval. Callers provide an exact live owner/Agent/Chat authorization check. */
 function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array $plan,callable $authority,?array $transport=null): array
 {
@@ -35,7 +110,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
     $overview=!$general&&$plan['focus']==='overview';
     $topics=$general?['topic']:($overview?['news','shows','merch','videos']:[$plan['focus']]);
     $labels=['news'=>'news and releases','shows'=>'upcoming shows','merch'=>'merchandise','videos'=>'performance videos','topic'=>'the topic'];
-    $checked=[];$unavailable=[];$groups=[];
+    $checked=[];$unavailable=[];$groups=[];$attempts=[];
     foreach($topics as $focus){
         $authority();
         $query=$general?$subject:vp3_artist_research_query_v1($plan,$focus);
@@ -45,7 +120,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
         if(($discovery['ok']??false)!==true||!is_array($discovery['results']??null)){
             $unavailable[]=$labels[$focus];continue;
         }
-        $checked[]=$labels[$focus];$group=[];
+        $checked[]=$labels[$focus];$attempts[$focus]=true;$group=[];
         foreach(array_slice($discovery['results'],0,6) as $hit){
             if(!is_array($hit)||!is_string($hit['url']??null))continue;
             try{$url=cloud_mission_web_identity_v1(cloud_mission_web_url_v1($hit['url']));}
@@ -56,7 +131,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
             $group[$id]=['source'=>$id,'title'=>$title,'url'=>$url,'coverage'=>'search_match',
                 'checked_at'=>$checkedAt,'evidence_hash'=>hash('sha256',$title)];
         }
-        if($group)$groups[]=$group;
+        $groups[$focus]=$group;
     }
     if(!$checked){
         return $result('failed','provider_unavailable','Public web search is unavailable right now. I couldn’t verify any new findings.');
@@ -68,10 +143,13 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
     foreach($groups as $group)$sources+=array_slice($group,0,1,true);
     foreach($groups as $group)$sources+=$group;
     $sources=array_slice($sources,0,6,true);
-    if(!$sources)return $result('no_matches','',trim('The public search returned no eligible sources for '.$subject.'. '.$coverage));
+    if(!$sources)return $result('no_matches','',trim('The public search returned no eligible sources for '.$subject.'. '.$coverage))
+        +['brief'=>vp3_public_research_brief_v1($plan,$checkedAt,$groups,$attempts,[],[])];
 
     $evidence=[];
-    foreach(array_slice($sources,0,2,true) as $id=>$source){
+    // Overview ordering above reserves one lead per requested area. Reading up
+    // to four pages gives each area coverage without an unbounded web crawl.
+    foreach(array_slice($sources,0,$overview?4:2,true) as $id=>$source){
         if(!isset($transport['request'])&&!cloud_mission_web_ready_v1())break;
         $authority();
         try{
@@ -86,7 +164,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
         $evidence[$id]=['source'=>$id,'title'=>$source['title'],'excerpt'=>$page['excerpt']];
     }
 
-    $findings=[];
+    $findings=[];$findingRows=[];
     if($evidence){
         $request=$general?['topic'=>$subject]:['artist'=>$subject,'location'=>$plan['location'],'focus'=>$plan['focus']];
         $prompt=json_encode($request+['checked_at'=>$checkedAt,'sources'=>array_values($evidence)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
@@ -103,6 +181,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
                         ||vp3_artist_research_text_v1($quote,220)!==$quote||preg_match('~https?://|[<>]~iu',$quote)
                         ||!str_contains($evidence[$finding['source']]['excerpt'],$quote))continue;
                     $findings[$quote]='“'.$quote.'” — '.$sources[$finding['source']]['title'];
+                    $findingRows[$quote]=['source'=>$finding['source'],'quote'=>$quote];
                 }
             }
         }catch(Throwable $e){/* Retain confirmed public sources if synthesis is unavailable. */}
@@ -113,7 +192,8 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
             :'I found public search leads for '.$subject.'. Open the source links to verify current details.');
     if($coverage!=='')$answer.="\n\n".trim($coverage);
     $authority();
-    return $result('read_complete','',$answer,array_values($sources));
+    return $result('read_complete','',$answer,array_values($sources))
+        +['brief'=>vp3_public_research_brief_v1($plan,$checkedAt,$groups,$attempts,array_values($sources),array_values($findingRows))];
 }
 
 function vp3_artist_research_collect_v1(PDO $pdo,array $user,int $agentId,array $plan,callable $authority,?array $transport=null): array
@@ -146,7 +226,7 @@ function vp3_public_research_result_valid_v1(array $result,string $sourceKind): 
             ||($source['coverage']==='search_match'&&!hash_equals(hash('sha256',$source['title']),$source['evidence_hash'])))return false;
         $seen[$id]=true;
     }
-    return true;
+    return !array_key_exists('brief',$result)||vp3_public_research_brief_valid_v1($result['brief'],$result);
 }
 
 function vp3_artist_research_result_valid_v1(array $result): bool
@@ -183,6 +263,19 @@ function vp3_initiative_research_tool_result_v1(array $value): ?array
             'status'=>$output['status'],'reason'=>$output['reason']??null,'answer'=>$draft,
             'checked_at'=>$output['checked_at']??null,'sources'=>$sources,
         ],$kind))return null;
+    $extended=[];
+    if(array_key_exists('public_subject',$output)||array_key_exists('research_focus',$output)||array_key_exists('brief_v1',$output)){
+        $subject=$output['public_subject']??null;$focus=$output['research_focus']??null;
+        if(!is_string($subject)||!vp3_topic_research_subject_valid_v1($subject)
+            ||!in_array($focus,$kind==='artist'?['overview','news','shows','merch','videos']:['topic'],true))return null;
+        if(!$scopedTopic&&!in_array($output['source_ref'],[$kind.'-interest:'.hash('sha256',mb_strtolower($subject)),
+            'native-artist-interest:'.hash('sha256',mb_strtolower($subject))],true))return null;
+        if($scopedTopic&&$subject!==($output['public_topic']??null))return null;
+        $plan=['mode'=>'direct',$kind=>$subject]+($kind==='artist'?['focus'=>$focus,'location'=>'']:[]);
+        if(!vp3_public_research_brief_valid_v1($output['brief_v1']??null,
+            ['answer'=>$draft,'sources'=>$sources,'checked_at'=>$output['checked_at']],$plan))return null;
+        $extended=['public_subject'=>$subject,'research_focus'=>$focus,'brief_v1'=>$output['brief_v1']];
+    }
     return [
         'draft'=>$draft,
         'sources'=>array_map(static fn(array $source): array=>array_intersect_key($source,array_flip([
@@ -190,7 +283,7 @@ function vp3_initiative_research_tool_result_v1(array $value): ?array
         ])),$sources),
         'tool_receipt'=>$receipt,
         'output'=>array_intersect_key($output,array_flip(['type','status','reason','checked_at','source_ref','source_revision','playlist_run_id']))
-            +($topicUnavailable ? ['public_topic_unavailable' => true] : ($scopedTopic ? ['public_topic' => $output['public_topic']] : [])),
+            +($topicUnavailable ? ['public_topic_unavailable' => true] : ($scopedTopic ? ['public_topic' => $output['public_topic']] : []))+$extended,
     ];
 }
 
@@ -230,7 +323,8 @@ function vp3_public_research_chat_v1(PDO $pdo,array $user,array $principal,array
     if($mode==='direct'){
         $read=vp3_public_research_collect_v1($pdo,$live,$agentId,$plan,$check,$transport);
         return ['handled'=>true,'answer'=>$read['answer'],'actions'=>[],'sources'=>$read['sources'],
-            $contextKey=>array_replace($context,['status'=>$read['status'],'checked_at'=>$read['checked_at']]),
+            $contextKey=>array_replace($context,['status'=>$read['status'],'checked_at'=>$read['checked_at']])
+                +(isset($read['brief'])?['brief_v1'=>$read['brief']]:[]),
             'tool_receipt'=>vp3_tool_receipt_v1($capability,'search',$read['status'],$read['reason'],0,count($read['sources']))];
     }
 

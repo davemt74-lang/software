@@ -628,6 +628,8 @@ function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,
     $ownerId=(int)$user['id'];
     $rows=agent_connection_youtube_history_v1($pdo,$ownerId,$agentId,$conversationId,$rows);
     $rows=vp3_initiative_research_canvas_history_v1($pdo,$ownerId,$agentId,$conversationId,$rows);
+    require_once __DIR__.'/agent-media-research-chat-v1.php';
+    $rows=vp3_media_research_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=agent_connection_gmail_inbox_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=agent_connection_email_followup_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_coordination_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
@@ -1477,6 +1479,14 @@ if($assistantMessageId===0){
             $pdo->prepare("UPDATE chat_messages SET message=?,context_json=? WHERE id=? AND conversation_id=? AND role='assistant'")
                 ->execute([$storedAnswer,$contextJson,$assistantMessageId,$conversationId]);
         }
+        if($publicResearchTool&&($toolResult[explode('.',$toolCapability,2)[0].'_research_v1']['mode']??null)==='direct'
+            &&in_array($toolReceipt['status']??null,['read_complete','no_matches'],true)){
+            require_once __DIR__.'/agent-media-research-chat-v1.php';
+            $researchView=vp3_media_research_chat_project_v1($pdo,$user,(int)$principal['agent_id'],$conversationId,$assistantMessageId);
+            $messageContext['media_research_v1']=$researchView['media_research_v1'];
+            $messageContext['research_canvas_v1']=$researchView['research_canvas_v1'];
+            $answer=$researchView['answer'];$publicSources=$researchView['sources'];$toolReceipt=$researchView['tool_receipt'];
+        }
         if($youtubeSearchResults!==null){
             try{agent_connection_youtube_results_save_v1($pdo,$userId,$conversationId,$assistantMessageId,$youtubeSearchResults);}
             catch(PDOException $error){error_log('VP3 YouTube result history could not be saved.');}
@@ -1507,6 +1517,7 @@ $connectedPlayback=($toolResult['connected_site_context_v1']['provider']??null)=
     ?vp3_stoneward_chat_live_playback_v1($pdo,$user,$principal,$conversationId,$assistantMessageId,
         $toolResult['connected_site_context_v1']['connectionId'],$toolResult):[];
 return ($youtubeResults!==null?['youtube_results'=>$youtubeResults]:[])
+    +array_intersect_key($messageContext,['media_research_v1'=>true,'research_canvas_v1'=>true])
     +(is_array($toolResult['music_session_v1']??null)?['music_session_v1'=>$toolResult['music_session_v1'],'replayed'=>!empty($toolResult['replayed'])]:[])
     +(is_array($toolResult['music_preferences_v1']??null)?['music_preferences_v1'=>$toolResult['music_preferences_v1']]:[])
     +(is_array($toolResult['music_history_v1']??null)?['music_history_v1'=>$toolResult['music_history_v1']]:[])

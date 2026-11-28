@@ -124,7 +124,7 @@ try {
   await panel.getByRole('button',{name:'Close',exact:true}).click();
   await page.addScriptTag({content:await source('chat-mobile-specialists-v1.js')});
   const notice=page.locator('[data-chat-specialist-notice="research:27"]');
-  await notice.getByRole('button',{name:'View result',exact:true}).waitFor();
+  await notice.getByRole('button',{name:'Open result',exact:true}).waitFor();
   assert.equal(await notice.count(),1,'The same completed run supplies one inline notice');
   const menu=page.locator('#openChatSidebar');
   assert.equal(await menu.locator('[data-chat-specialist-dot]').isVisible(),false,'A result is available without indicating that work is running');
@@ -134,7 +134,7 @@ try {
   await mobileResult.getByText(`Meeting follow-up · ${commitment}`,{exact:true}).waitFor();
   assert.equal(await mobileResult.locator('img').count(),0);
   await mobileResult.getByRole('button',{name:'Open activity',exact:true}).click();
-  await panel.getByRole('button',{name:'View result',exact:true}).click();
+  await panel.getByRole('button',{name:'Open result',exact:true}).click();
   assert.equal(await page.locator('[data-chat-message-id="62"]').getAttribute('data-result-opened'),'1');
   await page.locator('[data-chat-message-id="62"]').evaluate(row => delete row.dataset.resultOpened);
   await page.setViewportSize({width:1280,height:900});
@@ -142,7 +142,7 @@ try {
   assert.equal(await button.count(),1,'Desktop retains the same research indicator for the linked result');
   assert.equal(await button.evaluate(element => getComputedStyle(element,'::after').display),'none');
   await button.click();
-  await panel.getByRole('button',{name:'View result',exact:true}).click();
+  await panel.getByRole('button',{name:'Open result',exact:true}).click();
   assert.equal(await page.locator('[data-chat-message-id="62"]').getAttribute('data-result-opened'),'1');
 
   concurrent = null;

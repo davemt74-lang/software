@@ -44,6 +44,7 @@ $pdo=db();if(!$pdo||!table_exists('chat_conversations')||!table_exists('chat_mes
 $input=json_decode((string)file_get_contents('php://input'),true);if(!is_array($input))$input=$_POST;$csrf=(string)($input['csrf_token']??'');if($csrf===''||!hash_equals(csrf_token(),$csrf)){http_response_code(401);throw new RuntimeException('Session expired. Refresh the page and try again.');}$query=trim((string)($input['message']??''));if($query==='')throw new RuntimeException('Enter a message.');if(mb_strlen($query)>6000)throw new RuntimeException('That message is too long.');$userId=(int)$user['id'];$conversationId=max(0,(int)($input['conversation_id']??0));$activeAgent=chat_v121_agent($pdo,$user,$input,$conversationId);$principal=vp3_agent_chat_principal_v380($user,$activeAgent);$agentScopeId=vp3_agent_chat_agent_id_v380($activeAgent);
 $musicPreferencesRequestedConversationId=$conversationId;
 $musicSessionRequestedConversationId=$conversationId;
+$publicResearchRequestedConversationId=$conversationId;
 $imageReferenceId=vp3_chat_image_reference_input_v1($input);
 $initiativeReply=vp3_agent_chat_initiative_reply_v2160($input);
 if($initiativeReply!==null&&$conversationId<1)throw new RuntimeException('A saved owner Chat is required for this reply.',422);
@@ -314,14 +315,21 @@ if($idempotencyKey!==''){
             $researchHash=$replay['public_research_query_hash']??$replay['artist_research_query_hash']??null;
             if($publicResearchRequest||$researchHash!==null){
                 $replayConversationId=(int)($replay['conversation_id']??0);
-                if(!$publicResearchRequest||($conversationId>0&&$conversationId!==$replayConversationId)
+                if(!$publicResearchRequest||$replayConversationId<1
+                    ||($replay['public_research_requested_conversation_id']??null)!==$publicResearchRequestedConversationId
+                    ||($conversationId>0&&$conversationId!==$replayConversationId)
                     ||!hash_equals((string)$researchHash,hash('sha256',$query))){
                     throw new RuntimeException('That research request changed.',409);
                 }
                 vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input);
                 $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$replayConversationId],null);
                 if(!has_permission('account.access',$live))throw new RuntimeException('Research access changed.',403);
-                unset($replay['public_research_query_hash'],$replay['artist_research_query_hash']);
+                if(is_array($replay['media_research_v1']??null)){
+                    require_once dirname(__DIR__).'/includes/agent-media-research-chat-v1.php';
+                    $currentResearch=vp3_media_research_chat_project_v1($pdo,$user,$agentScopeId,$replayConversationId,(int)($replay['assistant_message_id']??0),$replay['media_research_v1']);
+                    foreach(['answer','sources','actions','tool_receipt','media_research_v1','research_canvas_v1'] as $field)$replay[$field]=$currentResearch[$field];
+                }
+                unset($replay['public_research_query_hash'],$replay['artist_research_query_hash'],$replay['public_research_requested_conversation_id']);
             }
             if($musicReference===null&&!is_array($historyReference)&&empty($replay['media_offer_reply_v1'])&&empty($replay['casual_checkin_reply_v1'])
                 &&($youtubeRequest||isset($replay['youtube_query_hash']))){
@@ -431,7 +439,15 @@ if($imageReferenceId>0||array_key_exists('initiative_reply',$input)||$initiative
             unset($replay['youtube_results'],$replay['media_playback']);
         }
         if(($replay['linked_reply_tool_v1']??null)==='youtube')unset($replay['youtube_results']);
-        if($publicResearchRequest)$replay['public_research_query_hash']=hash('sha256',$query);
+        if($publicResearchRequest){
+            $replay['public_research_query_hash']=hash('sha256',$query);
+            $replay['public_research_requested_conversation_id']=$publicResearchRequestedConversationId;
+            if(is_array($replay['media_research_v1']??null)){
+                $replay['answer']='Saved research was displayed in this Chat.';
+                $replay['sources']=$replay['actions']=$replay['media']=[];
+                unset($replay['research_canvas_v1']);
+            }
+        }
         if($emailRequest)$replay['gmail_query_hash']=$emailQueryHash;
         if($meetingActionRequest){
             $replay['meeting_action_query_hash']=hash('sha256',$query);
