@@ -7,6 +7,16 @@ require_once __DIR__.'/agent-image-generation-v1.php';
 
 const VP3_CODING_CANVAS_IMAGES_V1='canvas-images-v1-20261128';
 const VP3_CODING_CANVAS_IMAGES_LIMIT_V1=20;
+const VP3_CODING_CANVAS_IMAGES_TRIGGERS_V1=['startup','event','timer'];
+
+function vp3_coding_canvas_images_triggers_v1(mixed $value): array
+{
+    if(!is_array($value)||!array_is_list($value)||count($value)>3||count(array_unique($value,SORT_REGULAR))!==count($value)
+        ||array_filter($value,static fn($trigger):bool=>!is_string($trigger)||!in_array($trigger,VP3_CODING_CANVAS_IMAGES_TRIGGERS_V1,true))){
+        throw new InvalidArgumentException('Choose app opening, app events or timers for automatic images.',422);
+    }
+    return array_values(array_intersect(VP3_CODING_CANVAS_IMAGES_TRIGGERS_V1,$value));
+}
 
 function vp3_coding_canvas_images_context_v1(PDO $pdo,array $user,int $agent,int $chat,string $id,int $revision,bool $manage=false): array
 {
@@ -32,12 +42,15 @@ function vp3_coding_canvas_images_permission_row_v1(PDO $pdo,array $canvas,bool 
 function vp3_coding_canvas_images_settings_v1(PDO $pdo,array $canvas,array $version): array
 {
     if(!vp3_coding_canvas_images_ready_v1($pdo))return ['available'=>false,'enabled'=>false,'phone_enabled'=>false,
-        'daily_limit'=>5,'revision_token'=>null,'grant_generation'=>0,'message'=>'Run Database Upgrade to enable Canvas image generation.'];
+        'daily_limit'=>5,'automatic_triggers'=>[],'timer_interval_seconds'=>900,
+        'revision_token'=>null,'grant_generation'=>0,'message'=>'Run Database Upgrade to enable Canvas image generation.'];
     $row=vp3_coding_canvas_images_permission_row_v1($pdo,$canvas);
     $matches=$row&&(int)$row['revision']===(int)$version['id']&&hash_equals($row['source_hash'],(string)$version['source_hash'])
         &&(int)($canvas['active_revision']??0)===(int)$version['id']&&!empty($version['test_passed']);
     return ['available'=>true,'enabled'=>$matches&&!empty($row['enabled']),'phone_enabled'=>!empty($row['phone_enabled']),
         'daily_limit'=>(int)($row['daily_limit']??5),'grant_generation'=>(int)($row['grant_generation']??0),
+        'automatic_triggers'=>$matches?vp3_coding_canvas_images_triggers_v1(json_decode($row['automatic_triggers_json']??'[]',true,8,JSON_THROW_ON_ERROR)):[],
+        'timer_interval_seconds'=>(int)($row['timer_interval_seconds']??900),
         'revision_token'=>hash('sha256',json_encode(['canvas-images-v1',$canvas['id'],(int)($row['settings_version']??0)],JSON_THROW_ON_ERROR)),
         'message'=>!empty($row['enabled'])&&!$matches?'Enable image generation for this saved app version.':''];
 }
@@ -46,10 +59,15 @@ function vp3_coding_canvas_images_settings_save_v1(PDO $pdo,array $user,int $age
     string $expected,array $settings): array
 {
     if(defined('VP3_PHONE_AGENT_NATIVE_V1'))throw new RuntimeException('Open the owner Canvas editor to change image permissions.',403);
-    if(array_diff(array_keys($settings),['enabled','phone_enabled','daily_limit'])||!is_bool($settings['enabled']??null)
+    if(array_diff(array_keys($settings),['enabled','phone_enabled','daily_limit','automatic_triggers','timer_interval_seconds'])||!is_bool($settings['enabled']??null)
         ||!is_bool($settings['phone_enabled']??null)||!is_int($settings['daily_limit']??null)
         ||$settings['daily_limit']<1||$settings['daily_limit']>VP3_CODING_CANVAS_IMAGES_LIMIT_V1||!preg_match('/\A[a-f0-9]{64}\z/D',$expected)){
         throw new InvalidArgumentException('Choose image permissions and a limit from 1 to 20 requests per 24 hours.',422);
+    }
+    if(array_key_exists('automatic_triggers',$settings))$settings['automatic_triggers']=vp3_coding_canvas_images_triggers_v1($settings['automatic_triggers']);
+    if(array_key_exists('timer_interval_seconds',$settings)&&(!is_int($settings['timer_interval_seconds'])
+        ||$settings['timer_interval_seconds']<60||$settings['timer_interval_seconds']>86400||$settings['timer_interval_seconds']%60!==0)){
+        throw new InvalidArgumentException('Choose a timer interval from 1 to 1440 whole minutes.',422);
     }
     if(!vp3_coding_canvas_images_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade for Canvas image permissions.',503);
     return vp3_coding_canvas_atomic_v1($pdo,(int)$user['id'],static function()use($pdo,$user,$agent,$chat,$id,$revision,$expected,$settings):array{
@@ -57,13 +75,18 @@ function vp3_coding_canvas_images_settings_save_v1(PDO $pdo,array $user,int $age
         $old=vp3_coding_canvas_images_permission_row_v1($pdo,$canvas,true);$current=vp3_coding_canvas_images_settings_v1($pdo,$canvas,$version);
         if(!hash_equals($current['revision_token'],$expected))throw new RuntimeException('Canvas image permissions changed. Reopen the app.',409);
         if($settings['enabled']&&((int)($canvas['active_revision']??0)!==$revision||empty($version['test_passed'])))throw new RuntimeException('Apply the tested app version before enabling image generation.',409);
+        // Old clients may edit the common limit without silently widening or discarding an existing grant.
+        $settings['automatic_triggers']=$settings['enabled']?($settings['automatic_triggers']??$current['automatic_triggers']):[];
+        $settings['timer_interval_seconds']??=$current['timer_interval_seconds'];
         $authorityChanged=!$old||(bool)$old['enabled']!==$settings['enabled']||(bool)$old['phone_enabled']!==$settings['phone_enabled']
+            ||$current['automatic_triggers']!==$settings['automatic_triggers']||$current['timer_interval_seconds']!==$settings['timer_interval_seconds']
             ||(int)$old['revision']!==$revision||!hash_equals($old['source_hash'],$version['source_hash']);
         if(!$authorityChanged&&(int)$old['daily_limit']===$settings['daily_limit'])return $current;
         $values=[(int)($old['settings_version']??0)+1,(int)($old['grant_generation']??0)+(int)$authorityChanged,
-            (int)$settings['enabled'],(int)$settings['phone_enabled'],$settings['daily_limit'],$revision,$version['source_hash'],gmdate('Y-m-d H:i:s')];
-        if($old){$q=$pdo->prepare('UPDATE vp3_coding_canvas_image_permissions_v1 SET settings_version=?,grant_generation=?,enabled=?,phone_enabled=?,daily_limit=?,revision=?,source_hash=?,updated_at=? WHERE canvas_id=?');$q->execute([...$values,$canvas['id']]);}
-        else{$q=$pdo->prepare('INSERT INTO vp3_coding_canvas_image_permissions_v1(canvas_id,owner_user_id,agent_id,conversation_id,settings_version,grant_generation,enabled,phone_enabled,daily_limit,revision,source_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');$q->execute([$canvas['id'],(int)$user['id'],$agent,$ctx['origin'],...$values]);}
+            (int)$settings['enabled'],(int)$settings['phone_enabled'],$settings['daily_limit'],
+            json_encode($settings['automatic_triggers'],JSON_THROW_ON_ERROR),$settings['timer_interval_seconds'],$revision,$version['source_hash'],gmdate('Y-m-d H:i:s')];
+        if($old){$q=$pdo->prepare('UPDATE vp3_coding_canvas_image_permissions_v1 SET settings_version=?,grant_generation=?,enabled=?,phone_enabled=?,daily_limit=?,automatic_triggers_json=?,timer_interval_seconds=?,revision=?,source_hash=?,updated_at=? WHERE canvas_id=?');$q->execute([...$values,$canvas['id']]);}
+        else{$q=$pdo->prepare('INSERT INTO vp3_coding_canvas_image_permissions_v1(canvas_id,owner_user_id,agent_id,conversation_id,settings_version,grant_generation,enabled,phone_enabled,daily_limit,automatic_triggers_json,timer_interval_seconds,revision,source_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)');$q->execute([$canvas['id'],(int)$user['id'],$agent,$ctx['origin'],...$values]);}
         return vp3_coding_canvas_images_settings_v1($pdo,$canvas,$version);
     });
 }
@@ -139,8 +162,29 @@ function vp3_coding_canvas_images_plan_v1(array $options): array
     return $plan;
 }
 
-function vp3_coding_canvas_images_request_key_v1(array $ctx,array $settings,string $request): string
+/** Code chooses a stable logical key; only its hash is retained with the image binding. */
+function vp3_coding_canvas_images_automatic_v1(mixed $value): array
 {
+    if($value instanceof stdClass)$value=(array)$value;
+    if(!is_array($value)||array_diff(array_keys($value),['trigger','key'])
+        ||!is_string($value['trigger']??null)||!in_array($value['trigger'],VP3_CODING_CANVAS_IMAGES_TRIGGERS_V1,true)
+        ||!is_string($value['key']??null)||!preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:\/-]{0,159}\z/D',$value['key'])){
+        throw new InvalidArgumentException('Automatic images need an allowed trigger and a stable key of 1 to 160 letters, numbers or . _ : / -.',422);
+    }
+    return ['trigger'=>$value['trigger'],'key_hash'=>hash('sha256',$value['key'])];
+}
+
+function vp3_coding_canvas_images_automatic_need_v1(array $settings,?array $automatic): void
+{
+    if($automatic!==null&&!in_array($automatic['trigger'],$settings['automatic_triggers'],true)){
+        throw new RuntimeException('The owner has not enabled this automatic image trigger for this app version.',403);
+    }
+}
+
+function vp3_coding_canvas_images_request_key_v1(array $ctx,array $settings,string $request,?array $automatic=null): string
+{
+    if($automatic!==null)return hash('sha256',json_encode(['canvas-app-automatic-image-v1',(int)$ctx['user']['id'],
+        $ctx['canvas']['id'],(int)$ctx['version']['id'],$ctx['version']['source_hash'],$automatic],JSON_THROW_ON_ERROR));
     return hash('sha256',json_encode(['canvas-app-image-v1',(int)$ctx['user']['id'],$ctx['canvas']['id'],
         (int)$ctx['version']['id'],$ctx['version']['source_hash'],$settings['grant_generation'],$request],JSON_THROW_ON_ERROR));
 }
@@ -153,12 +197,13 @@ function vp3_coding_canvas_images_generation_v1(int $owner,string $requestKey): 
 
 /** Called inside canonical admission's owner lock and transaction; no second execution queue. */
 function vp3_coding_canvas_images_admission_v1(PDO $pdo,array $user,int $agent,int $chat,string $id,int $revision,
-    string $permission,string $request,array $plan,?array $actor,string $model): array
+    string $permission,string $request,array $plan,?array $actor,string $model,?array $automatic=null): array
 {
     if(!$pdo->inTransaction())throw new RuntimeException('Image admission needs its canonical transaction.',503);
     $ctx=vp3_coding_canvas_images_context_v1($pdo,$user,$agent,$chat,$id,$revision);
     $settings=vp3_coding_canvas_images_need_v1($pdo,$ctx,$permission);
-    $key=vp3_coding_canvas_images_request_key_v1($ctx,$settings,$request);$hash=hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR));
+    vp3_coding_canvas_images_automatic_need_v1($settings,$automatic);
+    $key=vp3_coding_canvas_images_request_key_v1($ctx,$settings,$request,$automatic);$hash=hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR));
     $q=$pdo->prepare('SELECT * FROM vp3_coding_canvas_image_requests_v1 WHERE request_key=?');$q->execute([$key]);$old=$q->fetch(PDO::FETCH_ASSOC);
     if($old){
         if(!hash_equals($old['plan_hash'],$hash))throw new RuntimeException('This app image request already has a different prompt.',409);
@@ -166,32 +211,44 @@ function vp3_coding_canvas_images_admission_v1(PDO $pdo,array $user,int $agent,i
     }
     vp3_coding_canvas_images_actor_current_v1($pdo,$ctx,$settings,$actor);
     if(!$old){
+        if(($automatic['trigger']??null)==='timer'){
+            $q=$pdo->prepare("SELECT created_at FROM vp3_coding_canvas_image_requests_v1 WHERE owner_user_id=? AND canvas_id=? AND trigger_kind='timer' ORDER BY created_at DESC LIMIT 1");
+            $q->execute([(int)$user['id'],$id]);$last=$q->fetchColumn();
+            if(is_string($last)&&$last>gmdate('Y-m-d H:i:s',time()-$settings['timer_interval_seconds'])){
+                throw new RuntimeException('Wait for this app’s saved timer interval before generating another timer image.',429);
+            }
+        }
         $q=$pdo->prepare('SELECT COUNT(*) FROM vp3_coding_canvas_image_requests_v1 WHERE owner_user_id=? AND canvas_id=? AND created_at>=?');
         $q->execute([(int)$user['id'],$id,gmdate('Y-m-d H:i:s',time()-86400)]);
         if((int)$q->fetchColumn()>=$settings['daily_limit'])throw new RuntimeException('This app has reached its image request limit for the last 24 hours.',429);
         $q=$pdo->prepare('INSERT INTO vp3_coding_canvas_image_requests_v1(request_key,canvas_id,owner_user_id,agent_id,conversation_id,
-            revision,source_hash,grant_generation,request_id,generation_id,plan_hash,actor_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            revision,source_hash,grant_generation,request_id,generation_id,plan_hash,trigger_kind,event_key_hash,actor_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
         $q->execute([$key,$id,(int)$user['id'],$agent,$ctx['origin'],$revision,$ctx['version']['source_hash'],$settings['grant_generation'],
-            $request,vp3_coding_canvas_images_generation_v1((int)$user['id'],$key),$hash,$actor===null?null:json_encode($actor,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
+            $request,vp3_coding_canvas_images_generation_v1((int)$user['id'],$key),$hash,$automatic['trigger']??'manual',$automatic['key_hash']??null,
+            $actor===null?null:json_encode($actor,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
     }
     return [...$plan,'model'=>$model,'mode'=>'canvas_app','canvas_app'=>['request_key'=>$key,'id'=>$id,
-        'revision'=>$revision,'source_hash'=>$ctx['version']['source_hash'],'grant_generation'=>$settings['grant_generation']]];
+        'revision'=>$revision,'source_hash'=>$ctx['version']['source_hash'],'grant_generation'=>(int)($old['grant_generation']??$settings['grant_generation']),
+        ...($automatic===null?[]:['automatic'=>$automatic])]];
 }
 
 function vp3_coding_canvas_images_generate_v1(PDO $pdo,array $user,int $agent,int $chat,string $id,int $revision,
     string $permission,string $request,array $options): array
 {
-    $request=vp3_coding_canvas_id_v1($request);$plan=vp3_coding_canvas_images_plan_v1($options);
+    $request=vp3_coding_canvas_id_v1($request);
+    $automatic=array_key_exists('automatic',$options)?vp3_coding_canvas_images_automatic_v1($options['automatic']):null;
+    $plan=vp3_coding_canvas_images_plan_v1(array_diff_key($options,['automatic'=>true]));
     $ctx=vp3_coding_canvas_images_context_v1($pdo,$user,$agent,$chat,$id,$revision);$user=$ctx['user'];
     $settings=vp3_coding_canvas_images_need_v1($pdo,$ctx,$permission);$actor=vp3_coding_canvas_images_actor_v1($pdo);
+    vp3_coding_canvas_images_automatic_need_v1($settings,$automatic);
     vp3_coding_canvas_images_actor_current_v1($pdo,$ctx,$settings,$actor);
-    $key=vp3_coding_canvas_images_request_key_v1($ctx,$settings,$request);
+    $key=vp3_coding_canvas_images_request_key_v1($ctx,$settings,$request,$automatic);
     $principal=['kind'=>$agent>0?'user_agent':'system','owner_user_id'=>(int)$user['id'],'agent_id'=>$agent];
     try{
         $job=vp3_image_queue_work_v1($pdo,$user,$principal,['conversation_id'=>$ctx['origin']],$key,
-            static fn(string $model):array=>vp3_coding_canvas_images_admission_v1($pdo,$user,$agent,$chat,$id,$revision,$permission,$request,$plan,$actor,$model));
+            static fn(string $model):array=>vp3_coding_canvas_images_admission_v1($pdo,$user,$agent,$chat,$id,$revision,$permission,$request,$plan,$actor,$model,$automatic));
     }catch(RuntimeException|DomainException $error){
-        if($error->getCode()!==409)throw $error;
+        if($error->getCode()!==409||$automatic!==null)throw $error;
         $known=$pdo->prepare('SELECT 1 FROM vp3_coding_canvas_image_requests_v1 WHERE request_key=? AND owner_user_id=?');
         $known->execute([$key,(int)$user['id']]);if($known->fetchColumn())throw $error;
         // A second click/reload with the same prompt recovers this Canvas's existing active job.
@@ -201,7 +258,7 @@ function vp3_coding_canvas_images_generate_v1(PDO $pdo,array $user,int $agent,in
             JOIN agent_image_generations_v1 g ON $generationJoin AND g.owner_user_id=b.owner_user_id
             JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=b.owner_user_id
             WHERE b.owner_user_id=? AND b.canvas_id=? AND b.revision=? AND b.grant_generation=? AND b.plan_hash=?
-                AND r.status IN ('approved','queued','executing') ORDER BY b.created_at DESC LIMIT 1");
+                AND b.trigger_kind='manual' AND r.status IN ('approved','queued','executing') ORDER BY b.created_at DESC LIMIT 1");
         $q->execute([(int)$user['id'],$id,$revision,$settings['grant_generation'],hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR))]);$existing=$q->fetchColumn();
         if(!is_string($existing)||$existing==='')throw $error;
         return vp3_coding_canvas_images_view_v1($pdo,$user,$agent,$chat,$id,$revision,$permission,$existing);
@@ -222,13 +279,16 @@ function vp3_coding_canvas_image_job_source_v1(PDO $pdo,array $user,array $row,a
             ||(int)$row['agent_id']!==(int)$binding['agent_id']||(int)$row['conversation_id']!==(int)$binding['conversation_id'])throw new RuntimeException('App image binding changed.');
         $ctx=vp3_coding_canvas_images_context_v1($pdo,$user,(int)$binding['agent_id'],(int)$binding['conversation_id'],$binding['canvas_id'],(int)$binding['revision']);
         $settings=vp3_coding_canvas_images_need_v1($pdo,$ctx,null,false);
+        $automatic=$binding['trigger_kind']==='manual'?null:['trigger'=>$binding['trigger_kind'],'key_hash'=>$binding['event_key_hash']];
+        if(($source['automatic']??null)!==$automatic)throw new RuntimeException('Automatic app image binding changed.');
+        vp3_coding_canvas_images_automatic_need_v1($settings,$automatic);
         if($source['id']!==$binding['canvas_id']||$source['revision']!==(int)$binding['revision']
             ||!hash_equals($source['source_hash'],$binding['source_hash'])||!hash_equals($ctx['version']['source_hash'],$binding['source_hash'])
             ||$source['grant_generation']!==(int)$binding['grant_generation']||$settings['grant_generation']!==(int)$binding['grant_generation'])throw new RuntimeException('App image permission changed.');
         $plan=vp3_coding_canvas_images_plan_v1(array_intersect_key($config,array_flip(['prompt','title','size','background'])));
         if(($config['count']??null)!==1||($config['quality']??null)!=='medium'
             ||!hash_equals($binding['plan_hash'],hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR)))
-            ||!hash_equals($binding['request_key'],vp3_coding_canvas_images_request_key_v1($ctx,$settings,$binding['request_id'])))throw new RuntimeException('The frozen app image request changed.');
+            ||!hash_equals($binding['request_key'],vp3_coding_canvas_images_request_key_v1($ctx,$settings,$binding['request_id'],$automatic)))throw new RuntimeException('The frozen app image request changed.');
         $actor=$binding['actor_json']===null?null:json_decode($binding['actor_json'],true,16,JSON_THROW_ON_ERROR);
         vp3_coding_canvas_images_actor_current_v1($pdo,$ctx,$settings,$actor);
     }catch(PDOException $error){throw $error;}
@@ -277,7 +337,7 @@ function vp3_coding_canvas_images_view_v1(PDO $pdo,array $user,int $agent,int $c
     $ready=$view['status']==='completed'&&is_array($view['asset'])&&$view['asset']['available']===true
         &&(int)($binding['output_asset_id']??0)===(int)$view['asset']['id']&&is_string($binding['output_hash']??null)
         &&vp3_coding_canvas_images_asset_verified_v1($pdo,$row,$view['asset']);
-    return ['id'=>$view['id'],'request_id'=>$binding['request_id'],'status'=>$withdrawn?'withdrawn':($view['status']==='completed'&&!$ready?'file_unavailable':$view['status']),
+    return ['id'=>$view['id'],'request_id'=>$binding['request_id'],'trigger'=>$binding['trigger_kind'],'status'=>$withdrawn?'withdrawn':($view['status']==='completed'&&!$ready?'file_unavailable':$view['status']),
         'title'=>$view['title'],'message'=>$withdrawn?'The image permission changed before this request finished.':$view['message'],'created_at'=>$view['created_at'],
         'provider_started_at'=>$view['provider_started_at'],'active_lease_expires_at'=>$view['active_lease_expires_at'],
         'image_available'=>$ready,'saved_to_library'=>$ready];

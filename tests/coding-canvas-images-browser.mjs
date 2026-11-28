@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage();
-const errors=[],requests=[],jobs=new Map();let providerCalls=0,loseAdmission=false,loseReads=false,holdPixels=null;
+const errors=[],requests=[],jobs=new Map(),autoJobs=new Map();let providerCalls=0,loseAdmission=false,loseReads=false,holdPixels=null;
 page.on('pageerror',error=>errors.push(error.message));
 const png='iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAYAAADl5PURAAAFXElEQVR4nO3UQY5cRRBF0d6Tl8KEiSWWwQpYFgtiYCQ2YGRDicZuml9V/+eLyDiDM08p492X3/74/TPARC/pBwCkCCAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAMIGPv368W7pN1cggNDYI+ETwn8IIDR0RviEUAChnSviNzWCAghNXBm+qSEUQGhgZfwmRVAAobhE/KZEUAChOAG8jgBCYcn4TYigAEJR6fBNiKAAQlHp6AkgEJEO3oQI/vjLzwIIFaVjt3MAv4TvRgChmHTodo3g6/AJIBSVjtxuAXwrfAIIRaUjt0sA3wufAEJR6ch1D+CR8AkgFJWOXNcA3hM+AYSi0pHrFsBHwieAUFQ6cl0C+Ez4BBCKSkeuegDPCJ8AQlHpyFUN4JnhE0AoKh25agG8InwCCEWlI1clgFeGTwChqHTk0gFcET4BhKLSkUsFcGX4BBAKS4duZfwS4RNAKCwduxUBTIZPAKG4dPCuil86egIIDaSjd3YA07ETQGgmHb4z4peOnABCY13jl46bAMIGugUwHTUBhM10iF86ZgIIG6sav3TEBBAGET4BhNGS8UtHSwCBr4RPAGE84RNA4ETpOAkgsFw6SgIILJeOkQACy6UjJIDAcun4VPDy4acfPt+kPwS4Xjo6lfwrgEII+0rHpqI3AyiGsI90ZCr73wAKIfSUjksHhwMohtBDOiqdPBRAIYR60jHp6KkAiiHkpSPS2WkBFEJYKx2PHZweQDGEa6WjsZNLAyiEcJ50LHa0JIBiCI9LR2JnywMohHBMOg4TxAIohvC2dBQmKRFAIQThGx9AMWSidAQmKxtAIWR36fHTIIBiyG7So6dpAIWQztJjZ5MAiiGdpEfOxgEUQqpKj5tBARRDqkiPmuEBFEIS0mNGAMWQ5dIjRgCFkOXS40UAxZDl0qNFAIWQ5dJjRQDFkOXSI0UAhZDl0uNEAEtIDxHhQwDj0sNE+BDAEtJjRfgQwLj0eBE+BLCE9KARPu4jgEI4Rnps1COAYri99MioSwCFcFvpcVGfAIrhdtKjog8BFMJtpMdEPwJYRDoenaVHRF8CWEw6Jp2kx0N/AlhYOjBVpUfDPgSwgXRwqkiPhf0IYDPpCAkfOxHAptJREj52IIAbSIdK+OhKADeSDpfw0Y0AbiodM+GjAwHcXDpuwkdlAjhIOnjCRzUCOJDwwV8EcDjhYzIB5CvhYyIB5DvCxxQCyH8SPnYngBwifOxIALmL8LETAeRh6eOFR91uWAB5WvqY4ahvb1cAOVX6wOFb792rAHKJ9NHDkTsVQC6XHgJz3HubAsgy6XGwr0dvUgCJSA+G/s64QwEkKj0i+jnz/gSQMtLDoq6rbk4AKSc9Nuq4+tYEkNLSA2S/6L0mgLSQHiV7he9GAGknPVR6R+81AaSt9HjpG74bAWQL6UHTJ3qvCSBbSY+cHuG7EUC2lR7+ZOm/P0oA2V46BpOk//peAsgo6UDsKP2nzxBARkpHYwfpPzyDADJeOiSdpP/qbAIIf0vHpbL031xFAOEN6eBUkP6DFQQQ3pGOkPBdSwDhoHSYRO98Agh3SsdK+M4jgPCEdMBE7zkCCCdIR034HiOAcLJ06ETvOAGEiwhffQIIC4heTQIICwlfLQIIIaKXJ4AQJnw5AgiFiN5aAggFCd8aAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiM9Scy2nP17eKdtwAAAABJRU5ErkJggg==';
 await page.route('https://canvas-images.test/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main id="host"></main>'}));
@@ -14,9 +14,11 @@ await page.route('https://canvas-images.test/api',async route=>{
   assert.equal(input.expected_permission,'a'.repeat(64));assert.equal(input.revision,1);
   const reply=value=>route.fulfill({json:{ok:true,...value}});
   if(input.action==='image_generate'){
-    let job=[...jobs.values()].find(job=>job.request_id===input.request_id);
-    if(!job){job={id:randomUUID(),request_id:input.request_id,status:'queued',title:input.options.title||'A cactus',message:'',
+    const automatic=input.options.automatic,event=automatic?automatic.trigger+':'+automatic.key:null;
+    let job=event?autoJobs.get(event):[...jobs.values()].find(job=>job.request_id===input.request_id);
+    if(!job){job={id:randomUUID(),request_id:input.request_id,trigger:automatic?.trigger||'manual',status:'queued',title:input.options.title||'A cactus',message:'',
       image_available:false,saved_to_library:false};jobs.set(job.id,job);}
+    if(event)autoJobs.set(event,job);
     if(loseAdmission){loseAdmission=false;return route.fulfill({status:502,json:{error:'Connection interrupted.'}});}
     return reply({image_job:job});
   }
@@ -46,15 +48,15 @@ const artifact={html:'<h1>Canvas image lab</h1><label>Image prompt<input id="pro
     CanvasUI.on('#show','click',async()=>{if(latest?.image_available)try{const shown=await CanvasImages.show('#image',latest.id);CanvasUI.text('#privacy',JSON.stringify(shown));}catch(error){CanvasUI.text('#state',error.message);}});
     setInterval(async()=>{if(latest&&['queued','generating'].includes(latest.status))try{render(await CanvasImages.status(latest.id));}catch(error){CanvasUI.text('#state',error.message);}},1500);`
 };
-async function mount(mode='live'){
+async function mount(mode='live',{triggers=[],source=artifact,failed=false,bridgeTriggers=triggers}={}){
   await page.goto('https://canvas-images.test/');
   for(const name of ['coding-canvas-runtime-v1.js','coding-canvas-images-v1.js'])await page.addScriptTag({content:await fs.readFile(new URL('../'+name,import.meta.url),'utf8')});
-  await page.evaluate(({artifact,mode})=>{
+  await page.evaluate(({artifact,mode,triggers,bridgeTriggers})=>{
     const runtime=window.VP3CanvasRuntimeV1,frame=document.createElement('iframe'),nonce=runtime.token();
     frame.style='width:100%;height:780px;border:0';frame.sandbox='allow-scripts';
     const current=()=>window.fixtureFrame===frame&&frame.isConnected;
     const bridge=window.VP3CanvasImagesHostV1.createBridge({context:{owner:1,agent:7,canvasId:'10000000-0000-4000-8000-000000000001',
-      revision:1,sourceHash:'b'.repeat(64),permission:'a'.repeat(64)},isCurrent:current,
+      revision:1,sourceHash:'b'.repeat(64),permission:'a'.repeat(64),automaticTriggers:bridgeTriggers},isCurrent:current,
       request:async(action,fields,signal)=>{const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({action,...fields})});
         const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error),{status:response.status});return result;},
       reply:data=>frame.contentWindow.postMessage({channel:runtime.channel,nonce,...data},'*')});
@@ -62,9 +64,9 @@ async function mount(mode='live'){
     window.addEventListener('message',event=>{if(event.source!==frame.contentWindow||event.origin!=='null'||event.data?.channel!==runtime.channel||event.data.nonce!==nonce)return;
       window.fixtureMessages.push({kind:event.data.kind,action:event.data.action});if(event.data.kind==='image_rpc')void bridge.receive(event.data);});
     frame.srcdoc=runtime.createDocument({channel:runtime.channel,nonce,parentOrigin:location.origin,artifact,state:{},workerKey:runtime.token(),
-      maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:true,images:{mode}});document.getElementById('host').replaceChildren(frame);
-  },{artifact,mode});
-  await page.waitForFunction(()=>window.fixtureMessages.some(message=>message.kind==='ready'));
+      maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:true,images:{mode,automatic:{triggers,timer_interval_seconds:60}}});document.getElementById('host').replaceChildren(frame);
+  },{artifact:source,mode,triggers,bridgeTriggers});
+  await page.waitForFunction(failed=>window.fixtureMessages.some(message=>message.kind===(failed?'error':'ready')),failed);
   return page.frameLocator('iframe');
 }
 try{
@@ -125,12 +127,19 @@ try{
   });
   const permission=page.getByRole('group',{name:'Image generation',exact:true});
   assert.equal(await permission.getByLabel('Also allow approved connected phones to generate images').isEnabled(),false);
+  assert.equal(await permission.getByLabel('Automatically generate when this app opens').isEnabled(),false);
+  assert.equal(await permission.getByLabel('Minimum time between timer images (minutes)').isVisible(),false);
   await permission.getByLabel('Allow image generation in this app',{exact:true}).check();
   await permission.getByLabel('Also allow approved connected phones to generate images').check();
   await permission.getByLabel('Maximum image requests per 24 hours').fill('3');
+  await permission.getByLabel('Automatically generate when this app opens').check();
+  await permission.getByLabel('Automatically generate on app events').check();
+  await permission.getByLabel('Automatically generate on a timer').check();
+  await permission.getByLabel('Minimum time between timer images (minutes)').fill('2');
   await permission.getByRole('button',{name:'Save image permissions',exact:true}).click();
   await permission.getByText('Image generation enabled for this app version.').waitFor();
-  const saved=await page.evaluate(()=>window.permissionRequests[0]);assert.deepEqual(saved.settings,{enabled:true,phone_enabled:true,daily_limit:3});
+  const saved=await page.evaluate(()=>window.permissionRequests[0]);assert.deepEqual(saved.settings,{enabled:true,phone_enabled:true,daily_limit:3,
+    automatic_triggers:['startup','event','timer'],timer_interval_seconds:120});
   assert.equal(saved.expected_permission,'c'.repeat(64));assert.equal(saved.revision,1);
   await page.evaluate(()=>{window.stalePermission=true;});await permission.getByRole('button',{name:'Save image permissions',exact:true}).click();
   await permission.getByText('Canvas image permissions changed. Reopen the app.').waitFor();
@@ -140,6 +149,53 @@ try{
   app=await mount('unavailable');await app.locator('#startup').getByText('Image generation is not enabled in this app.').waitFor();
   await app.getByRole('button',{name:'Generate image',exact:true}).click();await app.locator('#state').getByText('Image generation is not enabled in this app.').waitFor();
   assert.equal(requests.filter(r=>r.action==='image_generate').length,paid,'Public or ungranted runtimes cannot reach image admission');
+  function automaticArtifact(trigger,key,{broken=false}={}){
+    return {html:'<h1>Automatic image app</h1><p id="policy"></p><p id="state"></p><p id="privacy"></p><div id="image"></div>',
+      css:'body{font:16px system-ui}#image{width:100%}',
+      js:[
+        "let latest;CanvasUI.text('#policy',JSON.stringify(CanvasImages.automatic));",
+        "const render=async job=>{latest=job;CanvasUI.text('#state',job.status);if(job.image_available){const shown=await CanvasImages.show('#image',job.id);CanvasUI.text('#privacy',JSON.stringify(shown));}};",
+        "CanvasImages.generate({prompt:'An automatic cactus',automatic:"+JSON.stringify({trigger,key})+"})",
+        ".then(render).catch(error=>CanvasUI.text('#state',error.message));",
+        "setInterval(async()=>{if(latest&&['queued','generating'].includes(latest.status))try{await render(await CanvasImages.status(latest.id));}catch(error){CanvasUI.text('#state',error.message);}},1500);",
+        broken?"throw new Error('Broken source must never dispatch a paid startup request');":''
+      ].join('\n')};
+  }
+  app=await mount('live',{source:automaticArtifact('startup','cover')});
+  await app.locator('#state').getByText('The owner has not enabled this automatic image trigger for this app version.').waitFor();
+  assert.equal(requests.filter(r=>r.action==='image_generate').length,paid,'Automatic calls remain default-off even when manual generation is enabled');
+  app=await mount('live',{triggers:['startup'],bridgeTriggers:[],source:automaticArtifact('startup','cover')});
+  await app.locator('#state').getByText('The owner has not enabled this automatic image trigger for this app version.').waitFor();
+  assert.equal(requests.filter(r=>r.action==='image_generate').length,paid,'A stale or widened iframe policy cannot bypass the trusted host policy');
+  app=await mount('live',{triggers:['startup'],source:automaticArtifact('startup','broken-cover',{broken:true}),failed:true});
+  await page.waitForTimeout(350);
+  assert.equal(requests.filter(r=>r.action==='image_generate').length,paid,'Startup code must finish healthy before a queued automatic request reaches admission');
+  app=await mount('live',{triggers:['startup'],source:automaticArtifact('startup','cover')});
+  await app.locator('#state').getByText('completed',{exact:true}).waitFor();await app.locator('#image img').evaluate(image=>image.decode());
+  assert.equal(providerCalls,4,'An approved startup needs no click and generates once');
+  assert.equal(await app.locator('#privacy').textContent(),'{"shown":true}','Automatic code still receives no private image bytes');
+  assert.deepEqual(JSON.parse(await app.locator('#policy').textContent()),{triggers:['startup'],timer_interval_seconds:60});
+  const ordered=await page.evaluate(()=>window.fixtureMessages.map(m=>m.kind==='image_rpc'?m.action:m.kind));
+  assert.ok(ordered.indexOf('ready')<ordered.indexOf('generate'),'Parent readiness precedes paid automatic admission');
+  await page.evaluate(()=>sessionStorage.clear());
+  app=await mount('live',{triggers:['startup'],source:automaticArtifact('startup','cover')});
+  await app.locator('#state').getByText('completed',{exact:true}).waitFor();assert.equal(providerCalls,4,'A fresh host reuses the original automatic event');
+  loseAdmission=true;loseReads=true;
+  app=await mount('live',{triggers:['event'],source:automaticArtifact('event','scene-2')});
+  await app.locator('#state').getByText('Connection interrupted.').waitFor();
+  const uncertainAutomatic=requests.filter(r=>r.action==='image_generate').at(-1).request_id;
+  app=await mount('live',{triggers:['event'],source:automaticArtifact('event','scene-2')});
+  await app.locator('#state').getByText('History connection interrupted.').waitFor();loseReads=false;
+  app=await mount('live',{triggers:['event'],source:automaticArtifact('event','scene-2')});
+  await app.locator('#state').getByText('completed',{exact:true}).waitFor();
+  assert.equal(providerCalls,5);assert.equal(requests.filter(r=>r.action==='image_generate'&&r.request_id===uncertainAutomatic).length,1,'Automatic reload recovery reads the admitted event before attempting another admission');
+  const beforeSample=requests.filter(r=>r.action==='image_generate').length;
+  app=await mount('sample',{source:automaticArtifact('timer','preview-period')});
+  await app.getByText('Preview sample · no image generated or credits used.').waitFor();
+  assert.equal(requests.filter(r=>r.action==='image_generate').length,beforeSample,'Automatic timer previews render samples and spend no credits');
+  app=await mount('unavailable',{source:automaticArtifact('event','public-event')});
+  await app.locator('#state').getByText('Image generation is not enabled in this app.').waitFor();
+  assert.equal(requests.filter(r=>r.action==='image_generate').length,beforeSample,'Public automatic runtimes have no paid authority');
   assert.deepEqual(errors,[]);
-  console.log('Canvas images browser passed: trusted click gate, private host rendering, restored history, uncertain admission/reload recovery, source withdrawal, samples and phone sizing.');
+  console.log('Canvas images browser passed: genuine manual clicks, default-off automatic grants, healthy startup before admission, event/reload recovery, private rendering, timer samples, permission edits and phone sizing.');
 }finally{await browser.close();}
