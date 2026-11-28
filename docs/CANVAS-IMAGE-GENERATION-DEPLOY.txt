@@ -1,4 +1,4 @@
-CANVAS APP IMAGE GENERATION — V1
+CANVAS APP IMAGE GENERATION — MANUAL AND AUTOMATIC
 
 Deploy the complete merged Cloud archive and run Database Upgrade once. The
 existing Canvas installer adds the image-permission and request-provenance
@@ -15,6 +15,35 @@ Approving connected phones is a separate, initially disabled choice. Each real
 request generates one medium-quality PNG using the account's existing AI credit
 or personal-key policy. Live outputs are saved automatically and privately in
 Media Library. The app may display its own exact version's saved results.
+
+AUTOMATIC GENERATION
+
+In the same Image generation settings, separately allow app opening, app events,
+or a timer. All are initially off, including after upgrading a manual-only app.
+Automatic requests need no button click. The app's code can construct the prompt
+from its permitted data and request an image when its approved logic needs it.
+These are permissions for the tested app's code; the app cannot edit them.
+
+Manual and automatic requests share the rolling 24-hour cap and existing account
+AI credit, personal-key and service-budget policy. Timer images also share a
+server-enforced per-app interval, default 15 minutes; the owner can choose 1 to
+1440 whole minutes. Changing event keys, reopening, switching phones or toggling
+permissions cannot reset the daily cap or timer interval. Only one Image
+Specialist job can be active per account; the app must handle busy/limit errors.
+
+Each automatic image needs a stable logical key. For example, story-scene:12
+identifies one illustration of that scene in this exact app version. Repeating
+the same trigger, key and prompt returns its original job or saved result,
+including across tabs, phones, reloads and permission toggles. A different
+prompt with that identity is rejected. Failed or uncertain provider jobs are
+never silently replayed. Use a new deliberate logical identity to request a
+different image, rather than generating random keys to force retries.
+
+App code and timers run while the app is open and its browser is running.
+Browser suspension or closing the app does not schedule new requests. The
+existing canonical worker can finish an admitted job independently. Startup
+requests wait until the app finishes loading successfully; a broken startup
+cannot dispatch a paid image. Source changes need fresh automatic permission.
 
 Editor drafts, unsaved source and workflow tests use clearly labeled preview
 samples. They make no paid requests and do not create Media Library assets.
@@ -39,21 +68,37 @@ and the paid request is never automatically replayed.
 APP API
 
 CanvasImages.available is a boolean. CanvasImages.mode is live, sample, or
-unavailable. generate({prompt,title?,size?,background?}) returns a Promise for a
-queued job. Call it synchronously from a real button-click handler before any
-await. Prompt: 3–4000 characters; title: up to 190. Size: 1024x1024 (default),
+unavailable. generate({prompt,title?,size?,background?,automatic?}) returns a
+Promise for a queued job. Without automatic, call it synchronously from a real
+button-click handler before any await. Prompt: 3–4000 characters; title: up to
+190. Size: 1024x1024 (default),
 1536x1024, or 1024x1536. Background: opaque (default) or transparent.
+
+For automatic code, include automatic:{trigger:'event',key:'story-scene:12'}.
+Trigger is startup, event or timer. Keys use 1–160 ASCII letters, numbers or
+. _ : / -. CanvasImages.automatic.triggers is a frozen list of enabled triggers;
+CanvasImages.automatic.timer_interval_seconds is the saved timer interval.
+Sample previews allow all three triggers locally and never spend credits.
+For timer images, use a stable intended-period key and honor the saved interval.
+Missed periods are not silently generated when the app resumes.
+
+Example initialization (handle errors in the app):
+  CanvasImages.generate({
+    prompt: 'A watercolor illustration of this story scene',
+    automatic: {trigger: 'startup', key: 'story-cover:v1'}
+  }).then(job => CanvasUI.text('#status', job.status))
+    .catch(error => CanvasUI.text('#status', error.message));
 
 list() returns a Promise for the last twelve jobs for this exact app version.
 status(id) returns a Promise for one job; poll active work at most once per
 1500ms. show(selector,id) displays a completed result inside one div or section
 and resolves {shown:true}. At most four images can be displayed simultaneously.
-Use CanvasUI for text, controls, progress and errors. Do not generate at startup
-or on a timer. Reopen history after an interrupted request before requesting a
+Use CanvasUI for text, controls, progress and errors. Reopen history after an
+interrupted request before requesting a
 new image. An uncertain admission retains the same request identity, including
 across a reload, and cannot become a silent second paid request.
 
-Jobs expose id, request_id, status, title, message, image_available,
+Jobs expose id, request_id, trigger, status, title, message, image_available,
 saved_to_library and timing fields. Samples additionally expose sample:true.
 The isolated generated worker receives no image bytes, file URL, provider
 credential, arbitrary network access or access to the rest of Media Library.
@@ -65,7 +110,9 @@ VERIFICATION
 CI covers SQLite and native MySQL, concurrent admission, idempotency, strict
 HTTP fields, owner/Agent/Chat/version isolation, per-app rolling limits, private
 output binding, actual usage after revocation, no-login paired authority,
-genuine clicks, recovery, sample previews and narrow screens. The existing
+genuine clicks, owner-enabled automatic startup/events/timers, cross-tab event
+identity, server timer intervals, legacy migration, recovery, sample previews
+and narrow screens. The existing
 Image Specialist, Canvas, Gmail attachments, follow-ups and calling checks
 remain independent release gates. Provider execution in tests is controlled;
 CI does not make paid live image requests. A live provider/device run is still

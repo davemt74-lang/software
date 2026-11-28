@@ -73,6 +73,7 @@ jobs:
             "canvas_live_source": "checkpointed-provider-stream-v1",
             "canvas_workflow_checks": "sample-actions-one-repair-v1",
             "canvas_image_generation": "private-specialist-queue-v1",
+            "canvas_image_automation": "owner-trigger-grants-v1",
             "canvas_image_generation_upgrade_note": "docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt",
             "notification_reliability": "semantic-wake-v1",
             "agent_phone_shell": "account-context-v1",

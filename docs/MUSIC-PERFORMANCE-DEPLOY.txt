@@ -4,6 +4,10 @@ Install the complete verified VP3 Cloud ZIP and run Database Upgrade once.
 The upgrade adds music_performance_snapshots_v1 for immutable report evidence,
 request bindings and explicit review acknowledgments. No new cron is needed.
 Existing Music Workspace, catalog and listening measurement upgrades are required.
+Database Upgrade checks the saved-session, research-library and performance
+tables before reporting ready. An otherwise current older installation keeps
+Run Upgrade available until those tables are installed; opening the page itself
+does not install storage or rewrite saved choices or evidence.
 
 In a private owner Agent Chat, ask for a Music Workspace performance report,
 name the workspace when more than one is available, and specify a reporting
