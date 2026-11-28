@@ -207,6 +207,7 @@ export class VP3ProfileWebMCPRuntimeV100 {
     this.webmcpSessionId=transportIdV130();
     this.manifest=null;
     this.registrations=new Map();
+    this.registrationObserved=false;
     this.confirmationListenerAttached=false;
     this.confirmationHandler=event=>this.#handleConfirmationRequest(event);
     // Confirmation material stays in request memory. An uncertain retry must
@@ -308,6 +309,7 @@ export class VP3ProfileWebMCPRuntimeV100 {
     if(this.manifest&&this.manifest.profile_username!==manifest.profile_username){
       this.preparedConfirmations.clear();this.confirmationEpoch++;
     }
+    this.registrationObserved=false;
     this.manifest=structuredClone(manifest);
     const desired=new Set(this.effectiveToolNames(manifest));
 
@@ -330,6 +332,7 @@ export class VP3ProfileWebMCPRuntimeV100 {
       }
       await this.#register(name,definition,fingerprint);
     }
+    this.registrationObserved=true;
     return [...this.registrations.keys()].sort();
   }
 
@@ -338,6 +341,7 @@ export class VP3ProfileWebMCPRuntimeV100 {
     this.preparedConfirmations.clear();
     for (const entry of this.registrations.values()) entry.controller.abort();
     this.registrations.clear();
+    this.registrationObserved=false;
     if(this.confirmationListenerAttached&&this.documentObject?.removeEventListener){
       this.documentObject.removeEventListener('vp3:webmcp-confirm',this.confirmationHandler);
       this.confirmationListenerAttached=false;
@@ -580,7 +584,8 @@ export class VP3ProfileWebMCPRuntimeV100 {
             webmcp_session_id:this.webmcpSessionId,
             interaction_id:interactionId,
             correlation_id:correlationId,
-            agent_referral:referralTokenV130()
+            agent_referral:referralTokenV130(),
+            ...(this.registrationObserved?{registered_tool_count:this.registrations.size,expected_tool_count:this.effectiveToolNames().length}:{})
           }
         }),
         signal:options?.signal

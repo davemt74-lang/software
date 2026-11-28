@@ -563,7 +563,7 @@ window.VP3_PROFILE_WEBMCP={
   resume:<?= json_encode($webmcpResume,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>
 };
 </script>
-<script type="module" src="<?= e(url('/profile-webmcp-v100.js?v=profile-checkout-pa2-20261103')) ?>"></script>
+<script type="module" src="<?= e(url('/profile-webmcp-v100.js?v=profile-checkout-pa2-20261103-'.substr(hash_file('sha256',__DIR__.'/profile-webmcp-v100.js'),0,12))) ?>"></script>
 <?php endif; ?>
 <?php if($viewer&&!$profileCanvasMode): ?><script src="<?= e(url('/member-shell-v77.js?v=universal-member-header-20260905')) ?>"></script><?php endif; ?>
 <?php if($agent): ?>
