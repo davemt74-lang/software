@@ -18,6 +18,8 @@ const integrity='sha384-'+createHash('sha384').update(sdk).digest('base64');
 const state=()=>({numbers:[{id:1,phone_e164:'+16025550111',agent_id:7,agent_name:'Fixture Agent',voice_enabled:true,browser_enabled:true}],selected_number_id:1,
  contacts:[],favorites:[],calls:[],voicemails:[],active_call:null,readiness:{ready:true,reason:''},recording_readiness:{ready:false,reason:'Optional recording storage is not installed.'},post_call_policy:null});
 let nativeState=state();
+let releaseFirstToken;
+const firstTokenResponse=new Promise(resolve=>{releaseFirstToken=resolve;});
 const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://fixture'),owner=Number((req.headers.cookie||'').match(/fixture_owner=(\d+)/)?.[1]||1);
  if(u.pathname==='/assets/twilio-voice-2.18.5.min.js'){res.setHeader('Content-Type','text/javascript');return res.end(sdk);}
@@ -33,7 +35,7 @@ const server=http.createServer(async(req,res)=>{
    if(data.action==='activity')return res.end(JSON.stringify({ok:true,owner_user_id:owner,updates:owner===1?notices:[]}));
   }
   if(data.action==='state')return res.end(JSON.stringify({ok:true,state:nativeState}));
-  if(data.action==='token'){assert.equal(data.conversation_id,contexts.get(owner));return res.end(JSON.stringify({ok:true,token:'synthetic-fixture-token-only',identity:'fixture-'+owner,expires_at:Date.now()+300000}));}
+  if(data.action==='token'){assert.equal(data.conversation_id,contexts.get(owner));await firstTokenResponse;return res.end(JSON.stringify({ok:true,token:'synthetic-fixture-token-only',identity:'fixture-'+owner,expires_at:Date.now()+300000}));}
   if(data.action==='bind_call'){assert.equal(data.conversation_id,contexts.get(owner));assert.equal(data.agent_id,7);return res.end(JSON.stringify({ok:true,call:{public_id:data.call_id,agent_id:7,conversation_id:contexts.get(owner),peer_e164:'+16025550123',direction:'inbound',state:'ringing'}}));}
   res.statusCode=400;return res.end('{"ok":false}');
  }
@@ -61,6 +63,12 @@ try{
  await page.goto(base+'/phone-tracking.php');await page.bringToFront();await page.getByRole('button',{name:'Phone',exact:true}).click();
  await check('a member page can enable Phone without opening Chat',async()=>{await page.waitForFunction(()=>{const b=document.querySelector('.vp3-phone-connection button');return b&&!b.disabled;});assert.equal(await page.locator('#chatThread').count(),0);assert.equal(await page.evaluate(()=>!!window.phoneTest),false);assert.equal(contexts.size,0);});
  await page.getByRole('button',{name:'Enable calls in this browser',exact:true}).click();await page.getByRole('button',{name:'Turn off browser calls',exact:true}).waitFor();
+ await page.waitForFunction(()=>!!window.phoneTest);
+ await check('connecting remains cancellable before token authorization and registration',async()=>{assert.equal(await page.locator('.vp3-phone-connection strong').innerText(),'Connecting browser…');assert.equal(await page.getByRole('button',{name:'Turn off browser calls',exact:true}).isEnabled(),true);assert.equal(await page.evaluate(()=>phoneTest.devices.length),0);assert.equal(await page.evaluate(()=>STONEFELLOW_VOICE_LEASE_V122.mediaClaims),0);assert.equal(await page.evaluate(()=>localStorage.getItem('vp3-browser-calls-v2.1.1')),null);});
+ releaseFirstToken();
+ // The cancel button exists during setup. Registration and the saved enable
+ // preference prove that the asynchronous enable operation actually finished.
+ await page.waitForFunction(()=>document.querySelector('.vp3-phone-connection strong')?.textContent==='Browser ready for incoming calls'&&localStorage.getItem('vp3-browser-calls-v2.1.1')==='enabled');
  await check('explicit enable saves one private context and no microphone is taken',async()=>{assert.equal(contexts.size,1);assert.equal(await page.evaluate(()=>phoneTest.devices.length),1);assert.equal(await page.evaluate(()=>STONEFELLOW_VOICE_LEASE_V122.mediaClaims),0);assert.equal(await page.evaluate(()=>localStorage.getItem('vp3-browser-calls-v2.1.1')),'enabled');});
  await page.reload();await page.waitForFunction(()=>window.phoneTest?.devices.length===1);
  await check('reload restores enabled state using the same private context',async()=>{assert.equal(contexts.size,1);assert.equal(await page.evaluate(()=>STONEFELLOW_VOICE_LEASE_V122.mediaClaims),0);assert.equal(await page.locator('.vp3-agent-composer textarea').count(),1);assert.equal(await page.getByRole('button',{name:'Chat tools',exact:true}).count(),1);});
@@ -106,4 +114,4 @@ try{
  await check('an embedded Chat delegates personal announcements to its same-account parent',async()=>{await page.waitForFunction(()=>spoken.length===2);assert.equal(await page.evaluate(()=>document.querySelector('iframe').contentWindow.activity.length),0);assert.equal(await page.evaluate(()=>activity.length),2);});
  console.log('AGENT_PHONE_SHELL_BROWSER_V1=PASS ('+checks+' cases)');
 }catch(error){console.error(JSON.stringify({errors,requests,phone:await page.locator('.vp3-phone-panel').innerText().catch(()=>''),hidden:await page.locator('.vp3-phone-workspace').getAttribute('hidden').catch(()=>null)}));throw error;}
-finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+finally{releaseFirstToken();await browser.close();await new Promise(resolve=>server.close(resolve));}

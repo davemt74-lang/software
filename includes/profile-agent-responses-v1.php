@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/profile-agent-boundary-v390.php';
+require_once __DIR__.'/profile-response-followthrough-v1.php';
 
 /** Owner response policy and durable, exact-message requests for owner input. */
 const VP3_PROFILE_RESPONSE_V1='vp3.profile-response.v1';
@@ -42,6 +43,7 @@ function vp3_profile_responses_install_v1(PDO $pdo): void
         ($mysql?',INDEX idx_profile_owner_requests_conversation(owner_user_id,conversation_id,status,visitor_message_id)':'').
         ')'.$suffix);
     if(!$mysql)$pdo->exec('CREATE INDEX IF NOT EXISTS idx_profile_owner_requests_conversation ON profile_agent_owner_requests_v1(owner_user_id,conversation_id,status,visitor_message_id)');
+    vp3_profile_response_followthrough_install_v1($pdo);
 }
 
 function vp3_profile_responses_lock_v1(PDO $pdo): string
@@ -108,11 +110,15 @@ function vp3_profile_response_mode_v1(PDO $pdo,int $owner,bool $lock=false): str
 }
 
 /** Called within the atomic save of all Profile Agent settings. */
-function vp3_profile_response_settings_save_v1(PDO $pdo,int $owner,string $mode,int $expectedRevision): array
+function vp3_profile_response_settings_save_v1(PDO $pdo,int $owner,string $mode,int $expectedRevision,?int $targetSeconds=null): array
 {
     if(!$pdo->inTransaction())throw new RuntimeException('Saving Profile responses requires an owner transaction.');
     vp3_profile_responses_require_v1($pdo);
     if(!in_array($mode,['automated','user_responses'],true)||$expectedRevision<0)throw new VP3ProfileResponseException('PROFILE_RESPONSE_SETTINGS_INVALID','Choose Automated or User responses and reload the current settings before saving.',422);
+    if($targetSeconds!==null){
+        vp3_profile_response_target_seconds_v1($targetSeconds);
+        if(!vp3_profile_response_followthrough_ready_v1($pdo))throw new VP3ProfileResponseException('PROFILE_RESPONSE_TARGET_UPGRADE_REQUIRED','Run Database Upgrade to enable response targets.',503);
+    }
     $saved=vp3_profile_response_settings_v1($pdo,$owner,true);
     if($saved['revision']!==$expectedRevision)throw new VP3ProfileResponseException('PROFILE_RESPONSE_SETTINGS_CHANGED','Profile response settings changed. Reload them before saving.',409);
     $now=(int)floor(microtime(true)*1000);$revision=$expectedRevision+1;
@@ -122,6 +128,7 @@ function vp3_profile_response_settings_save_v1(PDO $pdo,int $owner,string $mode,
         $q=$pdo->prepare('UPDATE profile_agent_response_settings_v1 SET mode=?,revision=?,updated_at_ms=? WHERE owner_user_id=? AND revision=?');$q->execute([$mode,$revision,$now,$owner,$expectedRevision]);
         if($q->rowCount()!==1)throw new VP3ProfileResponseException('PROFILE_RESPONSE_SETTINGS_CHANGED','Profile response settings changed. Reload them before saving.',409);
     }
+    if($targetSeconds!==null)$pdo->prepare('UPDATE profile_agent_response_settings_v1 SET target_seconds=? WHERE owner_user_id=? AND revision=?')->execute([$targetSeconds,$owner,$revision]);
     return ['ready'=>true,'mode'=>$mode,'revision'=>$revision];
 }
 
@@ -178,8 +185,9 @@ function vp3_profile_owner_request_create_v1(PDO $pdo,array $ctx,array $conversa
         // Keep the submission reason and application UTC clock in each durable
         // receipt. Reopening the ledger may change its current reason; reports
         // must not relabel an earlier submission using today's value.
+        $target=vp3_profile_response_followthrough_start_v1($pdo,$owner,$id,$now);
         $context=json_encode(['contract'=>VP3_PROFILE_RESPONSE_V1,'request_id'=>$id,'visitor_message_id'=>$visitorMessageId,'revision'=>$revision,
-            'reason'=>$reason,'submitted_at_ms'=>$now],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+            'reason'=>$reason,'submitted_at_ms'=>$now]+($target!==null?['response_target'=>$target]:[]),JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         $pdo->prepare("INSERT INTO profile_agent_messages(conversation_id,sender_type,sender_user_id,message,context_json) VALUES(?,'receipt',NULL,?,?)")->execute([$cid,$receipt,$context]);$receiptId=(int)$pdo->lastInsertId();
         $pdo->prepare('UPDATE profile_agent_owner_requests_v1 SET receipt_message_id=? WHERE id=? AND owner_user_id=?')->execute([$receiptId,$id,$owner]);
         // CRM sessions can retain a previously signed-in visitor. The bound
@@ -255,6 +263,7 @@ function vp3_profile_owner_requests_settle_v1(PDO $pdo,int $owner,int $cid,strin
         if($throughMessageId===0)$throughMessageId=$replyMessageId-1;
     }elseif($replyMessageId!==0)throw new VP3ProfileResponseException('PROFILE_OWNER_REQUEST_INVALID','The owner request could not be updated.',422);
     $now=(int)floor(microtime(true)*1000);$values=[$status,$replyMessageId?:null,$now,$now,$owner,$cid];
+    vp3_profile_response_followthrough_settle_v1($pdo,$owner,$cid,$status,$throughMessageId,$replyMessageId,$now);
     $through=$throughMessageId>0?' AND visitor_message_id<=?':'';if($through!=='')$values[]=$throughMessageId;
     $pdo->prepare("UPDATE profile_agent_owner_requests_v1 SET status=?,reply_message_id=?,revision=revision+1,updated_at_ms=?,settled_at_ms=? WHERE owner_user_id=? AND conversation_id=? AND status='waiting'".$through)->execute($values);
 }

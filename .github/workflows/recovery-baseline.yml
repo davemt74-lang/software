@@ -158,6 +158,12 @@ jobs:
           php tests/profile-specialist-workspace-v1.php
           php tests/profile-owner-drafts-v1.php
           php tests/profile-owner-drafts-provider-v1.php
+          php tests/profile-voice-inference-v1.php
+          php tests/profile-browser-voice-v1.php
+          php tests/profile-voice-owner-view-v1.php
+          node tests/profile-browser-voice-api-v1.mjs
+          php tests/profile-response-followthrough-v1.php
+          php tests/profile-voice-reporting-v1.php
           php tests/profile-specialist-analytics-v1.php
           php tests/profile-workspace-calls-v1.php
           node tests/profile-specialist-workspace-v1.mjs

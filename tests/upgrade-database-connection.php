@@ -6,6 +6,7 @@ declare(strict_types=1);
 $newTables=['agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1','profile_chat_attachments_v1',
     'profile_agent_handoff_owners_pa3','profile_agent_handoff_presence_pa3','profile_agent_handoff_conversations_pa3','profile_agent_handoff_turns_pa3','profile_agent_handoff_deliveries_pa3','profile_agent_handoff_operations_pa3',
     'profile_agent_response_settings_v1','profile_agent_owner_requests_v1',
+    'profile_browser_voice_turns_v1','profile_browser_phone_events_v1',
     'profile_calls_pa3c','profile_call_slots_pa3c','profile_call_operations_pa3c','profile_call_deliveries_pa3c',
     'profile_call_assistance_pa3c','profile_call_research_pa3c',
     'profile_visitor_voices_pa4a','profile_speech_items_pa4a','profile_speech_attempts_pa4a',
@@ -18,6 +19,10 @@ $partialSpeech=[
     'partial-auto-greet'=>['team_user_presence','auto_greet_enabled'],
     'partial-profile-response-mode'=>['profile_agent_response_settings_v1','mode'],
     'partial-profile-owner-request'=>['profile_agent_owner_requests_v1','settled_at_ms'],
+    'partial-profile-response-target'=>['profile_agent_response_settings_v1','target_seconds'],
+    'partial-profile-response-reminder'=>['profile_agent_owner_requests_v1','response_followthrough_revision'],
+    'partial-profile-voice-turn'=>['profile_browser_voice_turns_v1','speech_hash'],
+    'partial-profile-phone-event'=>['profile_browser_phone_events_v1','recorded_at_ms'],
     'partial-conversation-checkout-review'=>['profile_conversation_checkouts_pa5','product_snapshot_hash'],
     'partial-speech-voice'=>['profile_visitor_voices_pa4a','assignment_revision'],
     'partial-speech-source'=>['profile_speech_items_pa4a','source_hash'],
@@ -118,6 +123,8 @@ require dirname(__DIR__).'/includes/agent-reminders-v1.php';
 require dirname(__DIR__).'/includes/chat-settings-v237.php';
 require dirname(__DIR__).'/includes/profile-agent-handoff-pa3.php';
 require_once dirname(__DIR__).'/includes/profile-agent-responses-v1.php';
+require_once dirname(__DIR__).'/includes/profile-browser-voice-schema-v1.php';
+require_once dirname(__DIR__).'/includes/profile-response-followthrough-v1.php';
 require_once dirname(__DIR__).'/includes/profile-chat-attachments-v1.php';
 require dirname(__DIR__).'/includes/profile-calls-pa3c.php';
 require_once dirname(__DIR__).'/includes/profile-call-activity-pa3c.php';
@@ -203,7 +210,9 @@ if($modern && !in_array($mode,['owner-phone-old-get','owner-phone-old-post'],tru
 if($modern){tv_schema_v1($fixture);reminder_schema_v1($fixture);if($mode!=='participants-only')vp3_task_lists_schema_v1($fixture);if($mode!=='lists-only')vp3_participant_updates_schema_v1($fixture);vp3_profile_handoff_ensure_schema_pa3($fixture);vp3_profile_call_ensure_schema_pa3c($fixture);vp3_profile_call_activity_ensure_schema_pa3c($fixture);vp3_profile_speech_ensure_schema_pa4a($fixture);profile_agent_ensure_schema($fixture);vp3_profile_attention_ensure_schema_pa4b($fixture);vp3_profile_projection_ensure_schema_pa4b($fixture);vp3_profile_event_clock_install_v1($fixture);}
 if($modern){
     vp3_profile_responses_install_v1($fixture);
+    vp3_profile_browser_voice_install_v1($fixture);
     $fixture->exec("INSERT INTO profile_agent_response_settings_v1(owner_user_id,mode,revision,created_at_ms,updated_at_ms) VALUES(1,'user_responses',4,1800000000000,1800000001000)");
+    $fixture->exec('UPDATE profile_agent_response_settings_v1 SET target_seconds=3600 WHERE owner_user_id=1');
     if ($mode !== 'missing-coding-canvas') vp3_coding_canvas_schema_v1($fixture);
     vp3_profile_canvases_install_v1($fixture);
     $fixture->exec("INSERT INTO vp3_profile_canvases_v1(canvas_id,owner_user_id,listed,generation) VALUES('00000000-0000-4000-8000-000000000001',1,1,3)");
@@ -318,6 +327,11 @@ if($ownerPhones){
     check(table_exists('tv_watching_state_v1') && table_exists('tv_watching_records_v1') && reminder_ready_v1($fixture) && $complete, 'Upgrade skipped TV/reminder storage');
     foreach($newTables as $table)check(table_exists($table),'Upgrade skipped required table '.$table);
     check(vp3_profile_responses_ready_v1($fixture),'Upgrade skipped Profile response settings or owner requests');
+    check(vp3_profile_browser_voice_ready_v1($fixture),'Upgrade skipped Profile voice turns or verified call event storage');
+    check(vp3_profile_response_followthrough_ready_v1($fixture),'Upgrade skipped Profile targets or exact reminder revisions');
+    check(vp3_profile_response_target_settings_v1($fixture,1)['target_seconds']===($mode==='post'?0:3600),'Upgrade changed a saved target or enabled a default target');
+    check((int)$fixture->query('SELECT COUNT(*) FROM profile_browser_voice_turns_v1')->fetchColumn()===0
+        &&(int)$fixture->query('SELECT COUNT(*) FROM profile_browser_phone_events_v1')->fetchColumn()===0,'Upgrade must not invent historical voice turns or carrier outcome evidence');
     $responsePolicy=vp3_profile_response_settings_v1($fixture,1);
     check($responsePolicy['mode']===($mode==='post'?'automated':'user_responses')&&$responsePolicy['revision']===($mode==='post'?0:4),'Upgrade changed the default or saved Profile response policy');
     check((int)$fixture->query('SELECT COUNT(*) FROM profile_agent_owner_requests_v1')->fetchColumn()===0,'Upgrade must not submit owner requests');
@@ -350,7 +364,7 @@ if($ownerPhones){
 } elseif ($mode === 'csrf') {
     check($error === 'Session expired. Please try again.' && $dbCalls === 0 && $calls === [], 'CSRF rejection allowed upgrade work');
 } else {
-    $needsConnection = isset($partialSpeech[$mode]) || $missingYouTube || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || in_array($mode,['missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1'],true);
+    $needsConnection = isset($partialSpeech[$mode]) || $missingYouTube || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || in_array($mode,['missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
 }

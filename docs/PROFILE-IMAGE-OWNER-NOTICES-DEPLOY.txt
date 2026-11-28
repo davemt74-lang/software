@@ -1,0 +1,42 @@
+PROFILE IMAGE USE IN OWNER CHAT — V1
+
+Install the complete production package for this release, preserving existing
+configuration, private media, uploads and encryption keys. Run the normal
+authenticated Database Upgrade for the release's existing prerequisites.
+The image notice extension reuses image, attention and native handoff storage;
+it does not create a second notification or image job system.
+
+Owner Chat can show a verified completed visitor render with its original owner
+reference images, finished result and visitor request. Reply to visitor opens
+the existing owner reply form for that conversation. Merely reading the notice
+does not generate an image, create an owner question, grant Knowledge access,
+change response mode or send a reply.
+
+References are historical: the preview must match the source used by the saved
+render. If an original was changed, removed or is no longer owned, it appears as
+unavailable. Public catalog approval or image generation can be turned off while
+the owner continues to review their own completed history. Current private owner
+and Profile Chat permissions remain required.
+
+Installed-site acceptance:
+1. Use an approved test visitor and one owner-approved free reference to complete
+   a render. In the owner's Main Chat, confirm a single image-use section on the
+   matching native visitor card, the exact reference, and the finished result.
+2. Reload and open a second owner Chat tab. Confirm the same saved completion,
+   with no extra image generation or duplicate generic announcement. A saved
+   card becomes read when its exact image-use section is visible; images below
+   the fold and an interrupted delivery remain discoverable. Viewing a notice
+   while Away or Do not disturb must not start a live pickup deadline.
+3. Submit an intentional revision. Confirm its separate completed creation and
+   original reference attribution in the same visitor conversation.
+4. Reply from the owner card. Confirm that the visitor receives the reply in
+   that conversation and that the owner's card reflects the sent message.
+5. Send another visitor message before replying to an older render notice.
+   Confirm the card uses the current visitor turn and preserves render context.
+6. Change or remove a test reference after completion. Confirm its old preview
+   becomes unavailable while the saved result and historical label remain.
+7. Confirm the same information in the Profile specialist, including a narrow
+   mobile layout, and confirm existing free-render counts and image reports.
+
+Use test accounts/content for these acceptance actions. Deterministic suites do
+not make real image provider requests or send messages to real visitors.
