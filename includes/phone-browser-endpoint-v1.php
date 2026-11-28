@@ -38,11 +38,15 @@ function vp3_phone_browser_endpoint_v1(string $kind): void
                             $start=$pdo->prepare("UPDATE phone_voice_calls_v130 SET state='conversation_active' WHERE provider='twilio' AND provider_call_sid=? AND state='voicemail_offered' AND owner_user_id=? AND agent_id=? AND phone_number_id=?");
                             $start->execute([$sid,$route['owner_user_id'],$route['agent_id'],$route['phone_number_id']]);
                             if($start->rowCount()===1){
-                                if(vp3_profile_browser_phone_find_sid_v1($pdo,$sid)!==null){
+                                $spoken='Hello. I am '.$name.', an AI phone assistant. How can I help?';
+                                $profileCall=vp3_profile_browser_phone_find_sid_v1($pdo,$sid);
+                                if($profileCall!==null){
                                     require_once __DIR__.'/profile-browser-phone-v1.php';
+                                    require_once __DIR__.'/profile-browser-voice-v1.php';
                                     vp3_profile_browser_phone_route_v1($pdo,$sid,'agent');
+                                    $spoken=vp3_profile_browser_voice_greeting_v1($pdo,$profileCall);
                                 }
-                                echo vp3_phone_voice_gather_v140((string)$name,vp3_phone_voice_callback_url_v130(),'Hello. I am '.$name.', an AI phone assistant. How can I help?',1);
+                                echo vp3_phone_voice_gather_v140((string)$name,vp3_phone_voice_callback_url_v130(),$spoken,1);
                                 return;
                             }
                         }

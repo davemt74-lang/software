@@ -64,6 +64,18 @@
     median_owner_response_seconds:['seconds','Median owner response time'],p90_owner_response_seconds:['seconds','90th percentile owner response time']
   };
   const responseReasons={knowledge_gap:'Knowledge gap',user_responses:'User responses',service_unavailable:'Service unavailable',quota_exhausted:'Allowance limit'};
+  const voiceMetricCatalog={
+    browser_calls_requested:['count','Browser phone calls requested'],browser_calls_connected:['count','Browser phone calls connected'],
+    browser_calls_owner_answered:['count','Calls answered by the owner'],browser_calls_agent_routed:['count','Calls routed to the Agent'],
+    browser_calls_voicemail_routed:['count','Calls routed to voicemail'],browser_calls_terminal:['count','Calls finished or stopped'],
+    browser_calls_completed:['count','Completed browser phone calls'],browser_calls_unsuccessful:['count','Unanswered or stopped calls'],
+    browser_call_seconds:['seconds','Recorded browser phone seconds']
+  };
+  const targetMetricCatalog={owner_answers_with_target:['count','Answered cycles with a target'],owner_answers_within_target:['count','Owner answers within target'],
+    owner_answers_after_target:['count','Owner answers after target'],owner_answers_target_off:['count','Owner answers with target off'],owner_answers_target_unknown:['count','Answers with unknown target evidence']};
+  const targetCurrentCatalog={waiting_with_target:'Waiting questions with a target',overdue_now:'Overdue questions now',waiting_target_off:'Waiting questions with target off',
+    waiting_target_unknown:'Waiting questions with unknown target',reminders_scheduled:'Scheduled question reminders',reminders_due:'Question reminders due now'};
+  const voiceTerminalStates={completed:'Completed',busy:'Busy',no_answer:'No answer',failed:'Failed',canceled:'Canceled',expired:'Expired'};
   const analyticsCoverage=new Set(['ready','limited','unavailable','unconfigured']);
   const analyticsPointCoverage=new Set(['complete','partial','unavailable']);
   const analyticsReasons={
@@ -381,7 +393,45 @@
     }
     if(!analyticsImageUsage(value.image_usage,value.metrics)||!analyticsImageBacklog(backlog))return null;
     if(!responseAnalytics(value.response_activity,backlog.owner_requests,value.observed_at_utc_ms))return null;
+    if(!additionalPeriod(value.browser_voice_activity,'vp3.profile-voice-analytics.v1','profile_browser_phone_events','browser_voice',voiceMetricCatalog))return null;
+    if(value.browser_voice_activity){
+      if(value.browser_voice_activity.clock!=='server_receipt_utc')return null;
+      for(const side of ['current','previous']){const part=value.browser_voice_activity[side],seen=new Set();
+        if(!(part.unverified_calls===null||nonnegative(part.unverified_calls))||!Array.isArray(part.terminal_states)||part.terminal_states.length>6)return null;
+        for(const row of part.terminal_states){if(!Object.hasOwn(voiceTerminalStates,row?.state)||seen.has(row.state)||!nonnegative(row.count))return null;seen.add(row.state);}
+        if(part.coverage!=='unavailable'&&seen.size!==6)return null;
+      }
+    }
+    if(!additionalPeriod(value.response_targets,'vp3.profile-response-target-analytics.v1','verified_owner_reply_cycles','owner_response_targets',targetMetricCatalog))return null;
+    if(value.response_targets&&['current','previous'].some(side=>value.response_targets[side].answered_cycles!==null&&!nonnegative(value.response_targets[side].answered_cycles)))return null;
+    if(!targetBacklogModel(backlog.owner_response_targets,value.observed_at_utc_ms))return null;
     return value;
+  }
+  function additionalPeriod(value,expectedContract,recordScope,group,catalog) {
+    if(value===undefined)return true;
+    if(value?.contract!==expectedContract||value.record_scope!==recordScope||!analyticsPointCoverage.has(value.coverage)
+      ||!Object.hasOwn(analyticsReasons,value.reason)||!Array.isArray(value.metrics)||value.metrics.length!==Object.keys(catalog).length)return false;
+    const seen=new Set();
+    for(const metric of value.metrics){const known=catalog[metric?.key];
+      if(!known||seen.has(metric.key)||metric.group!==group||metric.unit!==known[0]||!plain(metric.definition,600)
+        ||!analyticsNumberPoint(metric.current,metric.unit)||!analyticsNumberPoint(metric.previous,metric.unit))return false;
+      const c=metric.comparison,comparable=metric.current.coverage==='complete'&&metric.previous.coverage==='complete'&&metric.current.value!==null&&metric.previous.value!==null;
+      if(!c||!['delta','percent'].every(key=>c[key]===null||typeof c[key]==='number'&&Number.isFinite(c[key])))return false;
+      if(!comparable){if(c.delta!==null||c.percent!==null)return false;}
+      else{const delta=metric.current.value-metric.previous.value;
+        if(c.delta!==delta||metric.previous.value===0&&c.percent!==null||metric.previous.value!==0&&(c.percent===null||Math.abs(c.percent-100*delta/Math.abs(metric.previous.value))>.005001))return false;}
+      seen.add(metric.key);
+    }
+    return ['current','previous'].every(side=>value[side]&&analyticsPointCoverage.has(value[side].coverage)&&Object.hasOwn(analyticsReasons,value[side].reason));
+  }
+  function targetBacklogModel(value,observed) {
+    if(value===undefined)return true;
+    if(value?.contract!=='vp3.profile-response-target-analytics.v1'||!analyticsPointCoverage.has(value.coverage)||!Object.hasOwn(analyticsReasons,value.reason)
+      ||!Array.isArray(value.metrics)||value.metrics.length!==Object.keys(targetCurrentCatalog).length||!Array.isArray(value.overdue)||value.overdue.length>10||typeof value.truncated!=='boolean')return false;
+    const seen=new Set();for(const point of value.metrics){if(!Object.hasOwn(targetCurrentCatalog,point?.key)||seen.has(point.key)||!analyticsNumberPoint(point,'count'))return false;seen.add(point.key);}
+    const ids=new Set();for(const row of value.overdue){if(!responseSource(row)||ids.has(row.request_id)||!analyticsImageLabel(row.question_excerpt,240)||!positive(row.due_at_ms)
+      ||row.due_at_ms>observed||typeof row.overdue_seconds!=='number'||!Number.isFinite(row.overdue_seconds)||Math.abs(row.overdue_seconds-(observed-row.due_at_ms)/1000)>.000001)return false;ids.add(row.request_id);}
+    return value.coverage!=='unavailable'||!value.overdue.length;
   }
   function analyticsLedgerAmount(value,currency,withSign=false) {
     if(typeof value!=='string'||!/^-?(?:0|[1-9][0-9]*)$/.test(value))return 'Unavailable';
@@ -469,15 +519,85 @@
     }
     return value;
   }
+  function voiceRecordingUrl(value,kind,id) {
+    if(value==='')return true;const href=localUrl(value);if(!href)return false;
+    const url=new URL(href,location.origin),keys=[...url.searchParams.keys()];
+    return kind==='audio'?/\/api\/phone-recording-audio-v1\.php$/.test(url.pathname)&&keys.length===1&&keys[0]==='id'&&url.searchParams.get('id')===id
+      :/\/artist-listening\.php$/.test(url.pathname)&&keys.length===1&&keys[0]==='session'&&/^[1-9][0-9]*$/.test(url.searchParams.get('session')||'');
+  }
+  function voiceTimelineModel(value) {
+    if(value===undefined)return true;
+    if(value?.contract!=='vp3.profile-voice-owner-view.v1'||typeof value.ready!=='boolean'||!['complete','partial','unavailable'].includes(value.coverage)
+      ||typeof value.truncated!=='boolean'||!Array.isArray(value.calls)||value.calls.length>20)return false;
+    const calls=new Set(),messages=new Set();
+    for(const call of value.calls){
+      if(!token(call?.call_id)||calls.has(call.call_id)||!positive(call.created_at_ms)||!Array.isArray(call.events)||call.events.length>7
+        ||!Array.isArray(call.turns)||call.turns.length>100||!Array.isArray(call.recordings)||call.recordings.length>20)return false;
+      calls.add(call.call_id);const kinds=new Set(),steps=new Set(),recordings=new Set();
+      for(const event of call.events){if(!['prepared','connected','owner_ringing','owner_answered','agent_routed','voicemail_routed','terminal'].includes(event?.kind)||kinds.has(event.kind)
+        ||!positive(event.at_ms)||event.at_ms<call.created_at_ms||!['prepared','dialing','ringing','answered',...Object.keys(voiceTerminalStates)].includes(event.state)
+        ||!['pending','owner','agent','voicemail'].includes(event.route)||event.kind==='terminal'&&(!Object.hasOwn(voiceTerminalStates,event.state)||!nonnegative(event.duration_seconds)||event.duration_seconds>86400)
+        ||event.kind!=='terminal'&&event.duration_seconds!==null)return false;kinds.add(event.kind);}
+      for(const turn of call.turns){if(!positive(turn?.step_number)||steps.has(turn.step_number)||!positive(turn.visitor_message_id)||messages.has(turn.visitor_message_id)
+        ||!['processing','answered','submitted','suppressed'].includes(turn.state)||turn.answer_message_id!==null&&!positive(turn.answer_message_id)
+        ||turn.owner_request_id!==null&&!positive(turn.owner_request_id)||turn.state==='answered'&&!positive(turn.answer_message_id)
+        ||turn.state==='submitted'&&!positive(turn.owner_request_id)||turn.state!=='answered'&&turn.answer_message_id!==null)return false;
+        steps.add(turn.step_number);messages.add(turn.visitor_message_id);if(turn.answer_message_id!==null){if(messages.has(turn.answer_message_id)||turn.answer_message_id<=turn.visitor_message_id)return false;messages.add(turn.answer_message_id);}}
+      for(const recording of call.recordings){if(!/^(?:job|legacy)-[1-9][0-9]*$/.test(recording?.id||'')||recordings.has(recording.id)||!['voicemail','call_recording'].includes(recording.kind)
+        ||!plain(recording.state,32)||!voiceRecordingUrl(recording.audio_url,'audio',recording.id)||!voiceRecordingUrl(recording.transcript_url,'analysis',recording.id)
+        ||!voiceRecordingUrl(recording.report_url,'analysis',recording.id))return false;recordings.add(recording.id);}
+    }
+    return value.coverage!=='unavailable'||value.calls.length===0;
+  }
+  function imageNoticeUrl(value,item,kind,referenceId=0,download=false) {
+    const href=localUrl(value),endpoint=localUrl(window.VP3_PROFILE_WORKSPACE_V1?.endpoint);
+    if(!href||!endpoint)return false;
+    const url=new URL(href,location.origin),api=new URL(endpoint,location.origin).pathname.replace(/\/profile-specialist-workspace-v1\.php$/,'/profile-agent.php');
+    const keys=['action','conversation_id','request_id','kind',...(kind==='reference'?['reference_id']:[]),...(download?[]:['preview'])];
+    return url.pathname===api&&[...url.searchParams.keys()].length===keys.length&&keys.every(key=>url.searchParams.has(key))
+      &&url.searchParams.get('action')==='owner_image_notice'&&url.searchParams.get('conversation_id')===String(item.public_conversation_id)
+      &&url.searchParams.get('request_id')===item.request_id&&url.searchParams.get('kind')===kind
+      &&(kind!=='reference'||url.searchParams.get('reference_id')===String(referenceId))&&(download||url.searchParams.get('preview')==='1');
+  }
+  function imageUsesModel(value,id) {
+    if(value===undefined)return true;
+    if(value?.contract!=='vp3.profile-image-owner-notices.v1'||typeof value.ready!=='boolean'||typeof value.truncated!=='boolean'
+      ||!Array.isArray(value.items)||value.items.length>100||!value.ready&&value.items.length)return false;
+    const requests=new Set(),results=new Set(),turns=new Set();
+    for(const item of value.items){
+      if(!token(item?.request_id)||requests.has(item.request_id)||item.public_conversation_id!==id||!positive(item.turn_id)||turns.has(item.turn_id)
+        ||!positive(item.visitor_message_id)||!positive(item.result_message_id)||item.result_message_id<=item.visitor_message_id||results.has(item.result_message_id)
+        ||!revision(item.source_hash)||!plain(item.completed_at,80)||!plain(item.visitor_prompt,4000)||!plain(item.collection_name,100)
+        ||typeof item.is_revision!=='boolean'||typeof item.result?.available!=='boolean'
+        ||!Array.isArray(item.references)||item.references.length<1||item.references.length>3)return false;
+      if(item.result.available?!imageNoticeUrl(item.result.preview_url,item,'result')||!imageNoticeUrl(item.result.download_url,item,'result',0,true)
+        :item.result.preview_url!==null||item.result.download_url!==null)return false;
+      const references=new Set();
+      for(const ref of item.references){
+        if(!positive(ref?.asset_id)||references.has(ref.asset_id)||!plain(ref.title,500)||typeof ref.available!=='boolean'
+          ||(ref.available?!imageNoticeUrl(ref.preview_url,item,'reference',ref.asset_id):ref.preview_url!==null))return false;
+        references.add(ref.asset_id);
+      }
+      requests.add(item.request_id);results.add(item.result_message_id);turns.add(item.turn_id);
+    }
+    return true;
+  }
   function conversationView(value,id) {
     if (value?.public_conversation_id!==id || !value.conversation || !revision(value.conversation.source_revision)
       || !value.messages || !Array.isArray(value.messages.items) || value.messages.items.length>100
-      || typeof value.messages.has_more!=='boolean') return null;
+      || typeof value.messages.has_more!=='boolean'||!voiceTimelineModel(value.voice_timeline)||!imageUsesModel(value.image_uses,id)) return null;
     const ids=new Set();
     for (const message of value.messages.items) {
       if (!positive(message?.message_id) || ids.has(message.message_id) || !['visitor','owner','agent'].includes(message.sender_type)
         || typeof message.text!=='string' || message.text.length>32000 || typeof message.created_at!=='string') return null;
       ids.add(message.message_id);
+      const imageUse=value.image_uses?.items.find(item=>item.result_message_id===message.message_id);
+      if(imageUse&&(message.sender_type!=='agent'||message.image_edit?.kind!=='result'||message.image_edit.request_id!==imageUse.request_id
+        ||message.image_edit.source_message_id!==imageUse.visitor_message_id))return null;
+      if(message.voice!==undefined){const marker=message.voice,call=value.voice_timeline?.calls.find(row=>row.call_id===marker?.call_id),turn=call?.turns.find(row=>row.step_number===marker?.step_number);
+        if(marker?.contract!=='vp3.profile-browser-voice.v1'||!turn||!['visitor_question','agent_answer'].includes(marker.kind)
+          ||marker.kind==='visitor_question'&&(message.sender_type!=='visitor'||turn.visitor_message_id!==message.message_id)
+          ||marker.kind==='agent_answer'&&(message.sender_type!=='agent'||turn.answer_message_id!==message.message_id))return null;}
     }
     const turn=value.current_turn;
     if (turn!==null && turn!==undefined && (!positive(turn.turn_id) || !positive(turn.revision)
@@ -513,12 +633,13 @@
     const cfg=window.VP3_PROFILE_WORKSPACE_V1||{};
     const endpoint=localUrl(cfg.endpoint);
     if (!host || !endpoint || !plain(cfg.csrf,512)) return null;
-    let alive=true,generation=0,selection=normalizeSelection(initialSelection),analyticsView=null,callActivity=null;
+    let alive=true,generation=0,selection=normalizeSelection(initialSelection),analyticsView=null,callActivity=null,followthroughView=null;
+    let followthroughHost=null,followthroughKey='';
     let selectedData=null,threadData=null,threadEntry=null,conversations=null,callPage=null;
     const analyticsSelection={analyticsView:selection.analyticsView,analyticsRef:selection.analyticsRef};
     let callListHost=null,callListFooter=null,callListNotice=null,callDetailHost=null,callDetailKey='',callOutcome=null,callPageBusy=false,callDetailEpoch=0;
     const outcomeHosts=new Map(),outcomeBusy=new Set();
-    const requests=new Map();
+    const requests=new Map(),imagePreviews=new Map(),imagePreviewObservers=new Set();
     const initial=captureScope(scope);
     const initialKey=scopeKey(initial);
     function selected(value) {
@@ -559,9 +680,21 @@
       if (instruction) threadEntry.instruction=instruction.value;
     }
     function abortReads() { for (const [controller,mutation] of requests) if (!mutation) controller.abort(); }
+    function dropImagePreview(key) {
+      const preview=imagePreviews.get(key);if(!preview)return;
+      preview.controller.abort();if(preview.url)URL.revokeObjectURL(preview.url);imagePreviews.delete(key);
+    }
+    function clearImagePreviews() {
+      for(const observer of imagePreviewObservers)observer.disconnect();imagePreviewObservers.clear();
+      for(const image of content.querySelectorAll('[data-profile-image-use] img'))image.removeAttribute('src');
+      for(const key of imagePreviews.keys())dropImagePreview(key);
+    }
     function disposeTab() {
+      clearImagePreviews();
       analyticsView?.dispose();analyticsView=null;
       callActivity?.dispose();callActivity=null;
+      followthroughView?.destroy();followthroughView=null;
+      followthroughHost=null;followthroughKey='';
     }
     function statusError(error,mine=generation) {
       if (!current(mine)) return;
@@ -708,6 +841,7 @@
       if (before&&threadData) {
         const messages=new Map([...value.messages.items,...threadData.messages.items].map(row=>[row.message_id,row]));
         value.messages={...value.messages,items:[...messages.values()].sort((a,b)=>a.message_id-b.message_id)};
+        // Retain text history, but only the fresh projection may authorize pixels.
       }
       threadData=value;threadEntry=saved;selectedData=value;renderThread(value,saved);
       if (!before) {
@@ -720,6 +854,114 @@
         }
       }
     }
+    function renderVoiceTimeline(view) {
+      if(!view||!view.ready||!view.calls.length)return;
+      const section=node('section','','vp3-profile-voice-timeline');section.setAttribute('aria-label','Browser phone conversation history');
+      section.append(heading('Browser phone history','Saved spoken turns remain in this conversation. Event times show when the server recorded verified call evidence; a saved answer does not prove it was heard.'));
+      section.append(node('small','Call times use '+(Intl.DateTimeFormat().resolvedOptions().timeZone||'your device timezone')+'.'));
+      const labels={prepared:'Call requested',connected:'Provider connection verified',owner_ringing:'Owner phone ringing',owner_answered:'Owner answered',agent_routed:'Routed to the Profile Agent',voicemail_routed:'Routed to voicemail'};
+      const states={completed:'Completed',busy:'Busy',no_answer:'No answer',failed:'Failed',canceled:'Canceled',expired:'Expired'};
+      const turnLabels={processing:'Answer pending',answered:'Agent answer saved',submitted:'Question submitted to the owner',suppressed:'Automated answer withheld'};
+      const callList=node('ol');
+      for(const call of view.calls){
+        const item=node('li');item.dataset.profileVoiceCall=call.call_id;item.append(node('strong','Browser call · '+new Date(call.created_at_ms).toLocaleString()));
+        const events=node('ul');for(const event of call.events){
+          const label=event.kind==='terminal'?(states[event.state]||'Call finished')+' · '+event.duration_seconds+' recorded seconds':labels[event.kind];
+          events.append(node('li',label+' · '+new Date(event.at_ms).toLocaleString()));
+        }
+        if(!call.events.length)events.append(node('li','Verified call-event history is unavailable.'));item.append(events);
+        for(const turn of call.turns){
+          const label='Spoken question '+turn.step_number+' · '+turnLabels[turn.state];
+          const row=content.querySelector('[data-message-id="'+turn.visitor_message_id+'"]');
+          if(row)item.append(button(label,()=>{if(currentScope()&&row.isConnected){row.tabIndex=-1;row.focus();row.scrollIntoView({block:'nearest'});}}));
+          else item.append(node('p',label+' · Load earlier messages to read this turn.','vp3-profile-note'));
+        }
+        if(call.recordings.length){const records=node('ul');records.setAttribute('aria-label','Owner Phone recordings and reports');
+          for(const recording of call.recordings){const record=node('li');record.append(node('span',recording.kind==='voicemail'?'Saved voicemail: ':'Saved call recording: '));
+            for(const [key,label] of [['audio_url','Listen'],['transcript_url','Transcript'],['report_url','Phone report']])if(recording[key]){
+              const link=node('a',label);link.href=recording[key];link.target='_blank';link.rel='noopener';
+              link.addEventListener('click',event=>{if(!currentScope()||selection.tab!=='conversations'||threadData?.public_conversation_id!==selection.publicConversationId)event.preventDefault();});record.append(link,node('span',' '));
+            }records.append(record);
+          }item.append(records);
+        }
+        callList.append(item);
+      }
+      section.append(callList);
+      if(view.coverage==='partial')section.append(node('p','Some call evidence could not be verified. Only matched events and spoken turns are shown.','vp3-profile-note'));
+      if(view.truncated)section.append(node('p','Showing up to twenty calls and one hundred spoken turns.','vp3-profile-note'));
+      content.append(section);
+    }
+    function renderImageNotice(item,id) {
+      const section=node('section','','vp3-profile-image-use');section.dataset.profileImageUse=item.request_id;
+      section.setAttribute('aria-label','Visitor image creation');
+      section.append(node('h4',item.is_revision?'Visitor image revision':'Visitor image creation'));
+      const prompt=node('blockquote',item.visitor_prompt);prompt.dataset.profileImagePrompt='';section.append(node('p','Visitor’s request'),prompt);
+      const mine=generation,active=()=>current(mine)&&selection.tab==='conversations'&&selection.publicConversationId===id;
+      const preview=(file,label,kind)=>{
+        const frame=node('figure','','vp3-profile-image-preview');frame.dataset.profileImagePreview=kind;
+        frame.append(node('figcaption',label));
+        const unavailable=()=>{delete frame.dataset.profileImageLoading;frame.querySelectorAll('a,img,[data-profile-image-loading-text]').forEach(element=>element.remove());if(!frame.querySelector('[data-profile-image-unavailable]')){
+          const text=node('p','Preview unavailable.','vp3-profile-image-unavailable');text.dataset.profileImageUnavailable='';frame.append(text);}};
+        if(!file.available){unavailable();return frame;}
+        const scope=currentScope();if(!scope){unavailable();return frame;}
+        const scopedUrl=value=>{const url=new URL(value,location.origin);if(positive(scope.chatConversationId)){url.searchParams.set('chat_conversation_id',String(scope.chatConversationId));url.searchParams.set('chat_agent_id',String(scope.chatAgentId));}return url.pathname+url.search;};
+        const previewUrl=scopedUrl(file.preview_url),downloadUrl=file.download_url?scopedUrl(file.download_url):null;
+        frame.dataset.profileImageLoading='';const loading=node('p','Loading preview…');loading.dataset.profileImageLoadingText='';frame.append(loading);
+        const key=item.source_hash+':'+file.preview_url;
+        const start=()=>{
+          if(!active()||!frame.isConnected)return;
+          let saved=imagePreviews.get(key);
+          if(!saved){
+            saved={controller:new AbortController(),url:null,promise:null};imagePreviews.set(key,saved);
+            const timer=setTimeout(()=>saved.controller.abort(),20000);
+            // A direct img URL can reuse decoded pixels without a new authority check.
+            // Keep one verified object URL for this view; refresh/dispose revokes it.
+            saved.promise=(async()=>{
+              try{
+                const response=await fetch(previewUrl,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:saved.controller.signal});
+                const mime=(response.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase(),length=response.headers.get('Content-Length');
+                if(!response.ok||!['image/png','image/jpeg','image/webp'].includes(mime)
+                  ||length!==null&&(!/^[1-9][0-9]*$/.test(length)||Number(length)>25*1024*1024))throw new Error('Preview unavailable.');
+                const bytes=await response.blob();
+                if(!bytes.size||bytes.size>25*1024*1024||saved.controller.signal.aborted||!active()||imagePreviews.get(key)!==saved)throw new Error('Preview unavailable.');
+                saved.url=URL.createObjectURL(bytes);return saved.url;
+              }finally{clearTimeout(timer);}
+            })();
+          }
+          const visible=()=>active()&&frame.isConnected&&imagePreviews.get(key)===saved;
+          saved.promise.then(url=>{
+            if(!visible())return;
+            const link=node('a');link.href=previewUrl;link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open '+label);
+            const image=node('img','','vp3-profile-edit-image');image.alt=label;image.decoding='async';
+            image.addEventListener('error',()=>{if(visible()){unavailable();dropImagePreview(key);}},{once:true});
+            image.addEventListener('load',()=>{if(visible()){delete frame.dataset.profileImageLoading;loading.remove();}else{image.removeAttribute('src');image.remove();}},{once:true});
+            link.addEventListener('click',event=>{if(!visible())event.preventDefault();});image.src=url;link.append(image);frame.append(link);
+            if(downloadUrl){const download=node('a','Download creation');download.href=downloadUrl;download.download='';
+              download.addEventListener('click',event=>{if(!visible())event.preventDefault();});frame.append(download);}
+          },()=>{if(visible())unavailable();});
+        };
+        if(typeof IntersectionObserver==='function'){
+          const observer=new IntersectionObserver(entries=>{
+            if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();imagePreviewObservers.delete(observer);start();}
+          },{rootMargin:'200px'});imagePreviewObservers.add(observer);observer.observe(frame);
+        }else queueMicrotask(start);
+        return frame;
+      };
+      section.append(preview(item.result,'Visitor’s saved creation','result'));
+      const references=node('section','','vp3-profile-image-references vp3-profile-image-credit');references.dataset.profileImageSourceCredit='';references.setAttribute('aria-label','Image source credit');
+      references.append(node('h5','Reference images used'));
+      const credit=item.source_credit;
+      if(credit?.contract==='vp3.profile-image-credit.v1'&&credit.price_cents===0&&plain(credit.owner_name,200)
+        &&credit.catalog_name===item.collection_name&&Array.isArray(credit.references)&&credit.references.length===item.references.length
+        &&credit.references.every(ref=>plain(ref?.title,500))){
+        references.append(node('p','Profile owner: '+credit.owner_name),node('p','Free use · $0.00'));
+      }
+      references.append(node('p','Collection: '+item.collection_name));
+      const grid=node('div','','vp3-profile-image-reference-grid');
+      for(const ref of item.references)grid.append(preview(ref,ref.title,'reference'));
+      references.append(grid);section.append(references);
+      return section;
+    }
     function renderThread(value,saved) {
       if (!value || selection.tab!=='conversations'||selection.publicConversationId!==value.public_conversation_id||!currentScope()) return;
       const previousInput=content.querySelector('[data-profile-reply-body]');
@@ -731,6 +973,12 @@
       const textIsStale=()=>Boolean(saved.text&&(!sameTextSource(saved.textSource,textSource(value))
         || saved.linkedPrepareId&&(!saved.draft?.current||saved.draft.state!=='ready'||saved.draft.prepare_request_id!==saved.linkedPrepareId)));
       const staleText=textIsStale();
+      const followKey=generation+':'+id,followFocus=followthroughHost?.contains(document.activeElement)?document.activeElement:null;
+      if(followthroughKey!==followKey||!value.response_followthrough){followthroughView?.destroy();followthroughView=null;followthroughHost=null;followthroughKey='';}
+      const previewKeys=new Set((value.image_uses?.items||[]).flatMap(item=>[item.result,...item.references]
+        .filter(file=>file.available).map(file=>item.source_hash+':'+file.preview_url)));
+      for(const observer of imagePreviewObservers)observer.disconnect();imagePreviewObservers.clear();
+      for(const key of imagePreviews.keys())if(!previewKeys.has(key))dropImagePreview(key);
       content.replaceChildren();
       content.append(button('Back to conversations',()=>select({tab:'conversations'})));
       const who=plain(value.conversation.visitor_label,240)||'Visitor conversation';
@@ -739,6 +987,7 @@
       for (const message of value.messages.items) {
         const row=node('li','','vp3-profile-message');row.dataset.sender=message.sender_type;row.dataset.messageId=String(message.message_id);
         row.append(node('strong',message.sender_type==='owner'?'You':message.sender_type==='visitor'?'Visitor':'Profile Agent'),node('p',message.text),node('small',dateText(message.created_at)));
+        if(message.voice)row.append(node('span',message.voice.kind==='visitor_question'?'Spoken question · browser phone':'Profile Agent voice answer · saved text','vp3-profile-voice-label'));
         const attachment=message.attachment;
         const href=localUrl(attachment?.url);
         if (href && plain(attachment.name,255)) {
@@ -746,8 +995,13 @@
           link.addEventListener('click',event=>{if(!currentScope()||selection.publicConversationId!==id)event.preventDefault();});row.append(link);
         }
         const edit=message.image_edit;
+        const imageUse=value.image_uses?.items.find(item=>item.result_message_id===message.message_id);
         const editUrl=localUrl(edit?.url),downloadUrl=localUrl(edit?.download_url);
-        if (editUrl&&['input','result'].includes(edit?.kind)) {
+        if(imageUse)row.append(renderImageNotice(imageUse,id));
+        else if(edit?.kind==='result'&&value.image_uses!==undefined){
+          const unavailable=node('p','The saved creation could not be verified. Its image preview is unavailable.','vp3-profile-image-unavailable');
+          unavailable.dataset.profileImageUnavailable='';row.append(unavailable);
+        }else if (editUrl&&['input','result'].includes(edit?.kind)) {
           const image=node('img','','vp3-profile-edit-image');image.src=editUrl;image.alt=edit.kind==='result'?'Edited visitor photo':'Original visitor photo';image.loading='lazy';
           const link=node('a');link.href=editUrl;link.target='_blank';link.rel='noopener';link.append(image);
           link.addEventListener('click',event=>{if(!currentScope()||selection.publicConversationId!==id)event.preventDefault();});row.append(link);
@@ -773,9 +1027,19 @@
       }
       if (!value.messages.items.length) messages.append(node('li','No saved messages.','vp3-profile-empty'));
       content.append(messages);
+      renderVoiceTimeline(value.voice_timeline);
       const responder={owner:'You are responding.',agent:'The Profile Agent is responding.',waiting:'Waiting for an owner response.',none:'No current responder.'};
       const state=node('p',turn?(responder[turn.responder]||'Responder status is unavailable.'):'Historical conversation.','vp3-profile-note');
       content.append(state);
+      if(value.response_followthrough&&window.VP3ProfileOwnerFollowthroughV1){
+        if(!followthroughHost)followthroughHost=node('div');content.append(followthroughHost);const mine=generation;
+        if(!followthroughView){followthroughKey=followKey;followthroughView=window.VP3ProfileOwnerFollowthroughV1.attach(followthroughHost,{endpoint:endpoint.replace(/\/api\/[^/]+$/,'/api/profile-agent.php'),csrf:cfg.csrf,
+          source:()=>{const context=currentScope();return current(mine)&&context&&selection.tab==='conversations'&&selection.publicConversationId===id
+            ?{conversation_id:id,chat_conversation_id:context.chatConversationId,chat_agent_id:context.chatAgentId,followthrough:threadData?.response_followthrough}:null;},
+          onSaved:()=>{if(current(mine)&&selection.publicConversationId===id)return loadConversation(mine,id).catch(error=>statusError(error,mine));}});
+        }else followthroughView.refresh();
+        if(followFocus?.isConnected)followFocus.focus();
+      }
       const actions=node('div','','vp3-profile-actions');
       for (const [operation,label,key] of [['claim','Take over','can_claim'],['delegate','Return to Agent','can_delegate'],['resolve','Resolve conversation','can_resolve']]) {
         if (turn?.[key]===true) {
@@ -1203,7 +1467,7 @@
       else if(metric.previous.value===0)wrap.append(node('small','No percentage from a zero baseline'));
       return wrap;
     }
-    function analyticsTable(rows,currencyRows=false,responseRows=false) {
+    function analyticsTable(rows,currencyRows=false,responseRows=false,catalog=null) {
       const table=node('table','','vp3-profile-period-table');
       const head=node('thead'),headRow=node('tr');
       for(const label of ['Measure','Selected period','Previous period','Change']){const th=node('th',label);th.setAttribute('scope','col');headRow.append(th);}
@@ -1212,7 +1476,7 @@
       for(const metric of rows){
         const row=node('tr');row.dataset.profileAnalyticsMetric=metric.key+(currencyRows?':'+metric.currency:'');
         const title=currencyRows?(metric.key==='verified_payments'?'Verified payments':'Verified refunds')+' · '+metric.currency
-          :responseRows?responseMetricCatalog[metric.key][1]:analyticsMetricCatalog[metric.key][2];
+          :catalog?catalog[metric.key][1]:responseRows?responseMetricCatalog[metric.key][1]:analyticsMetricCatalog[metric.key][2];
         const name=node('th',title);name.setAttribute('scope','row');row.append(name);
         for(const [key,label] of [['current','Selected period'],['previous','Previous period']]){
           const cell=node('td');cell.dataset.label=label;cell.append(analyticsPoint(metric[key],metric.unit,currencyRows?metric.currency:''));row.append(cell);
@@ -1401,6 +1665,40 @@
       if(value.knowledge.candidates_truncated)section.append(node('small','Suggestions checked the 500 newest personal notes; older notes may also be relevant.'));
       return section;
     }
+    function additionalPeriodView(value,catalog,label,description,kind) {
+      const section=node('section','','vp3-profile-period-group');section.dataset.profileAdditionalPeriod=kind;
+      section.append(node('h4',label),node('p',description));
+      if(value.coverage!=='complete')section.append(node('p',analyticsReasons[value.reason]||'Some evidence is incomplete.'));
+      if(value.coverage==='unavailable')return section;
+      section.append(analyticsTable(value.metrics,false,false,catalog));
+      if(kind==='voice'){
+        const current=value.current;
+        section.append(node('p',current.unverified_calls?current.unverified_calls+' calls have incomplete updates. Only confirmed activity is included.':'Confirmed call updates for this Profile.'));
+        const states=node('ul','','vp3-profile-image-failures');for(const row of current.terminal_states)states.append(node('li',voiceTerminalStates[row.state]+': '+row.count));section.append(states);
+        section.append(node('small','Older calls without event receipts are not backfilled. Recording and transcript access is checked separately in each owner conversation.'));
+      }else{
+        const map=new Map(value.metrics.map(metric=>[metric.key,metric.current]));
+        const all=map.get('owner_answers_with_target'),onTime=map.get('owner_answers_within_target');
+        if(all.coverage==='complete'&&onTime.coverage==='complete'&&all.value>0)section.append(node('p',
+          new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(100*onTime.value/all.value)+'% of verified answers with a target arrived within that target.'));
+        else section.append(node('p','Target attainment excludes unanswered questions, explicit target-off cycles and unknown target evidence. Current overdue questions appear below.'));
+      }
+      const detail=node('details','','vp3-profile-period-definitions'),list=node('dl');detail.append(node('summary','Definitions and coverage'));
+      for(const metric of value.metrics)list.append(node('dt',catalog[metric.key][1]),node('dd',metric.definition));detail.append(list);section.append(detail);return section;
+    }
+    function targetBacklogView(value) {
+      const section=node('section','','vp3-profile-response-current');section.dataset.profileResponseTargets='';
+      section.append(node('h4','Response targets and reminders now'));
+      if(value.coverage!=='complete')section.append(node('p',analyticsReasons[value.reason]||'Some current targets could not be verified.'));
+      if(value.coverage==='unavailable')return section;
+      const grid=node('div','','vp3-profile-target-current');
+      for(const point of value.metrics){const row=node('section');row.dataset.profileTargetMetric=point.key;row.append(node('h5',targetCurrentCatalog[point.key]),analyticsPoint(point));grid.append(row);}section.append(grid);
+      section.append(node('p','A reminder changes when you are prompted. It does not change the response target already recorded for that question.'));
+      if(value.overdue.length){const details=node('details','','vp3-profile-period-definitions'),list=node('ol');details.append(node('summary','Oldest overdue questions'));
+        for(const row of value.overdue){const item=node('li');item.append(node('p',row.question_excerpt),node('small','Overdue by '+responseDuration(row.overdue_seconds)),
+          button('Open conversation',()=>select({tab:'conversations',publicConversationId:row.conversation_id})));list.append(item);}details.append(list);if(value.truncated)details.append(node('small','Showing up to 10 verified overdue questions.'));section.append(details);}
+      return section;
+    }
     function renderAnalyticsPeriod(target,value,mine) {
       const frame=node('section','','vp3-profile-period');frame.dataset.profileAnalyticsPeriod=value.ref;
       const meta=node('div','','vp3-profile-period-meta');
@@ -1446,6 +1744,10 @@
         for(const metric of metrics){list.append(node('dt',analyticsMetricCatalog[metric.key][2]),node('dd',metric.definition));}
         definitions.append(list);section.append(definitions);frame.append(section);
         if(group==='images'&&value.response_activity)frame.append(responsePeriod(value.response_activity));
+        if(group==='images'&&value.response_targets)frame.append(additionalPeriodView(value.response_targets,targetMetricCatalog,'Owner response targets',
+          'Targets are frozen when each question is submitted. These measures use verified owner answers in the selected period; reminder changes and later settings do not move the original due time.','targets'));
+        if(group==='calls'&&value.browser_voice_activity)frame.append(additionalPeriodView(value.browser_voice_activity,voiceMetricCatalog,'Browser phone calling',
+          'Twilio browser calls are reported separately from native Profile calls. Times use saved server receipts. A request, route, connection and owner answer are distinct events.','voice'));
       }
       const money=node('section','','vp3-profile-period-group');money.append(node('h4','Commerce ledger amounts'));
       money.append(node('p','Amounts use the saved commerce ledger scale of two decimal places. Each currency is reported separately.'));
@@ -1455,6 +1757,7 @@
       const backlog=node('section','','vp3-profile-period-backlog');
       backlog.append(node('h4','Current activity and allowance'),analyticsImageCurrent(value.backlog));
       if(value.backlog.owner_requests)backlog.append(responseBacklog(value.backlog.owner_requests));
+      if(value.backlog.owner_response_targets)backlog.append(targetBacklogView(value.backlog.owner_response_targets));
       for(const point of value.backlog.metrics){
         const row=node('section');row.dataset.profileBacklog=point.key;
         row.append(node('h5',point.key==='current_unresolved_conversations'?'Current unresolved conversations':'Current unanswered visitor requests'));

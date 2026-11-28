@@ -278,6 +278,10 @@ function vp3_phone_voice_route_accepted_v130(PDO $pdo,string $callSid,string $ca
           ->execute([$callSid]);
         $step=1;
         $spoken='Hello. I am '.$agentName.', an AI phone assistant. How can I help?';
+        if($profileCall!==null){
+            require_once __DIR__.'/profile-browser-voice-v1.php';
+            $spoken=vp3_profile_browser_voice_greeting_v1($pdo,$profileCall);
+        }
         if ($row&&(string)$row['state']==='conversation_active') {
             // Twilio can retry the original inbound webhook. Resume at the
             // next saved step; never restart a live caller at step one.
@@ -285,6 +289,10 @@ function vp3_phone_voice_route_accepted_v130(PDO $pdo,string $callSid,string $ca
               WHERE call_sid=? ORDER BY step_number DESC LIMIT 1');
             $prior->execute([$callSid]);$last=$prior->fetch(PDO::FETCH_ASSOC);
             if ($last) {
+                if($profileCall!==null){
+                    $map=vp3_profile_browser_voice_ready_v1($pdo)?vp3_profile_browser_voice_row_v1($pdo,$profileCall['public_id'],(int)$last['step_number']):null;
+                    return $map?vp3_profile_browser_voice_replay_v1($pdo,$profileCall,$map,$callback):['accepted'=>false,'reason'=>'profile_voice_unavailable'];
+                }
                 if ((string)$last['state']!=='ready'||(int)$last['step_number']>=8)
                     return ['accepted'=>false,'reason'=>'call_processing'];
                 $step=(int)$last['step_number']+1;

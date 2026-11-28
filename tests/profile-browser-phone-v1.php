@@ -72,10 +72,11 @@ pa3_check(!profile_phone_fixture_child_v1($phone,'no-answer','0',true)['fallback
 profile_phone_fixture_reset_v1();$ctx=pa3_context();$input=profile_phone_fixture_input_v1('phone-agent');
 $pdo->exec("INSERT INTO phone_voice_modes_v140(phone_number_id,owner_user_id,agent_id,mode) VALUES(61,1,8,'conversation')");
 $prepared=vp3_profile_browser_phone_prepare_v1($pdo,$ctx,$input);[$xml,$form]=profile_phone_fixture_voice_v1($prepared,'agent-parent');
-pa3_check(str_contains($xml,'<Gather ')&&str_contains($xml,'Other Guide')&&vp3_profile_browser_phone_row_v1($pdo,$prepared['call']['id'])['route_kind']==='agent','supported fallback follows the current Phone Agent conversation configuration');
+pa3_check(str_contains($xml,'<Gather ')&&str_contains($xml,'Fixture Public Guide')&&!str_contains($xml,'Other Guide')&&vp3_profile_browser_phone_row_v1($pdo,$prepared['call']['id'])['route_kind']==='agent','supported fallback uses Phone conversation consent and the selected public Profile Agent identity');
 $speech=$form+['SpeechResult'=>'What can this phone line help with?'];$turnUrl=vp3_phone_voice_turn_url_v140(vp3_phone_voice_callback_url_v130(),1);
-$answer=vp3_phone_voice_turn_v140($pdo,$speech,vp3_phone_sms_twilio_signature_v110($turnUrl,$speech,'profile-phone-carrier-fixture'),vp3_phone_voice_callback_url_v130(),'profile-phone-carrier-fixture',(string)setting('phone_twilio_account_sid'),1);
-pa3_check($answer['accepted']&&count($GLOBALS['pa3ModelCalls'])===1&&$GLOBALS['pa3ModelCalls'][0]['scope']==='phone_voice'&&$GLOBALS['pa3ModelCalls'][0]['context']===[],'Phone Agent uses its existing isolated phone scope without private Profile Knowledge or Chat');
+$answer=vp3_phone_voice_turn_v140($pdo,$speech,vp3_phone_sms_twilio_signature_v110($turnUrl,$speech,'profile-phone-carrier-fixture'),vp3_phone_voice_callback_url_v130(),'profile-phone-carrier-fixture',(string)setting('phone_twilio_account_sid'),1,
+    static fn($q,$h,$c,$u,$s,$control)=>ai_generate_chat_response($q,$h,$c,$u,$s,$control));
+pa3_check($answer['accepted']&&count($GLOBALS['pa3ModelCalls'])===1&&$GLOBALS['pa3ModelCalls'][0]['scope']==='profile_agent'&&(int)$GLOBALS['pa3ModelCalls'][0]['control']['profile_agent_id']===7,'exact signed Profile call uses selected Profile context and the shared answer contract');
 $pdo->prepare('UPDATE phone_voice_calls_v130 SET created_at=? WHERE provider_call_sid=?')->execute([gmdate('Y-m-d H:i:s',time()-601),$form['CallSid']]);
 pa3_check(!vp3_phone_voice_current_route_v131($pdo,$form['CallSid'],1800,['conversation_active'])['accepted'],'public call routing expires at ten minutes even when legacy Phone allows a longer call');
 

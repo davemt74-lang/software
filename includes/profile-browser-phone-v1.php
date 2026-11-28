@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/profile-browser-phone-schema-v1.php';
+require_once __DIR__.'/profile-browser-voice-schema-v1.php';
 require_once __DIR__.'/profile-phone-v1.php';
 require_once __DIR__.'/phone-browser-v1.php';
 require_once __DIR__.'/profile-agent-public-service-v110.php';
@@ -107,7 +108,7 @@ function vp3_profile_browser_phone_hold_v1(PDO $pdo,int $owner,int $cid): void
 function vp3_profile_browser_phone_receipt_v1(PDO $pdo,array $call): void
 {
     if((int)($call['receipt_message_id']??0)<1)return;
-    $text=match($call['state']){'prepared'=>'Browser phone call requested.','ringing'=>'Phone call is ringing.','answered'=>'The owner answered the phone call.','completed'=>'Browser phone call ended.','busy'=>'The phone line was busy.','no_answer'=>'The phone call was not answered.','failed'=>'The browser phone call could not connect.','canceled'=>'Browser phone call canceled.','expired'=>'The browser call request expired.',default=>match($call['route_kind']){'agent'=>'Phone call routed to the configured Phone Agent.','voicemail'=>'Phone call routed to voicemail.',default=>'Connecting the browser phone call…'}};
+    $text=match($call['state']){'prepared'=>'Browser phone call requested.','ringing'=>'Phone call is ringing.','answered'=>'The owner answered the phone call.','completed'=>'Browser phone call ended.','busy'=>'The phone line was busy.','no_answer'=>'The phone call was not answered.','failed'=>'The browser phone call could not connect.','canceled'=>'Browser phone call canceled.','expired'=>'The browser call request expired.',default=>match($call['route_kind']){'agent'=>'Phone call routed to this Profile’s Agent.','voicemail'=>'Phone call routed to voicemail.',default=>'Connecting the browser phone call…'}};
     $pdo->prepare("UPDATE profile_agent_messages SET message=? WHERE id=? AND conversation_id=? AND sender_type='receipt'")->execute([$text,(int)$call['receipt_message_id'],(int)$call['conversation_id']]);
 }
 function vp3_profile_browser_phone_settle_v1(PDO $pdo,array $call,string $state,int $duration=0): void
@@ -119,13 +120,20 @@ function vp3_profile_browser_phone_settle_v1(PDO $pdo,array $call,string $state,
     // Parent termination also releases an owner browser leg whose final child
     // callback was lost. Its own duration and voicemail evidence stay intact.
     if(!empty($call['provider_call_sid'])){
+        $pdo->prepare("UPDATE phone_voice_calls_v130 SET state='completed' WHERE provider='twilio' AND provider_call_sid=? AND owner_user_id=? AND agent_id=? AND phone_number_id=? AND state='conversation_active'")
+            ->execute([$call['provider_call_sid'],(int)$call['owner_user_id'],(int)$call['phone_agent_id'],(int)$call['phone_number_id']]);
         $q=$pdo->prepare("SELECT id FROM phone_browser_calls_v1 WHERE owner_user_id=? AND provider_call_sid=? AND direction='inbound' AND state IN ('prepared','dialing','ringing','answered')".vp3_phone_workspace_lock_v1($pdo));$q->execute([(int)$call['owner_user_id'],$call['provider_call_sid']]);
         foreach($q->fetchAll(PDO::FETCH_COLUMN) as $phoneId){
             $pdo->prepare('UPDATE phone_browser_calls_v1 SET state=?,ended_epoch=?,updated_epoch=? WHERE id=?')->execute([$state==='expired'?'failed':$state,intdiv($now,1000),intdiv($now,1000),$phoneId]);
             vp3_operator_voice_close_call_v1($pdo,(int)$phoneId);
         }
     }
-    $call['state']=$state;vp3_profile_browser_phone_receipt_v1($pdo,$call);
+    $call['state']=$state;$call['duration_seconds']=max((int)$call['duration_seconds'],$duration);$call['ended_ms']=$now;vp3_profile_browser_phone_receipt_v1($pdo,$call);
+    vp3_profile_browser_voice_event_v1($pdo,$call,'terminal');
+    if(vp3_profile_browser_voice_ready_v1($pdo)){
+        require_once __DIR__.'/profile-browser-voice-v1.php';
+        vp3_profile_browser_voice_settled_v1($pdo,$call);
+    }
     if(vp3_profile_handoff_schema_ready_pa3($pdo))vp3_profile_handoff_schedule_pa3($pdo,(int)$call['owner_user_id'],(int)$call['conversation_id']);
 }
 
@@ -204,6 +212,7 @@ function vp3_profile_browser_phone_prepare_v1(PDO $pdo,array $ctx,array $input,?
         $pdo->prepare('UPDATE profile_browser_phone_calls_v1 SET receipt_message_id=? WHERE public_id=?')->execute([$mid,$public]);
         $pdo->prepare('UPDATE profile_agent_conversations SET last_message_at=NOW(),updated_at=NOW() WHERE id=? AND owner_user_id=?')->execute([$cid,$owner]);
         vp3_profile_browser_phone_hold_v1($pdo,$owner,$cid);$call=vp3_profile_browser_phone_row_v1($pdo,$public,true);vp3_profile_browser_phone_authority_v1($pdo,$call);
+        vp3_profile_browser_voice_event_v1($pdo,$call,'prepared');
         return vp3_profile_browser_phone_result_v1($call)+vp3_profile_browser_phone_token_v1($call);
     });
 }
@@ -259,11 +268,16 @@ function vp3_profile_browser_phone_voice_v1(PDO $pdo,array $form,string $parent)
         vp3_profile_browser_phone_owner_lock_v1($pdo,(int)$key['owner_user_id']);$call=vp3_profile_browser_phone_row_v1($pdo,$key['public_id'],true);
         if(!hash_equals('client:'.$call['identity'],(string)($form['From']??''))||$call['end_requested_ms']!==null||vp3_profile_browser_phone_now_v1()>(int)$call['created_ms']+600000)return null;
         try{vp3_profile_browser_phone_authority_v1($pdo,$call);}catch(VP3ProfileBrowserPhoneException|VP3ProfileCallException){return null;}
-        if($call['provider_call_sid'])return hash_equals($call['provider_call_sid'],$parent)&&!vp3_profile_browser_phone_terminal_v1($call['state'])?['duplicate'=>$call['response_twiml']]:null;
+        if($call['provider_call_sid']){
+            if(!hash_equals($call['provider_call_sid'],$parent)||vp3_profile_browser_phone_terminal_v1($call['state']))return null;
+            if(($form['CallStatus']??'')==='in-progress')vp3_profile_browser_voice_event_v1($pdo,$call,'connected');
+            return ['duplicate'=>$call['response_twiml']];
+        }
         if($call['state']!=='prepared'||(int)$call['expires_ms']<=vp3_profile_browser_phone_now_v1())return null;
         $q=$pdo->prepare("SELECT id FROM phone_browser_calls_v1 WHERE owner_user_id=? AND state IN ('prepared','dialing','ringing','answered') LIMIT 1");$q->execute([(int)$call['owner_user_id']]);if($q->fetchColumn())return null;
         $now=vp3_profile_browser_phone_now_v1();$pdo->prepare("UPDATE profile_browser_phone_calls_v1 SET state='dialing',provider_call_sid=?,updated_ms=? WHERE public_id=? AND state='prepared' AND provider_call_sid IS NULL")->execute([$parent,$now,$call['public_id']]);
         $pdo->prepare("INSERT INTO phone_voice_calls_v130(provider,provider_call_sid,owner_user_id,phone_number_id,agent_id,caller_e164,called_e164,created_at) VALUES('twilio',?,?,?,?,'',?,?)")->execute([$parent,(int)$call['owner_user_id'],(int)$call['phone_number_id'],(int)$call['phone_agent_id'],$call['phone_e164'],gmdate('Y-m-d H:i:s')]);
+        if(($form['CallStatus']??'')==='in-progress')vp3_profile_browser_voice_event_v1($pdo,vp3_profile_browser_phone_row_v1($pdo,$call['public_id'],true),'connected');
         return $call;
     });}catch(VP3ProfileBrowserPhoneException|VP3ProfileCallException){return vp3_phone_browser_hangup_v1();}
     if(!$admitted)return vp3_phone_browser_hangup_v1();
@@ -280,7 +294,8 @@ function vp3_profile_browser_phone_route_v1(PDO $pdo,string $sid,string $route):
     if(!in_array($route,['owner','agent','voicemail'],true))throw new InvalidArgumentException('Invalid Profile phone route.');
     $call=vp3_profile_browser_phone_find_sid_v1($pdo,$sid);if(!$call||vp3_profile_browser_phone_terminal_v1($call['state']))return;
     $pdo->prepare("UPDATE profile_browser_phone_calls_v1 SET route_kind=?,state=CASE WHEN state='answered' THEN state ELSE ? END,updated_ms=? WHERE public_id=? AND ended_ms IS NULL")->execute([$route,$route==='owner'?'ringing':'dialing',vp3_profile_browser_phone_now_v1(),$call['public_id']]);
-    vp3_profile_browser_phone_receipt_v1($pdo,vp3_profile_browser_phone_row_v1($pdo,$call['public_id']));
+    $fresh=vp3_profile_browser_phone_row_v1($pdo,$call['public_id']);vp3_profile_browser_phone_receipt_v1($pdo,$fresh);
+    if(!vp3_profile_browser_phone_terminal_v1($fresh['state']))vp3_profile_browser_voice_event_v1($pdo,$fresh,match($route){'owner'=>'owner_ringing','agent'=>'agent_routed',default=>'voicemail_routed'});
 }
 /** Child pickup is distinct from the parent call's transport completion. */
 function vp3_profile_browser_phone_sync_v1(PDO $pdo,array $phone,bool $complete,array $evidence=[]): void
@@ -289,17 +304,23 @@ function vp3_profile_browser_phone_sync_v1(PDO $pdo,array $phone,bool $complete,
     $answered=($evidence['answered']??false)===true||$phone['state']==='answered'||($phone['state']==='completed'&&(int)$phone['duration_seconds']>0);
     if($answered)$pdo->prepare("UPDATE profile_browser_phone_calls_v1 SET state=CASE WHEN ended_ms IS NULL THEN 'answered' ELSE state END,route_kind='owner',owner_answered_ms=COALESCE(owner_answered_ms,?),updated_ms=? WHERE public_id=?")->execute([vp3_profile_browser_phone_now_v1(),vp3_profile_browser_phone_now_v1(),$call['public_id']]);
     elseif($phone['state']==='ringing')$pdo->prepare("UPDATE profile_browser_phone_calls_v1 SET state='ringing',updated_ms=? WHERE public_id=? AND state IN ('prepared','dialing','ringing')")->execute([vp3_profile_browser_phone_now_v1(),$call['public_id']]);
-    vp3_profile_browser_phone_receipt_v1($pdo,vp3_profile_browser_phone_row_v1($pdo,$call['public_id']));
+    $fresh=vp3_profile_browser_phone_row_v1($pdo,$call['public_id']);vp3_profile_browser_phone_receipt_v1($pdo,$fresh);
+    if($answered)vp3_profile_browser_voice_event_v1($pdo,$fresh,'owner_answered');
+    elseif($phone['state']==='ringing'&&!vp3_profile_browser_phone_terminal_v1($fresh['state']))vp3_profile_browser_voice_event_v1($pdo,$fresh,'owner_ringing');
 }
 function vp3_profile_browser_phone_parent_status_v1(PDO $pdo,array $form,string $signature): array
 {
     $sid=vp3_phone_browser_verify_v1($form,$signature,vp3_phone_browser_callback_v1('status'));$call=vp3_profile_browser_phone_find_sid_v1($pdo,$sid);if(!$call||($form['AccountSid']??null)!==$call['provider_account_sid'])return ['accepted'=>false];
     $map=['completed'=>'completed','busy'=>'busy','no-answer'=>'no_answer','failed'=>'failed','canceled'=>'canceled'];$status=$form['CallStatus']??'';$duration=$form['CallDuration']??'0';
-    if(!isset($map[$status])||!is_string($duration)||!preg_match('/\A[0-9]{1,6}\z/D',$duration))return ['accepted'=>false];
+    if(($status!=='in-progress'&&!isset($map[$status]))||!is_string($duration)||!preg_match('/\A[0-9]{1,6}\z/D',$duration))return ['accepted'=>false];
     return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$call,$sid,$map,$status,$duration){
         // Historical signed completion remains valid after publication is revoked.
         vp3_profile_browser_phone_owner_lock_v1($pdo,(int)$call['owner_user_id'],false);$fresh=vp3_profile_browser_phone_row_v1($pdo,$call['public_id'],true);
         if(!$fresh||$fresh['provider_call_sid']!==$sid)return ['accepted'=>false];
+        if($status==='in-progress'){
+            if(!vp3_profile_browser_phone_terminal_v1($fresh['state']))vp3_profile_browser_voice_event_v1($pdo,$fresh,'connected');
+            return ['accepted'=>true];
+        }
         vp3_profile_browser_phone_settle_v1($pdo,$fresh,$map[$status],min(86400,(int)$duration));return ['accepted'=>true];
     });
 }

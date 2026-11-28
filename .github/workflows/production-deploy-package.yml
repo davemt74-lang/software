@@ -76,6 +76,12 @@ jobs:
             "phone_agent_activity": "all-view-background-v1",
             "chat_sidebar_unread": "native-receipts-v1",
             "specialist_invitations": "grounded-current-sources-v1",
+            "profile_voice_continuity": "signed-conversation-turns-v1",
+            "profile_voice_reports": "verified-carrier-receipts-v1",
+            "profile_owner_followthrough": "exact-request-targets-reminders-v1",
+            "profile_voice_followthrough_upgrade_note": "docs/PROFILE-VOICE-FOLLOWTHROUGH-DEPLOY.txt",
+            "profile_image_owner_notices": "verified-native-chat-v1",
+            "profile_image_owner_notices_upgrade_note": "docs/PROFILE-IMAGE-OWNER-NOTICES-DEPLOY.txt",
             "phone_canvas_loading": "bounded-read-retry-v1",
             "member_transcriptions": "account-bound-library-v1",
             "admin_shell": "standard-header-v1",
@@ -280,6 +286,19 @@ jobs:
           test -f _deploy/api/profile-phone-browser-v1.php
           test -f _deploy/includes/profile-browser-phone-schema-v1.php
           test -f _deploy/includes/profile-browser-phone-v1.php
+          test -f _deploy/includes/profile-browser-voice-schema-v1.php
+          test -f _deploy/includes/profile-browser-voice-v1.php
+          test -f _deploy/includes/profile-browser-voice-owner-v1.php
+          test -f _deploy/includes/profile-voice-inference-v1.php
+          test -f _deploy/includes/profile-voice-analytics-v1.php
+          test -f _deploy/includes/profile-voice-owner-view-v1.php
+          test -f _deploy/includes/profile-response-followthrough-v1.php
+          test -f _deploy/includes/profile-response-target-analytics-v1.php
+          test -f _deploy/profile-owner-followthrough-v1.js
+          test -f _deploy/profile-owner-followthrough-v1.css
+          test -f _deploy/docs/PROFILE-VOICE-FOLLOWTHROUGH-DEPLOY.txt
+          test -f _deploy/includes/profile-image-owner-notice-v1.php
+          test -f _deploy/docs/PROFILE-IMAGE-OWNER-NOTICES-DEPLOY.txt
           test -f _deploy/includes/profile-response-analytics-v1.php
           test -f _deploy/assets/twilio-voice-2.18.5.min.js
           test -f _deploy/profile-phone-v1.js

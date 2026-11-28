@@ -10,7 +10,8 @@ const files = {
   '/chat.js':read('chat.js'), '/voice.js':read('chat-voice.js'), '/lease.js':read('voice-lease-v122.js'),
   '/doorbell.js':read('profile-visitor-doorbell-pa3.js'), '/chat.css':read('chat.css'), '/doorbell.css':read('profile-visitor-doorbell-pa3.css'),
   '/settings.js':read('chat-settings-v237.js'), '/settings.css':read('chat-settings-v237.css'),
-  '/rail.js':read('chat-rail-controls-v132.js'), '/rail.css':read('chat-rail-controls-v132.css'), '/team.css':read('team-chat-v109.css'), '/knowledge.js':read('profile-owner-knowledge-v1.js')
+  '/rail.js':read('chat-rail-controls-v132.js'), '/rail.css':read('chat-rail-controls-v132.css'), '/team.css':read('team-chat-v109.css'), '/knowledge.js':read('profile-owner-knowledge-v1.js'),
+  '/followthrough.js':read('profile-owner-followthrough-v1.js'), '/followthrough.css':read('profile-owner-followthrough-v1.css')
 };
 const fixtureStyle='html,body{margin:0;height:100%;overflow:hidden}.chat-app{height:100dvh}.chat-sidebar{display:none}.chat-main{height:100dvh;display:flex;flex-direction:column;min-width:0}.chat-topbar-actions{display:flex;padding:10px;flex-shrink:0}.chat-thread{overflow:auto;flex:1;min-height:0;padding:12px}.chat-thread .message{max-width:100%;box-sizing:border-box}.message-body{min-width:0;max-width:100%}#chatComposerShell{flex-shrink:0;padding:8px}#chatForm{display:flex;gap:8px}#chatInput{min-width:0;flex:1}';
 const server=http.createServer((req,res)=>{
@@ -18,7 +19,7 @@ const server=http.createServer((req,res)=>{
  if(files[path]){res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'});res.end(files[path]);return;}
  res.writeHead(200,{'Content-Type':'text/html'});
  res.end(mainChatVoiceMarkup
-   .replace('</head>', ['chat','doorbell','settings','team','rail'].map(name => '<link rel="stylesheet" href="/'+name+'.css">').join('') + '<style>'+fixtureStyle+'</style></head>')
+   .replace('</head>', ['chat','doorbell','settings','team','rail','followthrough'].map(name => '<link rel="stylesheet" href="/'+name+'.css">').join('') + '<style>'+fixtureStyle+'</style></head>')
    .replace('</body>', `
      <script>
        window.STONEFELLOW_CHAT={userId:1,agentId:7,endpoint:'/api/chat-v236.php',csrf:'fixture',initialView:'chat',initialConversationId:42};
@@ -28,7 +29,7 @@ const server=http.createServer((req,res)=>{
      <script src="/chat.js"></script><script src="/settings.js"></script>
      <script data-voice-capture-scope="fixture-user" src="/lease.js"></script><script src="/voice.js"></script>
      <script>window.VP3_PROFILE_DOORBELL_PA3={endpoint:'/api/chat-notifications-brain-v240.php',ownerEndpoint:'/api/profile-agent.php',csrf:'fixture',userId:1};</script>
-     <script src="/knowledge.js"></script><script src="/doorbell.js"></script>
+     <script src="/knowledge.js"></script><script src="/followthrough.js"></script><script src="/doorbell.js"></script>
      <aside id="sfOnlineRailV109" class="sf-online-rail-v109"><div class="sf-online-users-v109"></div></aside>
      <div id="sfTeamChatWindowsV109"></div><script src="/rail.js"></script></body>`));
 });
@@ -66,6 +67,11 @@ async function fixture(viewport={width:1200,height:1000}){
   }else if(input.action==='owner_knowledge_preview'){
    const turn=[...turns.values()].find(turn=>turn.conversation_id===Number(input.conversation_id)&&turn.history.some(row=>row.knowledge_requests?.some(request=>request.id===Number(input.owner_request_id)))),source=turn.history.flatMap(row=>row.knowledge_requests||[]).find(row=>row.id===Number(input.owner_request_id));
    payload.preview={contract:'vp3.profile-knowledge.v1',conversation_id:Number(input.conversation_id),owner_request_id:Number(input.owner_request_id),visitor_message_id:source.visitor_message_id,reply_message_id:source.reply_message_id,source_revision:'a'.repeat(64),question:source.question_excerpt,reply:turn.history.find(row=>row.id===source.reply_message_id).message,title:'Reviewed visitor question',content:'Question and reviewed answer',folders:[{id:5,name:'Customer questions'}],saved:null};
+  }else if(input.action==='owner_response_reminder'){
+   const turn=[...turns.values()].find(t=>t.conversation_id===input.conversation_id),item=turn?.response_followthrough?.items.find(row=>row.request_id===input.owner_request_id);
+   assert.ok(item,'reminder identifies the exact native card question');assert.equal(input.request_revision,item.request_revision);assert.equal(input.followthrough_revision,item.revision);
+   item.revision++;item.remind_at_ms=input.remind_at_ms;item.reminder_due=false;item.reminder_fired=false;item.reminder_delivery_needed=false;
+   Object.assign(payload,{contract:'vp3.profile-response-followthrough.v1',duplicate:false,followthrough:copy(turn.response_followthrough)});
   }else if(input.action==='doorbell_list')Object.assign(payload,{contract,availability,reachable:true,server_now_ms:clock,turns:input.chat_conversation_id>0?[...turns.values()].filter(t=>!['replied','blocked','cancelled'].includes(t.state)||deliveries.has(t.turn_id+':'+input.chat_conversation_id)).map(t=>({...copy(t),server_now_ms:clock,chat_conversation_id:input.chat_conversation_id,chat_agent_id:input.chat_agent_id,chat_message_id:0})):[]});
   else if(input.action==='doorbell_presence'){
    if (Object.hasOwn(input, 'availability') && failAvailability) {
@@ -79,6 +85,7 @@ async function fixture(viewport={width:1200,height:1000}){
   }else if(input.action==='doorbell_delivery'){
    const key=input.turn_id+':'+input.chat_conversation_id;let delivery=deliveries.get(key);
    if(!delivery){delivery={delivery_id:(++nextMessage).toString(16).padStart(32,'0'),chat_message_id:nextMessage};deliveries.set(key,delivery);putMessage(input.chat_conversation_id,nextMessage,'Profile visitor conversation.',{profile_handoff:{contract,turn_id:input.turn_id,revision:input.revision,conversation_id:turns.get(input.turn_id).conversation_id}});}
+   for(const item of turns.get(input.turn_id).response_followthrough?.items||[])item.reminder_delivery_needed=false;
    Object.assign(payload,{contract,...delivery,message_id:delivery.chat_message_id,chat_conversation_id:input.chat_conversation_id,chat_agent_id:input.chat_agent_id,turn:{...copy(turns.get(input.turn_id)),server_now_ms:clock,chat_conversation_id:input.chat_conversation_id,chat_agent_id:input.chat_agent_id,chat_message_id:delivery.chat_message_id}});
   }else if(input.action==='doorbell_ack'){
    const turn=turns.get(input.turn_id);if(turn.state==='awaiting_delivery'){turn.state='awaiting_owner';turn.revision++;turn.acknowledged_at_ms=clock;turn.pickup_deadline_ms=clock+15000;}
@@ -114,6 +121,26 @@ async function fixture(viewport={width:1200,height:1000}){
 }
 try{
  browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
+ {
+  const f=await fixture({width:390,height:900}),timingContract='vp3.profile-response-followthrough.v1';
+  const item={contract:timingContract,request_id:51,conversation_id:1101,visitor_message_id:2101,request_revision:1,revision:1,status:'waiting',target_seconds:3600,
+   waiting_since_ms:f.clock-7200000,due_at_ms:f.clock-3600000,remind_at_ms:null,last_reminded_at_ms:f.clock,overdue:true,reminder_due:false,reminder_fired:true,reminder_delivery_needed:true,editable:true,server_now_ms:f.clock,question_excerpt:'Please ask the owner about delivery.'};
+  f.turns.set(101,ownerCard(101,{state:'owner_requested',responder:'waiting',server_now_ms:f.clock,response_followthrough:{contract:timingContract,ready:true,truncated:false,server_now_ms:f.clock,items:[item]},response:{contract:'vp3.profile-response.v1',mode:'user_responses',ready:true,request:{id:51,conversation_id:1101,visitor_message_id:2101,status:'waiting',reason:'user_responses',receipt_message_id:2102,reply_message_id:0,revision:1}}}));
+  await f.boot();await f.page.locator('.profile-doorbell-reminder-summary').waitFor();
+  check((await f.card(101).locator('.profile-owner-followthrough-target').innerText()).includes('overdue')&&await f.page.locator('.profile-doorbell-reminder-summary button').count()===1,'real Main Chat card shows the frozen overdue target and compact reminder review action');
+  await f.refresh();check(f.calls.filter(call=>call.action==='doorbell_list').at(-1).retained_turn_ids.includes(101),'native poll retains the exact mounted older reminder card for refresh');
+  await f.page.locator('#chatInput').fill('Private reminder test draft');await f.card(101).locator('textarea').fill('Visitor answer draft');
+  await f.card(101).locator('.profile-owner-followthrough summary').click();const input=f.card(101).locator('input[type=datetime-local]');
+  await input.fill(new Date(Date.now()+3600000).toISOString().slice(0,16));await f.card(101).getByRole('button',{name:'Save reminder',exact:true}).click();await f.card(101).getByText(/Reminder saved for/).waitFor();
+  const submitted=f.calls.find(call=>call.action==='owner_response_reminder');check(submitted.owner_request_id===51&&submitted.conversation_id===1101&&submitted.chat_conversation_id===42&&submitted.chat_agent_id===7,'Main Chat reminder mutation carries exact owner request, public conversation, private Chat and Agent');
+  check(await f.page.locator('#chatInput').inputValue()==='Private reminder test draft'&&await f.card(101).locator('textarea').inputValue()==='Visitor answer draft'&&f.deliveries.size===1,'reminder saves preserve both drafts and the existing native delivery');
+  item.reminder_fired=true;item.reminder_delivery_needed=true;item.last_reminded_at_ms=f.clock;await f.refresh();
+  check(f.calls.filter(call=>call.action==='doorbell_delivery').length===2&&f.deliveries.size===1,'new reminder generation refreshes its exact existing native delivery without another Chat message');
+  const denied=f.hold('doorbell_list'),refreshing=f.refresh(),blocked=await denied;await blocked.release({ok:false},403);await refreshing;
+  check(await f.page.locator('.profile-doorbell-reminder-summary').isHidden()&&await f.card(101).locator('.profile-owner-followthrough-question').count()===0,'server authorization loss immediately clears reminder text and controls');await f.refresh();
+  await f.page.evaluate(()=>window.dispatchEvent(new CustomEvent('stonefellow:chat-context-changing')));
+  check(await f.page.locator('.profile-doorbell-reminder-summary').isHidden()&&await f.card(101).locator('.profile-owner-followthrough-question').count()===0,'context invalidation immediately clears reminder summary and question controls');await f.close();
+ }
  {
   const f=await fixture({width:390,height:900}),card=ownerCard(101,{state:'owner_requested',responder:'waiting',server_now_ms:Date.now(),chat:chatChoice({mode:'agent',live_status:'none',live_text_available:false}),
     response:{contract:'vp3.profile-response.v1',mode:'user_responses',ready:true,request:{id:51,conversation_id:1101,visitor_message_id:2101,status:'waiting',reason:'user_responses',receipt_message_id:2102,reply_message_id:0,revision:1}}});

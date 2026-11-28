@@ -5,13 +5,13 @@ import {createRequire} from 'node:module';
 
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const read=name=>fs.readFileSync(new URL('../'+name,import.meta.url),'utf8');
-const files={activity:read('profile-activity-chat.js'),portal:read('profile-agent-portal.js'),knowledge:read('profile-owner-knowledge-v1.js')};
-const css={activity:read('profile-activity-chat.css'),portal:read('profile-agent-portal.css')};
+const files={activity:read('profile-activity-chat.js'),portal:read('profile-agent-portal.js'),knowledge:read('profile-owner-knowledge-v1.js'),followthrough:read('profile-owner-followthrough-v1.js')};
+const css={activity:read('profile-activity-chat.css'),portal:read('profile-agent-portal.css'),followthrough:read('profile-owner-followthrough-v1.css')};
 const portalMarkup=`<main class="profile-agent-app"><nav>${['inbox','visitors','radar','agent','knowledge','profile','analytics'].map(tab=>`<button data-pa-tab="${tab}">${tab}</button>`).join('')}<button id="profileAgentRefresh">Refresh</button></nav><div id="profileAgentNotice"></div><div id="profileAgentServiceStatus"></div><div id="profileAgentMetrics"></div><div id="profileAgentPortal"><section data-pa-view="inbox"><div id="profileAgentAttention"></div><div id="profileAgentConversations"></div><div id="profileAgentThread" class="profile-agent-thread"></div></section><section data-pa-view="visitors"><div id="profileAgentVisitors"></div></section><section data-pa-view="radar"><div id="profileAgentRadar"></div></section><section data-pa-view="agent"><div id="profileAgentSettings"></div></section><section data-pa-view="knowledge"><div id="profileAgentKnowledge"></div></section><section data-pa-view="profile"><div id="profileAgentProfileSettings"></div></section><section data-pa-view="analytics"><div id="profileAgentAnalytics"></div></section></div></main>`;
 const server=http.createServer((req,res)=>{
   const surface=req.url.startsWith('/portal')?'portal':'activity';
   res.writeHead(200,{'Content-Type':'text/html'});
-  res.end(`<!doctype html><meta charset="utf-8"><style>${css[surface]} [data-pa-view]{display:none}[data-pa-view].active{display:block}.profile-agent-app{display:block}.profile-agent-portal{height:auto}.profile-agent-thread{min-height:200px} nav{padding:10px}</style><div class="chat-topbar-actions"><div id="chatProfileMenu"></div><button id="chatNotificationButton">Notifications</button></div>${surface==='portal'?portalMarkup:''}<script>window.__polls=[];window.setInterval=(fn,delay)=>{window.__polls.push({fn,delay});return window.__polls.length};window.clearInterval=()=>{};window.__tick=()=>window.__polls.filter(x=>x.delay===15000).forEach(x=>x.fn());window.STONEFELLOW_AGENT_IDENTITY_V236={profileAgentEndpoint:'/api/profile-agent.php',profileAgentUrl:'/profile-agent.php',csrf:'fixture'};window.PROFILE_AGENT_PORTAL={endpoint:'/api/profile-agent.php',csrf:'fixture'};</script><script>${files.knowledge}</script><script>${files[surface]}</script>`);
+  res.end(`<!doctype html><meta charset="utf-8"><style>${css[surface]} ${css.followthrough} [data-pa-view]{display:none}[data-pa-view].active{display:block}.profile-agent-app{display:block}.profile-agent-portal{height:auto}.profile-agent-thread{min-height:200px} nav{padding:10px}</style><div class="chat-topbar-actions"><div id="chatProfileMenu"></div><button id="chatNotificationButton">Notifications</button></div>${surface==='portal'?portalMarkup:''}<script>window.__polls=[];window.setInterval=(fn,delay)=>{window.__polls.push({fn,delay});return window.__polls.length};window.clearInterval=()=>{};window.__tick=()=>window.__polls.filter(x=>x.delay===15000).forEach(x=>x.fn());window.STONEFELLOW_AGENT_IDENTITY_V236={profileAgentEndpoint:'/api/profile-agent.php',profileAgentUrl:'/profile-agent.php',csrf:'fixture'};window.PROFILE_AGENT_PORTAL={endpoint:'/api/profile-agent.php',csrf:'fixture'};</script><script>${files.knowledge}</script><script>${files.followthrough}</script><script>${files[surface]}</script>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base=`http://127.0.0.1:${server.address().port}`;
@@ -22,7 +22,7 @@ async function fixture(surface){
   const page=await browser.newPage({viewport:{width:1280,height:1000}}),calls=[],holds=[],errors=[],savedReplies=new Map();
   page.on('pageerror',error=>errors.push(error.message));
   const threads=new Map([101,202].map(id=>[id,{conversation:{id,visitor_label:`Visitor ${id}`,status:'open',last_message_at:'2026-10-01 12:00:00'},messages:[{id,conversation_id:id,sender_type:'visitor',message:`Private question from ${id}`}]}]));
-  const profile={username:'owner',bio:'Saved bio',profile_agent_id:7,profile_agent_enabled:1,profile_agent_greeting:'Saved greeting',profile_agent_instructions:'Saved instructions',profile_agent_response_mode:'automated',profile_agent_response_revision:1,profile_agent_response_ready:true,is_public:1};
+  const profile={username:'owner',bio:'Saved bio',profile_agent_id:7,profile_agent_enabled:1,profile_agent_greeting:'Saved greeting',profile_agent_instructions:'Saved instructions',profile_agent_response_mode:'automated',profile_agent_response_revision:1,profile_agent_response_ready:true,profile_agent_response_target_ready:true,profile_agent_response_target_seconds:0,is_public:1};
   const policies={knowledge:{label:'Knowledge',description:'Explicit public material',profile_agent_allowed:false,audience_scope:'private'}};
   const state=()=>({profile:copy(profile),agents:[{id:7,display_name:'Profile helper',is_active:1}],public_agent_status:{reason:'live',agent_name:'Profile helper'},profile_url:'/owner',profile_media:{},policies:copy(policies),analytics:{},notifications:{unread:0},attention:[],activity:[],visits:[],conversations:[...threads.values()].map(t=>({...t.conversation,last_summary:t.messages.at(-1)?.message||''}))});
   await page.route('**/api/profile-agent.php*',async route=>{
@@ -42,8 +42,13 @@ async function fixture(surface){
         const message={id:1000+calls.length,conversation_id:input.conversation_id,sender_type:'owner',message:input.message};
         thread.messages.push(message);thread.conversation.status='owner_joined';savedReplies.set(input.request_id,{input:copy(input),message_id:message.id});
         if(thread.conversation.response?.request){thread.conversation.response.request={...thread.conversation.response.request,status:'answered',reply_message_id:message.id,revision:thread.conversation.response.request.revision+1};const source=thread.conversation.response.request;message.knowledge_requests=[{id:source.id,conversation_id:input.conversation_id,visitor_message_id:source.visitor_message_id,reply_message_id:message.id,revision:source.revision,question_excerpt:thread.messages.find(row=>row.id===source.visitor_message_id).message}];}
+        if(thread.conversation.response_followthrough)thread.conversation.response_followthrough.items=[];
       }
       Object.assign(payload,{conversation_id:input.conversation_id,request_id:input.request_id,message_id:savedReplies.get(input.request_id).message_id,duplicate,state:state(),messages:copy(thread.messages)});
+    }else if(input.action==='owner_response_reminder'){
+      const timing=threads.get(input.conversation_id).conversation.response_followthrough,item=timing.items.find(row=>row.request_id===input.owner_request_id);
+      assert.ok(item);assert.equal(input.request_revision,item.request_revision);assert.equal(input.followthrough_revision,item.revision);assert.equal(input.chat_conversation_id,undefined);
+      item.revision++;item.remind_at_ms=input.remind_at_ms;Object.assign(payload,{contract:'vp3.profile-response-followthrough.v1',duplicate:false,followthrough:copy(timing)});
     }else if(input.action==='conversation_status'){
       threads.get(input.conversation_id).conversation.status=input.status;Object.assign(payload,{conversation_id:input.conversation_id,state:state()});
     }else if(input.action==='save_profile_agent'||input.action==='save_profile'){
@@ -151,18 +156,22 @@ try{
   const f=await fixture('portal'),{page}=f;
   await page.locator('[data-pa-tab="agent"]').click();const greeting=page.locator('#paAgentForm [name="profile_agent_greeting"]');
   const responseMode=page.locator('#paAgentForm [name="profile_agent_response_mode"]');await responseMode.selectOption('user_responses');
+  const responseTarget=page.locator('#paAgentForm [name="profile_agent_response_target_seconds"]');check(await responseTarget.inputValue()==='0','Profile settings initially display optional owner target off');await responseTarget.selectOption('3600');
   await greeting.fill('Unsaved greeting');await greeting.evaluate(node=>{node.focus();node.setSelectionRange(2,7);window.__savedGreeting=node;});
   for(let i=0;i<3;i++){const wait=page.waitForResponse(r=>r.url().includes('action=owner_state'));await page.evaluate(()=>window.__tick());await wait;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));}
   check(await greeting.evaluate(node=>node===window.__savedGreeting&&document.activeElement===node&&node.value==='Unsaved greeting'&&node.selectionStart===2&&node.selectionEnd===7),'portal refresh retains dirty focused settings nodes and cursor');
   await page.locator('[data-pa-tab="inbox"]').click();await page.evaluate(()=>window.__tick());await page.locator('[data-pa-tab="agent"]').click();
   check(await greeting.inputValue()==='Unsaved greeting','portal refresh preserves settings drafts after focus moves away');
   check(await responseMode.inputValue()==='user_responses','portal refresh preserves an unsaved response-mode choice');
+  check(await responseTarget.inputValue()==='3600','portal refresh preserves an unsaved response target');
   const save=f.hold('save_profile_agent');await page.locator('#paAgentForm button[type="submit"]').click();const saving=await save;
   check(f.calls.filter(x=>x.action==='save_profile_agent').length===1,'retained settings form has exactly one submit listener after repeated refreshes');
   check(saving.input.profile_agent_response_mode==='user_responses'&&saving.input.profile_agent_response_revision===1,'response mode saves with the exact displayed configuration revision');
-  await greeting.fill('New edits made while saving');await responseMode.selectOption('automated');await saving.release();
+  check(saving.input.profile_agent_response_target_seconds===3600,'Profile target shares the exact response-settings revision');
+  await greeting.fill('New edits made while saving');await responseMode.selectOption('automated');await responseTarget.selectOption('14400');await saving.release();
   check(await greeting.inputValue()==='New edits made while saving','settings save acknowledgment cannot erase newer edits');
   check(await responseMode.inputValue()==='automated','response mode edited during a save remains the current draft');
+  check(await responseTarget.inputValue()==='14400','target edited during a save remains the current unsent draft');
   check(await page.locator('#paAgentForm [name="profile_agent_response_revision"]').inputValue()==='2','confirmed save advances the revision without replacing newer settings edits');
   await page.locator('[data-pa-tab="profile"]').click();const bio=page.locator('#paProfileForm [name="bio"]');await bio.fill('Unsaved public bio');
   await page.locator('[data-profile-media-form="cover"] input[type="file"]').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:Buffer.from('local-fixture')});
@@ -187,15 +196,19 @@ try{
     const f=await fixture('portal'),{page}=f,thread=f.threads.get(101);
     f.profile.profile_agent_response_mode='user_responses';
     thread.conversation.response={contract:'vp3.profile-response.v1',mode:'user_responses',ready:true,request:{id:51,conversation_id:101,visitor_message_id:101,status:'waiting',reason:'user_responses',receipt_message_id:201,reply_message_id:0,revision:1}};
+    const timingContract='vp3.profile-response-followthrough.v1',now=Date.now();thread.conversation.response_followthrough={contract:timingContract,ready:true,truncated:false,server_now_ms:now,items:[{contract:timingContract,request_id:51,conversation_id:101,visitor_message_id:101,request_revision:1,revision:1,status:'waiting',target_seconds:3600,waiting_since_ms:now,due_at_ms:now+3600000,remind_at_ms:now+3600000,last_reminded_at_ms:null,overdue:false,reminder_due:false,reminder_fired:false,reminder_delivery_needed:false,editable:true,server_now_ms:now,question_excerpt:'Private question from 101'}]};
     thread.messages.push({id:201,conversation_id:101,sender_type:'system',message:'Submitted to Dave. Waiting for a response.'});
     await page.locator('#profileAgentRefresh').click();await page.locator('[data-open-conversation="101"] [data-response-waiting]').waitFor();
     await f.open(101);await f.ready(101);
     check((await page.locator('[data-thread-response]').innerText()).startsWith('Awaiting your response')&&await page.locator('[data-thread-status="open"]').isDisabled(),'Inbox identifies the durable owner request and disables automatic delegation in User responses');
     check(await page.locator('.profile-agent-message.system small').textContent()==='Status'&&await page.locator('[data-thread-status="owner_joined"]').isEnabled(),'submission receipt is not an Agent answer and owner takeover remains available');
+    await page.locator('.profile-owner-followthrough summary').click();await page.locator('.profile-owner-followthrough input[type=datetime-local]').fill(new Date(Date.now()+7200000).toISOString().slice(0,16));await page.getByRole('button',{name:'Save reminder',exact:true}).click();await page.getByText(/Reminder saved for/).waitFor();
+    check(f.calls.find(call=>call.action==='owner_response_reminder')?.owner_request_id===51&&thread.conversation.response_followthrough.items[0].target_seconds===3600,'Profile Inbox saves the exact question reminder while preserving its frozen target');
     await f.input.fill('Answer to your submitted question');await page.locator('#paReplyForm button[type="submit"]').click();
     await page.getByText('Answer to your submitted question',{exact:false}).last().waitFor();
     await page.waitForFunction(()=>document.querySelector('[data-thread-response]')?.hidden===true);
     check(thread.conversation.response.request.status==='answered'&&f.calls.filter(call=>call.action==='owner_reply').length===1,'one verified owner reply settles the displayed waiting request');
+    check(await page.locator('.profile-owner-followthrough-question').count()===0,'settled Profile Inbox question removes its reminder controls');
     await page.locator('[data-profile-knowledge-open]').click();await page.locator('[data-profile-knowledge-form]').waitFor();
     check(f.calls.find(call=>call.action==='owner_knowledge_preview')?.owner_request_id==='51'&&await page.locator('[name="approve_profile_use"]').count()===0&&await page.getByRole('link',{name:'Open Knowledge Access (new tab)',exact:true}).getAttribute('href')===base+'/profile-agent.php?tab=knowledge','Inbox offers reviewed Knowledge saving for the exact answered request and links to existing Knowledge Access');
     check(await page.locator('[name="folder_id"] option').allTextContents().then(names=>names.includes('Customer questions')&&names.includes('Unfiled')),'Inbox Knowledge editor uses the owner’s existing folders');

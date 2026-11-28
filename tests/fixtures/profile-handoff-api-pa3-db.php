@@ -19,6 +19,9 @@ if(($argv[1]??'')==='init'){
     foreach(['profile_agent_knowledge_saves_v1','shared_knowledge_index','artist_transcript_folders_v177'] as $table)
         if(table_exists($table))$pdo->exec('DELETE FROM '.$table);
     pa3_reset();
+    require_once dirname(__DIR__,2).'/includes/profile-attention-pa4b.php';
+    if(!column_exists('notifications','read_at'))$pdo->exec('ALTER TABLE notifications ADD COLUMN read_at DATETIME NULL');
+    vp3_profile_attention_ensure_schema_pa4b($pdo);
     // The owner inbox reply returns the real dashboard aggregate as well as its
     // receipt. Extend this HTTP fixture's agent rows for that existing read.
     foreach([

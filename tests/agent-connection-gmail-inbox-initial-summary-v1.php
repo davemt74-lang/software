@@ -11,6 +11,7 @@ require_once __DIR__.'/../includes/user-llm-v1.php';
 // cURL handle is simulated, so the dispatch guard runs on the real call path.
 $source = file_get_contents(__DIR__.'/../includes/ai-settings.php');
 $source=str_replace("require_once __DIR__.'/agent-gmail-document-input-v1.php';",'require_once '.var_export(dirname(__DIR__).'/includes/agent-gmail-document-input-v1.php',true).';',$source);
+$source=str_replace("require_once __DIR__.'/profile-agent-answer-v1.php';",'require_once '.var_export(dirname(__DIR__).'/includes/profile-agent-answer-v1.php',true).';',$source);
 $start = strpos($source, 'function ai_context_prompt(');
 $end = strpos($source, 'function ai_curl_json(', $start);
 eval(str_replace("require_once __DIR__.'/agent-tool-json-v1.php';", '', substr($source,$start,$end-$start)));
@@ -35,12 +36,14 @@ function curl_exec(object $handle): string
 {
     $payload = json_decode($handle->options[CURLOPT_POSTFIELDS],true,16,JSON_THROW_ON_ERROR);
     $attempt = \db()->query('SELECT credential_source,provider FROM ai_execution_ledger WHERE service_status=\'pending\'')->fetch();
-    $GLOBALS['gmailSummaryDispatch'][] = ['payload'=>$payload,'funding'=>$attempt['credential_source'],'provider'=>$attempt['provider']];
+    $GLOBALS['gmailSummaryDispatch'][] = ['payload'=>$payload,'funding'=>$attempt['credential_source'],'provider'=>$attempt['provider'],
+        'timeout_ms'=>$handle->options[CURLOPT_TIMEOUT_MS]??null,'connect_timeout_ms'=>$handle->options[CURLOPT_CONNECTTIMEOUT_MS]??null];
     $scenario = $GLOBALS['gmailSummaryScenario'] ?? 'valid';
     if ($scenario === 'rejected') { $handle->status=429; return '{}'; }
     if ($scenario === 'unknown') { $handle->status=503; return '{}'; }
     $answer = match ($scenario) {
         'phone'=>'Open the + menu in Chat and tap Camera.',
+        'profile_voice'=>'{"disposition":"answered","answer":"The show begins at seven."}',
         'invalid'=>'{"topics":[{"theme":"billing","refs":[99]}]}',
         'reply'=>'{"body":"Thanks for the update."}',
         'compose'=>'{"subject":"A new email","body":"The owner-approved draft text."}',
