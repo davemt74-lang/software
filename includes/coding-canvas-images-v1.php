@@ -195,8 +195,10 @@ function vp3_coding_canvas_images_generate_v1(PDO $pdo,array $user,int $agent,in
         $known=$pdo->prepare('SELECT 1 FROM vp3_coding_canvas_image_requests_v1 WHERE request_key=? AND owner_user_id=?');
         $known->execute([$key,(int)$user['id']]);if($known->fetchColumn())throw $error;
         // A second click/reload with the same prompt recovers this Canvas's existing active job.
+        // Existing Image Specialist tables may use the server default collation.
+        $generationJoin=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'BINARY g.generation_id=BINARY b.generation_id':'g.generation_id=b.generation_id';
         $q=$pdo->prepare("SELECT b.generation_id FROM vp3_coding_canvas_image_requests_v1 b
-            JOIN agent_image_generations_v1 g ON g.generation_id=b.generation_id AND g.owner_user_id=b.owner_user_id
+            JOIN agent_image_generations_v1 g ON $generationJoin AND g.owner_user_id=b.owner_user_id
             JOIN agent_workflow_runs r ON r.id=g.run_id AND r.owner_user_id=b.owner_user_id
             WHERE b.owner_user_id=? AND b.canvas_id=? AND b.revision=? AND b.grant_generation=? AND b.plan_hash=?
                 AND r.status IN ('approved','queued','executing') ORDER BY b.created_at DESC LIMIT 1");
