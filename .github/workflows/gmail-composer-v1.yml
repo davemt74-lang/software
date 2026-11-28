@@ -44,6 +44,11 @@ on:
       - 'includes/ai-settings.php'
       - 'includes/agent-tool-json-v1.php'
       - 'includes/agent-initiative-model-v1.php'
+      - 'includes/agent-initiative-v1.php'
+      - 'includes/agent-initiative-tools-v1.php'
+      - 'includes/agent-initiative-curiosity-analysis-v1.php'
+      - 'includes/agent-initiative-brainstorm-specialist-v1.php'
+      - 'includes/agent-initiative-opportunity-sources-v1.php'
       - 'includes/agent-brain-soul-v1.php'
       - 'tests/agent-brain-soul-v1.php'
       - 'tests/*gmail*'
@@ -101,6 +106,11 @@ on:
       - 'includes/ai-settings.php'
       - 'includes/agent-tool-json-v1.php'
       - 'includes/agent-initiative-model-v1.php'
+      - 'includes/agent-initiative-v1.php'
+      - 'includes/agent-initiative-tools-v1.php'
+      - 'includes/agent-initiative-curiosity-analysis-v1.php'
+      - 'includes/agent-initiative-brainstorm-specialist-v1.php'
+      - 'includes/agent-initiative-opportunity-sources-v1.php'
       - 'includes/agent-brain-soul-v1.php'
       - 'tests/agent-brain-soul-v1.php'
       - 'tests/*gmail*'
@@ -189,6 +199,7 @@ jobs:
           php tests/gmail-email-capture-v1.php
           php tests/gmail-email-capture-history-v1.php
           php tests/gmail-email-capture-provider-v1.php
+          php tests/agent-curiosity-email-captures-v1.php
           for file in includes/gmail-email-capture*.php api/gmail-email-capture-v1.php; do php -l "$file"; done
       - name: Private Phone Agent enrollment, native sources, receipts and background push
         run: |

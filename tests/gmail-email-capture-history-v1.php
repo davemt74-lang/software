@@ -155,4 +155,18 @@ $count=$historyModels;gc_reject(static fn()=>gh_history(),'history does not sile
 gh_check($historyModels===$count,'missing history storage cannot cause inference');
 gmail_email_capture_install_v1($pdo);gmail_email_capture_install_v1($pdo);
 gh_check(gmail_email_capture_ready_v1($pdo)&&count(gh_history()['items'])===10,'explicit idempotent upgrade restores history while retaining previous analyses');
+$models=$historyModels;$opened=gmail_email_capture_reopen_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$old,gc_current(),'gc_http');
+gh_check($opened['capture']['id']===$old&&$opened['capture']['result']===$restored['result']&&$opened['message']['body']===$GLOBALS['gcText']&&$historyModels===$models,
+    'an explicit saved-source link reopens the original email and exact paid result without another model');
+$fresh=gmail_email_capture_source_open_v1(pec_user_v1(),$opened['message']['capture_source']);
+gh_check($fresh['message']==='capture_one'&&$fresh['revision']===$GLOBALS['gcSource']['revision']&&$fresh['expires']>time(),
+    'reopen issues a fresh bounded source only after native content and grant checks');
+gc_reject(static fn()=>gmail_email_capture_reopen_v1($pdo,pec_user_v1(),$other,13,$old,static fn()=>true,'gc_http'),'a saved source link cannot move to another Agent',[404]);
+gc_reject(static fn()=>gmail_email_capture_reopen_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],12,$old,static fn()=>true,'gc_http'),'a saved source link cannot move to another Chat',[404]);
+$GLOBALS['pecMessages']['capture_one']['payload']['body']['data']=rtrim(strtr(base64_encode('Changed original source'),'+/','-_'),'=');
+gc_reject(static fn()=>gmail_email_capture_reopen_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$old,gc_current(),'gc_http'),'source links do not present a historical interpretation as a changed current email',[409]);
+$GLOBALS['pecMessages']['capture_one']=$raw;
+$pdo->exec('UPDATE agent_connections_v1 SET read_enabled=0 WHERE id=7');
+gc_reject(static fn()=>gmail_email_capture_reopen_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$old,gc_current(),'gc_http'),'source-link reopening respects revoked Gmail authority');
+$pdo->exec('UPDATE agent_connections_v1 SET read_enabled=1 WHERE id=7');
 echo 'GMAIL_EMAIL_CAPTURE_HISTORY=PASS ('.$historyChecks.' assertions, native MySQL)'.PHP_EOL;

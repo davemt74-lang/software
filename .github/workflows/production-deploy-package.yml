@@ -115,6 +115,7 @@ jobs:
             "gmail_email_capture": "owner-selected-regions-v1",
             "gmail_capture_history": "source-bound-recovery-v1",
             "gmail_capture_action_menu": "context-aware-local-v1",
+            "gmail_capture_specialists": "existing-loop-v1",
             "profile_webmcp_owner_health": "private-owner-v201",
             "profile_webmcp_public_discovery": "links-media-state-agent-v110",
             "profile_webmcp_public_discovery_upgrade_note": "docs/PROFILE-WEBMCP-DISCOVERY-DEPLOY.txt",
@@ -149,6 +150,7 @@ jobs:
           test -f _deploy/includes/gmail-email-capture-input-v1.php
           test -f _deploy/includes/gmail-email-capture-schema-v1.php
           test -f _deploy/includes/gmail-email-capture-history-v1.php
+          test -f _deploy/includes/agent-gmail-capture-findings-v1.php
           test -f _deploy/docs/GMAIL-EMAIL-CAPTURE-DEPLOY.txt
           test -f _deploy/includes/agent-curiosity-email-activity-v1.php
           test -f _deploy/includes/agent-curiosity-screen-v1.php

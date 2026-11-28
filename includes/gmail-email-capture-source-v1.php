@@ -43,21 +43,25 @@ function gmail_email_capture_source_open_v1(array $user,string $token): array
     return $s;
 }
 
-/** Only the native Gmail message endpoint is read, never a URL in the email. */
-function gmail_email_capture_read_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,Closure $current,?callable $http=null): array
+/** Recheck native authority without fetching a message or renewing a stored permission. */
+function gmail_email_capture_current_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,Closure $current): void
 {
-    $check=static function()use($pdo,$user,$principal,$chat,$source,$current):void{
-        if ($current()===false) throw new DomainException('Private email access changed.',403);
-        agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
-        $c=agent_connections_require_grant_v1($pdo,(int)$user['id'],$source['connection'],'read',$source['grant']);
-        if ($c['client_fingerprint']!==$source['fingerprint']||$c['account_email']!==$source['account']||!agent_connection_gmail_ready_v1()) {
-            throw new DomainException('The connected Gmail account changed. Reopen the email.',409);
-        }
-    };
+    if ($current()===false) throw new DomainException('Private email access changed.',403);
+    agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
+    $c=agent_connections_require_grant_v1($pdo,(int)$user['id'],$source['connection'],'read',$source['grant']);
+    if ($c['client_fingerprint']!==$source['fingerprint']||$c['account_email']!==$source['account']||!agent_connection_gmail_ready_v1()) {
+        throw new DomainException('The connected Gmail account changed. Reopen the email.',409);
+    }
+}
+
+/** Only the native Gmail message endpoint is read, never a URL in the email. */
+function gmail_email_capture_read_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,Closure $current,?callable $http=null,bool $withDisplay=false): array
+{
+    $check=static fn()=>gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current);
     $check();
     $access=agent_connections_access_v1((int)$user['id'],$source['connection'],'read',$http,$source['grant']);
     $raw=agent_connection_gmail_get_v1($access['access_token'],$source['message'],true,$http);
-    $mail=agent_connection_gmail_read_message_v1($raw);
+    $mail=agent_connection_gmail_read_message_v1($raw,$withDisplay);
     $check();
     if ($mail['thread_id']!==$source['thread']||array_intersect(['SPAM','TRASH','DRAFT'],$mail['labels'])
         ||!hash_equals($source['revision'],gmail_email_capture_mail_hash_v1($mail))) throw new DomainException('The original email changed. Reopen it before using this selection.',409);
@@ -66,3 +70,19 @@ function gmail_email_capture_read_v1(PDO $pdo,array $user,array $principal,int $
 
 function gmail_email_capture_source_hash_v1(array $source,int $agent,int $chat): string
 {unset($source['expires']);return gmail_email_capture_hash_v1([$agent,$chat,$source]);}
+
+/** Stored provenance is historical context, not a durable grant or proof of current message content. */
+function gmail_email_capture_origin_v1(PDO $pdo,array $user,array $principal,int $chat,array $row): ?array
+{
+    if(($row['state']??null)!=='ready'||(int)($row['owner_user_id']??0)!==(int)$user['id']
+        ||(int)($row['agent_id']??-1)!==(int)($principal['agent_id']??0)||(int)($row['conversation_id']??0)!==$chat)return null;
+    $saved=json_decode(ai_decrypt_secret((string)$row['capture_enc']),true,16,JSON_THROW_ON_ERROR);
+    if(!is_array($saved)||!is_array($saved['source']??null)||!in_array($saved['mode']??null,['text','photo'],true)
+        ||!is_string($saved['selected_text']??null))return null;
+    $source=$saved['source']+['expires'=>time()+900];
+    // Reuse strict source validation only for the authenticated stored row. Live grant checks remain mandatory.
+    $source=gmail_email_capture_source_open_v1($user,bin2hex(ai_encrypt_secret(json_encode($source,JSON_THROW_ON_ERROR))));
+    if(!hash_equals((string)$row['source_hash'],gmail_email_capture_source_hash_v1($source,(int)($principal['agent_id']??0),$chat)))return null;
+    gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,static fn():bool=>true);
+    return ['source'=>$source,'mode'=>$saved['mode'],'subject'=>is_string($saved['subject']??null)?$saved['subject']:''];
+}

@@ -472,9 +472,54 @@
       for(const el of [choose,actions,recent,status,overlay,box,menu,dialog])el.remove();selection=photo='';analysis=analysisRequest=null;currentActions=[];historyCursor=null;views.delete(entry);
     }
     sourceDialog?.addEventListener('close',destroy,{signal:life.signal});
-    const entry={root,destroy,current};views.add(entry);refreshControls();return entry;
+    const entry={root,destroy,current,openSaved:value=>{
+      if(!current()||busy||value?.state!=='ready'||typeof value.selected_text!=='string')return false;
+      changed();selection=bounded(value.selected_text||'',6000);selected.value=selection;photo='';region=null;box.hidden=true;image.hidden=true;image.removeAttribute('src');
+      showAnalysis(value);say('Saved analysis reopened.');openPreview();return true;
+    }};views.add(entry);refreshControls();return entry;
+  }
+  async function openSavedCapture(captureId,event) {
+    if(event&&!event.isTrusted)return false;
+    const captured=scope();if(!captured||!/^[a-f0-9]{32}$/.test(captureId))return false;
+    let endpoint;try{endpoint=new URL(window.VP3_CHAT_EMAIL_V1.captureEndpoint,location.href);if(endpoint.origin!==location.origin||endpoint.username||endpoint.password)return false;}catch{return false;}
+    const key=signature(captured),dialog=node('dialog','','vp3-email-capture-source-dialog'),header=node('header'),host=node('div'),status=node('p','Opening the original email…');
+    dialog.setAttribute('aria-label','Saved email capture');status.setAttribute('role','status');
+    const close=node('button','Close email');close.type='button';header.append(node('h2','Saved email capture'),close);dialog.append(header,status,host);
+    const abort=new AbortController();let disposed=false,opened=false;
+    const current=()=>!disposed&&dialog.isConnected&&dialog.open&&signature(scope())===key;
+    const destroy=()=>{if(disposed)return;disposed=true;abort.abort();host.replaceChildren();dialog.close();dialog.remove();views.delete(entry);};
+    const entry={root:dialog,current,destroy};
+    close.addEventListener('click',event=>{if(event.isTrusted)destroy();});dialog.addEventListener('cancel',event=>{event.preventDefault();destroy();});
+    document.body.append(dialog);dialog.showModal();views.add(entry);
+    const timer=setTimeout(()=>abort.abort(),25000);
+    try{
+      const response=await fetch(endpoint.href,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({...captured,action:'reopen',capture_id:captureId})});
+      const data=await response.json();if(!current()){destroy();return false;}
+      if(!response.ok||data?.ok!==true)throw Error(data?.error||'This saved email analysis is unavailable.');
+      if(data.capture?.id!==captureId||data.capture.state!=='ready'||typeof data.message?.capture_source!=='string'
+        ||typeof data.message?.body!=='string'||data.message.body.length>16000)throw Error('The saved email source could not be verified.');
+      const mounted=window.VP3GmailEmailDisplayV1?.mount(host,data.message,{isCurrent:current,onCaptureMount:capture=>{
+        if(opened||!current())return;opened=true;
+        try{if(!capture.openSaved(data.capture))throw Error('The saved email analysis could not be reopened.');}
+        catch(error){capture.destroy();host.replaceChildren();status.textContent=error.message;}
+      }});
+      if(!mounted)throw Error('The email reader is unavailable. Refresh Chat and try again.');
+      status.textContent='Original email and its saved analysis. No new analysis was started.';
+    }catch(error){if(!disposed){if(!current())destroy();else{host.replaceChildren();status.textContent=error.name==='AbortError'?'The email source check timed out. Try reopening the original email.':error.message;}}}
+    finally{clearTimeout(timer);}
+    return true;
   }
   new MutationObserver(()=>{for(const view of views)if(!view.current())view.destroy();}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','open','data-view']});
   for(const name of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','pagehide'])window.addEventListener(name,()=>{for(const view of views)view.destroy();});
-  window.VP3GmailEmailCaptureV1=Object.freeze({mount});
+  window.VP3GmailEmailCaptureV1=Object.freeze({mount,openSavedCapture});
+  const requested=new URL(location.href).searchParams.get('email_capture');
+  if(/^[a-f0-9]{32}$/.test(requested||'')){
+    let tries=0;const timer=setInterval(()=>{
+      const live=scope(),params=new URL(location.href).searchParams;
+      if(params.get('email_capture')!==requested){clearInterval(timer);return;}
+      if(live&&Number(params.get('conversation_id'))===live.conversation_id&&Number(params.get('agent')==='system'?0:params.get('agent'))===live.agent_id){clearInterval(timer);void openSavedCapture(requested);}
+      else if(++tries>=60)clearInterval(timer);
+    },500);
+  }
 })();

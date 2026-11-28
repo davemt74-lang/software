@@ -48,6 +48,9 @@ function gmail_email_capture_get_v1($pdo,$user,$principal,$chat,$source,$id,$cur
 function gmail_email_capture_history_v1($pdo,$user,$principal,$chat,$source,$cursor,$current):array{
  $current();header('X-Fixture-Capture: history');return ['items'=>[],'next_cursor'=>null,'actions'=>[]];
 }
+function gmail_email_capture_reopen_v1($pdo,$user,$principal,$chat,$id,$current):array{
+ $current();header('X-Fixture-Capture: reopen');return ['message'=>['subject'=>'Original email','body'=>'Current source','capture_source'=>'opaque'],'capture'=>['id'=>$id,'state'=>'ready']];
+}
 function gmail_email_capture_finding_v1($pdo,$user,$principal,$chat,$source,$action,$input,$current):array{
  $current();header('X-Fixture-Capture: '.$action);return ['kind'=>$action,'message'=>'Finding saved'];
 }
@@ -98,6 +101,17 @@ function gmail_email_capture_save_v1($pdo,$user,$principal,$chat,$source,$action
     await expect(body,{'X-Fixture-Revoked':'1'},403,action+' rechecks the live private Chat');
     await expect(body,{'X-Fixture-Phone':'1'},403,action+' remains unavailable to paired Phone authority');
   }
+  const reopen={owner_key:'1',agent_id:7,conversation_id:11,csrf_token:input.csrf_token,action:'reopen',capture_id:id};
+  ({r,data}=await post(reopen));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'reopen');assert.equal(data.capture.id,id);n++;
+  await expect({...reopen,source_ref:token},{},422,'reopen uses only its exact stored source');
+  await expect({...reopen,capture_id:[]},{},422,'reopen refuses non-string capture IDs');
+  await expect({...reopen,capture_id:'not-a-capture'},{},422,'reopen refuses malformed capture IDs');
+  await expect({...reopen,csrf_token:'bad'},{},419,'reopen requires CSRF');
+  await expect({...reopen,agent_id:8},{},403,'reopen cannot cross Agents');
+  await expect({...reopen,conversation_id:12},{},403,'reopen cannot cross Chats');
+  await expect(reopen,{'X-Fixture-Phone':'1'},403,'reopen is not paired Phone authority');
+  await expect(reopen,{'X-Fixture-Participant':'1'},403,'reopen is not participant authority');
+  await expect(reopen,{'X-Fixture-Revoked':'1'},403,'reopen rechecks current access');
   const system={...input,agent_id:0,conversation_id:14};({r}=await post(system));assert.equal(r.status,200);n++;
   console.log(`GMAIL_EMAIL_CAPTURE_HTTP=PASS (${n} cases)`);
 }catch(error){console.error(logs.slice(-3000));throw error;}

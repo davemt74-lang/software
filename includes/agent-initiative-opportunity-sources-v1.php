@@ -31,19 +31,21 @@ function vp3_initiative_opportunity_selected_v1(?array $refs,string $prefix,stri
 }
 
 /** Historical participant/shared turns are context, never the owner's interests. */
-function vp3_initiative_opportunity_private_message_v1(mixed $raw): bool
+function vp3_initiative_opportunity_private_message_v1(mixed $raw,bool $ownerTurn=true): bool
 {
     if($raw===null||$raw==='')return true;
     if(!is_string($raw))return false;
     try{$context=json_decode($raw,true,24,JSON_THROW_ON_ERROR);}catch(JsonException){return false;}
     if(!is_array($context))return false;
     foreach(['participant_tasks_v1','participant_context','participant_scope','participant_id','voice_speaker','shared_context',
-        'shared_chat','shared','shared_with','speaker_context','skip_brain_archive'] as $key){
+        'shared_chat','shared','shared_with','speaker_context'] as $key){
         if(!empty($context[$key]))return false;
     }
+    // An assistant report excludes itself from recall, not the preceding genuine owner turn.
+    if($ownerTurn&&!empty($context['skip_brain_archive']))return false;
     if(in_array($context['source']??null,['participant','participant_chat','shared_chat','team_chat','human_chat'],true))return false;
     if(is_array($context['agent_context']??null)
-        &&!vp3_initiative_opportunity_private_message_v1(json_encode($context['agent_context'],JSON_THROW_ON_ERROR)))return false;
+        &&!vp3_initiative_opportunity_private_message_v1(json_encode($context['agent_context'],JSON_THROW_ON_ERROR),$ownerTurn))return false;
     return true;
 }
 
@@ -71,7 +73,7 @@ function vp3_initiative_opportunity_chat_v1(PDO $pdo,array $user,array $principa
         $messages->execute([$cid,$owner]);$snippets=[];$revision=[];
         foreach($messages->fetchAll(PDO::FETCH_ASSOC) as $row){
             if(!vp3_initiative_opportunity_private_message_v1($row['context_json'])
-                ||!vp3_initiative_opportunity_private_message_v1($row['next_context']))continue;
+                ||!vp3_initiative_opportunity_private_message_v1($row['next_context'],false))continue;
             $text=vp3_initiative_opportunity_text_v1($row['message'],500);
             if($text==='')continue;
             $snippets[]=$text;
