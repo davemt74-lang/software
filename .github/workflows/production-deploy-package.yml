@@ -110,6 +110,7 @@ jobs:
             "gmail_attachment_understanding": "owner-reviewed-documents-v1",
             "gmail_email_capture": "owner-selected-regions-v1",
             "gmail_capture_history": "source-bound-recovery-v1",
+            "gmail_capture_action_menu": "context-aware-local-v1",
             "repository": "${GITHUB_REPOSITORY}",
             "workflow_run_id": "${GITHUB_RUN_ID}",
             "tracky_agent_eyes_section": "1G5",

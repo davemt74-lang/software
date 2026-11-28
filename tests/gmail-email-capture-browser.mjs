@@ -123,7 +123,12 @@ try{
   });
   await check('right-click and keyboard actions use selected text',async()=>{
     await page.frameLocator('iframe').locator('#product').evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(range);});
-    await page.frameLocator('iframe').locator('#product').click({button:'right'});await page.getByRole('menu').waitFor();await page.keyboard.press('End');assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Search Amazon');await page.keyboard.press('Escape');assert.equal(await page.getByRole('menu').count(),0);
+    await page.frameLocator('iframe').locator('#product').click({button:'right'});const menu=page.getByRole('menu');await menu.waitFor();
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.emailCaptureAction),'research');
+    await page.keyboard.press('End');assert.equal(await page.evaluate(()=>document.activeElement.dataset.emailCaptureAction),await menu.getByRole('menuitem').last().getAttribute('data-email-capture-action'));
+    await page.keyboard.press('Home');assert.equal(await page.evaluate(()=>document.activeElement.dataset.emailCaptureAction),'research');
+    await page.keyboard.press('ArrowDown');assert.equal(await page.evaluate(()=>document.activeElement.dataset.emailCaptureAction),'amazon');
+    await page.keyboard.press('Escape');assert.equal(await page.getByRole('menu').count(),0);
   });
   await check('research preserves an existing draft and stages only the reviewed search phrase',async()=>{
     await page.getByRole('button',{name:'Email actions',exact:true}).click();await page.getByRole('button',{name:'Research product in Chat',exact:true}).click();
@@ -252,5 +257,65 @@ try{
     await lateHistory.page.evaluate(()=>{dispatchEvent(new Event('stonefellow:chat-context-changing'));window.releaseHistory=true;});await lateHistory.page.waitForTimeout(50);assert.equal(await lateHistory.page.locator('.vp3-email-capture-dialog,.vp3-email-capture-history').count(),0);assert.equal(lateHistory.requests.filter(r=>r.action==='analyze').length,0);
   });
   assert.deepEqual(lateHistory.errors,[]);await lateHistory.page.close();
+  const contextual=await setup(),cp=contextual.page;
+  const suggestionIds=()=>cp.locator('.vp3-email-capture-dialog [data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));
+  async function selectText(value){await cp.getByLabel('Selected email text',{exact:true}).fill(value);}
+  await check('date selection prioritizes calendar and reminder without dispatching analysis or saves',async()=>{
+    await dragRegion(cp);const menu=cp.getByRole('menu');
+    assert.deepEqual(await menu.locator('[data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction)),['calendar','reminder','text']);
+    assert.equal(await menu.getByRole('menuitem').count(),10);assert.equal(contextual.requests.length,0);assert.equal(await cp.evaluate(()=>pickers.length+popups.length),0);
+    if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-desktop.png',fullPage:true});
+    await menu.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();assert.equal(contextual.saves.size,0);assert.equal(await cp.getByLabel('Date',{exact:true}).inputValue(),'');
+  });
+  await check('typed product selection immediately promotes research and Amazon while preserving every action once',async()=>{
+    await selectText('Example Camera X2');assert.deepEqual(await suggestionIds(),['research','amazon','text']);
+    const all=await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));assert.equal(all.length,10);assert.equal(new Set(all).size,10);
+    assert.equal(contextual.requests.length,0);assert.equal(await cp.getByRole('button',{name:'Search Amazon',exact:true}).count(),1);
+  });
+  await check('a requested follow-up prioritizes an editable task and reminder without saving',async()=>{
+    await selectText('Please review the contract and send your feedback.');assert.deepEqual(await suggestionIds(),['task','reminder','text']);
+    await cp.getByRole('button',{name:'Save as task',exact:true}).click();assert.match(await cp.getByLabel('Task title',{exact:true}).inputValue(),/Please review/);assert.equal(contextual.saves.size,0);
+  });
+  await check('explicit reminders lead date and task suggestions without assigning a time',async()=>{
+    await selectText('Remind me to submit the form tomorrow.');assert.deepEqual(await suggestionIds(),['reminder','task','calendar']);
+    await cp.getByRole('button',{name:'Set reminder',exact:true}).click();assert.equal(await cp.getByLabel('Remind me at',{exact:true}).inputValue(),'');assert.equal(contextual.saves.size,0);
+  });
+  await check('mixed date product and follow-up content offers different relevant actions first',async()=>{
+    await selectText('Please review the camera offer by December 12.');assert.deepEqual(await suggestionIds(),['task','calendar','research']);assert.equal(contextual.requests.length,0);
+  });
+  await check('ordinary text falls back to analysis instead of inventing a date or product',async()=>{
+    await selectText('Thanks for the thoughtful conversation.');assert.deepEqual(await suggestionIds(),['text']);assert.equal(contextual.requests.length,0);
+  });
+  await check('links addresses and product model numbers do not become context from URL tokens or email headers',async()=>{
+    await selectText('https://private.example.test/action?camera=tomorrow&token=secret person@camera.example.test Model X2026 14');assert.deepEqual(await suggestionIds(),['text']);
+    await selectText('www.example.test/camera/tomorrow ftp://private.example.test/camera/tomorrow javascript:camera(tomorrow)');assert.deepEqual(await suggestionIds(),['text']);
+    await selectText('<img src=x onerror="alert(1)"> Plain selected excerpt.');assert.deepEqual(await suggestionIds(),['text']);assert.equal(await cp.locator('.vp3-email-capture-actions img,.vp3-email-capture-actions script').count(),0);assert.equal(contextual.requests.length,0);
+  });
+  await check('editing a selection clears stale analysis recommendations and carries no data from another excerpt',async()=>{
+    await selectText('Selected excerpt');await cp.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await cp.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();
+    assert.deepEqual(await suggestionIds(),['calendar','research','amazon']);assert.equal(contextual.requests.filter(r=>r.action==='analyze').length,1);
+    await selectText('Unrelated new excerpt.');assert.deepEqual(await suggestionIds(),['text']);assert.equal(contextual.requests.filter(r=>r.action==='analyze').length,1);
+  });
+  await check('phone action groups and right-click alternatives fit without hiding any action',async()=>{
+    await cp.setViewportSize({width:390,height:844});await cp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await selectText('Please review the camera offer by December 12.');assert.deepEqual(await suggestionIds(),['task','calendar','research']);assert.ok(await cp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.equal(await cp.locator('.vp3-email-capture-notice').innerText(),'Selected text updated. Choose an action.');
+    assert.equal(await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').count(),10);
+    if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-phone.png',fullPage:true});
+    await cp.getByRole('button',{name:'Close',exact:true}).click();await dragRegion(cp,'#product');const box=await cp.getByRole('menu').boundingBox();assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=391&&box.y+box.height<=845);
+    if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-phone.png',fullPage:true});
+  });
+  assert.deepEqual(contextual.errors,[]);await cp.close();
+  const photoContext=await setup(),pp=photoContext.page;
+  await check('image-only selection recommends Snap without requesting sharing or reading surrounding text',async()=>{
+    await pp.frameLocator('iframe').locator('#date').evaluate(el=>{const img=document.createElement('img');img.id='photoRegion';img.width=180;img.height=70;img.alt='Selected photo';img.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="70"><rect width="180" height="70" fill="green"/></svg>');el.replaceWith(img);});
+    await pp.frameLocator('iframe').locator('#photoRegion').click({button:'right'});await pp.getByRole('menu').waitFor();
+    assert.equal(await pp.getByRole('menu').locator('[data-suggested]').first().getAttribute('data-email-capture-action'),'snap');assert.equal(await pp.evaluate(()=>pickers.length),0);assert.equal(photoContext.requests.length,0);
+  });
+  await check('a captured photo promotes its explicit analysis and does not analyze automatically',async()=>{
+    await pp.getByRole('menuitem',{name:'Snap photo',exact:true}).click();await pp.getByAltText('Captured email area').waitFor();
+    assert.equal(await pp.locator('.vp3-email-capture-dialog [data-suggested]').first().getAttribute('data-email-capture-action'),'photo');assert.equal(photoContext.requests.length,0);
+  });
+  assert.deepEqual(photoContext.errors,[]);await pp.close();
   console.log(`GMAIL_EMAIL_CAPTURE_BROWSER=PASS (${checks} workflows)`);
 }finally{await browser.close();}
