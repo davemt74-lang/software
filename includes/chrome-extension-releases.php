@@ -147,6 +147,13 @@ function chrome_extension_release_validate_zip(string $path): array
         if (!chrome_extension_release_version_valid($version)) {
             throw new RuntimeException('Chrome Extension manifest version is invalid.');
         }
+        if (version_compare($version, '22.22.0', '>=')) {
+            foreach (['on-page-orb-v1.js', 'on-page-orb-worker-v1.js', 'on-page-actions-v1.js', 'on-page-actions-v1.css', 'orb-settings-v1.js'] as $file) {
+                if ($zip->locateName($file) === false) {
+                    throw new RuntimeException('Chrome Extension package is missing required page action file: ' . $file);
+                }
+            }
+        }
         $name = trim((string)($manifest['name'] ?? ''));
         if ($name !== 'VP3 Browser Companion') {
             throw new RuntimeException('Chrome Extension package is not the VP3 Browser Companion.');

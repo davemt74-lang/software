@@ -1,0 +1,43 @@
+/* The page sees only this launcher. Private Chat and review stay in Chrome's extension panel. */
+(() => {
+  'use strict';
+  if(globalThis.__vp3OrbV1?.version==='22.22.0'){globalThis.__vp3OrbV1.refresh();return;}try{globalThis.__vp3OrbV1?.dispose();}catch{}document.getElementById('vp3-on-page-agent')?.remove();
+  const host=document.createElement('div');host.id='vp3-on-page-agent';
+  const shadow=host.attachShadow({mode:'open'});let disposed=false,selection='',drag=null,dragged=false,position={x:1,y:1};
+  const style=document.createElement('style');style.textContent=`
+    :host{all:initial;position:fixed!important;z-index:2147483646!important;width:52px!important;height:52px!important;display:block!important;contain:layout style!important;font:14px system-ui,sans-serif!important}
+    *{box-sizing:border-box}button{font:inherit;cursor:pointer}button:focus-visible{outline:3px solid #2d61c9;outline-offset:3px}
+    .orb{width:52px;height:52px;touch-action:none;border:1px solid #c9d9ee;border-radius:50%;background:radial-gradient(circle at 32% 25%,#fff 5%,#cbeef0 38%,#629acc 76%,#54709b);box-shadow:0 3px 15px #18385c30;color:#193c61;font-size:12px;font-weight:750}
+    .orb:hover{box-shadow:0 4px 20px #18385c50}.orb[data-busy="true"]{animation:pulse 1.5s ease-in-out infinite}@keyframes pulse{50%{box-shadow:0 0 0 7px #629acc24}}
+    .menu{position:absolute;bottom:62px;right:0;width:min(226px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;padding:8px;background:#fff;color:#172c42;border:1px solid #d7e0e8;border-radius:14px;box-shadow:0 8px 30px #172c4229}
+    .menu.left{right:auto;left:0}.menu.below{bottom:auto;top:62px}.menu[hidden]{display:none}.menu strong{display:block;padding:7px 9px;font-size:13px}.menu button{display:block;width:100%;border:0;border-radius:7px;text-align:left;background:#fff;color:#172c42;padding:8px 9px;line-height:1.2}.menu button:hover,.menu button:focus{background:#eef5fa}.menu .muted{font-size:12px;color:#53677c}.menu hr{border:0;border-top:1px solid #e4e9ef;margin:5px 0}
+    @media(prefers-reduced-motion:reduce){.orb{animation:none!important}}`;
+  const orb=document.createElement('button');orb.className='orb';orb.type='button';orb.textContent='VP3';orb.title='VP3 Agent · drag to move';orb.setAttribute('aria-label','Open VP3 Agent actions');orb.setAttribute('aria-expanded','false');
+  const menu=document.createElement('div');menu.className='menu';menu.hidden=true;menu.setAttribute('role','menu');menu.setAttribute('aria-label','VP3 page actions');
+  const heading=document.createElement('strong');heading.textContent='VP3 Agent';menu.append(heading);
+  const actions=[['chat','Open Agent Chat'],['read_page','Read this page'],['region','Capture area'],['explain','Explain this'],['annotate','Annotate'],['calendar','Add to calendar'],['knowledge','Add to Knowledge'],['curious',"I'm curious"],['research','Research this'],['reminder','Set reminder'],['task','Add task']];
+  async function send(message){try{const r=await chrome.runtime.sendMessage(message);if(!r?.ok)throw Error(r?.error||'Open Browser Companion to review this action.');return r.value;}catch(error){if(String(error?.message).includes('Extension context invalidated'))dispose();throw error;}}
+  function trusted(event){return event?.isTrusted===true;}
+  function close(focus=false){menu.hidden=true;orb.setAttribute('aria-expanded','false');if(focus)orb.focus();}
+  function open(focus=false){heading.textContent=selection?'Selected page material':'VP3 Agent';menu.hidden=false;orb.setAttribute('aria-expanded','true');layout();if(focus)menu.querySelector('button')?.focus();}
+  async function run(action,event){if(!trusted(event))return;close();orb.dataset.busy='true';try{await send({type:'orb_action',action,text:selection});}catch{orb.title='Open Browser Companion to reconnect or review this action.';}finally{orb.dataset.busy='false';}}
+  for(const [action,label]of actions){const b=document.createElement('button');b.type='button';b.textContent=label;b.setAttribute('role','menuitem');b.addEventListener('click',event=>run(action,event));menu.append(b);}
+  menu.append(document.createElement('hr'));
+  for(const [scope,label]of [['tab','Hide on this page'],['site','Hide on this site']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.className='muted';b.setAttribute('role','menuitem');b.addEventListener('click',async event=>{if(!trusted(event))return;try{await send({type:'orb_hide',scope});dispose();}catch{close();}});menu.append(b);}
+  shadow.append(style,orb,menu);
+  function layout(){const w=Math.max(60,innerWidth),h=Math.max(60,innerHeight);const x=12+Math.max(0,Math.min(1,position.x))*(w-76),y=12+Math.max(0,Math.min(1,position.y))*(h-76);host.style.setProperty('left',x+'px','important');host.style.setProperty('top',y+'px','important');menu.classList.toggle('left',x<226);const below=h-y-64,above=y-12;const down=below>above;menu.classList.toggle('below',down);menu.style.maxHeight=Math.max(80,Math.min(520,down?below:above))+'px';}
+  orb.addEventListener('pointerdown',event=>{if(!trusted(event)||event.button!==0)return;drag={x:event.clientX,y:event.clientY,px:position.x,py:position.y};dragged=false;orb.setPointerCapture(event.pointerId);});
+  orb.addEventListener('pointermove',event=>{if(!drag||!trusted(event))return;const dx=event.clientX-drag.x,dy=event.clientY-drag.y;if(Math.hypot(dx,dy)>5)dragged=true;if(dragged){close();position={x:Math.max(0,Math.min(1,drag.px+dx/Math.max(1,innerWidth-76))),y:Math.max(0,Math.min(1,drag.py+dy/Math.max(1,innerHeight-76)))};layout();}});
+  orb.addEventListener('pointerup',event=>{if(!drag)return;drag=null;if(dragged)send({type:'orb_position',position}).catch(()=>{});});
+  orb.addEventListener('pointercancel',()=>{drag=null;dragged=true;});
+  orb.addEventListener('click',event=>{if(!trusted(event))return;if(dragged){dragged=false;return;}menu.hidden?open(true):close();});
+  menu.addEventListener('keydown',event=>{if(!trusted(event))return;const list=[...menu.querySelectorAll('button')],at=list.indexOf(shadow.activeElement);if(event.key==='Escape'){event.preventDefault();close(true);}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const i=event.key==='Home'?0:event.key==='End'?list.length-1:(at+(event.key==='ArrowDown'?1:-1)+list.length)%list.length;list[i]?.focus();}});
+  function editable(event){return event.composedPath().some(n=>n instanceof Element&&(n.matches('input,textarea,select,[contenteditable=""],[contenteditable="true"]')||n.isContentEditable));}
+  function picked(event){if(event.type==='keyup'&&!['Shift','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key)&&!(event.code==='KeyA'&&(event.ctrlKey||event.metaKey)))return;if(disposed||!trusted(event)||event.composedPath().includes(host)||editable(event))return;selection=String(window.getSelection()?.toString()||'').trim().slice(0,6000);if(selection)open();else close();}
+  function outside(event){if(!event.composedPath().includes(host))close();}
+  function key(event){if(!trusted(event)||editable(event))return;if(event.key==='Escape')close();else if(event.altKey&&event.shiftKey&&event.code==='KeyV'){event.preventDefault();run('chat',event);}}
+  const listener=(message,sender)=>{if(sender.id!==chrome.runtime.id||message?.type!=='vp3_orb_control')return;if(message.action==='remove')dispose();else if(message.action==='busy')orb.dataset.busy=String(message.busy===true);else if(message.action==='conceal')host.style.setProperty('visibility',message.hidden?'hidden':'visible','important');};
+  async function refresh(){try{const config=await send({type:'orb_boot'});if(!config?.show){dispose();return;}if(config.position&&Number.isFinite(config.position.x)&&Number.isFinite(config.position.y))position=config.position;if(!host.isConnected)document.documentElement.append(host);layout();}catch{dispose();}}
+  function dispose(){if(disposed)return;disposed=true;host.remove();document.removeEventListener('pointerup',picked,true);document.removeEventListener('keyup',picked,true);document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',key,true);window.removeEventListener('resize',layout);chrome.runtime.onMessage.removeListener(listener);delete globalThis.__vp3OrbV1;selection='';drag=null;}
+  document.addEventListener('pointerup',picked,true);document.addEventListener('keyup',picked,true);document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);window.addEventListener('resize',layout);chrome.runtime.onMessage.addListener(listener);globalThis.__vp3OrbV1={version:'22.22.0',refresh,dispose};refresh();
+})();
