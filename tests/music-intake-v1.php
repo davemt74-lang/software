@@ -5,6 +5,10 @@ if(!defined('MUSIC_SONG_TEST_FIXTURE_ONLY'))define('MUSIC_SONG_TEST_FIXTURE_ONLY
 if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',sys_get_temp_dir().'/vp3-intake-test-'.bin2hex(random_bytes(6)));
 require_once __DIR__.'/music-song-metadata-v1.php';
 require_once dirname(__DIR__).'/includes/music-intake-v1.php';
+// The authorized intake fixture has account access, without a global
+// tracks.manage grant. Dedicated authority tests install canonical SQL grants.
+if(!isset($GLOBALS['musicSongTestPermissionResolver']))$GLOBALS['musicSongTestPermissionResolver']=
+    static fn(string $permission,?array $user):bool=>$user!==null&&in_array($permission,['account.access','chat.access'],true);
 
 class MusicIntakeTestStatement extends PDOStatement
 {

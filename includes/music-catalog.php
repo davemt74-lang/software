@@ -120,7 +120,8 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
             $newAudio=$staged!==null?$staged->store('master'):artist_music_v185_store_audio($files['audio_file']??[],$workspaceId);
             $newCover=$staged!==null?$staged->store('artwork'):artist_media_v182_store_photo($files['cover_file']??[],$workspaceId);
         }
-        $result=music_catalog_transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,$staged,&$replayed):int{
+        $transaction=$staged!==null?[$staged,'transaction']:'music_catalog_transaction';
+        $result=$transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$kind,$action,$input,$id,$title,$description,$genre,$visibility,$newAudio,$newCover,$requestKey,$payloadHash,$staged,&$replayed):int{
             // Current membership is checked under the workspace write lock, including replays.
             if($staged!==null)$user=$staged->currentUser($pdo,$workspaceId,$user);
             if(!music_workspace_resources_v330_can_manage($pdo,$workspaceId,$kind==='track'?'tracks':'albums',$user))throw new RuntimeException('Workspace access changed.',403);
