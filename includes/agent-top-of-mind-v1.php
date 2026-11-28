@@ -167,6 +167,11 @@ function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $
     require_once __DIR__.'/agent-calendar-prep-v1.php';
     require_once __DIR__.'/agent-connection-youtube-chat-v1.php';
     $context=['calendar'=>[],'music'=>null,'youtube_search'=>null,'artist_research'=>null,'topic_research'=>null];
+    if($conversationId>0){
+        require_once __DIR__.'/music-performance-v1.php';
+        // Reopen only an explicitly reviewed snapshot. Polling never aggregates.
+        $context['music_performance_v1']=vp3_music_performance_latest_reviewed_v1($pdo,$user,$agentId,$conversationId);
+    }
     $gmail=vp3_top_of_mind_gmail_v1($pdo,$user,$agentId,new DateTimeImmutable('@'.$now));
     if($gmail!==null)$context['gmail_inbox']=$gmail;
     if($principal!==null){
