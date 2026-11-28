@@ -39,6 +39,11 @@ export async function startMusicPerformanceFixture(){
       return ['ok'=>true,'answer'=>json_encode($plan,JSON_THROW_ON_ERROR)];
     }
     `+modelBoundary));
+    // Native analytics/totals routes use the shared CSRF helper. Load its exact
+    // pure implementation without importing the host's unrelated functions.
+    const csrfHelper=readFileSync(join(repository,'includes/functions.php'),'utf8').match(/^function verify_csrf\(\): bool\s*\{[\s\S]*?^\}/m)?.[0];
+    assert.ok(csrfHelper,'The production CSRF verifier must be available.');
+    appendFileSync(join(f.root,'includes/bootstrap.php'),'\nif(!function_exists(\'verify_csrf\')){'+csrfHelper+'}\n');
     appendFileSync(join(f.root,'includes/bootstrap.php'),String.raw`
 require_once __DIR__.'/artist-workspaces-v104.php';
 require_once __DIR__.'/artist-workspace-v181.php';

@@ -137,6 +137,12 @@ try{
     const r=await fetch(new URL(destination,f.base),{headers:{Cookie:f.cookie}});equal(r.status,200,'The actual full report destination is authorized: '+destination);
     const html=await r.text();check(html.includes('VP3_MUSIC_REPORT_DESTINATION_V1'),'The actual destination exposes validated hydration, not a decorative query link.');
     check(html.includes(viewScript(value.view)),'The destination loads its real reporting runtime.');
+    const nativeRoute=value.view==='dated'?'/api/music-analytics-v1.php':'/api/music-listening-totals-v1.php';
+    const nativeInput={protocol:value.view==='dated'?'vp3_music_analytics_v1':'vp3_music_listening_totals_v1',action:'report',
+      csrf_token:'fixture',...value.selectors,limit:20,offset:0,...(value.view==='totals'?{scope:'workspace',group:'tracks'}:{})};
+    const nativeReport=await f.json(nativeRoute,nativeInput);equal(nativeReport.response.status,200,nativeReport.raw);equal(nativeReport.data.ok,true,nativeReport.raw);
+    equal(nativeReport.data.summary,value.summary,'The actual destination report POST returns the exact canonical snapshot metrics.');
+    const wrongCsrf=await f.json(nativeRoute,{...nativeInput,csrf_token:'wrong-session'});equal(wrongCsrf.response.status,419,wrongCsrf.raw);equal(wrongCsrf.data.ok,false);
   }
   function viewScript(view){return view==='dated'?'music-analytics-v1.js':'music-listening-totals-v1.js';}
 

@@ -144,7 +144,7 @@ The implementation PR owns the exact candidate and final evidence updates.
 ## Local evidence and rollout
 
 Actual PHP 8.1 and PHP 8.4 pass 77 service and 61 Chat checks. The real PHP 8.1
-API/typed/NDJSON suite passes 459 checks with zero skips, including committed
+API/typed/NDJSON suite passes 469 checks with zero skips, including committed
 independent-writer revocation during completed history, later Top of Mind
 collectors, live typed/voice responses and voice replay. The shared production
 capability HTTP suite passes 1,222 checks on PHP 8.4; shared awareness/Chat
@@ -152,6 +152,12 @@ passes 37/55 checks on PHP 8.1. The shipped controller
 passes 157 client checks and exact destination hydration passes 77. Send recovery
 passes 401 assertions plus two handoff cleanup cases. Existing Media research
 HTTP/client, music history runtime and installer parity also pass.
+
+The first hosted candidate exposed two isolated harness dependencies: fresh
+MySQL workers needed explicit Chat boundary imports, and the HTTP fixture
+needed the real CSRF verifier for native report destinations. Both are fixed;
+actual destination equality and rejected-CSRF checks are now in the HTTP suite.
+The original failures remain in the PR evidence.
 
 Native MySQL and browser suites are implemented in the existing
 `music-analytics-v1.yml` workflow, with no additional workflow. Its runtime matrix

@@ -62,6 +62,10 @@ function music_performance_mysql_persist_v1(PDO $pdo,array $tool,int $cid,int $m
 // barrier coordinates overlap; no PDO handle, SQL adapter or session lock is shared.
 if(($argv[1]??null)==='--worker'){
     try{
+        // A fresh worker has not run the parent fixture's scope/bootstrap.
+        // Load its real Agent boundary here, keeping production imports lazy.
+        require_once dirname(__DIR__).'/includes/user-agent-system-v236.php';
+        require_once dirname(__DIR__).'/includes/agent-chat-boundary-v380.php';
         $job=json_decode((string)file_get_contents('php://stdin'),true,64,JSON_THROW_ON_ERROR);
         $pdo=music_performance_mysql_connection_v1();$GLOBALS['musicPerformanceTestPdo']=$pdo;$GLOBALS['musicPerformanceMysqlJob']=$job;
         $GLOBALS['musicPerformanceAggregateSql']=0;$GLOBALS['musicPerformanceMysqlCallbackCount']=0;
