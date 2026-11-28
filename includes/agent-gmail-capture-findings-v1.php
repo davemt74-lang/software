@@ -27,6 +27,10 @@ function vp3_gmail_capture_findings_v1(PDO $pdo,array $user,array $binding,?arra
     $q=$pdo->prepare("SELECT * FROM agent_gmail_captures_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND state='ready'".$where.' ORDER BY created_epoch DESC,id DESC LIMIT 48');
     $q->execute($args);$out=[];$seen=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $key=$row['source_hash'].':'.$row['input_hash'];
+        if($ids===null&&isset($seen[$key]))continue;
+        // An unusable newest interpretation must not revive a superseded source.
+        $seen[$key]=true;
         try{
             $origin=gmail_email_capture_origin_v1($pdo,$scope['user'],$scope['principal'],$scope['conversation_id'],$row);
             if($origin===null)continue;
@@ -34,14 +38,12 @@ function vp3_gmail_capture_findings_v1(PDO $pdo,array $user,array $binding,?arra
             if($result['coverage']==='unreadable')continue;
             $summary=vp3_curiosity_safe_text_v1($result['summary'],1200);
             if($summary==='')continue;
-            $key=$row['source_hash'].':'.$row['input_hash'];
-            if($ids===null&&isset($seen[$key]))continue;
             if($ids!==null){
                 $latest=$pdo->prepare("SELECT id FROM agent_gmail_captures_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND source_hash=? AND input_hash=? AND state='ready' ORDER BY created_epoch DESC,id DESC LIMIT 1");
                 $latest->execute([(int)$scope['user']['id'],$scope['agent_id'],$scope['conversation_id'],$row['source_hash'],$row['input_hash']]);
                 if($latest->fetchColumn()!==$row['id'])continue;
             }
-            $seen[$key]=true;$dates=[];
+            $dates=[];
             foreach($result['dates'] as $date){
                 if($date['start_local']==='')continue;
                 $dates[]=['title'=>vp3_curiosity_safe_text_v1($date['title'],190)?:'Suggested date',

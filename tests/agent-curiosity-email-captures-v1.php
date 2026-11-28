@@ -86,6 +86,15 @@ $older=cc_seed('older duplicate',['input_hash'=>hash('sha256','text finding'),'c
 cc_check(count(vp3_gmail_capture_findings_v1($pdo,$owner,$binding))===2
     &&vp3_gmail_capture_findings_v1($pdo,$owner,$binding,['email-capture:'.$older])===[],
     'Repeated paid selections contribute one latest interpretation and cannot revive an older planning source');
+foreach(['unreadable'=>json_encode(array_replace($captureResult,['coverage'=>'unreadable']),JSON_THROW_ON_ERROR),
+    'malformed'=>'{"unverified":true}',
+    'unsafe'=>json_encode(array_replace($captureResult,['summary'=>'The password is private.']),JSON_THROW_ON_ERROR)] as $reason=>$answer){
+    $newest=cc_seed('unusable duplicate '.$reason,['input_hash'=>hash('sha256','text finding'),'result_enc'=>ai_encrypt_secret($answer)]);
+    cc_check(!isset(vp3_gmail_capture_findings_v1($pdo,$owner,$binding)[$ref])
+        &&vp3_gmail_capture_findings_v1($pdo,$owner,$binding,[$ref])===[],
+        'A newer '.$reason.' interpretation cannot revive a superseded discovery source');
+    $pdo->prepare('DELETE FROM agent_gmail_captures_v1 WHERE id=?')->execute([$newest]);
+}
 $pdo->prepare('UPDATE agent_gmail_captures_v1 SET updated_epoch=? WHERE id=?')->execute([time()-31*86400,$photoId]);
 cc_check(count(vp3_gmail_capture_findings_v1($pdo,$owner,$binding))===1
     &&isset(vp3_gmail_capture_findings_v1($pdo,$owner,$binding,['email-capture:'.$photoId])['email-capture:'.$photoId]),
