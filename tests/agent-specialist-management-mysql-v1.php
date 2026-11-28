@@ -23,12 +23,34 @@ require_once dirname(__DIR__).'/includes/subscription-entitlements-v340.php';
 require_once dirname(__DIR__).'/includes/subscription-access.php';
 require_once dirname(__DIR__).'/includes/agent-specialist-management-v1.php';
 
+/** Pause actual first-save transactions after both owners read their absent witness. */
+final class SmMysqlWitnessBarrierStatement extends PDOStatement
+{
+    protected function __construct() {}
+    public function execute(?array $params = null): bool
+    {
+        $result = parent::execute($params);
+        $owner = $GLOBALS['smMysqlWitnessBarrierOwner'] ?? 0;
+        if ($owner > 0 && empty($GLOBALS['smMysqlWitnessBarrierReached']) && db()->inTransaction()
+            && str_starts_with($this->queryString, 'SELECT setting_value FROM settings WHERE setting_key=?')
+            && ($params[0] ?? null) === 'vp3_specialist_saved_v1_owner:'.$owner) {
+            $GLOBALS['smMysqlWitnessBarrierReached'] = true;
+            echo "WITNESS\n"; fflush(STDOUT);
+            if (trim((string)fgets(STDIN)) !== 'WRITE') throw new RuntimeException('The witness race was not released.');
+        }
+        return $result;
+    }
+}
+
 function sm_mysql_connect(string $dsn): PDO
 {
     $pdo=new PDO($dsn,getenv('VP3_TEST_MYSQL_USER')?:'root',(string)getenv('VP3_TEST_MYSQL_PASS'),
         [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
     $pdo->exec("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     $pdo->exec("SET SESSION innodb_lock_wait_timeout=10");
+    if (!empty($GLOBALS['smMysqlWitnessBarrierOwner'])) {
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [SmMysqlWitnessBarrierStatement::class, []]);
+    }
     return $pdo;
 }
 function sm_mysql_check(bool $pass,string $label): void
@@ -45,11 +67,13 @@ function sm_mysql_edit(int $id,string $specialist,array $changes): array
 
 if (($argv[1]??'')==='--worker') {
     $input=json_decode((string)fgets(STDIN),true,8,JSON_THROW_ON_ERROR);
+    $owner=(int)($input['owner']??2);
+    $GLOBALS['smMysqlWitnessBarrierOwner']=!empty($input['witness_barrier'])?$owner:0;
     $GLOBALS['smMysqlPdo']=sm_mysql_connect($input['dsn']);
     echo "READY\n"; fflush(STDOUT);
     if (trim((string)fgets(STDIN))!=='GO') exit(2);
     try {
-        $state=vp3_specialist_management_update_v1(db(),['id'=>2],$input['specialist'],$input['revision'],$input['changes']);
+        $state=vp3_specialist_management_update_v1(db(),['id'=>$owner],$input['specialist'],$input['revision'],$input['changes']);
         echo json_encode(['ok'=>true,'used'=>$state['slots']['used']],JSON_THROW_ON_ERROR).PHP_EOL;
     } catch (Throwable $error) { echo json_encode(['ok'=>false,'code'=>(int)$error->getCode()],JSON_THROW_ON_ERROR).PHP_EOL; }
     exit(0);
@@ -84,19 +108,25 @@ $state=vp3_specialist_management_state_v1($pdo,['id'=>2]);
 sm_mysql_check($state['slots']['limit']===1&&$state['slots']['used']===0,'native MySQL starts a new owner with one empty optional slot');
 
 /** Two independent PHP processes race the same optimistic revision and owner row lock. */
-function sm_mysql_race(string $dsn,string $revision,array $operations): array
+function sm_mysql_race(string $dsn,string $revision,array $operations,bool $witnessBarrier=false): array
 {
     $workers=[];
     try {
         foreach ($operations as $operation) {
             $pipes=[]; $process=proc_open([PHP_BINARY,__FILE__,'--worker'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
             if (!is_resource($process)) throw new RuntimeException('Could not start a concurrent writer.');
-            fwrite($pipes[0],json_encode(['dsn'=>$dsn,'revision'=>$revision]+$operation,JSON_THROW_ON_ERROR)."\n"); fflush($pipes[0]);
+            fwrite($pipes[0],json_encode(['dsn'=>$dsn,'revision'=>$operation['revision']??$revision,'witness_barrier'=>$witnessBarrier]+$operation,JSON_THROW_ON_ERROR)."\n"); fflush($pipes[0]);
             stream_set_timeout($pipes[1],15);
             if (trim((string)fgets($pipes[1]))!=='READY') throw new RuntimeException('The concurrent writer did not reach the barrier.');
             $workers[]=[$process,$pipes];
         }
-        foreach ($workers as [$process,$pipes]) { fwrite($pipes[0],"GO\n"); fflush($pipes[0]); fclose($pipes[0]); }
+        foreach ($workers as [$process,$pipes]) { fwrite($pipes[0],"GO\n"); fflush($pipes[0]); if (!$witnessBarrier) fclose($pipes[0]); }
+        if ($witnessBarrier) {
+            foreach ($workers as [$process,$pipes]) {
+                if (trim((string)fgets($pipes[1]))!=='WITNESS') throw new RuntimeException('Both first saves must reach the missing-witness barrier.');
+            }
+            foreach ($workers as [$process,$pipes]) { fwrite($pipes[0],"WRITE\n"); fflush($pipes[0]); fclose($pipes[0]); }
+        }
         $answers=[];
         foreach ($workers as [$process,$pipes]) {
             $answer=(string)fgets($pipes[1]); $error=stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
@@ -128,7 +158,37 @@ sm_mysql_check($race[0]['ok']&&!$race[1]['ok']&&$race[1]['code']===409,
 sm_mysql_check(vp3_specialist_management_state_v1($pdo,['id'=>2])['slots']['used']===0,'the owner disable remains effective after the competing request');
 sm_mysql_edit(2,'gmail',['enabled'=>true]);
 
+// Different owner row locks must not create mutually blocking missing-row gaps.
+$firstSaves=[];
+foreach ([3,4] as $owner) {
+    $pdo->prepare("INSERT INTO users VALUES(?,'member',1,1,1,1)")->execute([$owner]);
+    $pdo->prepare("INSERT INTO user_subscriptions(user_id,package_id,status,starts_at) VALUES(?,1,'active',DATE_SUB(NOW(),INTERVAL 1 HOUR))")->execute([$owner]);
+    $initial=vp3_specialist_management_state_v1($pdo,['id'=>$owner]);
+    $firstSaves[]=['owner'=>$owner,'specialist'=>'tasks','revision'=>$initial['revision'],'changes'=>['display_name'=>'Owner '.$owner.' tasks']];
+}
+$firstSaveRace=sm_mysql_race($dsn,'',$firstSaves,true);
+sm_mysql_check(count(array_filter($firstSaveRace,static fn(array $result):bool=>$result['ok']))===2,
+    'simultaneous first saves for different owners succeed after both missing-witness reads');
+$savedOwners=$pdo->query('SELECT owner_user_id FROM agent_specialist_management_v1 WHERE owner_user_id IN (3,4) ORDER BY owner_user_id')->fetchAll(PDO::FETCH_COLUMN);
+$savedWitnesses=$pdo->query("SELECT setting_key FROM settings WHERE setting_key IN ('vp3_specialist_saved_v1_owner:3','vp3_specialist_saved_v1_owner:4')")->fetchAll(PDO::FETCH_COLUMN);
+sm_mysql_check(count($savedOwners)===2&&count($savedWitnesses)===2
+    &&vp3_specialist_management_access_v1($pdo,['id'=>3],'tasks')['display_name']==='Owner 3 tasks'
+    &&vp3_specialist_management_access_v1($pdo,['id'=>4],'tasks')['display_name']==='Owner 4 tasks',
+    'independent first saves persist both owner choices and their atomic save witnesses');
+
 $other=sm_mysql_connect($dsn);
+// An owned management save may choose its isolation, but must not change the
+// connection default or an existing caller-owned native snapshot.
+$pdo->exec("INSERT INTO settings(setting_key,setting_value) VALUES('sm1_fixture_native_snapshot','before')");
+$pdo->beginTransaction();
+try {
+    $beforeSnapshot=$pdo->query("SELECT setting_value FROM settings WHERE setting_key='sm1_fixture_native_snapshot'")->fetchColumn();
+    $other->exec("UPDATE settings SET setting_value='after' WHERE setting_key='sm1_fixture_native_snapshot'");
+    vp3_specialist_management_access_v1($pdo,['id'=>2],'gmail');
+    $afterSnapshot=$pdo->query("SELECT setting_value FROM settings WHERE setting_key='sm1_fixture_native_snapshot'")->fetchColumn();
+    sm_mysql_check($pdo->inTransaction()&&$beforeSnapshot==='before'&&$afterSnapshot==='before',
+        'management saves and native access preserve the caller-owned REPEATABLE READ snapshot');
+} finally { if ($pdo->inTransaction()) $pdo->rollBack(); }
 /** Establish a stale consistent snapshot, mutate elsewhere, then require a locking current decision. */
 function sm_mysql_snapshot(PDO $pdo,PDO $other,callable $mutate,callable $assert,string $label): void
 {

@@ -10,7 +10,7 @@ OB1, Brain/Knowledge, Top of Mind, reminders, permissions, accounting, and share
 
 ## Package and account policy
 
-Each package can set `specialists.extra_slots` and eligible `specialist.<id>.access` product capabilities. Zero means zero; an empty amount must not accidentally grant unlimited specialist access. Existing internal administrator authority is distinct from a customer package. Existing product access, roles, action approvals, model routes, and service usage limits remain independent ceilings.
+Each package can set `specialists.extra_slots` and eligible `specialist.<id>.access` product capabilities. Zero adds no package slots; active finite add-on grants can add capacity. An empty amount must not accidentally grant unlimited specialist access. Existing internal administrator authority is distinct from a customer package. Existing product access, roles, action approvals, model routes, and service usage limits remain independent ceilings.
 
 The slot limit counts simultaneously selected extra specialist groups; monthly AI usage is separately metered. Changing a name, Soul, selection, or package does not reset usage or restore spent credits. Increasing slots does not activate specialists. Reductions retain a deterministic permitted subset, explain blocked surplus selections, and preserve preferences and history. Existing grants compose through the current entitlement system.
 

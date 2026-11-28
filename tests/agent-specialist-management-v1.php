@@ -68,6 +68,11 @@ sm_reject(fn()=>vp3_specialist_management_update_v1($pdo,sm_user(1),'gmail',$leg
 vp3_specialist_management_ensure_schema_v1($pdo);
 sm_check(vp3_specialist_management_schema_ready_v1($pdo), 'production schema installer creates usable SQLite tables');
 sm_check(vp3_specialist_management_rollout_v1($pdo)['legacy_max_user_id'] === 3, 'rollout records the preexisting account boundary');
+$interrupted = new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$interrupted->exec('CREATE TABLE settings(setting_key TEXT PRIMARY KEY,setting_value TEXT);CREATE TABLE users(id INTEGER PRIMARY KEY);INSERT INTO users VALUES(1);CREATE TABLE agent_specialist_management_meta_v1(meta_key VARCHAR(48) PRIMARY KEY,meta_value TEXT)');
+vp3_specialist_management_ensure_schema_v1($interrupted);
+sm_check(vp3_specialist_management_schema_ready_v1($interrupted) && vp3_specialist_management_rollout_v1($interrupted)['legacy_max_user_id'] === 1,
+    'an interrupted first installation with empty tables and no saved policy resumes');
 $migration = vp3_specialist_management_migrate_existing_accounts_v1($pdo,2);
 sm_check($migration['migrated'] === 2 && $migration['remaining'] === 1, 'explicit migration supports resumable batches');
 $migration = vp3_specialist_management_migrate_existing_accounts_v1($pdo,2);
@@ -193,9 +198,46 @@ sm_check(!$managedLegacy['slots']['legacy'] && sm_item($managedLegacy,'gmail')['
     && !sm_item($managedLegacy,'coding')['active'], 'explicit package policy replaces only legacy commercial compatibility');
 sm_check($managedLegacy['origin'] === 'legacy' && sm_item($managedLegacy,'media')['activity_mode'] === 'on_request', 'managed policy does not reset the old account defaults or native opt-out');
 
+// Saved-record loss must not masquerade as a first visit or erase a denial.
+foreach ([1,4] as $lostOwner) {
+    sm_save($lostOwner,'gmail',['enabled'=>false]);
+    $savedOwner = $pdo->query('SELECT * FROM agent_specialist_management_v1 WHERE owner_user_id='.$lostOwner)->fetch();
+    $pdo->exec('DELETE FROM agent_specialist_management_v1 WHERE owner_user_id='.$lostOwner);
+    sm_reject(fn()=>vp3_specialist_management_access_v1($pdo,sm_user($lostOwner),'gmail'),503,
+        'a lost saved '.($lostOwner === 1 ? 'legacy' : 'new-account').' denial cannot become a default');
+    if ($lostOwner === 1) sm_reject(fn()=>vp3_specialist_management_migrate_existing_accounts_v1($pdo),503,
+        'resuming migration cannot reconstruct a lost saved owner record');
+    $pdo->prepare('INSERT INTO agent_specialist_management_v1(owner_user_id,revision,origin,preferences_json,legacy_access_json,created_epoch,updated_epoch) VALUES(?,?,?,?,?,?,?)')
+        ->execute(array_values($savedOwner));
+    sm_check(!vp3_specialist_management_access_v1($pdo,sm_user($lostOwner),'gmail')['allowed'],
+        'restoring the saved record preserves its explicit denial');
+}
+$admin = vp3_specialist_management_admin_state_v1($pdo,sm_user(3));
+vp3_specialist_management_admin_update_v1($pdo,sm_user(3),null,$admin['revision'],'gmail',false);
+foreach (['global','owner:4'] as $lostScope) {
+    $savedAdminQuery = $pdo->prepare('SELECT * FROM agent_specialist_management_admin_v1 WHERE scope_key=?');
+    $savedAdminQuery->execute([$lostScope]); $savedAdmin = $savedAdminQuery->fetch(); $savedAdminQuery->closeCursor();
+    $pdo->prepare('DELETE FROM agent_specialist_management_admin_v1 WHERE scope_key=?')->execute([$lostScope]);
+    sm_reject(fn()=>vp3_specialist_management_access_v1($pdo,sm_user(4),'coding'),503,
+        'a lost '.$lostScope.' administrator record cannot remove a saved restriction');
+    sm_reject(fn()=>vp3_specialist_management_admin_update_v1($pdo,sm_user(3),$lostScope === 'global' ? null : 4,$savedAdmin['revision'],'gmail',true),503,
+        'administrator save cannot recreate a lost '.$lostScope.' record');
+    $pdo->prepare('INSERT INTO agent_specialist_management_admin_v1(scope_key,revision,rules_json,updated_epoch,updated_by) VALUES(?,?,?,?,?)')
+        ->execute(array_values($savedAdmin));
+}
+
 $saved = $pdo->query("SELECT meta_value FROM agent_specialist_management_meta_v1 WHERE meta_key='rollout'")->fetchColumn();
 $pdo->exec("DELETE FROM agent_specialist_management_meta_v1 WHERE meta_key='rollout'");
 sm_reject(fn()=>vp3_specialist_management_state_v1($pdo,sm_user(1)),503,'missing rollout metadata never reclassifies all old accounts as new');
+sm_reject(fn()=>vp3_specialist_management_ensure_schema_v1($pdo),503,'Database Upgrade cannot invent a new cutoff after rollout data loss');
+sm_check((int)$pdo->query("SELECT COUNT(*) FROM agent_specialist_management_meta_v1 WHERE meta_key='rollout'")->fetchColumn() === 0,
+    'a rejected rollout repair leaves the lost metadata untouched');
+$pdo->prepare('DELETE FROM settings WHERE setting_key=?')->execute([VP3_SPECIALIST_MANAGEMENT_INSTALL_KEY_V1]);
+sm_reject(fn()=>vp3_specialist_management_ensure_schema_v1($pdo),503,
+    'surviving saved records and witnesses prevent a new cutoff even if both installation markers are lost');
+sm_check((int)$pdo->query("SELECT COUNT(*) FROM agent_specialist_management_meta_v1 WHERE meta_key='rollout'")->fetchColumn() === 0,
+    'lost installation markers cannot reclassify newer accounts while saved policy survives');
+$pdo->prepare('INSERT INTO settings(setting_key,setting_value) VALUES(?,?)')->execute([VP3_SPECIALIST_MANAGEMENT_INSTALL_KEY_V1,VP3_SPECIALIST_MANAGEMENT_V1]);
 $pdo->prepare("INSERT INTO agent_specialist_management_meta_v1 VALUES('rollout',?)")->execute([$saved]);
 $pdo->exec("UPDATE agent_specialist_management_v1 SET preferences_json='not json' WHERE owner_user_id=1");
 sm_reject(fn()=>vp3_specialist_management_access_v1($pdo,sm_user(1),'gmail'),503,'malformed persisted settings fail closed');
@@ -204,4 +246,6 @@ $pdo->exec('DROP TABLE agent_specialist_management_admin_v1');
 $pdo->exec('DROP TABLE agent_specialist_management_meta_v1');
 $pdo->exec('DROP TABLE agent_specialist_management_jobs_v1');
 sm_reject(fn()=>vp3_specialist_management_state_v1($pdo,sm_user(4)),503,'an installed deployment never regains legacy access when its management tables disappear');
+sm_reject(fn()=>vp3_specialist_management_ensure_schema_v1($pdo),503,'Database Upgrade requires restoration after completed specialist storage is lost');
+sm_check(!table_exists('agent_specialist_management_v1'),'a failed storage recovery never manufactures empty specialist tables');
 echo 'AGENT_SPECIALIST_MANAGEMENT_V1=PASS checks='.$checks."\n";

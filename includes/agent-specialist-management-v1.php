@@ -10,6 +10,16 @@ function vp3_specialist_management_lock_v1(PDO $pdo): string
     return $pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
 }
 
+/** Owner locks serialize edits; current reads avoid cross-owner missing-row gap locks. */
+function vp3_specialist_management_begin_v1(PDO $pdo): void
+{
+    if ($pdo->inTransaction()) throw new LogicException('Begin specialist changes outside an existing transaction.');
+    // This applies only to our next transaction, never the session or a native
+    // worker's existing REPEATABLE READ transaction. Its own guards stay intact.
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    $pdo->beginTransaction();
+}
+
 /** Callers supply the authenticated/verified owner, never a request-supplied user ID. */
 function vp3_specialist_management_owner_v1(PDO $pdo, array $user, bool $lock = false): array
 {
@@ -263,6 +273,23 @@ function vp3_specialist_management_validate_record_v1(array $record): array
     return $record;
 }
 
+/** Independent save witnesses distinguish a first visit from a lost saved denial. */
+function vp3_specialist_management_saved_v1(PDO $pdo, string $scope): bool
+{
+    $q = $pdo->prepare('SELECT setting_value FROM settings WHERE setting_key=?'.vp3_specialist_management_lock_v1($pdo));
+    $q->execute(['vp3_specialist_saved_v1_'.$scope]);
+    return $q->fetchColumn() !== false;
+}
+
+function vp3_specialist_management_mark_saved_v1(PDO $pdo, string $scope): void
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Save specialist records and their witness in one transaction.');
+    $insert = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? 'ON CONFLICT(setting_key) DO NOTHING' : 'ON DUPLICATE KEY UPDATE setting_key=VALUES(setting_key)';
+    $pdo->prepare("INSERT INTO settings(setting_key,setting_value) VALUES(?,?) $insert")
+        ->execute(['vp3_specialist_saved_v1_'.$scope, VP3_SPECIALIST_MANAGEMENT_V1]);
+}
+
 function vp3_specialist_management_record_v1(PDO $pdo, array $user, ?array $rollout, bool $lock = false): array
 {
     $row = false;
@@ -275,6 +302,9 @@ function vp3_specialist_management_record_v1(PDO $pdo, array $user, ?array $roll
             'legacy_access'=>vp3_specialist_management_json_v1((string)$row['legacy_access_json']),
             'revision'=>$row['revision'], 'persisted'=>true, 'created_epoch'=>(int)$row['created_epoch']];
     } else {
+        if ($rollout !== null && vp3_specialist_management_saved_v1($pdo, 'owner:'.(int)$user['id'])) {
+            throw new RuntimeException('Saved specialist settings are missing. Restore them from a consistent database backup.', 503);
+        }
         $legacy = $rollout === null || (int)$user['id'] <= $rollout['legacy_max_user_id'];
         $record = $legacy ? vp3_specialist_management_legacy_record_v1($pdo, $user) : vp3_specialist_management_default_record_v1();
         $record['revision'] = hash('sha256', VP3_SPECIALIST_MANAGEMENT_V1.'|'.(int)$user['id'].'|'.json_encode($record, JSON_THROW_ON_ERROR));
@@ -288,6 +318,9 @@ function vp3_specialist_management_admin_record_v1(PDO $pdo, string $scope, bool
     $q = $pdo->prepare('SELECT revision,rules_json FROM agent_specialist_management_admin_v1 WHERE scope_key=?'
         .($lock ? vp3_specialist_management_lock_v1($pdo) : ''));
     $q->execute([$scope]); $row = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$row && vp3_specialist_management_saved_v1($pdo, 'admin:'.$scope)) {
+        throw new RuntimeException('Saved administrator specialist settings are missing. Restore them from a consistent database backup.', 503);
+    }
     $record = $row ? ['revision'=>$row['revision'], 'rules'=>vp3_specialist_management_json_v1((string)$row['rules_json'])]
         : ['revision'=>hash('sha256', VP3_SPECIALIST_MANAGEMENT_V1.'|admin|'.$scope), 'rules'=>[]];
     if (!is_string($record['revision']) || !preg_match('/\A[a-f0-9]{64}\z/D', $record['revision'])) {
@@ -399,6 +432,7 @@ function vp3_specialist_management_name_v1(mixed $value): string
 
 function vp3_specialist_management_write_record_v1(PDO $pdo, int $owner, array $record): void
 {
+    if (!$pdo->inTransaction()) throw new LogicException('Save specialist records inside a transaction.');
     $values = [$owner, $record['revision'], $record['origin'],
         json_encode($record['preferences'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         json_encode($record['legacy_access'], JSON_THROW_ON_ERROR), $record['created_epoch'], time()];
@@ -407,6 +441,7 @@ function vp3_specialist_management_write_record_v1(PDO $pdo, int $owner, array $
         : 'ON DUPLICATE KEY UPDATE revision=VALUES(revision),preferences_json=VALUES(preferences_json),updated_epoch=VALUES(updated_epoch)';
     $pdo->prepare("INSERT INTO agent_specialist_management_v1(owner_user_id,revision,origin,preferences_json,legacy_access_json,created_epoch,updated_epoch) VALUES(?,?,?,?,?,?,?) $upsert")
         ->execute($values);
+    vp3_specialist_management_mark_saved_v1($pdo, 'owner:'.$owner);
 }
 
 /** Account-wide optimistic revision + owner row lock serializes competing slot activations. */
@@ -425,7 +460,7 @@ function vp3_specialist_management_update_v1(PDO $pdo, array $user, string $spec
     }
     $rollout = vp3_specialist_management_rollout_v1($pdo);
     if ($rollout === null) throw new RuntimeException('Run Database Upgrade before changing specialists.', 503);
-    $pdo->beginTransaction();
+    vp3_specialist_management_begin_v1($pdo);
     try {
         $live = vp3_specialist_management_owner_v1($pdo, $user, true);
         $record = vp3_specialist_management_record_v1($pdo, $live, $rollout, true);
@@ -474,7 +509,7 @@ function vp3_specialist_management_migrate_existing_accounts_v1(PDO $pdo, int $b
     $q = $pdo->prepare('SELECT u.id FROM users u WHERE u.id<=? AND NOT EXISTS (SELECT 1 FROM agent_specialist_management_v1 m WHERE m.owner_user_id=u.id) ORDER BY u.id LIMIT '.$batch);
     $q->execute([$rollout['legacy_max_user_id']]); $ids = $q->fetchAll(PDO::FETCH_COLUMN); $migrated = 0;
     foreach ($ids as $id) {
-        $pdo->beginTransaction();
+        vp3_specialist_management_begin_v1($pdo);
         try {
             $q = $pdo->prepare('SELECT * FROM users WHERE id=?'.vp3_specialist_management_lock_v1($pdo));
             $q->execute([(int)$id]); $user = $q->fetch(PDO::FETCH_ASSOC);
@@ -529,10 +564,12 @@ function vp3_specialist_management_admin_update_v1(PDO $pdo, array $actor, ?int 
     if ($pdo->inTransaction()) throw new LogicException('Save administrator specialist settings outside an existing transaction.');
     if (!preg_match('/\A[a-f0-9]{64}\z/D', $revision)) throw new InvalidArgumentException('Open the current administrator settings.');
     if (vp3_specialist_management_rollout_v1($pdo) === null) throw new RuntimeException('Run Database Upgrade before managing specialists.', 503);
-    $pdo->beginTransaction();
+    vp3_specialist_management_begin_v1($pdo);
     try {
         $live = vp3_specialist_management_admin_actor_v1($pdo, $actor, true);
         $scope = vp3_specialist_management_admin_scope_v1($pdo, $ownerUserId);
+        // Validate absence before the initial insert can conceal a lost record.
+        vp3_specialist_management_admin_record_v1($pdo, $scope, true);
         $insert = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? 'ON CONFLICT(scope_key) DO NOTHING'
             : 'ON DUPLICATE KEY UPDATE scope_key=VALUES(scope_key)';
         $pdo->prepare("INSERT INTO agent_specialist_management_admin_v1(scope_key,revision,rules_json,updated_epoch,updated_by) VALUES(?,?,?,?,?) $insert")
@@ -547,6 +584,7 @@ function vp3_specialist_management_admin_update_v1(PDO $pdo, array $actor, ?int 
             $pdo->prepare('UPDATE agent_specialist_management_admin_v1 SET revision=?,rules_json=?,updated_epoch=?,updated_by=? WHERE scope_key=?')
                 ->execute([$record['revision'], json_encode($record['rules'], JSON_THROW_ON_ERROR), time(), (int)$live['id'], $scope]);
         }
+        vp3_specialist_management_mark_saved_v1($pdo, 'admin:'.$scope);
         $pdo->commit();
     } catch (Throwable $error) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $error; }
     return vp3_specialist_management_admin_state_v1($pdo, $live, $ownerUserId);

@@ -27,6 +27,7 @@ const activeExpected=[
   "recovery-baseline.yml",
   "section15-hardware-automation.yml",
   "section16-app-control.yml",
+  "specialist-management-v1.yml",
   "stem-editor-recovery.yml",
   "team-workspaces-v350.yml",
   "video-meetings-v18230.yml",
@@ -115,6 +116,27 @@ assert.match(research,/browser:\s*\[chromium,\s*webkit\]/,'Research must retain 
 assert.match(research,/node tests\/media-research-browser-v1\.mjs/,'Research must exercise its actual browser journey');
 assert.match(research,/if-no-files-found:\s*error/,'Research visual evidence must be required for review');
 assert.doesNotMatch(research,/continue-on-error:\s*true/,'Research failures must not become advisory checks');
+
+const specialists=fs.readFileSync(path.join(workflowDir,'specialist-management-v1.yml'),'utf8');
+assert.match(specialists,/\n\s+pull_request:/,'Specialist management must verify pull requests');
+assert.match(specialists,/push:\s*\n\s+branches:\s*\[main\]/,'Specialist management must verify merged main');
+assert.match(specialists,/\n\s+workflow_dispatch:/,'Specialist management must remain manually runnable');
+assert.match(specialists,/php:\s*\['8\.1',\s*'8\.4'\]/,'Specialist management must retain supported PHP and current runtime coverage');
+assert.match(specialists,/image:\s*mysql:8\.0/,'Specialist management must retain native MySQL acceptance');
+assert.match(specialists,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Specialist concurrency checks require an explicit native MySQL DSN');
+for(const test of [
+  'agent-specialist-management-v1.php','agent-specialist-package-v1.php','agent-brain-soul-v1.php',
+  'agent-specialist-runtime-v1.php','agent-specialist-runtime-jobs-v1.php','agent-specialist-initiative-v1.php',
+  'agent-specialist-native-v1.php','agent-specialist-direct-v1.php','agent-specialist-email-canvas-v1.php','agent-specialist-management-mysql-v1.php',
+  'specialist-permissions-current-mysql-v1.php','agent-specialist-gmail-v1.php','ai-service-usage-v1.php'
+]){
+  assert.ok(specialists.includes(`php tests/${test}`),`Specialist policy, runtime and accounting acceptance must retain ${test}`);
+}
+for(const test of ['specialist-management-http-v1.mjs','specialist-management-browser-v1.mjs','specialist-management-http-browser-v1.mjs']){
+  assert.ok(specialists.includes(`node tests/${test}`),`Specialist user/admin HTTP and desktop/mobile acceptance must retain ${test}`);
+}
+assert.match(specialists,/actions\/upload-artifact@v4/,'Specialist browser evidence must remain available for release review');
+assert.doesNotMatch(specialists,/continue-on-error:\s*true/,'Specialist management failures must not become advisory checks');
 
 for(const name of archived){
   assert.ok(!active.includes(name),`historical workflow ${name} must not be both active and archived`);

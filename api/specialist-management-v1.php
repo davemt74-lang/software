@@ -33,6 +33,6 @@ try {
     $status = $error instanceof InvalidArgumentException || $error instanceof JsonException ? 422
         : (in_array($error->getCode(), [401,403,405,409,419,503], true) ? (int)$error->getCode() : 503);
     http_response_code($status);
-    $message = $status === 503 ? 'Specialist settings are temporarily unavailable. Complete Database Upgrade if required.' : $error->getMessage();
+    $message = $status === 503 ? 'Specialist settings are unavailable. Ask an administrator to check Database Upgrade and stored settings.' : $error->getMessage();
     echo json_encode(['ok'=>false, 'error'=>$message, 'message'=>$message], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }

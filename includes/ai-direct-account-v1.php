@@ -20,7 +20,7 @@ function vp3_ai_direct_authority_scope_v1(callable $guard,callable $operation): 
 {return VP3AIDirectAuthorityScopeV1::run($guard,$operation);}
 
 /** Observe the provider result independently of the subscription debit. */
-function vp3_ai_direct_observe_v1(?PDO $pdo,array $user,array $route,string $scope,string $requestKey,array $result,float $started,?string $cloudRequestKey=null): string
+function vp3_ai_direct_observe_v1(?PDO $pdo,array $user,array $route,string $scope,string $requestKey,array $result,float $started,?string $cloudRequestKey=null,array $specialistReceipt=[]): string
 {
     $owner=(int)($user['id']??0);
     if($owner<1||!function_exists('table_exists'))return '';
@@ -37,6 +37,8 @@ function vp3_ai_direct_observe_v1(?PDO $pdo,array $user,array $route,string $sco
         $status=$rejected?'rejected':($usage===null?'unknown':(!empty($result['ok'])?'completed':'failed'));
         if($rejected)$usage=['input_tokens'=>0,'output_tokens'=>0,'total_tokens'=>0];
         $providerRequest=$result['data']['id']??'';
+        // Public Profile inference never borrows an owner's private Soul.
+        if($scope==='profile_call_public')$specialistReceipt=[];
         ai_usage_accounting_v032_record($pdo,$user,0,0,[
             'source'=>$route['funding']==='own_key'?'user_provider':'vp3_cloud',
             'provider'=>$route['provider'],'model'=>$route['model'],'usage'=>$usage??[],
@@ -48,7 +50,7 @@ function vp3_ai_direct_observe_v1(?PDO $pdo,array $user,array $route,string $sco
             'provider_request_id'=>is_string($providerRequest)?$providerRequest:'',
             'latency_ms'=>max(0,(int)($result['duration_ms']??round((microtime(true)-$started)*1000))),
             'failure_class'=>$status==='completed'?'none':'provider_'.$status,
-        ]);
+        ]+$specialistReceipt);
         return hash('sha256',$requestKey);
     }catch(Throwable $error){
         error_log('VP3 direct AI execution observation failed: '.$error->getMessage());
@@ -87,7 +89,7 @@ function vp3_ai_direct_account_route_v1(array $user): array
 }
 
 /** Send the existing provider payload while reserving and settling system-funded private usage. */
-function vp3_ai_direct_request_v1(array $user,array $route,string $scope,array $payload,int $timeout): array
+function vp3_ai_direct_request_v1(array $user,array $route,string $scope,array $payload,int $timeout,?Vp3SpecialistRuntimeV1 $specialist=null): array
 {
     $provider=$route['provider'];
     $model=$route['model'];
@@ -95,12 +97,19 @@ function vp3_ai_direct_request_v1(array $user,array $route,string $scope,array $
     $outputField=$provider==='openai'?'max_output_tokens':'max_tokens';
     $payload['model']=$model;
     $reservation=0;
-    $pdo=null;$result=[];$started=null;$requestKey='direct:'.bin2hex(random_bytes(16));$observed=false;$observedKey='';$attempt=0;
+    $pdo=null;$result=[];$started=null;$requestKey='direct:'.bin2hex(random_bytes(16));$observed=false;$observedKey='';$attempt=0;$dispatchDenied=false;
     $private=$scope!=='profile_call_public';
+    if($specialist!==null&&(!$private||$specialist->owner()!==(int)($user['id']??0))){
+        throw new RuntimeException('The private specialist does not belong to this execution scope.',403);
+    }
+    // Capture once: a later Soul edit must not relabel the payload already built
+    // from this sealed runtime. The receipt contains no private prompt content.
+    $specialistReceipt=$specialist?->receipt()??[];
     $metered=$private&&$route['funding']==='system'
         &&function_exists('subscription_ai_preflight')&&function_exists('subscription_ai_commit_usage')
         &&function_exists('subscription_ai_release_reservation');
     try{
+        $specialist?->assertCurrent();
         VP3AIDirectAuthorityScopeV1::assertCurrent();
         $pdo=$private?db():null;
         if($metered){
@@ -132,14 +141,24 @@ function vp3_ai_direct_request_v1(array $user,array $route,string $scope,array $
         }
         // Recheck after quota reservation and immediately before each dispatch.
         VP3AIDirectAuthorityScopeV1::assertCurrent();
+        $specialist?->assertCurrent();
         $started=microtime(true);
-        $observer=static function(array $response)use($pdo,$user,$route,$scope,$requestKey,$started,&$observed,&$observedKey,&$attempt):void{
+        $observer=static function(array $response)use($pdo,$user,$route,$scope,$requestKey,$started,$specialistReceipt,&$observed,&$observedKey,&$attempt):void{
             $observed=true;$attempt++;
-            $observedKey=vp3_ai_direct_observe_v1($pdo,$user,$route,$scope,$requestKey.':attempt:'.$attempt,$response,$started,'');
+            $observedKey=vp3_ai_direct_observe_v1($pdo,$user,$route,$scope,$requestKey.':attempt:'.$attempt,$response,$started,'',$specialistReceipt);
+        };
+        $beforeDispatch=static function()use($specialist,&$dispatchDenied):bool{
+            try{
+                $specialist?->assertCurrent();
+                VP3AIDirectAuthorityScopeV1::assertCurrent();
+                // A native authorization callback can itself revoke management.
+                $specialist?->assertCurrent();
+                return true;
+            }catch(Throwable $error){$dispatchDenied=true;throw $error;}
         };
         $result=$provider==='openai'
-            ?ai_curl_json('https://api.openai.com/v1/responses',['Authorization: Bearer '.$key,'Content-Type: application/json'],$payload,$timeout,null,null,null,false,$observer)
-            :ai_curl_json('https://api.anthropic.com/v1/messages',['x-api-key: '.$key,'anthropic-version: 2023-06-01','Content-Type: application/json'],$payload,$timeout,null,null,null,false,$observer);
+            ?ai_curl_json('https://api.openai.com/v1/responses',['Authorization: Bearer '.$key,'Content-Type: application/json'],$payload,$timeout,null,null,null,false,$observer,$beforeDispatch)
+            :ai_curl_json('https://api.anthropic.com/v1/messages',['x-api-key: '.$key,'anthropic-version: 2023-06-01','Content-Type: application/json'],$payload,$timeout,null,null,null,false,$observer,$beforeDispatch);
         $reported=$result['data']['usage']??null;
         $usage=is_array($reported)?vp3_ai_service_usage_tokens_v1($reported):null;
         if($metered&&$usage!==null){
@@ -152,6 +171,6 @@ function vp3_ai_direct_request_v1(array $user,array $route,string $scope,array $
         throw new RuntimeException('Account AI quota or settings are unavailable.',503,$error);
     }finally{
         if($reservation>0)subscription_ai_release_reservation($reservation);
-        if($started!==null&&!$observed)vp3_ai_direct_observe_v1($pdo,$user,$route,$scope,$requestKey,$result,$started);
+        if($started!==null&&!$observed&&!$dispatchDenied)vp3_ai_direct_observe_v1($pdo,$user,$route,$scope,$requestKey,$result,$started,null,$specialistReceipt);
     }
 }

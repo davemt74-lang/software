@@ -235,6 +235,12 @@ canvas_pipeline_check(($manualGoal['binding']['allow_auto_drafts']??false)===fal
     && vp3_initiative_email_canvas_start_v1($pdo,$owner,7,11,$manualRequest)===$manual
     && !vp3_initiative_email_canvas_start_available_v1($pdo,$owner,7,11),
     'the explicit start seals the exact workflow, shares deduplication, and can safely be retried');
+$tamperedStamp=$manualGoal;
+$tamperedStamp['_specialist_management']['generation']++;
+canvas_pipeline_check(($manualGoal['_specialist_management']['id']??null)==='coding'
+    && !vp3_initiative_email_canvas_start_verify_v1($pdo,$owner,$tamperedStamp)
+    && !vp3_initiative_email_canvas_start_verify_v1($pdo,$owner,$manualGoal+['_untrusted_extra'=>true]),
+    'the owner seal covers the exact server assignment stamp and rejects added internal-looking fields');
 canvas_pipeline_check(vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($manualPrepare),
     canvas_pipeline_email_model($manualGoal['primary']))['ok'],
     'the existing preparation worker continues after the owner starts the email board');

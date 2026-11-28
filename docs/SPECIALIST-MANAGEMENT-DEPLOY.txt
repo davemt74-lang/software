@@ -7,7 +7,9 @@ INSTALLATION
 3. Sign in as an administrator and run Database Upgrade. The specialist migration
    processes up to 250 existing accounts per request. If the upgrade remains
    incomplete, run it again until all accounts are migrated. Repeated runs preserve
-   already migrated choices and never move the original account cutoff.
+   already migrated choices and never move the original account cutoff. If saved
+   policy data or rollout metadata has been lost, restore a consistent database
+   backup first; Database Upgrade cannot reconstruct those choices or the cutoff.
 4. Refresh an owner Chat session. The gear popup has General and Specialists tabs.
    Specialist jobs queued before this upgrade without a verifiable assignment
    will stop and require a fresh request. Saved work and completed results remain.
@@ -20,16 +22,20 @@ still apply. These defaults do not grant missing product access.
 
 EXISTING ACCOUNTS
 Existing specialist access and supported native off/on-request preferences are
-preserved. A legacy package with a blank specialist allowance remains unchanged
-until an administrator deliberately configures its allowance. New accounts on an
-unconfigured package receive no extra-value slots. Missing managed storage after
-installation fails closed; repair it through Database Upgrade.
+preserved. A legacy package with a blank specialist allowance preserves legacy
+access until an administrator configures its allowance or a specialist slot grant
+starts. Once a slot grant has started, its expiry/revocation does not restore legacy
+access. New accounts on an unconfigured package receive no extra-value slots.
+Missing saved records or managed storage after installation fail closed. Restore
+lost policy data and rollout metadata from a consistent database backup; resume
+Database Upgrade only after that restoration.
 
 PACKAGE AND ADMIN CONTROLS
 Admin > Packages has a finite Extra specialist slots field plus an eligible
 specialist list. A value of 5 permits five selected extra slot groups while the
-subscription is valid. Coding and App Suggestions share one group. Zero permits
-none. Slots count selections; compute continues through the existing AI allowance
+subscription is valid. Coding and App Suggestions share one group. Zero adds no
+package slots; active finite add-on grants can still add slots. Slots count
+selections; compute continues through the existing AI allowance
 and usage ledger. Changing names, switching selections or disabling a specialist
 does not reset usage or extend billing periods.
 

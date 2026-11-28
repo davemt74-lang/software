@@ -42,6 +42,8 @@ jobs:
           php tests/agent-specialist-runtime-jobs-v1.php
           php tests/agent-specialist-initiative-v1.php
           php tests/agent-specialist-native-v1.php
+          php tests/agent-specialist-direct-v1.php
+          php tests/agent-specialist-email-canvas-v1.php
       - name: Real user and administrator HTTP controllers
         run: node tests/specialist-management-http-v1.mjs
 
@@ -74,6 +76,7 @@ jobs:
           php tests/agent-specialist-management-mysql-v1.php
           php tests/specialist-permissions-current-mysql-v1.php
           php tests/agent-specialist-gmail-v1.php
+          php tests/agent-specialist-email-canvas-v1.php
           php tests/ai-service-usage-v1.php
 
   settings-browser:

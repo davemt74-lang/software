@@ -51,7 +51,13 @@ The native composer, reply, followthrough, attachment review and writing-prefere
 
 Executed `tests/agent-specialist-gmail-v1.php`: 12 native database assertions covering disabled admission, exact attempt persistence, the real stale writer making zero provider calls, editable draft preservation, a new explicit retry, exact prompt/Soul identity, one-use dispatch, a Soul edit during inference, matching saved provenance, and rejection of late output. It also executes the native followthrough admission helper and verifies that only a new source revision gets a fresh assignment. Retained native database suites pass: composer 41, attachment documents 68, writing preferences 77, followthrough 107, and followthrough draft/notice 41 assertions. No Gmail messages were sent to a real provider.
 
+### Signed manual email Canvas
+
+The explicit email-to-Canvas start captures Coding's server assignment before sealing the entire owner goal. The shared enqueue independently rechecks admission; it does not exempt internal-looking fields from the owner proof. `tests/agent-specialist-email-canvas-v1.php` executes 14 checks with installed management: on-request Coding, exact proof and assignment, tamper rejection, deduplicated retry, real preparation and Coding with the private Soul, and disable/re-enable rejection without refreshing an old request. The retained email Canvas pipeline executes 48 checks.
+
 ## Additional native executors
+
+Direct Transcriptions and private Operator inference pass their sealed snapshot into the existing direct-account adapter. Its transport rechecks native authority and specialist policy before every physical attempt. The canonical execution ledger records the captured specialist key and Soul revision/version for each observed attempt; no second ledger or private Soul text is written. `tests/agent-specialist-direct-v1.php` executes 36 checks against the actual retry loop and adapter bodies for both providers, including revocation after the first failed attempt, native consent changes, exact attribution across a Soul edit, and public/recipient exclusion. Existing direct execution capture passes 20 checks on SQLite and the native database.
 
 `includes/agent-specialist-native-v1.php` supplies owner/source-bound admission sidecars and sealed execution scopes. Installed native queues reject missing stamps. An existing owner/source kind/source key cannot be rebound to another specialist or updated to a later policy fence. The sidecar's `receipt_json` describes admission; the runtime receipt records the Soul version actually used by an execution. A later Soul edit leaves admission metadata intact and does not change an already executing snapshot.
 

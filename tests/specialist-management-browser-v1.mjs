@@ -12,6 +12,7 @@ const source=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const scripts=['chat-settings-v237.js','chat-specialist-management-v1.js','chat-specialist-rail-v1.js','chat-mobile-specialists-v1.js'];
 const styles=['chat-settings-v237.css','chat-specialist-management-v1.css','chat-specialist-rail-v1.css'];
 const errors=[],posts=[];
+const unavailableMessage='Specialist settings are unavailable. Ask an administrator to check Database Upgrade and stored settings.';
 let revision=1,failNext=false,soulConflict=false,ownerMismatch=false;
 let state={contract:'vp3.specialist-management.v1',ready:true,version:1,revision:'r1',origin:'configured',
   package:{name:'Five specialist package'},slots:{limit:5,used:1,remaining:4,legacy:false},specialists:[
@@ -49,7 +50,7 @@ await page.route(origin+'/**',async route=>{
     }
     const data=req.postDataJSON();posts.push(data);
     assert.equal(data.ownerBinding,'fixture-owner');assert.equal(req.headers()['x-csrf-token'],'fixture-csrf');
-    if(failNext){failNext=false;return route.fulfill({status:503,json:{ok:false,message:'Temporary failure. Your changes were not saved.'}});}
+    if(failNext){failNext=false;return route.fulfill({status:503,json:{ok:false,message:unavailableMessage}});}
     if(data.action==='update'){
       if(data.revision!==state.revision)return route.fulfill({status:409,json:{ok:false,message:'The settings changed. Review the current version.'}});
       const row=state.specialists.find(s=>s.id===data.specialist);
@@ -115,8 +116,10 @@ try{
   await check('Save failures preserve the typed name and retry saves the same intent',async()=>{
     await page.locator('[data-sm1-name]').fill('Patient Builder');failNext=true;
     await page.locator('[data-sm1-save-preferences]').click();
-    await page.getByText('Temporary failure. Your changes were not saved.',{exact:true}).waitFor();
+    await page.getByText(unavailableMessage,{exact:true}).waitFor();
     assert.equal(await page.locator('[data-sm1-name]').inputValue(),'Patient Builder');
+    assert.equal(state.specialists.find(r=>r.id==='coding').display_name,'Builder');
+    assert.equal(await page.getByText('Specialist settings saved.',{exact:true}).count(),0);
     await page.locator('[data-sm1-save-preferences]').click();await page.getByText('Specialist settings saved.',{exact:true}).waitFor();
     assert.equal(state.specialists.find(r=>r.id==='coding').display_name,'Patient Builder');
   });

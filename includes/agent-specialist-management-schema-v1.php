@@ -34,6 +34,29 @@ function vp3_specialist_management_schema_ready_v1(PDO $pdo): bool
 function vp3_specialist_management_ensure_schema_v1(PDO $pdo): void
 {
     if ($pdo->inTransaction()) throw new LogicException('Install specialist storage outside a transaction.');
+    // A completed installation cannot reconstruct lost choices or the original
+    // rollout boundary. Do not turn Database Upgrade into an authorization reset.
+    $installed = $pdo->prepare('SELECT setting_value FROM settings WHERE setting_key=?');
+    $installed->execute([VP3_SPECIALIST_MANAGEMENT_INSTALL_KEY_V1]);
+    $marker = $installed->fetchColumn();
+    $knownInstallation = $marker !== false;
+    if (!$knownInstallation) {
+        $knownInstallation = $pdo->query("SELECT 1 FROM settings WHERE setting_key LIKE 'vp3_specialist_saved_v1_%' LIMIT 1")->fetchColumn() !== false;
+        foreach (['agent_specialist_management_v1','agent_specialist_management_admin_v1','agent_specialist_management_meta_v1','agent_specialist_management_jobs_v1'] as $table) {
+            try { $knownInstallation = $pdo->query('SELECT 1 FROM '.$table.' LIMIT 1')->fetchColumn() !== false || $knownInstallation; }
+            catch (PDOException $error) { if (!vp3_specialist_management_missing_table_v1($pdo, $error)) throw $error; }
+        }
+    }
+    if ($knownInstallation) {
+        try {
+            if (($marker !== false && $marker !== VP3_SPECIALIST_MANAGEMENT_V1) || !vp3_specialist_management_schema_ready_v1($pdo)
+                || vp3_specialist_management_rollout_v1($pdo) === null) {
+                throw new UnexpectedValueException('Installed specialist storage is incomplete.');
+            }
+        } catch (Throwable $error) {
+            throw new RuntimeException('Restore specialist settings and rollout metadata from a consistent database backup before Database Upgrade.', 503, $error);
+        }
+    }
     $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
     $engine = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
     $owner = $sqlite ? 'INTEGER' : 'INT UNSIGNED';
@@ -91,7 +114,11 @@ function vp3_specialist_management_rollout_v1(PDO $pdo): ?array
     try {
         $q = $pdo->prepare('SELECT setting_value FROM settings WHERE setting_key=?');
         $q->execute([VP3_SPECIALIST_MANAGEMENT_INSTALL_KEY_V1]);
-        $installed = $q->fetchColumn() !== false;
+        $marker = $q->fetchColumn();
+        $installed = $marker !== false;
+        if ($installed && $marker !== VP3_SPECIALIST_MANAGEMENT_V1) {
+            throw new RuntimeException('Saved specialist installation metadata is unavailable.', 503);
+        }
     } catch (PDOException $error) {
         if (!vp3_specialist_management_missing_table_v1($pdo, $error)) {
             throw new RuntimeException('Specialist settings storage is unavailable.', 503, $error);

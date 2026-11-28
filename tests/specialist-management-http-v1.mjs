@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -28,8 +28,13 @@ await fs.writeFile(path.join(root,'includes/agent-specialist-management-http-v1.
 await fs.writeFile(path.join(root,'ready.txt'),'ready');
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));
 const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
-const server=spawn(process.env.PHP_BINARY||'php',['-S',`127.0.0.1:${port}`,'-t',root],{
-  env:{...process.env,VP3_SM1_TEST_ROOT:root,VP3_SM1_TEST_DSN:`sqlite:${path.join(root,'fixture.sqlite')}`},stdio:['ignore','ignore','pipe'],
+const php=process.env.PHP_BINARY||'php';
+const fixtureEnv={...process.env,VP3_SM1_TEST_ROOT:root,VP3_SM1_TEST_DSN:`sqlite:${path.join(root,'fixture.sqlite')}`};
+const fixtureSql=sql=>JSON.parse(execFileSync(php,['-r',
+  '$pdo=new PDO(getenv("VP3_SM1_TEST_DSN"),null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);echo json_encode($pdo->query($argv[1])->fetchAll(PDO::FETCH_ASSOC),JSON_THROW_ON_ERROR);',sql],
+  {env:fixtureEnv,encoding:'utf8'}));
+const server=spawn(php,['-S',`127.0.0.1:${port}`,'-t',root],{
+  env:fixtureEnv,stdio:['ignore','ignore','pipe'],
 });
 let logs='';server.stderr.on('data',chunk=>{logs+=chunk;});
 const base=`http://127.0.0.1:${port}/api/specialist-management-v1.php`;
@@ -114,8 +119,33 @@ try {
   html=await response.text();assert.match(html,/Specialist availability saved/);
   assert.equal(item((await call()).state,'tasks').reason,'platform_disabled');
   response=await fetch(adminUrl,{method:'POST',headers:{'X-Fixture-User':'3'},body:new URLSearchParams({...adminForm,enabled:'1',csrf_token:'fixture-sm1-csrf'})});
-  html=await response.text();assert.match(html,/changed/i);assert.equal(item((await call()).state,'tasks').active,false);checks+=3;
-  console.log(`PASS specialist management HTTP: ${checks} real controller requests; private Soul, ownership, CSRF, revision, quota and activation behavior`);
+  html=await response.text();assert.match(html,/changed/i);state=(await call()).state;assert.equal(item(state,'tasks').active,false);checks+=3;
+  // Lost saved records must not become defaults or suggest that rerunning an
+  // upgrade alone restores the account. Exercise the real error controller.
+  const unavailableMessage='Specialist settings are unavailable. Ask an administrator to check Database Upgrade and stored settings.';
+  const unavailable={ok:false,error:unavailableMessage,message:unavailableMessage};
+  assert.equal(fixtureSql("SELECT setting_value FROM settings WHERE setting_key='vp3_specialist_saved_v1_owner:1'").length,1);
+  fixtureSql('DELETE FROM agent_specialist_management_v1 WHERE owner_user_id=1');
+  assert.deepEqual(await call({},503),unavailable);
+  assert.deepEqual(await post({action:'update',specialist:'gmail',revision:state.revision,changes:{enabled:true}},503),unavailable);
+  assert.equal(fixtureSql('SELECT owner_user_id FROM agent_specialist_management_v1 WHERE owner_user_id=1').length,0);
+  assert.equal(fixtureSql("SELECT setting_value FROM settings WHERE setting_key='vp3_specialist_saved_v1_admin:global'").length,1);
+  fixtureSql("DELETE FROM agent_specialist_management_admin_v1 WHERE scope_key='global'");
+  for(const init of [{},{method:'POST',body:new URLSearchParams({...adminForm,csrf_token:'fixture-sm1-csrf'})}]){
+    response=await fetch(adminUrl,{...init,headers:{'X-Fixture-User':'3'}});html=await response.text();
+    assert.equal(response.status,200);
+    assert.match(html,/Specialist settings are unavailable\. Check Database Upgrade and stored settings\./);
+    assert.doesNotMatch(html,/Specialist availability saved|name="specialist"|SQLSTATE|preferences_json|rules_json/);
+    checks++;
+  }
+  assert.equal(fixtureSql("SELECT scope_key FROM agent_specialist_management_admin_v1 WHERE scope_key='global'").length,0);
+  fixtureSql("DELETE FROM agent_specialist_management_meta_v1 WHERE meta_key='rollout'");
+  assert.deepEqual(await call({},503),unavailable);
+  // Genuine first installation still returns the explicit system-update state.
+  for(const table of ['agent_specialist_management_v1','agent_specialist_management_admin_v1','agent_specialist_management_meta_v1','agent_specialist_management_jobs_v1'])fixtureSql('DROP TABLE '+table);
+  fixtureSql("DELETE FROM settings WHERE setting_key='vp3_specialist_management_installed_v1' OR setting_key LIKE 'vp3_specialist_saved_v1_%'");
+  result=await call();assert.equal(result.state.ready,false);assert.equal(result.state.reason,'upgrade_required');
+  console.log(`PASS specialist management HTTP: ${checks} real controller requests; private Soul, ownership, CSRF, revision, quota, activation and unavailable-storage recovery behavior`);
 } finally {
   server.kill('SIGTERM');await new Promise(resolve=>server.once('exit',resolve));await fs.rm(root,{recursive:true,force:true});
 }

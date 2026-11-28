@@ -33,7 +33,7 @@ jobs:
           mkdir _deploy
 
           rsync -a ./ _deploy/ \
-            --exclude='.git/' \
+            --exclude='.git' \
             --exclude='.github/' \
             --exclude='.gitignore' \
             --exclude='config.php' \
@@ -816,6 +816,7 @@ jobs:
           grep -q 'emailCallSettingsApi' _deploy/includes/agent-orb.php
 
           # Production updates must never touch local secrets or user/runtime data.
+          test ! -e _deploy/.git
           test ! -e _deploy/config.php
           test ! -e _deploy/private
           test ! -e _deploy/uploads

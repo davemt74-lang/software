@@ -27,7 +27,7 @@ try {
     $state??=vp3_specialist_management_admin_state_v1($pdo,$actor,$owner);
 }catch(Throwable $failure){
     $error=in_array($failure->getCode(),[403,409,419],true)||$failure instanceof InvalidArgumentException
-        ?$failure->getMessage():'Specialist management requires Database Upgrade.';
+        ?$failure->getMessage():'Specialist settings are unavailable. Check Database Upgrade and stored settings.';
     try{$state=vp3_specialist_management_admin_state_v1($pdo,$actor,$owner);}catch(Throwable){}
 }
 $users=$pdo->query('SELECT id,display_name,email FROM users ORDER BY display_name,email,id')->fetchAll(PDO::FETCH_ASSOC);

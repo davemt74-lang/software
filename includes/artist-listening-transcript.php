@@ -433,14 +433,14 @@ function artist_listening_v237_ai(string $prompt, array $user, int $maxTokens = 
     $started = microtime(true);
     if ($provider === 'openai') {
         $result = vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...),
-            static fn()=>vp3_ai_direct_request_v1($user,$route,'transcription',['input'=>$prompt,'max_output_tokens'=>$maxTokens],55));
+            static fn()=>vp3_ai_direct_request_v1($user,$route,'transcription',['input'=>$prompt,'max_output_tokens'=>$maxTokens],55,$specialist));
         $specialist->assertCurrent();
         if (empty($result['ok']) || !is_array($result['data'] ?? null)) throw new RuntimeException((string)($result['error'] ?? 'OpenAI transcript analysis was unavailable.'));
         $answer = artist_listening_v237_extract_openai_text($result['data']);
         $usage = ai_v100_usage('openai', $result['data']);
     } else {
         $result = vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...),
-            static fn()=>vp3_ai_direct_request_v1($user,$route,'transcription',['max_tokens'=>$maxTokens,'messages'=>[['role'=>'user','content'=>$prompt]]],55));
+            static fn()=>vp3_ai_direct_request_v1($user,$route,'transcription',['max_tokens'=>$maxTokens,'messages'=>[['role'=>'user','content'=>$prompt]]],55,$specialist));
         $specialist->assertCurrent();
         if (empty($result['ok']) || !is_array($result['data'] ?? null)) throw new RuntimeException((string)($result['error'] ?? 'Claude transcript analysis was unavailable.'));
         $parts = [];
@@ -511,7 +511,7 @@ function artist_listening_v237_research(array $queries, array $user, bool $publi
         $route = $publicProfile ? vp3_ai_direct_system_route_v1() : vp3_ai_direct_account_route_v1($user);
         $scope = $publicProfile ? 'profile_call_public' : 'transcription';
         if ($route['provider'] === 'openai') {
-            $request = static fn()=>vp3_ai_direct_request_v1($user,$route,$scope,['tools'=>[['type'=>'web_search']],'tool_choice'=>'auto','input'=>$prompt,'max_output_tokens'=>1400],60);
+            $request = static fn()=>vp3_ai_direct_request_v1($user,$route,$scope,['tools'=>[['type'=>'web_search']],'tool_choice'=>'auto','input'=>$prompt,'max_output_tokens'=>1400],60,$specialist);
             $result = $specialist !== null ? vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...), $request) : $request();
             $specialist?->assertCurrent();
             if (empty($result['ok']) || !is_array($result['data'] ?? null)) return ['text'=>'','sources'=>[],'error'=>(string)($result['error'] ?? 'Research unavailable.')];
@@ -524,7 +524,7 @@ function artist_listening_v237_research(array $queries, array $user, bool $publi
             }
             return ['text'=>mb_strimwidth(artist_listening_v237_extract_openai_text($result['data']),0,6000,'…'),'sources'=>array_slice(array_values($sources),0,10),'error'=>''];
         }
-        $request = static fn()=>vp3_ai_direct_request_v1($user,$route,$scope,['max_tokens'=>1400,'messages'=>[['role'=>'user','content'=>$prompt]],'tools'=>[['type'=>'web_search_20260318','name'=>'web_search','max_uses'=>3,'allowed_callers'=>['direct']]]],60);
+        $request = static fn()=>vp3_ai_direct_request_v1($user,$route,$scope,['max_tokens'=>1400,'messages'=>[['role'=>'user','content'=>$prompt]],'tools'=>[['type'=>'web_search_20260318','name'=>'web_search','max_uses'=>3,'allowed_callers'=>['direct']]]],60,$specialist);
         $result = $specialist !== null ? vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...), $request) : $request();
         $specialist?->assertCurrent();
         if (empty($result['ok']) || !is_array($result['data'] ?? null)) return ['text'=>'','sources'=>[],'error'=>(string)($result['error'] ?? 'Research unavailable.')];

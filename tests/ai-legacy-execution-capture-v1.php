@@ -85,11 +85,12 @@ function curl_exec(object $handle): string|bool
     $usage=match($GLOBALS['usageShape']){'split'=>['input_tokens'=>100,'output_tokens'=>25,'total_tokens'=>125],'total'=>['total_tokens'=>125],default=>null};
     return json_encode($answer+['id'=>'fixture-legacy-'.count($GLOBALS['requests'])]+($usage===null?[]:['usage'=>$usage]));
 }
-foreach(['ai-settings.php','ai-runtime-v100.php','ai-service-policy-v1.php','ai-service-usage-v1.php','ai-usage-accounting-v032.php','user-llm-v1.php'] as $file){
+foreach(['agent-specialist-catalog-v1.php','agent-specialist-management-schema-v1.php','agent-specialist-management-v1.php','agent-specialist-runtime-v1.php',
+    'ai-settings.php','ai-runtime-v100.php','ai-service-policy-v1.php','ai-service-usage-v1.php','ai-usage-accounting-v032.php','user-llm-v1.php'] as $file){
     $source=file_get_contents(dirname(__DIR__).'/includes/'.$file);
     $source=preg_replace('/^require_once __DIR__[^\n]*\n/m','',$source);
     $source=str_replace('__DIR__',var_export(dirname(__DIR__).'/includes',true),$source);
-    eval('namespace '.__NAMESPACE__.'; use \\PDO; use \\PDOException; use \\Throwable; use \\RuntimeException; use \\InvalidArgumentException; use \\UnexpectedValueException; use \\JsonException;'.substr($source,strpos($source,'declare(strict_types=1);')+strlen('declare(strict_types=1);')));
+    eval('namespace '.__NAMESPACE__.'; use \\PDO; use \\PDOException; use \\Throwable; use \\RuntimeException; use \\LogicException; use \\InvalidArgumentException; use \\UnexpectedValueException; use \\JsonException;'.substr($source,strpos($source,'declare(strict_types=1);')+strlen('declare(strict_types=1);')));
 }
 
 $driver=$argv[1]??'sqlite';
