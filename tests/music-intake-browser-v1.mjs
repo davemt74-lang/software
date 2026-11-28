@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createHash,randomBytes} from 'node:crypto';
 import {startMusicIntakeFixture,musicIntakeRoute,intakeDescriptor} from './music-intake-fixture-v1.mjs';
 
@@ -12,6 +13,22 @@ const evidence=[],screenshots=[],errors=[];
 const equal=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;evidence.push(label);};
 const ok=(value,label)=>{assert.ok(value,label);checks++;evidence.push(label);};
 const hash=value=>createHash('sha256').update(value).digest('hex');
+const repository=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const fixtureSources=[
+  'admin/stem-import-review-v79.js','admin/stem-browser-zip-v79.js',
+  'api/music-intake-v1.php','api/stem-direct-v79.php',
+  'includes/music-intake-v1.php','includes/music-stem-recovery-v1.php',
+  'includes/music-import-upload-limits-v1.php','includes/music-project-import.php','includes/stems.php',
+  'music-intake.php','music-project-import.php','music-library.php',
+  'assets/js/music-intake-v1.js','assets/css/music-intake-v1.css',
+  'music-import-progress-v1.js','music-import-progress-v1.css',
+  'includes/music-song-metadata-form-v1.php','assets/js/music-song-metadata-form-v1.js','assets/css/music-song-metadata-form-v1.css',
+  'includes/music-catalog-review-v1.php','assets/js/music-catalog-review-v1.js','assets/css/music-catalog-review-v1.css',
+  'includes/music-workspace-resources-v331.php',
+];
+const harnessSources=['tests/music-intake-browser-v1.mjs','tests/music-intake-fixture-v1.mjs','tests/music-stem-recovery-fixture-v1.mjs'];
+const hashes=(root,paths)=>Object.fromEntries(paths.map(path=>[path,hash(readFileSync(join(root,path)))]));
+let fixtureSourceHashes,harnessSourceHashes;
 const row=id=>`[data-intake-item="${id}"]`;
 const saved=id=>f.query('SELECT * FROM music_intake_sessions_v1 WHERE item_id=?',[id])[0];
 const receipt=id=>JSON.parse(saved(id).receipt_json);
@@ -38,6 +55,31 @@ const geometry=async(page,label)=>{
   ok(value.width<=value.viewport+1,label+' has no document overflow');ok(value.content<=value.root+1,label+' cards wrap within the content');equal(value.scrollers.length,1,label+' uses one vertical content scroller');
   ok(value.controls.every(control=>control.height>=43.5),label+' visible actions and file fields have44px targets: '+JSON.stringify(value.controls.filter(c=>c.height<43.5)));evidence.push({label,geometry:value});
 };
+const restoreActionGeometry=async(page,review,label)=>{
+  const action=review.locator('[data-review-autofill]');
+  await page.evaluate(()=>document.fonts.ready);
+  await action.scrollIntoViewIfNeeded();
+  const value=await action.evaluate(node=>{
+    const rect=element=>{const r=element.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
+    const content=element=>{const r=rect(element),s=getComputedStyle(element),n=name=>parseFloat(s[name])||0;return {left:r.left+n('borderLeftWidth')+n('paddingLeft'),top:r.top+n('borderTopWidth')+n('paddingTop'),right:r.right-n('borderRightWidth')-n('paddingRight'),bottom:r.bottom-n('borderBottomWidth')-n('paddingBottom')};};
+    const fits=(inner,outer)=>inner.left>=outer.left-1&&inner.top>=outer.top-1&&inner.right<=outer.right+1&&inner.bottom<=outer.bottom+1;
+    const button=rect(node),section=content(node.closest('.stem-import-review-section-head')),dialog=rect(node.closest('.stem-import-review')),viewport={left:0,top:0,right:innerWidth,bottom:innerHeight};
+    const range=document.createRange();range.selectNodeContents(node);
+    const textRects=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0).map(r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom}));
+    const center={x:(button.left+button.right)/2,y:(button.top+button.bottom)/2};
+    const hitPoints=[center,{x:button.left+3,y:center.y},{x:button.right-3,y:center.y},{x:center.x,y:button.top+3},{x:center.x,y:button.bottom-3},...textRects.map(r=>({x:(r.left+r.right)/2,y:(r.top+r.bottom)/2}))].map(point=>({...point,hitsAction:node.contains(document.elementFromPoint(point.x,point.y))}));
+    return {label:node.textContent.trim().replace(/\s+/g,' '),enabled:!node.disabled,visible:node.getClientRects().length>0,
+      button,section,dialog,viewport,textRects,hitPoints,
+      fitsSection:fits(button,section),fitsDialog:fits(button,dialog),fitsViewport:fits(button,viewport),
+      completeText:textRects.length>0&&textRects.every(r=>fits(r,button)&&fits(r,section)&&fits(r,dialog)&&fits(r,viewport)),
+      noButtonClipping:node.scrollWidth<=node.clientWidth+1&&node.scrollHeight<=node.clientHeight+1};
+  });
+  evidence.push({label,restoreActionGeometry:value});
+  ok(value.visible&&value.enabled&&value.label==='Restore Parsed Suggestions',label+' Restore Parsed Suggestions is visible and enabled');
+  ok(value.fitsSection&&value.fitsDialog&&value.fitsViewport,label+' Restore Parsed Suggestions stays inside section content, dialog and viewport: '+JSON.stringify({button:value.button,section:value.section,dialog:value.dialog,viewport:value.viewport}));
+  ok(value.completeText&&value.noButtonClipping,label+' the complete Restore Parsed Suggestions label is visible');
+  ok(value.hitPoints.every(point=>point.hitsAction),label+' Restore Parsed Suggestions receives center, edge and text-line clicks');
+};
 const contextFor=async(width,height)=>{const context=await browser.newContext({viewport:{width,height},extraHTTPHeaders:{'X-User':'11'}});const [name,...parts]=f.cookie.split('=');await context.addCookies([{name,value:parts.join('='),url:f.base}]);return context;};
 const file=(name,buffer,mimeType='application/octet-stream')=>({name,mimeType,buffer});
 const choose=async(page,id,role,buffer,name)=>page.locator(row(id)+` [data-intake-file="${role}"]`).setInputFiles(file(name,buffer));
@@ -56,6 +98,7 @@ const nativeProjectRead=async(context,target,label)=>{
   }finally{await destination.close();}
 };
 try{
+  fixtureSourceHashes=hashes(f.root,fixtureSources);harnessSourceHashes=hashes(repository,harnessSources);
   const launch={headless:true};if(engine==='chromium'&&process.env.MUSIC_INTAKE_CHROMIUM_EXECUTABLE)launch.executablePath=process.env.MUSIC_INTAKE_CHROMIUM_EXECUTABLE;
   browser=await playwright[engine].launch(launch);
   for(const [width,height,label]of [[1440,1000,'desktop'],[390,844,'phone390'],[320,740,'phone320']]){
@@ -140,6 +183,7 @@ try{
     ok((await review.textContent()).includes('Piano.mp3'),label+' actual ZIP parser shows the exact original stem');
     const reviewLayout=await review.evaluate(node=>({width:node.getBoundingClientRect().width,scroll:node.scrollWidth,client:node.clientWidth,buttons:[...node.querySelectorAll('button')].filter(n=>n.getClientRects().length).map(n=>n.getBoundingClientRect().height)}));
     ok(reviewLayout.width<=width&&reviewLayout.scroll<=reviewLayout.client+1,label+' REAPER review fits the viewport');ok(reviewLayout.buttons.every(height=>height>=43.5),label+' REAPER review actions have44px targets');
+    if(label==='phone320')await restoreActionGeometry(page,review,label);
     await capture(page,'project-review-'+label+'.png');
     if(label==='phone320'){
       await review.locator('[data-review-cancel]').click();await waitSaved(page,first);
@@ -202,7 +246,10 @@ try{
   }
   equal(errors,[],'Native queue, parser, review and destination runtime emit no uncaught browser errors');
   ok(!/Fatal error|graph sync failed/.test(f.logs),'Actual host routes have all required production schema fields');
-  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:engine,checks,skips:0,screenshots,evidence},null,2)+'\n');
+  equal(hashes(f.root,fixtureSources),fixtureSourceHashes,'Actual copied production source remains unchanged throughout the browser journey');
+  equal(hashes(repository,fixtureSources),fixtureSourceHashes,'Browser evidence binds the exact current production source');
+  equal(hashes(repository,harnessSources),harnessSourceHashes,'Browser harness source remains frozen throughout the journey');
+  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:engine,checks,skips:0,screenshots,evidence,sourceHashes:{...fixtureSourceHashes,...harnessSourceHashes},fixtureHostSha256:hash(readFileSync(join(f.root,'includes/bootstrap.php')))},null,2)+'\n');
   console.log(`MUSIC_INTAKE_BROWSER_V1=PASS ${checks} checks; ${engine}; ${screenshots.length} screenshots; actual intake/v79 HTTP and native routes; zero skips`);
-}catch(error){let pageText='',ack=null;try{pageText=await activePage?.locator('body').textContent();await activePage?.screenshot({path:join(artifacts,'failure.png')});}catch(_){}try{ack=f.droppedAck();}catch(_){}writeFileSync(join(artifacts,'failure.json'),JSON.stringify({error:error.stack,checks,errors,pageText,ack,requests:liveRequests,logs:f.logs},null,2));throw error;}
+}catch(error){let pageText='',ack=null;try{pageText=await activePage?.locator('body').textContent();await activePage?.screenshot({path:join(artifacts,'failure.png')});}catch(_){}try{ack=f.droppedAck();}catch(_){}writeFileSync(join(artifacts,'failure.json'),JSON.stringify({error:error.stack,checks,errors,pageText,ack,evidence,sourceHashes:{...fixtureSourceHashes,...harnessSourceHashes},requests:liveRequests,logs:f.logs},null,2));throw error;}
 finally{await browser?.close();f.close();}

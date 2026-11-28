@@ -52,6 +52,8 @@ try{
  rejects(static fn()=>waveform_wav_peaks($file,64),'truncated WAV chunks must fail');
 }finally{unlink($file);}
 // Exercise actual direct-import transaction statements against real SQLite.
+// The extracted finish guard uses the endpoint's real driver-specific lock helper.
+require_once dirname(__DIR__).'/includes/music-stem-recovery-v1.php';
 $pdo->exec('CREATE TABLE tracks (id INTEGER PRIMARY KEY)');
 $pdo->exec('CREATE TABLE track_stems (id INTEGER PRIMARY KEY,track_id INTEGER,project_id INTEGER,is_active INTEGER,rpp_fx_summary TEXT,file_path TEXT,updated_at TEXT)');
 $pdo->exec("INSERT INTO tracks VALUES (9);INSERT INTO track_stems VALUES (1,9,2,1,'old','old.wav','old'),(2,9,2,0,'mine','mine.wav','new'),(3,9,2,0,'other upload','other.wav','new')");
