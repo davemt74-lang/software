@@ -34,6 +34,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Canvas image permissions, private output, no-login phones and HTTP authority
+        run: |
+          php tests/coding-canvas-images-v1.php
+          php tests/phone-canvas-images-v1.php
+          node tests/coding-canvas-images-http-v1.mjs
+      - name: Canvas images native MySQL limits and concurrent canonical admission
+        env:
+          VP3_SECTION7_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=profile_authority_ci;charset=utf8mb4
+          VP3_SECTION7_MYSQL_PASSWORD: pa1-fixture
+        run: |
+          php tests/coding-canvas-images-v1.php
+          php tests/phone-canvas-images-v1.php
       - name: Current principal and authorization fallback regressions
         run: |
           php -l includes/permissions.php
