@@ -70,14 +70,16 @@ function world(){
     equal(url.origin,'https://vp3.test','Report API stays on the current origin');
     equal(options.redirect,'error','Report API does not follow a redirect');
     if(input.action==='read'){
-      const data=readDenied?response({ok:false,message:'Revoked'},403):response({ok:true,performance:snapshots.get(input.reference.id)});
+      const data=readDenied?response({ok:false,message:'Revoked'},readDenied):response({ok:true,performance:snapshots.get(input.reference.id)});
       if(delayRead){const delayed=delayRead;delayRead=null;await delayed;}return data;
     }
     if(input.action==='review'){
+      if(readDenied)return response({ok:false,message:'Revoked'},readDenied);
       if(delayReview){const delayed=delayReview;delayReview=null;await delayed;}
       return response({ok:true,reference:input.reference,result_hash:input.result_hash,generation:input.review_generation,reviewed_at:new Date().toISOString(),replayed:false});
     }
     if(input.action==='report'){
+      if(readDenied)return response({ok:false,message:'Revoked'},readDenied);
       let report=receipts.get(input.request_id);
       if(!report){writes++;report={...json(base),reference:{kind:'snapshot',id:'c'.repeat(32)},result_hash:'d'.repeat(64),snapshot_at:'2026-11-28T13:00:00Z'};
         receipts.set(input.request_id,report);snapshots.set(report.reference.id,report);}
@@ -89,18 +91,25 @@ function world(){
   };
   const context={window,document,Node,fetch,location:{href:'https://vp3.test/chat.php',origin:'https://vp3.test'},URL,AbortController,
     crypto:{randomUUID},sessionStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
-    Date,Intl,Map,Set,WeakMap,JSON,Number,Object,Array,String,Promise,Math,Event:class{constructor(type){this.type=type;}},
+    Date,Intl,Map,Set,WeakMap,JSON,Number,Object,Array,String,Promise,Math,Event:class{constructor(type){this.type=type;}},CustomEvent:class{constructor(type,init={}){this.type=type;this.detail=init.detail;}},
     setTimeout:()=>1,clearTimeout:()=>{},innerHeight:900,getComputedStyle:()=>({visibility:'visible'})};
   vm.runInNewContext(source,context,{filename:'chat-music-performance-v1.js'});
-  return {body,thread,window,document,requests,runtime:window.VP3_MUSIC_PERFORMANCE_V1,config,
+  return {body,thread,window,document,requests,runtime:window.VP3_MUSIC_PERFORMANCE_V1,config,context,
     message(){const element=new Node('article');const content=new Node('div');content.className='message-body';
       const transcript=new Node('div');transcript.className='message-text';transcript.textContent=base.workspace.name+' — Private report summary';content.append(transcript);
       element.append(content);thread.append(element);return element;},
     report(value){snapshots.set(value.reference.id,json(value));},
-    deny(value){readDenied=value;},delay(value){delayRead=value;},delayReview(value){delayReview=value;},delayRefresh(value){delayRefresh=value;},lose(){loseRefresh=true;},writes:()=>writes,
+    deny(value){readDenied=value===true?403:value===false?0:value;},delay(value){delayRead=value;},delayReview(value){delayReview=value;},delayRefresh(value){delayRefresh=value;},lose(){loseRefresh=true;},writes:()=>writes,
     event(type){window.dispatchEvent({type});},visibility(value){document.hidden=value;for(const fn of documentEvents.visibilitychange||[])fn();},setCid(value){cid=value;}};
 }
 const settle=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
+const reportFor=(workspace,letter)=>{
+  const report=json(base);report.reference.id=letter.repeat(32);report.result_hash=letter.repeat(64);
+  report.workspace={id:workspace,name:workspace===330?base.workspace.name:'Other authorized workspace'};
+  report.selectors.workspace_id=workspace;report.actions[1].selectors=report.selectors;
+  for(const action of [report.actions[0],report.recommendation.action])action.url='/music-workspace.php?workspace='+workspace+'&music_report=dated';
+  return report;
+};
 let app=world();
 const first=app.message();
 await app.runtime.attach(first,base,{live:false,music_performance_review_v1:proofFor(base)});await settle();
@@ -112,6 +121,7 @@ check(first.textContent.includes('first 20 songs'),'Bounded ranking discloses re
 equal(app.requests.filter(item=>item.input.action==='review').length,0,'History cannot acknowledge a review even if a caller supplied proof');
 equal(app.requests.filter(item=>item.input.action==='report').length,0,'Opening a saved report does not aggregate');
 check(!first.querySelectorAll('a').some(link=>String(link.href).startsWith('javascript:')),'Unsafe source-page scheme is not linked');
+equal(first.querySelector('.vp3-performance-selection'),null,'An older unfiltered DTO remains valid and has no invented active selectors');
 const live=app.message();await app.runtime.attach(live,base,{live:true,music_performance_review_v1:proofFor(base)});await settle();
 equal(app.requests.filter(item=>item.input.action==='review').length,1,'Visible live report acknowledges its exact proof once');
 check(live.textContent.includes('Last report'),'Successful acknowledgement explains Top of Mind destination');
@@ -129,7 +139,7 @@ equal(refreshes[0].input.request_id,refreshes[1].input.request_id,'Lost refresh 
 equal(app.writes(),1,'Refreshing after a lost acknowledgement does not create a second snapshot');
 equal(refreshes[0].input.selectors,base.selectors,'Refresh retains the exact original date/timezone/source selectors');
 app.deny(true);await app.runtime.attach(first,base,{live:false});
-check(!first.textContent.includes(base.workspace.name)&&first.textContent.includes('no longer available'),'Revocation removes old report content');
+check(!first.textContent.includes(base.workspace.name)&&first.textContent.includes('Workspace access changed'),'Revocation removes old report content');
 app.deny(false);
 let release;app.delay(new Promise(resolve=>{release=resolve;}));const late=app.message();const pending=app.runtime.attach(late,base,{live:false});
 await settle();app.window.STONEFELLOW_CHAT.userId=12;release();await pending;
@@ -189,13 +199,40 @@ check(legacy.textContent.includes('Measured ranking is unavailable')&&legacy.tex
 app=world();const sourceReport=json(base);sourceReport.selectors.site_id='specific-site';sourceReport.observations=[];sourceReport.recommendation=null;
 app.report(sourceReport);const noProvider=app.message();await app.runtime.attach(noProvider,sourceReport,{live:false});
 check(noProvider.textContent.includes('Measured ranking is unavailable'),'Available native schema cannot substitute for an unavailable selected connected site');
+const filteredReport=json(base);
+filteredReport.selectors={...filteredReport.selectors,recording_id:'11111111-1111-4111-a111-111111111111',album_id:77,site_id:'33333333-3333-4333-a333-333333333333'};
+filteredReport.selection_labels={recording:'A selected recording <img src=x onerror=alert(1)>',album:'An album & its exact edition',site:'Artist site / releases'};
+filteredReport.summary=Object.fromEntries(Object.keys(metrics).map(key=>[key,key==='completion_percent'?null:0]));
+filteredReport.ranking.items=[];filteredReport.comparison=null;filteredReport.source_activity=null;filteredReport.observations=[];filteredReport.recommendation=null;
+filteredReport.availability.provider='available';filteredReport.actions[1].selectors=filteredReport.selectors;
+app=world();app.report(filteredReport);const filtered=app.message();await app.runtime.attach(filtered,filteredReport,{live:false});
+equal(filtered.querySelector('.vp3-music-performance').dataset.performanceState,'ready','A zero-activity selected report remains readable');
+equal(filtered.querySelectorAll('dt').map(item=>item.textContent),['Recording','Album','Site'],'Only exact active selector types are listed');
+equal(filtered.querySelectorAll('dd').map(item=>item.textContent),Object.values(filteredReport.selection_labels),'Saved canonical labels are visible even with an empty ranked-song list');
+equal(filtered.querySelectorAll('img').length,0,'Untrusted recording markup remains literal label text');
+equal(filtered.querySelector('.vp3-performance-metrics').querySelectorAll('strong').map(item=>item.textContent),['0','0 s','Unknown','0'],'Selection names do not turn zero activity or unknown completion into invented results');
+for(const labels of [undefined,null,{recording:null,album:'',site:'   '}]){
+  app=world();const older=json(filteredReport);if(labels===undefined)delete older.selection_labels;else older.selection_labels=labels;
+  app.report(older);const message=app.message();await app.runtime.attach(message,older,{live:false});
+  equal(message.querySelector('.vp3-music-performance').dataset.performanceState,'ready','Optional absent or empty selection labels preserve DTO compatibility');
+  equal(message.querySelectorAll('dd').map(item=>item.textContent),Array(3).fill('Name unavailable in this snapshot'),'An active selector without a saved name is stated honestly');
+}
+app=world();const unselected=json(base);unselected.selection_labels=filteredReport.selection_labels;app.report(unselected);
+const allSongs=app.message();await app.runtime.attach(allSongs,unselected,{live:false});
+equal(allSongs.querySelector('.vp3-performance-selection'),null,'Labels supplied for inactive selectors never imply a filtered report');
+for(const labels of [{recording:{name:'forged'}},{album:'a'.repeat(191)},{site:'s'.repeat(121)},{recording:'First\nSecond'},['a label']]){
+  app=world();const invalid=json(filteredReport);invalid.selection_labels=labels;app.report(invalid);
+  const message=app.message();await app.runtime.attach(message,invalid,{live:false});
+  equal(message.querySelector('.vp3-music-performance').dataset.performanceState,'error','Malformed optional label metadata cannot render a misleading report');
+  equal(message.querySelector('.vp3-performance-selection'),null,'Rejected label metadata leaves no retained source names');
+}
 app=world();
 check(await app.runtime.open(base),'A report can reopen in a temporary current Chat message');
 const reopened=app.thread.children.at(-1);
 check(reopened.children[0].className==='message-avatar'&&reopened.children[1].className==='message-body',
   'A reopened report occupies the Chat content column after its avatar, including loading and error states');
 app.deny(true);app.visibility(true);app.visibility(false);await settle();
-check(reopened.textContent.includes('no longer available')&&!reopened.textContent.includes(base.workspace.name),
+check(reopened.textContent.includes('Workspace access changed')&&!reopened.textContent.includes(base.workspace.name),
   'Revocation clears a reopened report while retaining a readable error in the content column');
 reopened.querySelectorAll('button').find(item=>item.textContent==='Close report').click();
 check(!reopened.isConnected,'Closing a temporary error removes its complete Chat row');
@@ -206,4 +243,76 @@ equal((chat.match(/context\.music_performance_v1,\{live:false\}/g)||[]).length,2
 check(chat.includes('{live:true,music_performance_review_v1:data.music_performance_review_v1}'),'Completed typed and NDJSON data can carry only their original live proof');
 const voice=await fs.readFile(new URL('../chat-voice.js',import.meta.url),'utf8');
 check(voice.includes("event?.type==='done'")&&voice.includes('new Response(JSON.stringify(data),{status:200'),'Voice completion forwards the complete data object into the shared renderer');
+{
+  app=world();const first=app.message(),second=app.message(),other=app.message(),secondReport=reportFor(330,'1'),otherReport=reportFor(331,'2');
+  app.report(secondReport);app.report(otherReport);
+  await app.runtime.attach(first,base,{live:false});await app.runtime.attach(second,secondReport,{live:false});await app.runtime.attach(other,otherReport,{live:false});
+  const events=[];app.window.addEventListener('vp3:music-performance-access-changed',event=>events.push(json(event.detail)));
+  let releaseOld;app.delayRefresh(new Promise(resolve=>{releaseOld=resolve;}));
+  second.querySelectorAll('button').find(item=>item.textContent==='Refresh report').click();await settle();
+  app.deny(true);first.querySelectorAll('button').find(item=>item.textContent==='Refresh report').click();await settle();
+  for(const message of [first,second]){
+    equal(message.querySelector('.vp3-music-performance').dataset.performanceState,'error','A known403 clears every same-workspace card');
+    check(!message.textContent.includes(base.workspace.name)&&!message.textContent.includes('8 qualified listens'),'No matching workspace labels or metrics remain');
+    equal(message.querySelectorAll('a').length,0,'Known workspace revocation removes old source actions');
+    check(message.querySelector('.message-text').textContent.includes('Workspace access changed'),'Each containing answer uses neutral workspace guidance');
+  }
+  equal(other.querySelector('.vp3-music-performance').dataset.performanceState,'ready','An unrelated authorized workspace remains visible');
+  check(other.textContent.includes('Other authorized workspace'),'An unrelated workspace retains its own title');
+  equal(events,[{owner_user_id:11,agent_id:7,conversation_id:43,workspace_id:330,generation:1}],'The denial event exposes only its exact scope and generation');
+  equal(app.runtime.workspaceAvailable(base),false,'The denied workspace is fenced for other current surfaces');
+  equal(app.runtime.workspaceAvailable(otherReport),true,'Other workspace projections remain available');
+  releaseOld();await settle();
+  check(!second.textContent.includes(base.workspace.name)&&second.querySelectorAll('button').length===0,'An older successful Refresh cannot resurrect a revoked card or its Retry');
+}
+for(const status of [404,409]){
+  app=world();const first=app.message(),second=app.message();await app.runtime.attach(first,base,{live:false});await app.runtime.attach(second,base,{live:false});
+  app.deny(status);first.querySelectorAll('button').find(item=>item.textContent==='Refresh report').click();await settle();
+  equal(second.querySelector('.vp3-music-performance').dataset.performanceState,'ready','A snapshot-specific'+status+' stays local to its requesting report');
+  check(second.textContent.includes(base.workspace.name),'A snapshot-specific error does not revoke other reports in the workspace');
+  equal(app.runtime.authorityGeneration(),0,'A snapshot-specific error does not create a workspace denial generation');
+}
+{
+  app=world();const first=app.message(),late=app.message(),renewed=app.message(),lateReport=reportFor(330,'3');app.report(lateReport);
+  await app.runtime.attach(first,base,{live:false});const started=app.runtime.authorityGeneration();
+  const opaque=Object.fromEntries(['protocol','owner_user_id','agent_id','conversation_id','reference','result_hash'].map(key=>[key,lateReport[key]]));
+  let releaseOld;app.delay(new Promise(resolve=>{releaseOld=resolve;}));const pending=app.runtime.attach(late,opaque,{live:false});await settle();
+  app.deny(true);first.querySelectorAll('button').find(item=>item.textContent==='Refresh report').click();await settle();
+  app.deny(false);await app.runtime.attach(renewed,base,{live:false});
+  equal(renewed.querySelector('.vp3-music-performance').dataset.performanceState,'ready','A newly requested current read can reauthorize restored access');
+  equal(app.runtime.workspaceAvailable(base,started),false,'An old poll generation remains barred after reauthorization');
+  equal(app.runtime.workspaceAvailable(base,app.runtime.authorityGeneration()),true,'A current poll may use the freshly authorized workspace');
+  releaseOld();await pending;await settle();
+  check(!late.textContent.includes(base.workspace.name)&&late.textContent.includes('Workspace access changed'),'An old opaque read cannot revive facts after a newer read succeeds');
+  equal(renewed.querySelector('.vp3-music-performance').dataset.performanceState,'ready','Rejecting the old read does not erase the newer authorized card');
+}
+{
+  // Run the complete ToM module with the same real controller generation API.
+  // Its old HTTP response is held across denial and later reauthorization.
+  app=world();const first=app.message();await app.runtime.attach(first,base,{live:false});
+  const host={isConnected:true,innerHTML:'',contains:()=>false,querySelector:()=>null,querySelectorAll:()=>[]};
+  app.document.querySelector=()=>null;app.body.classList={contains:()=>false};
+  app.window.STONEFELLOW_NOTIFICATION_DRAWER={topOfMindEndpoint:'/api/agent-top-of-mind-v1.php'};
+  app.window.setTimeout=()=>1;app.window.clearTimeout=()=>{};
+  let heldPoll=null,tomReport=base;const originalFetch=app.context.fetch;
+  app.context.MutationObserver=class{observe(){}};
+  app.context.fetch=async(url,options)=>{
+    if(new URL(url).pathname!=='/api/agent-top-of-mind-v1.php')return originalFetch(url,options);
+    const value={ok:true,state:{contract:'vp3.top-of-mind.v1',owner_user_id:11,agent_id:7,conversation_id:43,
+      working_attention_binding:'binding',observed_at:new Date().toISOString(),state:'ready',items:[],music_performance_v1:json(tomReport)}};
+    const waiting=heldPoll;heldPoll=null;if(waiting)await waiting;
+    return {ok:true,status:200,json:async()=>value};
+  };
+  vm.runInNewContext(await fs.readFile(new URL('../agent-top-of-mind-v1.js',import.meta.url),'utf8'),app.context,{filename:'agent-top-of-mind-v1.js'});
+  app.window.VP3TopOfMindFeedV1.mount(host,true);await settle();check(host.innerHTML.includes('Canyon'),'Actual ToM initially renders the current Last report');
+  let releasePoll;heldPoll=new Promise(resolve=>{releasePoll=resolve;});app.event('vp3:music-performance-reviewed');await settle();
+  app.deny(true);first.querySelectorAll('button').find(item=>item.textContent==='Refresh report').click();await settle();
+  check(!host.innerHTML.includes('Canyon')&&!host.innerHTML.includes('8 qualified listens'),'The scoped event immediately removes the mounted matching Last report');
+  app.deny(false);const renewed=app.message();await app.runtime.attach(renewed,base,{live:false});
+  releasePoll();await settle();check(!host.innerHTML.includes('Canyon'),'Actual ToM rejects its old poll even after a newer report read reauthorizes access');
+  app.event('vp3:music-performance-reviewed');await settle();check(host.innerHTML.includes('Canyon'),'A new ToM poll can show current reauthorized evidence');
+  tomReport=reportFor(331,'4');app.event('vp3:music-performance-reviewed');await settle();check(host.innerHTML.includes('Other authorized workspace'),'ToM can show a separately authorized workspace');
+  app.deny(true);renewed.querySelectorAll('button').find(item=>item.textContent==='Refresh report').click();await settle();
+  check(host.innerHTML.includes('Other authorized workspace'),'A330 denial leaves the mounted331 Last report intact');
+}
 console.log(`Music performance client: ${checks} checks passed.`);

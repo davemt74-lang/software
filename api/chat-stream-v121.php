@@ -194,6 +194,16 @@ if($idempotencyKey!==''){
             if(isset($input['working_context_ref'])||isset($replay['working_context_ref'])){
                 require_once dirname(__DIR__).'/includes/agent-working-context-v1.php';vp3_working_context_replay_v1($pdo,$user,$principal,$input,$replay);
             }
+            if(!empty($replay['music_performance_private_v1'])){
+                if(($replay['music_performance_requested_conversation_id']??null)!==$musicPerformanceRequestedConversationId
+                    ||!hash_equals((string)($replay['music_performance_query_hash']??''),hash('sha256',$query))
+                    ||!empty($input['ephemeral_protocol'])||$participantActor!==null)
+                    throw new RuntimeException('The saved performance clarification belongs to a different request.',409);
+                vp3_music_performance_scope_v1($pdo,$user,$agentScopeId,(int)$replay['conversation_id']);
+                [$clarificationAnswer,$replay]=vp3_music_performance_chat_storage_v1($replay,(string)$replay['answer'],$replay);
+                $replay['answer']=$clarificationAnswer;
+                unset($replay['music_performance_query_hash'],$replay['music_performance_requested_conversation_id'],$replay['music_performance_review_v1']);
+            }
             if(is_array($replay['music_performance_v1']??null)){
                 if(($replay['music_performance_requested_conversation_id']??null)!==$musicPerformanceRequestedConversationId
                     ||!hash_equals((string)($replay['music_performance_query_hash']??''),hash('sha256',$query))
@@ -509,7 +519,7 @@ unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_p
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
 $historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();
 $history=vp3_coordination_chat_history_v1($pdo,$user,$agentScopeId,$conversationId,$history);
-$history=vp3_music_performance_chat_history_v1($pdo,$user,$agentScopeId,$conversationId,$history);
+$history=vp3_music_performance_model_history_v1($history);
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
 $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,?,?,?,?)');
@@ -594,7 +604,7 @@ $emitText=static function(string $delta,bool $final=false)use($chatProse):void{
     if($text!=='')chat_v121_emit(['type'=>'delta','delta'=>$text]);
 };
 if(!empty($toolResult['handled'])){
-    $answer=(string)$toolResult['answer'];if($answer!=='')chat_v121_emit(['type'=>'delta','delta'=>$answer]);
+    $answer=(string)$toolResult['answer'];if($answer!==''&&!isset($toolResult['music_performance_choices_v1']))chat_v121_emit(['type'=>'delta','delta'=>$answer]);
     $homeReceipt=is_array($toolResult['execution']??null)?$toolResult['execution']:[];
     if($homeReceipt){
         $execution=vp3_agent_runtime_finalize_v420($runtimePlan,chat_execution_v019_homeserver_receipt($homeReceipt),'homeserver_local_read');
@@ -652,6 +662,7 @@ ai_usage_accounting_v032_record($pdo,$user,$agentScopeId,$conversationId,$execut
 $publicSources=$workingSelection['sources']??[];foreach($context as $item){$source=(string)($item['source']??'');if(chat_context_is_internal_source($source))continue;$entry=['source'=>$source,'title'=>(string)($item['title']??'')];if(str_starts_with($source,'knowledge:')){$knowledgeId=(int)substr($source,strlen('knowledge:'));$knowledge=get_knowledge_item($knowledgeId);if($knowledge&&!empty($knowledge['file_path'])){$scope=(string)($knowledge['knowledge_scope']??'system');$owned=(int)($knowledge['created_by_user_id']??0)===$userId;if(($scope==='personal'&&$owned)||$scope==='system')$entry['url']=url('/knowledge-file.php?id='.$knowledgeId);}}$publicSources[]=$entry;}$toolSources=!empty($toolResult['sources'])&&is_array($toolResult['sources'])?$toolResult['sources']:[];$publicSources=array_merge($publicSources,$toolSources);$publicSources[]=chat_execution_v019_source($execution);$mediaLimit=track_is_playlist_request($query)?7:(track_is_next_request($query)?1:4);$connectedSiteRead=isset($toolResult['connected_site_context_v1']);$answerMedia=$connectedSiteRead?[]:track_media_from_answer($answer,$user,$mediaLimit);$queryMedia=$connectedSiteRead?[]:track_media_suggestions($query,$user,$mediaLimit);$media=array_slice(track_merge_media_suggestions($answerMedia,$queryMedia),0,$mediaLimit);$playlistTitle=$media?track_playlist_title($query):'';$publicSources=array_merge($publicSources,capture_r5_home_sources($pdo,$user,$homeResult??[]));$publicSources=array_merge($publicSources,capture_r5_sources($knowledgeContext['citations']??[]));$systemAppPlan=is_array($toolResult['system_app_plan']??null)?$toolResult['system_app_plan']:null;$systemAppCard=function_exists('vp3_system_apps_action_card_v190')?vp3_system_apps_action_card_v190($systemAppPlan):null;
 $persistedAgentContext=$agentContext;unset($persistedAgentContext['screen_observations'],$persistedAgentContext['transcript_selected_text']);
 $messageContext=['canvas_media'=>$toolResult['canvas_media']??null,'navigation_context'=>$toolResult['navigation_context']??null,'sticky_notes'=>$toolResult['sticky_notes']??[],'task_context'=>$toolResult['task_context']??null,'transcript_context'=>$toolResult['transcript_context']??null,'system_app_plan'=>$systemAppPlan,'system_app_action_card'=>$systemAppCard,'tool_receipt'=>vp3_tool_receipt_normalize_v1($toolResult['tool_receipt']??null),'sources'=>$publicSources,'knowledge'=>$knowledgeContext,'media'=>$media,'stem_media'=>!empty($toolResult['stem_media'])&&is_array($toolResult['stem_media'])?$toolResult['stem_media']:[],'actions'=>!empty($toolResult['actions'])&&is_array($toolResult['actions'])?$toolResult['actions']:[],'profile_webmcp_plan'=>is_array($toolResult['profile_webmcp_plan']??null)?$toolResult['profile_webmcp_plan']:null,'profile_webmcp_return'=>is_array($toolResult['profile_webmcp_return']??null)?$toolResult['profile_webmcp_return']:null,'playlist_title'=>$playlistTitle,'conversation_v131'=>true,'stream_partial'=>$streamPartial,'trace_id'=>agent_runtime_v125_trace_id(),'agent_context'=>$persistedAgentContext,'agent'=>['id'=>$agentScopeId,'name'=>(string)$principal['display_name'],'kind'=>(string)$principal['kind']],'execution'=>$execution];[$storedAnswer,$messageContext]=vp3_connected_sites_chat_storage_v1($toolResult,$answer,$messageContext);
+[$storedAnswer,$messageContext]=vp3_music_performance_chat_storage_v1($toolResult,$storedAnswer,$messageContext);
 $messageContext['chat_user_message_id']=$userMessageId;
 $contextJson=json_encode($messageContext,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);$stmt=$pdo->prepare('UPDATE chat_messages SET message=?,context_json=? WHERE id=? AND conversation_id=?');$stmt->execute([$storedAnswer,is_string($contextJson)?$contextJson:'{}',$assistantMessageId,$conversationId]);if($brainAllowed&&empty($toolResult['transcript_context'])&&!isset($toolResult['connected_site_context_v1'])&&($toolResult['tool_receipt']['capability']??null)!=='music.performance.read')agent_brain_archive_and_parse($user,$conversationId,$assistantMessageId,'assistant',$answer,'voice');$pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=? AND user_id=?')->execute([$conversationId,$userId]);
 $done=['ok'=>true,'canvas_media'=>$messageContext['canvas_media'],'sticky_notes'=>$messageContext['sticky_notes'],'system_app_plan'=>$systemAppPlan,'system_app_action_card'=>$systemAppCard,'tool_receipt'=>$messageContext['tool_receipt'],'conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'answer'=>$answer,'sources'=>$publicSources,'knowledge'=>$knowledgeContext,'media'=>$media,'stem_media'=>$messageContext['stem_media'],'actions'=>$messageContext['actions'],'profile_webmcp_plan'=>$messageContext['profile_webmcp_plan'],'profile_webmcp_return'=>$messageContext['profile_webmcp_return'],'playlist_title'=>$playlistTitle,'input_mode'=>'voice','stream_partial'=>$streamPartial,'trace_id'=>agent_runtime_v125_trace_id(),'agent_name'=>(string)$principal['display_name'],'agent_id'=>$agentScopeId,'execution'=>$execution];if($workingSelection!==null)$done['working_context_ref']=$workingSelection['working_context']['reference'];
@@ -664,11 +675,16 @@ if($idempotencyClaimed&&$idempotencyKey!==''){
     $replay=$connectedSiteRead?array_replace($done,['answer'=>$storedAnswer,'sources'=>[]]):$done;
     unset($replay['connected_site_playback_v1'],$replay['connected_site_queue_v1']);
     if($connectedSiteRead||$connectedSitePlan!==null)$replay['connected_site_query_hash']=hash('sha256',$query);
-    agent_runtime_v125_idempotency_complete($idempotencyScope,$idempotencyKey,$replay);
+    agent_runtime_v125_idempotency_complete($idempotencyScope,$idempotencyKey,
+        vp3_music_performance_runtime_cache_v1($replay,$input,$musicPerformanceRequestedConversationId));
 }
 if($brainAllowed){agent_background_v125_enqueue('conversation-summary',['user_id'=>$userId,'conversation_id'=>$conversationId],'conversation-'.$userId.'-'.$conversationId);agent_background_v125_enqueue('memory-reconcile',['user_id'=>$userId],'memory-'.$userId,1);}agent_runtime_v125_trace('chat.turn.completed',['user_id'=>$userId,'conversation_id'=>$conversationId,'agent_id'=>$agentScopeId,'assistant_message_id'=>$assistantMessageId,'partial'=>$streamPartial,'actual_route'=>(string)($execution['actual_route']??'')]);if(isset($GLOBALS['vp3_working_context_stream_buffer_v1'])){
     $buffered=$GLOBALS['vp3_working_context_stream_buffer_v1'];unset($GLOBALS['vp3_working_context_stream_buffer_v1']);
     foreach($buffered as $event)chat_v121_emit($event);
+}
+if(isset($toolResult['music_performance_choices_v1'])){
+    $done['answer']=vp3_music_performance_chat_choices_release_v1($pdo,$user,$agentScopeId,$conversationId,$toolResult);
+    if($done['answer']!=='')chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);
 }
 chat_v121_emit(['type'=>'done','data'=>$done]);
 }catch(Throwable $e){if($assistantMessageId>0&&$pdo instanceof PDO){try{$pdo->prepare("DELETE FROM chat_messages WHERE id=? AND conversation_id=? AND message='' ")->execute([$assistantMessageId,$conversationId]);}catch(Throwable $cleanup){}}$publicError=ai_v100_safe_exception($e,'The voice conversation request could not be completed.');if($idempotencyClaimed&&$idempotencyScope!==''&&$idempotencyKey!==''){
