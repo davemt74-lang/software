@@ -1,0 +1,22 @@
+MUSIC CATALOG REVIEW AND SHARED CREDIT CORRECTION
+
+Install only the full qualified source package for the merged candidate.
+The implementation PR records its exact source, tests and archive evidence.
+
+Run the existing Database Upgrade through the normal authorized deployment
+process before enabling catalog review. Runtime endpoints do not create schema.
+
+The upgrade adds server-owned credit previews and compact private Chat check
+references. Existing catalog request receipts gain a request kind, nullable
+catalog ID and typed result while preserving legacy rows and ordinary-write
+hashes. SQLite preserves its composite receipt key during explicit table
+migration; MySQL uses its explicit additive upgrade.
+
+The catalog page requires current enabled-workspace track-management permission.
+Shared credit changes require a complete current preview and explicit manager
+confirmation. Chat/voice music.catalog.review is read-only; named Agents also
+require the music_catalog workspace resource policy.
+
+No live deployment, production migration, identifier registration, rights
+certification or financial activation is performed by this source change.
+Behavior and acceptance: docs/music-listening/CATALOG-METADATA-REVIEW.md

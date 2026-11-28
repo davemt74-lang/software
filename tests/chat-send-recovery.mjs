@@ -18,7 +18,7 @@ function chatFunction(name){
 const presenter=section('  function recoveryStatus(', '  function leaveChat(');
 const helpers=['bindStoredMessagePa3','initiativeIdentityMatchesV1','validInitiativeReplyV1','initiativeReplyForSendV1',
  'showParkedReplyAfterSend','bindFoodMonsterResultIcon','bindGmailResultTime','bindPrivateGmailDisplayV1','applyInitiativeFollowthroughV1',
- 'bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','bindResearchCanvasV1','bindMediaResearchV1','bindMusicPerformanceV1','musicPerformanceRequestIdV1','completeMusicPerformanceRequestV1','messageElement','addMessage','addTyping',
+ 'bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','bindResearchCanvasV1','bindMediaResearchV1','bindMusicPerformanceV1','musicPerformanceRequestIdV1','completeMusicPerformanceRequestV1','bindMusicCatalogCheckV1','musicCatalogCheckRequestIdV1','completeMusicCatalogCheckRequestV1','messageElement','addMessage','addTyping',
  'catchUpSourceLinks','publicResearchSourceLinks','attachAudioTracking'].map(chatFunction).join('');
 const sendOwner=['gmailReviewActionLabel','activeImageConflictV1','recoverBlockedImageDraftV1','cancelEmailInstructionTurnV1','sendMessage'].map(chatFunction).join('');
 const initiativeIdentity=section('  const initiativePage =', '  const thread =');
@@ -423,6 +423,61 @@ for(const loaded of [false,true]){
  await f.ctx.submit('Show artist report');await f.ctx.submit('Show artist report');
  assert.equal(ids[1],ids[0],'Mismatched report completion cannot clear the frozen request UUID');
  assert.equal(f.ctx.conversationId,42);assert.equal(f.ctx.input.value,'Show artist report');
+ assert.match(f.notice.querySelector('.message-text').textContent,/could not be matched/);checks+=4;
+}
+// Catalog checks retain their own identity across an uncertain typed send; a
+// completed check retires it without borrowing the performance receipt key.
+{
+ const f=fixture(),payloads=[];f.ctx.crypto=webcrypto;f.ctx.conversationId=0;
+ let attempts=0;
+ f.reply(async payload=>{payloads.push(JSON.parse(JSON.stringify(payload)));attempts++;
+  if(attempts===1)throw new TypeError('Lost completed catalog reply');
+  return {ok:true,conversation_id:73,user_message_id:500+attempts,assistant_message_id:600+attempts,answer:'A catalog check is ready.'};
+ });
+ await f.ctx.submit('Check the credits in workspace 10');
+ assert.match(payloads[0].music_catalog_check_request_id,/^[a-f0-9-]{36}$/);
+ assert.notEqual(payloads[0].music_catalog_check_request_id,payloads[0].music_performance_request_id);
+ await f.ctx.submit('Check the credits in workspace 10');
+ assert.equal(payloads[1].music_catalog_check_request_id,payloads[0].music_catalog_check_request_id);
+ assert.equal(payloads[1].conversation_id,0);assert.equal(f.ctx.conversationId,73);assert.equal(f.ctx.input.value,'');
+ await f.ctx.submit('Check the credits in workspace 10');
+ assert.notEqual(payloads[2].music_catalog_check_request_id,payloads[0].music_catalog_check_request_id);
+ assert.equal(payloads[2].conversation_id,73);checks+=8;
+}
+{
+ const f=fixture(),ids=[];f.ctx.crypto=webcrypto;
+ f.reply(async payload=>{ids.push(payload.music_catalog_check_request_id);throw new TypeError('Offline');});
+ await f.ctx.submit('Check credits');await f.ctx.submit('Check artwork');
+ assert.notEqual(ids[1],ids[0]);
+ f.ctx.cfg.workingAttentionBinding='changed-owner-session';await f.ctx.submit('Check artwork');
+ assert.notEqual(ids[2],ids[1]);
+ f.ctx.window.STONEFELLOW_CHAT_CONTINUITY={pendingVoiceSubmit:()=>true};await f.ctx.submit('Check artwork');
+ assert.equal(ids[3],undefined,'Voice uses its canonical receipt identity, never the typed catalog candidate');
+ f.ctx.window.STONEFELLOW_CHAT_CONTINUITY={pendingVoiceSubmit:()=>false};await f.ctx.submit('Check artwork');
+ assert.notEqual(ids[4],ids[2]);checks+=4;
+}
+for(const loaded of [false,true]){
+ const f=fixture(),seen=[];f.ctx.crypto=webcrypto;
+ const marker={protocol:'vp3_music_catalog_check_v1',owner_user_id:1,agent_id:0,conversation_id:42,
+  reference:{kind:'check',id:'e'.repeat(32)},result_hash:'f'.repeat(64),private_note:'Do not retain this field'};
+ if(loaded)f.ctx.window.VP3MusicCatalogCheckV1={attachMessage:(element,value)=>seen.push({element,value})};
+ f.reply(async()=>({ok:true,conversation_id:42,user_message_id:701,assistant_message_id:702,answer:'Old private catalog facts',music_catalog_check_v1:marker}));
+ await f.ctx.submit('Check catalog credits');
+ const reply=f.messageElements.find(element=>element.dataset.chatMessageId==='702');
+ assert.ok(reply);assert.equal(reply.querySelector('.message-text').textContent,'A private Music Workspace catalog check is available in this Chat.');
+ assert.equal(reply._vp3MusicCatalogCheckV1.reference.id,marker.reference.id);
+ assert.equal(reply._vp3MusicCatalogCheckV1.private_note,undefined,'The retained message marker contains no projected private facts');
+ assert.equal(seen.length,loaded?1:0);assert.equal(f.ctx.input.value,'');assert.equal(f.notice,null);
+ if(loaded){assert.equal(seen[0].value.private_note,undefined);checks++;}
+ checks+=7;
+}
+{
+ const f=fixture(),ids=[];f.ctx.crypto=webcrypto;
+ f.reply(async payload=>{ids.push(payload.music_catalog_check_request_id);return {ok:true,conversation_id:55,user_message_id:801,assistant_message_id:802,
+  answer:'Old catalog facts',music_catalog_check_v1:{protocol:'vp3_music_catalog_check_v1',owner_user_id:1,agent_id:0,conversation_id:55,
+   reference:{kind:'check',id:'e'.repeat(32)},result_hash:'f'.repeat(64)}};});
+ await f.ctx.submit('Check catalog');await f.ctx.submit('Check catalog');
+ assert.equal(ids[1],ids[0]);assert.equal(f.ctx.conversationId,42);assert.equal(f.ctx.input.value,'Check catalog');
  assert.match(f.notice.querySelector('.message-text').textContent,/could not be matched/);checks+=4;
 }
 console.log(`CHAT_SEND_RECOVERY=PASS (${checks} assertions; actual send owner; transport mocked)`);

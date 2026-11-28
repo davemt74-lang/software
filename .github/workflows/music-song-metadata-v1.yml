@@ -15,6 +15,15 @@ on:
       - 'chat.php'
       - 'chat-legacy-v108.php'
       - 'chat.js'
+      - 'chat-music-catalog-check-v1.*'
+      - 'agent-top-of-mind-v1.*'
+      - 'includes/agent-top-of-mind-v1.php'
+      - 'includes/agent-music-catalog-check-runtime-v1.php'
+      - 'includes/agent-chat-runtime-v2160.php'
+      - 'includes/agent-capability-*.php'
+      - 'includes/agent-tool-receipts-v1.php'
+      - 'includes/user-agent-system-v236.php'
+      - 'api/chat-stream-v121.php'
       - 'chat.css'
       - 'assets/css/music-*.css'
       - 'assets/js/music-*.js'
@@ -45,6 +54,15 @@ on:
       - 'chat.php'
       - 'chat-legacy-v108.php'
       - 'chat.js'
+      - 'chat-music-catalog-check-v1.*'
+      - 'agent-top-of-mind-v1.*'
+      - 'includes/agent-top-of-mind-v1.php'
+      - 'includes/agent-music-catalog-check-runtime-v1.php'
+      - 'includes/agent-chat-runtime-v2160.php'
+      - 'includes/agent-capability-*.php'
+      - 'includes/agent-tool-receipts-v1.php'
+      - 'includes/user-agent-system-v236.php'
+      - 'api/chat-stream-v121.php'
       - 'chat.css'
       - 'assets/css/music-*.css'
       - 'assets/js/music-*.js'
@@ -159,3 +177,99 @@ jobs:
             artifacts/music-listening-v1/
             artifacts/music-provider-v1/
           if-no-files-found: ignore
+
+  catalog-review-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.3']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: music-test-only
+          MYSQL_DATABASE: vp3_music_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -pmusic-test-only"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pdo_mysql, pdo_sqlite, fileinfo, curl, tokenizer, ctype
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Canonical catalog review, complete shared impact and atomic credit changes
+        run: php tests/music-catalog-review-v1.php
+      - name: Actual native API, original editor and current public projection
+        run: node tests/music-catalog-review-api-v1.mjs
+      - name: Actual private catalog checks across typed Chat, voice, history and Top of Mind
+        env:
+          VP3_PHP_BINARY: php
+        run: node tests/music-catalog-check-api-v1.mjs
+      - name: Exact current UI scope, explicit confirmation and uncertain retry
+        run: |
+          node tests/music-catalog-review-client-v1.mjs
+          node tests/music-catalog-check-client-v1.mjs
+          node tests/chat-send-recovery.mjs
+          node tests/music-catalog-review-controller-http-v1.mjs
+          node tests/music-catalog-check-controller-http-v1.mjs
+      - name: Native MySQL full-impact conflicts, authority and concurrent receipt recovery
+        env:
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+          VP3_PHP_BINARY: php
+        run: |
+          php tests/music-catalog-review-mysql-v1.php
+          php tests/music-catalog-check-mysql-v1.php
+
+  catalog-review-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      MUSIC_CATALOG_REVIEW_BROWSER: ${{ matrix.browser }}
+      MUSIC_CATALOG_CHECK_BROWSER: ${{ matrix.browser }}
+      MUSIC_CATALOG_REVIEW_ARTIFACT_DIR: artifacts/music-catalog-review-v1/${{ matrix.browser }}
+      MUSIC_CATALOG_CHECK_ARTIFACT_DIR: artifacts/music-catalog-check-v1/${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, fileinfo, curl
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install actual browser runtime
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps "$MUSIC_CATALOG_REVIEW_BROWSER"
+      - name: Actual catalog search, correction preview, explicit apply and lost response recovery
+        run: node tests/music-catalog-review-browser-v1.mjs
+      - name: Actual private catalog Chat and Recent catalog check
+        run: node tests/music-catalog-check-browser-v1.mjs
+      - name: Save catalog review visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-catalog-review-${{ matrix.browser }}
+          path: |
+            artifacts/music-catalog-review-v1/${{ matrix.browser }}/
+            artifacts/music-catalog-check-v1/${{ matrix.browser }}/
+          if-no-files-found: warn
+          retention-days: 14

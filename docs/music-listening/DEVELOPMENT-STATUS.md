@@ -2,9 +2,13 @@
 
 ## Current state
 
-**Artist performance is the active build.** The owner approved [all five next
+**Catalog review is the active build.** [Its contract](CATALOG-METADATA-REVIEW.md)
+defines bounded whole-catalog search, full shared-credit impact, canonical
+atomic apply and read-only private Chat. Artist performance is saved in draft
+[PR #982](https://github.com/davemt74-lang/software/pull/982) while hosted
+qualification proceeds. The owner approved [all five next
 sections](NEXT-SECTIONS.md) on 2026-11-28, with scored acceptance, PR, qualified
-merge and continuation. [Its contract](ARTIST-PERFORMANCE-ASSISTANT.md) records
+merge and continuation. [The performance contract](ARTIST-PERFORMANCE-ASSISTANT.md) records
 current 7/10 local evidence, exact canonical reporting/retry/authority behavior,
 and the remaining hosted database, browser, visual and release gates. MC4B queue
 refinement remains on hold.
@@ -15,8 +19,11 @@ All 21 final-candidate workflows passed: 60 successful jobs, three justified
 skips, exact per-job checkout proofs, native MySQL/PHP 8.1/8.3, Chromium/WebKit
 and all 16 final screenshots reviewed. The original official full ZIP passes
 provenance, digest, CRC, all 3,324 source files and its exact generated manifest.
-Its release score remains **9/10**: eight actual-main jobs did not obtain a runner,
-and GitHub explicitly reports an account payment/spending-limit block. The
+Its release score remains **9/10**. GitHub initially blocked eight actual-main
+jobs before runner allocation because of account billing. The Music, Gmail,
+Apps and Meetings retries subsequently passed. Three HomeServer jobs remain
+unexecuted: the latest run attempt is cancelled and has no jobs, and GitHub
+rejects the available failed-job and individual-job retry operations. Those
 remaining checks must execute before criterion 10 is satisfied; they are not
 waived. The PR retains the original failures and exact package evidence.
 

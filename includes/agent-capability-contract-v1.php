@@ -88,6 +88,7 @@ function vp3_capability_contract_bindings_v1(): array
         'media.library.read'=>['media.assets','read','vp3_media_server_agent_query_v270'],
         'music.library.read'=>['media.music','read','vp3_music_server_agent_query_v300'],
         'music.performance.read'=>['media.music','read','vp3_music_performance_chat_execute_v1'],
+        'music.catalog.review'=>['media.music','read','vp3_music_catalog_check_chat_execute_v1'],
         'media.assets.read'=>['media.assets','read','vp3_cloud_media_read_v1'],
         'images.generate'=>['media.images','write','vp3_image_queue_v1'],
         'photos.library.read'=>['media.photos','read','vp3_photo_library_agent_query_v310'],

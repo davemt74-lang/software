@@ -102,6 +102,8 @@
 /* Artist reports retain their own readable controls inside the compact feed. */
 .agent-top-of-mind [data-top-of-mind-performance] { min-width:0; }
 .agent-top-of-mind .vp3-music-performance { margin:.8rem 0; padding:.9rem; }
+.agent-top-of-mind [data-top-of-mind-catalog-check] { min-width:0; }
+.agent-top-of-mind .vp3-catalog-check { margin:.8rem 0; padding:.9rem; }
 .agent-top-of-mind .vp3-performance-heading { display:block; }
 .agent-top-of-mind .vp3-performance-heading h3 { font-size:1.05rem; }
 .agent-top-of-mind .vp3-performance-heading p { margin:.35rem 0; }

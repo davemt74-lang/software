@@ -111,10 +111,9 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
             // Current membership is checked under the workspace write lock, including replays.
             if(!music_workspace_resources_v330_can_manage($pdo,$workspaceId,$kind==='track'?'tracks':'albums',$user))throw new RuntimeException('Workspace access changed.',403);
             if($requestKey!==''){
-                $receipt=$pdo->prepare('SELECT payload_hash,catalog_track_id FROM music_catalog_requests_v1 WHERE workspace_id=? AND user_id=? AND request_key=?');
-                $receipt->execute([$workspaceId,(int)$user['id'],$requestKey]);$saved=$receipt->fetch(PDO::FETCH_ASSOC);
+                $saved=music_catalog_receipt_read_v1($pdo,$workspaceId,(int)$user['id'],$requestKey);
                 if($saved){
-                    if(!hash_equals((string)$saved['payload_hash'],$payloadHash))throw new RuntimeException('This save request already completed with different content. Reload the song to begin a new edit.',409);
+                    if(($saved['request_kind']??'catalog')!=='catalog'||!hash_equals((string)$saved['payload_hash'],$payloadHash))throw new RuntimeException('This save request already completed with different content. Reload the song to begin a new edit.',409);
                     if(!artist_music_v185_track($pdo,$workspaceId,(int)$saved['catalog_track_id']))throw new RuntimeException('The previously saved song is no longer available.',409);
                     $replayed=true;return (int)$saved['catalog_track_id'];
                 }
@@ -190,7 +189,7 @@ function music_catalog_write(PDO $pdo,int $workspaceId,array $user,string $kind,
                     $pdo->prepare('UPDATE tracks SET album=? WHERE workspace_id=? AND album_id=?')->execute([$title,$workspaceId,$sourceAlbumId]);
                 }
             }
-            if($requestKey!=='')$pdo->prepare('INSERT INTO music_catalog_requests_v1 (workspace_id,user_id,request_key,payload_hash,catalog_track_id) VALUES (?,?,?,?,?)')->execute([$workspaceId,(int)$user['id'],$requestKey,$payloadHash,$id]);
+            if($requestKey!=='')music_catalog_receipt_write_v1($pdo,$workspaceId,(int)$user['id'],$requestKey,$payloadHash,'catalog',$id,null);
             return $id;
         });
     }catch(Throwable $e){
@@ -316,4 +315,54 @@ function music_catalog_playback_track_id(PDO $pdo,array $track): int
         $source=music_workspace_resources_v330_ensure_production_track($pdo,$workspaceId,$catalogId,$owner);
         return (int)$source['id'];
     });
+}
+
+/** Additive typed receipts. Called only by explicit upgrade, never by a request. */
+function music_catalog_receipt_schema_v1(PDO $pdo): void
+{
+    if($pdo->inTransaction())throw new LogicException('Install catalog receipts outside a transaction.');
+    $columns=music_song_metadata_v1_columns($pdo,'music_catalog_requests_v1');
+    if(!$columns)throw new RuntimeException('Install song metadata before catalog review.',503);
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
+        $info=$pdo->query('PRAGMA table_info(music_catalog_requests_v1)')->fetchAll(PDO::FETCH_ASSOC);
+        $notnull=false;foreach($info as $column)if($column['name']==='catalog_track_id')$notnull=(bool)$column['notnull'];
+        if(!$notnull&&in_array('request_kind',$columns,true)&&in_array('result_json',$columns,true))return;
+        $pdo->beginTransaction();
+        try{
+            $pdo->exec("CREATE TABLE music_catalog_requests_review_upgrade_v1 (workspace_id BIGINT NOT NULL,user_id BIGINT NOT NULL,request_key VARCHAR(64) NOT NULL,payload_hash CHAR(64) NOT NULL,catalog_track_id BIGINT NULL,request_kind VARCHAR(24) NOT NULL DEFAULT 'catalog',result_json TEXT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(workspace_id,user_id,request_key))");
+            $kind=in_array('request_kind',$columns,true)?'request_kind':"'catalog'";$result=in_array('result_json',$columns,true)?'result_json':'NULL';
+            $pdo->exec('INSERT INTO music_catalog_requests_review_upgrade_v1 SELECT workspace_id,user_id,request_key,payload_hash,catalog_track_id,'.$kind.','.$result.',created_at FROM music_catalog_requests_v1');
+            $pdo->exec('DROP TABLE music_catalog_requests_v1');$pdo->exec('ALTER TABLE music_catalog_requests_review_upgrade_v1 RENAME TO music_catalog_requests_v1');$pdo->commit();
+        }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
+    }else{
+        if(!in_array('request_kind',$columns,true))$pdo->exec("ALTER TABLE music_catalog_requests_v1 ADD COLUMN request_kind VARCHAR(24) NOT NULL DEFAULT 'catalog'");
+        if(!in_array('result_json',$columns,true))$pdo->exec('ALTER TABLE music_catalog_requests_v1 ADD COLUMN result_json LONGTEXT NULL');
+        $pdo->exec('ALTER TABLE music_catalog_requests_v1 MODIFY COLUMN catalog_track_id BIGINT NULL');
+    }
+}
+
+function music_catalog_receipt_read_v1(PDO $pdo,int $workspaceId,int $actorId,string $requestKey,bool $lock=false): ?array
+{
+    $q=$pdo->prepare('SELECT * FROM music_catalog_requests_v1 WHERE workspace_id=? AND user_id=? AND request_key=?'.($lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q->execute([$workspaceId,$actorId,$requestKey]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
+}
+
+function music_catalog_receipt_write_v1(PDO $pdo,int $workspaceId,int $actorId,string $requestKey,string $payloadHash,string $kind,?int $catalogId,?array $result): void
+{
+    music_song_metadata_v1_require_transaction($pdo);
+    if($kind==='catalog'){
+        // The original insert and request hash remain valid on a pre-review ML1 installation.
+        $pdo->prepare('INSERT INTO music_catalog_requests_v1 (workspace_id,user_id,request_key,payload_hash,catalog_track_id) VALUES (?,?,?,?,?)')->execute([$workspaceId,$actorId,$requestKey,$payloadHash,$catalogId]);return;
+    }
+    if($kind!=='credit_review'||$catalogId!==null||!is_array($result))throw new LogicException('Invalid typed catalog receipt.');
+    $pdo->prepare('INSERT INTO music_catalog_requests_v1 (workspace_id,user_id,request_key,payload_hash,catalog_track_id,request_kind,result_json) VALUES (?,?,?,?,NULL,?,?)')->execute([$workspaceId,$actorId,$requestKey,$payloadHash,$kind,music_song_metadata_v1_json($result)]);
+}
+
+/** Shared canonical entry point for explicit, reviewed credit replacement. */
+function music_catalog_credit_apply_v1(PDO $pdo,int $workspaceId,array $user,array $verifiedPreview,string $requestKey): array
+{
+    require_once __DIR__.'/music-catalog-review-v1.php';
+    if($pdo->inTransaction())vp3_music_catalog_review_error_v1('request_conflict',409,'Apply this review in its own transaction.');
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    return music_catalog_transaction($pdo,$workspaceId,static fn():array=>vp3_music_catalog_review_apply_locked_v1($pdo,$user,$workspaceId,$requestKey,$verifiedPreview));
 }

@@ -1,6 +1,6 @@
 # VP3 Agent capability integration matrix
 
-The [foreground inventory] is the source for the 70 capability IDs and their declared modes. The [shared contract] maps those IDs to exact executors. One app can expose several IDs, and a native app can have operations outside ordinary Chat. This baseline records implementation and controlled evidence from `754ab38d`. Every installed-account check is pending here.
+The [foreground inventory] is the source for the 71 capability IDs and their declared modes. The [shared contract] maps those IDs to exact executors. One app can expose several IDs, and a native app can have operations outside ordinary Chat. This baseline records implementation and controlled evidence from `754ab38d`. Every installed-account check is pending here.
 
 ## How to read and maintain the matrix
 
@@ -67,6 +67,7 @@ The [foreground inventory] is the source for the 70 capability IDs and their dec
 | `media.library.read` | read | Read authorized HomeServer Media Server status and search results. | [Chat], [Media reads] service | Foreground only. Playback is separate. | Pending |
 | `music.library.read` | read | Read authorized HomeServer Music Server status and search results. | [Chat], [Media reads] service | Native VP3 song history is separate. With owner opt-in, [qualified VP3 listening] can trigger public artist research through the shared specialist. | Pending |
 | `music.performance.read` | read | Exact canonical dated or retained-history workspace reports in current private owner/Agent/Chat scope; immutable snapshots and original-request recovery. | [Performance API], [Performance service], [Performance browser]; actual hosted qualification belongs to its implementation PR. | Last report reprojects an acknowledged saved generation under current access; polling does not aggregate. | Pending |
+| `music.catalog.review` | read | Bounded exact-workspace catalog checks with current manager and private Agent/Chat authority; preview and apply stay on the native review page. | [Catalog review API], [Catalog check API]; native/database/browser qualification belongs to its implementation PR. | Recent catalog check revalidates at most25 exact stored references, without a catalog scan or metadata mutation. | Pending |
 | `media.assets.read` | read | Return scoped private Cloud asset metadata and references. | [Chat], [Images] service | Product and Workbench evidence use explicit media references. Image contents need their own permission. | Pending |
 | `images.generate` | write | Start an authorized, metered job and verify the saved private canvas output. | [Chat] job and canvas contract, [Images] controlled provider | Reviewed Workbench can prepare image work. Provider calls retain existing approval and quota. | Pending |
 | `photos.library.read` | read | Read authorized HomeServer photo and album metadata. | [Chat], [Media reads] service | Foreground read. | Pending |
@@ -203,3 +204,6 @@ Run `python3 tools/check_agent_capability_inventory.py` to check that every fore
 [Performance API]: ../tests/music-performance-api-v1.mjs
 [Performance service]: ../tests/music-performance-v1.php
 [Performance browser]: ../tests/music-performance-browser-v1.mjs
+
+[Catalog review API]: ../tests/music-catalog-review-api-v1.mjs
+[Catalog check API]: ../tests/music-catalog-check-api-v1.mjs

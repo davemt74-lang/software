@@ -46,10 +46,20 @@ $musicPreferencesRequestedConversationId=$conversationId;
 $musicSessionRequestedConversationId=$conversationId;
 $publicResearchRequestedConversationId=$conversationId;
 $musicPerformanceRequestedConversationId=$conversationId;
+$musicCatalogRequestedConversationId=$conversationId;
 $imageReferenceId=vp3_chat_image_reference_input_v1($input);
 $initiativeReply=vp3_agent_chat_initiative_reply_v2160($input);
 if($initiativeReply!==null&&$conversationId<1)throw new RuntimeException('A saved owner Chat is required for this reply.',422);
 $input['input_mode']='voice';$participantActor=vp3_participant_chat_actor_v1($pdo,$user,$input);if($initiativeReply!==null&&($participantActor!==null||vp3_participant_scope_v1()!==null))throw new RuntimeException('Use the private owner Chat for this reply.',403);
+$catalogReplay=vp3_agent_chat_catalog_check_replay_v1($pdo,$user,$principal,$input,
+    static fn()=>vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input));
+if($catalogReplay!==null){
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    chat_v121_emit(['type'=>'start','conversation_id'=>$catalogReplay['conversation_id'],
+        'user_message_id'=>$catalogReplay['user_message_id'],'assistant_message_id'=>$catalogReplay['assistant_message_id'],'agent_id'=>$agentScopeId]);
+    chat_v121_emit(['type'=>'delta','delta'=>$catalogReplay['answer']]);
+    chat_v121_emit(['type'=>'done','data'=>$catalogReplay]);exit;
+}
 $performanceReplay=vp3_agent_chat_performance_replay_v1($pdo,$user,$principal,$input,
     static fn()=>vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input));
 if($performanceReplay!==null){
@@ -60,6 +70,8 @@ if($performanceReplay!==null){
     chat_v121_emit(['type'=>'done','data'=>$performanceReplay]);exit;
 }
 $musicPerformanceRequest=$initiativeReply===null&&empty($input['ephemeral_protocol'])&&vp3_music_performance_request_v1($query);
+$musicCatalogRequest=$initiativeReply===null&&empty($input['ephemeral_protocol'])&&vp3_music_catalog_check_request_v1($query);
+if($musicCatalogRequest&&($participantActor!==null||vp3_participant_scope_v1()!==null))throw new RuntimeException('Use your private Agent Chat to check workspace metadata.',403);
 if($musicPerformanceRequest&&($participantActor!==null||vp3_participant_scope_v1()!==null))throw new RuntimeException('Use your private Agent Chat to review Music Workspace performance.',403);
 if(vp3_agent_chat_auto_voice_image_v2160($input)||vp3_phone_chat_route_v1($pdo,$user,$principal,$input)!==null){
     $done=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,null,true);
@@ -108,7 +120,7 @@ $casualRequest=false;
 if($participantActor===null&&vp3_participant_scope_v1()===null&&empty($input['ephemeral_protocol'])){
     require_once dirname(__DIR__).'/includes/agent-media-entertainment-v1.php';
     require_once dirname(__DIR__).'/includes/agent-casual-checkin-reply-v1.php';
-    $linkedTool=$musicPerformanceRequest||$musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||($initiativeReply!==null&&vp3_chat_reply_tool_plan_v1($query)!==null);
+    $linkedTool=$musicCatalogRequest||$musicPerformanceRequest||$musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||($initiativeReply!==null&&vp3_chat_reply_tool_plan_v1($query)!==null);
     $casualTarget=$linkedTool?null:vp3_casual_checkin_reply_target_v1($pdo,$user,$agentScopeId,$conversationId,$query,$initiativeReply);
     $casualRequest=$casualTarget!==null;
     $mediaCommand=$musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||vp3_media_chat_command_v2160($query);
@@ -121,7 +133,7 @@ if($participantActor===null&&vp3_participant_scope_v1()===null&&empty($input['ep
 }
 $publicResearchRequest=$connectedSitePlan===null&&$initiativeReply===null&&!$emailRequest&&$participantActor===null
     &&empty($input['ephemeral_protocol'])&&(vp3_public_research_plan_v1($query)!==null||vp3_meeting_research_plan_v1($query)!==null);
-if($connectedSitePlan===null&&!$musicPerformanceRequest&&!$emailRequest&&!$youtubeRequest&&!$mediaRequest&&!$casualRequest&&!$publicResearchRequest&&!$initiativeStatusRead&&!$meetingPrepRequest&&!$meetingActionRequest&&$participantActor===null&&vp3_participant_scope_v1()===null
+if($connectedSitePlan===null&&!$musicPerformanceRequest&&!$musicCatalogRequest&&!$emailRequest&&!$youtubeRequest&&!$mediaRequest&&!$casualRequest&&!$publicResearchRequest&&!$initiativeStatusRead&&!$meetingPrepRequest&&!$meetingActionRequest&&$participantActor===null&&vp3_participant_scope_v1()===null
     &&empty($input['ephemeral_protocol'])&&$conversationId>0
     &&($initiativeReply!==null||(!$newImageTurn&&vp3_initiative_followthrough_possible_v1($pdo,$userId,$agentScopeId,$conversationId,$query)))){
     try{$initiativeRequest=vp3_initiative_followthrough_request_v1($pdo,$user,$principal,$conversationId,$query,
@@ -164,6 +176,16 @@ if($idempotencyKey!==''){
         }else{
         if(($claim['state']??'')!=='completed'||!is_array($claim['result']??null))throw new RuntimeException('That voice turn is already processing.',503);
         $replay=$claim['result'];$failedBinding=$replay['initiative_reply_failure']??null;
+        if(is_array($replay['music_catalog_check_v1']??null)){
+            $key=vp3_agent_chat_catalog_check_request_id_v1($user,$principal,$input);
+            if($key===null||($replay['music_catalog_check_request_key']??null)!==$key
+                ||($replay['music_catalog_check_requested_conversation_id']??null)!==$musicCatalogRequestedConversationId
+                ||($replay['music_catalog_check_query_hash']??null)!==hash('sha256',$query))
+                throw new RuntimeException('The original catalog check request changed.',409);
+            $replay=vp3_agent_chat_catalog_check_replay_v1($pdo,$user,$principal,$input,
+                static fn()=>vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input));
+            if($replay===null)throw new RuntimeException('The original catalog check is unavailable.',409);
+        }
         if(is_array($replay['music_performance_v1']??null)){
             $key=vp3_agent_chat_performance_request_id_v1($user,$principal,$input);
             if($key===null||($replay['music_performance_request_key']??null)!==$key
@@ -415,13 +437,14 @@ if($participantActor!==null){
     chat_v121_emit(['type'=>'start','conversation_id'=>$conversationId,'user_message_id'=>$done['user_message_id'],'assistant_message_id'=>$done['assistant_message_id'],'agent_id'=>$agentScopeId]);
     chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);chat_v121_emit(['type'=>'done','data'=>$done]);exit;
 }
-if($musicPerformanceRequest||$imageReferenceId>0||array_key_exists('initiative_reply',$input)||$initiativeRequest!==null||$youtubeRequest||$mediaRequest||$casualRequest||$publicResearchRequest||$initiativeStatusRead||$emailRequest||$meetingPrepRequest||$meetingActionRequest){
+if($musicCatalogRequest||$musicPerformanceRequest||$imageReferenceId>0||array_key_exists('initiative_reply',$input)||$initiativeRequest!==null||$youtubeRequest||$mediaRequest||$casualRequest||$publicResearchRequest||$initiativeStatusRead||$emailRequest||$meetingPrepRequest||$meetingActionRequest){
     // Use the same owner-scoped executor for these voice and typed turns.
     $input['conversation_id']=$conversationId;
-    $done=vp3_agent_chat_performance_voice_send_v1($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,$musicPerformanceRequestedConversationId);
+    $done=vp3_agent_chat_catalog_check_voice_send_v1($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,$musicCatalogRequestedConversationId);
     $assistantMessageId=(int)$done['assistant_message_id'];$done['input_mode']='voice';
     if($idempotencyClaimed&&$idempotencyKey!==''){
         $replay=vp3_agent_chat_performance_voice_cache_v1($done,$user,$principal,$input,$musicPerformanceRequestedConversationId,$query);
+        $replay=vp3_agent_chat_catalog_check_voice_cache_v1($replay,$user,$principal,$input,$musicCatalogRequestedConversationId,$query);
         if($imageReferenceId>0)$replay['image_reference_request_v1']=$imageReferenceRequest;
         unset($replay['connected_site_playback_v1'],$replay['connected_site_queue_v1']);
         if(($done['connected_site_provider_v1']??null)==='stoneward'&&empty($done['media_offer_reply_v1'])){
@@ -508,17 +531,19 @@ if($musicPerformanceRequest||$imageReferenceId>0||array_key_exists('initiative_r
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];$rawAgentContext['conversation_id']=$conversationId;$rawAgentContext['user_agent_id']=$agentScopeId;
 unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference']);
-unset($rawAgentContext['music_performance_request_id'],$rawAgentContext['music_performance_requested_conversation_id'],$rawAgentContext['chat_user_message_id']);
+unset($rawAgentContext['music_catalog_check_request_id'],$rawAgentContext['music_catalog_check_requested_conversation_id'],$rawAgentContext['music_performance_request_id'],$rawAgentContext['music_performance_requested_conversation_id'],$rawAgentContext['chat_user_message_id']);
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
 $historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();
 $history=vp3_coordination_chat_history_v1($pdo,$user,$agentScopeId,$conversationId,$history);
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
 $history=vp3_agent_chat_performance_model_history_v1($history);
+$history=vp3_agent_chat_catalog_check_model_history_v1($history);
 $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,?,?,?,?)');
 $stmt->execute([$conversationId,$userId,'user',$query,null]);
 $userMessageId=(int)$pdo->lastInsertId();
-$performanceContext=vp3_agent_chat_performance_context_v1($user,$principal,$input,$musicPerformanceRequestedConversationId,$userMessageId);
+$performanceContext=vp3_agent_chat_performance_context_v1($user,$principal,$input,$musicPerformanceRequestedConversationId,$userMessageId)
+    +vp3_agent_chat_catalog_check_context_v1($user,$principal,$input,$musicCatalogRequestedConversationId,$userMessageId);
 $reminderTool=null;$workingSelection=null;
 unset($rawAgentContext['working_context_ref'],$rawAgentContext['initiative_reply'],$rawAgentContext['initiative_followthrough'],$rawAgentContext['followthrough'],$rawAgentContext['advisory_context'],$rawAgentContext['verified_followthrough'],$rawAgentContext['initiative_reply_anchor_v1'],$rawAgentContext['initiative_reply_recovery'],$rawAgentContext['initiative_request'],$rawAgentContext['initiative_claim'],$rawAgentContext['initiative_voice_request'],$rawAgentContext['initiative_reply_unassociated_v1']);
 $followthroughAuthority=static fn()=>vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input);
@@ -573,6 +598,20 @@ if(empty($reminderTool['handled'])&&knowledge_retrieval_v162_owner_session($user
     $reminderTool=reminder_chat_v1($pdo,$user,$query,'cloud:'.$conversationId,$idempotencyKey!==''?'stream:'.hash('sha256',$idempotencyKey):'message:'.$userMessageId,$conversationId,$reminderZone);
 }
 $toolResult=!empty($reminderTool['handled'])?vp3_agent_tool_authorize_result_v400($reminderTool,$user,$query,$agentContext,$principal):agent_runtime_v125_span('chat.tools',static fn():array=>vp3_agent_chat_tool_query_v1($query,$user,$conversationId,$agentContext),['conversation_id'=>$conversationId,'user_id'=>$userId,'agent_id'=>$agentScopeId]);
+if(($toolResult['tool_receipt']['capability']??null)==='music.catalog.review'){
+    if(!empty($input['ephemeral_protocol']))throw new RuntimeException('Use a saved private Agent Chat to check workspace metadata.',403);
+    $pdo->prepare("UPDATE chat_messages SET context_json=? WHERE id=? AND conversation_id=? AND role='user'")
+        ->execute(['{"skip_brain_archive":true}',$userMessageId,$conversationId]);
+    $done=vp3_agent_chat_catalog_check_finish_v1($pdo,$user,$principal,$conversationId,$toolResult,'voice',$followthroughAuthority,$userMessageId);
+    $conversationId=(int)$done['conversation_id'];$userMessageId=(int)$done['user_message_id'];
+    $assistantMessageId=(int)$done['assistant_message_id'];
+    if($idempotencyClaimed&&$idempotencyKey!=='')agent_runtime_v125_idempotency_complete($idempotencyScope,$idempotencyKey,
+        vp3_agent_chat_catalog_check_voice_cache_v1($done,$user,$principal,$input,$musicCatalogRequestedConversationId,$query));
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    unset($GLOBALS['vp3_working_context_stream_buffer_v1']);
+    chat_v121_emit(['type'=>'start','conversation_id'=>$conversationId,'user_message_id'=>$userMessageId,'assistant_message_id'=>$assistantMessageId,'agent_id'=>$agentScopeId]);
+    chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);chat_v121_emit(['type'=>'done','data'=>$done]);exit;
+}
 if(($toolResult['tool_receipt']['capability']??null)==='music.performance.read'){
     if(!empty($input['ephemeral_protocol']))throw new RuntimeException('Use a saved private Agent Chat to review Music Workspace performance.',403);
     $pdo->prepare("UPDATE chat_messages SET context_json=? WHERE id=? AND conversation_id=? AND role='user'")

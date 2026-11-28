@@ -342,8 +342,24 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
             // Other collectors can perform slow reads. Resolve private report
             // authority only at the final release boundary, after those reads.
             if($cid>0){
-                require_once __DIR__.'/music-performance-v1.php';
+                require_once __DIR__.'/music-catalog-review-chat-v1.php';
+                $out['music_catalog_check_v1']=vp3_music_catalog_check_latest_v1($pdo,$live,$agentId,$cid);
                 $out['music_performance_v1']=vp3_music_performance_latest_reviewed_v1($pdo,$live,$agentId,$cid);
+                // Each optional source is released only under its current scope,
+                // after all private collectors have completed their bounded reads.
+                foreach(['music_catalog_check_v1','music_performance_v1'] as $key){
+                    if(!is_array($out[$key]??null))continue;
+                    try{
+                        if($key==='music_catalog_check_v1'){
+                            $marker=vp3_music_catalog_check_marker_v1($out[$key]);
+                            $out[$key]=vp3_music_catalog_check_read_v1($pdo,$live,$agentId,$cid,$marker['reference'],$marker['result_hash']);
+                        }else{
+                            $marker=vp3_music_performance_marker_v1($out[$key]);
+                            $scope=vp3_music_performance_scope_v1($pdo,$live,$agentId,$cid);
+                            vp3_music_performance_authorize_row_v1($pdo,$scope,vp3_music_performance_row_v1($pdo,$marker['reference']));
+                        }
+                    }catch(Throwable){$out[$key]=null;}
+                }
             }
             return $out;
         };

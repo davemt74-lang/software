@@ -121,6 +121,10 @@ jobs:
             "music_performance_storage": "immutable-canonical-report-snapshots-v1",
             "music_performance_review": "render-acknowledgment-original-proof-v1",
             "music_performance_upgrade_note": "docs/MUSIC-PERFORMANCE-DEPLOY.txt",
+            "music_catalog_review_protocol": "vp3_music_catalog_review_v1",
+            "music_catalog_review_storage": "bounded-proposals-canonical-typed-receipts-v1",
+            "music_catalog_check_protocol": "vp3_music_catalog_check_v1",
+            "music_catalog_review_upgrade_note": "docs/MUSIC-CATALOG-REVIEW-DEPLOY.txt",
             "music_session_protocol": "vp3_music_session_v1",
             "music_session_sources": ["vp3", "youtube"],
             "music_session_restore": "quiet-explicit-resume-v1",
@@ -255,6 +259,19 @@ jobs:
           test -f _deploy/api/music-performance-v1.php
           test -f _deploy/chat-music-performance-v1.js
           test -f _deploy/chat-music-performance-v1.css
+          test -f _deploy/music-catalog-review.php
+          test -f _deploy/includes/music-catalog-review-v1.php
+          test -f _deploy/includes/agent-media-playback-secret-v1.php
+          test -f _deploy/includes/music-catalog-review-destination-v1.php
+          test -f _deploy/includes/music-catalog-review-chat-v1.php
+          test -f _deploy/includes/agent-music-catalog-check-runtime-v1.php
+          test -f _deploy/api/music-catalog-review-v1.php
+          test -f _deploy/api/music-catalog-check-v1.php
+          test -f _deploy/assets/js/music-catalog-review-v1.js
+          test -f _deploy/assets/css/music-catalog-review-v1.css
+          test -f _deploy/chat-music-catalog-check-v1.js
+          test -f _deploy/chat-music-catalog-check-v1.css
+          test -f _deploy/docs/MUSIC-CATALOG-REVIEW-DEPLOY.txt
           test -f _deploy/docs/MUSIC-PERFORMANCE-DEPLOY.txt
           test -s _deploy/assets/twilio-voice-2.18.5.min.js
           test -f _deploy/assets/twilio-voice-LICENSE.txt

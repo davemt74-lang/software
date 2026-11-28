@@ -69,7 +69,8 @@ function music_song_metadata_v1_schema_statements(string $driver='mysql'): array
         )",
         "CREATE TABLE IF NOT EXISTS music_catalog_requests_v1 (
             workspace_id BIGINT NOT NULL, user_id BIGINT NOT NULL, request_key VARCHAR(64) NOT NULL,
-            payload_hash CHAR(64) NOT NULL, catalog_track_id BIGINT NOT NULL,
+            payload_hash CHAR(64) NOT NULL, catalog_track_id BIGINT NULL,
+            request_kind VARCHAR(24) NOT NULL DEFAULT 'catalog', result_json {$text} NULL,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (workspace_id,user_id,request_key)
         )",
@@ -232,8 +233,8 @@ function music_song_metadata_v1_party_row(PDO $pdo,int $workspaceId,string $part
     $q->execute([$workspaceId,$partyId]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
-/** Party records are reusable immutable facts in ML1; selecting one cannot rename it. */
-function music_song_metadata_v1_party(PDO $pdo,int $workspaceId,int $actorId,array $input,bool $label=false): array
+/** Pure immutable-party validation. Preview never allocates an identity. */
+function music_song_metadata_v1_party_candidate(PDO $pdo,int $workspaceId,array $input,bool $label=false): array
 {
     $allowed=$label?['party_id','name']:['party_id','name','ipi','pro','role'];
     if(array_diff(array_keys($input),$allowed))throw new RuntimeException('Unsupported credit fields. Financial shares are not part of song metadata.',422);
@@ -254,10 +255,18 @@ function music_song_metadata_v1_party(PDO $pdo,int $workspaceId,int $actorId,arr
         if($label)return ['party_id'=>'','name'=>''];
         throw new RuntimeException('Enter a name for each credit or remove the empty row.',422);
     }
-    $id=music_song_metadata_v1_uuid();
+    return $label?['party_id'=>'','name'=>$name]:['party_id'=>'','name'=>$name,'ipi'=>$ipi,'pro'=>$pro,'role'=>$role];
+}
+
+/** Party records are reusable immutable facts; selecting one cannot rename it. */
+function music_song_metadata_v1_party(PDO $pdo,int $workspaceId,int $actorId,array $input,bool $label=false): array
+{
+    $party=music_song_metadata_v1_party_candidate($pdo,$workspaceId,$input,$label);
+    if($party['party_id']!==''||$party['name']==='')return $party;
+    $party['party_id']=music_song_metadata_v1_uuid();
     $q=$pdo->prepare('INSERT INTO music_parties_v1 (party_id,workspace_id,name,ipi,pro,created_by_user_id,created_at) VALUES (?,?,?,?,?,?,?)');
-    $q->execute([$id,$workspaceId,$name,$ipi,$pro,$actorId?:null,gmdate('Y-m-d H:i:s')]);
-    return $label?['party_id'=>$id,'name'=>$name]:['party_id'=>$id,'name'=>$name,'ipi'=>$ipi,'pro'=>$pro,'role'=>$role];
+    $q->execute([$party['party_id'],$workspaceId,$party['name'],$party['ipi']??'',$party['pro']??'',$actorId?:null,gmdate('Y-m-d H:i:s')]);
+    return $party;
 }
 
 function music_song_metadata_v1_credit_list(PDO $pdo,int $workspaceId,int $actorId,mixed $value,string $label): array
@@ -324,9 +333,36 @@ function music_song_metadata_v1_resolve_work(PDO $pdo,int $workspaceId,int $acto
     $q=$pdo->prepare('SELECT COUNT(*) FROM music_recordings_v1 WHERE workspace_id=? AND work_id=? AND recording_id<>?');
     $q->execute([$workspaceId,$id,$recording['recording_id']]);
     if((int)$q->fetchColumn()>0)throw new RuntimeException('This composition is shared by other recordings. Keep its canonical details; shared composition editing is a separate operation.',409);
-    $work['revision']=(int)$work['revision']+1;$work['metadata_json']=music_song_metadata_v1_json($candidate);$work['title']=$candidate['work_title'];$work['updated_at']=gmdate('Y-m-d H:i:s');
-    $pdo->prepare('UPDATE music_works_v1 SET title=?,revision=?,metadata_json=?,updated_at=? WHERE workspace_id=? AND work_id=?')->execute([$work['title'],$work['revision'],$work['metadata_json'],$work['updated_at'],$workspaceId,$id]);
-    music_song_metadata_v1_work_snapshot($pdo,$work,$actorId,'user_entered');return $work;
+    return music_song_metadata_v1_update_work_locked($pdo,$work,$candidate,$expected,$actorId,'user_entered');
+}
+
+/** Caller owns the canonical workspace/work locks and has validated its full impact. */
+function music_song_metadata_v1_update_work_locked(PDO $pdo,array $lockedWork,array $normalizedMetadata,int $expectedRevision,int $actorId,string $provenance): array
+{
+    music_song_metadata_v1_require_transaction($pdo);
+    if((int)$lockedWork['revision']!==$expectedRevision)throw new RuntimeException('The composition changed.',409);
+    $fields=music_song_metadata_v1_work_fields($normalizedMetadata);
+    if(count($fields)!==5)throw new LogicException('A complete canonical composition is required.');
+    $row=$lockedWork;$row['revision']=$expectedRevision+1;$row['title']=$fields['work_title'];
+    $row['metadata_json']=music_song_metadata_v1_json($fields);$row['updated_at']=gmdate('Y-m-d H:i:s');
+    $q=$pdo->prepare('UPDATE music_works_v1 SET title=?,revision=?,metadata_json=?,updated_at=? WHERE workspace_id=? AND work_id=? AND revision=?');
+    $q->execute([$row['title'],$row['revision'],$row['metadata_json'],$row['updated_at'],(int)$row['workspace_id'],$row['work_id'],$expectedRevision]);
+    if($q->rowCount()!==1)throw new RuntimeException('The composition changed.',409);
+    music_song_metadata_v1_work_snapshot($pdo,$row,$actorId,$provenance);return $row;
+}
+
+/** Credit-only update: no catalog, mapping, audio, asset, publication or archive mutation. */
+function music_song_metadata_v1_update_recording_metadata_locked(PDO $pdo,array $lockedRecording,array $lockedCatalog,array $normalizedMetadata,int $expectedRevision,int $actorId,string $provenance,string $action): array
+{
+    music_song_metadata_v1_require_transaction($pdo);
+    if((int)$lockedRecording['revision']!==$expectedRevision||(int)$lockedRecording['catalog_track_id']!==(int)$lockedCatalog['id']
+        ||(int)$lockedRecording['workspace_id']!==(int)$lockedCatalog['workspace_id']
+        ||($normalizedMetadata['work_id']??null)!==$lockedRecording['work_id'])throw new RuntimeException('The recording changed.',409);
+    $row=$lockedRecording;$row['revision']=$expectedRevision+1;$row['metadata_json']=music_song_metadata_v1_json($normalizedMetadata);$row['updated_at']=gmdate('Y-m-d H:i:s');
+    $q=$pdo->prepare('UPDATE music_recordings_v1 SET revision=?,metadata_json=?,updated_at=? WHERE workspace_id=? AND recording_id=? AND revision=?');
+    $q->execute([$row['revision'],$row['metadata_json'],$row['updated_at'],(int)$row['workspace_id'],$row['recording_id'],$expectedRevision]);
+    if($q->rowCount()!==1)throw new RuntimeException('The recording changed.',409);
+    music_song_metadata_v1_snapshot($pdo,$row,$lockedCatalog,$actorId,$provenance,$action);return $row;
 }
 
 function music_song_metadata_v1_asset(PDO $pdo,int $workspaceId,string $recordingId,array $catalog): ?string

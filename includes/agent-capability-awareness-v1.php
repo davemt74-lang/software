@@ -14,6 +14,7 @@ require_once __DIR__.'/agent-tracky-read-v1.php';
 require_once __DIR__.'/agent-radar-read-v1.php';
 require_once __DIR__.'/agent-analytics-read-v1.php';
 require_once __DIR__.'/music-performance-chat-v1.php';
+require_once __DIR__.'/music-catalog-review-chat-v1.php';
 require_once __DIR__.'/agent-release-tools-v1.php';
 require_once __DIR__.'/agent-profile-webmcp-read-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
@@ -68,6 +69,7 @@ function vp3_capability_snapshot_v1(PDO $pdo,array $user,array $principal,array 
     $radar=vp3_capability_probe_v1(fn()=>function_exists('vp3_radar_read_ready_v1')&&vp3_radar_read_ready_v1($pdo));
     $analytics=vp3_capability_probe_v1(fn()=>function_exists('vp3_analytics_schema_ready_v1')&&vp3_analytics_schema_ready_v1($pdo));
     $musicPerformance=vp3_capability_probe_v1(fn()=>vp3_music_performance_ready_v1($pdo));
+    $musicCatalog=vp3_capability_probe_v1(fn()=>vp3_music_catalog_check_ready_v1($pdo));
     $releases=vp3_capability_probe_v1(fn()=>vp3_release_schema_ready_v1($pdo));
     $profileWebmcp=vp3_capability_probe_v1(fn()=>vp3_profile_webmcp_schema_ready_v1($pdo));
     $observationPermissionFailures=[];$profileAccess=false;
@@ -76,6 +78,9 @@ function vp3_capability_snapshot_v1(PDO $pdo,array $user,array $principal,array 
     $releaseAccess=false;
     try{$releaseAccess=$releases==='ready'&&vp3_release_permission_v1($pdo,$user);}
     catch(Throwable $e){$observationPermissionFailures=[...$observationPermissionFailures,'music.releases.read','music.releases.create'];}
+    $musicCatalogAccess=false;
+    try{$musicCatalogAccess=$musicCatalog==='ready'&&vp3_music_catalog_check_permission_v1($pdo,$user);}
+    catch(Throwable $e){$observationPermissionFailures[]='music.catalog.review';}
     $musicPerformanceAccess=false;
     try{$musicPerformanceAccess=$musicPerformance==='ready'&&vp3_music_performance_permission_v1($pdo,$user);}
     catch(Throwable $e){$observationPermissionFailures[]='music.performance.read';}
@@ -175,6 +180,7 @@ function vp3_capability_snapshot_v1(PDO $pdo,array $user,array $principal,array 
         vp3_capability_row_v1('media.library.read','Read HomeServer Media Server library','read','vp3_media_server_agent_query_v270',has_permission('account.access',$user),'not_checked',['Live paired HomeServer read and operation permission checks happen on execution. Status/search only; no playback acknowledgement, folder grants or rescans.']),
         vp3_capability_row_v1('music.library.read','Read HomeServer Music Server library','read','vp3_music_server_agent_query_v300',has_permission('account.access',$user),'not_checked',['Live HomeServer app identity and action receipt are required. Library search does not start playback; browser player controls are separate.']),
         vp3_capability_row_v1('music.performance.read','Read Music Workspace listening performance','read','vp3_music_performance_chat_execute_v1',$musicPerformanceAccess,$musicPerformance,['One currently manageable workspace and private owner Chat. Existing dated and retained-history reports only, with exact source, traffic, timezone and coverage. Snapshots retain their checked time; explicit Refresh creates a new report. Reads do not change listening records or financial policy.']),
+        vp3_capability_row_v1('music.catalog.review','Review Music Workspace catalog metadata','read','vp3_music_catalog_check_chat_execute_v1',$musicCatalogAccess,$musicCatalog,['One explicit currently manageable workspace and private owner Chat. Bounded search with exact filters and honest coverage. Saved checks revalidate exact source references without rescanning the catalog. Open the catalog page to preview and explicitly apply credit corrections. No model-driven metadata writes.']),
         vp3_capability_row_v1('media.assets.read','Search private Cloud photos, videos and audio','read','vp3_cloud_media_read_v1',has_permission('chat.access',$user),vp3_capability_probe_v1(fn()=>function_exists('media_studio_schema_ready')&&media_studio_schema_ready()),['Owner media only. Return current private asset references on the Chat canvas. Metadata reads are not visual analysis; no camera, upload, delete or editor changes.']),
         vp3_capability_row_v1('images.generate','Generate an image on the Chat canvas','write','vp3_image_queue_v1',has_permission('chat.access',$user)&&function_exists('subscription_has_entitlement')&&subscription_has_entitlement($user,'main_ai.access'),vp3_capability_probe_v1(fn()=>function_exists('media_studio_schema_ready')&&media_studio_schema_ready()&&agent_job_engine_schema_ready_v1900($pdo))==='ready'?(vp3_capability_probe_v1(fn()=>vp3_image_account_provider_ready_v1($pdo,$user))==='ready'?'ready':'setup_required'):'upgrade_required',['Explicit new-image request using the authorized OpenAI model and credential route. One canonical Cloud job, private library storage, canvas progress and confirmed output. Quota checked at execution; no automatic paid-request replay or image edits.']),
         vp3_capability_row_v1('photos.library.read','Search HomeServer photos and albums','read','vp3_photo_library_agent_query_v310',has_permission('account.access',$user),'not_checked',['Bounded Photo Library status/search. No camera capture, face enrollment, edits or image bytes.']),
