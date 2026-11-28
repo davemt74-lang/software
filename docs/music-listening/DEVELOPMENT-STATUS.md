@@ -2,20 +2,39 @@
 
 ## Current state
 
-**Song intake and project recovery is implemented and under final qualification.**
+**Artist and album discovery is the active build.** Its
+[contract](ARTIST-ALBUM-DISCOVERY.md) connects exact current Chat songs to native
+artists, published albums/recordings and existing sourced research. Public profile
+links reach exact targets beyond the earlier initial caps. Explicit playback uses
+the existing Player; browsing is read-only, and follow-up text requires Send.
+Native and YouTube identities remain distinct. Actual API, native query, paired
+browser, retained profile/Player and exact release gates determine its final score.
+
+**Song intake and project recovery is locally qualified.**
 The owner approved [all five next sections](NEXT-SECTIONS.md) on 2026-11-28,
 with scored acceptance, PR, qualified merge and continuation after each section.
 The [intake contract](SONG-INTAKE-RECOVERY.md) covers explicit master/artwork/project
 associations, unpublished canonical drafts, read-only reload, content-verified
 Resume and durable completion receipts. Native tests exercise process interruption,
-real lock waits, current authority and reference-safe cleanup. Final browser,
-current-source CI, merge and original full Cloud ZIP gates remain required.
+real lock waits, current authority and reference-safe cleanup. Both browser engines passed 131 checks with all 36 final screenshots reviewed.
+Current-source CI, merge and original full Cloud ZIP gates remain required.
 
 [Catalog review](CATALOG-METADATA-REVIEW.md) has completed its local service, actual
-HTTP, native concurrency and Chromium/WebKit qualification. Its focused release
-follows the performance PR. [Artist performance](ARTIST-PERFORMANCE-ASSISTANT.md)
-is in [PR #980](https://github.com/davemt74-lang/software/pull/980); its release
-candidate also fixes missing saved-session, research and performance upgrade
+HTTP, native concurrency and Chromium/WebKit qualification and is in
+[PR #983](https://github.com/davemt74-lang/software/pull/983). Its final gate also
+repairs a retained background-history/explicit-Play race and investigates the
+native browser-companion handoff exposed by the broader current-source checks.
+
+**Artist performance is released at 10/10** in
+[PR #980](https://github.com/davemt74-lang/software/pull/980), merge
+`009e3e41cfe99ec3178d86470c30de7e2887b0e8`. All 22 candidate workflows passed
+(64 successful jobs and four conditional skips), followed by all 21 actual-main
+workflows (61 successful jobs and four conditional skips), with exact software
+checkout and merged-tree proof. All 30 final candidate screenshots were reviewed.
+The untouched official full Cloud ZIP matches all 3,344 source files and its
+102-field manifest; SHA-256
+`e5aed1700e243dc09f15be4e3d7f41cc832adad40c2a24a9dfb7251cff2615a4`.
+The release also fixes missing saved-session, research and performance upgrade
 readiness checks. Catalog and intake extend the same real-schema regression.
 
 **Media research and follow-through is merged in
@@ -24,8 +43,12 @@ readiness checks. Catalog and intake extend the same real-schema regression.
 applicable workflows (60 successful jobs and three justified conditional skips),
 exact source-checkout qualification and review of all 16 Chromium/WebKit screenshots.
 The actual merge preserves the tested tree. Its original full Cloud ZIP matches
-3,324 source files and the generated manifest; actual-main checks are the remaining
-release gate at this checkpoint. The [contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md)
+3,324 source files and the generated manifest. The original merge's cancelled
+Home workflow remains historical unqualified evidence. The later `009e3e41`
+release qualifies the complete current Media core and corrected readiness, with
+its actual Media workflow and all other applicable main gates passing. Completion
+of the broader Ask a follow-up, Show videos and Explore artist reader actions
+remains part of Section 5's exact release qualification. The [contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md)
 owns exact ready results, captured research rediscovery, sourced briefs, separate
 bookmarks and timed reminders. PR #978 records the final release qualification.
 MC4B queue refinement remains on hold.
@@ -148,6 +171,7 @@ The original documentation checks resolved 40 relative links and 49 pinned sourc
 | Artist performance assistant | Section 2 implemented and undergoing final qualification. Existing workspace reports feed private Chat and reviewed Top of Mind evidence. [Contract](ARTIST-PERFORMANCE-ASSISTANT.md). |
 | Catalog metadata review | Section 3 implemented and locally qualified; exact PR/merge/package gates pending. [Contract](CATALOG-METADATA-REVIEW.md). |
 | Song and stem intake/recovery | Section 4 implemented; actual transport, native process interruption and paired-browser qualification. [Contract](SONG-INTAKE-RECOVERY.md). |
+| Artist and album discovery | Section 5 implemented and under actual transport, public profile, Player and paired-browser qualification. [Contract](ARTIST-ALBUM-DISCOVERY.md). |
 | ML4 — Funded earnings and statements | Not started; policy decisions required before real accrual |
 | ML5 — Payouts and reconciliation | Not started; settlement/provider decisions required |
 | ML6 — Artist Agent, support and release acceptance | Artist performance is active in Section 2; remaining support and joint live release acceptance keep their separate gates. |

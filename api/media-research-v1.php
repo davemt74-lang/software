@@ -28,7 +28,8 @@ try{
     };
     $string=static function(string $name)use($input):string{if(!is_string($input[$name]??null))throw new RuntimeException('Invalid '.$name.'.',422);return $input[$name];};
     $agent=$integer('agent_id');$cid=$integer('conversation_id',1);$action=$string('action');
-    $fields=match($action){'list'=>['view','cursor','limit','query'],'read'=>['reference'],'save'=>['reference','result_hash','expected_revision','request_id','saved'],default=>throw new RuntimeException('Unknown research action.',422)};
+    $fields=match($action){'list'=>['view','cursor','limit','query'],'read'=>['reference'],'followup'=>['reference','result_hash','intent'],
+        'save'=>['reference','result_hash','expected_revision','request_id','saved'],default=>throw new RuntimeException('Unknown research action.',422)};
     vp3_media_research_fields_v1($input,['csrf_token','agent_id','conversation_id','action',...$fields]);
     $pdo=db();if(!$pdo)throw new RuntimeException('Research is temporarily unavailable.',503);
     if($action==='list'){
@@ -37,6 +38,10 @@ try{
     }else{
         if(!is_array($input['reference']??null)||array_is_list($input['reference']))throw new RuntimeException('Choose an exact research result.',422);
         if($action==='read')$value=['research'=>vp3_media_research_read_v1($pdo,$user,$agent,$cid,$input['reference'])];
+        elseif($action==='followup'){
+            require_once dirname(__DIR__).'/includes/agent-media-research-followup-v1.php';
+            $value=['followup'=>vp3_media_research_followup_v1($pdo,$user,$agent,$cid,$input['reference'],$string('result_hash'),$string('intent'))];
+        }
         else{
             if(!is_bool($input['saved']??null))throw new RuntimeException('Choose whether to save this research.',422);
             $value=vp3_media_research_save_v1($pdo,$user,$agent,$cid,$input['reference'],$string('result_hash'),$integer('expected_revision'),$string('request_id'),$input['saved']);

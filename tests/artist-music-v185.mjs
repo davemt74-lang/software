@@ -9,6 +9,7 @@ assert.match(read('admin/artist-music.php'),/music_catalog_write/);
 const audio=read('artist-track-audio.php')+read('includes/music-media.php')+read('includes/artist-music-v185.php');
 const image=read('artist-music-image.php')+read('includes/artist-music-v185.php')+read('includes/music-media.php');
 const profile=read('profile.php');
+const discoveryProfile=read('includes/music-discovery-profile-v1.php');
 const profileRuntime=read('includes/profile-agent.php');
 const bootstrap=read('includes/bootstrap.php');
 const upgrade=read('upgrade.php');
@@ -66,18 +67,29 @@ assert.match(image,/artist_music_v185_can_view/);
 assert.match(image,/cover_photo_id/);
 assert.match(image,/X-Content-Type-Options: nosniff/);
 
-// Public music is rendered by the canonical profile, with the v181 catalog retained behind it.
+// Public music now uses the canonical recording projection, retaining current
+// catalog/backing publication checks and exact audio/cover destinations.
 assert.match(profileRuntime,/artist_workspace_v181_public_records\(\$kind,\$viewer,\$limit,\$wid\)/);
-assert.match(profile,/\$tracksByAlbum/);
-assert.match(profile,/artist-track-audio\.php\?track=/);
-assert.match(profile,/artist-music-image\.php\?type=album&id=/);
+assert.match(profile,/vp3_music_discovery_profile_page_v1\(\$pdo,\$profile,\$viewer,\$musicInput\)/);
+assert.match(profile,/\$tracks=\$musicPage\['recordings'\]\['items'\]/);
+assert.match(discoveryProfile,/vp3_music_discovery_audience_v1\(\$row,\$viewer\)/);
+assert.match(discoveryProfile,/vp3_music_discovery_audience_v1\(\$backing,\$viewer\)/);
+assert.match(discoveryProfile,/music_song_metadata_v1_row\(\$pdo,\$wid,\$id\)/);
+assert.match(discoveryProfile,/archived_at/);
+assert.match(discoveryProfile,/artist-music-image\.php\?type=album&id=/);
+assert.match(discoveryProfile,/\/media\.php\?track=.*&type=audio/);
+assert.match(discoveryProfile,/\/track\.php\?id=/);
 assert.match(profile,/<audio controls preload="none"/);
-assert.match(profile,/Singles & Tracks/);
-assert.match(profile,/track_number/);
+assert.match(profile,/\$track\['audio_url'\]&&\$track\['available'\]/);
+assert.match(profile,/Album recordings/);
+assert.match(profile,/music-album-/);
+assert.match(profile,/music-track-/);
 assert.match(profile,/duration_seconds/);
+assert.match(profile,/track_number/);
 assert.match(profile,/genre/);
-assert.match(profile,/profile-album-cover/);
-assert.match(profile,/profile-track-list/);
+assert.match(profile,/profile-music-cover/);
+assert.match(profile,/profile-music-recordings/);
+assert.doesNotMatch(profile,/chat\.php\?view=player/);
 
 assert.match(routing,/admin\/tracks\.php/);
 assert.match(routing,/artist-music\.php\?tab=tracks/);

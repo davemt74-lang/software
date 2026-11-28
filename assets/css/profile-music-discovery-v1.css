@@ -1,0 +1,28 @@
+.profile-music-discovery{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.profile-page:has([data-profile-music]) .profile-tabs button{min-height:44px;min-width:44px}
+.profile-music-discovery [hidden]{display:none!important}
+.profile-music-discovery *{box-sizing:border-box;min-width:0}
+.profile-music-discovery h2,.profile-music-discovery h3,.profile-music-discovery p{overflow-wrap:anywhere}
+.profile-music-discovery h3{font-size:1.03rem;line-height:1.4;margin:0}
+.profile-music-discovery p{font-size:.88rem;line-height:1.55}
+.profile-music-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.profile-music-discovery a.profile-music-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;max-width:100%;padding:9px 12px;border:1px solid var(--profile-line,#d5dbe2);border-radius:9px;background:#fff;color:var(--profile-text,#20242a);font-size:.85rem;font-weight:700;line-height:1.4;text-decoration:none;white-space:normal;overflow-wrap:anywhere}
+.profile-music-discovery a.profile-music-link:hover{background:var(--profile-soft,#f2f4f7)}
+.profile-music-discovery a:focus-visible,.profile-music-discovery [tabindex="-1"]:focus-visible{outline:3px solid #7ca7cf;outline-offset:3px;border-radius:5px}
+.profile-music-notice{padding:12px 14px;background:#fff7e8;border:1px solid #e0cfae;border-radius:10px;color:#72531d}
+.profile-music-section{margin-top:22px;padding-top:18px;border-top:1px solid var(--profile-line,#d5dbe2)}
+.profile-music-cards{display:grid;gap:12px;margin:14px 0;padding:0;list-style:none}
+.profile-music-album{display:flex;align-items:flex-start;gap:16px;padding:14px;border:1px solid var(--profile-line,#d5dbe2);border-radius:12px;background:#fff}
+.profile-music-cover{width:88px;height:88px;object-fit:cover;border-radius:9px;flex:0 0 auto;background:var(--profile-soft,#f2f4f7)}
+.profile-music-copy{min-width:0;flex:1}
+.profile-music-copy p{margin:7px 0;color:var(--profile-muted,#637086)}
+.profile-music-copy .profile-music-unavailable{color:#75501d}
+.profile-music-recording{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;padding:16px 0;border-top:1px solid var(--profile-line,#d5dbe2)}
+.profile-music-recording:first-child{border-top:0}
+.profile-music-recording>.profile-music-cover{width:56px;height:56px}
+.profile-music-recording:not(:has(>.profile-music-cover)){grid-template-columns:minmax(0,1fr)}
+.profile-music-player{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.profile-music-player audio{display:block;min-width:0;max-width:100%;width:100%;height:44px;flex:1 1 260px}
+.profile-music-player .profile-music-actions{margin:0}
+.profile-music-recordings{list-style:none;padding:0;margin:12px 0}
+@media(max-width:520px){.profile-music-album{padding:12px;gap:12px}.profile-music-cover{width:62px;height:62px}.profile-music-recording{gap:10px}.profile-music-recording>.profile-music-cover{width:46px;height:46px}.profile-music-recording{grid-template-columns:46px minmax(0,1fr)}.profile-music-actions{gap:6px}.profile-music-discovery h3{font-size:.98rem}}

@@ -603,6 +603,13 @@
       payload, item, selection:preferenceSelection(payload, rowState.index),
       current:() => current(record) && record.payload === payload, onUnavailable:() => void refresh(record)
     });
+    if (item.available) window.VP3_MUSIC_DISCOVERY_V1?.attachItem(row, {
+      payload, item, selection:preferenceSelection(payload, rowState.index),
+      getSelection:() => preferenceSelection(record.payload, rowState.index),
+      current:() => current(record) && record.payload.items[rowState.index]?.source === item.source
+        && record.payload.items[rowState.index]?.source_id === item.source_id,
+      onUnavailable:() => void refresh(record)
+    });
     return rowState;
   }
   function render(record) {
@@ -693,7 +700,7 @@
       if (active?.record === record && !preservePlayer) cleanupActive();
       record.payload = isSession(record.payload) ? Object.assign(record.payload, response.music_chat_v1) : response.music_chat_v1;
       if (!preservePlayer) render(record);
-      else playbackState(active, active.state);
+      else { rebindDiscoveryItems(record); playbackState(active, active.state); }
       return true;
     } catch (error) {
       if (current(record)) {
@@ -817,6 +824,15 @@
     for (const row of record.rows) {
       const item = record.payload.items[row.index];
       if (item?.available) window.VP3_MUSIC_PREFERENCES_V1?.rebindItem?.(row.row, {
+        payload:record.payload, item, selection:preferenceSelection(record.payload, row.index)
+      });
+    }
+    rebindDiscoveryItems(record);
+  }
+  function rebindDiscoveryItems(record) {
+    for (const row of record.rows) {
+      const item = record.payload.items[row.index];
+      if (item?.available) window.VP3_MUSIC_DISCOVERY_V1?.rebindItem?.(row.row, {
         payload:record.payload, item, selection:preferenceSelection(record.payload, row.index)
       });
     }

@@ -1,0 +1,31 @@
+ARTIST AND ALBUM DISCOVERY
+
+Install the complete verified Cloud ZIP. This section adds no tables or cron jobs.
+The existing Music Chat, catalog and Media research upgrades remain prerequisites;
+run the current Database Upgrade if those schemas have not been installed.
+
+From a current native song result, playlist or saved session in private Agent Chat,
+choose Explore artist or View album. The panel opens the verified artist and
+published catalog, with bounded More controls and exact public profile links.
+An unavailable or unmapped identity is explained; it is not replaced by a name match.
+
+Opening and paging do not start playback. Play uses the existing Player and checks
+current recording availability. Earlier research opens the existing sourced brief
+with its captured date and current availability. Ask about this artist stages a
+draft requiring Send and preserves any existing composer text.
+
+The research reader also provides Ask a follow-up, Show videos and Explore artist.
+Questions retain the exact captured subject, date and source context. Prepared
+video links are shown only while their original cache remains eligible; otherwise
+Find videos in Chat prepares a question for review. Native artist destinations
+require exact provenance. Other artist findings offer an exploration question.
+All of these actions reauthorize; none automatically submits, searches or plays.
+
+YouTube results remain provider videos/channels. A missing verified channel ID is
+reported explicitly and the verified video remains available; no new provider
+search or refresh occurs merely by opening the panel.
+
+Public profile links resolve exact album/song targets beyond the initial page
+limits. Removed, unpublished or inaccessible targets show an unavailable notice.
+Installing this package does not deploy a live host or authorize a production
+database migration.

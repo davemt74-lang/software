@@ -2,7 +2,12 @@
 
 ## Status and purpose
 
-Section 1 of the [approved sequence](NEXT-SECTIONS.md) is under implementation.
+Section 1 of the [approved sequence](NEXT-SECTIONS.md) began in
+[PR #978](https://github.com/davemt74-lang/software/pull/978), with upgrade
+readiness corrected in [PR #980](https://github.com/davemt74-lang/software/pull/980).
+The complete finding-to-action path is integrated with
+[artist and album discovery](ARTIST-ALBUM-DISCOVERY.md); its release qualification
+also owns the final reader actions below.
 The initial audit found that a private ready research result could have no usable
 Open result action, transient specialist progress was not a research archive,
 and overview research opened only two pages after searching four subject areas.
@@ -46,6 +51,32 @@ Search-only leads remain labeled as leads. Overview collection covers requested
 areas within the explicit bounded provider budget. Existing draft formatting and
 receipt equality remain backward compatible.
 
+**Ask a follow-up**, **Show videos** and **Explore artist** use the read-only
+`followup` action on the same scoped research API. The request contains the exact
+reference, displayed result hash and a fixed intent. Two current loads validate
+the original result and current source; a changed projection rejects. No action
+publishes an unposted result or silently submits a Chat turn.
+
+Ask prepares a bounded editable question containing the captured subject, date,
+source context and complete source URLs. The existing composer bridge preserves
+an unfinished draft, busy/voice state and participant context. If staging cannot
+proceed, the reader keeps the proposed question and an explicit Add question
+action; that action reauthorizes before trying again. Sending remains explicit.
+
+Show videos exposes at most six exact eligible links from the original run's
+currently unexpired prepared-video cache or exact delivered result. The cache
+association is bound by the original worker receipt; current YouTube consent and
+eligibility still apply. It does not convert a search lead into a verified video,
+start playback, create a playlist or refresh provider metadata. When no prepared
+videos remain, it explains that state and offers a clearly labeled Find videos
+in Chat question for review.
+
+Explore artist opens a current public profile only when canonical native
+workspace/artist provenance proves that destination. Other artist findings offer
+a source-bound exploration question, with no native artist inferred from a name.
+Topic findings do not claim to identify an artist. Prepared video expiry and the
+original research date remain visible.
+
 Save for later creates a bookmark only. It has no due time and never schedules
 work. Remove from Saved retains the revision and request history needed to reject
 stale retries. A frozen request identity cannot be reused with different input.
@@ -73,7 +104,7 @@ remain available for cleaning up an owner's commitment when source access is los
 | --- | --- | --- |
 | 1 | Every ready private/pending/delivered result has a working exact Open result action | Canonical receipt service and actual HTTP/browser cases for artist/topic and native sources |
 | 2 | Current owner, Agent, private Chat and source authority control every result | Wrong-scope, revoked access, changed evidence and delayed-client cases; stale content clears |
-| 3 | Briefs are useful and accurately sourced | Requested-area coverage, checked time, exact quote/source binding, search-only leads, no matches and partial provider failure |
+| 3 | Briefs are useful, accurately sourced and actionable | Requested-area coverage, checked time, exact quote/source binding, search-only leads, no matches, partial provider failure and exact reader follow-up/video/artist actions |
 | 4 | Earlier completed research is rediscoverable | Deterministic bounded paging/search, older-than-24-hour and more-than-eight results, exact reopening and no read side effects |
 | 5 | Archive age and access are honest | Saved provenance versus unsaved legacy policy, changed source/receipt, consent revoke/regrant and expired provider data |
 | 6 | Save and timed reminders have distinct effects | Bookmark-only writes; missing timing writes nothing; explicit timezone and exact source use the canonical reminder ledger |
@@ -82,8 +113,9 @@ remain available for cleaning up an owner's commitment when source access is los
 | 9 | The interface works on desktop and phone-sized views | Chromium/WebKit at 320 px, 390 px and desktop, keyboard/focus, safe links/text, no horizontal overflow and final screenshots |
 | 10 | The exact released source carries the evidence | Native SQLite/MySQL, PHP compatibility, relevant regressions, all applicable candidate/merge CI and verified original full Cloud ZIP |
 
-Criteria remain pending until their final evidence is recorded. The initial
-source audit and in-progress local passes are not a completed release score.
+The original PR and the discovery integration PR record the complete current
+evidence. The initial source audit, a narrower first slice and in-progress local
+passes do not establish completion of the full action set.
 
 ## Validation and deployment
 

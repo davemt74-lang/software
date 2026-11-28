@@ -43,7 +43,10 @@
     return null;
   }
   const referenceKey = value => JSON.stringify(reference(value));
-  let generation = 0, active = null, suspended = false, opening = 0;
+  let generation = 0, active = null, suspended = false, opening = 0, interaction = 0;
+  for (const event of ['pointerdown','keydown','wheel','touchstart']) {
+    window.addEventListener(event, () => { interaction++; }, {capture:true, passive:true});
+  }
   const attached = new WeakSet();
   function allowed() {
     const chat = window.STONEFELLOW_CHAT, live = continuity();
@@ -339,6 +342,117 @@
     const link = node('a', label); link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
     return link;
   }
+  function artistUrl(value) {
+    if (typeof value !== 'string' || !value || value.length > 2048) return '';
+    try {
+      const url = new URL(value, location.href);
+      return ['https:','http:'].includes(url.protocol) && url.origin === location.origin && !url.username && !url.password
+        ? url.href : '';
+    } catch (_) { return ''; }
+  }
+  function followupValue(value, session, selected, intent) {
+    if (!scoped(value, session) || referenceKey(value.reference) !== referenceKey(selected.reference)
+      || value.result_hash !== selected.result_hash || value.kind !== selected.kind || value.title !== selected.title
+      || value.checked_at !== selected.checked_at || value.intent !== intent || !['ask','videos','artist'].includes(intent)
+      || intent === 'artist' && selected.kind !== 'artist' || typeof value.reason !== 'string' || value.reason.length > 1200
+      || !Array.isArray(value.videos) || value.videos.length > 6) return null;
+    if (value.mode === 'draft') {
+      return text(value.prompt,8000) && value.prompt.length <= 8000 && value.artist === null
+        && value.videos.length === 0 && value.video_expires_at === null ? copy(value) : null;
+    }
+    if (value.mode === 'artist') {
+      return intent === 'artist' && value.prompt === null && value.videos.length === 0 && value.video_expires_at === null
+        && positive(value.artist?.workspace_id) && positive(value.artist?.artist_user_id) && text(value.artist?.title,240)
+        && artistUrl(value.artist.url) ? {...copy(value), artist:{...copy(value.artist),url:artistUrl(value.artist.url)}} : null;
+    }
+    if (value.mode !== 'videos' || intent !== 'videos' || value.prompt !== null || value.artist !== null || !value.videos.length
+      || typeof value.video_expires_at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value.video_expires_at)
+      || !Number.isFinite(Date.parse(value.video_expires_at)) || Date.parse(value.video_expires_at) <= Date.now()) return null;
+    const seen = new Set();
+    for (const video of value.videos) {
+      if (!video || typeof video.video_id !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(video.video_id)
+        || video.url !== 'https://www.youtube.com/watch?v=' + video.video_id || seen.has(video.video_id)
+        || !text(video.title,500) || typeof video.channel_title !== 'string' || video.channel_title.length > 300) return null;
+      seen.add(video.video_id);
+    }
+    return copy(value);
+  }
+  function revealFollowup(session, area, observedInteraction) {
+    if (!current(session) || observedInteraction !== interaction || !area.isConnected) return;
+    const focus = document.activeElement;
+    if (focus && focus !== document.body && !reader.contains?.(focus)) return;
+    area.querySelector('h4')?.focus({preventScroll:true});
+    area.scrollIntoView?.({block:'nearest',behavior:'auto'});
+  }
+  function renderFollowup(session, selected, value, area, stagingBlocked) {
+    if (!current(session) || session.selection !== selected || !area.isConnected) return;
+    area.replaceChildren(); area.hidden = false;
+    const heading = node('h4', value.mode === 'videos' ? 'Prepared videos' : value.mode === 'artist' ? 'Artist profile' : 'Proposed question');
+    heading.tabIndex = -1;
+    area.append(heading, node('p', 'Based on research checked '+formattedDate(value.checked_at)+'.', 'vp3-media-research-meta'));
+    if (value.reason) area.append(node('p', value.reason));
+    if (value.mode === 'draft') {
+      if (stagingBlocked) area.append(node('p', 'Your Chat draft is kept. When Chat is ready and the composer is empty, add this question.'));
+      const draft = node('div', value.prompt, 'vp3-media-research-followup-draft'); draft.dataset.researchFollowupDraft = '';
+      const actions = node('div', '', 'vp3-media-research-actions');
+      const label = value.intent === 'videos' ? 'Find videos in Chat' : value.intent === 'artist' ? 'Explore in Chat' : 'Add question to Chat';
+      actions.append(button(label, () => { if (session.selection === selected) void followup(session, value.intent, true); }, 'researchFollowupUse'));
+      area.append(draft, actions, node('p', 'Review the question in Chat, then choose Send.', 'vp3-media-research-meta'));
+      return;
+    }
+    const guardedLink = (label, href, marker) => {
+      const link = sourceLink({url:href}, label); link.dataset[marker] = '';
+      link.addEventListener('click', event => {
+        if (!current(session) || session.selection !== selected || session.busy || session.pending) { event.preventDefault(); return; }
+        if (value.mode === 'videos' && Date.parse(value.video_expires_at) <= Date.now()) {
+          event.preventDefault(); area.replaceChildren(node('p', 'These prepared video links expired. Check their current availability again.'),
+            button('Check videos again', () => { void followup(session, 'videos'); }, 'researchFollowupRefresh'));
+        }
+      });
+      return link;
+    };
+    if (value.mode === 'artist') {
+      area.append(node('p', value.artist.title), guardedLink('Open artist profile', value.artist.url, 'researchArtistLink'));
+    } else {
+      area.append(node('p', 'Prepared links available until '+formattedDate(value.video_expires_at)+'.', 'vp3-media-research-meta'));
+      const list = node('ul', '', 'vp3-media-research-videos');
+      for (const video of value.videos) {
+        const item = node('li'); item.append(guardedLink(video.title, video.url, 'researchVideoLink'));
+        if (video.channel_title) item.append(node('p', video.channel_title, 'vp3-media-research-meta'));
+        list.append(item);
+      }
+      area.append(list);
+    }
+  }
+  async function followup(session, intent, stage = false) {
+    const selected = session.selection, area = session.followupArea;
+    if (!current(session) || session.busy || session.pending || !selected || !area?.isConnected
+      || !['ask','videos','artist'].includes(intent) || intent === 'artist' && selected.kind !== 'artist') return;
+    const serial = ++session.readSerial, observedInteraction = interaction;
+    area.replaceChildren(); area.hidden = true;
+    busy(session, true); display('Checking this research and its current sources…');
+    try {
+      const data = await request(session, {action:'followup',reference:selected.reference,result_hash:selected.result_hash,intent});
+      if (!responseCurrent(session) || session.readSerial !== serial || session.selection !== selected) return;
+      const value = followupValue(data.followup, session, selected, intent);
+      if (!value) throw Object.assign(new Error('Research follow-up changed.'), {status:403});
+      if (value.mode === 'draft' && stage && observedInteraction === interaction
+        && continuity()?.stageSpecialistPrompt?.(value.prompt, session.cid) === true) {
+        if (active === session) clear();
+        continuity()?.showTurnNotice?.('Review the research question in Chat, then choose Send.');
+        return;
+      }
+      renderFollowup(session, selected, value, area, stage); display('');
+      revealFollowup(session, area, observedInteraction);
+    } catch (error) {
+      if (!responseCurrent(session) || session.readSerial !== serial || session.selection !== selected) return;
+      if ([401,403,404,409,410,419].includes(error?.status)) {
+        session.selection = null; reader.replaceChildren(); reader.hidden = true; display(errorMessage(error));
+      } else {
+        display(errorMessage(error), () => { void followup(session, intent, stage); });
+      }
+    } finally { if (current(session) && session.readSerial === serial) busy(session, false); }
+  }
   function renderBrief(value) {
     const content = node('div', '', 'vp3-media-research-brief'); content.dataset.researchBrief = '';
     const byId = new Map(value.safeSources.map(source => [source.source,source]));
@@ -395,7 +509,15 @@
     const sourceContext = value.origin.conversation_id === session.cid ? 'From this Chat' : 'From another private Chat';
     const body = value.normalizedBrief ? renderBrief(value) : node('div', value.body, 'vp3-media-research-body');
     body.dataset.researchBody = '';
-    reader.append(backToResults, heading, details, node('p', delivery+' · '+sourceContext, 'vp3-media-research-meta'), body);
+    reader.append(backToResults, heading, details, node('p', delivery+' · '+sourceContext, 'vp3-media-research-meta'));
+    const followupActions = node('div', '', 'vp3-media-research-actions vp3-media-research-followup-actions');
+    const openFollowup = (intent, stage = false) => { if (session.selection === value) void followup(session, intent, stage); };
+    followupActions.append(button('Ask a follow-up', () => openFollowup('ask', true), 'researchAsk'),
+      button('Show videos', () => openFollowup('videos'), 'researchVideos'));
+    if (value.kind === 'artist') followupActions.append(button('Explore artist', () => openFollowup('artist'), 'researchArtist'));
+    const followupArea = node('section', '', 'vp3-media-research-followup'); followupArea.dataset.researchFollowup = ''; followupArea.hidden = true;
+    session.followupArea = followupArea;
+    reader.append(followupActions, followupArea, body);
     reader.append(node('h4', 'Sources'), node('p', coverageLabel(value), 'vp3-media-research-meta'));
     if (value.safeSources.length) {
       const links = node('ol', '', 'vp3-media-research-sources');

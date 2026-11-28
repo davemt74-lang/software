@@ -39,6 +39,27 @@ $chatPreview=$isOwner;
 if(!$profile||empty($profile['is_active'])||(($profileCanvasMode||!$preview)&&empty($profile['is_public']))){http_response_code(404);exit('Profile not found.');}
 header('Cache-Control: private, no-store');
 header('Vary: Cookie');
+$musicSelectors=[];
+if(!$profileCanvasMode){
+    // Exact destinations must never degrade into an ambient first-page item.
+    $musicFields=['music_album'=>1,'music_track'=>1,'music_albums_after'=>0,'music_tracks_after'=>0];
+    $musicSeen=[];$musicInvalid=false;
+    foreach(explode('&',(string)($_SERVER['QUERY_STRING']??'')) as $pair){
+        $parts=explode('=',$pair,2);$key=urldecode($parts[0]);
+        if(!str_starts_with(strtolower(str_replace([' ','.'],'_',$key)),'music_'))continue;
+        if(!array_key_exists($key,$musicFields)||isset($musicSeen[$key])){$musicInvalid=true;break;}
+        $musicSeen[$key]=true;
+    }
+    foreach($_GET as $key=>$value){
+        if(!is_string($key)||!str_starts_with(strtolower($key),'music_'))continue;
+        if(!array_key_exists($key,$musicFields)||!is_string($value)||!preg_match('/\A(?:0|[1-9][0-9]{0,15})\z/D',$value)
+            ||(int)$value<$musicFields[$key]||(int)$value>9007199254740991){$musicInvalid=true;break;}
+        $musicSelectors[$key]=(int)$value;
+    }
+    if($musicInvalid||array_diff_key($musicSeen,$musicSelectors)||(isset($musicSelectors['music_album'])&&isset($musicSelectors['music_track']))){
+        http_response_code(422);exit('Choose one exact artist, album or recording destination.');
+    }
+}
 if($profileCanvasMode){
     try {
         require_once __DIR__.'/includes/profile-canvases-v1.php';
@@ -96,18 +117,45 @@ if($agent&&!$chatPreview){
 }
 
 $workspaceId=$workspace?(int)$workspace['id']:0;
-$tracks=is_array($catalog['tracks']??null)?$catalog['tracks']:[];
-$albums=is_array($catalog['albums']??null)?$catalog['albums']:[];
+$musicPage=['artist'=>null,'album'=>null,'albums'=>['items'=>[],'has_more'=>false,'next_after'=>null],
+    'recordings'=>['items'=>[],'has_more'=>false,'next_after'=>null],
+    'target'=>['kind'=>null,'id'=>null,'available'=>false],'notice'=>null];
+if(!$profileCanvasMode){
+    try {
+        require_once __DIR__.'/includes/music-discovery-profile-v1.php';
+        $musicInput=['allow_owner_preview'=>$preview];
+        foreach(['music_album'=>'album_id','music_track'=>'track_id','music_albums_after'=>'albums_after','music_tracks_after'=>'tracks_after'] as $key=>$field){
+            if(isset($musicSelectors[$key]))$musicInput[$field]=$musicSelectors[$key];
+        }
+        $musicPage=vp3_music_discovery_profile_page_v1($pdo,$profile,$viewer,$musicInput);
+    } catch(Throwable $e) {
+        if((int)$e->getCode()!==404)vp3_profile_optional_failure('canonical-music',$e,$username);
+        if($musicSelectors||!empty($catalog['tracks'])||!empty($catalog['albums'])){
+            $musicPage['notice']=$musicSelectors?'That exact music destination is currently unavailable on this profile.':'Published music is temporarily unavailable.';
+        }
+    }
+}
+$tracks=$musicPage['recordings']['items'];$albums=$musicPage['albums']['items'];
+$musicHref=static function(array $changes=[],string $anchor='music')use($username,$preview,$musicSelectors):string{
+    $query=array_replace($musicSelectors,$changes);
+    $query=array_filter($query,static fn(mixed $value):bool=>$value!==null);
+    if($preview)$query['preview']=1;
+    return profile_public_url($username).($query?'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986):'').'#'.$anchor;
+};
+$musicArrival='';
+if($musicSelectors){
+    if($musicPage['notice'])$musicArrival='profileMusicNotice';
+    elseif(isset($musicSelectors['music_track'])&&$musicPage['target']['available'])$musicArrival='music-track-'.$musicPage['target']['id'];
+    elseif(isset($musicSelectors['music_tracks_after']))$musicArrival='profileMusicRecordings';
+    elseif(isset($musicSelectors['music_album'])&&$musicPage['target']['available'])$musicArrival='music-album-'.$musicPage['target']['id'];
+    elseif(isset($musicSelectors['music_albums_after']))$musicArrival='profileMusicAlbums';
+    else $musicArrival='profileMusicTitle';
+}
 $photos=is_array($catalog['photos']??null)?$catalog['photos']:[];
 $posts=is_array($catalog['posts']??null)?$catalog['posts']:[];
 $merch=is_array($catalog['merch']??null)?$catalog['merch']:[];
 $catalogShows=is_array($catalog['shows']??null)?$catalog['shows']:[];
 $shows=array_values(array_filter($catalogShows,static function(array $show):bool{$when=strtotime((string)($show['show_date']??''));return $when!==false&&$when>=time();}));
-$publishedAlbumIds=[];foreach($albums as $album)$publishedAlbumIds[(int)$album['id']]=true;
-$tracksByAlbum=[];$singles=[];
-foreach($tracks as $track){$albumId=(int)($track['album_id']??0);if($albumId>0&&isset($publishedAlbumIds[$albumId]))$tracksByAlbum[$albumId][]=$track;else$singles[]=$track;}
-usort($albums,static function(array $a,array $b):int{$sort=(int)($a['sort_order']??0)<=>(int)($b['sort_order']??0);return $sort!==0?$sort:strcmp((string)($b['release_date']??''),(string)($a['release_date']??''));});
-foreach($tracksByAlbum as &$group)usort($group,static fn(array $a,array $b):int=>((int)($a['track_number']??0)<=>(int)($b['track_number']??0))?:((int)$a['id']<=>(int)$b['id']));unset($group);
 
 $commerceProducts=[];
 try { $commerceProducts=profile_commerce_products_for_profile_v900($pdo,$profile,true,40); }
@@ -184,11 +232,12 @@ if($shows)$profileTabs['calendar']='Calendar';
 if($bookingTypes)$profileTabs['booking']='Booking';
 if($campaigns)$profileTabs['campaigns']='Campaigns';
 if($commerceProducts||$productPromotions)$profileTabs['products']='Products';
-if($tracks||$albums)$profileTabs['music']='Music';
+if($tracks||$albums||$musicSelectors||$musicPage['notice']||$musicPage['albums']['has_more']||$musicPage['recordings']['has_more'])$profileTabs['music']='Music';
 if($photos)$profileTabs['photos']='Photos';
 if($posts)$profileTabs['posts']='Posts';
 if($merch)$profileTabs['merch']='Merch';
 $activeTab=(string)(array_key_first($profileTabs)??'');
+if($musicSelectors&&isset($profileTabs['music']))$activeTab='music';
 $webmcpManifest=[];$webmcpSessionProof='';$webmcpResume=null;$webmcpResumeRequested=false;
 if(!$preview&&!$profileCanvasMode){
     try {
@@ -222,6 +271,8 @@ if($webmcpResumeRequested){
 <?php endif; ?>
 <?php if(!$profileCanvasMode): ?>
 <link rel="stylesheet" href="<?= e(url('/profile-cleanup-v174.css?v=profile-cleanup-v174-20260913')) ?>">
+<link rel="stylesheet" href="<?= e(url('/assets/css/profile-music-discovery-v1.css?v='.substr(hash_file('sha256',__DIR__.'/assets/css/profile-music-discovery-v1.css'),0,12))) ?>">
+<script src="<?= e(url('/assets/js/profile-music-discovery-v1.js?v='.substr(hash_file('sha256',__DIR__.'/assets/js/profile-music-discovery-v1.js'),0,12))) ?>" defer></script>
 <?php endif; ?>
 <link rel="stylesheet" href="<?= e(url('/profile-canvases-v1.css?v='.substr(hash_file('sha256',__DIR__.'/profile-canvases-v1.css'),0,12))) ?>">
 <?php if($profileCanvasMode): ?>
@@ -362,17 +413,65 @@ if($webmcpResumeRequested){
     <?php endif; ?>
 
     <?php if(isset($profileTabs['music'])): ?>
-      <section class="profile-card profile-panel" data-profile-panel="music"<?= $activeTab==='music'?'':' hidden' ?>>
-        <h2>Music</h2>
-        <div class="profile-albums">
-          <?php foreach($albums as $album): $albumId=(int)$album['id'];$albumTracks=$tracksByAlbum[$albumId]??[];$legacyCover=trim((string)($album['cover_path']??'')); ?>
-            <article class="profile-album">
-              <?php if((int)($album['cover_photo_id']??0)>0): ?><img class="profile-album-cover" src="<?= e(url('/artist-music-image.php?type=album&id='.$albumId)) ?>" alt="<?= e((string)$album['title']) ?>"><?php elseif($legacyCover!==''): ?><img class="profile-album-cover" src="<?= e(url('/content-image.php?type=artist_album&id='.$albumId)) ?>" alt="<?= e((string)$album['title']) ?>"><?php else: ?><div class="profile-album-cover profile-album-placeholder"></div><?php endif; ?>
-              <div class="profile-album-copy"><h3><?= e((string)$album['title']) ?></h3><div class="profile-album-meta"><?php if(!empty($album['release_date'])): ?><?= e(date('M j, Y',strtotime((string)$album['release_date']))) ?><?php endif; ?><?php if($albumTracks): ?><?= !empty($album['release_date'])?' · ':'' ?><?= count($albumTracks) ?> track<?= count($albumTracks)===1?'':'s' ?><?php endif; ?></div><?php if(trim((string)($album['description']??''))!==''): ?><p><?= e((string)$album['description']) ?></p><?php endif; ?><?php if($albumTracks): ?><div class="profile-track-list"><?php foreach($albumTracks as $track): ?><div class="profile-track"><span class="profile-track-number"><?= (int)($track['track_number']??0)>0?(int)$track['track_number']:'•' ?></span><span class="profile-track-title"><strong><?= e((string)$track['title']) ?></strong><small><?php if(trim((string)($track['genre']??''))!==''): ?><?= e((string)$track['genre']) ?><?php endif; ?><?php if((int)($track['duration_seconds']??0)>0): ?><?= trim((string)($track['genre']??''))!==''?' · ':'' ?><?= e(sprintf('%d:%02d',intdiv((int)$track['duration_seconds'],60),(int)$track['duration_seconds']%60)) ?><?php endif; ?></small></span><?php if(str_starts_with((string)($track['audio_path']??''),'/uploads/artist-music/'.$workspaceId.'/')): ?><audio controls preload="none" src="<?= e(url('/artist-track-audio.php?track='.(int)$track['id'])) ?>"></audio><?php else: ?><a href="<?= e(url('/chat.php?view=player')) ?>">Listen ↗</a><?php endif; ?></div><?php endforeach; ?></div><?php endif; ?></div>
+      <section id="music" class="profile-card profile-panel profile-music-discovery" data-profile-panel="music" data-profile-music data-music-arrival="<?= e($musicArrival) ?>"<?= $activeTab==='music'?'':' hidden' ?>>
+        <h2 id="profileMusicTitle" tabindex="-1">Music</h2>
+        <?php if($musicPage['notice']): ?><p id="profileMusicNotice" class="profile-music-notice" role="status" tabindex="-1"><?= e((string)$musicPage['notice']) ?></p><?php endif; ?>
+        <?php $musicExactMissing=(isset($musicSelectors['music_album'])||isset($musicSelectors['music_track']))&&!$musicPage['target']['available']; ?>
+        <?php if($musicSelectors): ?><nav class="profile-music-actions" aria-label="Artist music"><a class="profile-music-link" href="<?= e($musicHref(['music_album'=>null,'music_track'=>null,'music_albums_after'=>null,'music_tracks_after'=>null])) ?>">All artist music</a></nav><?php endif; ?>
+        <?php if(!$musicExactMissing): ?>
+          <?php if($musicPage['album']): $album=$musicPage['album']; ?>
+            <article class="profile-music-album" id="music-album-<?= (int)$album['id'] ?>" data-profile-music-album tabindex="-1">
+              <?php if($album['cover_url']): ?><img class="profile-music-cover" src="<?= e((string)$album['cover_url']) ?>" alt="" loading="lazy"><?php endif; ?>
+              <div class="profile-music-copy"><h3><?= e((string)$album['title']) ?></h3><?php if($album['release_date']): ?><p>Released <time datetime="<?= e((string)$album['release_date']) ?>"><?= e((string)$album['release_date']) ?></time></p><?php endif; ?></div>
             </article>
-          <?php endforeach; ?>
-        </div>
-        <?php if($singles): ?><div class="profile-singles"><h3>Singles & Tracks</h3><div class="profile-track-list"><?php foreach($singles as $track): ?><div class="profile-track"><span class="profile-track-number">•</span><span class="profile-track-title"><strong><?= e((string)$track['title']) ?></strong><small><?= e((string)($track['genre']??'')) ?><?php if((int)($track['duration_seconds']??0)>0): ?><?= trim((string)($track['genre']??''))!==''?' · ':'' ?><?= e(sprintf('%d:%02d',intdiv((int)$track['duration_seconds'],60),(int)$track['duration_seconds']%60)) ?><?php endif; ?></small></span><?php if(str_starts_with((string)($track['audio_path']??''),'/uploads/artist-music/'.$workspaceId.'/')): ?><audio controls preload="none" src="<?= e(url('/artist-track-audio.php?track='.(int)$track['id'])) ?>"></audio><?php else: ?><a href="<?= e(url('/chat.php?view=player')) ?>">Listen ↗</a><?php endif; ?></div><?php endforeach; ?></div></div><?php endif; ?>
+          <?php elseif(!isset($musicSelectors['music_album'])): ?>
+            <section class="profile-music-section" id="music-albums" aria-labelledby="profileMusicAlbums">
+              <h3 id="profileMusicAlbums" tabindex="-1">Albums</h3>
+              <ul class="profile-music-cards">
+                <?php foreach($albums as $album): ?>
+                  <li><article class="profile-music-album" id="music-album-<?= (int)$album['id'] ?>" data-profile-music-album tabindex="-1">
+                    <?php if($album['cover_url']): ?><img class="profile-music-cover" src="<?= e((string)$album['cover_url']) ?>" alt="" loading="lazy"><?php endif; ?>
+                    <div class="profile-music-copy"><h3><?= e((string)$album['title']) ?></h3><?php if($album['release_date']): ?><p>Released <time datetime="<?= e((string)$album['release_date']) ?>"><?= e((string)$album['release_date']) ?></time></p><?php endif; ?>
+                      <div class="profile-music-actions"><a class="profile-music-link" href="<?= e($musicHref(['music_album'=>(int)$album['id'],'music_track'=>null,'music_tracks_after'=>null],'music-album-'.(int)$album['id'])) ?>">View album</a></div>
+                    </div>
+                  </article></li>
+                <?php endforeach; ?>
+              </ul>
+              <?php if(!$albums): ?><p><?= $musicPage['albums']['has_more']?'No available albums in this group. Continue to check more albums.':'No published albums are currently available.' ?></p><?php endif; ?>
+              <nav class="profile-music-actions" aria-label="Album pages">
+                <?php if((int)($musicSelectors['music_albums_after']??0)>0): ?><a class="profile-music-link" href="<?= e($musicHref(['music_albums_after'=>0,'music_track'=>null],'music-albums')) ?>">First albums</a><?php endif; ?>
+                <?php if($musicPage['albums']['has_more']): ?><a class="profile-music-link" data-profile-music-more-albums href="<?= e($musicHref(['music_albums_after'=>(int)$musicPage['albums']['next_after'],'music_track'=>null],'music-albums')) ?>">More albums</a><?php endif; ?>
+              </nav>
+            </section>
+          <?php endif; ?>
+          <section class="profile-music-section" id="music-recordings" aria-labelledby="profileMusicRecordings">
+            <h3 id="profileMusicRecordings" tabindex="-1"><?= $musicPage['album']?'Album recordings':'Recordings' ?></h3>
+            <ul class="profile-music-recordings">
+              <?php foreach($tracks as $track): ?>
+                <li class="profile-music-recording" id="music-track-<?= (int)$track['catalog_track_id'] ?>" data-profile-music-track tabindex="-1">
+                  <?php if($track['cover_url']): ?><img class="profile-music-cover" src="<?= e((string)$track['cover_url']) ?>" alt="" loading="lazy"><?php endif; ?>
+                  <div class="profile-music-copy"><h3><?= $musicPage['album']&&(int)($track['track_number']??0)>0?(int)$track['track_number'].'. ':'' ?><?= e((string)$track['title']) ?></h3>
+                    <?php $trackFacts=array_filter([$track['album']['title']??'',(string)($track['genre']??''),$track['duration_seconds']?sprintf('%d:%02d',intdiv((int)$track['duration_seconds'],60),(int)$track['duration_seconds']%60):''],static fn(string $value):bool=>$value!==''); ?>
+                    <?php if($trackFacts): ?><p><?= e(implode(' · ',$trackFacts)) ?></p><?php endif; ?>
+                    <?php if(!$track['available']): ?><p class="profile-music-unavailable"><?= e((string)($track['reason']?:'This recording is currently unavailable.')) ?></p><?php endif; ?>
+                  </div>
+                  <div class="profile-music-player">
+                    <?php if($track['audio_url']&&$track['available']): ?><audio controls preload="none" src="<?= e((string)$track['audio_url']) ?>" aria-label="<?= e('Play '.(string)$track['title']) ?>"></audio><?php endif; ?>
+                    <div class="profile-music-actions">
+                      <a class="profile-music-link" data-profile-music-player href="<?= e((string)$track['track_url']) ?>">Open recording</a>
+                      <?php if($track['album']&&!$musicPage['album']): ?><a class="profile-music-link" href="<?= e($musicHref(['music_album'=>(int)$track['album']['id'],'music_track'=>null,'music_tracks_after'=>null],'music-album-'.(int)$track['album']['id'])) ?>">View album</a><?php endif; ?>
+                    </div>
+                  </div>
+                </li>
+              <?php endforeach; ?>
+            </ul>
+            <?php if(!$tracks): ?><p><?= $musicPage['recordings']['has_more']?'No available recordings in this group. Continue to check more recordings.':'No published recordings are currently available.' ?></p><?php endif; ?>
+            <nav class="profile-music-actions" aria-label="Recording pages">
+              <?php if((int)($musicSelectors['music_tracks_after']??0)>0): ?><a class="profile-music-link" href="<?= e($musicHref(['music_tracks_after'=>0,'music_track'=>null],'music-recordings')) ?>">First recordings</a><?php endif; ?>
+              <?php if($musicPage['recordings']['has_more']): ?><a class="profile-music-link" data-profile-music-more-recordings href="<?= e($musicHref(['music_tracks_after'=>(int)$musicPage['recordings']['next_after'],'music_track'=>null],'music-recordings')) ?>">More recordings</a><?php endif; ?>
+            </nav>
+          </section>
+        <?php endif; ?>
       </section>
     <?php endif; ?>
 

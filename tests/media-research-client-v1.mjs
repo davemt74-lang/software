@@ -16,6 +16,7 @@ class Element {
   setAttribute(key,value) { this.attributes[key]=String(value); }
   getAttribute(key) { return this.attributes[key]??null; }
   removeAttribute(key) { delete this.attributes[key]; }
+  contains(child) { while(child){if(child===this)return true;child=child.parentNode;}return false; }
   addEventListener(event,fn) { (this.listeners[event]??=[]).push(fn); }
   emit(type,extra={}) { for(const fn of this.listeners[type]??[])fn({type,target:this,preventDefault(){},...extra}); }
   click() { if(!this.disabled)this.emit('click'); }
@@ -39,12 +40,13 @@ const copy=value=>JSON.parse(JSON.stringify(value));
 const body=new Element('body'),thread=new Element('section'),topbar=new Element('div'),player=new Element('header'),input=new Element('textarea');
 thread.id='chatThread';thread.dataset.view='chat';topbar.className='chat-topbar-actions';player.className='chat-player-page-head';input.id='chatInput';
 body.append(topbar,thread,input);thread.append(player);
-const document={createElement:tag=>new Element(tag),activeElement:null,
+const document={body,createElement:tag=>new Element(tag),activeElement:null,
   getElementById:id=>body.all(node=>node.id===id)[0]??null,querySelector:selector=>body.querySelector(selector),querySelectorAll:selector=>body.querySelectorAll(selector)};
 const listeners={};
 const dispatch=event=>{for(const fn of listeners[event]??[])fn({type:event});};
-let cid=42,participant=null,ready=true,restoring=false,busy=false;
+let cid=42,participant=null,ready=true,restoring=false,busy=false,voiceBusy=false;
 const openedChats=[];
+const stagedQuestions=[];
 const scope={owner_user_id:11,agent_id:7};
 const source=(kind,id,coverage='page_excerpt',url='https://example.test/'+id)=>({source:kind+'-web:'+id.repeat(64),title:'Source '+id,url,coverage});
 function result(run,overrides={}) {
@@ -62,6 +64,8 @@ const key=ref=>ref.kind==='initiative'?'initiative:'+ref.run_id:ref.kind==='chat
 const requests=[],reminders=new Map(),saveReceipts=new Map();
 let loss='',delay='',release=null,blocked=false,mismatch='',failStatus=0,forcedReplay=false;
 let reminderWrites=0;
+let nativeArtist=false,preparedVideos=false,followupTransform=null,clock=Date.now();
+class ClockDate extends Date { static now(){return clock;} }
 function projection(value,requestCid) { return {...copy(value),conversation_id:requestCid}; }
 function response(data,status=200) { return {ok:status>=200&&status<300,status,json:async()=>copy(data)}; }
 async function server(url,options) {
@@ -88,6 +92,22 @@ async function server(url,options) {
     if(mismatch){research[mismatch]=999;mismatch='';}
     return response({ok:true,research});
   }
+  if(action==='followup') {
+    if(input.result_hash!==value.result_hash)return response({ok:false},409);
+    const mode=input.intent==='videos'&&preparedVideos?'videos':input.intent==='artist'&&nativeArtist?'artist':'draft';
+    let followup={protocol:'vp3_media_research_v1',...scope,conversation_id:input.conversation_id,reference:copy(input.reference),
+      result_hash:value.result_hash,kind:value.kind,title:value.title,checked_at:value.checked_at,intent:input.intent,mode,
+      prompt:mode==='draft'?'Follow up on '+value.title+' using the research checked '+value.checked_at+'.\nCaptured source: https://example.test/a':null,
+      artist:mode==='artist'?{workspace_id:1,artist_user_id:11,title:value.title,url:'/verified-artist'}:null,
+      videos:mode==='videos'?[{video_id:'abcdefghijk',title:'Prepared <performance>',url:'https://www.youtube.com/watch?v=abcdefghijk',channel_title:'Verified channel'},
+        {video_id:'lmnopqrstuv',title:'Second prepared performance',url:'https://www.youtube.com/watch?v=lmnopqrstuv',channel_title:''}]:[],
+      video_expires_at:mode==='videos'?new Date(clock+60000).toISOString():null,
+      reason:mode==='draft'&&input.intent==='videos'?'No eligible prepared videos are currently available. Review a Find videos in Chat question before sending.':
+        mode==='draft'&&input.intent==='artist'?'This result has no verified native artist profile. Review a source-bound exploration question before sending.':'Current source-bound action.'};
+    if(followupTransform)followup=followupTransform(followup);
+    if(loss==='followup'){loss='';throw new Error('Lost read response.');}
+    return response({ok:true,followup});
+  }
   if(action==='save') {
     if(saveReceipts.has(input.request_id)||forcedReplay){forcedReplay=false;return response({ok:true,replayed:true,research:projection(value,input.conversation_id)});}
     if(input.result_hash!==value.result_hash||input.expected_revision!==value.saved.revision)return response({ok:false},409);
@@ -111,13 +131,17 @@ const continuity={agentId:()=>7,conversationId:()=>cid,isReady:()=>ready,isResto
   ensureConversation:async()=>{cid=42;return cid;},showTurnNotice:()=>{},
   showResearchCanvasView:()=>{thread.dataset.view='research';dispatch('vp3:chat-canvas-view-changed');},
   showChatView:()=>{thread.dataset.view='chat';dispatch('vp3:chat-canvas-view-changed');},
-  openConversation:async(id,options)=>{openedChats.push({id,options});cid=id;dispatch('vp3:chat-context-ready');return true;}};
+  openConversation:async(id,options)=>{openedChats.push({id,options});cid=id;dispatch('vp3:chat-context-ready');return true;},
+  stageSpecialistPrompt:(prompt,expectedCid)=>{
+    if(expectedCid!==cid||busy||voiceBusy||participant||!ready||restoring||input.value.trim()&&input.value!==prompt)return false;
+    stagedQuestions.push(prompt);input.value=prompt;continuity.showChatView();input.focus();return true;
+  }};
 const cfg={endpoint:'/api/media-research-v1.php',reminderEndpoint:'/api/media-research-reminder-v1.php',ownerKey:'11',agentId:7,
   csrfToken:'fixture',workingAttentionBinding:'binding',timezone:'America/New_York'};
 const window={VP3_MEDIA_RESEARCH_V1:cfg,STONEFELLOW_CHAT:{userId:11,agentId:7,workingAttentionBinding:'binding'},
   STONEFELLOW_CHAT_CONTINUITY:continuity,VP3ParticipantContinuity:{selectedContext:()=>participant},
   addEventListener:(event,fn)=>{(listeners[event]??=[]).push(fn);}};
-const sandbox={window,document,location:new URL('https://research.test/chat.php'),URL,Intl,Date,crypto:{randomUUID},
+const sandbox={window,document,location:new URL('https://research.test/chat.php'),URL,Intl,Date:ClockDate,crypto:{randomUUID},
   AbortController,setTimeout,clearTimeout,fetch:server};
 vm.runInNewContext(await fs.readFile(new URL('../chat-media-research-v1.js',import.meta.url),'utf8'),sandbox);
 const api=window.VP3MediaResearchV1;
@@ -360,6 +384,139 @@ await click('Save for later');
 equal(last('save').input.reference,{kind:'reminder',reminder_id:45},'explicit save can reuse canonical reminder provenance');
 equal(entries.get('reminder:45').saved.saved,true,'explicit reminder-result bookmark acknowledged');
 api.close();
+
+// Follow-through uses the exact selected research and the existing guarded
+// composer. Reading a report or displaying its actions never starts a turn.
+const followupWrites={saved:saveReceipts.size,reminders:reminderWrites};
+const initialFollowups=requests.filter(item=>item.input.action==='followup').length;
+await api.openResult({kind:'initiative',run_id:8});
+const staleAsk=control('Ask a follow-up');
+await api.openResult({kind:'initiative',run_id:7});const beforeStale=requests.length;staleAsk.click();await tick();
+equal(requests.length,beforeStale,'an action removed with its old report cannot act on a newly selected result');
+await api.openResult({kind:'initiative',run_id:8});
+check(Boolean(control('Ask a follow-up'))&&Boolean(control('Show videos'))&&Boolean(control('Explore artist')),'artist reader exposes useful explicit follow-through');
+equal(requests.filter(item=>item.input.action==='followup').length,initialFollowups,'rendering follow-through does not request it');
+input.value='Keep my existing question';
+await click('Show videos');
+equal(last('followup').input,{csrf_token:'fixture',agent_id:7,conversation_id:42,action:'followup',reference:{kind:'initiative',run_id:8},result_hash:'8'.repeat(64),intent:'videos'},'video follow-through pins exact result/hash/current Chat');
+check(reader().textContent.includes('No eligible prepared videos'),'absent prepared videos have an honest fallback');
+check(Boolean(control('Find videos in Chat')),'fallback clearly asks to find videos in Chat');
+equal(stagedQuestions.length,0,'Show videos does not stage or send a new provider request');
+equal(input.value,'Keep my existing question','video fallback preserves the composer');
+await click('Find videos in Chat');
+equal(stagedQuestions.length,0,'existing draft blocks question replacement');
+check(reader().textContent.includes('Your Chat draft is kept'),'preserved draft has a clear next step');
+const beforeAdd=requests.length;
+input.value='';await click('Find videos in Chat');
+equal(requests.length,beforeAdd+1,'Add question reauthorizes instead of using a cached prompt');
+equal(last('followup').input.intent,'videos','retry retains exact intended follow-through');
+equal(stagedQuestions.length,1,'explicit Add uses the existing composer staging bridge');
+check(input.value.includes('Artist 8')&&input.value.includes('2026-11-28T12:00:00Z')&&input.value.includes('https://example.test/a'),'staged question retains exact dated evidence and source');
+equal(thread.dataset.view,'chat','successful staging returns to the Chat composer');
+check(panel.hidden&&document.activeElement===input,'staging clears the reader and focuses the existing composer');
+
+input.value='';await api.openResult({kind:'initiative',run_id:8});
+await click('Ask a follow-up');
+equal(stagedQuestions.length,2,'explicit Ask can stage directly into an empty current composer');
+check(panel.hidden,'successful Ask leaves no stale reader copy');
+input.value='';await api.openResult({kind:'initiative',run_id:8});busy=true;
+await click('Ask a follow-up');
+equal(stagedQuestions.length,2,'busy Chat blocks staging without losing the proposed question');
+check(Boolean(byData('research-followup-draft')),'busy Chat keeps a reviewable question');busy=false;
+voiceBusy=true;await click('Add question to Chat');
+equal(stagedQuestions.length,2,'active voice keeps its existing composer ownership');voiceBusy=false;
+await click('Add question to Chat');equal(stagedQuestions.length,3,'question can be deliberately added after voice finishes');
+
+input.value='';await api.openResult({kind:'initiative',run_id:8});delay='followup';
+control('Ask a follow-up').click();await tick();
+check(Boolean(release),'follow-up is pending before newer composer interaction');
+input.value='A question typed while the request was pending';input.focus();dispatch('keydown');release();await tick();
+equal(stagedQuestions.length,3,'late follow-up cannot replace newer composer text');
+check(document.activeElement===input,'late follow-up does not steal the newer composer focus');
+equal(input.value,'A question typed while the request was pending','newer draft survives late response');
+
+nativeArtist=true;await click('Explore artist');
+equal(byData('research-artist-link').href,'https://research.test/verified-artist','canonical native provenance yields an exact same-origin profile link');
+equal(byData('research-artist-link').rel,'noopener noreferrer','profile opens without replacing the source Chat');
+equal(input.value,'A question typed while the request was pending','artist browsing preserves the draft');
+nativeArtist=false;await click('Explore artist');
+check(reader().textContent.includes('no verified native artist profile'),'missing canonical artist is explained');
+equal(Boolean(byData('research-artist-link')),false,'fallback does not guess an artist URL from its name');
+check(Boolean(control('Explore in Chat')),'non-native artist offers a sourced reviewable exploration question');
+
+preparedVideos=true;await click('Show videos');
+const videoLinks=reader().querySelectorAll('[data-research-video-link]');
+equal(videoLinks.map(link=>link.href),['https://www.youtube.com/watch?v=abcdefghijk','https://www.youtube.com/watch?v=lmnopqrstuv'],'prepared videos retain exact canonical watch destinations');
+check(reader().textContent.includes('Prepared <performance>'),'video title is plain text');
+equal(reader().querySelectorAll('iframe').length+reader().querySelectorAll('video').length,0,'Show videos does not create playback');
+check(reader().textContent.includes('Prepared links available until'),'prepared availability expiry is visible');
+check(reader().textContent.includes('Based on research checked'),'action preserves the research age');
+const beforeExpired=requests.length;clock+=61000;let prevented=false;
+videoLinks[0].emit('click',{preventDefault(){prevented=true;}});
+check(prevented,'an expired prepared link does not open');
+check(reader().textContent.includes('prepared video links expired'),'expiry has a truthful recovery');
+equal(requests.length,beforeExpired,'expiry does not silently fetch or search');
+await click('Check videos again');check(Boolean(byData('research-video-link')),'explicit refresh rechecks prepared video availability');
+preparedVideos=false;
+
+await api.openResult({kind:'chat',message_id:90});
+equal(Boolean(control('Explore artist')),false,'topic research never implies an artist identity');
+check(Boolean(control('Ask a follow-up'))&&Boolean(control('Show videos')),'topic research still has relevant follow-through');
+await api.openResult({kind:'reminder',reminder_id:45});await click('Show videos');
+equal(last('followup').input.reference,{kind:'reminder',reminder_id:45},'retained reminder follow-through keeps its opaque exact reference');
+equal(Boolean(control('Remind me')),false,'source-bound questions do not change timed-reminder semantics');
+
+for(const [label,mutate] of [
+  ['owner',value=>{value.owner_user_id=12;}],['Agent',value=>{value.agent_id=8;}],['Chat',value=>{value.conversation_id=57;}],
+  ['reference',value=>{value.reference={kind:'initiative',run_id:9};}],['hash',value=>{value.result_hash='f'.repeat(64);}],
+  ['kind',value=>{value.kind='topic';}],['title',value=>{value.title='Different source';}],
+  ['date',value=>{value.checked_at='2026-11-27T12:00:00Z';}],['intent',value=>{value.intent='artist';}],
+  ['mode',value=>{value.mode='unknown';}],['oversized question',value=>{value.prompt='x'.repeat(8001);}],
+]) {
+  await api.openResult({kind:'initiative',run_id:8});followupTransform=value=>{mutate(value);return value;};
+  await click('Show videos');followupTransform=null;
+  equal(reader().textContent,'','mismatched '+label+' follow-through removes private source content');
+  check(panel.textContent.includes('no longer available'),'mismatched '+label+' is explicit and cannot stage');
+}
+for(const [label,mutate] of [
+  ['external artist',value=>{value.artist.url='https://other.test/verified-artist';}],
+  ['script artist',value=>{value.artist.url='javascript:alert(1)';}],
+  ['missing canonical artist ID',value=>{value.artist.artist_user_id=0;}],
+]) {
+  nativeArtist=true;await api.openResult({kind:'initiative',run_id:8});followupTransform=value=>{mutate(value);return value;};
+  await click('Explore artist');followupTransform=null;nativeArtist=false;
+  equal(reader().textContent,'',label+' is rejected without a clickable destination');
+}
+for(const [label,mutate] of [
+  ['wrong video',value=>{value.videos[0].url='https://www.youtube.com/watch?v=xxxxxxxxxxx';}],
+  ['external host',value=>{value.videos[0].url='https://unrelated.test/watch?v=abcdefghijk';}],
+  ['duplicate identity',value=>{value.videos[1]=copy(value.videos[0]);}],
+  ['expired availability',value=>{value.video_expires_at=new Date(clock-1000).toISOString();}],
+  ['too many videos',value=>{value.videos=Array(7).fill(value.videos[0]);}],
+  ['missing channel text',value=>{delete value.videos[0].channel_title;}],
+]) {
+  preparedVideos=true;await api.openResult({kind:'initiative',run_id:8});followupTransform=value=>{mutate(value);return value;};
+  await click('Show videos');followupTransform=null;preparedVideos=false;
+  equal(reader().textContent,'',label+' prepared response is rejected before rendering links');
+}
+await api.openResult({kind:'initiative',run_id:8});loss='followup';await click('Show videos');
+check(reader().textContent.includes('Artist 8'),'temporary follow-through transport failure keeps the current report');
+check(Boolean(control('Retry')),'temporary follow-through failure has an explicit retry');
+const retryBody=last('followup').body;await click('Retry');equal(last('followup').body,retryBody,'read-only retry preserves exact result and intent');
+await api.openResult({kind:'initiative',run_id:8});failStatus=409;await click('Ask a follow-up');
+equal(reader().textContent,'','changed source/hash clears the report and proposal');
+await api.openResult({kind:'initiative',run_id:8});delay='followup';control('Show videos').click();await tick();
+dispatch('stonefellow:chat-context-changing');cid=77;release();await tick();
+check(panel.hidden&&reader().textContent==='','late follow-through after Chat change stays redacted');cid=42;
+await api.openResult({kind:'initiative',run_id:8});delay='followup';control('Show videos').click();await tick();
+participant={id:1};dispatch('vp3:participant-selection-changed');release();await tick();
+check(panel.hidden&&reader().textContent==='','late follow-through after participant change stays redacted');participant=null;
+await api.openResult({kind:'initiative',run_id:8});delay='followup';control('Show videos').click();await tick();
+window.STONEFELLOW_CHAT.userId=12;release();await tick();
+check(panel.hidden&&reader().textContent==='','changed account without an event still rejects follow-through');window.STONEFELLOW_CHAT.userId=11;
+equal({saved:saveReceipts.size,reminders:reminderWrites},followupWrites,'all reader follow-through leaves Saved and timed reminders unchanged');
+equal(stagedQuestions.length,3,'failed/mismatched/browsing follow-through never stages a hidden question');
+input.value='';api.close();
 
 const shipped=await fs.readFile(new URL('../chat-media-research-v1.js',import.meta.url),'utf8');
 async function deepLink(url,{change=false,wrongCurrent=false,preserved=null}={}) {

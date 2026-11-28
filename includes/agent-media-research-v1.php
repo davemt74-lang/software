@@ -159,7 +159,8 @@ function vp3_media_research_initiative_v1(PDO $pdo,array $scope,array $reference
         'sources'=>$work['sources'],'brief'=>$work['output']['brief_v1']??null,'tool_receipt'=>$work['tool_receipt'],
         'title'=>$work['output']['public_subject']??'','focus'=>$work['output']['research_focus']??($kind==='artist'
             ?(($goal['focus']??null)==='playlist'?'videos':(in_array($goal['focus']??null,['news','shows','merch','videos'],true)?$goal['focus']:'overview')):'topic'),
-        '_source_ref'=>$source,'_source_revision'=>$work['output']['source_revision']];
+        '_source_ref'=>$source,'_source_revision'=>$work['output']['source_revision'],
+        '_playlist_run_id'=>($work['output']['playlist_run_id']??null)===$reference['run_id']?$reference['run_id']:null];
     // Delivery can legitimately move pending -> delivered without changing the
     // immutable research selected by a bookmark or a reviewed timed revisit.
     $content['result_hash']=vp3_media_research_hash_v1(['research-result-v1',$scope['owner_user_id'],$scope['agent_id'],$reference,$cid,$goal,$work]);
