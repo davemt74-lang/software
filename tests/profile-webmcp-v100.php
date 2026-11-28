@@ -8,7 +8,7 @@ require dirname(__DIR__) . '/includes/profile-webmcp-v100.php';
 function t(bool $value,string $message): void { if(!$value){fwrite(STDERR,"FAIL: {$message}\n");exit(1);} }
 
 $catalog=vp3_profile_webmcp_tool_catalog_v100();
-t(count($catalog)===17,'Section 6 catalog must expose seventeen trusted profile/chat/scheduling tools');
+t(count($catalog)===20,'Catalog exposes twenty trusted profile/discovery/chat/scheduling tools');
 foreach(['vp3.profile.capabilities.get','vp3.profile.get','vp3.intent.resolve','vp3.agent.get','vp3.agent.conversation.get'] as $name){
     t(($catalog[$name]['annotations']['readOnlyHint']??false)===true,$name.' must be read-only');
 }

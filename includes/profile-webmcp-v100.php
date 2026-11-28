@@ -8,6 +8,7 @@ require_once __DIR__.'/profile-webmcp-health-v201.php';
 require_once __DIR__.'/profile-webmcp-observability-v205.php';
 require_once __DIR__.'/profile-webmcp-acceptance-v206.php';
 require_once __DIR__.'/profile-webmcp-compatibility-v203.php';
+require_once __DIR__.'/profile-webmcp-discovery-v110.php';
 
 const VP3_PROFILE_WEBMCP_V100 = 'profile-webmcp-v100-20260928';
 const VP3_PROFILE_WEBMCP_MANIFEST_V100 = 'vp3.profile.webmcp.v1';
@@ -29,6 +30,21 @@ function vp3_profile_webmcp_tool_catalog_v100(): array
             'title'=>'Get public profile','description'=>'Return the public VP3 profile projection approved for agent use.','capability'=>'profile',
             'input_schema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false],
             'annotations'=>['readOnlyHint'=>true,'untrustedContentHint'=>true,'consequentialHint'=>false,'debugging'=>false],
+        ],
+        'vp3.profile.links.list' => [
+            'title'=>'List public profile links','description'=>'Return explicitly public links published on this VP3 profile.','capability'=>'profile',
+            'input_schema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false],
+            'annotations'=>['readOnlyHint'=>true,'untrustedContentHint'=>true,'consequentialHint'=>false,'debugging'=>false],
+        ],
+        'vp3.profile.media.get' => [
+            'title'=>'Get public profile media','description'=>'Return the public avatar and cover media for this VP3 profile when available.','capability'=>'profile',
+            'input_schema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false],
+            'annotations'=>['readOnlyHint'=>true,'untrustedContentHint'=>true,'consequentialHint'=>false,'debugging'=>false],
+        ],
+        'vp3.profile.public_state.get' => [
+            'title'=>'Get public profile state','description'=>'Return availability booleans for public profile experiences without private or transactional data.','capability'=>'profile',
+            'input_schema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false],
+            'annotations'=>['readOnlyHint'=>true,'untrustedContentHint'=>false,'consequentialHint'=>false,'debugging'=>false],
         ],
         'vp3.agent.get' => [
             'title'=>'Get Profile Agent','description'=>'Return the public Profile Agent identity and greeting available to this visitor.','capability'=>'profile_agent',
@@ -207,7 +223,8 @@ function vp3_profile_webmcp_public_profile_v100(array $profile): array
 {
     $safeUrl = static function(string $value): string {
         $value = trim($value);
-        if ($value === '' || !filter_var($value, FILTER_VALIDATE_URL)) return '';
+        if ($value === '' || strlen($value)>2048 || preg_match('/[\x00-\x20\x7f]/',$value) || !filter_var($value, FILTER_VALIDATE_URL)
+            || parse_url($value,PHP_URL_USER)!==null || parse_url($value,PHP_URL_PASS)!==null) return '';
         $scheme = strtolower((string)parse_url($value, PHP_URL_SCHEME));
         return in_array($scheme, ['http','https'], true) ? $value : '';
     };

@@ -116,6 +116,8 @@ jobs:
             "gmail_capture_history": "source-bound-recovery-v1",
             "gmail_capture_action_menu": "context-aware-local-v1",
             "profile_webmcp_owner_health": "private-owner-v201",
+            "profile_webmcp_public_discovery": "links-media-state-agent-v110",
+            "profile_webmcp_public_discovery_upgrade_note": "docs/PROFILE-WEBMCP-DISCOVERY-DEPLOY.txt",
             "profile_webmcp_owner_health_upgrade_note": "docs/PROFILE-WEBMCP-OWNER-HEALTH-DEPLOY.txt",
             "repository": "${GITHUB_REPOSITORY}",
             "workflow_run_id": "${GITHUB_RUN_ID}",
@@ -135,6 +137,8 @@ jobs:
 
           test -s _deploy/VP3_RELEASE.json
           test -f _deploy/includes/profile-webmcp-owner-health-v201.php
+          test -f _deploy/includes/profile-webmcp-discovery-v110.php
+          test -f _deploy/docs/PROFILE-WEBMCP-DISCOVERY-DEPLOY.txt
           test -f _deploy/api/profile-webmcp-health-v201.php
           test -f _deploy/docs/PROFILE-WEBMCP-OWNER-HEALTH-DEPLOY.txt
           test -f _deploy/gmail-email-capture-v1.js

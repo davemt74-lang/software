@@ -1,0 +1,74 @@
+PROFILE WEBMCP PUBLIC DISCOVERY — SECTION 2 COMPLETION
+
+Completes legacy PR #427 against current main. Native Profile and authorized
+Connected Sites support these read-only tools through the canonical dispatcher:
+
+vp3.profile.links.list
+  Published profile links from the existing safe public-profile projection.
+  Only the eight established website/social/music fields are considered.
+  HTTP(S) URLs containing credentials, controls or excessive length are omitted;
+  arbitrary fields, email addresses, private notes and unsafe schemes are absent.
+
+vp3.profile.media.get
+  Existing public avatar and cover only. Uses profile_public_media_url_v174 and
+  the protected /api/profile-media.php route; never raw filesystem paths, arbitrary
+  media libraries or remote fetches. Missing, invalid, traversed and escaping
+  symlink paths are absent. An empty result is a JSON object: {"media":{}}.
+
+vp3.profile.public_state.get
+  Availability booleans only: Profile Agent, booking, commerce, campaigns,
+  rewards, social, messaging, public links/media and visitor authentication/
+  identity-disclosure state. Current capability resolution governs the flags.
+  They are discovery hints; they do not expose appointment slots, orders,
+  prices, payment/receipt/management tokens, wallet contents, private knowledge,
+  visitor identity, conversation history or targeting/decision internals.
+  External sites always use anonymous scope. A suspended native viewer loses
+  authenticated flags. Native identity disclosure follows the existing choice.
+
+vp3.agent.get
+  Preserves public id/name/system_name/greeting and adds ai_representative=true.
+  This existing tool now uses a read-only identity projection before chat-context
+  creation. Connected-site identity discovery needs no conversation or chat grant.
+  Active Agent ownership and current Profile/Chat permission grants are required.
+  No instructions, voice settings, Knowledge or other private Agent data project.
+
+AUTHORITY AND SIDE EFFECTS
+All four tools take no input. Additional selectors/arguments are rejected.
+Current publication, active account, unchanged username and exact site owner/
+property/Origin are checked before and after projection. A private profile stays
+private even for its owner or an admin. A pause, transfer, unpublish, disable,
+permission revocation or changed public result cannot release the earlier result.
+Inherited database transactions are rejected rather than trusting stale snapshots.
+Canonical API session-proof, Origin, surface, property, rate and compatibility
+gates remain in place. Discovery does not create chats, disclose visitor identity,
+run models or perform domain actions. Existing bounded operational telemetry may
+still record API activity; no tool inputs or output contents are added to it.
+Agent Brain keeps its existing observation/continuity role; no execution path
+or permission is added there. The private owner-health endpoint stays private.
+
+DEPLOYMENT
+Deploy the full merged Cloud ZIP. No schema migration, new secret, provider or
+workflow is required. Existing generated native/external runtime URLs use content
+hashes, so reload profile pages and connected-site snippets to obtain new catalogs.
+Older clients can ignore additive tools; they must reload to register them, and
+owner-health registration diagnostics can show the old count until that happens.
+No new dashboard or public UI is introduced by this protocol completion.
+
+TEN ACCEPTANCE GATES
+1. PHP and both browser catalogs expose all four read-only discovery tools once.
+2. Native and connected-site real API/runtime requests execute each tool.
+3. Public links omit unsafe URLs, embedded credentials and non-public fields.
+4. Media reuses the canonical protected resolver, including legacy path forms.
+5. Private/inactive profiles and owner/admin exceptions cannot publish data.
+6. Mid-read publication, Agent grants and connected-site authority changes deny.
+7. State is boolean-only and preserves native disclosure/anonymous external scope.
+8. Agent identity is explicitly AI and needs no conversation or chat grant.
+9. Canonical rows are unchanged; arguments, private state and domain actions stay out.
+10. PHP 8.1/8.3 SQLite/HTTP/MySQL, WebMCP regressions, Recovery Baseline and package
+    gates pass, and the official merged ZIP matches the merged source and manifest.
+
+Tests: tests/profile-webmcp-discovery-v110.php (real PDO SQLite/MySQL),
+tests/profile-webmcp-discovery-v110-runtime.mjs (actual native/external APIs,
+dispatcher, resolver, projections and runtimes). Authentication and unrelated
+business/telemetry providers are explicitly isolated fixtures. Repository checks
+do not claim live vp3.me or physical-device verification.
