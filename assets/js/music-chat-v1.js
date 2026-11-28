@@ -13,6 +13,8 @@
   let retry = null;
   const queueLimit = 100;
 
+  const isSession = payload => payload?.session && typeof payload.session === 'object';
+
   const node = (tag, className = '', text = '') => {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -48,8 +50,13 @@
   }
   function validPayload(payload) {
     return payload?.protocol === 'vp3_music_chat_v1' && payload.version === 1 && currentScope(payload)
-      && Array.isArray(payload.items) && payload.items.length <= 25 && payload.items.every(validItem)
-      && (payload.playlist
+      && Array.isArray(payload.items) && payload.items.length <= (isSession(payload) || payload.playlist ? queueLimit : 25) && payload.items.every(validItem)
+      && (isSession(payload)
+        ? (payload.session.id === null || idPattern.test(payload.session.id || ''))
+          && Number.isSafeInteger(payload.session.revision) && payload.session.revision >= 0
+          && ['empty', 'active', 'ended'].includes(payload.session.status)
+          && Number.isSafeInteger(payload.session.current_index) && payload.session.current_index >= 0
+        : payload.playlist
         ? idPattern.test(payload.playlist.id || '') && payload.playlist.visibility === 'private'
           && Number.isSafeInteger(payload.playlist.revision) && payload.playlist.revision > 0
         : idPattern.test(payload.result_id || '') && revisionPattern.test(payload.revision || ''));
@@ -61,18 +68,24 @@
     return {agent_id:scope.agent_id, conversation_id:scope.conversation_id};
   }
   function selectionFields(payload) {
-    return payload.playlist
+    return isSession(payload) ? {session_id:payload.session.id, revision:payload.session.revision} : payload.playlist
       ? {playlist_id:payload.playlist.id, revision:payload.playlist.revision}
       : {result_id:payload.result_id, revision:payload.revision};
   }
   function preferenceSelection(payload, index) {
-    return {kind:payload.playlist ? 'playlist' : 'result', ...selectionFields(payload), index};
+    return {kind:isSession(payload) ? 'session' : payload.playlist ? 'playlist' : 'result', ...selectionFields(payload), index};
   }
   function sameScope(left, right) {
     return ['owner_user_id', 'agent_id', 'conversation_id'].every(key => left[key] === right[key]);
   }
   async function api(scope, action, fields = {}) {
     if (!currentScope(scope)) throw new Error('This music selection belongs to another Chat.');
+    if (isSession(scope) && ['resolve', 'session'].includes(action)) {
+      const session = window.VP3_MUSIC_SESSION_V1;
+      if (!session?.request) throw new Error('Listening sessions are unavailable.');
+      const result = await session.request(scope, action === 'session' ? 'read' : action, fields);
+      return action === 'session' ? {...result, music_chat_v1:result.session} : result;
+    }
     let endpoint;
     try { endpoint = new URL(config.endpoint, location.href); } catch { throw new Error('Music is unavailable.'); }
     if (endpoint.origin !== location.origin) throw new Error('Music is unavailable.');
@@ -122,7 +135,23 @@
     const seconds = Math.floor(value);
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   }
+  function queueSnapshot() {
+    if (!queueState?.entries.length || !current(queueState.hostRecord)) return null;
+    const entries = queueState.entries.map(entry => ({key:entry.key,
+      selection:preferenceSelection(entry.payload, entry.index)}));
+    let receipt = null;
+    try { receipt = active?.handle?.receipt?.() || active?.lastReceipt || null; } catch {}
+    if (active && receipt) active.lastReceipt = receipt;
+    return {queue_id:queueState.id, scope:scopeFields(queueState.hostRecord.payload),
+      owner_user_id:queueState.hostRecord.payload.owner_user_id, entries,
+      current_index:queueState.position, receipt};
+  }
+  function sessionChanged(reason = 'queue') {
+    const snapshot = queueSnapshot();
+    if (snapshot) window.VP3_MUSIC_SESSION_V1?.observeQueue?.(snapshot, reason);
+  }
   function cleanupActive(nextState = 'stopped', keepQueue = false) {
+    if (!keepQueue) sessionChanged('stop');
     const previous = active;
     const previousQueue = queueState;
     active = null;
@@ -164,6 +193,7 @@
       unavailable:'This song is unavailable. Choose another song or try again.', ended:'Finished.', stopped:'Stopped.'};
     status(selection.record, state === 'playing' ? 'Playing · ' + text(selection.item.title) : (labels[state] || 'Ready.'), state);
     updateTransport(selection.record);
+    if (['playing', 'paused', 'ended', 'unavailable'].includes(state)) sessionChanged(state);
     if (state === 'ended' && selection.queueState === queueState && !selection.advanced) {
       selection.advanced = true;
       if (queueState.position + 1 < queueState.entries.length) {
@@ -191,7 +221,7 @@
       ? (selection ? 'Song ' + (queue.position + 1) + ' of ' : 'Ready · ') + queue.entries.length + (selection ? '' : queue.entries.length === 1 ? ' song' : ' songs') : '';
   }
   function queueEntry(record, index) {
-    return {record, payload:record.payload, index};
+    return {record, payload:record.payload, index, key:crypto.randomUUID()};
   }
   async function playQueueEntry(queue, position, autoAction = '') {
     const entry = queue?.entries[position];
@@ -230,7 +260,7 @@
       }
       if ((queueState?.entries.length || 0) + indices.length > queueLimit) throw new Error('The queue can hold up to ' + queueLimit + ' songs.');
       const additions = indices.map(index => queueEntry(record, index));
-      if (!queueState) queueState = {entries:additions, position:0, hostRecord:record};
+      if (!queueState) queueState = {id:crypto.randomUUID(), entries:additions, position:0, hostRecord:record};
       else {
         const insertion = next ? queueState.position + (active ? 1 : 0) : queueState.entries.length;
         queueState.entries.splice(insertion, 0, ...additions);
@@ -241,26 +271,33 @@
       status(record, active
         ? (next ? 'Next in queue · ' : 'Added to queue · ') + count + (count === 1 ? ' song.' : ' songs.')
         : 'Queue ready · ' + queueState.entries.length + (queueState.entries.length === 1 ? ' song.' : ' songs.') + ' Tap Play to start.', 'queued');
+      sessionChanged('queue');
       return true;
     } catch (error) {
       if (current(record)) status(record, error.message || 'This selection could not be queued.', 'unavailable');
       return false;
     }
   }
-  async function resolve(record, index, autoAction = '') {
-    const result = await api(record.payload, 'resolve', {...selectionFields(record.payload), index,
-      ...(autoAction ? {auto_action_id:autoAction} : {})});
+  async function resolve(record, index, autoAction = '', resume = false) {
+    const payload = record.payload;
+    const fields = selectionFields(payload);
+    const expected = payload.items[index];
+    const expectedItemId = expected?.item_id;
+    const result = await api(payload, 'resolve', {...fields, index,
+      ...(isSession(payload) ? {resume} : autoAction ? {auto_action_id:autoAction} : {})});
     if (!current(record, true)) throw new Error('Return to this Chat to play music.');
+    if (record.payload !== payload || JSON.stringify(selectionFields(record.payload)) !== JSON.stringify(fields)
+        || record.payload.items[index]?.item_id !== expectedItemId) throw new Error('This music selection changed while opening. Refresh before playing.');
     if (result.already_claimed === true) return result;
-    const expected = record.payload.items[index];
     if (!validItem(result.item) || !expected || expected.source !== result.item.source || expected.source_id !== result.item.source_id
+        || idPattern.test(expectedItemId || '') && result.item.item_id !== expectedItemId
         || result.item.available !== true) throw new Error('The selected song is no longer available. Refresh this selection.');
     return result;
   }
   async function playIndex(record, index, queue = false, autoAction = '', continuation = null) {
     if (!current(record, true) || !Number.isSafeInteger(index) || index < 0 || index >= record.payload.items.length) return false;
     const expected = record.payload.items[index];
-    const selectedQueue = continuation?.queue || {entries:(queue ? record.payload.items.map((_, itemIndex) => queueEntry(record, itemIndex))
+    const selectedQueue = continuation?.queue || {id:crypto.randomUUID(), entries:(queue ? record.payload.items.map((_, itemIndex) => queueEntry(record, itemIndex))
       : [queueEntry(record, index)]), position:queue ? index : 0, hostRecord:record};
     cleanupActive('stopped', true);
     queueState = selectedQueue;
@@ -272,7 +309,7 @@
     if (!expected.available) { playbackState(selection, 'unavailable'); return false; }
     playbackState(selection, 'starting');
     try {
-      const result = await resolve(record, index, autoAction);
+      const result = await resolve(record, index, autoAction, continuation?.resume === true);
       if (active !== selection || selection.generation !== generation || !current(record, true)) return false;
       if (result.already_claimed) {
         active = null;
@@ -281,6 +318,7 @@
         updateTransport(record);
         return false;
       }
+      sessionChanged('queue');
       if (expected.source === 'vp3') {
         const bridge = window.STONEFELLOW_CHAT_CONTINUITY?.applyMediaPlayback;
         if (!result.media_playback || typeof bridge !== 'function') throw new Error('The VP3 player is unavailable.');
@@ -291,10 +329,14 @@
             if (active !== selection || selection.generation !== generation) return;
             audio.dataset.musicChatToken = selection.token;
             const signal = selection.cancel.signal;
+            audio.addEventListener('vp3:music-listening-receipt', () => {
+              if (active === selection) sessionChanged('receipt');
+            }, {signal});
             for (const event of ['playing', 'pause', 'ended', 'error']) audio.addEventListener(event, () => {
               observedPlaybackState(selection, event === 'pause' ? 'paused' : event === 'error' ? 'unavailable' : event);
             }, {signal});
             selection.handle = {receipt:() => window.VP3MusicListeningV1?.attach(audio)?.receipt?.(),
+              flush:() => window.VP3MusicListeningV1?.attach(audio)?.flush?.(),
               pause:() => audio.pause(), resume:() => audio.play(), stop:() => {
               audio.pause();
               lifecycle.stop?.();
@@ -506,7 +548,8 @@
     record.card.dataset.musicPlaylistId = payload.playlist?.id || '';
     record.rows = [];
     const header = node('header', 'vp3-music-heading');
-    header.append(node('h3', '', payload.playlist ? text(payload.playlist.title, 200) : payload.items.length === 1 ? 'Song' : 'Songs'));
+    header.append(node('h3', '', isSession(payload) ? 'Listening session' : payload.playlist ? text(payload.playlist.title, 200) : payload.items.length === 1 ? 'Song' : 'Songs'));
+    if (isSession(payload)) header.append(node('span', 'vp3-music-private', 'Private session'));
     if (payload.playlist) header.append(node('span', 'vp3-music-private', 'Private playlist'));
     record.card.append(header);
     const actions = node('div', 'vp3-music-actions');
@@ -515,7 +558,9 @@
       play.disabled = !payload.items.length;
       actions.append(play, button(record.editing ? 'Done editing' : 'Edit playlist', () => { record.editing = !record.editing; render(record); }));
     }
-    actions.append(button('My playlists', () => void showSaved(record)), button('Refresh', () => void refresh(record)));
+    actions.append(button('My playlists', () => void showSaved(record)));
+    if (!isSession(payload)) actions.append(button('Refresh', () => void refresh(record)));
+    if (window.VP3_MUSIC_SESSION_V1 && !isSession(payload)) actions.append(button('Listening session', () => window.VP3_MUSIC_SESSION_V1.openSaved(record.card, payload)));
     if (window.VP3_MUSIC_HISTORY_V1) actions.append(button('Listening history', () => {
       if (!window.STONEFELLOW_CHAT_CONTINUITY?.requestMusicHistory?.()) status(record, 'Finish the current Chat turn before opening listening history.');
     }));
@@ -581,7 +626,7 @@
       const addQueue = button('Add to queue', () => void enqueue(record, [index]));
       playNext.disabled = addQueue.disabled = !item.available;
       controls.append(play, playNext, addQueue);
-      if (!payload.playlist && payload.result_id) {
+      if (!isSession(payload) && !payload.playlist && payload.result_id) {
         const add = button('Add to playlist', () => void showSaved(record, index));
         add.disabled = !item.available; controls.append(add);
       }
@@ -592,6 +637,11 @@
         const remove = button('Remove', () => playlistOrder(record, index, null)); remove.setAttribute('aria-label', 'Remove ' + text(item.title));
         controls.append(up, down, remove);
       }
+      if (isSession(payload)) {
+        const remove = button('Remove from session', () => window.VP3_MUSIC_SESSION_V1?.removeItem?.(payload, index));
+        remove.setAttribute('aria-label', 'Remove from session ' + text(item.title));
+        controls.append(remove);
+      }
       const player = node('div', 'vp3-music-player-slot');
       row.append(controls, player); list.append(row); record.rows.push({row, play, player});
       if (item.available) window.VP3_MUSIC_PREFERENCES_V1?.attachItem(row, {
@@ -599,7 +649,7 @@
         current:() => current(record) && record.payload === payload, onUnavailable:() => void refresh(record)
       });
     });
-    if (!payload.items.length) record.card.append(node('p', '', payload.playlist ? 'This playlist is empty.' : 'No playable songs matched this request.'));
+    if (!payload.items.length) record.card.append(node('p', '', isSession(payload) ? 'No saved listening session. Play a song or add songs to your queue to start one.' : payload.playlist ? 'This playlist is empty.' : 'No playable songs matched this request.'));
     record.card.append(list);
     if (Number.isSafeInteger(payload.requested_count) && payload.requested_count > payload.items.length) {
       record.card.append(node('p', 'vp3-music-coverage', 'Found ' + payload.items.length + ' of ' + payload.requested_count + ' requested songs.'));
@@ -624,8 +674,8 @@
     record.refreshing = true;
     status(record, 'Refreshing…');
     try {
-      const fields = record.payload.playlist ? {playlist_id:record.payload.playlist.id} : {result_id:record.payload.result_id};
-      const response = await api(record.payload, record.payload.playlist ? 'playlist' : 'result', fields);
+      const fields = isSession(record.payload) ? {session_id:record.payload.session.id} : record.payload.playlist ? {playlist_id:record.payload.playlist.id} : {result_id:record.payload.result_id};
+      const response = await api(record.payload, isSession(record.payload) ? 'session' : record.payload.playlist ? 'playlist' : 'result', fields);
       if (!current(record)) return;
       if (!validPayload(response.music_chat_v1)) throw new Error('This music selection is unavailable.');
       const preservePlayer = active?.record === record
@@ -657,7 +707,7 @@
   }
   async function attach(message, payload, {live = false} = {}) {
     if (!message?.isConnected || !payload || !currentScope(payload) || attached.has(message)) return null;
-    if (!idPattern.test(payload.result_id || '') && !idPattern.test(payload.playlist?.id || '')) return null;
+    if (!isSession(payload) && !idPattern.test(payload.result_id || '') && !idPattern.test(payload.playlist?.id || '')) return null;
     const card = node('section', 'vp3-music-chat'); card.setAttribute('aria-label', 'Music selection');
     card.dataset.musicChat = '1';
     const record = {message, card, payload, rows:[], editing:false, busy:false, pickerRevision:0, refreshing:false};
@@ -665,10 +715,10 @@
     host.append(card); records.add(record); attached.set(message, record);
     card.append(node('p', '', 'Loading music…'));
     try {
-      const automatic = live && payload.autoplay;
+      const automatic = live && !isSession(payload) && payload.autoplay;
       if (!live || !validPayload(payload)) {
-        const response = await api(payload, payload.playlist ? 'playlist' : 'result', payload.playlist
-          ? {playlist_id:payload.playlist.id} : {result_id:payload.result_id});
+        const response = await api(payload, isSession(payload) ? 'session' : payload.playlist ? 'playlist' : 'result', isSession(payload)
+          ? {session_id:payload.session.id} : payload.playlist ? {playlist_id:payload.playlist.id} : {result_id:payload.result_id});
         if (!current(record) || !validPayload(response.music_chat_v1)) throw new Error('This music selection is unavailable.');
         record.payload = response.music_chat_v1;
       }
@@ -718,6 +768,37 @@
       : 'The selected history entry is currently unavailable.';
     return record.payload;
   }
+  async function updateSession(record, payload) {
+    if (!validPayload(payload) || !isSession(payload)) return null;
+    if (!record || !current(record)) return null;
+    const unchanged = isSession(record.payload) && record.payload.session.id === payload.session.id
+      && JSON.stringify(record.payload.items) === JSON.stringify(payload.items);
+    if (unchanged) {
+      // Keep queue references and the actual player while receipt positions or
+      // the acknowledged session revision change. Metadata changes rerender.
+      Object.assign(record.payload, payload);
+      updateTransport(record);
+    } else {
+      if (active?.record === record || queueState?.hostRecord === record) cleanupActive();
+      record.payload = payload;
+      render(record);
+    }
+    return record;
+  }
+  async function resumeSession(record) {
+    if (!record || !current(record, true) || !isSession(record.payload) || record.payload.session.status !== 'active') return false;
+    const position = record.payload.session.current_index;
+    if (!record.payload.items[position]?.available) return false;
+    const queue = {id:crypto.randomUUID(), entries:record.payload.items.map((_, index) => queueEntry(record, index)), position, hostRecord:record};
+    return playIndex(record, position, false, '', {queue, position, resume:record.payload.session.resume_available === true});
+  }
+  function detachSession(record) {
+    if (!record) return;
+    if (active?.record === record || queueState?.hostRecord === record) cleanupActive();
+    records.delete(record); attached.delete(record.message); record.card.remove();
+  }
   window.VP3_MUSIC_CHAT_V1 = Object.freeze({attach, claimSource, command, runCommand:control, requestId, completeRequest,
-    openPlaylistPicker, refreshMessage, isPlaying:() => active?.state === 'playing', stop:() => cleanupActive()});
+    openPlaylistPicker, refreshMessage, queueSnapshot, updateSession, resumeSession, detachSession,
+    flushSession:() => {try {active?.handle?.flush?.();} catch {} sessionChanged('checkpoint');},
+    isPlaying:() => active?.state === 'playing', stop:() => cleanupActive()});
 })();

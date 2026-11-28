@@ -1,0 +1,53 @@
+VP3 — MC4A saved listening sessions
+
+INSTALLATION
+
+Back up the matching application and database. Apply the complete verified Cloud
+archive at the application root, preserving config.php, private data and uploads.
+Run Database Upgrade once, then refresh VP3. The session upgrade is additive and
+repeatable. This full build also retains the included Phone, Canvas, Gmail and
+earlier Music upgrade requirements.
+
+USING A SESSION
+
+Play or queue music through the existing Music Chat player. Your current queue,
+its order and confirmed progress can be restored through Listening session in
+the Player or by asking “Show my listening session.” Restoring a card is quiet.
+Use Resume session to continue. Asking “Continue my last listening session”
+opens a fresh quiet card with an explicit Resume or Play control.
+
+Exactly two music sources are supported: native VP3 and YouTube. YouTube uses its
+existing visible player, consent and source availability. Stoneward distributes
+the native catalog and requires no new client package for this feature.
+
+The last confirmed position can be older than the final moment before a page or
+device closes. Unconfirmed progress is not represented as measured listening.
+Unavailable entries remain visible only as safe placeholders and can be removed.
+Resume rechecks the selected song before it reaches the existing player. Browser
+playback restrictions may require a further deliberate Play action.
+
+Stop retains the session. End session discards its saved queue and progress,
+without deleting playlists, history or preferences. Save as playlist saves the
+current exact order through the existing private playlist system. A retry cannot
+create another copy. A changed original playlist does not rewrite the session.
+
+PRIVATE SCOPE AND RECOVERY
+
+A session belongs to its owner and private Agent. It can reopen from another
+authorized private Chat for the same owner and Agent. Source-origin access,
+current privacy settings, YouTube consent and metadata expiry remain effective.
+No titles, thumbnails, media URLs or raw YouTube IDs are copied into the new
+session tables. A changed or withdrawn source is reprojected before display.
+
+Competing updates use revisions. Refresh after an update conflict rather than
+replaying an old page's entire queue. Ending a session prevents an old delayed
+checkpoint from bringing it back. Restoring Chat or retrying a voice response
+does not repeat a playlist write or start audio.
+
+VERIFICATION BOUNDARY
+
+The implementation PR records the ten acceptance criteria, exact tested commit,
+all applicable CI, browser screenshots and original full archive verification.
+Controlled provider/player/speech fixtures are not a live Google account,
+physical-phone test, production upgrade or hosting deployment. This release
+does not add automatic remote-device playback or continuous background audio.

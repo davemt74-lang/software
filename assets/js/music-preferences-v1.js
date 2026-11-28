@@ -48,7 +48,10 @@
       && Number.isSafeInteger(selection.index) && selection.index >= 0 && selection.index < 25;
     if (selection.kind === 'playlist') return idPattern.test(selection.playlist_id || '')
       && Number.isSafeInteger(selection.revision) && selection.revision > 0
-      && Number.isSafeInteger(selection.index) && selection.index >= 0 && selection.index < 25;
+      && Number.isSafeInteger(selection.index) && selection.index >= 0 && selection.index < 100;
+    if (selection.kind === 'session') return idPattern.test(selection.session_id || '')
+      && Number.isSafeInteger(selection.revision) && selection.revision > 0
+      && Number.isSafeInteger(selection.index) && selection.index >= 0 && selection.index < 100;
     return selection.kind === 'preference' && typeof selection.reference === 'string'
       && selection.reference.length > 0 && selection.reference.length <= 4096;
   }
