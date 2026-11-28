@@ -22,6 +22,7 @@ function vp3_profile_webmcp_external_tool_policy_v190(): array
     return [
         'always'=>[
             'vp3.profile.capabilities.get','vp3.profile.get','vp3.intent.resolve','vp3.agent.get',
+            'vp3.profile.links.list','vp3.profile.media.get','vp3.profile.public_state.get',
         ],
         'profile_agent'=>[
             'vp3.agent.chat.start','vp3.agent.conversation.get','vp3.agent.message.send','vp3.agent.owner_handoff.request',
