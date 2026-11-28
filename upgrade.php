@@ -115,7 +115,6 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && access_schema_ready()
         && subscription_schema_ready()
         && subscription_entitlements_v340_schema_ready()
-        && vp3_specialist_install_complete_v1($schemaConnection ?? db())
         && vp3_system_apps_schema_ready_v120()
         && vp3_system_apps_agent_actions_schema_ready_v160()
         && vp3_cloud_hosting_schema_ready_v100()
@@ -323,6 +322,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_participant_observers_v1')
         && table_exists('user_agent_voice_preferences')
         && ($schemaConnection ??= db()) instanceof PDO
+        && vp3_specialist_install_complete_v1($schemaConnection)
         && music_song_metadata_v1_schema_ready($schemaConnection)
         && music_listening_v1_schema_ready($schemaConnection)
         && music_provider_v1_schema_ready($schemaConnection)

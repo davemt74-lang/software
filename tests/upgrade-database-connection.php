@@ -313,10 +313,13 @@ foreach ($tokens as $i => $token) {
     if (($tokens[$next] ?? null) !== '(' || (is_array($tokens[$previous] ?? null) && in_array($tokens[$previous][0], [T_FUNCTION, T_NEW, T_OBJECT_OPERATOR, T_DOUBLE_COLON], true))) continue;
     $name = $token[1];
     if ($name === 'vp3_upgrade_complete' || function_exists($name) || class_exists($name)) continue;
-    $functions[$name] = in_array($name, ['knowledge_r6_ensure_schema', 'knowledge_r7_ensure_schema', 'knowledge_r8_ensure_schema', 'workspace_native_schema_v1'], true);
+    $functions[$name] = in_array($name, ['knowledge_r6_ensure_schema', 'knowledge_r7_ensure_schema', 'knowledge_r8_ensure_schema', 'workspace_native_schema_v1',
+        'vp3_specialist_install_complete_v1','vp3_specialist_management_ensure_schema_v1','vp3_specialist_management_migrate_existing_accounts_v1'], true);
 }
 foreach ($functions as $name => $typed) {
-    if ($typed) eval('function '.$name.'(PDO $connection, ...$args) { if ($connection !== $GLOBALS["fixture"]) throw new RuntimeException("Wrong upgrade connection"); return migration_dependency(__FUNCTION__, [$connection, ...$args]); }');
+    // The metadata installer returns a report, not the generic success boolean.
+    if ($name === 'music_song_metadata_v1_install') eval('function '.$name.'(PDO $connection): array { if ($connection !== $GLOBALS["fixture"]) throw new RuntimeException("Wrong upgrade connection"); $GLOBALS["calls"][]=__FUNCTION__; return ["schema_ready"=>true,"checked"=>0,"migrated"=>0,"already_migrated"=>0,"staged"=>0,"issues"=>[],"open_issues"=>0]; }');
+    elseif ($typed) eval('function '.$name.'(PDO $connection, ...$args) { if ($connection !== $GLOBALS["fixture"]) throw new RuntimeException("Wrong upgrade connection"); return migration_dependency(__FUNCTION__, [$connection, ...$args]); }');
     else eval('function '.$name.'(...$args) { return migration_dependency(__FUNCTION__, $args); }');
 }
 
