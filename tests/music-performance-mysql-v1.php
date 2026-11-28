@@ -46,6 +46,7 @@ function setting(string $key,mixed $default=''): mixed{return $default;}
 function url(string $path): string{return $path;}
 
 require_once dirname(__DIR__).'/includes/user-agent-system-v236.php';
+require_once dirname(__DIR__).'/includes/agent-chat-boundary-v380.php';
 require_once __DIR__.'/fixtures/music-performance-v1.php';
 
 function music_performance_native_reset(PDO $pdo): void
