@@ -53,6 +53,23 @@ check requires the history SQLite/MySQL, HTTP/runtime and browser commands while
 preserving every MC1 guard. Production Deploy remains the sole full Cloud artifact
 authority.
 
+## Media research and follow-through gate
+
+`media-research-v1.yml` is the path-filtered feature gate for canonical public
+research results, their archive/bookmarks and exact source-bound reminders.
+This family combines current owner/Agent/Chat authority, native database
+transactions, typed/voice replay and a shared Research browser interface. It
+retains PHP 8.1/8.3, explicit native MySQL configuration, actual HTTP and
+Chromium/WebKit acceptance with required screenshot evidence. Existing Initiative
+and reminder regressions remain in their cumulative gates.
+
+Future research/archive/follow-through coverage should extend this gate. The
+subsequent artist performance, catalog, intake and discovery sections should
+extend their existing analytics, catalog, stem and Music Chat gates. This gate
+does not publish deployment packages; Production Deploy remains the artifact
+authority. Its reviewed filename and required database/browser coverage are
+registered in the consolidation check.
+
 ## Historical phases
 
 Historical YAML definitions are stored in `.github/workflow-archive/`. The test files they reference remain in `tests/`; they have not been deleted.

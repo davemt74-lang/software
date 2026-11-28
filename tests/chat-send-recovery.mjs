@@ -17,7 +17,7 @@ function chatFunction(name){
 const presenter=section('  function recoveryStatus(', '  function leaveChat(');
 const helpers=['bindStoredMessagePa3','initiativeIdentityMatchesV1','validInitiativeReplyV1','initiativeReplyForSendV1',
  'showParkedReplyAfterSend','bindFoodMonsterResultIcon','bindGmailResultTime','bindPrivateGmailDisplayV1','applyInitiativeFollowthroughV1',
- 'bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','messageElement','addMessage','addTyping',
+ 'bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','bindResearchCanvasV1','bindMediaResearchV1','messageElement','addMessage','addTyping',
  'catchUpSourceLinks','publicResearchSourceLinks','attachAudioTracking'].map(chatFunction).join('');
 const sendOwner=['gmailReviewActionLabel','activeImageConflictV1','recoverBlockedImageDraftV1','cancelEmailInstructionTurnV1','sendMessage'].map(chatFunction).join('');
 const initiativeIdentity=section('  const initiativePage =', '  const thread =');
@@ -84,6 +84,27 @@ for(const kind of ['server','network','timeout']){
  assert.equal(savedReply.dataset.chatMessageId,'22');assert.equal(savedReply.dataset.chatMessageRole,'assistant');
  assert.equal(savedUser.dataset.chatConversationId,'42');assert.equal(savedReply.dataset.chatConversationId,'42');checks+=6;
  assert.equal(f.ctx.lastLoadedMessageId,0,'A direct reply cannot skip unseen posts by advancing the history sync cursor');checks++;
+}
+// A research marker uses the same successful send path. Execute its real Chat
+// binding helpers whether the deferred reader module has loaded or not.
+for(const reader of ['loaded','deferred']){
+ const f=fixture(),attached=[];
+ const marker={protocol:'vp3_media_research_v1',owner_user_id:1,agent_id:0,conversation_id:42,
+  reference:{kind:'chat',message_id:22},result_hash:'a'.repeat(64)};
+ if(reader==='loaded')f.ctx.window.VP3MediaResearchV1={attachMessage:(element,value)=>attached.push({element,value})};
+ f.reply(async()=>({ok:true,conversation_id:42,user_message_id:21,assistant_message_id:22,
+  answer:'The research result is ready.',media_research_v1:marker}));
+ f.ctx.input.value='Review this research';await f.ctx.submit(f.ctx.input.value);
+ const savedReply=f.messageElements.at(-1);
+ assert.equal(f.calls,1);assert.equal(f.ctx.busy,false);assert.equal(f.ctx.input.value,'');
+ assert.equal(f.drafts.has(42),false);assert.equal(f.notice,null);
+ assert.equal(savedReply.dataset.chatMessageId,'22');
+ assert.equal(savedReply._vp3MediaResearchV1,marker,'The deferred reader retains the exact server marker');
+ assert.equal(attached.length,reader==='loaded'?1:0);
+ if(reader==='loaded'){
+  assert.equal(attached[0].element,savedReply);assert.equal(attached[0].value,marker);checks+=2;
+ }
+ checks+=8;
 }
 {
  const f=fixture();

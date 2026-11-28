@@ -136,6 +136,7 @@ function vp3_media_research_findings_v1(PDO $pdo,array $scope,?array $ids,DateTi
     require_once __DIR__.'/agent-job-engine-v1900.php';
     if(!agent_job_engine_schema_ready_v1900($pdo))return [];
     require_once __DIR__.'/agent-initiative-research-status-v1.php';
+    require_once __DIR__.'/agent-media-research-v1.php';
     $owner=(int)$scope['user']['id'];
     $agent=$scope['agent_id'];$chat=$scope['conversation_id'];$epoch=$now->getTimestamp();
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -197,8 +198,10 @@ function vp3_media_research_findings_v1(PDO $pdo,array $scope,?array $ids,DateTi
         $work=$candidate['work'];
         $source=$current[$candidate['source']]??null;
         if(($source['revision']??null)!==$work['output']['source_revision'])continue;
-        $subject=vp3_agent_activity_text_v1($source['title']??'',120);
-        $summary=vp3_agent_activity_text_v1($work['draft'],500);
+        try{$research=vp3_media_research_read_v1($pdo,$scope['user'],$agent,$chat,['kind'=>'initiative','run_id'=>$candidate['run_id']]);}
+        catch(RuntimeException $error){if($error instanceof PDOException)throw $error;if(in_array($error->getCode(),[403,404,409,410,503],true))continue;throw $error;}
+        $subject=vp3_agent_activity_text_v1($research['title'],120);
+        $summary=vp3_agent_activity_text_v1($research['body'],500);
         if($subject===''||$summary==='')continue;
         $run=$candidate['run_id'];$posted=$candidate['posted'];$kind=$candidate['kind'];
         $playlist=null;
@@ -218,15 +221,14 @@ function vp3_media_research_findings_v1(PDO $pdo,array $scope,?array $ids,DateTi
         }
         $ref='media:research:'.$run;
         $artistUrl=str_starts_with($candidate['source'],'native-artist-interest:')?$source['url']:null;
-        $url=$posted!==null?vp3_agent_activity_chat_href_v1($agent,$chat).'&message_id='.$posted:$artistUrl;
+        $researchUrl=vp3_agent_activity_chat_href_v1($agent,$chat).'&media_research_run='.$run;
+        $url=$posted!==null?vp3_agent_activity_chat_href_v1($agent,$chat).'&message_id='.$posted:$researchUrl;
         $items[$ref]=['ref'=>$ref,'revision'=>hash('sha256',json_encode([$owner,$agent,$chat,$run,$work,$posted,$videoCount,$similar],JSON_THROW_ON_ERROR)),
             'kind'=>$kind==='artist'?'artist_research':'video_research','title'=>$subject,'summary'=>$summary,
-            'next_step'=>$similar?($posted===null?'Similar-artist suggestions with '.count($similar).' playable tracks are ready.'
-                :'Open the report in Chat to try the similar-artist suggestions.')
-                :($videoCount>=2?($posted===null?'A private playlist with '.$videoCount.' playable videos is ready.'
-                    :'Open the '.$videoCount.'-video playlist in Chat.'):($artistUrl!==null?'Explore the artist’s VP3 profile.':'')),
+            'next_step'=>'Open the sourced research, save it, or choose a follow-up time.',
             'question'=>'','url'=>$url??'','created_at'=>gmdate(DATE_ATOM,$candidate['checked']),'trigger'=>null,
-            'priority'=>'low','status'=>'ready','specialist'=>'media']
+            'priority'=>'low','status'=>'ready','specialist'=>'media',
+            'actions'=>[['kind'=>'url','label'=>'Open result','href'=>$researchUrl]]]
             +($artistUrl!==null?['artist_url'=>$artistUrl]:[]);
     }
     return $items;

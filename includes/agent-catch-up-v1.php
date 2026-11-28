@@ -32,7 +32,8 @@ function vp3_catch_up_timestamp_v1(mixed $value,DateTimeZone $timezone): ?int
     try{
         $date=new DateTimeImmutable($value,$timezone);
         $errors=DateTimeImmutable::getLastErrors();
-        return $errors===false?$date->getTimestamp():null;
+        // PHP 8.1 reports a clean parse as zero counts; PHP 8.2+ returns false.
+        return $errors===false||($errors['warning_count']===0&&$errors['error_count']===0)?$date->getTimestamp():null;
     }catch(Exception $e){return null;}
 }
 
@@ -88,7 +89,7 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
     foreach($rows as $row){
         $id=(int)$row['id'];
         if(!vp3_participant_resource_v1($pdo,$user,$principal,'reminder',$id))continue;
-        if(!empty($row['followup_action_id'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;}
+        if(!empty($row['followup_action_id'])||!empty($row['research_origin_json'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;}
         $at=vp3_catch_up_timestamp_v1($row['list_at']??null,new DateTimeZone('UTC'));
         if($at===null||$at>$now->getTimestamp())continue;
         $local=(new DateTimeImmutable('@'.$at))->setTimezone($zone);

@@ -617,6 +617,17 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-image-com
         'agentId'=>(int)($activeUserAgent['id']??0),'workingAttentionBinding'=>$workingAttentionBinding,
     ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
     . '<script src="'.e(url('/chat-image-studio-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-image-studio-v1.js'),0,12))).'"></script>';
+$mediaResearchTimezone = $pdoForAgent && function_exists('user_calendar_default_timezone_v1300')
+    ? user_calendar_default_timezone_v1300($pdoForAgent, $user) : 'UTC';
+$cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-media-research-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-media-research-v1.css'),0,12))).'">'
+    . '<script>window.VP3_MEDIA_RESEARCH_V1='.json_encode([
+        'endpoint'=>url('/api/media-research-v1.php'),
+        'reminderEndpoint'=>url('/api/media-research-reminder-v1.php'),
+        'ownerKey'=>(string)$user['id'], 'agentId'=>(int)($activeUserAgent['id']??0),
+        'csrfToken'=>csrf_token(), 'workingAttentionBinding'=>$workingAttentionBinding,
+        'timezone'=>$mediaResearchTimezone,
+    ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
+    . '<script src="'.e(url('/chat-media-research-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-media-research-v1.js'),0,12))).'" defer></script>';
 if ($pdoForAgent && agent_brain_schema_ready() && has_permission('account.access',$user)
     && personal_capability_has_v242('agent_brain.access',$user) && personal_knowledge_available($user)) {
     $specialistPresence['research'] = 'idle';

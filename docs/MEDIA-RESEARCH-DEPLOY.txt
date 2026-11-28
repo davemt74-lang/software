@@ -1,0 +1,33 @@
+MEDIA RESEARCH AND FOLLOW-THROUGH — ADDITIVE UPGRADE
+
+Feature protocol: vp3_media_research_v1.
+
+Use the full official Cloud archive for the exact qualified release. Preserve
+config.php, private data and uploads using the normal host backup/upgrade process.
+Run the authorized VP3 database upgrade before using the research library.
+
+The explicit installer adds media_research_saved_v1 and
+media_research_requests_v1. They store opaque references, immutable result hashes,
+access provenance, bookmark revisions and request receipts; research bodies remain
+in their existing workflow or Chat ledger. The reminder installer adds nullable
+research_origin_json to agent_reminders_v1. Existing ordinary reminders retain
+their current behavior. Setup/upgrade is additive and rerunnable. API reads do not
+install or modify schema.
+
+Save for later is unscheduled. Remind me requires an explicit local date, time
+and IANA timezone, then uses the existing one-time Chat reminder engine. No second
+scheduler, implicit bookmark or background research refresh is created. Existing
+reminder workers remain the execution path. A timed reminder stores its own
+server-captured source-access proof in its existing row and creation receipt, so
+normal interest aging does not discard an explicitly scheduled revisit. Its
+result link rechecks current authority through that exact reminder origin.
+
+Older captured findings show their checked date. Saved provenance permits normal
+interest aging but does not preserve a revoked grant or deleted source Chat.
+Unsaved legacy research retains strict current source eligibility. Playback and
+provider cache expiry are separate from access to captured public research.
+
+Verify the library, exact Open result, bookmark/remove, explicit reminder and
+current-access behavior in the intended private Agent Chat after deployment.
+Automated fixtures and browser viewports do not certify a live account or physical
+phone. This development release does not itself migrate or deploy a live host.

@@ -17,6 +17,7 @@ const activeExpected=[
   "cognitive-loop-release-v2360.yml",
   "gmail-composer-v1.yml",
   "homeserver-runtime-journey.yml",
+  "media-research-v1.yml",
   "music-analytics-v1.yml",
   "music-chat-v1.yml",
   "music-song-metadata-v1.yml",
@@ -100,6 +101,20 @@ assert.match(musicChat,/node tests\/music-history-api-v1\.mjs/,'History must ret
 assert.match(musicChat,/node tests\/music-history-runtime-v1\.mjs/,'History must retain typed and voice restoration checks');
 assert.match(musicChat,/run:\s*node tests\/music-history-browser-v1\.mjs/,'History must retain real browser queries and selected playback');
 assert.doesNotMatch(musicChat,/continue-on-error:\s*true/,'Music Chat failures must not be downgraded to advisory checks');
+
+const research=fs.readFileSync(path.join(workflowDir,'media-research-v1.yml'),'utf8');
+assert.match(research,/pull_request:\s*\n\s+paths:/,'Media research acceptance must remain path-filtered');
+assert.match(research,/push:\s*\n\s+branches:\s*\[main\]/,'Media research must verify relevant merged main changes');
+assert.match(research,/\n\s+workflow_dispatch:/,'Media research must remain manually runnable');
+assert.match(research,/image:\s*mysql:8\.0/,'Media research must retain native MySQL acceptance');
+assert.match(research,/MEDIA_RESEARCH_MYSQL_DSN:\s*['"]?mysql:/,'Research MySQL checks require an explicit DSN');
+assert.match(research,/php tests\/media-research-mysql\.php/,'The archive must retain native database authority and transaction coverage');
+assert.match(research,/php tests\/media-research-reminders-mysql\.php/,'Source-bound reminders must retain native database coverage');
+assert.match(research,/node tests\/media-research-api-v1\.mjs/,'Research must exercise actual HTTP, typed and voice boundaries');
+assert.match(research,/browser:\s*\[chromium,\s*webkit\]/,'Research must retain Chromium and WebKit acceptance');
+assert.match(research,/node tests\/media-research-browser-v1\.mjs/,'Research must exercise its actual browser journey');
+assert.match(research,/if-no-files-found:\s*error/,'Research visual evidence must be required for review');
+assert.doesNotMatch(research,/continue-on-error:\s*true/,'Research failures must not become advisory checks');
 
 for(const name of archived){
   assert.ok(!active.includes(name),`historical workflow ${name} must not be both active and archived`);

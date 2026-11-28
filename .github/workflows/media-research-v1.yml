@@ -1,0 +1,154 @@
+name: Media Research and Follow-through
+
+on:
+  pull_request:
+    paths:
+      - 'includes/agent-media-research*.php'
+      - 'api/media-research*.php'
+      - 'chat-media-research-v1.*'
+      - 'includes/agent-artist-research-v1.php'
+      - 'includes/agent-initiative-tools-v1.php'
+      - 'includes/agent-initiative-native-music-v1.php'
+      - 'includes/agent-initiative-research*.php'
+      - 'includes/agent-media-entertainment*.php'
+      - 'includes/agent-reminders-v1.php'
+      - 'includes/agent-catch-up-v1.php'
+      - 'includes/agent-initiative-office-records-v1.php'
+      - 'includes/agent-chat-runtime-v2160.php'
+      - 'api/chat-stream-v121.php'
+      - 'chat.php'
+      - 'chat.js'
+      - 'chat-research-specialist-v1.js'
+      - 'chat-specialist-rail-v1.js'
+      - 'team-chat-v109.css'
+      - 'setup.php'
+      - 'upgrade.php'
+      - 'tests/media-research*'
+      - 'tests/fixtures/media-research*'
+      - '.github/workflows/media-research-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'includes/agent-media-research*.php'
+      - 'api/media-research*.php'
+      - 'chat-media-research-v1.*'
+      - 'includes/agent-artist-research-v1.php'
+      - 'includes/agent-initiative-tools-v1.php'
+      - 'includes/agent-initiative-native-music-v1.php'
+      - 'includes/agent-initiative-research*.php'
+      - 'includes/agent-media-entertainment*.php'
+      - 'includes/agent-reminders-v1.php'
+      - 'includes/agent-catch-up-v1.php'
+      - 'includes/agent-initiative-office-records-v1.php'
+      - 'includes/agent-chat-runtime-v2160.php'
+      - 'api/chat-stream-v121.php'
+      - 'chat.php'
+      - 'chat.js'
+      - 'chat-research-specialist-v1.js'
+      - 'chat-specialist-rail-v1.js'
+      - 'team-chat-v109.css'
+      - 'setup.php'
+      - 'upgrade.php'
+      - 'tests/media-research*'
+      - 'tests/fixtures/media-research*'
+      - '.github/workflows/media-research-v1.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  research-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.3']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: research-test-only
+          MYSQL_DATABASE: vp3_research_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -presearch-test-only"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pdo_mysql, pdo_sqlite, fileinfo, curl, dom
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Canonical research archive, current authority and revisioned bookmarks
+        run: |
+          php tests/media-research-v1.php
+          php tests/media-research-brief-v1.php
+      - name: Exact research reminders on the existing ledger
+        run: php tests/media-research-reminders-v1.php
+      - name: Native MySQL research and reminder transactions
+        env:
+          MEDIA_RESEARCH_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_research_test;charset=utf8mb4'
+          MEDIA_RESEARCH_MYSQL_USER: root
+          MEDIA_RESEARCH_MYSQL_PASSWORD: research-test-only
+        run: |
+          php tests/media-research-mysql.php
+          php tests/media-research-reminders-mysql.php
+      - name: Actual HTTP, canonical typed and voice research, and source-bound reminders
+        env:
+          VP3_PHP_BINARY: php
+        run: node tests/media-research-api-v1.mjs
+      - name: Exact client scopes, delayed responses and frozen retries
+        run: node tests/media-research-client-v1.mjs
+      - name: Existing collector, research progress and ordinary reminder regressions
+        run: |
+          php tests/agent-artist-research-v1.php
+          php tests/agent-initiative-research-status-v1.php
+          php tests/agent-reminders-v1.php
+
+  research-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      MEDIA_RESEARCH_BROWSER: ${{ matrix.browser }}
+      MEDIA_RESEARCH_ARTIFACT_DIR: artifacts/media-research-v1/${{ matrix.browser }}
+      VP3_PHP_BINARY: php
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, fileinfo, curl, dom
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install actual browser runtime
+        run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps "$MEDIA_RESEARCH_BROWSER"
+      - name: Actual research results, library, saves and reminders on desktop and mobile
+        run: node tests/media-research-browser-v1.mjs
+      - name: Publish final views and assertion evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: media-research-${{ matrix.browser }}
+          path: artifacts/media-research-v1/${{ matrix.browser }}/
+          if-no-files-found: error

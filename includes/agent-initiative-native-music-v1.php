@@ -52,7 +52,7 @@ function vp3_initiative_native_music_episodes_v1(array $plays): array
 }
 
 /** Only the existing public name tied to the exact catalog identity can leave the owner scope. */
-function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeImmutable $now,?array $selectedRefs,array &$coverage): array
+function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeImmutable $now,?array $selectedRefs,array &$coverage,bool $archiveIdentity=false): array
 {
     $family='native_artist_research';
     $prefix='native-artist-interest:';
@@ -71,7 +71,7 @@ function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeI
         $at=$now->getTimestamp();
         $since=gmdate('Y-m-d H:i:s',$at-7*86400);$until=gmdate('Y-m-d H:i:s',$at);
         $q=$pdo->prepare("SELECT s.id,s.track_id,s.started_at,s.last_event_at,s.listened_seconds,c.workspace_id,
-                artist.display_name,p.username
+                artist.id AS artist_user_id,artist.display_name,p.username
             FROM track_play_sessions s JOIN tracks t ON t.id=s.track_id
             JOIN artist_catalog_tracks_v181 c ON c.source_track_id=t.id AND c.workspace_id=t.workspace_id
             JOIN artist_workspaces_v181 w ON w.id=c.workspace_id AND w.artist_user_id=t.owner_user_id
@@ -95,6 +95,7 @@ function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeI
             $workspace=(int)$row['workspace_id'];
             $groups[$ref][$workspace]['name']=$name;
             $groups[$ref][$workspace]['username']=(string)$row['username'];
+            $groups[$ref][$workspace]['artist_user_id']=(int)$row['artist_user_id'];
             $groups[$ref][$workspace]['plays'][]=['id'=>(int)$row['id'],'started_at'=>$start,'ended_at'=>$end,
                 'listened_seconds'=>min((int)$row['listened_seconds'],$end-$start)];
         }
@@ -123,6 +124,9 @@ function vp3_initiative_native_music_evidence_v1(PDO $pdo,array $scope,DateTimeI
                 'url'=>url('/'.rawurlencode($artist['username'])),
                 'revision'=>hash('sha256',implode('|',[$owner,$agent,$workspace,$artist['name'],$artist['username'],$grant,...$ids])),
                 'interest'=>['basis'=>'native_music_listening','last_signal_at'=>$last]];
+            // Exact server-side provenance for an explicit research save or
+            // timed revisit. Ordinary discovery/model evidence is unchanged.
+            if($archiveIdentity)$evidence[$ref]['archive_identity']=['workspace_id'=>$workspace,'artist_user_id'=>$artist['artist_user_id']];
         }
         uasort($evidence,static fn(array $a,array $b):int=>$b['interest']['last_signal_at']<=>$a['interest']['last_signal_at']);
         return $selectedRefs===null?array_slice($evidence,0,3,true):$evidence;

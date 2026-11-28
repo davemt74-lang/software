@@ -152,7 +152,7 @@ function vp3_initiative_office_reminder_state_v1(PDO $pdo,array $scope,int $id,b
     $q=$pdo->prepare("SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=? AND status IN $statuses LIMIT 1");
     $q->execute([$id,$owner]);$row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row||(function_exists('vp3_participant_resource_v1')&&!vp3_participant_resource_v1($pdo,$scope['user'],$scope['principal'],'reminder',$id)))return null;
-    if(!empty($row['followup_action_id'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$scope['principal']))return null;}
+    if(!empty($row['followup_action_id'])||!empty($row['research_origin_json'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$scope['principal']))return null;}
     $q=$pdo->prepare("SELECT id,scheduled_at,wake_at,status FROM agent_reminder_occurrences_v1 WHERE reminder_id=? AND owner_user_id=? AND status='pending' ORDER BY wake_at,id LIMIT 2");
     $q->execute([$id,$owner]);$occurrences=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $o)$occurrences[]=['id'=>(int)$o['id'],

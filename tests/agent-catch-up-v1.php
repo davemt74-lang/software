@@ -66,6 +66,26 @@ require_once $root.'/includes/cognitive-presentation-v510.php';
 require_once $root.'/includes/agent-working-context-v1.php';
 require_once $root.'/includes/agent-initiative-v1.php';
 
+$parseZone=new DateTimeZone('America/Phoenix');
+foreach([
+    ['2024-02-29',1709190000],
+    ['2024-02-29 12:34',1709235240],
+    ['2024-02-29 12:34:56',1709235296],
+    ['2024-02-29T12:34:56Z',1709210096],
+    ['2024-02-29T12:34:56+02:00',1709202896],
+    ['2024-03-10T01:30:00-05:00',1710052200],
+    ['2024-03-10T03:30:00-04:00',1710055800],
+] as [$dateValue,$timestamp]){
+    expect(vp3_catch_up_timestamp_v1($dateValue,$parseZone)===$timestamp,
+        'clean calendar timestamps retain their exact timezone on every supported PHP version: '.$dateValue);
+}
+foreach(['2023-02-29','2024-02-30','2024-13-01','2024-02-29 25:00:00',
+    '2024-02-29 12:60:00','2024-02-29 12:34:60','2024-02-29T12:34:56Z trailing',
+    'tomorrow','',null,1709190000,[]] as $dateValue){
+    expect(vp3_catch_up_timestamp_v1($dateValue,$parseZone)===null,
+        'invalid, rolled-over or noncanonical calendar timestamps remain rejected: '.json_encode($dateValue));
+}
+
 $pdo=$GLOBALS['pdo']=new PDO('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
 $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);

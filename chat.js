@@ -32,6 +32,28 @@
     const value=params.get('agent'),agentId=value==='system'?0:positive(value)||-1;
     return productId&&cid&&agentId===initiativePage.agent?Object.freeze({productId,conversationId:cid,agentId}):null;
   })();
+  const initialMediaResearchDestination=(()=>{
+    const params=new URLSearchParams(location.search);
+    if(!['media_research_run','conversation_id','agent'].every(key=>params.getAll(key).length===1))return null;
+    const positive=value=>/^[1-9]\d*$/.test(value||'')&&Number.isSafeInteger(Number(value))?Number(value):0;
+    const runId=positive(params.get('media_research_run')),cid=positive(params.get('conversation_id'));
+    const value=params.get('agent'),agentId=value==='system'?0:positive(value)||-1;
+    return runId&&cid&&agentId===initiativePage.agent&&cid===Number(cfg.initialConversationId)
+      ?Object.freeze({runId,conversationId:cid,agentId}):null;
+  })();
+  let initialMediaResearchCancelled=false;
+  function consumeMediaResearchDestinationV1() {
+    initialMediaResearchCancelled=true;
+    try {
+      const url=new URL(location.href);
+      if(!url.searchParams.has('media_research_run'))return;
+      url.searchParams.delete('media_research_run');
+      window.history.replaceState(null,'',url.pathname+url.search+url.hash);
+    } catch (_) {}
+  }
+  if(initialMediaResearchDestination)window.addEventListener('stonefellow:chat-context-changing',event=>{
+    if(event.detail?.initialRestore!==true)consumeMediaResearchDestinationV1();
+  });
   const initialProfileAnalyticsDestination=(()=>{
     const value=cfg.profileAnalyticsDestination;
     if(!value||value.ownerUserId!==initiativePage.owner||value.chatAgentId!==initiativePage.agent
@@ -1768,7 +1790,8 @@
       coordination_question:raw.source==='agent_initiative' && raw.initiative_output?.type==='initiative_coordination'
         && raw.initiative_output.state==='needs_owner',
       coordination_reply:raw.initiative_coordination_reply_v1===true && raw.initiative_coordination_source_changed_v1!==true,
-      research_canvas_v1:raw.source==='agent_initiative' ? raw.research_canvas_v1 : null,
+      research_canvas_v1:raw.source==='agent_initiative' || raw.media_research_v1 ? raw.research_canvas_v1 : null,
+      media_research_v1:raw.media_research_v1 && typeof raw.media_research_v1==='object' ? raw.media_research_v1 : null,
       coding_canvas_card_v1:raw.source==='agent_coding_canvas' ? raw.coding_canvas_card_v1 : null,
       screen_insights_v1:raw.source==='agent_screen_insights' ? raw.screen_insights_v1 : null,
       gmail_inbox_review_v1:['agent_connection_gmail_first_review','agent_connection_gmail_inbox_update'].includes(raw.source) ? raw.gmail_inbox_review_v1 : null,
@@ -2073,10 +2096,15 @@
     return links.length ? `<div class="message-sources" data-public-research-sources role="group" aria-label="${groupLabel} research sources">${links.join('')}</div>` : '';
   }
 
-  function bindResearchCanvasV1(element, report) {
+  function bindResearchCanvasV1(element, report, referenceMarker = null) {
+    const direct = report && Number.isSafeInteger(report.message_id) && report.message_id > 0
+      && referenceMarker?.owner_user_id === Number(cfg.userId) && referenceMarker.agent_id === Number(cfg.agentId || 0)
+      && referenceMarker.conversation_id === conversationId && referenceMarker.reference?.kind === 'chat'
+      && referenceMarker.reference.message_id === report.message_id;
+    const initiative = report && Number.isSafeInteger(report.run_id) && report.run_id > 0;
     if (!report || !Number.isSafeInteger(report.owner_user_id) || report.owner_user_id < 1
       || report.owner_user_id !== Number(cfg.userId) || report.agent_id !== Number(cfg.agentId || 0)
-      || report.conversation_id !== conversationId || !Number.isSafeInteger(report.run_id) || report.run_id < 1
+      || report.conversation_id !== conversationId || !initiative && !direct
       || !['topic', 'artist'].includes(report.kind) || !['read_complete', 'no_matches'].includes(report.status)
       || typeof report.title !== 'string' || !report.title.trim() || report.title.length > 240
       || typeof report.checked_at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(report.checked_at)
@@ -2089,11 +2117,13 @@
 
     const body = element.querySelector('.message-body');
     const summary = body?.querySelector('.message-text');
-    if (!summary || !summary.textContent.trim() || body.querySelector('[data-research-canvas-run-id]')) return;
+    if (!summary || !summary.textContent.trim() || body.querySelector('[data-research-canvas]')) return;
 
     const canvas = document.createElement('section');
     canvas.className = 'vp3-research-canvas';
-    canvas.dataset.researchCanvasRunId = String(report.run_id);
+    canvas.dataset.researchCanvas = '';
+    if (initiative) canvas.dataset.researchCanvasRunId = String(report.run_id);
+    else canvas.dataset.researchCanvasMessageId = String(report.message_id);
     if (Number.isSafeInteger(report.transcript_session_id) && report.transcript_session_id > 0) {
       canvas.dataset.researchTranscriptSessionId = String(report.transcript_session_id);
     }
@@ -2122,6 +2152,20 @@
     link.href = meetingUrl.href;
     link.textContent = 'Meeting follow-up · ' + (typeof meeting.commitment === 'string' && meeting.commitment ? meeting.commitment : meeting.title);
     canvas.append(link);
+  }
+
+  function bindMediaResearchV1(element, context) {
+    const explicit = context?.media_research_v1;
+    const canvas = element.querySelector('[data-research-canvas-run-id]');
+    const runId = Number(canvas?.dataset.researchCanvasRunId);
+    const marker = explicit || (Number.isSafeInteger(runId) && runId > 0 ? {
+      owner_user_id:Number(cfg.userId),agent_id:Number(cfg.agentId || 0),conversation_id:conversationId,
+      reference:{kind:'initiative',run_id:runId}
+    } : null);
+    if (!marker || marker.owner_user_id !== Number(cfg.userId) || marker.agent_id !== Number(cfg.agentId || 0)
+      || marker.conversation_id !== conversationId) return;
+    element._vp3MediaResearchV1 = marker;
+    window.VP3MediaResearchV1?.attachMessage?.(element, marker);
   }
 
   function messageElement(role, text, sources = [], media = [], playlistTitle = '', stemMedia = [], actions = [], cards = [], systemAppActionCard = null, canvasMedia = null, youtubeResults = null) {
@@ -3109,10 +3153,10 @@
     actions.dataset.initiativeReviewActions = String(marker.run_id);
     const seen = new Set();
     for (const item of (Array.isArray(marker.review_actions)?marker.review_actions:[]).slice(0, 8)) {
-      if (!item || !['product', 'screen', 'mission', 'marketing'].includes(item.tool)
+      if (!item || !['product', 'screen', 'mission', 'marketing', 'research'].includes(item.tool)
           || typeof item.source_id !== 'string' || typeof item.source_revision !== 'string'
           || !/^[a-f0-9]{64}$/.test(item.source_revision)) continue;
-      const validId = item.tool === 'product'
+      const validId = item.tool === 'product' || item.tool === 'research'
         ? /^[1-9][0-9]*$/.test(item.source_id) && Number.isSafeInteger(Number(item.source_id))
         : item.tool === 'marketing'
           ? /^[1-9][0-9]*-[1-9][0-9]*$/.test(item.source_id) && item.source_id.split('-').every(id => Number.isSafeInteger(Number(id)))
@@ -3123,9 +3167,16 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.initiativeReview = item.tool;
-      button.textContent = {product:'Review listing draft', marketing:'Review marketing draft', screen:'Review image edit', mission:'Review decision brief'}[item.tool];
+      button.textContent = {product:'Review listing draft', marketing:'Review marketing draft', screen:'Review image edit', mission:'Review decision brief', research:'Open result'}[item.tool];
       button.addEventListener('click', () => {
         if (!current()) { button.disabled = true; return; }
+        if (item.tool === 'research') {
+          if (typeof window.VP3MediaResearchV1?.openResult !== 'function') {
+            button.textContent = 'Result unavailable'; button.disabled = true; return;
+          }
+          void window.VP3MediaResearchV1.openResult({kind:'initiative',run_id:Number(item.source_id)}, {resultHash:item.source_revision});
+          return;
+        }
         if (typeof window.VP3InitiativeWorkbench?.open !== 'function') {
           button.textContent = 'Review unavailable'; button.disabled = true; return;
         }
@@ -4724,11 +4775,12 @@
         context.youtube_results || null
       );
       if(message.role==='assistant'){
-        bindResearchCanvasV1(renderedMessage,context.research_canvas_v1);
+        bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
+      if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
       if(message.role==='assistant'&&context.music_preferences_v1)void window.VP3_MUSIC_PREFERENCES_V1?.attach(renderedMessage,context.music_preferences_v1,{live:false});
@@ -4892,11 +4944,12 @@
       }
       const renderedMessage=addMessage(message.role==='user'?'user':'assistant',message.message,context.sources,context.media,context.playlist_title,context.stem_media||[],context.actions||[],context.cards||[],context.system_app_action_card||null,context.knowledge_actions_r9||null,context.canvas_media||null,context.youtube_results||null,false);
       if(message.role==='assistant'){
-        bindResearchCanvasV1(renderedMessage,context.research_canvas_v1);
+        bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
         bindCodingCanvasCardV1(renderedMessage,context.coding_canvas_card_v1);
         bindGmailReviewProjectionV1(renderedMessage,context);
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
+      if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
       if(message.role==='assistant'&&context.music_preferences_v1)void window.VP3_MUSIC_PREFERENCES_V1?.attach(renderedMessage,context.music_preferences_v1,{live:false});
@@ -5410,6 +5463,8 @@
         data.music_chat_v1 || data.music_history_v1 || data.music_preferences_v1 || data.music_session_v1 ? null : data.youtube_results || null
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
+      bindResearchCanvasV1(reply,data.research_canvas_v1,data.media_research_v1);
+      bindMediaResearchV1(reply,data);
       if(!existingReply&&data.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(reply,data.music_chat_v1,{live:data.replayed!==true});
       if(existingReply&&data.music_chat_v1?.history_operation)void window.VP3_MUSIC_CHAT_V1?.refreshMessage?.(reply);
       if(data.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(reply,data.music_history_v1,{live:!existingReply&&data.replayed!==true});
@@ -5902,12 +5957,15 @@
     stageSpecialistPrompt,
     mediaCommandContext,
     mediaCommandIntent:()=>initiativeIdentityMatchesV1()?initialMediaCommandIntent:null,
+    mediaResearchDestination:()=>!initialMediaResearchCancelled&&initiativeIdentityMatchesV1()?initialMediaResearchDestination:null,
+    consumeMediaResearchDestination:consumeMediaResearchDestinationV1,
     profileAnalyticsDestination:()=>!initialProfileAnalyticsCancelled&&initiativeIdentityMatchesV1()?initialProfileAnalyticsDestination:null,
     marketingFollowthroughDestination:()=>!initialMarketingFollowthroughCancelled&&initiativeIdentityMatchesV1()?initialMarketingFollowthroughDestination:null,
     showChatView:() => setChatCanvasView('chat'),
     showCodingCanvasView:() => setChatCanvasView('coding'),
     showEmailCanvasView:() => setChatCanvasView('email'),
     showMarketingCanvasView:() => setChatCanvasView('marketing'),
+    showResearchCanvasView:() => setChatCanvasView('research'),
     showPlayerView:() => setChatCanvasView('player'),
     mountAgentGreeting:text => {
       if (thread.dataset.view !== 'chat' || !contextReady || initialRestorePending || restoringConversation) return null;

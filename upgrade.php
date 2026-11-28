@@ -4,6 +4,7 @@ require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
 require_once __DIR__.'/includes/music-session-v1.php';
+require_once __DIR__.'/includes/agent-media-research-v1.php';
 require_once __DIR__.'/includes/agent-operator-owner-phone-v1.php';
 require_once __DIR__.'/includes/agent-phone-shell-v1.php';
 require_once __DIR__ . '/includes/phone-tracking-v1.php';
@@ -513,6 +514,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_music_chat_schema_v1($pdo);
             vp3_music_preferences_schema_v1($pdo);
             vp3_music_session_schema_v1($pdo);
+            vp3_media_research_schema_v1($pdo);
             vp3_phone_ensure_schema_v100($pdo);
             vp3_phone_sms_ensure_schema_v110($pdo);
             vp3_phone_sms_outbound_ensure_schema_v120($pdo);
