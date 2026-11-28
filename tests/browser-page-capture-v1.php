@@ -9,6 +9,9 @@ require __DIR__.'/agent-curiosity-analysis-v1.php';
 function cc_check(bool $ok,string $message):void{canvas_pipeline_check($ok,$message);}
 function cc_reject(callable $fn,string $message):void{try{$fn();}catch(RuntimeException|DomainException|InvalidArgumentException $error){if($error instanceof PDOException)throw $error;cc_check(true,$message);return;}throw new RuntimeException('Expected rejection: '.$message);}
 require_once dirname(__DIR__).'/includes/browser-page-capture-v1.php';
+require_once dirname(__DIR__).'/includes/user-calendar-v1300.php';
+require_once dirname(__DIR__).'/includes/agent-reminders-v1.php';
+require_once dirname(__DIR__).'/includes/agent-task-lists-v1.php';
 $pageStart=$checks;$browserGrant=true;$agent=null;$chat=14;
 $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
 if(!column_exists('chat_conversations','artist_workspace_id'))$pdo->exec('ALTER TABLE chat_conversations ADD COLUMN artist_workspace_id INT NULL');

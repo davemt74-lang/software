@@ -3,10 +3,6 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/gmail-email-capture-input-v1.php';
-require_once __DIR__.'/agent-gmail-documents-v1.php';
-require_once __DIR__.'/user-calendar-v1300.php';
-require_once __DIR__.'/agent-reminders-v1.php';
-require_once __DIR__.'/agent-task-lists-v1.php';
 
 const BROWSER_PAGE_CAPTURE_V1='vp3.browser-page-capture.v1';
 function browser_page_hash_v1(mixed $v): string {return hash('sha256',json_encode($v,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));}
@@ -79,6 +75,7 @@ function browser_page_status_v1(PDO $pdo,array $user,array $session,?array $agen
     }return browser_page_public_v1($row);
 }
 function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $agent,string $id,array $input,Closure $current,?callable $model=null): array {
+    require_once __DIR__.'/agent-gmail-documents-v1.php';
     if($pdo->inTransaction())throw new LogicException('Analyze page selections outside transactions.');
     $row=browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);$source=json_decode(ai_decrypt_secret($row['source_enc']),true,32,JSON_THROW_ON_ERROR);
     if($row['state']!=='prepared'){
@@ -119,6 +116,9 @@ function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $age
     return browser_page_public_v1(browser_page_row_v1($pdo,$user,$session,$agent,$id,$current));
 }
 function browser_page_save_v1(PDO $pdo,array $user,array $session,?array $agent,string $id,string $kind,array $fields,Closure $current): array {
+    require_once __DIR__.'/user-calendar-v1300.php';
+    require_once __DIR__.'/agent-reminders-v1.php';
+    require_once __DIR__.'/agent-task-lists-v1.php';
     if(!in_array($kind,['calendar','reminder','task','knowledge'],true))throw new DomainException('Choose a supported save action.',422);
     $row=browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);$source=json_decode(ai_decrypt_secret($row['source_enc']),true,32,JSON_THROW_ON_ERROR);
     $allowed=match($kind){'calendar'=>['title','date','start_time','end_date','end_time','timezone','location'],'reminder'=>['title','start_local','timezone'],'knowledge'=>['title','notes','folder_id'],default=>['title','notes']};
