@@ -4,6 +4,7 @@ require_once dirname(__DIR__).'/includes/bootstrap.php';
 require_login();
 require_permission('users.manage');
 require_once dirname(__DIR__).'/includes/ai-service-policy-v1.php';
+require_once dirname(__DIR__).'/includes/agent-specialist-package-v1.php';
 
 $pdo=db();
 if(!$pdo)throw new RuntimeException('Database connection is unavailable.');
@@ -51,6 +52,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $limits=is_array($_POST['entitlement_limit']??null)?$_POST['entitlement_limit']:[];
                 $upsert=$pdo->prepare('INSERT INTO package_entitlements (package_id,capability_key,is_enabled,limit_value) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE is_enabled=VALUES(is_enabled),limit_value=VALUES(limit_value),updated_at=NOW()');
                 foreach(admin_package_entitlement_catalog() as $key=>$meta){
+                    if(isset(vp3_specialist_management_capability_catalog_v1()[$key]))continue;
                     if(function_exists('subscription_entitlement_key_is_product_v340')&&!subscription_entitlement_key_is_product_v340($key))continue;
                     $limit=null;
                     if(($meta['type']??'boolean')==='limit'){$raw=trim((string)($limits[$key]??''));$limit=$raw===''?null:max(0,(int)$raw);}
@@ -63,6 +65,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                         throw new RuntimeException('SMS packages require an explicit monthly outgoing-text allowance (at least 1).');
                     $upsert->execute([$packageId,$key,array_key_exists($key,$enabled)?1:0,$limit]);
                 }
+                vp3_specialist_package_save_v1($pdo,current_user(),$packageId,
+                    $editId>0?(string)($_POST['specialist_policy_revision']??''):null,
+                    $_POST['specialist_slots']??'',$_POST['specialist_eligible']??[]);
                 // Defensive cleanup for rows from pre-v3.40 package editors.
                 $pdo->prepare("DELETE FROM package_entitlements WHERE package_id=? AND (capability_key LIKE 'permission.%' OR capability_key='legacy.permissions')")->execute([$packageId]);
                 $pdo->commit();flash('notice','Package saved.');redirect(url('/admin/packages.php'));
@@ -92,12 +97,23 @@ $packages=subscription_packages(false);$package=$editId>0?subscription_package($
 if($editId>0&&!$package){$error=$error?:'Package not found.';$editId=0;}
 $entitlementMap=[];foreach(($package['entitlements']??[]) as $row)$entitlementMap[(string)$row['capability_key']]=$row;
 $catalog=admin_package_entitlement_catalog();
+$specialistPolicy=vp3_specialist_package_policy_v1($pdo,$editId);
+$specialistCatalog=vp3_specialist_management_capability_catalog_v1();
+$specialistSlotsInput=is_string($_POST['specialist_slots']??null)?$_POST['specialist_slots']
+    :($specialistPolicy['configured']?(string)$specialistPolicy['slots']:($editId>0?'':'0'));
+$specialistEligibleInput=$_SERVER['REQUEST_METHOD']==='POST'
+    ?(is_array($_POST['specialist_eligible']??null)?array_fill_keys(array_keys($_POST['specialist_eligible']),true):[])
+    :$specialistPolicy['eligible'];
+// A conflicted draft must not silently receive a new revision token. Reloading
+// shows the current package policy before a subsequent write can replace it.
+$specialistRevisionInput=$_SERVER['REQUEST_METHOD']==='POST'&&is_string($_POST['specialist_policy_revision']??null)
+    ?$_POST['specialist_policy_revision']:$specialistPolicy['revision'];
 $showModal=isset($_GET['new'])||$editId>0||$error!=='';
 $adminTitle='Packages';$adminActive='packages';require __DIR__.'/_header.php';
 ?>
 <section class="admin-section-heading">
   <div><span class="eyebrow">Monetization</span><h2>Packages &amp; subscriptions</h2><p>Manage reusable account packages, AI allowances, product capabilities, limits and public availability. Security authority is managed separately through roles and workspace membership.</p></div>
-  <div class="actions"><a class="button" href="<?= e(url('/admin/entitlements.php')) ?>">Manage add-ons</a><a class="button primary" href="<?= e(url('/admin/packages.php?new=1')) ?>" data-admin-modal-open="packageModal">+ Create package</a></div>
+  <div class="actions"><a class="button" href="<?= e(url('/admin/specialists.php')) ?>">Specialists</a><a class="button" href="<?= e(url('/admin/entitlements.php')) ?>">Manage add-ons</a><a class="button primary" href="<?= e(url('/admin/packages.php?new=1')) ?>" data-admin-modal-open="packageModal">+ Create package</a></div>
 </section>
 <?php if($error): ?><div class="notice error"><?= e($error) ?></div><?php endif; ?>
 
@@ -136,8 +152,20 @@ $adminTitle='Packages';$adminActive='packages';require __DIR__.'/_header.php';
         <div class="form-row"><label>Monthly AI tokens<input type="number" min="0" name="ai_tokens_monthly" value="<?= (int)($package['ai_tokens_monthly']??0) ?>"></label><label>Sort order<input type="number" name="sort_order" value="<?= (int)($package['sort_order']??100) ?>"></label></div>
         <div class="form-row"><label>Trial days<input type="number" min="0" max="3650" name="trial_days" value="<?= (int)($package['trial_days']??0) ?>"></label><label>Trial AI tokens<input type="number" min="0" name="trial_tokens" value="<?= (int)($package['trial_tokens']??0) ?>"></label></div>
         <div class="admin-check-grid"><label><input type="checkbox" name="is_trial" value="1" <?= (int)($package['is_trial']??0)===1?'checked':'' ?>> Trial package</label><label><input type="checkbox" name="is_default" value="1" <?= (int)($package['is_default']??0)===1?'checked':'' ?>> Default signup package</label><label><input type="checkbox" name="is_public" value="1" <?= !$package||(int)$package['is_public']===1?'checked':'' ?>> Public</label><label><input type="checkbox" name="is_active" value="1" <?= !$package||(int)$package['is_active']===1?'checked':'' ?>> Active</label></div>
+        <fieldset class="admin-form"><legend>Extra-value specialists</legend>
+          <input type="hidden" name="specialist_policy_revision" value="<?=e($specialistRevisionInput)?>">
+          <label>Extra specialist slots<input type="number" min="0" max="9999" name="specialist_slots" value="<?=e($specialistSlotsInput)?>" placeholder="Preserve existing access" <?= $specialistPolicy['configured']?'required':'' ?>></label>
+          <p class="muted">Included operating specialists use no extra slots. Zero allows no extras. <?=!$specialistPolicy['configured']&&$editId>0?'Leave the allowance blank to preserve existing access until you configure this package. ':''?>AI usage remains separately metered. Lowering the allowance pauses surplus selections and preserves their saved choices and work.</p>
+          <div class="admin-check-grid">
+          <?php foreach($specialistCatalog as $key=>$meta):if($key==='specialists.extra_slots')continue;
+            $selected=$_SERVER['REQUEST_METHOD']==='POST'?!empty($specialistEligibleInput[$key])
+                :(!$specialistPolicy['configured']||!empty($specialistEligibleInput[$key]));?>
+            <label><input type="checkbox" name="specialist_eligible[<?=e($key)?>]" value="1" <?=$selected?'checked':''?>><?=e($meta['label'])?></label>
+          <?php endforeach;?>
+          </div>
+        </fieldset>
         <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Product capability</th><th>Enabled</th><th>Limit</th></tr></thead><tbody>
-        <?php $lastCategory='';foreach($catalog as $key=>$meta):$category=(string)($meta['category']??'Other');$state=$entitlementMap[$key]??null;if($category!==$lastCategory):$lastCategory=$category;?><tr><th colspan="3"><?= e($category) ?></th></tr><?php endif; ?><tr><td><strong><?= e((string)$meta['label']) ?></strong><br><small><?= e($key) ?></small></td><td><input type="checkbox" name="entitlement_enabled[<?= e($key) ?>]" value="1" <?= $state&&(int)$state['is_enabled']===1?'checked':'' ?>></td><td><?php if(($meta['type']??'boolean')==='limit'): ?><input type="number" min="0" name="entitlement_limit[<?= e($key) ?>]" value="<?= e($state&&$state['limit_value']!==null?(string)$state['limit_value']:'') ?>"><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
+        <?php $lastCategory='';foreach($catalog as $key=>$meta):if(isset($specialistCatalog[$key]))continue;$category=(string)($meta['category']??'Other');$state=$entitlementMap[$key]??null;if($category!==$lastCategory):$lastCategory=$category;?><tr><th colspan="3"><?= e($category) ?></th></tr><?php endif; ?><tr><td><strong><?= e((string)$meta['label']) ?></strong><br><small><?= e($key) ?></small></td><td><input type="checkbox" name="entitlement_enabled[<?= e($key) ?>]" value="1" <?= $state&&(int)$state['is_enabled']===1?'checked':'' ?>></td><td><?php if(($meta['type']??'boolean')==='limit'): ?><input type="number" min="0" name="entitlement_limit[<?= e($key) ?>]" value="<?= e($state&&$state['limit_value']!==null?(string)$state['limit_value']:'') ?>"><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
         </tbody></table></div>
       </form>
     </div>

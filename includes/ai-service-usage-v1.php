@@ -32,12 +32,27 @@ function vp3_ai_service_usage_ready_v1(PDO $pdo): bool
     }
 }
 
+/** Additive receipt fields; pre-upgrade installations retain the existing meter. */
+function vp3_ai_service_usage_specialist_columns_v1(): array
+{
+    return ['specialist_key'=>"VARCHAR(40) NOT NULL DEFAULT ''",
+        'specialist_soul_revision'=>"CHAR(64) NOT NULL DEFAULT ''",
+        'specialist_soul_version'=>'INT UNSIGNED NULL'];
+}
+
+function vp3_ai_service_usage_specialist_ready_v1(PDO $pdo): bool
+{
+    try {
+        return $pdo->query('SELECT specialist_key,specialist_soul_revision,specialist_soul_version FROM ai_execution_ledger WHERE 1=0') !== false;
+    } catch (PDOException $error) { return false; }
+}
+
 function vp3_ai_service_usage_ensure_schema_v1(PDO $pdo): void
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
     $existing=$pdo->query($sqlite?'PRAGMA table_info(ai_execution_ledger)':'SHOW COLUMNS FROM ai_execution_ledger')->fetchAll(PDO::FETCH_ASSOC);
     $names=array_column($existing,$sqlite?'name':'Field');
-    foreach(vp3_ai_service_usage_columns_v1() as $column=>$ddl){
+    foreach(vp3_ai_service_usage_columns_v1()+vp3_ai_service_usage_specialist_columns_v1() as $column=>$ddl){
         if(!in_array($column,$names,true))$pdo->exec('ALTER TABLE ai_execution_ledger ADD COLUMN '.$column.' '.$ddl);
     }
     $indexes=$pdo->query($sqlite?'PRAGMA index_list(ai_execution_ledger)':'SHOW INDEX FROM ai_execution_ledger')->fetchAll(PDO::FETCH_ASSOC);
@@ -183,6 +198,13 @@ function vp3_ai_service_usage_begin_v1(PDO $pdo,array $user,string $service,stri
             $service,mb_strimwidth(trim((string)($options['stage']??$service)),0,80,''),$credential,$attemptKey,$jobKey,
             $background?1:0,$inputEstimate+$maxOutput,$reservationId?:null,gmdate('Y-m-d H:i:s',$now)]);
         $id=(int)$pdo->lastInsertId();
+        if (is_string($options['specialist_key'] ?? null) && preg_match('/\A[a-z][a-z0-9-]{0,39}\z/D', $options['specialist_key'])
+            && is_string($options['specialist_soul_revision'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $options['specialist_soul_revision'])
+            && is_int($options['specialist_soul_version'] ?? null) && $options['specialist_soul_version'] >= 0
+            && vp3_ai_service_usage_specialist_ready_v1($pdo)) {
+            $pdo->prepare('UPDATE ai_execution_ledger SET specialist_key=?,specialist_soul_revision=?,specialist_soul_version=? WHERE id=?')
+                ->execute([$options['specialist_key'],$options['specialist_soul_revision'],$options['specialist_soul_version'],$id]);
+        }
         $pdo->commit();
         return ['metered'=>true,'id'=>$id,'max_output_tokens'=>$maxOutput,'request_key'=>$requestKey,
             'attempt_key'=>$attemptKey,'user'=>$user,'billing_scope'=>$billingScope];

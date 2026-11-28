@@ -147,6 +147,18 @@ function agent_workflow_public_json_v1400(string $json,bool $storeInitiativeDraf
                 &&count(array_unique($value))===count($value))$safe[$key]=$value;
             continue;
         }
+        if($key==='specialist_receipt'){
+            // A bounded identity receipt is safe to retain; the private Soul
+            // document and arbitrary nested provider data never enter history.
+            require_once __DIR__.'/agent-specialist-catalog-v1.php';
+            if(is_array($value)&&count($value)===3
+                &&is_string($value['specialist_key']??null)&&isset(vp3_specialist_catalog_v1()[$value['specialist_key']])
+                &&is_string($value['specialist_soul_revision']??null)&&preg_match('/\A[a-f0-9]{64}\z/D',$value['specialist_soul_revision'])
+                &&is_int($value['specialist_soul_version']??null)&&$value['specialist_soul_version']>=0){
+                $safe[$key]=array_intersect_key($value,array_flip(['specialist_key','specialist_soul_revision','specialist_soul_version']));
+            }
+            continue;
+        }
         if(is_scalar($value)||$value===null)$safe[$key]=agent_workflow_text_v1400($value??'',$key==='mission_output'?16000:500);
     }
     return $safe;
@@ -416,6 +428,7 @@ function agent_workflow_execution_target_v1400(array $priority): string
 
 function agent_workflow_create_from_priority_v1400(PDO $pdo,array $user,array $priority,?int $agentId=null): array
 {
+    require_once __DIR__.'/agent-specialist-native-v1.php';
     if(!agent_workflow_schema_ready_v1400($pdo))throw new RuntimeException('Agent Workflows are not ready. An administrator needs to run the database upgrade.');
     $ownerUserId=(int)($user['id']??0);if($ownerUserId<1)throw new RuntimeException('A signed-in account is required.');
     $key=agent_workflow_text_v1400($priority['key']??'',190);$hash=agent_workflow_text_v1400($priority['suggestion_hash']??$priority['hash']??'',40);$title=agent_workflow_text_v1400($priority['title']??'',190);
@@ -435,6 +448,9 @@ function agent_workflow_create_from_priority_v1400(PDO $pdo,array $user,array $p
         $steps=array_values(array_filter((array)($plan['steps']??[]),'is_array'));if(!$steps)$steps=[['id'=>'execute','kind'=>'execute','label'=>'Execute next action','instruction'=>$goal,'requires_approval'=>$requiresApproval]];
         $insert=$pdo->prepare('INSERT INTO agent_workflow_actions (run_id,owner_user_id,sequence_no,action_key,action_type,label,summary,status,requires_approval,execution_target,capability_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
         foreach($steps as $index=>$step){$stepRequires=!empty($step['requires_approval']);$kind=agent_workflow_text_v1400($step['kind']??'execute',40);$stepTarget=$kind==='execute'?$target:'cloud';$stepCapability=$kind==='execute'?$capability:'';$insert->execute([$runId,$ownerUserId,$index+1,agent_workflow_text_v1400($step['id']??('step-'.($index+1)),120),$kind,agent_workflow_text_v1400($step['label']??'Workflow action',190),agent_workflow_text_v1400($step['instruction']??'',1500),$stepRequires?'approval_pending':'queued',$stepRequires?1:0,$stepTarget,$stepCapability]);}
+        if (($specialistId=vp3_specialist_native_capability_v1($capability))!==null) {
+            vp3_specialist_native_job_v1($pdo,$user,$specialistId,true,'distributed',(string)$runId,true);
+        }
         $final=$requiresApproval?'approval_pending':'approved';$pdo->prepare('UPDATE agent_workflow_runs SET status=?,approval_status=? WHERE id=? AND owner_user_id=?')->execute([$final,$requiresApproval?'pending':'not_required',$runId,$ownerUserId]);
         agent_workflow_event_v1400($pdo,$ownerUserId,$runId,$requiresApproval?'approval_requested':'approval_not_required','planning',$final,'system',$requiresApproval?'Workflow is waiting for explicit approval.':'Workflow plan is ready; no approval is required.',['risk_level'=>$riskLevel]);$pdo->commit();
         $row=agent_workflow_row_v1400($pdo,$ownerUserId,$runId);if(!$row)throw new RuntimeException('Workflow could not be loaded.');return agent_workflow_public_run_v1400($pdo,$row,true);

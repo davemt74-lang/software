@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+
 require_once __DIR__.'/agent-worker-cloud-v1910.php';
 require_once __DIR__.'/agent-event-infrastructure-v1920.php';
 require_once __DIR__.'/agent-chat-boundary-v380.php';
@@ -162,6 +164,7 @@ function vp3_coding_canvas_queue_v1(
     ?string $canvasId = null, ?int $revision = null, ?string $diagnostic = null, ?array $initiativeOrigin = null,
     ?array $commands = null, ?int $retryOf = null, ?array $editContext = null
 ): array {
+    $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,'coding');
     if (!agent_job_engine_schema_ready_v1900($pdo) || !agent_job_control_ready_v1900($pdo)
         || !vp3_ai_service_usage_ready_v1($pdo)||!vp3_coding_canvas_response_ready_v1($pdo)||!vp3_coding_canvas_checks_ready_v1($pdo)) {
         throw new RuntimeException('Coding Agent requires Database Upgrade.', 503);
@@ -266,6 +269,7 @@ function vp3_coding_canvas_queue_v1(
             'prompt' => $prompt,
             'diagnostic' => $diagnostic,
             'model' => $model,
+            '_specialist_management' => vp3_specialist_runtime_stamp_v1($specialistState),
         ];
         if ($initiativeOrigin !== null) $goal['initiative_origin'] = $initiativeOrigin;
         if ($retryOf !== null) $goal['retry_of'] = $retryOf;
@@ -309,6 +313,7 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
         $agentId = (int)$run['agent_id'];
         $cid = (int)$goal['conversation_id'];
         $user = vp3_coding_canvas_scope_v1($pdo, $user, $agentId, $cid);
+        $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$user,'coding',false,$goal['_specialist_management']??null,true);
         vp3_coding_canvas_authority_v1($pdo, $user, $agentId, true);
         $user = vp3_coding_canvas_sources_current_v1($pdo, $user, $agentId, $goal, $runId);
         if (!subscription_has_entitlement($user, 'main_ai.access')) {
@@ -328,10 +333,12 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
         }
         $commands = vp3_coding_canvas_command_list_v1($goal['commands'] ?? $source['revision']['commands'] ?? []);
         $attribution = ['agent_id'=>$agentId,'conversation_id'=>$cid];
+        if($specialistRuntime->receipt())$attribution['_specialist_runtime']=$specialistRuntime;
         if($source!==null)$attribution['workflow_checks']=$source['revision']['workflow_checks'];
         require_once __DIR__.'/coding-canvas-response-v1.php';
         $lastHeartbeat=microtime(true);
-        $attribution['before_dispatch']=static function()use($pdo,$user,$claim,$agentId,$cid,$goal,$runId,$source):bool{
+        $attribution['before_dispatch']=static function()use($pdo,$user,$claim,$agentId,$cid,$goal,$runId,$source,$specialistRuntime):bool{
+            $specialistRuntime->assertCurrent();
             if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim))return false;
             $live=vp3_coding_canvas_scope_v1($pdo,$user,$agentId,$cid);
             vp3_coding_canvas_authority_v1($pdo,$live,$agentId,true);
@@ -365,6 +372,7 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
         $user = vp3_coding_canvas_sources_current_v1($pdo, $user, $agentId, $goal, $runId);
         $pdo->beginTransaction();
         vp3_ai_service_usage_lock_owner_v1($pdo, (int)$user['id']);
+        $specialistRuntime->assertCurrent();
         if (!agent_worker_cloud_active_row_v1910($pdo, $user, $claim, true)) {
             $pdo->rollBack();
             return ['ok' => false, 'reason' => 'coding_lease_unavailable'];
@@ -379,6 +387,7 @@ function vp3_coding_canvas_execute_v1(PDO $pdo, array $user, array $claim, ?call
         );
         $result = [
             'canvas_id' => $canvasId, 'canvas_revision' => $saved['revision']['id'],
+            'specialist_receipt' => $specialistRuntime->receipt(),
         ];
         if ($run['capability_key'] === 'coding.build' || isset($goal['initiative_origin']['target'])) {
             $messageId = vp3_coding_canvas_chat_save_v1($pdo,$user,$agentId,$cid,$runId);

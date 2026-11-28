@@ -289,6 +289,7 @@ function agent_email_preferences_prepare_v1(PDO $pdo,array $user,array $principa
 {
     agent_email_preferences_outside_v1($pdo);agent_email_preferences_live_v1($current);
     if (!agent_email_preferences_ready_v1($pdo)) throw new DomainException('Run Database Upgrade before remembering email preferences.',503);
+    $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$user,'gmail');
     $draftId=agent_email_preferences_input_id_v1($input,'draft_id');
     $captureId=agent_email_preferences_input_id_v1($input,'capture_id');
     $editRevision=agent_email_preferences_input_id_v1($input,'edit_revision',64);
@@ -313,6 +314,8 @@ function agent_email_preferences_prepare_v1(PDO $pdo,array $user,array $principa
     }
     $dispatched=false;$reason=null;$result=null;
     try {
+        $capturedSoul=$specialistRuntime->soulProfile();
+        if($capturedSoul&&$capturedSoul['revision']!==$scope['soul']['revision'])throw new DomainException('The Email Soul changed before preparation.',409);
         $before=json_decode(ai_decrypt_secret($scope['capture']['generated_enc']),true,8,JSON_THROW_ON_ERROR);
         if (!is_array($before) || !is_string($before['subject']??null) || !is_string($before['body']??null)
             || !hash_equals($scope['capture']['generated_hash'],agent_email_preferences_text_hash_v1($before))) {
@@ -322,7 +325,8 @@ function agent_email_preferences_prepare_v1(PDO $pdo,array $user,array $principa
             'generated_text'=>['subject'=>$before['subject'],'body'=>$before['body']],
             'owner_edited_text'=>['subject'=>$scope['payload']['subject'],'body'=>$scope['payload']['body']]],
             JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        $beforeDispatch=static function()use($pdo,$user,$principal,$conversation,$draftId,$proposal,$current,&$dispatched):void{
+        $beforeDispatch=static function()use($pdo,$user,$principal,$conversation,$draftId,$proposal,$current,$specialistRuntime,&$dispatched):void{
+            $specialistRuntime->assertCurrent();
             if ($dispatched) throw new DomainException('This writing-preference preparation was already dispatched.',409);
             agent_email_preferences_live_v1($current);
             agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$conversation,$draftId,$proposal):void{
@@ -337,15 +341,18 @@ function agent_email_preferences_prepare_v1(PDO $pdo,array $user,array $principa
                     revision=revision+1,updated_epoch=? WHERE id=? AND state='preparing' AND attempt_key=?")
                     ->execute([time(),time(),$row['id'],$row['attempt_key']]);
             });
+            $specialistRuntime->assertCurrent();
             $dispatched=true;
         };
         $protocol='vp3.email-preference-suggestion.v1';
         $job=['background'=>false,'email_preference_suggestion'=>true,'conversation_id'=>$conversation,
             'job_key'=>'email-preference:'.$proposal['id']];
+        if($specialistRuntime->receipt())$job['_specialist_runtime']=$specialistRuntime;
         if ($inference===null) {
             require_once __DIR__.'/agent-initiative-model-v1.php';
             $answer=vp3_initiative_infer_v1($pdo,$scope['user'],(int)$scope['draft']['agent_id'],$prompt,$protocol,true,$beforeDispatch,$job);
         } else $answer=$inference($prompt,$protocol,$beforeDispatch,$job,true);
+        $specialistRuntime->assertCurrent();
         if (!$dispatched) throw new DomainException('The writing-preference dispatch was not authorized.',409);
         try {$value=vp3_tool_json_object_v1($answer,['category','preference'],10000);}
         catch (Throwable) {$value=[];$reason='invalid_response';}
@@ -359,7 +366,8 @@ function agent_email_preferences_prepare_v1(PDO $pdo,array $user,array $principa
             if ($reason===null) $result=['category'=>$value['category'],'preference'=>$preference];
         }
         agent_email_preferences_live_v1($current);
-        agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$conversation,$draftId,$proposal,$result,&$reason):void{
+        agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$conversation,$draftId,$proposal,$result,$specialistRuntime,&$reason):void{
+            $specialistRuntime->assertCurrent();
             $live=agent_email_preferences_scope_v1($pdo,$user,$principal,$conversation,$draftId,true);
             $row=agent_email_preferences_proposal_row_v1($pdo,(int)$user['id'],$proposal['id'],true);
             if ($row===null || $row['state']!=='dispatched' || !hash_equals($row['attempt_key'],$proposal['attempt_key'])) return;

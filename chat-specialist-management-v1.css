@@ -1,0 +1,46 @@
+/* Specialist management shares the Chat Settings dialog's single scroll surface. */
+.sm1-panel{padding:16px 18px 20px;color:#17233a;font-size:.85rem;overflow-wrap:anywhere}
+.sm1-panel *{box-sizing:border-box}
+.sm1-panel [hidden]{display:none!important}
+.sm1-panel button,.sm1-panel input,.sm1-panel select,.sm1-panel textarea{font:inherit}
+.sm1-panel button{min-height:40px;padding:8px 11px;border:1px solid #d2d9e2;border-radius:7px;background:#fff;color:#17233a;cursor:pointer}
+.sm1-panel button:focus-visible,.sm1-panel input:focus-visible,.sm1-panel select:focus-visible,.sm1-panel textarea:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.sm1-panel button:disabled,.sm1-panel input:disabled,.sm1-panel select:disabled,.sm1-panel textarea:disabled{opacity:.55;cursor:not-allowed}
+.sm1-panel .sm1-primary{background:#17233a;border-color:#17233a;color:#fff}
+.sm1-plan{display:grid;gap:4px;padding:12px 14px;border-radius:9px;background:#f3f5f7}
+.sm1-plan span,.sm1-plan small{color:#586477;font-size:.8rem}
+.sm1-notice{min-height:20px;margin:9px 0;color:#586477;font-size:.8rem}
+.sm1-notice.is-error{color:#a93220}
+.sm1-retry{margin-bottom:12px}
+.sm1-group h3{margin:18px 0 5px;font-size:.87rem;font-weight:700;color:#38445a}
+.sm1-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px;align-items:center;border-bottom:1px solid #e5e9ef}
+.sm1-row:last-child{border-bottom:0}
+.sm1-panel .sm1-row-open{display:grid;gap:3px;min-width:0;min-height:66px;text-align:left;border:0;background:transparent;padding:11px 0;border-radius:3px;overflow-wrap:anywhere}
+.sm1-row-open strong{font-size:.87rem;font-weight:650}
+.sm1-type,.sm1-row-status,.sm1-detail-status{font-size:.78rem;color:#586477}
+.sm1-toggle{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;cursor:pointer}
+.sm1-toggle input{appearance:none;position:relative;width:38px;height:22px;flex:none;margin:0;border:1px solid #cbd5e1;border-radius:999px;background:#e5e7eb;cursor:pointer}
+.sm1-toggle input:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff}
+.sm1-toggle input:checked{background:#17233a;border-color:#17233a}
+.sm1-toggle input:checked:after{transform:translateX(16px)}
+.sm1-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.sm1-detail h3{margin:14px 0 4px;font-size:1rem}
+.sm1-detail>.sm1-type,.sm1-detail>.sm1-detail-status{margin:4px 0}
+.sm1-panel .sm1-back{padding:5px 0;border:0;background:transparent;min-height:36px;text-align:left;color:#475569}
+.sm1-preferences{display:grid;gap:12px;margin-top:17px}
+.sm1-field{display:grid;gap:6px;font-weight:600;font-size:.82rem;min-width:0}
+.sm1-field input,.sm1-field select,.sm1-field textarea{display:block;min-width:0;width:100%;min-height:42px;padding:9px 10px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#17233a;font-weight:400}
+.sm1-field textarea{resize:none;overflow:hidden;line-height:1.55;min-height:140px}
+.sm1-help{color:#586477;font-size:.77rem;line-height:1.5;margin:3px 0}
+.sm1-preferences>button{justify-self:start}
+.sm1-soul-section{display:grid;gap:12px;margin-top:22px;padding-top:18px;border-top:1px solid #e0e5eb}
+.sm1-soul-section h4{margin:0;font-size:.9rem}
+.sm1-actions{display:flex;gap:8px;flex-wrap:wrap}
+.sm1-conflict{display:grid;gap:8px;padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:7px;font-size:.78rem}
+.sm1-conflict p{margin:0}
+.sm1-conflict button{justify-self:start}
+.sm1-history,.sm1-soul-review{margin-top:8px}
+.sm1-history summary,.sm1-soul-review summary{padding:9px 0;min-height:40px;cursor:pointer;font-weight:600}
+.sm1-history>button{margin:10px 8px 8px 0}
+.sm1-soul-review pre,.sm1-history-preview{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.55;padding:12px;background:#f3f5f7;border-radius:7px}
+@media(max-width:520px){.sm1-panel{padding:14px}.sm1-panel button{min-height:44px}.sm1-field input,.sm1-field select,.sm1-field textarea{font-size:16px}.sm1-actions button{flex:1 1 150px}}

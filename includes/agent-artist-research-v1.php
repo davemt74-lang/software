@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+
 require_once __DIR__.'/cloud-mission-web-v1.php';
 require_once __DIR__.'/agent-initiative-model-v1.php';
 require_once __DIR__.'/agent-tool-receipts-v1.php';
@@ -97,6 +99,8 @@ function vp3_public_research_brief_valid_v1(mixed $brief,array $result,?array $p
 /** Bounded public retrieval. Callers provide an exact live owner/Agent/Chat authorization check. */
 function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array $plan,callable $authority,?array $transport=null): array
 {
+    $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$user,'research');
+    $authority=vp3_specialist_runtime_before_dispatch_v1(['_specialist_runtime'=>$specialistRuntime],$authority);
     if(!vp3_public_research_plan_valid_v1($plan)||$plan['mode']!=='direct')throw new InvalidArgumentException('Use a public research subject.');
     if($pdo->inTransaction())throw new RuntimeException('Public research cannot hold a database transaction.',503);
     $general=array_key_exists('topic',$plan);
@@ -171,7 +175,7 @@ function vp3_public_research_collect_v1(PDO $pdo,array $user,int $agentId,array 
         try{
             $authority();
             $raw=isset($transport['model'])?($transport['model'])($prompt,$protocol):vp3_ai_with_budget_v1(10,
-                static fn()=>vp3_initiative_infer_v1($pdo,$user,$agentId,$prompt,$protocol,false,$authority));
+                static fn()=>vp3_initiative_infer_v1($pdo,$user,$agentId,$prompt,$protocol,false,$authority,['_specialist_runtime'=>$specialistRuntime]));
             $output=vp3_tool_json_object_v1($raw,['findings'],12000);
             if(is_array($output['findings']??null)&&array_is_list($output['findings'])){
                 foreach(array_slice($output['findings'],0,4) as $finding){

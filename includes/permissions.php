@@ -24,7 +24,14 @@ function role_label(string $role): string
     return user_roles()[$role] ?? ucfirst($role);
 }
 
-function user_account_types_for_user_id(int $userId, string $fallbackRole = ''): array
+/** Explicit dispatch checks may need current rows inside an existing snapshot. */
+function permission_current_read_suffix_v1(?PDO $pdo, bool $currentRead = false): string
+{
+    return $currentRead && $pdo && $pdo->inTransaction()
+        && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' LOCK IN SHARE MODE' : '';
+}
+
+function user_account_types_for_user_id(int $userId, string $fallbackRole = '', bool $currentRead = false): array
 {
     $roles = [];
     $pdo = db();
@@ -32,7 +39,7 @@ function user_account_types_for_user_id(int $userId, string $fallbackRole = ''):
         // A copied principal cannot retain a demoted role or disabled account.
         if (!$pdo) return [];
         try {
-            $identity = $pdo->prepare('SELECT role,is_active FROM users WHERE id=? LIMIT 1');
+            $identity = $pdo->prepare('SELECT role,is_active FROM users WHERE id=? LIMIT 1'.permission_current_read_suffix_v1($pdo,$currentRead));
             $identity->execute([$userId]);
             $live = $identity->fetch();
             if (!$live || (int)($live['is_active'] ?? 0) !== 1) return [];
@@ -57,7 +64,7 @@ function user_account_types_for_user_id(int $userId, string $fallbackRole = ''):
                  FROM user_account_types
                  WHERE user_id=?
                    AND (role=? OR assigned_explicitly_at IS NOT NULL)
-                 ORDER BY role ASC'
+                 ORDER BY role ASC'.permission_current_read_suffix_v1($pdo,$currentRead)
             );
             $stmt->execute([$userId, $fallbackRole]);
             foreach ($stmt->fetchAll() as $row) {
@@ -74,7 +81,7 @@ function user_account_types_for_user_id(int $userId, string $fallbackRole = ''):
     return array_values(array_unique($roles));
 }
 
-function user_roles_for_user(?array $user = null): array
+function user_roles_for_user(?array $user = null, bool $currentRead = false): array
 {
     $user ??= current_user();
     if (!$user) {
@@ -85,16 +92,16 @@ function user_roles_for_user(?array $user = null): array
     if (!empty($user['id'])) {
         // Persisted identity is authoritative. Never trust a roles array copied
         // into a session, notification payload, or other long-lived structure.
-        return user_account_types_for_user_id((int)$user['id'], $primaryRole);
+        return user_account_types_for_user_id((int)$user['id'], $primaryRole, $currentRead);
     }
 
     $roles = valid_role($primaryRole) ? [$primaryRole] : [];
     return array_values(array_unique($roles));
 }
 
-function user_has_role(string $role, ?array $user = null): bool
+function user_has_role(string $role, ?array $user = null, bool $currentRead = false): bool
 {
-    return valid_role($role) && in_array($role, user_roles_for_user($user), true);
+    return valid_role($role) && in_array($role, user_roles_for_user($user, $currentRead), true);
 }
 
 function user_role_labels(?array $user = null): array
@@ -1377,7 +1384,7 @@ function seed_permission_catalog(): void
 
 }
 
-function role_has_permission(string $role, string $permission): bool
+function role_has_permission(string $role, string $permission, bool $currentRead = false): bool
 {
     if ($role === 'admin') {
         return true;
@@ -1392,7 +1399,7 @@ function role_has_permission(string $role, string $permission): bool
         if (!permissions_schema_ready()) return false;
         try {
             $stmt = $pdo->prepare(
-                'SELECT 1 FROM role_permissions WHERE role = ? AND permission_key = ? LIMIT 1'
+                'SELECT 1 FROM role_permissions WHERE role = ? AND permission_key = ? LIMIT 1'.permission_current_read_suffix_v1($pdo,$currentRead)
             );
             $stmt->execute([$role, $permission]);
             return (bool)$stmt->fetchColumn();
@@ -1405,15 +1412,15 @@ function role_has_permission(string $role, string $permission): bool
     return in_array($permission, default_role_permissions()[$role] ?? [], true);
 }
 
-function has_permission(string $permission, ?array $user = null): bool
+function has_permission(string $permission, ?array $user = null, bool $currentRead = false): bool
 {
     $user ??= current_user();
     if (!$user) {
         return false;
     }
 
-    foreach (user_roles_for_user($user) as $role) {
-        if (role_has_permission($role, $permission)) {
+    foreach (user_roles_for_user($user, $currentRead) as $role) {
+        if (role_has_permission($role, $permission, $currentRead)) {
             return true;
         }
     }

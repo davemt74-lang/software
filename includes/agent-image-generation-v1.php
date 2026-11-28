@@ -4,6 +4,17 @@ require_once __DIR__.'/agent-image-provider-v1.php';
 require_once __DIR__.'/ai-service-policy-v1.php';
 require_once __DIR__.'/ai-service-usage-v1.php';
 require_once __DIR__.'/user-llm-v1.php';
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+
+/** Native product image tools keep their own grants; specialist work has its owning specialist. */
+function vp3_image_specialist_v1(array $config): ?string
+{
+    return match($config['mode']??''){
+        'workspace','profile_owner_reference','canvas_app','canvas_icon'=>null,
+        'marketing_scene','marketing_reference'=>'marketing',
+        default=>'image-generator',
+    };
+}
 
 /** A rejected new request points to existing owner work, never to an accepted generation. */
 final class Vp3ImageActiveRequestExceptionV1 extends RuntimeException
@@ -231,6 +242,7 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
         'service_usage_unavailable'=>'Image-generation usage tracking is unavailable.',
         'provider_usage_unconfirmed'=>'OpenAI did not return verifiable usage. The request was not automatically retried.',
         'quota_preflight_failed'=>'The AI quota check did not complete. No image request was sent to OpenAI.',
+        'specialist_unavailable'=>'The specialist settings changed, so this image assignment stopped. Enable the specialist and start a fresh request to continue.',
         'image_storage_unavailable'=>'The generated image could not be saved in private storage. The request was not automatically retried.',
         'image_source_changed'=>'The selected screen capture changed or was removed. No edited image was saved.',
         'image_reference_changed'=>'The attached base image changed or was removed. No edited images were saved.',
@@ -343,6 +355,12 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
             $config['funding_source']=$route['funding'];
         }
         $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
+        $specialist=vp3_image_specialist_v1($config);
+        if($specialist!==null){
+            $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,$specialist,false,$old?($saved['_specialist_management']??null):null,$old!==false);
+            if(!$old)$config['_specialist_management']=vp3_specialist_runtime_stamp_v1($specialistState);
+            elseif(isset($saved['_specialist_management']))$config['_specialist_management']=$saved['_specialist_management'];
+        }
         $icon=($config['mode']??null)==='canvas_icon';
         $canvasApp=($config['mode']??null)==='canvas_app';
         $hash=hash('sha256',json_encode([$cid,$aid,$config],JSON_THROW_ON_ERROR));
@@ -390,6 +408,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
     try{
         $user=vp3_image_authority_v1($pdo,$user,$row);if(!subscription_has_entitlement($user,'main_ai.access'))throw new RuntimeException('subscription_required');
         $config=json_decode($row['config_json'],true,16,JSON_THROW_ON_ERROR);
+        $specialist=vp3_image_specialist_v1($config);
+        $specialistRuntime=$specialist!==null?Vp3SpecialistRuntimeV1::begin($pdo,$user,$specialist,false,$config['_specialist_management']??null,true):null;
+        $providerConfig=$config;
+        if($specialistRuntime!==null)$providerConfig['prompt'].=$specialistRuntime->instructions();
         $count=vp3_image_count_v1($config);$maxOutput=16000*$count;
         if(!table_exists('agent_image_generation_assets_v1'))vp3_image_schema_v1($pdo);
         $ownerProfileReference=($config['mode']??null)==='profile_owner_reference';
@@ -425,14 +447,14 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             }
             $resolveSource($pdo,$user,$row,$config);
         }
-        $inputTokens=max(1,(int)ceil(mb_strlen($config['prompt'])/3.5))+($edit&&($config['mode']??'')!=='marketing_scene'?4096:0);
+        $inputTokens=max(1,(int)ceil(mb_strlen($providerConfig['prompt'])/3.5))+($edit&&($config['mode']??'')!=='marketing_scene'?4096:0);
         try{
             $ticket=vp3_ai_service_usage_begin_v1($pdo,$user,'image_generation',$target['provider'],$target['model'],$funding,$inputTokens,$maxOutput,[
                 'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'run_id'=>(int)$row['run_id'],
                 'stage'=>$edit&&($config['mode']??'')!=='marketing_scene'?'edit':'generate','attempt_key'=>'image:'.$row['generation_id'],
                 'job_tokens'=>$policy['job_tokens'],'daily_tokens'=>$policy['daily_tokens'],'monthly_tokens'=>$policy['monthly_tokens'],
                 'billing_scope'=>'image_generation','required'=>$policy['configured']||$funding==='own_key',
-            ]);
+            ]+($specialistRuntime?->receipt()??[]));
         }catch(RuntimeException $e){
             throw new RuntimeException(match($e->getCode()){402=>'service_budget_exceeded',403=>'service_policy_denied',409=>'provider_outcome_unconfirmed',503=>'service_usage_unavailable',default=>'quota_preflight_failed'},0,$e);
         }
@@ -448,6 +470,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         // Commit the dispatch marker while account funding and credentials are stable.
         $pdo->beginTransaction();
         vp3_ai_service_usage_lock_owner_v1($pdo,(int)$user['id']);
+        if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         if($edit){
             vp3_image_run_v1($pdo,$user,$row,true);
             if(!$ownerProfileReference)vp3_image_lock_conversation_v1($pdo,(int)$user['id'],(int)$row['conversation_id'],(int)$row['agent_id']);
@@ -461,10 +484,12 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $q=$pdo->prepare("UPDATE agent_image_generations_v1 SET provider_started_at=? WHERE generation_id=? AND owner_user_id=? AND provider_started_at=''");$q->execute([gmdate('Y-m-d H:i:s'),$row['generation_id'],(int)$user['id']]);if($q->rowCount()!==1)throw new RuntimeException('provider_outcome_unconfirmed');
         $pdo->commit();
         $sent=true;$startedAt=microtime(true);
-        $output=vp3_image_provider_v1($config,$user,$transport,vp3_image_take_source_v1($sourceImage),$route['api_key'],static function(array $usage)use(&$reportedUsage):void{$reportedUsage=$usage;});
+        if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
+        $output=vp3_image_provider_v1($providerConfig,$user,$transport,vp3_image_take_source_v1($sourceImage),$route['api_key'],static function(array $usage)use(&$reportedUsage):void{$reportedUsage=$usage;});
         $confirmedImages=count($output['images']);
         // Record actual paid usage even if the owner cancels while the provider runs.
         $settleUsage('completed');
+        if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         $user=vp3_image_authority_v1($pdo,$user,$row);if(!agent_worker_cloud_active_row_v1910($pdo,$user,$claim))throw new RuntimeException('execution_cancelled');
         if($canvasApp)vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
         if($edit)$resolveSource($pdo,$user,$row,$config);
@@ -506,7 +531,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,$count===1?'Requested image saved in the private media library.':'Requested images saved in the private media library.',
-            ['asset_id'=>$assets[0],'image_asset_ids'=>$assets,'image_count'=>$count,'generation_id'=>$row['generation_id'],'effect_state'=>'image_saved'],'',false);$pdo->commit();$committed=true;
+            ['asset_id'=>$assets[0],'image_asset_ids'=>$assets,'image_count'=>$count,'generation_id'=>$row['generation_id'],'effect_state'=>'image_saved']
+                +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[]),'',false);$pdo->commit();$committed=true;
         if($icon)return ['ok'=>true,'reason'=>'completed','receipt'=>$receipt];
         if($marketing){
             try{
@@ -525,11 +551,12 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         return ['ok'=>true,'reason'=>'completed','receipt'=>$receipt];
     }catch(Throwable $e){
         if($pdo->inTransaction())$pdo->rollBack();
+        if($e instanceof Vp3SpecialistUnavailableV1)$e=new RuntimeException('specialist_unavailable',403,$e);
         $code=in_array($e->getMessage(),[
             'provider_access_denied','provider_rate_limited','provider_request_rejected','provider_outcome_unconfirmed',
             'provider_image_unconfirmed','provider_usage_unconfirmed','image_too_large','image_storage_unavailable',
             'subscription_required','provider_unavailable','provider_route_changed','service_policy_denied','service_budget_exceeded',
-            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
+            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','specialist_unavailable','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
         ],true)?$e->getMessage():($sent?'provider_outcome_unconfirmed':'quota_preflight_failed');
         if($edit&&$e instanceof DomainException)$code=$e->getCode()===503?'provider_unavailable':($marketing?'marketing_source_changed':($reference?'image_reference_changed':'image_source_changed'));
         $providerRejected=in_array($code,['provider_access_denied','provider_rate_limited','provider_request_rejected'],true);

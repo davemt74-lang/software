@@ -425,7 +425,23 @@ function agent_worker_runtime_execute_homeserver_once_v1910(PDO $pdo,array $user
     }
 
     $message=agent_worker_runtime_homeserver_instruction_v1910($claim);
-    $remote=agent_worker_runtime_homeserver_relay_v1910($relayToken,$homeToken,(string)$transport['operation'],['message'=>$message,'conversation_id'=>null]);
+    $specialist=null;
+    try {
+        // Resolve the role from the durable owner-bound run, never a caller's claim JSON.
+        $roleQuery=$pdo->prepare('SELECT capability_key FROM agent_workflow_runs WHERE id=? AND owner_user_id=?');
+        $roleQuery->execute([(int)$claim['run_id'],$uid]); $runCapability=$roleQuery->fetchColumn();
+        if ($runCapability===false) throw new RuntimeException('The workflow assignment is unavailable.');
+        if (($specialistId=vp3_specialist_native_capability_v1((string)$runCapability))!==null) {
+            $specialist=vp3_specialist_native_job_v1($pdo,$user,$specialistId,true,'distributed',(string)$claim['run_id']);
+            $message.=$specialist->instructions();
+            $specialist->assertCurrent();
+        }
+        $remote=agent_worker_runtime_homeserver_relay_v1910($relayToken,$homeToken,(string)$transport['operation'],['message'=>$message,'conversation_id'=>null]);
+        $specialist?->assertCurrent();
+    } catch (Vp3SpecialistUnavailableV1 $denied) {
+        $receipt=agent_worker_runtime_homeserver_failure_v1910($pdo,$user,$claim,'specialist_unavailable',false,'Specialist settings changed during this HomeServer assignment.');
+        return ['ok'=>false,'reason'=>'specialist_unavailable','receipt'=>$receipt,'build'=>VP3_AGENT_WORKER_RUNTIME_V1910];
+    }
     if(empty($remote['ok'])){
         $errorClass=(string)($remote['error_class']??'homeserver_execution_failed');
         $retryable=!empty($remote['retryable']);
@@ -434,6 +450,7 @@ function agent_worker_runtime_execute_homeserver_once_v1910(PDO $pdo,array $user
     }
 
     $safe=agent_worker_runtime_homeserver_safe_result_v1910((array)$remote['payload']);
+    if ($specialist!==null) $safe+=$specialist->receipt();
     $pending=(int)$safe['local_action_request_count'];
     $summary=$pending>0
         ?'HomeServer accepted the durable action and created '.$pending.' local approval request'.($pending===1?'':'s').'.'

@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
+
 require_once __DIR__.'/agent-tool-json-v1.php';
 require_once __DIR__.'/coding-canvas-commands-v1.php';
 
@@ -295,6 +298,8 @@ function vp3_initiative_canvas_prepare_v1(PDO $pdo, array $user, array $binding,
         throw new RuntimeException('The Canvas preparation changed.', 409);
     }
     $authorized = vp3_initiative_canvas_authorize_v1($pdo, $user, $parent, false);
+    $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$authorized['user'],'coding',
+        vp3_initiative_specialist_background_v1($parent['goal']),$parent['goal']['_specialist_management']??null,true);
     $primary = $parent['goal']['primary'];
     $source = $authorized['evidence'][$primary];
     $fingerprint = hash('sha256', json_encode(['canvas',(int)$user['id'],(int)($binding['agent_id'] ?? 0),$primary,$source['revision']], JSON_THROW_ON_ERROR));
@@ -352,7 +357,8 @@ function vp3_initiative_canvas_prepare_v1(PDO $pdo, array $user, array $binding,
             $request['rules'] .= ' Return commands ["app-data"] when the proposed app needs to save its own records; otherwise omit commands.';
         }
         $infer ??= static fn(string $prompt,string $protocol): string => vp3_initiative_model_v1($pdo, $authorized['user'], $prompt,
-            $protocol, (int)($binding['agent_id'] ?? 0), false, null, ['background'=>true,'run_id'=>$runId]);
+            $protocol, (int)($binding['agent_id'] ?? 0), false, null, ['background'=>true,'run_id'=>$runId,'_specialist_runtime'=>$specialistRuntime]);
+        $specialistRuntime->assertCurrent();
         $answer = vp3_tool_json_object_v1($infer(json_encode($request, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
             'vp3.initiative-canvas.v1'), ['title','prompt','draft','commands'], 24000);
         if (!is_string($answer['title'] ?? null) || !is_string($answer['prompt'] ?? null)

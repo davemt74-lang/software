@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+
 require_once __DIR__.'/agent-image-generation-v1.php';
 require_once __DIR__.'/agent-activity-scope-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
@@ -198,6 +200,7 @@ function vp3_image_studio_latest_v1(PDO $pdo,array $scope,array $context): ?arra
 function vp3_image_studio_brainstorm_v1(PDO $pdo,array $scope,string $request,string $expectedRevision,string $brief,
     ?callable $infer=null,?callable $readReports=null): array
 {
+    $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$scope['user'],'image-generator');
     $brief=preg_replace('/[\r\n\t]+/u',' ',$brief)??$brief;
     if(!preg_match('/\A[a-f0-9]{32}\z/D',$request)||!preg_match('/\A[a-f0-9]{64}\z/D',$expectedRevision)
         ||mb_strlen($brief)>500||vp3_image_studio_plain_v1($brief,500)!==$brief){
@@ -227,7 +230,8 @@ function vp3_image_studio_brainstorm_v1(PDO $pdo,array $scope,string $request,st
             VALUES(?,?,?,?,?,?,'pending',?,?)")->execute([$request,(int)$scope['user']['id'],$scope['agent_id'],$scope['conversation_id'],$expectedRevision,$hash,$brief,(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d H:i:s.u')]);
         $pdo->commit();
     }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
-    $current=static function()use($pdo,$scope,$context,$readReports,$request,$hash):void{
+    $current=static function()use($pdo,$scope,$context,$readReports,$request,$hash,$specialistRuntime):void{
+        $specialistRuntime->assertCurrent();
         vp3_agent_activity_scope_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id']);
         $row=vp3_image_studio_brainstorm_row_v1($pdo,$scope,$request);
         if(!$row||!in_array($row['state'],['pending','ready'],true)||!hash_equals($row['request_hash'],$hash)){
@@ -243,7 +247,7 @@ function vp3_image_studio_brainstorm_v1(PDO $pdo,array $scope,string $request,st
         $prompt=json_encode($input,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $answer=$infer?$infer($prompt,VP3_IMAGE_STUDIO_PROTOCOL_V1,$current)
             :vp3_initiative_infer_v1($pdo,$scope['user'],$scope['agent_id'],$prompt,VP3_IMAGE_STUDIO_PROTOCOL_V1,
-                false,$current,['background'=>false,'stage'=>'image_brainstorm']);
+                false,$current,['background'=>false,'stage'=>'image_brainstorm','_specialist_runtime'=>$specialistRuntime]);
         if(!is_string($answer))throw new RuntimeException('The image brainstorm returned no verified ideas.',503);
         $result=vp3_image_studio_result_v1($answer,$context['sources']);
         $current();

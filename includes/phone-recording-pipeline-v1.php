@@ -203,6 +203,11 @@ function vp3_phone_recording_receive_v1(PDO $pdo,array $call,array $form): array
     try{$pdo->prepare('INSERT INTO phone_recording_jobs_v1 ('.implode(',',$fields).') VALUES ('.implode(',',array_fill(0,count($fields),'?')).')')->execute($args);}
     catch(PDOException $error){$q->execute([$sid]);if($q->fetchColumn())return vp3_phone_recording_receive_v1($pdo,$call,$form);throw $error;}
     $id=(int)$pdo->lastInsertId();$job=vp3_phone_recording_row_v1($pdo,$id);
+    if ($state==='queued'&&!empty($policy['enabled'])&&!empty($policy['analyze'])) {
+        require_once __DIR__.'/agent-specialist-native-v1.php';
+        try { vp3_specialist_native_job_v1($pdo,$user,'transcripts',true,'phone-recording',(string)$id,true); }
+        catch (Vp3SpecialistUnavailableV1 $denied) { /* Retain the signed recording receipt; no analysis assignment is granted. */ }
+    }
     return ['accepted'=>true,'queued'=>$state==='queued','duplicate'=>false,'recording'=>vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id))];
     });
     if(isset($result['recording']['id'])){$id=vp3_phone_recording_job_id_v1($result['recording']['id']);vp3_phone_recording_announce_v1($pdo,vp3_phone_recording_row_v1($pdo,$id),$call);$result['recording']=vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id));}
@@ -453,11 +458,15 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
 /** One bounded job; adapters are server-injected test transports, never request input. */
 function vp3_phone_recording_worker_once_v1(PDO $pdo,array $adapters=[]): array
 {
-    $job=vp3_phone_recording_claim_v1($pdo);if(!$job)return ['ok'=>true,'reason'=>'no_work'];$path='';
+    $job=vp3_phone_recording_claim_v1($pdo);if(!$job)return ['ok'=>true,'reason'=>'no_work'];$path='';$specialist=null;
     try{
         $authority=vp3_phone_recording_authorize_v1($pdo,$job);$user=$authority['user'];$call=$authority['call'];$policy=vp3_phone_recording_decode_v1($job['policy_json']);$analysis=[];$transcribed=false;
         if(!empty($policy['enabled'])){
             vp3_phone_recording_authorize_v1($pdo,$job,true);
+            if (!empty($policy['analyze'])) {
+                require_once __DIR__.'/agent-specialist-native-v1.php';
+                $specialist=vp3_specialist_native_job_v1($pdo,$user,'transcripts',true,'phone-recording',(string)$job['id']);
+            }
             if(!empty($policy['analyze'])&&!isset($adapters['analyze'])){vp3_phone_recording_stack_v1();vp3_ai_direct_account_route_v1($user);}
             $job=vp3_phone_recording_checkpoint_v1($pdo,$job,['stage'=>'fetching']);$bytes=vp3_phone_recording_fetch_v1($job,$adapters['fetch']??null);$path=vp3_phone_workspace_atomic_v1($pdo,function()use($pdo,$job,$bytes){vp3_phone_recording_lock_authority_v1($pdo,$job,true);return vp3_phone_recording_store_source_v1($job,$bytes);});unset($bytes);
             $job=vp3_phone_recording_checkpoint_v1($pdo,$job,['audio_sha256'=>hash_file('sha256',$path)]);
@@ -481,13 +490,13 @@ function vp3_phone_recording_worker_once_v1(PDO $pdo,array $adapters=[]): array
                     if(!isset($adapters['analyze']))vp3_ai_direct_account_route_v1($user);
                     $job=vp3_phone_recording_checkpoint_v1($pdo,$job,['state'=>'analyzing','stage'=>'analysis','analysis_dispatched'=>1]);
                     $workflow=['depth'=>'standard','live_analysis'=>false,'web_research'=>false,'context_mode'=>'transcript','focus'=>'Identify supported call findings, questions, decisions and follow-ups.'];
-                    $analysis=vp3_ai_direct_authority_scope_v1(
+                    $analysis=Vp3SpecialistNativeScopeV1::using($specialist,static fn()=>vp3_ai_direct_authority_scope_v1(
                         static function()use($pdo,$job):void{
                             $fresh=vp3_phone_recording_row_v1($pdo,(int)$job['id']);
                             if(!hash_equals((string)$job['lease_token'],(string)$fresh['lease_token'])||(int)$fresh['lease_until']<time()||$fresh['state']!=='analyzing')throw new RuntimeException('Recording worker lease changed.',409);
                             vp3_phone_recording_authorize_v1($pdo,$job,true);vp3_phone_recording_assert_source_v1($pdo,$job);
                         },
-                        static fn()=>isset($adapters['analyze'])?$adapters['analyze']($pdo,$user,(int)$job['session_id'],$modules,$workflow):transcription_app_analyze_v307($pdo,$user,(int)$job['session_id'],'manual',$modules,$workflow));
+                        static fn()=>isset($adapters['analyze'])?$adapters['analyze']($pdo,$user,(int)$job['session_id'],$modules,$workflow):transcription_app_analyze_v307($pdo,$user,(int)$job['session_id'],'manual',$modules,$workflow)));
                     if(!is_array($analysis)||!empty($analysis['plugin_errors'])||!empty($analysis['skipped'])||array_diff($modules,(array)($analysis['executed_apps']??[])))throw new RuntimeException('The selected post-call analysis did not fully complete. Review saved results before another paid attempt.');
                     vp3_phone_recording_authorize_v1($pdo,$job,true);
                     vp3_phone_recording_assert_source_v1($pdo,$job);
@@ -499,6 +508,7 @@ function vp3_phone_recording_worker_once_v1(PDO $pdo,array $adapters=[]): array
         }
         $pdo->beginTransaction();try{
             $authority=vp3_phone_recording_lock_authority_v1($pdo,$job,!empty($policy['enabled']));
+            $specialist?->assertCurrent();
             if($transcribed)vp3_phone_recording_assert_source_v1($pdo,$job);
             $job=vp3_phone_recording_checkpoint_v1($pdo,$job,['stage'=>'report']);$delivery=vp3_phone_voicemail_job_v1($job)&&!$transcribed?['message_id'=>0,'conversation_id'=>(int)$job['conversation_id'],'suppressed'=>true]:vp3_phone_recording_deliver_v1($pdo,$job,$authority['call'],$analysis,$transcribed);
             if((int)($delivery['message_id']??0)<1&&empty($delivery['suppressed']))throw new RuntimeException('Phone Chat report was not saved.');

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ai-direct-account-v1.php';
+require_once __DIR__.'/agent-specialist-native-v1.php';
 
 const STONEFELLOW_ARTIST_LISTENING_TRANSCRIPT = 'artist-listening-long-v237-20260902';
 const STONEFELLOW_ARTIST_LISTENING_PAGE_WORDS_V237 = 2500;
@@ -423,18 +424,24 @@ function artist_listening_v237_extract_openai_text(array $decoded): string
 
 function artist_listening_v237_ai(string $prompt, array $user, int $maxTokens = 1800): array
 {
+    $specialist = vp3_specialist_native_current_v1(db(), $user, 'transcripts');
+    $prompt .= $specialist->instructions();
     $route = vp3_ai_direct_account_route_v1($user);
     $provider = $route['provider'];
     $model = $route['model'];
     ai_v100_rate_limit('chat', $user);
     $started = microtime(true);
     if ($provider === 'openai') {
-        $result = vp3_ai_direct_request_v1($user,$route,'transcription',['input'=>$prompt,'max_output_tokens'=>$maxTokens],55);
+        $result = vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...),
+            static fn()=>vp3_ai_direct_request_v1($user,$route,'transcription',['input'=>$prompt,'max_output_tokens'=>$maxTokens],55));
+        $specialist->assertCurrent();
         if (empty($result['ok']) || !is_array($result['data'] ?? null)) throw new RuntimeException((string)($result['error'] ?? 'OpenAI transcript analysis was unavailable.'));
         $answer = artist_listening_v237_extract_openai_text($result['data']);
         $usage = ai_v100_usage('openai', $result['data']);
     } else {
-        $result = vp3_ai_direct_request_v1($user,$route,'transcription',['max_tokens'=>$maxTokens,'messages'=>[['role'=>'user','content'=>$prompt]]],55);
+        $result = vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...),
+            static fn()=>vp3_ai_direct_request_v1($user,$route,'transcription',['max_tokens'=>$maxTokens,'messages'=>[['role'=>'user','content'=>$prompt]]],55));
+        $specialist->assertCurrent();
         if (empty($result['ok']) || !is_array($result['data'] ?? null)) throw new RuntimeException((string)($result['error'] ?? 'Claude transcript analysis was unavailable.'));
         $parts = [];
         foreach (($result['data']['content'] ?? []) as $block) if (is_array($block) && ($block['type'] ?? '') === 'text' && is_string($block['text'] ?? null)) $parts[] = $block['text'];
@@ -448,7 +455,7 @@ function artist_listening_v237_ai(string $prompt, array $user, int $maxTokens = 
         'output_chars'=>mb_strlen($answer),'complexity'=>'long-transcript'
     ] + $usage);
     if ($answer === '') throw new RuntimeException('The AI provider returned an empty transcript analysis.');
-    return ['provider'=>$provider,'model'=>$model,'answer'=>$answer];
+    return ['provider'=>$provider,'model'=>$model,'answer'=>$answer] + $specialist->receipt();
 }
 
 function artist_listening_transcript_page_prompt(array $page, array $participants): string
@@ -497,11 +504,16 @@ function artist_listening_v237_research(array $queries, array $user, bool $publi
     $queries = array_slice(array_values(array_filter(array_map(static fn($v): string => artist_listening_v237_clean_text((string)$v), $queries))), 0, 3);
     if (!$queries) return ['text'=>'','sources'=>[],'error'=>''];
     $prompt = "Research these important items from a long transcript. Use current web sources where relevant, separate verified facts from uncertainty, and stay concise.\n\n- " . implode("\n- ", $queries);
+    // Public Profile call research keeps its separate approved public policy.
+    $specialist = $publicProfile ? null : vp3_specialist_native_current_v1(db(), $user, 'transcripts');
+    if ($specialist !== null) $prompt .= $specialist->instructions();
     try {
         $route = $publicProfile ? vp3_ai_direct_system_route_v1() : vp3_ai_direct_account_route_v1($user);
         $scope = $publicProfile ? 'profile_call_public' : 'transcription';
         if ($route['provider'] === 'openai') {
-            $result = vp3_ai_direct_request_v1($user,$route,$scope,['tools'=>[['type'=>'web_search']],'tool_choice'=>'auto','input'=>$prompt,'max_output_tokens'=>1400],60);
+            $request = static fn()=>vp3_ai_direct_request_v1($user,$route,$scope,['tools'=>[['type'=>'web_search']],'tool_choice'=>'auto','input'=>$prompt,'max_output_tokens'=>1400],60);
+            $result = $specialist !== null ? vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...), $request) : $request();
+            $specialist?->assertCurrent();
             if (empty($result['ok']) || !is_array($result['data'] ?? null)) return ['text'=>'','sources'=>[],'error'=>(string)($result['error'] ?? 'Research unavailable.')];
             $sources = [];
             foreach (($result['data']['output'] ?? []) as $item) foreach (($item['content'] ?? []) as $content) foreach (($content['annotations'] ?? []) as $annotation) {
@@ -512,7 +524,9 @@ function artist_listening_v237_research(array $queries, array $user, bool $publi
             }
             return ['text'=>mb_strimwidth(artist_listening_v237_extract_openai_text($result['data']),0,6000,'…'),'sources'=>array_slice(array_values($sources),0,10),'error'=>''];
         }
-        $result = vp3_ai_direct_request_v1($user,$route,$scope,['max_tokens'=>1400,'messages'=>[['role'=>'user','content'=>$prompt]],'tools'=>[['type'=>'web_search_20260318','name'=>'web_search','max_uses'=>3,'allowed_callers'=>['direct']]]],60);
+        $request = static fn()=>vp3_ai_direct_request_v1($user,$route,$scope,['max_tokens'=>1400,'messages'=>[['role'=>'user','content'=>$prompt]],'tools'=>[['type'=>'web_search_20260318','name'=>'web_search','max_uses'=>3,'allowed_callers'=>['direct']]]],60);
+        $result = $specialist !== null ? vp3_ai_direct_authority_scope_v1($specialist->assertCurrent(...), $request) : $request();
+        $specialist?->assertCurrent();
         if (empty($result['ok']) || !is_array($result['data'] ?? null)) return ['text'=>'','sources'=>[],'error'=>(string)($result['error'] ?? 'Research unavailable.')];
         $parts = []; $sources = [];
         foreach (($result['data']['content'] ?? []) as $block) {
@@ -524,6 +538,8 @@ function artist_listening_v237_research(array $queries, array $user, bool $publi
             }
         }
         return ['text'=>mb_strimwidth(trim(implode("\n",$parts)),0,6000,'…'),'sources'=>array_slice(array_values($sources),0,10),'error'=>''];
+    } catch (Vp3SpecialistUnavailableV1 $e) {
+        throw $e;
     } catch (Throwable $e) {
         return ['text'=>'','sources'=>[],'error'=>ai_v100_safe_exception($e, 'Research unavailable.')];
     }

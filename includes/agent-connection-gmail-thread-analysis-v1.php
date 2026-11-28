@@ -18,13 +18,17 @@ final class AgentGmailAnalysisSourceV1 extends RuntimeException
 
 /** Read a bounded, chronological conversation sample for a private Gmail finding. */
 function agent_connection_gmail_thread_analysis_v1(PDO $pdo, array $user, string $accessToken, string $threadId,
-    string $triggerMessageId, ?callable $http, callable $claimCurrent, ?callable $model = null, ?string $senderAttention = null): array
+    string $triggerMessageId, ?callable $http, callable $claimCurrent, ?callable $model = null, ?string $senderAttention = null,
+    ?Vp3SpecialistRuntimeV1 $specialistRuntime = null): array
 {
     if ($pdo->inTransaction() || (int)($user['id'] ?? 0)<1
         || agent_connection_gmail_id_v1($threadId)==='' || agent_connection_gmail_id_v1($triggerMessageId)==='') {
         throw new InvalidArgumentException('Invalid Gmail thread analysis request.');
     }
-    $current = static function () use ($claimCurrent): void {
+    $specialistRuntime??=Vp3SpecialistRuntimeV1::begin($pdo,$user,'gmail',true);
+    if($specialistRuntime->owner()!==(int)$user['id'])throw new RuntimeException('Gmail owner changed.',403);
+    $current = static function () use ($claimCurrent,$specialistRuntime): void {
+        $specialistRuntime->assertCurrent();
         if ($claimCurrent()!==true) throw new RuntimeException('Gmail analysis access changed.',403);
     };
     $current();
@@ -99,7 +103,8 @@ function agent_connection_gmail_thread_analysis_v1(PDO $pdo, array $user, string
         $input['owner_sender_attention'] = $senderAttention;
     }
     $prompt = json_encode($input,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
-    $answer = ($model??'agent_connection_gmail_thread_infer_v1')($pdo,$user,$prompt,$current);
+    $answer = $model!==null?$model($pdo,$user,$prompt,$current)
+        :agent_connection_gmail_thread_infer_v1($pdo,$user,$prompt,$current,$specialistRuntime);
     $current();
     if (trim($answer)==='') throw new Vp3InitiativeModelDiagnosticV1('response_empty');
     if (strlen($answer)>6000) throw new Vp3InitiativeModelDiagnosticV1('response_too_large');
@@ -113,8 +118,9 @@ function agent_connection_gmail_thread_analysis_v1(PDO $pdo, array $user, string
 }
 
 /** Use the authorized Cloud route and the existing background usage meter. */
-function agent_connection_gmail_thread_infer_v1(PDO $pdo, array $user, string $prompt, Closure $current): string
+function agent_connection_gmail_thread_infer_v1(PDO $pdo, array $user, string $prompt, Closure $current, ?Vp3SpecialistRuntimeV1 $specialistRuntime=null): string
 {
+    $specialistRuntime??=Vp3SpecialistRuntimeV1::begin($pdo,$user,'gmail',true);
     $protocol = VP3_GMAIL_THREAD_ANALYSIS_PROTOCOL_V1;
     $before = static function () use ($pdo,$user,$current): bool {
         $current();
@@ -136,6 +142,7 @@ function agent_connection_gmail_thread_infer_v1(PDO $pdo, array $user, string $p
         static fn()=>ai_generate_chat_response($prompt,[],[],$user,'main_ai',[
             'surface'=>'tool_json','protocol'=>$protocol,'before_gmail_analysis'=>$before,
             'before_gmail_analysis_dispatch'=>$dispatch,
+            '_specialist_runtime'=>$specialistRuntime,
         ])));
     if (empty($result['ok']) || !is_string($result['answer']??null)) {
         throw vp3_initiative_provider_failure_v1($result);
