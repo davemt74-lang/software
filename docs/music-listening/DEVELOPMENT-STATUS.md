@@ -2,21 +2,28 @@
 
 ## Current state
 
-**Catalog metadata review is the active build.** The owner approved
+**Catalog metadata review is in [PR #983](https://github.com/davemt74-lang/software/pull/983).** The owner approved
 [all five next sections](NEXT-SECTIONS.md) on 2026-11-28, with scored acceptance,
 PR, qualified merge and continuation after each section. Its
 [contract](CATALOG-METADATA-REVIEW.md) covers bounded findings, exact native editor
 fields, complete shared contributor previews, atomic reviewed changes and durable
-receipt recovery. Local and hosted release qualification remain explicit gates.
+receipt recovery. Local service, actual HTTP, native concurrency and paired-browser
+qualification pass. Current-source CI, merge and original archive gates remain
+required. Its broader gate also exposed a retained explicit-Play/background-history
+race and a pending browser-action cleanup race; those corrections preserve the
+existing authority and user-gesture boundaries.
 
-**Artist performance is in [PR #980](https://github.com/davemt74-lang/software/pull/980).**
-The [contract](ARTIST-PERFORMANCE-ASSISTANT.md) covers private canonical workspace
-reports in Chat, preceding-period comparisons, source-page activity, exact report
-destinations and the last reviewed report in Top of Mind. Actual typed/voice/API,
-Chromium/WebKit and native database checks pass. Hosted CI exposed an eager Chat
-boundary include that was moved to the actual performance execution boundary;
-the affected retained record/capture checks and performance checks pass again.
-Exact candidate, actual merge and archive qualification determine its final score.
+**Artist performance is released at 10/10** in
+[PR #980](https://github.com/davemt74-lang/software/pull/980), merge
+`009e3e41cfe99ec3178d86470c30de7e2887b0e8`. All 22 candidate workflows passed
+(64 successful jobs and four conditional skips), followed by all 21 actual-main
+workflows (61 successful jobs and four conditional skips), with exact software
+checkout and merged-tree proof. All 30 final candidate screenshots were reviewed.
+The untouched official full Cloud ZIP matches all 3,344 source files and its
+102-field manifest; SHA-256
+`e5aed1700e243dc09f15be4e3d7f41cc832adad40c2a24a9dfb7251cff2615a4`.
+The release also fixes missing saved-session, research and performance upgrade
+readiness checks. Catalog and intake extend the same real-schema regression.
 
 **Media research and follow-through is merged in
 [PR #978](https://github.com/davemt74-lang/software/pull/978)** as
@@ -24,8 +31,12 @@ Exact candidate, actual merge and archive qualification determine its final scor
 applicable workflows (60 successful jobs and three justified conditional skips),
 exact source-checkout qualification and review of all 16 Chromium/WebKit screenshots.
 The actual merge preserves the tested tree. Its original full Cloud ZIP matches
-3,324 source files and the generated manifest; actual-main checks are the remaining
-release gate at this checkpoint. The [contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md)
+3,324 source files and the generated manifest. The original merge's cancelled
+Home workflow remains historical unqualified evidence. The later `009e3e41`
+release qualifies the complete current Media core and corrected readiness, with
+its actual Media workflow and all other applicable main gates passing. Completion
+of the broader Ask a follow-up, Show videos and Explore artist reader actions
+remains part of Section 5's exact release qualification. The [contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md)
 owns exact ready results, captured research rediscovery, sourced briefs, separate
 bookmarks and timed reminders. PR #978 records the final release qualification.
 MC4B queue refinement remains on hold.
@@ -144,11 +155,11 @@ The original documentation checks resolved 40 relative links and 49 pinned sourc
 | MC2 — Personal listening history and Agent retrieval | Implementation and exact release qualification: [PR #962](https://github.com/davemt74-lang/software/pull/962). [Contract and acceptance criteria](MC2-MUSIC-HISTORY.md). The PR records final candidate checks, merged source and full archive verification. |
 | MC3 — Preferences, suggestions and Agent learning | Released in [PR #968](https://github.com/davemt74-lang/software/pull/968) at `ffe4ec31`, with all ten criteria and exact release qualification passed. [Contract](MC3-MUSIC-PREFERENCES.md) and [deployment note](../MUSIC-PREFERENCES-DEPLOY.txt). |
 | MC4A — Saved listening sessions | Released in [PR #972](https://github.com/davemt74-lang/software/pull/972) at `841a4855`, all ten criteria and exact release qualification passed. [Contract](MC4A-MUSIC-SESSIONS.md). |
-| Media research and follow-through | Section 1 merged in [PR #978](https://github.com/davemt74-lang/software/pull/978) at `d87dc957`; actual-main release qualification follows the verified candidate and archive. [Contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md). |
-| Artist performance assistant | Section 2 implemented and undergoing final qualification. Existing workspace reports feed private Chat and reviewed Top of Mind evidence. [Contract](ARTIST-PERFORMANCE-ASSISTANT.md). |
+| Media research and follow-through | Section 1 core merged in [PR #978](https://github.com/davemt74-lang/software/pull/978); cumulative core/readiness qualified on `009e3e41` in #980. Full reader actions await Section 5 release. [Contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md). |
+| Artist performance assistant | **10/10 released** in [PR #980](https://github.com/davemt74-lang/software/pull/980), merge `009e3e41`; all applicable candidate/main workflows and the complete original Cloud ZIP verified. [Contract](ARTIST-PERFORMANCE-ASSISTANT.md). |
 | ML4 — Funded earnings and statements | Not started; policy decisions required before real accrual |
 | ML5 — Payouts and reconciliation | Not started; settlement/provider decisions required |
-| ML6 — Artist Agent, support and release acceptance | Artist performance is active in Section 2; remaining support and joint live release acceptance keep their separate gates. |
+| ML6 — Artist Agent, support and release acceptance | Artist performance is released in Section 2; remaining support and joint live release acceptance keep their separate gates. |
 | MH1 — VP3-managed Stoneward hosting | Not started; actual operated runtime/provisioning must be established |
 
 A phase score applies only to evidence actually collected. Local database/browser fixtures do not certify deployed media headers, a restored production backup or physical-device playback.

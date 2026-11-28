@@ -11,11 +11,11 @@ refinement remains on hold. It is not a dependency of this sequence.
 
 | Order | Section | Intended result | State |
 | --- | --- | --- | --- |
-| 1 | [Media research and follow-through](MEDIA-RESEARCH-FOLLOWTHROUGH.md) | Exact ready results, useful sourced briefs, durable saved research and explicit timed reminders | Merged in [PR #978](https://github.com/davemt74-lang/software/pull/978) at `d87dc957`; candidate and archive verified, actual-main gate pending |
-| 2 | [Artist performance assistant](ARTIST-PERFORMANCE-ASSISTANT.md) | Explain existing authorized workspace listening reports/totals in Chat and Top of Mind, with period comparison, coverage, source-page activity and exact next actions | In [PR #980](https://github.com/davemt74-lang/software/pull/980); production-path/browser/native checks pass, hosted release qualification pending |
-| 3 | [Catalog metadata review](CATALOG-METADATA-REVIEW.md) | Search and filter the catalog for credits, identifiers, artwork and audio review; correct exact fields and review common contributor updates | Implemented and under actual API/browser/native qualification; release score pending |
-| 4 | Song and stem intake/recovery | Intake several songs, associate masters/stems/artwork and recover interrupted uploads across reloads | Audited; implementation follows Section 3 |
-| 5 | Artist and album discovery | Connect authorized music results to native artist profiles, albums, recordings and sourced research | Audited; implementation follows Section 4 |
+| 1 | [Media research and follow-through](MEDIA-RESEARCH-FOLLOWTHROUGH.md) | Exact ready results, useful sourced briefs, durable saved research, explicit timed reminders and finding-to-action follow-through | Core merged in [PR #978](https://github.com/davemt74-lang/software/pull/978); cumulative core/readiness qualified on `009e3e41` in #980. Full action set awaits the Section 5 reader integration release. |
+| 2 | [Artist performance assistant](ARTIST-PERFORMANCE-ASSISTANT.md) | Explain existing authorized workspace listening reports/totals in Chat and Top of Mind, with period comparison, coverage, source-page activity and exact next actions | **10/10 released** in [PR #980](https://github.com/davemt74-lang/software/pull/980), merge `009e3e41`; 22 candidate and 21 actual-main workflows, exact source and complete Cloud ZIP verified. |
+| 3 | [Catalog metadata review](CATALOG-METADATA-REVIEW.md) | Search and filter the catalog for credits, identifiers, artwork and audio review; correct exact fields and review common contributor updates | In [PR #983](https://github.com/davemt74-lang/software/pull/983); local API/browser/native qualification passed, current-source release gate pending |
+| 4 | Song and stem intake/recovery | Intake several songs, associate masters/stems/artwork and recover interrupted uploads across reloads | Locally qualified on its working branch; focused PR follows Section 3 |
+| 5 | Artist and album discovery | Connect authorized music results to native artist profiles, albums, recordings and sourced research | Locally qualified on its working branch, including complete research-reader actions; focused PR follows Section 4 |
 
 Each section has its own PR, named ten-point acceptance contract, current-source
 integration review and release evidence. Ten out of ten means all ten criteria

@@ -1,6 +1,15 @@
 /* Optional site presence; no page reading, model call or server save at injection time. */
 const VP3_ORB_V1='vp3-on-page-orb-v1';
 const VP3_ORB_ACTIONS_V1=new Set(['chat','read_page','region','annotate','calendar','knowledge','curious','research','reminder','task','explain']);
+// This worker owns the pending key. Serialize its short storage mutations so
+// a cleanup based on an older read cannot remove a newer reviewed selection.
+let vp3OrbPendingTailV1=Promise.resolve();
+function vp3OrbPendingMutationV1(change){const result=vp3OrbPendingTailV1.then(change);vp3OrbPendingTailV1=result.catch(()=>{});return result;}
+function vp3OrbPendingSameV1(left,right){return !!left&&!!right&&['request_id','created_at','tab_id','document_id','connection_key'].every(key=>left[key]===right[key]);}
+function vp3OrbPendingClearV1(expected=null){return vp3OrbPendingMutationV1(async()=>{
+  if(expected!==null){const current=(await chrome.storage.session.get(['pending_orb_action_v1'])).pending_orb_action_v1;if(!vp3OrbPendingSameV1(current,expected))return false;}
+  await chrome.storage.session.remove('pending_orb_action_v1');return true;
+});}
 function vp3OrbSiteV1(raw){try{const u=new URL(String(raw||''));return /^https?:$/.test(u.protocol)&&!u.username&&!u.password?u.origin:'';}catch{return '';}}
 function vp3OrbMatchV1(site){const u=new URL(site);return u.protocol+'//'+u.hostname+'/*';}
 async function vp3OrbPrefsV1(){const r=await chrome.storage.local.get(['orb_preferences_v1','orb_position_v1']);const p=r.orb_preferences_v1||{};return {enabled:p.enabled===true,sites:Array.isArray(p.sites)?p.sites.filter(x=>vp3OrbSiteV1(x)===x).slice(0,100):[],all:p.all===true,hidden:Array.isArray(p.hidden)?p.hidden.filter(x=>vp3OrbSiteV1(x)===x).slice(0,100):[],position:r.orb_position_v1||{x:1,y:1}};}
@@ -38,7 +47,7 @@ async function vp3OrbRegionV1(tab,bound){
     let blob=await canvas.convertToBlob({type:'image/jpeg',quality:.86});if(blob.size>300000)blob=await canvas.convertToBlob({type:'image/jpeg',quality:.65});if(blob.size>310000)throw Error('Choose a smaller region.');const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return {data_url:'data:image/jpeg;base64,'+btoa(binary),metadata:{width:canvas.width,height:canvas.height}};
   }finally{chrome.tabs.onActivated?.removeListener(activated);chrome.tabs.onUpdated.removeListener(updated);chrome.windows?.onFocusChanged?.removeListener(focused);await chrome.tabs.sendMessage(tab.id,{type:'vp3_orb_control',action:'conceal',hidden:false},{frameId:0}).catch(()=>{});}
 }
-async function vp3OrbOpenV1(action,tab,text='',opening=null){
+async function vp3OrbOpenV1(action,tab,text='',opening=null,requireOrbGrant=false){
   if(!VP3_ORB_ACTIONS_V1.has(action))throw Error('Unknown page action.');
   // Open synchronously from the original toolbar/context-menu/content-script gesture.
   opening=opening||chrome.sidePanel.open({tabId:tab.id});
@@ -48,9 +57,18 @@ async function vp3OrbOpenV1(action,tab,text='',opening=null){
   if(action==='region'){region=await vp3OrbRegionV1(tab,bound);if(!region)return {cancelled:true};bound.capture.selected_text='';action='explain';}
   if(!await connectionStillCurrent(connection))throw Error('The connected account changed.');
   const pending={action,capture:bound.capture,region,tab_id:tab.id,document_id:bound.document_id,connection_key:await crypto.subtle.digest('SHA-256',new TextEncoder().encode(connection.base_url+'|'+connection.token)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')),created_at:Date.now(),request_id:crypto.randomUUID().replaceAll('-','')};
-  await chrome.storage.session.set({pending_orb_action_v1:pending});await chrome.alarms.create('vp3-orb-selection-expiry',{when:Date.now()+300000});chrome.runtime.sendMessage({type:'orb_pending_changed'}).catch(()=>{});return {opened:true};
+  await vp3OrbPendingMutationV1(async()=>{
+    if(!await connectionStillCurrent(connection))throw Error('The connected account changed.');
+    const current=await chrome.tabs.get(tab.id).catch(()=>null);
+    const identity=current&&await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>location.href}).catch(()=>[]);
+    // Manual context-menu/shortcut gestures retain their activeTab authority.
+    // Only the validated content-orb entry point requires optional site rules.
+    if(!current?.active||current.url!==tab.url||identity?.[0]?.documentId!==bound.document_id||(requireOrbGrant&&!await vp3OrbAllowedV1(current)))throw Error('The page changed. Select the material again.');
+    await chrome.storage.session.set({pending_orb_action_v1:pending});
+  });
+  await chrome.alarms.create('vp3-orb-selection-expiry',{when:Date.now()+300000});chrome.runtime.sendMessage({type:'orb_pending_changed'}).catch(()=>{});return {opened:true};
 }
-async function vp3OrbConsumeV1(){const s=await chrome.storage.session.get(['pending_orb_action_v1']);const p=s.pending_orb_action_v1;if(!p||Date.now()-p.created_at>300000||Date.now()<p.created_at){await chrome.storage.session.remove('pending_orb_action_v1');return null;}const tab=await chrome.tabs.get(p.tab_id).catch(()=>null);if(!tab||tab.url!==p.capture?.source_url){await chrome.storage.session.remove('pending_orb_action_v1');return null;}const identity=await chrome.scripting.executeScript({target:{tabId:p.tab_id},func:()=>location.href}).catch(()=>[]);if(!p.document_id||identity[0]?.documentId!==p.document_id){await chrome.storage.session.remove('pending_orb_action_v1');return null;}const c=await connectionContext();const key=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(c.base_url+'|'+c.token)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''));if(key!==p.connection_key){await chrome.storage.session.remove('pending_orb_action_v1');return null;}return p;}
+async function vp3OrbConsumeV1(){const s=await chrome.storage.session.get(['pending_orb_action_v1']);const p=s.pending_orb_action_v1;if(!p)return null;if(Date.now()-p.created_at>300000||Date.now()<p.created_at){await vp3OrbPendingClearV1(p);return null;}const tab=await chrome.tabs.get(p.tab_id).catch(()=>null);if(!tab||tab.url!==p.capture?.source_url){await vp3OrbPendingClearV1(p);return null;}const identity=await chrome.scripting.executeScript({target:{tabId:p.tab_id},func:()=>location.href}).catch(()=>[]);if(!p.document_id||identity[0]?.documentId!==p.document_id){await vp3OrbPendingClearV1(p);return null;}const c=await connectionContext();const key=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(c.base_url+'|'+c.token)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''));if(key!==p.connection_key){await vp3OrbPendingClearV1(p);return null;}return vp3OrbPendingMutationV1(async()=>{const current=(await chrome.storage.session.get(['pending_orb_action_v1'])).pending_orb_action_v1;return vp3OrbPendingSameV1(current,p)?p:null;});}
 async function vp3OrbMessageV1(message,sender,opening=null){const type=message?.type;
   if(/^orb_(boot|action|hide|position)$/.test(type)&&sender?.tab&&vp3OrbSiteV1(sender.url)){
     const tab=await vp3OrbCurrentV1(sender);
@@ -60,23 +78,23 @@ async function vp3OrbMessageV1(message,sender,opening=null){const type=message?.
       const site=vp3OrbSiteV1(tab.url);if(message.scope==='site'){const p=await vp3OrbPrefsV1();delete p.position;p.hidden=[...new Set([...p.hidden,site])];await chrome.storage.local.set({orb_preferences_v1:p});}
       const s=await chrome.storage.session.get(['orb_once_v1']);const once=s.orb_once_v1||{};delete once[tab.id];await chrome.storage.session.set({orb_once_v1:once});await chrome.tabs.sendMessage(tab.id,{type:'vp3_orb_control',action:'remove'},{frameId:0}).catch(()=>{});return {hidden:true};
     }
-    return vp3OrbOpenV1(String(message.action||''),tab,String(message.text||'').slice(0,6000),opening);
+    return vp3OrbOpenV1(String(message.action||''),tab,String(message.text||'').slice(0,6000),opening,true);
   }
   if(!vp3OrbInternalV1(sender))throw Error('Webpages cannot use private Browser Companion commands.');
   if(type==='orb_preferences')return vp3OrbPrefsV1();
   if(type==='orb_configure')return vp3OrbConfigureV1(message.preferences||{});
   if(type==='orb_show'){const tab=(await chrome.tabs.query({active:true,currentWindow:true}))[0];return vp3OrbShowV1(tab);}
   if(type==='orb_consume')return vp3OrbConsumeV1();
-  if(type==='orb_clear'){await chrome.storage.session.remove('pending_orb_action_v1');return {cleared:true};}
+  if(type==='orb_clear'){await vp3OrbPendingClearV1();return {cleared:true};}
   if(type==='orb_pending_changed')return {notified:true};
   if(type==='orb_busy'){await vp3OrbBroadcastV1({action:'busy',busy:message.busy===true});return {updated:true};}
   throw Error('Unsupported orb request.');
 }
-chrome.permissions?.onRemoved?.addListener(()=>{chrome.storage.session.remove(['pending_orb_action_v1','orb_once_v1']).then(()=>vp3OrbBroadcastV1({action:'remove'})).then(vp3OrbRegisterV1).catch(()=>{});});
+chrome.permissions?.onRemoved?.addListener(()=>{vp3OrbPendingMutationV1(()=>chrome.storage.session.remove(['pending_orb_action_v1','orb_once_v1'])).then(()=>vp3OrbBroadcastV1({action:'remove'})).then(vp3OrbRegisterV1).catch(()=>{});});
 chrome.permissions?.onAdded?.addListener(()=>vp3OrbRegisterV1().catch(()=>{}));
-chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&(changes.device_token||changes.base_url))chrome.storage.session.remove('pending_orb_action_v1').then(()=>vp3OrbBroadcastV1({action:'busy',busy:false})).catch(()=>{});});
-chrome.tabs.onUpdated.addListener((id,change)=>{if(change.url||change.status==='loading')chrome.storage.session.get(['orb_once_v1','pending_orb_action_v1']).then(async s=>{const once=s.orb_once_v1||{};delete once[id];await chrome.storage.session.set({orb_once_v1:once});if(s.pending_orb_action_v1?.tab_id===id)await chrome.storage.session.remove('pending_orb_action_v1');}).catch(()=>{});});
-chrome.tabs.onRemoved.addListener(id=>{chrome.storage.session.get(['orb_once_v1','pending_orb_action_v1']).then(async s=>{const once=s.orb_once_v1||{};delete once[id];await chrome.storage.session.set({orb_once_v1:once});if(s.pending_orb_action_v1?.tab_id===id)await chrome.storage.session.remove('pending_orb_action_v1');}).catch(()=>{});});
+chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&(changes.device_token||changes.base_url))vp3OrbPendingClearV1().then(()=>vp3OrbBroadcastV1({action:'busy',busy:false})).catch(()=>{});});
+chrome.tabs.onUpdated.addListener((id,change)=>{if(change.url||change.status==='loading')chrome.storage.session.get(['orb_once_v1','pending_orb_action_v1']).then(async s=>{const once=s.orb_once_v1||{};delete once[id];await chrome.storage.session.set({orb_once_v1:once});if(s.pending_orb_action_v1?.tab_id===id)await vp3OrbPendingClearV1(s.pending_orb_action_v1);}).catch(()=>{});});
+chrome.tabs.onRemoved.addListener(id=>{chrome.storage.session.get(['orb_once_v1','pending_orb_action_v1']).then(async s=>{const once=s.orb_once_v1||{};delete once[id];await chrome.storage.session.set({orb_once_v1:once});if(s.pending_orb_action_v1?.tab_id===id)await vp3OrbPendingClearV1(s.pending_orb_action_v1);}).catch(()=>{});});
 chrome.commands?.onCommand?.addListener((command,tab)=>{if(command==='vp3-open-agent'&&tab?.id)vp3OrbOpenV1('chat',tab).catch(()=>{});});
 chrome.runtime.onStartup?.addListener(()=>vp3OrbRegisterV1().catch(()=>{}));
 vp3OrbRegisterV1().catch(()=>{});
@@ -85,4 +103,4 @@ function vp3OrbRegisterMenusV1(){const labels={chat:'Open Agent Chat',read_page:
 
 function vp3OrbInternalV1(sender){if(sender?.id!==chrome.runtime.id)return false;const base=chrome.runtime.getURL('');return typeof sender.url==='string'&&sender.url.startsWith(base)&&['sidepanel.html','popup.html','options.html','background.js'].includes(sender.url.slice(base.length).split('?')[0].split('#')[0]);}
 
-chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='vp3-orb-selection-expiry')chrome.storage.session.get(['pending_orb_action_v1']).then(s=>{if(s.pending_orb_action_v1&&Date.now()-s.pending_orb_action_v1.created_at>=300000)return chrome.storage.session.remove('pending_orb_action_v1');}).catch(()=>{});});
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='vp3-orb-selection-expiry')chrome.storage.session.get(['pending_orb_action_v1']).then(s=>{if(s.pending_orb_action_v1&&Date.now()-s.pending_orb_action_v1.created_at>=300000)return vp3OrbPendingClearV1(s.pending_orb_action_v1);}).catch(()=>{});});
