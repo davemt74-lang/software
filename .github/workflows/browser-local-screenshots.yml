@@ -1,10 +1,10 @@
 name: Browser Companion Local Screenshots
 on:
   pull_request:
-    paths: [browser-companion/**, tests/browser-companion-local-screenshots.mjs, tests/chat-media-http.mjs, tests/stem-controls-browser.mjs, admin/stem-controls.css, admin/stems.php, chat.js, media.php, includes/music-media.php, .github/workflows/browser-local-screenshots.yml]
+    paths: [browser-companion/**, tests/browser-companion-local-screenshots.mjs, tests/browser-orb-browser-v1.mjs, tests/chat-media-http.mjs, tests/stem-controls-browser.mjs, admin/stem-controls.css, admin/stems.php, chat.js, media.php, includes/music-media.php, .github/workflows/browser-local-screenshots.yml]
   push:
     branches: [main]
-    paths: [browser-companion/**, tests/browser-companion-local-screenshots.mjs, tests/chat-media-http.mjs, tests/stem-controls-browser.mjs, admin/stem-controls.css, admin/stems.php, chat.js, media.php, includes/music-media.php, .github/workflows/browser-local-screenshots.yml]
+    paths: [browser-companion/**, tests/browser-companion-local-screenshots.mjs, tests/browser-orb-browser-v1.mjs, tests/chat-media-http.mjs, tests/stem-controls-browser.mjs, admin/stem-controls.css, admin/stems.php, chat.js, media.php, includes/music-media.php, .github/workflows/browser-local-screenshots.yml]
 permissions:
   contents: read
 concurrency:
@@ -41,3 +41,23 @@ jobs:
           name: stem-controls-browser-review
           path: stem-controls.png
 
+
+  page_review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: bash tools/install-ci-chromium.sh
+      - name: Actual orb and canonical Chat review workflows
+        env:
+          VP3_ORB_SCREENSHOTS: browser-orb-review
+        run: node tests/browser-orb-browser-v1.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-orb-review
+          path: browser-orb-review/
