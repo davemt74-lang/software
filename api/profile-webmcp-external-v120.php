@@ -95,12 +95,13 @@ if($method==='GET'){
         catch(Throwable $e){$chatGrantData=null;}
     }
     $manifestTelemetry=vp3_profile_webmcp_telemetry_v130([
-        'telemetry'=>['webmcp_session_id'=>$manifestSession,'interaction_id'=>'','agent_referral'=>''],
+        'telemetry'=>['webmcp_session_id'=>$manifestSession,'interaction_id'=>'','agent_referral'=>'',
+            'registered_tool_count'=>$_GET['registered_tool_count']??null,'expected_tool_count'=>$_GET['expected_tool_count']??null],
         'client_versions'=>$getClientVersions,
     ]);
     $manifestTelemetry['negotiation_mode']=(string)($negotiation['mode']??'');
     $manifestTelemetryContext=vp3_profile_webmcp_context_v130(
-        $pdo,$profile,'external_site',$manifestTelemetry,$property,null
+        $pdo,$profile,'external_site',$manifestTelemetry,$property,null,count($manifest['allowed_tools'])
     );
     vp3_profile_webmcp_record_v130($pdo,$manifestTelemetryContext,'webmcp_manifest_loaded','','loaded');
     vp3_profile_webmcp_external_json_v120(true,[
@@ -149,7 +150,7 @@ if(!hash_equals((string)$profile['username'],(string)($input['profile_username']
 
 $tool=trim((string)($input['tool']??''));
 $chatTools=['vp3.agent.chat.start','vp3.agent.conversation.get','vp3.agent.message.send','vp3.agent.owner_handoff.request'];
-$telemetryContext=vp3_profile_webmcp_context_v130($pdo,$profile,'external_site',$telemetry,$property,null);
+$telemetryContext=vp3_profile_webmcp_context_v130($pdo,$profile,'external_site',$telemetry,$property,null,count($manifest['allowed_tools']));
 if(!in_array($tool,$manifest['allowed_tools'],true)){
     vp3_profile_webmcp_record_v130($pdo,$telemetryContext,'webmcp_tool_denied',$tool,'denied',0,['result_code'=>'CAPABILITY_UNAVAILABLE']);
     vp3_profile_webmcp_external_json_v120(false,['error'=>['code'=>'CAPABILITY_UNAVAILABLE','message'=>'That connected-site capability is unavailable.']],404);

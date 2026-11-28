@@ -132,7 +132,7 @@ function vp3_profile_webmcp_external_enrich_site_state_v120(PDO $pdo,array $user
         $site['webmcp_commerce_enabled']=false;
         $site['webmcp_campaigns_enabled']=false;
         $site['webmcp_tool_count']=0;
-        $site['webmcp_runtime_url']=url('/profile-webmcp-external-v120.js?v=profile-webmcp-external-v120-20260928');
+        $site['webmcp_runtime_url']=url('/profile-webmcp-external-v120.js?v=profile-webmcp-external-v120-20260928-'.substr(hash_file('sha256',dirname(__DIR__).'/profile-webmcp-external-v120.js'),0,12));
         $site['webmcp_gateway_url']=url('/api/profile-webmcp-external-v120.php?key='.rawurlencode((string)($site['public_key']??'')));
         if(empty($site['is_active']))continue;
         try{
