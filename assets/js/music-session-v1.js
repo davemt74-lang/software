@@ -5,6 +5,7 @@
   const idPattern = /^[a-f0-9]{32}$/;
   const panels = new Set();
   const attached = new WeakMap();
+  const checkpoints = new WeakMap();
   let generation = 0;
   let observed = null;
   let desired = null;
@@ -197,7 +198,7 @@
       if (current(panel)) panel.music = record || panel.music;
       if (panel.mountPromise === mounting) panel.mountPromise = null;
     }
-    if (panel.music && current(panel)) await window.VP3_MUSIC_CHAT_V1?.updateSession?.(panel.music, payload);
+    if (panel.music && current(panel)) await window.VP3_MUSIC_CHAT_V1?.updateSession?.(panel.music, payload, {checkpoint:checkpoints.get(payload)});
     if (!current(panel) || version !== panel.renderRevision) return;
     controls(panel);
   }
@@ -289,6 +290,9 @@
       if (operation.generation !== generation || pending !== operation) return;
       pending = null;
       const advancedElsewhere = data.session.session.revision > operation.expectedRevision + (operation.action === 'save_playlist' ? 0 : 1);
+      if (operation.action === 'checkpoint' && !advancedElsewhere && data.session.session.status === 'active') {
+        checkpoints.set(data.session, operation.snapshot);
+      }
       remember(data.session, true);
       if (advancedElsewhere || operation.action === 'checkpoint' && data.session.session.status !== 'active') {
         conflict = true; mapping.clear();
@@ -335,6 +339,8 @@
   }
   async function pump() {
     if (suspended || busy || pending || conflict || !desired) return;
+    const latest = window.VP3_MUSIC_CHAT_V1?.queueSnapshot?.();
+    if (latest?.queue_id === desired.queue_id) desired = latest;
     const snapshot = desired;
     const value = {...snapshot.scope, owner_user_id:snapshot.owner_user_id};
     if (!currentScope(value)) return;
@@ -361,7 +367,12 @@
     if (busy || pending || !currentScope(scope(), true)) return;
     if (!await read(scope())) return;
     const snapshot = window.VP3_MUSIC_CHAT_V1?.queueSnapshot?.();
-    if (!snapshot) return;
+    if (!snapshot) {
+      desired = null; mapping.clear(); savedFingerprint = ''; acknowledgedQueue = '';
+      notice = 'The saved song selection changed or was removed, so the earlier queue cannot be saved as it was. Review the current session and choose Resume, or select the songs again.';
+      void renderPanels();
+      return;
+    }
     desired = snapshot; conflict = false; mapping.clear(); savedFingerprint = ''; notice = '';
     await pump();
   }

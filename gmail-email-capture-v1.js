@@ -4,6 +4,8 @@
   const views = new Set();
   const node = (tag, text = '', cls = '') => {const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;return el;};
   const bounded = (value, max) => Array.from(String(value ?? '')).slice(0,max).join('');
+  const contextWords=value=>bounded(value,30000)
+    .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)\S+|\b(?:mailto|tel|sms|javascript|data):\S+|\b\S+@\S+\b/gi,' ').toLowerCase();
   const uuid = () => crypto.randomUUID().replaceAll('-','');
   function scope() {
     const cfg=window.VP3_CHAT_EMAIL_V1,live=window.STONEFELLOW_CHAT;
@@ -118,7 +120,7 @@
       selectRect(rect);openMenu(event.clientX,event.clientY);
     });
     overlay.addEventListener('pointercancel',()=>{drag=null;setSelecting(false);});
-    selected.addEventListener('input',()=>{if(busy)return;selection=bounded(selected.value,6000);changed();refreshControls();});
+    selected.addEventListener('input',()=>{if(busy)return;selection=bounded(selected.value,6000);changed();say(selection.trim()?'Selected text updated. Choose an action.':'Select text or a photo in this email.');refreshControls();});
     function contextMenu(event) {
       if (!event.isTrusted||!current()||busy||selecting) return;
       const sel=doc.getSelection();
@@ -146,11 +148,66 @@
       {id:'research',label:'Research product in Chat',run:()=>showForm('research')},
       {id:'amazon',label:'Search Amazon',run:()=>showForm('amazon')},
     ];
-    const disabled=id=>busy||(id==='text'&&!selection.trim())||(id==='photo'&&!photo)||(id==='snap'&&!region);
+    const available=id=>!(id==='text'&&!selection.trim()||id==='photo'&&!photo||id==='snap'&&!region);
+    const disabled=id=>busy||!available(id);
+    const actionViewId=uuid();
+    function suggestedActions() {
+      const ready=analysis?.state==='ready'?analysis.result:null;
+      // Rank this selection locally. URLs, account data and other emails are not inputs.
+      const text=contextWords([selection,typeof ready?.extracted_text==='string'?ready.extracted_text:''].join('\n'));
+      const month='(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+      const day='(?:0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?';
+      const analyzedDate=Array.isArray(ready?.dates)&&ready.dates.some(d=>typeof d?.start_local==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(d.start_local));
+      const dated=analyzedDate||new RegExp('\\b(?:'+month+'\\.?\\s+'+day+'|'+day+'\\s+'+month+')\\b','i').test(text)
+        ||/\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/.test(text)
+        ||/\b(?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next\s+(?:week|month))\b/.test(text)
+        ||/\b(?:[1-9]|1[0-2])(?::[0-5]\d)?\s?(?:a\.?m\.?|p\.?m\.?)\b/.test(text)
+        ||/\b(?:on|by|before|due)\s+(?:[0-2]?\d|3[01])[/.](?:[0-2]?\d|3[01])(?:[/.]\d{2,4})?\b/.test(text);
+      const analyzedProduct=typeof ready?.product_query==='string'&&contextWords(ready.product_query).trim()!=='';
+      const product=analyzedProduct||/\b(?:product|sku|part\s+(?:number|no)|buy|shop|shopping|price|coupon|discount|camera|laptop|headphones|earbuds|tablet|monitor|printer|microphone|speaker|keyboard|mattress|blender|espresso\s+machine)\b/.test(text)
+        ||/\b(?:phone|shoes?|jacket|sofa)\b/.test(text)&&/(?:[$€£]\s?\d|\b\d[\d.,]*\s?(?:usd|eur|gbp)\b)/.test(text);
+      const task=/\b(?:please|could\s+you|can\s+you|(?:i|we|you)\s+(?:need|have)\s+to|remember\s+to|don['’]t\s+forget|do\s+not\s+forget|follow[ -]?up)\b/.test(text)
+        ||/\b(?:send|submit|complete|finish|review|approve|confirm|renew|pay|reply|respond|schedule|book)\s+(?:the|this|that|your|my|our|a|an|to|by)\b/.test(text);
+      const reminder=/\b(?:remind(?:er)?|remember\s+to|don['’]t\s+forget|do\s+not\s+forget|deadline)\b/.test(text);
+      const ranked=new Map();
+      const add=(id,score,reason)=>{if(available(id)&&(!ranked.has(id)||ranked.get(id).score<score))ranked.set(id,{id,score,reason});};
+      if(!ready){
+        if(photo)add('photo',120,'Read the captured photo');
+        else if(region&&!selection.trim()&&navigator.mediaDevices?.getDisplayMedia&&window.CropTarget?.fromElement)add('snap',120,'Capture the selected image area');
+        add('text',40,'Understand the selected text');
+      }
+      if(dated){add('calendar',100,analyzedDate?'Dates from the analysis':'Date or time in the selection');add('reminder',75,'Follow up on this date');}
+      if(product){add('research',95,analyzedProduct?'Product from the analysis':'Product details in the selection');add('amazon',85,'Search for this product');}
+      if(task){add('task',105,'Request or follow-up in the selection');add('reminder',80,'Choose when to follow up');}
+      if(reminder)add('reminder',115,'Reminder or deadline in the selection');
+      if(ready)add('chat',45,'Share the reviewed finding in this Chat');
+      if(!ranked.size)add('history',20,'Reopen a saved analysis');
+      return [...ranked.values()].sort((a,b)=>b.score-a.score||registry.findIndex(x=>x.id===a.id)-registry.findIndex(x=>x.id===b.id)).slice(0,3);
+    }
     function renderActions(host,forMenu=false) {
-      host.replaceChildren();for(const action of registry){const el=button(action.label,event=>{
-        menu.hidden=true;if(action.id!=='snap')openPreview();void action.run(event);
-      });el.dataset.emailCaptureAction=action.id;el.disabled=disabled(action.id);if(forMenu)el.setAttribute('role','menuitem');host.append(el);}
+      const suggested=suggestedActions(),ids=new Set(suggested.map(x=>x.id));
+      host.replaceChildren();
+      const group=(label,items,recommended)=>{
+        if(!items.length)return;
+        const section=node('div','','vp3-email-capture-action-group'),heading=node('p',label,'vp3-email-capture-action-heading'),itemsHost=node('div','','vp3-email-capture-action-items');
+        section.dataset.actionGroup=recommended?'suggested':'other';
+        if(forMenu){section.setAttribute('role','group');section.setAttribute('aria-label',label);heading.setAttribute('role','presentation');}
+        section.append(heading,itemsHost);host.append(section);
+        for(const item of items){
+          const action=registry.find(x=>x.id===item.id),el=button(action.label,event=>{
+            menu.hidden=true;if(action.id!=='snap')openPreview();void action.run(event);
+          });
+          el.dataset.emailCaptureAction=action.id;el.disabled=disabled(action.id);if(forMenu)el.setAttribute('role','menuitem');
+          if(recommended){
+            el.dataset.suggested='true';el.setAttribute('aria-label',action.label);
+            const reason=node('small',item.reason,'vp3-email-capture-action-reason');reason.id=actionViewId+'-'+(forMenu?'menu':'dialog')+'-'+action.id;
+            el.setAttribute('aria-describedby',reason.id);el.append(reason);
+          }
+          itemsHost.append(el);
+        }
+      };
+      group('Suggested actions',suggested,true);
+      group(suggested.length?'Other actions':'Email actions',registry.filter(x=>!ids.has(x.id)),false);
     }
     function refreshControls(){renderActions(controls);selected.disabled=busy;choose.disabled=busy;actions.disabled=busy;recent.disabled=busy;for(const b of history.querySelectorAll('button'))b.disabled=busy;}
     function openPreview() {
@@ -158,7 +215,7 @@
       refreshControls();if(!dialog.open){lastFocus=document.activeElement;dialog.showModal();}
     }
     function openMenu(x,y) {
-      if(!current())return;renderActions(menu,true);menu.hidden=false;
+      if(!current())return;renderActions(menu,true);menu.hidden=false;menu.scrollTop=0;
       menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
       menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
       menu.querySelector('button:not(:disabled)')?.focus();

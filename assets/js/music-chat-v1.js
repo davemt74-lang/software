@@ -14,6 +14,7 @@
   const queueLimit = 100;
 
   const isSession = payload => payload?.session && typeof payload.session === 'object';
+  const ownPayload = payload => isSession(payload) ? {...payload, session:{...payload.session}, items:[...payload.items]} : payload;
 
   const node = (tag, className = '', text = '') => {
     const element = document.createElement(tag);
@@ -540,6 +541,70 @@
         button('Try again', () => void showSaved(record, addIndex, offset)));
     }
   }
+  function renderItem(record, item, index) {
+    const payload = record.payload;
+    const rowState = {index};
+    const row = node('li', 'vp3-music-item');
+    row.dataset.musicItemSource = item.source;
+    row.dataset.musicItemId = item.source_id;
+    const summary = node('div', 'vp3-music-item-summary');
+    const imageUrl = artwork(item);
+    if (imageUrl) {
+      const image = node('img', 'vp3-music-artwork'); image.src = imageUrl; image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
+      image.addEventListener('error', () => image.remove(), {once:true}); summary.append(image);
+    }
+    const details = node('div', 'vp3-music-details');
+    details.append(node('strong', '', text(item.title)));
+    if (item.artist) details.append(node('span', 'vp3-music-artist', text(item.artist, 160)));
+    const meta = node('div', 'vp3-music-meta');
+    meta.append(node('span', 'vp3-music-source', item.source === 'youtube' ? 'YouTube' : 'VP3'));
+    const length = duration(item.duration);
+    if (length) meta.append(node('span', '', length));
+    if (!item.available) {
+      const reason = {track_changed:'Song changed or is unavailable', track_unavailable:'Song unavailable', source_unavailable:'Source unavailable',
+        consent_changed:'YouTube connection changed', youtube_unavailable:'YouTube selection unavailable',
+        expired:'Selection expired', provider_unavailable:'YouTube selection unavailable',
+        result_expired:'Selection expired', video_unavailable:'Video unavailable'}[item.reason];
+      meta.append(node('span', '', reason || 'Unavailable'));
+    }
+    details.append(meta); summary.append(details); row.append(summary);
+    const controls = node('div', 'vp3-music-item-actions');
+    const playLabel = payload.history_operation === 'resume' ? 'Resume' : 'Play';
+    const play = button(playLabel, () => {
+      const queuedIndex = !active && queueState?.entries.findIndex(entry => entry.record === record && entry.index === rowState.index && entry.payload === payload);
+      if (Number.isInteger(queuedIndex) && queuedIndex >= 0) void playQueueEntry(queueState, queuedIndex);
+      else void playIndex(record, rowState.index, false);
+    }, 'vp3-music-primary');
+    play.disabled = !item.available;
+    play.setAttribute('aria-label', playLabel + ' ' + text(item.title));
+    const playNext = button('Play next', () => void enqueue(record, [rowState.index], true));
+    const addQueue = button('Add to queue', () => void enqueue(record, [rowState.index]));
+    playNext.disabled = addQueue.disabled = !item.available;
+    controls.append(play, playNext, addQueue);
+    if (!isSession(payload) && !payload.playlist && payload.result_id) {
+      const add = button('Add to playlist', () => void showSaved(record, rowState.index));
+      add.disabled = !item.available; controls.append(add);
+    }
+    if (payload.playlist && record.editing) {
+      const up = button('Move up', () => playlistOrder(record, rowState.index, rowState.index - 1)); up.disabled = rowState.index === 0;
+      const down = button('Move down', () => playlistOrder(record, rowState.index, rowState.index + 1)); down.disabled = rowState.index === payload.items.length - 1;
+      up.setAttribute('aria-label', 'Move up ' + text(item.title)); down.setAttribute('aria-label', 'Move down ' + text(item.title));
+      const remove = button('Remove', () => playlistOrder(record, rowState.index, null)); remove.setAttribute('aria-label', 'Remove ' + text(item.title));
+      controls.append(up, down, remove);
+    }
+    if (isSession(payload)) {
+      const remove = button('Remove from session', () => window.VP3_MUSIC_SESSION_V1?.removeItem?.(payload, rowState.index));
+      remove.setAttribute('aria-label', 'Remove from session ' + text(item.title));
+      controls.append(remove);
+    }
+    const player = node('div', 'vp3-music-player-slot');
+    row.append(controls, player); Object.assign(rowState, {row, play, player});
+    if (item.available) window.VP3_MUSIC_PREFERENCES_V1?.attachItem(row, {
+      payload, item, selection:preferenceSelection(payload, rowState.index),
+      current:() => current(record) && record.payload === payload, onUnavailable:() => void refresh(record)
+    });
+    return rowState;
+  }
   function render(record) {
     if (active?.record === record) cleanupActive();
     const payload = record.payload;
@@ -588,66 +653,10 @@
       record.card.append(remove);
     }
     const list = node('ol', 'vp3-music-items');
+    record.list = list;
     payload.items.forEach((item, index) => {
-      const row = node('li', 'vp3-music-item');
-      row.dataset.musicItemSource = item.source;
-      row.dataset.musicItemId = item.source_id;
-      const summary = node('div', 'vp3-music-item-summary');
-      const imageUrl = artwork(item);
-      if (imageUrl) {
-        const image = node('img', 'vp3-music-artwork'); image.src = imageUrl; image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
-        image.addEventListener('error', () => image.remove(), {once:true}); summary.append(image);
-      }
-      const details = node('div', 'vp3-music-details');
-      details.append(node('strong', '', text(item.title)));
-      if (item.artist) details.append(node('span', 'vp3-music-artist', text(item.artist, 160)));
-      const meta = node('div', 'vp3-music-meta');
-      meta.append(node('span', 'vp3-music-source', item.source === 'youtube' ? 'YouTube' : 'VP3'));
-      const length = duration(item.duration);
-      if (length) meta.append(node('span', '', length));
-      if (!item.available) {
-        const reason = {track_changed:'Song changed or is unavailable', track_unavailable:'Song unavailable', source_unavailable:'Source unavailable',
-          consent_changed:'YouTube connection changed', youtube_unavailable:'YouTube selection unavailable',
-          expired:'Selection expired', provider_unavailable:'YouTube selection unavailable',
-          result_expired:'Selection expired', video_unavailable:'Video unavailable'}[item.reason];
-        meta.append(node('span', '', reason || 'Unavailable'));
-      }
-      details.append(meta); summary.append(details); row.append(summary);
-      const controls = node('div', 'vp3-music-item-actions');
-      const playLabel = payload.history_operation === 'resume' ? 'Resume' : 'Play';
-      const play = button(playLabel, () => {
-        const queuedIndex = !active && queueState?.entries.findIndex(entry => entry.record === record && entry.index === index && entry.payload === payload);
-        if (Number.isInteger(queuedIndex) && queuedIndex >= 0) void playQueueEntry(queueState, queuedIndex);
-        else void playIndex(record, index, false);
-      }, 'vp3-music-primary');
-      play.disabled = !item.available;
-      play.setAttribute('aria-label', playLabel + ' ' + text(item.title));
-      const playNext = button('Play next', () => void enqueue(record, [index], true));
-      const addQueue = button('Add to queue', () => void enqueue(record, [index]));
-      playNext.disabled = addQueue.disabled = !item.available;
-      controls.append(play, playNext, addQueue);
-      if (!isSession(payload) && !payload.playlist && payload.result_id) {
-        const add = button('Add to playlist', () => void showSaved(record, index));
-        add.disabled = !item.available; controls.append(add);
-      }
-      if (payload.playlist && record.editing) {
-        const up = button('Move up', () => playlistOrder(record, index, index - 1)); up.disabled = index === 0;
-        const down = button('Move down', () => playlistOrder(record, index, index + 1)); down.disabled = index === payload.items.length - 1;
-        up.setAttribute('aria-label', 'Move up ' + text(item.title)); down.setAttribute('aria-label', 'Move down ' + text(item.title));
-        const remove = button('Remove', () => playlistOrder(record, index, null)); remove.setAttribute('aria-label', 'Remove ' + text(item.title));
-        controls.append(up, down, remove);
-      }
-      if (isSession(payload)) {
-        const remove = button('Remove from session', () => window.VP3_MUSIC_SESSION_V1?.removeItem?.(payload, index));
-        remove.setAttribute('aria-label', 'Remove from session ' + text(item.title));
-        controls.append(remove);
-      }
-      const player = node('div', 'vp3-music-player-slot');
-      row.append(controls, player); list.append(row); record.rows.push({row, play, player});
-      if (item.available) window.VP3_MUSIC_PREFERENCES_V1?.attachItem(row, {
-        payload, item, selection:preferenceSelection(payload, index),
-        current:() => current(record) && record.payload === payload, onUnavailable:() => void refresh(record)
-      });
+      const row = renderItem(record, item, index);
+      list.append(row.row); record.rows.push(row);
     });
     if (!payload.items.length) record.card.append(node('p', '', isSession(payload) ? 'No saved listening session. Play a song or add songs to your queue to start one.' : payload.playlist ? 'This playlist is empty.' : 'No playable songs matched this request.'));
     record.card.append(list);
@@ -682,7 +691,7 @@
         && JSON.stringify(record.payload.items) === JSON.stringify(response.music_chat_v1.items)
         && record.payload.playlist?.revision === response.music_chat_v1.playlist?.revision;
       if (active?.record === record && !preservePlayer) cleanupActive();
-      record.payload = response.music_chat_v1;
+      record.payload = isSession(record.payload) ? Object.assign(record.payload, response.music_chat_v1) : response.music_chat_v1;
       if (!preservePlayer) render(record);
       else playbackState(active, active.state);
       return true;
@@ -710,7 +719,7 @@
     if (!isSession(payload) && !idPattern.test(payload.result_id || '') && !idPattern.test(payload.playlist?.id || '')) return null;
     const card = node('section', 'vp3-music-chat'); card.setAttribute('aria-label', 'Music selection');
     card.dataset.musicChat = '1';
-    const record = {message, card, payload, rows:[], editing:false, busy:false, pickerRevision:0, refreshing:false};
+    const record = {message, card, payload:ownPayload(payload), rows:[], editing:false, busy:false, pickerRevision:0, refreshing:false};
     const host = message.querySelector('.message-body') || message;
     host.append(card); records.add(record); attached.set(message, record);
     card.append(node('p', '', 'Loading music…'));
@@ -720,7 +729,7 @@
         const response = await api(payload, isSession(payload) ? 'session' : payload.playlist ? 'playlist' : 'result', isSession(payload)
           ? {session_id:payload.session.id} : payload.playlist ? {playlist_id:payload.playlist.id} : {result_id:payload.result_id});
         if (!current(record) || !validPayload(response.music_chat_v1)) throw new Error('This music selection is unavailable.');
-        record.payload = response.music_chat_v1;
+        record.payload = ownPayload(response.music_chat_v1);
       }
       render(record);
       if (automatic && idPattern.test(automatic.action_id || '') && Number.isSafeInteger(automatic.index)
@@ -768,7 +777,66 @@
       : 'The selected history entry is currently unavailable.';
     return record.payload;
   }
-  async function updateSession(record, payload) {
+  function bindSessionCheckpoint(record, payload, checkpoint) {
+    if (!checkpoint || queueState?.id !== checkpoint.queue_id || !isSession(record.payload)
+        || record.payload.session.id !== payload.session.id) return null;
+    const indices = new Map(checkpoint.entries.map((entry, index) => [entry.key, index]));
+    const bindings = [];
+    for (const entry of queueState.entries) {
+      if (entry.record !== record || entry.payload !== record.payload) continue;
+      const item = record.payload.items[entry.index];
+      let index = indices.get(entry.key);
+      // A second append may arrive while the first save is in flight. An
+      // existing opaque entry ID can still identify that exact saved item.
+      if (index === undefined && idPattern.test(item?.item_id || '')) {
+        const matches = payload.items.map((candidate, position) => candidate.item_id === item.item_id ? position : -1).filter(position => position >= 0);
+        if (matches.length === 1) index = matches[0];
+      }
+      const replacement = payload.items[index];
+      if (!item || !replacement?.available || item.source !== replacement.source || item.source_id !== replacement.source_id) return null;
+      bindings.push({entry, index});
+    }
+    if (!bindings.length) return null;
+    const selection = active?.record === record ? active : null;
+    const keptRow = selection ? record.rows[selection.index] : null;
+    const selected = selection ? bindings.find(binding => binding.entry === queueState.entries[queueState.position]) : null;
+    if (selection && (!keptRow || !selected)) return null;
+    if (selection) {
+      const {item_id:oldId, ...before} = selection.item;
+      const {item_id:newId, ...after} = payload.items[selected.index];
+      if (JSON.stringify(before) !== JSON.stringify(after)) return null;
+    }
+    for (const binding of bindings) binding.entry.index = binding.index;
+    if (selection) {
+      selection.index = selected.index; selection.item = payload.items[selected.index];
+      keptRow.index = selected.index;
+    }
+    return {keptRow};
+  }
+  function rebindSessionPreferences(record) {
+    for (const row of record.rows) {
+      const item = record.payload.items[row.index];
+      if (item?.available) window.VP3_MUSIC_PREFERENCES_V1?.rebindItem?.(row.row, {
+        payload:record.payload, item, selection:preferenceSelection(record.payload, row.index)
+      });
+    }
+  }
+  function renderSessionAroundPlayer(record, keptRow) {
+    // Removing or moving an iframe restarts YouTube. Leave the current row
+    // connected and insert the other rows around it using the acknowledged
+    // queue-key mapping, even when its numeric index changes.
+    for (const row of record.rows) if (row !== keptRow) row.row.remove();
+    record.rows = record.payload.items.map((item, index) => {
+      if (index === keptRow.index) return keptRow;
+      const row = renderItem(record, item, index);
+      if (index < keptRow.index) record.list.insertBefore(row.row, keptRow.row);
+      else record.list.append(row.row);
+      return row;
+    });
+    rebindSessionPreferences(record);
+    updateTransport(record);
+  }
+  async function updateSession(record, payload, {checkpoint = null} = {}) {
     if (!validPayload(payload) || !isSession(payload)) return null;
     if (!record || !current(record)) return null;
     const unchanged = isSession(record.payload) && record.payload.session.id === payload.session.id
@@ -777,11 +845,19 @@
       // Keep queue references and the actual player while receipt positions or
       // the acknowledged session revision change. Metadata changes rerender.
       Object.assign(record.payload, payload);
+      rebindSessionPreferences(record);
       updateTransport(record);
     } else {
-      if (active?.record === record || queueState?.hostRecord === record) cleanupActive();
-      record.payload = payload;
-      render(record);
+      const retained = bindSessionCheckpoint(record, payload, checkpoint);
+      if (retained) {
+        Object.assign(record.payload, payload);
+        if (retained.keptRow) renderSessionAroundPlayer(record, retained.keptRow);
+        else render(record);
+      } else {
+        if (active?.record === record || queueState?.entries.some(entry => entry.record === record)) cleanupActive();
+        record.payload = ownPayload(payload);
+        render(record);
+      }
     }
     return record;
   }

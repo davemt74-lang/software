@@ -269,6 +269,16 @@
     });
     return record;
   }
+  function rebindItem(host, {payload, item, selection} = {}) {
+    const record = attached.get(host);
+    if (!record || !current(record) || !currentScope(payload) || !validSelection(selection)
+        || !identity(item) || item.source !== record.item.source || item.source_id !== record.item.source_id) return false;
+    // A session checkpoint changes its selector revision, not the song's
+    // preference. Keep an uncertain mutation's frozen retry body intact.
+    record.payload = payload; record.item = item;
+    record.selection = JSON.parse(JSON.stringify(selection));
+    return true;
+  }
   function recordSkip(payload, selection, receipt) {
     if (!currentScope(payload, true) || !validSelection(selection) || !receipt || !['n','y','p'].includes(receipt.kind)
         || typeof receipt.id !== 'string' || !(receipt.kind === 'n' ? /^[1-9][0-9]{0,18}$/.test(receipt.id) : uuidPattern.test(receipt.id))) return;
@@ -462,5 +472,5 @@
     }));
     open.className = 'vp3-music-preferences-launch'; open.dataset.musicPreferencesOpen = ''; playerHeading.append(open);
   }
-  window.VP3_MUSIC_PREFERENCES_V1 = Object.freeze({attach, attachItem, recordSkip, openSaved});
+  window.VP3_MUSIC_PREFERENCES_V1 = Object.freeze({attach, attachItem, rebindItem, recordSkip, openSaved});
 })();

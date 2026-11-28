@@ -19,7 +19,10 @@ const count=table=>Number(fixture.readDb('SELECT COUNT(*) AS n FROM '+table)[0].
 const sql=(statement,args=[])=>fixture.run('$q=db()->prepare($argv[2]);$q->execute(json_decode($argv[3],true,512,JSON_THROW_ON_ERROR));',statement,JSON.stringify(args));
 const sessionRow=()=>fixture.readDb('SELECT * FROM music_sessions_v1 WHERE owner_user_id=11 AND agent_id=7')[0];
 const panelFor=page=>page.locator('[data-chat-view="player"] [data-music-session]').first();
-const sessionResponse=(page,action)=>page.waitForResponse(response=>response.url().endsWith('/api/music-session-v1.php')&&response.request().postDataJSON()?.action===action);
+const sessionResponse=(page,action,accept=()=>true)=>page.waitForResponse(response=>{
+  if(!response.url().endsWith('/api/music-session-v1.php'))return false;
+  const body=response.request().postDataJSON();return body?.action===action&&accept(body);
+});
 const checkResponse=async(promise,status=200)=>{
   const response=await promise,data=await response.json();equal(response.status(),status,JSON.stringify(data));return data;
 };
@@ -28,6 +31,17 @@ async function checkpoint(entries,current_index=0,receipt=null){
   const current=await read();const r=await fixture.sessionRequest('checkpoint',{
     entries,current_index,receipt,expected_revision:current.session.revision,request_id:randomUUID()});
   const d=await fixture.json(r);equal(r.status,200,JSON.stringify(d));return d.session;
+}
+async function appendResult(page,source,source_id){
+  const seed=await fixture.seed({conversation_id:43,intent:'queue_append',autoplay:true,items:[{source,source_id}]});
+  await page.evaluate(async seed=>{
+    const message=document.createElement('article');message.className='message assistant';
+    message.dataset.chatMessageId=String(seed.assistant_message_id);
+    message.dataset.chatConversationId='43';message.dataset.chatMessageRole='assistant';
+    const body=document.createElement('div');body.className='message-body';message.append(body);
+    const thread=document.querySelector('#chatThread');thread.insertBefore(message,thread.querySelector('.chat-listening-continuation'));
+    await window.VP3_MUSIC_CHAT_V1.attach(message,seed.music_chat_v1,{live:true});
+  },seed);
 }
 async function waitUntil(fn,label,attempts=180){
   for(let i=0;i<attempts;i++){if(await fn()){checks++;return;}await new Promise(resolve=>setTimeout(resolve,100));}
@@ -135,6 +149,18 @@ try {
   check(await page.evaluate(()=>[...document.querySelectorAll('audio.chat-audio-player')].some(audio=>!audio.paused&&audio.currentTime>=21.5)),'Native audio seeks to the confirmed saved position');
   equal(count('track_play_sessions'),quietCounts[0]+1,'Explicit native Resume creates one actual canonical play');
   await receiptSaved(page);
+  const nativeBeforeAppend=await page.evaluateHandle(()=>[...document.querySelectorAll('audio.chat-audio-player')].find(audio=>!audio.paused));
+  const nativePlayCount=count('track_play_sessions');
+  const nativeAppend=sessionResponse(page,'checkpoint',body=>body.entries?.length===4);
+  await appendResult(page,'vp3','45');
+  const nativeAppended=await checkResponse(nativeAppend);
+  equal(nativeAppended.session.items.map(item=>[item.source,item.source_id]),[['vp3','71'],['youtube','vp300000006'],['vp3','42'],['vp3','45']],
+    'Appending a bound native result preserves the exact restored queue and adds one tail entry');
+  await page.waitForFunction(()=>document.querySelectorAll('[data-chat-view="player"] [data-music-session] .vp3-music-items > li').length===4);
+  check(await page.evaluate(audio=>audio.isConnected&&!audio.paused,nativeBeforeAppend),'The acknowledged append preserves the playing native audio element');
+  equal(count('track_play_sessions'),nativePlayCount,'Appending to a restored queue does not restart or record the current native song');
+  equal(Number(sessionRow().current_index),0,'Appending leaves the current native queue index unchanged');
+  await nativeBeforeAppend.dispose();
   await capture(page,'desktop-explicit-native-resume',panel,panel.locator('[data-music-next]'));
   const priorYt=count('vp3_youtube_playback_v1')+count('vp3_youtube_playlist_plays_v1');
   await enabled(panel.locator('[data-music-next]'));
@@ -145,7 +171,23 @@ try {
   check(await page.evaluate(()=>[...document.querySelectorAll('audio.chat-audio-player')].every(audio=>audio.paused)),'Switching to YouTube pauses the native player');
   await receiptSaved(page);
   equal(Number(sessionRow().current_index),1,'Acknowledged source switching checkpoints the exact current index');
-  await capture(page,'desktop-youtube-session',panel,panel.getByRole('button',{name:'Refresh session',exact:true}));
+  const youtubeBeforeAppend=await page.evaluateHandle(()=>window.__sessionYouTube.active().frame);
+  const youtubePlayers=await page.evaluate(()=>window.__sessionYouTube.players.length);
+  const youtubePlayCount=count('vp3_youtube_playback_v1')+count('vp3_youtube_playlist_plays_v1');
+  const youtubeAppend=sessionResponse(page,'checkpoint',body=>body.entries?.length===5);
+  await appendResult(page,'youtube','vp300000003');
+  const youtubeAppended=await checkResponse(youtubeAppend);
+  equal(youtubeAppended.session.items.map(item=>[item.source,item.source_id]),
+    [['vp3','71'],['youtube','vp300000006'],['vp3','42'],['vp3','45'],['youtube','vp300000003']],
+    'Appending another bound source preserves mixed queue order and the restored YouTube entry');
+  await page.waitForFunction(()=>document.querySelectorAll('[data-chat-view="player"] [data-music-session] .vp3-music-items > li').length===5);
+  check(await page.evaluate(frame=>frame.isConnected&&window.__sessionYouTube.active().frame===frame&&window.__sessionYouTube.active().state===1,youtubeBeforeAppend),
+    'The acknowledged append preserves the exact active YouTube iframe');
+  equal(await page.evaluate(()=>window.__sessionYouTube.players.length),youtubePlayers,'Appending does not construct a replacement YouTube player');
+  equal(count('vp3_youtube_playback_v1')+count('vp3_youtube_playlist_plays_v1'),youtubePlayCount,'Appending does not restart or record the current YouTube song');
+  equal(Number(sessionRow().current_index),1,'Appending leaves the current YouTube queue index unchanged');
+  await youtubeBeforeAppend.dispose();
+  await capture(page,'desktop-youtube-session',panel,panel.locator('iframe'));
   await page.evaluate(()=>window.VP3_MUSIC_CHAT_V1.runCommand('stop'));
   const beforeReload=[count('track_play_sessions'),count('vp3_youtube_playback_v1'),count('vp3_youtube_playlist_plays_v1')];
   const stoppedId=sessionRow().session_id;
@@ -180,11 +222,11 @@ try {
   // Another actual tab can update the current revision; a stale tab cannot overwrite it.
   const other=await pageFor();const second=other.page;
   const removeResponse=sessionResponse(page,'remove');await panel.getByRole('button',{name:/^Remove from session /}).last().click();
-  const removed=await checkResponse(removeResponse);equal(removed.session.items.length,2,'First tab removes only its selected entry');
+  const removed=await checkResponse(removeResponse);equal(removed.session.items.length,4,'First tab removes only its selected entry');
   const conflict=sessionResponse(second,'end');await panelFor(second).getByRole('button',{name:'End session',exact:true}).click();
   await checkResponse(conflict,409);
-  equal(JSON.parse(sessionRow().entries_json).length,2,'Stale tab cannot restore the removed entry or end newer work');
-  await refresh(second);check((await panelFor(second).textContent()).includes('Song 2 of 2'),'Refreshing the stale tab shows the acknowledged current state');
+  equal(JSON.parse(sessionRow().entries_json).length,4,'Stale tab cannot restore the removed entry or end newer work');
+  await refresh(second);check((await panelFor(second).textContent()).includes('Song 2 of 4'),'Refreshing the stale tab shows the acknowledged current state');
   await other.context.close();
 
   await checkpoint(fixture.entries,0,null);panel=await refresh(page);

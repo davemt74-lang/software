@@ -10,6 +10,23 @@ and Email actions. Drag over an area, or highlight text and right-click it.
 Email actions is the visible keyboard/touch alternative. Mailbox summaries do not
 get capture controls; participant and paired Phone sessions do not acquire them.
 
+Context-aware action menu
+The right-click menu and Email actions panel now put up to three Suggested
+actions first, with a short reason. Every other action remains available once
+under Other actions. Keyboard arrows, Home, End and Escape work across both groups.
+Date/time excerpts prioritize calendar and reminder actions; product excerpts
+prioritize research and Amazon; requests prioritize tasks and follow-ups.
+Image-only regions suggest Snap photo, and captured photos suggest Analyze photo.
+Completed or reopened analyses can supply date/product context without rerunning
+inference. A changed selection clears the old analysis and recomputes suggestions.
+
+Ranking runs locally from the exact selected text and its current saved analysis.
+It does not request a model, fetch a link/image, inspect another email, or save
+anything. URL and email-address text is ignored when detecting context. These are
+best-effort suggestions, not verified dates or instructions: date fields remain
+blank until the user supplies them or explicitly runs an analysis and reviews it.
+Unrecognized excerpts fall back to Analyze text. No action is removed by ranking.
+
 Actions
 - Analyze text: analyze the selected excerpt through the selected Agent's native
   foreground Conversation service. Only that excerpt and source headers are sent.

@@ -11,6 +11,7 @@ class Node {
   set textContent(text) { this.ownText=String(text);this.replaceChildren(); }
   get isConnected() { return this.tag==='body'||Boolean(this.parentNode?.isConnected); }
   append(...children) { for(const child of children){child.remove();child.parentNode=this;this.children.push(child);} }
+  insertBefore(child, before) { child.remove(); const index=this.children.indexOf(before); if(index<0)throw new Error('Unknown reference node');child.parentNode=this;this.children.splice(index,0,child); }
   remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;} }
   replaceChildren(...children) { for(const child of [...this.children])child.remove();this.append(...children); }
   setAttribute(name,value) { this.attributes[name]=String(value); }
@@ -282,6 +283,57 @@ check(historical.summary.textContent.includes('ended or was replaced'),'An expir
 check(chatEndPanel.card.textContent.includes('vp3 86'),'An old reference error does not erase the current authorized session view');
 equal(chatEnd.music.isPlaying(),true,'An old reference read does not stop the newer current player');
 chatEnd.event('pagehide');
+
+// Explicit recovery uses freshly bound session references, never stale indices.
+const recover=await boot();const recoverPanel=await recover.open();await settle();
+click(recoverPanel.card,'Resume session');await settle();
+advance(saved.items,saved.session.current_index,{kind:'n',id:'1001'});
+await recover.attach(musicPayload([['vp3','87']],{automatic:true,intent:'queue_append'}));await settle();
+check(recoverPanel.status.textContent.includes('Another change'),'A restored queue detects a checkpoint conflict');
+const unchangedRemoteRevision=saved.session.revision;
+click(recoverPanel.card,'Save current queue');await settle();
+equal(saved.items.map(item=>item.source_id),['86','87'],'Explicit recovery preserves the local queue after a same-entry revision change');
+equal(recover.music.isPlaying(),true,'Saving an expanded restored queue keeps the current player running');
+equal(recover.music.queueSnapshot().entries.length,2,'The restored queue remains active after its own structural checkpoint');
+check(mutations.at(-1).entries[0].kind==='session'&&mutations.at(-1).entries[0].revision===unchangedRemoteRevision,
+  'Recovered session entries bind the freshly acknowledged revision');
+advance([saved.items[1],saved.items[0]],0,{kind:'n',id:'1002'});
+await recover.attach(musicPayload([['vp3','88']],{automatic:true,intent:'queue_append'}));await settle();
+const reorderedRemote=copy(saved.items),beforeUnavailableRecovery=mutations.length;
+click(recoverPanel.card,'Save current queue');await settle();
+equal(mutations.length,beforeUnavailableRecovery,'A structural remote edit never causes stale-index rebinding or another write');
+equal(saved.items,reorderedRemote,'Remote reordered entries remain unchanged');
+check(recoverPanel.status.textContent.includes('earlier queue cannot be saved'),'Unavailable conflict recovery explains how to continue');
+equal(recover.music.queueSnapshot(),null,'An invalidated restored queue cannot keep retrying old selectors');
+recover.event('pagehide');
+
+// Independent panels and a single-song Play may change the canonical index;
+// the connected current row and its controls must follow that exact entry.
+const shifted=await boot();const passive=await shifted.open(),playingPanel=await shifted.open();await settle();
+const keptRow=playingPanel.music.rows[1];
+keptRow.play.click();await settle();
+equal(shifted.starts.length,1,'Selecting a session song starts it exactly once across its own checkpoint');
+equal(shifted.music.isPlaying(),true,'A one-song checkpoint does not stop the selected song');
+equal(saved.items.map(item=>item.source_id),['86'],'A deliberate single-song Play saves that exact selected entry');
+equal(passive.music.rows.length,1,'The other session panel updates its DOM after an acknowledged structural change');
+equal(playingPanel.music.rows.length,1,'The playing session panel updates its DOM independently');
+check(playingPanel.music.rows[0]===keptRow&&keptRow.row.isConnected,'The current player row stays connected when its canonical index changes');
+click(keptRow.row,'Add to queue');await settle();
+equal(saved.items.map(item=>item.source_id),['86','86'],'Controls on a retained row use its newly acknowledged index');
+equal(passive.music.rows.length,2,'A second structural checkpoint updates the passive panel again');
+equal(playingPanel.music.rows.length,2,'A second structural checkpoint updates the playing panel again');
+equal(shifted.starts.length,1,'Appending a repeated saved song does not restart current playback');
+equal(shifted.music.queueSnapshot().entries.length,2,'The live queue retains deliberately repeated entries');
+shifted.event('pagehide');
+
+const ready=await boot();
+const readyRecord=await ready.attach(musicPayload([['vp3','89'],['youtube','video000002']],{automatic:true,intent:'queue_append'}));await settle();
+equal(ready.starts.length,0,'A queue without an active player remains quiet');
+readyRecord.rows[1].play.click();await settle();
+equal(ready.starts[0].id,'video000002','A queued row Play opens that exact row when no player is active');
+equal(ready.music.queueSnapshot().entries.length,2,'Queued row Play retains the existing queue instead of replacing it');
+equal(saved.session.current_index,1,'Queued row Play checkpoints the actual current queue position');
+ready.event('pagehide');
 
 // Late replies and current-source revocation must not restore stale private UI.
 const stale=await boot();const stalePanel=await stale.open();await settle();
