@@ -11,7 +11,7 @@ assert.ok(['chromium','webkit'].includes(engine));
 const artifacts=path.resolve(process.env.MUSIC_SESSION_ARTIFACT_DIR||`test-results/music-session-${engine}`);
 await fs.mkdir(artifacts,{recursive:true});
 const fixture=await startMusicSessionFixture();
-const contexts=[],errors=[],captures=[];
+const contexts=[],errors=[],captures=[],clearances=[];
 let browser,checks=0;
 const check=(value,label)=>{assert.ok(value,label);checks++;};
 const equal=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
@@ -119,13 +119,36 @@ async function capture(page,label,panel,anchor){
     return problems;
   })),[],label+': normal page scrolling and usable touch controls');
   await anchor.evaluate(element=>element.scrollIntoView({block:'center',behavior:'instant'}));
-  await page.waitForFunction(async element=>{
+  const adjustment=await anchor.evaluate(element=>{
+    const thread=document.querySelector('#chatThread'),box=element.getBoundingClientRect();
+    const header=document.querySelector('.chat-topbar,.fixture-top')?.getBoundingClientRect();
+    const footers=['#chatComposerShell','#chatNowPlaying'].map(selector=>document.querySelector(selector))
+      .filter(footer=>footer?.getClientRects().length).map(footer=>footer.getBoundingClientRect());
+    const top=Math.max(0,thread.getBoundingClientRect().top,header?.bottom||0)+8;
+    const bottom=Math.min(innerHeight,...footers.map(footer=>footer.top))-8;
+    const fits=box.height<=bottom-top;
+    const delta=box.bottom>bottom?box.bottom-bottom:box.top<top?box.top-top:0;
+    const before=thread.scrollTop;
+    // Exercise ordinary page scrolling only: keep the real player and both
+    // persistent footer bars unchanged, including the paused native player.
+    if(fits&&delta)thread.scrollBy({top:delta,behavior:'instant'});
+    return {fits,available_height:bottom-top,anchor_height:box.height,scroll_delta:thread.scrollTop-before};
+  });
+  check(adjustment.fits,label+': the complete target fits between the real header and both footer bars');
+  const visible=await page.waitForFunction(async element=>{
     const before=element.getBoundingClientRect();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    const box=element.getBoundingClientRect(),composer=document.querySelector('#chatComposerShell')?.getBoundingClientRect();
-    const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
-    return element.isConnected&&Math.abs(before.top-box.top)<.5&&box.left>=0&&box.right<=innerWidth&&box.top>=0
-      &&box.bottom<=Math.min(innerHeight,composer?.top||innerHeight)&&(hit===element||element.contains(hit));
+    const box=element.getBoundingClientRect(),thread=document.querySelector('#chatThread').getBoundingClientRect();
+    const header=document.querySelector('.chat-topbar,.fixture-top')?.getBoundingClientRect();
+    const footers=['#chatComposerShell','#chatNowPlaying'].map(selector=>document.querySelector(selector))
+      .filter(footer=>footer?.getClientRects().length).map(footer=>footer.getBoundingClientRect());
+    const top=Math.max(0,thread.top,header?.bottom||0),bottom=Math.min(innerHeight,...footers.map(footer=>footer.top));
+    const x=box.left+box.width/2,ys=[box.top+box.height/2];
+    if(element.tagName==='IFRAME')ys.push(box.top+2,box.bottom-2);
+    const unobstructed=ys.every(y=>{const hit=document.elementFromPoint(x,y);return hit===element||element.contains(hit);});
+    if(!element.isConnected||Math.abs(before.top-box.top)>=.5||box.left<0||box.right>innerWidth||box.top<top||box.bottom>bottom||!unobstructed)return false;
+    return {top_limit:top,bottom_limit:bottom,anchor_top:box.top,anchor_bottom:box.bottom,edge_hit_tests:ys.length};
   },await anchor.elementHandle());
+  clearances.push({label,...adjustment,...await visible.jsonValue()});await visible.dispose();
   await anchor.click({trial:true});
   await page.screenshot({path:path.join(artifacts,label+'.png')});captures.push(label+'.png');
 }
@@ -278,7 +301,7 @@ try {
   equal(await page.locator('[data-music-session]').count(),0,'An old response cannot restore private session UI after account/context changes');
   equal(errors,[],'Production browser controllers raised no page errors');
   check(!/Fatal error|PHP Warning|Parse error/.test(fixture.logs),fixture.logs.slice(-16000));
-  await fs.writeFile(path.join(artifacts,'browser-validation.json'),JSON.stringify({browser:engine,checks,screenshots:captures,
+  await fs.writeFile(path.join(artifacts,'browser-validation.json'),JSON.stringify({browser:engine,checks,screenshots:captures,clearances,
     boundary:'Production PHP, SQLite, native audio and browser controllers; controlled Google/YouTube iframe transport. No physical-device or live-account certification.'},null,2));
   console.log(`Music sessions ${engine}: ${checks} checks passed; ${captures.length} screenshots saved.`);
 } catch(error){console.error(fixture.logs.slice(-24000));throw error;}
