@@ -101,6 +101,7 @@ function vp3_capability_contract_bindings_v1(): array
         'radar.gateway.manage'=>['observation.radar','write','vp3_radar_chat_tool'],
         'analytics.read'=>['observation.analytics','read','vp3_analytics_chat_tool'],
         'music.releases.read'=>['media.music','read','release_v105_chat_tool'],
+        'music.performance.read'=>['media.music','read','vp3_music_performance_chat_execute_v1'],
         'music.releases.create'=>['media.music','write','release_v105_chat_tool'],
         'profile.webmcp.read'=>['communication.profile','read','vp3_agent_profile_webmcp_plan_v193'],
         'profile.webmcp.handoff'=>['communication.profile','write','vp3_agent_profile_webmcp_plan_v193'],

@@ -1,6 +1,6 @@
 # VP3 Agent capability integration matrix
 
-The [foreground inventory] is the source for the 69 capability IDs and their declared modes. The [shared contract] maps those IDs to exact executors. One app can expose several IDs, and a native app can have operations outside ordinary Chat. This baseline records implementation and controlled evidence from `754ab38d`. Every installed-account check is pending here.
+The [foreground inventory] is the source for the 70 capability IDs and their declared modes. The [shared contract] maps those IDs to exact executors. One app can expose several IDs, and a native app can have operations outside ordinary Chat. The original baseline records implementation and controlled evidence from `754ab38d`; later additions name their own controlled checks. Every installed-account check is pending here.
 
 ## How to read and maintain the matrix
 
@@ -66,6 +66,7 @@ The [foreground inventory] is the source for the 69 capability IDs and their dec
 | `tv.capture.manage` | write | Start or stop capture in the Eyes surface with browser approval. | [TV browser] capture fixture | Native capture surface. | Pending |
 | `media.library.read` | read | Read authorized HomeServer Media Server status and search results. | [Chat], [Media reads] service | Foreground only. Playback is separate. | Pending |
 | `music.library.read` | read | Read authorized HomeServer Music Server status and search results. | [Chat], [Media reads] service | Native VP3 song history is separate. With owner opt-in, [qualified VP3 listening] can trigger public artist research through the shared specialist. | Pending |
+| `music.performance.read` | read | Read canonical listening measures, comparable periods and source-page activity for the currently authorized Music Workspace. Save an immutable private report and preserve its exact filters in native report links. | [Music performance HTTP], [Music performance Chat] typed and NDJSON routes, [Music performance browser], [Music performance native] concurrency | Top of Mind reopens the last visibly reviewed report under current authority. Only an eligible original live delivery or request replay carries display proof; history and saved-report reads do not mint proof, mark a new review, or rerun aggregates. Fresh reporting requires an explicit request or refresh. See [music performance scope]. | Pending |
 | `media.assets.read` | read | Return scoped private Cloud asset metadata and references. | [Chat], [Images] service | Product and Workbench evidence use explicit media references. Image contents need their own permission. | Pending |
 | `images.generate` | write | Start an authorized, metered job and verify the saved private canvas output. | [Chat] job and canvas contract, [Images] controlled provider | Reviewed Workbench can prepare image work. Provider calls retain existing approval and quota. | Pending |
 | `photos.library.read` | read | Read authorized HomeServer photo and album metadata. | [Chat], [Media reads] service | Foreground read. | Pending |
@@ -110,7 +111,7 @@ The [foreground inventory] is the source for the 69 capability IDs and their dec
 
 ## Related app flows tracked separately
 
-These are part of the service outline. Their acceptance should stay visible even when they have no separate ID among the 69 rows.
+These are part of the service outline. Their acceptance should stay visible even when they have no separate ID among the 70 rows.
 
 | Area | Required proof |
 | --- | --- |
@@ -170,6 +171,11 @@ Run `python3 tools/check_agent_capability_inventory.py` to check that every fore
 [TV]: ../tests/tv-watching-v1.php
 [TV browser]: ../tests/tv-watching-browser.mjs
 [Media reads]: ../tests/agent-media-read-v1.php
+[Music performance HTTP]: ../tests/music-performance-api-v1.mjs
+[Music performance Chat]: ../tests/music-performance-runtime-v1.mjs
+[Music performance browser]: ../tests/music-performance-browser-v1.mjs
+[Music performance native]: ../tests/music-performance-mysql-v1.php
+[music performance scope]: music-listening/ARTIST-PERFORMANCE-ASSISTANT.md
 [opportunity source]: ../includes/agent-initiative-opportunity-sources-v1.php
 [Images]: ../tests/agent-image-generation-v1.php
 [YouTube Chat]: ../tests/agent-connection-youtube-chat-v1.php

@@ -51,7 +51,8 @@
     let generation = 0;
     let controller = null;
     let report = null;
-    const limit = 25;
+    const destination = !platform ? window.VP3_MUSIC_REPORT_DESTINATION_V1 : null;
+    const limit = destination?.view === 'totals' ? 20 : 25;
 
     root.querySelector('.mlt-heading').append(button('Refresh', 'Refresh totals', () => load()));
     const context = identified('div', 'Context', null, 'mlt-context');
@@ -313,6 +314,22 @@
         clearTimeout(timeout);
         if (current === generation) root.setAttribute('aria-busy', 'false');
       }
+    }
+    if (destination) {
+      if (!['dated','totals'].includes(destination.view) || destination.workspace_id !== workspace) {
+        setStatus('The selected report does not match this workspace. Reopen its link from Chat.','error');
+        root.dataset.reportState = 'error'; continue;
+      }
+      if (destination.view === 'dated') {
+        setStatus('Choose Update totals to load all retained listening.'); root.dataset.reportState = 'idle'; continue;
+      }
+      const selected = destination.input;
+      if (!selected || selected.protocol !== protocol || selected.action !== 'report' || selected.scope !== 'workspace'
+        || selected.workspace_id !== workspace || selected.limit !== 20 || selected.offset !== 0 || selected.group !== 'tracks'
+        || !['all','native','provider'].includes(selected.channel) || !['audience','tests','all'].includes(selected.traffic)) {
+        setStatus('This totals link could not be verified. Reopen it from Chat.','error'); root.dataset.reportState = 'error'; continue;
+      }
+      refs.Channel.value = selected.channel; refs.Traffic.value = selected.traffic;
     }
     load();
   }

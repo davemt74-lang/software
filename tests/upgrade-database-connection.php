@@ -51,8 +51,24 @@ $partialSpeech=[
 $phoneContactModes=['phone-contacts-old-get','phone-contacts-old-post','phone-contacts-new-post','phone-contacts-ready-get'];
 $operatorPolicyModes=['operator-policy-old-get','operator-policy-old-post','operator-policy-ready-get'];
 $ownerPhoneModes=['owner-phone-old-get','owner-phone-old-post','owner-phone-ready-get','owner-phone-preserve-post'];
+// Exercise the real feature installers and readiness readers. A newly required
+// private table must keep the upgrade control visible on an otherwise current host.
+$musicModules=[
+    ['music-session-v1.php','vp3_music_session_schema_v1','vp3_music_session_scope_v1','vp3_music_session_ready_v1'],
+    ['agent-media-research-v1.php','vp3_media_research_schema_v1','vp3_media_research_fields_v1','vp3_media_research_ready_v1'],
+    ['music-performance-v1.php','vp3_music_performance_schema_v1','vp3_music_performance_fields_v1','vp3_music_performance_ready_v1'],
+];
+$musicTables=[
+    'music_sessions_v1'=>'receipt_json', 'music_session_requests_v1'=>'chat_hash',
+    'media_research_saved_v1'=>'provenance_json', 'media_research_requests_v1'=>'request_hash',
+    'music_performance_snapshots_v1'=>'review_nonce',
+];
+$musicFaultModes=[];
+foreach($musicTables as $table=>$column)foreach(['missing-get','missing-post','partial-get'] as $fault)
+    $musicFaultModes['music-'.$table.'-'.$fault]=[$table,$column,$fault];
+$musicModes=array_merge(['music-ready-get','music-preserve-post'],array_keys($musicFaultModes));
 if (!isset($argv[1])) {
-    $modes=array_merge(['post', 'already-ready', 'missing-db', 'csrf', 'get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],array_map(fn($table)=>'missing-'.$table,$newTables),array_keys($partialSpeech),$phoneContactModes,$operatorPolicyModes,$ownerPhoneModes);
+    $modes=array_merge(['post', 'already-ready', 'missing-db', 'csrf', 'get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],array_map(fn($table)=>'missing-'.$table,$newTables),array_keys($partialSpeech),$phoneContactModes,$operatorPolicyModes,$ownerPhoneModes,$musicModes);
     foreach ($modes as $mode) {
         $command = escapeshellarg(PHP_BINARY).(php_ini_loaded_file() ? ' -c '.escapeshellarg(php_ini_loaded_file()) : '').' '.escapeshellarg(__FILE__).' '.escapeshellarg($mode);
         passthru($command, $status);
@@ -66,6 +82,7 @@ $mode = $argv[1];
 $phoneContacts=in_array($mode,$phoneContactModes,true);
 $operatorPolicies=in_array($mode,$operatorPolicyModes,true);
 $ownerPhones=in_array($mode,$ownerPhoneModes,true);
+$music=in_array($mode,$musicModes,true);
 $fixture = new PDO('sqlite::memory:');
 $fixture->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $fixture->exec("CREATE TABLE existing_content (value TEXT); INSERT INTO existing_content VALUES ('preserve me')");
@@ -141,6 +158,12 @@ require_once dirname(__DIR__).'/includes/initiative-product-launch-v1.php';
 require_once dirname(__DIR__).'/includes/profile-promotion-attribution-v1.php';
 require_once dirname(__DIR__).'/includes/agent-connection-youtube-playback-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-youtube-playlist-v1.php';
+foreach(array_merge([['music-history-v1.php','vp3_music_history_columns_v1','vp3_music_history_timezone_v1']],$musicModules) as [$file,$startName,$endName]){
+    $ddl=file_get_contents(dirname(__DIR__).'/includes/'.$file);
+    $start=strpos($ddl,'function '.$startName.'(');$end=strpos($ddl,'function '.$endName.'(',$start);
+    if($start===false||$end===false)throw new RuntimeException('Music upgrade fixture cannot locate production schema functions.');
+    eval(substr($ddl,$start,$end-$start));
+}
 $fixture->exec('CREATE TABLE users(id INTEGER PRIMARY KEY,is_active INTEGER); CREATE TABLE chat_messages(id INTEGER PRIMARY KEY)');
 require_once dirname(__DIR__).'/includes/agent-operator-owner-phone-v1.php';
 if($ownerPhones)$fixture->exec('INSERT INTO users(id,is_active) VALUES(1,1)');
@@ -193,7 +216,7 @@ if($mode!=='post')vp3_profile_checkout_ensure_schema_pa5($fixture);
 
 $missingYouTube=str_starts_with($mode,'missing-vp3_youtube_')||$mode==='missing-vp3_initiative_youtube_playlist_v1';
 $missingTable=str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
-$modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones;
+$modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
 $fixture->exec('CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY)');
 if($modern&&$mode!=='missing-ai-service-usage')$fixture->exec('ALTER TABLE ai_execution_ledger ADD COLUMN service_attempt_key TEXT');
 function vp3_ai_service_usage_ready_v1(PDO $pdo): bool
@@ -213,6 +236,7 @@ if($modern && !in_array($mode,['owner-phone-old-get','owner-phone-old-post'],tru
 }
 if($modern){tv_schema_v1($fixture);reminder_schema_v1($fixture);if($mode!=='participants-only')vp3_task_lists_schema_v1($fixture);if($mode!=='lists-only')vp3_participant_updates_schema_v1($fixture);vp3_profile_handoff_ensure_schema_pa3($fixture);vp3_profile_call_ensure_schema_pa3c($fixture);vp3_profile_call_activity_ensure_schema_pa3c($fixture);vp3_profile_speech_ensure_schema_pa4a($fixture);profile_agent_ensure_schema($fixture);vp3_profile_attention_ensure_schema_pa4b($fixture);vp3_profile_projection_ensure_schema_pa4b($fixture);vp3_profile_event_clock_install_v1($fixture);}
 if($modern){
+    foreach($musicModules as [, $install])$install($fixture);
     vp3_profile_responses_install_v1($fixture);
     vp3_profile_browser_voice_install_v1($fixture);
     $fixture->exec("INSERT INTO profile_agent_response_settings_v1(owner_user_id,mode,revision,created_at_ms,updated_at_ms) VALUES(1,'user_responses',4,1800000000000,1800000001000)");
@@ -228,6 +252,24 @@ if($modern){
     agent_connection_youtube_results_schema_v1($fixture);
     vp3_youtube_playback_install_v1($fixture);
     vp3_youtube_picks_install_v1($fixture);
+}
+if($music){
+    $fixture->exec('INSERT INTO users(id,is_active) VALUES(1,1)');
+    // Retain a row in every installed private table through the real upgrade.
+    // The page must not rewrite saved choices, evidence or request receipts.
+    foreach($musicTables as $table=>$column){
+        $values=[];
+        foreach($fixture->query('PRAGMA table_info('.$table.')')->fetchAll(PDO::FETCH_ASSOC) as $field){
+            if($field['name']==='sequence_id')continue;
+            $values[$field['name']]=preg_match('/INT/i',$field['type'])?1:'preserved-'.$field['name'];
+        }
+        $q=$fixture->prepare('INSERT INTO '.$table.'('.implode(',',array_keys($values)).') VALUES('.implode(',',array_fill(0,count($values),'?')).')');$q->execute(array_values($values));
+    }
+    if(isset($musicFaultModes[$mode])){
+        [$table,$column,$fault]=$musicFaultModes[$mode];
+        if(str_starts_with($fault,'missing-'))$fixture->exec('DROP TABLE '.$table);
+        else $fixture->exec('ALTER TABLE '.$table.' RENAME COLUMN '.$column.' TO removed_'.$column);
+    }
 }
 if($missingTable){$missing=substr($mode,8);if(!in_array($missing,$newTables,true))throw new RuntimeException('Invalid missing table fixture.');$fixture->exec('DROP TABLE '.$missing);}
 if(isset($partialSpeech[$mode])){[$table,$column]=$partialSpeech[$mode];$fixture->exec('ALTER TABLE '.$table.' RENAME COLUMN '.$column.' TO removed_'.$column);}
@@ -279,13 +321,36 @@ foreach ($functions as $name => $typed) {
 }
 
 $_SERVER['REQUEST_METHOD'] = (in_array($mode, ['get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','phone-contacts-old-get','phone-contacts-ready-get','operator-policy-old-get','operator-policy-ready-get','owner-phone-old-get','owner-phone-ready-get'], true)||$missingTable||isset($partialSpeech[$mode])) ? 'GET' : 'POST';
+if($music)$_SERVER['REQUEST_METHOD']=str_ends_with($mode,'-get')?'GET':'POST';
 // Reproduce the reported deployment: bootstrap does not supply a page-local PDO.
 $pdo = null;
 $phoneContactSchemaBefore=$phoneContacts?$fixture->query('SELECT type,name,sql FROM sqlite_master ORDER BY type,name')->fetchAll(PDO::FETCH_ASSOC):[];
 $phoneContactChangesBefore=$phoneContacts?(int)$fixture->query('SELECT total_changes()')->fetchColumn():0;
+$musicSchemaBefore=$music?$fixture->query('SELECT type,name,sql FROM sqlite_master ORDER BY type,name')->fetchAll(PDO::FETCH_ASSOC):[];
+$musicChangesBefore=$music?(int)$fixture->query('SELECT total_changes()')->fetchColumn():0;
+$musicRowsBefore=[];
+if($music)foreach($musicTables as $table=>$column){
+    try{$musicRowsBefore[$table]=$fixture->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);}catch(PDOException){}
+}
 ob_start(); eval(preg_replace('/^<\?php\s*/', '', $source)); $html = ob_get_clean();
 function check(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
-if($ownerPhones){
+if($music){
+    $ready=$mode==='music-ready-get'||$_SERVER['REQUEST_METHOD']==='POST';
+    check($complete===$ready,'Music schema readiness did not match actual installed storage: '.$mode);
+    check(str_contains($html,'Run Upgrade')!==$ready,'Music upgrade control was hidden for missing required storage');
+    foreach($musicRowsBefore as $table=>$rows)check($fixture->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC)===$rows,'Upgrade rewrote private music rows in '.$table);
+    if($_SERVER['REQUEST_METHOD']==='GET'){
+        check($dbCalls===1&&$calls===[],'Music upgrade GET must be read-only and reuse its connection');
+        check($musicSchemaBefore===$fixture->query('SELECT type,name,sql FROM sqlite_master ORDER BY type,name')->fetchAll(PDO::FETCH_ASSOC),'Music upgrade GET changed schema');
+        check($musicChangesBefore===(int)$fixture->query('SELECT total_changes()')->fetchColumn(),'Music upgrade GET wrote data');
+        check(!str_contains($html,'installed and ready')||$ready,'Incomplete music schema was reported ready');
+    }else{
+        check($error===''&&$dbCalls===2&&$pdo===$fixture,'Music upgrade POST did not use the shared connection: '.$error);
+        foreach($musicModules as [,,, $readiness])check($readiness($fixture),'Upgrade skipped real music schema '.$readiness);
+        check(count($flashes)===1&&$redirects===['/admin/users.php'],'Music upgrade did not finish normally');
+        if(isset($musicFaultModes[$mode]))check((int)$fixture->query('SELECT COUNT(*) FROM '.$musicFaultModes[$mode][0])->fetchColumn()===0,'Upgrade fabricated private music history');
+    }
+} elseif($ownerPhones){
     $ready=$mode!=='owner-phone-old-get';
     check($complete===$ready&&VP3OperatorOwnerPhoneV1::ready($fixture)===$ready,'Owner phone upgrade readiness did not match actual schema');
     if($_SERVER['REQUEST_METHOD']==='GET')check($dbCalls===1&&$calls===[],'Owner phone GET must remain read-only');

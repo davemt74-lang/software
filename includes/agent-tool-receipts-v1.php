@@ -27,6 +27,7 @@ function vp3_tool_receipt_normalize_v1(mixed $value): ?array
         'radar.read'=>['list'],
         'radar.gateway.manage'=>['set_policy'],
         'analytics.read'=>['list'],
+        'music.performance.read'=>['read'],
         'music.releases.read'=>['list'],
         'music.releases.create'=>['create'],
         'profile.webmcp.read'=>['inspect'],

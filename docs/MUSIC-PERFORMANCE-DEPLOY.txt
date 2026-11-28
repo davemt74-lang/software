@@ -1,0 +1,28 @@
+Artist performance assistant
+
+Install the complete verified VP3 Cloud ZIP and run Database Upgrade once.
+The upgrade adds music_performance_snapshots_v1 for immutable report evidence,
+request bindings and explicit review acknowledgments. No new cron is needed.
+Existing Music Workspace, catalog and listening measurement upgrades are required.
+Database Upgrade checks the saved-session, research-library and performance
+tables before reporting ready. An otherwise current older installation keeps
+Run Upgrade available until those tables are installed; opening the page itself
+does not install storage or rewrite saved choices or evidence.
+
+In a private owner Agent Chat, ask for a Music Workspace performance report,
+name the workspace when more than one is available, and specify a reporting
+period/timezone or all-time totals. Open report carries the exact workspace and
+selectors into Music Workspace. Refresh explicitly captures a new report.
+Saved Chat reports reopen their captured evidence. Top of Mind shows Last report
+after a live result is rendered and acknowledged with its original review proof.
+
+Current owner/Agent/private-Chat and workspace management authority is checked
+again whenever a saved report is opened. Personal listening history and artist
+workspace reporting retain separate access. Unknown completion remains unknown.
+Period changes are observations, not causal explanations or unique-listener counts.
+All-time means retained measured history; removed/pre-tracking data is unknown.
+
+The exact scoped acceptance and release record belongs to the implementation PR
+and docs/music-listening/ARTIST-PERFORMANCE-ASSISTANT.md. Automated fixtures use
+controlled model classification and synthetic listening evidence. Development
+does not deploy to a live host or run its database upgrade.

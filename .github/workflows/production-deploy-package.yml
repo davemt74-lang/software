@@ -118,6 +118,9 @@ jobs:
             "media_research_storage": "canonical-results-revisioned-bookmarks-v1",
             "media_research_reminders": "existing-ledger-exact-source-v1",
             "media_research_upgrade_note": "docs/MEDIA-RESEARCH-DEPLOY.txt",
+            "music_performance_protocol": "vp3_music_performance_v1",
+            "music_performance_comparison": "preceding_equal_calendar_days_v1",
+            "music_performance_upgrade_note": "docs/MUSIC-PERFORMANCE-DEPLOY.txt",
             "music_session_protocol": "vp3_music_session_v1",
             "music_session_sources": ["vp3", "youtube"],
             "music_session_restore": "quiet-explicit-resume-v1",
@@ -245,6 +248,14 @@ jobs:
           test -f _deploy/api/media-research-reminder-v1.php
           test -f _deploy/chat-media-research-v1.js
           test -f _deploy/chat-media-research-v1.css
+          test -f _deploy/includes/music-performance-v1.php
+          test -f _deploy/includes/music-performance-chat-v1.php
+          test -f _deploy/includes/music-performance-runtime-v1.php
+          test -f _deploy/includes/music-performance-report-destination-v1.php
+          test -f _deploy/api/music-performance-v1.php
+          test -f _deploy/chat-music-performance-v1.js
+          test -f _deploy/chat-music-performance-v1.css
+          test -f _deploy/docs/MUSIC-PERFORMANCE-DEPLOY.txt
           test -s _deploy/assets/twilio-voice-2.18.5.min.js
           test -f _deploy/assets/twilio-voice-LICENSE.txt
           test -f _deploy/includes/phone-workspace-v1.php

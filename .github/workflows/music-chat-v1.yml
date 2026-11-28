@@ -6,6 +6,19 @@ on:
       - 'includes/music-chat-*.php'
       - 'includes/music-history-*.php'
       - 'includes/music-preferences-*.php'
+      - 'includes/music-performance-*.php'
+      - 'api/music-performance-*.php'
+      - 'chat-music-performance-v1.*'
+      - 'music-workspace.php'
+      - 'assets/js/music-analytics-v1.js'
+      - 'assets/js/music-listening-totals-v1.js'
+      - 'assets/css/music-analytics-v1.css'
+      - 'assets/css/music-listening-totals-v1.css'
+      - 'includes/agent-top-of-mind-v1.php'
+      - 'agent-top-of-mind-v1.js'
+      - 'includes/agent-capability-*.php'
+      - 'tests/music-performance-*'
+      - 'tests/fixtures/music-performance-*'
       - 'includes/music-session-*.php'
       - 'api/music-session-*.php'
       - 'assets/js/music-session-*.js'
@@ -60,6 +73,19 @@ on:
       - 'includes/music-chat-*.php'
       - 'includes/music-history-*.php'
       - 'includes/music-preferences-*.php'
+      - 'includes/music-performance-*.php'
+      - 'api/music-performance-*.php'
+      - 'chat-music-performance-v1.*'
+      - 'music-workspace.php'
+      - 'assets/js/music-analytics-v1.js'
+      - 'assets/js/music-listening-totals-v1.js'
+      - 'assets/css/music-analytics-v1.css'
+      - 'assets/css/music-listening-totals-v1.css'
+      - 'includes/agent-top-of-mind-v1.php'
+      - 'agent-top-of-mind-v1.js'
+      - 'includes/agent-capability-*.php'
+      - 'tests/music-performance-*'
+      - 'tests/fixtures/music-performance-*'
       - 'includes/music-session-*.php'
       - 'api/music-session-*.php'
       - 'assets/js/music-session-*.js'
@@ -218,12 +244,31 @@ jobs:
         run: node tests/music-session-client-v1.mjs
       - name: Preference client behavior and quiet restoration
         run: node tests/music-preferences-client-v1.mjs
+      - name: Authorized artist reports, exact comparisons and assistant binding
+        run: |
+          php tests/music-performance-v1.php
+          php tests/music-performance-chat-v1.php
+          node tests/music-performance-client-v1.mjs
+      - name: Actual performance HTTP, typed Chat and NDJSON recovery
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          node tests/music-performance-api-v1.mjs
+          node tests/music-performance-runtime-v1.mjs
+      - name: Native MySQL report retries and concurrent assistant recovery
+        env:
+          MUSIC_PERFORMANCE_RESET_TEST_DB: "1"
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+        run: php tests/music-performance-mysql-v1.php
       - name: Production JavaScript syntax
         run: |
           node --check assets/js/music-chat-v1.js
           node --check assets/js/music-history-v1.js
           node --check assets/js/music-preferences-v1.js
           node --check assets/js/music-session-v1.js
+          node --check chat-music-performance-v1.js
           node --check chat.js
           node --check chat-youtube-v1.js
           node --check chat-voice.js
@@ -250,6 +295,9 @@ jobs:
           php tests/music-session-v1.php
           php tests/music-session-chat-v1.php
 
+          php tests/music-performance-v1.php
+          php tests/music-performance-chat-v1.php
+
   music-chat-browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -262,6 +310,9 @@ jobs:
       MUSIC_HISTORY_BROWSER: ${{ matrix.browser }}
       MUSIC_PREFERENCES_BROWSER: ${{ matrix.browser }}
       MUSIC_SESSION_BROWSER: ${{ matrix.browser }}
+      MUSIC_PERFORMANCE_BROWSER: ${{ matrix.browser }}
+      MUSIC_PERFORMANCE_ARTIFACT_DIR: artifacts/music-performance-v1/${{ matrix.browser }}
+      VP3_PHP_BINARY: php
       MUSIC_CHAT_ARTIFACT_DIR: artifacts/music-chat-v1/${{ matrix.browser }}
       MUSIC_HISTORY_ARTIFACT_DIR: artifacts/music-history-v1/${{ matrix.browser }}
       MUSIC_PREFERENCES_ARTIFACT_DIR: artifacts/music-preferences-v1/${{ matrix.browser }}
@@ -288,6 +339,8 @@ jobs:
         run: node tests/music-preferences-browser-v1.mjs
       - name: Actual PHP and browser saved sessions, explicit Resume and quiet reload
         run: node tests/music-session-browser-v1.mjs
+      - name: Actual artist report, source comparison and exact workspace destination
+        run: node tests/music-performance-browser-v1.mjs
       - name: Publish screenshots and assertion evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -319,4 +372,12 @@ jobs:
           name: music-session-${{ matrix.browser }}
           path: artifacts/music-session-v1/${{ matrix.browser }}/
           if-no-files-found: warn
+          retention-days: 14
+      - name: Publish performance screenshots and assertion evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-performance-${{ matrix.browser }}
+          path: artifacts/music-performance-v1/${{ matrix.browser }}/
+          if-no-files-found: error
           retention-days: 14
