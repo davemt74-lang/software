@@ -38,6 +38,7 @@ try{
   const draft=(await call(200,{canvas_id:fixture.draft.canvas.id})).image_generation;
   await call(409,{action:'save_image_permissions',canvas_id:fixture.draft.canvas.id,expected_permission:draft.revision_token,settings});
   const generate={action:'image_generate',expected_permission:grant.revision_token,request_id:randomUUID(),options:{prompt:'An exact owner cactus'}};
+  await call(403,{...generate,options:{...generate.options,automatic:{trigger:'event',key:'scene-1'}}});
   await call(419,{...generate,csrf_token:'wrong'});await call(401,generate,{'X-Fixture-Anonymous':'1'});
   await call(403,generate,{'X-Fixture-Denied':'1'});await call(403,generate,{'X-Fixture-User':'2'});
   await call(403,{...generate,agent_id:8});await call(403,{...generate,conversation_id:12});
@@ -57,8 +58,23 @@ try{
   await call(403,{...status,expected_permission:off.revision_token});
   const on=(await call(200,{action:'save_image_permissions',expected_permission:off.revision_token,settings})).image_generation;
   await call(429,{...generate,expected_permission:on.revision_token,request_id:randomUUID()});
+  const automated={agent_id:8,conversation_id:12,canvas_id:fixture.other.canvas.id};
+  const policy=(await call(200,{...automated})).image_generation;
+  const auto=(await call(200,{...automated,action:'save_image_permissions',expected_permission:policy.revision_token,
+    settings:{...settings,daily_limit:2,automatic_triggers:['event'],timer_interval_seconds:60}})).image_generation;
+  const event={...generate,...automated,expected_permission:auto.revision_token,request_id:randomUUID(),
+    options:{prompt:'A private scene illustration',automatic:{trigger:'event',key:'story-scene-1'}}};
+  const eventJob=(await call(200,event)).image_job;
+  assert.equal(eventJob.trigger,'event');assert.equal((await call(200,{...event,request_id:randomUUID()})).image_job.id,eventJob.id);
+  await call(409,{...event,request_id:randomUUID(),options:{...event.options,prompt:'A changed illustration'}});
+  await call(403,{...event,options:{...event.options,automatic:{trigger:'timer',key:'period-1'}}});
+  for(const automatic of [null,{trigger:'event'},{trigger:'event',key:'scene 1'},{trigger:'event',key:'scene',grant:true}])
+    await call(422,{...event,options:{...event.options,automatic}});
+  await call(422,{...automated,action:'save_image_permissions',expected_permission:auto.revision_token,
+    settings:{...settings,automatic_triggers:['event'],timer_interval_seconds:61}});
+  await call(404,{...event,agent_id:7,conversation_id:11});
   assert.doesNotMatch(JSON.stringify(job),/api_key|asset_url|config_json|prompt|provider_route|lease_token/);
   assert.doesNotMatch(logs,/PHP (?:Fatal error|Warning|Parse error)/);
-  console.log('Canvas images HTTP passed: actual controller, default-off permissions, exact version/token, CSRF, owner/Agent/Chat isolation, idempotency, strict fields, cap429 and private status.');
+  console.log('Canvas images HTTP passed: actual controller, default-off/manual/automatic grants, nested trigger/key validation, canonical event recovery, exact version/token, CSRF, owner/Agent/Chat isolation, cap429 and private status.');
 }catch(error){console.error(logs.slice(-4000));throw error;}
 finally{server?.kill('SIGTERM');if(server&&server.exitCode===null)await new Promise(resolve=>server.once('exit',resolve));await fs.rm(root,{recursive:true,force:true});}

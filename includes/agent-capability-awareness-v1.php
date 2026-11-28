@@ -14,6 +14,7 @@ require_once __DIR__.'/agent-tracky-read-v1.php';
 require_once __DIR__.'/agent-radar-read-v1.php';
 require_once __DIR__.'/agent-analytics-read-v1.php';
 require_once __DIR__.'/agent-release-tools-v1.php';
+require_once __DIR__.'/music-performance-chat-v1.php';
 require_once __DIR__.'/agent-profile-webmcp-read-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
 require_once __DIR__.'/agent-capability-contract-v1.php';
@@ -67,6 +68,7 @@ function vp3_capability_snapshot_v1(PDO $pdo,array $user,array $principal,array 
     $radar=vp3_capability_probe_v1(fn()=>function_exists('vp3_radar_read_ready_v1')&&vp3_radar_read_ready_v1($pdo));
     $analytics=vp3_capability_probe_v1(fn()=>function_exists('vp3_analytics_schema_ready_v1')&&vp3_analytics_schema_ready_v1($pdo));
     $releases=vp3_capability_probe_v1(fn()=>vp3_release_schema_ready_v1($pdo));
+    $musicPerformance=vp3_capability_probe_v1(fn()=>function_exists('vp3_music_performance_ready_v1')&&vp3_music_performance_ready_v1($pdo));
     $profileWebmcp=vp3_capability_probe_v1(fn()=>vp3_profile_webmcp_schema_ready_v1($pdo));
     $observationPermissionFailures=[];$profileAccess=false;
     try{$profileAccess=vp3_observation_personal_permission_v1($pdo,$user,'profile_agent.access');}
@@ -183,6 +185,7 @@ function vp3_capability_snapshot_v1(PDO $pdo,array $user,array $principal,array 
         vp3_capability_row_v1('radar.gateway.manage','Save an explicitly requested Gateway policy','write','vp3_radar_chat_tool',$profileAccess,$radar,['Existing canonical policy commands and Gateway review surface. Exact owned contact or explicit operator/class/path scope; ambiguous targets require clarification. A saved policy does not establish enforcement on an external site.']),
         vp3_capability_row_v1('analytics.read','Read scoped website and profile analytics','read','vp3_analytics_chat_tool',$profileAccess,$analytics,['Exact owned property or explicit all-owned scope. Reporting timezone and date boundaries are stated; complete aggregates are distinguished from recorded native-profile events. Sessions are not unique people. Reads do not create, activate or reconfigure tracking properties.']),
         vp3_capability_row_v1('music.releases.read','Read Music Workspace release plans','read','release_v105_chat_tool',$releaseAccess,$releases,['Exact currently manageable Music Workspace and release selection. Complete counts, bounded records, upcoming/overdue dates and stored task state. No provider publication, schema initialization or workspace selection changes.']),
+        vp3_capability_row_v1('music.performance.read','Explain Music Workspace listening performance','read','vp3_music_performance_chat_execute_v1',$chat,$musicPerformance,['Current workspace owner or manager authority is required for every report and saved result. Compare qualified listens and known-duration completion using exact date periods and reporting timezone; show current source-page attribution and coverage. All-time totals use retained measured history. Personal listening history, unique listeners, earnings and causes of changes are not inferred. Saved reports reopen without new aggregation; Refresh is explicit.']),
         vp3_capability_row_v1('music.releases.create','Create an internal release plan','write','release_v105_chat_tool',$releaseAccess,$releases,['Explicit exact title and calendar date in the current saved user turn. Existing canonical Music Workspace writer and transactional read-back; same-turn replay verifies the existing record. This creates a planning record, not distribution or external publication.']),
         vp3_capability_row_v1('profile.webmcp.read','Inspect owned Profile WebMCP capabilities','read','vp3_agent_profile_webmcp_plan_v193',$profileAccess,$profileWebmcp,['Fresh owner, Agent, conversation and Profile permissions. Read-only capability inspection; no handoff token, telemetry, schema or transactional action is created.']),
         vp3_capability_row_v1('profile.webmcp.handoff','Prepare a Profile action handoff','write','vp3_agent_profile_webmcp_plan_v193',$profileAccess,$profileWebmcp,['Explicit handoff request only. Bound to the current owner, Agent, conversation and active public Profile. Existing signed Profile surface and confirmation remain required; preparing a link does not execute the action.']),

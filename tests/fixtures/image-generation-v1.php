@@ -10,6 +10,10 @@ require_once $imageFixtureRoot.'/includes/media-studio-v86.php';
 require_once __DIR__.'/workflow-agent-schema-v1.php';
 class ImageFixturePDO extends PDO {
     public function prepare(string $sql,array $options=[]): PDOStatement|false {if($this->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$sql=str_replace([' FOR UPDATE','INSERT IGNORE'],['','INSERT OR IGNORE'],$sql);return parent::prepare($sql,$options);}
+    public function beginTransaction(): bool {
+        if(($observer=$GLOBALS['imageFixtureTransactionObserver']??null) instanceof Closure)$observer();
+        return parent::beginTransaction();
+    }
 }
 $imageFixtureDsn=getenv('VP3_IMAGE_TEST_DSN')?:'sqlite:'.($GLOBALS['imageFixtureFile']??':memory:');
 $pdo=new ImageFixturePDO($imageFixtureDsn,getenv('VP3_IMAGE_TEST_USER')?:null,getenv('VP3_IMAGE_TEST_PASSWORD')?:null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);

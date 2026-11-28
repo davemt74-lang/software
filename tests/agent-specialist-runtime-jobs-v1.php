@@ -105,6 +105,19 @@ $imageTransport=static function($url,$body,$key):array{native_edit('image-genera
 $result=vp3_image_execute_v1($pdo,$user,native_claim($image['job_id']),$imageTransport);
 native_check(!$result['ok']&&(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn()===$assetCount,
     'revocation during image generation prevents saving or presenting a late artifact');
+native_edit('image-generator',['enabled'=>true]);
+$image=$queueImage();$assetCount=(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn();
+$imageTransport=static function($url,$body,$key):array{
+    $GLOBALS['imageFixtureTransactionObserver']=static function():void{
+        unset($GLOBALS['imageFixtureTransactionObserver']);native_edit('image-generator',['enabled'=>false]);
+    };
+    return image_fixture_response_v1($body['size'],$body['n']);
+};
+try{$result=vp3_image_execute_v1($pdo,$user,native_claim($image['job_id']),$imageTransport);}
+finally{unset($GLOBALS['imageFixtureTransactionObserver']);}
+native_check(!$result['ok']&&$result['reason']==='specialist_unavailable'
+    &&(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn()===$assetCount,
+    'revocation after provider verification and file creation is rechecked inside the final image transaction');
 native_edit('image-generator',['enabled'=>false]);
 $workspace=vp3_image_queue_workspace_v1($pdo,$user,image_fixture_plan_v1(),bin2hex(random_bytes(16)));
 native_check($workspace['status']==='queued','manual workspace image creation keeps its existing product authorization when Images specialist is off');

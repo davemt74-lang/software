@@ -612,6 +612,35 @@
     });
     return rows.length?`<section class="agent-top-of-mind-context" aria-label="Media key findings"><strong>Key findings</strong>${rows.join('')}</section>`:'';
   }
+  function musicPerformanceReport(current){
+    const report=snapshot?.music_performance_v1;
+    return report?.protocol==='vp3_music_performance_v1'&&report.owner_user_id===current.owner
+      &&report.agent_id===current.agent&&report.conversation_id===current.cid
+      &&report.reference?.kind==='snapshot'&&/^[a-f0-9]{32}$/.test(report.reference.id||'')
+      &&/^[a-f0-9]{64}$/.test(report.result_hash||'')&&Number.isSafeInteger(report.workspace?.id)&&report.workspace.id>0
+      &&typeof report.workspace.name==='string'&&report.workspace.name.length<=190
+      &&['dated','totals'].includes(report.view)&&Number.isFinite(Date.parse(report.snapshot_at))?report:null;
+  }
+  function renderMusicPerformance(current){
+    const report=musicPerformanceReport(current);if(!report)return '';
+    const period=report.view==='totals'?'All retained listening':typeof report.period?.start_date==='string'
+      &&typeof report.period?.end_date==='string'&&typeof report.period?.timezone==='string'
+      ?report.period.start_date+' — '+report.period.end_date+' · '+report.period.timezone:'Saved dated report';
+    const channel=report.selectors?.channel;
+    const measured=!report.selectors?.site_id&&(channel==='all'||channel==='native')&&report.availability?.native==='available'
+      ||(channel==='all'||channel==='provider')&&report.availability?.provider==='available';
+    const listens=measured&&Number.isSafeInteger(report.summary?.qualified_plays)&&report.summary.qualified_plays>=0
+      ?report.summary.qualified_plays.toLocaleString()+' qualified listens':'Measured listens unavailable';
+    const open=Array.isArray(report.actions)?report.actions.find(action=>action?.type==='open_report'):null;
+    const href=safeUrl(open?.url);
+    const zone=report.period?.timezone||'UTC';let captured;
+    try{captured=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(report.snapshot_at))+' · '+zone;}
+    catch(_){captured=new Date(report.snapshot_at).toISOString();}
+    return `<section class="agent-top-of-mind-context" aria-label="Last music performance report"><strong>Last report</strong>
+      <p>${esc(report.workspace.name)}</p><small>${esc(period)}</small><p>${esc(listens)}</p>
+      <small>Snapshot ${esc(captured)}. Refresh in the report for new figures.</small>
+      ${current.hasChat?'<button type="button" data-top-of-mind-performance>Open saved report</button>':href?`<a href="${esc(href)}">Open workspace report</a>`:''}</section>`;
+  }
   function renderWorkItem(current,item,currentContext,stale=false,showMeter=true){
     const expired=item.state==='working'&&Date.parse(item.lease_expires_at)<Date.now();
     const state=expired?'interrupted':item.state,url=safeUrl(item.result_url);
@@ -661,7 +690,7 @@
       const currentContext=!staleSnapshot&&!participantSelected();
       const youtubeActivity=currentContext?renderYoutubeActivity(current,snapshot.youtube_activity,snapshot.music):'';
       const mediaActivity=(currentContext?renderYoutubePlaylist(current,snapshot.youtube_activity)
-        +renderMediaFindings(current,snapshot.media_findings)+renderRecentListening(snapshot.recent_listening):'')+youtubeActivity;
+        +renderMediaFindings(current,snapshot.media_findings)+renderMusicPerformance(current)+renderRecentListening(snapshot.recent_listening):'')+youtubeActivity;
       const specialists=currentContext?specialistRows(current):new Map();
       const groupedRuns=new Set();
       if(currentContext){
@@ -995,6 +1024,7 @@
   }
   window.addEventListener('vp3:activity-center-view',event=>mount(event.detail?.topOfMindHost,event.detail?.open===true&&event.detail?.tab==='brain'));
   window.addEventListener('vp3:chat-specialists-changed',()=>{if(visible())render();});
+  window.addEventListener('vp3:music-performance-reviewed',()=>{if(visible()){stop();void refresh();}});
   window.addEventListener('vp3:orb-conversation-changed',()=>{if(visible())render();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();clearTriage();}else if(visible()){render();void refresh();}});
   window.addEventListener('pagehide',()=>{closed=true;stop();clearTriage();});
@@ -1032,6 +1062,16 @@
       return;
     }
     if(!current)return;
+    const performance=event.target.closest('[data-top-of-mind-performance]');
+    if(performance){
+      const report=musicPerformanceReport(current);
+      if(event.isTrusted&&current.hasChat&&report){
+        void window.VP3_MUSIC_PERFORMANCE_V1?.open(report).then(opened=>{
+          if(opened)window.STONEFELLOW_NOTIFICATION_CENTER?.close?.();
+        }).catch(()=>{});
+      }
+      return;
+    }
     const profileReport=event.target.closest('[data-top-of-mind-profile-report]');
     if(profileReport){
       if(event.isTrusted&&current.hasChat&&specialistRows(current).has('profile')

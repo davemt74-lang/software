@@ -1750,11 +1750,12 @@
     const imageMode = !isActive ? 'sample' : current.image_generation?.can_generate === true && window.VP3CanvasImagesHostV1 ? 'live' : 'unavailable';
     if (imageMode === 'live') candidate.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner,agent,canvasId:candidate.canvasId,revision:candidate.revision,sourceHash:current.revision.source_hash,
-        permission:current.image_generation.revision_token},
+        permission:current.image_generation.revision_token,automaticTriggers:current.image_generation.automatic_triggers},
       request:(action,fields,signal) => api(action,fields,candidate.scope,signal),isCurrent:() => validFrame(candidate),
       reply:message => candidate.element.contentWindow?.postMessage({channel,nonce,...message},'*'),report
     });
-    const payload = {channel,nonce,parentOrigin:location.origin,artifact,state,workerKey:token(),maxText,stateLimit,email,images:{mode:imageMode},
+    const payload = {channel,nonce,parentOrigin:location.origin,artifact,state,workerKey:token(),maxText,stateLimit,email,
+      images:{mode:imageMode,automatic:{triggers:current.image_generation?.automatic_triggers || [],timer_interval_seconds:current.image_generation?.timer_interval_seconds || 900}},
       emailCheck:connected && (testing||workflowOptions?.mode==='check') ? emailFixtureSubjects : null,gmail,canSaveState,sources,
       workflowMode:workflowOptions?.mode??null,
       libraryImage:current.library_image?.image,

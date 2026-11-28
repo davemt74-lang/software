@@ -351,6 +351,36 @@
   byId('Previous').addEventListener('click', () => {if (!report || dirty || request) return; offset = Math.max(0, offset - limit); load({...lastInput, offset});});
   byId('Next').addEventListener('click', () => {if (!report || dirty || request || !report.pagination?.[byId('Breakdown').value]?.has_more) return; offset += limit; load({...lastInput, offset});});
   window.addEventListener('pagehide', () => {generation++; request?.abort();});
+  const destination = window.VP3_MUSIC_REPORT_DESTINATION_V1;
+  if (destination) {
+    if (!['dated','totals'].includes(destination.view) || destination.workspace_id !== workspace) {
+      status('The selected report does not match this workspace. Reopen its link from Chat.','error');
+      root.dataset.reportState = 'error'; return;
+    }
+    if (destination.view === 'totals') {
+      updateDates(); status('Choose Update report to load a dated listening report.');
+      root.dataset.reportState = 'idle'; return;
+    }
+    const selected = destination.input;
+    if (!selected || selected.protocol !== protocol || selected.action !== 'report' || selected.workspace_id !== workspace
+      || selected.period !== 'custom' || selected.limit !== 20 || selected.offset !== 0
+      || !['tracks','albums','pages','surfaces'].includes(destination.breakdown || 'tracks')) {
+      status('This report link could not be verified. Reopen it from Chat.','error'); root.dataset.reportState = 'error'; return;
+    }
+    const setChoice = (key,value) => {
+      const select = byId(key), normalized = value === 0 || value === null || value === undefined ? '' : String(value);
+      if (normalized && ![...select.options].some(option => option.value === normalized)) {
+        const option = node('option',key === 'Timezone' ? normalized : 'Selected ' + key.toLowerCase());
+        option.value = normalized; select.append(option);
+      }
+      select.value = normalized;
+    };
+    byId('Period').value = 'custom'; byId('Start').value = selected.start_date; byId('End').value = selected.end_date;
+    setChoice('Timezone',selected.timezone); setChoice('Channel',selected.channel); setChoice('Traffic',selected.traffic);
+    setChoice('Recording',selected.recording_id); setChoice('Album',selected.album_id); setChoice('Site',selected.site_id);
+    byId('Breakdown').value = destination.breakdown || 'tracks';
+    updateDates(); load({...selected}); return;
+  }
   updateDates();
   load(readInput());
 })();

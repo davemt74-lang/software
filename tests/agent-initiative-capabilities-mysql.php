@@ -357,7 +357,12 @@ try{
             if($driver!==1205)throw $error;
             $blocked=true;
         }
-        file_put_contents($gate.'/attempt-'.$index,json_encode(['blocked'=>$blocked,'driver_code'=>$driver],JSON_THROW_ON_ERROR));
+        // The parent treats the final path as the readiness signal. Publishing
+        // it while file_put_contents is still writing can expose empty JSON.
+        $attempt=json_encode(['blocked'=>$blocked,'driver_code'=>$driver],JSON_THROW_ON_ERROR);
+        $temporary=$gate.'/attempt-'.$index.'.tmp';
+        if(file_put_contents($temporary,$attempt)!==strlen($attempt)
+            ||!rename($temporary,$gate.'/attempt-'.$index))throw new RuntimeException('Native lock evidence could not be published.');
         if($blocked){
             capability_native_wait(static fn()=>is_file($gate.'/retry-'.$index),'Native source writer release timed out.');
             capability_native_write($pdo,(string)$config['write'],(string)$config['tag']);

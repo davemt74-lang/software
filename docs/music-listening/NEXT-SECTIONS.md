@@ -11,11 +11,11 @@ refinement remains on hold. It is not a dependency of this sequence.
 
 | Order | Section | Intended result | State |
 | --- | --- | --- | --- |
-| 1 | [Media research and follow-through](MEDIA-RESEARCH-FOLLOWTHROUGH.md) | Exact ready results, useful sourced briefs, durable saved research and explicit timed reminders | Active implementation |
-| 2 | Artist performance assistant | Explain existing authorized workspace listening reports/totals in Chat and Top of Mind, with period, coverage, sources and useful next actions | Approved; current-source audit next |
-| 3 | Catalog metadata review | Search and filter the catalog for credits, identifiers, artwork and audio review; correct exact fields and review common contributor updates | Approved; current-source audit before implementation |
-| 4 | Song and stem intake/recovery | Intake several songs, associate masters/stems/artwork and recover interrupted uploads across reloads | Approved; current-source audit before implementation |
-| 5 | Artist and album discovery | Connect authorized music results to native artist profiles, albums, recordings and sourced research | Approved; current-source audit before implementation |
+| 1 | [Media research and follow-through](MEDIA-RESEARCH-FOLLOWTHROUGH.md) | Exact ready results, useful sourced briefs, durable saved research and explicit timed reminders | Merged in [PR #978](https://github.com/davemt74-lang/software/pull/978) at `d87dc957`; candidate and archive verified, actual-main gate pending |
+| 2 | [Artist performance assistant](ARTIST-PERFORMANCE-ASSISTANT.md) | Explain existing authorized workspace listening reports/totals in Chat and Top of Mind, with period comparison, coverage, source-page activity and exact next actions | Implementation and real Chat/API verification; release score pending |
+| 3 | Catalog metadata review | Search and filter the catalog for credits, identifiers, artwork and audio review; correct exact fields and review common contributor updates | Audited; implementation follows Section 2 |
+| 4 | Song and stem intake/recovery | Intake several songs, associate masters/stems/artwork and recover interrupted uploads across reloads | Audited; implementation follows Section 3 |
+| 5 | Artist and album discovery | Connect authorized music results to native artist profiles, albums, recordings and sourced research | Audited; implementation follows Section 4 |
 
 Each section has its own PR, named ten-point acceptance contract, current-source
 integration review and release evidence. Ten out of ten means all ten criteria

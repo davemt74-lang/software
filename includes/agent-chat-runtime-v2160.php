@@ -23,6 +23,7 @@ require_once __DIR__.'/music-chat-v1.php';
 require_once __DIR__.'/music-history-chat-v1.php';
 require_once __DIR__.'/music-preferences-chat-v1.php';
 require_once __DIR__.'/music-session-chat-v1.php';
+require_once __DIR__.'/music-performance-runtime-v1.php';
 require_once __DIR__.'/agent-artist-research-v1.php';
 require_once __DIR__.'/connected-gelato-v1.php';
 require_once __DIR__.'/knowledge-retrieval-v162.php';
@@ -630,6 +631,7 @@ function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,
     $rows=vp3_initiative_research_canvas_history_v1($pdo,$ownerId,$agentId,$conversationId,$rows);
     require_once __DIR__.'/agent-media-research-chat-v1.php';
     $rows=vp3_media_research_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
+    $rows=vp3_music_performance_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=agent_connection_gmail_inbox_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=agent_connection_email_followup_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_coordination_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
@@ -755,6 +757,10 @@ function vp3_agent_chat_auto_voice_image_send_v2160(PDO $pdo,array $user,?array 
 
 function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,array $principal,array $input,bool $brainAllowed,?callable $currentAuthority=null,bool $allowConnectedSites=false): array
 {
+    if($allowConnectedSites){
+        $performanceReplay=vp3_music_performance_runtime_replay_v1($pdo,$user,$principal,$input,$currentAuthority);
+        if($performanceReplay!==null)return $performanceReplay;
+    }
     $phonePlan=vp3_phone_chat_route_v1($pdo,$user,$principal,$input);
     if ($phonePlan!==null) {
         if (!$allowConnectedSites) throw new RuntimeException('Open your private Agent Chat to manage phones.',403);
@@ -775,6 +781,7 @@ function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,arra
         $chatId=(int)$input['conversation_id'];
         $text=trim($input['message']);
         $agentId=vp3_agent_chat_agent_id_v380($activeAgent);
+        $musicPerformanceRequest=$reply===null&&vp3_music_performance_request_v1($text);
         $musicSessionRequest=$reply===null&&vp3_music_session_chat_request_v1($text);
         $musicPreferencesRequest=$reply===null&&!$musicSessionRequest&&vp3_music_preferences_chat_request_v1($pdo,$user,$agentId,$chatId,$text,$input);
         $musicHistoryRequest=$reply===null&&!$musicPreferencesRequest&&vp3_music_history_chat_request_v1($pdo,$user,$agentId,$chatId,$text,$input);
@@ -784,7 +791,7 @@ function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,arra
             vp3_music_chat_dependencies_v1();
             $musicSelection=vp3_music_chat_ready_v1($pdo)&&vp3_music_chat_result_latest_v1($pdo,$user,$agentId,$chatId)!==null;
         }
-        $linkedTool=$musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||($reply!==null&&vp3_chat_reply_tool_plan_v1($text)!==null)
+        $linkedTool=$musicPerformanceRequest||$musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||($reply!==null&&vp3_chat_reply_tool_plan_v1($text)!==null)
             ||($musicPlan!==null&&(!isset($musicPlan['selection'])||$musicSelection));
         $casualTarget=$linkedTool?null:vp3_casual_checkin_reply_target_v1($pdo,$user,$agentId,$chatId,$text,$reply);
         $mediaTarget=!$linkedTool&&$casualTarget===null?vp3_media_reply_target_v1($pdo,$user,$agentId,$chatId,$text,$reply):null;
@@ -822,6 +829,7 @@ function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,arra
             ||vp3_agent_chat_reply_image_plan_v1($input['message'])!==null||vp3_agent_chat_image_needs_scene_v1($input['message'])
             ||in_array(vp3_initiative_command_v1($input['message']),['status','findings'],true)
             ||vp3_calendar_prep_chat_intent_v1($input['message'])
+            ||vp3_music_performance_request_v1($input['message'])
             ||($allowConnectedSites&&vp3_media_chat_command_v2160($input['message']))
             ||vp3_meeting_research_plan_v1($input['message'])!==null
             ||($allowConnectedSites&&vp3_public_research_plan_v1($input['message'])!==null)
@@ -1032,8 +1040,11 @@ $initiativeReply=vp3_agent_chat_initiative_reply_v2160($input);
 if($userId<1)throw new RuntimeException('Agent Chat user context is invalid.');
 $query=trim((string)($input['message']??''));$conversationId=(int)($input['conversation_id']??0);$inputMode=(string)($input['input_mode']??'text');$inputMode=$inputMode==='voice'?'voice':'text';if($query==='')throw new RuntimeException('Enter a message.');if(mb_strlen($query)>6000)throw new RuntimeException('That message is too long.');$ephemeralProtocol=!empty($input['ephemeral_protocol']);
 $activeAgentId=vp3_agent_chat_agent_id_v380($activeAgent);
+$musicPerformanceRequestedConversationId=$conversationId;
+$musicPerformanceRequest=!$ephemeralProtocol&&vp3_music_performance_request_v1($query);
 if($conversationId<1){$workspaceId=artist_workspace_v181_scope_id($user);$conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$activeAgent,vp3_agent_chat_public_prompt_v2160($query),$workspaceId);$conversationId=(int)$conversation['id'];}elseif(!vp3_agent_chat_runtime_conversation_v2160($pdo,$conversationId,$userId,$activeAgent))throw new RuntimeException('Conversation not found for this agent.');
 $participantActor=vp3_participant_chat_actor_v1($pdo,$user,$input);
+if($musicPerformanceRequest&&$participantActor!==null)throw new RuntimeException('Use your private Agent Chat to review workspace performance.',403);
 $imageReferenceContext=vp3_chat_image_reference_context_v1($pdo,$user,$principal,$input,
     ['conversation_id'=>$conversationId,'user_agent_id'=>$activeAgentId]);
 $initiativeStatusRead=!$ephemeralProtocol&&in_array(vp3_initiative_command_v1($query),['status','findings'],true);
@@ -1076,6 +1087,7 @@ if(function_exists('vp3_live_session_note_action_v2370')){
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];
 unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference']);
+unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 unset($rawAgentContext['working_context_ref'],$rawAgentContext['initiative_reply'],$rawAgentContext['initiative_followthrough'],$rawAgentContext['followthrough'],$rawAgentContext['advisory_context'],$rawAgentContext['verified_followthrough'],$rawAgentContext['initiative_reply_anchor_v1'],$rawAgentContext['initiative_reply_recovery'],$rawAgentContext['initiative_request'],$rawAgentContext['initiative_claim'],$rawAgentContext['initiative_voice_request'],$rawAgentContext['initiative_reply_unassociated_v1']);
 $workingSelection=null;
 $followthroughSelection=null;
@@ -1113,6 +1125,7 @@ $emailRequest=$connectedSitePlan===null&&$allowConnectedSites&&!$ephemeralProtoc
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
 $historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();$userMessageId=0;
 $history=vp3_coordination_chat_history_v1($pdo,$user,$activeAgentId,$conversationId,$history);
+$history=vp3_music_performance_chat_history_v1($pdo,$user,$activeAgentId,$conversationId,$history);
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
 if(!$ephemeralProtocol){
@@ -1120,7 +1133,7 @@ if(!$ephemeralProtocol){
         $userMessageId=vp3_agent_chat_followthrough_save_user_v2160($pdo,$user,$activeAgent,$principal,$conversationId,$query,$currentAuthority,$initiativeProgress['implicit_reply']??null);
     }else{
         $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,?,?,?,?)');
-        $userContext=$initiativeStatusRead?'{"initiative_status_read_v1":true,"skip_brain_archive":true}':($emailRequest||$musicPlan!==null||$musicSessionRequest||$musicHistoryRequest||$musicPreferencesRequest?'{"skip_brain_archive":true}':null);
+        $userContext=$initiativeStatusRead?'{"initiative_status_read_v1":true,"skip_brain_archive":true}':($emailRequest||$musicPerformanceRequest||$musicPlan!==null||$musicSessionRequest||$musicHistoryRequest||$musicPreferencesRequest?'{"skip_brain_archive":true}':null);
         $stmt->execute([$conversationId,$userId,'user',vp3_agent_chat_public_prompt_v2160($query),$userContext]);
         $userMessageId=(int)$pdo->lastInsertId();
     }
@@ -1141,7 +1154,7 @@ $youtubeFollowup=$allowConnectedSites&&!$ephemeralProtocol&&$initiativeReply===n
 $youtubeQuery=$allowConnectedSites&&!$ephemeralProtocol&&!$youtubeHistoryRequest&&$youtubeFollowup===null
     ?agent_connection_youtube_chat_plan_v1($query):null;
 $mediaCommand=$allowConnectedSites&&!$ephemeralProtocol&&($musicSessionRequest||$musicPreferencesRequest||$musicHistoryRequest||vp3_media_chat_command_v2160($query));
-if($imageTurn===null&&empty($imageReferenceContext['image_reference_asset_id'])&&!$ephemeralProtocol&&!$mediaCommand&&!$initiativeStatusRead&&!$emailRequest&&!$youtubeHistoryRequest&&$youtubeFollowup===null&&$youtubeQuery===null&&$publicResearchPlan===null&&$meetingResearchPlan===null&&$connectedSitePlan===null){
+if($imageTurn===null&&empty($imageReferenceContext['image_reference_asset_id'])&&!$ephemeralProtocol&&!$mediaCommand&&!$musicPerformanceRequest&&!$initiativeStatusRead&&!$emailRequest&&!$youtubeHistoryRequest&&$youtubeFollowup===null&&$youtubeQuery===null&&$publicResearchPlan===null&&$meetingResearchPlan===null&&$connectedSitePlan===null){
     $priorAuthority=$currentAuthority;
     $followthroughAuthority=static function()use($pdo,$user,$input,$priorAuthority):void{
         if($priorAuthority)$priorAuthority();
@@ -1225,10 +1238,11 @@ if($capabilityTool===null&&!$ephemeralProtocol&&isset($input['working_context_re
         }
     }
 }
-if($capabilityTool===null&&!$ephemeralProtocol&&(vp3_catch_up_chat_scope_v1($query)!==null||vp3_initiative_command_v1($query)!==null
+if($capabilityTool===null&&!$ephemeralProtocol&&(vp3_catch_up_chat_scope_v1($query)!==null||vp3_initiative_command_v1($query)!==null||$musicPerformanceRequest
     ||vp3_calendar_prep_chat_intent_v1($query))){
     $capabilityTool=vp3_capability_chat_v1($pdo,$user,$principal,$query,
-        ['conversation_id'=>$conversationId,'user_agent_id'=>$activeAgentId],
+        ['conversation_id'=>$conversationId,'user_agent_id'=>$activeAgentId,'chat_user_message_id'=>$userMessageId,
+            'music_performance_context_v1'=>vp3_music_performance_runtime_context_v1($user,$principal,$input,$musicPerformanceRequestedConversationId,$conversationId,$userMessageId)],
         $input['knowledge_scope']??null,$history,null,$currentAuthority);
 }
 if($capabilityTool===null){
@@ -1245,8 +1259,16 @@ unset($persistedAgentContext['browser_context']);
 unset($persistedAgentContext['screen_observations']);
 unset($persistedAgentContext['transcript_selected_text']);
 $agentContext['chat_user_message_id']=$userMessageId;
-if($capabilityTool===null&&$brainAllowed&&$userMessageId>0)agent_brain_archive_and_parse($user,$conversationId,$userMessageId,'user',$query,$inputMode);
+$agentContext['music_performance_context_v1']=vp3_music_performance_runtime_context_v1($user,$principal,$input,$musicPerformanceRequestedConversationId,$conversationId,$userMessageId);
+$archiveOrdinaryUser=$capabilityTool===null&&$brainAllowed&&$userMessageId>0;
 if($capabilityTool===null&&!$ephemeralProtocol){$capabilityCandidate=vp3_capability_chat_v1($pdo,$user,$principal,$query,$agentContext,!empty($r6Packet['active'])?$r6Packet['state']['scope']:($input['knowledge_scope']??null),$history,null,$currentAuthority);if(!empty($capabilityCandidate['handled']))$capabilityTool=$capabilityCandidate;}
+if(is_array($capabilityTool['music_performance_snapshot_v1']??null)){
+    $connectionAuthority();
+    if($userMessageId>0)$pdo->prepare("UPDATE chat_messages SET context_json=? WHERE id=? AND conversation_id=? AND user_id=? AND role='user'")
+        ->execute(['{"skip_brain_archive":true}',$userMessageId,$conversationId,$userId]);
+    return vp3_music_performance_runtime_finish_v1($pdo,$user,$principal,$conversationId,$capabilityTool,$input,$connectionAuthority);
+}
+if($archiveOrdinaryUser&&!$musicPerformanceRequest&&($capabilityTool['tool_receipt']['capability']??null)!=='music.performance.read')agent_brain_archive_and_parse($user,$conversationId,$userMessageId,'user',$query,$inputMode);
 $knowledgeDraft=null;$knowledgeTool=null;
 if($capabilityTool===null&&(knowledge_r9_intent($query)||knowledge_r11_intent($query))&&knowledge_retrieval_v162_owner_session($user,$principal)){
     $knowledgeTool=vp3_agent_tool_empty_v400();$knowledgeTool['handled']=true;
@@ -1361,7 +1383,7 @@ if(is_array($browserContext)){
 foreach($context as $item){$source=(string)($item['source']??'');if(function_exists('chat_context_is_internal_source')&&chat_context_is_internal_source($source))continue;$entry=['source'=>$source,'title'=>(string)($item['title']??'')];if(str_starts_with($source,'knowledge:')){$kid=(int)substr($source,10);$knowledge=get_knowledge_item($kid);if($knowledge&&!empty($knowledge['file_path'])){$scope=(string)($knowledge['knowledge_scope']??'system');$owned=(int)($knowledge['created_by_user_id']??0)===$userId;if(($scope==='personal'&&$owned)||$scope==='system')$entry['url']=url('/knowledge-file.php?id='.$kid);}}$publicSources[]=$entry;}
 $toolCapability=$toolResult['tool_receipt']['capability']??null;
 $youtubeTool=in_array($toolCapability,['youtube.search','youtube.history','youtube.results'],true);
-$musicChatTool=!empty($toolResult['music_chat_handled_v1']);
+$musicChatTool=!empty($toolResult['music_chat_handled_v1'])||($toolResult['tool_receipt']['capability']??null)==='music.performance.read';
 $publicResearchTool=in_array($toolCapability,['artist.research','topic.research'],true);
 $meetingPrep=is_array($toolResult['meeting_prep']??null)?$toolResult['meeting_prep']:null;
 $allowLibraryMedia=empty($toolResult['email_private_read_v1'])&&$meetingPrep===null&&!isset($toolResult['connected_site_context_v1'])&&!$youtubeTool&&!$musicChatTool&&!$publicResearchTool;
