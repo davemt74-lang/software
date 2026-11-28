@@ -94,6 +94,10 @@ function vp3_initiative_email_canvas_start_v1(PDO $pdo, array $user, int $aid, i
             'canonical_sources'=>[$ref=>$source['revision']],'capability_sources'=>[],
             'tool'=>'canvas.prepare','primary'=>$ref,'focus'=>'Build the private email deadline board for the verified workflow.','report'=>true,
             'email_canvas_work_key'=>$workKey];
+        // Seal the server's assignment fence with the owner request. Enqueue
+        // independently rechecks this state before persisting the same goal.
+        $goal['_specialist_management']=vp3_specialist_runtime_stamp_v1(
+            vp3_specialist_runtime_assert_v1($pdo,$live,'coding',false));
         $goal['owner_canvas_start']=['request_id'=>$requestId,'proof'=>vp3_initiative_email_canvas_start_proof_v1($scope,$goal,$requestId)];
         vp3_initiative_enqueue_v1($pdo,$live,'initiative.prepare',$goal,$hash);
         $row=vp3_initiative_email_canvas_start_replay_v1($pdo,$owner,$binding,$workKey,$requestId);

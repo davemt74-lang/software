@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/phone-contact-schedules-v1.php';
 require_once __DIR__.'/agent-operator-admission-v1.php';
+require_once __DIR__.'/agent-specialist-native-v1.php';
 
 /** Return the current or following occurrence in the series' own time zone. */
 function vp3_operator_next_occurrence_v1(array $event,int $now): int
@@ -66,6 +67,10 @@ function vp3_operator_occurrences_tick_v1(PDO $pdo,int $now,int $limit=40): arra
                 }
                 $q=$pdo->prepare('SELECT 1 FROM phone_operator_occurrences_v1 WHERE owner_user_id=? AND event_id=? AND start_epoch=?');
                 $q->execute([$owner,$id,$due]);$exists=(bool)$q->fetchColumn();$q->closeCursor();
+                if (!$exists && $state === 'prepared') {
+                    try { vp3_specialist_native_job_v1($pdo,['id'=>$owner],'operator',true,'operator-occurrence',$id.':'.$due,true); }
+                    catch (RuntimeException $error) { $state='blocked'; $reason='specialist_unavailable'; }
+                }
                 if(!$exists)$pdo->prepare('INSERT INTO phone_operator_occurrences_v1(owner_user_id,event_id,start_epoch,end_epoch,assignment_revision,state,reason,observed_epoch,contact_id,conversation_id,chat_agent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
                     ->execute([$owner,$id,$due,$end,$assignment['revision'],$state,$reason,$now,$assignment['contact_id'],$assignment['conversation_id'],$assignment['chat_agent_id']]);
                 $advance->execute([vp3_operator_next_occurrence_v1($event,max($end,$now)),$owner,$id]);

@@ -21,11 +21,13 @@ function vp3_operator_carrier_attempt_v1(PDO $pdo,int $owner,int $series,int $st
         $now=$clock??time();
         $plan=vp3_operator_preview_request_v1($pdo,$row,$now);
         if($plan['reason']!=='eligible')return ['existing'=>$plan['reason']];
+        require_once __DIR__.'/agent-specialist-native-v1.php';
+        $specialist = vp3_specialist_native_job_v1($pdo,['id'=>$key[0]],'operator',true,'operator-occurrence',$key[1].':'.$key[2]);
         $pdo->prepare("INSERT INTO phone_operator_carrier_attempts_v1(owner_user_id,event_id,start_epoch,started_epoch,state,destination_hash)
             VALUES(?,?,?,?,'submitting',?)")->execute([...$key,$now,hash('sha256',$plan['fields']['To'])]);
         $pdo->prepare("UPDATE phone_operator_occurrences_v1 SET state='submitting',reason='carrier_submitting' WHERE ".$where)->execute($key);
         if(isset($plan['owner_email_request_id']))vp3_operator_owner_email_sync_v1($pdo,$key[0],$key[1],$key[2],$now);
-        return ['plan'=>$plan,'account'=>$plan['account_sid']];
+        return ['plan'=>$plan,'account'=>$plan['account_sid'],'specialist_runtime'=>$specialist];
     });
     if(isset($reserved['existing']))return $reserved['existing'];
     // The committed claim also fences another worker while this request is in flight.
@@ -34,6 +36,10 @@ function vp3_operator_carrier_attempt_v1(PDO $pdo,int $owner,int $series,int $st
         try{$reserved['plan']=vp3_operator_owner_email_transport_current_v1($pdo,$reserved['plan'],$clock,$sourceHttp);}
         catch(VP3PhoneAgentEmailCallException $error){$veto=vp3_operator_owner_email_reason_v1($error->reason);}
         catch(Throwable){$veto='source_unavailable';}
+    }
+    if ($veto === null) {
+        try { $reserved['specialist_runtime']->assertCurrent(); }
+        catch (RuntimeException $error) { $veto='specialist_unavailable'; }
     }
     if($veto===null){
         try{

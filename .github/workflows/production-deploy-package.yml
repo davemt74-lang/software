@@ -33,7 +33,7 @@ jobs:
           mkdir _deploy
 
           rsync -a ./ _deploy/ \
-            --exclude='.git/' \
+            --exclude='.git' \
             --exclude='.github/' \
             --exclude='.gitignore' \
             --exclude='config.php' \
@@ -81,6 +81,8 @@ jobs:
             "phone_agent_activity": "all-view-background-v1",
             "chat_sidebar_unread": "native-receipts-v1",
             "specialist_invitations": "grounded-current-sources-v1",
+            "specialist_management": "SM1-owner-package-policy-v1",
+            "specialist_management_upgrade_note": "docs/SPECIALIST-MANAGEMENT-DEPLOY.txt",
             "profile_voice_continuity": "signed-conversation-turns-v1",
             "profile_voice_reports": "verified-carrier-receipts-v1",
             "profile_owner_followthrough": "exact-request-targets-reminders-v1",
@@ -776,6 +778,15 @@ jobs:
           test -f _deploy/includes/agent-chat-runtime-v2160.php
           test -f _deploy/includes/cognitive-live-session-v2370.php
           test -f _deploy/includes/bootstrap.php
+          for path in admin/specialists.php api/specialist-management-v1.php \
+                      chat-specialist-management-v1.js chat-specialist-management-v1.css \
+                      includes/agent-specialist-catalog-v1.php includes/agent-specialist-management-v1.php \
+                      includes/agent-specialist-management-schema-v1.php includes/agent-specialist-management-http-v1.php \
+                      includes/agent-specialist-package-v1.php includes/agent-specialist-installer-v1.php \
+                      includes/agent-specialist-souls-v1.php includes/agent-specialist-runtime-v1.php \
+                      includes/agent-specialist-native-v1.php docs/SPECIALIST-MANAGEMENT-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
           test -f _deploy/upgrade.php
           # Phone Tracking must include both the owner and holder entry points.
           for path in phone-tracking.php phone-location.php phone-tracking-v1.js phone-tracking-archive-v1.js phone-location-v1.js \
@@ -826,6 +837,7 @@ jobs:
           grep -q 'emailCallSettingsApi' _deploy/includes/agent-orb.php
 
           # Production updates must never touch local secrets or user/runtime data.
+          test ! -e _deploy/.git
           test ! -e _deploy/config.php
           test ! -e _deploy/private
           test ! -e _deploy/uploads

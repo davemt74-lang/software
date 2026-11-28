@@ -125,6 +125,8 @@ function vp3_connected_sites_sales_scan_v1(PDO $pdo, array $user, string $id, ar
 {
     $owner = vp3_connected_sites_report_owner_v1($user);
     if ($pdo->inTransaction()) throw new LogicException('Connected site reads must run outside a database transaction.');
+    require_once __DIR__.'/agent-specialist-native-v1.php';
+    $specialist = vp3_specialist_native_current_v1($pdo,$user,'connected-sites',true);
     $local = $location['id'] ?? null;
     if (!is_int($local) || $local < 1 || $expectedChecked < 0) throw new InvalidArgumentException('Choose a permitted sales location.');
     $connection = vp3_gelato_connection_v1($pdo,$owner,$id);
@@ -142,7 +144,9 @@ function vp3_connected_sites_sales_scan_v1(PDO $pdo, array $user, string $id, ar
         return ['state'=>'superseded'];
     }
     try {
+        $specialist->assertCurrent();
         $result = vp3_gelato_operation_v1($pdo,$owner,$id,'sales.daily.read',$local,$date,$transport);
+        $specialist->assertCurrent();
         $snapshot = vp3_connected_sites_sales_snapshot_v1($result,$location,$date,$checked);
     } catch (RuntimeException|JsonException $error) {
         if ($error instanceof PDOException) throw $error;
@@ -150,9 +154,10 @@ function vp3_connected_sites_sales_scan_v1(PDO $pdo, array $user, string $id, ar
         $snapshot = ['state'=>$error->getCode() === 403 ? 'authorization_required' : 'unavailable'];
     }
     return agent_commerce_atomic_pa2($pdo,static function() use (
-        $pdo,$owner,$id,$local,$grant,$date,$checked,$expectedChecked,$snapshot,$commitAuthority
+        $pdo,$owner,$id,$local,$grant,$date,$checked,$expectedChecked,$snapshot,$commitAuthority,$specialist
     ): array {
         vp3_gelato_knowledge_lock_owner_v1($pdo,$owner);
+        $specialist->assertCurrent();
         if ($commitAuthority !== null) $commitAuthority();
         if (vp3_connected_sites_report_grant_v1(vp3_gelato_connection_v1($pdo,$owner,$id,true)) !== $grant) {
             throw new RuntimeException('The connected site sales permission changed.',403);

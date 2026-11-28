@@ -3,6 +3,15 @@
   if (window.VP3ChatSpecialists) return;
 
   const entries = new Map();
+  const management = window.STONEFELLOW_SPECIALIST_MANAGEMENT;
+  const managed = Boolean(management?.endpoint && management?.ownerBinding);
+  let roster = null;
+  const aliases = {email:'gmail','gmail-inbox-review':'gmail',image:'image-generator',images:'image-generator',
+    image_generation:'image-generator',missions:'mission','agent-eyes':'eyes',transcriptions:'transcripts',
+    transcript:'transcripts','canvas-apps':'canvas','agent-development':'development',brainstorming:'brainstorm'};
+  const specialistId = key => { const id = String(key).split(':',1)[0]; return aliases[id] || id; };
+  const allowed = entry => !managed || specialistId(entry.type || entry.key) === 'ob1'
+    || roster?.get(specialistId(entry.type || entry.key))?.rail_visible === true;
   const compact = window.matchMedia('(max-width: 760px)');
   const drawer = window.matchMedia('(max-width: 820px)');
   const activeStates = new Set(['queued','running','paused']);
@@ -99,14 +108,79 @@
   function expire(entry) {
     if (!entry.keepLauncher) { remove(entry.key); return; }
     update(entry.key, {
-      label:entry.label,fallbackFor:entry.fallbackFor,state:'unavailable',status:'Status unavailable',
+      type:entry.type,label:entry.sourceLabel,managedLauncher:entry.managedLauncher,fallbackFor:entry.fallbackFor,state:'unavailable',status:'Status unavailable',
       presence:true,inline:false,keepLauncher:true,viewLabel:entry.viewLabel,onView:entry.onView
     });
   }
 
   function visible(entry, eligible) {
-    return fresh(entry) && !entry.fallbackFor.some(type => [...entries.values()].some(other => other !== entry &&
-      other.key.split(':',1)[0] === type && fresh(other) && eligible(other)));
+    if (managed && specialistId(entry.type || entry.key) !== 'ob1') {
+      if (!allowed(entry) || !fresh(entry)) return false;
+      const id = specialistId(entry.type || entry.key);
+      const rank = item => item.policySuspended ? -1 : item.managedLauncher ? 0
+        : ({running:100,working:100,thinking:100,waiting_reply:90,waiting_owner:90,waiting_specialist:85,
+          ready:80,ready_to_report:80,completed:75,queued:70,failed:60,blocked:60,paused:50,idle:30,unavailable:10}[item.state] || 20);
+      const candidates = [...entries.values()].filter(item => specialistId(item.type || item.key) === id
+        && allowed(item) && fresh(item) && eligible(item));
+      const preferred = candidates.reduce((best,item) => !best || rank(item) > rank(best) ? item : best,null);
+      return preferred === entry;
+    }
+    return allowed(entry) && fresh(entry) && !entry.fallbackFor.some(type => [...entries.values()].some(other => other !== entry
+      && !other.managedLauncher && allowed(other) && other.key.split(':',1)[0] === type && fresh(other) && eligible(other)));
+  }
+
+  function labelEntry(entry) {
+    const item = roster?.get(specialistId(entry.type || entry.key));
+    const custom = typeof item?.display_name === 'string' ? item.display_name.trim() : '';
+    entry.label = custom && custom !== item.label ? custom + ' · ' + item.label : entry.sourceLabel;
+    entry.button.title = entry.label + ' · ' + entry.status;
+    entry.button.setAttribute('aria-label',entry.presence ? entry.button.title : entry.label);
+  }
+
+  function seedRoster() {
+    if (!managed || !roster || suspended || privateContext()) return;
+    for (const item of roster.values()) {
+      if (!item.rail_visible) continue;
+      const id = item.id;
+      const related = [id,...Object.keys(aliases).filter(alias => aliases[alias] === id)];
+      const needsConnection = ['needs_connection','connection_required'].includes(item.reason);
+      update(id + ':managed',{
+        type:id,label:item.label,managedLauncher:true,presence:true,keepLauncher:true,inline:false,
+        fallbackFor:related,state:needsConnection ? 'unavailable' : 'idle',
+        status:needsConnection ? 'Connection needed' : 'Enabled',
+        detail:item.activity_mode === 'proactive' ? 'Enabled for proactive assistance.' : 'This specialist works when you ask.',
+        viewLabel:'Specialist settings',onView:() => window.VP3SpecialistManagement?.open?.(id) ?? false
+      });
+    }
+  }
+
+  function setRoster(state, ownerBinding) {
+    if (!managed || ownerBinding !== management.ownerBinding) return false;
+    const previous = roster;
+    roster = new Map();
+    if (state?.contract === 'vp3.specialist-management.v1' && state.ready === true && Array.isArray(state.specialists)) {
+      for (const item of state.specialists) {
+        if (!item || typeof item.id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(item.id)
+          || typeof item.label !== 'string') continue;
+        roster.set(item.id,{...item,rail_visible:item.rail_visible === true && item.active === true});
+      }
+    }
+    for (const entry of entries.values()) {
+      const id = specialistId(entry.type || entry.key);
+      if (!allowed(entry)) {
+        if (opened?.entry === entry) closePanel(true);
+        if (previous?.get(id)?.rail_visible) {
+          clearTimeout(entry.expiryTimer); entry.expiresAt = 0; entry.policySuspended = true;
+          entry.state = 'unavailable'; entry.status = 'Status unavailable'; entry.progress = null;
+          entry.button.dataset.chatSpecialistState = entry.state;
+        }
+      }
+      labelEntry(entry);
+    }
+    seedRoster();
+    dock(); changed();
+    if (opened) renderPanel();
+    return true;
   }
 
   const observer = new MutationObserver(dock);
@@ -188,7 +262,7 @@
   function open(key, trigger, focusReturn) {
     if (suspended || privateContext()) return false;
     const entry = entries.get(key);
-    if (!entry) return false;
+    if (!entry || !allowed(entry)) return false;
     if (!fresh(entry)) expire(entry);
     if (!entries.has(key)) return false;
     if (opened?.entry === entry) closePanel(true);
@@ -199,7 +273,7 @@
   function openActivity(key, trigger, focusReturn) {
     if (suspended || privateContext()) return false;
     const entry = entries.get(key);
-    if (!entry) return false;
+    if (!entry || !allowed(entry)) return false;
     if (!fresh(entry)) expire(entry);
     if (!entries.has(key)) return false;
     const launcher = trigger || entry.button;
@@ -231,6 +305,9 @@
       entries.set(key,entry);
       host.append(button);
     }
+    entry.type = type;
+    entry.managedLauncher = options.managedLauncher === true;
+    entry.policySuspended = managed && roster && !allowed(entry);
     entry.presence = options.presence === true;
     entry.keepLauncher = entry.presence && options.keepLauncher === true;
     entry.fallbackFor = entry.presence && Array.isArray(options.fallbackFor) ? options.fallbackFor : [];
@@ -243,14 +320,17 @@
     entry.button.dataset.chatSpecialistState = entry.state;
     entry.button.toggleAttribute('data-chat-specialist-presence',entry.presence);
     if (opened?.entry === entry && !entry.presence && !activeStates.has(entry.state) && !desktopResult) closePanel(true);
-    entry.label = String(options.label || 'Specialist');
+    entry.sourceLabel = String(options.label || 'Specialist');
     entry.status = String(options.status || 'Working');
     entry.title = String(options.title || '');
     entry.detail = String(options.detail || '');
     entry.viewLabel = String(options.viewLabel || 'View in Chat');
     entry.onView = typeof options.onView === 'function' ? options.onView : null;
-    entry.button.title = entry.label + ' · ' + entry.status;
-    entry.button.setAttribute('aria-label',entry.presence ? entry.button.title : entry.label);
+    if (managed && roster && !allowed(entry)) {
+      entry.state = 'unavailable'; entry.status = 'Status unavailable'; entry.progress = null;
+      entry.button.dataset.chatSpecialistState = entry.state;
+    }
+    labelEntry(entry);
     setButtonPanel(entry,opened?.entry === entry);
     if (entry.expiresAt !== expiresAt) {
       clearTimeout(entry.expiryTimer);
@@ -294,7 +374,7 @@
     suspended = true;
     for (const key of entries.keys()) remove(key);
   });
-  window.addEventListener('pageshow', () => { suspended = false; });
+  window.addEventListener('pageshow', () => { suspended = false; seedRoster(); });
 
   function snapshot({includeResults = false} = {}) {
     if (suspended || privateContext()) return [];
@@ -310,14 +390,14 @@
   function view(key) {
     if (suspended || privateContext()) return false;
     const entry = entries.get(key);
-    if (!entry?.onView || entry.expiresAt && entry.expiresAt <= Date.now()) return false;
+    if (!entry?.onView || !allowed(entry) || entry.expiresAt && entry.expiresAt <= Date.now()) return false;
     closePanel(false);
     const accepted = entry.onView();
     return !entry.presence || accepted !== false;
   }
 
   function participantChanged() {
-    if (!privateContext()) return;
+    if (!privateContext()) { seedRoster(); return; }
     for (const key of entries.keys()) remove(key);
   }
   window.addEventListener('vp3:participant-selection-changed',participantChanged);
@@ -325,5 +405,8 @@
     participantActor = Number(event.detail?.participant_id) || 0;
     participantChanged();
   });
-  window.VP3ChatSpecialists = Object.freeze({update,remove,snapshot,view,open,openActivity});
+  window.VP3ChatSpecialists = Object.freeze({update,remove,snapshot,view,open,openActivity,setRoster});
+  window.addEventListener('vp3:specialist-management-updated',event => setRoster(event.detail?.state,event.detail?.ownerBinding));
+  const initialRoster = window.VP3SpecialistManagement?.snapshot?.();
+  if (initialRoster) setRoster(initialRoster.state,initialRoster.ownerBinding);
 })();

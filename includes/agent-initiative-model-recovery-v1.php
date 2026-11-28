@@ -1,6 +1,26 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
+
+/** Reconstruct business work exactly, while retaining the original admission fence. */
+function vp3_initiative_recovery_assignment_current_v1(PDO $pdo,array $user,mixed $saved,array $work): bool
+{
+    if(!is_array($saved))return false;
+    $specialist=vp3_initiative_goal_specialist_v1($work);
+    if($specialist===null||$specialist==='ob1')return $saved===$work;
+    $stamp=$saved['_specialist_management']??null;
+    if($stamp!==null&&!is_array($stamp))return false;
+    unset($saved['_specialist_management']);
+    if($saved!==$work)return false;
+    try{
+        vp3_specialist_runtime_assert_v1($pdo,$user,$specialist,
+            vp3_initiative_specialist_background_v1($work),$stamp,true);
+    }catch(Vp3SpecialistUnavailableV1 $error){return false;}
+    return true;
+}
+
 /** Recover only an exact saved specialist report whose current evidence is still authorized. */
 function vp3_initiative_recover_rejected_assessment_v1(PDO $pdo,array $user,array $work,string $hash): bool
 {
@@ -29,7 +49,7 @@ function vp3_initiative_recover_rejected_model_run_v1(PDO $pdo,array $user,array
         AND current_action_id IS NULL AND max_attempts>1 LIMIT 1 FOR UPDATE");
     $run->execute([$owner,hash('sha256',$capability.'|'.$hash),$sourceKey,(string)$agent,$capability]);
     $row=$run->fetch(PDO::FETCH_ASSOC);
-    if(!$row||json_decode((string)$row['goal'],true)!==$work)return false;
+    if(!$row||!vp3_initiative_recovery_assignment_current_v1($pdo,$user,json_decode((string)$row['goal'],true),$work))return false;
     $runId=(int)$row['id'];
     $action=$pdo->prepare("SELECT a.id,a.result_json,c.result_json AS receipt_json FROM agent_workflow_actions a
         JOIN agent_workflow_receipts c ON c.run_id=a.run_id AND c.action_id=a.id AND c.owner_user_id=a.owner_user_id
@@ -79,7 +99,7 @@ function vp3_initiative_recover_office_report_v1(PDO $pdo,array $user,array $wor
         AND current_action_id IS NULL LIMIT 1 FOR UPDATE");
     $run->execute([$owner,hash('sha256','initiative.prepare|'.$hash),$sourceKey,(string)$agent]);
     $row=$run->fetch(PDO::FETCH_ASSOC);
-    if(!$row||json_decode((string)$row['goal'],true)!==$work)return false;
+    if(!$row||!vp3_initiative_recovery_assignment_current_v1($pdo,$user,json_decode((string)$row['goal'],true),$work))return false;
     $runId=(int)$row['id'];$attempt=(int)$row['attempt_count'];
     $event='office_report_reanalyzed';
     $previous=$pdo->prepare('SELECT 1 FROM agent_workflow_events WHERE run_id=? AND owner_user_id=? AND event_type=? LIMIT 1');

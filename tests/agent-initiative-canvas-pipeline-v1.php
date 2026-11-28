@@ -38,9 +38,11 @@ require_once dirname(__DIR__).'/includes/coding-canvas-jobs-v1.php';
 require_once dirname(__DIR__).'/includes/ai-runtime-v100.php';
 require_once dirname(__DIR__).'/includes/knowledge.php';
 
-function agent_brain_schema_ready(): bool { return true; }
-function agent_brain_normalize(string $value): string { return strtolower(trim($value)); }
-function agent_brain_sentences(string $value): array { return [$value]; }
+if (!function_exists('agent_brain_schema_ready')) {
+    function agent_brain_schema_ready(): bool { return true; }
+    function agent_brain_normalize(string $value): string { return strtolower(trim($value)); }
+    function agent_brain_sentences(string $value): array { return [$value]; }
+}
 function vp3_agent_runtime_plan_v420(PDO $pdo, array $user, int $agent, string $surface='chat', array $context=[]): array
 {
     return $GLOBALS['pipelineRuntimePlan'] ?? ['route'=>'vp3_cloud','blocked'=>false,'effective_preference'=>'vp3_cloud','cloud'=>['ready'=>true],

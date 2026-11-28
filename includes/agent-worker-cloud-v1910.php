@@ -120,6 +120,14 @@ function agent_worker_cloud_execute_once_v1910(PDO $pdo,array $user,int $limit=2
         return vp3_initiative_execute_v1($pdo,$user,$claim);
     }
 
+    $specialist=null;
+    if (($specialistId=vp3_specialist_native_capability_v1((string)($run['capability_key']??'')))!==null) {
+        try { $specialist=vp3_specialist_native_job_v1($pdo,$user,$specialistId,true,'distributed',(string)$run['id']); }
+        catch (Vp3SpecialistUnavailableV1 $denied) {
+            $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,'Specialist settings changed before execution.',[],'specialist_unavailable',false);
+            return ['ok'=>false,'reason'=>'specialist_unavailable','receipt'=>$receipt,'build'=>VP3_AGENT_WORKER_CLOUD_V1910];
+        }
+    }
     $type=strtolower(trim((string)($run['action_type']??'')));
     $capability=trim((string)($run['action_capability_key']??''));
     $instruction=trim((string)($run['action_summary']??''));

@@ -1,0 +1,113 @@
+name: Specialist Management SM1
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  policy-and-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, pdo_mysql, mbstring, dom, curl, fileinfo
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and native policy, Soul and runtime behavior
+        run: |
+          for file in includes/agent-specialist-*.php api/specialist-management-v1.php admin/specialists.php admin/packages.php; do php -l "$file"; done
+          for file in chat-specialist-management-v1.js chat-specialist-rail-v1.js chat-settings-v237.js; do node --check "$file"; done
+          php tests/agent-specialist-management-v1.php
+          php tests/agent-specialist-package-v1.php
+          php tests/agent-brain-soul-v1.php
+          php tests/agent-specialist-runtime-v1.php
+          php tests/agent-specialist-runtime-jobs-v1.php
+          php tests/agent-specialist-initiative-v1.php
+          php tests/agent-specialist-native-v1.php
+          php tests/agent-specialist-direct-v1.php
+          php tests/agent-specialist-email-canvas-v1.php
+          php tests/agent-specialist-initiative-recovery-v1.php
+      - name: Real user and administrator HTTP controllers
+        run: node tests/specialist-management-http-v1.mjs
+
+  mysql-concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: specialist-fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -pspecialist-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;charset=utf8mb4
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: specialist-fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo
+          coverage: none
+      - name: Final-slot race and revocation under existing database snapshots
+        run: |
+          php tests/agent-specialist-management-mysql-v1.php
+          php tests/specialist-permissions-current-mysql-v1.php
+          php tests/agent-specialist-gmail-v1.php
+          php tests/agent-specialist-email-canvas-v1.php
+          php tests/agent-specialist-initiative-recovery-v1.php
+          php tests/ai-service-usage-v1.php
+
+  settings-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          bash tools/install-ci-chromium.sh
+      - name: Actual settings and desktop/mobile rail journeys
+        env:
+          VP3_SM1_SCREENSHOT_DIR: artifacts/specialist-management
+        run: |
+          node tests/specialist-management-browser-v1.mjs
+          node tests/specialist-management-http-browser-v1.mjs
+      - name: Retain layout evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: specialist-management-browser
+          path: artifacts/specialist-management/
+          if-no-files-found: warn

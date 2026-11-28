@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__.'/includes/agent-specialist-installer-v1.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
 require_once __DIR__.'/includes/music-session-v1.php';
@@ -324,6 +325,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_participant_observers_v1')
         && table_exists('user_agent_voice_preferences')
         && ($schemaConnection ??= db()) instanceof PDO
+        && vp3_specialist_install_complete_v1($schemaConnection)
         && music_song_metadata_v1_schema_ready($schemaConnection)
         && music_listening_v1_schema_ready($schemaConnection)
         && music_provider_v1_schema_ready($schemaConnection)
@@ -358,6 +360,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && VP3OperatorOwnerPhoneV1::ready($schemaConnection)
         && vp3_phone_contact_details_schema_ready_v1($schemaConnection)
         && vp3_ai_service_usage_ready_v1($schemaConnection)
+        && vp3_ai_service_usage_specialist_ready_v1($schemaConnection)
         && vp3_coding_canvas_ready_v1($schemaConnection)
         && vp3_coding_canvas_visibility_ready_v1($schemaConnection)
         && vp3_coding_canvas_source_ready_v1($schemaConnection)
@@ -383,6 +386,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && agent_connection_gmail_inbox_initial_ready_v1($schemaConnection)
         && agent_email_running_report_ready_v1($schemaConnection)
         && agent_email_running_report_failure_ready_v1($schemaConnection)
+        && agent_email_running_report_specialist_ready_v1($schemaConnection)
         && agent_email_matters_ready_v1($schemaConnection)
         && agent_email_triage_ready_v1($schemaConnection)
         && agent_connection_gmail_inbox_sync_ready_v1($schemaConnection)
@@ -449,6 +453,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             social_feed_schema_v1($pdo);
             subscription_ensure_schema();
             subscription_entitlements_v340_ensure_schema();
+            vp3_specialist_management_ensure_schema_v1($pdo);
+            vp3_specialist_management_migrate_existing_accounts_v1($pdo, 250);
                     artist_workspace_v104_ensure_schema();
             workspace_team_v350_ensure_schema();
             ai_usage_accounting_v032_ensure_schema();

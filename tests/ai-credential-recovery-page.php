@@ -27,6 +27,8 @@ foreach ([
  'includes/ai-credential-recovery.php', 'includes/agent-image-provider-v1.php', 'includes/ai-service-policy-v1.php',
  'includes/ai-service-model-test-v1.php', 'includes/ai-runtime-v100.php', 'includes/ai-service-usage-v1.php',
  'includes/ai-settings.php', 'includes/user-llm-v1.php', 'includes/coding-canvas-model-v1.php',
+ 'includes/agent-specialist-catalog-v1.php', 'includes/agent-specialist-management-schema-v1.php',
+ 'includes/agent-specialist-management-v1.php', 'includes/agent-specialist-runtime-v1.php',
  'api/user-llm-v1.php', 'settings-ai-providers.php',
 ] as $file) copy($repo.'/'.$file,$root.'/'.$file);
 $bootstrap= <<<'PHP'

@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
 require_once __DIR__.'/participant-updates-v1.php';
 require_once __DIR__.'/agent-tool-json-v1.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
@@ -413,6 +415,12 @@ function vp3_initiative_enqueue_v1(PDO $pdo,array $user,string $capability,array
     $queuedRun=null;
     if(!is_array($payload['binding']??null))throw new RuntimeException('Initiative binding is invalid.',403);
     $live=vp3_initiative_access_v1($pdo,$user,$payload['binding']);
+    $specialist=vp3_initiative_goal_specialist_v1($payload);
+    if($specialist!==null&&$specialist!=='ob1'){
+        $state=vp3_specialist_runtime_access_v1($pdo,$live,$specialist,vp3_initiative_specialist_background_v1($payload));
+        if(!$state['allowed'])return false;
+        $payload['_specialist_management']=vp3_specialist_runtime_stamp_v1($state);
+    }
     $uid=(int)$user['id'];
     if($capability==='initiative.prepare'&&($payload['tool']??null)==='artist.research'&&is_string($payload['primary']??null)){
         require_once __DIR__.'/agent-initiative-artist-v1.php';
@@ -1723,6 +1731,9 @@ function vp3_initiative_execute_v1(PDO $pdo,array $user,array $claim,?callable $
         $payload=json_decode((string)$run['goal'],true,16,JSON_THROW_ON_ERROR);
         if(!is_array($payload)||!is_array($payload['binding']??null)||!is_array($payload['sources']??null))throw new RuntimeException('Initiative binding changed.',403);
         $agentId=vp3_initiative_binding_agent_v1($payload['binding']);
+        $specialist=vp3_initiative_goal_specialist_v1($payload);
+        if($specialist!==null&&$specialist!=='ob1')vp3_specialist_runtime_assert_v1($pdo,$user,$specialist,
+            vp3_initiative_specialist_background_v1($payload),$payload['_specialist_management']??null,true);
         if(($run['agent_id']===null?0:(int)$run['agent_id'])!==$agentId)throw new RuntimeException('Initiative Agent changed.',403);
         return vp3_initiative_in_scope_v1($user,$agentId,static function()use($pdo,$user,$claim,$model,$run,$payload,$researchTransport,$allowDelivery):array{
             if(($payload['tool']??null)==='connected-sites.scan'){
@@ -1766,6 +1777,10 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
         $agentId=vp3_initiative_binding_agent_v1($binding);
         $canonicalSources=is_array($payload['canonical_sources']??null)?$payload['canonical_sources']:[];
         $live=vp3_initiative_access_v1($pdo,$user,$binding);
+        $specialist=vp3_initiative_goal_specialist_v1($payload);
+        $specialistRuntime=$specialist!==null&&$specialist!=='ob1'
+            ?Vp3SpecialistRuntimeV1::begin($pdo,$live,$specialist,vp3_initiative_specialist_background_v1($payload),
+                $payload['_specialist_management']??null,true):null;
         $officeEntry=($payload['office_entry']??null)===true;
         $officeReview=in_array($payload['tool']??null,['tasks.read','tasks.lists.read','reminders.read'],true);
         $officeTask=null;
@@ -1821,7 +1836,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }
             return array_diff_key($row,['url'=>true,'revision'=>true,'canonical_source_revision'=>true,'brainstorm_context'=>true,'curiosity_context'=>true]);
         },array_values($evidence));
-        $checkLease=static function()use($pdo,&$live,$claim):void{
+        $checkLease=static function()use($pdo,&$live,$claim,$specialistRuntime):void{
+            if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
             if(!agent_worker_cloud_active_row_v1910($pdo,$live,$claim))throw new RuntimeException('Initiative lease changed.',409);
         };
         $transientContext=(bool)array_filter($evidence,static fn(array $row):bool=>in_array($row['kind']??null,['live_context','eyes_visit'],true)
@@ -1865,6 +1881,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 $sourcePreflightPassed=true;
             }:null;
         $job=['background'=>true,'run_id'=>(int)$run['id'],'conversation_id'=>(int)$binding['conversation_id']];
+        if($specialistRuntime!==null)$job['_specialist_runtime']=$specialistRuntime;
         $provider=$model??static function(string $prompt,string $protocol)use($pdo,&$live,$agentId,$transientContext,$beforeInference,$job):string{
             return vp3_initiative_model_v1($pdo,$live,$prompt,$protocol,$agentId,$transientContext,$beforeInference,$job);
         };
@@ -1979,7 +1996,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             }elseif($coordination){
                 if($continuation!==null&&($payload['gmail_reply_draft']??null)===true){
                     require_once __DIR__.'/agent-coordination-gmail-draft-v1.php';
-                    $prepared=vp3_coordination_gmail_draft_prepare_v1($pdo,$live,$payload,$evidence,$continuation,$infer);
+                    $prepared=vp3_coordination_gmail_draft_prepare_v1($pdo,$live,$payload,$evidence,$continuation,$infer,null,$specialistRuntime);
                     $toolResult=$prepared['result'];
                     $gmailReplyDraft=$prepared['draft'];
                 }else{
@@ -2017,7 +2034,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                     $toolResult=vp3_initiative_capability_execute_v1($pdo,$scope,$binding,$job,$evidence,$infer);
                 }else{
                     $toolResult=vp3_initiative_tool_execute_v1($pdo,$live,$binding,$job,$evidence,(string)$run['dedupe_key'],$infer,$checkLease,$researchTransport,
-                        ['run_id'=>(int)$run['id'],'dedupe'=>(string)$run['dedupe_key']]);
+                        ['run_id'=>(int)$run['id'],'dedupe'=>(string)$run['dedupe_key']],$specialistRuntime);
                 }
                 $youtubePlaylist=$toolResult['youtube_playlist']??null;
                 unset($toolResult['youtube_playlist']);
@@ -2046,7 +2063,8 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             &&vp3_initiative_can_report_v1($pdo,$live,(int)$binding['conversation_id'])){
             $stage('Presenting the verified result.');
         }
-        $commit=static function()use($pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,&$failurePhase):array{
+        $commit=static function()use($pdo,$live,$binding,$sources,$canonicalSources,$planning,$canvasDiscovery,$jobs,$opportunities,$discarded,$activityOmitted,$finding,$ob1Inputs,$claim,$payload,$toolResult,$draft,$run,$agentId,$youtubePlaylist,$topicRefs,$reportOnly,$specialistAuthority,$officeEntry,$officeTask,$coordination,$gmailReplyDraft,$curiosityGmailDraft,$allowDelivery,$creativeFeedback,$specialistRuntime,&$failurePhase):array{
+        if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
         vp3_initiative_owner_lock_v1($pdo,$live);
         $live=vp3_initiative_access_v1($pdo,$live,$binding);
         $evidence=$reportOnly===null
@@ -2106,6 +2124,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
                 +(!$canvasDiscovery?['ob1_assignment_run_ids'=>$assignedRuns]:[])
                 +(isset($evidence[$payload['eyes_visit_ref']??''])?['eyes_visit_ref'=>$payload['eyes_visit_ref']]:[])
                 +($discarded>0?['opportunities_discarded'=>$discarded]:[])
+                +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[])
                 +($activityOmitted>0?['activity_sources_omitted'=>$activityOmitted]:[]));
         }else{
             $cid=(int)$binding['conversation_id'];$uid=(int)$live['id'];
@@ -2195,6 +2214,7 @@ function vp3_initiative_execute_scoped_v1(PDO $pdo,array $user,array $claim,?cal
             $receipt=agent_worker_cloud_result_v1910($pdo,$live,$claim,true,'Private preparation completed.',
                 ['effect_state'=>'private_draft_ready','initiative_draft'=>$draft,'initiative_tool_result'=>$toolResult,
                     'initiative_delivery'=>$delivery,'initiative_message_id'=>$messageId]
+                    +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[])
                     +($deliveryReason!==null?['initiative_delivery_reason'=>$deliveryReason]:[]));
             if(!isset($payload['followthrough'])&&!isset($payload['followup'])
                 &&($officeEntry||!empty($toolResult['output']))){

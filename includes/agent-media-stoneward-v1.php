@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
+
 require_once __DIR__.'/connected-stoneward-v1.php';
 require_once __DIR__.'/connected-sites-reports-v1.php';
 
@@ -75,6 +77,7 @@ function vp3_stoneward_media_consent_v1(PDO $pdo,array $user,string $id,bool $en
 
 function vp3_stoneward_media_due_v1(PDO $pdo,array $user,DateTimeImmutable $now): array
 {
+    if(!vp3_specialist_runtime_access_v1($pdo,$user,'media',true)['allowed'])return [];
     $owner = vp3_connected_sites_report_owner_v1($user);
     $targets = [];
     foreach (vp3_stoneward_media_rows_v1($pdo,$owner) as $row) {
@@ -135,6 +138,11 @@ function vp3_stoneward_media_cache_recent_v1(array $plays): array
 function vp3_stoneward_media_scan_v1(PDO $pdo,array $user,DateTimeImmutable $now,array $target,
     ?callable $transport=null,?callable $commitAuthority=null): array
 {
+    $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,'media',true);
+    $specialistStamp=vp3_specialist_runtime_stamp_v1($specialistState);
+    $current=static function()use($pdo,$user,$specialistStamp):void{
+        vp3_specialist_runtime_assert_v1($pdo,$user,'media',true,$specialistStamp);
+    };
     $owner = vp3_connected_sites_report_owner_v1($user);
     if ($pdo->inTransaction()) throw new LogicException('Connected site reads must run outside a database transaction.');
     $id = $target['connection_id'];
@@ -146,16 +154,19 @@ function vp3_stoneward_media_scan_v1(PDO $pdo,array $user,DateTimeImmutable $now
     $state = 'ready';
     $verified = null;
     try {
+        $current();
         $history = vp3_stoneward_history_v1($pdo,$owner,$id,7,60,$transport);
         $verified = strtotime($history['asOf']);
         $saved['recent_listening'] = vp3_stoneward_media_cache_recent_v1($history['data']['plays']);
         $candidate = vp3_stoneward_media_repeat_v1($history['data']['plays']);
         if ($candidate !== null) {
+            $current();
             $asset = vp3_stoneward_playable_v1($pdo,$owner,$id,['trackId'=>$candidate['id']],$transport);
             $saved['track'] = ['id'=>$candidate['id'],'title'=>$asset['title'],'artist'=>$asset['artist'],
                 'sessions'=>$candidate['sessions']];
         }
     } catch (RuntimeException $error) {
+        if($error instanceof Vp3SpecialistUnavailableV1)throw $error;
         if ($error instanceof PDOException || $error->getCode()===409) throw $error;
         if ($verified !== null && in_array($error->getCode(),[404,422,501],true)) {
             // The history is valid even when its most promising track cannot be streamed.
@@ -166,8 +177,9 @@ function vp3_stoneward_media_scan_v1(PDO $pdo,array $user,DateTimeImmutable $now
             $state = $error->getCode()===403?'authorization_required':'unavailable';
         }
     }
-    return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$owner,$id,$target,$now,$saved,$state,$verified,$commitAuthority):array {
+    return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$owner,$id,$target,$now,$saved,$state,$verified,$commitAuthority,$current):array {
         vp3_stoneward_media_lock_owner_v1($pdo,$owner);
+        $current();
         $commitAuthority?->__invoke();
         $current = vp3_stoneward_media_rows_v1($pdo,$owner,$id,true)[$id] ?? null;
         if (!vp3_stoneward_media_target_matches_v1($current,$target)) return ['state'=>'superseded'];

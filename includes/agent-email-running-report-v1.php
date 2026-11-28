@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-email-matters-v1.php';
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
 
 const VP3_GMAIL_OWNER_DIGEST_IMPORTANCE_V1 = 3;
 
@@ -35,6 +36,26 @@ function agent_email_running_report_install_v1(PDO $pdo): void
     }
     if (!agent_email_running_report_failure_ready_v1($pdo)) {
         $pdo->exec('ALTER TABLE agent_email_running_report_v1 ADD COLUMN failure_reason VARCHAR(48) NULL');
+    }
+    if (!agent_email_running_report_specialist_ready_v1($pdo)) {
+        $pdo->exec('ALTER TABLE agent_email_running_report_v1 ADD COLUMN specialist_assignment_json TEXT NULL');
+    }
+}
+
+function agent_email_running_report_specialist_ready_v1(PDO $pdo): bool
+{
+    try{return $pdo->query('SELECT specialist_assignment_json FROM agent_email_running_report_v1 WHERE 1=0')!==false;}
+    catch(PDOException){return false;}
+}
+
+function agent_email_running_report_specialist_stamp_v1(PDO $pdo,array $policy,string $key): void
+{
+    $state=vp3_specialist_runtime_assert_v1($pdo,['id'=>$policy['owner_user_id']],'gmail',($policy['_specialist_background']??true)!==false);
+    if(agent_email_running_report_specialist_ready_v1($pdo)){
+        $pdo->prepare('UPDATE agent_email_running_report_v1 SET specialist_assignment_json=? WHERE thread_key=? AND owner_user_id=?')
+            ->execute([json_encode(vp3_specialist_runtime_stamp_v1($state),JSON_THROW_ON_ERROR),$key,$policy['owner_user_id']]);
+    }elseif($state['ready']){
+        throw new RuntimeException('Gmail specialist assignment storage requires Database Upgrade.',503);
     }
 }
 
@@ -128,11 +149,13 @@ function agent_email_running_report_enqueue_v1(PDO $pdo, array $policy, array $m
         $pdo->prepare('INSERT INTO agent_email_running_report_v1
             (thread_key,owner_user_id,connection_id,grant_key,source_triage_id,received_ms,importance,due_at)
             VALUES (?,?,?,?,?,?,?,?)')->execute([$key,...$bound,$triage['id'],$received,$importance,$now]);
+        agent_email_running_report_specialist_stamp_v1($pdo,$policy,$key);
         return;
     }
     $resetFailure = (int)$previous['failures'] > 0 && agent_email_running_report_failure_ready_v1($pdo) ? ',failure_reason=NULL' : '';
     $pdo->prepare('UPDATE agent_email_running_report_v1 SET source_triage_id=?,received_ms=?,importance=?,due_at=?,lease_key=NULL,failures=0'
         .$resetFailure.' WHERE thread_key=?')->execute([$triage['id'],$received,$importance,$now,$key]);
+    agent_email_running_report_specialist_stamp_v1($pdo,$policy,$key);
 }
 
 /** Promote the verified thread without replacing a newer source or interrupting an active analysis claim. */
@@ -171,10 +194,21 @@ function agent_email_running_report_claim_current_v1(PDO $pdo, array $row, strin
     return $query->fetchColumn() !== false;
 }
 
-function agent_email_running_report_process_v1(PDO $pdo, array $row, ?callable $http=null, ?callable $model=null, ?string $policyRevision=null): bool
+function agent_email_running_report_process_v1(PDO $pdo, array $row, ?callable $http=null, ?callable $model=null, ?string $policyRevision=null, bool $background=true): bool
 {
     $scope = agent_email_running_report_scope_v1($pdo,$row);
     if ($scope === null) return false;
+    $stamp=is_string($row['specialist_assignment_json']??null)
+        ?json_decode($row['specialist_assignment_json'],true,8,JSON_THROW_ON_ERROR):null;
+    try{
+        // An explicit Analyze request is fresh work. The recurring worker must
+        // retain the original assignment fence and cannot revive an old job.
+        $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$scope['user'],'gmail',$background,$background?$stamp:null,$background);
+    }catch(Vp3SpecialistUnavailableV1){
+        $pdo->prepare('UPDATE agent_email_running_report_v1 SET due_at=NULL,lease_key=NULL WHERE thread_key=? AND source_triage_id=? AND due_at=?')
+            ->execute([$row['thread_key'],$row['source_triage_id'],$row['due_at']]);
+        return false;
+    }
     $revision = $scope['policy']['revision'];
     if ($policyRevision !== null && !hash_equals($policyRevision,$revision)) return false;
     $claim = bin2hex(random_bytes(16));
@@ -183,7 +217,8 @@ function agent_email_running_report_process_v1(PDO $pdo, array $row, ?callable $
     $reserve->execute([$claim,gmdate('Y-m-d H:i:s',time()+180),$row['thread_key'],$row['source_triage_id'],
         $row['due_at'],agent_commerce_time_pa2()]);
     if ($reserve->rowCount() !== 1) return false;
-    $current = static fn(): bool => agent_email_running_report_claim_current_v1($pdo,$row,$claim,$revision);
+    $current = static fn(): bool => $specialistRuntime->assertCurrent()
+        && agent_email_running_report_claim_current_v1($pdo,$row,$claim,$revision);
 
     $finding = null;
     $terminal = false;
@@ -207,7 +242,7 @@ function agent_email_running_report_process_v1(PDO $pdo, array $row, ?callable $
         $access = agent_connections_access_v1((int)$row['owner_user_id'],(int)$row['connection_id'],'read',$http,
             $scope['policy']['authorization_key']);
         $analysis = agent_connection_gmail_thread_analysis_v1($pdo,$scope['user'],$access['access_token'],$thread,$message,
-            $http,$current,$model,is_string($senderAttention) ? $senderAttention : null);
+            $http,$current,$model,is_string($senderAttention) ? $senderAttention : null,$specialistRuntime);
         $evidence = agent_email_matters_source_key_v1($scope['policy'],'triage',$analysis['evidence_message_id']);
         $analysis['source_is_evidence'] = agent_email_triage_find_v1($pdo,$bound,$evidence) !== null;
         $analysis['item_ref'] = $analysis['source_is_evidence'] ? $evidence : $row['source_triage_id'];
@@ -242,7 +277,8 @@ function agent_email_running_report_process_v1(PDO $pdo, array $row, ?callable $
 
     // Top of Mind reads this saved finding. Analysis never writes a Chat turn.
     $recordFailure = agent_email_running_report_failure_ready_v1($pdo);
-    return agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$row,$claim,$revision,$finding,$terminal,$failure,$recordFailure): bool {
+    return agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$row,$claim,$revision,$finding,$terminal,$failure,$recordFailure,$specialistRuntime): bool {
+        $specialistRuntime->assertCurrent();
         $scope = agent_email_running_report_scope_v1($pdo,$row,true);
         if ($scope === null || !hash_equals($revision,$scope['policy']['revision'])) return false;
         $now = agent_commerce_time_pa2();
@@ -272,7 +308,7 @@ function agent_email_running_report_process_v1(PDO $pdo, array $row, ?callable $
 }
 
 /** One metered thread per worker pass, independent of Inbox Review cursor progress. */
-function agent_email_running_report_sweep_v1(PDO $pdo, ?callable $http=null, ?callable $model=null, ?int $ownerId=null, ?string $policyRevision=null): int
+function agent_email_running_report_sweep_v1(PDO $pdo, ?callable $http=null, ?callable $model=null, ?int $ownerId=null, ?string $policyRevision=null, bool $background=true): int
 {
     if ($pdo->inTransaction() || !agent_email_running_report_ready_v1($pdo)) return 0;
     $query = $pdo->prepare("SELECT r.* FROM agent_email_running_report_v1 r
@@ -285,7 +321,7 @@ function agent_email_running_report_sweep_v1(PDO $pdo, ?callable $http=null, ?ca
     if ($ownerId !== null) $params[] = $ownerId;
     $query->execute($params);
     foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        if (agent_email_running_report_process_v1($pdo,$row,$http,$model,$policyRevision)) return 1;
+        if (agent_email_running_report_process_v1($pdo,$row,$http,$model,$policyRevision,$background)) return 1;
     }
     return 0;
 }

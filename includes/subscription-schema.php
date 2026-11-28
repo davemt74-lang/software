@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
+
 /**
  * VP3 subscription, entitlement and AI quota runtime.
  *
@@ -61,7 +63,7 @@ function subscription_capability_catalog(): array
         'projects.limit' => ['label'=>'Project Limit','type'=>'limit','category'=>'Limits'],
         'storage_mb' => ['label'=>'Storage (MB)','type'=>'limit','category'=>'Limits'],
         'ai.unlimited' => ['label'=>'Unlimited AI Tokens','type'=>'boolean','category'=>'AI'],
-    ];
+    ] + vp3_specialist_management_capability_catalog_v1();
 }
 
 function subscription_ensure_schema(?PDO $pdo = null): void

@@ -180,6 +180,8 @@ function vp3_operator_outreach_admission_v1(PDO $pdo,array $agenda,int $now):arr
 function vp3_operator_outreach_prepare_v1(PDO $pdo,array $agenda,int $now,?array $brainstormReason=null):string
 {
     $owner=(int)$agenda['owner_user_id'];$contact=(int)$agenda['contact_id'];
+    require_once __DIR__.'/agent-specialist-native-v1.php';
+    vp3_specialist_runtime_assert_v1($pdo,['id'=>$owner],'operator',true);
     $admission=vp3_operator_outreach_admission_v1($pdo,$agenda,$now);if($admission['state']!=='ready')return $admission['state'];
     $scope=$admission['scope'];$number=$admission['number'];$policy=$admission['policy'];$bound=$admission['bound'];$review=$admission['review'];
     $reason=vp3_operator_outreach_reason_v1($pdo,$agenda,$review['purpose'],$now);
@@ -199,6 +201,7 @@ function vp3_operator_outreach_prepare_v1(PDO $pdo,array $agenda,int $now,?array
         'description'=>$reason['objective'],'start_at_utc'=>gmdate('Y-m-d H:i:s',$now),'end_at_utc'=>gmdate('Y-m-d H:i:s',$end),'timezone'=>$policy['timezone']],
         'agent',(int)$number['agent_id'],'operator-outreach:'.$contact.':'.$hash);
     $id=(int)$event['id'];
+    vp3_specialist_native_job_v1($pdo,$scope['user'],'operator',true,'operator-occurrence',$id.':'.$now,true);
     $line=$bound['line'];
     $pdo->prepare('INSERT INTO phone_operator_scheduled_assignments_v1(owner_user_id,event_id,contact_id,agent_id,number_id,conversation_id,chat_agent_id,event_revision,destination_hash,line_binding,enabled,revision)
         VALUES(?,?,?,?,?,?,?,?,?,?,1,1)')->execute([$owner,$id,$contact,$line['agent_id'],$line['id'],$scope['conversation_id'],$scope['agent_id'],section12_revision($event),$bound['destination_hash'],hash('sha256',$line['provider_sid'].'|'.$line['phone_e164'])]);

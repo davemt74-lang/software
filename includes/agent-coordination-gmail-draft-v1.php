@@ -31,7 +31,7 @@ function vp3_coordination_gmail_draft_source_v1(PDO $pdo,array $user,array $goal
 
 /** Read the exact message and write only the body. Recipient and thread come from Gmail. */
 function vp3_coordination_gmail_draft_prepare_v1(PDO $pdo,array $user,array $goal,array $evidence,array $continuation,
-    callable $infer,?callable $http=null): array
+    callable $infer,?callable $http=null,?Vp3SpecialistRuntimeV1 $specialistRuntime=null): array
 {
     if($pdo->inTransaction()||($goal['tool']??null)!=='coordination.review'||($goal['gmail_reply_draft']??null)!==true
         ||($continuation['goal']['primary']??null)!==($goal['primary']??null)
@@ -40,6 +40,8 @@ function vp3_coordination_gmail_draft_prepare_v1(PDO $pdo,array $user,array $goa
         throw new RuntimeException('Gmail reply preparation changed.',409);
     }
     if(!table_exists('agent_connection_email_drafts_v1'))throw new RuntimeException('Gmail draft storage is unavailable.',503);
+    $specialistRuntime??=Vp3SpecialistRuntimeV1::begin($pdo,$user,'gmail');
+    $specialistRuntime->assertCurrent();
     $source=vp3_coordination_gmail_draft_source_v1($pdo,$user,$goal,$evidence);
     $owner=(int)$user['id'];
     $access=agent_connections_access_v1($owner,$source['connection_id'],'read',$http,$source['authorization_key']);
@@ -49,11 +51,12 @@ function vp3_coordination_gmail_draft_prepare_v1(PDO $pdo,array $user,array $goa
     $reply=$continuation['continuation_owner_reply'];
     $question=$goal['gmail_reply_question']??null;
     if(!is_string($question)||trim($question)===''||mb_strlen($question)>500)throw new RuntimeException('Gmail question changed.',409);
-    $soul=agent_brain_soul_profile_v1($user,'email');
+    $soul=$specialistRuntime->soulProfile()?:agent_brain_soul_profile_v1($user,'email');
     $prompt=['response_kind'=>'coordination_gmail_reply_draft','owner_question'=>$question,
         'owner_reply'=>mb_substr($reply,0,2500),'email_soul'=>$soul['content'],
         'original_message'=>['subject'=>$original['subject'],'excerpt'=>$original['body']]];
     $answer=$infer(json_encode($prompt,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),'vp3.initiative-draft.v1');
+    $specialistRuntime->assertCurrent();
     $value=vp3_tool_json_object_v1($answer,['draft'],30000);
     $body=agent_connection_email_chat_text_v1($value['draft']??null,6000,true);
     $item=$evidence[$goal['primary']];

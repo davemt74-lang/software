@@ -13,6 +13,7 @@ const VP3_AGENT_JOB_DEFAULT_LEASE_SECONDS_V1900=120;
 require_once __DIR__.'/agent-workflow-runs-v1400.php';
 require_once __DIR__.'/agent-work-dependencies-v174.php';
 require_once __DIR__.'/agent-objective-verification-v176.php';
+require_once __DIR__.'/agent-specialist-native-v1.php';
 
 function agent_job_engine_schema_ready_v1900(?PDO $pdo=null): bool
 {
@@ -123,6 +124,15 @@ function agent_job_claim_run_v1900(PDO $pdo,array $user,int $runId,string $execu
         if(agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)>time()||agent_job_utc_timestamp_v1900($run['next_attempt_at']??null)>time()){$pdo->rollBack();return null;}
         $s=$pdo->prepare("SELECT * FROM agent_workflow_actions WHERE run_id=? AND owner_user_id=? AND status='queued' ORDER BY sequence_no,id LIMIT 1 FOR UPDATE");$s->execute([$runId,$uid]);$action=$s->fetch();if(!$action||agent_workflow_owner_chat_action_v1400($action)){$pdo->rollBack();return null;}
         if((string)($action['execution_target']??'cloud')!==$executor){$pdo->rollBack();return null;}if(agent_job_utc_timestamp_v1900($action['available_at']??null)>time()||!agent_job_dependencies_satisfied_v1900($pdo,$uid,(int)$action['id'])){$pdo->rollBack();return null;}
+        if (($specialistId=vp3_specialist_native_capability_v1((string)($run['capability_key']??'')))!==null) {
+            try { vp3_specialist_native_job_v1($pdo,$user,$specialistId,true,'distributed',(string)$runId); }
+            catch (Vp3SpecialistUnavailableV1 $denied) {
+                $pdo->prepare("UPDATE agent_workflow_runs SET status='failed',last_error_class='specialist_unavailable',progress_message='Specialist settings changed' WHERE id=? AND owner_user_id=?")->execute([$runId,$uid]);
+                $pdo->prepare("UPDATE agent_workflow_actions SET status='failed',error_class='specialist_unavailable' WHERE run_id=? AND owner_user_id=? AND status='queued'")->execute([$runId,$uid]);
+                agent_workflow_event_v1400($pdo,$uid,$runId,'failed',(string)$run['status'],'failed','system','Specialist settings changed before dispatch.');
+                $pdo->commit(); return null;
+            }
+        }
         $actionId=(int)$action['id'];$effectiveLease=min($leaseSeconds,max(30,(int)($action['timeout_seconds']??$run['timeout_seconds']??900)));$leaseId=hash('sha256',random_bytes(32));$expires=gmdate('Y-m-d H:i:s',time()+$effectiveLease);
         $pdo->prepare("UPDATE agent_workflow_actions SET status='executing',attempt_count=attempt_count+1,started_at=COALESCE(started_at,UTC_TIMESTAMP()),heartbeat_at=UTC_TIMESTAMP(),progress_percent=0,progress_message='' WHERE id=? AND owner_user_id=? AND status='queued'")->execute([$actionId,$uid]);
         $pdo->prepare("UPDATE agent_workflow_runs SET status='executing',current_action_id=?,attempt_count=attempt_count+1,started_at=COALESCE(started_at,UTC_TIMESTAMP()),lease_owner=?,lease_token=?,lease_expires_at=?,heartbeat_at=UTC_TIMESTAMP(),progress_percent=0,progress_message='Execution started' WHERE id=? AND owner_user_id=?")->execute([$actionId,$workerId,$leaseId,$expires,$runId,$uid]);
@@ -160,6 +170,13 @@ function agent_job_record_result_v1900(PDO $pdo,array $user,int $runId,int $acti
     $ownsTransaction=!$pdo->inTransaction();
     try{if($ownsTransaction)$pdo->beginTransaction();$e=$pdo->prepare('SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? AND receipt_key=? LIMIT 1 FOR UPDATE');$e->execute([$uid,$receiptKey]);$receipt=$e->fetch();if(is_array($receipt)){if($ownsTransaction)$pdo->commit();$row=agent_workflow_row_v1400($pdo,$uid,$runId);return ['duplicate'=>true,'receipt_id'=>(int)$receipt['id'],'run'=>$row?agent_job_public_run_v1900($pdo,$row,true):null,'build'=>VP3_AGENT_JOB_ENGINE_V1900];}
         $run=agent_workflow_row_v1400($pdo,$uid,$runId,true);if($run)agent_workflow_assert_generic_v1400($run);if(!$run||(string)$run['status']!=='executing'||(int)($run['current_action_id']??0)!==$actionId)throw new RuntimeException('Durable job action is not the active execution.');if(!hash_equals((string)($run['lease_token']??''),$leaseToken))throw new RuntimeException('Durable job lease is invalid.');if(agent_job_utc_timestamp_v1900($run['lease_expires_at']??null)<time())throw new RuntimeException('Durable job lease expired before result commit.');
+        if ($success && ($specialistId=vp3_specialist_native_capability_v1((string)($run['capability_key']??'')))!==null) {
+            try { vp3_specialist_native_job_v1($pdo,$user,$specialistId,true,'distributed',(string)$runId)->assertCurrent(); }
+            catch (Vp3SpecialistUnavailableV1 $denied) {
+                $success=false; $retryable=false; $result=[]; $errorClass='specialist_unavailable';
+                $summary='Specialist settings changed before this result could be accepted.';
+            }
+        }
         $control=agent_job_control_ready_v1900($pdo);$pauseAfterCurrent=$control&&agent_job_pause_requested_v1900($run);
         $a=$pdo->prepare('SELECT * FROM agent_workflow_actions WHERE id=? AND run_id=? AND owner_user_id=? LIMIT 1 FOR UPDATE');$a->execute([$actionId,$runId,$uid]);$action=$a->fetch();if(!$action||(string)$action['status']!=='executing')throw new RuntimeException('Durable job action is not executing.');agent_workflow_assert_generic_v1400($action);$safe=$result?agent_workflow_public_json_v1400(agent_workflow_json_v1400($result),($run['source_kind']??'')==='agent_initiative'&&in_array($action['capability_key']??'',['initiative.plan','initiative.prepare'],true)):[];$attempt=(int)($action['attempt_count']??1);$max=max(1,(int)($action['max_attempts']??$run['max_attempts']??3));$receiptStatus=$success?'completed':(($retryable&&$attempt<$max)?'retry_scheduled':'failed');
         $pdo->prepare('INSERT INTO agent_workflow_receipts (run_id,action_id,owner_user_id,receipt_key,executor,worker_id,attempt_no,status,summary,result_json,error_class) VALUES (?,?,?,?,?,?,?,?,?,?,?)')->execute([$runId,$actionId,$uid,$receiptKey,(string)($action['execution_target']??'cloud'),(string)($run['lease_owner']??''),$attempt,$receiptStatus,$summary,$safe?agent_workflow_json_v1400($safe):null,$success?'':$errorClass]);$receiptId=(int)$pdo->lastInsertId();

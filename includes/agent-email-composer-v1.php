@@ -209,7 +209,7 @@ function agent_email_composer_create_v1(PDO $pdo, array $user, array $principal,
         if ($nativeReply!==null) $payload += ['reply'=>$nativeReply['reply'],'soul_version'=>$nativeReply['soul_version'],'soul_revision'=>$nativeReply['soul_revision']];
         $status = 'prepared';
         if ($instruction !== '') {
-            $payload['write'] = agent_connection_email_chat_write_request_v1('compose_new',$instruction);
+            $payload['write'] = agent_connection_email_chat_write_request_v1('compose_new',$instruction,$pdo,$user);
             $status = 'write_queued';
         }
         $encoded = ai_encrypt_secret(json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
@@ -283,7 +283,7 @@ function agent_email_composer_change_v1(PDO $pdo, array $user, array $principal,
         if ($instruction === '') throw new DomainException('Tell the Email Specialist what to write.',422);
         $kind = isset($payload['outbound_followup']) ? 'revise'
             : (isset($payload['reply']) ? (trim($payload['body']) === '' ? 'compose' : 'revise') : 'compose_new');
-        $payload['write'] = agent_connection_email_chat_write_request_v1($kind,$instruction);
+        $payload['write'] = agent_connection_email_chat_write_request_v1($kind,$instruction,$pdo,$user);
         $next = 'write_queued';
     } else throw new DomainException('Choose a valid email composer action.',422);
     // Keep the proposal's original source and creation time when the owner edits it.
@@ -332,8 +332,10 @@ function agent_email_composer_change_v1(PDO $pdo, array $user, array $principal,
 
 /** New-mail inference sees only explicitly saved text and the owner's direction, never Chat context or file bytes. */
 function agent_email_composer_write_v1(PDO $pdo, array $user, int $agent, int $conversation, string $attempt,
-    array $payload, Closure $current, ?callable $model, ?array &$soulUsed=null): array
+    array $payload, Closure $current, ?callable $model, ?array &$soulUsed=null, ?Vp3SpecialistRuntimeV1 $specialistRuntime=null): array
 {
+    $specialistRuntime ??= Vp3SpecialistRuntimeV1::begin($pdo,$user,'gmail');
+    $specialistRuntime->assertCurrent();
     if ($model === null) {
         $route = vp3_agent_runtime_plan_v420($pdo,$user,$agent,'chat');
         if (($route['route'] ?? '') !== 'vp3_cloud' || empty($route['cloud']['ready'])) return [];
@@ -341,19 +343,23 @@ function agent_email_composer_write_v1(PDO $pdo, array $user, int $agent, int $c
             static fn() => ai_generate_chat_response($data,[],[],$user,'main_ai',$control));
     }
     require_once __DIR__.'/agent-brain-v82.php';
-    $soul = agent_brain_soul_profile_v1($user,'email');
+    $soul = $specialistRuntime->soulProfile() ?: agent_brain_soul_profile_v1($user,'email');
     $soulUsed = ['soul_version'=>$soul['version'],'soul_revision'=>$soul['revision']];
     $data = json_encode(['owner_instruction'=>$payload['write']['instruction'],'email_soul'=>$soul['content'],
         'current_draft'=>['subject'=>$payload['subject'],'body'=>$payload['body']]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     $dispatched = false;
-    $before = static function () use ($current,&$dispatched): bool {
+    $before = static function () use ($current,&$dispatched,$specialistRuntime): bool {
+        $specialistRuntime->assertCurrent();
         if ($dispatched || !$current()) return false;
+        $specialistRuntime->assertCurrent();
         $dispatched = true;
         return true;
     };
     $protocol = 'vp3.email-draft.v1';
     $result = $model($data,['service'=>'conversation','stage'=>$protocol,'agent_id'=>$agent,'conversation_id'=>$conversation,'job_key'=>'gmail-compose:'.$attempt],
-        ['surface'=>'tool_json','protocol'=>$protocol,'before_gmail_reply_dispatch'=>$before]);
+        ['surface'=>'tool_json','protocol'=>$protocol,'before_gmail_reply_dispatch'=>$before]
+            +($specialistRuntime->receipt()?['_specialist_runtime'=>$specialistRuntime]:[]));
+    $specialistRuntime->assertCurrent();
     if (empty($result['ok'])) return [];
     $value = vp3_tool_json_object_v1((string)($result['answer'] ?? ''),['subject','body'],45000);
     return ['subject'=>agent_connection_email_chat_text_v1($value['subject'] ?? null,200),
