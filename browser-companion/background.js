@@ -1,8 +1,8 @@
 const VP3_DEFAULT_BASE = 'https://vp3.me';
 const VP3_CONTRACT_VERSION = '1';
-const VP3_EXTENSION_VERSION = '22.21.0';
+const VP3_EXTENSION_VERSION = '22.22.0';
 const VP3_MEDIA_CLIP_MAX_SECONDS = 90;
-importScripts('screenshots-store.js', 'screenshots-worker.js', 'chat-research-worker.js');
+importScripts('screenshots-store.js', 'screenshots-worker.js', 'chat-research-worker.js', 'on-page-orb-worker-v1.js');
 
 const storage = {
   async get(keys = null) { return chrome.storage.local.get(keys); },
@@ -2388,10 +2388,12 @@ async function registerQuickActionMenusV2150() {
     title:'VP3',
     contexts:['page','selection','link','image','video','audio']
   });
+  chrome.contextMenus.create({id:'vp3-more-tools',parentId:'vp3-quick-root',title:'More tools',contexts:['page','selection','link','image','video','audio']});
+  if(typeof vp3OrbRegisterMenusV1==='function')vp3OrbRegisterMenusV1();
   for (const [action,config] of Object.entries(VP3_QUICK_ACTIONS_V2150)) {
     chrome.contextMenus.create({
       id:quickActionMenuIdV2150(action),
-      parentId:'vp3-quick-root',
+      parentId:'vp3-more-tools',
       title:config.title,
       contexts:['page','selection','link','image','video','audio']
     });
@@ -2590,6 +2592,10 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if(String(info.menuItemId||'').startsWith('vp3-page-')){
+    const opening=chrome.sidePanel.open({tabId:tab.id});
+    vp3OrbOpenV1(info.mediaType==='image'?'region':String(info.menuItemId).slice(9),tab,String(info.selectionText||''),opening).catch(quickActionFailureV2150);return;
+  }
   const menuId = String(info?.menuItemId || '');
   if (!menuId.startsWith('vp3-quick-') || menuId === 'vp3-quick-root' || !tab?.id) return;
   const action = menuId.slice('vp3-quick-'.length);
@@ -2630,8 +2636,16 @@ chrome.notifications.onClosed.addListener((notificationId, byUser) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const pageSender=!!(sender?.tab&&!String(sender.url||'').startsWith(chrome.runtime.getURL('')));
+  const orbOpening=message?.type==='orb_action'&&pageSender&&sender.id===chrome.runtime.id&&sender.frameId===0
+    ?chrome.sidePanel.open({tabId:sender.tab.id}):null;
   const run = async () => {
+    if(pageSender||String(message?.type||'').startsWith('orb_')){
+      if(typeof vp3OrbMessageV1!=='function')throw new Error('Reload Browser Companion.');
+      return vp3OrbMessageV1(message,sender,orbOpening);
+    }
     switch (message?.type) {
+      case 'page_capture': if(!vp3OrbInternalV1(sender))throw new Error('Use page actions from Browser Companion.');return authorizedFetch('/api/extension-page-capture-v1.php',{method:'POST',json:message.payload||{}},'agent.message');
       case 'state': return publicState();
       case 'integration_diagnostics': return integrationDiagnostics();
       case 'reset_local_connection': return resetLocalConnection(message.confirmed);

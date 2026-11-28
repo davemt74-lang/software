@@ -1,0 +1,72 @@
+VP3 Browser Companion 22.22 — on-page Agent and reviewed selection actions
+
+Install the matching full Cloud ZIP at the application root, preserving private
+data, uploads and config.php. Run Database Upgrade once. Extract the matching
+Browser Companion ZIP into the existing extension folder and click Reload at
+chrome://extensions. The public manifest key and extension ID are unchanged.
+Refresh existing source tabs after updating the extension.
+
+Use the VP3 toolbar menu to Show Agent here. This uses Chrome's temporary access
+to the page. Always show on this site asks for optional website access; Settings
+can enable allowed websites globally. The orb can be moved, hidden on the page,
+or hidden on a site. Chrome-protected pages do not support the page overlay.
+The normal Browser Companion and Agent Chat remain accessible from the toolbar.
+
+The page launcher contains only public controls. Actual conversation history,
+drafts, selected material and review forms are rendered in the extension's
+protected Chrome side panel. The orb does not receive API credentials, private
+Chat history or model responses. Arbitrary messages from webpage content scripts
+cannot invoke the extension's private API, account, navigation or export routes.
+
+Highlight text to open the shared menu, use the native VP3 right-click menu, or
+choose Capture area and drag over the visible region. Calendar, reminder, task
+and Knowledge actions have reviewed native saves. Annotate opens the retained
+annotation review. Text annotations can use canonical Agent Chat and Knowledge;
+rich image annotations retain the existing private/Team destination review.
+Knowledge saving from an analyzed photo stores the reviewed interpretation and
+source; retaining the cropped image itself uses the rich annotation flow.
+
+Explain this explicitly analyzes selected text or the bounded JPEG region.
+The native Conversation service and selected Agent's compute/privacy route,
+quota and metering remain authoritative. HomeServer-only preferences are not
+overridden by a Cloud call. A physical request requires one consumed dispatch
+claim, no provider retry/fallback, and current owner/device/Agent/Chat authority.
+OpenAI storage is disabled. The received response is encrypted before format
+and authority validation. Unknown/failed attempts are inspectable; status and
+reopening never start another attempt. A late already-claimed response can still
+finish the original receipt after expiry. Raw screenshot pixels are not stored
+in the selected-page analysis ledger. Recent selections reopen saved results.
+
+Curiosity and Research create editable requests in the selected canonical Agent
+Chat, preserving an existing typed draft. The owner sends the reviewed request
+through the existing Agent runtime. Merely choosing a menu item does not run
+research, send a Chat message or create an autonomous specialist job. Existing
+enabled specialist analysis can use the owner's subsequent canonical Chat turn.
+Automatic site reading and proactive page suggestions are a later phase.
+
+The new browser_page_captures_v1 table stores private encrypted source/analysis
+receipts and references to canonical saved effects. Calendar events, reminders,
+Brain tasks, Knowledge folders/indexing and conversation history remain native.
+Preparation is bounded and indexed. Capture/source/request changes cannot reuse
+the same identity. Saves serialize through the native owner transaction, use
+compact native request identities and commit effect references atomically.
+Source URLs are owner-supplied historical provenance, not independently fetched
+or verified content. No page link or remote image URL is fetched by this feature.
+
+Acceptance rubric for this first release (baseline 3/10)
+1. The shipped MV3 package and stable ID load with all new local resources.
+2. The movable orb, keyboard/menu controls, site rules and permission removal work.
+3. Injection alone performs no model call, server capture or implicit permission grant.
+4. The existing private Agent Chat is reused and typed drafts survive page actions.
+5. Text and region actions retain exact tab/document/account scope and clear late results.
+6. Dedicated text/photo inference uses native accounting and one physical claim.
+7. Paid results/received failures reopen without new inference or retained raw pixels.
+8. Real calendar/reminder/task/Knowledge kernels and private folders perform the saves.
+9. Retries/concurrent saves, final revocation and rollback retain one canonical effect.
+10. The matching full Cloud and Chrome ZIPs reproduce their exact merged Git source.
+
+Automated tests exercise production SQL, native effects, actual provider request
+builders, real browser rendering/selection/canvas processing and the shipped
+message receiver. Physical provider transport and optional browser grants use
+controlled fixtures. Live OCR quality, an owner's actual provider/account,
+the Chrome permission dialog and a store publication remain separate live checks.

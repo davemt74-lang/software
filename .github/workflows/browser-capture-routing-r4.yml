@@ -82,3 +82,41 @@ jobs:
           php -l includes/homeserver-workspace-sync-v1.php
           node --check browser-companion/capture-routing-r4.js
           node --check browser-companion/project-knowledge-r5.js
+
+  selected_page_native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: browser-fixture-only
+          MYSQL_DATABASE: browser_page_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -pbrowser-fixture-only"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, pcntl, posix, curl
+          coverage: none
+      - name: Native records, authority, paid response recovery and competing saves
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=browser_page_ci;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: browser-fixture-only
+        run: |
+          php tests/browser-page-capture-v1.php
+          php tests/browser-page-capture-provider-v1.php
+      - name: Actual HTTP controller and Chrome worker boundaries
+        run: |
+          node tests/browser-page-capture-api-v1.mjs
+          node tests/browser-orb-worker-v1.mjs
+      - name: Retained Gmail selected-area provider contracts
+        run: php tests/gmail-email-capture-provider-v1.php
