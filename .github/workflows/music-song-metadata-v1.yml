@@ -114,8 +114,10 @@ jobs:
           VP3_PHP_BINARY: php
         run: |
           php tests/music-catalog-review-v1.php
+          php tests/music-catalog-review-authority-v1.php
           node tests/music-catalog-review-client-v1.mjs
           node tests/music-catalog-review-api-v1.mjs
+          node tests/music-catalog-review-authority-api-v1.mjs
       - name: Provider site grants, streaming and actual HTTP authority
         run: |
           php tests/music-provider-management-v1.php
@@ -155,7 +157,9 @@ jobs:
           MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
           MUSIC_TEST_MYSQL_USER: root
           MUSIC_TEST_MYSQL_PASSWORD: music-test-only
-        run: php tests/music-catalog-review-mysql-v1.php
+        run: |
+          php tests/music-catalog-review-mysql-v1.php
+          php tests/music-catalog-review-authority-mysql-v1.php
       - name: Desktop and phone metadata editor
         if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node tests/music-song-metadata-browser-v1.mjs
@@ -192,15 +196,47 @@ jobs:
 
   catalog-review-php81:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: music-test-only
+          MYSQL_DATABASE: vp3_music_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -pmusic-test-only"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.1'
-          extensions: mbstring, pdo_sqlite, fileinfo
+          extensions: mbstring, pdo_mysql, pdo_sqlite, fileinfo
           coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Canonical metadata and reviewed batch compatibility
         run: |
           php tests/music-song-metadata-v1.php
           php tests/music-catalog-review-v1.php
+          php tests/music-catalog-review-authority-v1.php
+      - name: Supported PHP current catalog authority over actual HTTP
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          node tests/music-catalog-review-api-v1.mjs
+          node tests/music-catalog-review-authority-api-v1.mjs
+      - name: Supported PHP native reviewed batches and authority rollback
+        env:
+          MUSIC_CATALOG_REVIEW_RESET_TEST_DB: "1"
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+        run: |
+          php tests/music-catalog-review-mysql-v1.php
+          php tests/music-catalog-review-authority-mysql-v1.php

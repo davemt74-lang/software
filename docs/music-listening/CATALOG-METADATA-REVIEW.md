@@ -70,6 +70,24 @@ after the preview's original expiration. It never applies another batch. Current
 authority is still required. Concurrent requests cannot commit a partial set or
 overwrite another editor's revision.
 
+### Authority changes during an operation
+
+The shared service checks current `account.access` as well as workspace management,
+plugin availability and entitlement. Review-owned preview and commit transactions
+use one-shot `READ COMMITTED` while retaining the canonical workspace, plan and
+metadata locks. A final check before commit observes separately committed role,
+plugin, package, subscription and direct-grant changes and rolls back the complete
+batch when authority has been withdrawn. Other catalog writers and the connection's
+default isolation are unchanged.
+
+Before a list, selected-record read or contributor search returns, it rechecks only
+the bounded rows and source facts it is about to disclose, then checks current
+scope. A moved or withdrawn source returns an unavailable or refresh response;
+ordinary metadata changes remain refresh conflicts. This protects the completed
+projection without rescanning the entire catalog or creating public fingerprints.
+The final current-authority check is the operation's boundary; it does not lock
+every permission or entitlement table against subsequent changes.
+
 ## Ten acceptance criteria
 
 | # | Criterion | Required evidence |
