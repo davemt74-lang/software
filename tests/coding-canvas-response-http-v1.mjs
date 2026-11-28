@@ -15,7 +15,7 @@ try{
   await fs.mkdir(path.join(root,'api'));await fs.mkdir(path.join(root,'includes'));
   await fs.copyFile(path.join(source,'api/coding-canvas-v1.php'),path.join(root,'api/coding-canvas-v1.php'));
   await fs.copyFile(path.join(source,'tests/fixtures/coding-canvas-response-http-v1.php'),path.join(root,'includes/bootstrap.php'));
-  for(const file of ['coding-canvas-jobs-v1.php','coding-canvas-command-grants-v1.php','coding-canvas-email-v1.php','coding-canvas-response-v1.php'])await fs.writeFile(path.join(root,'includes',file),'<?php require_once getenv("VP3_CANVAS_RECOVERY_SOURCE")."/includes/'+file+'";');
+  for(const file of ['coding-canvas-jobs-v1.php','coding-canvas-command-grants-v1.php','coding-canvas-email-v1.php','coding-canvas-images-v1.php','coding-canvas-response-v1.php'])await fs.writeFile(path.join(root,'includes',file),'<?php require_once getenv("VP3_CANVAS_RECOVERY_SOURCE")."/includes/'+file+'";');
   await fs.writeFile(path.join(root,'ready.txt'),'ready');
   const port=await localPort(),base='http://127.0.0.1:'+port;
   server=spawn(php,['-d','display_errors=0','-d','log_errors=1','-S','127.0.0.1:'+port,'-t',root],{env,stdio:['ignore','ignore','pipe']});

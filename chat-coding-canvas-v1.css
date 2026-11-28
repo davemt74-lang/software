@@ -193,6 +193,13 @@
   gap:.55rem;
   margin-block:.55rem;
 }
+.vp3-coding-canvas-image-permissions{display:grid;gap:12px;min-width:0;margin:16px 0 0;padding:16px;border:1px solid #ced9d6;border-radius:10px}
+.vp3-coding-canvas-image-permissions>p{margin:0;line-height:1.5}
+.vp3-coding-canvas-image-permissions label{display:flex;gap:10px;align-items:flex-start;line-height:1.5}
+.vp3-coding-canvas-image-permissions label:has(input[type=number]){flex-direction:column}
+.vp3-coding-canvas-image-permissions input[type=checkbox]{flex:none;width:20px;height:20px;margin:2px 0}
+.vp3-coding-canvas-image-permissions input[type=number]{box-sizing:border-box;width:100%;max-width:200px;min-height:44px;font:inherit}
+.vp3-coding-canvas-image-permissions button{justify-self:start;min-height:44px;white-space:normal;text-align:left}
 .vp3-coding-canvas-permission-fields > button {
   justify-self:start;
 }

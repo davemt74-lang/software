@@ -244,6 +244,10 @@ try {
 
   // Another actual tab can update the current revision; a stale tab cannot overwrite it.
   const other=await pageFor();const second=other.page;
+  // Opening can join an earlier read while its rendered panel is already visible.
+  // Acknowledge that read before creating the intentionally stale-tab conflict.
+  const staleSnapshot=await second.evaluate(()=>window.VP3_MUSIC_SESSION_V1.refresh());
+  equal(staleSnapshot.session.revision,Number(sessionRow().revision),'The second tab acknowledges its snapshot before the peer mutation');
   const removeResponse=sessionResponse(page,'remove');await panel.getByRole('button',{name:/^Remove from session /}).last().click();
   const removed=await checkResponse(removeResponse);equal(removed.session.items.length,4,'First tab removes only its selected entry');
   const conflict=sessionResponse(second,'end');await panelFor(second).getByRole('button',{name:'End session',exact:true}).click();

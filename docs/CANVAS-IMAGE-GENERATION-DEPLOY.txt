@@ -1,0 +1,72 @@
+CANVAS APP IMAGE GENERATION — V1
+
+Deploy the complete merged Cloud archive and run Database Upgrade once. The
+existing Canvas installer adds the image-permission and request-provenance
+tables. Read-only app loads never install schema. No new API key or background
+queue configuration is required: this uses the existing Image Specialist,
+provider selection, AI funding, quota accounting and private Media Library.
+
+USING THE FEATURE
+
+Ask the Coding Agent to build an app that generates images. Test and apply the
+saved version. In its editor, open Data permissions -> Image generation. Enable
+generation and choose a limit of 1–20 requests per rolling 24 hours (default 5).
+Approving connected phones is a separate, initially disabled choice. Each real
+request generates one medium-quality PNG using the account's existing AI credit
+or personal-key policy. Live outputs are saved automatically and privately in
+Media Library. The app may display its own exact version's saved results.
+
+Editor drafts, unsaved source and workflow tests use clearly labeled preview
+samples. They make no paid requests and do not create Media Library assets.
+Anonymous public Canvas apps cannot generate images. Enabling a private app
+does not grant its public release the same authority. New app source versions
+must be tested, applied and separately enabled. Restoring an exact previously
+approved active version restores its own saved history; a permission toggle
+does not delete Media Library assets or change already reviewed emails.
+
+CONNECTED PHONE
+
+Enable the phone choice in the owner editor, then send or reopen the Canvas in
+the phone's Inbox. Existing approved paired access needs no main-user login.
+The phone cannot change generation permissions or request another app/version.
+Enabling or revoking image authority changes the private source revision, so an
+already open phone Canvas may ask to be reopened. Revoked pairing, enrollment,
+credentials, owner password, app source or image permission withdraw queued
+authority before dispatch and again before output publication. A provider
+request already in flight can incur usage; a revoked result is not published
+and the paid request is never automatically replayed.
+
+APP API
+
+CanvasImages.available is a boolean. CanvasImages.mode is live, sample, or
+unavailable. generate({prompt,title?,size?,background?}) returns a Promise for a
+queued job. Call it synchronously from a real button-click handler before any
+await. Prompt: 3–4000 characters; title: up to 190. Size: 1024x1024 (default),
+1536x1024, or 1024x1536. Background: opaque (default) or transparent.
+
+list() returns a Promise for the last twelve jobs for this exact app version.
+status(id) returns a Promise for one job; poll active work at most once per
+1500ms. show(selector,id) displays a completed result inside one div or section
+and resolves {shown:true}. At most four images can be displayed simultaneously.
+Use CanvasUI for text, controls, progress and errors. Do not generate at startup
+or on a timer. Reopen history after an interrupted request before requesting a
+new image. An uncertain admission retains the same request identity, including
+across a reload, and cannot become a silent second paid request.
+
+Jobs expose id, request_id, status, title, message, image_available,
+saved_to_library and timing fields. Samples additionally expose sample:true.
+The isolated generated worker receives no image bytes, file URL, provider
+credential, arbitrary network access or access to the rest of Media Library.
+The trusted host authorizes and displays the exact private PNG with its frozen
+asset identity, content hash and canonical completion receipt.
+
+VERIFICATION
+
+CI covers SQLite and native MySQL, concurrent admission, idempotency, strict
+HTTP fields, owner/Agent/Chat/version isolation, per-app rolling limits, private
+output binding, actual usage after revocation, no-login paired authority,
+genuine clicks, recovery, sample previews and narrow screens. The existing
+Image Specialist, Canvas, Gmail attachments, follow-ups and calling checks
+remain independent release gates. Provider execution in tests is controlled;
+CI does not make paid live image requests. A live provider/device run is still
+an installation check, not something repository tests can certify.

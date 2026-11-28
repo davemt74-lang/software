@@ -37,6 +37,7 @@
   let opening=false;
   function clearPrivate() {
     window.dispatchEvent(new Event('stonefellow:chat-context-changing'));
+    canvas?.images?.close();
     content.replaceChildren();thread.replaceChildren();canvas = null;
     retryOpen.hidden=true;
   }
@@ -303,12 +304,20 @@
     const frame = node('iframe');frame.className = 'phone-agent-canvas-frame';frame.title = result.canvas.title || 'Private canvas';
     frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy = 'no-referrer';
     const key = cfg.nonce;
-    frame.srcdoc = runtime.createDocument({channel:runtime.channel,nonce:key,parentOrigin:location.origin,
+    const imageMode = !active ? 'sample' : result.image_generation?.can_generate === true && window.VP3CanvasImagesHostV1 ? 'live' : 'unavailable';
+    frame.srcdoc = runtime.createDocument({channel:runtime.channel,nonce:key,parentOrigin:location.origin,images:{mode:imageMode},
       artifact:result.revision.artifact,state:appData ? result.state.value : {},workerKey:runtime.token(),
       maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:canSave,email,gmail,sources,
       libraryImage:result.library_image?.image,fullPage:true,
       openableSources:Object.fromEntries([...links].map(([kind,records]) => [kind,[...records.keys()]]))});
+    canvas?.images?.close();
     canvas = {frame,key,ready:false,stateRevision:result.state.revision};
+    if (imageMode === 'live') canvas.images = window.VP3CanvasImagesHostV1.createBridge({
+      context:{owner:cfg.ownerKey,agent:cfg.agentId,canvasId:input.canvas_id,revision:input.revision,
+        sourceHash:result.revision.source_hash,permission:result.image_generation.revision_token},
+      request:(action,fields) => api(cfg.canvasEndpoint,action,fields),isCurrent:() => !closed && canvas?.frame === frame && frame.isConnected,
+      reply:message => frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,...message},'*'),report
+    });
     const timeout = setTimeout(() => {if (canvas?.frame === frame && !canvas.ready) {frame.remove();report('This Canvas did not finish loading. Reopen it from Agent.');}},15000);
     const receive = async event => {
       if (closed || canvas?.frame !== frame || event.source !== frame.contentWindow || event.origin !== 'null'
@@ -321,6 +330,7 @@
         const url = local(links.get(eventData.command)?.get(eventData.id));
         if (url) window.open(url,'_blank','noopener,noreferrer');
       }
+      if (eventData.kind === 'image_rpc' && (canvas.ready || eventData.action !== 'generate')) {void canvas.images?.receive(eventData);return;}
       if (eventData.kind !== 'save') return;
       const respond = (value,error) => {if (canvas?.frame === frame) frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,kind:'saved',id:eventData.id,value,error},'*');};
       if (!canvas.ready || !canSave || saving || !Number.isSafeInteger(eventData.id)

@@ -1,0 +1,72 @@
+<?php
+declare(strict_types=1);
+ini_set('session.use_cookies','0');ini_set('session.cache_limiter','');
+require __DIR__.'/fixtures/coding-canvas-images-v1.php';
+require_once dirname(__DIR__).'/includes/coding-canvas-phone-v1.php';
+require_once dirname(__DIR__).'/includes/phone-agent-workspace-native-v1.php';
+$checks=0;$calls=0;$owner=['id'=>1,'is_active'=>1];
+function check(bool $yes,string $label): void{if(!$yes)throw new RuntimeException($label);$GLOBALS['checks']++;echo "PASS $label\n";}
+function denied(int $code,callable $fn,string $label): void{try{$fn();}catch(Throwable $e){if($e instanceof PDOException||$e->getCode()!==$code)throw $e;check(true,$label);return;}throw new RuntimeException('Expected denial: '.$label);}
+try{
+    $pdo->exec("ALTER TABLE users ADD COLUMN password_hash VARCHAR(190) DEFAULT 'fixture'");
+    $pdo->exec("ALTER TABLE users ADD COLUMN display_name VARCHAR(100) DEFAULT 'Fixture owner'");
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
+        // The shared image fixture uses minimal signed keys; Phone uses production unsigned Chat keys.
+        $pdo->exec('ALTER TABLE chat_conversations MODIFY id BIGINT UNSIGNED NOT NULL');
+        $pdo->exec('ALTER TABLE chat_messages MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT');
+    }
+    vp3_phone_schema_v1($pdo);vp3_phone_agent_workspace_install_v1($pdo);
+    $app=canvas_images_fixture_app();$id=$app['canvas']['id'];$grant=canvas_images_fixture_settings($app,['phone_enabled'=>true]);
+    $ownerOnly=canvas_images_fixture_app();$ownerGrant=canvas_images_fixture_settings($ownerOnly);
+    $ownerJob=vp3_coding_canvas_images_generate_v1($pdo,$owner,7,11,$ownerOnly['canvas']['id'],1,$ownerGrant['revision_token'],agent_event_uuid_v1920(),['prompt'=>'An independent owner cactus']);
+    $deviceId=bin2hex(random_bytes(16));$token=vp3_phone_token_v1(random_bytes(32));$now=time();
+    vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_devices_v1(id,owner_user_id,token_hash,device_name,device_role,device_status,generation,location_state,created_at,expires_at,last_seen_at)
+        VALUES(?,1,?,'Canvas phone','guest','approved',1,'off',?,?,?)",[$deviceId,vp3_extension_hash_v2000($token),$now,$now+86400,$now]);
+    if(!is_dir(STONEFELLOW_ROOT))mkdir(STONEFELLOW_ROOT,0700,true);session_save_path(STONEFELLOW_ROOT);session_id('canvas-image-phone-'.bin2hex(random_bytes(8)));session_start();
+    $_SESSION=['user_id'=>1,'auth_password_fingerprint'=>hash('sha256','1:fixture'),'csrf_token'=>'fixture'];
+    $delivery=vp3_coding_canvas_phone_v1($pdo,$owner,7,11,$id,1,'phone_send',[
+        'device_id'=>$deviceId,'generation'=>1,'expected_revision'=>0,'request_id'=>agent_event_uuid_v1920(),'confirmed'=>true]);
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    session_id('canvas-image-anonymous-'.bin2hex(random_bytes(8)));session_start();
+    $_SESSION=['csrf_token'=>'fixture','phone_agent_workspace_key_v1'=>bin2hex(random_bytes(32))];session_write_close();
+    session_start();$_COOKIE['vp3_phone_device_v1']=$token;
+    $scope=vp3_phone_agent_workspace_scope_v1($pdo,null,$token,$deviceId);
+    $resolved=vp3_phone_agent_workspace_item_v1($pdo,$scope,$delivery['phone_delivery']['item_ref']);
+    $context=vp3_phone_agent_native_context_v1($pdo,null,['device_id'=>$deviceId,'item_ref'=>$resolved['item']['item_ref'],
+        'scope_revision'=>$scope['scope_revision'],'source_revision'=>$resolved['item']['source_revision']]);
+    session_write_close();
+    check($scope['paired_access']===true&&!isset($_SESSION['user_id'],$_SESSION['auth_password_fingerprint']),'Real owner-approved paired Canvas opens without a user login');
+    $input=['action'=>'image_generate','agent_id'=>7,'conversation_id'=>11,'canvas_id'=>$id,'revision'=>1,
+        'expected_permission'=>$grant['revision_token'],'request_id'=>agent_event_uuid_v1920(),'options'=>['prompt'=>'A cactus requested on a phone']];
+    vp3_phone_agent_native_action_v1($pdo,$context,'canvas',$input);
+    denied(403,fn()=>vp3_phone_agent_native_action_v1($pdo,$context,'canvas',array_replace($input,['action'=>'save_image_permissions'])),'A paired Canvas cannot change owner image permissions');
+    denied(403,fn()=>vp3_phone_agent_native_action_v1($pdo,$context,'canvas',array_replace($input,['canvas_id'=>agent_event_uuid_v1920()])),'A paired item cannot substitute another Canvas');
+    define('VP3_PHONE_AGENT_NATIVE_V1','canvas');$GLOBALS['VP3_PHONE_AGENT_NATIVE_EXECUTION_CONTEXT_V1']=['context'=>$context,'kind'=>'canvas'];
+    $ownerRow=vp3_image_row_v1($pdo,$owner,$ownerJob['id']);
+    vp3_coding_canvas_image_job_source_v1($pdo,$owner,$ownerRow,json_decode($ownerRow['config_json'],true));
+    check(true,'An unrelated paired request does not revoke a valid owner-only queued app job');
+    agent_job_cancel_v1900($pdo,$owner,(int)$ownerRow['run_id']);
+    $job=vp3_coding_canvas_images_generate_v1($pdo,$owner,7,11,$id,1,$grant['revision_token'],$input['request_id'],$input['options']);
+    check($job['status']==='queued'&&!isset($_SESSION['user_id']),'The canonical queue accepts an explicitly permitted no-login phone request');
+    $row=vp3_image_row_v1($pdo,$owner,$job['id']);$q=$pdo->prepare('SELECT * FROM vp3_coding_canvas_image_requests_v1 WHERE generation_id=?');$q->execute([$job['id']]);$binding=$q->fetch();
+    check($binding['actor_json']!==null&&!str_contains($binding['actor_json'],$token),'Durable phone attribution stores grant proof without the holder credential');
+    // A different background session can validate the same saved paired authority.
+    $savedSession=$_SESSION;$_SESSION=[];
+    vp3_coding_canvas_image_job_source_v1($pdo,$owner,$row,json_decode($row['config_json'],true));
+    check($_SESSION===[],'A worker revalidates paired authority without depending on or creating a phone login/session key');$_SESSION=$savedSession;
+    $done=vp3_coding_canvas_images_view_v1($pdo,$owner,7,11,$id,1,$grant['revision_token'],$job['id'],true,
+        function($url,$body,$key)use(&$calls):array{$calls++;return image_fixture_response_v1($body['size']);});
+    check($done['image_available']&&$calls===1&&!isset($_SESSION['user_id']),'A real paired phone receives one saved private result through the canonical Image Specialist');
+    $next=vp3_coding_canvas_images_generate_v1($pdo,$owner,7,11,$id,1,$grant['revision_token'],agent_event_uuid_v1920(),['prompt'=>'Another phone cactus']);
+    $row=vp3_image_row_v1($pdo,$owner,$next['id']);$config=json_decode($row['config_json'],true);
+    $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET enabled=0,revision=revision+1 WHERE device_id=?')->execute([$deviceId]);
+    denied(409,fn()=>vp3_coding_canvas_image_job_source_v1($pdo,$owner,$row,$config),'Revoking a phone after admission withdraws its durable image authority before dispatch');
+    $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET enabled=1,revision=revision-1 WHERE device_id=?')->execute([$deviceId]);
+    $pdo->exec("UPDATE users SET password_hash='rotated' WHERE id=1");
+    denied(409,fn()=>vp3_coding_canvas_image_job_source_v1($pdo,$owner,$row,$config),'Owner password rotation invalidates queued paired-phone image work');
+    check($calls===1,'Revoked phone work never makes a paid provider call');
+    echo "Phone Canvas images: $checks checks passed (".$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).").\n";
+}finally{
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    if(is_dir(STONEFELLOW_ROOT)){$files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator(STONEFELLOW_ROOT,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);foreach($files as $file)$file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());rmdir(STONEFELLOW_ROOT);}
+}
