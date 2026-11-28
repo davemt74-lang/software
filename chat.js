@@ -6543,7 +6543,10 @@
       const offeredTrack=mediaResumeFallback?.audio===playing&&activityPlayerAllowed()
         &&mediaResumeFallback.conversationId===window.STONEFELLOW_CHAT_CONTINUITY?.conversationId?.()
         ?mediaResumeFallback.track:null;
-      renderListeningContinuation(host, currentTrack || offeredTrack || rows[0]);
+      // The explicit action owns the pending seek. A recent-history refresh
+      // can finish before loadedmetadata and must not replace Play0 with a
+      // different saved position for the same song.
+      renderListeningContinuation(host, offeredTrack || currentTrack || rows[0]);
       if(!grid?.isConnected||(sameOwner&&recentHistoryPlaying(grid)))return;
       if (!sameOwner) grid.querySelectorAll('audio').forEach(audio => window.dispatchEvent(new CustomEvent('vp3:audio-player-removed', {detail:audio})));
       grid.innerHTML=rows.map(track=>{
