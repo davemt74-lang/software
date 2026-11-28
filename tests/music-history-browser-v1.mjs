@@ -68,6 +68,28 @@ function observeNativeEvents() {
   }
 }
 
+function observeVoiceResponses() {
+  const fetch = window.fetch.bind(window);
+  const captures = window.__historyVoiceResponses = [];
+  window.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    const method = String(init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    if (method !== 'POST' || url.origin !== location.origin || url.pathname !== '/api/chat-stream-v121.php') return fetch(input, init);
+    const request = JSON.parse(init.body);
+    const capture = {method,message:request.message,conversation_id:request.conversation_id,input_mode:request.input_mode,complete:false};
+    captures.push(capture);
+    const response = await fetch(input, init);
+    capture.url = response.url; capture.status = response.status;
+    capture.contentType = response.headers.get('Content-Type');
+    // Observe the same real response before the voice client consumes it.
+    // Its original stream remains untouched and is returned without buffering.
+    // Chromium's later Network.getResponseBody retention is not the contract.
+    void response.clone().text().then(body => { capture.body = body; capture.complete = true; },
+      error => { capture.error = String(error); capture.complete = true; });
+    return response;
+  };
+}
+
 function voiceInputsMock() {
   // Hardware recognition and speech output are explicit external boundaries;
   // the shipped voice client still performs guards, submission and NDJSON work.
@@ -413,6 +435,7 @@ try {
   const [cookieName,cookieValue] = voiceFixture.cookie.split(';')[0].split('=');
   await voiceContext.addCookies([{name:cookieName,value:cookieValue,url:voiceFixture.baseURL}]);
   await voiceContext.addInitScript(iframeMock);
+  await voiceContext.addInitScript(observeVoiceResponses);
   await voiceContext.addInitScript(voiceInputsMock);
   const voicePage = await voiceContext.newPage(); pages.push(voicePage);
   voicePage.on('pageerror', error => errors.push(error.message));
@@ -430,12 +453,20 @@ try {
   const voiceState = await voiceFixture.state();
   const voiceCounts = [voiceState.track_play_sessions.length,voiceState.vp3_youtube_playback_v1.length,voiceState.vp3_youtube_playlist_plays_v1.length];
   async function voiceTurn(message) {
+    const captureIndex = await voicePage.evaluate(() => window.__historyVoiceResponses.length);
     await voicePage.getByRole('button', {name:'Start voice conversation',exact:true}).click();
     await voicePage.waitForFunction(() => window.__historyRecognizers.some(recognizer => recognizer.started));
-    const response = voicePage.waitForResponse(response => response.url().includes('/api/chat-stream-v121.php'));
+    const response = voicePage.waitForResponse(response => response.url().includes('/api/chat-stream-v121.php')
+      && response.request().method() === 'POST' && response.request().postDataJSON()?.message === message);
     await voicePage.evaluate(message => window.__historySay(message), message);
     const received = await response; equal(received.status(), 200, 'Canonical browser voice reaches the actual NDJSON endpoint');
-    const events = (await received.text()).trim().split('\n').map(line => JSON.parse(line));
+    await voicePage.waitForFunction(index => window.__historyVoiceResponses[index]?.complete === true, captureIndex);
+    const captured = await voicePage.evaluate(index => window.__historyVoiceResponses[index], captureIndex);
+    equal([captured.method,captured.message,captured.conversation_id,captured.input_mode,captured.url,captured.status],
+      ['POST',message,14,'voice',received.url(),200], 'Captured bytes belong to this exact real browser voice turn');
+    check(!captured.error && captured.contentType?.startsWith('application/x-ndjson'),
+      'The real NDJSON stream completes without a capture error: ' + (captured.error || captured.contentType));
+    const events = captured.body.trim().split('\n').map(line => JSON.parse(line));
     const data = events.findLast(event => event.type==='done')?.data;
     check(data?.ok===true, 'Voice completes with a real accepted server response');
     if (data.music_history_v1) await readyHistory(voicePage,data);
