@@ -70,6 +70,44 @@ Chat stores an opaque reference and generic receipt; current projections supply
 the private metrics. Typed, voice and history readers clear inaccessible content.
 Performance results and their saved user turns are excluded from Brain indexing.
 
+Explicit workspace identifiers must name one valid integer workspace and agree
+with the classified request. Multiple or malformed numeric identifiers require
+clarification before any listening aggregate or snapshot write. Literal names
+resolve only among currently authorized workspaces; an exact recorded retry
+reopens its original request before considering a new classification.
+
+### Current authority across retained reports
+
+Named Agents also need the existing resource policy's permission for
+`music_performance` and the exact workspace. A report binds its original
+workspace owner and the bounded recording, catalog, album and provider-site
+relationships that support its selected or displayed evidence. Retained reads
+revalidate those relationships without running listening aggregates. A moved or
+deleted source, changed workspace owner, or revoked Agent policy makes the saved
+report unavailable; the interface requires an explicit fresh request.
+
+The source binding lives inside the immutable hashed snapshot payload and is
+removed from all public projections. Earlier snapshots without this versioned
+binding cannot establish their original source relationships and require Refresh.
+The follow-up does not invent historical bindings or rewrite saved results.
+
+Current and previous analytics periods retain their consistent read snapshot.
+Persistence, binding and review use current committed authority, including after
+the persistence callback. Live responses revalidate after the outer authority
+callback. Completed history pages and Top of Mind recheck again after their other
+collectors have finished. Private report text is replaced with a generic marker
+before subsequent model classification; it is not model-history context.
+
+A confirmed workspace access denial clears every matching rendered report and
+the matching Last report in Top of Mind. Pending responses cannot restore those
+details, including responses started before a later authorized read. Reports
+for other workspaces remain available; a missing or conflicting snapshot is
+handled only on that snapshot.
+
+Dated reports show the names of active recording, album and site filters,
+including zero-activity selections. These optional bounded labels are displayed
+as text. Older projections without a name use an explicit unavailable label.
+
 A completed or already-recorded request reopens without aggregation. Simultaneous
 first-time requests can each compute read-only aggregates before the unique
 owner/request write chooses one immutable result. This has no provider cost and
@@ -80,6 +118,13 @@ Only a live report or exact unexpired original-request replay may carry its revi
 proof. Reads, history and Top of Mind never mint a new one. Acknowledging an older
 generation cannot move it ahead of a newer reviewed snapshot; lost-ack retries
 preserve the first review time. Refresh creates a new request and snapshot.
+
+The raw voice retry identity is independent of the requested Chat ID. That ID
+remains part of the immutable request hash, so changing original Chat `0` to a
+positive ID under the same voice key conflicts instead of creating another
+request. Review acknowledgment belongs to the snapshot's originating Chat.
+When no timezone is requested, the user's canonical calendar timezone is
+resolved once and the absolute reporting dates are then frozen.
 
 ## Exact report destinations
 

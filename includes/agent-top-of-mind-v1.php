@@ -167,11 +167,6 @@ function vp3_top_of_mind_chat_context_v1(PDO $pdo,array $user,int $agentId,int $
     require_once __DIR__.'/agent-calendar-prep-v1.php';
     require_once __DIR__.'/agent-connection-youtube-chat-v1.php';
     $context=['calendar'=>[],'music'=>null,'youtube_search'=>null,'artist_research'=>null,'topic_research'=>null];
-    if($conversationId>0){
-        require_once __DIR__.'/music-performance-v1.php';
-        // Reopen only an explicitly reviewed snapshot. Polling never aggregates.
-        $context['music_performance_v1']=vp3_music_performance_latest_reviewed_v1($pdo,$user,$agentId,$conversationId);
-    }
     $gmail=vp3_top_of_mind_gmail_v1($pdo,$user,$agentId,new DateTimeImmutable('@'.$now));
     if($gmail!==null)$context['gmail_inbox']=$gmail;
     if($principal!==null){
@@ -343,6 +338,14 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                     $out['coordination']=['phase'=>'presenting','detail'=>'The latest finding from specialist reports.'];
                 $out['coordination']['finding']=$out['coordination_finding']['text'];
                 unset($out['coordination_finding']);
+            }
+            if($cid>0){
+                require_once __DIR__.'/music-performance-v1.php';
+                // All other collectors have finished. Polling only projects
+                // an existing reviewed report under current source authority.
+                try{$performance=vp3_music_performance_latest_reviewed_v1($pdo,$live,$agentId,$cid);}
+                catch(Throwable){$performance=null;}
+                $out['music_performance_v1']=vp3_music_performance_latest_guard_v1($pdo,$live,$agentId,$cid,$performance);
             }
             return $out;
         };

@@ -152,6 +152,11 @@ $GLOBALS['musicSongTestPermissionResolver']=static function(string $permission,?
 `);
     f.run(`db()->exec("CREATE TABLE user_agents(id INTEGER PRIMARY KEY,owner_user_id INTEGER,is_active INTEGER,display_name TEXT);
       INSERT INTO user_agents VALUES(77,11,1,'Performance Agent');
+      CREATE TABLE user_data_policies(owner_user_id INTEGER,resource_type TEXT,resource_id TEXT,audience_scope TEXT,
+        owner_agents_allowed INTEGER,profile_agent_allowed INTEGER,stonefellow_shared INTEGER,
+        UNIQUE(owner_user_id,resource_type,resource_id));
+      CREATE TABLE user_agent_data_rules(agent_id INTEGER,resource_type TEXT,resource_id TEXT,access_mode TEXT,
+        PRIMARY KEY(agent_id,resource_type,resource_id));
       CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER);
       INSERT INTO chat_conversations VALUES(77,11,77);
       CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,user_id INTEGER,role TEXT,message TEXT,context_json TEXT)");

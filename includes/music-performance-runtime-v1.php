@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/music-performance-chat-v1.php';
 
 /** A retry identity never includes a regenerated Chat or message ID. */
-function vp3_music_performance_runtime_request_id_v1(array $user,array $principal,array $input,int $requestedCid,int $userMessageId=0): ?string
+function vp3_music_performance_runtime_request_id_v1(array $user,array $principal,array $input,int $requestedCid,int $userMessageId=0,bool $legacy=false): ?string
 {
     if(array_key_exists('music_performance_request_id',$input)){
         $id=$input['music_performance_request_id'];
@@ -16,7 +16,11 @@ function vp3_music_performance_runtime_request_id_v1(array $user,array $principa
     if(is_string($voice)&&preg_match('/\A[A-Za-z0-9:_.-]{8,160}\z/D',$voice))$seed=['voice',$voice];
     elseif($userMessageId>0)$seed=['message',$userMessageId];
     else return null;
-    $hash=hash('sha256',json_encode(['music-performance-v1',(int)$user['id'],(int)$principal['agent_id'],$requestedCid,$seed],JSON_THROW_ON_ERROR));
+    $identity=['music-performance-v1',(int)$user['id'],(int)$principal['agent_id']];
+    // The old form is used solely for existing-only compatibility lookup.
+    // New transport identities bind requested CID in their immutable hash.
+    if($legacy)$identity[]=$requestedCid;
+    $identity[]=$seed;$hash=hash('sha256',json_encode($identity,JSON_THROW_ON_ERROR));
     return substr($hash,0,8).'-'.substr($hash,8,4).'-4'.substr($hash,13,3).'-8'.substr($hash,17,3).'-'.substr($hash,20,12);
 }
 
@@ -72,7 +76,25 @@ function vp3_music_performance_runtime_finish_v1(PDO $pdo,array $user,array $pri
     $bound=vp3_music_performance_chat_bind_reply_v1($pdo,$user,$principal,$cid,$tool,
         vp3_music_performance_runtime_persist_v1($pdo,$user,$principal));
     if($authority)$authority();
+    $bound=vp3_music_performance_runtime_release_v1($pdo,$user,$principal,$bound);
     return vp3_music_performance_runtime_response_v1($bound,$user,$principal,$input);
+}
+
+/** The outer callback may observe a later access change; rebuild before release. */
+function vp3_music_performance_runtime_release_v1(PDO $pdo,array $user,array $principal,array $bound): array
+{
+    $original=$bound['tool_result'];$marker=$original['music_performance_snapshot_v1']??null;
+    if(!is_array($marker))throw new RuntimeException('The saved report reference is unavailable.',409);
+    $cid=(int)$bound['conversation_id'];$agent=(int)$principal['agent_id'];
+    $tool=vp3_music_performance_chat_project_v1($pdo,$user,$agent,$cid,$marker,(int)$bound['assistant_message_id']);
+    if(is_array($original['music_performance_review_v1']??null)){
+        $scope=vp3_music_performance_scope_v1($pdo,$user,$agent,$cid);$row=vp3_music_performance_row_v1($pdo,$scope,$marker['reference']);
+        $proof=vp3_music_performance_replay_proof_v1($pdo,$user,$agent,$cid,$marker['reference'],$marker['result_hash'],
+            $row['request_key'],(int)$row['requested_conversation_id'],(int)$row['user_message_id']);
+        if($proof!==null&&$proof===$original['music_performance_review_v1'])$tool['music_performance_review_v1']=$proof;
+    }
+    $tool['replayed']=!empty($original['replayed']);$tool['music_performance_user_message_id']=(int)$bound['user_message_id'];
+    $bound['tool_result']=$tool;return $bound;
 }
 
 /** Existing-only lookup precedes Chat creation, classification and aggregation. */
@@ -87,15 +109,33 @@ function vp3_music_performance_runtime_replay_v1(PDO $pdo,array $user,array $pri
     vp3_agent_chat_followthrough_owner_v2160($pdo,$user,$input);
     $bound=vp3_music_performance_chat_replay_v1($pdo,$user,(int)$principal['agent_id'],$id,$requestedCid,trim($input['message']),
         vp3_music_performance_runtime_persist_v1($pdo,$user,$principal));
+    if($bound===null&&!array_key_exists('music_performance_request_id',$input)){
+        // Earlier exact voice receipts are never silently reaggregated. They
+        // either retain sufficient provenance or ask for an explicit Refresh.
+        foreach(array_unique([$requestedCid,0]) as $legacyCid){
+            $legacyId=vp3_music_performance_runtime_request_id_v1($user,$principal,$input,$legacyCid,0,true);
+            if($legacyId===null||$legacyId===$id)continue;
+            $bound=vp3_music_performance_chat_replay_v1($pdo,$user,(int)$principal['agent_id'],$legacyId,$requestedCid,trim($input['message']),
+                vp3_music_performance_runtime_persist_v1($pdo,$user,$principal));
+            if($bound!==null)break;
+        }
+    }
     if($bound===null)return null;
     if($authority)$authority();
+    $bound=vp3_music_performance_runtime_release_v1($pdo,$user,$principal,$bound);
     return vp3_music_performance_runtime_response_v1($bound,$user,$principal,$input);
 }
 
 /** Voice caches retain opaque server references, never report metrics or review secrets. */
 function vp3_music_performance_runtime_cache_v1(array $response,array $input,int $requestedCid): array
 {
-    if(!is_array($response['music_performance_v1']??null))return $response;
+    if(!is_array($response['music_performance_v1']??null)){
+        if(($response['tool_receipt']['capability']??null)!=='music.performance.read')return $response;
+        [$answer,$response]=vp3_music_performance_chat_storage_v1($response,(string)($response['answer']??''),$response);
+        $response['answer']=$answer;$response['music_performance_query_hash']=hash('sha256',trim((string)$input['message']));
+        $response['music_performance_requested_conversation_id']=$requestedCid;
+        unset($response['music_performance_review_v1']);return $response;
+    }
     $response['music_performance_v1']=vp3_music_performance_chat_reference_v1($response['music_performance_v1']);
     $response['music_performance_query_hash']=hash('sha256',trim((string)$input['message']));
     $response['music_performance_requested_conversation_id']=$requestedCid;
