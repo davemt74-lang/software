@@ -40,6 +40,27 @@ pvr_case(static function(PDO $pdo)use($fixture,$now):void{
     pvr_ok(count($facts)===count(array_unique($facts))&&str_contains($facts[1],'completed free image creations')
         &&str_contains(implode(' ',$facts),'Browser phone updates')&&str_contains(implode(' ',$facts),'Frozen response targets'),
         'populated image, owner-response, browser-call and target briefing keeps Images first with distinct facts in the bounded report');
+    $at=($fixture['cutoff']-86400+3600)*1000;$question='How can I arrange '.str_repeat('a detailed consultation ',6).'for my family?';
+    profile_response_analytics_request_fixture_v1($pdo,$fixture,201,$question,'knowledge_gap',$at);
+    profile_response_analytics_request_fixture_v1($pdo,$fixture,202,$question,'knowledge_gap',$at+60000);
+    profile_response_analytics_request_fixture_v1($pdo,$fixture,203,'A legacy answered question?','user_responses',$at+120000,'answered',$at+420000);
+    profile_response_analytics_request_fixture_v1($pdo,$fixture,204,'A question after service failure?','service_unavailable',$at+180000);
+    profile_response_analytics_request_fixture_v1($pdo,$fixture,205,'A question after the allowance limit?','quota_exhausted',$at+240000);
+    $mixed=pvr_read();$report=vp3_profile_analytics_source_item_v1($mixed,7,11);$facts=$report['profile_report']['key_findings'];$text=implode(' ',$facts);
+    pvr_ok(count($facts)===6&&count($facts)===count(array_unique($facts))&&str_contains($facts[1],'completed free image creations')
+        &&str_contains($text,'questions submitted after service failure')&&str_contains($text,'questions submitted after an allowance limit')
+        &&str_contains($text,'submitted questions answered by the owner')&&str_contains($text,'seconds median owner response time from first submission')
+        &&str_contains($text,'Repeated knowledge-gap wording')&&str_contains($text,'Browser phone updates')&&str_contains($text,'Frozen response targets'),
+        'a full six-finding briefing retains Images first, submission reasons, owner answers and timing, recurring questions, browser calls and targets');
+    pvr_ok(str_contains($report['summary'],'questions with a verified knowledge gap')&&str_contains($report['summary'],'submitted questions answered by the owner')
+        &&str_contains($report['summary'],'questions submitted to the owner')&&str_contains($report['summary'],'Browser phone updates')
+        &&str_contains($report['summary'],'Frozen response targets')&&str_contains($report['summary'],'target unknown')
+        &&str_contains($facts[5],'Observed partial evidence.')&&str_contains($facts[5],'target unknown'),
+        'a legacy unknown target preserves all existing Top of Mind response findings alongside the new partial target evidence');
+    pvr_ok(max(array_map('mb_strlen',$facts))<=320&&mb_strlen($report['summary'])<=1200
+        &&count(array_filter($facts,static fn(string $fact):bool=>str_ends_with($fact,'.')))===6
+        &&str_contains($facts[5],'Selected measures.'),
+        'combined call and target highlights select whole metric phrases within the existing fact and summary limits');
 });
 pvr_case(static function(PDO $pdo)use($baseline,$seed):void{
     $pdo->prepare('UPDATE profile_agent_owner_requests_v1 SET response_remind_at_ms=?,response_followthrough_revision=response_followthrough_revision+1 WHERE id=?')->execute([$GLOBALS['now']->getTimestamp()*1000+3600000,$seed['requests']['waiting']['id']]);

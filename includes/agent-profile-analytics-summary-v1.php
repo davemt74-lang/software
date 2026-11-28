@@ -244,7 +244,18 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
     foreach($data['metrics'] as $metric)if(is_array($metric)&&is_string($metric['key']??null))$metrics[$metric['key']]=$metric;
     $images=vp3_profile_analytics_image_report_v1($metrics,$data['image_usage']??null);
     $responses=vp3_profile_analytics_response_report_v1($data['response_activity']??null);
-    $additional=[];$shortLabels=['browser_calls_requested'=>'requested','browser_calls_connected'=>'connected','browser_calls_owner_answered'=>'owner answered',
+    // Select whole metric phrases before the downstream 320-character fact
+    // limit. Two short overviews can share a slot without cutting off targets.
+    $overview=static function(string $prefix,array $parts,int $limit):string{
+        if(mb_strlen($prefix.implode('; ',$parts).'.')<=$limit)return $prefix.implode('; ',$parts).'.';
+        $prefix='Selected measures. '.$prefix;
+        $selected=[];foreach($parts as $part){
+            if(mb_strlen($prefix.implode('; ',array_merge($selected,[$part])).'.')>$limit)continue;
+            $selected[]=$part;
+        }
+        return $selected?$prefix.implode('; ',$selected).'.':'';
+    };
+    $additional=[];$additionalShort=[];$shortLabels=['browser_calls_requested'=>'requested','browser_calls_connected'=>'connected','browser_calls_owner_answered'=>'owner answered',
         'browser_calls_agent_routed'=>'Agent routed','browser_calls_voicemail_routed'=>'voicemail routed','browser_calls_terminal'=>'finished or stopped',
         'browser_calls_completed'=>'completed','browser_calls_unsuccessful'=>'unanswered or stopped','browser_call_seconds'=>'seconds recorded',
         'owner_answers_with_target'=>'answered with a target','owner_answers_within_target'=>'within target','owner_answers_after_target'=>'after target',
@@ -254,8 +265,12 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
         $parts=[];foreach($block['metrics']??[] as $metric){if(!is_array($metric))continue;$point=$metric['current']??[];
             $n=($point['coverage']??null)==='complete'?($point['value']??null):($point['observed_value']??null);
             if(isset($shortLabels[$metric['key']??''])&&is_numeric($n)&&$n>0&&vp3_profile_analytics_metric_text_v1($metric)!==null)$parts[]=number_format((float)$n,0,'.',',').' '.$shortLabels[$metric['key']];}
-        if($parts)$additional[]=(($block['coverage']??null)==='partial'?'Observed partial evidence. ':'')
-            .($field==='browser_voice_activity'?'Browser phone updates (separate from native calls): ':'Frozen response targets: ').implode('; ',$parts).'.';
+        if($parts){
+            $prefix=(($block['coverage']??null)==='partial'?'Observed partial evidence. ':'')
+                .($field==='browser_voice_activity'?'Browser phone updates (separate from native calls): ':'Frozen response targets: ');
+            $additional[]=$overview($prefix,$parts,260);
+            $additionalShort[]=$overview($prefix,$parts,150);
+        }
     }
     $facts=[$period];
     $groups=$images['facts']?[
@@ -282,12 +297,16 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
     elseif($detail!==null)$facts[]=$detail;
     if($responses['facts'])$facts=array_merge([$period],$responses['facts'],array_slice($facts,1));
     if($additional){
-        // Keep the six bounded findings in a useful order: period, image
-        // overview, owner requests, browser calls and target attainment. The
-        // remaining findings fill any spare slots without repeating a fact.
-        $facts=array_values(array_unique(array_merge([$period],array_slice($images['facts'],0,1),array_slice($responses['facts'],0,1),$additional,array_slice($facts,1))));
+        // Preserve response reasons, answered questions/timing and recurring
+        // wording. In a full report the selected browser/target overviews share
+        // one slot; every underlying measure remains at the period destination.
+        $primary=array_merge([$period],array_slice($images['facts'],0,1),$responses['facts']);
+        $overviews=count($primary)+count($additional)>6?[implode(' ',$additionalShort)]:$additional;
+        $facts=array_values(array_unique(array_merge($primary,$overviews,array_slice($facts,1))));
     }
-    $summary=$additional?array_merge(array_slice($images['summary'],0,1),array_slice($responses['summary'],0,1),$additional):array_merge($responses['summary'],$images['summary']);$fallback=[];
+    // One response slot retains all proved gap, answer and submission counts.
+    // In particular, an unknown legacy target must not replace owner answers.
+    $summary=$additional?array_merge(array_slice($images['summary'],0,1),$responses['summary']?[implode('; ',$responses['summary'])]:[],$additional):array_merge($responses['summary'],$images['summary']);$fallback=[];
     $keys=array_values(array_unique(array_merge(['visit_records','accepted_visitor_turns','calls_accepted','verified_paid_orders'],array_keys($metrics))));
     foreach($keys as $key){
         if(count($summary)>=3)break;

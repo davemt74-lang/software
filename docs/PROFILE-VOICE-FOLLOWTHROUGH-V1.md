@@ -98,8 +98,9 @@ attention, Phone transport, specialist report and upgrade contracts. Database
 Upgrade has 95 passing cases, including missing and partial new schema,
 preservation of existing settings, defaults off and no invented historical
 call events. Independent reviews covered voice authority, provider dispatch,
-owner follow-through and release integration; discovered replay and asynchronous
-UI issues were corrected with focused regression cases.
+owner follow-through and release integration. Discovered replay, asynchronous
+UI and mixed-briefing regressions were corrected with focused cases; existing
+owner-answer, timing and recurring-question findings remain in bounded reports.
 
 The pull request records the exact tested commit and final CI results. The tenth
 acceptance point requires those exact-head checks, including the native MySQL
