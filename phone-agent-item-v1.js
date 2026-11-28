@@ -305,7 +305,8 @@
     frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy = 'no-referrer';
     const key = cfg.nonce;
     const imageMode = !active ? 'sample' : result.image_generation?.can_generate === true && window.VP3CanvasImagesHostV1 ? 'live' : 'unavailable';
-    frame.srcdoc = runtime.createDocument({channel:runtime.channel,nonce:key,parentOrigin:location.origin,images:{mode:imageMode},
+    frame.srcdoc = runtime.createDocument({channel:runtime.channel,nonce:key,parentOrigin:location.origin,
+      images:{mode:imageMode,automatic:{triggers:result.image_generation?.automatic_triggers || [],timer_interval_seconds:result.image_generation?.timer_interval_seconds || 900}},
       artifact:result.revision.artifact,state:appData ? result.state.value : {},workerKey:runtime.token(),
       maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:canSave,email,gmail,sources,
       libraryImage:result.library_image?.image,fullPage:true,
@@ -314,7 +315,7 @@
     canvas = {frame,key,ready:false,stateRevision:result.state.revision};
     if (imageMode === 'live') canvas.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner:cfg.ownerKey,agent:cfg.agentId,canvasId:input.canvas_id,revision:input.revision,
-        sourceHash:result.revision.source_hash,permission:result.image_generation.revision_token},
+        sourceHash:result.revision.source_hash,permission:result.image_generation.revision_token,automaticTriggers:result.image_generation.automatic_triggers},
       request:(action,fields) => api(cfg.canvasEndpoint,action,fields),isCurrent:() => !closed && canvas?.frame === frame && frame.isConnected,
       reply:message => frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,...message},'*'),report
     });

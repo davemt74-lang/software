@@ -2,18 +2,21 @@
   'use strict';
   const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
   const hash = /^[a-f0-9]{64}$/;
-  const states = new Set(['queued','generating','completed','failed','cancelled','withdrawn','file_unavailable','uncertain']);
+  const states = new Set(['queued','generating','paused','completed','failed','cancelled','withdrawn','file_unavailable','uncertain']);
+  const triggers = ['startup','event','timer'];
+  const eventKey = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
   const cleanJob = value => {
     if (!uuid.test(value?.id || '') || !uuid.test(value?.request_id || '') || !states.has(value?.status)
       || typeof value.title !== 'string' || typeof value.message !== 'string') throw new Error('The image status could not be verified.');
-    return {id:value.id,request_id:value.request_id,status:value.status,title:value.title.slice(0,190),message:value.message.slice(0,600),
+    return {id:value.id,request_id:value.request_id,trigger:triggers.includes(value.trigger) ? value.trigger : 'manual',
+      status:value.status,title:value.title.slice(0,190),message:value.message.slice(0,600),
       image_available:value.image_available === true,saved_to_library:value.saved_to_library === true,
       created_at:typeof value.created_at === 'string' ? value.created_at.slice(0,40) : null,
       provider_started_at:typeof value.provider_started_at === 'string' ? value.provider_started_at.slice(0,40) : null,
       active_lease_expires_at:typeof value.active_lease_expires_at === 'string' ? value.active_lease_expires_at.slice(0,40) : null};
   };
   function createBridge({context,request,isCurrent,reply,report = () => {}}) {
-    const fixed = Object.freeze({...context});
+    const fixed = Object.freeze({...context,automaticTriggers:Object.freeze(triggers.filter(trigger => context.automaticTriggers?.includes(trigger)))});
     const life = new AbortController();
     const advancing = new Map(),cache = new Map();
     const received = new Set();
@@ -57,23 +60,36 @@
     };
     async function generate(options) {
       if (generating) throw new Error('Wait for this image request to be saved.');
-      if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['prompt','title','size','background'].includes(key))
+      if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['prompt','title','size','background','automatic'].includes(key))
         || typeof options.prompt !== 'string' || options.prompt.trim().length < 3 || options.prompt.length > 4000
         || options.title !== undefined && (typeof options.title !== 'string' || options.title.length > 190)
         || options.size !== undefined && !['1024x1024','1536x1024','1024x1536'].includes(options.size)
         || options.background !== undefined && !['opaque','transparent'].includes(options.background)) throw new Error('Choose a prompt, title, image size and background.');
+      let automatic;
+      if (Object.hasOwn(options,'automatic')) {
+        const value = options.automatic;
+        if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['trigger','key'].includes(key))
+          || !triggers.includes(value.trigger) || typeof value.key !== 'string' || !eventKey.test(value.key)) throw new Error('Automatic images need an allowed trigger and a stable event key.');
+        if (!fixed.automaticTriggers.includes(value.trigger)) throw new Error('The owner has not enabled this automatic image trigger for this app version.');
+        automatic = {trigger:value.trigger,key:value.key};
+      }
       generating = true;
       try {
-        const normalized = {prompt:options.prompt.trim(),title:(options.title || '').trim(),size:options.size || '1024x1024',background:options.background || 'opaque'};
+        const normalized = {prompt:options.prompt.trim(),title:(options.title || '').trim(),size:options.size || '1024x1024',background:options.background || 'opaque',
+          ...(automatic ? {automatic} : {})};
         const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(normalized))))]
           .map(byte => byte.toString(16).padStart(2,'0')).join('');
         if (!current()) throw new DOMException('This app closed.','AbortError');
         // Do not replace an uncertain request with a new paid request, even after reload.
         if (pending) {
-          const pendingId = pending.request_id;
+          const pendingId = pending.request_id,previousHash = pending.option_hash;
           const jobs = await list();
           const recovered = jobs.find(job => job.request_id === pendingId);
-          if (recovered) {keep(null);advance(recovered);return recovered;}
+          if (recovered) {
+            keep(null);advance(recovered);
+            if (previousHash !== digest) throw new Error('The previous image request was recovered. Request the current image again with its own prompt and event key.');
+            return recovered;
+          }
           if (pending && pending.option_hash !== digest) throw new Error('The previous image request has an uncertain result. Use the same prompt to recover it before starting another.');
         }
         if (!pending) keep({request_id:crypto.randomUUID(),option_hash:digest});
@@ -126,38 +142,55 @@
     box.append(make('legend','Image generation'));
     const enabled = make('input');enabled.type = 'checkbox';
     const phone = make('input');phone.type = 'checkbox';
+    const automatic = new Map(triggers.map(trigger => {const control = make('input');control.type = 'checkbox';return [trigger,control];}));
+    const interval = make('input');interval.type = 'number';interval.min = '1';interval.max = '1440';interval.step = '1';
     const limit = make('input');limit.type = 'number';limit.min = '1';limit.max = '20';limit.step = '1';
     const label = (title,control) => {const el = make('label',title);el.className = 'vp3-coding-canvas-checkbox';el.prepend(control);return el;};
     const limitLabel = make('label','Maximum image requests per 24 hours');limitLabel.append(limit);
+    const intervalLabel = make('label','Minimum time between timer images (minutes)');intervalLabel.append(interval);
     const save = make('button','Save image permissions');save.type = 'button';
     const reload = make('button','Reload image permissions');reload.type = 'button';reload.hidden = true;
     const status = make('p');status.setAttribute('role','status');status.className = 'vp3-coding-canvas-description';
-    box.append(make('p','Allow this saved app version to use your Image Specialist and AI credits. Each click can create one medium-quality image, saved privately to your Media Library. Draft and test previews use labeled samples.'),
-      label('Allow image generation in this app',enabled),label('Also allow approved connected phones to generate images',phone),limitLabel,save,reload,status);
+    box.append(make('p','Allow this saved app version to use your Image Specialist and AI credits. Each request creates one medium-quality image, saved privately to your Media Library. Draft and test previews use labeled samples.'),
+      label('Allow image generation in this app',enabled),label('Also allow approved connected phones to generate images',phone),limitLabel,
+      make('p','Automatic generation is optional. Choose when this app’s code may request images while the app is open. Automatic and button requests share the daily limit.'),
+      label('Automatically generate when this app opens',automatic.get('startup')),
+      label('Automatically generate on app events',automatic.get('event')),
+      label('Automatically generate on a timer',automatic.get('timer')),intervalLabel,save,reload,status);
     host.append(box);
     let selected = null,busy = false,blocked = false;
     function controls() {
       box.hidden = !selected;const canManage = selected?.settings?.can_manage === true;
-      for (const el of [enabled,phone,limit,save,reload]) el.disabled = busy || blocked || !canManage || selected?.settings?.available !== true;
+      for (const el of [enabled,phone,limit,...automatic.values(),interval,save,reload]) el.disabled = busy || blocked || !canManage || selected?.settings?.available !== true;
       phone.disabled ||= !enabled.checked;
+      for (const el of automatic.values()) el.disabled ||= !enabled.checked;
+      interval.disabled ||= !enabled.checked || !automatic.get('timer').checked;
+      intervalLabel.hidden = !automatic.get('timer').checked;
       if (selected && !canManage) status.textContent = 'Open the owner Canvas editor to change image permissions.';
     }
     function bind(value) {
       selected = value ? {...value,settings:{...value.settings}} : null;
       enabled.checked = value?.settings?.enabled === true;phone.checked = value?.settings?.phone_enabled === true;
+      for (const [trigger,control] of automatic) control.checked = value?.settings?.automatic_triggers?.includes(trigger) === true;
+      interval.value = String((value?.settings?.timer_interval_seconds || 900)/60);
       limit.value = String(value?.settings?.daily_limit || 5);reload.hidden = true;
       status.textContent = value?.settings?.message || '';controls();
     }
     enabled.addEventListener('change',controls);
+    automatic.get('timer').addEventListener('change',controls);
     async function write(action) {
       if (busy || !selected || getContext()?.key !== selected.key) return;
       const captured = selected;const count = Number(limit.value);
       if (action === 'save_image_permissions' && (!Number.isInteger(count) || count < 1 || count > 20)) {status.textContent = 'Choose a limit from 1 to 20 image requests per 24 hours.';return;}
+      const minutes = Number(interval.value);
+      if (action === 'save_image_permissions' && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) {status.textContent = 'Choose a timer interval from 1 to 1440 whole minutes.';return;}
       busy = true;controls();status.textContent = 'Checking image permissions…';
       try {
         const fields = {canvas_id:captured.canvasId,revision:captured.revision};
         if (action === 'save_image_permissions') Object.assign(fields,{expected_permission:captured.settings.revision_token,
-          settings:{enabled:enabled.checked,phone_enabled:enabled.checked && phone.checked,daily_limit:count}});
+          settings:{enabled:enabled.checked,phone_enabled:enabled.checked && phone.checked,daily_limit:count,
+            automatic_triggers:enabled.checked ? [...automatic].filter(([,control]) => control.checked).map(([trigger]) => trigger) : [],
+            timer_interval_seconds:minutes*60}});
         const result = await request(action,fields);
         if (selected !== captured || getContext()?.key !== captured.key) return;
         const settings = {...result.image_generation,can_manage:true};onSaved(settings);bind({...captured,settings});
