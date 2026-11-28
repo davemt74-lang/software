@@ -28,6 +28,7 @@ on:
       - 'includes/stem-mp3-metadata-v1.php'
       - 'stem-media-v34.php'
       - 'tests/music-*'
+      - 'tests/fixtures/music-catalog-review-*'
       - 'tests/player-history-api.mjs'
       - '.github/workflows/music-song-metadata-v1.yml'
   push:
@@ -58,6 +59,7 @@ on:
       - 'includes/stem-mp3-metadata-v1.php'
       - 'stem-media-v34.php'
       - 'tests/music-*'
+      - 'tests/fixtures/music-catalog-review-*'
       - 'tests/player-history-api.mjs'
       - '.github/workflows/music-song-metadata-v1.yml'
   workflow_dispatch:
@@ -107,6 +109,13 @@ jobs:
           node tests/music-listening-api-v1.mjs
           node tests/music-listening-client-v1.mjs
           node tests/player-history-api.mjs
+      - name: Catalog review, atomic contributor plans and actual HTTP authority
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          php tests/music-catalog-review-v1.php
+          node tests/music-catalog-review-client-v1.mjs
+          node tests/music-catalog-review-api-v1.mjs
       - name: Provider site grants, streaming and actual HTTP authority
         run: |
           php tests/music-provider-management-v1.php
@@ -139,7 +148,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
+      - name: Native MySQL reviewed contributor transactions and retries
+        env:
+          MUSIC_CATALOG_REVIEW_RESET_TEST_DB: "1"
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+        run: php tests/music-catalog-review-mysql-v1.php
       - name: Desktop and phone metadata editor
         if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node tests/music-song-metadata-browser-v1.mjs
@@ -149,6 +165,20 @@ jobs:
       - name: Music sites and external-origin streaming browser
         if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node tests/music-provider-browser-v1.mjs
+      - name: Catalog review, exact fields and reviewed batch changes in both engines
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          MUSIC_CATALOG_REVIEW_BROWSER=chromium MUSIC_CATALOG_REVIEW_ARTIFACT_DIR=artifacts/music-catalog-review-v1/chromium node tests/music-catalog-review-browser-v1.mjs
+          MUSIC_CATALOG_REVIEW_BROWSER=webkit MUSIC_CATALOG_REVIEW_ARTIFACT_DIR=artifacts/music-catalog-review-v1/webkit node tests/music-catalog-review-browser-v1.mjs
+      - name: Save catalog review qualification images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-catalog-review
+          path: artifacts/music-catalog-review-v1/
+          if-no-files-found: error
       - name: Save music browser review images
         if: always()
         uses: actions/upload-artifact@v4
@@ -159,3 +189,18 @@ jobs:
             artifacts/music-listening-v1/
             artifacts/music-provider-v1/
           if-no-files-found: ignore
+
+  catalog-review-php81:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: mbstring, pdo_sqlite, fileinfo
+          coverage: none
+      - name: Canonical metadata and reviewed batch compatibility
+        run: |
+          php tests/music-song-metadata-v1.php
+          php tests/music-catalog-review-v1.php

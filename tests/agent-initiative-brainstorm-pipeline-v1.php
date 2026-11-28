@@ -270,4 +270,33 @@ canvas_pipeline_check(!vp3_initiative_deliver_pending_v1($pdo,$owner,8)
     &&canvas_pipeline_count('chat_messages',"conversation_id=12 AND role='assistant' AND JSON_EXTRACT(context_json,'$.initiative_run_id') IS NOT NULL")===1
     &&count($GLOBALS['pipelineInference'])===$beforeRead,
     'returning to an idle Chat repeats neither the saved report nor its inference');
+
+// An Eyes assessment has a server-authored specialist fence added by the real
+// enqueue adapter. The scheduler reconstructs its semantic work without that
+// field; a later time slot must still see the already queued assessment.
+$eyesRef='eyes-visit:123e4567-e89b-42d3-a456-426614174000';
+$eyesGoal=['binding'=>$quietGoal['binding'],'sources'=>[$eyesRef=>hash('sha256','same eyes visit')],
+    'canonical_sources'=>[],'capability_sources'=>[],'eyes_visit_ref'=>$eyesRef,
+    'reassessment_slot'=>vp3_initiative_brainstorm_slot_v1()];
+$eyesOriginal=$eyesGoal;
+$eyesRun=brainstorm_pipeline_enqueue($eyesGoal);
+$eyesJson=$pdo->query('SELECT goal FROM agent_workflow_runs WHERE id='.$eyesRun)->fetchColumn();
+$eyesSaved=json_decode($eyesJson,true,16,JSON_THROW_ON_ERROR);
+canvas_pipeline_check(vp3_initiative_goal_specialist_v1($eyesGoal)==='eyes'
+    &&($eyesSaved['_specialist_management']??null)===vp3_specialist_runtime_stamp_v1(
+        vp3_specialist_runtime_access_v1($pdo,$owner,'eyes',true)),
+    'actual Eyes assessment admission captures the authoritative specialist fence');
+foreach([1,2] as $offset){
+    $eyesLater=array_replace($eyesGoal,['reassessment_slot'=>$eyesGoal['reassessment_slot']+$offset]);
+    canvas_pipeline_check(vp3_initiative_brainstorm_pending_v1($pdo,$owner,$eyesLater),
+        'a queued Eyes assessment remains pending across reassessment slot advance '.$offset);
+}
+canvas_pipeline_check(!vp3_initiative_brainstorm_pending_v1($pdo,$owner,$eyesLater+['_other_internal_field'=>'different work'])
+    &&!vp3_initiative_brainstorm_pending_v1($pdo,$owner,array_replace($eyesLater,
+        ['sources'=>[$eyesRef=>hash('sha256','changed eyes visit')]])),
+    'pending comparison retains arbitrary prefixed fields and actual source changes');
+canvas_pipeline_check($eyesGoal===$eyesOriginal
+    &&$pdo->query('SELECT goal FROM agent_workflow_runs WHERE id='.$eyesRun)->fetchColumn()===$eyesJson
+    &&vp3_initiative_brainstorm_semantic_v1($eyesSaved)!==vp3_initiative_brainstorm_semantic_v1($eyesGoal),
+    'pending comparison mutates neither input nor persisted goal and does not weaken the general semantic hash');
 echo 'INITIATIVE_BRAINSTORM_PIPELINE=PASS ('.($checks-$brainstormStart).' assertions, '.($mysql?'mysql':'sqlite').')'.PHP_EOL;

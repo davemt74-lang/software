@@ -2,7 +2,14 @@
 
 ## Status and purpose
 
-Section 1 of the [approved sequence](NEXT-SECTIONS.md) is under implementation.
+Section 1 of the [approved sequence](NEXT-SECTIONS.md) has its report/save/remind
+core merged in [PR #978](https://github.com/davemt74-lang/software/pull/978).
+The cumulative [PR #980](https://github.com/davemt74-lang/software/pull/980)
+release at `009e3e41` qualifies the core and corrected upgrade readiness, with
+all 21 actual-main workflows and the original full Cloud ZIP verified. The
+original #978 Home cancellation remains historical unqualified evidence.
+Full action coverage also requires Ask a follow-up, Show videos and Explore
+artist in the exact Section 5 release; it is not inferred from the core gate.
 The initial audit found that a private ready research result could have no usable
 Open result action, transient specialist progress was not a research archive,
 and overview research opened only two pages after searching four subject areas.
@@ -82,8 +89,10 @@ remain available for cleaning up an owner's commitment when source access is los
 | 9 | The interface works on desktop and phone-sized views | Chromium/WebKit at 320 px, 390 px and desktop, keyboard/focus, safe links/text, no horizontal overflow and final screenshots |
 | 10 | The exact released source carries the evidence | Native SQLite/MySQL, PHP compatibility, relevant regressions, all applicable candidate/merge CI and verified original full Cloud ZIP |
 
-Criteria remain pending until their final evidence is recorded. The initial
-source audit and in-progress local passes are not a completed release score.
+The core criteria have cumulative release evidence in #980. The complete
+reader action set and its exact candidate/merge/archive qualification remain
+part of Section 5. Final full-scope scoring is recorded in the owning PRs.
+Local passes alone do not complete that release gate.
 
 ## Validation and deployment
 

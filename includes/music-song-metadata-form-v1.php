@@ -9,6 +9,46 @@ function music_song_metadata_form_text_v1(mixed $value): string
     return is_scalar($value) ? (string)$value : '';
 }
 
+/** Catalog-review navigation is a fixed field token and bounded local filters. */
+function music_song_review_focus_v1(mixed $value): string
+{
+    return is_string($value)&&in_array($value,['writers','publishers','performers','pro','ipi','writers_pro','writers_ipi','publishers_pro','publishers_ipi','label','isrc','iswc','artwork','audio','mapping','title'],true)?$value:'';
+}
+
+function music_song_review_context_v1(array $input): array
+{
+    if(($input['review_return']??null)!=='1'&&($input['review_return']??null)!==1)return [];
+    $query=$input['review_q']??'';$issue=$input['review_issue']??'all';$state=$input['review_state']??'active';$after=$input['review_after']??'0';
+    if(!is_string($query)||(function_exists('mb_strlen')?mb_strlen($query):strlen($query))>190
+        ||!is_string($issue)||!in_array($issue,['all','credits','identifiers','artwork','audio','mapping'],true)
+        ||!is_string($state)||!in_array($state,['active','archived','all'],true)
+        ||(!is_string($after)&&!is_int($after))||!preg_match('/^(0|[1-9][0-9]{0,15})$/D',(string)$after)
+        ||(float)$after>9007199254740991)return [];
+    return ['query'=>$query,'issue'=>$issue,'state'=>$state,'after'=>(int)$after];
+}
+
+function music_song_review_params_v1(array $context,string $focus=''): array
+{
+    if(!$context)return [];
+    $params=['review_return'=>'1','review_q'=>$context['query'],'review_issue'=>$context['issue'],
+        'review_state'=>$context['state'],'review_after'=>$context['after']];
+    $focus=music_song_review_focus_v1($focus);if($focus!=='')$params['review_field']=$focus;
+    return $params;
+}
+
+function music_song_review_url_v1(int $workspaceId,array $context): string
+{
+    return url('/music-library.php?'.http_build_query(['workspace'=>$workspaceId,'tab'=>'tracks','review'=>'1',
+        'q'=>$context['query']??'','issue'=>$context['issue']??'all','state'=>$context['state']??'active','after'=>$context['after']??0],'','&',PHP_QUERY_RFC3986));
+}
+
+function music_song_review_hidden_v1(array $context,string $focus=''): void
+{
+    foreach(music_song_review_params_v1($context,$focus) as $key=>$value){
+        ?><input type="hidden" name="<?= e($key) ?>" value="<?= e((string)$value) ?>"><?php
+    }
+}
+
 function music_song_metadata_form_blank_v1(bool $ready = true, array $track = []): array
 {
     return [
@@ -163,21 +203,25 @@ function music_song_catalog_editor_v1(array $options): void
     $prefix=(string)($options['prefix']??'song-editor');
     $value=static fn(string $key,mixed $fallback=''):string=>e(music_song_metadata_form_text_v1($values[$key]??$fallback));
     $revision=music_song_metadata_form_text_v1($options['revision']??'');
+    $reviewContext=is_array($options['review_context']??null)?$options['review_context']:[];
+    $reviewFocus=music_song_review_focus_v1($options['review_focus']??'');
     if ($kind==='track'&&!empty($state['archived'])) {
         ?>
         <section class="song-archive-banner" id="<?= e($prefix) ?>"><h3><?= e((string)($editing['title']??'Archived song')) ?> is archived</h3><p>Its identity and listening history are preserved. Restore it as an unpublished draft before editing or publishing it again.</p>
           <?php if($error!==''): ?><div class="song-editor-error" role="alert" tabindex="-1" data-song-error-summary><?= e($error) ?></div><?php endif; ?>
-          <form method="post" action="<?= e((string)$options['action_url']) ?>"><?= csrf_field() ?><input type="hidden" name="workspace_id" value="<?= $workspaceId ?>"><input type="hidden" name="kind" value="track"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="revision" value="<?= e($revision) ?>"><input type="hidden" name="metadata_revision" value="<?= e(music_song_metadata_form_text_v1($state['metadata_revision'])) ?>"><input type="hidden" name="request_key" value="<?= e((string)$state['request_key']) ?>"><input type="hidden" name="view_archived" value="1"><div class="song-editor-actions"><button class="ml-btn btn primary" name="action" value="restore" <?= !$ready?'disabled':'' ?>>Restore draft</button><a class="ml-btn btn" href="<?= e((string)$options['cancel_url']) ?>">Back to library</a></div></form>
+          <form method="post" action="<?= e((string)$options['action_url']) ?>"><?= csrf_field() ?><?php music_song_review_hidden_v1($reviewContext,$reviewFocus); ?><input type="hidden" name="workspace_id" value="<?= $workspaceId ?>"><input type="hidden" name="kind" value="track"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="revision" value="<?= e($revision) ?>"><input type="hidden" name="metadata_revision" value="<?= e(music_song_metadata_form_text_v1($state['metadata_revision'])) ?>"><input type="hidden" name="request_key" value="<?= e((string)$state['request_key']) ?>"><input type="hidden" name="view_archived" value="1"><div class="song-editor-actions"><button class="ml-btn btn primary" name="action" value="restore" <?= !$ready?'disabled':'' ?>>Restore draft</button><a class="ml-btn btn" href="<?= e($reviewContext?music_song_review_url_v1($workspaceId,$reviewContext):(string)$options['cancel_url']) ?>"><?= $reviewContext?'Back to catalog review':'Back to library' ?></a></div></form>
         </section>
         <?php
         return;
     }
     ?>
-    <form id="<?= e($prefix) ?>" method="post" action="<?= e((string)$options['action_url']) ?>" enctype="multipart/form-data" class="song-catalog-editor" data-song-catalog-editor>
+    <form id="<?= e($prefix) ?>" method="post" action="<?= e((string)$options['action_url']) ?>" enctype="multipart/form-data" class="song-catalog-editor" data-song-catalog-editor data-song-review-focus="<?= e($reviewFocus) ?>">
       <?= csrf_field() ?><input type="hidden" name="workspace_id" value="<?= $workspaceId ?>"><input type="hidden" name="kind" value="<?= e($kind) ?>"><input type="hidden" name="id" value="<?= $id ?>">
+      <?php music_song_review_hidden_v1($reviewContext,$reviewFocus); ?>
       <?php if($editing): ?><input type="hidden" name="revision" value="<?= e($revision) ?>"><?php endif; ?>
       <?php if($kind==='album'): ?><input type="hidden" name="request_key" value="<?= e(music_song_metadata_form_text_v1($values['request_key']??bin2hex(random_bytes(16)))) ?>"><?php endif; ?>
       <header class="wide song-meta-heading"><h2><?= $editing?'Edit':'New' ?> <?= $kind==='track'?'song':'album' ?></h2><p><?= $kind==='track'?'A draft can be saved before its audio and rights details are complete.':'Organize the recordings and artwork in this workspace.' ?></p></header>
+      <?php if($reviewContext): ?><p class="wide song-review-return"><a href="<?= e(music_song_review_url_v1($workspaceId,$reviewContext)) ?>">Back to catalog review</a> · Return to the same review filters.</p><?php endif; ?>
       <?php if($error!==''): ?><div class="wide song-editor-error" role="alert" tabindex="-1" data-song-error-summary><strong>Changes were not saved.</strong><p><?= e($error) ?></p><?php if(!empty($options['reselect_files'])): ?><p>Your text and selections are kept below. Choose the audio file again before retrying an upload.</p><?php endif; ?><?php if($editing): ?><a href="<?= e((string)$options['reload_url']) ?>" target="_blank" rel="noopener">Review the latest saved version in a new tab</a><?php endif; ?></div><?php endif; ?>
       <?php if(!$ready): ?><p class="wide song-meta-notice" role="alert"><?= e((string)($state['error']??'Song metadata needs a database upgrade before songs can be saved.')) ?> <a href="<?= e(url('/upgrade.php')) ?>">Database upgrade</a></p><?php endif; ?>
       <fieldset class="song-editor-fieldset" <?= !$ready?'disabled':'' ?>>

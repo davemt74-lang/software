@@ -127,7 +127,8 @@ assert.match(specialists,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Specialist concurr
 for(const test of [
   'agent-specialist-management-v1.php','agent-specialist-package-v1.php','agent-brain-soul-v1.php',
   'agent-specialist-runtime-v1.php','agent-specialist-runtime-jobs-v1.php','agent-specialist-initiative-v1.php',
-  'agent-specialist-native-v1.php','agent-specialist-direct-v1.php','agent-specialist-email-canvas-v1.php','agent-specialist-management-mysql-v1.php',
+  'agent-specialist-native-v1.php','agent-specialist-direct-v1.php','agent-specialist-email-canvas-v1.php',
+  'agent-specialist-initiative-recovery-v1.php','agent-specialist-management-mysql-v1.php',
   'specialist-permissions-current-mysql-v1.php','agent-specialist-gmail-v1.php','ai-service-usage-v1.php'
 ]){
   assert.ok(specialists.includes(`php tests/${test}`),`Specialist policy, runtime and accounting acceptance must retain ${test}`);

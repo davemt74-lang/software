@@ -84,4 +84,36 @@ scope_check(!$result['ok']&&$result['reason']==='specialist_unavailable'&&$model
 si_edit('brainstorm',['activity_mode'=>'on_request']);
 scope_check(!vp3_initiative_enqueue_v1($pdo,$one,'initiative.prepare',['binding'=>$binding,'sources'=>[],'tool'=>'brainstorm.explore'],hash('sha256','on-request-auto')),
     'on-request Brainstorm prevents autonomous enqueue without changing its active selection');
+
+// Duplicate detection reads semantic work, while the persisted management
+// fence still governs whether an existing assignment is allowed to execute.
+$eyesRef='eyes-visit:123e4567-e89b-42d3-a456-426614174000';
+$eyesGoal=['binding'=>$binding,'sources'=>[$eyesRef=>hash('sha256','managed visit')],
+    'eyes_visit_ref'=>$eyesRef,'reassessment_slot'=>100];
+$eyesOriginal=$eyesGoal;$eyesRun=null;
+scope_check(vp3_initiative_enqueue_v1($pdo,$one,'initiative.plan',$eyesGoal,hash('sha256','managed eyes assessment'),$eyesRun),
+    'installed Eyes assessment is admitted through the actual shared enqueue adapter');
+$eyesJson=$pdo->query('SELECT goal FROM agent_workflow_runs WHERE id='.$eyesRun)->fetchColumn();
+$eyesSaved=json_decode($eyesJson,true,16,JSON_THROW_ON_ERROR);
+$eyesStamp=$eyesSaved['_specialist_management']??null;
+scope_check(is_array($eyesStamp)&&$eyesStamp['id']==='eyes'&&$eyesStamp['entitlement_revision']!==''
+    &&vp3_specialist_runtime_assert_v1($pdo,$one,'eyes',true,$eyesStamp,true)['allowed'],
+    'queued Eyes assessment retains its installed current authorization fence');
+$eyesLater=array_replace($eyesGoal,['reassessment_slot'=>101]);
+scope_check(vp3_initiative_brainstorm_pending_v1($pdo,$one,$eyesLater),
+    'installed stamped Eyes assessment remains pending in a later reassessment slot');
+scope_check(!vp3_initiative_brainstorm_pending_v1($pdo,$one,$eyesLater+['_other_internal_field'=>'different work'])
+    &&!vp3_initiative_brainstorm_pending_v1($pdo,$one,array_replace($eyesLater,
+        ['sources'=>[$eyesRef=>hash('sha256','changed managed visit')]])),
+    'duplicate reader ignores only its named server field and preserves actual source changes');
+scope_check($eyesGoal===$eyesOriginal
+    &&$pdo->query('SELECT goal FROM agent_workflow_runs WHERE id='.$eyesRun)->fetchColumn()===$eyesJson,
+    'duplicate reader preserves the caller payload and complete stored management fence byte for byte');
+si_edit('eyes',['enabled'=>false]);si_edit('eyes',['enabled'=>true]);$modelCalls=0;
+$result=vp3_initiative_execute_v1($pdo,$one,scope_claim($one,$eyesRun),static function()use(&$modelCalls):string{
+    $modelCalls++;return '{"jobs":[]}';
+});
+scope_check(!$result['ok']&&$result['reason']==='specialist_unavailable'&&$modelCalls===0
+    &&$pdo->query('SELECT goal FROM agent_workflow_runs WHERE id='.$eyesRun)->fetchColumn()===$eyesJson,
+    'semantic duplicate detection cannot refresh or authorize an Eyes assignment after disable and re-enable');
 echo 'SPECIALIST_INITIATIVE_V1=PASS ('.$checks.' cases)'.PHP_EOL;

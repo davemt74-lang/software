@@ -1,0 +1,29 @@
+MUSIC CATALOG REVIEW
+
+Install the complete Cloud ZIP and run the existing Database Upgrade once.
+The additive review-plan/receipt table is installed only by setup or explicit
+upgrade. Catalog review readers never perform schema changes.
+
+Open Music Library > Review catalog in a workspace you manage. Search songs and
+filter credit, identifier, artwork, audio or mapping findings. Each finding opens
+the existing song editor field or the exact audio-repair target. Unknown and
+unassigned identifiers remain explicit choices; optional missing credits are
+review information and do not establish legal clearance or payment readiness.
+
+Select up to 50 songs to review a contributor replacement. Preview shows the
+exact existing party and role, the proposed party facts, every affected selected
+song and any shared composition links. Writer/publisher changes require all
+linked recordings to be selected and editable. Missing, archived or oversized
+linked sets block the batch with a specific next step. Existing contributor
+facts are immutable; corrected facts create a new party only on a valid commit.
+
+Apply reviewed changes commits the saved plan atomically after current permission
+and revision checks. An intervening edit rejects the entire batch. Retry uses the
+same preview and returns the existing receipt after a lost acknowledgment.
+Uncommitted previews expire after 30 minutes; generate a fresh preview to continue.
+
+Audio, artwork, publication state, Player identity, unrelated metadata and private
+notes are preserved. Opening or previewing a review does not publish music, change
+streaming grants or activate earnings. No new cron task is required.
+
+This release package does not itself deploy to a host or run a production migration.

@@ -329,6 +329,82 @@ function music_song_metadata_v1_resolve_work(PDO $pdo,int $workspaceId,int $acto
     music_song_metadata_v1_work_snapshot($pdo,$work,$actorId,'user_entered');return $work;
 }
 
+/** Replace exactly one immutable party/role occurrence; unrelated credits stay byte-for-byte values. */
+function music_song_metadata_v1_reviewed_credit_list(array $credits,array $source,array $target): array
+{
+    if(!array_is_list($credits)||count($credits)>50)throw new RuntimeException('The saved credit list needs review.',409);
+    $count=0;$before=null;$after=null;$next=[];$seen=[];
+    foreach($credits as $credit){
+        if(!is_array($credit)||!is_string($credit['party_id']??null)||!is_string($credit['role']??null))throw new RuntimeException('The saved credit identity needs review.',409);
+        if($credit['party_id']===$source['party_id']&&$credit['role']===$source['role']){
+            ++$count;$before=$credit;$credit=array_intersect_key($target,array_flip(['party_id','name','ipi','pro']))+['role'=>$source['role']];$after=$credit;
+        }
+        $key=($credit['party_id']??'new')."\0".$credit['role'];
+        if(isset($seen[$key]))throw new RuntimeException('The replacement would duplicate an existing party and role.',409);
+        $seen[$key]=true;$next[]=$credit;
+    }
+    if($count>1)throw new RuntimeException('The source party and role appears more than once. Review the saved credits first.',409);
+    return ['credits'=>$next,'matched'=>$count===1,'changed'=>$count===1&&($source['party_id']!==($target['party_id']??null)),'before'=>$before,'after'=>$after];
+}
+
+/**
+ * Reviewed shared-composition write, inside the canonical workspace transaction.
+ * Every linked recording must be explicitly reviewed. This never clones a work,
+ * renames a party, repairs mappings, changes media or rewrites catalog/backing rows.
+ */
+function music_song_metadata_v1_reviewed_shared_credit(PDO $pdo,int $workspaceId,array $user,array $expectedWork,array $expectedRecordings,string $group,array $source,array $target): array
+{
+    music_song_metadata_v1_require_schema($pdo);music_song_metadata_v1_require_transaction($pdo);
+    $q=$pdo->prepare('SELECT * FROM users WHERE id=? AND is_active=1');$q->execute([(int)($user['id']??0)]);$live=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$live||!music_workspace_resources_v330_workspace_enabled($pdo,$workspaceId))throw new RuntimeException('Workspace access changed.',403);
+    music_song_metadata_v1_require_manager($pdo,$workspaceId,$live);
+    if(!in_array($group,['writers','publishers'],true)||!array_is_list($expectedRecordings)||!$expectedRecordings||count($expectedRecordings)>50)
+        throw new RuntimeException('Review one bounded shared-credit replacement.',422);
+    $workId=music_song_metadata_v1_id($expectedWork['work_id']??null,'composition',false);
+    $sourceId=music_song_metadata_v1_id($source['party_id']??null,'source party',false);
+    $role=music_song_metadata_v1_text($source['role']??null,100,'Source role');
+    $targetId=music_song_metadata_v1_id($target['party_id']??null,'replacement party',false);
+    if($sourceId===$targetId)throw new RuntimeException('The replacement party must differ from the source.',422);
+    $resolved=music_song_metadata_v1_party($pdo,$workspaceId,(int)$live['id'],array_intersect_key($target,array_flip(['party_id','name','ipi','pro']))+['role'=>$role]);
+    $work=music_song_metadata_v1_work_row($pdo,$workspaceId,$workId,true);
+    if(!$work||(int)$work['revision']!==($expectedWork['revision']??null)||!hash_equals(hash('sha256',$work['metadata_json']),(string)($expectedWork['metadata_hash']??'')))
+        throw new RuntimeException('The reviewed composition changed. Preview the replacement again.',409);
+    $q=$pdo->prepare('SELECT 1 FROM music_recordings_v1 WHERE work_id=? AND workspace_id<>? LIMIT 1');$q->execute([$workId,$workspaceId]);
+    if($q->fetchColumn())throw new RuntimeException('The shared composition mapping needs review before this replacement.',409);
+    $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $q=$pdo->prepare('SELECT * FROM music_recordings_v1 WHERE workspace_id=? AND work_id=? ORDER BY catalog_track_id LIMIT 51'.$lock);$q->execute([$workspaceId,$workId]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    $expected=[];foreach($expectedRecordings as $item){$cid=$item['catalog_track_id']??0;if(!is_int($cid)||$cid<1||isset($expected[$cid]))throw new RuntimeException('Review every linked recording once.',422);$expected[$cid]=$item;}
+    if(count($rows)!==count($expected))throw new RuntimeException('The linked recording set changed. Select all affected recordings and preview again.',409);
+    $catalogs=[];
+    foreach($rows as $row){
+        $cid=(int)$row['catalog_track_id'];$before=$expected[$cid]??null;
+        $q=$pdo->prepare('SELECT * FROM artist_catalog_tracks_v181 WHERE workspace_id=? AND id=?'.$lock);$q->execute([$workspaceId,$cid]);$catalog=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$before||!$catalog||$row['recording_id']!==($before['recording_id']??null)||(int)$row['revision']!==($before['metadata_revision']??null)
+            ||!hash_equals(music_catalog_revision($catalog),(string)($before['revision']??''))||!hash_equals(hash('sha256',$row['metadata_json']),(string)($before['metadata_hash']??'')))
+            throw new RuntimeException('A reviewed recording changed. Preview the whole replacement again.',409);
+        if($row['archived_at']!==null)throw new RuntimeException('Restore every archived linked recording before replacing a shared credit.',409);
+        if(music_song_metadata_v1_mapping_issue($pdo,$catalog)!==null||(int)($row['source_track_id']??0)!==(int)($catalog['source_track_id']??0))
+            throw new RuntimeException('A linked recording mapping needs review before this replacement.',409);
+        $catalogs[$cid]=$catalog;
+    }
+    $metadata=music_song_metadata_v1_decode($work['metadata_json']);
+    $change=music_song_metadata_v1_reviewed_credit_list($metadata[$group]??[],['party_id'=>$sourceId,'role'=>$role],$resolved);
+    if(!$change['changed'])throw new RuntimeException('The reviewed source credit is no longer present in this composition.',409);
+    $metadata[$group]=$change['credits'];$work['metadata_json']=music_song_metadata_v1_json($metadata);$work['revision']=(int)$work['revision']+1;$work['updated_at']=gmdate('Y-m-d H:i:s');
+    $pdo->prepare('UPDATE music_works_v1 SET revision=?,metadata_json=?,updated_at=? WHERE workspace_id=? AND work_id=?')->execute([$work['revision'],$work['metadata_json'],$work['updated_at'],$workspaceId,$workId]);
+    music_song_metadata_v1_work_snapshot($pdo,$work,(int)$live['id'],'catalog_review');
+    $result=[];
+    foreach($rows as $row){
+        $recordMetadata=music_song_metadata_v1_decode($row['metadata_json']);$recordMetadata[$group]=$change['credits'];$recordMetadata['work_revision']=$work['revision'];
+        $row['metadata_json']=music_song_metadata_v1_json($recordMetadata);$row['revision']=(int)$row['revision']+1;$row['updated_at']=$work['updated_at'];
+        $pdo->prepare('UPDATE music_recordings_v1 SET revision=?,metadata_json=?,updated_at=? WHERE workspace_id=? AND recording_id=?')->execute([$row['revision'],$row['metadata_json'],$row['updated_at'],$workspaceId,$row['recording_id']]);
+        $catalog=$catalogs[(int)$row['catalog_track_id']];music_song_metadata_v1_snapshot($pdo,$row,$catalog,(int)$live['id'],'catalog_review','update');
+        $result[]=['catalog_track_id'=>(int)$row['catalog_track_id'],'recording_id'=>$row['recording_id'],'work_id'=>$workId,
+            'revision'=>music_catalog_revision($catalog),'metadata_revision'=>$row['revision'],'work_revision'=>$work['revision']];
+    }
+    return $result;
+}
+
 function music_song_metadata_v1_asset(PDO $pdo,int $workspaceId,string $recordingId,array $catalog): ?string
 {
     $stored=(string)($catalog['audio_path']??'');if($stored==='')return null;
@@ -356,7 +432,7 @@ function music_song_metadata_v1_snapshot(PDO $pdo,array $row,array $catalog,int 
     $pdo->prepare('INSERT INTO music_metadata_revisions_v1 (recording_id,revision,workspace_id,actor_user_id,provenance,action,snapshot_json,created_at) VALUES (?,?,?,?,?,?,?,?)')->execute([$row['recording_id'],(int)$row['revision'],(int)$row['workspace_id'],$actorId?:null,$provenance,$action,music_song_metadata_v1_json($snapshot),gmdate('Y-m-d H:i:s')]);
 }
 
-/** Called only from the shared catalog writer, after its catalog/backing update. */
+/** Canonical catalog writer, also used by reviewed metadata-only batches under the workspace transaction and exact revision fences. */
 function music_song_metadata_v1_save(PDO $pdo,int $workspaceId,array $user,array $catalogTrack,array $input): array
 {
     music_song_metadata_v1_require_schema($pdo);music_song_metadata_v1_require_transaction($pdo);
