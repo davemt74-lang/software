@@ -89,7 +89,14 @@ try{
     // foreign key's insertion lock; actual administrators edit this saved row.
     $pdo->exec("INSERT INTO user_agent_data_rules(agent_id,resource_type,resource_id,access_mode) VALUES(17,'music_performance','330','inherit')");
     private_native_check((int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn()!==(int)$writer->query('SELECT CONNECTION_ID()')->fetchColumn(),'authority writer uses a different actual database connection');
-    private_native_check($pdo->getAttribute(PDO::ATTR_EMULATE_PREPARES)===false,'real native prepares are enabled');
+    $emulation=$pdo->getAttribute(PDO::ATTR_EMULATE_PREPARES);
+    private_native_check(in_array($emulation,[false,0],true),'native prepare emulation is disabled ('.var_export($emulation,true).')');
+    // Verify server-side preparation itself, independently of whether this
+    // supported PDO version represents its disabled flag as false or integer0.
+    $serverPrepared=false;
+    try{$pdo->prepare('SELECT native_probe FROM private_performance_missing_native_prepare_probe WHERE id=?');}
+    catch(PDOException $error){$serverPrepared=(string)$error->getCode()==='42S02';}
+    private_native_check($serverPrepared,'server resolves the missing table during prepare, before any execute');
     // Authority mutations need fresh committed reads, while the two analytic
     // periods must retain one consistent snapshot. Commit a real prior-period
     // listening update after the current-period SELECT has begun.

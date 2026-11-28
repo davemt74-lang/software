@@ -98,6 +98,12 @@ callback. Completed history pages and Top of Mind recheck again after their othe
 collectors have finished. Private report text is replaced with a generic marker
 before subsequent model classification; it is not model-history context.
 
+Live workspace-choice clarifications retain only a bounded internal set of exact
+workspace and original-owner references. Their names are reprojected under current
+authority immediately before typed output or the first voice choice delta. A late
+policy change or owner transfer removes that choice; the stored and replayed
+clarification stays generic.
+
 A confirmed workspace access denial clears every matching rendered report and
 the matching Last report in Top of Mind. Pending responses cannot restore those
 details, including responses started before a later authorized read. Reports

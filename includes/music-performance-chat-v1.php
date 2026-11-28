@@ -77,15 +77,49 @@ function vp3_music_performance_chat_reply_v1(array $performance,?array $proof=nu
 
 function vp3_music_performance_chat_clarify_v1(string $message,array $choices=[]): array
 {
-    if($choices)$message.=' '.implode('; ',array_map(static fn(array $row):string=>$row['name'].' (workspace '.$row['id'].')',array_slice($choices,0,10))).'.';
+    $choices=array_slice($choices,0,10);
+    if($choices)$message.=' '.implode('; ',array_map(static fn(array $row):string=>$row['name'].' (workspace '.$row['id'].')',$choices)).'.';
     return ['handled'=>true,'music_performance_handled_v1'=>true,'answer'=>$message,'actions'=>[],'sources'=>[],
-        'tool_receipt'=>vp3_tool_receipt_v1('music.performance.read','read','clarification_required')];
+        'tool_receipt'=>vp3_tool_receipt_v1('music.performance.read','read','clarification_required')]
+        +($choices?['music_performance_choices_v1'=>array_map(static fn(array $row):array=>[
+            'id'=>$row['id'],'owner_user_id'=>$row['owner_user_id']],$choices)]:[]);
+}
+
+/** Live-only choices are reprojected after later collectors, immediately before output. */
+function vp3_music_performance_chat_choices_release_v1(PDO $pdo,array $user,int $agentId,int $conversationId,array $tool): string
+{
+    $references=$tool['music_performance_choices_v1']??null;
+    if($references===null)return (string)($tool['answer']??'');
+    if(($tool['tool_receipt']['capability']??null)!=='music.performance.read'||($tool['tool_receipt']['status']??null)!=='clarification_required'
+        ||!is_array($references)||!array_is_list($references)||!$references||count($references)>10)
+        throw new RuntimeException('The current workspace choices could not be verified.',409);
+    $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$conversationId);$choices=[];$seen=[];
+    foreach($references as $reference){
+        if(!is_array($reference)||array_keys($reference)!==['id','owner_user_id']||!is_int($reference['id'])||$reference['id']<1
+            ||!is_int($reference['owner_user_id'])||$reference['owner_user_id']<1||isset($seen[$reference['id']]))
+            throw new RuntimeException('The current workspace choices could not be verified.',409);
+        $seen[$reference['id']]=true;
+        try{$row=vp3_music_performance_workspace_v1($pdo,$scope,$reference['id']);}
+        catch(RuntimeException $error){if($error instanceof PDOException||!in_array((int)$error->getCode(),[403,404],true))throw $error;continue;}
+        if((int)$row['artist_user_id']!==$reference['owner_user_id'])continue;
+        $choices[]=['id'=>$reference['id'],'owner_user_id'=>$reference['owner_user_id'],'name'=>music_analytics_v1_text($row['workspace_name'])];
+    }
+    // A later choice lookup must not retain an earlier changed source.
+    foreach($choices as $index=>$choice){
+        try{$row=vp3_music_performance_workspace_v1($pdo,$scope,$choice['id']);}
+        catch(RuntimeException $error){if($error instanceof PDOException||!in_array((int)$error->getCode(),[403,404],true))throw $error;unset($choices[$index]);continue;}
+        if((int)$row['artist_user_id']!==$choice['owner_user_id']||music_analytics_v1_text($row['workspace_name'])!==$choice['name'])unset($choices[$index]);
+    }
+    vp3_music_performance_scope_v1($pdo,$scope['user'],$agentId,$conversationId);
+    return vp3_music_performance_chat_clarify_v1($choices?'Which Music Workspace should I report on?':
+        'I could not find a currently authorized Music Workspace matching that request. Choose its exact workspace.',array_values($choices))['answer'];
 }
 
 /** Clarification names are live choices, not retained report evidence. */
 function vp3_music_performance_chat_storage_v1(array $tool,string $answer,array $context): array
 {
     if(($tool['tool_receipt']['capability']??null)!=='music.performance.read')return [$answer,$context];
+    unset($context['music_performance_choices_v1']);
     $context['music_performance_private_v1']=true;$context['skip_brain_archive']=true;
     foreach(['sources','actions','media','stem_media','cards','agent_context','knowledge','cognitive_turn','sticky_notes'] as $field)$context[$field]=[];
     foreach(['canvas_media','navigation_context','task_context','transcript_context','system_app_plan','system_app_action_card','profile_webmcp_plan','profile_webmcp_return'] as $field)$context[$field]=null;
@@ -140,10 +174,12 @@ function vp3_music_performance_chat_execute_v1(PDO $pdo,array $user,array $princ
         vp3_music_performance_workspace_v1($pdo,$scope,$plan['workspace_id']);
         $wid=$plan['workspace_id'];
     }else{
-        $choices=vp3_music_performance_workspaces_v1($pdo,$scope['user'],$plan['workspace']??null);
-        $choices=array_values(array_filter($choices,static function(array $workspace)use($pdo,$scope):bool{
-            try{vp3_music_performance_workspace_v1($pdo,$scope,$workspace['id']);return true;}catch(RuntimeException){return false;}
-        }));
+        $choices=[];
+        foreach(vp3_music_performance_workspaces_v1($pdo,$scope['user'],$plan['workspace']??null) as $workspace){
+            try{$row=vp3_music_performance_workspace_v1($pdo,$scope,$workspace['id']);}
+            catch(RuntimeException $error){if($error instanceof PDOException)throw $error;continue;}
+            $choices[]=['id'=>$workspace['id'],'owner_user_id'=>(int)$row['artist_user_id'],'name'=>music_analytics_v1_text($row['workspace_name'])];
+        }
         if(count($choices)!==1)return vp3_music_performance_chat_clarify_v1(!$choices?'I could not find a currently authorized Music Workspace matching that request. Choose its exact workspace.':'Which Music Workspace should I report on?',$choices);
         $wid=$choices[0]['id'];
     }

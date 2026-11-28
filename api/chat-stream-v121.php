@@ -604,7 +604,7 @@ $emitText=static function(string $delta,bool $final=false)use($chatProse):void{
     if($text!=='')chat_v121_emit(['type'=>'delta','delta'=>$text]);
 };
 if(!empty($toolResult['handled'])){
-    $answer=(string)$toolResult['answer'];if($answer!=='')chat_v121_emit(['type'=>'delta','delta'=>$answer]);
+    $answer=(string)$toolResult['answer'];if($answer!==''&&!isset($toolResult['music_performance_choices_v1']))chat_v121_emit(['type'=>'delta','delta'=>$answer]);
     $homeReceipt=is_array($toolResult['execution']??null)?$toolResult['execution']:[];
     if($homeReceipt){
         $execution=vp3_agent_runtime_finalize_v420($runtimePlan,chat_execution_v019_homeserver_receipt($homeReceipt),'homeserver_local_read');
@@ -681,6 +681,10 @@ if($idempotencyClaimed&&$idempotencyKey!==''){
 if($brainAllowed){agent_background_v125_enqueue('conversation-summary',['user_id'=>$userId,'conversation_id'=>$conversationId],'conversation-'.$userId.'-'.$conversationId);agent_background_v125_enqueue('memory-reconcile',['user_id'=>$userId],'memory-'.$userId,1);}agent_runtime_v125_trace('chat.turn.completed',['user_id'=>$userId,'conversation_id'=>$conversationId,'agent_id'=>$agentScopeId,'assistant_message_id'=>$assistantMessageId,'partial'=>$streamPartial,'actual_route'=>(string)($execution['actual_route']??'')]);if(isset($GLOBALS['vp3_working_context_stream_buffer_v1'])){
     $buffered=$GLOBALS['vp3_working_context_stream_buffer_v1'];unset($GLOBALS['vp3_working_context_stream_buffer_v1']);
     foreach($buffered as $event)chat_v121_emit($event);
+}
+if(isset($toolResult['music_performance_choices_v1'])){
+    $done['answer']=vp3_music_performance_chat_choices_release_v1($pdo,$user,$agentScopeId,$conversationId,$toolResult);
+    if($done['answer']!=='')chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);
 }
 chat_v121_emit(['type'=>'done','data'=>$done]);
 }catch(Throwable $e){if($assistantMessageId>0&&$pdo instanceof PDO){try{$pdo->prepare("DELETE FROM chat_messages WHERE id=? AND conversation_id=? AND message='' ")->execute([$assistantMessageId,$conversationId]);}catch(Throwable $cleanup){}}$publicError=ai_v100_safe_exception($e,'The voice conversation request could not be completed.');if($idempotencyClaimed&&$idempotencyScope!==''&&$idempotencyKey!==''){

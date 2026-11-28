@@ -1539,6 +1539,8 @@ if(function_exists('vp3_live_session_note_action_v2370')){
 $connectedPlayback=($toolResult['connected_site_context_v1']['provider']??null)==='stoneward'
     ?vp3_stoneward_chat_live_playback_v1($pdo,$user,$principal,$conversationId,$assistantMessageId,
         $toolResult['connected_site_context_v1']['connectionId'],$toolResult):[];
+if(isset($toolResult['music_performance_choices_v1']))
+    $answer=vp3_music_performance_chat_choices_release_v1($pdo,$user,(int)$principal['agent_id'],$conversationId,$toolResult);
 return ($youtubeResults!==null?['youtube_results'=>$youtubeResults]:[])
     +array_intersect_key($messageContext,['media_research_v1'=>true,'research_canvas_v1'=>true])
     +(is_array($toolResult['music_session_v1']??null)?['music_session_v1'=>$toolResult['music_session_v1'],'replayed'=>!empty($toolResult['replayed'])]:[])

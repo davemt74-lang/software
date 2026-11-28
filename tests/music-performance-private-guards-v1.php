@@ -119,7 +119,7 @@ $q=$pdo->prepare('SELECT * FROM chat_messages WHERE id=?');$q->execute([$bound['
 $history=vp3_music_performance_chat_history_v1($pdo,$user,17,170,[$message]);
 $masked=vp3_music_performance_model_history_v1($history);
 performance_guard_check(!str_contains(json_encode($masked,JSON_THROW_ON_ERROR),'Performance Studio')&&!str_contains(json_encode($masked,JSON_THROW_ON_ERROR),'qualified listens'),'ordinary model history contains no report labels or figures');
-$clarification=vp3_music_performance_chat_clarify_v1('Choose a workspace.',[['id'=>330,'name'=>'Private workspace choice']]);
+$clarification=vp3_music_performance_chat_clarify_v1('Choose a workspace.',[['id'=>330,'owner_user_id'=>1,'name'=>'Private workspace choice']]);
 [$clarifiedBody,$clarifiedContext]=vp3_music_performance_chat_storage_v1($clarification,$clarification['answer'],['tool_receipt'=>$clarification['tool_receipt'],'agent_context'=>['private'=>'Private workspace choice']]);
 performance_guard_check(str_contains($clarification['answer'],'Private workspace choice')&&!str_contains(json_encode([$clarifiedBody,$clarifiedContext],JSON_THROW_ON_ERROR),'Private workspace choice'),'live clarification choices are useful but stored only as a generic private turn');
 $legacyClarification=['role'=>'assistant','message'=>$clarification['answer'],'context_json'=>json_encode(['tool_receipt'=>$clarification['tool_receipt']],JSON_THROW_ON_ERROR)];

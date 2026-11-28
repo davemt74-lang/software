@@ -43,6 +43,8 @@ function private_performance_authority_observe(string $sql,array $args):void
             &&preg_match('/\\bFROM\\s+(?:music_listening_sessions_v1|music_provider_sessions_v1|track_play_sessions)\\b/i',$sql))
             private_performance_authority_log(['kind'=>'aggregate','sql'=>$sql]);
         if(in_array('vp3_music_performance_chat_project_v1',$stack,true))$GLOBALS['privatePerformanceProjected']=true;
+        if(in_array('vp3_music_performance_workspaces_v1',$stack,true)&&in_array('vp3_music_performance_chat_execute_v1',$stack,true))
+            $GLOBALS['privatePerformanceChoicesRead']=true;
         $path=dirname(__DIR__).'/private-performance-race.json';
         $control=json_decode((string)file_get_contents($path),true,32,JSON_THROW_ON_ERROR);
         if(empty($control['mode'])||!empty($control['fired']))return;
@@ -51,6 +53,9 @@ function private_performance_authority_observe(string $sql,array $args):void
         if($mode==='tom_later')$fire=in_array('vp3_top_of_mind_specialists_v1',$stack,true);
         if($mode==='release_after_bind')$fire=in_array('vp3_music_performance_runtime_finish_v1',$stack,true)
             &&in_array('vp3_agent_chat_followthrough_owner_v2160',$stack,true);
+        if($mode==='clarification_later')$fire=!empty($GLOBALS['privatePerformanceChoicesRead'])
+            &&str_starts_with($sql,'INSERT INTO chat_messages')
+            &&(str_contains($sql,"'assistant'")||in_array('assistant',$args,true));
         if(!$fire)return;
         if(db()->inTransaction())throw new LogicException('The HTTP release race must run after the canonical transaction commits.');
         $writer=new PDO(getenv('VP3_IMAGE_TEST_DSN'),null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
@@ -60,12 +65,15 @@ function private_performance_authority_observe(string $sql,array $args):void
             if((int)$q->fetchColumn()<1)return;
         }
         $writer->beginTransaction();
-        if(($control['change']??'policy')==='source')
+        if($mode==='clarification_later'&&($control['change']??'policy')==='source')
+            $writer->exec('UPDATE artist_workspaces_v181 SET artist_user_id=2 WHERE id=330');
+        elseif(($control['change']??'policy')==='source')
             $writer->exec('UPDATE artist_catalog_tracks_v181 SET source_track_id=999 WHERE id=331');
         else $writer->exec("INSERT INTO user_agent_data_rules(agent_id,resource_type,resource_id,access_mode) VALUES(7,'music_performance','330','deny')");
         $writer->commit();
         $control['fired']=true;$control['independent_connection']=true;$control['main_transaction']=db()->inTransaction();
         $control['projected_before_change']=!empty($GLOBALS['privatePerformanceProjected']);$control['stack']=$stack;$control['sql']=$sql;
+        $control['choices_collected_before_change']=!empty($GLOBALS['privatePerformanceChoicesRead']);
         file_put_contents($path,json_encode($control,JSON_THROW_ON_ERROR));
         private_performance_authority_log(['kind'=>'revocation','mode'=>$mode,'stack'=>$stack]);
     }finally{$GLOBALS['privatePerformanceObserving']=false;}

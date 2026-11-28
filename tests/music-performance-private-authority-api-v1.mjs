@@ -160,6 +160,50 @@ try{
   equal(await count('music_performance_snapshots_v1'),clarificationCount,'Ambiguous choices never create report snapshots.');
   noAggregate('Clarification, storage and voice replay never aggregate.');
 
+  // The actual classifier has already collected private workspace names when
+  // the assistant INSERT observer commits a separate policy/ownership change.
+  // Generic voice must defer its first choice delta, not merely redact done.
+  for(const mode of ['typed','voice'])for(const change of ['policy','source']){
+    const label=mode+' live clarification '+change,requestId=randomUUID();
+    const voiceRequest={message:clarificationQuery,idempotency_key:'clarification-release-'+requestId,conversation_id:14};
+    const snapshotCount=await count('music_performance_snapshots_v1');
+    f.arm('clarification_later',{change});
+    const result=mode==='typed'?await f.chat(clarificationQuery,{music_performance_request_id:requestId}):await f.voice(voiceRequest);
+    const live=mode==='typed'?await accepted(Promise.resolve(result)):done(result),race=f.race();
+    equal(race.fired,true,label+' reaches the actual post-choice assistant INSERT.');
+    equal(race.choices_collected_before_change,true,label+' starts after workspace choices were read.');
+    equal(race.independent_connection,true,label+' is committed on an independent connection.');
+    equal(race.main_transaction,false,label+' occurs outside any request transaction.');
+    ok(!race.stack.includes('vp3_music_performance_runtime_finish_v1'),label+' exercises the ordinary no-snapshot path.');
+    equal(live.tool_receipt.status,'clarification_required',label+' remains an explicit choice request.');
+    ok(!JSON.stringify(mode==='typed'?live:result.events).includes('Performance Studio'),label+' exposes no revoked name in any response event.');
+    ok(!live.answer.includes('workspace 330'),label+' removes the revoked choice identity.');
+    ok(live.answer.includes('Another performance workspace (workspace 340)'),label+' retains a different currently authorized choice.');
+    ok(!JSON.stringify(live).includes('music_performance_choices_v1'),label+' keeps the live-only authority references internal.');
+    equal(await count('music_performance_snapshots_v1'),snapshotCount,label+' creates no report snapshot.');
+    noAggregate(label+' never aggregates listening evidence.');
+    const retained=(await f.rows('SELECT message,context_json FROM chat_messages WHERE id=?',[live.assistant_message_id]))[0];
+    absent(retained,label+' stored receipt');
+    ok(!JSON.stringify(retained).includes('Another performance workspace'),label+' persists neither retained nor revoked choice names.');
+    equal(context(retained).music_performance_private_v1,true,label+' keeps the private generic receipt.');
+    ok(!JSON.stringify(retained).includes('music_performance_choices_v1'),label+' never persists ephemeral choice authority.');
+    if(mode==='voice'){
+      equal(result.events.filter(event=>event.type==='delta').map(event=>event.delta),[live.answer],label+' emits one final checked choice delta only.');
+      const cachePath=join(f.root,'private/runtime-v125/idempotency',createHash('sha1').update('voice-chat:user-1:agent-7|'+voiceRequest.idempotency_key).digest('hex')+'.json');
+      const cache=JSON.parse(readFileSync(cachePath,'utf8')).result;
+      absent(cache,label+' cached receipt');
+      ok(!JSON.stringify(cache).includes('Another performance workspace'),label+' cache remains generic for authorized names too.');
+      ok(!JSON.stringify(cache).includes('music_performance_choices_v1'),label+' cache contains no ephemeral choice authority.');
+      const beforeRetry=await counts(),retry=done(await f.voice(voiceRequest));
+      equal(retry.assistant_message_id,live.assistant_message_id,label+' lost-ack retry retains the saved assistant.');
+      absent(retry,label+' quiet retry');
+      ok(!retry.answer.includes('Another performance workspace'),label+' retry does not replay a live choice list.');
+      equal(await counts(),beforeRetry,label+' retry creates no turn, classifier call, or report.');
+      noAggregate(label+' retry never aggregates.');
+    }
+    f.disarm();await f.clearPolicy();await f.rows('UPDATE artist_workspaces_v181 SET artist_user_id=1 WHERE id=330');
+  }
+
   // Relative dates resolve from the owner's canonical scheduling preference.
   for(const [table,columns] of Object.entries({
     agent_scheduling_schedules:'id INTEGER PRIMARY KEY,owner_user_id INTEGER,agent_id INTEGER,timezone VARCHAR(64),is_default INTEGER,is_active INTEGER',
