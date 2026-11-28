@@ -338,12 +338,51 @@ try {
   equal(await rows(card).nth(1).getByRole('button', {name:/^Resume listen /}).count(), 0, 'Started-only receipt cannot claim a resumable position');
   await capture(page, 'desktop-filtered', card, rows(card).last().getByRole('button', {name:/^Add listen /}));
 
+  // Keep the real media response pending while a real recent-history refresh
+  // returns the same song at22seconds. An explicit historical Play owns its
+  // initial position even before metadata is available; background history
+  // must not turn that action into Resume or invalidate its signed proof.
+  let releasePlayMedia, playMediaReached;
+  const playMediaGate = new Promise(resolve => { releasePlayMedia = resolve; });
+  const playMediaPending = new Promise(resolve => { playMediaReached = resolve; });
+  const delayPlayMedia = async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('track') === '71' && url.searchParams.get('type') === 'audio') {
+      playMediaReached(); await playMediaGate;
+    }
+    await route.continue();
+  };
+  await page.route('**/media.php?**', delayPlayMedia);
   const typedResolve = resolveResponse(page);
   const selectedSecond = await send(page, 'play the second one');
   const secondResolved = await (await typedResolve).json();
   equal(secondResolved.media_playback.history_ref, fixture.seeded.refs.repeat, 'Typed ordinal selects the displayed repeat receipt, not a new search');
+  await playMediaPending;
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#chatListeningContinuation audio');
+    return audio && !audio.paused && audio.readyState === 0;
+  });
+  await page.evaluate(() => {
+    const audio = document.querySelector('#chatListeningContinuation audio');
+    window.__historyPendingPlayRefresh = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        observer.disconnect(); resolve(Number(audio.dataset.resumePosition));
+      });
+      observer.observe(audio, {attributes:true, attributeFilter:['data-resume-position']});
+    });
+  });
+  const recentWhilePending = page.waitForResponse(response => response.url().endsWith('/api/player-library-v76.php')
+    && response.request().postDataJSON()?.action === 'recent_history');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const recentPendingData = await (await recentWhilePending).json();
+  equal(Number(recentPendingData.tracks.find(track => Number(track.id) === 71)?.last_position_seconds), 22,
+    'The concurrent real history refresh retains its separate22second continuation');
+  const pendingPlayPosition = await page.evaluate(() => window.__historyPendingPlayRefresh);
+  releasePlayMedia();
+  await page.unroute('**/media.php?**', delayPlayMedia);
   await nativeStarted(page, musicCard(page, selectedSecond));
   await waitUntil(() => nativeCount() === quietCounts[0]+1, 'Exact historical Play must create one accepted native session');
+  equal(pendingPlayPosition, 0, 'Background history preserves the pending explicit Play position');
   equal(secondResolved.media_playback.operation, 'play', 'Historical Play starts from the beginning');
   await stop(page);
 

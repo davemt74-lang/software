@@ -44,4 +44,133 @@ await call({type:'orb_configure',preferences:{site:'https://example.test'}});che
 const onlyText=JSON.stringify(local);check(!onlyText.includes('Selected date')&&!onlyText.includes('/article'),'durable preferences contain neither the selection nor its full browsing URL');
 session.pending_orb_action_v1={created_at:Date.now()-400000};for(const fn of events.get('alarm'))await fn({name:'vp3-orb-selection-expiry'});await new Promise(r=>setTimeout(r,5));check(!session.pending_orb_action_v1,'an MV3 alarm clears an expired transient selection');
 check((await call({type:'orb_preferences'},internal)).ok,'the protected settings page retains access to its own site controls');
+
+// Chrome storage reads return snapshots. Pause one real worker read while a
+// later trusted action publishes, then resume the earlier consumer/cleanup.
+function defer(){let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};}
+function holdPendingRead(){
+  const get=chrome.storage.session.get,ready=defer(),release=defer();let held=false;
+  chrome.storage.session.get=async keys=>{
+    const value=structuredClone(await get(keys));
+    if(!held&&(Array.isArray(keys)?keys:[keys]).includes('pending_orb_action_v1')){
+      held=true;ready.resolve();await release.promise;
+    }
+    return value;
+  };
+  return {ready:ready.promise,release:()=>release.resolve(),restore:()=>{chrome.storage.session.get=get;}};
+}
+const settleWorker=()=>new Promise(resolve=>setImmediate(resolve));
+const publishResearch=async(label,doc=documentId)=>{
+  const response=await call({type:'orb_action',action:'research',text:label},{...content,documentId:doc});
+  assert.ok(response.ok,response.error);return session.pending_orb_action_v1.request_id;
+};
+await call({type:'orb_clear'});
+{
+  const held=holdPendingRead();const startup=call({type:'orb_consume'});await held.ready;
+  const fresh=await publishResearch('New selection after empty startup read');
+  held.release();const result=await startup;held.restore();
+  check(result.ok&&result.value===null,'an empty startup snapshot does not invent a selected item');
+  check(session.pending_orb_action_v1?.request_id===fresh,'an empty startup consume cannot erase a newly published selection');
+}
+{
+  session.pending_orb_action_v1.created_at=Date.now()-400000;
+  const held=holdPendingRead();const expired=call({type:'orb_consume'});await held.ready;
+  const fresh=await publishResearch('Replacement after an expired snapshot');
+  held.release();const result=await expired;held.restore();
+  check(result.ok&&result.value===null,'an expired snapshot remains unavailable');
+  check(session.pending_orb_action_v1?.request_id===fresh,'expired cleanup cannot erase a newer pending request');
+}
+{
+  const held=holdPendingRead();const oldDocument=call({type:'orb_consume'});await held.ready;
+  documentId='document-next';const fresh=await publishResearch('Selection in the new document');
+  held.release();const result=await oldDocument;held.restore();
+  check(result.ok&&result.value===null,'a superseded document snapshot is still rejected');
+  check(session.pending_orb_action_v1?.request_id===fresh,'old document cleanup preserves the replacement document selection');
+}
+{
+  const held=holdPendingRead();const oldRead=call({type:'orb_consume'});await held.ready;
+  const fresh=await publishResearch('Newer selection in the same document');
+  held.release();const result=await oldRead;held.restore();
+  check(result.ok&&result.value===null,'a delayed valid read does not return an older replaced selection');
+  check((await call({type:'orb_consume'})).value?.request_id===fresh,'the current same-document selection remains readable');
+}
+{
+  const held=holdPendingRead();const oldAccount=call({type:'orb_consume'});await held.ready;
+  const previousToken=local.device_token;local.device_token='e'.repeat(64);
+  const fresh=await publishResearch('Selection for the current connection');
+  held.release();const result=await oldAccount;held.restore();
+  check(result.ok&&result.value===null,'a delayed consume cannot return the previous connection selection');
+  check(session.pending_orb_action_v1?.request_id===fresh,'previous connection cleanup preserves a newly authorized handoff');
+  await call({type:'orb_clear'});local.device_token=previousToken;
+  await publishResearch('Selection before navigation');
+}
+{
+  const held=holdPendingRead();for(const fn of events.get('updated'))fn(tab.id,{status:'loading'});await held.ready;
+  documentId='document-after-navigation';const fresh=await publishResearch('New selection after navigation');
+  held.release();await settleWorker();held.restore();
+  check(session.pending_orb_action_v1?.request_id===fresh,'delayed navigation cleanup cannot delete a newer document handoff');
+  documentId='document-after-second-navigation';for(const fn of events.get('updated'))fn(tab.id,{status:'loading'});await settleWorker();
+  check(!session.pending_orb_action_v1,'current navigation still withdraws the previous document handoff');
+}
+{
+  await publishResearch('Selection before connection change');
+  const previousToken=local.device_token;local.device_token='d'.repeat(64);
+  for(const fn of events.get('storage'))fn({device_token:{oldValue:previousToken,newValue:local.device_token}},'local');await settleWorker();
+  check(!session.pending_orb_action_v1,'current connection invalidation still removes its pending selection');
+  local.device_token=previousToken;
+  await publishResearch('Selection before permission removal');permission=false;
+  for(const fn of events.get('permission-removed'))fn({origins:['https://example.test/*']});await settleWorker();
+  check(!session.pending_orb_action_v1,'current website permission removal still clears the pending selection');
+  permission=true;
+}
+{
+  await publishResearch('Expired action before a fresh alarm-time selection');session.pending_orb_action_v1.created_at=Date.now()-400000;
+  const held=holdPendingRead();for(const fn of events.get('alarm'))fn({name:'vp3-orb-selection-expiry'});await held.ready;
+  const fresh=await publishResearch('Fresh selection while old alarm read is pending');
+  held.release();await settleWorker();held.restore();
+  check(session.pending_orb_action_v1?.request_id===fresh,'an old expiry alarm cannot remove a newly published selection');
+}
+{
+  const remove=chrome.storage.session.remove;let fail=true;
+  chrome.storage.session.remove=async keys=>{
+    if(fail&&(Array.isArray(keys)?keys:[keys]).includes('pending_orb_action_v1')){fail=false;throw Error('Fixture storage removal failed');}
+    return remove(keys);
+  };
+  const failed=await call({type:'orb_clear'});chrome.storage.session.remove=remove;
+  check(!failed.ok&&failed.error==='Fixture storage removal failed','failed pending storage cleanup is reported without a false receipt');
+  const fresh=await publishResearch('Selection after a failed cleanup');
+  check((await call({type:'orb_consume'})).value?.request_id===fresh,'a failed mutation does not poison later pending operations');
+}
+{
+  await call({type:'orb_clear'});
+  const preferences=structuredClone(local.orb_preferences_v1),open=context.vp3OrbOpenV1;
+  local.orb_preferences_v1={enabled:false,sites:[],hidden:[],all:false};delete session.orb_once_v1;
+  let operation;
+  // Observe the original Promise from the actual registered manual handlers.
+  context.vp3OrbOpenV1=(...args)=>{operation=open(...args);return operation;};
+  syncOpen=false;
+  for(const fn of events.get('menu'))fn({menuItemId:'vp3-page-research',selectionText:'Explicit context menu selection'},{...tab});
+  check(syncOpen,'a manual context-menu gesture still opens the panel immediately when the optional orb is disabled');
+  await operation;
+  check(session.pending_orb_action_v1?.action==='research'&&session.pending_orb_action_v1.capture.selected_text==='Explicit context menu selection',
+    'the explicit context-menu handoff retains its activeTab authority without optional orb preferences');
+  operation=null;syncOpen=false;
+  for(const fn of events.get('command'))fn('vp3-open-agent',{...tab});
+  check(syncOpen,'the manual keyboard gesture still opens the protected panel synchronously');
+  await operation;
+  check(session.pending_orb_action_v1?.action==='chat','the keyboard handoff remains available with the optional orb disabled');
+  context.vp3OrbOpenV1=open;
+  check(!(await call({type:'orb_action',action:'research',requireOrbGrant:false},{...content,documentId})).ok,
+    'a content page cannot opt out of its orb grant by supplying a manual-source flag');
+  local.orb_preferences_v1=preferences;await call({type:'orb_clear'});
+  const execute=chrome.scripting.executeScript;let revoke=true;
+  chrome.scripting.executeScript=async spec=>{
+    const result=await execute(spec);
+    if(revoke&&spec.func?.toString().includes('selected_text')){revoke=false;local.orb_preferences_v1.enabled=false;}
+    return result;
+  };
+  const revoked=await call({type:'orb_action',action:'research'},{...content,documentId});chrome.scripting.executeScript=execute;
+  check(!revoked.ok&&!session.pending_orb_action_v1,'content-orb publication rechecks its site rules after capture');
+  local.orb_preferences_v1=preferences;
+}
 console.log('BROWSER_ORB_WORKER=PASS ('+checks+' checks)');

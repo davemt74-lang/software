@@ -299,6 +299,95 @@
     }
   }
 
+  function focusReview(form, token) {
+    // Server-approved tokens map to fixed fields; URL text is never a selector.
+    const selectors = {
+      title:'[name="title"]',isrc:'[data-identifier="isrc"]',iswc:'[data-identifier="iswc"]',
+      label:'[data-label-name]',artwork:'[name="cover_photo_id"]',audio:'[name="audio_file"]',
+      mapping:'.song-meta-readiness'
+    };
+    const contributorFields = {writers_pro:['writers','pro'],writers_ipi:['writers','ipi'],
+      publishers_pro:['publishers','pro'],publishers_ipi:['publishers','ipi']};
+    let target = null;
+    if (Object.hasOwn(selectors, token)) target = form.querySelector(selectors[token]);
+    else if (Object.hasOwn(contributorFields, token)) {
+      const [groupName,fieldName] = contributorFields[token];
+      const group = form.querySelector(`[data-party-group-container="${groupName}"]`);
+      const inputs = [...(group?.querySelectorAll(`[data-party-field="${fieldName}"]`) || [])];
+      target = inputs.find(input => !input.value.trim()) || inputs[0] || group;
+    }
+    else if (groups.includes(token)) {
+      const group = form.querySelector(`[data-party-group-container="${token}"]`);
+      target = group?.querySelector('[data-party-field="name"]')
+        || group?.querySelector('[data-party-add]:not(:disabled)') || group;
+    } else if (['pro','ipi'].includes(token)) {
+      const inputs = [...form.querySelectorAll(`[data-party-field="${token}"]`)];
+      target = inputs.find(input => !input.value.trim()) || inputs[0]
+        || form.querySelector('[data-party-group-container="writers"]');
+    }
+    if (!target || form.querySelector('[data-song-error-summary]')) return false;
+    form.querySelectorAll('[data-review-guidance]').forEach(element => element.remove());
+    const creditGroup = groups.includes(token) ? form.querySelector(`[data-party-group-container="${token}"]`) : null;
+    const workChoice = form.querySelector('[data-work-select]');
+    if (creditGroup && !creditGroup.querySelector('[data-party-row]') && creditGroup.querySelector('[data-party-add]')?.disabled && workChoice) {
+      const note = document.createElement('p'); note.className = 'song-meta-notice'; note.setAttribute('data-review-guidance','');
+      note.append(document.createTextNode('These credits belong to the selected composition. Choose “Keep this work; edit its details below” to enter missing credits. Saving checks whether the composition is shared. '));
+      const review = document.createElement('button'); review.type = 'button'; review.className = 'song-meta-button';
+      review.textContent = 'Review composition choice'; review.setAttribute('data-review-composition-choice','');
+      review.addEventListener('click', () => {workChoice.focus({preventScroll:true});workChoice.scrollIntoView({block:'center'});});
+      note.append(review); creditGroup.append(note);
+    }
+    for (let ancestor = target.parentElement; ancestor && ancestor !== form; ancestor = ancestor.parentElement) {
+      if (ancestor.tagName === 'DETAILS') ancestor.open = true;
+    }
+    form.querySelectorAll('[data-review-focused]').forEach(element => element.removeAttribute('data-review-focused'));
+    (target.closest('label') || target).setAttribute('data-review-focused','');
+    if (!target.matches('input,select,textarea,button,a')) target.tabIndex = -1;
+    target.focus({preventScroll:true}); target.scrollIntoView({block:'center',behavior:'auto'});
+    return true;
+  }
+
+  function focusReviewArrival(form) {
+    const token=form.dataset.songReviewFocus;
+    if(!token)return;
+    const settled=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const active=document.activeElement;
+      if(active&&active!==document.body&&active!==document.documentElement&&active!==form)return;
+      if(!focusReview(form,token))return;
+      // The validated review token now owns this arrival. WebKit can reapply a
+      // fragment after later stylesheet changes, pulling the field out of view.
+      // Consume only this legacy form anchor; keep the URL filters and state.
+      try {
+        const destination=new URL(window.location.href);
+        if(destination.hash==='#editor'){
+          destination.hash='';window.history.replaceState(window.history.state,'',destination.href);
+        }
+      } catch (_) { /* Focus remains useful if browser history is unavailable. */ }
+      const target=document.activeElement;
+      let frames=30,cancelled=false;
+      const events=['pointerdown','keydown','touchstart','wheel'];
+      const stop=()=>{cancelled=true;events.forEach(name=>window.removeEventListener(name,stop,true));};
+      events.forEach(name=>window.addEventListener(name,stop,{capture:true,passive:true}));
+      const keepVisible=()=>{
+        if(cancelled||document.hidden||!target.isConnected||document.activeElement!==target){stop();return;}
+        let top=0,bottom=window.innerHeight;
+        for(let parent=target.parentElement;parent;parent=parent.parentElement){
+          if(!/auto|scroll|hidden|clip/.test(getComputedStyle(parent).overflowY))continue;
+          const bounds=parent.getBoundingClientRect();top=Math.max(top,bounds.top);bottom=Math.min(bottom,bounds.bottom);
+        }
+        const bounds=target.getBoundingClientRect(),middle=(bounds.top+bounds.bottom)/2;
+        if(bottom>top&&(middle<top||middle>bottom))target.scrollIntoView({block:'center',behavior:'auto'});
+        if(--frames>0)requestAnimationFrame(keepVisible);else stop();
+      };
+      requestAnimationFrame(keepVisible);
+    }));
+    // Native #editor navigation can reset focus after DOMContentLoaded. Wait
+    // for its layout. WebKit can finish its anchor scroll after the first focus;
+    // briefly correct that scroll only while the original target keeps focus.
+    // Any user input ends the correction immediately.
+    if(document.readyState==='complete')settled();else window.addEventListener('load',settled,{once:true});
+  }
+
   function prepare(form) {
     const root = form.querySelector('[data-song-metadata]');
     if (!root) return true;
@@ -405,6 +494,7 @@
     }
     const summary = form.querySelector('[data-song-error-summary]');
     if (summary) focusError(form);
+    else focusReviewArrival(form);
   }
 
   function boot() {
@@ -412,7 +502,7 @@
     const summary = document.querySelector('[data-song-error-summary]');
     if (summary) summary.focus();
   }
-  window.VP3MusicMetadataFormV1 = Object.freeze({mount, prepare, isBlocked: blocked, resetAfterSuccess, focusError});
+  window.VP3MusicMetadataFormV1 = Object.freeze({mount, prepare, isBlocked: blocked, resetAfterSuccess, focusError, focusReview});
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, {once: true});
   else boot();
 })();
