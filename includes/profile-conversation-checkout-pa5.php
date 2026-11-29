@@ -256,6 +256,14 @@ function vp3_profile_checkout_prepare_pa5(PDO $pdo,array $profile,array $ctx,int
         ];
         $reviewId=bin2hex(random_bytes(16));
         $secret=['email'=>$email,'receipt'=>profile_commerce_receipt_token_v1100()];
+        if(isset($ctx['visitor_return_grant'])){
+            require_once __DIR__.'/profile-visitor-replies-v1.php';
+            $returnAdmission=vp3_profile_visitor_replies_capture_authority_v1($pdo,$ctx,$cid);
+            if($returnAdmission!==null){
+                $secret['visitor_return']=$returnAdmission;
+                $now=intdiv($returnAdmission['admitted_at_ms'],1000);
+            }
+        }
         $promotionClick=profile_product_promotion_attribution_click_v1((int)$ctx['owner_user_id'],(int)$product['id'],null,$cid);
         if($promotionClick!==null)$secret['product_promotion_click_v1']=$promotionClick;
         $buyerSecret=agent_commerce_encrypt_v800(json_encode($secret,JSON_THROW_ON_ERROR));

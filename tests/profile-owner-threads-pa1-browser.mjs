@@ -5,13 +5,13 @@ import {createRequire} from 'node:module';
 
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const read=name=>fs.readFileSync(new URL('../'+name,import.meta.url),'utf8');
-const files={activity:read('profile-activity-chat.js'),portal:read('profile-agent-portal.js'),knowledge:read('profile-owner-knowledge-v1.js'),followthrough:read('profile-owner-followthrough-v1.js')};
-const css={activity:read('profile-activity-chat.css'),portal:read('profile-agent-portal.css'),followthrough:read('profile-owner-followthrough-v1.css')};
+const files={activity:read('profile-activity-chat.js'),portal:read('profile-agent-portal.js'),knowledge:read('profile-owner-knowledge-v1.js'),followthrough:read('profile-owner-followthrough-v1.js'),replyStatus:read('profile-owner-reply-status-v1.js')};
+const css={activity:read('profile-activity-chat.css'),portal:read('profile-agent-portal.css'),followthrough:read('profile-owner-followthrough-v1.css'),replyStatus:read('profile-owner-reply-status-v1.css')};
 const portalMarkup=`<main class="profile-agent-app"><nav>${['inbox','visitors','radar','agent','knowledge','profile','analytics'].map(tab=>`<button data-pa-tab="${tab}">${tab}</button>`).join('')}<button id="profileAgentRefresh">Refresh</button></nav><div id="profileAgentNotice"></div><div id="profileAgentServiceStatus"></div><div id="profileAgentMetrics"></div><div id="profileAgentPortal"><section data-pa-view="inbox"><div id="profileAgentAttention"></div><div id="profileAgentConversations"></div><div id="profileAgentThread" class="profile-agent-thread"></div></section><section data-pa-view="visitors"><div id="profileAgentVisitors"></div></section><section data-pa-view="radar"><div id="profileAgentRadar"></div></section><section data-pa-view="agent"><div id="profileAgentSettings"></div></section><section data-pa-view="knowledge"><div id="profileAgentKnowledge"></div></section><section data-pa-view="profile"><div id="profileAgentProfileSettings"></div></section><section data-pa-view="analytics"><div id="profileAgentAnalytics"></div></section></div></main>`;
 const server=http.createServer((req,res)=>{
   const surface=req.url.startsWith('/portal')?'portal':'activity';
   res.writeHead(200,{'Content-Type':'text/html'});
-  res.end(`<!doctype html><meta charset="utf-8"><style>${css[surface]} ${css.followthrough} [data-pa-view]{display:none}[data-pa-view].active{display:block}.profile-agent-app{display:block}.profile-agent-portal{height:auto}.profile-agent-thread{min-height:200px} nav{padding:10px}</style><div class="chat-topbar-actions"><div id="chatProfileMenu"></div><button id="chatNotificationButton">Notifications</button></div>${surface==='portal'?portalMarkup:''}<script>window.__polls=[];window.setInterval=(fn,delay)=>{window.__polls.push({fn,delay});return window.__polls.length};window.clearInterval=()=>{};window.__tick=()=>window.__polls.filter(x=>x.delay===15000).forEach(x=>x.fn());window.STONEFELLOW_AGENT_IDENTITY_V236={profileAgentEndpoint:'/api/profile-agent.php',profileAgentUrl:'/profile-agent.php',csrf:'fixture'};window.PROFILE_AGENT_PORTAL={endpoint:'/api/profile-agent.php',csrf:'fixture'};</script><script>${files.knowledge}</script><script>${files.followthrough}</script><script>${files[surface]}</script>`);
+  res.end(`<!doctype html><meta charset="utf-8"><style>${css[surface]} ${css.followthrough} ${css.replyStatus} [data-pa-view]{display:none}[data-pa-view].active{display:block}.profile-agent-app{display:block}.profile-agent-portal{height:auto}.profile-agent-thread{min-height:200px} nav{padding:10px}</style><div class="chat-topbar-actions"><div id="chatProfileMenu"></div><button id="chatNotificationButton">Notifications</button></div>${surface==='portal'?portalMarkup:''}<script>window.__polls=[];window.setInterval=(fn,delay)=>{window.__polls.push({fn,delay});return window.__polls.length};window.clearInterval=()=>{};window.__tick=()=>window.__polls.filter(x=>x.delay===15000).forEach(x=>x.fn());window.STONEFELLOW_AGENT_IDENTITY_V236={profileAgentEndpoint:'/api/profile-agent.php',profileAgentUrl:'/profile-agent.php',csrf:'fixture'};window.PROFILE_AGENT_PORTAL={endpoint:'/api/profile-agent.php',csrf:'fixture'};</script><script>${files.knowledge}</script><script>${files.followthrough}</script><script>${files.replyStatus}</script><script>${files[surface]}</script>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base=`http://127.0.0.1:${server.address().port}`;
@@ -99,7 +99,7 @@ try{
     check((await page.locator(selectors.messages).innerText()).includes('Private question from 202')&&!(await page.locator(selectors.messages).innerText()).includes('Private question from 101'),surface+' reverse read completion keeps the selected visitor');
     await f.input.fill('Reply intended for visible visitor 202');const sent=f.hold('owner_reply',202);await page.locator(selectors.form+' button[type="submit"]').click();const reply=await sent;
     check(reply.input.conversation_id===202&&reply.input.message==='Reply intended for visible visitor 202',surface+' reply uses the immutable displayed conversation');
-    await reply.release();await page.waitForFunction(selector=>document.querySelector(selector)?.textContent==='Reply sent.',selectors.notice);
+    await reply.release();await page.waitForFunction(({selector,surface})=>document.querySelector(selector)?.textContent===(surface==='portal'?'Reply saved. Notification and viewing status appear with the reply.':'Reply sent.'),{selector:selectors.notice,surface});
     check(await f.input.inputValue()==='',surface+' verified reply clears only its sent draft');
 
     // A later selection of the same ID must also invalidate the first read.
@@ -226,6 +226,30 @@ try{
     await page.getByText('Run Database Upgrade to enable response settings.',{exact:true}).waitFor();
     check(await page.locator('[name="profile_agent_response_mode"]').isDisabled(),'unavailable response storage disables its setting and explains the upgrade');
     await f.close();
+  }
+  {
+    const f=await fixture('portal'),{page}=f,thread=f.threads.get(101),saved=Date.now()-100000;
+    const evidence=(mid,changes={})=>({contract:'vp3.profile-reply-evidence.v1',message_id:mid,conversation_id:101,available:true,saved_at_ms:saved,
+      channel:'email',notification_status:'queued',queued_at_ms:saved+1000,sent_at_ms:null,failed_at_ms:null,viewed_at_ms:null,replied_at_ms:null,visitor_reply_message_id:null,...changes});
+    thread.conversation.status='owner_joined';
+    thread.messages.push({id:201,sender_type:'owner',message:'The committed reply, still queued.',reply_delivery:evidence(201),knowledge_requests:[{id:51,conversation_id:101,visitor_message_id:101,reply_message_id:201,revision:2,question_excerpt:'Private question from 101'}]},
+      {id:202,sender_type:'owner',message:'A sent notification has no viewed evidence.',reply_delivery:evidence(202,{notification_status:'sent',sent_at_ms:saved+2000})},
+      {id:203,sender_type:'owner',message:'Failed notice with a verified viewed reply.',reply_delivery:evidence(203,{notification_status:'failed',failed_at_ms:saved+2000,viewed_at_ms:saved+3000,replied_at_ms:saved+4000,visitor_reply_message_id:303})},
+      {id:204,sender_type:'owner',message:'Historical answer without tracking.'},
+      {id:205,sender_type:'owner',message:'Mismatched optional evidence.',reply_delivery:evidence(205,{conversation_id:202,notification_status:'sent',sent_at_ms:saved+2000})});
+    await f.open(101);await f.ready(101);const status=id=>page.locator('[data-reply-evidence="'+id+'"]');
+    check((await status(201).innerText()).includes('Reply saved')&&(await status(201).innerText()).includes('Notification queued'),'Inbox shows committed reply saved independently of queued notification');
+    check((await status(202).innerText()).includes('Notification sent')&&(await status(202).innerText()).includes('No viewed confirmation')&&await status(202).locator('[data-state="viewed"]').count()===0,'sent notification never implies viewed in owner Inbox');
+    check((await status(203).innerText()).includes('Notification failed')&&(await status(203).innerText()).includes('Viewed')&&(await status(203).innerText()).includes('Visitor replied'),'failure, exact viewing and later visitor reply remain independent evidence');
+    for(const mid of [204,205])check((await status(mid).innerText()).includes('Viewing status unavailable')&&!(await status(mid).innerText()).includes('No viewed confirmation'),'missing or foreign reply evidence stays unavailable for message '+mid);
+    await f.input.fill('Keep my owner reply draft');await f.input.evaluate(node=>{node.focus();node.setSelectionRange(2,5);window.__replyEvidenceInput=node;});
+    await page.locator('[data-profile-knowledge-message="201"]').evaluate(node=>window.__replyKnowledgeNode=node);
+    thread.messages.find(row=>row.id===201).reply_delivery=evidence(201,{notification_status:'sent',sent_at_ms:saved+2000,viewed_at_ms:saved+3000});
+    await page.evaluate(()=>window.__tick());await status(201).locator('[data-state="viewed"]').waitFor();
+    check(await f.input.evaluate(node=>node===window.__replyEvidenceInput&&node.value==='Keep my owner reply draft'&&document.activeElement===node&&node.selectionStart===2),'delivery-only refresh preserves the exact owner composer and draft selection');
+    check(await page.locator('[data-profile-knowledge-message="201"]').evaluate(node=>node===window.__replyKnowledgeNode)&&await page.locator('[data-profile-knowledge-open]:visible').count()===1,'delivery-only refresh preserves one existing Knowledge review action');
+    await page.setViewportSize({width:390,height:844});check(await status(203).evaluate(node=>node.scrollWidth<=node.clientWidth+1),'long reply evidence wraps within the mobile Inbox');
+    check(!f.calls.some(call=>['owner_reply','owner_knowledge_save','conversation_status'].includes(call.action)),'viewing delivery facts never sends a reply or changes a conversation');await f.close();
   }
   console.log(`PROFILE_OWNER_THREADS_PA1_BROWSER=${checks} assertions PASS`);
 }finally{

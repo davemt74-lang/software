@@ -34,6 +34,8 @@ require_once __DIR__ . '/includes/profile-agent-knowledge-v1.php';
 require_once __DIR__ . '/includes/profile-browser-phone-schema-v1.php';
 require_once __DIR__ . '/includes/profile-browser-voice-schema-v1.php';
 require_once __DIR__ . '/includes/profile-response-followthrough-v1.php';
+require_once __DIR__ . '/includes/profile-visitor-replies-v1.php';
+require_once __DIR__ . '/includes/profile-visitor-replies-crm-v1.php';
 require_once __DIR__.'/includes/social-feed-v1.php';
 require_once __DIR__ . '/includes/cognitive-memory-v570.php';
 require_once __DIR__ . '/includes/homeserver-account-pairing-v1210.php';
@@ -345,6 +347,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_profile_browser_phone_ready_v1($schemaConnection)
         && vp3_profile_browser_voice_ready_v1($schemaConnection)
         && vp3_profile_response_followthrough_ready_v1($schemaConnection)
+        && vp3_profile_visitor_replies_ready_v1($schemaConnection)
+        && vp3_profile_visitor_replies_crm_ready_v1($schemaConnection)
         && vp3_agent_phone_shell_ready_v1($schemaConnection)
         && vp3_managed_control_ready_v1($schemaConnection)
         && vp3_managed_recording_ready_v1($schemaConnection)
@@ -620,6 +624,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_profile_browser_phone_install_v1($pdo);
             vp3_profile_browser_voice_install_v1($pdo);
             vp3_profile_response_followthrough_install_v1($pdo);
+            vp3_profile_visitor_replies_install_v1($pdo);
             vp3_profile_event_clock_install_v1($pdo);
             vp3_profile_handoff_ensure_schema_pa3($pdo);
             vp3_profile_image_edit_install_v1($pdo);
@@ -647,6 +652,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_participant_updates_schema_v1($pdo);
             crm_v180_ensure_schema();
             campaigns_rewards_platform_ensure_schema_v100($pdo);
+            vp3_profile_visitor_replies_crm_install_v1($pdo);
             vp3_phone_caller_contacts_ensure_schema_v1($pdo);
             campaigns_rewards_ensure_schema_v100($pdo);
             campaigns_rewards_journey_release_ensure_schema_v123($pdo);

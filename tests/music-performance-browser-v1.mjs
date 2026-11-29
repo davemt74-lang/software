@@ -67,6 +67,51 @@ async function boundedDiagnostic(stage,operation,timeout=30000){
     })]);
   }finally{clearTimeout(timer);}
 }
+// Capture this object before navigation. Public JSHandle.evaluate uses its
+// retained execution context instead of resolving the frame's pending context.
+function createRetainedPerformanceProbe(expectedDocumentId,completedCycle){
+  const capturedDocument=document,observer=window.__vp3PerformanceNative,lifecycle=window.__vp3AttentionLifecycle;
+  function current(){
+    if(!observer||!lifecycle||typeof lifecycle.tick!=='function'||document!==capturedDocument
+      ||window.__vp3PerformanceNative!==observer||window.__vp3AttentionLifecycle!==lifecycle
+      ||observer.documentId!==expectedDocumentId||document.hidden
+      ||observer.snapshot().records.some(row=>row.document_id===expectedDocumentId&&row.kind==='pagehide'))
+      throw new Error('The retained Performance probe document is no longer current');
+    return observer;
+  }
+  function waitFor(predicate){
+    const deadline=Date.now()+30000;
+    return new Promise((resolve,reject)=>{
+      const poll=()=>{try{
+        current();const value=predicate();
+        if(value){resolve(value);return;}
+        if(Date.now()>=deadline)throw new Error('The retained Performance probe condition timed out');
+        setTimeout(poll,100);
+      }catch(error){reject(error);}};
+      poll();
+    });
+  }
+  current();
+  return {
+    nativeFactsAndTick(){
+      current();const before=lifecycle.reads;
+      const native={api:Boolean(window.navigation),navigations:lifecycle.navigations,navigationType:lifecycle.navigationType||null,
+        trusted:lifecycle.trusted===true,sameDocument:lifecycle.sameDocument??null,hasSignal:lifecycle.hasSignal===true,hidden:document.hidden};
+      // Match native interval invocation; do not handle or await its promise.
+      void lifecycle.tick();return {...native,reads:lifecycle.reads-before};
+    },
+    fulfilledCycle(after){return waitFor(()=>completedCycle(after));},
+    stopNavigation(id){current();window.stop();current();return observer.record('marker',{name:'stop-complete',window_id:id});},
+    postStopTick(){current();void lifecycle.tick();},
+    postStopGET200(after){return waitFor(()=>{
+      const rows=observer.snapshot().records;
+      return rows.some(start=>start.kind==='fetch-start'&&start.sequence>after&&start.document_id===observer.documentId
+        &&start.method==='GET'&&start.action==='attention'&&rows.some(end=>end.kind==='fetch-resolved'&&end.id===start.id&&end.document_id===start.document_id&&end.status===200));
+    });},
+    sameDocument(id){current();return observer.documentId===id&&!document.hidden;},
+    closeWindow(id){current();return {close_sequence:observer.record('marker',{name:'reload-window-close',window_id:id}),journal:observer.snapshot()};}
+  };
+}
 function writeFailureDiagnostic(error){
   try{
     writeFileSync(join(artifacts,'failure.json'),JSON.stringify({browser:browserName,checks,screenshots,error:diagnosticError(error),
@@ -311,7 +356,7 @@ try{
   // original history page.reload remains below.
   async function heldReloadProbe(mode){
     const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
-    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null;
+    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null,retained=null;
     const stage=name=>recordDiagnostic('original-chat','navigation-stage',{mode,window_id:reloadWindow?.id||null,stage:name});
     const bounded=(name,operation,timeout=30000)=>{stage(name);return boundedDiagnostic(mode+': '+name,operation,timeout);};
     const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
@@ -322,6 +367,10 @@ try{
     try{
       await bounded('install-document-route',()=>page.route(heldDocument,holdDocument));
       reloadWindow=await bounded('open-reload-window',()=>openReloadWindow(page,mode));
+      // The predicate source is the same imported helper used by the pure
+      // guards; only its execution context is captured before the reload.
+      const captureProbe=new Function('documentId',`return (${createRetainedPerformanceProbe})(documentId,${completedPerformanceAttentionCycle});`);
+      retained=await bounded('capture-outgoing-context',()=>page.evaluateHandle(captureProbe,reloadWindow.document_id));
       if(mode==='protocol-control')controlWindowId=reloadWindow.id;
       const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&request.frame()===page.mainFrame()&&heldDocument(new URL(request.url())),{timeout:30000});
       stage('start-navigation');
@@ -330,22 +379,12 @@ try{
       await bounded('await-document-request',()=>requestedDocument);
       // Read native facts immediately. Waiting for an event that the protocol
       // does not dispatch would turn the observation into a30-second timeout.
-      const held=await bounded('native-facts-and-tick',()=>page.evaluate(()=>{
-        const lifecycle=window.__vp3AttentionLifecycle,before=lifecycle.reads;
-        const native={api:Boolean(window.navigation),navigations:lifecycle.navigations,navigationType:lifecycle.navigationType||null,
-          trusted:lifecycle.trusted===true,sameDocument:lifecycle.sameDocument??null,hasSignal:lifecycle.hasSignal===true,hidden:document.hidden};
-        // Invoke exactly like the native interval. Do not await network inside
-        // evaluate or attach a catch that could suppress a native rejection.
-        void lifecycle.tick();return {...native,reads:lifecycle.reads-before};
-      }));
+      const held=await bounded('native-facts-and-tick',()=>retained.evaluate(probe=>probe.nativeFactsAndTick()));
       recordDiagnostic('original-chat','navigation-held',{mode,window_id:reloadWindow.id,pending:held});
       // A coincident native interval may own attentionRun, making the forced
       // callback a correct no-op. Observe a fulfilled real cycle with a read;
       // the existing timer keeps its native schedule while this condition waits.
-      const fulfilledCycle=await bounded('await-fulfilled-cycle',async()=>{
-        const cycle=await page.waitForFunction(completedPerformanceAttentionCycle,reloadWindow.open_sequence,{polling:100,timeout:30000});
-        const value=await cycle.jsonValue();await cycle.dispose();return value;
-      });
+      const fulfilledCycle=await bounded('await-fulfilled-cycle',()=>retained.evaluate((probe,after)=>probe.fulfilledCycle(after),reloadWindow.open_sequence));
       stage('fulfilled-cycle-observed');
       if(mode==='script-control')ok(held.api&&held.navigations===1&&held.navigationType==='reload'&&held.trusted
         &&held.sameDocument===false&&held.hasSignal&&!held.hidden&&fulfilledCycle.read_ids.length>0,
@@ -355,15 +394,11 @@ try{
       // Stop ends driver-diagnostic eligibility immediately. A later error may
       // not borrow a rejected read from the already-stopped navigation.
       observedPages.get(page).activeWindow=null;
-      const stopSequence=await bounded('stop-navigation',()=>page.evaluate(id=>{window.stop();return window.__vp3PerformanceNative.record('marker',{name:'stop-complete',window_id:id});},reloadWindow.id));
+      const stopSequence=await bounded('stop-navigation',()=>retained.evaluate((probe,id)=>probe.stopNavigation(id),reloadWindow.id));
       reloadWindow.stop_sequence=stopSequence;
-      await bounded('post-stop-tick',()=>page.evaluate(()=>{void window.__vp3AttentionLifecycle.tick();}));
-      await bounded('await-post-stop-GET200',()=>page.waitForFunction(after=>{
-        const rows=window.__vp3PerformanceNative.snapshot().records;
-        return rows.some(start=>start.kind==='fetch-start'&&start.sequence>after&&start.document_id===window.__vp3PerformanceNative.documentId
-          &&start.method==='GET'&&start.action==='attention'&&rows.some(end=>end.kind==='fetch-resolved'&&end.id===start.id&&end.document_id===start.document_id&&end.status===200));
-      },stopSequence,{timeout:30000}));
-      equal(await bounded('verify-surviving-document',()=>page.evaluate(id=>window.__vp3PerformanceNative.documentId===id&&!document.hidden,reloadWindow.document_id)),true,
+      await bounded('post-stop-tick',()=>retained.evaluate(probe=>probe.postStopTick()));
+      await bounded('await-post-stop-GET200',()=>retained.evaluate((probe,after)=>probe.postStopGET200(after),stopSequence));
+      equal(await bounded('verify-surviving-document',()=>retained.evaluate((probe,id)=>probe.sameDocument(id),reloadWindow.document_id)),true,
         'Stopping '+mode+' proves a new real attention GET200 in the surviving document');
       recordDiagnostic('original-chat','navigation-regression',{mode,window_id:reloadWindow.id,pending:held,fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence,canceled:true});
     }catch(error){heldNavigationError=error;recordDiagnostic('original-chat','navigation-probe-failed',{mode,error:diagnosticError(error)});}
@@ -377,7 +412,13 @@ try{
       if(documentHandled)try{const error=await cleanup('join-document-handler',()=>documentHandled);if(error)cleanupErrors.push(error);}catch(error){cleanupErrors.push(error);}
       try{await cleanup('remove-document-route',()=>page.unroute(heldDocument,holdDocument));}catch(error){cleanupErrors.push(error);}
       if(navigation)try{const outcome=await cleanup('join-navigation-task',()=>navigation);recordDiagnostic('original-chat','navigation-task',{mode,...outcome});}catch(error){cleanupErrors.push(error);}
-      if(reloadWindow)try{await cleanup('close-reload-window',()=>closeReloadWindow(page,reloadWindow));}catch(error){cleanupErrors.push(error);}
+      if(reloadWindow&&retained)try{await cleanup('close-reload-window',async()=>{
+        const closed=await retained.evaluate((probe,id)=>probe.closeWindow(id),reloadWindow.id);
+        reloadWindow.close_sequence=closed.close_sequence;nativeJournals[reloadWindow.label]=closed.journal;
+        const observed=observedPages.get(page);closed.journal.frame_free=!observed.childAttached&&page.frames().length===1;
+        observed.activeWindow=null;
+      });}catch(error){cleanupErrors.push(error);}
+      if(retained)try{await cleanup('dispose-outgoing-context',()=>retained.dispose());}catch(error){cleanupErrors.push(error);}
       for(const error of cleanupErrors)recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(error)});
       heldNavigationError??=cleanupErrors[0]||null;
     }

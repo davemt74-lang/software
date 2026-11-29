@@ -126,7 +126,7 @@
         ||!['user_responses','knowledge_gap','service_unavailable','quota_exhausted'].includes(request.reason)))))return null;
     if(value.response_followthrough!==undefined&&window.VP3ProfileOwnerFollowthroughV1&&!window.VP3ProfileOwnerFollowthroughV1.validEnvelope(value.response_followthrough,value.conversation_id))return null;
     if(imageUses(value.image_uses,value.conversation_id)===null)return null;
-    return {...value,...(chat?{chat:{...chat}}:{}),execution_paused:value.execution_paused===true,dispatch_execution_paused:value.dispatch_execution_paused===true,history:value.history.map(row=>({id:row.id,sender_type:row.sender_type,message:row.message,created_at:row.created_at,attachment:row.attachment,...(row.sender_type==='owner'?{knowledge_requests:knowledgeRequests(row,value.conversation_id)}:{})}))};
+    return {...value,...(chat?{chat:{...chat}}:{}),execution_paused:value.execution_paused===true,dispatch_execution_paused:value.dispatch_execution_paused===true,history:value.history.map(row=>({id:row.id,sender_type:row.sender_type,message:row.message,created_at:row.created_at,attachment:row.attachment,...(row.sender_type==='owner'?{knowledge_requests:knowledgeRequests(row,value.conversation_id),...(row.reply_delivery===undefined?{}:{reply_delivery:window.VP3ProfileOwnerReplyStatusV1?.normalize(row.reply_delivery,value.conversation_id,row.id)||null})}:{})}))};
   }
   function updatePresence(){
     if(!availabilityField||!availabilityNode||!presenceText)return;
@@ -221,7 +221,7 @@
     else{
       const liveOutcome=({declined:'Live chat was declined.',expired:'The live chat request expired.',unavailable:'Live chat is unavailable.',ended:'Live chat has ended.'})[chat?.live_status];
       const outcome=chat?.mode==='auto'&&record.data.responder==='owner'?'':liveOutcome||(chat?.mode==='agent'&&record.data.response?.mode!=='user_responses'?'The visitor chose Agent chat.':'');
-      const replied=record.data.responder==='owner'?'Your reply was sent.':record.data.responder==='agent'?(liveOutcome?'Your Profile Agent handles new messages.':'Your Profile Agent replied.'):'A reply was sent.';
+      const replied=record.data.responder==='owner'?'Your reply was saved.':record.data.responder==='agent'?(liveOutcome?'Your Profile Agent handles new messages.':'Your Profile Agent replied.'):'A reply was saved.';
       const base=record.data.execution_paused||record.data.dispatch_execution_paused
         ?'Profile Agent is paused.'+(record.buttons.reply.disabled?'':' You can reply to this visitor.')
         :({awaiting_delivery:'Waiting for visible delivery.',awaiting_owner:'You can reply, or let your Profile Agent answer.',owner_requested:'Awaiting your response.',owner_claimed:'You are handling this visitor.',agent_ready:'Your Profile Agent is preparing a reply.',agent_running:'Your Profile Agent is replying.',replied,blocked:'This visitor request needs attention.',cancelled:'This visitor request is closed.'})[record.data.state];
@@ -329,6 +329,10 @@
     record.history.replaceChildren(...nodes);
     for(const row of record.data.history){
       const entry=record.historyItems.get(row.id);
+      if(row.sender_type==='owner'&&window.VP3ProfileOwnerReplyStatusV1){
+        if(!entry.replyStatus){entry.replyStatus=node('div');entry.node.append(entry.replyStatus);}
+        window.VP3ProfileOwnerReplyStatusV1.render(entry.replyStatus,row.reply_delivery,record.data.conversation_id,row.id);
+      }
       if(row.sender_type==='owner'&&!entry.knowledge&&window.VP3ProfileOwnerKnowledgeV1){
         const host=node('div');host.dataset.profileKnowledgeMessage=String(row.id);entry.node.append(host);
         entry.knowledge=window.VP3ProfileOwnerKnowledgeV1.attach(host,{endpoint:cfg.ownerEndpoint,csrf:cfg.csrf,sources:()=>{
@@ -510,7 +514,7 @@
       if(result.turn_id!==payload.turn_id||result.conversation_id!==payload.conversation_id||result.request_id!==payload.request_id||!data||data.turn_id!==payload.turn_id||data.conversation_id!==payload.conversation_id||data.revision<payload.revision)throw new Error('Action identity was not confirmed.');
       if(operation==='reply'&&String(record.input.value||'').trim()===message)record.input.value='';
       record.attempt=null;
-      record.notice.textContent=operation==='claim'&&data.chat?.live_status==='accepted'&&data.chat.live_text_available?'Live chat accepted. Your replies go directly to this visitor.':operation==='delegate'&&data.chat?.live_status==='declined'?'Live chat declined. Your Profile Agent will handle this visitor.':operation==='delegate'&&data.chat?.live_status==='ended'?'Live chat ended. Your Profile Agent will handle this visitor.':({claim:'You picked up this visitor.',reply:'Reply sent to this visitor.',delegate:'Your Profile Agent will handle this visitor.',resolve:'Visitor conversation resolved.'})[operation];
+      record.notice.textContent=operation==='claim'&&data.chat?.live_status==='accepted'&&data.chat.live_text_available?'Live chat accepted. Your replies go directly to this visitor.':operation==='delegate'&&data.chat?.live_status==='declined'?'Live chat declined. Your Profile Agent will handle this visitor.':operation==='delegate'&&data.chat?.live_status==='ended'?'Live chat ended. Your Profile Agent will handle this visitor.':({claim:'You picked up this visitor.',reply:'Reply saved. Notification and viewing status appear with the reply.',delegate:'Your Profile Agent will handle this visitor.',resolve:'Visitor conversation resolved.'})[operation];
       applyProjection(data,record.binding,record.element);saveDraft(record);
     }catch(error){
       if(same(snapshot)&&record.node.isConnected&&record.attempt===attempt){

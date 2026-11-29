@@ -74,9 +74,9 @@ function vp3_profile_image_analytics_rank_v1(array $rows,string $id): array
 }
 
 /** The request fingerprint is bound into the exact native accepted turn. */
-function vp3_profile_image_analytics_admission_v1(array $row,array $turn,array $history,int $owner,?array $catalog): bool
+function vp3_profile_image_analytics_admission_v1(array $row,array $turn,array $history,int $owner,?array $catalog,?PDO $pdo=null): bool
 {
-    if(!$catalog||!vp3_profile_analytics_turn_valid_v1($turn,$history,$owner)||!preg_match('/\A[a-f0-9]{32}\z/D',(string)$row['request_id'])
+    if(!$catalog||!vp3_profile_analytics_turn_valid_v1($turn,$history,$owner,$pdo)||!preg_match('/\A[a-f0-9]{32}\z/D',(string)$row['request_id'])
         ||!preg_match('/\A[a-f0-9]{64}\z/D',(string)$row['request_hash'])||!preg_match('/\A[a-f0-9]{64}\z/D',(string)$row['input_sha256']))return false;
     foreach(['owner_user_id','profile_agent_id','conversation_id','profile_session_id','visitor_user_id','visitor_message_id','conversation_epoch'] as $field)
         if((int)$row[$field]!== (int)$turn[$field])return false;
@@ -136,10 +136,10 @@ function vp3_profile_image_analytics_v1(PDO $pdo,int $owner,array $window,array 
         }
         return count($found)===1?$found[0]:null;
     };
-    $proofs=[];$prove=function(int $index)use(&$prove,&$proofs,$rows,$duplicate,$turnMap,$history,$owner,$resultRows,$replyProof):?array{
+    $proofs=[];$prove=function(int $index)use(&$prove,&$proofs,$rows,$duplicate,$turnMap,$history,$owner,$resultRows,$replyProof,$pdo):?array{
         if(array_key_exists($index,$proofs))return $proofs[$index];$proofs[$index]=null;
         $row=$rows[$index];$turn=$turnMap[(int)$row['turn_id']]??null;$catalog=vp3_profile_image_analytics_catalog_v1($row['catalog_json'],$owner);
-        if(isset($duplicate[$index])||!$turn||!vp3_profile_image_analytics_admission_v1($row,$turn,$history,$owner,$catalog))return null;
+        if(isset($duplicate[$index])||!$turn||!vp3_profile_image_analytics_admission_v1($row,$turn,$history,$owner,$catalog,$pdo))return null;
         $base=(int)$row['base_message_id'];$root=(int)$row['root_message_id'];
         if($base===0){if($root!==(int)$row['visitor_message_id'])return null;}
         else{

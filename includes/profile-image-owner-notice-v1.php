@@ -48,7 +48,7 @@ function vp3_profile_image_owner_notice_proof_v1(PDO $pdo,int $owner,string $req
     $q=$pdo->prepare('SELECT id,conversation_id,sender_type,sender_user_id,message,context_json,created_at FROM profile_agent_messages WHERE conversation_id=? AND id IN (?,?) ORDER BY id');$q->execute([$cid,(int)$row['visitor_message_id'],(int)$row['result_message_id']]);$messages=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $message)$messages[(int)$message['id']]=$message;
     $history=['conversations'=>[$cid=>$conversation],'valid'=>[$cid=>$binding],'sessions'=>[(int)$session['id']=>$session],'messages'=>$messages];
     $catalog=vp3_profile_image_analytics_catalog_v1($row['catalog_json'],$owner);
-    if(!vp3_profile_image_analytics_admission_v1($row,$turn,$history,$owner,$catalog))return null;
+    if(!vp3_profile_image_analytics_admission_v1($row,$turn,$history,$owner,$catalog,$pdo))return null;
     $message=$messages[(int)$row['result_message_id']]??null;$context=$message?vp3_profile_analytics_json_v1($message['context_json']):null;
     if(!$message||($context['answer_mode']??null)!=='profile_image_edit'||($context['profile_image_request']??null)!==$request
         ||($context['profile_image_ready']??null)!==true||($context['visitor_message_id']??null)!==(int)$row['visitor_message_id'])return null;

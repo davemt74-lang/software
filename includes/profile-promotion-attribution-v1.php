@@ -177,34 +177,47 @@ function profile_promotion_attribution_record_click_v1(PDO $pdo, int $owner, str
         elseif ($publication['promotion_id'] !== $promotion['id'] || (int)$publication['product_id'] !== (int)$promotion['product_id']) return false;
         if(!$publication)return false;
         $nativeColumn=vp3_profile_promotion_native_click_ready_v1($pdo);
+        $find = $pdo->prepare('SELECT publication_id,placement,created_at'.($nativeColumn?',native_context_json_v1':'').' FROM agent_promotion_clicks_v1 WHERE click_id=?'.agent_commerce_lock_pa2($pdo));
+        $find->execute([$clickId]);
+        $existing = $find->fetch(PDO::FETCH_ASSOC);
+        if($existing&&($existing['publication_id']!==$publicationId||$existing['placement']!==$placement))return false;
+        $stored=null;
+        if($existing&&($existing['native_context_json_v1']??null)!==null){
+            $stored=vp3_profile_promotion_native_click_decode_v1($existing['native_context_json_v1'],$existing+['click_id'=>$clickId],$publication);
+            if($stored===null)return false;
+        }
+        $createdAt=$existing['created_at']??agent_commerce_time_pa2();
         $proof=null;
         if($native){
             $conversation=vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$publicConversationId,true);
+            $returnAdmission=$stored['visitor_return']??null;
+            if(!$existing&&isset($ctx['visitor_return_grant'])){
+                require_once __DIR__.'/profile-visitor-replies-v1.php';
+                $returnAdmission=vp3_profile_visitor_replies_capture_authority_v1($pdo,$ctx,$publicConversationId);
+                if($returnAdmission===null)return false;
+                // Persist one exact admission clock; retries retain this marker
+                // and the first click time instead of capturing a new grant.
+                $createdAt=gmdate('Y-m-d H:i:s',intdiv($returnAdmission['admitted_at_ms'],1000));
+            }
             $proof=profile_promotion_native_context_snapshot_v1(['click_id'=>$clickId,'publication_id'=>$publicationId,'placement'=>$placement],
                 $publication,$conversation,$ctx['conversation_authority']+['profile_agent_id'=>(int)$ctx['agent_id'],
-                    'profile_session_id'=>(int)$ctx['session_id']],$ctx['session'],(string)($ctx['accepted_visitor_auth_revision']??''));
+                    'profile_session_id'=>(int)$ctx['session_id']],$ctx['session'],(string)($ctx['accepted_visitor_auth_revision']??''),$returnAdmission);
             if($proof===null||(!$fullContext&&$proof!=$nativeContext))return false;
         }
         $encoded=$proof===null?null:json_encode($proof,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         if($proof!==null&&!vp3_profile_promotion_native_click_proof_v1($pdo,
-            ['click_id'=>$clickId,'publication_id'=>$publicationId,'placement'=>$placement,'native_context_json_v1'=>$encoded],$publication,true))return false;
+            ['click_id'=>$clickId,'publication_id'=>$publicationId,'placement'=>$placement,'created_at'=>$createdAt,'native_context_json_v1'=>$encoded],$publication,true))return false;
         $finish=static function(bool $accepted)use($pdo,$ctx,$publicConversationId):bool{
             if($accepted&&$ctx!==null)vp3_profile_promotion_admission_current_v1($pdo,$ctx,$publicConversationId);
             return $accepted;
         };
 
-        $find = $pdo->prepare('SELECT publication_id,placement'.($nativeColumn?',native_context_json_v1':'').' FROM agent_promotion_clicks_v1 WHERE click_id=?'.agent_commerce_lock_pa2($pdo));
-        $find->execute([$clickId]);
-        $existing = $find->fetch(PDO::FETCH_ASSOC);
         if ($existing){
-            if($existing['publication_id']!==$publicationId||$existing['placement']!==$placement)return false;
             // Never retrofit a native association onto a legacy accepted click.
             if(($existing['native_context_json_v1']??null)===null)return $finish(true);
-            $stored=vp3_profile_promotion_native_click_decode_v1($existing['native_context_json_v1'],
-                $existing+['click_id'=>$clickId],$publication);
             return $finish($stored!==null&&$proof!==null&&$stored==$proof);
         }
-        $values=[$clickId,$publicationId,$placement,agent_commerce_time_pa2()];
+        $values=[$clickId,$publicationId,$placement,$createdAt];
         if($nativeColumn)$values[]=$encoded;
         $pdo->prepare('INSERT INTO agent_promotion_clicks_v1 (click_id,publication_id,placement,created_at'.($nativeColumn?',native_context_json_v1':'').') VALUES (?,?,?,?'.($nativeColumn?',?':'').')')
             ->execute($values);

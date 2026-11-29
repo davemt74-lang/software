@@ -201,8 +201,17 @@ function vp3_profile_handoff_admit_pa3(PDO $pdo,array $ctx,array $conversation,i
     if(!$message||(int)$conversation['profile_agent_id']!==(int)$ctx['agent_id']||(int)$conversation['profile_session_id']!==(int)$ctx['session_id'])vp3_profile_handoff_error_pa3('HANDOFF_UNAVAILABLE',403);
     if($existing=vp3_profile_handoff_retry_pa3($pdo,$ctx,$clientRequestId,(string)$message['message'],$chatMode,$continueLive))return $existing;
     if(!$acceptedSnapshot&&function_exists('vp3_profile_agent_accepted_snapshot_pa3'))$acceptedSnapshot=vp3_profile_agent_accepted_snapshot_pa3($ctx);
+    // Freeze return-browser provenance with this canonical admission. It is
+    // historical evidence, never a replacement for live execution authority.
+    unset($acceptedSnapshot['visitor_return']);
+    $returnAdmission=null;
+    if(isset($ctx['visitor_return_grant'])){
+        if(!function_exists('vp3_profile_visitor_replies_capture_authority_v1'))vp3_profile_handoff_error_pa3('HANDOFF_UNAVAILABLE',403);
+        $returnAdmission=vp3_profile_visitor_replies_capture_authority_v1($pdo,$ctx,$cid);
+        if($returnAdmission!==null)$acceptedSnapshot['visitor_return']=$returnAdmission;
+    }
     $accepted=json_encode($acceptedSnapshot,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);if(!$acceptedSnapshot||strlen($accepted)>16384)vp3_profile_handoff_error_pa3('HANDOFF_INVALID',422);
-    $now=vp3_profile_handoff_now_pa3();$thread=vp3_profile_handoff_thread_pa3($pdo,$uid,$cid,true);
+    $now=$returnAdmission['admitted_at_ms']??vp3_profile_handoff_now_pa3();$thread=vp3_profile_handoff_thread_pa3($pdo,$uid,$cid,true);
     $continuationActive=$continueLive&&$thread&&$thread['requested_mode']==='live'&&in_array($thread['mode'],['pending','owner'],true)&&in_array($thread['live_status'],['waiting','accepted'],true);
     $staleContinuation=$continueLive&&!$continuationActive;
     $mediaActive=vp3_profile_handoff_call_active_pa3d($pdo,$uid,$cid,true);
@@ -359,6 +368,8 @@ function vp3_profile_handoff_owner_card_pa3(PDO $pdo,array $turn,int $chatCid=0,
     }
     require_once __DIR__.'/profile-agent-knowledge-v1.php';
     $out['history']=vp3_profile_knowledge_messages_v1($pdo,$owner,$cid,$out['history']);
+    require_once __DIR__.'/profile-visitor-replies-v1.php';
+    $out['history']=vp3_profile_visitor_replies_owner_messages_v1($pdo,$owner,$cid,$out['history']);
     return $out;
 }
 function vp3_profile_handoff_owner_list_pa3(PDO $pdo,array $user,array $input=[]): array

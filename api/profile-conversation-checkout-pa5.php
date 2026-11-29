@@ -24,7 +24,7 @@ function profile_checkout_session_pa5(PDO $pdo, array $profile, array $input): a
         ||empty($_SESSION['profile_chat_tokens'][(string)$owner])||!profile_chat_token_valid($owner,$token)){
         throw new VP3ProfileAgentPublicException('PROFILE_SESSION_EXPIRED','Profile session expired. Refresh and try again.',419);
     }
-    $context=vp3_profile_agent_public_context_v110($pdo,$profile,current_user(),true);
+    $context=vp3_profile_agent_public_context_v110($pdo,$profile,current_user(),true,max(0,(int)($input['conversation_id']??0)));
     $namespace=$input['conversation_namespace']??null;
     $expected=hash('sha256','profile-widget-v1|'.$context['conversation_authority']['credential_hash']);
     if(!is_string($namespace)||!preg_match('/^[a-f0-9]{64}$/D',$namespace)||!hash_equals($expected,$namespace)){
