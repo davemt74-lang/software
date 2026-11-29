@@ -73,8 +73,34 @@ try{
   await call(422,{...automated,action:'save_image_permissions',expected_permission:auto.revision_token,
     settings:{...settings,automatic_triggers:['event'],timer_interval_seconds:61}});
   await call(404,{...event,agent_id:7,conversation_id:11});
+  // Reference edits use the same secure controller, with no live provider work in HTTP tests.
+  const refApp={canvas_id:fixture.reference_app.canvas.id};
+  const refPolicy=(await call(200,refApp)).image_generation;
+  const edited={...generate,...refApp,action:'image_edit',expected_permission:refPolicy.revision_token,
+    request_id:randomUUID(),options:{prompt:'Keep this cactus; use a white pot',source:fixture.reference.id}};
+  await call(403,edited);
+  const editGrant=(await call(200,{...refApp,action:'save_image_permissions',expected_permission:refPolicy.revision_token,
+    settings:{...settings,edit_enabled:true,daily_limit:4}})).image_generation;
+  edited.expected_permission=editGrant.revision_token;
+  await call(419,{...edited,csrf_token:'wrong'});
+  await call(401,edited,{'X-Fixture-Anonymous':'1'});
+  await call(403,edited,{'X-Fixture-User':'2'});
+  for(const source of [23,'https://example.test/source.png','data:image/png;base64,AA==',null])
+    await call(422,{...edited,options:{...edited.options,source}});
+  await call(404,{...edited,options:{...edited.options,source:job.id}});
+  await call(409,edited); // The independent automatic fixture still owns the canonical active slot.
+  await call(200,{...automated,action:'save_image_permissions',expected_permission:auto.revision_token,settings:{...settings,enabled:false}});
+  const variant=(await call(200,edited)).image_job;
+  assert.equal(variant.operation,'edit');assert.equal(variant.source_id,fixture.reference.id);
+  assert.equal((await call(200,edited)).image_job.id,variant.id);
+  await call(409,{...edited,options:{...edited.options,prompt:'A different variant'}});
+  const previous=(await call(200,{...refApp,action:'image_list',expected_permission:editGrant.revision_token,before:variant.id})).image_jobs;
+  assert.deepEqual(previous.map(row=>row.id),[fixture.reference.id]);
+  await call(422,{...refApp,action:'image_list',expected_permission:editGrant.revision_token,before:23});
+  await call(404,{...refApp,action:'image_list',expected_permission:editGrant.revision_token,before:job.id});
+  assert.doesNotMatch(JSON.stringify(variant),/asset_id|image_url|reference_json|user-media/);
   assert.doesNotMatch(JSON.stringify(job),/api_key|asset_url|config_json|prompt|provider_route|lease_token/);
   assert.doesNotMatch(logs,/PHP (?:Fatal error|Warning|Parse error)/);
-  console.log('Canvas images HTTP passed: actual controller, default-off/manual/automatic grants, nested trigger/key validation, canonical event recovery, exact version/token, CSRF, owner/Agent/Chat isolation, cap429 and private status.');
+  console.log('Canvas images HTTP passed: exact manual/automatic/reference-edit grants, source and history isolation, nested input validation, canonical recovery, CSRF, owner/Agent/Chat scope and rolling caps.');
 }catch(error){console.error(logs.slice(-4000));throw error;}
 finally{server?.kill('SIGTERM');if(server&&server.exitCode===null)await new Promise(resolve=>server.once('exit',resolve));await fs.rm(root,{recursive:true,force:true});}

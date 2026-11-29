@@ -126,6 +126,10 @@
       && typeof value.key === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(value.key);
     let imagesReady = false;
     const imageId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+    const imageEditing = imageMode === 'sample' || imageMode === 'live' && images?.edit_enabled === true;
+    const imageReference = imageEditing && /^attached:[a-f0-9]{64}$/.test(images?.reference?.id || '') && typeof images.reference.title === 'string'
+      ? Object.freeze({id:images.reference.id,title:images.reference.title.slice(0,190)})
+      : imageMode === 'sample' ? Object.freeze({id:'attached:'+'0'.repeat(64),title:'Preview reference photo'}) : null;
     // A local fixture is only rendered by the trusted host. App code never receives pixels.
     const samplePixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAYAAADl5PURAAAFXElEQVR4nO3UQY5cRRBF0d6Tl8KEiSWWwQpYFgtiYCQ2YGRDicZuml9V/+eLyDiDM08p492X3/74/TPARC/pBwCkCCAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAAJjCSAwlgACYwkgMJYAAmMJIDCWAMIGPv368W7pN1cggNDYI+ETwn8IIDR0RviEUAChnSviNzWCAghNXBm+qSEUQGhgZfwmRVAAobhE/KZEUAChOAG8jgBCYcn4TYigAEJR6fBNiKAAQlHp6AkgEJEO3oQI/vjLzwIIFaVjt3MAv4TvRgChmHTodo3g6/AJIBSVjtxuAXwrfAIIRaUjt0sA3wufAEJR6ch1D+CR8AkgFJWOXNcA3hM+AYSi0pHrFsBHwieAUFQ6cl0C+Ez4BBCKSkeuegDPCJ8AQlHpyFUN4JnhE0AoKh25agG8InwCCEWlI1clgFeGTwChqHTk0gFcET4BhKLSkUsFcGX4BBAKS4duZfwS4RNAKCwduxUBTIZPAKG4dPCuil86egIIDaSjd3YA07ETQGgmHb4z4peOnABCY13jl46bAMIGugUwHTUBhM10iF86ZgIIG6sav3TEBBAGET4BhNGS8UtHSwCBr4RPAGE84RNA4ETpOAkgsFw6SgIILJeOkQACy6UjJIDAcun4VPDy4acfPt+kPwS4Xjo6lfwrgEII+0rHpqI3AyiGsI90ZCr73wAKIfSUjksHhwMohtBDOiqdPBRAIYR60jHp6KkAiiHkpSPS2WkBFEJYKx2PHZweQDGEa6WjsZNLAyiEcJ50LHa0JIBiCI9LR2JnywMohHBMOg4TxAIohvC2dBQmKRFAIQThGx9AMWSidAQmKxtAIWR36fHTIIBiyG7So6dpAIWQztJjZ5MAiiGdpEfOxgEUQqpKj5tBARRDqkiPmuEBFEIS0mNGAMWQ5dIjRgCFkOXS40UAxZDl0qNFAIWQ5dJjRQDFkOXSI0UAhZDl0uNEAEtIDxHhQwDj0sNE+BDAEtJjRfgQwLj0eBE+BLCE9KARPu4jgEI4Rnps1COAYri99MioSwCFcFvpcVGfAIrhdtKjog8BFMJtpMdEPwJYRDoenaVHRF8CWEw6Jp2kx0N/AlhYOjBVpUfDPgSwgXRwqkiPhf0IYDPpCAkfOxHAptJREj52IIAbSIdK+OhKADeSDpfw0Y0AbiodM+GjAwHcXDpuwkdlAjhIOnjCRzUCOJDwwV8EcDjhYzIB5CvhYyIB5DvCxxQCyH8SPnYngBwifOxIALmL8LETAeRh6eOFR91uWAB5WvqY4ahvb1cAOVX6wOFb792rAHKJ9NHDkTsVQC6XHgJz3HubAsgy6XGwr0dvUgCJSA+G/s64QwEkKj0i+jnz/gSQMtLDoq6rbk4AKSc9Nuq4+tYEkNLSA2S/6L0mgLSQHiV7he9GAGknPVR6R+81AaSt9HjpG74bAWQL6UHTJ3qvCSBbSY+cHuG7EUC2lR7+ZOm/P0oA2V46BpOk//peAsgo6UDsKP2nzxBARkpHYwfpPzyDADJeOiSdpP/qbAIIf0vHpbL031xFAOEN6eBUkP6DFQQQ3pGOkPBdSwDhoHSYRO98Agh3SsdK+M4jgPCEdMBE7zkCCCdIR034HiOAcLJ06ETvOAGEiwhffQIIC4heTQIICwlfLQIIIaKXJ4AQJnw5AgiFiN5aAggFCd8aAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiMJYDAWAIIjCWAwFgCCIwlgMBYAgiM9Scy2nP17eKdtwAAAABJRU5ErkJggg==';
     function finishImage(id,value,error,pixels) {
@@ -151,23 +155,31 @@
       reply('image_result',{id,value,error});
     }
     function sampleImage(data) {
-      if (data.action === 'generate') {
+      if (['generate','edit'].includes(data.action)) {
+        if (data.action === 'edit' && !samples.has(data.options.source) && data.options.source !== imageReference?.id) {
+          finishImage(data.id,null,'Choose a saved image from this app or its approved attached photo.');return;
+        }
         const automatic = data.options?.automatic;
         const event = automatic ? automatic.trigger + ':' + automatic.key : null;
         const plan = JSON.stringify([data.options.prompt.trim(),data.options.title?.trim() || '',
-          data.options.size || '1024x1024',data.options.background || 'opaque']);
+          data.options.size || '1024x1024',data.options.background || 'opaque',data.action,data.options.source || null]);
         const previous = event ? sampleEvents.get(event) : null;
         if (previous && samples.has(previous.id)) {
           finishImage(data.id,previous.plan === plan ? samples.get(previous.id) : null,
             previous.plan === plan ? null : 'This app image request already has a different prompt.');return;
         }
         const id = crypto.randomUUID();
-        const job = {id,request_id:id,trigger:automatic?.trigger || 'manual',status:'completed',title:data.options?.title || 'Canvas preview sample',
+        const job = {id,request_id:id,trigger:automatic?.trigger || 'manual',operation:data.action === 'edit' ? 'edit' : 'generate',
+          source_id:data.options.source || null,status:'completed',title:data.options?.title || 'Canvas preview sample',
           message:'Preview sample. No image was generated and no credits were used.',image_available:true,saved_to_library:false,sample:true};
-        samples.set(id,job);if (samples.size > 12) samples.delete(samples.keys().next().value);
+        samples.set(id,job);if (samples.size > 48) samples.delete(samples.keys().next().value);
         if (event) {sampleEvents.set(event,{id,plan});if (sampleEvents.size > 24) sampleEvents.delete(sampleEvents.keys().next().value);}
         finishImage(data.id,job);
-      } else if (data.action === 'list') finishImage(data.id,[...samples.values()].reverse());
+      } else if (data.action === 'list') {
+        const jobs = [...samples.values()].reverse(),at = data.before === undefined ? -1 : jobs.findIndex(job => job.id === data.before);
+        if (data.before !== undefined && at < 0) finishImage(data.id,null,'Choose an image from this app history.');
+        else finishImage(data.id,jobs.slice(at+1,at+13));
+      }
       else if (samples.has(data.generationId)) {
         const job = samples.get(data.generationId);
         finishImage(data.id,data.action === 'show' ? {shown:true} : job,null,
@@ -303,9 +315,14 @@
         let error = '';
         if (imageMode === 'unavailable') error = 'Image generation is not enabled in this app.';
         else if (imagePending.size >= 6 || imagePending.has(data.id)) error = 'Wait for the current image request.';
-        else if (!['generate','list','status','show'].includes(data.action)) error = 'Unknown image action.';
+        else if (!['generate','edit','list','status','show'].includes(data.action)) error = 'Unknown image action.';
         else if (['status','show'].includes(data.action) && !imageId.test(data.generationId || '')) error = 'Choose an image from this app.';
-        if (!error && data.action === 'generate') {
+        if (!error && data.action === 'list' && data.before !== undefined && !imageId.test(data.before)) error = 'Choose an image from this app history.';
+        if (!error && data.action === 'edit') {
+          if (!imageEditing) error = 'The owner has not enabled image editing for this app version.';
+          else if (typeof data.options?.source !== 'string' || !imageId.test(data.options.source) && data.options.source !== imageReference?.id) error = 'Choose a saved image from this app or its approved attached photo.';
+        }
+        if (!error && ['generate','edit'].includes(data.action)) {
           if (Object.hasOwn(data.options || {},'automatic')) {
             if (!automaticImage(data.options.automatic)) error = 'Automatic images need an allowed trigger and a stable event key.';
             else if (!imageAutomatic.triggers.includes(data.options.automatic.trigger)) error = 'The owner has not enabled this automatic image trigger for this app version.';
@@ -319,8 +336,8 @@
         imagePending.set(data.id,{action:data.action,selector:data.selector,generationId:data.generationId});pending.add(data.id);
         if (imageMode === 'sample') sampleImage(data);
         else {
-          const request = {id:data.id,action:data.action,options:data.options,generationId:data.generationId};
-          if (data.action === 'generate' && !imagesReady) startupImages.set(data.id,request);
+          const request = {id:data.id,action:data.action,options:data.options,generationId:data.generationId,before:data.before};
+          if (['generate','edit'].includes(data.action) && !imagesReady) startupImages.set(data.id,request);
           else send('image_rpc',request);
         }
       }
@@ -353,7 +370,7 @@
         JSON.stringify(JSON.stringify(email ?? null)) + ',' + JSON.stringify(JSON.stringify(gmail ?? null)) + ',' +
         JSON.stringify(canSaveState === true) + ',' + JSON.stringify(JSON.stringify(sources ?? {})) + ',' +
         JSON.stringify(JSON.stringify(openableSources ?? {})) + ','+JSON.stringify(Boolean(workflow))+','+JSON.stringify(imageMode)+','+
-        JSON.stringify(JSON.stringify(imageAutomatic))+');';
+        JSON.stringify(JSON.stringify({...imageAutomatic,edit_enabled:imageEditing,reference:imageReference}))+');';
       workerUrl = URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'}));
       try { worker = new Worker(workerUrl); }
       catch (_error) { fault('worker_start'); return; }
@@ -522,7 +539,9 @@
     const imageRequest = (action,fields = {}) => {
       if (!['live','sample'].includes(imageMode)) return Promise.reject(new Error('Image generation is not enabled in this app.'));
       if (imageRequests.size >= 6) return Promise.reject(new Error('Wait for the current image request.'));
-      const automatic = action === 'generate' && Object.hasOwn(fields.options || {},'automatic');
+      const creating = ['generate','edit'].includes(action);
+      if (action === 'edit' && imagePolicy.edit_enabled !== true) return Promise.reject(new Error('The owner has not enabled image editing for this app version.'));
+      const automatic = creating && Object.hasOwn(fields.options || {},'automatic');
       if (automatic) {
         const value = fields.options.automatic;
         if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['trigger','key'].includes(key))
@@ -530,12 +549,16 @@
           || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(value.key)) return Promise.reject(new Error('Automatic images need an allowed trigger and a stable event key.'));
         if (!automaticImages.triggers.includes(value.trigger)) return Promise.reject(new Error('The owner has not enabled this automatic image trigger for this app version.'));
       }
-      if (action === 'generate' && !automatic && !gesture) return Promise.reject(new Error('Use a button to generate an image.'));
-      const activation = gesture;if (action === 'generate' && !automatic) gesture = '';
+      if (creating && !automatic && !gesture) return Promise.reject(new Error('Use a button to generate an image.'));
+      const activation = gesture;if (creating && !automatic) gesture = '';
       return new Promise((resolve,reject) => {const id = ++nextId;imageRequests.set(id,{resolve,reject});send('image_rpc',{id,action,...fields,gesture:activation});});
     };
     const images = Object.freeze({available:['live','sample'].includes(imageMode),mode:imageMode,automatic:automaticImages,
-      generate:options => imageRequest('generate',{options}),list:() => imageRequest('list'),
+      canEdit:imagePolicy.edit_enabled === true,reference:imagePolicy.reference ? Object.freeze(imagePolicy.reference) : null,
+      generate:options => imageRequest('generate',{options}),edit:options => imageRequest('edit',{options}),
+      list:(options = {}) => options && typeof options === 'object' && !Array.isArray(options)
+        && Object.keys(options).every(key => key === 'before') && (options.before === undefined || typeof options.before === 'string')
+        ? imageRequest('list',{before:options.before}) : Promise.reject(new Error('Choose an image from this app history.')),
       status:id => imageRequest('status',{generationId:id}),
       show:(selector,id) => validSelector(selector) ? imageRequest('show',{selector,generationId:id}) : Promise.reject(new Error('Choose an image container.'))});
     Object.defineProperties(self,{CanvasUI:{value:ui},CanvasData:{value:data},CanvasImages:{value:images}});

@@ -29,6 +29,9 @@ function vp3_extension_session_has_capability_v2001($session,$cap):bool{return !
 function vp3_agent_chat_resolve_agent_v380($pdo,$user,$id):?array{if($user['id']!==1||!in_array($id,[0,7],true))throw new DomainException('Foreign Agent.',403);return $id?['id'=>$id]:null;}
 function vp3_agent_chat_agent_id_v380($agent):int{return $agent['id']??0;}
 `);
+  writeFileSync(join(root,'includes/agent-specialist-management-v1.php'),`<?php
+function vp3_specialist_management_access_v1($pdo,$user,$specialist,$background=false):array{return ['allowed'=>empty($_SERVER['HTTP_X_FIXTURE_SPECIALIST_DISABLED'])];}
+`);
   writeFileSync(join(root,'includes/browser-page-capture-v1.php'),`<?php
 const BROWSER_PAGE_CAPTURE_V1='vp3.browser-page-capture.v1';
 function browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current):array{if(!$current()||!in_array($chat,[0,11,12],true))throw new DomainException('Private scope changed.',403);return [];}
@@ -46,7 +49,8 @@ function browser_page_save_v1($pdo,$user,$session,$agent,$id,$kind,$fields,$curr
   async function request(body,headers={},method='POST'){const r=await fetch(url,{method,headers:{'Content-Type':'application/json','X-VP3-Contract-Version':'1',...headers},...(method==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{})});return {r,data:r.status===204?null:await r.json()};}
   async function expect(body,headers,status,label,method){const x=await request(body,headers,method);assert.equal(x.r.status,status,label);if(status>=400){assert.equal(x.data.ok,false);assert.equal(typeof x.data.error.message,'string');assert.equal(x.r.headers.get('x-fixture-operation'),null,'Rejected request cannot reach a kernel: '+label);}checks++;return x;}
   await expect(null,{},405,'GET rejected','GET');await expect(null,{},204,'Preflight does not require authentication','OPTIONS');
-  const options={...scope,action:'options'};let x=await expect(options,{},200,'Connected options');assert.equal(x.data.knowledge,true);assert.equal(x.r.headers.get('cache-control'),'no-store');
+  const options={...scope,action:'options'};let x=await expect(options,{},200,'Connected options');assert.equal(x.data.knowledge,true);assert.deepEqual(x.data.specialists,{curiosity:true,research:true});assert.equal(x.r.headers.get('cache-control'),'no-store');
+  x=await expect(options,{'X-Fixture-Specialist-Disabled':'1'},200,'Disabled specialists stay unavailable');assert.deepEqual(x.data.specialists,{curiosity:false,research:false});
   x=await expect(options,{'X-Fixture-No-Knowledge-Access':'1'},200,'Knowledge access entitlement');assert.equal(x.data.knowledge,false);assert.deepEqual(x.data.folders,[]);
   x=await expect(options,{'X-Fixture-Schema-Missing':'1'},200,'Additive upgrade readiness');assert.equal(x.data.ready,false);
   await expect(options,{'X-VP3-Contract-Version':'2'},422,'Unknown contract');await expect(options,{'X-Fixture-Anonymous':'1'},401,'No connection');

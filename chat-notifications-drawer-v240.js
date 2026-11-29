@@ -77,7 +77,6 @@
   let attentionTimer = 0;
   let attentionRun = null;
   let attentionGeneration = 0;
-  let attentionNavigation = null;
   let attentionPageHidden = false;
   let speechQueue = Promise.resolve();
   let speechGeneration = 0;
@@ -1504,7 +1503,7 @@
   }
 
   function attentionIsCurrent(generation = attentionGeneration) {
-    return generation === attentionGeneration && !attentionNavigation && !attentionPageHidden;
+    return generation === attentionGeneration && !attentionPageHidden;
   }
 
   function stopAttentionPolling() {
@@ -1516,32 +1515,12 @@
     previous?.controller.abort();
   }
 
-  function observeAttentionNavigation(event) {
-    // A reload can reject old-document fetches before pagehide is delivered.
-    // Limit the early pause to reloads: normal links can return a server download
-    // or 204/205 without a Navigation API abort signal. Other navigation keeps
-    // pagehide cleanup; a usable signal lets a canceled reload resume.
-    if (event.navigationType !== 'reload' || event.destination?.sameDocument !== false || event.downloadRequest != null
-      || typeof event.signal?.addEventListener !== 'function') return;
-    attentionNavigation = event;
-    stopAttentionPolling();
-    const resume = () => queueMicrotask(() => {
-      // Aborting an old navigation can synchronously start its replacement.
-      if (attentionNavigation !== event) return;
-      attentionNavigation = null;
-      if (!attentionPageHidden) startAttentionPolling();
-    });
-    if (event.signal.aborted) resume();
-    else event.signal.addEventListener('abort', resume, {once:true});
-  }
-
   function createProfileAttention() {
     return window.VP3ProfileAttentionPa4b?.create({mode:'chat',onChange:()=>{if(activeTab==='notifications')render();},onMutation:()=>void refresh(),onOpen:conversationId=>window.STONEFELLOW_PROFILE_ACTIVITY?.open?.({tab:'conversations',conversationId})}) || null;
   }
 
   function hideAttentionPage() {
     attentionPageHidden = true;
-    attentionNavigation = null;
     stopAttentionPolling();
     profileAttention?.dispose();
     profileAttention = null;
@@ -1699,7 +1678,6 @@
   window.VP3_ACTIVITY_CENTER_INITIALIZED=true;
   ensureDrawer();
   profileAttention = createProfileAttention();
-  window.navigation?.addEventListener?.('navigate', observeAttentionNavigation);
   keepBellNextToProfile();
   if (!window.VP3_COGNITIVE_PRESENTATION_V510?.ownsBrainPresentation) observeMainFeedBrainPriorities();
   const actions = document.querySelector('.chat-topbar-actions');

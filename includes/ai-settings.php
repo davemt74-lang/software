@@ -772,12 +772,12 @@ function ai_hosted_chat_response(string $provider,string $query,array $history,a
     if ((($turnControl['protocol']??'')==='vp3.gmail-document-review.v1'||isset($turnControl['gmail_document']))&&!$gmailDocument)
         return ai_v100_service_failure('Private attachment review access verification is unavailable.','service_usage_unavailable');
     $browserCapture=($turnControl['surface']??'')==='tool_json'
-        &&($turnControl['protocol']??'')==='vp3.browser-page-capture.v1'
+        &&in_array(($turnControl['protocol']??''),['vp3.browser-page-capture.v1','vp3.browser-page-reading.v1'],true)
         &&($turnControl['browser_page_capture']??false)===true;
     $gmailCapture=$browserCapture||(($turnControl['surface']??'')==='tool_json'
         &&($turnControl['protocol']??'')==='vp3.gmail-email-capture.v1'
         &&($turnControl['gmail_email_capture']??false)===true);
-    if ((($turnControl['protocol']??'')==='vp3.browser-page-capture.v1'||isset($turnControl['browser_capture_input']))&&!$browserCapture)
+    if ((in_array(($turnControl['protocol']??''),['vp3.browser-page-capture.v1','vp3.browser-page-reading.v1'],true)||isset($turnControl['browser_capture_input']))&&!$browserCapture)
         return ai_v100_service_failure('Selected page access verification is unavailable.','service_usage_unavailable');
     if ((($turnControl['protocol']??'')==='vp3.gmail-email-capture.v1'||isset($turnControl['gmail_capture_input']))&&!$gmailCapture)
         return ai_v100_service_failure('Private email area access verification is unavailable.','service_usage_unavailable');
@@ -970,12 +970,12 @@ function ai_generate_chat_response(
     if ((($turnControl['protocol']??'')==='vp3.gmail-document-review.v1'||isset($turnControl['gmail_document']))&&!$gmailDocument)
         return ai_v100_service_failure('Private attachment review access verification is unavailable.','service_usage_unavailable');
     $browserCapture=($turnControl['surface']??'')==='tool_json'
-        &&($turnControl['protocol']??'')==='vp3.browser-page-capture.v1'
+        &&in_array(($turnControl['protocol']??''),['vp3.browser-page-capture.v1','vp3.browser-page-reading.v1'],true)
         &&($turnControl['browser_page_capture']??false)===true;
     $gmailCapture=$browserCapture||(($turnControl['surface']??'')==='tool_json'
         &&($turnControl['protocol']??'')==='vp3.gmail-email-capture.v1'
         &&($turnControl['gmail_email_capture']??false)===true);
-    if ((($turnControl['protocol']??'')==='vp3.browser-page-capture.v1'||isset($turnControl['browser_capture_input']))&&!$browserCapture)
+    if ((in_array(($turnControl['protocol']??''),['vp3.browser-page-capture.v1','vp3.browser-page-reading.v1'],true)||isset($turnControl['browser_capture_input']))&&!$browserCapture)
         return ai_v100_service_failure('Selected page access verification is unavailable.','service_usage_unavailable');
     if ((($turnControl['protocol']??'')==='vp3.gmail-email-capture.v1'||isset($turnControl['gmail_capture_input']))&&!$gmailCapture)
         return ai_v100_service_failure('Private email area access verification is unavailable.','service_usage_unavailable');

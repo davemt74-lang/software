@@ -13,10 +13,11 @@ await page.route('https://canvas-images.test/api',async route=>{
   const input=route.request().postDataJSON();requests.push(input);assert.equal(input.canvas_id,'10000000-0000-4000-8000-000000000001');
   assert.equal(input.expected_permission,'a'.repeat(64));assert.equal(input.revision,1);
   const reply=value=>route.fulfill({json:{ok:true,...value}});
-  if(input.action==='image_generate'){
+  if(['image_generate','image_edit'].includes(input.action)){
     const automatic=input.options.automatic,event=automatic?automatic.trigger+':'+automatic.key:null;
     let job=event?autoJobs.get(event):[...jobs.values()].find(job=>job.request_id===input.request_id);
-    if(!job){job={id:randomUUID(),request_id:input.request_id,trigger:automatic?.trigger||'manual',status:'queued',title:input.options.title||'A cactus',message:'',
+    if(!job){job={id:randomUUID(),request_id:input.request_id,trigger:automatic?.trigger||'manual',
+      operation:input.action==='image_edit'?'edit':'generate',source_id:input.options.source||null,status:'queued',title:input.options.title||'A cactus',message:'',
       image_available:false,saved_to_library:false};jobs.set(job.id,job);}
     if(event)autoJobs.set(event,job);
     if(loseAdmission){loseAdmission=false;return route.fulfill({status:502,json:{error:'Connection interrupted.'}});}
@@ -24,7 +25,8 @@ await page.route('https://canvas-images.test/api',async route=>{
   }
   if(input.action==='image_list'){
     if(loseReads)return route.fulfill({status:503,json:{error:'History connection interrupted.'}});
-    return reply({image_jobs:[...jobs.values()].reverse()});
+    const history=[...jobs.values()].reverse(),at=input.before===undefined?-1:history.findIndex(job=>job.id===input.before);
+    assert.ok(input.before===undefined||at>=0);return reply({image_jobs:history.slice(at+1,at+13)});
   }
   const job=jobs.get(input.generation_id);assert.ok(job);
   if(input.action==='image_advance'){
@@ -48,15 +50,15 @@ const artifact={html:'<h1>Canvas image lab</h1><label>Image prompt<input id="pro
     CanvasUI.on('#show','click',async()=>{if(latest?.image_available)try{const shown=await CanvasImages.show('#image',latest.id);CanvasUI.text('#privacy',JSON.stringify(shown));}catch(error){CanvasUI.text('#state',error.message);}});
     setInterval(async()=>{if(latest&&['queued','generating'].includes(latest.status))try{render(await CanvasImages.status(latest.id));}catch(error){CanvasUI.text('#state',error.message);}},1500);`
 };
-async function mount(mode='live',{triggers=[],source=artifact,failed=false,bridgeTriggers=triggers}={}){
+async function mount(mode='live',{triggers=[],source=artifact,failed=false,bridgeTriggers=triggers,editing=false,reference=null,bridgeEditing=editing}={}){
   await page.goto('https://canvas-images.test/');
   for(const name of ['coding-canvas-runtime-v1.js','coding-canvas-images-v1.js'])await page.addScriptTag({content:await fs.readFile(new URL('../'+name,import.meta.url),'utf8')});
-  await page.evaluate(({artifact,mode,triggers,bridgeTriggers})=>{
+  await page.evaluate(({artifact,mode,triggers,bridgeTriggers,editing,reference,bridgeEditing})=>{
     const runtime=window.VP3CanvasRuntimeV1,frame=document.createElement('iframe'),nonce=runtime.token();
     frame.style='width:100%;height:780px;border:0';frame.sandbox='allow-scripts';
     const current=()=>window.fixtureFrame===frame&&frame.isConnected;
     const bridge=window.VP3CanvasImagesHostV1.createBridge({context:{owner:1,agent:7,canvasId:'10000000-0000-4000-8000-000000000001',
-      revision:1,sourceHash:'b'.repeat(64),permission:'a'.repeat(64),automaticTriggers:bridgeTriggers},isCurrent:current,
+      revision:1,sourceHash:'b'.repeat(64),permission:'a'.repeat(64),automaticTriggers:bridgeTriggers,editEnabled:bridgeEditing,referenceId:reference?.id},isCurrent:current,
       request:async(action,fields,signal)=>{const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({action,...fields})});
         const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error),{status:response.status});return result;},
       reply:data=>frame.contentWindow.postMessage({channel:runtime.channel,nonce,...data},'*')});
@@ -64,8 +66,8 @@ async function mount(mode='live',{triggers=[],source=artifact,failed=false,bridg
     window.addEventListener('message',event=>{if(event.source!==frame.contentWindow||event.origin!=='null'||event.data?.channel!==runtime.channel||event.data.nonce!==nonce)return;
       window.fixtureMessages.push({kind:event.data.kind,action:event.data.action});if(event.data.kind==='image_rpc')void bridge.receive(event.data);});
     frame.srcdoc=runtime.createDocument({channel:runtime.channel,nonce,parentOrigin:location.origin,artifact,state:{},workerKey:runtime.token(),
-      maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:true,images:{mode,automatic:{triggers,timer_interval_seconds:60}}});document.getElementById('host').replaceChildren(frame);
-  },{artifact:source,mode,triggers,bridgeTriggers});
+      maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:true,images:{mode,edit_enabled:editing,reference,automatic:{triggers,timer_interval_seconds:60}}});document.getElementById('host').replaceChildren(frame);
+  },{artifact:source,mode,triggers,bridgeTriggers,editing,reference,bridgeEditing});
   await page.waitForFunction(failed=>window.fixtureMessages.some(message=>message.kind===(failed?'error':'ready')),failed);
   return page.frameLocator('iframe');
 }
@@ -128,9 +130,11 @@ try{
   const permission=page.getByRole('group',{name:'Image generation',exact:true});
   assert.equal(await permission.getByLabel('Also allow approved connected phones to generate images').isEnabled(),false);
   assert.equal(await permission.getByLabel('Automatically generate when this app opens').isEnabled(),false);
+  assert.equal(await permission.getByLabel('Allow edits using this app’s saved images and attached photo').isEnabled(),false);
   assert.equal(await permission.getByLabel('Minimum time between timer images (minutes)').isVisible(),false);
   await permission.getByLabel('Allow image generation in this app',{exact:true}).check();
   await permission.getByLabel('Also allow approved connected phones to generate images').check();
+  await permission.getByLabel('Allow edits using this app’s saved images and attached photo').check();
   await permission.getByLabel('Maximum image requests per 24 hours').fill('3');
   await permission.getByLabel('Automatically generate when this app opens').check();
   await permission.getByLabel('Automatically generate on app events').check();
@@ -138,14 +142,17 @@ try{
   await permission.getByLabel('Minimum time between timer images (minutes)').fill('2');
   await permission.getByRole('button',{name:'Save image permissions',exact:true}).click();
   await permission.getByText('Image generation enabled for this app version.').waitFor();
-  const saved=await page.evaluate(()=>window.permissionRequests[0]);assert.deepEqual(saved.settings,{enabled:true,phone_enabled:true,daily_limit:3,
+  const saved=await page.evaluate(()=>window.permissionRequests[0]);assert.deepEqual(saved.settings,{enabled:true,phone_enabled:true,edit_enabled:true,daily_limit:3,
     automatic_triggers:['startup','event','timer'],timer_interval_seconds:120});
   assert.equal(saved.expected_permission,'c'.repeat(64));assert.equal(saved.revision,1);
   await page.evaluate(()=>{window.stalePermission=true;});await permission.getByRole('button',{name:'Save image permissions',exact:true}).click();
   await permission.getByText('Canvas image permissions changed. Reopen the app.').waitFor();
   await permission.getByRole('button',{name:'Reload image permissions'}).click();await permission.getByText('Image permissions refreshed.').waitFor();
   assert.equal(requests.filter(r=>r.action==='image_generate').length,paid,'Editing and reloading permissions never creates an image');
-  for(const width of [1280,390]){await page.setViewportSize({width,height:900});assert.ok(await page.locator('body').evaluate(body=>body.scrollWidth<=innerWidth),'Image permission controls fit desktop and phone widths');}
+  for(const width of [1280,390]){
+    await page.setViewportSize({width,height:900});assert.ok(await page.locator('body').evaluate(body=>body.scrollWidth<=innerWidth),'Image permission controls fit desktop and phone widths');
+    if(process.env.VP3_CANVAS_IMAGES_SCREENSHOTS){await fs.mkdir(process.env.VP3_CANVAS_IMAGES_SCREENSHOTS,{recursive:true});await permission.screenshot({path:process.env.VP3_CANVAS_IMAGES_SCREENSHOTS+'/permissions-'+width+'.png'});}
+  }
   app=await mount('unavailable');await app.locator('#startup').getByText('Image generation is not enabled in this app.').waitFor();
   await app.getByRole('button',{name:'Generate image',exact:true}).click();await app.locator('#state').getByText('Image generation is not enabled in this app.').waitFor();
   assert.equal(requests.filter(r=>r.action==='image_generate').length,paid,'Public or ungranted runtimes cannot reach image admission');
@@ -196,6 +203,70 @@ try{
   app=await mount('unavailable',{source:automaticArtifact('event','public-event')});
   await app.locator('#state').getByText('Image generation is not enabled in this app.').waitFor();
   assert.equal(requests.filter(r=>r.action==='image_generate').length,beforeSample,'Public automatic runtimes have no paid authority');
+  function referenceArtifact(automatic=null){
+    return {html:'<h1>Reference image lab</h1><button id="base">Create base</button><button id="edit">Edit selected image</button><button id="original">Use original</button><button id="history">Load all versions</button><p id="caps"></p><p id="state"></p><p id="job"></p><p id="privacy"></p><p id="history-count"></p><div id="image"></div>',
+      css:'body{font:16px system-ui}button{font:inherit;min-height:44px;max-width:100%;margin:4px}p{overflow-wrap:anywhere}',
+      js:[
+        "let latest=null,selected=CanvasImages.reference?.id||null,original=selected;",
+        "CanvasUI.text('#caps',JSON.stringify({canEdit:CanvasImages.canEdit,reference:CanvasImages.reference,frozen:Object.isFrozen(CanvasImages.reference)}));",
+        "const render=async job=>{latest=job;selected=job.id;CanvasUI.text('#state',job.status);CanvasUI.text('#job',JSON.stringify(job));if(job.image_available){const result=await CanvasImages.show('#image',job.id);CanvasUI.text('#privacy',JSON.stringify(result));}};",
+        "CanvasUI.on('#base','click',async()=>{try{const job=await CanvasImages.generate({prompt:'Create an original cactus'});original=job.id;await render(job);}catch(e){CanvasUI.text('#state',e.message);}});",
+        "CanvasUI.on('#edit','click',async()=>{try{await render(await CanvasImages.edit({source:selected,prompt:'Keep the cactus; use a white pot'}));}catch(e){CanvasUI.text('#state',e.message);}});",
+        "CanvasUI.on('#original','click',()=>{selected=original;CanvasUI.text('#state','Original selected');});",
+        "CanvasUI.on('#history','click',async()=>{try{let all=[],before;for(let i=0;i<6;i++){const rows=await CanvasImages.list(before?{before}:{});all.push(...rows);if(rows.length<12)break;before=rows.at(-1).id;}CanvasUI.text('#history-count',JSON.stringify(all.map(row=>row.id)));}catch(e){CanvasUI.text('#state',e.message);}});",
+        "setInterval(async()=>{if(latest&&['queued','generating'].includes(latest.status))try{await render(await CanvasImages.status(latest.id));}catch(e){CanvasUI.text('#state',e.message);}},1500);",
+        automatic?"CanvasImages.edit({source:selected,prompt:'An automatic product variant',automatic:"+JSON.stringify(automatic)+"}).then(render).catch(e=>CanvasUI.text('#state',e.message));":''
+      ].join('\n')};
+  }
+  const approved={id:'attached:'+'e'.repeat(64),title:'Approved product reference'};
+  let editCount=requests.filter(r=>r.action==='image_edit').length;
+  app=await mount('live',{source:referenceArtifact(),reference:approved});
+  await app.getByRole('button',{name:'Edit selected image'}).click();
+  await app.locator('#state').getByText('The owner has not enabled image editing for this app version.').waitFor();
+  assert.equal(requests.filter(r=>r.action==='image_edit').length,editCount,'Generation permission alone cannot authorize a reference edit');
+  app=await mount('live',{source:referenceArtifact(),reference:approved,editing:true,bridgeEditing:false});
+  await app.getByRole('button',{name:'Edit selected image'}).click();
+  await app.locator('#state').getByText('The owner has not enabled image editing for this app version.').waitFor();
+  assert.equal(requests.filter(r=>r.action==='image_edit').length,editCount,'The trusted host independently rejects a widened iframe edit flag');
+  app=await mount('live',{source:referenceArtifact(),reference:approved,editing:true});
+  const capabilities=JSON.parse(await app.locator('#caps').textContent());
+  assert.deepEqual(capabilities,{canEdit:true,reference:approved,frozen:true});
+  await app.getByRole('button',{name:'Edit selected image'}).evaluate(button=>button.click());
+  assert.equal(requests.filter(r=>r.action==='image_edit').length,editCount,'Untrusted synthetic clicks cannot authorize manual edits');
+  let paidEdits=providerCalls;
+  await app.getByRole('button',{name:'Edit selected image'}).click();
+  await app.locator('#state').getByText('completed',{exact:true}).waitFor();await app.locator('#image img').evaluate(image=>image.decode());
+  let variant=JSON.parse(await app.locator('#job').textContent());
+  assert.equal(variant.operation,'edit');assert.equal(variant.source_id,approved.id);
+  assert.equal(providerCalls,paidEdits+1);assert.equal(await app.locator('#privacy').textContent(),'{"shown":true}');
+  assert.doesNotMatch(await app.locator('#job').textContent(),/asset_id|data:|image_url|user-media/);
+  const firstVariant=variant.id;
+  await app.getByRole('button',{name:'Edit selected image'}).click();
+  await app.locator('#state').getByText('queued',{exact:true}).waitFor();await app.locator('#state').getByText('completed',{exact:true}).waitFor();
+  variant=JSON.parse(await app.locator('#job').textContent());
+  assert.equal(variant.source_id,firstVariant,'A saved variant can be selected as the next edit source');
+  await app.getByRole('button',{name:'Use original',exact:true}).click();await app.getByRole('button',{name:'Edit selected image'}).click();
+  await app.locator('#state').getByText('queued',{exact:true}).waitFor();await app.locator('#state').getByText('completed',{exact:true}).waitFor();
+  assert.equal(JSON.parse(await app.locator('#job').textContent()).source_id,approved.id,'Earlier originals remain reusable without overwriting a variant');
+  paidEdits=providerCalls;loseAdmission=true;
+  app=await mount('live',{source:referenceArtifact({trigger:'event',key:'reference-scene:1'}),reference:approved,editing:true,triggers:['event']});
+  await app.locator('#state').getByText('completed',{exact:true}).waitFor();
+  const automaticVariant=JSON.parse(await app.locator('#job').textContent()).id;
+  assert.equal(providerCalls,paidEdits+1,'An interrupted automatic edit recovers one original provider attempt');
+  app=await mount('live',{source:referenceArtifact({trigger:'event',key:'reference-scene:1'}),reference:approved,editing:true,triggers:['event']});
+  await app.locator('#state').getByText('completed',{exact:true}).waitFor();
+  assert.equal(JSON.parse(await app.locator('#job').textContent()).id,automaticVariant);assert.equal(providerCalls,paidEdits+1);
+  const paidRequests=requests.filter(r=>['image_generate','image_edit'].includes(r.action)).length;
+  app=await mount('sample',{source:referenceArtifact({trigger:'event',key:'sample-reference'})});
+  await app.getByText('Preview sample · no image generated or credits used.').waitFor();
+  assert.equal(requests.filter(r=>['image_generate','image_edit'].includes(r.action)).length,paidRequests,'Reference previews remain local samples without charges');
+  for(let i=0;i<15;i++){const id=randomUUID();jobs.set(id,{id,request_id:randomUUID(),status:'completed',title:'Earlier saved image '+i,message:'',image_available:true,saved_to_library:true});}
+  app=await mount('live',{source:referenceArtifact(),reference:approved,editing:true});
+  await app.getByRole('button',{name:'Load all versions'}).click();await app.locator('#history-count').filter({hasText:'['}).waitFor();
+  const history=JSON.parse(await app.locator('#history-count').textContent());
+  assert.equal(history.length,jobs.size);assert.equal(new Set(history).size,jobs.size,'The app can page back to all older saved versions without duplication');
+  assert.equal(requests.filter(r=>['image_generate','image_edit'].includes(r.action)).length,paidRequests,'Browsing earlier versions makes no new image request');
+  for(const width of [1280,390]){await page.setViewportSize({width,height:900});assert.ok(await app.locator('body').evaluate(body=>body.scrollWidth<=innerWidth),'Reference controls fit desktop and connected-phone widths');}
   assert.deepEqual(errors,[]);
-  console.log('Canvas images browser passed: genuine manual clicks, default-off automatic grants, healthy startup before admission, event/reload recovery, private rendering, timer samples, permission edits and phone sizing.');
+  console.log('Canvas images browser passed: genuine manual clicks, default-off automatic/edit grants, healthy startup before admission, event/reload recovery, attached-photo and saved-image edits, original/variant lineage, paged history, private rendering, timer samples, permission edits and phone sizing.');
 }finally{await browser.close();}

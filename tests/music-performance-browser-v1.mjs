@@ -290,10 +290,11 @@ try{
   equal(await count('music_performance_snapshots_v1'),snapshots+1,'Recovery does not duplicate the committed snapshot');
   await page.unroute('**'+performanceRoute);
 
-  // Protocol reload is a browser-initiated path and need not emit navigate.
-  // Observe its handled fetch diagnostic first, while the captured real timer
-  // still belongs to generation0. A separate script reload tests the native
-  // Navigation API pause; the original history page.reload remains below.
+  // Both reload paths leave the existing document active until pagehide. A
+  // provisional reload may reject its fetches, which the real polling code
+  // must handle, and Stop must leave polling usable without an abort event.
+  // The captured real timer stays current across both stopped reloads; the
+  // original history page.reload remains below.
   async function heldReloadProbe(mode){
     const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
     let releaseDocument,documentHandled=null,heldNavigationError=null;
@@ -318,24 +319,23 @@ try{
           trusted:lifecycle.trusted===true,sameDocument:lifecycle.sameDocument??null,hasSignal:lifecycle.hasSignal===true,hidden:document.hidden};
         await lifecycle.tick();return {...native,reads:lifecycle.reads-before};
       });
-      let fulfilledCycle=null;
-      if(mode==='script-control')equal(held,{api:true,navigations:1,navigationType:'reload',trusted:true,sameDocument:false,hasSignal:true,hidden:false,reads:0},
-        'A native script reload suspends the scheduled attention chain before pagehide');
-      else{
-        // A coincident native interval may own attentionRun, making the forced
-        // callback a correct no-op. Observe a fulfilled real cycle with a read;
-        // the existing timer keeps its native schedule while this condition waits.
-        const cycle=await page.waitForFunction(completedPerformanceAttentionCycle,reloadWindow.open_sequence,{polling:100});
-        fulfilledCycle=await cycle.jsonValue();await cycle.dispose();
-        ok(held.api&&held.navigations===0&&!held.hidden&&fulfilledCycle.read_ids.length>0,'A held protocol reload records a fulfilled real attention cycle without assuming a Navigation API event');
-      }
+      recordDiagnostic('original-chat','navigation-held',{mode,window_id:reloadWindow.id,pending:held});
+      // A coincident native interval may own attentionRun, making the forced
+      // callback a correct no-op. Observe a fulfilled real cycle with a read;
+      // the existing timer keeps its native schedule while this condition waits.
+      const cycle=await page.waitForFunction(completedPerformanceAttentionCycle,reloadWindow.open_sequence,{polling:100});
+      const fulfilledCycle=await cycle.jsonValue();await cycle.dispose();
+      if(mode==='script-control')ok(held.api&&held.navigations===1&&held.navigationType==='reload'&&held.trusted
+        &&held.sameDocument===false&&held.hasSignal&&!held.hidden&&fulfilledCycle.read_ids.length>0,
+        'A native script reload keeps real attention reads active until actual pagehide');
+      else ok(held.api&&held.navigations===0&&!held.hidden&&fulfilledCycle.read_ids.length>0,
+        'A held protocol reload records a fulfilled real attention cycle without assuming a Navigation API event');
       // Stop ends driver-diagnostic eligibility immediately. A later error may
       // not borrow a rejected read from the already-stopped navigation.
       observedPages.get(page).activeWindow=null;
       const stopSequence=await page.evaluate(id=>{window.stop();return window.__vp3PerformanceNative.record('marker',{name:'stop-complete',window_id:id});},reloadWindow.id);
       reloadWindow.stop_sequence=stopSequence;
-      if(mode==='script-control')await page.waitForFunction(()=>window.__vp3AttentionLifecycle.aborted===true);
-      else await page.evaluate(()=>window.__vp3AttentionLifecycle.tick());
+      await page.evaluate(()=>window.__vp3AttentionLifecycle.tick());
       await page.waitForFunction(after=>{
         const rows=window.__vp3PerformanceNative.snapshot().records;
         return rows.some(start=>start.kind==='fetch-start'&&start.sequence>after&&start.document_id===window.__vp3PerformanceNative.documentId

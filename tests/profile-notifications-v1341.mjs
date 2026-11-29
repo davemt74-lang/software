@@ -4,7 +4,7 @@ import vm from 'node:vm';
 const read=p=>fs.readFileSync(p,'utf8');
 let checks=0;const check=(value,message)=>{assert.ok(value,message);checks++;};
 const drawer=read('chat-notifications-drawer-v240.js');
-const lifecycle='let attentionRun=null,attentionGeneration=0,attentionNavigation=null,attentionPageHidden=false;'+drawer.slice(drawer.indexOf('  function attentionIsCurrent('),drawer.indexOf('  function stopAttentionPolling('));
+const lifecycle='let attentionRun=null,attentionGeneration=0,attentionPageHidden=false;'+drawer.slice(drawer.indexOf('  function attentionIsCurrent('),drawer.indexOf('  function stopAttentionPolling('));
 const poll=drawer.slice(drawer.indexOf('  async function pollAttention('),drawer.indexOf('  function startAttentionPolling('));
 let draft='',restoring=false,calls=[],presented=[],profileRefreshes=0,failPresentation=false,response={latest_id:30,items:[{id:20,source_type:'radar_event'},{id:30,source_type:'radar_event'}]};
 const context=vm.createContext({AbortController,window:{VP3_COGNITIVE_PRESENTATION_V510:{ownsAttention:true}},document:{hidden:false,getElementById:()=>({value:draft})},profileAttention:{refresh:async()=>profileRefreshes++},continuity:()=>({isRestoring:()=>restoring}),chatCanvasAvailable:()=>true,request:async(a,b,q)=>{calls.push(q);return response;},presentAttention:async(item,speak)=>{presented.push({item,speak});if(failPresentation)throw Error('canvas unavailable');}});

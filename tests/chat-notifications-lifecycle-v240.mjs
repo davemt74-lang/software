@@ -79,33 +79,33 @@ function harness({navigation=true,realRefresh=false}={}){
   return {api:context.api,window,document,controls,calls,timers,allTimers,effects,speech,navigate};
 }
 
-// This is deliberately the first behavioral assertion: the original runtime
-// executes all four real attention reads after the outgoing navigate event.
+// This is deliberately the first behavioral regression. The original runtime
+// clears its timer at pagehide, but its already-running first GET can resolve
+// while document.hidden is still false and continue into the later scopes.
 {
-  const h=harness();h.api.start();await drain();
-  const timer=h.allTimers[0],before=h.calls.length,nav=h.navigate();
-  await timer.callback();
-  equal(h.calls.length,before,'A pending reload prevents the already scheduled attention callback from starting reads');
-  equal(h.timers.size,0,'Pending navigation clears the active interval');
-  const pendingGeneration=h.api.generation;
-  nav.abort();await drain();
-  equal(h.timers.size,1,'Stopping navigation resumes one interval in the surviving document');
-  ok(h.calls.length>before,'Stopping navigation resumes actual scoped attention reads');
-  equal(h.api.generation,pendingGeneration,'Resumption uses the invalidated generation, not the stale callback generation');
-  const resumed=h.calls.length;await timer.callback();
-  equal(h.calls.length,resumed,'An old scheduled callback remains obsolete after navigation was canceled');
-  nav.abort();h.api.start();await drain();
-  equal(h.timers.size,1,'Repeated cancellation/start cannot duplicate the resumed interval');
+  const h=harness(),read=deferred();h.api.start();await drain();
+  h.controls.fetch=call=>call.action==='attention'?read.promise:Promise.resolve(response());
+  const chain=h.allTimers[0].callback();await drain();
+  const before=h.calls.length,pending=h.calls.at(-1);
+  equal(pending.scope,'connection_activations','The real scheduled chain is awaiting its first scoped GET');
+  h.window.dispatchEvent(new Event('pagehide'));
+  equal(h.document.hidden,false,'The departure regression preserves pagehide before the visibility change');
+  h.controls.fetch=async()=>response();
+  read.resolve(response({latest_id:9}));await chain;
+  equal(h.calls.length,before,'A timer chain awaiting its first GET cannot start later scoped reads after pagehide');
+  equal([...h.api.cursors],[0,0,0,0],'The late first GET cannot advance its departed generation cursor');
+  equal(h.timers.size,0,'Actual departure clears the active interval');
+  ok(pending.options.signal instanceof AbortSignal&&pending.options.signal.aborted,'Actual pagehide aborts the active attention GET');
 }
-for(const navigationType of ['push','replace','traverse']){
+for(const navigationType of ['reload','push','replace','traverse']){
   const h=harness();h.api.start();await drain();
   const generation=h.api.generation,before=h.calls.length,timer=h.allTimers[0];
-  // A204/205 response or server attachment need not signal Navigation API abort,
-  // and a normal link has downloadRequest=null even when the server downloads.
+  // A stopped Location reload, 204/205 response or server attachment need not
+  // signal NavigateEvent abort. None has departed until pagehide occurs.
   const navigation=h.navigate({navigationType,downloadRequest:null});
   await timer.callback();
   ok(h.calls.length>before,`A noncommitting ${navigationType} with a live signal keeps normal attention polling`);
-  equal(h.api.generation,generation,'Non-reload navigation does not latch an early suspension');
+  equal(h.api.generation,generation,'A navigation attempt does not latch an early suspension');
   equal(navigation.signal.aborted,false,'The noncommitting regression requires no cancellation notification');
   h.window.dispatchEvent(new Event('pagehide'));const afterHide=h.calls.length;
   await timer.callback();
@@ -122,13 +122,6 @@ for(const navigationType of ['push','replace','traverse']){
   equal(h.calls.length,before,'The resumed polling path preserves current Agent authority checks before fetch');
 }
 {
-  const h=harness();h.api.start();await drain();
-  const first=h.navigate();first.abort();const second=h.navigate();await drain();
-  equal(h.timers.size,0,'A superseding navigation owns suspension before the earlier abort microtask resumes');
-  const before=h.calls.length;await h.api.poll();equal(h.calls.length,before,'Public polling also respects the current navigation');
-  second.abort();await drain();equal(h.timers.size,1,'Only cancellation of the current navigation restores polling');
-}
-{
   const h=harness();h.api.start();await drain();const generation=h.api.generation;
   for(const options of [{sameDocument:true},{downloadRequest:''},{downloadRequest:'song.wav'},{signal:false}]){
     h.navigate(options);equal(h.api.generation,generation,'Same-document, download and unsupported-signal events do not latch suspension');
@@ -141,11 +134,11 @@ for(const navigationType of ['push','replace','traverse']){
   const h=harness(),oldRead=deferred(),newRead=deferred();
   h.controls.fetch=call=>call.action==='attention'?oldRead.promise:Promise.resolve(response());
   const old=h.api.poll(false,'connection_activations');await drain();
-  const call=h.calls.at(-1),nav=h.navigate();
-  ok(call.options.signal instanceof AbortSignal&&call.options.signal.aborted,'Navigation aborts the active attention GET');
+  const call=h.calls.at(-1);h.window.dispatchEvent(new Event('pagehide'));
+  ok(call.options.signal instanceof AbortSignal&&call.options.signal.aborted,'Page departure aborts the active attention GET');
   equal(call.options.headers['X-VP3-Working-Attention'],'current-binding','Canceled reads retain the existing current-scope request binding');
   h.controls.fetch=call=>call.action==='attention'?newRead.promise:Promise.resolve(response());
-  nav.abort();await drain();ok(h.api.busy,'A resumed generation can begin its own read');
+  h.window.dispatchEvent(new Event('pageshow'));await drain();ok(h.api.busy,'A restored generation can begin its own read');
   const before=h.calls.length;
   oldRead.resolve(response({items:[{id:9,source_type:'agent_connection_activation'}],latest_id:9}));await old;await drain();
   equal(h.calls.length,before,'Late old-read completion does not start presentation or another scope');
@@ -155,21 +148,21 @@ for(const navigationType of ['push','replace','traverse']){
 }
 {
   const h=harness(),profile=deferred();h.controls.profile=()=>profile.promise;
-  const poll=h.api.poll(false,'profile');h.navigate();profile.resolve();await poll;
-  equal(h.calls.length,0,'Navigation during typed Profile refresh prevents the subsequent legacy scoped read');
+  const poll=h.api.poll(false,'profile');h.window.dispatchEvent(new Event('pagehide'));profile.resolve();await poll;
+  equal(h.calls.length,0,'Page departure during typed Profile refresh prevents the subsequent legacy scoped read');
 }
 {
   const h=harness(),ensure=deferred();h.controls.conversation=0;h.controls.ensure=()=>ensure.promise;
-  const present=h.api.present({id:1,source_type:'agent_connection_activation'});h.navigate();
+  const present=h.api.present({id:1,source_type:'agent_connection_activation'});h.window.dispatchEvent(new Event('pagehide'));
   h.controls.conversation=44;ensure.resolve();await present;
-  equal(h.calls.length,0,'Navigation while opening the initial Chat prevents a new presentation POST');
+  equal(h.calls.length,0,'Page departure while opening the initial Chat prevents a new presentation POST');
 }
 {
   const h=harness(),write=deferred();
   h.controls.fetch=call=>call.action==='present_attention'?write.promise:Promise.resolve(response({items:[{id:9}],latest_id:9}));
   const poll=h.api.poll();await drain();const presentation=h.calls.find(call=>call.action==='present_attention');
   ok(presentation,'The current document still uses the canonical presentation writer');
-  h.navigate();equal(presentation.options.signal,undefined,'Navigation does not abort a potentially committed presentation mutation');
+  h.window.dispatchEvent(new Event('pagehide'));equal(presentation.options.signal,undefined,'Page departure does not abort a potentially committed presentation mutation');
   write.resolve(response({handled:true,conversation_id:44,message_id:101,message:'Ready'}));await poll;
   equal([h.effects.sync,h.effects.read,h.speech.length,h.effects.refresh],[0,0,0,0],'A late presentation receipt cannot mount, voice, acknowledge or refresh the departing canvas');
   equal([...h.api.cursors],[0,0,0,0],'A late presentation receipt retains its retryable cursor');
@@ -178,15 +171,15 @@ for(const navigationType of ['push','replace','traverse']){
   const h=harness(),sync=deferred();h.controls.sync=()=>sync.promise;
   h.controls.fetch=call=>Promise.resolve(response(call.action==='attention'?{items:[{id:9}],latest_id:9}:{handled:true,conversation_id:44,message_id:101,message:'Ready'}));
   const poll=h.api.poll();await drain();equal(h.effects.sync,1,'The current canvas begins its canonical Chat sync');
-  h.navigate();sync.resolve();await poll;
-  equal([h.effects.read,h.speech.length,h.effects.render,h.effects.refresh],[0,0,0,0],'Navigation during canvas sync prevents read acknowledgments and late UI effects');
+  h.window.dispatchEvent(new Event('pagehide'));sync.resolve();await poll;
+  equal([h.effects.read,h.speech.length,h.effects.render,h.effects.refresh],[0,0,0,0],'Page departure during canvas sync prevents read acknowledgments and late UI effects');
   equal([...h.api.cursors],[0,0,0,0],'An interrupted canvas sync does not consume the attention cursor');
 }
 {
   const h=harness(),read=deferred();
   h.controls.fetch=call=>call.action==='mark_read'?read.promise:Promise.resolve(response(call.action==='attention'?{items:[{id:9}],latest_id:9}:{handled:true,conversation_id:44,message_id:101,message:'Ready'}));
   const poll=h.api.poll();await drain();equal(h.effects.read,1,'Visible current attention retains its canonical read acknowledgement');
-  h.navigate();read.resolve(response());await poll;
+  h.window.dispatchEvent(new Event('pagehide'));read.resolve(response());await poll;
   equal([h.effects.render,h.effects.refresh],[0,0],'A late existing acknowledgement does not repaint the departing canvas');
   equal([...h.api.cursors],[0,0,0,0],'A late acknowledgement does not advance the abandoned polling chain');
   ok(h.speech.every(item=>!item.allowed()),'Queued speech cannot start after its polling generation becomes stale');
@@ -194,11 +187,11 @@ for(const navigationType of ['push','replace','traverse']){
 {
   const h=harness(),read=deferred();h.api.start();await drain();const timer=h.allTimers[0];
   h.controls.fetch=call=>call.action==='attention'?read.promise:Promise.resolve(response());
-  const chain=timer.callback();await drain();const oldCount=h.calls.length,nav=h.navigate();
-  h.controls.fetch=async()=>response();nav.abort();await drain();const resumedCount=h.calls.length;
+  const chain=timer.callback();await drain();const oldCount=h.calls.length;h.window.dispatchEvent(new Event('pagehide'));
+  h.controls.fetch=async()=>response();h.window.dispatchEvent(new Event('pageshow'));await drain();const resumedCount=h.calls.length;
   ok(resumedCount>oldCount,'The replacement generation resumes while the previous chain is still awaiting its read');
   read.resolve(response());await chain;
-  equal(h.calls.length,resumedCount,'The prior interval does not continue into later scopes after cancellation resumes a newer generation');
+  equal(h.calls.length,resumedCount,'The prior interval does not continue into later scopes after pageshow restores a newer generation');
 }
 for(const navigation of [true,false]){
   const h=harness({navigation});h.api.start();await drain();

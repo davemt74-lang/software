@@ -38,6 +38,7 @@ jobs:
         run: |
           php tests/coding-canvas-images-v1.php
           php tests/coding-canvas-images-automatic-v1.php
+          php tests/coding-canvas-image-references-v1.php
           php tests/phone-canvas-images-v1.php
           node tests/coding-canvas-images-http-v1.mjs
       - name: Canvas images native MySQL limits and concurrent canonical admission
@@ -47,6 +48,7 @@ jobs:
         run: |
           php tests/coding-canvas-images-v1.php
           php tests/coding-canvas-images-automatic-v1.php
+          php tests/coding-canvas-image-references-v1.php
           php tests/phone-canvas-images-v1.php
       - name: Current principal and authorization fallback regressions
         run: |

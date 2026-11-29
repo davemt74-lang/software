@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Actual Music Chat/API/players with isolated auth and explicit external YouTube transport. */
-export async function startMusicChatFixture() {
+export async function startMusicChatFixture({prepare} = {}) {
   const php = process.env.PHP_BINARY || 'php';
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vp3-music-chat-'));
   let server, logs = '';
@@ -47,6 +47,9 @@ music_chat_http_page_v1();
 require dirname(__DIR__).'/includes/bootstrap.php';
 music_chat_http_chat_v1();
 `);
+    // Finish derived PHP dispatchers before the server can compile any fixture
+    // script. Disabling CLI OPcache alone does not disable the cli-server SAPI.
+    if (prepare) await prepare({root, run});
     const socket = net.createServer();
     await new Promise((resolve, reject) => { socket.once('error', reject); socket.listen(0, '127.0.0.1', resolve); });
     const port = socket.address().port;
