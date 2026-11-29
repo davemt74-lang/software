@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/gmail-email-capture-schema-v1.php';
+require_once __DIR__.'/agent-annotation-runtime-v1.php';
 require_once __DIR__.'/gmail-email-capture-source-v1.php';
 require_once __DIR__.'/gmail-email-capture-input-v1.php';
 require_once __DIR__.'/agent-gmail-document-input-v1.php';
@@ -30,6 +31,9 @@ function gmail_email_capture_analyze_v1(PDO $pdo,array $user,array $principal,in
     Closure $current,?callable $http=null,?callable $model=null): array
 {
     if ($pdo->inTransaction()) throw new LogicException('Analyze email outside a transaction.');
+    $earlyRequest=$input['request_id']??'';
+    $earlyId=is_string($earlyRequest)?substr(gmail_email_capture_hash_v1([(int)$user['id'],(int)($principal['agent_id']??0),$chat,$earlyRequest]),0,32):'';
+    if(!gmail_email_capture_ready_v1($pdo)||!gmail_email_capture_row_v1($pdo,(int)$user['id'],(int)($principal['agent_id']??0),$chat,$earlyId))vp3_annotation_require_v1($pdo,$user);
     $mail=gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$source,$current,$http);
     if (!gmail_email_capture_ready_v1($pdo)) throw new DomainException('Run Database Upgrade to enable email area analysis.',503);
     $owner=(int)$user['id'];$agent=(int)($principal['agent_id']??0);
@@ -62,8 +66,10 @@ function gmail_email_capture_analyze_v1(PDO $pdo,array $user,array $principal,in
     }
     $dispatched=false;
     try {
+        $annotation=vp3_annotation_job_v1($pdo,$user,false,'annotation-email',$id,true);
         $route=$model===null?agent_gmail_document_cloud_route_v1($pdo,$user,$agent):null;
-        $before=static function()use($pdo,$user,$principal,$chat,$source,$current,$http,$model,$route,$id,$owner,$agent,&$dispatched):bool{
+        $before=static function()use($pdo,$user,$principal,$chat,$source,$current,$http,$model,$route,$id,$owner,$agent,$annotation,&$dispatched):bool{
+            $annotation->assertCurrent();
             if ($dispatched) throw new DomainException('This analysis has already been dispatched.',409);
             if ($model===null) agent_gmail_document_cloud_route_v1($pdo,$user,$agent,$route);
             gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$source,$current,$http);
@@ -77,7 +83,7 @@ function gmail_email_capture_analyze_v1(PDO $pdo,array $user,array $principal,in
         $prompt=json_encode(['owner_instruction'=>'Analyze only this selected email area. Suggest dates or a product search phrase for review; perform no actions.',
             'selected_text'=>$capture['text'],'mode'=>$capture['mode'],'email'=>['subject'=>$mail['subject'],'from'=>$mail['from'],'received_at_ms'=>$mail['received_at_ms']],
             'current_date'=>(new DateTimeImmutable('now',new DateTimeZone($zone)))->format('Y-m-d'),'timezone'=>$zone],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        $control=['surface'=>'tool_json','protocol'=>GMAIL_EMAIL_CAPTURE_PROTOCOL_V1,'gmail_email_capture'=>true,'gmail_capture_input'=>$capture,'before_gmail_capture_dispatch'=>$before];
+        $control=['_specialist_runtime'=>$annotation,'surface'=>'tool_json','protocol'=>GMAIL_EMAIL_CAPTURE_PROTOCOL_V1,'gmail_email_capture'=>true,'gmail_capture_input'=>$capture,'before_gmail_capture_dispatch'=>$before];
         $service=['service'=>'conversation','stage'=>GMAIL_EMAIL_CAPTURE_PROTOCOL_V1,'agent_id'=>$agent,'conversation_id'=>$chat,'job_key'=>'gmail-capture:'.$id,'background'=>false];
         $images=$capture['mode']==='photo'?[$capture['image']]:[];
         if ($model) $answer=$model($prompt,$service,$control,$images);
@@ -91,7 +97,7 @@ function gmail_email_capture_analyze_v1(PDO $pdo,array $user,array $principal,in
             $pdo->prepare("UPDATE agent_gmail_captures_v1 SET answer_enc=?,updated_epoch=? WHERE id=? AND (state='dispatched' OR (state='failed' AND reason='interrupted'))")->execute([ai_encrypt_secret($received),time(),$id]);
         }
         if (!$dispatched||empty($answer['ok'])) throw new DomainException('The model did not return a complete analysis. Check AI usage before starting a new attempt.',503);
-        $result=gmail_email_capture_result_v1($received);
+        $result=gmail_email_capture_result_v1($received);$annotation->assertCurrent();
         gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$source,$current,$http);
         $pdo->prepare("UPDATE agent_gmail_captures_v1 SET state='ready',reason=NULL,result_enc=?,lease_epoch=0,updated_epoch=? WHERE id=? AND (state='dispatched' OR (state='failed' AND reason='interrupted'))")
             ->execute([ai_encrypt_secret(json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),time(),$id]);

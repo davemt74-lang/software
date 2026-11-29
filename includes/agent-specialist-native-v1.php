@@ -52,7 +52,7 @@ function vp3_specialist_native_current_v1(PDO $pdo, array $user, string $id, boo
 /** Sidecars identify the native job, never an arbitrary client-supplied scope or authority. */
 function vp3_specialist_native_job_key_v1(string $kind, string $key): void
 {
-    if (!in_array($kind, ['development','operator-occurrence','distributed','phone-recording','gmail-write','gmail-followthrough'], true)
+    if (!in_array($kind, ['annotation-page','annotation-email','annotation-auto','development','operator-occurrence','distributed','phone-recording','gmail-write','gmail-followthrough'], true)
         || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9:._-]{0,127}\z/D', $key)) {
         throw new InvalidArgumentException('Choose an exact native specialist job.');
     }

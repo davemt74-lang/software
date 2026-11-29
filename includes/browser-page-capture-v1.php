@@ -5,6 +5,7 @@ require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/gmail-email-capture-input-v1.php';
 require_once __DIR__.'/browser-page-reading-v1.php';
 require_once __DIR__.'/browser-page-auto-schema-v1.php';
+require_once __DIR__.'/agent-annotation-runtime-v1.php';
 
 const BROWSER_PAGE_CAPTURE_V1='vp3.browser-page-capture.v1';
 function browser_page_hash_v1(mixed $v): string {return hash('sha256',json_encode($v,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));}
@@ -99,15 +100,18 @@ function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $age
             $row=browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
         }return browser_page_public_v1($row);
     }
+    $annotation=$automatic?$automatic->annotation():vp3_annotation_job_v1($pdo,$user,false,'annotation-page',$id,true);
     $capture=gmail_email_capture_input_v1(['mode'=>$source['mode'],'text'=>$source['text'],'image'=>$input['image']??'']);
     if(($capture['image']===''?'':hash('sha256',$capture['image']))!==$source['image_sha256'])throw new DomainException('The selected region changed. Capture it again.',409);
     $zone=browser_page_text_v1($input['timezone']??'UTC',80);try{new DateTimeZone($zone);}catch(Throwable){throw new DomainException('Choose a valid time zone.',422);}
     $dispatched=false;$route=$model?null:($automatic?$automatic->route():agent_gmail_document_cloud_route_v1($pdo,$user,(int)$row['agent_id']));
-    $before=static function()use($pdo,$user,$session,$agent,$id,$current,$route,$model,$automatic,&$dispatched):bool{
+    $before=static function()use($pdo,$user,$session,$agent,$id,$current,$route,$model,$automatic,$annotation,&$dispatched):bool{
+        $annotation->assertCurrent();
         if($dispatched)throw new DomainException('This analysis has already been dispatched.',409);
         browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
         if(!$model){if($automatic)$automatic->route($route);else agent_gmail_document_cloud_route_v1($pdo,$user,vp3_agent_chat_agent_id_v380($agent),$route);}
-        $claim=static function()use($pdo,$id):void{
+        $claim=static function()use($pdo,$id,$annotation):void{
+        $annotation->assertCurrent();
         $q=$pdo->prepare("UPDATE browser_page_captures_v1 SET state='dispatching',lease_epoch=?,updated_epoch=? WHERE id=? AND state='prepared'");$q->execute([time()+180,time(),$id]);
         if($q->rowCount()!==1)throw new DomainException('This analysis is already running. Check its saved status.',409);
         };
@@ -118,7 +122,7 @@ function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $age
     $prompt=json_encode(['owner_instruction'=>$reading?'Summarize this captured page and suggest useful questions, dates and product research, each supported by a literal quote. Perform no actions.':'Explain only this selected webpage text or photo. Offer dates and product phrases for owner review, perform no actions.','selected_text'=>$source['text'],'mode'=>$source['mode'],
         'capture_truncated'=>$source['page']['truncated']??false,
         'page'=>['title'=>$source['title'],'domain'=>parse_url($source['url'],PHP_URL_HOST)],'timezone'=>$zone,'current_date'=>(new DateTimeImmutable('now',new DateTimeZone($zone)))->format('Y-m-d')],JSON_THROW_ON_ERROR);
-    $control=['surface'=>'tool_json','protocol'=>$protocol,'browser_page_capture'=>true,'browser_page_automatic'=>$automatic!==null,'browser_capture_input'=>$capture,'before_browser_capture_dispatch'=>$before];
+    $control=['_specialist_runtime'=>$annotation,'surface'=>'tool_json','protocol'=>$protocol,'browser_page_capture'=>true,'browser_page_automatic'=>$automatic!==null,'browser_capture_input'=>$capture,'before_browser_capture_dispatch'=>$before];
     $service=['service'=>$automatic?'initiative':'conversation','stage'=>$protocol,'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'job_key'=>'browser-capture:'.$id,'background'=>$automatic!==null];
     try{
         $images=$source['mode']==='photo'?[$capture['image']]:[];
@@ -127,7 +131,7 @@ function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $age
         $received=is_string($answer['answer']??null)?$answer['answer']:'';
         if($dispatched&&$received!==''&&strlen($received)<=48000)$pdo->prepare("UPDATE browser_page_captures_v1 SET answer_enc=?,updated_epoch=? WHERE id=? AND (state='dispatching' OR (state='failed' AND reason='interrupted'))")->execute([ai_encrypt_secret($received),time(),$id]);
         if(!$dispatched||empty($answer['ok']))throw new DomainException('No complete analysis was returned. Check AI usage before starting a new attempt.',503);
-        $result=$reading?browser_page_reading_result_v1($received,$source):gmail_email_capture_result_v1($received);browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
+        $result=$reading?browser_page_reading_result_v1($received,$source):gmail_email_capture_result_v1($received);$annotation->assertCurrent();browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
         $pdo->prepare("UPDATE browser_page_captures_v1 SET state='ready',reason=NULL,result_enc=?,lease_epoch=0,updated_epoch=? WHERE id=? AND (state='dispatching' OR (state='failed' AND reason='interrupted'))")->execute([ai_encrypt_secret(json_encode($result,JSON_THROW_ON_ERROR)),time(),$id]);
     }catch(Throwable $error){
         if($dispatched)$pdo->prepare("UPDATE browser_page_captures_v1 SET state='failed',reason='analysis_unavailable',lease_epoch=0 WHERE id=? AND state='dispatching'")->execute([$id]);
