@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/includes/bootstrap.php';
+require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
+require_once dirname(__DIR__).'/includes/participant-chat-v1.php';
+require_once dirname(__DIR__).'/includes/knowledge-retrieval-v162.php';
+require_once dirname(__DIR__).'/includes/agent-capability-chat-v1.php';
 require_once dirname(__DIR__).'/includes/agent-phone-shell-v1.php';
 header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store, private');header('X-Content-Type-Options: nosniff');
 try{

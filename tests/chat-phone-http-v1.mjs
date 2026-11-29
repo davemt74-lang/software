@@ -31,6 +31,7 @@ define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 require $root.'/includes/bootstrap.php';
 ensure_access_schema();user_agent_system_ensure_schema_v236(db());
 require_once $root.'/includes/agent-phone-shell-v1.php';
+require_once $root.'/includes/agent-chat-runtime-v2160.php';
 require_once $root.'/includes/phone-tracking-chat-v1.php';
 vp3_phone_schema_v1(db());vp3_phone_chat_schema_v1(db());
 db()->exec("INSERT INTO user_agents(id,owner_user_id,agent_key,display_name) VALUES(7,1,'studio','Studio'),(8,2,'other','Other')");
