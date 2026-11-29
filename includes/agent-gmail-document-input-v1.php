@@ -3,10 +3,10 @@ declare(strict_types=1);
 const AGENT_GMAIL_DOCUMENT_MAX_BYTES_V1=2097152;
 
 /** Legacy HomeServer Chat cannot receive these native provider file inputs. */
-function agent_gmail_document_cloud_route_v1(PDO $pdo,array $user,int $agent,?array $reservedRoute=null): array
+function agent_gmail_document_cloud_route_v1(PDO $pdo,array $user,int $agent,?array $reservedRoute=null,array $serviceContext=['service'=>'conversation','background'=>false]): array
 {
     if (!function_exists('vp3_agent_runtime_plan_v420')) require_once __DIR__.'/agent-runtime-routing-v420.php';
-    $plan=vp3_agent_runtime_plan_v420($pdo,$user,$agent,'chat',['service'=>'conversation','background'=>false]);
+    $plan=vp3_agent_runtime_plan_v420($pdo,$user,$agent,'chat',$serviceContext);
     $ready=static fn(array $p):bool=>empty($p['blocked'])&&($p['route']??null)==='vp3_cloud'&&!empty($p['cloud']['ready']);
     // The real transport has already reserved this request's allowance when
     // invoking its dispatch guard. Do not mistake its own held tokens for a
@@ -17,7 +17,7 @@ function agent_gmail_document_cloud_route_v1(PDO $pdo,array $user,int $agent,?ar
         &&($plan['cloud']['reason']??null)==='cloud_balance_exhausted'&&!empty($plan['cloud']['entitled'])
         &&($plan['effective_preference']??null)!=='homeserver_only';
     if (!$ready($plan)&&!$held) {
-        throw new DomainException('Attachment review needs an available Cloud PDF/image model under this Agent’s current compute preference. No attachment analysis was dispatched.',503);
+        throw new DomainException(($serviceContext['service']??'')==='initiative'?'Automatic page reading needs an available Cloud model under this Agent’s current Initiative and compute settings. No analysis was dispatched.':'Attachment review needs an available Cloud PDF/image model under this Agent’s current compute preference. No attachment analysis was dispatched.',503);
     }
     return $plan;
 }
