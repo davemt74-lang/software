@@ -7,10 +7,13 @@ the existing main Agent Chat coordination route. It builds on the visitor reply,
 secure return, CRM, delivery evidence and Specialist Management release in
 `1176913e7d42d9c53e709e426fbf15a57ad49009` (PR #992).
 The release also integrates current main
-`0d409a6dfd09d27a460846740ff7c7486af7b1df`, including the merged Canvas image
-gallery and reviewed-version reuse work from PR #993 and consented automatic
-browser page reading from PR #994. Shared upgrade, CI, provider routing and
-package definitions retain these existing releases.
+`e02908361047d883903c9074b978a414d9e72d5d`, including the merged Canvas image
+gallery and reviewed-version reuse work from PR #993, consented automatic
+browser page reading from PR #994, and private specialist package pricing
+preview from PR #995. Shared upgrade, CI, provider routing and package
+definitions retain these existing releases. The final pricing integration
+also passed its 18-case private Chat-context check and the native reply,
+scheduler, actual HTTP and browser follow-through suites.
 
 The interface reproduction found that saved reply failures were visible in the
 conversation and reports, but had no per-reply review disposition or chosen
