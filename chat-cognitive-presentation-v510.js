@@ -60,6 +60,7 @@
   let initiativeDebug = null;
   let initiativeDebugKeys = 0;
   let initiativeDebugKeyAt = 0;
+  let initiativeDebugKey = '';
   const initiativeSupersededRevisions = new Set();
   const initiativeSettingsViews = new Set();
   const greetingReasons = {
@@ -915,6 +916,39 @@
     return lines;
   }
 
+  function browserConnectionSnapshot() {
+    if(!configurationMatches()||participantContext())return null;
+    try{return window.VP3ChatConnectionDiagnosticsV1?.snapshot?.()||null;}catch{return null;}
+  }
+  function browserConnectionLines(connection) {
+    if(!connection)return ['Chat connection: Browser diagnostics are unavailable in this page.'];
+    const labels={runtime_missing:'Chat script has not initialized',loading:'Loading the conversation',ready:'Ready',unavailable:'Not connected'};
+    const reasons={server:'Server error',session:'Session or access changed',network:'Network error',timeout:'Timed out',
+      aborted:'Cancelled',response:'Incomplete response',unavailable:'History unavailable'};
+    const lines=['Chat connection: '+(labels[connection.state]||'Unavailable'),
+      'Browser network: '+(connection.online?'Online':'Offline'),
+      'Voice and Canvas: '+(connection.ready?'Chat ready':'Waiting for Chat')];
+    const last=connection.history;
+    if(last){
+      const state={loading:'Loading',ready:'Loaded',failed:'Failed',cancelled:'Cancelled'}[last.state]||'Unknown';
+      lines.push('Latest history load: '+[state,'Conversation '+last.conversationId,last.status?'HTTP '+last.status:'No HTTP status recorded',
+        reasons[last.reason],last.durationMs===null?'':last.durationMs+' ms',initiativeDebugTime(last.at)].filter(Boolean).join(' · '));
+    }else lines.push('Latest history load: No load recorded in this page');
+    const phone=connection.phone;
+    if(phone){
+      lines.push('Phone activity polling: '+(phone.stopped?'Stopped':phone.delegated?'Shared with parent page':!phone.enabled?'Disabled':phone.checking?'Checking':phone.failures?'Backing off':'Active'));
+      if(phone.failures)lines.push('Phone consecutive failures: '+phone.failures+' · Next attempt '+initiativeDebugTime(phone.retryAt));
+    }
+    const transport={pending:'Pending',complete:'Completed',http_error:'HTTP error',aborted:'Cancelled',network_or_blocked:'Network failure or blocked request'};
+    for(const row of (connection.requests||[]).slice(-12)){
+      lines.push('Request: '+[row.method,row.endpoint,row.action,transport[row.reason]||'Unknown',
+        row.status?'HTTP '+row.status:row.reason==='pending'?'No response yet':'No HTTP response',
+        row.durationMs===null?'':row.durationMs+' ms',initiativeDebugTime(row.at)].filter(Boolean).join(' · '));
+    }
+    for(const row of connection.assets||[])lines.push('Script / asset: '+[row.file,row.kind,row.line?'Line '+row.line:'',initiativeDebugTime(row.at)].filter(Boolean).join(' · '));
+    return lines;
+  }
+
   function savedPostVoiceLabel(post) {
     const labels = {claimed:'Claim saved. Waiting for playback confirmation.',spoken:'Playback reported',suppressed:'Suppressed'};
     if (!Object.hasOwn(labels,post.voice_status)) return '';
@@ -1350,7 +1384,7 @@
       return {...view(phone.working?'working':phone.registered?'checked':'waiting',phone.working?'Call in progress':phone.registered?'Browser registered':'Browser offline'),details:phone.pairs};
     }
     const {snapshot} = current;
-    if (current.conversationId === 0) return view('inactive','Save this Chat');
+    if (current.conversationId === 0) return view('inactive',current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat');
     if (current.readFailed) return view('stale','Latest read unavailable');
     if (!snapshot || !clock) return view('inactive','Waiting for a snapshot');
     if (clock.age >= debugSnapshotMaxAge) return view('stale','Snapshot out of date');
@@ -1585,7 +1619,7 @@
 
   function debugSpecialistStatus(current,id,failures = [],signal = null) {
     const {snapshot,conversationId} = current;
-    if (conversationId === 0) return {status:'Save this Chat',tone:'muted',summary:''};
+    if (conversationId === 0) return {status:current.connectionState&&current.connectionState!=='ready'?'Waiting for Chat':'Save this Chat',tone:'muted',summary:''};
     if(id==='operator')return {status:signal?.label||'Phone status unavailable',tone:debugJobTone[signal?.state]||'muted',summary:'Incoming routing and voicemail',pairs:signal?.details||[],groups:[]};
     if (!snapshot) return {status:current.request ? 'Checking…' : 'Status unavailable',tone:'muted',summary:''};
     const engagement = snapshot.engagement || {};
@@ -1734,13 +1768,20 @@
     const browserVoice = browserVoiceDebugSnapshot();
     const browserEyes = browserEyesDebugSnapshot(current.conversationId);
     const browserCanvas = browserChatCanvasSnapshot(current.snapshot?.engagement);
+    const connection=browserConnectionSnapshot();
+    current.connectionState=connection?.state||null;
+    const connectionLines=browserConnectionLines(connection);
+    current.connection.textContent=connectionLines.join('\n');
     const signals = debugActivitySignals(current);
     renderDebugDashboard(current,browserCanvas,browserVoice,signals);
-    const unsaved = 'Send a message to save this Chat and start background work.';
+    const unsaved = connection&&connection.state!=='ready'
+      ? 'Chat has not connected. These are browser observations; specialist status requires a loaded conversation.'
+      : 'Send a message to save this Chat and start background work.';
     const report = current.conversationId === 0 ? {current:[unsaved,
       eyesDebugLines(browserEyes,null,browserVoice).join('\n'),
       browserVoice ? browserVoiceDebugLines(browserVoice).join('\n') : ''].filter(Boolean).join('\n\n'),history:''}
       : initiativeDebugReport(current.snapshot?.initiative ?? initiativeHealth(),current.snapshot,current.readStatus,browserVoice,browserEyes,browserCanvas,signals);
+    report.current=connectionLines.join('\n')+'\n\n'+report.current;
     if (current.report.textContent !== report.current) current.report.textContent = report.current;
     if (current.historyReport.textContent !== report.history) current.historyReport.textContent = report.history;
     current.history.hidden = !report.history;
@@ -1750,7 +1791,9 @@
 
   function initiativeDebugConversation() {
     if (cfg.initiativeRuntime !== true || !pageChatOwner || pageController.signal.aborted) return null;
-    return liveConversation() ?? (initiativeNewChat() ? 0 : null);
+    if(!configurationMatches()||participantContext())return null;
+    const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+    return liveConversation() ?? (initiativeNewChat()||!runtime||runtime.isRestoring?.()===true||runtime.isReady?.()===false ? 0 : null);
   }
 
   function canRefreshInitiativeDebug(current) {
@@ -1834,9 +1877,11 @@
       '<p data-initiative-debug-meta></p></div><div class="initiative-debug-actions">' +
       '<button type="button" data-initiative-debug-refresh>Refresh</button>' +
       '<button type="button" data-initiative-debug-copy>Copy report</button>' +
+      '<button type="button" data-initiative-debug-download>Download report</button>' +
       '<button type="button" data-initiative-debug-close autofocus>Close</button>' +
       '<p role="status" data-initiative-debug-copy-status></p></div></div></header>' +
       '<div class="initiative-debug-content"><p role="status" data-initiative-debug-read></p>' +
+      '<section aria-label="Chat connection diagnostics"><h3>Chat connection</h3><pre data-initiative-debug-connection></pre></section>' +
       '<section class="initiative-debug-activity" aria-labelledby="initiativeDebugActivityTitle">' +
       '<div class="initiative-debug-activity-heading"><h3 id="initiativeDebugActivityTitle">Specialist activity</h3>' +
       '<button type="button" data-initiative-debug-motion aria-pressed="true">Animate waveforms</button></div>' +
@@ -1855,7 +1900,7 @@
     const status = panel.querySelector('[data-initiative-debug-copy-status]');
     const refresh = panel.querySelector('[data-initiative-debug-refresh]');
     refresh.disabled = conversationId === 0;
-    const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),
+    const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
       history:panel.querySelector('[data-initiative-debug-history]'),historyReport:panel.querySelector('[data-initiative-debug-history-report]'),
       returnFocus:document.activeElement,meta:panel.querySelector('[data-initiative-debug-meta]'),
       readNotice:panel.querySelector('[data-initiative-debug-read]'),
@@ -1900,6 +1945,15 @@
     refresh.addEventListener('click',() => void refreshInitiativeDebug(current));
     initiativeDebug = current;
     if (!updateInitiativeDebug()) return;
+    panel.querySelector('[data-initiative-debug-download]').addEventListener('click',()=>{
+      if(!updateInitiativeDebug())return;
+      const history=current.history.hidden?'':'\n\nHistory\n'+current.historyReport.textContent;
+      const blob=new Blob(['Initiative Debug\n'+current.report.textContent+history],{type:'text/plain;charset=utf-8'});
+      const href=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=href;link.download='VP3-Chat-Diagnostics-'+new Date().toISOString().replace(/[:.]/g,'-')+'.txt';
+      link.click();window.setTimeout(()=>URL.revokeObjectURL(href),0);
+      status.textContent='Report downloaded.';
+    });
     copy.addEventListener('click', async () => {
       if (!updateInitiativeDebug()) return;
       try {
@@ -1930,7 +1984,7 @@
 
   function initiativeDebugShortcut(event) {
     if (cfg.initiativeRuntime !== true || !pageChatOwner || pageController.signal.aborted) return;
-    if (event.key !== 'z' || event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
+    if (!['z','d'].includes(event.key) || event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
         event.altKey || event.shiftKey || event.composedPath().some(node => node instanceof Element &&
         (node.isContentEditable || node.matches('input, textarea, select, [role="textbox"]')))) {
       initiativeDebugKeys = 0;
@@ -1942,7 +1996,8 @@
       return;
     }
     const now = performance.now();
-    initiativeDebugKeys = now - initiativeDebugKeyAt <= 750 ? initiativeDebugKeys + 1 : 1;
+    initiativeDebugKeys = event.key===initiativeDebugKey&&now - initiativeDebugKeyAt <= 750 ? initiativeDebugKeys + 1 : 1;
+    initiativeDebugKey=event.key;
     initiativeDebugKeyAt = now;
     if (initiativeDebugKeys < 3) return;
     event.preventDefault();
@@ -3095,6 +3150,7 @@
   window.addEventListener('vp3:voice-diagnostics-changed',updateInitiativeDebug);
   window.addEventListener('vp3:proactive-voice-queue-changed',updateInitiativeDebug);
   window.addEventListener('vp3:chat-canvas-status-changed',updateInitiativeDebug);
+  window.addEventListener('vp3:chat-connection-diagnostics-changed',updateInitiativeDebug);
   window.addEventListener('vp3:gmail-digest-render-changed',updateInitiativeDebug);
   window.addEventListener('vp3:eyes-diagnostics-changed',updateInitiativeDebug);
 
