@@ -1,0 +1,7 @@
+.profile-owner-reply-status{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:8px;color:#64748b;font:500 11px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+.profile-owner-reply-status span{display:inline-block}
+.profile-owner-reply-status [data-state=viewed],.profile-owner-reply-status [data-state=replied]{color:#166534}
+.profile-owner-reply-status [data-state=failed],.profile-owner-reply-status [data-state=uncertain]{color:#92400e}
+.profile-owner-reply-status [data-state=queued],.profile-owner-reply-status [data-state=sending]{color:#1d4ed8}
+.profile-owner-reply-status [data-state=unknown]{font-style:italic}
+.profile-agent-message.owner .profile-owner-reply-status,.profile-doorbell-history-owner .profile-owner-reply-status{border-top:1px solid #cbd5e180;padding-top:6px}

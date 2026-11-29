@@ -94,7 +94,7 @@ function profile_promotion_capture_native_context_v1(PDO $pdo,array $profile,?ar
     if(!is_string($visitorCookie)||!preg_match('/\A(?:[a-f0-9]{48}|[a-f0-9]{64})\z/D',$visitorCookie)
         ||!is_string($conversationCookie)||!preg_match('/\A[a-f0-9]{64}\z/D',$conversationCookie))return null;
     require_once __DIR__.'/profile-agent-public-service-v110.php';
-    $ctx=vp3_profile_agent_public_context_v110($pdo,$profile,$visitor,true);
+    $ctx=vp3_profile_agent_public_context_v110($pdo,$profile,$visitor,true,$cid);
     vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$cid);
     return $ctx;
 }

@@ -5,6 +5,7 @@ require_once __DIR__.'/profile-browser-phone-schema-v1.php';
 require_once __DIR__.'/profile-browser-voice-schema-v1.php';
 require_once __DIR__.'/profile-browser-voice-owner-v1.php';
 require_once __DIR__.'/profile-response-followthrough-v1.php';
+require_once __DIR__.'/profile-visitor-replies-v1.php';
 
 const VP3_PROFILE_VOICE_OWNER_VIEW_V1='vp3.profile-voice-owner-view.v1';
 
@@ -41,7 +42,9 @@ function vp3_profile_voice_owner_view_v1(PDO $pdo,array $ownerUser,array $conver
             $id=(string)$call['public_id'];$receipt=$native[(int)$call['receipt_message_id']]??null;$meta=$receipt?$decode($receipt['context_json']):[];
             if(!$bound||!preg_match('/\A[a-f0-9]{32}\z/D',$id)||(int)$call['profile_agent_id']!==(int)$conversation['profile_agent_id']
                 ||(int)$call['profile_session_id']!==(int)$session['id']||(int)$call['visitor_user_id']!==(int)$binding['visitor_user_id']
-                ||!hash_equals($binding['credential_hash'],(string)$call['credential_hash'])||!hash_equals(hash('sha256',(string)$session['session_key']),(string)$call['session_fingerprint'])
+                ||(!hash_equals($binding['credential_hash'],(string)$call['credential_hash'])
+                    &&!vp3_profile_visitor_replies_saved_authority_v1($pdo,$conversation,array_replace($binding,['credential_hash'=>(string)$call['credential_hash']]),(int)$call['created_ms'],(string)($call['visitor_auth_revision']??'')))
+                ||!hash_equals(hash('sha256',(string)$session['session_key']),(string)$call['session_fingerprint'])
                 ||!$receipt||$receipt['sender_type']!=='receipt'||!empty($receipt['sender_user_id'])||($meta['contract']??null)!==VP3_PROFILE_BROWSER_PHONE_V1||($meta['call_id']??null)!==$id
                 ||(int)$call['created_ms']<946684800000||(int)$call['created_ms']>$now){$view['coverage']='partial';continue;}
             $validCalls[$id]=$call;$indexed[$id]=['call_id'=>$id,'created_at_ms'=>(int)$call['created_ms'],'events'=>[],'turns'=>[],'recordings'=>[]];

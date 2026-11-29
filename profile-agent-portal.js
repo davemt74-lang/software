@@ -291,10 +291,14 @@ function renderThread(binding,c,m){
       ? `<br><a href="${esc(cfg.endpoint)}?action=owner_attachment&amp;conversation_id=${binding.id}&amp;message_id=${Number(x.id)}" download>Download ${esc(x.attachment.name)}</a>`:'';
     const edited=['input','result'].includes(x.image_edit?.kind)&&conversationId(x.id)
       ? `<a href="${esc(cfg.endpoint)}?action=owner_image&amp;conversation_id=${binding.id}&amp;message_id=${Number(x.id)}&amp;preview=1" target="_blank" rel="noopener"><img class="profile-agent-edit-image" src="${esc(cfg.endpoint)}?action=owner_image&amp;conversation_id=${binding.id}&amp;message_id=${Number(x.id)}&amp;preview=1" alt="${x.image_edit.kind==='result'?'Edited visitor photo':'Original visitor photo'}" loading="lazy"></a><a href="${esc(cfg.endpoint)}?action=owner_image&amp;conversation_id=${binding.id}&amp;message_id=${Number(x.id)}" download>Download ${x.image_edit.kind==='result'?'edited':'original'} photo</a>`:'';
-    const knowledge=x.sender_type==='owner'&&conversationId(x.id)?`<div data-profile-knowledge-message="${Number(x.id)}"></div>`:'';
+    const knowledge=x.sender_type==='owner'&&conversationId(x.id)?`<div data-profile-reply-status="${Number(x.id)}"></div><div data-profile-knowledge-message="${Number(x.id)}"></div>`:'';
     return `<div class="profile-agent-message ${esc(x.sender_type)}"><small>${esc(x.sender_type==='visitor'?'Visitor':x.sender_type==='owner'?'You':x.sender_type==='system'?'Status':'Profile Agent')}</small>${esc(x.message)}${file}${edited}${knowledge}</div>`;
   }).join('')||'<div class="profile-agent-empty">No messages yet.</div>';
   if(threadMessagesMarkup!==html){const top=messages.scrollTop,atEnd=messages.scrollHeight-messages.scrollTop-messages.clientHeight<40;messages.innerHTML=html;threadMessagesMarkup=html;messages.scrollTop=atEnd?messages.scrollHeight:top;}
+  for(const row of displayedKnowledgeMessages.values()){
+    const host=messages.querySelector('[data-profile-reply-status="'+Number(row.id)+'"]');
+    if(host&&window.VP3ProfileOwnerReplyStatusV1)window.VP3ProfileOwnerReplyStatusV1.render(host,row.reply_delivery,binding.id,Number(row.id));
+  }
   for(const [id,entry] of threadKnowledge)if(!displayedKnowledgeMessages.has(id)){entry.control?.destroy();threadKnowledge.delete(id);}
   if(window.VP3ProfileOwnerKnowledgeV1)for(const id of displayedKnowledgeMessages.keys()){
     const host=messages.querySelector('[data-profile-knowledge-message="'+id+'"]');if(!host)continue;
@@ -337,7 +341,7 @@ function bindThread(binding){
       if(replyAttempts.get(binding.id)===attempt)replyAttempts.delete(binding.id);
       if(input.value===raw){input.value='';drafts.delete(binding.id);}
       if(request===stateRead){stateRead++;state=d.state||state;renderAll();}
-      threadMutations.delete(binding.id);const fresh=await refreshConversation(binding);threadNotice(binding,fresh?'Reply sent.':'Reply sent. The latest messages could not be loaded.',!fresh);
+      threadMutations.delete(binding.id);const fresh=await refreshConversation(binding);threadNotice(binding,fresh?'Reply saved. Notification and viewing status appear with the reply.':'Reply saved. The latest messages could not be loaded.',!fresh);
     }catch(err){if(threadDisplayed(binding))threadNotice(binding,err.message,true);}
     finally{if(threadMutations.get(binding.id)===token)threadMutations.delete(binding.id);if(selectedThread?.id===binding.id)updateThreadControls(selectedThread);}
   });

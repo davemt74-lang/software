@@ -5,6 +5,7 @@ const VP3_PROFILE_AGENT_PUBLIC_SERVICE_V110='vp3-profile-agent-public-service-v1
 require_once __DIR__.'/profile-agent-handoff-pa3.php';
 require_once __DIR__.'/profile-agent-answer-v1.php';
 require_once __DIR__.'/profile-agent-responses-v1.php';
+require_once __DIR__.'/profile-visitor-replies-v1.php';
 
 final class VP3ProfileAgentPublicException extends RuntimeException
 {
@@ -61,6 +62,13 @@ function vp3_profile_agent_public_live_v1(PDO $pdo,array $ctx,bool $lock=false):
     $q->execute([(int)($ctx['session_id']??0),$owner]);$session=$q->fetch(PDO::FETCH_ASSOC);
     if(!$session||!is_string($ctx['session']['session_key']??null)
        ||!hash_equals((string)$session['session_key'],$ctx['session']['session_key']))vp3_profile_agent_public_unavailable_v1();
+    if(array_key_exists('visitor_return_grant',$ctx)){
+        $marker=$ctx['visitor_return_grant'];
+        if(!is_array($marker)||(int)($marker['conversation_id']??0)<1)vp3_profile_agent_public_unavailable_v1();
+        $q=$pdo->prepare('SELECT * FROM profile_agent_conversations WHERE id=? AND owner_user_id=? AND profile_agent_id=? AND profile_session_id=? LIMIT 1'.$suffix);
+        $q->execute([(int)$marker['conversation_id'],$owner,$agentId,(int)$ctx['session_id']]);$returned=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$returned||!vp3_profile_visitor_replies_grant_valid_v1($pdo,$returned,$authority,$marker,$lock))vp3_profile_agent_public_unavailable_v1();
+    }
     $ctx['profile']=$profile;$ctx['agent']=$agent;$ctx['owner_user']=$ownerUser;$ctx['session']=$session;
     return $ctx;
 }
@@ -127,6 +135,9 @@ function vp3_profile_agent_public_admit_v1(PDO $pdo,array $ctx): void
 
 function vp3_profile_agent_public_bound_conversation_v1(PDO $pdo,array $ctx,int $id,bool $lock=false): array
 {
+    if(isset($ctx['visitor_return_grant'])&&(int)($ctx['visitor_return_grant']['conversation_id']??0)!==$id){
+        throw new VP3ProfileAgentPublicException('CONVERSATION_NOT_FOUND','Conversation not found for this Profile Agent.',404);
+    }
     $conversation=vp3_profile_agent_public_conversation_v390($pdo,$id,(int)$ctx['owner_user_id'],(int)$ctx['agent_id'],(int)$ctx['session_id'],$lock,$ctx['conversation_authority']??null);
     if(!$conversation)throw new VP3ProfileAgentPublicException('CONVERSATION_NOT_FOUND','Conversation not found for this Profile Agent.',404);
     return $conversation;
@@ -216,7 +227,7 @@ function vp3_profile_agent_public_start_v1(PDO $pdo,array $ctx): array
     return vp3_profile_agent_public_state_service_v110($pdo,$ctx,(int)$conversation['id']);
 }
 
-function vp3_profile_agent_public_context_v110(PDO $pdo,array $profile,?array $visitor,bool $readOnly=false): array
+function vp3_profile_agent_public_context_v110(PDO $pdo,array $profile,?array $visitor,bool $readOnly=false,int $conversationId=0): array
 {
     $owner=(int)($profile['user_id']??0);
     $fresh=$owner>0?profile_for_user($pdo,$owner,false):null;
@@ -253,6 +264,8 @@ function vp3_profile_agent_public_context_v110(PDO $pdo,array $profile,?array $v
         'session_id'=>(int)$session['id'],
         'conversation_authority'=>profile_conversation_native_authority_v1($owner,(int)($visitor['id']??0)),
     ];
+    $ctx=vp3_profile_agent_public_live_v1($pdo,$ctx);
+    if($conversationId>0)$ctx=vp3_profile_visitor_replies_return_context_v1($pdo,$ctx,$conversationId);
     return vp3_profile_agent_public_live_v1($pdo,$ctx);
 }
 
@@ -266,7 +279,7 @@ function vp3_profile_agent_public_agent_projection_v110(array $ctx): array
     ];
 }
 
-function vp3_profile_agent_public_state_service_v110(PDO $pdo,array $ctx,int $conversationId=0): array
+function vp3_profile_agent_public_state_service_v110(PDO $pdo,array $ctx,int $conversationId=0,int $replyMessageId=0): array
 {
     require_once __DIR__.'/profile-product-promotion-v1.php';
     $ctx=vp3_profile_agent_public_live_v1($pdo,$ctx);
@@ -274,6 +287,17 @@ function vp3_profile_agent_public_state_service_v110(PDO $pdo,array $ctx,int $co
     if($conversationId>0){
         $conversation=vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$conversationId);
         $messages=profile_agent_messages($pdo,$conversationId);
+        if($replyMessageId>0){
+            $q=$pdo->prepare("SELECT id FROM profile_agent_messages WHERE id=? AND conversation_id=? AND sender_type='owner' AND sender_user_id=?");
+            $q->execute([$replyMessageId,$conversationId,(int)$ctx['owner_user_id']]);
+            if(!$q->fetchColumn())throw new VP3ProfileAgentPublicException('CONVERSATION_REPLY_NOT_FOUND','The selected reply is not available in this conversation.',404);
+            // Keep a return link useful after a long conversation. Both bounded
+            // halves use the normal message and private-media projections below.
+            $q=$pdo->prepare("SELECT id,CASE WHEN sender_type='receipt' THEN 'system' ELSE sender_type END AS sender_type,message,created_at FROM profile_agent_messages WHERE conversation_id=? AND id<=? AND sender_type IN ('visitor','agent','owner','receipt') ORDER BY id DESC LIMIT 60");
+            $q->execute([$conversationId,$replyMessageId]);$messages=array_reverse($q->fetchAll(PDO::FETCH_ASSOC));
+            $q=$pdo->prepare("SELECT id,CASE WHEN sender_type='receipt' THEN 'system' ELSE sender_type END AS sender_type,message,created_at FROM profile_agent_messages WHERE conversation_id=? AND id>? AND sender_type IN ('visitor','agent','owner','receipt') ORDER BY id ASC LIMIT 60");
+            $q->execute([$conversationId,$replyMessageId]);$messages=array_merge($messages,$q->fetchAll(PDO::FETCH_ASSOC));
+        }
         $conversation=vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$conversationId);
         $conversationState=vp3_profile_agent_public_state_v390($conversation);
     }

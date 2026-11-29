@@ -7,6 +7,7 @@ require_once __DIR__.'/agent-coordination-profile-v1.php';
 require_once __DIR__.'/profile-owner-reply-v1.php';
 require_once __DIR__.'/profile-voice-owner-view-v1.php';
 require_once __DIR__.'/profile-image-owner-notice-v1.php';
+require_once __DIR__.'/profile-owner-draft-specialist-v1.php';
 
 const VP3_PROFILE_WORKSPACE_V1='vp3.profile-workspace.v1';
 
@@ -117,8 +118,9 @@ function vp3_profile_workspace_source_v1(PDO $pdo,array $scope,int $cid,bool $lo
         &&$publicBinding['transport']==='native'&&(int)($publicBinding['profile_agent_id']??0)===(int)$conversation['profile_agent_id']
         &&(int)($publicBinding['profile_session_id']??0)===(int)$conversation['profile_session_id']
         &&(int)$publicBinding['visitor_user_id']===(int)($conversation['visitor_user_id']??0)
-        &&hash_equals((string)$turn['credential_hash'],$publicBinding['credential_hash'])
         &&is_array($accepted)&&($accepted['contract']??null)==='vp3.profile-accepted-turn.pa3'
+        &&vp3_profile_analytics_saved_credential_v1($pdo,$conversation,$publicBinding,(string)$turn['credential_hash'],vp3_profile_analytics_utc_v1($turn['created_at']??null),
+            (string)($accepted['visitor_auth_revision']??''),$accepted['visitor_return']??null,1000)
         &&is_string($accepted['message_sha256']??null)&&$visitorMessage!==null
         &&hash_equals($accepted['message_sha256'],hash('sha256',(string)$visitorMessage['message']))
         &&(int)($visitorMessage['sender_user_id']??0)===(int)$turn['visitor_user_id'];
@@ -131,6 +133,9 @@ function vp3_profile_workspace_source_v1(PDO $pdo,array $scope,int $cid,bool $lo
         catch(VP3ProfileAgentPublicException|VP3ProfileCallException|VP3ProfileHandoffException){$canPrepare=false;$reason='source_unavailable';}
     }
     if($canPrepare){require_once __DIR__.'/profile-owner-drafts-v1.php';if(!vp3_profile_owner_drafts_ready_v1($pdo)){$canPrepare=false;$reason='draft_storage_unavailable';}}
+    $nativeCanPrepare=$canPrepare;
+    if($canPrepare){$specialistReason=vp3_profile_owner_draft_specialist_access_v1($pdo,$scope['user']);
+        if($specialistReason!==''){$canPrepare=false;$reason=$specialistReason;}}
     $agent=$scope['agent']??[];$agentProof=[];
     foreach(['id','display_name','instructions','agent_role','engine_key','is_active'] as $key)$agentProof[$key]=(string)($agent[$key]??'');
     require_once __DIR__.'/profile-chat-attachments-v1.php';
@@ -153,7 +158,7 @@ function vp3_profile_workspace_source_v1(PDO $pdo,array $scope,int $cid,bool $lo
         $messages[]=$item;}
     return ['conversation'=>$conversation,'turn'=>$turn,'thread'=>$thread,'current_turn'=>$card,'messages'=>$messages,
         'history_complete'=>!$more,'source_revision'=>$sourceHash,'latest_message_id'=>$rows?(int)end($rows)['id']:0,
-        'can_prepare'=>$canPrepare,'assistance_reason'=>$reason,'agent_proof'=>$agentProof,'image_uses'=>$imageUses];
+        'can_prepare'=>$canPrepare,'native_can_prepare'=>$nativeCanPrepare,'assistance_reason'=>$reason,'agent_proof'=>$agentProof,'image_uses'=>$imageUses];
 }
 
 function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,int $before=0): array
@@ -179,6 +184,10 @@ function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,in
     $agent=vp3_profile_workspace_query_v1($pdo,'SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=?',[(int)$row['profile_agent_id'],(int)$scope['user']['id']]);
     $turn=$source['turn'];
     $voice=vp3_profile_voice_owner_view_v1($pdo,$scope['user'],$row,$messages);$messages=$voice['messages'];
+    // Delivery/viewing is a mutable projection, not a change to the source a
+    // reviewed reply draft was based on. Decorate only after its revision hash.
+    require_once __DIR__.'/profile-visitor-replies-v1.php';
+    $messages=vp3_profile_visitor_replies_owner_messages_v1($pdo,(int)$scope['user']['id'],$cid,$messages);
     return ['public_conversation_id'=>$cid,'conversation'=>[
         'public_conversation_id'=>$cid,'profile_agent_id'=>(int)$row['profile_agent_id'],'profile_agent_name'=>mb_substr((string)($agent[0]['display_name']??'Profile Agent'),0,100),
         'status'=>$row['status'],'mode'=>(string)($source['thread']['mode']??($row['status']==='owner_joined'?'owner':'none')),

@@ -103,6 +103,7 @@ if($attachmentUpload){
     if(!is_array($input)||($input['action']??null)!=='message')profile_agent_json(false,['error'=>'The attachment request is invalid.','code'=>'PROFILE_ATTACHMENT_INVALID'],422);
 }
 $action=$input['action']??'state';if(!is_string($action))profile_agent_json(false,['error'=>'Choose a Profile Agent action.','code'=>'VALIDATION_FAILED'],422);$action=trim($action);
+if($method!=='POST'&&in_array($action,['reply_notifications_subscribe','reply_notifications_stop','reply_notifications_viewed','reply_notifications_return'],true))profile_agent_method_required('POST');
 $ownerActions=['owner_state','save_profile','save_profile_media','save_profile_agent','save_profile_access','attention_action','conversation_messages','conversation_status','owner_reply','owner_attachment','owner_image','owner_image_notice','owner_knowledge_preview','owner_knowledge_save','owner_response_reminder','doorbell_claim','doorbell_reply','doorbell_delegate','doorbell_resolve'];
 $ownerReads=['owner_state','conversation_messages','owner_attachment','owner_image','owner_image_notice','owner_knowledge_preview'];
 // A URL, preload, HEAD request or cross-site navigation must never send an
@@ -171,6 +172,7 @@ if(in_array($action,$ownerActions,true)){
         if(personal_capability_has_v242('profile_chat.access',$user))$messages=vp3_profile_image_edit_messages_v1($pdo,$uid,$cid,$messages,true);
         require_once dirname(__DIR__).'/includes/profile-agent-knowledge-v1.php';
         $messages=vp3_profile_knowledge_messages_v1($pdo,$uid,$cid,$messages);
+        $messages=vp3_profile_visitor_replies_owner_messages_v1($pdo,$uid,$cid,$messages);
         $response=vp3_profile_response_projection_v1($pdo,$uid,$cid);$conversation['response']=$response;
         profile_agent_json(true,['conversation'=>$conversation,'messages'=>$messages,'response'=>$response]);
     }
@@ -259,6 +261,7 @@ if(in_array($action,$ownerActions,true)){
         if(personal_capability_has_v242('profile_chat.access',$user))$messages=vp3_profile_image_edit_messages_v1($pdo,$uid,$cid,$messages,true);
         require_once dirname(__DIR__).'/includes/profile-agent-knowledge-v1.php';
         $messages=vp3_profile_knowledge_messages_v1($pdo,$uid,$cid,$messages);
+        $messages=vp3_profile_visitor_replies_owner_messages_v1($pdo,$uid,$cid,$messages);
         profile_agent_json(true,['conversation_id'=>$cid,'request_id'=>$requestId]+$receipt+['state'=>profile_agent_owner_state_v242($pdo,$user),'messages'=>$messages,'response'=>vp3_profile_response_projection_v1($pdo,$uid,$cid)]);
     }
 }
@@ -301,7 +304,7 @@ if($action==='visitor_session'){
     if($method!=='GET')profile_agent_method_required('GET');
     if(array_diff(array_keys($input),['action','username']))profile_agent_json(false,['error'=>'Choose a profile to refresh its visitor session.','code'=>'VALIDATION_FAILED'],422);
 }
-$publicCtx=vp3_profile_agent_public_context_v110($pdo,$profile,$user,in_array($action,['poll','attachment','image','image_edit_receipt'],true));$owner=(int)$publicCtx['owner_user_id'];
+$publicCtx=vp3_profile_agent_public_context_v110($pdo,$profile,$user,in_array($action,['poll','attachment','image','image_edit_receipt'],true),max(0,(int)($input['conversation_id']??0)));$owner=(int)$publicCtx['owner_user_id'];
 $expected=hash('sha256','profile-widget-v1|'.(string)$publicCtx['conversation_authority']['credential_hash']);
 if($action==='visitor_session'){
     profile_agent_json(true,['conversation_namespace'=>$expected,'profile_token'=>profile_chat_token($owner)]);
@@ -314,9 +317,39 @@ if(array_key_exists('conversation_namespace',$input)){
 }
 if($method==='POST'&&!profile_chat_token_valid($owner,(string)($input['profile_token']??'')))profile_agent_json(false,['error'=>'Profile session expired. Refresh and try again.'],419);
 
+if(in_array($action,['reply_notifications_subscribe','reply_notifications_stop','reply_notifications_viewed','reply_notifications_return'],true)){
+    if(!isset($input['conversation_namespace']))profile_agent_json(false,['error'=>'Refresh this profile before changing reply notifications.','code'=>'PROFILE_SESSION_CHANGED'],409);
+    $allowed=['action','username','profile_token','conversation_namespace','conversation_id'];
+    $allowed=array_merge($allowed,match($action){
+        'reply_notifications_subscribe'=>['revision','request_id','channel','email','share_email_with_owner','email_owner_answer'],
+        'reply_notifications_stop'=>['revision','request_id'],
+        'reply_notifications_viewed'=>['message_ids'],
+        default=>['token'],
+    });
+    if(array_diff(array_keys($input),$allowed))profile_agent_json(false,['error'=>'Choose supported reply notification fields.','code'=>'PROFILE_REPLY_INVALID'],422);
+    if($action==='reply_notifications_return'){
+        if(!is_string($input['token']??null))profile_agent_json(false,['error'=>'This return link is unavailable.','code'=>'PROFILE_REPLY_RETURN_UNAVAILABLE'],404);
+        $result=vp3_profile_visitor_replies_redeem_v1($pdo,$publicCtx,$input['token']);
+        $result['conversation_namespace']=$expected;$result['profile_token']=profile_chat_token($owner);
+        $result['redirect_url']=url('/profile.php?'.http_build_query(['username'=>$username,'profile_conversation'=>(int)$result['conversation_id'],'profile_reply'=>(int)($result['reply_message_id']??0)],'', '&',PHP_QUERY_RFC3986));
+        profile_agent_json(true,$result);
+    }
+    $cid=vp3_profile_handoff_id_pa3($input['conversation_id']??null);
+    if($action==='reply_notifications_viewed'){
+        if(!is_array($input['message_ids']??null))profile_agent_json(false,['error'=>'Choose the replies you viewed.','code'=>'PROFILE_REPLY_INVALID'],422);
+        profile_agent_json(true,['reply_views'=>vp3_profile_visitor_replies_viewed_v1($pdo,$publicCtx,$cid,$input['message_ids'])]);
+    }
+    $settings=match($action){
+        'reply_notifications_subscribe'=>vp3_profile_visitor_replies_subscribe_v1($pdo,$publicCtx,$cid,$input),
+        default=>vp3_profile_visitor_replies_stop_v1($pdo,$publicCtx,$cid,$input),
+    };
+    profile_agent_json(true,['reply_notifications'=>$settings]);
+}
+
 if($action==='state'){
     $cid=max(0,(int)($input['conversation_id']??0));
-    $result=vp3_profile_agent_public_state_service_v110($pdo,$publicCtx,$cid);
+    $result=vp3_profile_agent_public_state_service_v110($pdo,$publicCtx,$cid,max(0,(int)($input['reply_message_id']??0)));
+    $result['reply_notifications']=vp3_profile_visitor_replies_public_v1($pdo,$publicCtx,$cid);
     $result['attachment_max_bytes']=vp3_profile_chat_attachment_ready_v1($pdo)?VP3_PROFILE_CHAT_ATTACHMENT_MAX_V1:0;
     $result['messages']=vp3_profile_chat_attachment_messages_v1($pdo,$result['messages']);
     profile_agent_json(true,vp3_profile_image_edit_public_projection_v1($pdo,$publicCtx,$cid,$result));
@@ -324,6 +357,7 @@ if($action==='state'){
 if($action==='poll'){
     $cid=max(0,(int)($input['conversation_id']??0));$after=max(0,(int)($input['after_id']??0));
     $result=vp3_profile_agent_public_poll_service_v110($pdo,$publicCtx,$cid,$after);
+    $result['reply_notifications']=vp3_profile_visitor_replies_public_v1($pdo,$publicCtx,$cid);
     $result['messages']=vp3_profile_chat_attachment_messages_v1($pdo,$result['messages']);
     profile_agent_json(true,vp3_profile_image_edit_public_projection_v1($pdo,$publicCtx,$cid,$result));
 }
@@ -385,4 +419,4 @@ if($action==='dispatch'){
     profile_agent_json(true,vp3_profile_agent_public_dispatch_pa3($pdo,$publicCtx,max(0,(int)($input['conversation_id']??0)),max(0,(int)($input['turn_id']??0))));
 }
 profile_agent_json(false,['error'=>'Unknown Profile Agent action.'],404);
-}catch(VP3ProfileAgentPublicException|VP3ProfileHandoffException|VP3ProfileAttentionException $e){profile_agent_json(false,['error'=>$e->getMessage(),'code'=>$e->publicCode,'complete'=>false,'counts'=>null,'voice_allowed'=>false],$e->httpStatus);}catch(VP3ProfileResponseException|VP3ProfileKnowledgeException $e){profile_agent_json(false,['error'=>$e->getMessage(),'code'=>$e->errorCode],$e->status);}catch(Throwable $e){profile_agent_unexpected_error($e);}
+}catch(VP3ProfileAgentPublicException|VP3ProfileHandoffException|VP3ProfileAttentionException $e){profile_agent_json(false,['error'=>$e->getMessage(),'code'=>$e->publicCode,'complete'=>false,'counts'=>null,'voice_allowed'=>false],$e->httpStatus);}catch(VP3ProfileResponseException|VP3ProfileKnowledgeException|VP3ProfileVisitorRepliesException $e){profile_agent_json(false,['error'=>$e->getMessage(),'code'=>$e->errorCode],$e->status);}catch(Throwable $e){profile_agent_unexpected_error($e);}

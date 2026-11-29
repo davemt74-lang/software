@@ -34,6 +34,17 @@ return [
         // falls back to send_contact_email for backward compatibility.
         'send_password_reset_email' => false,
 
+        // Optional verified Profile visitor email notifications. Uses the
+        // configured site email/contact_email sender and trusted base_url.
+        // Existing installations without this key inherit send_contact_email.
+        'send_profile_reply_email' => false,
+        // Verification mail limits per rolling hour; normal reply mail is
+        // independently limited to the visitor's opted-in conversation.
+        'profile_reply_verify_address_hourly_limit' => 5,
+        'profile_reply_verify_browser_hourly_limit' => 10,
+        'profile_reply_verify_owner_hourly_limit' => 100,
+        'profile_reply_verify_site_hourly_limit' => 1000,
+
         // Campaigns & Rewards V1.21 delivery providers.
         // PHP mail remains the safe default; select SendGrid/Twilio explicitly.
         'send_campaign_email' => false,

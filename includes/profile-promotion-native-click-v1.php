@@ -33,6 +33,11 @@ function vp3_profile_promotion_native_click_decode_v1(mixed $json,array $click,a
     try{$proof=json_decode($json,true,8,JSON_THROW_ON_ERROR);}catch(JsonException){return null;}
     $keys=['contract','click_id','owner_user_id','product_id','publication_id','public_conversation_id',
         'profile_agent_id','profile_session_id','visitor_user_id','credential_hash','session_hash','visitor_auth_revision'];
+    if(is_array($proof)&&array_key_exists('visitor_return',$proof)){
+        require_once __DIR__.'/profile-visitor-replies-v1.php';
+        if(!vp3_profile_visitor_replies_admission_valid_v1($proof['visitor_return']))return null;
+        $keys[]='visitor_return';
+    }
     if(!is_array($proof)||count($proof)!==count($keys)||array_diff(array_keys($proof),$keys)
         ||($proof['contract']??null)!==VP3_PROFILE_PROMOTION_NATIVE_CLICK_V1
         ||($click['placement']??null)!=='profile_agent')return null;
@@ -54,7 +59,7 @@ function vp3_profile_promotion_native_click_decode_v1(mixed $json,array $click,a
 }
 
 /** Pure admission snapshot; later visitor login changes are not its identity. */
-function profile_promotion_native_context_snapshot_v1(array $click,array $publication,array $conversation,array $binding,array $session,string $visitorAuthRevision): ?array
+function profile_promotion_native_context_snapshot_v1(array $click,array $publication,array $conversation,array $binding,array $session,string $visitorAuthRevision,?array $returnAdmission=null): ?array
 {
     $integer=static function(mixed $value,bool $zero=false):?int{
         if(!is_int($value)&&!is_string($value))return null;
@@ -77,6 +82,7 @@ function profile_promotion_native_context_snapshot_v1(array $click,array $public
         'public_conversation_id'=>$cid,'profile_agent_id'=>$aid,'profile_session_id'=>$sid,'visitor_user_id'=>$visitor,
         'credential_hash'=>$binding['credential_hash'],'session_hash'=>hash('sha256',$session['session_key']),
         'visitor_auth_revision'=>$visitorAuthRevision];
+    if($returnAdmission!==null)$proof['visitor_return']=$returnAdmission;
     return vp3_profile_promotion_native_click_decode_v1(json_encode($proof,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$click,$publication);
 }
 
@@ -177,12 +183,26 @@ function vp3_profile_promotion_native_click_proof_v1(PDO $pdo,array $click,array
     if(!vp3_profile_agent_conversation_authority_valid_v1(is_array($binding)?$binding:null,$owner)
         ||$binding['transport']!=='native'||$binding['visitor_user_id']!==$proof['visitor_user_id']
         ||(int)($binding['profile_agent_id']??0)!==$proof['profile_agent_id']
-        ||(int)($binding['profile_session_id']??0)!==$proof['profile_session_id']
-        ||!hash_equals($proof['credential_hash'],$binding['credential_hash']))return null;
+        ||(int)($binding['profile_session_id']??0)!==$proof['profile_session_id'])return null;
+    if(!hash_equals($binding['credential_hash'],$proof['credential_hash'])){
+        require_once __DIR__.'/profile-visitor-replies-v1.php';
+        $created=$click['created_at']??null;
+        $date=is_string($created)?DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$created,new DateTimeZone('UTC')):false;
+        if(!$date||$date->format('Y-m-d H:i:s')!==$created)return null;
+        $at=$date->getTimestamp()*1000;$precision=1000;$marker=$proof['visitor_return']??null;
+        if($marker!==null){
+            if(intdiv($marker['admitted_at_ms'],1000)!==$date->getTimestamp()
+                ||!hash_equals($proof['visitor_auth_revision'],$marker['visitor_auth_revision']))return null;
+            $at=$marker['admitted_at_ms'];$precision=1;
+        }
+        $acceptedBinding=array_replace($binding,['credential_hash'=>$proof['credential_hash']]);
+        if(!vp3_profile_visitor_replies_saved_authority_v1($pdo,$c,$acceptedBinding,$at,$proof['visitor_auth_revision'],$precision,$marker['grant_id']??null))return null;
+        $binding=$acceptedBinding;
+    }
     // visitor_auth_revision records admission evidence. Current password,
     // active status, blocks and cookies govern NEW admission, not the identity
     // of a past accepted click in an authorized owner's private report.
-    $expected=profile_promotion_native_context_snapshot_v1($click,$publication,$c,$binding,$session,$proof['visitor_auth_revision']);
+    $expected=profile_promotion_native_context_snapshot_v1($click,$publication,$c,$binding,$session,$proof['visitor_auth_revision'],$proof['visitor_return']??null);
     return $expected!==null&&$expected==$proof?$expected:null;
 }
 
@@ -199,7 +219,7 @@ function vp3_profile_promotion_accept_click_v1(PDO $pdo,array $record,string $ke
     if($claim['placement']==='profile_agent'&&!$pdo->inTransaction()&&!agent_commerce_sqlite_pa2($pdo))
         $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$record,$key,$claim,$owner,$product,$viewer):?array{
-        $proof=null;
+        $ctx=null;
         if($claim['placement']==='profile_agent'){
             // A lost browser credential must not create a new identity at click time.
             if(!is_string($_COOKIE['sf_profile_conversation']??null)
@@ -208,17 +228,12 @@ function vp3_profile_promotion_accept_click_v1(PDO $pdo,array $record,string $ke
                 ||!preg_match('/\A(?:[a-f0-9]{48}|[a-f0-9]{64})\z/D',$_COOKIE['sf_profile_visitor']))return null;
             require_once __DIR__.'/profile-agent-public-service-v110.php';
             vp3_profile_promotion_owner_current_v1($pdo,$owner);
-            $ctx=vp3_profile_agent_public_context_v110($pdo,$record['profile'],$viewer,true);
+            $ctx=vp3_profile_agent_public_context_v110($pdo,$record['profile'],$viewer,true,(int)$claim['conversation_id']);
             $ctx=vp3_profile_promotion_admission_current_v1($pdo,$ctx,$claim['conversation_id']);
-            $conversation=vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$claim['conversation_id'],true);
-            $proof=profile_promotion_native_context_snapshot_v1($claim+['publication_id'=>$key],
-                ['publication_id'=>$key,'owner_user_id'=>$owner,'product_id'=>$product],$conversation,
-                $ctx['conversation_authority']+['profile_agent_id'=>(int)$ctx['agent_id'],'profile_session_id'=>(int)$ctx['session_id']],
-                $ctx['session'],(string)($ctx['accepted_visitor_auth_revision']??''));
-            if($proof===null)return null;
+            vp3_profile_agent_public_bound_conversation_v1($pdo,$ctx,$claim['conversation_id'],true);
         }
-        $accepted=profile_promotion_attribution_record_click_v1($pdo,$owner,$key,$claim['placement'],$claim['click_id'],$proof);
-        if($proof!==null){
+        $accepted=profile_promotion_attribution_record_click_v1($pdo,$owner,$key,$claim['placement'],$claim['click_id'],$ctx,$ctx===null?0:$claim['conversation_id']);
+        if($ctx!==null){
             vp3_profile_promotion_admission_current_v1($pdo,$ctx,$claim['conversation_id']);
         }
         return $accepted?$claim:null;

@@ -11,7 +11,8 @@ const files = {
   '/doorbell.js':read('profile-visitor-doorbell-pa3.js'), '/chat.css':read('chat.css'), '/doorbell.css':read('profile-visitor-doorbell-pa3.css'),
   '/settings.js':read('chat-settings-v237.js'), '/settings.css':read('chat-settings-v237.css'),
   '/rail.js':read('chat-rail-controls-v132.js'), '/rail.css':read('chat-rail-controls-v132.css'), '/team.css':read('team-chat-v109.css'), '/knowledge.js':read('profile-owner-knowledge-v1.js'),
-  '/followthrough.js':read('profile-owner-followthrough-v1.js'), '/followthrough.css':read('profile-owner-followthrough-v1.css')
+  '/followthrough.js':read('profile-owner-followthrough-v1.js'), '/followthrough.css':read('profile-owner-followthrough-v1.css'),
+  '/reply-status.js':read('profile-owner-reply-status-v1.js'), '/reply-status.css':read('profile-owner-reply-status-v1.css')
 };
 const fixtureStyle='html,body{margin:0;height:100%;overflow:hidden}.chat-app{height:100dvh}.chat-sidebar{display:none}.chat-main{height:100dvh;display:flex;flex-direction:column;min-width:0}.chat-topbar-actions{display:flex;padding:10px;flex-shrink:0}.chat-thread{overflow:auto;flex:1;min-height:0;padding:12px}.chat-thread .message{max-width:100%;box-sizing:border-box}.message-body{min-width:0;max-width:100%}#chatComposerShell{flex-shrink:0;padding:8px}#chatForm{display:flex;gap:8px}#chatInput{min-width:0;flex:1}';
 const server=http.createServer((req,res)=>{
@@ -19,7 +20,7 @@ const server=http.createServer((req,res)=>{
  if(files[path]){res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'});res.end(files[path]);return;}
  res.writeHead(200,{'Content-Type':'text/html'});
  res.end(mainChatVoiceMarkup
-   .replace('</head>', ['chat','doorbell','settings','team','rail','followthrough'].map(name => '<link rel="stylesheet" href="/'+name+'.css">').join('') + '<style>'+fixtureStyle+'</style></head>')
+   .replace('</head>', ['chat','doorbell','settings','team','rail','followthrough','reply-status'].map(name => '<link rel="stylesheet" href="/'+name+'.css">').join('') + '<style>'+fixtureStyle+'</style></head>')
    .replace('</body>', `
      <script>
        window.STONEFELLOW_CHAT={userId:1,agentId:7,endpoint:'/api/chat-v236.php',csrf:'fixture',initialView:'chat',initialConversationId:42};
@@ -29,7 +30,7 @@ const server=http.createServer((req,res)=>{
      <script src="/chat.js"></script><script src="/settings.js"></script>
      <script data-voice-capture-scope="fixture-user" src="/lease.js"></script><script src="/voice.js"></script>
      <script>window.VP3_PROFILE_DOORBELL_PA3={endpoint:'/api/chat-notifications-brain-v240.php',ownerEndpoint:'/api/profile-agent.php',csrf:'fixture',userId:1};</script>
-     <script src="/knowledge.js"></script><script src="/followthrough.js"></script><script src="/doorbell.js"></script>
+     <script src="/knowledge.js"></script><script src="/followthrough.js"></script><script src="/reply-status.js"></script><script src="/doorbell.js"></script>
      <aside id="sfOnlineRailV109" class="sf-online-rail-v109"><div class="sf-online-users-v109"></div></aside>
      <div id="sfTeamChatWindowsV109"></div><script src="/rail.js"></script></body>`));
 });
@@ -153,7 +154,7 @@ try{
   f.advance(60000);await f.refresh();
   check(!f.calls.some(call=>call.action==='doorbell_ack')&&f.turns.get(101).state==='owner_requested','durable owner request is not acknowledged into a timed live-pickup turn');
   await f.card(101).locator('textarea').fill('Here is the requested owner answer');await f.card(101).locator('button[type="submit"]').click();
-  await f.page.waitForFunction(()=>document.querySelector('[data-profile-doorbell-turn="101"] .profile-doorbell-status')?.textContent.includes('Your reply was sent'));
+  await f.page.waitForFunction(()=>document.querySelector('[data-profile-doorbell-turn="101"] .profile-doorbell-status')?.textContent.includes('Your reply was saved'));
   check(f.turns.get(101).response.request.status==='answered'&&!(await f.card(101).locator('.profile-doorbell-status').innerText()).includes('Live text chat'),'owner reply settles the submitted request without claiming live presence');
   await f.card(101).locator('[data-profile-knowledge-open]').click();await f.page.locator('[data-profile-knowledge-form]').waitFor();
   check(f.calls.find(call=>call.action==='owner_knowledge_preview')?.owner_request_id==='51'&&await f.page.locator('[name="approve_profile_use"]').count()===0&&await f.page.getByRole('link',{name:'Open Knowledge Access (new tab)',exact:true}).getAttribute('href')===base+'/profile-agent.php?tab=knowledge','Main Chat opens the reviewed Knowledge editor and uses the existing Knowledge Access control');
@@ -327,6 +328,28 @@ try{
   const firstTab=first.calls.find(c=>c.action==='doorbell_presence').tab_id,secondTab=second.calls.find(c=>c.action==='doorbell_presence').tab_id;
   check(firstTab!==secondTab,'duplicated browser storage cannot merge two documents into one presence authority');
   await first.close();await second.close();
+ }
+ {
+  const f=await fixture({width:390,height:844}),saved=Date.now()-100000;
+  const evidence={contract:'vp3.profile-reply-evidence.v1',message_id:2201,conversation_id:1101,available:true,saved_at_ms:saved,channel:'email',
+   notification_status:'sent',queued_at_ms:saved+1000,sent_at_ms:saved+2000,failed_at_ms:null,viewed_at_ms:null,replied_at_ms:null,visitor_reply_message_id:null};
+  const turn=ownerCard(101,{server_now_ms:f.clock,state:'owner_claimed',responder:'owner',history:[
+   {id:2101,sender_type:'visitor',message:'The original question.',created_at:'2026-11-01 10:00:00'},
+   {id:2201,sender_type:'owner',message:'An exact saved owner answer.',created_at:'2026-11-01 10:01:00',reply_delivery:evidence,
+    knowledge_requests:[{id:51,conversation_id:1101,visitor_message_id:2101,reply_message_id:2201,revision:2,question_excerpt:'The original question.'}]}]});
+  f.turns.set(101,turn);await f.boot();await f.card(101).locator('.profile-doorbell-history > summary').click();
+  const status=f.card(101).locator('[data-reply-evidence="2201"]');await status.waitFor();
+  check((await status.innerText()).includes('Notification sent')&&(await status.innerText()).includes('No viewed confirmation'),'native Main Chat does not present notification sending as visitor viewing');
+  await f.page.locator('#chatInput').fill('Private Chat stays private');await f.card(101).locator('textarea').fill('Retain visitor reply draft');
+  await f.card(101).locator('textarea').evaluate(node=>{node.focus();node.setSelectionRange(3,8);window.__deliveryDraft=node;});
+  evidence.viewed_at_ms=saved+3000;evidence.replied_at_ms=saved+4000;evidence.visitor_reply_message_id=2301;
+  await f.refresh();await status.locator('[data-reply-fact="visitor_reply"]').waitFor();
+  check(await f.card(101).locator('textarea').evaluate(node=>node===window.__deliveryDraft&&node.value==='Retain visitor reply draft'&&document.activeElement===node&&node.selectionStart===3)&&await f.page.locator('#chatInput').inputValue()==='Private Chat stays private','evidence refresh preserves native visitor and private Chat drafts');
+  check((await status.innerText()).includes('Viewed')&&(await status.innerText()).includes('Visitor replied')&&await f.card(101).locator('[data-profile-knowledge-open]:visible').count()===1,'native message gains exact viewed and visitor-replied facts without duplicating Knowledge');
+  evidence.conversation_id=999;await f.refresh();await status.getByText('Viewing status unavailable',{exact:true}).waitFor();
+  check(!(await status.innerText()).includes('Notification sent')&&await f.card(101).locator('p').filter({hasText:'An exact saved owner answer.'}).count()===1,'foreign optional delivery evidence is ignored while canonical native answer remains');
+  check(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'native reply evidence fits the mobile chat');
+  check(!f.calls.some(call=>['doorbell_reply','owner_knowledge_save','doorbell_delegate','doorbell_resolve'].includes(call.action)),'read-only status refresh performs no owner mutations');await f.close();
  }
  console.log(`PROFILE_VISITOR_DOORBELL_PA3_BROWSER=PASS (${checks} checks; actual Chat renderer, persisted history and mobile)`);
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
