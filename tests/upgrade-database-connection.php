@@ -17,7 +17,7 @@ $newTables=['agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_ac
     'profile_conversation_checkouts_pa5','agent_product_launches_v1',
     'agent_promotion_publications_v1','agent_promotion_clicks_v1','agent_promotion_orders_v1',
     'vp3_youtube_watch_v1','vp3_youtube_playhead_v1','vp3_youtube_saved_playlists_v1','vp3_youtube_playlist_plays_v1',
-    'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1'];
+    'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1'];
 $partialSpeech=[
     'partial-auto-greet'=>['team_user_presence','auto_greet_enabled'],
     'partial-profile-response-mode'=>['profile_agent_response_settings_v1','mode'],
@@ -59,6 +59,9 @@ $partialSpeech=[
     'partial-canvas-image-event-key'=>['vp3_coding_canvas_image_requests_v1','event_key_hash'],
     'partial-canvas-image-edit-grant'=>['vp3_coding_canvas_image_permissions_v1','edit_enabled'],
     'partial-canvas-image-reference'=>['vp3_coding_canvas_image_requests_v1','reference_json'],
+    'partial-canvas-image-reuse-output'=>['vp3_coding_canvas_image_reuse_v1','output_hash'],
+    'partial-canvas-image-reuse-grant'=>['vp3_coding_canvas_image_reuse_v1','grant_id'],
+    'partial-canvas-image-reuse-version'=>['vp3_coding_canvas_image_permissions_v1','reuse_version'],
 ];
 $phoneContactModes=['phone-contacts-old-get','phone-contacts-old-post','phone-contacts-new-post','phone-contacts-ready-get'];
 $operatorPolicyModes=['operator-policy-old-get','operator-policy-old-post','operator-policy-ready-get'];

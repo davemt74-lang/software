@@ -6,6 +6,10 @@ This phase connects an exact saved owner reply to private review controls and
 the existing main Agent Chat coordination route. It builds on the visitor reply,
 secure return, CRM, delivery evidence and Specialist Management release in
 `1176913e7d42d9c53e709e426fbf15a57ad49009` (PR #992).
+The release also integrates current main
+`ad1eb359aeb5af5cbeb9eef9c90c33c1f2af91bd`, including the merged Canvas image
+gallery and reviewed-version reuse work from PR #993. Shared upgrade, CI and
+package definitions retain both sets of changes.
 
 The interface reproduction found that saved reply failures were visible in the
 conversation and reports, but had no per-reply review disposition or chosen
@@ -112,7 +116,7 @@ The reviewed local build passes 60 backend assertions on SQLite and 63 on
 MariaDB (the latter includes actual second-connection permission revocation and
 retry-isolation cases), 40 scheduler/pipeline assertions on each engine, 29
 actual HTTP checks and 43 Chromium interface checks. Retained verification
-includes the 139-case upgrade path, Profile sources (114), existing pipeline
+includes the 143-case integrated upgrade path, Profile sources (114), existing pipeline
 (94), server/client report validators (82/100), workspace API/model (41/73),
 workspace HTTP (81), portal (101), reply-reporting browser (21), private draft
 settings/provider routes (25/30), CRM (28) and image-history (25). Passing the
