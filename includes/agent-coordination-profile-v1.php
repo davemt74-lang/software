@@ -36,7 +36,7 @@ function vp3_coordination_profile_sources_v1(PDO $pdo,array $scope,array $bindin
             throw new InvalidArgumentException('Invalid Profile source reference.');
     }
     $scope=vp3_coordination_profile_authority_v1($pdo,$scope,$binding);
-    $native=$refs===null?null:array_values(array_filter($refs,static fn(string $ref):bool=>!str_starts_with($ref,'analytics:')&&!str_starts_with($ref,'ft:')));
+    $native=$refs===null?null:array_values(array_filter($refs,static fn(string $ref):bool=>!str_starts_with($ref,'analytics:')&&!str_starts_with($ref,'ft:')&&!str_starts_with($ref,'reply:')));
     $periods=$refs===null?[null]:array_values(array_filter($refs,static fn(string $ref):bool=>str_starts_with($ref,'analytics:')));
     $periodItems=[];$periodCoverage='ready';
     if($periods){
@@ -69,16 +69,36 @@ function vp3_coordination_profile_sources_v1(PDO $pdo,array $scope,array $bindin
         if($commerce['items']||($commerceRefs!==null&&$commerceRefs!==[]))
             $periodCoverage=$periods?vp3_product_marketing_coverage_v1([$periodCoverage,$commerce['coverage']]):$commerce['coverage'];
     }
-    // An explicit analytics selection never invokes public Profile discovery.
+    $replyRefs=$refs===null?null:array_values(array_filter($refs,static fn(string $ref):bool=>str_starts_with($ref,'reply:')));$replyLimited=false;
+    if($replyRefs!==[]){
+        $replies=vp3_coordination_profile_reply_sources_v1($pdo,$scope,$replyRefs,$now);
+        // A saved mixed-source report must stay retryable when its selected
+        // reply store is unavailable; absence here does not prove source change.
+        if($replyRefs!==null&&$replies['coverage']==='unavailable'){
+            vp3_coordination_profile_authority_v1($pdo,$scope,$binding);
+            return ['items'=>[],'coverage'=>'unavailable'];
+        }
+        $replyLimited=$replies['coverage']==='limited';
+        $hasOther=(bool)$periodItems||($refs!==null&&(bool)($periods||$commerceRefs));
+        $periodItems+=$replies['items'];
+        // Optional empty review storage must not remove unrelated native facts.
+        if($replies['items']||$replyRefs!==null||$replyLimited){
+            $periodCoverage=$hasOther
+                ?($periodCoverage==='ready'&&$replies['coverage']==='ready'?'ready':'limited')
+                :$replies['coverage'];
+        }
+    }
+    // Explicit private fact selections never invoke public Profile discovery.
     if($native===[]){
         vp3_coordination_profile_authority_v1($pdo,$scope,$binding);
         return ['items'=>$periodItems,'coverage'=>$periodItems&&$periodCoverage==='unconfigured'?'limited':$periodCoverage];
     }
     $out=vp3_coordination_profile_native_sources_v1($pdo,$scope,$binding,$native,$now);
+    if($replyLimited&&$out['coverage']==='ready')$out['coverage']='limited';
     if($periodItems){
         $out['items']+=$periodItems;
         $out['coverage']=in_array($out['coverage'],['ready','unconfigured'],true)&&$periodCoverage==='ready'?'ready':'limited';
-    }elseif($refs!==null&&($periods||$commerceRefs)&&$periodCoverage!=='ready'){
+    }elseif($refs!==null&&($periods||$commerceRefs||$replyRefs)&&$periodCoverage!=='ready'){
         $out['coverage']=$out['items']?'limited':$periodCoverage;
     }
     // Unconfigured or empty optional period facts do not manufacture automatic
@@ -88,6 +108,53 @@ function vp3_coordination_profile_sources_v1(PDO $pdo,array $scope,array $bindin
     if(count($out['items'])>24){$out['items']=array_slice($out['items'],0,24,true);$out['coverage']='limited';}
     vp3_coordination_profile_authority_v1($pdo,$scope,$binding);
     return $out;
+}
+
+/** Exact reply review facts share the ordinary governed coordination route. */
+function vp3_coordination_profile_reply_sources_v1(PDO $pdo,array $scope,?array $refs,DateTimeImmutable $now): array
+{
+    require_once __DIR__.'/profile-reply-followthrough-v1.php';
+    if(!vp3_profile_reply_followthrough_ready_v1($pdo)||!vp3_profile_visitor_replies_ready_v1($pdo))
+        return ['items'=>[],'coverage'=>'unavailable'];
+    $owner=(int)$scope['user']['id'];$at=(int)$now->format('Uv');$coverage='ready';
+    if($refs===null){
+        $list=vp3_profile_reply_followthrough_list_v1($pdo,$owner,0,$at,25);
+        if(!$list['ready'])return ['items'=>[],'coverage'=>'unavailable'];
+        if($list['truncated']||count($list['items'])>24)$coverage='limited';
+        $refs=array_map(static fn(array $item):string=>'reply:'.$item['message_id'],array_slice($list['items'],0,24));
+    }
+    $items=[];
+    foreach(array_unique($refs) as $ref){
+        if(!preg_match('/\Areply:([1-9][0-9]{0,17})\z/D',$ref,$match))throw new InvalidArgumentException('Invalid Profile reply source.');
+        $item=vp3_profile_reply_followthrough_item_v1($pdo,$owner,(int)$match[1],null,$at);
+        if($item===null||!$item['eligible'])continue;
+        $fresh=vp3_profile_reply_followthrough_item_v1($pdo,$owner,(int)$match[1],null,$at);
+        if($fresh===null||!$fresh['eligible']||!hash_equals($item['source_revision'],$fresh['source_revision'])){$coverage='limited';continue;}
+        $projected=vp3_coordination_profile_reply_item_v1($fresh);
+        $items[$projected['ref']]=$projected;
+    }
+    return ['items'=>$items,'coverage'=>$coverage];
+}
+
+function vp3_coordination_profile_reply_item_v1(array $item): array
+{
+    [$title,$summary]=match($item['reason']){
+        'notification_failed'=>['Profile reply notification failed','Your saved Profile reply has a recorded notification failure.'],
+        'notification_unconfirmed'=>['Profile reply notification unconfirmed','The notification attempt for your saved Profile reply has no confirmed outcome.'],
+        'owner_review_due'=>['Profile reply review is due','Your chosen review time for this saved Profile reply has arrived.'],
+        default=>throw new InvalidArgumentException('The Profile reply has no current review reason.'),
+    };
+    $evidence=$item['evidence'];
+    $view=$evidence['viewed_at_ms']===null?'There is no viewed confirmation for this reply.':'The conversation has a viewed confirmation for this reply.';
+    $next='Open the exact saved reply to review it, choose a later review time, or mark it reviewed.';
+    $report=vp3_profile_specialist_sections_v1([$summary,$view],
+        ['Review the saved conversation and use its existing reply controls if you choose to respond.'],
+        $item['reason']==='notification_unconfirmed'?['The notification may have been sent; its outcome is unconfirmed.']:[],
+        $next,['Would you like to review this reply now or choose a later review time?']);
+    return vp3_coordination_profile_item_v1('reply',$item['message_id'],$title,$summary.' '.$view,
+        'needs_owner','reply_followthrough','normal',
+        vp3_profile_specialist_href_v1('/profile-agent.php?tab=inbox&conversation='.$item['conversation_id'].'&reply_message_id='.$item['message_id']),
+        [$item['source_revision']],$report,'pending','',false);
 }
 
 /** Discovery is bounded; selected references are exact and never turn into a scan. */

@@ -1,0 +1,95 @@
+PROFILE REPLY FOLLOW-THROUGH — DEPLOYMENT AND OWNER ACCEPTANCE
+
+Install the full Cloud package and run the normal authenticated Database Upgrade.
+The upgrade adds profile_reply_followthrough_v1 and
+profile_reply_followthrough_operations_v1. These tables retain exact private
+reply review state and idempotent action receipts. Ordinary reads do not install
+storage. Missing storage leaves the conversation and its manual reply controls
+available and explains that reply reviews need the current database upgrade.
+
+This build includes the existing visitor email, secure return, CRM and specialist
+controls. Their setup and live checks remain in
+docs/PROFILE-VISITOR-REPLIES-DEPLOY.txt and
+docs/SPECIALIST-MANAGEMENT-DEPLOY.txt.
+
+WHEN A REPLY NEEDS REVIEW
+
+The existing main Agent Chat coordination scheduler can surface a current exact
+saved reply when its notification has a recorded failure or an unconfirmed
+outcome, or when the owner's chosen later review time arrives. Automatic
+notification findings require current matching recipient consent and authority.
+The owner can choose a private later review even without notification opt-in.
+An internal review is not permission to contact the visitor.
+
+No viewed confirmation is a separate fact. Its absence alone never creates a
+failure or an automatic age-based reminder. A sent notification means the
+existing carrier accepted it, not that the recipient's inbox received it.
+Unconfirmed means that the attempt may have succeeded; it is never resent by
+these controls. This feature adds no outbound sending route or provider call.
+
+OPENING AND REVIEWING THE EXACT REPLY
+
+Open the saved finding in main Chat or the conversation's reply evidence. The
+Profile workspace shows the exact reply, current delivery/view evidence, a
+verified owner CRM contact link when one is available, and the existing manual
+reply and private draft controls. A linked older reply is loaded explicitly;
+the latest page is not substituted for the selected answer.
+
+Mark reviewed suppresses that reply's finding. Review later saves an owner-chosen
+time at least one minute ahead and no more than thirty days ahead. The existing
+scheduler discovers it when due; delivery also respects current Chat, specialist
+mode, configured rules, worker timing and cooldowns. This is not an exact-time
+alarm. Reopen restores pending review; it does not send or retry a message.
+
+A later visitor response, newer owner answer, resolved conversation or lost
+native access supersedes the old review. A viewed acknowledgement can remove an
+automatic notification finding, but does not erase an explicit owner reminder.
+Opting out of notifications suppresses automatic notification attention and
+does not cancel the owner's internal reminder. Stale action requests are
+rejected. Retrying an action with its saved request ID recovers its receipt
+without applying it twice.
+
+PERMISSIONS AND RUNTIME
+
+Private automatic findings use the existing Profile specialist and main Chat
+coordination permissions. Disabled, restricted or on-request specialists do not
+gain a new background execution path. Manual owner review actions and manual
+replies retain their existing native permissions. Cloud and HomeServer private
+drafts keep the same specialist-control checks. Public Profile responder modes,
+Knowledge Access and private/public Soul separation are unchanged.
+
+Reuse the existing Agent worker and main Chat initiative configuration. Reply
+evidence changes wake the owner's existing coordination checkpoints; normal
+scheduled scans also discover due reviews and interrupted delivery outcomes.
+The source is the exact profile:reply:<message-id> record, and each queued or
+saved finding is revalidated before it can be delivered or acted on.
+
+LIVE ACCEPTANCE WITH AN APPROVED TEST VISITOR
+
+1. Complete the existing visitor question, owner request, reply, notification,
+   secure return, image-history and CRM checks from the visitor-replies note.
+2. Open a tracked reply. Confirm saved, notification, viewed and later visitor
+   response evidence remain separate. A sent reply with no view acknowledgement
+   must not produce an automatic failure finding.
+3. Using an existing approved failure/unknown-outcome test setup, confirm main
+   Chat describes a recorded failure or unconfirmed attempt accurately. Opening
+   it must select the exact answer. Do not resend an uncertain attempt to test
+   this feature.
+4. Mark reviewed, refresh and run the existing worker again. The prompt must
+   remain suppressed. Repeating the same request must not create another action.
+5. Choose Review later. Before the selected time it must stay quiet; after it is
+   due and the ordinary worker/rules allow delivery, expect one current finding.
+6. Repeat with visitor notifications stopped: the owner's internal reminder
+   remains valid and no visitor message or email is generated.
+7. Before a reminder becomes due, send a later visitor response, write a newer
+   owner answer or resolve the conversation. The old reminder must not surface.
+8. Turn off the private Profile specialist or use its on-request mode. Background
+   findings stop; native manual review and manual reply controls remain usable.
+   Recheck both configured Cloud and HomeServer draft routes as previously.
+9. Check the exact answer, controls and contact link on desktop and narrow mobile
+   widths. Switch account/Chat during a pending request and confirm that the old
+   response cannot replace the new account's workspace.
+
+Automated checks use isolated local databases, HTTP/browser fixtures and simulated
+transport outcomes. They do not establish live vp3.me email delivery, calling,
+rendering, installation status or production worker timing.
