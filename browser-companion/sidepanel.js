@@ -26,7 +26,7 @@ let screenshotCapture=null,mediaReference=null,commentaryCapture=null,recorder=n
 let thisCursor='',followingCursor='',thisBusy=false,followingBusy=false,activeView='now';
 let cognitiveBusy=false,cognitiveData=null,cognitiveTimer=null;
 let agentConversationId=0,agentWorkspaceAgentId=0,agentLastMessageId=0,agentPollTimer=null,agentBusy=false,agentConversations=[];
-let orbAgentCaptureV1=null,agentScopeEpochV1=0;
+let orbAgentCaptureV1=null,agentScopeEpochV1=0,agentWorkspaceExactV1=false;
 let delegationBusy=false,delegationRunnerBusy=false,delegationPreviewData=null,delegationActiveData=null,delegationRecentData=[],delegationCheckpointData=null;
 let runtimeBusyV2200=false,runtimeRunnerBusyV2200=false,runtimeDataV2200=null,runtimeSkillsV2200=[],runtimeOpenedTabsV2200=[];
 let runtimeControlDataV2280=null,runtimeControlLastLoadV2280=0;
@@ -480,7 +480,8 @@ async function cognitiveClick(e){
 }
 function agentWorkspaceRequestV2160(action,payload){
   const request=Object.assign({},payload||{});
-  if(agentWorkspaceAgentId>0)request.agent_id=agentWorkspaceAgentId;
+  if(agentWorkspaceAgentId>0||agentWorkspaceExactV1)request.agent_id=agentWorkspaceAgentId;
+  if(agentWorkspaceExactV1)request.exact_agent=true;
   return msg('agent_workspace',{action:action,payload:request});
 }
 function agentMessageNodeV2160(message){
@@ -2524,8 +2525,8 @@ ui.delegationInstruction.oninput=delegationInvalidatePreviewV2190;
 document.querySelectorAll('[data-delegation-action]').forEach(x=>x.onchange=delegationInvalidatePreviewV2190);
 ui.executionRefreshBtn.onclick=()=>loadExecutionV2180().catch(fail);ui.executionCandidates.onclick=executionClickV2180;ui.executionTickets.onclick=executionClickV2180;
 ui.memoryRefreshBtn.onclick=()=>loadMemoryV2170().catch(fail);ui.memoryCandidates.onclick=memoryClickV2170;ui.memoryRemembered.onclick=memoryClickV2170;
-ui.agentConversationSelect.onchange=()=>loadAgentConversationV2160(Number(ui.agentConversationSelect.value||0)).catch(fail);
-ui.agentNewChatBtn.onclick=()=>loadAgentConversationV2160(0).catch(fail);
+ui.agentConversationSelect.onchange=()=>{window.VP3AutomaticReadingV1?.scopeChanging();loadAgentConversationV2160(Number(ui.agentConversationSelect.value||0)).catch(fail);};
+ui.agentNewChatBtn.onclick=()=>{window.VP3AutomaticReadingV1?.scopeChanging();loadAgentConversationV2160(0).catch(fail);};
 ui.agentOpenFullBtn.onclick=()=>{
   const params=new URLSearchParams();
   params.set('agent',agentWorkspaceAgentId>0?String(agentWorkspaceAgentId):'system');
@@ -2598,9 +2599,15 @@ window.VP3PageAgentBridgeV1={
  hasDraft:()=>!!ui.agentMessageInput.value.trim(),
  scope:()=>({connected:!!state?.connected,agent_id:agentWorkspaceAgentId,conversation_id:agentConversationId,base_url:state?.base_url||'',busy:agentBusy}),
  async open(){setView('agent');document.body.classList.add('orb-compact-v1');await refreshAgentWorkspaceV2160();},
+ async adoptScope(agentId,chatId,created=false){
+   const changed=agentWorkspaceAgentId!==agentId||agentConversationId!==chatId;
+   if(changed&&(agentBusy||(this.hasDraft()&&!(created&&agentWorkspaceAgentId===agentId&&agentConversationId===0))))throw Error('Your Chat draft is kept. Finish it before switching to the saved suggestions Chat.');
+   agentWorkspaceAgentId=agentId;agentWorkspaceExactV1=true;setView('agent');document.body.classList.add('orb-compact-v1');
+   await loadAgentConversationsV2160();await loadAgentConversationV2160(chatId);
+ },
  async adoptChat(id){await loadAgentConversationsV2160();await loadAgentConversationV2160(id);},
  draft(text,source){const before=ui.agentMessageInput.value.trim();const joined=before?before+'\n\n'+text:text;if(joined.length>6000)throw new Error('Your Chat draft is kept. Send or shorten it before adding this request.');ui.agentMessageInput.value=joined;orbAgentCaptureV1=structuredClone(source);ui.agentUsePageContext.checked=true;ui.agentContextLabel.textContent='Captured page context: '+(source?.title||host(source?.source_url)||'selected page');setView('agent');renderCaps();ui.agentMessageInput.focus();},
  annotate(source,region){renderCapture(structuredClone(source));if(region){screenshotCapture=region;ui.screenshotImage.src=region.data_url;ui.screenshotMeta.textContent=region.metadata.width+' × '+region.metadata.height+' px';ui.screenshotPreview.hidden=false;setView('this_page');document.body.classList.remove('orb-compact-v1');ui.shareNote.focus();renderCaps();}else{setView('agent');window.VP3_OPEN_CAPTURE_R4?.();}},
  clear(){if(orbAgentCaptureV1){orbAgentCaptureV1=null;ui.agentUsePageContext.checked=false;ui.agentContextLabel.textContent='Selected page context cleared.';}},
- clearPrivateScope(){agentScopeEpochV1++;orbAgentCaptureV1=null;agentConversationId=0;agentWorkspaceAgentId=0;agentBusy=false;ui.agentMessageInput.value='';renderAgentMessagesV2160([],false);renderCaps();}
+ clearPrivateScope(){agentScopeEpochV1++;orbAgentCaptureV1=null;agentConversationId=0;agentWorkspaceAgentId=0;agentWorkspaceExactV1=false;agentBusy=false;ui.agentMessageInput.value='';renderAgentMessagesV2160([],false);renderCaps();}
 };

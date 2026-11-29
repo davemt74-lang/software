@@ -41,6 +41,15 @@ function browser_page_status_v1($pdo,$user,$session,$agent,$id,$current):array{h
 function browser_page_analyze_v1($pdo,$user,$session,$agent,$id,$input,$current):array{if(!$current())throw new DomainException('Changed scope.',403);header('X-Fixture-Operation: analyze');return ['id'=>$id,'state'=>'ready'];}
 function browser_page_save_v1($pdo,$user,$session,$agent,$id,$kind,$fields,$current):array{if(!$current())throw new DomainException('Changed scope.',403);header('X-Fixture-Operation: save');return ['kind'=>$kind,'id'=>100];}
 `);
+  writeFileSync(join(root,'includes/browser-page-auto-v1.php'),`<?php
+require __DIR__.'/browser-page-capture-v1.php';
+function browser_page_auto_list_v1($pdo,$user,$session):array{return ['ready'=>true,'grants'=>[]];}
+function browser_page_auto_enable_v1($pdo,$user,$session,$agent,$chat,$input,$current):array{if(!$current())throw new DomainException('Changed.',403);header('X-Fixture-Operation: auto_enable');return ['id'=>str_repeat('b',32)];}
+function browser_page_auto_pause_v1($pdo,$user,$session,$id):array{header('X-Fixture-Operation: auto_pause');return ['paused'=>true];}
+function browser_page_auto_prepare_v1($pdo,$user,$session,$agent,$chat,$input,$current):array{if(!$current())throw new DomainException('Changed.',403);header('X-Fixture-Operation: auto_prepare');return ['id'=>str_repeat('a',32)];}
+function browser_page_auto_cancel_v1($pdo,$user,$session,$agent,$id,$current):array{header('X-Fixture-Operation: auto_cancel');return ['cancelled'=>true];}
+class BrowserPageAutomaticDispatchV1{static function resolve(...$args):self{return new self;}}
+`);
   const port=await new Promise(resolve=>{const s=createServer().listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
   server=spawn(process.env.PHP_BINARY||'php',['-S',`127.0.0.1:${port}`,'-t',root],{stdio:['ignore','pipe','pipe']});server.stdout.on('data',d=>logs+=d);server.stderr.on('data',d=>logs+=d);
   const url=`http://127.0.0.1:${port}/api/extension-page-capture-v1.php`;
@@ -72,6 +81,15 @@ function browser_page_save_v1($pdo,$user,$session,$agent,$id,$kind,$fields,$curr
   for(const body of [options,status,prepare,analyze,save])await expect({...body,target_url:'https://private.test/action?token=x'},{},422,'Strict operation keys');
   for(const fields of [null,[],1,'text'])await expect({...save,fields},{},422,'Native fields object');
   await expect({...save,kind:'knowledge'},{'X-Fixture-No-Knowledge':'1'},403,'Knowledge browser grant');await expect({...save,kind:'knowledge'},{'X-Fixture-No-Knowledge-Access':'1'},403,'Knowledge account access');
+  const enabled={...scope,action:'auto_enable',site:'https://example.test',request_id:id,daily_limit:3,interval_seconds:120,confirmed:true};
+  x=await expect(enabled,{},200,'Website permission requires a protected explicit enable');assert.equal(x.r.headers.get('x-fixture-operation'),'auto_enable');
+  for(const confirmed of [false,1,'true',null])await expect({...enabled,confirmed},{},422,'Typed automatic consent');
+  for(const action of ['auto_list','auto_pause'])await expect({...scope,action},{},200,'Native automatic '+action);
+  await expect({...scope,action:'auto_prepare',grant_id:id,generation:id,request_id:id,source:prepare.source},{},200,'Approved automatic preparation');
+  await expect({...scope,action:'auto_analyze',grant_id:id,generation:id,id,timezone:'UTC'},{},200,'Approved automatic analysis');
+  await expect({...scope,action:'auto_cancel',id},{},200,'Never-dispatched automatic cancellation');
+  await expect({...enabled,arbitrary_url:'https://private.test'},{},422,'Strict automatic permission keys');
+  await expect(enabled,{'X-Fixture-Revoked':'1'},403,'Revoked automatic permission');
   console.log('BROWSER_PAGE_HTTP=PASS ('+checks+' cases)');
 }catch(e){console.error(logs.slice(-2500));throw e;}
 finally{if(server){server.kill();await new Promise(r=>server.once('exit',r));}rmSync(root,{recursive:true,force:true});}
