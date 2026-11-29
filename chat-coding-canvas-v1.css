@@ -118,6 +118,7 @@
 .vp3-coding-canvas-app-settings { display:flex;flex-wrap:wrap;align-items:start;gap:.5rem;min-width:0; }
 .vp3-coding-canvas-app-settings > details { flex:1 1 9rem;box-sizing:border-box;min-width:0; }
 .vp3-coding-canvas-app-settings > details[open] { flex-basis:100%; }
+.vp3-coding-canvas-gallery-host{flex:1 1 100%;min-width:0;width:100%}
 .vp3-coding-canvas-changes { display:grid;gap:.85rem;min-width:0; }
 .vp3-coding-canvas-changes > label,.vp3-coding-canvas-source > select { max-width:24rem; }
 .vp3-coding-canvas-diff { display:grid;gap:1rem;min-width:0; }
