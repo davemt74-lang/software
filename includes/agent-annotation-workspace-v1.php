@@ -23,7 +23,7 @@ function vp3_annotation_page_v1(PDO $pdo,array $scope,?string $before=null): arr
     $definitions=[
         'browser'=>['browser_page_captures_v1','SELECT c.* FROM browser_page_captures_v1 c','c.owner_user_id=? AND c.agent_id=? AND c.conversation_id=?','c.created_epoch','c.id',1000000,[$owner,$agent,$chat]],
         'email'=>['agent_gmail_captures_v1','SELECT c.* FROM agent_gmail_captures_v1 c','c.owner_user_id=? AND c.agent_id=? AND c.conversation_id=?','c.created_epoch','c.id',1,[$owner,$agent,$chat]],
-        'note'=>['browser_capture_deliveries_r4','SELECT d.id,d.created_at,s.source_title,s.source_url,s.selected_text,s.user_note,d.chat_message_id FROM browser_capture_deliveries_r4 d JOIN browser_shares_v2010 s ON s.id=d.browser_share_id AND s.sender_user_id=d.owner_user_id','d.owner_user_id=? AND d.conversation_id=?','d.created_at','d.id',1000000,[$owner,$chat]],
+        'note'=>['browser_capture_deliveries_r4','SELECT d.id,d.created_at,s.source_title,s.source_url,s.selected_text,s.user_note,d.chat_message_id FROM browser_capture_deliveries_r4 d JOIN browser_shares_v2010 s ON s.id=d.browser_share_id AND s.sender_user_id=d.owner_user_id AND s.deleted_at IS NULL','d.owner_user_id=? AND d.conversation_id=?','d.created_at','d.id',1000000,[$owner,$chat]],
     ];
     foreach($definitions as $kind=>[$table,$sql,$where,$time,$id,$unit,$args]){
         if(!table_exists($table)||$kind==='note'&&!table_exists('browser_shares_v2010'))continue;
@@ -98,7 +98,7 @@ function vp3_annotation_exact_v1(PDO $pdo,array $scope,string $ref): ?array
     $owner=(int)$scope['user']['id'];$args=[$m[2],$owner,$scope['agent_id'],$scope['conversation_id']];$kind=$m[1];
     if($kind==='browser'){$table='browser_page_captures_v1';$sql='SELECT * FROM browser_page_captures_v1 WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=?';$unit=1000000;}
     elseif($kind==='email'){$table='agent_gmail_captures_v1';$sql='SELECT * FROM agent_gmail_captures_v1 WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=?';$unit=1;}
-    else{$table='browser_capture_deliveries_r4';$sql='SELECT d.id,d.created_at,s.source_title,s.source_url,s.selected_text,s.user_note,d.chat_message_id FROM browser_capture_deliveries_r4 d JOIN browser_shares_v2010 s ON s.id=d.browser_share_id AND s.sender_user_id=d.owner_user_id WHERE d.id=? AND d.owner_user_id=? AND d.conversation_id=?';$args=[(int)$m[2],$owner,$scope['conversation_id']];$unit=1000000;}
+    else{$table='browser_capture_deliveries_r4';$sql='SELECT d.id,d.created_at,s.source_title,s.source_url,s.selected_text,s.user_note,d.chat_message_id FROM browser_capture_deliveries_r4 d JOIN browser_shares_v2010 s ON s.id=d.browser_share_id AND s.sender_user_id=d.owner_user_id AND s.deleted_at IS NULL WHERE d.id=? AND d.owner_user_id=? AND d.conversation_id=?';$args=[(int)$m[2],$owner,$scope['conversation_id']];$unit=1000000;}
     if(!table_exists($table))return null;$q=$pdo->prepare($sql);$q->execute($args);$row=$q->fetch(PDO::FETCH_ASSOC);if(!$row)return null;
     try{return vp3_annotation_item_v1($pdo,$scope,['kind'=>$kind,'row'=>$row,'at'=>$kind==='note'?(int)strtotime($row['created_at'].' UTC')*1000000:(int)$row['created_epoch']*$unit]);}
     catch(PDOException $e){throw $e;}

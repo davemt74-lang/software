@@ -24,6 +24,8 @@ The Annotation rail entry opens its history in the existing activity workspace. 
 
 The workspace projects existing `browser_page_captures_v1`, `agent_gmail_captures_v1`, and Chat-delivered `browser_capture_deliveries_r4`/`browser_shares_v2010` records. There is no second annotation store. Browser entries from any paired browser appear only within their exact owner/Agent/Chat; manual R4 notes use their canonical Chat as Agent authority. Other Team destinations and other Chats remain in their own native histories.
 
+Deleted manual annotation sources are excluded from both paged history and exact OB1 rereads.
+
 Each bounded page scans at most eight merged records; the cursor advances even across revoked or unavailable sources. Time units and equal-time ties are preserved. Old exact references remain resolvable after leaving the newest page. Saved text, literal source quotes, capture time, historical interpretation, notes and received failed responses are displayed as text. Screenshot pixels are not retained in these receipts. Source URLs are explicit owner links, not OB1 model input.
 
 Annotation history GET suppresses incidental request maintenance using the existing private-report bootstrap mode. It rechecks the session, password identity, working-attention binding and native scope before returning. Gmail source validation reuses its native permission checks without an OAuth refresh, mailbox fetch or locking grant read. History makes no model or external source request and performs no database mutation.

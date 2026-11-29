@@ -16,7 +16,7 @@ $pdo->exec('UPDATE user_agents SET is_active=1');
 $pdo->exec('UPDATE users SET is_active=1');
 $pdo->exec("UPDATE agent_connections_v1 SET status='connected',read_enabled=1");
 browser_page_capture_install_v1($pdo);gmail_email_capture_install_v1($pdo);
-$pdo->exec('CREATE TABLE browser_shares_v2010(id INTEGER PRIMARY KEY,sender_user_id INTEGER,source_title TEXT,source_url TEXT,selected_text TEXT,user_note TEXT)');
+$pdo->exec('CREATE TABLE browser_shares_v2010(id INTEGER PRIMARY KEY,sender_user_id INTEGER,source_title TEXT,source_url TEXT,selected_text TEXT,user_note TEXT,deleted_at DATETIME NULL)');
 $pdo->exec('CREATE TABLE browser_capture_deliveries_r4(id INTEGER PRIMARY KEY,owner_user_id INTEGER,browser_share_id INTEGER,conversation_id INTEGER,chat_message_id INTEGER,created_at DATETIME)');
 $at=time()-60;$all=[];$browserIds=[];
 $insert=$pdo->prepare('INSERT INTO browser_page_captures_v1(id,owner_user_id,device_id,agent_id,conversation_id,request_key,input_hash,state,source_enc,result_enc,answer_enc,created_epoch,updated_epoch) VALUES(?,?,?, ?,?,?,?, ?,?,?,?,?,?)');
@@ -28,8 +28,8 @@ for($i=1;$i<=19;$i++){
     $insert->execute([$id,$owner,'fixture-device',$agent,$cid,$id,str_repeat('a',64),$state,ai_encrypt_secret(json_encode($s)),ai_encrypt_secret(json_encode($r)),$state==='failed'?ai_encrypt_secret('Received response from the paid attempt'):null,$at-$i,$at]);
     if($cid===13){$browserIds[]=$id;$all[]='browser:'.$id;}
 }
-$share=$pdo->prepare('INSERT INTO browser_shares_v2010 VALUES(?,?,?,?,?,?)');$delivery=$pdo->prepare('INSERT INTO browser_capture_deliveries_r4 VALUES(?,?,?,?,?,?)');
-foreach([1,2,3] as $id){$share->execute([$id,1,'Manual note '.$id,'https://example.test/note','Selected manual text','Remember this note '.$id]);$delivery->execute([$id,1,$id,$id===3?12:13,11,gmdate('Y-m-d H:i:s',$at-2)]);if($id!==3)$all[]='note:'.$id;}
+$share=$pdo->prepare('INSERT INTO browser_shares_v2010 VALUES(?,?,?,?,?,?,?)');$delivery=$pdo->prepare('INSERT INTO browser_capture_deliveries_r4 VALUES(?,?,?,?,?,?)');
+foreach([1,2,3] as $id){$share->execute([$id,1,'Manual note '.$id,'https://example.test/note','Selected manual text','Remember this note '.$id,null]);$delivery->execute([$id,1,$id,$id===3?12:13,11,gmdate('Y-m-d H:i:s',$at-2)]);if($id!==3)$all[]='note:'.$id;}
 $ownerUser=$user;$scope=vp3_annotation_scope_v1($pdo,['user'=>$user,'agent_id'=>11,'conversation_id'=>13]);
 $mail=['message_id'=>'annotation_message','thread_id'=>'annotation_thread','subject'=>'Saved email','from'=>'writer@example.test','body'=>'Historical email evidence','labels'=>['INBOX']];
 if($mysql)$proof=gmail_email_capture_source_open_v1($user,gmail_email_capture_source_v1($pdo,$user,1,$gmailGrant,$mail));
@@ -58,6 +58,9 @@ $revoked=vp3_annotation_page_v1($pdo,$scope);activity_check($revoked['coverage']
 $revokedHub=vp3_agent_activity_hub_request_v1($pdo,$user,'GET','11','13',vp3_catch_up_page_binding_v1($user),'annotation');activity_check($revokedHub['coverage']['annotations']==='limited','Partial source coverage is carried through to the native workspace');
 activity_check(vp3_annotation_exact_v1($pdo,$scope,$emailCard['id'])===null,'An exact old email reference cannot bypass source revocation');
 $cursor=$revoked['next_cursor'];$older=vp3_annotation_page_v1($pdo,$scope,$cursor);activity_check($older['items']!==[],'Older permitted work remains reachable across revoked source gaps');
+annotation_writable(true);$pdo->exec('UPDATE browser_shares_v2010 SET deleted_at=CURRENT_TIMESTAMP WHERE id=1');annotation_writable(false);
+activity_check(vp3_annotation_exact_v1($pdo,$scope,'note:1')===null&&vp3_coordination_annotation_sources_v1($pdo,$scope,['note:1'])['items']===[],'Deleted manual annotations are withdrawn from exact history and OB1 rereads');
+activity_check(!in_array('note:1',array_column(vp3_annotation_page_v1($pdo,$scope)['items'],'id'),true),'Deleted manual annotations cannot reappear in the merged workspace');
 $GLOBALS['activity_denied'][1]=['chat.access'];activity_rejects(403,static fn()=>vp3_annotation_page_v1($pdo,$scope));$GLOBALS['activity_denied']=[];
 annotation_writable(true);$pdo->exec('UPDATE users SET is_active=0 WHERE id=1');annotation_writable(false);activity_rejects(403,static fn()=>vp3_annotation_page_v1($pdo,$scope));
 echo 'ANNOTATION_WORKSPACE=PASS ('.($GLOBALS['activity_checks']-$start).' checks, '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).")\n";
