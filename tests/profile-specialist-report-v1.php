@@ -21,6 +21,25 @@ pfr_check(vp3_profile_specialist_url_v1('event','/vp3/profile-agent.php?tab=visi
 foreach(['/profile-agent.php?tab=inbox&conversation=10','/other/profile-agent.php?tab=inbox&conversation=10',
     '//attacker.example/vp3/profile-agent.php?tab=inbox&conversation=10','/vp3/profile-agent.php?tab=inbox&conversation=10&redirect=https://attacker.example'] as $bad)
     pfr_check(!vp3_profile_specialist_url_v1('conversation',$bad),'a noncanonical route or extra source query is rejected');
+$replyRef='profile:reply:73';$replyUrl='/vp3/profile-agent.php?tab=inbox&conversation=10&reply_message_id=73';
+pfr_check(vp3_profile_specialist_ref_kind_v1($replyRef)==='reply'
+    &&vp3_profile_specialist_url_v1('reply',$replyUrl,$replyRef),'an exact reply ref retains its bounded subdirectory destination');
+foreach(['profile:reply:0','profile:reply:073','profile:reply:73:10','profile:reply:73 '] as $bad)
+    pfr_check(vp3_profile_specialist_ref_kind_v1($bad)===null,'malformed reply references fail closed');
+foreach([
+    '/profile-agent.php?tab=inbox&conversation=10&reply_message_id=73',
+    '/vp3/profile-agent.php?tab=inbox&conversation=10&reply_message_id=74',
+    '/vp3/profile-agent.php?tab=inbox&conversation=0&reply_message_id=73',
+    '/vp3/profile-agent.php?tab=inbox&conversation=10',
+    $replyUrl.'&reply_message_id=73',$replyUrl.'&redirect=/contacts.php',$replyUrl.'#reply',
+    '//attacker.example'.$replyUrl,
+] as $bad)pfr_check(!vp3_profile_specialist_url_v1('reply',$bad,$replyRef),'reply links cannot substitute identity, installation or query scope');
+$replyItem=array_replace($item,['ref'=>$replyRef,'profile_source_kind'=>'reply','url'=>$replyUrl,
+    'trigger'=>'reply_followthrough','status'=>'needs_owner','presentation_owner'=>'']);
+$replyReport=vp3_profile_specialist_report_v1(['coverage'=>'ready','items'=>[$replyItem]]);
+pfr_check($replyReport['coverage']==='ready'&&count($replyReport['findings'])===1
+    &&$replyReport['findings'][0]['ref']===$replyRef&&$replyReport['findings'][0]['url']===$replyUrl,
+    'ordinary specialist reports preserve an exact private reply finding without a native presentation claim');
 $visits=[];
 for($id=20;$id<28;++$id){
     $visits[]=array_replace($item,['ref'=>'profile:event:'.$id,'revision'=>hash('sha256','visit-'.$id),'profile_source_kind'=>'event',

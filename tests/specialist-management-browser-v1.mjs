@@ -196,7 +196,19 @@ try{
     assert.equal(await page.locator('[data-sm1-soul-text]').count(),0);
     assert.equal(await page.evaluate(()=>VP3ChatSpecialists.snapshot({includeResults:true}).length),0);
     assert.match(await page.locator('.sm1-notice').innerText(),/your own Agent chat/);
-    await page.evaluate(()=>{window.privateParticipant=null;window.dispatchEvent(new Event('vp3:participant-selection-changed'));});
+    // Returning renders the retained draft before its roster GET finishes.
+    // Wait for the verified apply so the following refresh is not skipped as already loading.
+    await page.evaluate(expectedRevision=>{
+      window.specialistOwnerReturnApplied=false;
+      const applied=event=>{
+        if(event.detail?.ownerBinding!=='fixture-owner'||event.detail?.state?.revision!==expectedRevision)return;
+        window.specialistOwnerReturnApplied=true;
+        window.removeEventListener('vp3:specialist-management-updated',applied);
+      };
+      window.addEventListener('vp3:specialist-management-updated',applied);
+      window.privateParticipant=null;window.dispatchEvent(new Event('vp3:participant-selection-changed'));
+    },state.revision);
+    await page.waitForFunction(()=>window.specialistOwnerReturnApplied===true);
     await page.locator('[data-sm1-soul-text]').waitFor();
     assert.equal(await page.locator('[data-sm1-soul-text]').inputValue(),'A private owner draft must not appear in participant context.');
   });
