@@ -1,8 +1,8 @@
 const VP3_DEFAULT_BASE = 'https://vp3.me';
 const VP3_CONTRACT_VERSION = '1';
-const VP3_EXTENSION_VERSION = '22.22.0';
+const VP3_EXTENSION_VERSION = '22.23.0';
 const VP3_MEDIA_CLIP_MAX_SECONDS = 90;
-importScripts('screenshots-store.js', 'screenshots-worker.js', 'chat-research-worker.js', 'on-page-orb-worker-v1.js');
+importScripts('screenshots-store.js', 'screenshots-worker.js', 'chat-research-worker.js', 'page-reading-v1.js', 'on-page-orb-worker-v1.js');
 
 const storage = {
   async get(keys = null) { return chrome.storage.local.get(keys); },

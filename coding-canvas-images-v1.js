@@ -5,11 +5,13 @@
   const states = new Set(['queued','generating','paused','completed','failed','cancelled','withdrawn','file_unavailable','uncertain']);
   const triggers = ['startup','event','timer'];
   const eventKey = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+  const referenceId = value => typeof value === 'string' && (uuid.test(value) || /^attached:[a-f0-9]{64}$/.test(value));
   const cleanJob = value => {
     if (!uuid.test(value?.id || '') || !uuid.test(value?.request_id || '') || !states.has(value?.status)
       || typeof value.title !== 'string' || typeof value.message !== 'string') throw new Error('The image status could not be verified.');
     return {id:value.id,request_id:value.request_id,trigger:triggers.includes(value.trigger) ? value.trigger : 'manual',
       status:value.status,title:value.title.slice(0,190),message:value.message.slice(0,600),
+      operation:value.operation === 'edit' ? 'edit' : 'generate',source_id:referenceId(value.source_id) ? value.source_id : null,
       image_available:value.image_available === true,saved_to_library:value.saved_to_library === true,
       created_at:typeof value.created_at === 'string' ? value.created_at.slice(0,40) : null,
       provider_started_at:typeof value.provider_started_at === 'string' ? value.provider_started_at.slice(0,40) : null,
@@ -53,18 +55,22 @@
       }).finally(() => advancing.delete(job.id));
       advancing.set(job.id,work);
     };
-    const list = async () => {
-      const result = await call('image_list');
+    const list = async (options = {}) => {
+      if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => key !== 'before')
+        || options.before !== undefined && !uuid.test(options.before)) throw new Error('Choose an image from this app history.');
+      const result = await call('image_list',options.before === undefined ? {} : {before:options.before});
       if (!Array.isArray(result.image_jobs) || result.image_jobs.length > 12) throw new Error('The image history could not be verified.');
       const jobs = result.image_jobs.map(remember);jobs.forEach(advance);return jobs;
     };
-    async function generate(options) {
+    async function generate(options,edit = false) {
       if (generating) throw new Error('Wait for this image request to be saved.');
-      if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['prompt','title','size','background','automatic'].includes(key))
+      if (edit && fixed.editEnabled !== true) throw new Error('The owner has not enabled image editing for this app version.');
+      if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['prompt','title','size','background','automatic',...(edit ? ['source'] : [])].includes(key))
         || typeof options.prompt !== 'string' || options.prompt.trim().length < 3 || options.prompt.length > 4000
         || options.title !== undefined && (typeof options.title !== 'string' || options.title.length > 190)
         || options.size !== undefined && !['1024x1024','1536x1024','1024x1536'].includes(options.size)
         || options.background !== undefined && !['opaque','transparent'].includes(options.background)) throw new Error('Choose a prompt, title, image size and background.');
+      if (edit && (!referenceId(options.source) || options.source.startsWith('attached:') && options.source !== fixed.referenceId)) throw new Error('Choose a saved image from this app or its approved attached photo.');
       let automatic;
       if (Object.hasOwn(options,'automatic')) {
         const value = options.automatic;
@@ -76,7 +82,7 @@
       generating = true;
       try {
         const normalized = {prompt:options.prompt.trim(),title:(options.title || '').trim(),size:options.size || '1024x1024',background:options.background || 'opaque',
-          ...(automatic ? {automatic} : {})};
+          ...(automatic ? {automatic} : {}),...(edit ? {source:options.source} : {})};
         const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(normalized))))]
           .map(byte => byte.toString(16).padStart(2,'0')).join('');
         if (!current()) throw new DOMException('This app closed.','AbortError');
@@ -90,12 +96,12 @@
             if (previousHash !== digest) throw new Error('The previous image request was recovered. Request the current image again with its own prompt and event key.');
             return recovered;
           }
-          if (pending && pending.option_hash !== digest) throw new Error('The previous image request has an uncertain result. Use the same prompt to recover it before starting another.');
+          if (pending && pending.option_hash !== digest) throw new Error('The previous image request has an uncertain result. Recover it before changing its prompt, source image or event key.');
         }
         if (!pending) keep({request_id:crypto.randomUUID(),option_hash:digest});
         const requestId = pending.request_id;
         try {
-          const result = await call('image_generate',{request_id:requestId,options:normalized});
+          const result = await call(edit ? 'image_edit' : 'image_generate',{request_id:requestId,options:normalized});
           const job = remember(result.image_job);keep(null);advance(job);return job;
         } catch (error) {
           // A lost response never creates a second request. A read may recover the first one.
@@ -116,7 +122,8 @@
       reads++;
       try {
         if (data.action === 'generate') respond(await generate(data.options));
-        else if (data.action === 'list') respond(await list());
+        else if (data.action === 'edit') respond(await generate(data.options,true));
+        else if (data.action === 'list') respond(await list(data.before === undefined ? {} : {before:data.before}));
         else if (['status','show'].includes(data.action) && uuid.test(data.generationId || '')) {
           if (data.action === 'show') {
             const result = await call('image_pixels',{generation_id:data.generationId});const pixels = result.image_pixels;
@@ -142,6 +149,7 @@
     box.append(make('legend','Image generation'));
     const enabled = make('input');enabled.type = 'checkbox';
     const phone = make('input');phone.type = 'checkbox';
+    const edit = make('input');edit.type = 'checkbox';
     const automatic = new Map(triggers.map(trigger => {const control = make('input');control.type = 'checkbox';return [trigger,control];}));
     const interval = make('input');interval.type = 'number';interval.min = '1';interval.max = '1440';interval.step = '1';
     const limit = make('input');limit.type = 'number';limit.min = '1';limit.max = '20';limit.step = '1';
@@ -152,7 +160,8 @@
     const reload = make('button','Reload image permissions');reload.type = 'button';reload.hidden = true;
     const status = make('p');status.setAttribute('role','status');status.className = 'vp3-coding-canvas-description';
     box.append(make('p','Allow this saved app version to use your Image Specialist and AI credits. Each request creates one medium-quality image, saved privately to your Media Library. Draft and test previews use labeled samples.'),
-      label('Allow image generation in this app',enabled),label('Also allow approved connected phones to generate images',phone),limitLabel,
+      label('Allow image generation in this app',enabled),label('Allow edits using this app’s saved images and attached photo',edit),
+      label('Also allow approved connected phones to generate images',phone),limitLabel,
       make('p','Automatic generation is optional. Choose when this app’s code may request images while the app is open. Automatic and button requests share the daily limit.'),
       label('Automatically generate when this app opens',automatic.get('startup')),
       label('Automatically generate on app events',automatic.get('event')),
@@ -161,8 +170,9 @@
     let selected = null,busy = false,blocked = false;
     function controls() {
       box.hidden = !selected;const canManage = selected?.settings?.can_manage === true;
-      for (const el of [enabled,phone,limit,...automatic.values(),interval,save,reload]) el.disabled = busy || blocked || !canManage || selected?.settings?.available !== true;
+      for (const el of [enabled,phone,edit,limit,...automatic.values(),interval,save,reload]) el.disabled = busy || blocked || !canManage || selected?.settings?.available !== true;
       phone.disabled ||= !enabled.checked;
+      edit.disabled ||= !enabled.checked;
       for (const el of automatic.values()) el.disabled ||= !enabled.checked;
       interval.disabled ||= !enabled.checked || !automatic.get('timer').checked;
       intervalLabel.hidden = !automatic.get('timer').checked;
@@ -171,6 +181,7 @@
     function bind(value) {
       selected = value ? {...value,settings:{...value.settings}} : null;
       enabled.checked = value?.settings?.enabled === true;phone.checked = value?.settings?.phone_enabled === true;
+      edit.checked = value?.settings?.edit_enabled === true;
       for (const [trigger,control] of automatic) control.checked = value?.settings?.automatic_triggers?.includes(trigger) === true;
       interval.value = String((value?.settings?.timer_interval_seconds || 900)/60);
       limit.value = String(value?.settings?.daily_limit || 5);reload.hidden = true;
@@ -188,7 +199,7 @@
       try {
         const fields = {canvas_id:captured.canvasId,revision:captured.revision};
         if (action === 'save_image_permissions') Object.assign(fields,{expected_permission:captured.settings.revision_token,
-          settings:{enabled:enabled.checked,phone_enabled:enabled.checked && phone.checked,daily_limit:count,
+          settings:{enabled:enabled.checked,phone_enabled:enabled.checked && phone.checked,edit_enabled:enabled.checked && edit.checked,daily_limit:count,
             automatic_triggers:enabled.checked ? [...automatic].filter(([,control]) => control.checked).map(([trigger]) => trigger) : [],
             timer_interval_seconds:minutes*60}});
         const result = await request(action,fields);
@@ -202,5 +213,9 @@
     reload.addEventListener('click',() => void write('image_permissions'));
     return Object.freeze({bind,setBlocked:value => {blocked = value;controls();}});
   }
-  window.VP3CanvasImagesHostV1 = Object.freeze({createBridge,createPermissions});
+  function attachedReference(value) {
+    if (!hash.test(value?.token || '') || value?.image?.available !== true || typeof value.image.title !== 'string') return null;
+    return Object.freeze({id:'attached:'+value.token,title:value.image.title.slice(0,190)});
+  }
+  window.VP3CanvasImagesHostV1 = Object.freeze({createBridge,createPermissions,attachedReference});
 })();

@@ -59,7 +59,9 @@
 .vp3-profile-workspace :is(.profile-revenue-target,.profile-revenue-source)>a{grid-column:2/-1}
 .vp3-profile-workspace .vp3-call-scroll{max-height:none;overflow:visible;padding:0}.vp3-profile-workspace .vp3-call-activity{position:static;max-height:none;overflow:visible;width:auto;border:0;box-shadow:none}
 @container(max-width:560px){.vp3-profile-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}.vp3-profile-tabs button{min-height:44px;font-size:13px!important}.vp3-profile-conversation>div{flex-basis:100%}.vp3-profile-conversation>button{margin-left:0}.vp3-profile-workspace .vp3-analytics-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.vp3-profile-workspace .vp3-analytics-property{grid-template-columns:1fr 1fr}.vp3-profile-workspace :is(.profile-revenue-opportunity,.profile-revenue-insight){grid-template-columns:1fr}.vp3-profile-workspace :is(.vp3-analytics-head,.profile-revenue-head){display:grid;grid-template-columns:1fr}}
-@container(max-width:360px){.vp3-profile-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.vp3-profile-workspace .vp3-analytics-metrics{grid-template-columns:1fr}.vp3-profile-service,.vp3-profile-draft,.vp3-profile-recovery{padding:10px}}
+@container(max-width:360px){.vp3-profile-workspace .vp3-analytics-metrics{grid-template-columns:1fr}.vp3-profile-service,.vp3-profile-draft,.vp3-profile-recovery{padding:10px}}
+/* Three full tab labels, including padding, borders and gaps, need 325px. */
+@container(max-width:324px){.vp3-profile-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .vp3-profile-period{display:grid;gap:18px;min-width:0}
 .vp3-profile-period-meta,.vp3-profile-period-group,.vp3-profile-period-backlog{min-width:0;display:grid;gap:8px}

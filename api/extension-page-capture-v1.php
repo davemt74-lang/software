@@ -42,8 +42,11 @@ try{
     };
     browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current);
     if($action==='options'){
+        require_once dirname(__DIR__).'/includes/agent-specialist-management-v1.php';
+        $specialists=[];
+        foreach(['curiosity','research'] as $specialist)$specialists[$specialist]=(bool)vp3_specialist_management_access_v1($pdo,$user,$specialist,false)['allowed'];
         $knowledge=vp3_extension_session_has_capability_v2001($session,'knowledge.write')&&personal_capability_has_v242('personal_knowledge.manage',$user)&&personal_capability_has_v242('personal_knowledge.access',$user);
-        $result=['contract'=>BROWSER_PAGE_CAPTURE_V1,'agent_id'=>vp3_agent_chat_agent_id_v380($agent),'timezone'=>user_calendar_default_timezone_v1300($pdo,$user),
+        $result=['contract'=>BROWSER_PAGE_CAPTURE_V1,'agent_id'=>vp3_agent_chat_agent_id_v380($agent),'timezone'=>user_calendar_default_timezone_v1300($pdo,$user),'specialists'=>$specialists,
             'knowledge'=>$knowledge,'folders'=>$knowledge?personal_knowledge_folders($pdo,$user):[],
             'annotation'=>vp3_extension_session_has_capability_v2001($session,'team.share.create'),
             'task'=>vp3_extension_session_has_capability_v2001($session,'task.propose')&&personal_capability_has_v242('agent_brain.access',$user),

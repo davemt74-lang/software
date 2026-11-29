@@ -54,6 +54,8 @@ $partialSpeech=[
     'partial-canvas-image-timer-interval'=>['vp3_coding_canvas_image_permissions_v1','timer_interval_seconds'],
     'partial-canvas-image-trigger-kind'=>['vp3_coding_canvas_image_requests_v1','trigger_kind'],
     'partial-canvas-image-event-key'=>['vp3_coding_canvas_image_requests_v1','event_key_hash'],
+    'partial-canvas-image-edit-grant'=>['vp3_coding_canvas_image_permissions_v1','edit_enabled'],
+    'partial-canvas-image-reference'=>['vp3_coding_canvas_image_requests_v1','reference_json'],
 ];
 $phoneContactModes=['phone-contacts-old-get','phone-contacts-old-post','phone-contacts-new-post','phone-contacts-ready-get'];
 $operatorPolicyModes=['operator-policy-old-get','operator-policy-old-post','operator-policy-ready-get'];
