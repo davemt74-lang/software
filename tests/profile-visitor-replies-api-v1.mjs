@@ -70,6 +70,12 @@ try{
   r=await post({action:'reply_notifications_viewed',conversation_id:cid,message_ids:[mid],...returnAuth},returned);check(r.status===200&&r.data.reply_views.message_ids[0]===mid,'visible acknowledgement records only the exact owner reply');
   const viewed=snapshot().profile_visitor_reply_events_v1[0].viewed_at_ms;
   r=await post({action:'reply_notifications_viewed',conversation_id:cid,message_ids:[mid],...returnAuth},returned);check(r.status===200&&snapshot().profile_visitor_reply_events_v1[0].viewed_at_ms===viewed,'duplicate acknowledgement preserves the first viewing time');
+  const beforeContinuation=snapshot(),dated=JSON.parse(invoke('age_initial_visitor')),afterDating=snapshot();
+  check(dated.conversation_id===cid&&dated.visitor_message_id===seed.guest.visitor_message_id&&dated.accepted_proof_valid&&dated.turn_unchanged,
+    'the exact earlier visitor seed is outside cooldown with its canonical admission proof intact');
+  const initialVisitor=beforeContinuation.profile_agent_messages.find(message=>message.id==seed.guest.visitor_message_id);
+  assert.ok(initialVisitor);initialVisitor.created_at=dated.created_at_after;
+  check(JSON.stringify(beforeContinuation)===JSON.stringify(afterDating),'only the initial visitor timestamp changes; owner replies, viewing evidence and all saved authority remain intact');
   r=await post({action:'message',conversation_id:cid,message:'Thank you, I have seen the answer.',async:true,chat_mode:'agent',client_request_id:'9'.repeat(32),...returnAuth},returned);
   check(r.status===200&&r.data.conversation_id===cid&&snapshot().profile_visitor_reply_events_v1[0].visitor_reply_message_id,'returned visitor can continue the same native conversation and produce continuation evidence');
   invoke('age_history');r=await get({action:'state',conversation_id:cid,reply_message_id:mid},returned);

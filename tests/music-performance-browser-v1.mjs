@@ -71,14 +71,18 @@ async function boundedDiagnostic(stage,operation,timeout=30000){
 // reporting never awaits the driver's evaluate-based binding return delivery.
 function armPerformanceReloadProbe(expected,completedCycle){
   const capturedDocument=document,observer=window.__vp3PerformanceNative,lifecycle=window.__vp3AttentionLifecycle;
-  let finished=false,started=false,deadlineTimer;
-  function current(){
+  let finished=false,completed=false,started=false,deadlineTimer;
+  function currentDocument(){
     if(!observer||!lifecycle||typeof lifecycle.tick!=='function'||document!==capturedDocument
       ||window.__vp3PerformanceNative!==observer||window.__vp3AttentionLifecycle!==lifecycle
-      ||observer.documentId!==expected.document_id||document.hidden||finished
+      ||observer.documentId!==expected.document_id||document.hidden
       ||observer.snapshot().records.some(row=>row.document_id===expected.document_id&&row.kind==='pagehide'))
       throw new Error('The retained Performance probe document is no longer current');
     return observer;
+  }
+  function current(){
+    if(finished)throw new Error('The retained Performance probe document is no longer current');
+    return currentDocument();
   }
   const send=(stage,data={})=>{
     const sequence=observer.record('marker',{name:'reload-probe-'+stage,window_id:expected.id,mode:expected.mode});
@@ -133,6 +137,7 @@ function armPerformanceReloadProbe(expected,completedCycle){
     });
     current();
     const close_sequence=observer.record('marker',{name:'reload-window-close',window_id:expected.id});
+    completed=true;
     send('result',{pending,fulfilled_cycle,stop_sequence,same_document:observer.documentId===expected.document_id&&!document.hidden,
       close_sequence});
     finished=true;dispose();
@@ -151,7 +156,16 @@ function armPerformanceReloadProbe(expected,completedCycle){
   if(typeof window.__vp3PerformanceReloadProbeReport!=='function')throw new Error('The Performance probe bridge is unavailable');
   window.addEventListener('beforeunload',beforeUnload,{once:true});
   deadlineTimer=setTimeout(()=>fail(new Error('The in-document Performance reload probe timed out')),30000);
-  window.__vp3PerformanceReloadProbe={cancel(){finished=true;dispose();}};
+  const probe={
+    verifySurvived(documentId){
+      if(!completed||documentId!==expected.document_id||window.__vp3PerformanceReloadProbe!==probe)
+        throw new Error('The completed Performance probe is unavailable');
+      currentDocument();
+      return {document_id:observer.documentId,same_document:true};
+    },
+    cancel(){finished=true;dispose();}
+  };
+  window.__vp3PerformanceReloadProbe=probe;
   return {document_id:expected.document_id,armed:true};
 }
 function writeFailureDiagnostic(error){
@@ -394,11 +408,13 @@ try{
   // Both reload paths leave the existing document active until pagehide. A
   // provisional reload may reject its fetches, which the real polling code
   // must handle, and Stop must leave polling usable without an abort event.
-  // The captured real timer stays current across both stopped reloads; the
-  // original history page.reload remains below.
+  // After proving native Stop and recovery, teardown aborts the fixture-owned
+  // withheld request instead of continuing it into a replacement document.
+  // The original history page.reload remains below.
   async function heldReloadProbe(mode){
     const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
     let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null,bridge=null;
+    let probeSucceeded=false;
     let completeProbe,bridgeError=null,bridgeSequence=0,bridgePhase=0;
     const probeCompletion=new Promise(resolve=>{completeProbe=resolve;});
     const phases=['beforeunload','held','cycle','before-stop','stopped','result'];
@@ -406,7 +422,12 @@ try{
     const bounded=(name,operation,timeout=30000)=>{stage(name);return boundedDiagnostic(mode+': '+name,operation,timeout);};
     const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
     const holdDocument=route=>{
-      documentHandled=(async()=>{await documentReleased;await route.continue();})().then(()=>null,error=>error);
+      documentHandled=(async()=>{
+        await documentReleased;
+        recordDiagnostic('original-chat','fixture-document-teardown',{mode,window_id:reloadWindow?.id||null,
+          operation:'abort',native_stop_and_recovery_proved:probeSucceeded});
+        await route.abort('aborted');
+      })().then(()=>null,error=>error);
       return documentHandled.then(()=>{});
     };
     try{
@@ -464,18 +485,25 @@ try{
         'A held protocol reload records a fulfilled real attention cycle without assuming a Navigation API event');
       equal(completion.result.same_document,true,
         'Stopping '+mode+' proves a new real attention GET200 in the surviving document');
+      probeSucceeded=true;
       recordDiagnostic('original-chat','navigation-regression',{mode,window_id:reloadWindow.id,pending:held,fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence,canceled:true});
     }catch(error){heldNavigationError=error;recordDiagnostic('original-chat','navigation-probe-failed',{mode,error:diagnosticError(error)});}
     finally{
       stage('release-document');
       releaseDocument();
-      // Own and join the exact route continuation; cleanup cannot hide the
+      // Own and join the exact route abort; cleanup cannot hide the
       // original assertion. One deadline bounds the whole cleanup sequence.
       const cleanupErrors=[],deadline=Date.now()+30000;
       const cleanup=(name,operation)=>bounded(name,operation,Math.max(1,deadline-Date.now()));
       if(documentHandled)try{const error=await cleanup('join-document-handler',()=>documentHandled);if(error)cleanupErrors.push(error);}catch(error){cleanupErrors.push(error);}
       try{await cleanup('remove-document-route',()=>page.unroute(heldDocument,holdDocument));}catch(error){cleanupErrors.push(error);}
       if(navigation)try{const outcome=await cleanup('join-navigation-task',()=>navigation);recordDiagnostic('original-chat','navigation-task',{mode,...outcome});}catch(error){cleanupErrors.push(error);}
+      if(probeSucceeded&&!heldNavigationError&&!bridgeError&&!cleanupErrors.length)try{
+        const survived=await cleanup('verify-surviving-document',()=>page.evaluate(documentId=>
+          window.__vp3PerformanceReloadProbe?.verifySurvived(documentId),reloadWindow.document_id));
+        assert.equal(survived?.document_id,reloadWindow.document_id);assert.equal(survived.same_document,true);
+        recordDiagnostic('original-chat','navigation-cleanup-survived',{mode,window_id:reloadWindow.id,...survived});
+      }catch(error){cleanupErrors.push(error);}
       try{await cleanup('dispose-in-document-probe',()=>page.evaluate(()=>window.__vp3PerformanceReloadProbe?.cancel()));}catch(error){cleanupErrors.push(error);}
       if(bridge)try{await cleanup('dispose-probe-bridge',()=>bridge.dispose());}catch(error){cleanupErrors.push(error);}
       observedPages.get(page).activeWindow=null;

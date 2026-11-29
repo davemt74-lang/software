@@ -3,6 +3,8 @@ CANVAS APP IMAGES — GENERATION, REFERENCE EDITS AND VARIANTS
 Deploy the complete merged Cloud archive and run Database Upgrade once. The
 existing Canvas installer adds the image-permission and request-provenance
 tables, the default-off edit_enabled permission and reference_json provenance.
+The Images gallery also installs an explicit per-version source approval table,
+opaque source grant identities and a review version for concurrent owner edits.
 Read-only app loads never install schema. No new API key or background
 queue configuration is required: this uses the existing Image Specialist,
 provider selection, AI funding, quota accounting and private Media Library.
@@ -32,6 +34,35 @@ private ownership, exact content hash and canonical completion provenance.
 App code cannot browse other Media Library images or provide URLs or pixels.
 Every edit creates a new private result and preserves its original. The app
 can offer original/variant choices and load earlier history for reuse.
+
+SHARED IMAGES GALLERY
+
+Open Images in the owner Canvas editor to browse saved originals, variations,
+statuses and source lineage. Two thumbnails are loaded initially; previews
+are loaded on demand and at most four are retained. Preview opens a full-screen
+viewer. Choose Use as reference, describe the edit and click Create variation.
+The original is retained. These controls share the app's canonical request
+identity and uncertain-result recovery; opening or refreshing creates no paid
+request. Already admitted jobs can continue through the existing worker.
+
+On a connected phone, Images opens a full-screen gallery with Back to app.
+Image review also fills the screen. The paired phone retains the same current
+app, enrollment and image authority, without a main-user login.
+
+After changing the app, Test and Apply the new version and review its image
+permissions. No earlier images or execution permissions are inherited. In
+Images -> Reuse images from earlier versions, preview the previous results,
+select up to 20 and choose Allow selected images in this version. Only the
+owner can manage this selection. It reuses immutable canonical assets without
+copying files, making provider requests or consuming image allowance.
+
+The owner can remove an approval by unchecking it and saving. Reads and future
+edits through the new version then lose that source. Already completed new
+variants remain saved. Revoking and reapproving the same image does not revive
+old queued edits. Unchanged source approvals remain valid when another source
+is added. Concurrent changes require a reload and review rather than silently
+overwriting another tab. Paid in-flight usage is still accounted even when a
+revoked result cannot be published. Public apps receive no private image access.
 
 Manual edits require a real click. Automatic edits additionally require the
 chosen startup/event/timer permission; connected phones require the separate
@@ -128,6 +159,9 @@ Check reference is non-null and canEdit is true before offering this action.
 The same call may include an owner-enabled automatic trigger and stable key.
 
 list() returns a Promise for the last twelve jobs for this exact app version.
+The result also includes earlier-version images explicitly approved for this
+version; source_revision identifies their origin. The original job ID remains
+valid for show/status/edit while its source approval remains in force.
 list({before:lastJob.id}) returns the next earlier twelve; an empty page ends
 history. Preserve job IDs to select an original or a previous variant.
 status(id) returns a Promise for one job; poll active work at most once per

@@ -20,7 +20,7 @@ function vp3_coding_canvas_images_reference_id_v1(mixed $source): string
 /** The app can name its own verified output or one owner-attached photo, never an arbitrary asset ID. */
 function vp3_coding_canvas_images_reference_read_v1(PDO $pdo,array $ctx,array $settings,string $source,bool $lock=false,bool $pixels=false): array
 {
-    vp3_coding_canvas_images_edit_need_v1($settings);$source=vp3_coding_canvas_images_reference_id_v1($source);
+    vp3_coding_canvas_images_edit_need_v1($settings);$source=vp3_coding_canvas_images_reference_id_v1($source);$reuseGrant=null;
     if(str_starts_with($source,'attached:')){
         $canvas=vp3_coding_canvas_require_row_v1($pdo,(int)$ctx['user']['id'],(int)$ctx['canvas']['agent_id'],$ctx['canvas']['id'],$lock);
         $manifest=vp3_coding_canvas_library_image_manifest_v1($pdo,$canvas,(int)$ctx['version']['id']);
@@ -31,6 +31,7 @@ function vp3_coding_canvas_images_reference_read_v1(PDO $pdo,array $ctx,array $s
         }
     }else{
         $binding=vp3_coding_canvas_images_binding_v1($pdo,$ctx,$settings,$source);
+        $reuseGrant=$binding['reuse_grant']??null;
         $row=vp3_image_row_v1($pdo,$ctx['user'],$source);$job=vp3_image_view_v1($pdo,$ctx['user'],$row);
         if($job['status']!=='completed'||!is_array($job['asset'])||$job['asset']['available']!==true
             ||(int)($binding['output_asset_id']??0)!==(int)$job['asset']['id']||!is_string($binding['output_hash']??null)
@@ -39,7 +40,7 @@ function vp3_coding_canvas_images_reference_read_v1(PDO $pdo,array $ctx,array $s
         if(!hash_equals($binding['output_hash'],$image['sha256']))throw new RuntimeException('The saved app reference image changed.',409);
     }
     $bytes=$image['bytes'];unset($image['bytes']);
-    return ['proof'=>['source_id'=>$source,'image'=>$image],
+    return ['proof'=>['source_id'=>$source,'image'=>$image,...($reuseGrant===null?[]:['reuse_grant'=>$reuseGrant])],
         'pixels'=>$pixels?'data:'.$image['mime_type'].';base64,'.base64_encode($bytes):null];
 }
 
