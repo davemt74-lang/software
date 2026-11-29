@@ -19,4 +19,8 @@ foreach(['rejected','unknown','empty'] as $scenario){$GLOBALS['gmailSummaryScena
 $GLOBALS['gmailSummaryScenario']='compose';$calls=count($GLOBALS['gmailSummaryDispatch']);$response=$review(static fn():bool=>false,$capture);check_gmail_summary(empty($response['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls,'revocation at the real dispatch boundary prevents the physical request');
 $calls=count($GLOBALS['gmailSummaryDispatch']);$response=ai_v100_with_service_context(['service'=>'conversation','background'=>false,'stage'=>$protocol,'agent_id'=>17,'conversation_id'=>11],static fn()=>ai_generate_chat_response('Unclaimed browser capture',[],[],$owner,'main_ai',['surface'=>'tool_json','protocol'=>$protocol,'browser_capture_input'=>$capture]));
 check_gmail_summary(empty($response['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls,'a page protocol without the trusted claim cannot fall through to normal Chat');
+$calls=count($GLOBALS['gmailSummaryDispatch']);
+$reading=ai_v100_with_service_context(['service'=>'conversation','background'=>false,'stage'=>'vp3.browser-page-reading.v1','agent_id'=>17,'conversation_id'=>11],static fn()=>ai_generate_chat_response('{"selected_text":"Camera workshop"}',[],[],$owner,'main_ai',array_replace($control(static fn():bool=>true,$capture),['protocol'=>'vp3.browser-page-reading.v1'])));
+$wire=end($GLOBALS['gmailSummaryDispatch'])['payload'];$json=json_encode($wire,JSON_THROW_ON_ERROR);
+check_gmail_summary(!empty($reading['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls+1&&$wire['store']===false&&str_contains($json,'literal supporting excerpt')&&str_contains($json,'Curiosity'),'Page understanding uses the production metered request and its quoted-source contract');
 echo "BROWSER_PAGE_PROVIDER=PASS\n";

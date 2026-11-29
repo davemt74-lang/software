@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/gmail-email-capture-input-v1.php';
+require_once __DIR__.'/browser-page-reading-v1.php';
 
 const BROWSER_PAGE_CAPTURE_V1='vp3.browser-page-capture.v1';
 function browser_page_hash_v1(mixed $v): string {return hash('sha256',json_encode($v,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));}
@@ -45,7 +46,7 @@ function browser_page_prepare_v1(PDO $pdo,array $user,array $session,?array $age
     $chat=$input['conversation_id']??0;$key=$input['request_id']??'';
     if(!is_int($chat)||$chat<0||!is_string($key)||!preg_match('/\A[a-f0-9]{32}\z/D',$key))throw new DomainException('Choose a new page selection.',422);
     browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current);
-    $raw=$input['source']??null;if(!is_array($raw)||array_diff(array_keys($raw),['url','title','text','mode','image','captured_at']))throw new DomainException('Choose a visible page selection.',422);
+    $raw=$input['source']??null;if(!is_array($raw)||array_diff(array_keys($raw),['url','title','text','mode','image','captured_at','page']))throw new DomainException('Choose a visible page selection.',422);
     $url=browser_page_text_v1($raw['url']??'',2048);$u=parse_url($url);
     if(!$u||!in_array($u['scheme']??'',['http','https'],true)||empty($u['host'])||isset($u['user'])||isset($u['pass']))throw new DomainException('Choose a normal webpage.',422);
     $mode=$raw['mode']??'text';$text=browser_page_text_v1($raw['text']??'',6000);$image=$raw['image']??'';
@@ -53,6 +54,10 @@ function browser_page_prepare_v1(PDO $pdo,array $user,array $session,?array $age
     if($mode==='photo')gmail_email_capture_input_v1(['mode'=>'photo','text'=>$text,'image'=>$image]);
     $source=['url'=>$url,'title'=>browser_page_text_v1($raw['title']??'',190),'text'=>$text,'mode'=>$mode,
         'image_sha256'=>$image===''?'':hash('sha256',$image),'captured_at'=>browser_page_text_v1($raw['captured_at']??'',40),'historical'=>true];
+    if(array_key_exists('page',$raw)){
+        if($mode!=='text'||$text==='')throw new DomainException('This page has no readable text. Select text or capture an area instead.',422);
+        $source['page']=browser_page_reading_source_v1($raw['page']);
+    }
     $hash=browser_page_hash_v1([$chat,$source]);$id=substr(browser_page_hash_v1([(int)$user['id'],(string)$session['device_id'],vp3_agent_chat_agent_id_v380($agent),$key]),0,32);
     $row=agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$session,$agent,$chat,$current,$id,$key,$hash,$source):array{
         browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current);
@@ -96,10 +101,12 @@ function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $age
         if($q->rowCount()!==1)throw new DomainException('This analysis is already running. Check its saved status.',409);
         return $dispatched=true;
     };
-    $prompt=json_encode(['owner_instruction'=>'Explain only this selected webpage text or photo. Offer dates and product phrases for owner review, perform no actions.','selected_text'=>$source['text'],'mode'=>$source['mode'],
+    $reading=isset($source['page']);$protocol=$reading?BROWSER_PAGE_READING_V1:BROWSER_PAGE_CAPTURE_V1;
+    $prompt=json_encode(['owner_instruction'=>$reading?'Summarize this captured page and suggest useful questions, dates and product research, each supported by a literal quote. Perform no actions.':'Explain only this selected webpage text or photo. Offer dates and product phrases for owner review, perform no actions.','selected_text'=>$source['text'],'mode'=>$source['mode'],
+        'capture_truncated'=>$source['page']['truncated']??false,
         'page'=>['title'=>$source['title'],'domain'=>parse_url($source['url'],PHP_URL_HOST)],'timezone'=>$zone,'current_date'=>(new DateTimeImmutable('now',new DateTimeZone($zone)))->format('Y-m-d')],JSON_THROW_ON_ERROR);
-    $control=['surface'=>'tool_json','protocol'=>BROWSER_PAGE_CAPTURE_V1,'browser_page_capture'=>true,'browser_capture_input'=>$capture,'before_browser_capture_dispatch'=>$before];
-    $service=['service'=>'conversation','stage'=>BROWSER_PAGE_CAPTURE_V1,'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'job_key'=>'browser-capture:'.$id,'background'=>false];
+    $control=['surface'=>'tool_json','protocol'=>$protocol,'browser_page_capture'=>true,'browser_capture_input'=>$capture,'before_browser_capture_dispatch'=>$before];
+    $service=['service'=>'conversation','stage'=>$protocol,'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'job_key'=>'browser-capture:'.$id,'background'=>false];
     try{
         $images=$source['mode']==='photo'?[$capture['image']]:[];
         if($model)$answer=$model($prompt,$service,$control,$images);
@@ -107,7 +114,7 @@ function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $age
         $received=is_string($answer['answer']??null)?$answer['answer']:'';
         if($dispatched&&$received!==''&&strlen($received)<=48000)$pdo->prepare("UPDATE browser_page_captures_v1 SET answer_enc=?,updated_epoch=? WHERE id=? AND (state='dispatching' OR (state='failed' AND reason='interrupted'))")->execute([ai_encrypt_secret($received),time(),$id]);
         if(!$dispatched||empty($answer['ok']))throw new DomainException('No complete analysis was returned. Check AI usage before starting a new attempt.',503);
-        $result=gmail_email_capture_result_v1($received);browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
+        $result=$reading?browser_page_reading_result_v1($received,$source):gmail_email_capture_result_v1($received);browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
         $pdo->prepare("UPDATE browser_page_captures_v1 SET state='ready',reason=NULL,result_enc=?,lease_epoch=0,updated_epoch=? WHERE id=? AND (state='dispatching' OR (state='failed' AND reason='interrupted'))")->execute([ai_encrypt_secret(json_encode($result,JSON_THROW_ON_ERROR)),time(),$id]);
     }catch(Throwable $error){
         if($dispatched)$pdo->prepare("UPDATE browser_page_captures_v1 SET state='failed',reason='analysis_unavailable',lease_epoch=0 WHERE id=? AND state='dispatching'")->execute([$id]);

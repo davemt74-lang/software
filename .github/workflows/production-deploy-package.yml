@@ -54,7 +54,8 @@ jobs:
             "research_section": "R3",
             "capture_routing_section": "R4",
             "browser_agent_orb": "selected-page-actions-v1",
-            "browser_extension_version": "22.22.0",
+            "browser_page_reading": "quoted-source-suggestions-v1",
+            "browser_extension_version": "22.23.0",
             "project_knowledge_section": "R11",
             "minimum_mission_schema": 79,
             "build": "vp3-cloud-main-${VP3_RELEASE_SHA:0:12}",
@@ -373,6 +374,8 @@ jobs:
           test -f _deploy/browser-companion/on-page-orb-worker-v1.js
           test -f _deploy/browser-companion/on-page-actions-v1.js
           test -f _deploy/browser-companion/on-page-actions-v1.css
+          test -f _deploy/browser-companion/page-reading-v1.js
+          test -f _deploy/includes/browser-page-reading-v1.php
           test -f _deploy/browser-companion/orb-settings-v1.js
           test -f _deploy/docs/BROWSER-ON-PAGE-AGENT-DEPLOY.txt
           test -f _deploy/includes/agent-integration-diagnostics-v1.php

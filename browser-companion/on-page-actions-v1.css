@@ -7,3 +7,5 @@
 .orb-compact-v1:has(#connectedAccount:not([hidden])) #connectionCard{display:none}.orb-compact-v1 #agentWorkspaceStatus,.orb-compact-v1 .agent-workspace-head .eyebrow,.orb-compact-v1 #chatResearchQueue{display:none}.orb-compact-v1 .agent-workspace-head{padding:10px}.orb-compact-v1 .agent-messages:empty{min-height:0}.orb-compact-v1 main{padding-top:12px}.orb-compact-v1 .topbar{top:0}
 
 .orb-compact-v1 .agent-messages{min-height:90px}.orb-compact-v1 .project-knowledge-r5:not([open]),.orb-compact-v1 .project-knowledge-r6:not([open]),.orb-compact-v1 .capture-routing-r4:not([open]){display:none}
+
+.orb-reading h3{font-size:14px;margin:14px 0 8px}.orb-reading ul{padding-left:19px}.orb-reading li{margin:9px 0;line-height:1.5}.orb-reading-card{border-top:1px solid #e0e7ed;padding:10px 0}.orb-reading-card p{font-size:13px;line-height:1.5;margin:0 0 8px}.orb-page-actions .orb-quote-button{display:block;font-size:11px;background:transparent;border:0;padding:5px 0;color:#245b8b}.orb-page-actions mark{background:#fff0ab;color:#182c40}.orb-page-question{border-top:1px solid #e0e7ed;margin-top:14px}

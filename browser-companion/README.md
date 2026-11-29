@@ -514,3 +514,15 @@ After deploying v20.60, run `/upgrade.php` once to install the Research Project,
 - Website surfaces are `/live.php` and `/live-room.php`.
 
 After deploying v20.70, run `/upgrade.php` once to install the Live Room, participant/presence, and message tables.
+
+## Read this page (22.23)
+
+Choose Read this page from the orb or the VP3 context menu. The protected panel
+shows a saved page summary, key points with source quotes, editable date proposals
+and useful Curiosity/Research questions. Ask a follow-up or keep the summary in
+Knowledge using the existing Chat and native save review. Text reading is bounded
+to 6,000 rendered main-content characters and excludes form fields, hidden text
+and embedded frames. Partial captures are labelled. Reopening the same unchanged
+page handoff within five minutes reuses its saved reading. No analysis starts
+just because a page opens. Install the matching Cloud update before reloading
+the extension. Full scope: `docs/BROWSER-PAGE-READING.md`.
