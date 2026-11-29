@@ -336,6 +336,8 @@ if ($mainSidebarRenderAgentVoiceAssets) $mainSidebarAgentVoiceMenuBuild .= '-'.s
 <script src="<?= e(url('/coding-canvas-source-editor-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-source-editor-v1.js'), 0, 12))) ?>" defer></script>
 <script src="<?= e(url('/coding-canvas-live-source-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-live-source-v1.js'), 0, 12))) ?>" defer></script>
 <script src="<?= e(url('/coding-canvas-images-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-images-v1.js'), 0, 12))) ?>" defer></script>
+<link rel="stylesheet" href="<?= e(url('/coding-canvas-image-gallery-v1.css?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-image-gallery-v1.css'), 0, 12))) ?>">
+<script src="<?= e(url('/coding-canvas-image-gallery-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../coding-canvas-image-gallery-v1.js'), 0, 12))) ?>" defer></script>
 <script src="<?= e(url('/chat-coding-canvas-v1.js?v='.substr(hash_file('sha256', __DIR__.'/../chat-coding-canvas-v1.js'), 0, 12))) ?>" defer></script>
 <?php endif; ?>
 <?php if ($mainSidebarIsChat): ?><script data-chat-rail-controls-v132 src="<?= e(url('/chat-rail-controls-v132.js?v='.substr(hash_file('sha256', __DIR__.'/../chat-rail-controls-v132.js'), 0, 12))) ?>" defer></script><?php endif; ?>

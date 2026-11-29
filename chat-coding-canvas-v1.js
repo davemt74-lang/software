@@ -293,6 +293,17 @@
       current.image_generation = {...settings,can_generate:settings.enabled === true};
       closePreview();if (shown() && current.revision) startPreview(false);
     }});
+  const imageGalleryHost = node('div');
+  imageGalleryHost.className = 'vp3-coding-canvas-gallery-host';
+  const imageGalleryContext = () => current?.revision && matches() && shown() ? {
+    key:[owner,agent,scope(),current.canvas.id,current.revision.id,current.revision.source_hash,current.image_generation?.revision_token].join(':'),
+    canvasId:current.canvas.id,revision:current.revision.id,permission:current.image_generation?.revision_token,
+    canGenerate:current.revision.id === current.canvas.active_revision && current.image_generation?.can_generate === true,
+    canEdit:current.image_generation?.edit_enabled === true,canManage:current.image_generation?.can_manage === true,
+    reference:window.VP3CanvasImagesHostV1?.attachedReference(current.library_image)
+  } : null;
+  const imageGallery = window.VP3CanvasImageGalleryV1?.create({host:imageGalleryHost,getContext:imageGalleryContext,
+    getBridge:() => frame?.images || null,request:(action,fields) => api(action,fields)});
   const publishing = node('details','','vp3-coding-canvas-commands vp3-coding-canvas-publishing');
   const publishingSummary = node('summary','Public publishing');
   const publishingBody = node('div','','vp3-coding-canvas-publishing-body');
@@ -423,7 +434,7 @@
     deleteLabel,deleteConfirm,button('Cancel',() => showDelete(false)));
   deletion.hidden = true;
   const appSettings = node('div','','vp3-coding-canvas-app-settings');
-  appSettings.append(libraryImagePanel,permissions,publishing);
+  appSettings.append(imageGalleryHost,libraryImagePanel,permissions,publishing);
   workspace.append(workspaceTitle,versionStatus,previewDescription,actions,phoneNotice,deletion,appSettings,viewTabs,frameHost,changes,source);
   workspace.hidden = true;
   const editorControls = node('details','','vp3-coding-canvas-editor-controls');
@@ -1208,6 +1219,7 @@
     else if (shown() && !workspace.hidden) remove.focus();
   }
   function closePreview() {
+    imageGallery?.bind(null);
     if (!frame) return;
     clearTimeout(frame.timer);
     frame.images?.close();
@@ -1435,6 +1447,7 @@
     updatePreviewCheck();
     updateLibraryImageControls();
     imagePermissions?.setBlocked(locked || working || workflowBusy || uncertain);
+    imageGallery?.setBlocked(locked || working || workflowBusy || uncertain);
     updatePublicationControls();
     testAndRepair.disabled=!workflowEditor||test.disabled||workflowBusy||!current?.workflow_testing?.ready||!current?.revision?.workflow_checks?.length;
     if(workflowBusy)for(const control of [build,emailStart,repair,test,apply,remove,hideApp,sourceMakeChange])control.disabled=true;
@@ -1768,6 +1781,7 @@
     element.referrerPolicy = 'no-referrer';
     element.srcdoc = previewDocument(payload);
     frame = candidate;
+    imageGallery?.bind(imageGalleryContext());
     frameHost.replaceChildren(element);
     candidate.timer = setTimeout(() => failPreview(candidate,'timeout'),10000);
     updatePreviewCheck();
@@ -1907,6 +1921,7 @@
     resetLibraryImagePicker();
     current = data;
     imagePermissions?.bind(imagePermissionContext());
+    imageGallery?.bind(imageGalleryContext());
     clearSourceContext();
     sourceEditor?.bind(data?.revision?{scopeKey:[owner,agent,scope()].join(':'),canvasId:data.canvas.id,revision:data.revision.id,
       sourceHash:data.revision.source_hash||'',expectedDraft:data.canvas.draft_revision,expectedActive:data.canvas.active_revision,

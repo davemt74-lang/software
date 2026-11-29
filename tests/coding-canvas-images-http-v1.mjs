@@ -100,7 +100,26 @@ try{
   await call(404,{...refApp,action:'image_list',expected_permission:editGrant.revision_token,before:job.id});
   assert.doesNotMatch(JSON.stringify(variant),/asset_id|image_url|reference_json|user-media/);
   assert.doesNotMatch(JSON.stringify(job),/api_key|asset_url|config_json|prompt|provider_route|lease_token/);
+  const gallery={canvas_id:fixture.gallery_app.canvas.id,revision:2,expected_permission:fixture.gallery_grant.revision_token};
+  const catalog=(await call(200,{...gallery,action:'image_reuse_catalog'})).image_reuse;
+  assert.deepEqual(catalog.selected,[]);assert.equal(catalog.rows[0].id,fixture.gallery_source.id);
+  await call(404,{...gallery,action:'image_pixels',generation_id:fixture.gallery_source.id});
+  const preview=(await call(200,{...gallery,action:'image_reuse_pixels',generation_id:fixture.gallery_source.id})).image_pixels;
+  assert.ok(preview.data.startsWith('data:image/png;base64,'));assert.equal(preview.id,fixture.gallery_source.id);
+  const reuse={...gallery,action:'image_reuse_save',expected_collection:catalog.revision_token,selected:[fixture.gallery_source.id]};
+  await call(419,{...reuse,csrf_token:'wrong'});await call(401,reuse,{'X-Fixture-Anonymous':'1'});await call(403,reuse,{'X-Fixture-User':'2'});
+  await call(422,{...reuse,selected:[23]});await call(422,{...reuse,selected:[fixture.gallery_source.id,fixture.gallery_source.id]});
+  await call(422,{...reuse,selected:Array.from({length:21},()=>randomUUID())});await call(422,{...reuse,asset_id:23});
+  await call(409,{...reuse,expected_collection:'0'.repeat(64)});await call(404,{...reuse,selected:[fixture.reference.id]});
+  await call(422,{...gallery,action:'image_reuse_catalog',before:23});await call(404,{...gallery,action:'image_reuse_catalog',before:fixture.reference.id});
+  const approved=(await call(200,reuse)).image_reuse;
+  assert.deepEqual((await call(200,{...gallery,action:'image_list'})).image_jobs.map(row=>row.id),[fixture.gallery_source.id]);
+  assert.equal((await call(200,{...gallery,action:'image_pixels',generation_id:fixture.gallery_source.id})).image_pixels.id,fixture.gallery_source.id);
+  await call(409,{...reuse,selected:[]});
+  await call(200,{...reuse,expected_collection:approved.revision_token,selected:[]});
+  await call(404,{...gallery,action:'image_pixels',generation_id:fixture.gallery_source.id});
+  assert.deepEqual((await call(200,{...gallery,action:'image_list'})).image_jobs,[]);
   assert.doesNotMatch(logs,/PHP (?:Fatal error|Warning|Parse error)/);
-  console.log('Canvas images HTTP passed: exact manual/automatic/reference-edit grants, source and history isolation, nested input validation, canonical recovery, CSRF, owner/Agent/Chat scope and rolling caps.');
+  console.log('Canvas images HTTP passed: manual/automatic/reference-edit grants, reviewed version reuse and revocation, scoped history, nested input validation, canonical recovery, CSRF, owner/Agent/Chat scope and rolling caps.');
 }catch(error){console.error(logs.slice(-4000));throw error;}
 finally{server?.kill('SIGTERM');if(server&&server.exitCode===null)await new Promise(resolve=>server.once('exit',resolve));await fs.rm(root,{recursive:true,force:true});}

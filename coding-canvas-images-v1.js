@@ -12,6 +12,7 @@
     return {id:value.id,request_id:value.request_id,trigger:triggers.includes(value.trigger) ? value.trigger : 'manual',
       status:value.status,title:value.title.slice(0,190),message:value.message.slice(0,600),
       operation:value.operation === 'edit' ? 'edit' : 'generate',source_id:referenceId(value.source_id) ? value.source_id : null,
+      source_revision:Number.isSafeInteger(value.source_revision) && value.source_revision > 0 ? value.source_revision : null,
       image_available:value.image_available === true,saved_to_library:value.saved_to_library === true,
       created_at:typeof value.created_at === 'string' ? value.created_at.slice(0,40) : null,
       provider_started_at:typeof value.provider_started_at === 'string' ? value.provider_started_at.slice(0,40) : null,
@@ -112,6 +113,18 @@
         }
       } finally {generating = false;}
     }
+    const status = async id => {
+      if (!uuid.test(id || '')) throw new Error('Choose an image from this app.');
+      let job = cache.get(id);job = job && Date.now() - job.at < 500 ? job.job : remember((await call('image_status',{generation_id:id})).image_job);
+      advance(job);return job;
+    };
+    const pixels = async id => {
+      if (!uuid.test(id || '')) throw new Error('Choose an image from this app.');
+      const result = await call('image_pixels',{generation_id:id}),value = result.image_pixels;
+      if (value?.id !== id || typeof value.title !== 'string' || typeof value.data !== 'string'
+        || value.data.length > 34952558 || !/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(value.data)) throw new Error('The saved image could not be verified.');
+      return {id:value.id,title:value.title.slice(0,190),data:value.data};
+    };
     async function receive(data) {
       if (data?.kind !== 'image_rpc' || !current()) return false;
       if (!Number.isSafeInteger(data.id) || data.id < 1 || received.has(data.id)) return true;
@@ -126,21 +139,17 @@
         else if (data.action === 'list') respond(await list(data.before === undefined ? {} : {before:data.before}));
         else if (['status','show'].includes(data.action) && uuid.test(data.generationId || '')) {
           if (data.action === 'show') {
-            const result = await call('image_pixels',{generation_id:data.generationId});const pixels = result.image_pixels;
-            if (pixels?.id !== data.generationId || typeof pixels.title !== 'string' || typeof pixels.data !== 'string'
-              || pixels.data.length > 34952558 || !/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(pixels.data)) throw new Error('The saved image could not be verified.');
-            respond({shown:true},null,{id:pixels.id,title:pixels.title.slice(0,190),data:pixels.data});
+            respond({shown:true},null,await pixels(data.generationId));
           } else {
-            let job = cache.get(data.generationId);
-            job = job && Date.now() - job.at < 500 ? job.job : remember((await call('image_status',{generation_id:data.generationId})).image_job);
-            advance(job);respond(job);
+            respond(await status(data.generationId));
           }
         } else throw new Error('Choose an image from this app.');
       } catch(error) {respond(null,error?.message || 'The image request could not be completed.');}
       finally {reads--;}
       return true;
     }
-    return Object.freeze({receive,close:() => {life.abort();cache.clear();}});
+    // These methods stay in the trusted page; generated workers only receive the narrow RPC projection.
+    return Object.freeze({receive,list,status,pixels,edit:options => generate(options,true),close:() => {life.abort();cache.clear();}});
   }
 
   function createPermissions({host,request,getContext,onSaved}) {
