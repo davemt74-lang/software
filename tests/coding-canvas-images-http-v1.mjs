@@ -115,10 +115,25 @@ try{
   const approved=(await call(200,reuse)).image_reuse;
   assert.deepEqual((await call(200,{...gallery,action:'image_list'})).image_jobs.map(row=>row.id),[fixture.gallery_source.id]);
   assert.equal((await call(200,{...gallery,action:'image_pixels',generation_id:fixture.gallery_source.id})).image_pixels.id,fixture.gallery_source.id);
+  const areas=(await call(200,{...gallery,action:'image_selections'})).image_selections;assert.equal(areas.areas[0].name,'cover');
+  const selection={...gallery,action:'image_selection_save',expected_selection:areas.revision_token,request_id:randomUUID(),area:'cover',operation:'select',generation_id:fixture.gallery_source.id};
+  await call(419,{...selection,csrf_token:'wrong'});await call(401,selection,{'X-Fixture-Anonymous':'1'});await call(403,selection,{'X-Fixture-User':'2'});
+  await call(403,{...selection,agent_id:8});await call(403,{...selection,conversation_id:12});
+  for(const fields of [{area:'missing'},{generation_id:23},{request_id:23},{asset_id:23},{automatic:null},{automatic:{trigger:'event',key:'scene',untrusted:true}}])await call(422,{...selection,...fields});
+  await call(403,{...selection,automatic:{trigger:'event',key:'scene'}});await call(404,{...selection,generation_id:fixture.reference.id});
+  const picked=(await call(200,selection)).image_selections;assert.equal(picked.areas[0].image_id,fixture.gallery_source.id);
+  assert.equal((await call(200,selection)).image_selections.duplicate,true);
+  await call(409,{...selection,request_id:randomUUID(),generation_id:null});
+  const choicePixels={...gallery,action:'image_selection_pixels',expected_selection:picked.revision_token,area:'cover'};
+  assert.equal((await call(200,choicePixels)).image_pixels.id,fixture.gallery_source.id);
+  await call(409,{...choicePixels,expected_selection:areas.revision_token});await call(422,{...choicePixels,area:23});
+  assert.doesNotMatch(JSON.stringify(picked),/output_hash|asset_id|reuse_grant|user-media|data:image/);
   await call(409,{...reuse,selected:[]});
   await call(200,{...reuse,expected_collection:approved.revision_token,selected:[]});
   await call(404,{...gallery,action:'image_pixels',generation_id:fixture.gallery_source.id});
   assert.deepEqual((await call(200,{...gallery,action:'image_list'})).image_jobs,[]);
+  assert.equal((await call(200,{...gallery,action:'image_selections'})).image_selections.areas[0].available,false);
+  await call(404,choicePixels);
   assert.doesNotMatch(logs,/PHP (?:Fatal error|Warning|Parse error)/);
   console.log('Canvas images HTTP passed: manual/automatic/reference-edit grants, reviewed version reuse and revocation, scoped history, nested input validation, canonical recovery, CSRF, owner/Agent/Chat scope and rolling caps.');
 }catch(error){console.error(logs.slice(-4000));throw error;}
