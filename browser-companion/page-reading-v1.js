@@ -1,4 +1,4 @@
-/* Injected only by an explicit Read this page gesture, in Chrome's isolated world. */
+/* Injected by a reviewed page gesture or an approved automatic website grant, in Chrome's isolated world. */
 function vp3ReadVisiblePageV1() {
   const excluded='script,style,noscript,template,iframe,object,embed,input,textarea,select,option,button,nav,header,footer,aside,[contenteditable],[hidden],[aria-hidden="true"],[inert],#vp3-on-page-agent';
   const visible=element=>{
@@ -34,5 +34,5 @@ function vp3ReadVisiblePageV1() {
     parts.push(separator+piece);size+=separator.length+Math.min(characters.length,available);previous=block;
     if(characters.length>available){truncated=true;break;}
   }
-  return {text:parts.join('').trim(),truncated};
+  return {text:parts.join('').trim(),truncated,url:location.href,title:document.title,visible:document.visibilityState==='visible',ready:document.readyState==='complete'};
 }

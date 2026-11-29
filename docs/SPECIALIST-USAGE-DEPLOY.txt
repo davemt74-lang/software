@@ -57,7 +57,9 @@ Automatic phone/Agent initialization is also paused while viewing this report.
 COMMERCIAL SETTINGS
 Existing package slot limits, AI allowances, prices and grants remain authoritative.
 SM2A installs no new prices, rates, commissions or automatic overage charges.
-Package pricing preview and commercial formulas are a separate future phase.
+The separate SM2B package pricing preview uses explicit administrator-entered
+assumptions. See docs/SPECIALIST-PRICING-DEPLOY.txt. Saving those assumptions
+does not change live package prices, slot limits, allowances or billing.
 
 RELEASE EVIDENCE
 VP3_RELEASE.json identifies the exact source commit and the SM2A usage marker.

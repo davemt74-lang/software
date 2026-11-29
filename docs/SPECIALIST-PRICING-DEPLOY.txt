@@ -1,0 +1,54 @@
+VP3 Cloud - Specialist Package Pricing Preview SM2B
+
+INSTALLATION
+1. Use the full Cloud archive identified by VP3_RELEASE.json. Preserve config.php,
+   private/ and uploads/; these are excluded from the release archive.
+2. SM2B uses existing package and settings storage and adds no database migration.
+   An older installation must first complete the existing Database Upgrade for
+   its subscription and specialist-management tables.
+3. Open Admin > Packages, edit a package, and expand Specialist pricing preview
+   beneath Extra-value specialists.
+
+PLANNING
+Enter monthly USD estimates for included specialist compute, shared overhead and
+each eligible extra-specialist group. Blank means unknown; explicit zero is valid.
+Coding and App Suggestions share one group. Agent Development is administrator-only
+and is excluded from the regular customer package model.
+
+The preview uses all usable included slots. Lower/higher scenarios select the
+least/most costly eligible groups according to entered estimates. These are
+selection scenarios, not guaranteed actual-spend limits. Prices and usage can
+vary with the work, provider and model selected by the account.
+
+Choose one commercial method: a fixed monthly VP3 fee, markup on modeled cost,
+or target margin on modeled price. Margin must be below 100 percent. Final preview
+prices round upward to cents. No provider rates, price defaults or commissions
+are installed by this release.
+
+Monthly USD is the initial supported planning scope. Trial packages and other
+configured currencies show an explicit unavailable state. Existing annual prices
+are informational; there is no automatic annual forecast or discount.
+
+SAVING
+Preview calculates without writing. Save assumptions saves an independent private
+planning record for the existing package. Partial assumptions can be saved.
+Neither action submits the package form, applies a new price, modifies allowances
+or charges an account. Existing Save package retains its normal editor behavior.
+
+New packages can preview before creation; save the package before saving its
+assumptions. Duplicated packages start without a planning draft. Concurrent saves
+check both the planning revision and source-package revision; review a conflict
+before replacing another manager's assumptions. Unsaved local drafts are retained.
+
+ACCESS AND PRIVACY
+Current account.access and users.manage are required, including delegated package
+managers. Participant contexts and stale sessions are denied. The API suppresses
+automatic request maintenance and rechecks current authority. GET and preview
+work with SELECT-only database authority; an explicit save writes only the
+package's private planning setting. General Chat context excludes pricing plans.
+
+RELEASE
+VP3_RELEASE.json contains the exact merged commit and the marker
+SM2B-private-package-planning-v1. The archive is a deployment deliverable; generating
+or downloading it does not update a live site. Use a newer already-installed main
+build if it includes this release rather than replacing it with an older snapshot.
