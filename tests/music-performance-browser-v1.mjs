@@ -10,7 +10,7 @@ assert.ok(['chromium','webkit'].includes(browserName));
 const artifacts=resolve(process.env.MUSIC_PERFORMANCE_ARTIFACT_DIR||`artifacts/music-performance-v1/${browserName}`);
 mkdirSync(artifacts,{recursive:true});
 const f=await startMusicPerformanceFixture(),native=await startMusicPerformanceDestinationFixture();
-let browser,checks=0;const evidence=[],screenshots=[],errors=[];
+let browser,checks=0,browserFailure=null;const evidence=[],screenshots=[],errors=[];
 const nativeJournals={},rawDriverErrors=[],reloadWindows=[],applicationPages=[],observedPages=new Map();
 const nativeControls={label:'native-error-controls',message:'Fetch API cannot load http://127.0.0.1/native-observer-control due to access control checks.'};
 let controlWindowId=null,runtimeErrorGate=null;
@@ -58,6 +58,20 @@ function recordDiagnostic(page,kind,data={}){
 function diagnosticSnapshot(){
   return {version:1,started_at:new Date(diagnosticStarted).toISOString(),limits:diagnosticLimits,
     retained_events:diagnosticEvents.length,retained_event_bytes:diagnosticBytes,dropped_events:diagnosticDropped,events:diagnosticEvents};
+}
+async function boundedDiagnostic(stage,operation,timeout=30000){
+  let timer;
+  try{
+    return await Promise.race([Promise.resolve().then(operation),new Promise((_resolve,reject)=>{
+      timer=setTimeout(()=>reject(new Error('Browser diagnostic timed out: '+stage)),timeout);
+    })]);
+  }finally{clearTimeout(timer);}
+}
+function writeFailureDiagnostic(error){
+  try{
+    writeFileSync(join(artifacts,'failure.json'),JSON.stringify({browser:browserName,checks,screenshots,error:diagnosticError(error),
+      page_error_count:rawDriverErrors.length,page_errors:rawDriverErrors,native_journals:nativeJournals,reload_windows:reloadWindows,runtime_error_gate:runtimeErrorGate,diagnostics:diagnosticSnapshot()},null,2)+'\n');
+  }catch(diagnosticFailure){console.error('Unable to save browser failure diagnostics: '+diagnosticText(diagnosticFailure?.message));}
 }
 async function observePage(page,label,application=true){
   const observed={label,activeWindow:null,childAttached:false};observedPages.set(page,observed);
@@ -297,34 +311,42 @@ try{
   // original history page.reload remains below.
   async function heldReloadProbe(mode){
     const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
-    let releaseDocument,documentHandled=null,heldNavigationError=null;
+    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null;
+    const stage=name=>recordDiagnostic('original-chat','navigation-stage',{mode,window_id:reloadWindow?.id||null,stage:name});
+    const bounded=(name,operation,timeout=30000)=>{stage(name);return boundedDiagnostic(mode+': '+name,operation,timeout);};
     const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
     const holdDocument=route=>{
       documentHandled=(async()=>{await documentReleased;await route.continue();})().then(()=>null,error=>error);
       return documentHandled.then(()=>{});
     };
-    await page.route(heldDocument,holdDocument);
-    const reloadWindow=await openReloadWindow(page,mode);
-    if(mode==='protocol-control')controlWindowId=reloadWindow.id;
-    const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&request.frame()===page.mainFrame()&&heldDocument(new URL(request.url())));
-    const navigation=(mode==='protocol-control'?page.reload():page.evaluate(()=>location.reload()))
-      .then(()=>({completed:true}),error=>({completed:false,message:diagnosticText(error.message)}));
     try{
-      await requestedDocument;
+      await bounded('install-document-route',()=>page.route(heldDocument,holdDocument));
+      reloadWindow=await bounded('open-reload-window',()=>openReloadWindow(page,mode));
+      if(mode==='protocol-control')controlWindowId=reloadWindow.id;
+      const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&request.frame()===page.mainFrame()&&heldDocument(new URL(request.url())),{timeout:30000});
+      stage('start-navigation');
+      navigation=(mode==='protocol-control'?page.reload():page.evaluate(()=>location.reload()))
+        .then(()=>({completed:true}),error=>({completed:false,message:diagnosticText(error.message)}));
+      await bounded('await-document-request',()=>requestedDocument);
       // Read native facts immediately. Waiting for an event that the protocol
       // does not dispatch would turn the observation into a30-second timeout.
-      const held=await page.evaluate(async()=>{
+      const held=await bounded('native-facts-and-tick',()=>page.evaluate(()=>{
         const lifecycle=window.__vp3AttentionLifecycle,before=lifecycle.reads;
         const native={api:Boolean(window.navigation),navigations:lifecycle.navigations,navigationType:lifecycle.navigationType||null,
           trusted:lifecycle.trusted===true,sameDocument:lifecycle.sameDocument??null,hasSignal:lifecycle.hasSignal===true,hidden:document.hidden};
-        await lifecycle.tick();return {...native,reads:lifecycle.reads-before};
-      });
+        // Invoke exactly like the native interval. Do not await network inside
+        // evaluate or attach a catch that could suppress a native rejection.
+        void lifecycle.tick();return {...native,reads:lifecycle.reads-before};
+      }));
       recordDiagnostic('original-chat','navigation-held',{mode,window_id:reloadWindow.id,pending:held});
       // A coincident native interval may own attentionRun, making the forced
       // callback a correct no-op. Observe a fulfilled real cycle with a read;
       // the existing timer keeps its native schedule while this condition waits.
-      const cycle=await page.waitForFunction(completedPerformanceAttentionCycle,reloadWindow.open_sequence,{polling:100});
-      const fulfilledCycle=await cycle.jsonValue();await cycle.dispose();
+      const fulfilledCycle=await bounded('await-fulfilled-cycle',async()=>{
+        const cycle=await page.waitForFunction(completedPerformanceAttentionCycle,reloadWindow.open_sequence,{polling:100,timeout:30000});
+        const value=await cycle.jsonValue();await cycle.dispose();return value;
+      });
+      stage('fulfilled-cycle-observed');
       if(mode==='script-control')ok(held.api&&held.navigations===1&&held.navigationType==='reload'&&held.trusted
         &&held.sameDocument===false&&held.hasSignal&&!held.hidden&&fulfilledCycle.read_ids.length>0,
         'A native script reload keeps real attention reads active until actual pagehide');
@@ -333,27 +355,29 @@ try{
       // Stop ends driver-diagnostic eligibility immediately. A later error may
       // not borrow a rejected read from the already-stopped navigation.
       observedPages.get(page).activeWindow=null;
-      const stopSequence=await page.evaluate(id=>{window.stop();return window.__vp3PerformanceNative.record('marker',{name:'stop-complete',window_id:id});},reloadWindow.id);
+      const stopSequence=await bounded('stop-navigation',()=>page.evaluate(id=>{window.stop();return window.__vp3PerformanceNative.record('marker',{name:'stop-complete',window_id:id});},reloadWindow.id));
       reloadWindow.stop_sequence=stopSequence;
-      await page.evaluate(()=>window.__vp3AttentionLifecycle.tick());
-      await page.waitForFunction(after=>{
+      await bounded('post-stop-tick',()=>page.evaluate(()=>{void window.__vp3AttentionLifecycle.tick();}));
+      await bounded('await-post-stop-GET200',()=>page.waitForFunction(after=>{
         const rows=window.__vp3PerformanceNative.snapshot().records;
         return rows.some(start=>start.kind==='fetch-start'&&start.sequence>after&&start.document_id===window.__vp3PerformanceNative.documentId
           &&start.method==='GET'&&start.action==='attention'&&rows.some(end=>end.kind==='fetch-resolved'&&end.id===start.id&&end.document_id===start.document_id&&end.status===200));
-      },stopSequence);
-      equal(await page.evaluate(id=>window.__vp3PerformanceNative.documentId===id&&!document.hidden,reloadWindow.document_id),true,
+      },stopSequence,{timeout:30000}));
+      equal(await bounded('verify-surviving-document',()=>page.evaluate(id=>window.__vp3PerformanceNative.documentId===id&&!document.hidden,reloadWindow.document_id)),true,
         'Stopping '+mode+' proves a new real attention GET200 in the surviving document');
       recordDiagnostic('original-chat','navigation-regression',{mode,window_id:reloadWindow.id,pending:held,fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence,canceled:true});
-    }catch(error){heldNavigationError=error;}
+    }catch(error){heldNavigationError=error;recordDiagnostic('original-chat','navigation-probe-failed',{mode,error:diagnosticError(error)});}
     finally{
+      stage('release-document');
       releaseDocument();
       // Own and join the exact route continuation; cleanup cannot hide the
-      // original assertion or leave a handler running into the next reload.
-      const cleanupErrors=[];
-      if(documentHandled){const error=await documentHandled;if(error)cleanupErrors.push(error);}
-      try{await page.unroute(heldDocument,holdDocument);}catch(error){cleanupErrors.push(error);}
-      const outcome=await navigation;recordDiagnostic('original-chat','navigation-task',{mode,...outcome});
-      try{await closeReloadWindow(page,reloadWindow);}catch(error){cleanupErrors.push(error);}
+      // original assertion. One deadline bounds the whole cleanup sequence.
+      const cleanupErrors=[],deadline=Date.now()+30000;
+      const cleanup=(name,operation)=>bounded(name,operation,Math.max(1,deadline-Date.now()));
+      if(documentHandled)try{const error=await cleanup('join-document-handler',()=>documentHandled);if(error)cleanupErrors.push(error);}catch(error){cleanupErrors.push(error);}
+      try{await cleanup('remove-document-route',()=>page.unroute(heldDocument,holdDocument));}catch(error){cleanupErrors.push(error);}
+      if(navigation)try{const outcome=await cleanup('join-navigation-task',()=>navigation);recordDiagnostic('original-chat','navigation-task',{mode,...outcome});}catch(error){cleanupErrors.push(error);}
+      if(reloadWindow)try{await cleanup('close-reload-window',()=>closeReloadWindow(page,reloadWindow));}catch(error){cleanupErrors.push(error);}
       for(const error of cleanupErrors)recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(error)});
       heldNavigationError??=cleanupErrors[0]||null;
     }
@@ -450,11 +474,21 @@ try{
   writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:browserName,checks,skips:0,screenshots,evidence,runtime_error_gate:runtimeErrorGate,diagnostics:diagnosticSnapshot()},null,2)+'\n');
   console.log('MUSIC_PERFORMANCE_BROWSER_V1=PASS '+browserName+' ('+checks+' checks; '+screenshots.length+' screenshots; zero skips)');
 }catch(error){
-  for(const [page,observed] of observedPages){if(page.isClosed())continue;try{await flushNative(page);}catch(captureError){recordDiagnostic(observed.label,'native-journal-read-failed',{error:diagnosticError(captureError)});}}
-  try{
-    writeFileSync(join(artifacts,'failure.json'),JSON.stringify({browser:browserName,checks,screenshots,error:diagnosticError(error),
-      page_error_count:rawDriverErrors.length,page_errors:rawDriverErrors,native_journals:nativeJournals,reload_windows:reloadWindows,runtime_error_gate:runtimeErrorGate,diagnostics:diagnosticSnapshot()},null,2)+'\n');
-  }catch(diagnosticFailure){console.error('Unable to save browser failure diagnostics: '+diagnosticText(diagnosticFailure?.message));}
+  browserFailure=error;
+  const deadline=Date.now()+30000;
+  for(const [page,observed] of observedPages){if(page.isClosed())continue;try{
+    recordDiagnostic(observed.label,'failure-journal-capture');
+    await boundedDiagnostic('failure journal: '+observed.label,()=>flushNative(page),Math.max(1,deadline-Date.now()));
+  }catch(captureError){recordDiagnostic(observed.label,'native-journal-read-failed',{error:diagnosticError(captureError)});}}
+  writeFailureDiagnostic(error);
   console.error(f.logs.slice(-2000)+'\n'+native.logs.slice(-2000));throw error;
 }
-finally{await browser?.close();f.close();native.close();}
+finally{
+  const primaryFailure=browserFailure;
+  try{await boundedDiagnostic('browser close',()=>browser?.close());}
+  catch(error){
+    recordDiagnostic('runner','browser-close-failed',{error:diagnosticError(error)});
+    writeFailureDiagnostic(primaryFailure||error);
+    if(!primaryFailure)throw error;
+  }finally{f.close();native.close();}
+}
