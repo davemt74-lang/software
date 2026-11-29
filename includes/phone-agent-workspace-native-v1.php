@@ -153,7 +153,7 @@ function vp3_phone_agent_native_action_v1(PDO $pdo,array $context,string $kind,a
     } elseif ($kind==='canvas') {
         vp3_phone_agent_workspace_need_v1($item['source_kind']==='canvas'
             &&($input['canvas_id']??null)===$target['canvas_id']&&($input['revision']??null)===$target['revision']
-            &&in_array($action,['open','save_state','email_data','command_data','image_generate','image_edit','image_status','image_advance','image_list','image_pixels'],true),403);
+            &&in_array($action,['open','save_state','email_data','command_data','image_generate','image_edit','image_status','image_advance','image_list','image_pixels','image_selections','image_selection_save','image_selection_pixels'],true),403);
     } elseif ($kind==='image') {
         if ($item['source_kind']==='image') {
             vp3_phone_agent_workspace_need_v1($action==='get'&&($input['generation_id']??null)===$target['generation_id'],403);

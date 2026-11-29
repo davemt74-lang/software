@@ -125,6 +125,8 @@
         || value.data.length > 34952558 || !/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(value.data)) throw new Error('The saved image could not be verified.');
       return {id:value.id,title:value.title.slice(0,190),data:value.data};
     };
+    const choices = window.VP3CanvasImageSelectionsV1?.create({context:fixed,call,current,reply,report});
+    const needChoices = () => {if (!choices) throw new Error('Reopen this app to load saved image choices.');return choices;};
     async function receive(data) {
       if (data?.kind !== 'image_rpc' || !current()) return false;
       if (!Number.isSafeInteger(data.id) || data.id < 1 || received.has(data.id)) return true;
@@ -137,6 +139,9 @@
         if (data.action === 'generate') respond(await generate(data.options));
         else if (data.action === 'edit') respond(await generate(data.options,true));
         else if (data.action === 'list') respond(await list(data.before === undefined ? {} : {before:data.before}));
+        else if (data.action === 'selections') respond(await needChoices().read());
+        else if (data.action === 'select') respond(await needChoices().select(data.area,data.generationId,data.options));
+        else if (data.action === 'undo') respond(await needChoices().undo(data.area,data.options));
         else if (['status','show'].includes(data.action) && uuid.test(data.generationId || '')) {
           if (data.action === 'show') {
             respond({shown:true},null,await pixels(data.generationId));
@@ -149,7 +154,10 @@
       return true;
     }
     // These methods stay in the trusted page; generated workers only receive the narrow RPC projection.
-    return Object.freeze({receive,list,status,pixels,edit:options => generate(options,true),close:() => {life.abort();cache.clear();}});
+    return Object.freeze({receive,list,status,pixels,edit:options => generate(options,true),hasAreas:fixed.hasAreas === true && !!choices,
+      selections:() => needChoices().read(),select:(area,id,options) => needChoices().select(area,id,options),undo:(area,options) => needChoices().undo(area,options),
+      recoverSelection:() => needChoices().recover(),pendingSelection:() => choices?.pending() === true,startSelections:() => choices?.start(),
+      close:() => {life.abort();cache.clear();choices?.close();}});
   }
 
   function createPermissions({host,request,getContext,onSaved}) {

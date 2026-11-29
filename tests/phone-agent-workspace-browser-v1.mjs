@@ -22,6 +22,8 @@ const id=n=>n.toString(16).padStart(32,'0'),hash=n=>n.toString(16).padStart(64,'
 const device={id:'d'.repeat(32),name:'My iPhone',role:'owner',status:'approved',generation:1,allow_location:false,holder_can_save_places:false,
   push:{state:'registered',revision:1,key_id:'e'.repeat(64)}};
 const imageId='20000000-0000-4000-8000-000000000001',canvasId='10000000-0000-4000-8000-000000000001';
+let savedCanvasImage=null,canvasChoiceVersion=0;
+const canvasImageChoices=()=>({revision_token:hash(canvasChoiceVersion),areas:[{name:'cover',label:'Cover image',image_id:savedCanvasImage,title:savedCanvasImage?'Saved app illustration':'',available:!!savedCanvasImage,has_selection:!!savedCanvasImage,can_undo:false,previous_image_id:null,previous_title:''}]});
 const time='2026-11-27T10:00:00Z',emptyReceipt=()=>({seen_at:null,read_at:null,acknowledged_at:null,snoozed_until:null});
 let signedIn=false,enrolled=false,enrollmentRevision=0,selectedAgent=0,blockedItem=null,heldFeed=null,heldReview=null,denySave=false;
 const scopeRevision=()=>hash(enrollmentRevision+100+selectedAgent);
@@ -214,11 +216,15 @@ await page.route('https://phone-agent.test/**',async route=>{
     nativeRequests.push({...input});assert.equal(input.canvas_id,canvasId);assert.equal(input.revision,1);
     if(input.action==='image_list')return ok({image_jobs:[{id:imageId,request_id:imageId,title:'Saved app illustration',message:'',status:'completed',operation:'generate',source_id:null,source_revision:1,image_available:true,saved_to_library:true}]});
     if(input.action==='image_pixels')return ok({image_pixels:{id:imageId,title:'Saved app illustration',data:'data:image/png;base64,'+png.toString('base64')}});
+    if(input.action==='image_selections')return ok({image_selections:canvasImageChoices()});
+    if(input.action==='image_selection_save'){assert.equal(input.expected_selection,hash(canvasChoiceVersion));assert.equal(input.area,'cover');assert.equal(input.generation_id,imageId);savedCanvasImage=imageId;canvasChoiceVersion++;return ok({image_selections:{...canvasImageChoices(),applied:true,duplicate:false}});}
+    if(input.action==='image_selection_pixels'){assert.equal(input.expected_selection,hash(canvasChoiceVersion));return ok({image_pixels:{id:imageId,title:'Saved app illustration',data:'data:image/png;base64,'+png.toString('base64'),area:input.area,revision_token:hash(canvasChoiceVersion)}});}
+
     assert.equal(input.action,'open');
     if(canvasReadFailures>0){canvasReadFailures--;return route.abort('failed');}
     return ok({canvas:{id:canvasId,title:'A little creative break',active_revision:1},state:{revision:0,value:{}},command_grants:{app_data:{app_access:false}},email_source:false,
       image_generation:{enabled:true,can_generate:true,edit_enabled:true,revision_token:hash(900),automatic_triggers:[]},
-      revision:{id:1,commands:[],artifact:{html:'<section><h1>A little creative break</h1><p id="result">Ready to play</p><button id="spark">Try a spark</button></section>',
+      revision:{id:1,commands:[],artifact:{html:'<section><h1>A little creative break</h1><p id="result">Ready to play</p><button id="spark">Try a spark</button><div data-canvas-image-slot="cover" data-canvas-image-label="Cover image"></div></section>',
         css:'body{background:#eff7f3;color:#174e46}section{padding:28px;font:18px system-ui}button{font:inherit;padding:14px;border-radius:12px;border:0;background:#0a665b;color:white}',
         js:'CanvasUI.on("#spark","click",()=>CanvasUI.text("#result","A fresh idea is taking shape."));'}}});
   }
@@ -472,13 +478,18 @@ try{
   await nativeFrame().locator('.vp3-image-gallery-viewer[open] img').evaluate(image=>image.decode());
   await nativeFrame().getByRole('button',{name:'Close image',exact:true}).click();await nativeFrame().getByRole('button',{name:'Back to app',exact:true}).click();
   const canvasBox=await agent().boundingBox();assert.ok(canvasBox.x===0&&canvasBox.y===0&&canvasBox.width===390&&canvasBox.height===700,'Canvas occupies the full app viewport.');
-  await screenshot('agent-canvas-phone.png');assert.ok(nativeRequests.every(input=>['get','open','image_list','image_pixels'].includes(input.action)),'Viewing a saved private canvas and image gallery does not dispatch generation, source writes, or model calls.');
+  await screenshot('agent-canvas-phone.png');assert.ok(nativeRequests.every(input=>['get','open','image_list','image_pixels','image_selections'].includes(input.action)),'Viewing a saved private canvas and image gallery does not dispatch generation, source writes, or model calls.');
+  await nativeFrame().getByRole('button',{name:'Images',exact:true}).click();await nativeFrame().locator('.vp3-image-gallery-card').getByRole('button',{name:'Use in app',exact:true}).click();
+  await nativeFrame().getByRole('button',{name:'Use selected image',exact:true}).click();await nativeFrame().getByText('Image choice saved. No image was generated.',{exact:true}).waitFor();
+  await nativeFrame().getByRole('button',{name:'Back to app',exact:true}).click();await canvas.getByRole('img',{name:'Saved app illustration',exact:true}).waitFor();
+  assert.equal(savedCanvasImage,imageId,'The actual native phone host applies a saved image choice through its paired route');
   await back().click();
   canvasReadFailures=2;await card(id(4)).getByRole('button',{name:'Open canvas'}).click();
   await nativeFrame().getByText(/This Canvas could not load because the connection was interrupted/).waitFor();
   assert.equal(await nativeFrame().locator('.phone-agent-canvas-frame').count(),0,'An exhausted read never leaves a blank generated app.');
   await nativeFrame().getByRole('button',{name:'Try opening again',exact:true}).click();
   await nativeFrame().frameLocator('.phone-agent-canvas-frame').getByText('Ready to play',{exact:true}).waitFor();
+  await nativeFrame().frameLocator('.phone-agent-canvas-frame').getByRole('img',{name:'Saved app illustration',exact:true}).waitFor();
   await back().click();
   await card(id(5)).getByRole('button',{name:'Read email'}).click();await nativeFrame().getByRole('heading',{name:'Account review requested'}).waitFor();
   const formatted=nativeFrame().frameLocator('.vp3-gmail-email-frame');await formatted.getByRole('heading',{name:'Account review',exact:true}).waitFor();

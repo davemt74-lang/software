@@ -320,7 +320,7 @@
     if (imageMode === 'live') canvas.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner:cfg.ownerKey,agent:cfg.agentId,canvasId:input.canvas_id,revision:input.revision,
         sourceHash:result.revision.source_hash,permission:result.image_generation.revision_token,automaticTriggers:result.image_generation.automatic_triggers,
-        editEnabled:result.image_generation.edit_enabled,referenceId:imageReference?.id},
+        editEnabled:result.image_generation.edit_enabled,referenceId:imageReference?.id,hasAreas:result.revision.artifact.html.includes('data-canvas-image-slot')},
       request:(action,fields) => api(cfg.canvasEndpoint,action,fields),isCurrent:() => !closed && canvas?.frame === frame && frame.isConnected,
       reply:message => frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,...message},'*'),report
     });
@@ -342,14 +342,14 @@
       if (closed || canvas?.frame !== frame || event.source !== frame.contentWindow || event.origin !== 'null'
         || event.data?.channel !== runtime.channel || event.data.nonce !== key) return;
       const eventData = event.data;
-      if (eventData.kind === 'ready') {canvas.ready = true;clearTimeout(timeout);report('');}
+      if (eventData.kind === 'ready') {canvas.ready = true;canvas.images?.startSelections();clearTimeout(timeout);report('');}
       if (eventData.kind === 'error') {clearTimeout(timeout);frame.remove();report('This Canvas could not run. Open its original Chat to review it.');}
       if (eventData.kind === 'open_email') report('Open the original Chat to review this Canvas’s email source.');
       if (eventData.kind === 'open_source' && canvas.ready && document.hasFocus() && !document.hidden) {
         const url = local(links.get(eventData.command)?.get(eventData.id));
         if (url) window.open(url,'_blank','noopener,noreferrer');
       }
-      if (eventData.kind === 'image_rpc' && (canvas.ready || !['generate','edit'].includes(eventData.action))) {void canvas.images?.receive(eventData);return;}
+      if (eventData.kind === 'image_rpc' && (canvas.ready || !['generate','edit','select','undo'].includes(eventData.action))) {void canvas.images?.receive(eventData);return;}
       if (eventData.kind !== 'save') return;
       const respond = (value,error) => {if (canvas?.frame === frame) frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,kind:'saved',id:eventData.id,value,error},'*');};
       if (!canvas.ready || !canSave || saving || !Number.isSafeInteger(eventData.id)

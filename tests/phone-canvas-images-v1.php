@@ -19,7 +19,7 @@ try{
     $app=canvas_images_fixture_app();$id=$app['canvas']['id'];$grant=canvas_images_fixture_settings($app,['phone_enabled'=>true,'edit_enabled'=>true,'automatic_triggers'=>['event']]);
     $earlier=vp3_coding_canvas_images_generate_v1($pdo,$owner,7,11,$id,1,$grant['revision_token'],agent_event_uuid_v1920(),['prompt'=>'A reviewed cover from the earlier app']);
     $earlier=vp3_coding_canvas_images_view_v1($pdo,$owner,7,11,$id,1,$grant['revision_token'],$earlier['id'],true,static fn($url,$body,$key):array=>image_fixture_response_v1($body['size']));
-    $app=vp3_coding_canvas_save_draft_v1($pdo,$owner,7,11,$id,'Revised phone image app',['html'=>'<h1>Phone image app</h1>','css'=>'','js'=>''],[],0,null,1);
+    $app=vp3_coding_canvas_save_draft_v1($pdo,$owner,7,11,$id,'Revised phone image app',['html'=>'<h1>Phone image app</h1><div data-canvas-image-slot="cover"></div>','css'=>'','js'=>''],[],0,null,1);
     $app=vp3_coding_canvas_mark_tested_v1($pdo,$owner,7,$id,2,$app['state']['revision']);$app=vp3_coding_canvas_activate_v1($pdo,$owner,7,$id,2,1);
     $grant=canvas_images_fixture_settings($app,['phone_enabled'=>true,'edit_enabled'=>true,'automatic_triggers'=>['event']]);
     $catalog=vp3_coding_canvas_image_reuse_catalog_v1($pdo,$owner,7,11,$id,2,$grant['revision_token']);
@@ -89,11 +89,19 @@ try{
         ['source'=>$earlier['id'],'prompt'=>'Create a phone variation of the reviewed earlier cover']);
     $carried=vp3_coding_canvas_images_view_v1($pdo,$owner,7,11,$id,2,$grant['revision_token'],$carried['id'],true,function($url,$body,$key)use(&$calls):array{$calls++;return image_fixture_response_v1($body['size']);});
     check($carried['image_available']&&$carried['source_id']===$earlier['id']&&$calls===3&&!isset($_SESSION['user_id']),'A paired phone can edit the explicitly carried source without a main-user login');
+    $areas=vp3_coding_canvas_image_selections_v1($pdo,$owner,7,11,$id,2,$grant['revision_token']);
+    foreach(['image_selections','image_selection_save','image_selection_pixels'] as $action)vp3_phone_agent_native_action_v1($pdo,$context,'canvas',array_replace($input,['action'=>$action]));
+    $choice=vp3_coding_canvas_image_selection_save_v1($pdo,$owner,7,11,$id,2,$grant['revision_token'],$areas['revision_token'],agent_event_uuid_v1920(),'cover','select',$earlier['id']);
+    check($choice['areas'][0]['image_id']===$earlier['id']&&!isset($_SESSION['user_id']),'A real paired phone selects an approved earlier image without logging in or generating another image');
+    $reopen=vp3_coding_canvas_image_selections_v1($pdo,$owner,7,11,$id,2,$grant['revision_token']);
+    check($reopen['areas'][0]['image_id']===$earlier['id'],'Reopening the paired app restores its exact durable image choice');
+    check(vp3_coding_canvas_image_selection_pixels_v1($pdo,$owner,7,11,$id,2,$grant['revision_token'],$reopen['revision_token'],'cover')['id']===$earlier['id'],'The native phone displays selected pixels through current paired authority');
     $beforeRevocation=$calls;
     $next=vp3_coding_canvas_images_generate_v1($pdo,$owner,7,11,$id,2,$grant['revision_token'],agent_event_uuid_v1920(),['prompt'=>'Another phone cactus']);
     $row=vp3_image_row_v1($pdo,$owner,$next['id']);$config=json_decode($row['config_json'],true);
     $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET enabled=0,revision=revision+1 WHERE device_id=?')->execute([$deviceId]);
     denied(409,fn()=>vp3_coding_canvas_image_job_source_v1($pdo,$owner,$row,$config),'Revoking a phone after admission withdraws its durable image authority before dispatch');
+    denied(403,fn()=>vp3_coding_canvas_image_selections_v1($pdo,$owner,7,11,$id,2,$grant['revision_token']),'A revoked phone cannot restore saved image selections');
     $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET enabled=1,revision=revision-1 WHERE device_id=?')->execute([$deviceId]);
     $pdo->exec("UPDATE users SET password_hash='rotated' WHERE id=1");
     denied(409,fn()=>vp3_coding_canvas_image_job_source_v1($pdo,$owner,$row,$config),'Owner password rotation invalidates queued paired-phone image work');

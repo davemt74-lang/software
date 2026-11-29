@@ -1765,7 +1765,7 @@
     if (imageMode === 'live') candidate.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner,agent,canvasId:candidate.canvasId,revision:candidate.revision,sourceHash:current.revision.source_hash,
         permission:current.image_generation.revision_token,automaticTriggers:current.image_generation.automatic_triggers,
-        editEnabled:current.image_generation.edit_enabled,referenceId:imageReference?.id},
+        editEnabled:current.image_generation.edit_enabled,referenceId:imageReference?.id,hasAreas:artifact.html.includes('data-canvas-image-slot')},
       request:(action,fields,signal) => api(action,fields,candidate.scope,signal),isCurrent:() => validFrame(candidate),
       reply:message => candidate.element.contentWindow?.postMessage({channel,nonce,...message},'*'),report
     });
@@ -1858,7 +1858,7 @@
     if (event.data.kind === 'error') failPreview(candidate,event.data.reason);
     if (event.data.kind === 'email_test_failed' && (candidate.testing||candidate.workflowMode==='check')) failPreview(candidate,'email_workflow');
     if (event.data.kind === 'save') void saveFromPreview(candidate,event.data);
-    if (event.data.kind === 'image_rpc' && (candidate.ready || !['generate','edit'].includes(event.data.action))) void candidate.images?.receive(event.data);
+    if (event.data.kind === 'image_rpc' && (candidate.ready || !['generate','edit','select','undo'].includes(event.data.action))) void candidate.images?.receive(event.data);
     if (event.data.kind === 'open_email' && candidate.snapshot && !candidate.testing && !candidate.workflowMode) {
       const row = candidate.snapshot.rows.find(item => item.id === event.data.id);
       const binding = window.STONEFELLOW_CHAT?.workingAttentionBinding;
@@ -1870,7 +1870,7 @@
       if (link) location.assign(link.url);
     }
     if (event.data.kind === 'ready' && !candidate.ready) {
-      candidate.ready = true;
+      candidate.ready = true;candidate.images?.startSelections();
       clearTimeout(candidate.timer);
       if (!editing()) reportApp('');
       if(candidate.workflowMode){workflowEditor?.message(candidate,event.data);updateControls();}

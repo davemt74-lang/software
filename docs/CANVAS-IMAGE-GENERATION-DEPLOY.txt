@@ -35,6 +35,55 @@ App code cannot browse other Media Library images or provide URLs or pixels.
 Every edit creates a new private result and preserves its original. The app
 can offer original/variant choices and load earlier history for reuse.
 
+SAVED IMAGE CHOICES IN THE APP
+
+The Coding Agent can declare up to four empty image areas in saved HTML:
+  <div data-canvas-image-slot="cover" data-canvas-image-label="Cover image"></div>
+Names start with a lowercase letter and contain up to 40 lowercase letters,
+digits, underscores or hyphens. Labels may contain up to 80 characters. Use
+separate, non-nested div/section containers and keep them intact in app code.
+Old apps without these markers continue to use their existing image behavior.
+Ask the Coding Agent to add the areas, then Test, Apply and review permissions.
+
+In Images, use Use in app on a ready result, choose its image area and click
+Use selected image. Previewing does not change the running app. The selected
+image appears in the app and survives reloads. Preview current image, Undo
+image choice and Clear image area are available beside the area selector.
+These choices do not require /app-data, image-edit permission, an image copy,
+a provider request or generation credits. Owner-approved phones with this
+version's phone-image permission share the same choices without owner login.
+Open, visible apps check for changes every five seconds; suspended/closed
+browsers do not provide a background refresh promise. Only changed areas load
+pixels. The existing maximum of four displayed generated images still applies.
+
+For app code, CanvasImages.selections() returns the current areas and opaque
+revision_token. Call CanvasImages.select('cover', completedJob.id) from a
+real button handler, before awaiting, or select null to clear. Call
+CanvasImages.undo('cover') from a real click to restore the previous available
+image. Return values include areas, revision_token, applied and duplicate.
+To pin a reviewed snapshot, pass {expected_revision: snapshot.revision_token}.
+Stale choices require an explicit reload/review; never silently overwrite them.
+
+An owner-enabled automatic trigger may select a completed result:
+  CanvasImages.select('cover', job.id, {
+    automatic: {trigger:'event', key:'cover:'+job.id}
+  })
+The key must describe the same logical selection. Replaying that event after a
+later manual choice returns the current state with applied:false and does not
+change the app. Changing a stable key's target is rejected. Automatic undo is
+unavailable. After awaiting generation, use another real click for a manual
+selection, or an owner-enabled automatic event. Failed or unfinished images
+leave the current selection intact. Never generate a new image to recover an
+uncertain selection. Use Recover last image choice in Images; it reuses the
+original metadata request even after reload.
+
+A new app version starts with empty choices and its own image permissions.
+Use the existing owner-only earlier-version image review, then deliberately
+select an approved result for the new area. Removing approval blocks later
+pixel reads and clears open apps on their next visible refresh. Reapproving
+the same source never revives an old choice; select it again deliberately.
+Finished image assets and the earlier version's saved metadata are preserved.
+
 SHARED IMAGES GALLERY
 
 Open Images in the owner Canvas editor to browse saved originals, variations,
