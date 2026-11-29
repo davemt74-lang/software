@@ -74,6 +74,7 @@ jobs:
             "canvas_workflow_checks": "sample-actions-one-repair-v1",
             "canvas_image_generation": "private-specialist-queue-v1",
             "canvas_image_automation": "owner-trigger-grants-v1",
+            "canvas_image_reference_editing": "approved-private-sources-v1",
             "canvas_image_generation_upgrade_note": "docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt",
             "notification_reliability": "semantic-wake-v1",
             "agent_phone_shell": "account-context-v1",
@@ -661,6 +662,7 @@ jobs:
           test -f _deploy/chat-research-specialist-v1.css
           test -s _deploy/coding-canvas-images-v1.js
           test -s _deploy/includes/coding-canvas-images-v1.php
+          test -s _deploy/includes/coding-canvas-image-references-v1.php
           test -s _deploy/includes/coding-canvas-images-schema-v1.php
           test -s _deploy/docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt
           test -f _deploy/chat-coding-canvas-v1.js

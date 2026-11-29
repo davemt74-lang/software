@@ -118,7 +118,8 @@ function vp3_image_provider_v1(array $config,array $user,?callable $transport=nu
     $count=vp3_image_count_v1($config);
     $profile=($config['mode']??'')==='profile_style_reference';
     if(!$profile&&$styleImages!==[])throw new RuntimeException('image_reference_changed');
-    if(($config['mode']??'')==='chat_reference'&&$sourceImage===null)throw new RuntimeException('image_reference_changed');
+    $canvasReference=($config['mode']??'')==='canvas_app'&&isset($config['reference']);
+    if((($config['mode']??'')==='chat_reference'||$canvasReference)&&$sourceImage===null)throw new RuntimeException('image_reference_changed');
     $body=['model'=>$config['model'],'prompt'=>$config['prompt'],'n'=>$count,'size'=>$config['size'],'quality'=>$config['quality'],'background'=>$config['background'],'output_format'=>'png','moderation'=>'auto','safety_identifier'=>hash('sha256','vp3-image-user:'.(int)$user['id'])];
     $endpoint='https://api.openai.com/v1/images/generations';
     if($profile){
@@ -148,7 +149,7 @@ function vp3_image_provider_v1(array $config,array $user,?callable $transport=nu
         $endpoint='https://api.openai.com/v1/images/edits';
     }elseif($sourceImage!==null){
         $marketing=($config['mode']??'')==='marketing_reference';
-        $reference=in_array($config['mode']??'', ['chat_reference','profile_owner_reference'],true);
+        $reference=in_array($config['mode']??'', ['chat_reference','profile_owner_reference'],true)||$canvasReference;
         // Ordinary photos retain the four-MiB limit. An extended input is a frozen,
         // server-verified generated output, revalidated by the worker before this call.
         $max=$marketing||$reference?5_600_000:420_000;

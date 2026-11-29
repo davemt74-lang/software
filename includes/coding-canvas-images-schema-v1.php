@@ -11,7 +11,7 @@ function vp3_coding_canvas_images_schema_v1(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_coding_canvas_image_permissions_v1 (
         canvas_id CHAR(36) PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,
         settings_version BIGINT NOT NULL DEFAULT 1,grant_generation BIGINT NOT NULL DEFAULT 1,
-        enabled INTEGER NOT NULL DEFAULT 0,phone_enabled INTEGER NOT NULL DEFAULT 0,daily_limit INTEGER NOT NULL DEFAULT 5,
+        enabled INTEGER NOT NULL DEFAULT 0,phone_enabled INTEGER NOT NULL DEFAULT 0,edit_enabled INTEGER NOT NULL DEFAULT 0,daily_limit INTEGER NOT NULL DEFAULT 5,
         automatic_triggers_json TEXT NULL,timer_interval_seconds INTEGER NOT NULL DEFAULT 900,
         revision INTEGER NOT NULL,source_hash CHAR(64) NOT NULL,updated_at VARCHAR(32) NOT NULL,
         FOREIGN KEY(canvas_id) REFERENCES vp3_coding_canvases_v1(id) ON DELETE CASCADE)".$options);
@@ -20,11 +20,11 @@ function vp3_coding_canvas_images_schema_v1(PDO $pdo): void
         conversation_id BIGINT NOT NULL,revision INTEGER NOT NULL,source_hash CHAR(64) NOT NULL,grant_generation BIGINT NOT NULL,
         request_id CHAR(36) NOT NULL,generation_id CHAR(36) NOT NULL UNIQUE,plan_hash CHAR(64) NOT NULL,
         trigger_kind VARCHAR(16) NOT NULL DEFAULT 'manual',event_key_hash CHAR(64) NULL,
-        actor_json TEXT NULL,output_asset_id BIGINT NULL,output_hash CHAR(64) NULL,created_at VARCHAR(32) NOT NULL,
+        actor_json TEXT NULL,reference_json TEXT NULL,output_asset_id BIGINT NULL,output_hash CHAR(64) NULL,created_at VARCHAR(32) NOT NULL,
         FOREIGN KEY(canvas_id) REFERENCES vp3_coding_canvases_v1(id) ON DELETE CASCADE)".$options);
     foreach([
-        'vp3_coding_canvas_image_permissions_v1'=>['automatic_triggers_json'=>'TEXT NULL','timer_interval_seconds'=>'INTEGER NOT NULL DEFAULT 900'],
-        'vp3_coding_canvas_image_requests_v1'=>['trigger_kind'=>"VARCHAR(16) NOT NULL DEFAULT 'manual'",'event_key_hash'=>'CHAR(64) NULL'],
+        'vp3_coding_canvas_image_permissions_v1'=>['automatic_triggers_json'=>'TEXT NULL','timer_interval_seconds'=>'INTEGER NOT NULL DEFAULT 900','edit_enabled'=>'INTEGER NOT NULL DEFAULT 0'],
+        'vp3_coding_canvas_image_requests_v1'=>['trigger_kind'=>"VARCHAR(16) NOT NULL DEFAULT 'manual'",'event_key_hash'=>'CHAR(64) NULL','reference_json'=>'TEXT NULL'],
     ] as $table=>$columns)foreach($columns as $column=>$type){
         if(schema_metadata_column_exists($pdo,$table,$column))continue;
         try{$pdo->exec('ALTER TABLE '.$table.' ADD COLUMN '.$column.' '.$type);}
@@ -41,9 +41,9 @@ function vp3_coding_canvas_images_ready_v1(PDO $pdo): bool
 {
     try{
         $pdo->query('SELECT canvas_id,owner_user_id,agent_id,conversation_id,settings_version,grant_generation,enabled,
-            phone_enabled,daily_limit,automatic_triggers_json,timer_interval_seconds,revision,source_hash,updated_at FROM vp3_coding_canvas_image_permissions_v1 WHERE 1=0');
+            phone_enabled,edit_enabled,daily_limit,automatic_triggers_json,timer_interval_seconds,revision,source_hash,updated_at FROM vp3_coding_canvas_image_permissions_v1 WHERE 1=0');
         $pdo->query('SELECT request_key,canvas_id,owner_user_id,agent_id,conversation_id,revision,source_hash,grant_generation,
-            request_id,generation_id,plan_hash,trigger_kind,event_key_hash,actor_json,output_asset_id,output_hash,created_at FROM vp3_coding_canvas_image_requests_v1 WHERE 1=0');
+            request_id,generation_id,plan_hash,trigger_kind,event_key_hash,actor_json,reference_json,output_asset_id,output_hash,created_at FROM vp3_coding_canvas_image_requests_v1 WHERE 1=0');
         return true;
     }catch(PDOException){return false;}
 }
