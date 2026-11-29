@@ -1,4 +1,4 @@
-name: Specialist Management and Usage
+name: Specialist Management, Usage and Pricing
 
 on:
   pull_request:
@@ -33,8 +33,8 @@ jobs:
           node-version: '22'
       - name: Syntax and native policy, Soul and runtime behavior
         run: |
-          for file in includes/agent-specialist-*.php api/specialist-management-v1.php api/specialist-usage-v1.php admin/specialists.php admin/packages.php admin/ai-data-usage-v236.php admin/_header.php admin/_footer.php includes/notifications.php; do php -l "$file"; done
-          for file in chat-specialist-management-v1.js chat-specialist-rail-v1.js chat-settings-v237.js specialist-usage-v1.js admin/admin.js; do node --check "$file"; done
+          for file in includes/agent-specialist-*.php api/specialist-management-v1.php api/specialist-usage-v1.php api/specialist-pricing-v1.php admin/specialists.php admin/packages.php admin/ai-data-usage-v236.php admin/_header.php admin/_footer.php includes/notifications.php includes/bootstrap.php includes/chat-engine.php; do php -l "$file"; done
+          for file in chat-specialist-management-v1.js chat-specialist-rail-v1.js chat-settings-v237.js specialist-usage-v1.js specialist-pricing-v1.js admin/admin.js; do node --check "$file"; done
           php tests/agent-specialist-management-v1.php
           php tests/agent-specialist-package-v1.php
           php tests/agent-brain-soul-v1.php
@@ -59,6 +59,11 @@ jobs:
         run: |
           node tests/specialist-management-http-v1.mjs
           node tests/specialist-usage-http-v1.mjs
+      - name: Pricing arithmetic, private assumptions and actual HTTP saves
+        run: |
+          php tests/agent-specialist-pricing-v1.php
+          php tests/specialist-pricing-context-v1.php
+          node tests/specialist-pricing-http-v1.mjs
 
   mysql-concurrency:
     runs-on: ubuntu-latest
@@ -101,16 +106,31 @@ jobs:
           php tests/specialist-usage-balance-v1.php mysql
           php tests/ai-usage-report-v1.php mysql
           node tests/specialist-usage-http-v1.mjs mysql
+          node tests/specialist-pricing-http-v1.mjs mysql
 
   settings-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: specialist-browser-fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -pspecialist-browser-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;charset=utf8mb4
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: specialist-browser-fixture
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: pdo_sqlite, mbstring
+          extensions: pdo_sqlite, pdo_mysql, mbstring, dom, curl, fileinfo
           coverage: none
       - uses: actions/setup-node@v4
         with:
@@ -123,12 +143,15 @@ jobs:
         env:
           VP3_SM1_SCREENSHOT_DIR: artifacts/specialist-management
           VP3_SM2_SCREENSHOT_DIR: artifacts/specialist-usage
+          VP3_SM2B_SCREENSHOT_DIR: artifacts/specialist-pricing
         run: |
           node tests/specialist-management-browser-v1.mjs
           node tests/specialist-management-http-browser-v1.mjs
           node tests/specialist-usage-browser-v1.mjs
           node tests/specialist-usage-http-browser-v1.mjs
           node tests/ai-usage-report-browser-v1.mjs
+          node tests/specialist-pricing-browser-v1.mjs
+          node tests/specialist-pricing-http-browser-v1.mjs mysql
       - name: Retain layout evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -137,4 +160,5 @@ jobs:
           path: |
             artifacts/specialist-management/
             artifacts/specialist-usage/
+            artifacts/specialist-pricing/
           if-no-files-found: error

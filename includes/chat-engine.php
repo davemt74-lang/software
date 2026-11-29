@@ -225,7 +225,9 @@ function chat_allowed_database_context(string $query, array $user): array
 
     // Site/artist settings are readable to signed-in chat users.
     try {
-        $settings = $pdo->query('SELECT setting_key,setting_value FROM settings LIMIT 300')->fetchAll();
+        // Commercial planning assumptions use the dedicated package-admin view,
+        // never the general site/artist context (including an admin's Chat).
+        $settings = $pdo->query("SELECT setting_key,setting_value FROM settings WHERE LOWER(SUBSTR(setting_key,1,22)) <> 'specialist_pricing_v1.' LIMIT 300")->fetchAll();
         foreach ($settings as $setting) {
             $key = (string)$setting['setting_key'];
             if (preg_match('/(?:password|secret|api[_-]?key|token|credential|private[_-]?key|salt)/i',$key)) {

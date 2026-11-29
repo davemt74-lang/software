@@ -72,6 +72,6 @@ The browser validates the account binding and report shape, cancels superseded r
 
 SM2A introduces no new database tables, provider rates, package prices or commission percentages. It does not implement automated package pricing, markup, overage charging or provider invoice reconciliation. Existing package slots, subscription allowances and billing remain authoritative.
 
-The next separate phase is a package pricing preview using explicit configured commercial assumptions. SM2A supplies trustworthy recorded usage and coverage indicators that such a preview can use later.
+The separate [SM2B package pricing preview](../specialist-pricing/README.md) uses explicit administrator-entered commercial assumptions. It keeps its private planning records independent of SM2A's recorded usage, package prices and billing. SM2A's coverage indicators help administrators assess the evidence available when choosing those assumptions; SM2B does not infer missing rates or automatically import a forecast from usage.
 
 See [ACCEPTANCE.md](ACCEPTANCE.md) for the qualification rubric and [SPECIALIST-USAGE-DEPLOY.txt](../SPECIALIST-USAGE-DEPLOY.txt) for deployment instructions included in the full Cloud archive.
