@@ -476,7 +476,7 @@ try{
     const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
     const attentionUrl=url=>url.origin===f.base&&url.pathname==='/api/_fixture-notifications.php';
     const barrierHeader='x-vp3-performance-barrier';
-    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null,bridge=null;
+    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null,bridge=null,pageBinding='';
     let enterDocument,documentRequest=null,releaseBarrier,enterBarrier,selectBarrier,captureBarrier;
     let barrierHandled=null,barrierRequest=null,barrierSelection=null,barrierResponse=null,barrierWitness=null,barrierError=null,barrierReleased=false;
     let probeSucceeded=false;
@@ -543,7 +543,8 @@ try{
           assert.ok(keys.every(key=>['action','agent_id','after_id','scope'].includes(key)));
           assert.equal(url.searchParams.get('action'),'attention');assert.equal(url.searchParams.get('agent_id'),'7');
           assert.match(url.searchParams.get('after_id')||'',/^\d+$/);assert.ok(['','connection_activations','profile_orders','profile'].includes(url.searchParams.get('scope')||''));
-          assert.equal(request.headers()['x-vp3-working-attention'],f.binding);
+          assert.equal(request.headers()['x-vp3-working-attention']===pageBinding,true,
+            'The tagged polling request matches the current original-page binding');
           response=await route.fetch({timeout:30000,maxRedirects:0});
           const body=await response.body();assert.equal(response.status(),200);assert.ok(body.length<=1048576);
           let data;try{data=JSON.parse(body.toString('utf8'));}catch{throw new Error('The original polling response was not valid JSON');}
@@ -572,6 +573,17 @@ try{
     try{
       await bounded('install-document-route',()=>page.route(heldDocument,holdDocument));
       reloadWindow=await bounded('open-reload-window',()=>openReloadWindow(page,mode));
+      // The fixture's Node client and browser have different PHP sessions.
+      // Capture this page's exact binding privately before arming its tick;
+      // never copy the credential into a journal or diagnostic assertion.
+      const pageScope=await bounded('capture-current-page-binding',()=>page.evaluate(documentId=>{
+        const observer=window.__vp3PerformanceNative,cfg=window.STONEFELLOW_CHAT||{};
+        if(document.hidden||observer?.documentId!==documentId)throw new Error('The original Performance page is no longer current');
+        return {document_id:observer.documentId,user_id:cfg.userId,agent_id:cfg.agentId,binding:cfg.workingAttentionBinding};
+      },reloadWindow.document_id));
+      assert.equal(pageScope.document_id,reloadWindow.document_id);assert.equal(pageScope.user_id,1);assert.equal(pageScope.agent_id,7);
+      assert.equal(typeof pageScope.binding==='string'&&/^[a-f0-9]{64}$/.test(pageScope.binding),true,'The original page has a current binding');
+      pageBinding=pageScope.binding;
       await bounded('install-attention-barrier',()=>page.route(attentionUrl,holdAttention));
       bridge=await bounded('install-probe-bridge',()=>page.exposeBinding('__vp3PerformanceReloadProbeReport',(source,message)=>{
         try{
