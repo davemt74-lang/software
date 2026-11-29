@@ -18,6 +18,7 @@
   const notificationDropdown = document.getElementById('adminNotificationDropdown');
 
   const notificationBase = new URL('../', document.currentScript?.src || window.location.href);
+  const notificationReadOnly = document.body?.dataset?.specialistUsageReadOnly === 'true';
   let notificationRefreshBusy = false;
   function renderAdminNotifications(data) {
     if (!data?.ok || !notificationButton || !notificationDropdown) return;
@@ -49,14 +50,14 @@
     if (!list.children.length) { const empty = document.createElement('div'); empty.className = 'admin-notification-empty'; empty.textContent = 'No notifications yet.'; list.appendChild(empty); }
   }
   async function refreshAdminNotifications() {
-    if (!notificationButton || notificationRefreshBusy || document.hidden) return;
+    if (notificationReadOnly || !notificationButton || notificationRefreshBusy || document.hidden) return;
     notificationRefreshBusy = true;
     try {
       const response = await fetch(new URL('api/member-notifications.php', notificationBase), {credentials:'same-origin', cache:'no-store'});
       if (response.ok) renderAdminNotifications(await response.json());
     } catch (_error) {} finally { notificationRefreshBusy = false; }
   }
-  if (notificationButton) {
+  if (notificationButton && !notificationReadOnly) {
     void refreshAdminNotifications();
     const notificationTimer = window.setInterval(refreshAdminNotifications, 15000);
     document.addEventListener('visibilitychange', refreshAdminNotifications);

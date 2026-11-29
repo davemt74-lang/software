@@ -141,7 +141,10 @@ function notification_recent(?array $user = null, int $limit = 8): array
         return [];
     }
 
-    if (function_exists('agent_chat_activity_reconcile')) {
+    // The reporting page's shared header may read existing notifications, but
+    // must not turn an otherwise read-only usage request into maintenance.
+    $usageReadOnly = defined('VP3_SPECIALIST_USAGE_READ_ONLY') && VP3_SPECIALIST_USAGE_READ_ONLY === true;
+    if (!$usageReadOnly && function_exists('agent_chat_activity_reconcile')) {
         agent_chat_activity_reconcile($user);
     }
 

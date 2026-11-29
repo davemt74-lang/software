@@ -14,7 +14,7 @@ const source=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'vp3-sm1-http-browser-'));
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
 const files=['chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
-  'chat-specialist-management-v1.css','chat-specialist-rail-v1.js','chat-specialist-rail-v1.css','chat-mobile-specialists-v1.js',
+  'chat-specialist-management-v1.css','specialist-usage-v1.js','specialist-usage-v1.css','chat-specialist-rail-v1.js','chat-specialist-rail-v1.css','chat-mobile-specialists-v1.js',
   'api/specialist-management-v1.php','admin/specialists.php'];
 for(const dir of ['api','admin','includes'])await fs.mkdir(path.join(root,dir));
 for(const file of files)await fs.copyFile(path.join(source,file),path.join(root,file));

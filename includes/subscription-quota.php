@@ -56,6 +56,113 @@ function subscription_ai_balance(?array $user=null,?PDO $pdo=null,bool $forUpdat
     return ['available'=>$available,'remaining'=>$remaining,'used'=>$used,'package_allowance'=>$allowance,'package_remaining'=>$packageRemaining,'credits_remaining'=>$credits,'reserved'=>$reserved,'unlimited'=>false,'subscription'=>$sub,'period'=>$period];
 }
 
+/**
+ * Read the stored quota state without renewing periods or cleaning reservations.
+ *
+ * This is a reporting projection, never admission authority or a historical
+ * balance reconstruction. Credit/reservation amounts are their current stored
+ * values; the optional UTC clock makes their expiry and period boundaries
+ * consistent. Keep the native balance keys and unlimited sentinel for existing
+ * consumers; presentation code must use the unlimited flag instead of displaying
+ * PHP_INT_MAX as an allowance. A renewal_due result retains the persisted period.
+ */
+function subscription_ai_balance_readonly_v1(PDO $pdo,array $user,?DateTimeImmutable $asOf=null): array
+{
+    $now=($asOf??new DateTimeImmutable('now',new DateTimeZone('UTC')))
+        ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    $state=[
+        'available'=>0,'remaining'=>0,'used'=>0,'package_allowance'=>0,
+        'package_remaining'=>0,'credits_remaining'=>0,'reserved'=>0,'unlimited'=>false,
+        'subscription'=>null,'period'=>subscription_period(null),
+        'status'=>'unavailable','schema_ready'=>false,'period_refresh_due'=>false,'as_of'=>$now,
+    ];
+
+    // Inspect the supplied connection, rather than a global db() connection.
+    // The optional grants table is deliberately not created by a report read.
+    $required=['subscription_packages','package_entitlements','user_subscriptions',
+        'ai_token_credits','ai_usage_ledger','ai_token_reservations','subscription_audit_log'];
+    $tables=[...$required,'user_entitlement_grants'];
+    $placeholders=implode(',',array_fill(0,count($tables),'?'));
+    $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    if($driver==='sqlite'){
+        $query=$pdo->prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ($placeholders)");
+    }elseif($driver==='mysql'){
+        $query=$pdo->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($placeholders)");
+    }else{
+        throw new RuntimeException('Subscription reporting storage is unavailable.',503);
+    }
+    $query->execute($tables);
+    $present=$query->fetchAll(PDO::FETCH_COLUMN);
+    if(array_diff($required,$present))return $state;
+    $state['schema_ready']=true;
+    $state['status']='no_subscription';
+    $owner=(int)($user['id']??0);
+    if($owner<1)return $state;
+
+    // Match the canonical current-subscription selector, using this report's
+    // UTC clock rather than connection-local NOW(). Paid period openness is a
+    // separate check: an active Stripe row can have a closed paid period.
+    $query=$pdo->prepare("SELECT s.*,p.slug package_slug,p.name package_name,p.description package_description,
+        p.ai_tokens_monthly,p.trial_tokens,p.trial_days,p.is_trial,p.is_public
+        FROM user_subscriptions s INNER JOIN subscription_packages p ON p.id=s.package_id
+        WHERE s.user_id=? AND s.status IN ('trialing','active','complimentary')
+          AND s.starts_at<=? AND (s.ends_at IS NULL OR s.ends_at>?)
+        ORDER BY s.id DESC LIMIT 1");
+    $query->execute([$owner,$now,$now]);
+    $subscription=$query->fetch(PDO::FETCH_ASSOC)?:null;
+    $state['subscription']=$subscription;
+    $state['period']=subscription_period($subscription);
+    if($subscription)$state['period_refresh_due']=subscription_lifecycle_local_period_due($subscription,$now);
+
+    $unlimited=subscription_is_internal_admin($user);
+    if(!$subscription&&!$unlimited)return $state;
+    $open=$subscription!==null&&subscription_quota_period_open($subscription,$state['period'],$now);
+    if(!$unlimited&&$open){
+        // ai.unlimited is a boolean capability. An enabled base row or any
+        // active enabled add-on grants it; its numeric limit is immaterial.
+        // Do not call entitlement helpers which might select a different clock
+        // or connection, or expand their compatibility fallback into this read.
+        $query=$pdo->prepare("SELECT 1 FROM package_entitlements
+            WHERE package_id=? AND capability_key='ai.unlimited' AND is_enabled=1 LIMIT 1");
+        $query->execute([(int)$subscription['package_id']]);
+        $unlimited=(bool)$query->fetchColumn();
+        if(!$unlimited&&in_array('user_entitlement_grants',$present,true)){
+            $query=$pdo->prepare("SELECT 1 FROM user_entitlement_grants
+                WHERE user_id=? AND capability_key='ai.unlimited' AND status='active' AND is_enabled=1
+                  AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) LIMIT 1");
+            $query->execute([$owner,$now,$now]);
+            $unlimited=(bool)$query->fetchColumn();
+        }
+    }
+    if($unlimited){
+        return array_replace($state,['available'=>PHP_INT_MAX,'remaining'=>PHP_INT_MAX,
+            'package_remaining'=>PHP_INT_MAX,'unlimited'=>true,'status'=>'unlimited']);
+    }
+
+    $period=$state['period'];
+    $sql='SELECT COALESCE(SUM(package_tokens_used),0) FROM ai_usage_ledger WHERE user_id=? AND subscription_id=?';
+    $params=[$owner,(int)$subscription['id']];
+    if(!empty($period['start'])){$sql.=' AND created_at>=?';$params[]=$period['start'];}
+    if(!empty($period['end'])){$sql.=' AND created_at<?';$params[]=$period['end'];}
+    $query=$pdo->prepare($sql);$query->execute($params);
+    $used=(int)$query->fetchColumn();
+    $query=$pdo->prepare('SELECT COALESCE(SUM(remaining_amount),0) FROM ai_token_credits
+        WHERE user_id=? AND remaining_amount>0 AND (expires_at IS NULL OR expires_at>?)');
+    $query->execute([$owner,$now]);$credits=(int)$query->fetchColumn();
+    $query=$pdo->prepare('SELECT COALESCE(SUM(reserved_tokens),0) FROM ai_token_reservations
+        WHERE user_id=? AND expires_at>?');
+    $query->execute([$owner,$now]);$reserved=(int)$query->fetchColumn();
+    $allowance=$open?subscription_package_allowance($subscription):0;
+    $packageRemaining=max(0,$allowance-$used);
+    $available=max(0,$packageRemaining+$credits);
+    return array_replace($state,[
+        'available'=>$available,'remaining'=>max(0,$available-$reserved),'used'=>$used,
+        'package_allowance'=>$allowance,'package_remaining'=>$packageRemaining,
+        'credits_remaining'=>$credits,'reserved'=>$reserved,
+        'status'=>$state['period_refresh_due']?'renewal_due':($open?'available':'period_closed'),
+    ]);
+}
+
 function subscription_estimate_tokens_from_chars(int $chars): int
 {
     return max(1,(int)ceil(max(0,$chars)/3.5));

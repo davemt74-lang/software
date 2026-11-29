@@ -1,4 +1,4 @@
-name: Specialist Management SM1
+name: Specialist Management and Usage
 
 on:
   pull_request:
@@ -33,8 +33,8 @@ jobs:
           node-version: '22'
       - name: Syntax and native policy, Soul and runtime behavior
         run: |
-          for file in includes/agent-specialist-*.php api/specialist-management-v1.php admin/specialists.php admin/packages.php; do php -l "$file"; done
-          for file in chat-specialist-management-v1.js chat-specialist-rail-v1.js chat-settings-v237.js; do node --check "$file"; done
+          for file in includes/agent-specialist-*.php api/specialist-management-v1.php api/specialist-usage-v1.php admin/specialists.php admin/packages.php admin/ai-data-usage-v236.php admin/_header.php admin/_footer.php includes/notifications.php; do php -l "$file"; done
+          for file in chat-specialist-management-v1.js chat-specialist-rail-v1.js chat-settings-v237.js specialist-usage-v1.js admin/admin.js; do node --check "$file"; done
           php tests/agent-specialist-management-v1.php
           php tests/agent-specialist-package-v1.php
           php tests/agent-brain-soul-v1.php
@@ -45,8 +45,20 @@ jobs:
           php tests/agent-specialist-direct-v1.php
           php tests/agent-specialist-email-canvas-v1.php
           php tests/agent-specialist-initiative-recovery-v1.php
+      - name: Read-only usage, balances and retained accounting contracts
+        run: |
+          php tests/agent-specialist-usage-v1.php
+          php tests/specialist-usage-balance-v1.php
+          php tests/ai-usage-report-v1.php
+          php tests/ai-usage-accounting-v032.php
+          node tests/ai-usage-accounting-v032-contract.mjs
+          node tests/subscription-access-contract.mjs
+          php tests/profile-notifications-v1341.php
+          node tests/profile-notifications-v1341.mjs
       - name: Real user and administrator HTTP controllers
-        run: node tests/specialist-management-http-v1.mjs
+        run: |
+          node tests/specialist-management-http-v1.mjs
+          node tests/specialist-usage-http-v1.mjs
 
   mysql-concurrency:
     runs-on: ubuntu-latest
@@ -72,6 +84,9 @@ jobs:
           php-version: '8.4'
           extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo
           coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Final-slot race and revocation under existing database snapshots
         run: |
           php tests/agent-specialist-management-mysql-v1.php
@@ -80,6 +95,12 @@ jobs:
           php tests/agent-specialist-email-canvas-v1.php
           php tests/agent-specialist-initiative-recovery-v1.php
           php tests/ai-service-usage-v1.php
+      - name: Native usage reconciliation and complete read-only HTTP bootstrap
+        run: |
+          php tests/agent-specialist-usage-v1.php mysql
+          php tests/specialist-usage-balance-v1.php mysql
+          php tests/ai-usage-report-v1.php mysql
+          node tests/specialist-usage-http-v1.mjs mysql
 
   settings-browser:
     runs-on: ubuntu-latest
@@ -101,13 +122,19 @@ jobs:
       - name: Actual settings and desktop/mobile rail journeys
         env:
           VP3_SM1_SCREENSHOT_DIR: artifacts/specialist-management
+          VP3_SM2_SCREENSHOT_DIR: artifacts/specialist-usage
         run: |
           node tests/specialist-management-browser-v1.mjs
           node tests/specialist-management-http-browser-v1.mjs
+          node tests/specialist-usage-browser-v1.mjs
+          node tests/specialist-usage-http-browser-v1.mjs
+          node tests/ai-usage-report-browser-v1.mjs
       - name: Retain layout evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: specialist-management-browser
-          path: artifacts/specialist-management/
-          if-no-files-found: warn
+          path: |
+            artifacts/specialist-management/
+            artifacts/specialist-usage/
+          if-no-files-found: error

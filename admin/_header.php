@@ -42,7 +42,7 @@ $adminUserMenuLinks[]=['label'=>'Sign out','url'=>url('/logout.php'),'group'=>'s
 <link rel="stylesheet" href="<?= e(url('/site-branding.css?v=1')) ?>">
 <link rel="stylesheet" href="<?= e(url('/admin/admin-header-standard-v1.css?v='.substr(hash_file('sha256',__DIR__.'/admin-header-standard-v1.css'),0,12))) ?>">
 </head>
-<body class="<?= $adminCanvasMode ? 'admin-canvas-mode' : '' ?>">
+<body class="<?= $adminCanvasMode ? 'admin-canvas-mode' : '' ?>"<?= defined('VP3_SPECIALIST_USAGE_READ_ONLY') && VP3_SPECIALIST_USAGE_READ_ONLY === true ? ' data-specialist-usage-read-only="true"' : '' ?>>
 
 <div class="admin-sidebar-backdrop" id="adminSidebarBackdrop"></div>
 

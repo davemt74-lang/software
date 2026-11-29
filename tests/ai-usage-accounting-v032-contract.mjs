@@ -20,7 +20,13 @@ must(helper.includes("'homeserver_local','vp3_retrieval','vp3_tool'"),'zero-clou
 must(helper.includes('estimated_cost_micros'),'cost accounting field missing');
 must(helper.includes('ai_cost_rates'),'configurable provider/model cost catalog missing');
 const runtime=read('includes/agent-chat-runtime-v2160.php');
-must(runtime.indexOf('$previousServiceContext=ai_v100_service_context();')<runtime.indexOf('$capabilityTool=$emailRequest'),'private planning must enter metered conversation context before any planner can call the provider');
+const contextStart=runtime.indexOf('ai_v100_service_context($serviceContext);');
+for(const entry of ['$imageTurn=vp3_agent_chat_image_turn_v2160(',
+  '$followthrough=vp3_initiative_followthrough_reply_v1(',
+  '$capabilityTool=agent_connection_email_chat_v1(']){
+  const position=runtime.indexOf(entry);
+  must(contextStart>=0&&position>=0&&contextStart<position,'private planning must enter metered conversation context before '+entry);
+}
 must(runtime.includes('}finally{ai_v100_service_context($previousServiceContext);}'),'private turn service context must restore on every return or exception');
 must(chat.includes('ai_usage_accounting_v032_record($pdo,$user,$activeAgentId,$conversationId,$execution);'),'canonical Agent route does not record final execution');
 must(bootstrap.includes("require_once __DIR__.'/ai-usage-accounting-v032.php';"),'accounting runtime is not bootstrapped');
