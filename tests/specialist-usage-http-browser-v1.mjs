@@ -111,7 +111,8 @@ try{
   await login(1);await page.goto(base);
   await page.evaluate(()=>VP3ChatSettings.open('specialists'));await loaded();
   await check('Actual owner session and production chat wiring render exact ledger totals and current balance',async()=>{
-    assert.equal(await page.locator('[data-specialist-id]').count(),21);
+    assert.equal(await page.locator('[data-specialist-id]').count(),22);
+    assert.equal(await page.locator('[data-specialist-id="annotation"]').count(),1);
     assert.match(await page.locator('[data-specialist-usage-summary="gmail"]').innerText(),/2 executions.*0 VP3 tokens charged.*\$0\.00018 \+ unknown/);
     await page.getByText('All usage and attribution',{exact:true}).click();
     const text=await page.locator('.su-panel').first().innerText();

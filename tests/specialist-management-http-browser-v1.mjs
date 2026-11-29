@@ -82,7 +82,10 @@ try{
   await page.waitForFunction(()=>window.VP3ChatSpecialists?.snapshot({includeResults:true}).length===5);
   await page.locator('#chatSettingsButton').click();await page.getByRole('tab',{name:'Specialists',exact:true}).click();
   await check('Production chat runtime loads real roster, package allowance and measured usage',async()=>{
-    assert.equal(await page.locator('[data-specialist-id]').count(),21);
+    assert.equal(await page.locator('[data-specialist-id]').count(),22);
+    const annotation=item((await api()).state,'annotation');
+    assert.equal(annotation.kind,'extra');assert.equal(annotation.slot_group,'annotation');
+    assert.equal(annotation.enabled,false);assert.equal(annotation.activity_mode,'on_request');
     assert.deepEqual(await page.evaluate(()=>VP3ChatSpecialists.snapshot({includeResults:true}).map(row=>row.key.split(':')[0]).sort()),['brainstorm','curiosity','planning','research','tasks']);
     assert.equal(await page.evaluate(()=>STONEFELLOW_SPECIALIST_MANAGEMENT.ownerBinding),binding(1));
     assert.match(await page.locator('.sm1-plan').innerText(),/0 of 5 extra specialist slots selected/);
@@ -124,7 +127,7 @@ try{
   });
   await check('Every canonical alias resolves to its private Soul and rail callbacks obey activation',async()=>{
     const aliases={email:'gmail',image:'image-generator',images:'image-generator',image_generation:'image-generator',missions:'mission',
-      'agent-eyes':'eyes',transcriptions:'transcripts',transcript:'transcripts','canvas-apps':'canvas','agent-development':'development',brainstorming:'brainstorm'};
+      'agent-eyes':'eyes',transcriptions:'transcripts',transcript:'transcripts','annotations':'annotation','annotate':'annotation','canvas-apps':'canvas','agent-development':'development',brainstorming:'brainstorm'};
     for(const [alias,id] of Object.entries(aliases))assert.equal((await api({specialist:alias,view:'soul'})).specialist,id);
     await page.evaluate(()=>{window.nativeViews=0;for(const key of ['email','gmail-inbox-review'])VP3ChatSpecialists.update(key,{label:'Gmail',state:'waiting_reply',presence:true,onView:()=>{window.nativeViews++;return true;}});});
     assert.equal(await page.evaluate(()=>VP3ChatSpecialists.view('gmail-inbox-review')),true);
@@ -155,7 +158,7 @@ try{
     await adminPage.getByRole('button',{name:'Allow Gmail',exact:true}).click();await adminPage.getByText('Specialist availability saved.',{exact:true}).waitFor();
     await page.evaluate(()=>VP3SpecialistManagement.refresh());assert.equal(item((await api()).state,'gmail').active,true);await admin.close();
   });
-  await check('Real 21-specialist catalog stays within desktop and phone viewports; mobile roster matches',async()=>{
+  await check('Real 22-specialist catalog stays within desktop and phone viewports; mobile roster matches',async()=>{
     const screenshots=process.env.VP3_SM1_SCREENSHOT_DIR;if(screenshots)await fs.mkdir(screenshots,{recursive:true});
     for(const width of [1280,390,320]){
       await page.setViewportSize({width,height:900});

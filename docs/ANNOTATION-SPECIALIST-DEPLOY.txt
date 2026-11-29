@@ -1,0 +1,41 @@
+VP3 Cloud - Annotation Specialist and Chrome 22.25.0
+
+1. Upload the complete Cloud build identified by VP3_RELEASE.json. Preserve your
+   config.php, private/ and uploads/. Run the existing Database Upgrade to apply
+   native capture/history indexes and ensure specialist management is installed.
+   Keep the existing AI encryption key; saved private readings depend on it.
+
+2. In Admin > Packages, enable Annotation among eligible extra-value specialists
+   and set the included selection count. Annotation uses ONE existing slot.
+   The private Specialist pricing preview includes an Annotation cost field.
+   Blank costs remain unknown; this update does not install or change a price.
+
+3. In Chat > Specialists, enable Annotation, optionally rename it or edit its
+   private Soul. It starts in When asked mode. Open its active rail icon for saved
+   browser readings, email selections and Chat-delivered manual annotations.
+   Saved history can also be opened in a new tab from Annotation settings while
+   the specialist is disabled. Reading saved results does not run the AI again.
+
+4. Replace the existing unpacked Browser Companion directory with the matching
+   Chrome 22.25.0 build and use Reload on chrome://extensions. Keep its stable
+   extension ID hfolffhjjhgjmomfkeefhndkgehombbk. No new permissions are requested.
+   Reload open webpages if needed to refresh the on-page Agent.
+
+5. For automatic reading, choose Proactive for Annotation and explicitly enable
+   the desired website again. Existing site grants from before specialist
+   assignments cannot silently resume after this upgrade. Daily spent usage is
+   retained. The default remains 3 daily analyses with at least 2 minutes between
+   attempts, within existing account/service limits.
+
+6. Test one selected page, one full page reading and one open email selection.
+   Open Annotation history in the same Agent Chat. Prepare a Curiosity or Research
+   request, review it and press Send. A current Chat draft must be kept. Disable
+   Annotation to verify new paid interpretation stops and saved work remains.
+
+Manual annotation, source selection and native reviewed saves retain their
+existing permissions. Removing Gmail/account/Agent/Chat source access hides the
+corresponding private history. Gmail attachment review stays a Gmail operation.
+
+This is a complete Cloud release with a matching Chrome build. Downloading either
+archive does not change the live site or installed extension. The release marker
+records the exact commit, annotation_specialist and annotation_workspace features.

@@ -635,6 +635,7 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
     $out=[vp3_planning_status_read_v1($pdo,$user,$principal,$agentId,$cid,$policy,$health,$now),
         vp3_top_of_mind_curiosity_status_v1($pdo,$user,$agentId,$cid)];
     if ($privateChat) {
+        try{require_once __DIR__.'/agent-annotation-workspace-v1.php';$out[]=vp3_annotation_status_v1($pdo,['user'=>$user,'agent_id'=>$agentId,'conversation_id'=>$cid]);}catch(RuntimeException|PDOException $e){}
         $location = vp3_location_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now);
         if ($location !== null) $out[] = $location;
         $operator = vp3_operator_specialist_status_v1($pdo,$user,$principal,$agentId,$cid,$now);

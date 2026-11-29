@@ -34,6 +34,7 @@ function vp3_specialist_management_access_v1($pdo,$user,$specialist,$background=
 `);
   writeFileSync(join(root,'includes/browser-page-capture-v1.php'),`<?php
 const BROWSER_PAGE_CAPTURE_V1='vp3.browser-page-capture.v1';
+function vp3_annotation_access_v1($pdo,$user,$background=false):array{return ['id'=>'annotation','display_name'=>'Page Scout','allowed'=>empty($_SERVER['HTTP_X_FIXTURE_SPECIALIST_DISABLED'])];}
 function browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current):array{if(!$current()||!in_array($chat,[0,11,12],true))throw new DomainException('Private scope changed.',403);return [];}
 function browser_page_row_v1($pdo,$user,$session,$agent,$id,$current):array{browser_page_scope_v1($pdo,$user,$session,$agent,11,$current);if(!preg_match('/^[a-f0-9]{32}$/D',$id))throw new DomainException('Invalid ID.',422);if($id===str_repeat('f',32))throw new DomainException('Unknown receipt.',404);return ['conversation_id'=>11];}
 function browser_page_prepare_v1($pdo,$user,$session,$agent,$input,$current):array{browser_page_scope_v1($pdo,$user,$session,$agent,$input['conversation_id'],$current);header('X-Fixture-Operation: prepare');return ['id'=>str_repeat('a',32),'conversation_id'=>11,'state'=>'prepared'];}
@@ -59,7 +60,7 @@ class BrowserPageAutomaticDispatchV1{static function resolve(...$args):self{retu
   async function expect(body,headers,status,label,method){const x=await request(body,headers,method);assert.equal(x.r.status,status,label);if(status>=400){assert.equal(x.data.ok,false);assert.equal(typeof x.data.error.message,'string');assert.equal(x.r.headers.get('x-fixture-operation'),null,'Rejected request cannot reach a kernel: '+label);}checks++;return x;}
   await expect(null,{},405,'GET rejected','GET');await expect(null,{},204,'Preflight does not require authentication','OPTIONS');
   const options={...scope,action:'options'};let x=await expect(options,{},200,'Connected options');assert.equal(x.data.knowledge,true);assert.deepEqual(x.data.specialists,{curiosity:true,research:true});assert.equal(x.r.headers.get('cache-control'),'no-store');
-  x=await expect(options,{'X-Fixture-Specialist-Disabled':'1'},200,'Disabled specialists stay unavailable');assert.deepEqual(x.data.specialists,{curiosity:false,research:false});
+  x=await expect(options,{'X-Fixture-Specialist-Disabled':'1'},200,'Disabled specialists stay unavailable');assert.deepEqual(x.data.specialists,{curiosity:false,research:false});assert.equal(x.data.annotation_specialist.allowed,false);assert.equal(x.data.annotation_background.allowed,false);assert.equal(x.data.annotation,true,'Manual notes remain available independently of paid Annotation');
   x=await expect(options,{'X-Fixture-No-Knowledge-Access':'1'},200,'Knowledge access entitlement');assert.equal(x.data.knowledge,false);assert.deepEqual(x.data.folders,[]);
   x=await expect(options,{'X-Fixture-Schema-Missing':'1'},200,'Additive upgrade readiness');assert.equal(x.data.ready,false);
   await expect(options,{'X-VP3-Contract-Version':'2'},422,'Unknown contract');await expect(options,{'X-Fixture-Anonymous':'1'},401,'No connection');

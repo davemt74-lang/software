@@ -10,7 +10,7 @@
   const initialBinding=String(window.STONEFELLOW_CHAT?.workingAttentionBinding||window.STONEFELLOW_NOTIFICATION_DRAWER?.workingAttentionBinding||window.VP3_ORB_CONFIG?.workingAttentionBinding||'');
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
   const labels={working:'Working',queued:'Queued',interrupted:'Interrupted — worker lease expired',failed:'Failed',superseded:'Sources changed. Waiting for the next review.',cancelled:'Cancelled',paused:'Paused',unknown:'Status unknown',unverified:'Completion not verified',withheld:'Withheld — source or conversation changed',waiting_owner:'Waiting for your review',ready_to_report:'Prepared — waiting to report',completed:'Completed private preparation',assessed:'Assessment complete'};
-  const specialistNames={gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
+  const specialistNames={annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
     media:'Media & Entertainment',curiosity:'Curiosity',transcripts:'Transcriptions',canvas:'Canvas Apps',casual:'Casual check-ins',research:'Research',ob1:'OB1',brainstorm:'Brainstorming','image-generator':'Image Generator',
     coding:'Coding Agent',development:'Agent Development',mission:'Missions','connected-sites':'Connected Sites',
     marketing:'Marketing',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist'};
@@ -31,7 +31,7 @@
   const coordinationLabels={brainstorming:'Brainstorming',planning:'Planning',acting:'Acting',analyzing:'Analyzing',
     reviewing:'Reviewing',coordinating:'Coordinating',
     presenting:'Presenting',checked:'Checked',waiting:'Waiting',idle:'Idle',paused:'Paused',unavailable:'Unavailable'};
-  const localSpecialists=['research','ob1','brainstorm','image-generator','coding','development','mission','connected-sites','transcripts'];
+  const localSpecialists=['annotation','research','ob1','brainstorm','image-generator','coding','development','mission','connected-sites','transcripts'];
   const localState={running:'working',working:'working',thinking:'thinking',queued:'queued',paused:'paused',
     ready:'ready',completed:'completed',failed:'failed',waiting_specialist:'waiting_specialist',waiting_owner:'waiting_owner'};
   const activeSpecialist=state=>state==='thinking'||state==='working';
