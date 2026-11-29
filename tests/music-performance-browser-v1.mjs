@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {startMusicPerformanceFixture,startMusicPerformanceDestinationFixture,performanceRoute} from './music-performance-fixture-v1.mjs';
+import {installPerformanceNativeObserver,completedPerformanceAttentionCycle,classifyPerformanceBrowserErrors} from './helpers/music-performance-browser-diagnostics-v1.mjs';
 
 const playwright=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const browserName=process.env.MUSIC_PERFORMANCE_BROWSER||'chromium';
@@ -10,13 +11,16 @@ const artifacts=resolve(process.env.MUSIC_PERFORMANCE_ARTIFACT_DIR||`artifacts/m
 mkdirSync(artifacts,{recursive:true});
 const f=await startMusicPerformanceFixture(),native=await startMusicPerformanceDestinationFixture();
 let browser,checks=0;const evidence=[],screenshots=[],errors=[];
-// Observation only: retain bounded failure context without changing requests,
-// page lifecycle, or the strict no-page-errors assertion below.
+const nativeJournals={},rawDriverErrors=[],reloadWindows=[],applicationPages=[],observedPages=new Map();
+const nativeControls={label:'native-error-controls',message:'Fetch API cannot load http://127.0.0.1/native-observer-control due to access control checks.'};
+let controlWindowId=null,runtimeErrorGate=null;
+// Retain bounded original driver evidence. The separate native journal and
+// explicit reload controls below make the error gate precise and fail closed.
 const diagnosticLimits={events:600,bytes:262144,text:4096,stack:16384};
 const diagnosticStarted=Date.now(),diagnosticEvents=[];
 let diagnosticBytes=0,diagnosticDropped=0,diagnosticSequence=0,diagnosticRequestSequence=0;
 const diagnosticRequests=new WeakMap();
-const diagnosticQueryKeys=new Set(['action','agent_id','after_id','scope','conversation_id','first_chat','workspace','music_report','period','timezone','channel','traffic','recording_id','album_id','site_id','limit','offset','tab']);
+const diagnosticQueryKeys=new Set(['action','agent','agent_id','after_id','scope','conversation_id','first_chat','workspace','music_report','period','timezone','channel','traffic','recording_id','album_id','site_id','limit','offset','tab']);
 function diagnosticClip(value,limit){
   const text=String(value??''),marker='…[truncated]';
   return text.length>limit?text.slice(0,Math.max(0,limit-marker.length))+marker.slice(0,limit):text;
@@ -55,20 +59,34 @@ function diagnosticSnapshot(){
   return {version:1,started_at:new Date(diagnosticStarted).toISOString(),limits:diagnosticLimits,
     retained_events:diagnosticEvents.length,retained_event_bytes:diagnosticBytes,dropped_events:diagnosticDropped,events:diagnosticEvents};
 }
-async function observePage(page,label){
+async function observePage(page,label,application=true){
+  const observed={label,activeWindow:null,childAttached:false};observedPages.set(page,observed);
+  if(application)applicationPages.push(label);
+  page.on('frameattached',frame=>{if(frame!==page.mainFrame()){observed.childAttached=true;recordDiagnostic(label,'unexpected-child-frame');}});
   const requestId=request=>{
     if(!diagnosticRequests.has(request))diagnosticRequests.set(request,++diagnosticRequestSequence);
     return diagnosticRequests.get(request);
   };
-  page.on('pageerror',error=>recordDiagnostic(label,'pageerror',{url:diagnosticUrl(page.url()),error:diagnosticError(error)}));
+  page.on('pageerror',error=>{
+    const raw={label,window_id:observed.activeWindow?.id||null,reload_request_observed:observed.activeWindow?.request_observed===true,url:diagnosticUrl(page.url()),error:diagnosticError(error)};
+    rawDriverErrors.push(raw);recordDiagnostic(label,'pageerror',raw);
+  });
   page.on('console',message=>{
     if(['error','warning'].includes(message.type()))recordDiagnostic(label,'console',{level:message.type(),url:diagnosticUrl(page.url()),text:diagnosticText(message.text())});
   });
-  page.on('request',request=>recordDiagnostic(label,'request',{request_id:requestId(request),url:diagnosticUrl(request.url()),method:request.method(),resource_type:request.resourceType(),navigation:request.isNavigationRequest()}));
+  page.on('request',request=>{
+    if(observed.activeWindow&&request.isNavigationRequest()&&request.frame()===page.mainFrame()&&request.method()==='GET'&&diagnosticUrl(request.url())===observed.activeWindow.reload_url){
+      observed.activeWindow.request_observed=true;observed.activeWindow.request_url=diagnosticUrl(request.url());
+    }
+    recordDiagnostic(label,'request',{request_id:requestId(request),url:diagnosticUrl(request.url()),method:request.method(),resource_type:request.resourceType(),navigation:request.isNavigationRequest()});
+  });
   page.on('response',response=>recordDiagnostic(label,'response',{request_id:requestId(response.request()),url:diagnosticUrl(response.url()),status:response.status()}));
   page.on('requestfinished',request=>recordDiagnostic(label,'requestfinished',{request_id:requestId(request),url:diagnosticUrl(request.url())}));
   page.on('requestfailed',request=>recordDiagnostic(label,'requestfailed',{request_id:requestId(request),url:diagnosticUrl(request.url()),error:diagnosticText(request.failure()?.errorText)}));
-  page.on('framenavigated',frame=>{if(frame===page.mainFrame())recordDiagnostic(label,'navigation',{url:diagnosticUrl(frame.url())});});
+  page.on('framenavigated',frame=>{if(frame===page.mainFrame()){
+    if(observed.activeWindow){observed.activeWindow.committed=true;observed.activeWindow=null;}
+    recordDiagnostic(label,'navigation',{url:diagnosticUrl(frame.url())});
+  }});
   page.on('close',()=>recordDiagnostic(label,'close'));
   page.on('crash',()=>recordDiagnostic(label,'crash'));
   await page.exposeBinding('__vp3PerformanceDiagnostic',(_source,event)=>{
@@ -92,6 +110,26 @@ async function observePage(page,label){
     document.addEventListener('visibilitychange',observe,{capture:true});
     document.addEventListener('DOMContentLoaded',observe,{once:true});
   });
+  await page.addInitScript(installPerformanceNativeObserver,{key:'__vp3_performance_native_v1:'+label,label});
+}
+async function flushNative(page){
+  const observed=observedPages.get(page);
+  nativeJournals[observed.label]=await page.evaluate(()=>window.__vp3PerformanceNative?.snapshot()||null);
+  if(nativeJournals[observed.label])nativeJournals[observed.label].frame_free=!observed.childAttached&&page.frames().length===1;
+  return nativeJournals[observed.label];
+}
+async function openReloadWindow(page,mode){
+  const observed=observedPages.get(page),id='reload-'+(reloadWindows.length+1);
+  const captured=await page.evaluate(({id,mode})=>{
+    const observer=window.__vp3PerformanceNative;
+    return {document_id:observer.documentId,reload_url:location.href,open_sequence:observer.record('marker',{name:'reload-window-open',window_id:id,mode,reload_url:location.href})};
+  },{id,mode});
+  const window={id,label:observed.label,mode,...captured,close_sequence:null,request_observed:false};
+  reloadWindows.push(window);observed.activeWindow=window;return window;
+}
+async function closeReloadWindow(page,window){
+  window.close_sequence=await page.evaluate(id=>window.__vp3PerformanceNative.record('marker',{name:'reload-window-close',window_id:id}),window.id);
+  await flushNative(page);observedPages.get(page).activeWindow=null;
 }
 const equal=(a,b,label)=>{assert.deepEqual(a,b,label);checks++;evidence.push(label);};
 const ok=(a,label)=>{assert.ok(a,label);checks++;evidence.push(label);};
@@ -119,7 +157,23 @@ try{
   browser=await playwright[browserName].launch(launch);
   const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'America/Phoenix'}),page=await context.newPage();
   await observePage(page,'original-chat');
-  page.on('pageerror',e=>errors.push(e.message));
+  // Positive controls run in a separate same-origin document. They remain in
+  // the evidence; application errors are never cleared to make controls pass.
+  const controls=await context.newPage();await observePage(controls,nativeControls.label,false);
+  await controls.goto(f.base+'/health');
+  await controls.evaluate(message=>{setTimeout(()=>{throw new Error(message);},0);},nativeControls.message);
+  await controls.waitForFunction(()=>window.__vp3PerformanceNative.snapshot().records.some(record=>record.kind==='native-error'));
+  await controls.evaluate(message=>{void Promise.reject(new Error(message));},nativeControls.message);
+  await controls.waitForFunction(()=>window.__vp3PerformanceNative.snapshot().records.some(record=>record.kind==='native-unhandled-rejection'));
+  const failedControlRead=f.base+'/api/_fixture-notifications.php?native-control=1';
+  await controls.route(failedControlRead,route=>route.abort('failed'));
+  await controls.evaluate(url=>{void fetch(url);},failedControlRead);
+  await controls.waitForFunction(()=>window.__vp3PerformanceNative.snapshot().records.filter(record=>record.kind==='native-unhandled-rejection').length===2);
+  const controlRecords=(await flushNative(controls)).records;
+  ok(controlRecords.some(record=>record.kind==='native-error'&&record.message.includes(nativeControls.message)),'Native ErrorEvent observer detects a real thrown error even when its text resembles a network diagnostic');
+  ok(controlRecords.some(record=>record.kind==='native-unhandled-rejection'&&record.message===nativeControls.message),'Native rejection observer detects a real uncaught rejection with network-looking text');
+  ok(controlRecords.some(record=>record.kind==='fetch-rejected')&&controlRecords.filter(record=>record.kind==='native-unhandled-rejection').length===2,'Fetch observation preserves an unhandled native rejection through its returned chain');
+  await controls.close();
   const requests=[],turns=[];
   page.on('request',r=>{if(new URL(r.url()).pathname===performanceRoute&&r.method()==='POST')requests.push(r.postDataJSON());});
   page.on('response',async r=>{if(r.url().includes('/api/chat-v236.php')&&r.request().postDataJSON()?.action==='send'){try{turns.push(await r.json());}catch{}}});
@@ -154,8 +208,14 @@ try{
     const nativeInterval=window.setInterval,nativeFetch=window.fetch;
     const lifecycle=window.__vp3AttentionLifecycle={tick:null,reads:0,navigations:0,aborted:false};
     window.setInterval=function(callback,delay,...args){
-      if(delay===5000)lifecycle.tick=()=>callback(...args);
-      return nativeInterval.call(this,callback,delay,...args);
+      if(delay!==5000)return nativeInterval.call(this,callback,delay,...args);
+      const observed=()=>{
+        const tickId=window.__vp3PerformanceNative.record('attention-tick-start');
+        return Promise.resolve(callback(...args)).then(value=>{
+          window.__vp3PerformanceNative.record('attention-tick-finished',{tick_id:tickId});return value;
+        },error=>{window.__vp3PerformanceNative.record('attention-tick-rejected',{tick_id:tickId});throw error;});
+      };
+      lifecycle.tick=observed;return nativeInterval.call(this,observed,delay);
     };
     window.fetch=function(input,...args){
       const url=new URL(input instanceof Request?input.url:input,location.href);
@@ -165,6 +225,9 @@ try{
     const navigate=event=>{
       if(event.destination?.sameDocument!==false)return;
       lifecycle.navigations++;lifecycle.aborted=false;
+      lifecycle.navigationType=event.navigationType;
+      lifecycle.trusted=event.isTrusted;
+      lifecycle.sameDocument=event.destination.sameDocument;
       lifecycle.hasSignal=typeof event.signal?.addEventListener==='function';
       event.signal?.addEventListener('abort',()=>{lifecycle.aborted=true;},{once:true});
     };
@@ -227,59 +290,86 @@ try{
   equal(await count('music_performance_snapshots_v1'),snapshots+1,'Recovery does not duplicate the committed snapshot');
   await page.unroute('**'+performanceRoute);
 
-  // Hold a real outgoing document request before pagehide, then execute the
-  // registered interval callback deterministically. Stop must resume reads in
-  // this same document. No application response or assertion is replaced.
-  const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
-  let releaseDocument,documentHandled=null,heldNavigationError=null;
-  const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
-  const holdDocument=route=>{
-    documentHandled=(async()=>{await documentReleased;await route.continue();})().then(()=>null,error=>error);
-    return documentHandled.then(()=>{});
-  };
-  await page.route(heldDocument,holdDocument);
-  const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&heldDocument(new URL(request.url())));
-  const stoppedReload=page.reload().then(()=>({completed:true}),error=>({completed:false,message:diagnosticText(error.message)}));
-  try{
-    await requestedDocument;
-    await page.waitForFunction(()=>window.__vp3AttentionLifecycle?.navigations===1);
-    const held=await page.evaluate(async()=>{
-      const lifecycle=window.__vp3AttentionLifecycle,before=lifecycle.reads;
-      await lifecycle.tick();
-      return {hasSignal:lifecycle.hasSignal,hidden:document.hidden,reads:lifecycle.reads-before};
-    });
-    equal(held,{hasSignal:true,hidden:false,reads:0},'A real pending reload suspends the scheduled attention chain before pagehide');
-    const resumedRead=page.waitForResponse(response=>{
-      const url=new URL(response.url());
-      return url.pathname==='/api/_fixture-notifications.php'&&url.searchParams.get('action')==='attention'&&response.status()===200;
-    });
-    await page.evaluate(()=>window.stop());
-    await page.waitForFunction(()=>window.__vp3AttentionLifecycle?.aborted===true);
-    await resumedRead;
-    equal(await page.evaluate(()=>Boolean(window.__vp3AttentionLifecycle)&&!document.hidden),true,'Stopping the pending reload resumes actual attention reads in the surviving document');
-    recordDiagnostic('original-chat','navigation-regression',{pending:held,canceled:true});
-  }catch(error){
-    heldNavigationError=error;
-  }finally{
-    releaseDocument();
-    // Join the exact handler before removing it. If navigation never entered
-    // the route, there is no handler to wait for. Keep an earlier assertion as
-    // the primary failure if cleanup independently fails.
-    const cleanupErrors=[];
-    if(documentHandled){const error=await documentHandled;if(error)cleanupErrors.push(error);}
-    try{await page.unroute(heldDocument,holdDocument);}catch(error){cleanupErrors.push(error);}
-    for(const error of cleanupErrors)recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(error)});
-    heldNavigationError??=cleanupErrors[0]||null;
+  // Protocol reload is a browser-initiated path and need not emit navigate.
+  // Observe its handled fetch diagnostic first, while the captured real timer
+  // still belongs to generation0. A separate script reload tests the native
+  // Navigation API pause; the original history page.reload remains below.
+  async function heldReloadProbe(mode){
+    const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
+    let releaseDocument,documentHandled=null,heldNavigationError=null;
+    const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
+    const holdDocument=route=>{
+      documentHandled=(async()=>{await documentReleased;await route.continue();})().then(()=>null,error=>error);
+      return documentHandled.then(()=>{});
+    };
+    await page.route(heldDocument,holdDocument);
+    const reloadWindow=await openReloadWindow(page,mode);
+    if(mode==='protocol-control')controlWindowId=reloadWindow.id;
+    const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&request.frame()===page.mainFrame()&&heldDocument(new URL(request.url())));
+    const navigation=(mode==='protocol-control'?page.reload():page.evaluate(()=>location.reload()))
+      .then(()=>({completed:true}),error=>({completed:false,message:diagnosticText(error.message)}));
+    try{
+      await requestedDocument;
+      // Read native facts immediately. Waiting for an event that the protocol
+      // does not dispatch would turn the observation into a30-second timeout.
+      const held=await page.evaluate(async()=>{
+        const lifecycle=window.__vp3AttentionLifecycle,before=lifecycle.reads;
+        const native={api:Boolean(window.navigation),navigations:lifecycle.navigations,navigationType:lifecycle.navigationType||null,
+          trusted:lifecycle.trusted===true,sameDocument:lifecycle.sameDocument??null,hasSignal:lifecycle.hasSignal===true,hidden:document.hidden};
+        await lifecycle.tick();return {...native,reads:lifecycle.reads-before};
+      });
+      let fulfilledCycle=null;
+      if(mode==='script-control')equal(held,{api:true,navigations:1,navigationType:'reload',trusted:true,sameDocument:false,hasSignal:true,hidden:false,reads:0},
+        'A native script reload suspends the scheduled attention chain before pagehide');
+      else{
+        // A coincident native interval may own attentionRun, making the forced
+        // callback a correct no-op. Observe a fulfilled real cycle with a read;
+        // the existing timer keeps its native schedule while this condition waits.
+        const cycle=await page.waitForFunction(completedPerformanceAttentionCycle,reloadWindow.open_sequence,{polling:100});
+        fulfilledCycle=await cycle.jsonValue();await cycle.dispose();
+        ok(held.api&&held.navigations===0&&!held.hidden&&fulfilledCycle.read_ids.length>0,'A held protocol reload records a fulfilled real attention cycle without assuming a Navigation API event');
+      }
+      // Stop ends driver-diagnostic eligibility immediately. A later error may
+      // not borrow a rejected read from the already-stopped navigation.
+      observedPages.get(page).activeWindow=null;
+      const stopSequence=await page.evaluate(id=>{window.stop();return window.__vp3PerformanceNative.record('marker',{name:'stop-complete',window_id:id});},reloadWindow.id);
+      reloadWindow.stop_sequence=stopSequence;
+      if(mode==='script-control')await page.waitForFunction(()=>window.__vp3AttentionLifecycle.aborted===true);
+      else await page.evaluate(()=>window.__vp3AttentionLifecycle.tick());
+      await page.waitForFunction(after=>{
+        const rows=window.__vp3PerformanceNative.snapshot().records;
+        return rows.some(start=>start.kind==='fetch-start'&&start.sequence>after&&start.document_id===window.__vp3PerformanceNative.documentId
+          &&start.method==='GET'&&start.action==='attention'&&rows.some(end=>end.kind==='fetch-resolved'&&end.id===start.id&&end.document_id===start.document_id&&end.status===200));
+      },stopSequence);
+      equal(await page.evaluate(id=>window.__vp3PerformanceNative.documentId===id&&!document.hidden,reloadWindow.document_id),true,
+        'Stopping '+mode+' proves a new real attention GET200 in the surviving document');
+      recordDiagnostic('original-chat','navigation-regression',{mode,window_id:reloadWindow.id,pending:held,fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence,canceled:true});
+    }catch(error){heldNavigationError=error;}
+    finally{
+      releaseDocument();
+      // Own and join the exact route continuation; cleanup cannot hide the
+      // original assertion or leave a handler running into the next reload.
+      const cleanupErrors=[];
+      if(documentHandled){const error=await documentHandled;if(error)cleanupErrors.push(error);}
+      try{await page.unroute(heldDocument,holdDocument);}catch(error){cleanupErrors.push(error);}
+      const outcome=await navigation;recordDiagnostic('original-chat','navigation-task',{mode,...outcome});
+      try{await closeReloadWindow(page,reloadWindow);}catch(error){cleanupErrors.push(error);}
+      for(const error of cleanupErrors)recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(error)});
+      heldNavigationError??=cleanupErrors[0]||null;
+    }
+    if(heldNavigationError)throw heldNavigationError;
   }
-  if(heldNavigationError)throw heldNavigationError;
-  await stoppedReload;
+  await heldReloadProbe('protocol-control');
+  await heldReloadProbe('script-control');
   await page.evaluate(()=>window.__vp3AttentionLifecycle.restore());
   const reviewsBeforeHistory=requests.filter(x=>x.action==='review').length;
+  const historyReloadWindow=await openReloadWindow(page,'original-history');
   await page.reload();await ready(page);await cardReady(page);
+  await closeReloadWindow(page,historyReloadWindow);
   equal(await page.locator('.vp3-performance-metrics strong').allTextContents(),['3','45 s','50%','3'],'History restores the exact original Chat snapshot, not a later transient refresh');
   equal(requests.filter(x=>x.action==='review').length,reviewsBeforeHistory,'History restore does not mint or acknowledge a display proof');
 
-  const other=await context.newPage();await observePage(other,'rediscovered-chat');other.on('pageerror',e=>errors.push(e.message));
+  const other=await context.newPage();await observePage(other,'rediscovered-chat');
   await other.goto(f.base+'/chat.php?conversation_id=15');await ready(other);
   const projected=(await f.performance('read',{conversation_id:15,reference:report.reference,result_hash:report.result_hash})).data.performance;
   const previousReviewed=(await f.latest(15)).reference;
@@ -294,13 +384,12 @@ try{
   await geometry(other,other.locator('.vp3-music-performance'),'Unavailable rediscovered report');
   await other.locator('.vp3-music-performance').evaluate(n=>n.scrollIntoView({block:'start'}));
   equal(await f.latest(15),null,'Revocation also clears Last report on the server');
-  await capture(other,'revoked-desktop.png');await other.close();
+  await capture(other,'revoked-desktop.png');await flushNative(other);await other.close();
   await f.rows('UPDATE artist_workspaces_v181 SET artist_user_id=1 WHERE id=330');
   await f.rows('UPDATE music_listening_sessions_v1 SET accepted_played_ms=20000 WHERE session_id=3301');
 
   const firstContext=await browser.newContext({viewport:{width:390,height:844}}),first=await firstContext.newPage();
   await observePage(first,'first-chat-recovery');
-  first.on('pageerror',e=>errors.push(e.message));
   await first.goto(f.base+'/chat.php?first_chat=1');await ready(first);
   equal(await first.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0,'First-ever Chat starts with literal zero');
   const firstCounts={chats:await count('chat_conversations'),messages:await count('chat_messages'),models:await count('fixture_model_calls')};
@@ -317,11 +406,11 @@ try{
   equal(sends.length,2,'Reload retries the original turn once');equal(sends[0].music_performance_request_id,sends[1].music_performance_request_id,'Reload preserves the performance request UUID');
   equal(sends.map(x=>x.conversation_id),[0,0],'Both transports retain original Chat zero');
   equal(await count('chat_conversations'),firstCounts.chats+1);equal(await count('chat_messages'),firstCounts.messages+2);equal(await count('fixture_model_calls'),firstCounts.models+1);
-  await capture(first,'chat-zero-recovered-phone390.png');await firstContext.close();
+  await capture(first,'chat-zero-recovered-phone390.png');await flushNative(first);await firstContext.close();
 
   // Open the exact action emitted by a report against the actual native page.
   const nativeContext=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'UTC',extraHTTPHeaders:{'X-User':'11'}});
-  const destination=await nativeContext.newPage();await observePage(destination,'native-destination');destination.on('pageerror',e=>errors.push(e.message));const nativeRequests=[];
+  const destination=await nativeContext.newPage();await observePage(destination,'native-destination');const nativeRequests=[];
   destination.on('request',r=>{if(/\/api\/music-(analytics|listening-totals)-v1\.php$/.test(r.url())&&r.method()==='POST')nativeRequests.push({url:r.url(),body:r.postDataJSON()});});
   const dated=native.report('dated',{workspace_id:1,period:'7d',timezone:'America/Phoenix',channel:'provider',traffic:'audience',site_id:native.seed.production.site_id,recording_id:native.seed.recordings[10]});
   equal((await destination.goto(native.base+dated.performance.actions[0].url)).status(),200,'Exact dated action opens actual Music Workspace');
@@ -352,15 +441,19 @@ try{
   nativeRequests.length=0;
   const malformed=await destination.goto(native.base+'/music-workspace.php?workspace=1&music_report=totals&scope=platform');
   equal(malformed.status(),422,'Malformed report destination fails before fallback workspace selection');equal(nativeRequests.length,0,'Rejected destination makes no broad report request');
-  await nativeContext.close();
-  equal(errors,[],'Actual browser runtimes complete without page errors');
+  await flushNative(destination);await nativeContext.close();await flushNative(page);
+  runtimeErrorGate=classifyPerformanceBrowserErrors({browser:browserName,journals:nativeJournals,applications:applicationPages,
+    driverErrors:rawDriverErrors,windows:reloadWindows,controls:nativeControls,controlWindowId});
+  errors.push(...runtimeErrorGate.errors);
+  equal(errors,[],'Actual browser runtimes complete without native JavaScript errors or unexplained driver diagnostics');
   ok(!/Fatal error|PHP Warning|Parse error/.test(f.logs+'\n'+native.logs),'Actual controllers and destination page emit no PHP failures');
-  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:browserName,checks,skips:0,screenshots,evidence,diagnostics:diagnosticSnapshot()},null,2)+'\n');
+  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:browserName,checks,skips:0,screenshots,evidence,runtime_error_gate:runtimeErrorGate,diagnostics:diagnosticSnapshot()},null,2)+'\n');
   console.log('MUSIC_PERFORMANCE_BROWSER_V1=PASS '+browserName+' ('+checks+' checks; '+screenshots.length+' screenshots; zero skips)');
 }catch(error){
+  for(const [page,observed] of observedPages){if(page.isClosed())continue;try{await flushNative(page);}catch(captureError){recordDiagnostic(observed.label,'native-journal-read-failed',{error:diagnosticError(captureError)});}}
   try{
     writeFileSync(join(artifacts,'failure.json'),JSON.stringify({browser:browserName,checks,screenshots,error:diagnosticError(error),
-      page_error_count:errors.length,page_errors:errors.slice(-32).map(value=>diagnosticText(value)),diagnostics:diagnosticSnapshot()},null,2)+'\n');
+      page_error_count:rawDriverErrors.length,page_errors:rawDriverErrors,native_journals:nativeJournals,reload_windows:reloadWindows,runtime_error_gate:runtimeErrorGate,diagnostics:diagnosticSnapshot()},null,2)+'\n');
   }catch(diagnosticFailure){console.error('Unable to save browser failure diagnostics: '+diagnosticText(diagnosticFailure?.message));}
   console.error(f.logs.slice(-2000)+'\n'+native.logs.slice(-2000));throw error;
 }

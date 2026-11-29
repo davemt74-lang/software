@@ -1518,9 +1518,10 @@
 
   function observeAttentionNavigation(event) {
     // A reload can reject old-document fetches before pagehide is delivered.
-    // Observe only navigations that can replace this document. A usable signal
-    // lets a canceled navigation resume; older engines retain pagehide cleanup.
-    if (event.destination?.sameDocument !== false || event.downloadRequest != null
+    // Limit the early pause to reloads: normal links can return a server download
+    // or 204/205 without a Navigation API abort signal. Other navigation keeps
+    // pagehide cleanup; a usable signal lets a canceled reload resume.
+    if (event.navigationType !== 'reload' || event.destination?.sameDocument !== false || event.downloadRequest != null
       || typeof event.signal?.addEventListener !== 'function') return;
     attentionNavigation = event;
     stopAttentionPolling();

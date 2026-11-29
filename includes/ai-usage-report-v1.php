@@ -4,9 +4,13 @@ declare(strict_types=1);
 require_once __DIR__.'/ai-usage-accounting-v032.php';
 
 /** Read projection only. The subscription ledger remains the sole token debit store. */
-function vp3_ai_usage_report_sql_v1(PDO $pdo): string
+function vp3_ai_usage_report_sql_v1(PDO $pdo,?array $readiness=null): string
 {
-    $service=vp3_ai_service_usage_ready_v1($pdo);
+    // A composed report can supply metadata read from its own connection and
+    // snapshot. Existing consumers retain their original readiness behavior.
+    $service=$readiness['service']??vp3_ai_service_usage_ready_v1($pdo);
+    $specialist=$readiness['specialist']??vp3_ai_service_usage_specialist_ready_v1($pdo);
+    $currency=$readiness['currency']??true;
     $api="e.source IN ('vp3_cloud','user_provider')";
     $legacy=$service?"e.service_status='legacy'":'1=1';
     // Older writers defaulted omitted usage to zero. That is no evidence that a
@@ -22,9 +26,11 @@ function vp3_ai_usage_report_sql_v1(PDO $pdo): string
         ($service?'e.usage_split_known':'1').' usage_split_known',"$status service_status",
         ($service?'e.service_key':"''").' service_key',($service?'e.service_stage':"''").' service_stage',
         ($service?'e.credential_source':"''").' credential_source',($service?'e.provider_request_id':"''").' provider_request_id',
-        ($service?'e.is_background':'0').' is_background','e.run_id','e.homeserver_state','e.fallback_used','e.failure_class','e.latency_ms','e.created_at'];
+        ($service?'e.is_background':'0').' is_background','e.run_id','e.homeserver_state','e.fallback_used','e.failure_class','e.latency_ms','e.created_at',
+        'e.cloud_ledger_id',($service?'e.service_attempt_key':'NULL').' service_attempt_key',
+        ($specialist?'e.specialist_key':"''").' specialist_key',($currency?'e.cost_currency':'NULL').' cost_currency'];
     $sql='SELECT '.implode(',',$fields).' FROM ai_execution_ledger e';
-    if(!table_exists('ai_usage_ledger'))return $sql;
+    if(!($readiness['debits']??table_exists('ai_usage_ledger')))return $sql;
 
     // Recover already-recorded historical charges which never reached the
     // execution ledger. A provider-linked debit appears exactly once, including
@@ -44,7 +50,8 @@ function vp3_ai_usage_report_sql_v1(PDO $pdo): string
         CASE WHEN u.input_tokens+u.output_tokens=u.total_tokens THEN 1 ELSE 0 END usage_split_known,
         'completed' service_status,'legacy' service_key,$scope service_stage,'system' credential_source,
         '' provider_request_id,0 is_background,NULL run_id,'not_used' homeserver_state,0 fallback_used,
-        'none' failure_class,0 latency_ms,u.created_at
+        'none' failure_class,0 latency_ms,u.created_at,u.id cloud_ledger_id,NULL service_attempt_key,
+        '' specialist_key,'USD' cost_currency
         FROM ai_usage_ledger u WHERE NOT EXISTS (SELECT 1 FROM ai_execution_ledger x
         WHERE x.user_id=u.user_id AND x.source IN ('vp3_cloud','user_provider') AND ($match))";
 }

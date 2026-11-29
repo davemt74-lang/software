@@ -71,9 +71,9 @@ function harness({navigation=true,realRefresh=false}={}){
       get cursors(){return [attentionCursor,profileAttentionCursor,profileOrderCursor,connectionActivationCursor];},
       get busy(){return typeof attentionRun==='undefined'?attentionBusy:Boolean(attentionRun);},
       get generation(){return typeof attentionGeneration==='undefined'?0:attentionGeneration;}};`,context);
-  const navigate=({sameDocument=false,downloadRequest=null,signal=true,controller=new AbortController()}={})=>{
+  const navigate=({navigationType='reload',sameDocument=false,downloadRequest=null,signal=true,controller=new AbortController()}={})=>{
     const event=new Event('navigate');
-    Object.assign(event,{destination:{sameDocument},downloadRequest,...(signal?{signal:controller.signal}:{})});
+    Object.assign(event,{navigationType,destination:{sameDocument},downloadRequest,...(signal?{signal:controller.signal}:{})});
     window.navigation?.dispatchEvent(event);return controller;
   };
   return {api:context.api,window,document,controls,calls,timers,allTimers,effects,speech,navigate};
@@ -85,7 +85,7 @@ function harness({navigation=true,realRefresh=false}={}){
   const h=harness();h.api.start();await drain();
   const timer=h.allTimers[0],before=h.calls.length,nav=h.navigate();
   await timer.callback();
-  equal(h.calls.length,before,'A pending cross-document navigation prevents the already scheduled attention callback from starting reads');
+  equal(h.calls.length,before,'A pending reload prevents the already scheduled attention callback from starting reads');
   equal(h.timers.size,0,'Pending navigation clears the active interval');
   const pendingGeneration=h.api.generation;
   nav.abort();await drain();
@@ -96,6 +96,21 @@ function harness({navigation=true,realRefresh=false}={}){
   equal(h.calls.length,resumed,'An old scheduled callback remains obsolete after navigation was canceled');
   nav.abort();h.api.start();await drain();
   equal(h.timers.size,1,'Repeated cancellation/start cannot duplicate the resumed interval');
+}
+for(const navigationType of ['push','replace','traverse']){
+  const h=harness();h.api.start();await drain();
+  const generation=h.api.generation,before=h.calls.length,timer=h.allTimers[0];
+  // A204/205 response or server attachment need not signal Navigation API abort,
+  // and a normal link has downloadRequest=null even when the server downloads.
+  const navigation=h.navigate({navigationType,downloadRequest:null});
+  await timer.callback();
+  ok(h.calls.length>before,`A noncommitting ${navigationType} with a live signal keeps normal attention polling`);
+  equal(h.api.generation,generation,'Non-reload navigation does not latch an early suspension');
+  equal(navigation.signal.aborted,false,'The noncommitting regression requires no cancellation notification');
+  h.window.dispatchEvent(new Event('pagehide'));const afterHide=h.calls.length;
+  await timer.callback();
+  equal(h.calls.length,afterHide,'Actual pagehide still invalidates polling after ordinary navigation');
+  equal(h.timers.size,0,'Actual departure clears the ordinary-navigation interval');
 }
 {
   const h=harness({realRefresh:true});

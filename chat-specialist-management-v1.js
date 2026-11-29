@@ -9,7 +9,7 @@
   let state = null, selected = '', busy = false, loading = false, epoch = 0, loadedAt = 0, refreshTimer = 0;
   let participantActor = 0, accessDenied = false;
   const ownerContext = () => !accessDenied && participantActor <= 0 && !window.VP3ParticipantContinuity?.selectedContext?.();
-  let host, catalog, detail, notice, retry, plan, groups;
+  let host, catalog, detail, notice, retry, plan, groups, usageView;
   const rows = new Map(), drafts = new Map(), pendingEnabled = new Map();
   const modes = new Map([['on_request','When asked'],['proactive','Proactive']]);
   const reasonLabels = {
@@ -68,6 +68,7 @@
         throw error;
       }
       if (data.ownerBinding !== cfg.ownerBinding) throw Object.assign(new Error('Your account changed. Reload this page before editing specialists.'),{status:403});
+      if (!ownerContext()) throw new Error('Specialist settings are available in your own Agent chat.');
       return data;
     } catch (error) {
       if ([401,403,419].includes(error?.status) || error?.status === 409 && /Your account session changed\./.test(error.message)) {
@@ -126,6 +127,7 @@
     host?.setAttribute('aria-busy',String(value));
     renderCatalog();
     if (detail) detail.querySelectorAll('input,select,textarea,button').forEach(node => {
+      if (node.closest('.su-panel')) return;
       node.disabled = value || node.dataset.unavailable === 'true';
     });
     if (!value) renderDetail();
@@ -148,6 +150,7 @@
   function renderCatalog() {
     if (!catalog) return;
     const currentState = ownerContext() ? state : null;
+    usageView?.setAvailable(Boolean(currentState));
     const availableIds = new Set(currentState?.specialists.map(item => item.id) || []);
     for (const [id,row] of rows) if (!availableIds.has(id)) {row.root.remove(); rows.delete(id);}
     plan.replaceChildren();
@@ -176,9 +179,10 @@
       if (!row) {
         const root = el('div','','sm1-row');
         root.dataset.specialistId = item.id;
-        const title = el('strong'), type = el('span','','sm1-type'), status = el('span','','sm1-row-status');
+        const title = el('strong'), type = el('span','','sm1-type'), status = el('span','','sm1-row-status'), usage = el('span','','su-row-summary');
+        usage.dataset.specialistUsageSummary = item.id;
         const open = button('',() => openSpecialist(item.id),'sm1-row-open');
-        open.append(title,type,status);
+        open.append(title,type,status,usage);
         const label = el('label','','sm1-toggle');
         const input = document.createElement('input'); input.type = 'checkbox'; input.setAttribute('role','switch');
         input.dataset.specialistToggle = item.id;
@@ -193,12 +197,13 @@
           });
         });
         root.append(open,label);
-        row = {root,title,type,status,input,toggleText}; rows.set(item.id,row);
+        row = {root,title,type,status,usage,input,toggleText}; rows.set(item.id,row);
       }
       row.title.textContent = nameFor(item);
       row.type.textContent = item.label;
       row.type.hidden = nameFor(item) === item.label;
       row.status.textContent = pendingEnabled.has(item.id) ? 'Saving…' : enabledCopy(item);
+      row.usage.textContent = usageView?.rowLabel(item.id) || '';
       row.input.checked = pendingEnabled.has(item.id) ? pendingEnabled.get(item.id) : item.enabled === true;
       row.input.disabled = busy || !state.ready || (!item.available && !item.enabled);
       row.toggleText.textContent = 'Enable ' + nameFor(item) + (nameFor(item) !== item.label ? ' (' + item.label + ')' : '');
@@ -229,9 +234,9 @@
   function autoSize(textarea) { textarea.style.height = 'auto'; textarea.style.height = `${Math.max(140,textarea.scrollHeight)}px`; }
   function renderDetail() {
     if (!detail) return;
-    if (!ownerContext()) {detail.replaceChildren(); detail.dataset.specialistId = ''; detail.hidden = true; return;}
+    if (!ownerContext()) {usageView?.mountDetail(null,''); detail.replaceChildren(); detail.dataset.specialistId = ''; detail.hidden = true; return;}
     catalog.hidden = Boolean(selected); detail.hidden = !selected;
-    if (!selected) return;
+    if (!selected) {usageView?.mountDetail(null,''); return;}
     const item = rowFor(selected);
     if (!item) { detail.replaceChildren(button('Back to specialists',() => openSpecialist(''))); return; }
     const draft = draftFor(item);
@@ -248,6 +253,7 @@
     const type = el('p',item.label + ' · ' + (item.kind !== 'extra' ? 'Included' : 'Extra specialist'),'sm1-type'); type.dataset.sm1Type = '';
     const modeStatus = el('p',enabledCopy(item),'sm1-detail-status'); modeStatus.dataset.sm1ModeStatus = '';
     detail.append(heading,type,modeStatus);
+    usageView?.mountDetail(detail,item.id);
     const form = el('form','','sm1-preferences'); form.dataset.sm1Form = '';
     const nameLabel = el('label','Specialist name','sm1-field');
     const name = document.createElement('input'); name.type = 'text'; name.maxLength = 60; name.value = draft.name; name.placeholder = item.label;
@@ -403,12 +409,23 @@
     notice = el('div','','sm1-notice'); notice.setAttribute('role','status'); notice.setAttribute('aria-live','polite');
     retry = button('Retry loading specialists',() => void refresh(),'sm1-retry'); retry.hidden = true;
     plan = el('div','','sm1-plan'); catalog = el('div','','sm1-catalog'); detail = el('div','','sm1-detail'); detail.hidden = true;
+    const usageHost = el('section'); usageHost.hidden = true;
+    usageView = window.VP3SpecialistUsage?.create(usageHost,{
+      endpoint:cfg.usageEndpoint,ownerBinding:cfg.ownerBinding,subjectId:cfg.ownerId,
+      isAllowed:() => ownerContext() && Boolean(state),
+      onSummary:() => {for (const [id,row] of rows) row.usage.textContent = usageView?.rowLabel(id) || '';},
+      onDenied:() => {
+        accessDenied = true; state = null; epoch++; loading = false;
+        window.VP3ChatSpecialists?.setRoster?.(null,cfg.ownerBinding);
+        renderCatalog(); renderDetail(); feedback('Your account access changed. Reload before viewing specialist settings.',true);
+      }
+    });
     groups = {};
     for (const [kind,label] of [['base','Included specialists'],['extra','Extra specialists']]) {
       const section = el('section','','sm1-group'), list = el('div','','sm1-list');
       section.append(el('h3',label),list); catalog.append(section); groups[kind] = {section,list};
     }
-    host.append(plan,notice,retry,catalog,detail);
+    host.append(plan,usageHost,notice,retry,catalog,detail);
     void refresh();
   }
   window.addEventListener('vp3:chat-settings-ready',install);

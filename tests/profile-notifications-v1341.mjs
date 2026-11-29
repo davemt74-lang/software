@@ -74,7 +74,8 @@ const doc={hidden:false,currentScript:{src:'https://site.test/sub/admin/admin.js
 const win={location:{href:'https://site.test/sub/admin/index.php'},setInterval:(f,ms)=>{intervals.push({f,ms});return intervals.length;},clearInterval:id=>cleared.push(id),addEventListener:(k,f)=>listeners.set(k,f)};
 const admin=vm.createContext({URL,notificationButton:button,notificationDropdown:dropdown,document:doc,window:win,fetch:async(url,options)=>{fetches++;check(url.href==='https://site.test/sub/api/member-notifications.php','Admin uses the configured subdirectory, not site root');check(options.credentials==='same-origin'&&options.cache==='no-store','Admin polls persisted authenticated notifications');return new Promise(r=>resolveFetch=r);}});
 const adminSource=read('admin/admin.js');
-vm.runInContext(adminSource.slice(adminSource.indexOf('  const notificationBase'),adminSource.indexOf('  const safeStorageGet'))+';globalThis.api={renderAdminNotifications,refreshAdminNotifications};',admin);
+const adminPolling=adminSource.slice(adminSource.indexOf('  const notificationBase'),adminSource.indexOf('  const safeStorageGet'));
+vm.runInContext(adminPolling+';globalThis.api={renderAdminNotifications,refreshAdminNotifications};',admin);
 check(intervals[0].ms===15000,'Admin auto-refresh is scheduled');
 await admin.api.refreshAdminNotifications();check(fetches===1,'Overlapping admin refreshes are coalesced');
 resolveFetch({ok:true,json:async()=>({ok:true,unread:2,items:[{title:'<img onerror=bad()>',body:'<script>bad()</script>',open_url:'/sub/notifications.php?open=4',is_read:false},{title:'Bad URL',body:'x',open_url:'https://outside.test/',is_read:false}]})});
@@ -86,6 +87,13 @@ check(list.children[0].children[1].children[1].textContent==='<script>bad()</scr
 admin.api.renderAdminNotifications({ok:true,unread:0,items:[]});check(button.children.length===0&&list.children[0].textContent==='No notifications yet.','Empty state removes stale unread badge and rows');
 doc.hidden=true;await intervals[0].f();check(fetches===1,'Hidden admin pages suspend polling');
 listeners.get('pagehide')();check(cleared.includes(1)&&!listeners.has('visibilitychange'),'Admin cleans up its timer and visibility handler');
+let reportFetches=0,reportTimers=0,reportListeners=0;
+const reportAdmin=vm.createContext({URL,notificationButton:button,notificationDropdown:dropdown,
+  document:{...doc,hidden:false,body:{dataset:{specialistUsageReadOnly:'true'}},addEventListener:()=>reportListeners++},
+  window:{...win,setInterval:()=>reportTimers++,addEventListener:()=>reportListeners++},fetch:async()=>{reportFetches++;return {ok:false};}});
+vm.runInContext(adminPolling+';globalThis.refresh=refreshAdminNotifications;',reportAdmin);
+await reportAdmin.refresh();
+check(reportFetches===0&&reportTimers===0&&reportListeners===0,'Read-only usage pages never invoke or schedule the maintenance-capable notification endpoint');
 const cognitive=read('chat-cognitive-presentation-v510.js');
 let handoffs=0;
 const owner=vm.createContext({AbortController,document:{hidden:false},window:{STONEFELLOW_NOTIFICATION_CENTER:{pollProfileAttention:()=>handoffs++}}});

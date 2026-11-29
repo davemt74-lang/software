@@ -346,11 +346,19 @@ require_once __DIR__.'/phone-workspace-ui-v1.php';
 require_once __DIR__.'/phone-recording-pipeline-v1.php';
 require_once __DIR__.'/profile-phone-v1.php';
 
+// Usage reports read persisted accounting state. A server-owned entry point may
+// suppress request maintenance without suppressing any authentication or access
+// gate. Request parameters never select this mode.
+$specialistUsageReadOnly = defined('VP3_SPECIALIST_USAGE_READ_ONLY')
+    && VP3_SPECIALIST_USAGE_READ_ONLY === true;
+if (!$specialistUsageReadOnly) {
 subscription_lifecycle_boot();
 artist_workspace_v104_boot_contextual_roles();
+}
 subscription_request_gate();
 permission_v105_enforce_request_gates();
 artist_admin_routing_v185_apply();
+if (!$specialistUsageReadOnly) {
 agent_runtime_v125_boot();
 if (!request_performance_media_read()) {
 agent_runtime_v126_housekeeping_maybe();
@@ -360,5 +368,6 @@ vp3_agent_referral_request_boot();
 agent_cognitive_loop_v310_boot();
 agent_task_outcome_v314_boot();
 agent_radar_outcome_v315_boot();
+}
 }
 if (!headers_sent()) header('Server-Timing: bootstrap;dur='.number_format((microtime(true)-$GLOBALS['STONEFELLOW_BOOTSTRAP_STARTED'])*1000, 2, '.', ''));
