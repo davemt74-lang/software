@@ -12,6 +12,8 @@ function vp3_coordination_source_registry_v1(): array
 {
     static $registry = null;
     return $registry ??= [
+        'annotation'=>['specialist'=>'annotation','sweep'=>'always','native_ref'=>'(?:(?:browser|email):[a-f0-9]{32}|note:[1-9][0-9]{0,18})',
+            'read'=>static function(PDO $pdo,array $scope,array $binding,?array $refs):array{require_once __DIR__.'/agent-annotation-workspace-v1.php';return vp3_coordination_annotation_sources_v1($pdo,$scope,$refs);}],
         'gmail'=>[
             'specialist'=>'gmail',
             'sweep'=>'always',

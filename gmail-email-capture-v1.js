@@ -68,7 +68,8 @@
     const controls=node('div','','vp3-email-capture-actions'),formHost=node('section'),completed=node('section','','vp3-email-capture-completed');
     const history=node('section','','vp3-email-capture-history');history.hidden=true;
     const back=button('Back to email',()=>{dialog.close();root.scrollIntoView({block:'nearest'});});
-    dialog.append(heading,origin,back,selected,image,notice,controls,history,output,completed,formHost);root.append(dialog);
+    const annotationSettings=node('a','Annotation settings');const settingsUrl=new URL(location.href);settingsUrl.searchParams.set('specialist','annotation');settingsUrl.searchParams.delete('annotation_history');annotationSettings.href=settingsUrl.href;annotationSettings.target='_blank';annotationSettings.rel='noopener noreferrer';
+    dialog.append(heading,origin,annotationSettings,back,selected,image,notice,controls,history,output,completed,formHost);root.append(dialog);
     let lastFocus=null;
     const say=text=>{if(current()){status.textContent=text;notice.textContent=text;}};
     const snapshot=()=>({generation,text:selection,photo});
@@ -148,7 +149,8 @@
       {id:'research',label:'Research product in Chat',run:()=>showForm('research')},
       {id:'amazon',label:'Search Amazon',run:()=>showForm('amazon')},
     ];
-    const available=id=>!(id==='text'&&!selection.trim()||id==='photo'&&!photo||id==='snap'&&!region);
+    const annotationPolicy=()=>window.VP3SpecialistManagement?.snapshot?.()?.state?.specialists?.find(s=>s.id==='annotation');
+    const available=id=>!(['text','photo'].includes(id)&&annotationPolicy()?.allowed===false||id==='text'&&!selection.trim()||id==='photo'&&!photo||id==='snap'&&!region);
     const disabled=id=>busy||!available(id);
     const actionViewId=uuid();
     function suggestedActions() {
@@ -324,7 +326,7 @@
       }else if(value.state==='failed'){
         say(value.reason==='not_dispatched'?'Analysis did not start. Check your Agent’s model settings or AI allowance.':'This attempt stopped. Check AI usage before starting another analysis.');
         if(typeof value.received_text==='string'&&value.received_text){const details=node('details');details.append(node('summary','Received analysis'),node('pre',value.received_text));output.append(details);}
-      }else say('Email specialist is analyzing the selected area…');
+      }else say('Annotation is analyzing the selected email area…');
     }
     async function checkAttempt(attempt,s,captureId=null) {
       if(!matches(s)||analysisRequest!==attempt)return;
@@ -338,7 +340,8 @@
     }
     async function analyze(mode) {
       if(busy||!current()||mode==='text'&&!selection.trim()||mode==='photo'&&!photo)return;
-      const attempt=analysisRequest=uuid(),s=snapshot();busy=true;refreshControls();output.replaceChildren();formHost.replaceChildren();say('Email specialist is analyzing the selected area…');
+      if(annotationPolicy()?.allowed===false){say('Enable Annotation in Chat → Specialists to analyze this selection. Saved results and manual actions remain available.');return;}
+      const attempt=analysisRequest=uuid(),s=snapshot();busy=true;refreshControls();output.replaceChildren();formHost.replaceChildren();say((annotationPolicy()?.display_name||'Annotation')+' is analyzing the selected email area…');
       try {
         const data=await request('analyze',{request_id:attempt,mode,text:selection,image:mode==='photo'?photo:'',timezone:timezone()},140000);
         if(!matches(s)||analysisRequest!==attempt)return;showAnalysis(data.capture);

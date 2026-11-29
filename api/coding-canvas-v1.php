@@ -46,11 +46,14 @@ try {
     if (($revision !== null || in_array($action, ['repair', 'test', 'apply', 'save_state', 'save_source','save_checks','begin_check','finish_check','check_repair', 'email_data','command_data','publish','save_library_image'], true))
         && (!is_int($revision) || $revision < 1)) throw new InvalidArgumentException('Choose an exact Canvas revision.');
 
-    if(in_array($action,['image_permissions','save_image_permissions','image_generate','image_edit','image_status','image_advance','image_list','image_pixels','image_reuse_catalog','image_reuse_save','image_reuse_pixels'],true)){
+    if(in_array($action,['image_permissions','save_image_permissions','image_generate','image_edit','image_status','image_advance','image_list','image_pixels','image_reuse_catalog','image_reuse_save','image_reuse_pixels','image_selections','image_selection_save','image_selection_pixels'],true)){
         require_once dirname(__DIR__).'/includes/coding-canvas-images-v1.php';
         if(!is_string($canvasId)||!is_int($revision)||$revision<1)throw new InvalidArgumentException('Choose a saved app version.',422);
         $specific=match($action){
             'image_permissions'=>[], 'save_image_permissions'=>['expected_permission','settings'],
+            'image_selections'=>['expected_permission'],
+            'image_selection_save'=>['expected_permission','expected_selection','request_id','area','operation','generation_id','automatic'],
+            'image_selection_pixels'=>['expected_permission','expected_selection','area'],
             'image_generate','image_edit'=>['expected_permission','request_id','options'],
             'image_list','image_reuse_catalog'=>['expected_permission','before'],
             'image_reuse_save'=>['expected_permission','expected_collection','selected'],default=>['expected_permission','generation_id'],
@@ -64,7 +67,17 @@ try {
             $result=['image_generation'=>vp3_coding_canvas_images_settings_save_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,(array)$input->settings)];
         }else{
             if(!is_string($input->expected_permission??null))throw new InvalidArgumentException('Reopen the app image permissions.',422);
-            if(in_array($action,['image_reuse_catalog','image_reuse_save','image_reuse_pixels'],true)){
+            if(in_array($action,['image_selections','image_selection_save','image_selection_pixels'],true)){
+                if($action==='image_selections')$result=['image_selections'=>vp3_coding_canvas_image_selections_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission)];
+                else{
+                    if(!is_string($input->expected_selection??null)||!is_string($input->area??null))throw new InvalidArgumentException('Review this app’s current image areas.',422);
+                    if($action==='image_selection_pixels')$result=['image_pixels'=>vp3_coding_canvas_image_selection_pixels_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,$input->expected_selection,$input->area)];
+                    else{
+                        if(!is_string($input->request_id??null)||!is_string($input->operation??null)||!property_exists($input,'generation_id')||($input->generation_id!==null&&!is_string($input->generation_id))||property_exists($input,'automatic')&&!($input->automatic instanceof stdClass))throw new InvalidArgumentException('Choose an exact saved image selection.',422);
+                        $result=['image_selections'=>vp3_coding_canvas_image_selection_save_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,$input->expected_selection,$input->request_id,$input->area,$input->operation,$input->generation_id,$input->automatic??null)];
+                    }
+                }
+            }elseif(in_array($action,['image_reuse_catalog','image_reuse_save','image_reuse_pixels'],true)){
                 if($action==='image_reuse_save'){
                     if(!is_string($input->expected_collection??null)||!is_array($input->selected??null))throw new InvalidArgumentException('Review the earlier images before saving.',422);
                     $result=['image_reuse'=>vp3_coding_canvas_image_reuse_save_v1($pdo,$user,$aid,$cid,$canvasId,$revision,$input->expected_permission,$input->expected_collection,$input->selected)];

@@ -63,8 +63,10 @@ function vp3_specialist_runtime_protocol_v1(array $control): ?string
     if ($surface !== 'tool_json') return null;
     return match ($control['protocol'] ?? '') {
         'vp3.gmail-inbox-initial-summary.v1', 'vp3.gmail-reply-draft.v1', 'vp3.email-draft.v1',
-        'vp3.gmail-thread-analysis.v1', 'vp3.gmail-document-review.v1', 'vp3.gmail-email-capture.v1',
+        'vp3.gmail-thread-analysis.v1', 'vp3.gmail-document-review.v1',
         'vp3.email-preference-suggestion.v1' => 'gmail',
+        'vp3.gmail-email-capture.v1', 'vp3.browser-page-capture.v1', 'vp3.browser-page-reading.v1',
+        'vp3.browser-page-auto-reading.v1' => 'annotation',
         'vp3.profile-owner-reply-draft.v1' => 'profile',
         'vp3.artist-research.v1', 'vp3.topic-research.v1', 'vp3.transcript-research-plan.v1' => 'research',
         'vp3.image-brainstorm.v1' => 'image-generator',

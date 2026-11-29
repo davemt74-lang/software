@@ -8,7 +8,7 @@
   let roster = null;
   const aliases = {email:'gmail','gmail-inbox-review':'gmail',image:'image-generator',images:'image-generator',
     image_generation:'image-generator',missions:'mission','agent-eyes':'eyes',transcriptions:'transcripts',
-    transcript:'transcripts','canvas-apps':'canvas','agent-development':'development',brainstorming:'brainstorm'};
+    transcript:'transcripts',annotations:'annotation','canvas-apps':'canvas','agent-development':'development',brainstorming:'brainstorm'};
   const specialistId = key => { const id = String(key).split(':',1)[0]; return aliases[id] || id; };
   const allowed = entry => !managed || specialistId(entry.type || entry.key) === 'ob1'
     || roster?.get(specialistId(entry.type || entry.key))?.rail_visible === true;
@@ -20,6 +20,7 @@
   const presenceStates = new Set([...assignmentStates,'thinking','working','waiting_specialist','waiting_owner','waiting_reply',
     'ready_to_report','checked','idle','blocked','unavailable','armed','awaiting_consent']);
   const icons = {
+    annotation:'M4 4h16v16H4z M7 15l8-8 2 2-8 8H7z',
     'image-generator':'M4 4h16v16H4z M4 16l5-5 4 4 2-2 5 5 M15 8h.01',
     'email':'M3 6h18v12H3z M3 7l9 6 9-6',
     'gmail':'M3 6h18v12H3z M3 7l9 6 9-6',

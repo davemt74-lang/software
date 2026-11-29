@@ -286,9 +286,9 @@ function agent_connections_disconnect_v1(int $ownerId, int $connectionId, string
     });
 }
 
-function agent_connections_require_grant_v1(PDO $pdo, int $ownerId, int $connectionId, string $capability, ?string $expectedKey = null): array
+function agent_connections_require_grant_v1(PDO $pdo, int $ownerId, int $connectionId, string $capability, ?string $expectedKey = null, bool $lock = true): array
 {
-    $row = agent_connections_find_v1($pdo, $ownerId, $connectionId, true);
+    $row = agent_connections_find_v1($pdo, $ownerId, $connectionId, $lock);
     if (!$row || $row['provider'] !== 'gmail') throw new AgentConnectionExceptionV1('Connection not found.', 404);
     if ($expectedKey !== null && !hash_equals($row['authorization_key'], $expectedKey)) {
         throw new AgentConnectionExceptionV1('The approved connection has changed.', 409);

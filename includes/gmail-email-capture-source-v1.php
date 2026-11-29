@@ -44,11 +44,11 @@ function gmail_email_capture_source_open_v1(array $user,string $token): array
 }
 
 /** Recheck native authority without fetching a message or renewing a stored permission. */
-function gmail_email_capture_current_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,Closure $current): void
+function gmail_email_capture_current_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,Closure $current,bool $lockGrant=true): void
 {
     if ($current()===false) throw new DomainException('Private email access changed.',403);
     agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
-    $c=agent_connections_require_grant_v1($pdo,(int)$user['id'],$source['connection'],'read',$source['grant']);
+    $c=agent_connections_require_grant_v1($pdo,(int)$user['id'],$source['connection'],'read',$source['grant'],$lockGrant);
     if ($c['client_fingerprint']!==$source['fingerprint']||$c['account_email']!==$source['account']||!agent_connection_gmail_ready_v1()) {
         throw new DomainException('The connected Gmail account changed. Reopen the email.',409);
     }

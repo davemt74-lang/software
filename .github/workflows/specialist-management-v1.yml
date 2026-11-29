@@ -35,6 +35,11 @@ jobs:
         run: |
           for file in includes/agent-specialist-*.php api/specialist-management-v1.php api/specialist-usage-v1.php api/specialist-pricing-v1.php admin/specialists.php admin/packages.php admin/ai-data-usage-v236.php admin/_header.php admin/_footer.php includes/notifications.php includes/bootstrap.php includes/chat-engine.php; do php -l "$file"; done
           for file in chat-specialist-management-v1.js chat-specialist-rail-v1.js chat-settings-v237.js specialist-usage-v1.js specialist-pricing-v1.js admin/admin.js; do node --check "$file"; done
+          php -l includes/agent-annotation-runtime-v1.php
+          php -l includes/agent-annotation-workspace-v1.php
+          php tests/annotation-specialist-native-v1.php
+          php tests/annotation-workspace-v1.php
+          php tests/annotation-pricing-v1.php
           php tests/agent-specialist-management-v1.php
           php tests/agent-specialist-package-v1.php
           php tests/agent-brain-soul-v1.php
@@ -96,6 +101,9 @@ jobs:
         run: |
           php tests/agent-specialist-management-mysql-v1.php
           php tests/specialist-permissions-current-mysql-v1.php
+          node tests/annotation-http-v1.mjs
+          php tests/annotation-gmail-native-v1.php
+          php tests/annotation-workspace-v1.php
           php tests/agent-specialist-gmail-v1.php
           php tests/agent-specialist-email-canvas-v1.php
           php tests/agent-specialist-initiative-recovery-v1.php
@@ -141,10 +149,12 @@ jobs:
           bash tools/install-ci-chromium.sh
       - name: Actual settings and desktop/mobile rail journeys
         env:
+          VP3_ANNOTATION_SCREENSHOT_DIR: artifacts/annotation-specialist
           VP3_SM1_SCREENSHOT_DIR: artifacts/specialist-management
           VP3_SM2_SCREENSHOT_DIR: artifacts/specialist-usage
           VP3_SM2B_SCREENSHOT_DIR: artifacts/specialist-pricing
         run: |
+          node tests/annotation-workspace-browser.mjs
           node tests/specialist-management-browser-v1.mjs
           node tests/specialist-management-http-browser-v1.mjs
           node tests/specialist-usage-browser-v1.mjs
@@ -158,6 +168,7 @@ jobs:
         with:
           name: specialist-management-browser
           path: |
+            artifacts/annotation-specialist/
             artifacts/specialist-management/
             artifacts/specialist-usage/
             artifacts/specialist-pricing/

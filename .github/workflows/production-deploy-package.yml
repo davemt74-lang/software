@@ -56,7 +56,9 @@ jobs:
             "capture_routing_section": "R4",
             "browser_agent_orb": "selected-page-actions-v1",
             "browser_page_reading": "quoted-source-suggestions-v1",
-            "browser_extension_version": "22.24.0",
+            "browser_extension_version": "22.25.0",
+            "annotation_specialist": "package-managed-v1",
+            "annotation_workspace": "saved-source-review-v1",
             "browser_page_auto_reading": "vp3.browser-page-auto-reading.v1",
             "project_knowledge_section": "R11",
             "minimum_mission_schema": 79,
@@ -79,6 +81,7 @@ jobs:
             "canvas_image_automation": "owner-trigger-grants-v1",
             "canvas_image_reference_editing": "approved-private-sources-v1",
             "canvas_image_gallery": "reviewed-version-reuse-v1",
+            "canvas_image_selections": "versioned-named-areas-v1",
             "canvas_image_generation_upgrade_note": "docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt",
             "notification_reliability": "semantic-wake-v1",
             "agent_phone_shell": "account-context-v1",
@@ -435,6 +438,9 @@ jobs:
           test -f _deploy/browser-companion/on-page-actions-v1.css
           test -f _deploy/browser-companion/page-reading-v1.js
           test -f _deploy/includes/browser-page-reading-v1.php
+          test -f _deploy/includes/agent-annotation-runtime-v1.php
+          test -f _deploy/includes/agent-annotation-workspace-v1.php
+          test -f _deploy/docs/ANNOTATION-SPECIALIST-DEPLOY.txt
           test -f _deploy/includes/browser-page-auto-v1.php
           test -f _deploy/includes/browser-page-auto-schema-v1.php
           test -f _deploy/browser-companion/automatic-reading-worker-v1.js
@@ -745,6 +751,9 @@ jobs:
           test -s _deploy/includes/coding-canvas-image-reuse-v1.php
           test -s _deploy/coding-canvas-image-gallery-v1.js
           test -s _deploy/coding-canvas-image-gallery-v1.css
+          test -s _deploy/coding-canvas-image-selections-v1.js
+          test -s _deploy/includes/coding-canvas-image-areas-v1.php
+          test -s _deploy/includes/coding-canvas-image-selections-v1.php
           test -s _deploy/includes/coding-canvas-images-schema-v1.php
           test -s _deploy/docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt
           test -f _deploy/chat-coding-canvas-v1.js

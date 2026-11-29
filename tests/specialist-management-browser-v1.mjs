@@ -32,6 +32,7 @@ let state={contract:'vp3.specialist-management.v1',ready:true,version:1,revision
     ...[['tasks','Tasks & Lists'],['planning','Planning & Scheduling'],['research','Research'],['brainstorm','Brainstorm'],['curiosity','Curiosity']].map(([id,label])=>({id,label,kind:'basic',display_name:'',enabled:true,available:true,active:true,rail_visible:true,activity_mode:'on_request',reason:null,soul_role:id,uses_slot:false})),
     {id:'profile',label:'Profile',kind:'basic',display_name:'',enabled:false,available:true,active:false,rail_visible:false,activity_mode:'on_request',reason:'user_disabled',soul_role:'profile',uses_slot:false},
     {id:'gmail',label:'Gmail',kind:'extra',display_name:'',enabled:true,available:true,active:true,rail_visible:true,activity_mode:'proactive',reason:null,soul_role:'email',uses_slot:true},
+    {id:'annotation',label:'Annotation',kind:'extra',display_name:'',enabled:false,available:true,active:false,rail_visible:false,activity_mode:'on_request',reason:'user_disabled',soul_role:'annotation',uses_slot:true},
     {id:'coding',label:'Coding',kind:'extra',display_name:'',enabled:false,available:true,active:false,rail_visible:false,activity_mode:'on_request',reason:'user_disabled',soul_role:'coding',uses_slot:true},
     {id:'image-generator',label:'Agent Images',kind:'extra',display_name:'',enabled:false,available:false,active:false,rail_visible:false,activity_mode:'on_request',reason:'package_required',soul_role:'image-generator',uses_slot:true}
   ]};
@@ -105,6 +106,13 @@ try{
     assert.equal(await page.locator('[name="presence_mode"]').inputValue(),'offline');
     await page.getByRole('tab',{name:'Specialists',exact:true}).click();
     await page.getByRole('button',{name:'All specialists',exact:false}).click();
+  });
+  await check('Annotation history opens separately and preserves settings and private Soul drafts',async()=>{
+    await page.locator('[data-specialist-id="annotation"] .sm1-row-open').click();
+    await page.locator('[data-sm1-name]').fill('Page Scout draft');await page.locator('[data-sm1-soul-text]').fill('Keep my unsaved Annotation preferences.');
+    const link=page.getByRole('link',{name:'Open saved annotations in a new tab'});const u=new URL(await link.getAttribute('href'));assert.equal(u.searchParams.get('annotation_history'),'1');assert.equal(u.searchParams.has('specialist'),false);assert.equal(await link.getAttribute('target'),'_blank');
+    assert.equal(await page.locator('[data-sm1-name]').inputValue(),'Page Scout draft');assert.equal(await page.locator('[data-sm1-soul-text]').inputValue(),'Keep my unsaved Annotation preferences.');
+    await page.locator('[data-sm1-name]').fill('');await page.locator('[data-sm1-soul-text]').fill(soulFor('annotation').content);await page.getByRole('button',{name:'All specialists',exact:false}).click();
   });
   await check('Operational toggles preserve native actions and reject disabled aliases',async()=>{
     await page.evaluate(()=>VP3ChatSpecialists.update('email',{label:'Gmail',presence:true,state:'waiting_reply',status:'Awaiting your reply',onView:()=>{window.views++;return true;}}));

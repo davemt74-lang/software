@@ -2597,6 +2597,14 @@ refreshState().then(async()=>{await loadRuntimeControlV2280(true).catch(()=>{});
 // The on-page launcher uses this existing protected Agent workspace, not a second Chat.
 window.VP3PageAgentBridgeV1={
  hasDraft:()=>!!ui.agentMessageInput.value.trim(),
+ async openAnnotationSettings(){
+   if(!state?.connected)throw Error('Connect VP3 before opening specialist settings.');
+   const target=new URL(state.base_url.replace(/\/+$/,'')+'/chat.php');
+   if(!['http:','https:'].includes(target.protocol)||target.username||target.password)throw Error('Reconnect your VP3 account.');
+   target.searchParams.set('agent',agentWorkspaceAgentId>0?String(agentWorkspaceAgentId):'system');
+   if(agentConversationId>0)target.searchParams.set('conversation_id',String(agentConversationId));
+   target.searchParams.set('specialist','annotation');await chrome.tabs.create({url:target.href});
+ },
  scope:()=>({connected:!!state?.connected,agent_id:agentWorkspaceAgentId,conversation_id:agentConversationId,base_url:state?.base_url||'',busy:agentBusy}),
  async open(){setView('agent');document.body.classList.add('orb-compact-v1');await refreshAgentWorkspaceV2160();},
  async adoptScope(agentId,chatId,created=false){

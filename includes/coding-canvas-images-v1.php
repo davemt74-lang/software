@@ -7,6 +7,7 @@ require_once __DIR__.'/agent-image-generation-v1.php';
 require_once __DIR__.'/agent-image-reference-v1.php';
 require_once __DIR__.'/coding-canvas-image-references-v1.php';
 require_once __DIR__.'/coding-canvas-image-reuse-v1.php';
+require_once __DIR__.'/coding-canvas-image-selections-v1.php';
 
 const VP3_CODING_CANVAS_IMAGES_V1='canvas-images-v1-20261128';
 const VP3_CODING_CANVAS_IMAGES_LIMIT_V1=20;

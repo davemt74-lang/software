@@ -253,6 +253,7 @@
     const type = el('p',item.label + ' · ' + (item.kind !== 'extra' ? 'Included' : 'Extra specialist'),'sm1-type'); type.dataset.sm1Type = '';
     const modeStatus = el('p',enabledCopy(item),'sm1-detail-status'); modeStatus.dataset.sm1ModeStatus = '';
     detail.append(heading,type,modeStatus);
+    if(item.id==='annotation'){const history=document.createElement('a');history.textContent='Open saved annotations in a new tab';const target=new URL(location.href);target.searchParams.delete('specialist');target.searchParams.set('annotation_history','1');history.href=target.href;history.target='_blank';history.rel='noopener noreferrer';detail.append(history);}
     usageView?.mountDetail(detail,item.id);
     const form = el('form','','sm1-preferences'); form.dataset.sm1Form = '';
     const nameLabel = el('label','Specialist name','sm1-field');
@@ -450,6 +451,8 @@
   }
   window.addEventListener('vp3:participant-selection-changed',contextChanged);
   window.addEventListener('vp3:participant-task-context',event => {participantActor = Number(event.detail?.participant_id) || 0; contextChanged();});
+  const requestedSpecialist=new URLSearchParams(location.search).get('specialist');
+  if(requestedSpecialist==='annotation')setTimeout(()=>openSpecialist('annotation'),0);
   window.VP3SpecialistManagement = Object.freeze({open:openSpecialist,refresh,
     snapshot:() => state && ownerContext() ? {state,ownerBinding:cfg.ownerBinding} : null,isBusy:() => busy});
   install();
