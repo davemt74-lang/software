@@ -2,8 +2,17 @@
 function vp3ReadVisiblePageV1() {
   const excluded='script,style,noscript,template,iframe,object,embed,input,textarea,select,option,button,nav,header,footer,aside,[contenteditable],[hidden],[aria-hidden="true"],[inert],#vp3-on-page-agent';
   const visible=element=>{
-    if(!element||element.closest(excluded)||!element.getClientRects().length)return false;
-    for(let p=element;p;p=p.parentElement){const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'||Number(s.opacity)===0)return false;}
+    if(!element||element.closest(excluded)||![...element.getClientRects()].some(r=>r.width>0&&r.height>0))return false;
+    if(element.checkVisibility&&!element.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+    let bounds=element.getBoundingClientRect(),left=bounds.left,right=bounds.right,top=bounds.top,bottom=bounds.bottom;
+    for(let p=element;p;p=p.parentElement){
+      const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'||s.contentVisibility==='hidden'||Number(s.opacity)===0||/opacity\(\s*0(?:%|\.0*)?\s*\)/.test(s.filter))return false;
+      if(p!==element){const box=p.getBoundingClientRect();
+        if(['hidden','clip'].includes(s.overflowX)){left=Math.max(left,box.left+p.clientLeft);right=Math.min(right,box.left+p.clientLeft+p.clientWidth);}
+        if(['hidden','clip'].includes(s.overflowY)){top=Math.max(top,box.top+p.clientTop);bottom=Math.min(bottom,box.top+p.clientTop+p.clientHeight);}
+        if(right<=left||bottom<=top)return false;
+      }
+    }
     return true;
   };
   let root=document.body;

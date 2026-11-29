@@ -3,7 +3,10 @@
 “Read this page” produces a saved summary, quoted key points and useful next
 actions in the existing protected Browser Companion Agent panel. It reads the
 page when requested, including when a text highlight already exists. The
-selection and photo workflows retain their previous behavior.
+selection and photo workflows retain their previous behavior. The page action
+opens a captured-text preview; the owner starts paid analysis using Read page in
+Chrome's protected panel. A webpage can modify its own public controls, so a page
+launcher click alone never authorizes paid analysis.
 
 The text capture includes up to 6,000 characters of rendered main/article
 content, or rendered body content when no suitable main/article exists. Form

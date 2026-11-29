@@ -517,8 +517,8 @@ After deploying v20.70, run `/upgrade.php` once to install the Live Room, partic
 
 ## Read this page (22.23)
 
-Choose Read this page from the orb or the VP3 context menu. The protected panel
-shows a saved page summary, key points with source quotes, editable date proposals
+Choose Read this page from the orb or the VP3 context menu, review the capture
+and choose Read page in the protected panel. It shows a saved page summary, key points with source quotes, editable date proposals
 and useful Curiosity/Research questions. Ask a follow-up or keep the summary in
 Knowledge using the existing Chat and native save review. Text reading is bounded
 to 6,000 rendered main-content characters and excludes form fields, hidden text
