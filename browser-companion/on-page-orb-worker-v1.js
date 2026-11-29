@@ -51,9 +51,15 @@ async function vp3OrbOpenV1(action,tab,text='',opening=null,requireOrbGrant=fals
   if(!VP3_ORB_ACTIONS_V1.has(action))throw Error('Unknown page action.');
   // Open synchronously from the original toolbar/context-menu/content-script gesture.
   opening=opening||chrome.sidePanel.open({tabId:tab.id});
-  await opening;const connection=await connectionContext();const bound=await vp3OrbBoundCaptureV1(tab,text);let region=null;
+  await opening;const connection=await connectionContext();let bound,region=null;
+  if(action==='read_page'){
+    // A page read ignores any highlight and never collects form fields or hidden content.
+    const read=await chrome.scripting.executeScript({target:{tabId:tab.id},func:vp3ReadVisiblePageV1});
+    const value=read[0]?.result;
+    if(!value?.text?.trim())throw Error('This page has no readable text. Select text or capture an area instead.');
+    bound={document_id:read[0]?.documentId,capture:{available:true,source_url:tab.url,canonical_url:tab.url,title:Array.from(String(tab.title||'Webpage')).slice(0,190).join(''),selected_text:value.text,page_reading:{truncated:value.truncated===true},captured_at:new Date().toISOString()}};
+  }else bound=await vp3OrbBoundCaptureV1(tab,text);
   if(action!=='chat'&&action!=='region'&&!bound.capture.selected_text){const read=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{const root=document.querySelector('article,main,[role=main]')||document.body;const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let text='';while(walker.nextNode()&&text.length<6000){const node=walker.currentNode,p=node.parentElement;if(!p||p.closest('script,style,input,textarea,select,button,nav,header,footer,aside,[contenteditable],[aria-hidden=true]')||!p.getClientRects().length||getComputedStyle(p).visibility==='hidden')continue;text+=' '+node.textContent.trim();}return text.trim().slice(0,6000);}});if(read[0]?.documentId!==bound.document_id)throw Error('The page changed while reading.');bound.capture.selected_text=String(read[0]?.result||'').slice(0,6000);}
-  if(action==='read_page')action='explain';
   if(action==='region'){region=await vp3OrbRegionV1(tab,bound);if(!region)return {cancelled:true};bound.capture.selected_text='';action='explain';}
   if(!await connectionStillCurrent(connection))throw Error('The connected account changed.');
   const pending={action,capture:bound.capture,region,tab_id:tab.id,document_id:bound.document_id,connection_key:await crypto.subtle.digest('SHA-256',new TextEncoder().encode(connection.base_url+'|'+connection.token)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')),created_at:Date.now(),request_id:crypto.randomUUID().replaceAll('-','')};
