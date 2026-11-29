@@ -149,9 +149,34 @@ try{
     const button=document.createElement('button');button.id='chatNotificationButton';button.type='button';button.className='chat-icon-button';button.textContent='○';button.setAttribute('aria-label','Activity Center');menu.append(button);
     const actions=document.createElement('div');actions.className='chat-topbar-actions';
     const profile=document.createElement('div');profile.id='chatProfileMenu';actions.append(menu,profile);document.querySelector('.chat-topbar').append(actions);
+    // Retain the actual scheduled callback and count attempted reads; every
+    // timer and fetch still delegates to its native implementation unchanged.
+    const nativeInterval=window.setInterval,nativeFetch=window.fetch;
+    const lifecycle=window.__vp3AttentionLifecycle={tick:null,reads:0,navigations:0,aborted:false};
+    window.setInterval=function(callback,delay,...args){
+      if(delay===5000)lifecycle.tick=()=>callback(...args);
+      return nativeInterval.call(this,callback,delay,...args);
+    };
+    window.fetch=function(input,...args){
+      const url=new URL(input instanceof Request?input.url:input,location.href);
+      if(url.pathname==='/api/_fixture-notifications.php'&&url.searchParams.get('action')==='attention')lifecycle.reads++;
+      return nativeFetch.call(this,input,...args);
+    };
+    const navigate=event=>{
+      if(event.destination?.sameDocument!==false)return;
+      lifecycle.navigations++;lifecycle.aborted=false;
+      lifecycle.hasSignal=typeof event.signal?.addEventListener==='function';
+      event.signal?.addEventListener('abort',()=>{lifecycle.aborted=true;},{once:true});
+    };
+    window.navigation?.addEventListener('navigate',navigate);
+    lifecycle.restoreInterval=()=>{window.setInterval=nativeInterval;};
+    lifecycle.restore=()=>{window.fetch=nativeFetch;window.navigation?.removeEventListener('navigate',navigate);};
   });
   for(const file of ['agent-top-of-mind-v1.css','chat-notifications-drawer-v240.css'])await page.addStyleTag({url:f.base+'/'+file});
-  for(const file of ['chat-notifications-drawer-v240.js','agent-top-of-mind-v1.js'])await page.addScriptTag({url:f.base+'/'+file});
+  await page.addScriptTag({url:f.base+'/chat-notifications-drawer-v240.js'});
+  await page.waitForFunction(()=>typeof window.__vp3AttentionLifecycle?.tick==='function');
+  await page.evaluate(()=>window.__vp3AttentionLifecycle.restoreInterval());
+  await page.addScriptTag({url:f.base+'/agent-top-of-mind-v1.js'});
 
   for(const [width,height,label] of [[1440,1000,'desktop'],[390,844,'phone390'],[320,700,'phone320']]){
     await page.setViewportSize({width,height});await card.evaluate(n=>n.scrollIntoView({block:'start'}));await geometry(page,card,label);
@@ -201,6 +226,54 @@ try{
   equal(refreshRequests[0],refreshRequests[1],'Recovery resends exact original UUID, current scope and selectors');
   equal(await count('music_performance_snapshots_v1'),snapshots+1,'Recovery does not duplicate the committed snapshot');
   await page.unroute('**'+performanceRoute);
+
+  // Hold a real outgoing document request before pagehide, then execute the
+  // registered interval callback deterministically. Stop must resume reads in
+  // this same document. No application response or assertion is replaced.
+  const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
+  let releaseDocument,documentHandled=null,heldNavigationError=null;
+  const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
+  const holdDocument=route=>{
+    documentHandled=(async()=>{await documentReleased;await route.continue();})().then(()=>null,error=>error);
+    return documentHandled.then(()=>{});
+  };
+  await page.route(heldDocument,holdDocument);
+  const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&heldDocument(new URL(request.url())));
+  const stoppedReload=page.reload().then(()=>({completed:true}),error=>({completed:false,message:diagnosticText(error.message)}));
+  try{
+    await requestedDocument;
+    await page.waitForFunction(()=>window.__vp3AttentionLifecycle?.navigations===1);
+    const held=await page.evaluate(async()=>{
+      const lifecycle=window.__vp3AttentionLifecycle,before=lifecycle.reads;
+      await lifecycle.tick();
+      return {hasSignal:lifecycle.hasSignal,hidden:document.hidden,reads:lifecycle.reads-before};
+    });
+    equal(held,{hasSignal:true,hidden:false,reads:0},'A real pending reload suspends the scheduled attention chain before pagehide');
+    const resumedRead=page.waitForResponse(response=>{
+      const url=new URL(response.url());
+      return url.pathname==='/api/_fixture-notifications.php'&&url.searchParams.get('action')==='attention'&&response.status()===200;
+    });
+    await page.evaluate(()=>window.stop());
+    await page.waitForFunction(()=>window.__vp3AttentionLifecycle?.aborted===true);
+    await resumedRead;
+    equal(await page.evaluate(()=>Boolean(window.__vp3AttentionLifecycle)&&!document.hidden),true,'Stopping the pending reload resumes actual attention reads in the surviving document');
+    recordDiagnostic('original-chat','navigation-regression',{pending:held,canceled:true});
+  }catch(error){
+    heldNavigationError=error;
+  }finally{
+    releaseDocument();
+    // Join the exact handler before removing it. If navigation never entered
+    // the route, there is no handler to wait for. Keep an earlier assertion as
+    // the primary failure if cleanup independently fails.
+    const cleanupErrors=[];
+    if(documentHandled){const error=await documentHandled;if(error)cleanupErrors.push(error);}
+    try{await page.unroute(heldDocument,holdDocument);}catch(error){cleanupErrors.push(error);}
+    for(const error of cleanupErrors)recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(error)});
+    heldNavigationError??=cleanupErrors[0]||null;
+  }
+  if(heldNavigationError)throw heldNavigationError;
+  await stoppedReload;
+  await page.evaluate(()=>window.__vp3AttentionLifecycle.restore());
   const reviewsBeforeHistory=requests.filter(x=>x.action==='review').length;
   await page.reload();await ready(page);await cardReady(page);
   equal(await page.locator('.vp3-performance-metrics strong').allTextContents(),['3','45 s','50%','3'],'History restores the exact original Chat snapshot, not a later transient refresh');

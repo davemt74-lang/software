@@ -58,7 +58,7 @@ assert.match(activityJs, /const operations = Array\.isArray\(brain\.operations\)
 assert.match(activityJs, /<strong>Operational Activity<\/strong>/, 'Agent Brain UI must render an explicit operational section');
 assert.match(activityJs, /brainSourceLabel\(item\.source_type\)/, 'operational rows must show their human-readable source');
 assert.match(activityJs, /const connectionScope = scope === 'connection_activations'/, 'Connection activations must use a dedicated Chat presentation scope');
-assert.match(activityJs, /async function presentAttention\(item, speak = true\)/, 'genuine actionable notifications must retain Chat presentation and optional speech');
+assert.match(activityJs, /async function presentAttention\(item, speak = true, generation = attentionGeneration\)/, 'genuine actionable notifications must retain Chat presentation and optional speech within their current page generation');
 
 // Agent Activity is an activity heartbeat only. Header/device/nav presentation
 // belongs to the canonical server-rendered Chat shell, not this runtime.
