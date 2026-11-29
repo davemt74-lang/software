@@ -112,11 +112,12 @@ jobs:
           VP3_TEST_MYSQL_USER: root
           VP3_TEST_MYSQL_PASS: browser-fixture-only
         run: |
-          php tests/browser-page-reading-v1.php
+          php tests/browser-page-auto-v1.php
           php tests/browser-page-capture-provider-v1.php
       - name: Actual HTTP controller and Chrome worker boundaries
         run: |
           node tests/browser-page-capture-api-v1.mjs
           node tests/browser-orb-worker-v1.mjs
+          node tests/browser-auto-worker-v1.mjs
       - name: Retained Gmail selected-area provider contracts
         run: php tests/gmail-email-capture-provider-v1.php

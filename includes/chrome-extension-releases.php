@@ -147,6 +147,11 @@ function chrome_extension_release_validate_zip(string $path): array
         if (!chrome_extension_release_version_valid($version)) {
             throw new RuntimeException('Chrome Extension manifest version is invalid.');
         }
+        if (version_compare($version, '22.24.0', '>=')) {
+            foreach (['automatic-reading-worker-v1.js','automatic-reading-observer-v1.js','automatic-reading-v1.js'] as $file) {
+                if ($zip->locateName($file) === false) throw new RuntimeException('Chrome Extension package is missing automatic reading file: '.$file);
+            }
+        }
         if (version_compare($version, '22.23.0', '>=') && $zip->locateName('page-reading-v1.js') === false) {
             throw new RuntimeException('Chrome Extension package is missing the page reading module.');
         }

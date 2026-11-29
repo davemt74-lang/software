@@ -1,6 +1,6 @@
 /* Optional site presence; no page reading, model call or server save at injection time. */
 const VP3_ORB_V1='vp3-on-page-orb-v1';
-const VP3_ORB_ACTIONS_V1=new Set(['chat','read_page','region','annotate','calendar','knowledge','curious','research','reminder','task','explain']);
+const VP3_ORB_ACTIONS_V1=new Set(['auto_review','auto_pause','chat','read_page','region','annotate','calendar','knowledge','curious','research','reminder','task','explain']);
 // This worker owns the pending key. Serialize its short storage mutations so
 // a cleanup based on an older read cannot remove a newer reviewed selection.
 let vp3OrbPendingTailV1=Promise.resolve();
@@ -25,7 +25,7 @@ async function vp3OrbRegisterV1(){
   matches=[...new Set(matches)];if(matches.length)await chrome.scripting.registerContentScripts([{id:VP3_ORB_V1,matches,js:['on-page-orb-v1.js'],runAt:'document_idle',allFrames:false,persistAcrossSessions:true,world:'ISOLATED'}]);
 }
 async function vp3OrbShowV1(tab){if(!tab?.id||!vp3OrbSiteV1(tab.url))throw Error('Open a normal webpage to show the Agent.');const state=await chrome.storage.session.get(['orb_once_v1']);await chrome.storage.session.set({orb_once_v1:{...(state.orb_once_v1||{}),[tab.id]:vp3OrbSiteV1(tab.url)}});await chrome.scripting.executeScript({target:{tabId:tab.id},files:['on-page-orb-v1.js']});return {shown:true};}
-async function vp3OrbConfigureV1(input){const p=await vp3OrbPrefsV1();if(input.site){const site=vp3OrbSiteV1(input.site);if(!site||site!==input.site||!await chrome.permissions.contains({origins:[vp3OrbMatchV1(site)]}))throw Error('Allow Chrome access to this website first.');p.sites=[...new Set([...p.sites,site])];p.hidden=p.hidden.filter(x=>x!==site);p.enabled=true;}
+async function vp3OrbConfigureV1(input){if(input.enabled===false||input.remove)await vp3AutoPauseV1(input.remove||null).catch(()=>{});const p=await vp3OrbPrefsV1();if(input.site){const site=vp3OrbSiteV1(input.site);if(!site||site!==input.site||!await chrome.permissions.contains({origins:[vp3OrbMatchV1(site)]}))throw Error('Allow Chrome access to this website first.');p.sites=[...new Set([...p.sites,site])];p.hidden=p.hidden.filter(x=>x!==site);p.enabled=true;}
   if(typeof input.enabled==='boolean')p.enabled=input.enabled;
   if(input.all===true){if(!await chrome.permissions.contains({origins:['https://*/*','http://*/*']}))throw Error('Allow website access in Chrome first.');p.all=true;p.enabled=true;}
   if(input.all===false)p.all=false;
@@ -50,6 +50,8 @@ async function vp3OrbRegionV1(tab,bound){
 async function vp3OrbOpenV1(action,tab,text='',opening=null,requireOrbGrant=false){
   if(!VP3_ORB_ACTIONS_V1.has(action))throw Error('Unknown page action.');
   // Open synchronously from the original toolbar/context-menu/content-script gesture.
+  if(action==='auto_pause')return vp3AutoPauseV1(vp3OrbSiteV1(tab.url));
+  if(action==='auto_review')return vp3AutoReviewV1(tab,opening);
   opening=opening||chrome.sidePanel.open({tabId:tab.id});
   await opening;const connection=await connectionContext();let bound,region=null;
   if(action==='read_page'){
@@ -76,12 +78,13 @@ async function vp3OrbOpenV1(action,tab,text='',opening=null,requireOrbGrant=fals
 }
 async function vp3OrbConsumeV1(){const s=await chrome.storage.session.get(['pending_orb_action_v1']);const p=s.pending_orb_action_v1;if(!p)return null;if(Date.now()-p.created_at>300000||Date.now()<p.created_at){await vp3OrbPendingClearV1(p);return null;}const tab=await chrome.tabs.get(p.tab_id).catch(()=>null);if(!tab||tab.url!==p.capture?.source_url){await vp3OrbPendingClearV1(p);return null;}const identity=await chrome.scripting.executeScript({target:{tabId:p.tab_id},func:()=>location.href}).catch(()=>[]);if(!p.document_id||identity[0]?.documentId!==p.document_id){await vp3OrbPendingClearV1(p);return null;}const c=await connectionContext();const key=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(c.base_url+'|'+c.token)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''));if(key!==p.connection_key){await vp3OrbPendingClearV1(p);return null;}return vp3OrbPendingMutationV1(async()=>{const current=(await chrome.storage.session.get(['pending_orb_action_v1'])).pending_orb_action_v1;return vp3OrbPendingSameV1(current,p)?p:null;});}
 async function vp3OrbMessageV1(message,sender,opening=null){const type=message?.type;
-  if(/^orb_(boot|action|hide|position)$/.test(type)&&sender?.tab&&vp3OrbSiteV1(sender.url)){
+  if(/^orb_(boot|action|hide|position|auto_dirty)$/.test(type)&&sender?.tab&&vp3OrbSiteV1(sender.url)){
     const tab=await vp3OrbCurrentV1(sender);
+    if(type==='orb_auto_dirty'){if(tab.active)vp3AutoChangedV1();return {scheduled:true};}
     if(type==='orb_boot')return {show:true,position:(await vp3OrbPrefsV1()).position};
     if(type==='orb_position'){const p=message.position;if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)||p.x<0||p.x>1||p.y<0||p.y>1)throw Error('Invalid orb position.');await chrome.storage.local.set({orb_position_v1:{x:p.x,y:p.y}});return {saved:true};}
     if(type==='orb_hide'){
-      const site=vp3OrbSiteV1(tab.url);if(message.scope==='site'){const p=await vp3OrbPrefsV1();delete p.position;p.hidden=[...new Set([...p.hidden,site])];await chrome.storage.local.set({orb_preferences_v1:p});}
+      const site=vp3OrbSiteV1(tab.url);await vp3AutoPauseV1(site).catch(()=>{});if(message.scope==='site'){const p=await vp3OrbPrefsV1();delete p.position;p.hidden=[...new Set([...p.hidden,site])];await chrome.storage.local.set({orb_preferences_v1:p});}
       const s=await chrome.storage.session.get(['orb_once_v1']);const once=s.orb_once_v1||{};delete once[tab.id];await chrome.storage.session.set({orb_once_v1:once});await chrome.tabs.sendMessage(tab.id,{type:'vp3_orb_control',action:'remove'},{frameId:0}).catch(()=>{});return {hidden:true};
     }
     return vp3OrbOpenV1(String(message.action||''),tab,String(message.text||'').slice(0,6000),opening,true);

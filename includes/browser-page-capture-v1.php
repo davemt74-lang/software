@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/gmail-email-capture-input-v1.php';
 require_once __DIR__.'/browser-page-reading-v1.php';
+require_once __DIR__.'/browser-page-auto-schema-v1.php';
 
 const BROWSER_PAGE_CAPTURE_V1='vp3.browser-page-capture.v1';
 function browser_page_hash_v1(mixed $v): string {return hash('sha256',json_encode($v,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));}
@@ -17,6 +18,7 @@ function browser_page_capture_install_v1(PDO $pdo): void {
     $indexes=$sqlite?'':',INDEX idx_browser_page_scope(owner_user_id,device_id,agent_id,conversation_id,created_epoch),INDEX idx_browser_page_rate(owner_user_id,created_epoch)';
     $pdo->exec("CREATE TABLE IF NOT EXISTS browser_page_captures_v1(id CHAR(32) PRIMARY KEY,owner_user_id BIGINT NOT NULL,device_id VARCHAR(64) NOT NULL,agent_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,request_key CHAR(32) NOT NULL,input_hash CHAR(64) NOT NULL,state VARCHAR(20) NOT NULL,source_enc MEDIUMTEXT NOT NULL,answer_enc MEDIUMTEXT NULL,result_enc MEDIUMTEXT NULL,effects_enc MEDIUMTEXT NULL,reason VARCHAR(40) NULL,lease_epoch BIGINT NOT NULL DEFAULT 0,created_epoch BIGINT NOT NULL,updated_epoch BIGINT NOT NULL$indexes)$tail");
     if($sqlite){$pdo->exec('CREATE INDEX IF NOT EXISTS idx_browser_page_scope ON browser_page_captures_v1(owner_user_id,device_id,agent_id,conversation_id,created_epoch)');$pdo->exec('CREATE INDEX IF NOT EXISTS idx_browser_page_rate ON browser_page_captures_v1(owner_user_id,created_epoch)');}
+    browser_page_auto_install_v1($pdo);
 }
 function browser_page_scope_v1(PDO $pdo,array $user,array $session,?array $agent,int $chat,Closure $current): array {
     if($current()===false||(int)($session['user_id']??0)!==(int)$user['id']
@@ -85,10 +87,12 @@ function browser_page_status_v1(PDO $pdo,array $user,array $session,?array $agen
         $row=browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
     }return browser_page_public_v1($row);
 }
-function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $agent,string $id,array $input,Closure $current,?callable $model=null): array {
+function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $agent,string $id,array $input,Closure $current,?callable $model=null,?BrowserPageAutomaticDispatchV1 $automatic=null): array {
     require_once __DIR__.'/agent-gmail-documents-v1.php';
     if($pdo->inTransaction())throw new LogicException('Analyze page selections outside transactions.');
     $row=browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);$source=json_decode(ai_decrypt_secret($row['source_enc']),true,32,JSON_THROW_ON_ERROR);
+    $binding=browser_page_auto_binding_v1($pdo,$id);
+    if(($binding!==null&&($automatic===null||!$automatic->matches($id)))||($automatic!==null&&$binding===null))throw new DomainException('Use the approved automatic reading route for this capture.',403);
     if($row['state']!=='prepared'){
         if($row['state']==='dispatching'&&(int)$row['lease_epoch']<time()){
             $pdo->prepare("UPDATE browser_page_captures_v1 SET state='failed',reason='interrupted' WHERE id=? AND state='dispatching' AND lease_epoch<?")->execute([$id,time()]);
@@ -98,21 +102,24 @@ function browser_page_analyze_v1(PDO $pdo,array $user,array $session,?array $age
     $capture=gmail_email_capture_input_v1(['mode'=>$source['mode'],'text'=>$source['text'],'image'=>$input['image']??'']);
     if(($capture['image']===''?'':hash('sha256',$capture['image']))!==$source['image_sha256'])throw new DomainException('The selected region changed. Capture it again.',409);
     $zone=browser_page_text_v1($input['timezone']??'UTC',80);try{new DateTimeZone($zone);}catch(Throwable){throw new DomainException('Choose a valid time zone.',422);}
-    $dispatched=false;$route=$model?null:agent_gmail_document_cloud_route_v1($pdo,$user,(int)$row['agent_id']);
-    $before=static function()use($pdo,$user,$session,$agent,$id,$current,$route,$model,&$dispatched):bool{
+    $dispatched=false;$route=$model?null:($automatic?$automatic->route():agent_gmail_document_cloud_route_v1($pdo,$user,(int)$row['agent_id']));
+    $before=static function()use($pdo,$user,$session,$agent,$id,$current,$route,$model,$automatic,&$dispatched):bool{
         if($dispatched)throw new DomainException('This analysis has already been dispatched.',409);
         browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
-        if(!$model)agent_gmail_document_cloud_route_v1($pdo,$user,vp3_agent_chat_agent_id_v380($agent),$route);
+        if(!$model){if($automatic)$automatic->route($route);else agent_gmail_document_cloud_route_v1($pdo,$user,vp3_agent_chat_agent_id_v380($agent),$route);}
+        $claim=static function()use($pdo,$id):void{
         $q=$pdo->prepare("UPDATE browser_page_captures_v1 SET state='dispatching',lease_epoch=?,updated_epoch=? WHERE id=? AND state='prepared'");$q->execute([time()+180,time(),$id]);
         if($q->rowCount()!==1)throw new DomainException('This analysis is already running. Check its saved status.',409);
+        };
+        if($automatic)$automatic->claim($claim);else $claim();
         return $dispatched=true;
     };
-    $reading=isset($source['page']);$protocol=$reading?BROWSER_PAGE_READING_V1:BROWSER_PAGE_CAPTURE_V1;
+    $reading=isset($source['page']);$protocol=$automatic?BROWSER_PAGE_AUTO_READING_V1:($reading?BROWSER_PAGE_READING_V1:BROWSER_PAGE_CAPTURE_V1);
     $prompt=json_encode(['owner_instruction'=>$reading?'Summarize this captured page and suggest useful questions, dates and product research, each supported by a literal quote. Perform no actions.':'Explain only this selected webpage text or photo. Offer dates and product phrases for owner review, perform no actions.','selected_text'=>$source['text'],'mode'=>$source['mode'],
         'capture_truncated'=>$source['page']['truncated']??false,
         'page'=>['title'=>$source['title'],'domain'=>parse_url($source['url'],PHP_URL_HOST)],'timezone'=>$zone,'current_date'=>(new DateTimeImmutable('now',new DateTimeZone($zone)))->format('Y-m-d')],JSON_THROW_ON_ERROR);
-    $control=['surface'=>'tool_json','protocol'=>$protocol,'browser_page_capture'=>true,'browser_capture_input'=>$capture,'before_browser_capture_dispatch'=>$before];
-    $service=['service'=>'conversation','stage'=>$protocol,'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'job_key'=>'browser-capture:'.$id,'background'=>false];
+    $control=['surface'=>'tool_json','protocol'=>$protocol,'browser_page_capture'=>true,'browser_page_automatic'=>$automatic!==null,'browser_capture_input'=>$capture,'before_browser_capture_dispatch'=>$before];
+    $service=['service'=>$automatic?'initiative':'conversation','stage'=>$protocol,'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'job_key'=>'browser-capture:'.$id,'background'=>$automatic!==null];
     try{
         $images=$source['mode']==='photo'?[$capture['image']]:[];
         if($model)$answer=$model($prompt,$service,$control,$images);
