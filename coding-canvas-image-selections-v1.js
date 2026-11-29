@@ -70,5 +70,11 @@
       start:() => {if (started || !context.hasAreas) return;started = true;void sync();timer = setInterval(() => void sync(),5000);},
       close:() => {closed = true;epoch++;clearInterval(timer);displayed.clear();document.removeEventListener('visibilitychange',visibility);}});
   }
-  window.VP3CanvasImageSelectionsV1 = Object.freeze({create});
+  function hasAreas(html) {
+    if (typeof html !== 'string' || html.length > 24000) return false;
+    // Parse inert markup only; this template is never attached or executed.
+    const template = document.createElement('template');template.innerHTML = html;
+    return !!template.content.querySelector('div[data-canvas-image-slot],section[data-canvas-image-slot]');
+  }
+  window.VP3CanvasImageSelectionsV1 = Object.freeze({create,hasAreas});
 })();

@@ -38,7 +38,7 @@ await context.route('https://choices.test/api',async route=>{
   }
   throw Error('Unexpected image request: '+input.action);
 });
-const artifact={html:'<h1>Image selection app</h1><p id="startup"></p><p id="result">Ready</p><button id="choose">Choose variation</button><button id="undo">Undo choice</button><button id="bad">Choose unfinished</button><button id="automatic">Run scene event</button><div data-canvas-image-slot="cover" data-canvas-image-label="Cover image"></div>',css:'button{min-height:44px;margin:4px}#result{overflow-wrap:anywhere;max-height:4rem;overflow:auto}',
+const artifact={html:'<h1>Image selection app</h1><p id="startup"></p><p id="result">Ready</p><button id="choose">Choose variation</button><button id="undo">Undo choice</button><button id="bad">Choose unfinished</button><button id="automatic">Run scene event</button><div DATA-CANVAS-IMAGE-SLOT="cover" DATA-CANVAS-IMAGE-LABEL="Cover image"></div>',css:'button{min-height:44px;margin:4px}#result{overflow-wrap:anywhere;max-height:4rem;overflow:auto}',
   js:`const show=p=>p.then(v=>CanvasUI.text('#result',JSON.stringify(v))).catch(e=>CanvasUI.text('#result',e.message));CanvasImages.select('cover','${a}').catch(e=>CanvasUI.text('#startup',e.message));CanvasUI.on('#choose','click',()=>show(CanvasImages.select('cover','${b}')));CanvasUI.on('#undo','click',()=>show(CanvasImages.undo('cover')));CanvasUI.on('#bad','click',()=>show(CanvasImages.select('cover','${bad}')));CanvasUI.on('#automatic','click',()=>show(CanvasImages.select('cover','${a}',{automatic:{trigger:'event',key:'scene:one'}})));`};
 async function mount(p,phone=false,mode='live',providedArtifact=artifact,expectFailure=false){
   await p.setViewportSize(phone?{width:390,height:844}:{width:1280,height:900});await p.goto('https://choices.test/');
@@ -47,7 +47,7 @@ async function mount(p,phone=false,mode='live',providedArtifact=artifact,expectF
   await p.evaluate(({artifact,phone,mode})=>{
     const runtime=VP3CanvasRuntimeV1,frame=document.createElement('iframe'),nonce=runtime.token();frame.sandbox='allow-scripts';let active=true;
     const request=async(action,fields,signal)=>{const response=await fetch('/api',{method:'POST',signal,body:JSON.stringify({action,...fields})});const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error),{status:response.status});return result;};
-    const bridge=VP3CanvasImagesHostV1.createBridge({context:{owner:1,agent:7,canvasId:'10000000-0000-4000-8000-000000000001',revision:1,sourceHash:'b'.repeat(64),permission:'a'.repeat(64),automaticTriggers:['event'],hasAreas:true},request,isCurrent:()=>active,
+    const bridge=VP3CanvasImagesHostV1.createBridge({context:{owner:1,agent:7,canvasId:'10000000-0000-4000-8000-000000000001',revision:1,sourceHash:'b'.repeat(64),permission:'a'.repeat(64),automaticTriggers:['event'],hasAreas:VP3CanvasImageSelectionsV1.hasAreas(artifact.html)},request,isCurrent:()=>active,
       reply:message=>frame.contentWindow?.postMessage({channel:runtime.channel,nonce,...message},'*'),report:()=>{}});
     const ctx={key:'owner:1:7:app:1',canvasId:'10000000-0000-4000-8000-000000000001',revision:1,permission:'a'.repeat(64),canGenerate:mode==='live',canEdit:false,canManage:!phone};
     const gallery=VP3CanvasImageGalleryV1.create({host:document.getElementById('gallery'),getContext:()=>active?ctx:null,getBridge:()=>active?bridge:null,request});gallery.bind(ctx);

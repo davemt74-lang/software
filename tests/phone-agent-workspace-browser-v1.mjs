@@ -224,7 +224,7 @@ await page.route('https://phone-agent.test/**',async route=>{
     if(canvasReadFailures>0){canvasReadFailures--;return route.abort('failed');}
     return ok({canvas:{id:canvasId,title:'A little creative break',active_revision:1},state:{revision:0,value:{}},command_grants:{app_data:{app_access:false}},email_source:false,
       image_generation:{enabled:true,can_generate:true,edit_enabled:true,revision_token:hash(900),automatic_triggers:[]},
-      revision:{id:1,commands:[],artifact:{html:'<section><h1>A little creative break</h1><p id="result">Ready to play</p><button id="spark">Try a spark</button><div data-canvas-image-slot="cover" data-canvas-image-label="Cover image"></div></section>',
+      revision:{id:1,commands:[],artifact:{html:'<section><h1>A little creative break</h1><p id="result">Ready to play</p><button id="spark">Try a spark</button><div DATA-CANVAS-IMAGE-SLOT="cover" DATA-CANVAS-IMAGE-LABEL="Cover image"></div></section>',
         css:'body{background:#eff7f3;color:#174e46}section{padding:28px;font:18px system-ui}button{font:inherit;padding:14px;border-radius:12px;border:0;background:#0a665b;color:white}',
         js:'CanvasUI.on("#spark","click",()=>CanvasUI.text("#result","A fresh idea is taking shape."));'}}});
   }

@@ -1765,7 +1765,7 @@
     if (imageMode === 'live') candidate.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner,agent,canvasId:candidate.canvasId,revision:candidate.revision,sourceHash:current.revision.source_hash,
         permission:current.image_generation.revision_token,automaticTriggers:current.image_generation.automatic_triggers,
-        editEnabled:current.image_generation.edit_enabled,referenceId:imageReference?.id,hasAreas:artifact.html.includes('data-canvas-image-slot')},
+        editEnabled:current.image_generation.edit_enabled,referenceId:imageReference?.id,hasAreas:window.VP3CanvasImageSelectionsV1?.hasAreas(artifact.html) === true},
       request:(action,fields,signal) => api(action,fields,candidate.scope,signal),isCurrent:() => validFrame(candidate),
       reply:message => candidate.element.contentWindow?.postMessage({channel,nonce,...message},'*'),report
     });
