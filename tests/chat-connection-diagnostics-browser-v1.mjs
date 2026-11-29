@@ -73,6 +73,13 @@ try{
     release?.();await panel.getByRole('button',{name:'Close',exact:true}).click();stage='ready';await page.locator('[data-chat-history-retry]').click();
     await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
     await open();assert.match(await connection.innerText(),/Chat connection: Ready/);assert.match(await connection.innerText(),/Latest history load: Loaded.*Conversation 42/);
+    await panel.getByRole('button',{name:'Close',exact:true}).click();stage='pending';
+    await page.evaluate(()=>{void STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(43);});
+    await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().history.conversationId===43);
+    assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().ready),false,'A conversation switch must not report the previous Chat as ready');
+    await open();assert.match(await connection.innerText(),/Voice and Canvas: Waiting for Chat/);release?.();
+    await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()===43&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
+    await open();assert.match(await connection.innerText(),/Chat connection: Ready/);
     assert.deepEqual(sends,[],'Diagnostics and retry must not create an AI turn');checks++;
    }
    await page.evaluate(()=>{window.STONEFELLOW_CHAT.userId=2;window.dispatchEvent(new Event('vp3:chat-connection-diagnostics-changed'));});

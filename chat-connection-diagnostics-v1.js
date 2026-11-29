@@ -64,7 +64,7 @@
   function snapshot(){
     if(!current()){clear();return null;}
     const runtime=window.STONEFELLOW_CHAT_CONTINUITY_V87;
-    const ready=runtime?.isReady?.()===true,restoring=runtime?.isRestoring?.()===true;
+    const restoring=runtime?.isRestoring?.()===true,ready=runtime?.isReady?.()===true&&!restoring;
     const shell=window.VP3AgentPhoneShellV1;
     const phone=shell?.ownerId===owner?shell.activityStatus?.()||null:null;
     return {build:'chat-connection-diagnostics-v1',state:!runtime?'runtime_missing':restoring?'loading':ready?'ready':'unavailable',
@@ -74,6 +74,7 @@
   window.addEventListener('stonefellow:chat-context-changing',()=>{
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}
   });
+  window.addEventListener('vp3:chat-context-ready',changed);
   window.addEventListener('vp3:participant-selection-changed',()=>{clear();changed();});
   window.addEventListener('vp3:participant-task-context',event=>{participant=Math.max(0,Number(event.detail?.participant_id)||0);clear();changed();});
   for(const event of ['stonefellow:session-expired','stonefellow:logout','pagehide'])window.addEventListener(event,()=>{disposed=true;clear();changed();});
