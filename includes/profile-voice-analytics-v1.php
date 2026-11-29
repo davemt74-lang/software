@@ -29,7 +29,7 @@ function vp3_profile_voice_analytics_empty_v1(string $reason='storage_unconfigur
         'clock'=>'server_receipt_utc','coverage'=>'unavailable','reason'=>$reason,'metrics'=>$metrics,'current'=>$side,'previous'=>$side],'evidence'=>[]];
 }
 
-function vp3_profile_voice_analytics_call_valid_v1(array $call,array $history,int $owner): bool
+function vp3_profile_voice_analytics_call_valid_v1(array $call,array $history,int $owner,?PDO $pdo=null): bool
 {
     $cid=(int)$call['conversation_id'];$conversation=$history['conversations'][$cid]??null;$binding=$history['valid'][$cid]??null;
     $session=$history['sessions'][(int)$call['profile_session_id']]??null;
@@ -39,7 +39,8 @@ function vp3_profile_voice_analytics_call_valid_v1(array $call,array $history,in
         &&$conversation&&$binding&&$session&&$receipt&&$receipt['sender_type']==='receipt'&&empty($receipt['sender_user_id'])
         &&(int)$receipt['conversation_id']===$cid&&($meta['contract']??null)==='vp3.profile-browser-phone.v1'&&($meta['call_id']??null)===$call['public_id']
         &&(int)$call['profile_agent_id']===(int)$conversation['profile_agent_id']&&(int)$call['profile_session_id']===(int)$conversation['profile_session_id']
-        &&(int)$call['visitor_user_id']===(int)$binding['visitor_user_id']&&hash_equals($binding['credential_hash'],(string)$call['credential_hash'])
+        &&(int)$call['visitor_user_id']===(int)$binding['visitor_user_id']
+        &&vp3_profile_analytics_saved_credential_v1($pdo,$conversation,$binding,(string)$call['credential_hash'],vp3_profile_analytics_epoch_v1($call['created_ms']??null),(string)($call['visitor_auth_revision']??''))
         &&hash_equals(hash('sha256',(string)$session['session_key']),(string)$call['session_fingerprint']);
 }
 
@@ -48,7 +49,7 @@ function vp3_profile_voice_analytics_v1(PDO $pdo,int $owner,array $window,array 
 {
     $out=vp3_profile_voice_analytics_empty_v1();
     if(!vp3_profile_analytics_tables_v1($pdo,['profile_browser_phone_calls_v1','profile_browser_phone_events_v1']))return $out;
-    $calls=vp3_profile_analytics_rows_v1($pdo,'SELECT public_id,owner_user_id,profile_agent_id,profile_session_id,visitor_user_id,conversation_id,credential_hash,session_fingerprint,state,created_ms,ended_ms,receipt_message_id FROM profile_browser_phone_calls_v1 WHERE owner_user_id=? ORDER BY created_ms,public_id LIMIT 10001',[$owner],true);
+    $calls=vp3_profile_analytics_rows_v1($pdo,'SELECT public_id,owner_user_id,profile_agent_id,profile_session_id,visitor_user_id,conversation_id,credential_hash,visitor_auth_revision,session_fingerprint,state,created_ms,ended_ms,receipt_message_id FROM profile_browser_phone_calls_v1 WHERE owner_user_id=? ORDER BY created_ms,public_id LIMIT 10001',[$owner],true);
     $events=vp3_profile_analytics_rows_v1($pdo,'SELECT * FROM profile_browser_phone_events_v1 WHERE owner_user_id=? ORDER BY recorded_at_ms,call_id,event_key LIMIT 80001',[$owner],true);
     $truncated=count($calls)>10000||count($events)>80000;$calls=array_slice($calls,0,10000);$events=array_slice($events,0,80000);
     $byCall=[];foreach($events as $event)$byCall[(string)$event['call_id']][]=$event;
@@ -63,7 +64,7 @@ function vp3_profile_voice_analytics_v1(PDO $pdo,int $owner,array $window,array 
     foreach($calls as $call){
         $id=(string)$call['public_id'];$callIds[$id]=true;$created=vp3_profile_analytics_epoch_v1($call['created_ms']??null);
         $ended=vp3_profile_analytics_epoch_v1($call['ended_ms']??null);$rows=$byCall[$id]??[];
-        if(!vp3_profile_voice_analytics_call_valid_v1($call,$history,$owner)||$created===null||$created>$now){$mark($id,$created,$ended??$window['to_utc_ms']);continue;}
+        if(!vp3_profile_voice_analytics_call_valid_v1($call,$history,$owner,$pdo)||$created===null||$created>$now){$mark($id,$created,$ended??$window['to_utc_ms']);continue;}
         $known=[];$bad=false;
         foreach($rows as $row){
             $kind=(string)$row['event_kind'];$at=vp3_profile_analytics_epoch_v1($row['recorded_at_ms']??null);

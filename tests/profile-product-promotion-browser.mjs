@@ -33,6 +33,7 @@ for (const file of ['profile.php','profile-commerce-product.php','profile-promot
 }
 for (const file of ['profile.css','profile-cleanup-v174.css','profile-conversion-v175.css','profile-canvases-v1.css','chat-canvas-media-v1.css','profile-image-owner-preview-v1.css','profile-image-owner-preview-v1.js','profile-agent.js','profile-image-edits-v1.js','agent-orb-particles.css','agent-orb-particles.js','profile-calls-pa3c.css','profile-calls-pa3c.js','profile-speech-pa4a.css','voice-lease-v122.js','profile-conversation-checkout-pa5.js','profile-webmcp-v100.js',
   'profile-phone-v1.css','profile-phone-v1.js',
+  'profile-visitor-replies-v1.css','profile-visitor-replies-v1.js',
   'chat-notifications-drawer-v240.js','chat-notifications-drawer-v240.css','chat-header-ui.css','member-page-scroll.css','member-agent-voice-menu.css','member-agent-voice-menu.js','vp3-authenticated-runtime-bridge.js','member-shell-v77.js']) {
   fs.symlinkSync(path.resolve(file), path.join(tmp, file));
 }

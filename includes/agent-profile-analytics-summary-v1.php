@@ -37,13 +37,17 @@ function vp3_profile_analytics_metric_text_v1(array $metric,string $side='curren
         'browser_calls_completed'=>'completed browser phone calls','browser_calls_unsuccessful'=>'unanswered or stopped browser phone calls','browser_call_seconds'=>'recorded browser phone seconds',
         'owner_answers_with_target'=>'answered cycles with a frozen response target','owner_answers_within_target'=>'owner answers within target',
         'owner_answers_after_target'=>'owner answers after target','owner_answers_target_off'=>'owner answers with target off','owner_answers_target_unknown'=>'owner answers with unknown target evidence',
+        'reply_messages_saved'=>'tracked owner replies saved','reply_notifications_queued'=>'reply notifications queued',
+        'reply_notifications_sent'=>'reply notifications sent (not proof of viewing)','reply_notifications_failed'=>'reply notification failures',
+        'reply_messages_viewed'=>'owner replies with viewed acknowledgement','reply_messages_unviewed_at_period_end'=>'replies without viewed confirmation at period end',
+        'median_reply_view_seconds'=>'seconds median saved-to-viewed delay','resumed_conversations'=>'conversations with a later visitor reply',
     ];
     $key=$metric['key']??null;$row=$metric[$side]??null;
     if(!is_string($key)||!isset($labels[$key])||!is_array($row))return null;
     $coverage=$row['coverage']??null;
     $value=$coverage==='complete'?($row['value']??null):($coverage==='partial'?($row['observed_value']??null):null);
     if((!is_int($value)&&!is_float($value))||!is_finite((float)$value)||$value<0||$value>9007199254740991)return null;
-    $seconds=in_array($key,['median_first_reply_seconds','median_call_accept_seconds','median_owner_response_seconds','p90_owner_response_seconds','browser_call_seconds'],true);
+    $seconds=in_array($key,['median_first_reply_seconds','median_call_accept_seconds','median_owner_response_seconds','p90_owner_response_seconds','browser_call_seconds','median_reply_view_seconds'],true);
     if(!$seconds&&floor((float)$value)!=(float)$value)return null;
     $number=$seconds?rtrim(rtrim(number_format((float)$value,2,'.',''),'0'),'.'):number_format((float)$value,0,'.',',');
     $label=$labels[$key];
@@ -171,7 +175,8 @@ function vp3_profile_analytics_discoverable_v1(array $data): bool
     if(!in_array($data['coverage']??null,['ready','limited'],true))return false;
     foreach(array_merge($data['metrics']??[],($data['response_activity']['contract']??null)==='vp3.profile-response-analytics.v1'?($data['response_activity']['metrics']??[]):[],
         ($data['browser_voice_activity']['contract']??null)==='vp3.profile-voice-analytics.v1'?($data['browser_voice_activity']['metrics']??[]):[],
-        ($data['response_targets']['contract']??null)==='vp3.profile-response-target-analytics.v1'?($data['response_targets']['metrics']??[]):[]) as $metric){
+        ($data['response_targets']['contract']??null)==='vp3.profile-response-target-analytics.v1'?($data['response_targets']['metrics']??[]):[],
+        ($data['reply_delivery_activity']['contract']??null)==='vp3.profile-reply-analytics.v1'?($data['reply_delivery_activity']['metrics']??[]):[]) as $metric){
         if(!is_array($metric))continue;
         foreach(['current','previous'] as $side){
             if(vp3_profile_analytics_metric_text_v1($metric,$side)===null)continue;
@@ -244,6 +249,15 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
     foreach($data['metrics'] as $metric)if(is_array($metric)&&is_string($metric['key']??null))$metrics[$metric['key']]=$metric;
     $images=vp3_profile_analytics_image_report_v1($metrics,$data['image_usage']??null);
     $responses=vp3_profile_analytics_response_report_v1($data['response_activity']??null);
+    $replyActivity=$data['reply_delivery_activity']??null;$replyParts=[];
+    if(is_array($replyActivity)&&($replyActivity['contract']??null)==='vp3.profile-reply-analytics.v1'
+        &&in_array($replyActivity['coverage']??null,['complete','partial'],true)){
+        foreach($replyActivity['metrics']??[] as $metric){
+            if(!is_array($metric))continue;$point=$metric['current']??[];
+            $n=($point['coverage']??null)==='complete'?($point['value']??null):($point['observed_value']??null);
+            if((is_int($n)||is_float($n))&&$n>0&&($text=vp3_profile_analytics_metric_text_v1($metric))!==null)$replyParts[]=$text;
+        }
+    }
     // Select whole metric phrases before the downstream 320-character fact
     // limit. Two short overviews can share a slot without cutting off targets.
     $overview=static function(string $prefix,array $parts,int $limit):string{
@@ -304,6 +318,12 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
         $overviews=count($primary)+count($additional)>6?[implode(' ',$additionalShort)]:$additional;
         $facts=array_values(array_unique(array_merge($primary,$overviews,array_slice($facts,1))));
     }
+    if($replyParts){
+        // Keep a whole evidence phrase inside the bounded report fact. Exact
+        // period navigation retains all eight measures and the current backlog.
+        $replyFact=$overview('Saved reply events: ',$replyParts,300);
+        $facts=array_merge([$period,$replyFact],array_slice($facts,1));
+    }
     // One response slot retains all proved gap, answer and submission counts.
     // In particular, an unknown legacy target must not replace owner answers.
     $summary=$additional?array_merge(array_slice($images['summary'],0,1),$responses['summary']?[implode('; ',$responses['summary'])]:[],$additional):array_merge($responses['summary'],$images['summary']);$fallback=[];
@@ -325,10 +345,12 @@ function vp3_profile_analytics_source_item_v1(array $data,int $agent,int $chat):
         $part=$row['current'];$value=$part['coverage']==='complete'?$part['value_minor']:$part['observed_value_minor'];
         if($value!=='0'){if($images['summary'])$summary[]=$text;else array_unshift($summary,$text);break;}
     }
+    if($replyParts)array_unshift($summary,$overview('Saved reply events: ',$replyParts,300));
     $summary=($data['coverage']==='limited'?'Partial coverage. ':'').implode('; ',array_slice($summary,0,4)).'.';
     if($summary==='.'||$summary==='Partial coverage. .')$summary='Period details are available with the stated source coverage.';
-    $next=$responses['next_step']!==''?$responses['next_step']:$images['next_step'];
-    $report=vp3_profile_specialist_sections_v1($facts,array_merge($responses['actions'],$images['actions']),[],$next,$images['question']!==''?[$images['question']]:[]);
+    $next=$replyParts?'Open this Profile period to review saved reply events and the current replies without viewed confirmation.':($responses['next_step']!==''?$responses['next_step']:$images['next_step']);
+    $replyActions=$replyParts?['Review notification failures and replies without viewed confirmation in the current backlog. Notification sending does not establish delivery or viewing; older replies without tracking records are outside these counts.']:[];
+    $report=vp3_profile_specialist_sections_v1($facts,array_merge($replyActions,$responses['actions'],$images['actions']),[],$next,$images['question']!==''?[$images['question']]:[]);
     $url=vp3_profile_analytics_period_href_v1($agent,$chat,$data['ref']);
     $revision=hash('sha256',json_encode(['profile-period-report-v1',$data['revision'],$url,$title,$summary,$report],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
     return ['ref'=>$data['ref'],'revision'=>$revision,'specialist'=>'profile','title'=>$title,

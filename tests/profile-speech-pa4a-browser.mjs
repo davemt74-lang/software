@@ -128,7 +128,7 @@ try{
     await f.page.locator('#chatInput').fill('');await f.arm();await f.recognize('I will meet you by the entrance in five minutes.');
     await f.page.waitForFunction(()=>document.querySelector('.profile-doorbell-reply textarea')?.value==='I will meet you by the entrance in five minutes.');
     check(!(await f.page.locator('#chatInput').inputValue())&&!f.requests.some(r=>r.action==='doorbell_reply'||r.action==='send'),'native cancelable voice submit stages a review draft without public or private send');
-    await f.card().locator('[data-doorbell-action=reply]').click();await f.page.waitForFunction(()=>document.querySelector('.profile-doorbell-notice')?.textContent.includes('Reply sent'));
+    await f.card().locator('[data-doorbell-action=reply]').click();await f.page.waitForFunction(()=>document.querySelector('.profile-doorbell-notice')?.textContent.includes('Reply saved'));
     check(f.requests.filter(r=>r.action==='doorbell_reply').length===1&&f.requests.find(r=>r.action==='doorbell_reply').conversation_id===1101,'explicit visitor Send uses the canonical exact thread boundary');
     check(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'speech controls fit the mobile viewport');
     check(await f.speech().evaluate(card=>[card,...card.querySelectorAll('*')].every(el=>!['auto','scroll'].includes(getComputedStyle(el).overflowY))),'speech card adds no nested scroller to the main canvas');

@@ -7,6 +7,8 @@ $newTables=['agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_ac
     'profile_agent_handoff_owners_pa3','profile_agent_handoff_presence_pa3','profile_agent_handoff_conversations_pa3','profile_agent_handoff_turns_pa3','profile_agent_handoff_deliveries_pa3','profile_agent_handoff_operations_pa3',
     'profile_agent_response_settings_v1','profile_agent_owner_requests_v1',
     'profile_browser_voice_turns_v1','profile_browser_phone_events_v1',
+    'profile_visitor_reply_subscriptions_v1','profile_visitor_reply_events_v1','profile_visitor_reply_tokens_v1',
+    'profile_visitor_reply_grants_v1','profile_visitor_reply_operations_v1','profile_visitor_reply_limits_v1','profile_visitor_reply_crm_links_v1',
     'profile_calls_pa3c','profile_call_slots_pa3c','profile_call_operations_pa3c','profile_call_deliveries_pa3c',
     'profile_call_assistance_pa3c','profile_call_research_pa3c',
     'profile_visitor_voices_pa4a','profile_speech_items_pa4a','profile_speech_attempts_pa4a',
@@ -23,6 +25,11 @@ $partialSpeech=[
     'partial-profile-response-reminder'=>['profile_agent_owner_requests_v1','response_followthrough_revision'],
     'partial-profile-voice-turn'=>['profile_browser_voice_turns_v1','speech_hash'],
     'partial-profile-phone-event'=>['profile_browser_phone_events_v1','recorded_at_ms'],
+    'partial-profile-reply-consent'=>['profile_visitor_reply_subscriptions_v1','owner_contact_consent'],
+    'partial-profile-reply-view'=>['profile_visitor_reply_events_v1','viewed_at_ms'],
+    'partial-profile-reply-return'=>['profile_visitor_reply_tokens_v1','source_credential_hash'],
+    'partial-profile-reply-grant'=>['profile_visitor_reply_grants_v1','auth_revision'],
+    'partial-profile-reply-crm'=>['profile_visitor_reply_crm_links_v1','consent_version'],
     'partial-conversation-checkout-review'=>['profile_conversation_checkouts_pa5','product_snapshot_hash'],
     'partial-speech-voice'=>['profile_visitor_voices_pa4a','assignment_revision'],
     'partial-speech-source'=>['profile_speech_items_pa4a','source_hash'],
@@ -90,6 +97,18 @@ $music=in_array($mode,$musicModes,true);
 $fixture = new PDO('sqlite::memory:');
 $fixture->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $fixture->exec("CREATE TABLE existing_content (value TEXT); INSERT INTO existing_content VALUES ('preserve me')");
+// Legacy human CRM is an isolated dependency of this upgrade fixture. Its
+// existing owner/contact/channel shape is required by the real reply readiness
+// check; the new reply schema and CRM association installer remain production.
+function upgrade_profile_reply_crm_dependencies(PDO $pdo): void
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS crm_contacts(id INTEGER PRIMARY KEY AUTOINCREMENT,public_id VARCHAR(64) NOT NULL UNIQUE,owner_user_id INTEGER NOT NULL,vp3_user_id INTEGER NULL,name VARCHAR(120) NOT NULL,email VARCHAR(190) NOT NULL DEFAULT '',email_normalized VARCHAR(190) NOT NULL,phone VARCHAR(80) NOT NULL DEFAULT '',company VARCHAR(190) NOT NULL DEFAULT '',source VARCHAR(80) NOT NULL DEFAULT 'manual',status VARCHAR(40) NOT NULL DEFAULT 'active',lifecycle_stage VARCHAR(80) NOT NULL DEFAULT '',marketing_status VARCHAR(40) NOT NULL DEFAULT 'unknown',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+    $columns=array_column($pdo->query('PRAGMA table_info(crm_contacts)')->fetchAll(PDO::FETCH_ASSOC),'name');
+    if(!in_array('vp3_user_id',$columns,true))$pdo->exec('ALTER TABLE crm_contacts ADD COLUMN vp3_user_id INTEGER NULL');
+    $pdo->exec("CREATE TABLE IF NOT EXISTS crm_contact_emails(id INTEGER PRIMARY KEY AUTOINCREMENT,contact_id INTEGER NOT NULL,email VARCHAR(190) NOT NULL,email_normalized VARCHAR(190) NOT NULL,label VARCHAR(80) NOT NULL DEFAULT '',is_primary INTEGER NOT NULL DEFAULT 0,verified_at TEXT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS crm_contact_events_v1(id INTEGER PRIMARY KEY AUTOINCREMENT,owner_user_id INTEGER NOT NULL,contact_id INTEGER NOT NULL,event_type VARCHAR(80) NOT NULL,summary TEXT NOT NULL,source_kind VARCHAR(80) NOT NULL,source_id VARCHAR(190) NOT NULL,actor_type VARCHAR(40) NOT NULL,actor_user_id INTEGER NULL,occurred_at TEXT NOT NULL,metadata_json TEXT NOT NULL)");
+}
+if(!$phoneContacts)upgrade_profile_reply_crm_dependencies($fixture);
 if($operatorPolicies){require dirname(__DIR__).'/includes/agent-operator-auto-call-schema-v1.php';if($mode==='operator-policy-ready-get')vp3_operator_auto_call_ensure_schema_v1($fixture);}
 if($phoneContacts){
     // Exercise the production readiness and migration, rather than their generic
@@ -105,6 +124,7 @@ if($phoneContacts){
         $columns=array_column($pdo->query('PRAGMA table_info(crm_contacts)')->fetchAll(PDO::FETCH_ASSOC),'name');
         if(!in_array('owner_user_id',$columns,true))$pdo->exec('ALTER TABLE crm_contacts ADD COLUMN owner_user_id INTEGER NOT NULL DEFAULT 1');
         $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS crm_contacts_owner_email ON crm_contacts(owner_user_id,email_normalized)');
+        upgrade_profile_reply_crm_dependencies($pdo);
     }
     function upgrade_phone_contacts_core_install(?PDO $connection=null): void
     {
@@ -150,6 +170,8 @@ require dirname(__DIR__).'/includes/profile-agent-handoff-pa3.php';
 require_once dirname(__DIR__).'/includes/profile-agent-responses-v1.php';
 require_once dirname(__DIR__).'/includes/profile-browser-voice-schema-v1.php';
 require_once dirname(__DIR__).'/includes/profile-response-followthrough-v1.php';
+require_once dirname(__DIR__).'/includes/profile-visitor-replies-schema-v1.php';
+require_once dirname(__DIR__).'/includes/profile-visitor-replies-crm-v1.php';
 require_once dirname(__DIR__).'/includes/profile-chat-attachments-v1.php';
 require dirname(__DIR__).'/includes/profile-calls-pa3c.php';
 require_once dirname(__DIR__).'/includes/profile-call-activity-pa3c.php';
@@ -243,6 +265,8 @@ if($modern){
     foreach($musicModules as [, $install])$install($fixture);
     vp3_profile_responses_install_v1($fixture);
     vp3_profile_browser_voice_install_v1($fixture);
+    vp3_profile_visitor_replies_install_v1($fixture);
+    vp3_profile_visitor_replies_crm_install_v1($fixture);
     $fixture->exec("INSERT INTO profile_agent_response_settings_v1(owner_user_id,mode,revision,created_at_ms,updated_at_ms) VALUES(1,'user_responses',4,1800000000000,1800000001000)");
     $fixture->exec('UPDATE profile_agent_response_settings_v1 SET target_seconds=3600 WHERE owner_user_id=1');
     if ($mode !== 'missing-coding-canvas') vp3_coding_canvas_schema_v1($fixture);
@@ -405,6 +429,9 @@ if($music){
     check(vp3_profile_responses_ready_v1($fixture),'Upgrade skipped Profile response settings or owner requests');
     check(vp3_profile_browser_voice_ready_v1($fixture),'Upgrade skipped Profile voice turns or verified call event storage');
     check(vp3_profile_response_followthrough_ready_v1($fixture),'Upgrade skipped Profile targets or exact reminder revisions');
+    check(vp3_profile_visitor_replies_ready_v1($fixture)&&vp3_profile_visitor_replies_crm_ready_v1($fixture),'Upgrade skipped visitor reply evidence, consent or verified CRM association storage');
+    foreach(['profile_visitor_reply_subscriptions_v1','profile_visitor_reply_events_v1','profile_visitor_reply_tokens_v1','profile_visitor_reply_grants_v1','profile_visitor_reply_operations_v1','profile_visitor_reply_crm_links_v1'] as $table)
+        check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not invent visitor notification, contact or return authority in '.$table);
     check(vp3_profile_response_target_settings_v1($fixture,1)['target_seconds']===($mode==='post'?0:3600),'Upgrade changed a saved target or enabled a default target');
     check((int)$fixture->query('SELECT COUNT(*) FROM profile_browser_voice_turns_v1')->fetchColumn()===0
         &&(int)$fixture->query('SELECT COUNT(*) FROM profile_browser_phone_events_v1')->fetchColumn()===0,'Upgrade must not invent historical voice turns or carrier outcome evidence');
@@ -440,7 +467,7 @@ if($music){
 } elseif ($mode === 'csrf') {
     check($error === 'Session expired. Please try again.' && $dbCalls === 0 && $calls === [], 'CSRF rejection allowed upgrade work');
 } else {
-    $needsConnection = isset($partialSpeech[$mode]) || $missingYouTube || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || in_array($mode,['missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
+    $needsConnection = isset($partialSpeech[$mode]) || $missingYouTube || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || in_array($mode,['missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
 }

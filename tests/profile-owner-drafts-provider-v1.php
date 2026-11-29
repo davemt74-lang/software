@@ -5,6 +5,7 @@ declare(strict_types=1);
 // That fixture evaluates shipped AI prompt/broker/transport functions and uses a
 // real usage ledger; only physical cURL is simulated.
 require __DIR__.'/agent-connection-gmail-inbox-initial-summary-v1.php';
+require_once __DIR__.'/../includes/profile-owner-draft-specialist-v1.php';
 
 $profileChecks=0;
 function pod_wire_check(bool $ok,string $message): void

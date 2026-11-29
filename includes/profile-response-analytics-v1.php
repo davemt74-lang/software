@@ -112,7 +112,7 @@ function vp3_profile_response_analytics_v1(PDO $pdo,int $owner,array $window,arr
     $turnRows=vp3_profile_analytics_rows_v1($pdo,'SELECT * FROM profile_agent_handoff_turns_pa3 WHERE owner_user_id=? ORDER BY id',[$owner],true);
     $operationRows=vp3_profile_analytics_rows_v1($pdo,'SELECT * FROM profile_agent_handoff_operations_pa3 WHERE owner_user_id=? ORDER BY request_id',[$owner],true);
     $turns=[];$byMessage=[];$ops=[];$receipts=[];
-    foreach($turnRows as $turn)if(vp3_profile_analytics_turn_valid_v1($turn,$history,$owner)){
+    foreach($turnRows as $turn)if(vp3_profile_analytics_turn_valid_v1($turn,$history,$owner,$pdo)){
         $turns[(int)$turn['id']]=$turn;$byMessage[(int)$turn['visitor_message_id']][]=$turn;
     }
     foreach($operationRows as $op)$ops[(string)$op['request_id']][]=$op;

@@ -194,7 +194,7 @@ try{
   check(host.textContent.includes('Private draft ready to review'),'mounted UI validates actual durable draft wire fields');
   const replyInput=host.querySelector('[data-profile-reply-body]');replyInput.value='Edited through the mounted production UI.';replyInput.dispatchEvent({type:'input'});
   host.querySelector('[data-profile-reply]').dispatchEvent({type:'submit'});
-  await waitFor(()=>host.textContent.includes('Your reply was sent to this visitor.'));
+  await waitFor(()=>host.textContent.includes('Your reply was saved. Notification and viewing status appear with the reply.'));
   check((await stored()).profile_agent_messages.filter(row=>row.sender_type==='owner'&&Number(row.conversation_id)===freshSeed.primary&&row.message==='Edited through the mounted production UI.').length===1,
     'mounted UI sends one explicit reviewed reply through real canonical authority');
   await mounted.refresh();await waitFor(()=>uiButton('Prepare private draft')&&!uiButton('Prepare private draft').disabled);
