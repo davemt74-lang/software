@@ -30,6 +30,7 @@
 .vp3-profile-message{border-left:3px solid #a2b5ce;padding:10px 12px;background:var(--bg,#f3f6fa);border-radius:4px 8px 8px 4px}
 .vp3-profile-message[data-sender=owner]{border-left-color:#4f7eb9}.vp3-profile-message p{white-space:pre-wrap;margin:5px 0;overflow-wrap:anywhere}
 .vp3-profile-message small{font-size:12px;color:var(--muted,#536476)}
+.vp3-profile-workspace .profile-owner-reply-status{font-size:12px;line-height:1.5}
 .vp3-profile-edit-image{display:block;width:min(100%,320px);max-height:320px;object-fit:contain;border-radius:8px;margin:10px 0}
 .vp3-profile-draft>button,.vp3-profile-call-detail>button{margin:5px 6px 5px 0}.vp3-profile-draft .vp3-profile-section-heading{margin-top:0}
 .vp3-profile-reply label,.vp3-profile-draft label{display:block;font-weight:600;margin:10px 0}
@@ -128,6 +129,21 @@
 .vp3-profile-reply-selection{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px;border:1px solid var(--line,#dbe3ee);border-radius:9px}
 .vp3-profile-reply-selection p{margin:0;flex:1 1 200px}
 .vp3-profile-message[data-profile-selected-reply]{outline:2px solid var(--accent,#315dc0);outline-offset:2px}
+.vp3-profile-reply-followthrough{display:grid;gap:9px;min-width:0;margin-top:12px;padding:12px;border:1px solid var(--line,#cbd8e8);border-radius:9px;background:var(--card,#fff)}
+.vp3-profile-reply-followthrough h4{margin:0;font-size:15px;line-height:1.5}
+.vp3-profile-reply-followthrough p{margin:0;white-space:normal}
+.vp3-profile-reply-review-state{font-weight:600}
+.vp3-profile-reply-review-actions{display:flex;flex-wrap:wrap;gap:7px;min-width:0}
+.vp3-profile-reply-review-actions button,.vp3-profile-reply-review-form button{max-width:100%;white-space:normal;min-height:38px}
+.vp3-profile-reply-review-form{display:grid;gap:9px;min-width:0;padding-top:9px;border-top:1px solid var(--line,#dbe3ee)}
+.vp3-profile-reply-review-form label{display:grid;gap:6px;font-weight:600;min-width:0}
+.vp3-profile-reply-review-form input{box-sizing:border-box;width:100%;min-width:0;max-width:100%;font:inherit;line-height:1.5;padding:9px;border:1px solid var(--line,#c4cedb);border-radius:7px;background:var(--card,#fff);color:var(--ink,#18212e)}
+.vp3-profile-reply-review-form>button{justify-self:start}
+.vp3-profile-reply-review-recovery{display:grid;gap:8px;padding:10px;border:1px solid #cbb68e;border-radius:8px;background:#fffaf0}
+.vp3-profile-reply-review-recovery button{justify-self:start;max-width:100%;white-space:normal}
+#vp3ChatSpecialistActivity .vp3-profile-workspace .vp3-profile-reply-followthrough :is(p,label,input,button,a){font-size:13px;line-height:1.5}
+#vp3ChatSpecialistActivity .vp3-profile-workspace .vp3-profile-reply-followthrough small{font-size:12px;line-height:1.5}
+@container(max-width:360px){.vp3-profile-reply-followthrough{padding:10px}.vp3-profile-reply-review-actions{display:grid;grid-template-columns:minmax(0,1fr)}.vp3-profile-reply-review-actions button{min-height:44px}}
 [data-profile-reply-period] details>ol{display:grid;gap:12px;padding-left:22px}
 @container(max-width:560px){.vp3-profile-target-current{grid-template-columns:1fr}}
 .vp3-profile-image-current p{margin:6px 0}

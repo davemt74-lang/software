@@ -265,9 +265,10 @@ function updateThreadControls(binding){
 }
 function renderThread(binding,c,m){
   if(!threadSelected(binding))return;
+  const newlySelected=!threadDisplayed(binding);
   displayedConversation=c;
   if(!threadDisplayed(binding)){
-    threadHost.innerHTML=`<div class="profile-agent-thread-head"><div data-thread-identity></div><div class="profile-agent-row-actions"><button type="button" data-thread-status="owner_joined">Take over</button><button type="button" data-thread-status="open">Let Agent handle</button><button type="button" data-thread-status="resolved">Resolve</button></div></div><p data-thread-response role="status" aria-live="polite"></p><div class="profile-agent-thread-messages"></div><form class="profile-agent-reply" id="paReplyForm" data-conversation-id="${binding.id}"><input name="message" maxlength="4000" autocomplete="off" placeholder="Reply as profile owner"><button type="submit">Send Reply</button></form><p data-thread-notice role="status" aria-live="polite"></p>`;
+    threadHost.innerHTML=`<div class="profile-agent-thread-head"><div data-thread-identity></div><div class="profile-agent-row-actions"><button type="button" data-thread-status="owner_joined">Take over</button><button type="button" data-thread-status="open">Let Agent handle</button><button type="button" data-thread-status="resolved">Resolve</button></div></div><p data-thread-response role="status" aria-live="polite"></p>${binding.replyMessageId?'<div class="profile-agent-reply-selection"><span>Showing the selected saved reply and earlier messages.</span><button type="button" data-thread-latest>View latest messages</button></div>':''}<div class="profile-agent-thread-messages"></div><form class="profile-agent-reply" id="paReplyForm" data-conversation-id="${binding.id}"><input name="message" maxlength="4000" autocomplete="off" placeholder="Reply as profile owner"><button type="submit">Send Reply</button></form><p data-thread-notice role="status" aria-live="polite"></p>`;
     displayedThread=binding;
     const form=threadHost.querySelector('#paReplyForm');form.elements.message.value=drafts.get(binding.id)||'';
     form.elements.message.addEventListener('input',()=>drafts.set(binding.id,form.elements.message.value));
@@ -292,7 +293,8 @@ function renderThread(binding,c,m){
     const edited=['input','result'].includes(x.image_edit?.kind)&&conversationId(x.id)
       ? `<a href="${esc(cfg.endpoint)}?action=owner_image&amp;conversation_id=${binding.id}&amp;message_id=${Number(x.id)}&amp;preview=1" target="_blank" rel="noopener"><img class="profile-agent-edit-image" src="${esc(cfg.endpoint)}?action=owner_image&amp;conversation_id=${binding.id}&amp;message_id=${Number(x.id)}&amp;preview=1" alt="${x.image_edit.kind==='result'?'Edited visitor photo':'Original visitor photo'}" loading="lazy"></a><a href="${esc(cfg.endpoint)}?action=owner_image&amp;conversation_id=${binding.id}&amp;message_id=${Number(x.id)}" download>Download ${x.image_edit.kind==='result'?'edited':'original'} photo</a>`:'';
     const knowledge=x.sender_type==='owner'&&conversationId(x.id)?`<div data-profile-reply-status="${Number(x.id)}"></div><div data-profile-knowledge-message="${Number(x.id)}"></div>`:'';
-    return `<div class="profile-agent-message ${esc(x.sender_type)}"><small>${esc(x.sender_type==='visitor'?'Visitor':x.sender_type==='owner'?'You':x.sender_type==='system'?'Status':'Profile Agent')}</small>${esc(x.message)}${file}${edited}${knowledge}</div>`;
+    const selected=Number(x.id)===binding.replyMessageId&&x.sender_type==='owner';
+    return `<div class="profile-agent-message ${esc(x.sender_type)}" data-profile-message-id="${conversationId(x.id)}"${selected?' data-profile-selected-reply tabindex="-1"':''}><small>${esc(x.sender_type==='visitor'?'Visitor':x.sender_type==='owner'?'You':x.sender_type==='system'?'Status':'Profile Agent')}</small>${esc(x.message)}${file}${edited}${knowledge}</div>`;
   }).join('')||'<div class="profile-agent-empty">No messages yet.</div>';
   if(threadMessagesMarkup!==html){const top=messages.scrollTop,atEnd=messages.scrollHeight-messages.scrollTop-messages.clientHeight<40;messages.innerHTML=html;threadMessagesMarkup=html;messages.scrollTop=atEnd?messages.scrollHeight:top;}
   for(const row of displayedKnowledgeMessages.values()){
@@ -307,29 +309,37 @@ function renderThread(binding,c,m){
     else{entry={host,control:window.VP3ProfileOwnerKnowledgeV1.attach(host,{endpoint:cfg.endpoint,csrf:cfg.csrf,sources:()=>threadDisplayed(binding)&&activeTab==='inbox'&&!threadMutations.has(binding.id)?knowledgeRequests(displayedKnowledgeMessages.get(id),binding.id):[]})};threadKnowledge.set(id,entry);}
   }
   updateThreadControls(binding);
+  if(newlySelected&&binding.replyMessageId){const selected=messages.querySelector('[data-profile-selected-reply]');selected?.focus();selected?.scrollIntoView({block:'nearest'});}
 }
 async function refreshConversation(binding){
   if(!threadSelected(binding)||threadMutations.has(binding.id))return;const request=++threadRead;
   try{
-    const d=await req('conversation_messages',{conversation_id:binding.id});
+    const d=await req('conversation_messages',{conversation_id:binding.id,...(binding.replyMessageId?{reply_message_id:binding.replyMessageId}:{})});
     if(!threadSelected(binding)||request!==threadRead)return;
     if(conversationId(d.conversation?.id)!==binding.id||!Array.isArray(d.messages))throw new Error('The selected conversation could not be verified.');
+    if(binding.replyMessageId&&(d.selected_reply_message_id!==binding.replyMessageId||!d.messages.some(row=>Number(row.id)===binding.replyMessageId&&row.sender_type==='owner')))
+      throw new Error('The selected saved reply is no longer available. Open the conversation from the Inbox to view its current messages.');
     renderThread(binding,d.response===undefined?d.conversation:{...d.conversation,response:d.response},d.messages);threadNotice(binding);return true;
   }catch(err){
     if(!threadSelected(binding)||request!==threadRead)return;
-    if(threadDisplayed(binding))threadNotice(binding,err.message,true);
+    if(binding.replyMessageId){rememberDraft();clearThreadKnowledge();displayedThread=null;displayedConversation=null;threadHost.innerHTML=`<div class="profile-agent-thread-empty" role="alert"><strong>${esc(err.message)}</strong></div>`;}
+    else if(threadDisplayed(binding))threadNotice(binding,err.message,true);
     else threadHost.innerHTML=`<div class="profile-agent-thread-empty" role="alert"><strong>${esc(err.message)}</strong></div>`;
     return false;
   }
 }
-async function openConversation(id){
+async function openConversation(id,replyMessageId=0){
   id=conversationId(id);if(!id)return;
-  if(selectedThread?.id===id&&threadDisplayed(selectedThread))return refreshConversation(selectedThread);
-  rememberDraft();clearThreadKnowledge();selectedConversation=id;selectedThread=Object.freeze({id});displayedThread=null;renderInbox();
+  replyMessageId=conversationId(replyMessageId);
+  if(selectedThread?.id===id&&selectedThread.replyMessageId===replyMessageId&&threadDisplayed(selectedThread))return refreshConversation(selectedThread);
+  rememberDraft();clearThreadKnowledge();selectedConversation=id;selectedThread=Object.freeze({id,replyMessageId});displayedThread=null;renderInbox();
   threadHost.innerHTML='<div class="profile-agent-thread-empty"><strong>Loading conversation…</strong></div>';
   return refreshConversation(selectedThread);
 }
 function bindThread(binding){
+  threadHost.querySelector('[data-thread-latest]')?.addEventListener('click',event=>{
+    if(threadDisplayed(binding)&&threadHost.contains(event.currentTarget)&&!threadMutations.has(binding.id))void openConversation(binding.id);
+  });
   threadHost.querySelector('#paReplyForm').addEventListener('submit',async e=>{
     e.preventDefault();if(!threadDisplayed(binding)||!threadHost.contains(e.currentTarget)||threadMutations.has(binding.id))return;
     const input=e.currentTarget.elements.message,raw=input.value,message=raw.trim();if(!message)return;
@@ -341,7 +351,8 @@ function bindThread(binding){
       if(replyAttempts.get(binding.id)===attempt)replyAttempts.delete(binding.id);
       if(input.value===raw){input.value='';drafts.delete(binding.id);}
       if(request===stateRead){stateRead++;state=d.state||state;renderAll();}
-      threadMutations.delete(binding.id);const fresh=await refreshConversation(binding);threadNotice(binding,fresh?'Reply saved. Notification and viewing status appear with the reply.':'Reply saved. The latest messages could not be loaded.',!fresh);
+      threadMutations.delete(binding.id);const fresh=binding.replyMessageId?await openConversation(binding.id):await refreshConversation(binding);
+      if(selectedThread?.id===binding.id)threadNotice(binding.replyMessageId?selectedThread:binding,fresh?'Reply saved. Notification and viewing status appear with the reply.':'Reply saved. The latest messages could not be loaded.',!fresh);
     }catch(err){if(threadDisplayed(binding))threadNotice(binding,err.message,true);}
     finally{if(threadMutations.get(binding.id)===token)threadMutations.delete(binding.id);if(selectedThread?.id===binding.id)updateThreadControls(selectedThread);}
   });
@@ -390,8 +401,13 @@ app.addEventListener('click',async e=>{
 });
 profileAttention=window.VP3ProfileAttentionPa4b?.create({mode:'portal',onChange:()=>{attentionHost.innerHTML=attentionHtml();},onOpen:id=>{activateTab('inbox');void openConversation(id);}})||null;
 document.getElementById('profileAgentRefresh')?.addEventListener('click',()=>refresh(false));
-const deepLink=new URLSearchParams(window.location.search);selectedConversation=Number(deepLink.get('conversation')||0);selectedSession=Number(deepLink.get('session')||0);let initialTab=deepLink.get('tab')||'';try{if(!initialTab)initialTab=localStorage.getItem('profile-agent-portal-tab')||'inbox';}catch(e){if(!initialTab)initialTab='inbox';}activateTab(initialTab);
-refresh(true).then(()=>{if(selectedConversation){activateTab('inbox');openConversation(selectedConversation);}else if(selectedSession){activateTab('visitors');renderVisitors();const row=visitorsHost.querySelector(`[data-profile-session="${selectedSession}"]`);row?.scrollIntoView({block:'center'});}});
+const deepLink=new URLSearchParams(window.location.search);selectedConversation=Number(deepLink.get('conversation')||0);selectedSession=Number(deepLink.get('session')||0);
+const initialReply=deepLink.getAll('reply_message_id').length===1&&/^[1-9][0-9]{0,15}$/.test(deepLink.get('reply_message_id')||'')?conversationId(deepLink.get('reply_message_id')):0;
+const invalidReplyLink=deepLink.has('reply_message_id')&&(!initialReply||deepLink.getAll('conversation').length!==1
+  ||!/^[1-9][0-9]{0,15}$/.test(deepLink.get('conversation')||'')||!conversationId(selectedConversation));
+let initialTab=deepLink.get('tab')||'';try{if(!initialTab)initialTab=localStorage.getItem('profile-agent-portal-tab')||'inbox';}catch(e){if(!initialTab)initialTab='inbox';}activateTab(initialTab);
+refresh(true).then(()=>{if(invalidReplyLink){activateTab('inbox');threadHost.innerHTML='<div class="profile-agent-thread-empty" role="alert"><strong>The selected saved reply link could not be verified. Open the conversation from the Inbox to view its current messages.</strong></div>';}
+  else if(selectedConversation){activateTab('inbox');openConversation(selectedConversation,initialReply);}else if(selectedSession){activateTab('visitors');renderVisitors();const row=visitorsHost.querySelector(`[data-profile-session="${selectedSession}"]`);row?.scrollIntoView({block:'center'});}});
 refreshTimer=setInterval(()=>{if(document.visibilityState==='visible')refresh(true);},15000);
 window.addEventListener('beforeunload',()=>{clearInterval(refreshTimer);profileAttention?.dispose();});
 })();

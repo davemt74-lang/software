@@ -202,6 +202,13 @@ jobs:
           php tests/profile-reply-analytics-v1.php
           php tests/profile-reply-reporting-integration-v1.php
           node tests/profile-visitor-replies-api-v1.mjs
+      - name: Exact Profile reply reviews, governed findings and action recovery
+        run: |
+          php -l includes/profile-reply-followthrough-schema-v1.php
+          php -l includes/profile-reply-followthrough-v1.php
+          php tests/profile-reply-followthrough-v1.php
+          php tests/profile-reply-followthrough-pipeline-v1.php
+          node tests/profile-reply-followthrough-http.mjs
       - name: Retained Profile arrival identity, Radar recovery and Messages history
         run: |
           php tests/profile-visit-entry-reliability-v1.php
@@ -323,6 +330,14 @@ jobs:
         run: |
           php tests/profile-analytics-reliability-v1.php
           node tests/profile-analytics-reliability-v1.mjs
+      - name: Exact Profile reply reviews and scheduler on MySQL
+        env:
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=profile_authority_ci;charset=utf8mb4
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: pa1-fixture
+        run: |
+          php tests/profile-reply-followthrough-v1.php
+          php tests/profile-reply-followthrough-pipeline-v1.php
       - name: Profile analytics native MySQL aggregates
         env:
           VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=profile_authority_ci;charset=utf8mb4
@@ -697,6 +712,13 @@ jobs:
           node tests/profile-visitor-replies-browser-v1.mjs
           node tests/profile-reply-return-browser-v1.mjs
           node tests/profile-reply-reporting-browser-v1.mjs
+          node tests/profile-reply-followthrough-browser-v1.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-reply-followthrough-evidence
+          path: artifacts/profile-reply-followthrough/
+          if-no-files-found: ignore
       - name: Profile voice reports and exact-question reminder controls
         run: |
           node tests/profile-voice-reporting-browser-v1.mjs

@@ -48,7 +48,7 @@ function vp3_profile_specialist_sections_valid_v1(mixed $report): bool
 function vp3_profile_specialist_ref_kind_v1(mixed $ref): ?string
 {
     if(!is_string($ref)||strlen($ref)>180)return null;
-    if(preg_match('/\Aprofile:(conversation|event|call|followup):[1-9][0-9]{0,17}\z/D',$ref,$match))return $match[1];
+    if(preg_match('/\Aprofile:(conversation|event|call|followup|reply):[1-9][0-9]{0,17}\z/D',$ref,$match))return $match[1];
     if(str_starts_with($ref,'profile:ft:v1:')){
         try{vp3_profile_commerce_followthrough_decode_v1('marketing:'.substr($ref,8));return 'commerce';}catch(Throwable){return null;}
     }
@@ -82,6 +82,11 @@ function vp3_profile_specialist_url_v1(string $kind,mixed $url,?string $ref=null
         try{return $url===vp3_profile_analytics_period_href_v1($agent,$conversation,$ref);}catch(Throwable){return false;}
     }
     $profile=preg_quote(vp3_profile_specialist_href_v1('/profile-agent.php'),'~');
+    if($kind==='reply'){
+        return is_string($ref)&&preg_match('/\Aprofile:reply:([1-9][0-9]{0,17})\z/D',$ref,$reply)===1
+            &&preg_match('~\A'.$profile.'\?tab=inbox&conversation=[1-9][0-9]{0,17}&reply_message_id=([1-9][0-9]{0,17})\z~D',$url,$destination)===1
+            &&$reply[1]===$destination[1];
+    }
     $transcript=preg_quote(vp3_profile_specialist_href_v1('/artist-listening.php'),'~');
     return preg_match(match($kind){
         'conversation','call'=>'~\A'.$profile.'\?tab=inbox&conversation=[1-9][0-9]{0,17}\z~D',

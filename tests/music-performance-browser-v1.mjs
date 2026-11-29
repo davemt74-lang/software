@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {startMusicPerformanceFixture,startMusicPerformanceDestinationFixture,performanceRoute} from './music-performance-fixture-v1.mjs';
@@ -72,10 +71,7 @@ async function boundedDiagnostic(stage,operation,timeout=30000){
 // reporting never awaits the driver's evaluate-based binding return delivery.
 function armPerformanceReloadProbe(expected,completedCycle){
   const capturedDocument=document,observer=window.__vp3PerformanceNative,lifecycle=window.__vp3AttentionLifecycle;
-  const nativeFetch=window.fetch,barrierHeader='X-VP3-Performance-Barrier';
-  const barrier={selected:false,resolved:false,error:null};
-  let barrierFetch;
-  let finished=false,completed=false,started=false,deadlineTimer;
+  let finished=false,completed=false,started=false,deadlineTimer,inputWitness=null;
   function currentDocument(){
     if(!observer||!lifecycle||typeof lifecycle.tick!=='function'||document!==capturedDocument
       ||window.__vp3PerformanceNative!==observer||window.__vp3AttentionLifecycle!==lifecycle
@@ -89,7 +85,8 @@ function armPerformanceReloadProbe(expected,completedCycle){
     return currentDocument();
   }
   const send=(stage,data={})=>{
-    const sequence=observer.record('marker',{name:'reload-probe-'+stage,window_id:expected.id,mode:expected.mode});
+    const sequence=observer.record('marker',{name:'reload-probe-'+stage,window_id:expected.id,mode:expected.mode,
+      ...(stage==='causal-input'?data.input:{})});
     if(stage==='result'||stage==='failure')data.journal=observer.snapshot();
     const delivery=window.__vp3PerformanceReloadProbeReport({stage,sequence,window_id:expected.id,mode:expected.mode,
       document_id:expected.document_id,...data});
@@ -97,10 +94,11 @@ function armPerformanceReloadProbe(expected,completedCycle){
     // fatal at the original final error gate; application promises are untouched.
     void Promise.resolve(delivery).catch(error=>observer.record('marker',{name:'reload-probe-transport-failed',
       window_id:expected.id,message:String(error?.message||error).slice(0,2048)}));
+    return sequence;
   };
   const dispose=()=>{
     clearTimeout(deadlineTimer);window.removeEventListener('beforeunload',beforeUnload);
-    if(barrierFetch&&window.fetch===barrierFetch)window.fetch=nativeFetch;
+    window.removeEventListener('keydown',causalInput,true);
   };
   const fail=error=>{
     if(finished)return;
@@ -120,17 +118,9 @@ function armPerformanceReloadProbe(expected,completedCycle){
     });
   }
   async function run(){
-    // The exact pre-navigation poll response is released by the driver only
-    // after it owns the real document request. No driver return is awaited.
-    const barrier_cycle=await waitFor(()=>{
-      if(barrier.error)throw barrier.error;
-      if(!barrier.resolved)return false;
-      const cycle=completedCycle(barrier.owner_tick_id-1);
-      return cycle&&cycle.tick_id===barrier.owner_tick_id&&cycle.read_ids.includes(barrier.read_id)?cycle:false;
-    });
-    const barrier_witness={read_id:barrier.read_id,read_sequence:barrier.read_sequence,owner_tick_id:barrier.owner_tick_id,
-      response_sequence:barrier.response_sequence,status:barrier.status,owner_finished_sequence:barrier_cycle.finished_sequence};
-    send('barrier-complete',{barrier:barrier_witness});
+    // The driver's native F8 input is sent only after it owns the exact
+    // document request. It does not depend on a fetch surviving reload or on
+    // an evaluate-based binding return reaching this outgoing document.
     current();const before=lifecycle.reads;
     const pending={api:Boolean(window.navigation),navigations:lifecycle.navigations,navigationType:lifecycle.navigationType||null,
       trusted:lifecycle.trusted===true,sameDocument:lifecycle.sameDocument??null,hasSignal:lifecycle.hasSignal===true,hidden:document.hidden};
@@ -156,7 +146,7 @@ function armPerformanceReloadProbe(expected,completedCycle){
     current();
     const close_sequence=observer.record('marker',{name:'reload-window-close',window_id:expected.id});
     completed=true;
-    send('result',{pending,fulfilled_cycle,barrier:barrier_witness,stop_sequence,same_document:observer.documentId===expected.document_id&&!document.hidden,
+    send('result',{pending,fulfilled_cycle,input:inputWitness,stop_sequence,same_document:observer.documentId===expected.document_id&&!document.hidden,
       close_sequence});
     finished=true;dispose();
   }
@@ -167,12 +157,28 @@ function armPerformanceReloadProbe(expected,completedCycle){
       current();
       if(event.isTrusted!==true)throw new Error('The Performance probe requires a native beforeunload event');
       send('beforeunload',{trusted:true});
+    }catch(error){fail(error);}
+  }
+  function causalInput(event){
+    if(event.key!=='F8'&&event.code!=='F8')return;
+    try{
+      current();
+      if(!started||inputWitness||event.isTrusted!==true||event.key!=='F8'||event.code!=='F8'
+        ||event.repeat||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)
+        throw new Error('The Performance probe requires one trusted unmodified F8 after native beforeunload');
+      window.removeEventListener('keydown',causalInput,true);
+      const input={key:event.key,code:event.code,trusted:event.isTrusted,repeat:false,modifiers:false};
+      const native_sequence=send('causal-input',{input});
+      inputWitness={...input,native_sequence};
       setTimeout(()=>{void run().catch(fail);},0);
     }catch(error){fail(error);}
   }
   current();
   if(typeof window.__vp3PerformanceReloadProbeReport!=='function')throw new Error('The Performance probe bridge is unavailable');
   window.addEventListener('beforeunload',beforeUnload,{once:true});
+  // F8 has no application handler in this isolated Chat page. Observe the
+  // native event without preventing its default or stopping propagation.
+  window.addEventListener('keydown',causalInput,true);
   deadlineTimer=setTimeout(()=>fail(new Error('The in-document Performance reload probe timed out')),30000);
   const probe={
     verifySurvived(documentId){
@@ -181,52 +187,9 @@ function armPerformanceReloadProbe(expected,completedCycle){
       currentDocument();
       return {document_id:observer.documentId,same_document:true};
     },
-    cancel(){finished=true;dispose();return {window_id:expected.id,barrier_selected:barrier.selected};}
+    cancel(){finished=true;dispose();return {window_id:expected.id};}
   };
   window.__vp3PerformanceReloadProbe=probe;
-  // Correlate one existing authorized polling read without adding a fetch or
-  // changing its URL, method, credentials, signal, body or application result.
-  barrierFetch=function(input,options){
-    let headers,owner;
-    if(!barrier.selected&&!finished)try{
-      const url=new URL(input instanceof Request?input.url:input,location.href),cfg=window.STONEFELLOW_CHAT||{};
-      const method=String(options?.method||(input instanceof Request?input.method:'GET')).toUpperCase();
-      const keys=[...url.searchParams.keys()];
-      headers=new Headers(options?.headers||(input instanceof Request?input.headers:undefined));
-      const rows=observer.snapshot().records;
-      const active=rows.filter(row=>row.kind==='attention-tick-start'&&row.document_id===observer.documentId
-        &&!rows.some(done=>['attention-tick-finished','attention-tick-rejected'].includes(done.kind)&&done.document_id===row.document_id&&done.tick_id===row.sequence));
-      if(method==='GET'&&url.origin===location.origin&&url.pathname==='/api/_fixture-notifications.php'
-        &&new Set(keys).size===keys.length&&keys.every(key=>['action','agent_id','after_id','scope'].includes(key))
-        &&url.searchParams.get('action')==='attention'&&Number(url.searchParams.get('agent_id'))===Number(cfg.agentId)
-        &&/^\d+$/.test(url.searchParams.get('after_id')||'')&&['','connection_activations','profile_orders','profile'].includes(url.searchParams.get('scope')||'')
-        &&typeof cfg.workingAttentionBinding==='string'&&cfg.workingAttentionBinding.length>0
-        &&headers.get('X-VP3-Working-Attention')===cfg.workingAttentionBinding&&active.length===1)owner=active[0];
-    }catch{}
-    if(!owner)return nativeFetch.call(this,input,options);
-    barrier.selected=true;barrier.owner_tick_id=owner.sequence;
-    headers.set(barrierHeader,expected.id);
-    const before=observer.snapshot().sequence;
-    const response=nativeFetch.call(this,input,{...options,headers});
-    if(window.fetch===barrierFetch)window.fetch=nativeFetch;
-    try{
-      const starts=observer.snapshot().records.filter(row=>row.kind==='fetch-start'&&row.sequence>before&&row.document_id===observer.documentId);
-      if(starts.length!==1||starts[0].method!=='GET'||starts[0].action!=='attention'||!starts[0].bound||!starts[0].agent_matches)
-        throw new Error('The exact authorized polling read could not be identified');
-      barrier.read_id=starts[0].id;barrier.read_sequence=starts[0].sequence;
-      send('barrier-selected',{barrier:{read_id:barrier.read_id,read_sequence:barrier.read_sequence,owner_tick_id:barrier.owner_tick_id,url:starts[0].url}});
-    }catch(error){barrier.error=error;}
-    // Return the derived chain, including the same rejection. The probe's
-    // observation must not suppress a missing application rejection handler.
-    return response.then(value=>{
-      const end=observer.snapshot().records.find(row=>row.kind==='fetch-resolved'&&row.document_id===observer.documentId&&row.id===barrier.read_id);
-      if(value.status!==200||!end||end.status!==200)barrier.error=new Error('The original authorized polling response was not200');
-      barrier.status=value.status;barrier.response_sequence=end?.sequence;barrier.resolved=true;
-      return value;
-    },error=>{barrier.error=error;throw error;});
-  };
-  window.fetch=barrierFetch;
-  void lifecycle.tick();
   return {document_id:expected.document_id,armed:true};
 }
 function writeFailureDiagnostic(error){
@@ -474,24 +437,16 @@ try{
   // The original history page.reload remains below.
   async function heldReloadProbe(mode){
     const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
-    const attentionUrl=url=>url.origin===f.base&&url.pathname==='/api/_fixture-notifications.php';
-    const barrierHeader='x-vp3-performance-barrier';
-    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null,bridge=null,pageBinding='';
-    let enterDocument,documentRequest=null,releaseBarrier,enterBarrier,selectBarrier,captureBarrier;
-    let barrierHandled=null,barrierRequest=null,barrierSelection=null,barrierResponse=null,barrierWitness=null,barrierError=null,barrierReleased=false;
+    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null,bridge=null;
+    let enterDocument,documentRequest=null,inputTask=null,inputError=null,inputDispatched=false,inputWitness=null;
     let probeSucceeded=false;
     let completeProbe,bridgeError=null,bridgeSequence=0,bridgePhase=0;
     const probeCompletion=new Promise(resolve=>{completeProbe=resolve;});
-    const phases=['barrier-selected','beforeunload','barrier-complete','held','cycle','before-stop','stopped','result'];
+    const phases=['beforeunload','causal-input','held','cycle','before-stop','stopped','result'];
     const stage=name=>recordDiagnostic('original-chat','navigation-stage',{mode,window_id:reloadWindow?.id||null,stage:name});
     const bounded=(name,operation,timeout=30000)=>{stage(name);return boundedDiagnostic(mode+': '+name,operation,timeout);};
     const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
     const documentEntered=new Promise(resolve=>{enterDocument=resolve;});
-    const barrierEntered=new Promise(resolve=>{enterBarrier=resolve;});
-    const barrierSelected=new Promise(resolve=>{selectBarrier=resolve;});
-    const barrierCaptured=new Promise(resolve=>{captureBarrier=resolve;});
-    const barrierRelease=new Promise(resolve=>{releaseBarrier=resolve;});
-    const attentionPassHandlers=[];
     const ownedRequestId=request=>{
       if(!diagnosticRequests.has(request))diagnosticRequests.set(request,++diagnosticRequestSequence);
       return diagnosticRequests.get(request);
@@ -517,64 +472,11 @@ try{
       enterDocument({request:documentRequest});
       return documentHandled.then(()=>{});
     };
-    const holdAttention=route=>{
-      const request=route.request(),tag=request.headers()[barrierHeader];
-      if(!tag){
-        const handled=route.continue().then(()=>null,error=>{
-          barrierError??=error;completeProbe({error});
-          recordDiagnostic('original-chat','navigation-pass-through-failed',{mode,error:diagnosticError(error)});return error;
-        });
-        attentionPassHandlers.push(handled);return handled.then(()=>{});
-      }
-      if(barrierHandled){
-        const error=new Error('The Performance probe selected more than one polling request');
-        barrierError??=error;completeProbe({error});
-        barrierHandled=Promise.all([barrierHandled,route.abort('aborted').then(()=>error,abortError=>abortError)])
-          .then(results=>results.find(Boolean)||error);
-        return barrierHandled.then(()=>{});
-      }
-      barrierRequest=request;enterBarrier({request});
-      barrierHandled=(async()=>{
-        let response,settled=false;
-        try{
-          assert.equal(tag,reloadWindow.id);assert.equal(request.frame(),page.mainFrame());assert.equal(request.method(),'GET');
-          const url=new URL(request.url()),keys=[...url.searchParams.keys()];
-          assert.ok(attentionUrl(url));assert.equal(new Set(keys).size,keys.length);
-          assert.ok(keys.every(key=>['action','agent_id','after_id','scope'].includes(key)));
-          assert.equal(url.searchParams.get('action'),'attention');assert.equal(url.searchParams.get('agent_id'),'7');
-          assert.match(url.searchParams.get('after_id')||'',/^\d+$/);assert.ok(['','connection_activations','profile_orders','profile'].includes(url.searchParams.get('scope')||''));
-          assert.equal(request.headers()['x-vp3-working-attention']===pageBinding,true,
-            'The tagged polling request matches the current original-page binding');
-          response=await route.fetch({timeout:30000,maxRedirects:0});
-          const body=await response.body();assert.equal(response.status(),200);assert.ok(body.length<=1048576);
-          let data;try{data=JSON.parse(body.toString('utf8'));}catch{throw new Error('The original polling response was not valid JSON');}
-          assert.equal(data?.ok,true);assert.notEqual(data.complete,false);
-          barrierResponse={request_id:ownedRequestId(request),url:diagnosticUrl(request.url()),status:200,
-            body_bytes:body.length,body_sha256:createHash('sha256').update(body).digest('hex'),auth_matches:true};
-          recordDiagnostic('original-chat','barrier-response-captured',{mode,window_id:reloadWindow.id,...barrierResponse});
-          captureBarrier({response:barrierResponse});
-          const decision=await barrierRelease;
-          if(decision==='fulfill'){
-            assert.equal(barrierReleased,true);assert.ok(documentHandled&&documentRequest);
-            assert.equal(reloadWindow.request_observed,true);assert.equal(reloadWindow.request_url,reloadWindow.reload_url);
-            await route.fulfill({response});settled=true;
-            recordDiagnostic('original-chat','barrier-response-fulfilled',{mode,window_id:reloadWindow.id,...barrierResponse});
-          }else{await route.abort('aborted');settled=true;}
-        }catch(error){
-          if(!settled)try{await route.abort('aborted');}catch(abortError){recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(abortError)});}
-          throw error;
-        }finally{if(response)await response.dispose();}
-      })().then(()=>null,error=>{
-        barrierError??=error;captureBarrier({error});completeProbe({error});
-        recordDiagnostic('original-chat','navigation-barrier-failed',{mode,error:diagnosticError(error)});return error;
-      });
-      return barrierHandled.then(()=>{});
-    };
     try{
       await bounded('install-document-route',()=>page.route(heldDocument,holdDocument));
       reloadWindow=await bounded('open-reload-window',()=>openReloadWindow(page,mode));
-      // The fixture's Node client and browser have different PHP sessions.
-      // Capture this page's exact binding privately before arming its tick;
+      // Verify this original page's scope before arming. The native observer
+      // independently matches each read against its current page binding;
       // never copy the credential into a journal or diagnostic assertion.
       const pageScope=await bounded('capture-current-page-binding',()=>page.evaluate(documentId=>{
         const observer=window.__vp3PerformanceNative,cfg=window.STONEFELLOW_CHAT||{};
@@ -583,8 +485,6 @@ try{
       },reloadWindow.document_id));
       assert.equal(pageScope.document_id,reloadWindow.document_id);assert.equal(pageScope.user_id,1);assert.equal(pageScope.agent_id,7);
       assert.equal(typeof pageScope.binding==='string'&&/^[a-f0-9]{64}$/.test(pageScope.binding),true,'The original page has a current binding');
-      pageBinding=pageScope.binding;
-      await bounded('install-attention-barrier',()=>page.route(attentionUrl,holdAttention));
       bridge=await bounded('install-probe-bridge',()=>page.exposeBinding('__vp3PerformanceReloadProbeReport',(source,message)=>{
         try{
           assert.equal(source.page,page);assert.equal(source.frame,page.mainFrame());
@@ -594,22 +494,18 @@ try{
           assert.equal(observedPages.get(page).childAttached,false);assert.equal(page.frames().length,1);
           if(message.stage==='failure')throw new Error(message.error?.message||'The in-document Performance probe failed');
           assert.equal(message.stage,phases[bridgePhase++],'The one-way probe phases arrive in native order');
-          if(message.stage==='barrier-selected'){
-            const value=message.barrier;assert.ok(Number.isSafeInteger(value?.read_id)&&value.read_id>0);
-            assert.ok(Number.isSafeInteger(value.owner_tick_id)&&value.owner_tick_id>0&&value.read_sequence>value.owner_tick_id);
-            barrierSelection=value;selectBarrier({selection:value});
-          }else if(message.stage==='beforeunload')assert.equal(message.trusted,true);
+          if(message.stage==='beforeunload')assert.equal(message.trusted,true);
           else{
             assert.equal(reloadWindow.request_observed,true,'The exact main-frame reload request precedes the held probe report');
             assert.equal(reloadWindow.request_url,reloadWindow.reload_url);assert.notEqual(reloadWindow.committed,true);
-            assert.equal(barrierReleased,true,'The actual polling response is released only after owned document interception');
+            assert.ok(documentHandled&&documentRequest&&inputDispatched,'The native input follows exact owned document interception');
           }
           stage('in-document-'+message.stage);
-          if(message.stage==='barrier-complete'){
-            const value=message.barrier;assert.equal(value.read_id,barrierSelection.read_id);assert.equal(value.read_sequence,barrierSelection.read_sequence);
-            assert.equal(value.owner_tick_id,barrierSelection.owner_tick_id);assert.equal(value.status,200);
-            assert.ok(value.response_sequence>value.read_sequence&&value.owner_finished_sequence>value.response_sequence);
-            barrierWitness=value;recordDiagnostic('original-chat','barrier-native-complete',{mode,window_id:reloadWindow.id,...value});
+          if(message.stage==='causal-input'){
+            assert.deepEqual(message.input,{key:'F8',code:'F8',trusted:true,repeat:false,modifiers:false});
+            inputWitness={...message.input,native_sequence:message.sequence};
+            recordDiagnostic('original-chat','causal-input-observed',{mode,window_id:reloadWindow.id,
+              document_id:reloadWindow.document_id,document_request_id:ownedRequestId(documentRequest),...inputWitness});
           }
           if(message.stage==='held')recordDiagnostic('original-chat','navigation-held',{mode,window_id:reloadWindow.id,pending:message.pending});
           // The binding callback handles this report before its return value
@@ -617,7 +513,7 @@ try{
           if(message.stage==='before-stop')observedPages.get(page).activeWindow=null;
           if(message.stage==='stopped')reloadWindow.stop_sequence=message.stop_sequence;
           if(message.stage==='result'){
-            assert.deepEqual(message.barrier,barrierWitness);
+            assert.deepEqual(message.input,inputWitness);
             assert.equal(message.stop_sequence,reloadWindow.stop_sequence);
             reloadWindow.close_sequence=message.close_sequence;
             message.journal.frame_free=!observedPages.get(page).childAttached&&page.frames().length===1;
@@ -633,14 +529,6 @@ try{
       const armProbe=new Function('expected',`return (${armPerformanceReloadProbe})(expected,${completedPerformanceAttentionCycle});`);
       const armed=await bounded('arm-outgoing-document',()=>page.evaluate(armProbe,reloadWindow));
       assert.equal(armed.armed,true);assert.equal(armed.document_id,reloadWindow.document_id);
-      const prepared=await bounded('capture-original-poll-response',()=>Promise.race([
-        Promise.all([barrierSelected,barrierCaptured]).then(([selected,captured])=>captured.error?captured:{...selected,...captured}),
-        probeCompletion
-      ]));
-      if(prepared.error)throw prepared.error;
-      assert.equal(prepared.selection,barrierSelection);assert.equal(prepared.response,barrierResponse);
-      assert.ok(barrierRequest&&barrierHandled);assert.equal(barrierSelection.url,barrierResponse.url);
-      assert.equal(barrierResponse.request_id,ownedRequestId(barrierRequest));
       if(mode==='protocol-control')controlWindowId=reloadWindow.id;
       const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&request.frame()===page.mainFrame()&&heldDocument(new URL(request.url())),{timeout:30000});
       stage('start-navigation');
@@ -651,12 +539,17 @@ try{
       assert.equal(intercepted.request,requested);assert.equal(documentRequest,requested);
       assert.equal(requested.method(),'GET');assert.equal(requested.url(),reloadWindow.reload_url);
       assert.equal(reloadWindow.request_observed,true);assert.equal(reloadWindow.request_url,reloadWindow.reload_url);
-      if(bridgeError||barrierError)throw bridgeError||barrierError;
-      barrierReleased=true;
-      recordDiagnostic('original-chat','barrier-response-release',{mode,window_id:reloadWindow.id,
-        document_request_id:ownedRequestId(requested),request_observed:true,document_intercepted:true,
-        native_read_id:barrierSelection.read_id,owner_tick_id:barrierSelection.owner_tick_id,...barrierResponse});
-      releaseBarrier('fulfill');
+      if(bridgeError)throw bridgeError;
+      inputDispatched=true;
+      recordDiagnostic('original-chat','causal-input-dispatch',{mode,window_id:reloadWindow.id,document_id:reloadWindow.document_id,
+        document_request_id:ownedRequestId(requested),request_observed:true,document_intercepted:true,key:'F8'});
+      // The public keyboard API sends native input directly. Do not wait for
+      // its transport acknowledgment before the page can prove Stop/recovery.
+      inputTask=page.keyboard.press('F8').then(()=>({completed:true}),error=>{
+        inputError=error;completeProbe({error});
+        recordDiagnostic('original-chat','navigation-input-failed',{mode,error:diagnosticError(error)});
+        return {error};
+      });
       const completion=await bounded('await-in-document-probe',()=>probeCompletion);
       if(completion.error)throw completion.error;
       const {pending:held,fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence}=completion.result;
@@ -668,44 +561,34 @@ try{
       equal(completion.result.same_document,true,
         'Stopping '+mode+' proves a new real attention GET200 in the surviving document');
       probeSucceeded=true;
-      recordDiagnostic('original-chat','navigation-regression',{mode,window_id:reloadWindow.id,pending:held,barrier:barrierWitness,
+      recordDiagnostic('original-chat','navigation-regression',{mode,window_id:reloadWindow.id,pending:held,input:inputWitness,
         fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence,canceled:true});
     }catch(error){heldNavigationError=error;recordDiagnostic('original-chat','navigation-probe-failed',{mode,error:diagnosticError(error)});}
     finally{
       stage('release-document');
       releaseDocument();
-      if(!barrierReleased)releaseBarrier('abort');
-      // A failed early bridge can precede route entry. Join that actual
-      // handler before removing interception, so failure cannot release a
-      // late request into a replacement document. One deadline bounds both
-      // owned routes and cannot hide the original assertion.
+      // Join the actual owned handler before unroute, even after early failure.
+      // One finite deadline covers the route, navigation and keyboard task;
+      // cleanup cannot replace the primary assertion or strand a held key.
       const cleanupErrors=[],deadline=Date.now()+30000;
       const cleanup=(name,operation)=>bounded(name,operation,Math.max(1,deadline-Date.now()));
-      let documentJoined=!navigation,barrierJoined=false,probeDisposed=false,barrierExpected=Boolean(barrierSelection||barrierRequest);
+      let documentJoined=!navigation,probeDisposed=false;
       if(!navigation)try{
-        const canceled=await cleanup('dispose-unstarted-probe',()=>page.evaluate(()=>window.__vp3PerformanceReloadProbe?.cancel()));
-        probeDisposed=true;barrierExpected||=canceled?.barrier_selected===true;
+        await cleanup('dispose-unstarted-probe',()=>page.evaluate(()=>window.__vp3PerformanceReloadProbe?.cancel()));
+        probeDisposed=true;
       }catch(error){cleanupErrors.push(error);}
       if(navigation)try{
         await cleanup('join-document-entry',()=>documentEntered);
         const error=await cleanup('join-document-handler',()=>documentHandled);if(error)cleanupErrors.push(error);else documentJoined=true;
       }catch(error){cleanupErrors.push(error);}
       if(documentJoined)try{await cleanup('remove-document-route',()=>page.unroute(heldDocument,holdDocument));}catch(error){cleanupErrors.push(error);}
-      if(barrierExpected)try{
-        await cleanup('join-barrier-entry',()=>barrierEntered);
-        const error=await cleanup('join-barrier-handler',()=>barrierHandled);if(error)cleanupErrors.push(error);barrierJoined=true;
-      }catch(error){cleanupErrors.push(error);}
-      else barrierJoined=probeDisposed;
-      if(barrierJoined)try{
-        // unroute removes future callbacks synchronously; retain and join every
-        // entered pass-through callback instead of losing a late continue error.
-        await cleanup('remove-attention-barrier',()=>page.unroute(attentionUrl,holdAttention));
-        const failures=(await cleanup('join-attention-pass-throughs',()=>Promise.all(attentionPassHandlers))).filter(Boolean);
-        cleanupErrors.push(...failures);
-        recordDiagnostic('original-chat','attention-pass-throughs-joined',{mode,window_id:reloadWindow?.id||null,handlers:attentionPassHandlers.length,errors:failures.length});
-      }catch(error){cleanupErrors.push(error);}
       if(navigation)try{const outcome=await cleanup('join-navigation-task',()=>navigation);recordDiagnostic('original-chat','navigation-task',{mode,...outcome});}catch(error){cleanupErrors.push(error);}
-      if(probeSucceeded&&!heldNavigationError&&!bridgeError&&!barrierError&&!cleanupErrors.length)try{
+      if(inputTask)try{
+        const outcome=await cleanup('join-native-input',()=>inputTask);if(outcome.error)throw outcome.error;
+        assert.equal(outcome.completed,true);
+        recordDiagnostic('original-chat','causal-input-joined',{mode,window_id:reloadWindow.id,completed:true});
+      }catch(error){cleanupErrors.push(error);}
+      if(probeSucceeded&&!heldNavigationError&&!bridgeError&&!inputError&&!cleanupErrors.length)try{
         const survived=await cleanup('verify-surviving-document',()=>page.evaluate(documentId=>
           window.__vp3PerformanceReloadProbe?.verifySurvived(documentId),reloadWindow.document_id));
         assert.equal(survived?.document_id,reloadWindow.document_id);assert.equal(survived.same_document,true);
@@ -715,7 +598,7 @@ try{
       if(bridge)try{await cleanup('dispose-probe-bridge',()=>bridge.dispose());}catch(error){cleanupErrors.push(error);}
       observedPages.get(page).activeWindow=null;
       for(const error of cleanupErrors)recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(error)});
-      heldNavigationError??=bridgeError||barrierError||cleanupErrors[0]||null;
+      heldNavigationError??=bridgeError||inputError||cleanupErrors[0]||null;
     }
     if(heldNavigationError)throw heldNavigationError;
   }

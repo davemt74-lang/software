@@ -83,6 +83,7 @@ function vp3_coordination_rule_definitions_v1(): array
             'followup_review'=>['label'=>'Saved call follow-ups for review','default'=>'watch','actions'=>['watch']],
         ]],
         'profile'=>['label'=>'Profile','triggers'=>[
+            'reply_followthrough'=>['label'=>'A saved reply needs review','default'=>'ask','actions'=>['watch','ask','report']],
             'commerce_followthrough'=>['label'=>'Verified product marketing follow-through','default'=>'report','actions'=>['watch','report']],
             'analytics_period'=>['label'=>'Completed Profile reporting period','default'=>'report','actions'=>['watch','report']],
             'needs_owner'=>['label'=>'A visitor needs your input','default'=>'ask','actions'=>['watch','ask','report']],

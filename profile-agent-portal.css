@@ -7,3 +7,6 @@
 .profile-agent-thread-head{flex-wrap:wrap}
 .profile-agent-thread-head [data-thread-identity]{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
 .profile-agent-thread-head .profile-agent-row-actions{max-width:100%;flex-wrap:wrap}
+.profile-agent-reply-selection{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line,#dbe3ee);border-radius:9px;font-size:13px;line-height:1.5}
+.profile-agent-reply-selection span{flex:1 1 200px}.profile-agent-reply-selection button{max-width:100%;white-space:normal}
+.profile-agent-message[data-profile-selected-reply]{outline:2px solid var(--accent,#315dc0);outline-offset:2px}

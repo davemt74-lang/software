@@ -2554,7 +2554,7 @@
       const base=new URL(cfg.activityEndpoint,location.origin).pathname.replace(/\/api\/[^/]+$/,'');
       return profileAnalyticsSource(source,base+'/chat.php')?.href||'';
     }
-    const ref = /^profile:(conversation|event|call|followup):([1-9][0-9]{0,18})$/.exec(source?.ref || '');
+    const ref = /^profile:(conversation|event|call|followup|reply):([1-9][0-9]{0,18})$/.exec(source?.ref || '');
     const href = localUrl(source?.url);
     if (!ref || !positive(Number(ref[2])) || !href || /[\u0000-\u0020\u007f]/.test(source.url)) return '';
     const url = new URL(href,location.origin);
@@ -2567,6 +2567,11 @@
     if (ref[1] === 'followup') {
       return url.pathname === base + '/artist-listening.php' && [...url.searchParams].length === 1
         && exactId('session') ? href : '';
+    }
+    if (ref[1] === 'reply') {
+      return url.pathname===base+'/profile-agent.php'&&[...url.searchParams].length===3
+        &&url.searchParams.getAll('tab').length===1&&url.searchParams.get('tab')==='inbox'
+        &&exactId('conversation')&&exactId('reply_message_id')&&url.searchParams.get('reply_message_id')===ref[2]?href:'';
     }
     if (url.pathname !== base + '/profile-agent.php' || [...url.searchParams].length !== 2
       || url.searchParams.getAll('tab').length !== 1) return '';
