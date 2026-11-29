@@ -41,6 +41,24 @@ activity failures back off from 20 seconds to a maximum of 5 minutes; successful
 reads restore the normal 10-second polling cadence. Session/access failures
 stop that poller.
 
+## In-app connection report
+
+Press `ddd` outside the composer (the existing `zzz` shortcut also works) to
+open the debugger. Local connection diagnostics remain available while Chat is
+loading, after history fails, and when the main Chat script fails to initialize.
+The report distinguishes browser/runtime readiness, history timeout or HTTP
+failure, pending/cancelled/network requests, script/stylesheet load errors, and
+phone polling backoff. Copy report and Download report both include these fields.
+An unready Chat produces only browser observations; it does not query a saved
+conversation's specialist diagnostics without an authorized current context.
+
+The bounded, page-local transport observer preserves native request/response
+behavior and does not consume response bodies. It retains only fixed endpoint
+or asset filenames, recognized actions, HTTP status, timestamps, elapsed time,
+and bounded numeric history identifiers. Query strings, credentials, request
+bodies, response text and exception messages are omitted. Account, session and
+participant changes fence the snapshot and exports.
+
 ## Validation and limits
 
 - `tests/chat-phone-http-v1.mjs`: actual production bootstrap, authentication,
@@ -50,6 +68,9 @@ stop that poller.
 - `tests/chat-startup-recovery-browser-v1.mjs`: production Chat, voice and phone
   scripts; server/network/session/timeouts and malformed history responses;
   draft retention, readiness, no model replay, stale retry fencing and backoff.
+- `tests/chat-connection-diagnostics-browser-v1.mjs`: actual debugger, transport
+  observer, `ddd` shortcut, Copy/Download, failed and missing Chat runtime,
+  timeout/recovery, private-data exclusion and changed-account fencing.
 - Existing cross-page phone, Chat continuity, send recovery and speech recovery
   suites cover their respective established paths.
 

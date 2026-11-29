@@ -4697,6 +4697,8 @@
       }
     }
     leaveChat({initialRestore}); const revision = chatRevision;
+    const loadStarted=performance.now();
+    window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id)});
     restoringConversation++;
     const controller = new AbortController();
     let restoreTimer = 0;
@@ -4820,7 +4822,17 @@
 
     closeNav();
     if (sourceMessageId) thread.querySelector('[data-chat-message-id="'+sourceMessageId+'"]')?.scrollIntoView({block:'center'});
+    window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'ready',conversationId:Number(id),durationMs:Math.round(performance.now()-loadStarted)});
     return true;
+    } catch(error) {
+      if(revision===chatRevision&&historyIsCurrent()){
+        const status=Number(error.status)||null;
+        const reason=/timed out/i.test(error.message)?'timeout':error.name==='AbortError'?'aborted':
+          error.code==='invalid_history_response'?'response':status>=500?'server':
+          [401,403,419].includes(status)?'session':error.name==='TypeError'?'network':'unavailable';
+        window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'failed',conversationId:Number(id),status,reason,durationMs:Math.round(performance.now()-loadStarted)});
+      }
+      throw error;
     } finally {
       window.clearTimeout(restoreTimer);restoringConversation--;
       if(revision===chatRevision&&!restoringConversation){restoreInitiativeReplyV1();renderParkedInitiativeRepliesV1();}

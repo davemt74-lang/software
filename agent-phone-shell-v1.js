@@ -62,7 +62,7 @@
       if(!foreground())return;
       for(const row of data.updates.slice(0,20))present(row);
     }catch(_){if(!disposed){failures=Math.min(failures+1,5);nextAttempt=Date.now()+Math.min(300000,10000*2**failures);}}
-    finally{clearTimeout(timer);if(inFlight===controller)inFlight=null;}
+    finally{clearTimeout(timer);if(inFlight===controller)inFlight=null;window.dispatchEvent(new Event('vp3:chat-connection-diagnostics-changed'));}
   }
   function addPhoneButtons(){if(!window.VP3_PHONE_WORKSPACE_V1)return;
     const hosts=[...document.querySelectorAll('.admin-page-actions,.admin-mobile-bar,.site-header .header-right')];
@@ -78,5 +78,7 @@
   window.addEventListener('vp3:phone-attention-changed',render);window.addEventListener('vp3:participant-selection-changed',wake);
   window.addEventListener('focus',wake);window.addEventListener('online',wake);window.addEventListener('pageshow',wake);document.addEventListener('visibilitychange',wake);
   window.addEventListener('resize',position);window.addEventListener('pagehide',dispose,{once:true});window.addEventListener('stonefellow:session-expired',dispose);window.addEventListener('stonefellow:logout',dispose);
-  window.VP3AgentPhoneShellV1=Object.freeze({ownerId:Number(cfg.owner_id),activityEnabled:cfg.enabled===true,refresh:poll,dispose});wake();
+  window.VP3AgentPhoneShellV1=Object.freeze({ownerId:Number(cfg.owner_id),activityEnabled:cfg.enabled===true,refresh:poll,dispose,
+    activityStatus:()=>({enabled:cfg.enabled===true,stopped:disposed,delegated:parentOwnsActivity(),checking:Boolean(inFlight),
+      failures,retryAt:nextAttempt?new Date(nextAttempt).toISOString():null})});wake();
 })();
