@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
 $fixture=$argv[1]??'';
-if(!in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture'],true)){
-    foreach([['--fixture',[]],['--memory-fixture',['-d','memory_limit=128M']],['--profile-memory-fixture',['-d','memory_limit=128M']]] as [$mode,$options]){
+if(!in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture'],true)){
+    foreach([['--fixture',[]],['--memory-fixture',['-d','memory_limit=128M']],['--profile-memory-fixture',['-d','memory_limit=128M']],['--canvas-memory-fixture',['-d','memory_limit=128M']]] as [$mode,$options]){
         $p=proc_open([PHP_BINARY,'-n',...$options,__FILE__,$mode],[1=>['pipe','w'],2=>['pipe','w']],$pipes);$out=stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$code=proc_close($p);if($code!==0)throw new RuntimeException($out);echo $out;
     }
     exit;
 }
-if(in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture'],true)){
-$memoryFixture=in_array($fixture,['--memory-fixture','--profile-memory-fixture'],true);
+if(in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture'],true)){
+$memoryFixture=in_array($fixture,['--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture'],true);
 foreach(['CURLOPT_POST','CURLOPT_HTTPHEADER','CURLOPT_POSTFIELDS','CURLOPT_CONNECTTIMEOUT','CURLOPT_TIMEOUT','CURLOPT_FOLLOWLOCATION','CURLOPT_SSL_VERIFYPEER','CURLOPT_SSL_VERIFYHOST','CURLOPT_PROXY','CURLOPT_NETRC','CURL_NETRC_IGNORED','CURLOPT_WRITEFUNCTION','CURLOPT_PROTOCOLS','CURLPROTO_HTTPS','CURLINFO_HTTP_CODE'] as $i=>$name)define($name,$i+1);
 $options=[];$network=0;$status=200;$failed=false;$wire='';$target='';
 function curl_init($url){$GLOBALS['target']=$url;return new stdClass();}
@@ -53,6 +53,7 @@ if($memoryFixture){
     $config=['model'=>'gpt-image-2.5-flare','prompt'=>'Bounded image transport fixture','size'=>'1024x1024','quality'=>'medium','background'=>'opaque',
         'mode'=>'chat_reference','reference'=>['asset_id'=>37,'mime_type'=>'image/png','sha256'=>hash_file('sha256',$imageFile),
             'generated_output'=>['generation_id'=>'11111111-2222-3333-4444-555555555555','sequence_no'=>3]]];
+    if($fixture==='--canvas-memory-fixture')$config['mode']='canvas_app';
     $styles=[];$styleLength=0;
     if($fixture==='--profile-memory-fixture'){
         $config['mode']='profile_style_reference';
@@ -73,7 +74,7 @@ if($memoryFixture){
     if(filesize($imageFile)!==$size||strlen($result['bytes'])!==$size||$result['sha256']!==$config['reference']['sha256']
         ||$source!==null||$styles!==null||$target!=='https://api.openai.com/v1/images/edits'||$network!==1||$memoryRequestBytes<=$sourceLength+$styleLength
         ||memory_get_peak_usage(true)>128*1024*1024)throw new RuntimeException('Bounded generated-image transport failed.');
-    echo ($fixture==='--profile-memory-fixture'?'PROFILE_IMAGE_TRANSPORT_MEMORY=PASS (25 MiB subject, three styles totaling 4 MiB':'IMAGE_TRANSPORT_MEMORY=PASS (25 MiB source')
+    echo ($fixture==='--profile-memory-fixture'?'PROFILE_IMAGE_TRANSPORT_MEMORY=PASS (25 MiB subject, three styles totaling 4 MiB':($fixture==='--canvas-memory-fixture'?'CANVAS_IMAGE_TRANSPORT_MEMORY=PASS (25 MiB source':'IMAGE_TRANSPORT_MEMORY=PASS (25 MiB source'))
         .' and exact 25 MiB PNG output; 128 MiB limit; peak '.memory_get_peak_usage(true)." bytes)\n";
     exit;
 }
@@ -112,6 +113,16 @@ foreach([0,5,'2',true,null] as $count){
 foreach([null,'https://example.test/base.png'] as $input){
     $before=$network;
     try{vp3_image_provider_v1([...$config,'mode'=>'chat_reference'],['id'=>1],null,$input);throw new LogicException('Unbound base image accepted.');}
+    catch(RuntimeException $error){if($error->getMessage()!=='image_reference_changed'||$network!==$before)throw $error;}
+}
+$wire=$singleWire;$before=$network;
+$canvasEdit=[...$config,'mode'=>'canvas_app','reference'=>['asset_id'=>37,'mime_type'=>'image/png','sha256'=>hash('sha256',$png)]];
+vp3_image_provider_v1($canvasEdit,['id'=>1],null,$reference);
+$body=json_decode($options[CURLOPT_POSTFIELDS],true);
+if($network!==$before+1||$target!=='https://api.openai.com/v1/images/edits'||$body['images']!==[['image_url'=>$reference]])throw new RuntimeException('Canvas reference edit transport mismatch.');
+foreach([null,'https://example.test/base.png'] as $input){
+    $before=$network;
+    try{vp3_image_provider_v1($canvasEdit,['id'=>1],null,$input);throw new LogicException('Canvas edit silently generated without its approved source.');}
     catch(RuntimeException $error){if($error->getMessage()!=='image_reference_changed'||$network!==$before)throw $error;}
 }
 $wire=$singleWire;$before=$network;$charged=[];

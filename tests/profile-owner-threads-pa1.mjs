@@ -115,7 +115,7 @@ for(const surface of ['activity','portal']){
   check(f.messages().includes('Incoming message')&&f.input()===input&&input.value==='Unsent poll draft'&&f.document.activeElement===input&&input.selectionStart===2,surface+' actual refresh preserves composer while updating transcript');
   await f.load(202);check(f.input().value==='Current visitor draft',surface+' draft belongs to visitor 202');await f.load(101);check(f.input().value==='Unsent poll draft',surface+' draft belongs to visitor 101');
   f.setDraft('Confirmed reply before read failure');f.hold('owner_reply',101);const confirmed=f.form().fire('submit');const ack=f.pending.at(-1);f.hold('conversation_messages',101);ack.release();await tick();f.pending.at(-1).release({ok:false,error:'Refresh unavailable'});await confirmed;
-  check(f.notice().includes('Reply sent.')&&f.notice().includes('could not be loaded')&&f.input().value==='',surface+' confirmed write and failed transcript refresh remain distinct');
+  check(f.notice().includes(surface==='portal'?'Reply saved.':'Reply sent.')&&f.notice().includes('could not be loaded')&&f.input().value==='',surface+' confirmed write and failed transcript refresh remain distinct');
   f.hold('conversation_messages',202);const bad=f.load(202);f.pending.at(-1).release({conversation:{id:101},messages:[{message:'WRONG'}]});await bad;
   check(f.form()===null,surface+' invalid read identity cannot mount a composer');
 }

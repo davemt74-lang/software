@@ -1,0 +1,101 @@
+PROFILE VISITOR REPLIES — DEPLOYMENT AND LIVE ACCEPTANCE
+
+Install the full production package and run the normal authenticated Database
+Upgrade. Keep the existing configuration, private storage and uploads. This
+release adds reply subscriptions, exact reply evidence, return tokens, browser
+grants, idempotent operations, verification limits and a CRM association table.
+It uses the existing human CRM contact, email-channel and contact-event tables.
+
+This package also includes the current Specialist Management installation. If
+Database Upgrade reports that specialist migration is incomplete, run it again
+until migration finishes. Its existing batched migration preserves saved choices.
+See docs/SPECIALIST-MANAGEMENT-DEPLOY.txt for the combined installation.
+
+PRIVATE OWNER REPLY DRAFTS
+
+Agent-prepared private replies follow the owner's effective Profile specialist
+setting in Chat Settings > Specialists, including administrator restrictions.
+The conversation explains unavailable drafting and opens those existing settings.
+The owner can still type and send a manual reply when the native conversation
+allows it. Opening settings does not enable a specialist or prepare a draft.
+
+Cloud and paired HomeServer draft preparation use the same private specialist
+permission and saved request assignment. A change that invalidates an assignment
+stops that preparation. Enabling the specialist again requires the owner's
+explicit Prepare a new draft action; it does not replay an old request.
+
+Public Profile chat keeps its existing response mode, Knowledge Access and
+visitor permissions. The private owner's specialist Soul is not sent to visitors.
+No new setting replaces the existing Knowledge folder or audience controls.
+
+DELIVERY CONFIGURATION
+
+VP3 account notifications use the visitor's existing Replies preference and the
+existing canonical/Browser Companion notification carriers. An account alert does
+not promise operating-system push if that installation/browser lacks a carrier.
+
+Email is optional. Configure the existing site.email or contact_email sender and
+site.base_url with the trusted HTTPS installation origin. A configured base_path
+is retained in links. Enable site.send_profile_reply_email in the private site
+configuration; when the key is omitted, existing send_contact_email is the
+compatibility fallback. The example configuration keeps the feature off.
+
+The site uses its existing PHP mail transport. A successful mail return value
+means accepted for delivery, not confirmed mailbox delivery. Do not enter or
+change Twilio, Gmail or provider credentials for this release.
+
+Existing agent-worker-v1910.php cloud/all/profile execution processes the queue.
+Reuse the current worker/cron installation. An example one-cycle command is:
+
+php /absolute/path/to/agent-worker-v1910.php --executor=profile --max-owners=20
+
+A managed long-running worker may use the existing --loop option. On shared
+hosting, use the installation's supported cron interval. A queued notice stays
+queued while the worker is not running; it is not reported as sent.
+
+Default verification mail limits per rolling hour are 5 per address, 10 per
+native browser, 100 per Profile owner and 1000 per installation. Optional site
+keys are profile_reply_verify_address_hourly_limit,
+profile_reply_verify_browser_hourly_limit, profile_reply_verify_owner_hourly_limit
+and profile_reply_verify_site_hourly_limit. Supported values are bounded positive
+integers. Limits do not authorize messages or bypass visitor opt-in.
+
+LIVE ACCEPTANCE WITH AN APPROVED TEST VISITOR
+
+1. Ask a Profile question in User responses mode. Check that the existing waiting
+   receipt and owner request appear. Open Notify me when there's a reply.
+2. Enter a test email address and review the disclosure that the verified address
+   goes into the owner's Contacts and email will contain the owner's answer.
+   Before verification, check that no CRM contact or answer-bearing email exists.
+3. Run the existing worker and receive the generic verification email. Merely
+   previewing or loading the link must not verify or reveal the conversation.
+   Choose Open conversation in a second browser and confirm the original thread.
+4. Check Contacts: verified email, existing/new owner CRM contact, source and
+   conversation consent event. Existing names, primary/alternate emails, stages
+   and marketing preferences must retain their values.
+5. Close the visitor Profile. Reply through owner Main Chat or Inbox. Check one
+   reply email containing the exact answer and the secure return link. Repeating
+   the owner request or worker cycle must not create a duplicate reply or email.
+6. Return from the notification and verify the selected answer, prior question,
+   reference/render images and subsequent chat. Exercise the existing approved
+   native call controls with the test visitor; no phone service is provisioned.
+7. Keep a reply below the viewport, hide the chat, or switch browser focus. The
+   owner must see no Viewed in chat evidence until that exact reply is visible.
+8. Send a visitor response and verify the later-response evidence. Check the
+   owner Inbox, Main Chat card and Profile specialist reports. Notification sent,
+   viewed in chat and visitor replied are separate facts.
+9. Stop notifications. Existing history and the saved contact remain; unsent
+   notices and unused tickets are cancelled. A new owner reply creates no email.
+10. Verify mobile widths, an older linked answer, and an expired or already-used
+    link in a different browser. Verify current account/Profile revocation and
+    failed/uncertain email states without treating them as successful delivery.
+11. With an owner-claimed conversation, turn off the private Profile specialist.
+    Confirm the drafting explanation and settings shortcut, and send a manual
+    owner reply. Public visitor chat must continue to follow its own Profile mode.
+12. Turn the private specialist on and explicitly prepare a fresh draft. Repeat
+    on each configured Cloud/HomeServer route. A preparation invalidated by an
+    intervening off/on change must remain stopped; it must not retry itself.
+
+No real external email, public visitor message, render or phone call is sent by
+the deterministic acceptance suites. A successful CI run does not establish that
+the package was installed or that a production mail server delivered a message.

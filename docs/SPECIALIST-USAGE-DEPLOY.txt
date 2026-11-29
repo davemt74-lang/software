@@ -1,0 +1,68 @@
+VP3 Cloud - Specialist Usage and Cost Visibility SM2A
+
+INSTALLATION
+1. Back up the current database and private application data.
+2. Extract the full Cloud archive over the application. Preserve config.php,
+   private/ and uploads/; these are excluded from the archive.
+3. If updating from before SM1 or existing AI accounting changes, complete the
+   existing Database Upgrade first. SM2A adds no new tables or migrations.
+   Reports never install or repair missing tables when opened.
+4. Refresh Chat > gear > Specialists. Each specialist has a usage summary and
+   an expandable usage detail before its editable name and private Soul.
+5. Administrators can open Admin > AI Data Usage and choose an account, or use
+   Specialist usage from an explicitly selected account in Admin > Specialists.
+
+PERIODS AND SHARED BALANCE
+Current subscription period is the default. It uses persisted start/end dates,
+not a guessed calendar month. Today, calendar month and all recorded time are
+explicit alternatives. Timestamps and boundaries are labelled UTC.
+
+Current package allowance, credits, reservations and available shared balance
+are separate from the selected historical usage window. Unlimited accounts still
+show recorded provider activity. Missing/closed periods and overdue renewal are
+explicit. Reading a report does not advance the subscription or delete expired
+reservations. Normal application lifecycle processing continues on other requests.
+
+USAGE AND COST MEANING
+Recorded executions count saved execution receipts. Reported model tokens are
+the known subtotal. VP3 tokens charged come once from actual package/credit
+debits. Stable specialist IDs preserve history across names and activation changes.
+
+Provider estimates are expressed in USD when supported by stored/configured
+rates. They are not invoices or additional charges. Unknown, unpriced, pending
+or unsupported-currency estimates are not assumed to be free. Personal provider
+keys, VP3-funded providers, HomeServer, local tools and retrieval are separate.
+
+Records without a reliable specialist identity remain Unattributed and remain
+in account totals. Historical subscription debits without an exact receipt link
+are separate from execution counts and execution cost estimates. Their estimates
+use current configured rates. Linking a delayed settlement changes attribution,
+not the canonical debit total. A settlement can occur in a later reporting period
+than its original execution.
+
+ACCESS AND READ-ONLY BEHAVIOR
+Owners can read only their own account. Administrators need current ai.manage
+permission and an explicit target account. Private participant contexts are
+excluded. Responses contain bounded usage metadata, without prompts, private
+Souls, API keys, raw subscription metadata or provider request IDs.
+
+The API and admin usage page suppress request maintenance before bootstrap while
+retaining authentication and access gates. Reading or refreshing a report never
+starts provider work, changes credits, renews a subscription, installs schema or
+saves specialist preferences. Unsaved names and Souls survive report navigation.
+The shared admin header shows saved notifications without reconciling new ones
+or polling the maintenance-capable notification endpoint on this report page.
+Automatic phone/Agent initialization is also paused while viewing this report.
+
+COMMERCIAL SETTINGS
+Existing package slot limits, AI allowances, prices and grants remain authoritative.
+SM2A installs no new prices, rates, commissions or automatic overage charges.
+The separate SM2B package pricing preview uses explicit administrator-entered
+assumptions. See docs/SPECIALIST-PRICING-DEPLOY.txt. Saving those assumptions
+does not change live package prices, slot limits, allowances or billing.
+
+RELEASE EVIDENCE
+VP3_RELEASE.json identifies the exact source commit and the SM2A usage marker.
+Qualification and semantics are documented in docs/specialist-usage/ in source.
+Automated checks use disposable databases and controlled records. The archive is
+a deployment deliverable; its creation and download do not deploy the live site.

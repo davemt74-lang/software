@@ -5,6 +5,7 @@ require_login();
 require_permission('users.manage');
 require_once dirname(__DIR__).'/includes/ai-service-policy-v1.php';
 require_once dirname(__DIR__).'/includes/agent-specialist-package-v1.php';
+require_once dirname(__DIR__).'/includes/agent-specialist-management-http-v1.php';
 
 $pdo=db();
 if(!$pdo)throw new RuntimeException('Database connection is unavailable.');
@@ -109,8 +110,14 @@ $specialistEligibleInput=$_SERVER['REQUEST_METHOD']==='POST'
 $specialistRevisionInput=$_SERVER['REQUEST_METHOD']==='POST'&&is_string($_POST['specialist_policy_revision']??null)
     ?$_POST['specialist_policy_revision']:$specialistPolicy['revision'];
 $showModal=isset($_GET['new'])||$editId>0||$error!=='';
+$pricingActor=current_user();
+$pricingAllowed=$pricingActor&&(int)($pricingActor['is_active']??0)===1
+    &&has_permission('account.access',$pricingActor,true)&&has_permission('users.manage',$pricingActor,true);
+$pricingBuild=substr(hash('sha256',hash_file('sha256',dirname(__DIR__).'/specialist-pricing-v1.js')
+    .hash_file('sha256',dirname(__DIR__).'/specialist-pricing-v1.css')),0,12);
 $adminTitle='Packages';$adminActive='packages';require __DIR__.'/_header.php';
 ?>
+<link rel="stylesheet" href="<?=e(url('/specialist-pricing-v1.css?v='.$pricingBuild))?>">
 <section class="admin-section-heading">
   <div><span class="eyebrow">Monetization</span><h2>Packages &amp; subscriptions</h2><p>Manage reusable account packages, AI allowances, product capabilities, limits and public availability. Security authority is managed separately through roles and workspace membership.</p></div>
   <div class="actions"><a class="button" href="<?= e(url('/admin/specialists.php')) ?>">Specialists</a><a class="button" href="<?= e(url('/admin/entitlements.php')) ?>">Manage add-ons</a><a class="button primary" href="<?= e(url('/admin/packages.php?new=1')) ?>" data-admin-modal-open="packageModal">+ Create package</a></div>
@@ -164,6 +171,10 @@ $adminTitle='Packages';$adminActive='packages';require __DIR__.'/_header.php';
           <?php endforeach;?>
           </div>
         </fieldset>
+        <details class="sp-pricing" id="specialistPricingPreview">
+          <summary>Specialist pricing preview</summary>
+          <div data-pricing-content><p class="sp-note"><?= $pricingAllowed?'Open to load saved planning assumptions.':'Package pricing access is unavailable for this account.' ?></p></div>
+        </details>
         <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Product capability</th><th>Enabled</th><th>Limit</th></tr></thead><tbody>
         <?php $lastCategory='';foreach($catalog as $key=>$meta):if(isset($specialistCatalog[$key]))continue;$category=(string)($meta['category']??'Other');$state=$entitlementMap[$key]??null;if($category!==$lastCategory):$lastCategory=$category;?><tr><th colspan="3"><?= e($category) ?></th></tr><?php endif; ?><tr><td><strong><?= e((string)$meta['label']) ?></strong><br><small><?= e($key) ?></small></td><td><input type="checkbox" name="entitlement_enabled[<?= e($key) ?>]" value="1" <?= $state&&(int)$state['is_enabled']===1?'checked':'' ?>></td><td><?php if(($meta['type']??'boolean')==='limit'): ?><input type="number" min="0" name="entitlement_limit[<?= e($key) ?>]" value="<?= e($state&&$state['limit_value']!==null?(string)$state['limit_value']:'') ?>"><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
         </tbody></table></div>
@@ -177,4 +188,11 @@ $adminTitle='Packages';$adminActive='packages';require __DIR__.'/_header.php';
   </div>
 </div>
 
+<?php if($pricingAllowed):?>
+<script>window.VP3_SPECIALIST_PRICING=<?=json_encode([
+    'endpoint'=>url('/api/specialist-pricing-v1.php'),'packageId'=>(int)$editId,'csrf'=>csrf_token(),
+    'ownerBinding'=>vp3_specialist_management_http_binding_v1($pricingActor,session_id(),csrf_token()),
+],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES)?>;</script>
+<script src="<?=e(url('/specialist-pricing-v1.js?v='.$pricingBuild))?>"></script>
+<?php endif;?>
 <?php require __DIR__.'/_footer.php'; ?>

@@ -484,8 +484,10 @@ $profileCallsRuntime=$profileActivityRuntime!==''
         ],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE).';</script>'
         .'<script data-profile-calls-pa3c src="'.e(url('/profile-calls-pa3c.js?v='.$profileCallsBuild)).'"></script>'
     : '';
+$profileReplyStatusRuntime='<link rel="stylesheet" href="'.e(url('/profile-owner-reply-status-v1.css?v='.substr(hash_file('sha256',__DIR__.'/profile-owner-reply-status-v1.css'),0,12))).'">'
+    .'<script src="'.e(url('/profile-owner-reply-status-v1.js?v='.substr(hash_file('sha256',__DIR__.'/profile-owner-reply-status-v1.js'),0,12))).'"></script>';
 $profileDoorbellRuntime=$profileActivityRuntime!==''
-    ? '<link rel="stylesheet" data-profile-doorbell-pa3 href="'.e(url('/profile-visitor-doorbell-pa3.css?v='.$profileDoorbellBuild)).'">'
+    ? $profileReplyStatusRuntime.'<link rel="stylesheet" data-profile-doorbell-pa3 href="'.e(url('/profile-visitor-doorbell-pa3.css?v='.$profileDoorbellBuild)).'">'
         .'<script>window.VP3_PROFILE_DOORBELL_PA3='.json_encode([
             'endpoint'=>url('/api/chat-notifications-brain-v240.php'),
             'ownerEndpoint'=>url('/api/profile-agent.php'),
@@ -519,14 +521,19 @@ $chatSettingsRuntime = '<link rel="stylesheet" data-chat-settings-canonical href
 require_once __DIR__.'/includes/agent-specialist-management-http-v1.php';
 $specialistManagementBuild = substr(hash('sha256',
     hash_file('sha256', __DIR__.'/chat-specialist-management-v1.js')
-    .hash_file('sha256', __DIR__.'/chat-specialist-management-v1.css')), 0, 12);
+    .hash_file('sha256', __DIR__.'/chat-specialist-management-v1.css')
+    .hash_file('sha256', __DIR__.'/specialist-usage-v1.js')
+    .hash_file('sha256', __DIR__.'/specialist-usage-v1.css')), 0, 12);
 if (has_permission('account.access', $user)
     && (!function_exists('vp3_participant_scope_v1') || vp3_participant_scope_v1() === null)) {
     $chatSettingsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-specialist-management-v1.css?v='.$specialistManagementBuild)).'">'
+        .'<link rel="stylesheet" href="'.e(url('/specialist-usage-v1.css?v='.$specialistManagementBuild)).'">'
         .'<script>window.STONEFELLOW_SPECIALIST_MANAGEMENT='.json_encode([
             'endpoint'=>url('/api/specialist-management-v1.php'), 'csrf'=>csrf_token(),
+            'usageEndpoint'=>url('/api/specialist-usage-v1.php'), 'ownerId'=>(int)$user['id'],
             'ownerBinding'=>vp3_specialist_management_http_binding_v1($user, session_id(), csrf_token()),
         ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES).';</script>'
+        .'<script src="'.e(url('/specialist-usage-v1.js?v='.$specialistManagementBuild)).'"></script>'
         .'<script src="'.e(url('/chat-specialist-management-v1.js?v='.$specialistManagementBuild)).'"></script>';
 }
 
@@ -564,7 +571,7 @@ if ($pdoForAgent && has_permission('account.access',$user) && has_permission('ch
         && personal_capability_has_v242('profile_agent.access', $user)
         && personal_capability_has_v242('profile_chat.access', $user)) {
         $specialistPresence['profile'] = 'idle';
-        $profileWorkspaceRuntime = '<link rel="stylesheet" href="'.e(url('/profile-agent-analytics.css?v='.substr(hash_file('sha256',__DIR__.'/profile-agent-analytics.css'),0,12))).'">'
+        $profileWorkspaceRuntime = ($profileDoorbellRuntime===''?$profileReplyStatusRuntime:'').'<link rel="stylesheet" href="'.e(url('/profile-agent-analytics.css?v='.substr(hash_file('sha256',__DIR__.'/profile-agent-analytics.css'),0,12))).'">'
             . '<script src="'.e(url('/profile-agent-analytics.js?v='.substr(hash_file('sha256',__DIR__.'/profile-agent-analytics.js'),0,12))).'"></script>'
             . '<link rel="stylesheet" href="'.e(url('/profile-specialist-workspace-v1.css?v='.substr(hash_file('sha256',__DIR__.'/profile-specialist-workspace-v1.css'),0,12))).'">'
             . '<script>window.VP3_PROFILE_WORKSPACE_V1='.json_encode([

@@ -19,4 +19,20 @@ foreach(['rejected','unknown','empty'] as $scenario){$GLOBALS['gmailSummaryScena
 $GLOBALS['gmailSummaryScenario']='compose';$calls=count($GLOBALS['gmailSummaryDispatch']);$response=$review(static fn():bool=>false,$capture);check_gmail_summary(empty($response['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls,'revocation at the real dispatch boundary prevents the physical request');
 $calls=count($GLOBALS['gmailSummaryDispatch']);$response=ai_v100_with_service_context(['service'=>'conversation','background'=>false,'stage'=>$protocol,'agent_id'=>17,'conversation_id'=>11],static fn()=>ai_generate_chat_response('Unclaimed browser capture',[],[],$owner,'main_ai',['surface'=>'tool_json','protocol'=>$protocol,'browser_capture_input'=>$capture]));
 check_gmail_summary(empty($response['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls,'a page protocol without the trusted claim cannot fall through to normal Chat');
+$calls=count($GLOBALS['gmailSummaryDispatch']);
+$reading=ai_v100_with_service_context(['service'=>'conversation','background'=>false,'stage'=>'vp3.browser-page-reading.v1','agent_id'=>17,'conversation_id'=>11],static fn()=>ai_generate_chat_response('{"selected_text":"Camera workshop"}',[],[],$owner,'main_ai',array_replace($control(static fn():bool=>true,$capture),['protocol'=>'vp3.browser-page-reading.v1'])));
+$wire=end($GLOBALS['gmailSummaryDispatch'])['payload'];$json=json_encode($wire,JSON_THROW_ON_ERROR);
+check_gmail_summary(!empty($reading['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls+1&&$wire['store']===false&&str_contains($json,'literal supporting excerpt')&&str_contains($json,'Curiosity'),'Page understanding uses the production metered request and its quoted-source contract');
+$autoProtocol='vp3.browser-page-auto-reading.v1';
+$autoControl=array_replace($control(static fn():bool=>true,$capture),['protocol'=>$autoProtocol,'browser_page_automatic'=>true]);
+$calls=count($GLOBALS['gmailSummaryDispatch']);
+$autoResponse=ai_v100_with_service_context(['service'=>'initiative','background'=>true,'stage'=>$autoProtocol,'agent_id'=>17,'conversation_id'=>11,'job_key'=>'auto-provider-test'],static fn()=>ai_generate_chat_response('Approved automatic page reading',[],[],$owner,'main_ai',$autoControl));
+check_gmail_summary(!empty($autoResponse['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls+1,'Automatic page reading uses a single physical metered background request');
+$autoLedger=$pdo->query("SELECT * FROM ai_execution_ledger WHERE service_stage='vp3.browser-page-auto-reading.v1' ORDER BY id DESC LIMIT 1")->fetch();
+check_gmail_summary($autoLedger['service_key']==='initiative'&&(int)$autoLedger['is_background']===1&&(int)$autoLedger['agent_id']===17&&(int)$autoLedger['conversation_id']===11,'Automatic usage is recorded against Initiative, the exact Agent and its native Chat');
+foreach([['conversation',false,$autoControl],['initiative',false,$autoControl],['initiative',true,array_replace($autoControl,['browser_page_automatic'=>false])],['initiative',true,array_replace($autoControl,['before_browser_capture_dispatch'=>null])]] as [$svc,$bg,$ctl]){
+ $calls=count($GLOBALS['gmailSummaryDispatch']);$x=ai_v100_with_service_context(['service'=>$svc,'background'=>$bg,'stage'=>$autoProtocol,'agent_id'=>17,'conversation_id'=>11],static fn()=>ai_generate_chat_response('Unapproved automatic attempt',[],[],$owner,'main_ai',$ctl));
+ check_gmail_summary(empty($x['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls,'Automatic analysis cannot bypass background accounting or its trusted claim');
+}
+foreach(['rejected','unknown','empty'] as $scenario){$GLOBALS['gmailSummaryScenario']=$scenario;$calls=count($GLOBALS['gmailSummaryDispatch']);$x=ai_v100_with_service_context(['service'=>'initiative','background'=>true,'stage'=>$autoProtocol,'agent_id'=>17,'conversation_id'=>11],static fn()=>ai_generate_chat_response('Approved automatic attempt',[],[],$owner,'main_ai',$autoControl));check_gmail_summary(empty($x['ok'])&&count($GLOBALS['gmailSummaryDispatch'])===$calls+1,'An automatic '.$scenario.' provider result never retries or falls back');}
 echo "BROWSER_PAGE_PROVIDER=PASS\n";

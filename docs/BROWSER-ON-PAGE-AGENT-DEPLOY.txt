@@ -1,4 +1,4 @@
-VP3 Browser Companion 22.22 — on-page Agent and reviewed selection actions
+VP3 Browser Companion 22.23 — on-page Agent and reviewed selection actions
 
 Install the matching full Cloud ZIP at the application root, preserving private
 data, uploads and config.php. Run Database Upgrade once. Extract the matching
@@ -42,7 +42,9 @@ Chat, preserving an existing typed draft. The owner sends the reviewed request
 through the existing Agent runtime. Merely choosing a menu item does not run
 research, send a Chat message or create an autonomous specialist job. Existing
 enabled specialist analysis can use the owner's subsequent canonical Chat turn.
-Automatic site reading and proactive page suggestions are a later phase.
+Read this page now creates a saved summary, quoted key points, and reviewed
+Curiosity, Research, Calendar and Knowledge suggestions. Automatic site reading
+remains a later phase. See BROWSER-PAGE-READING.md for the current acceptance scope.
 
 The new browser_page_captures_v1 table stores private encrypted source/analysis
 receipts and references to canonical saved effects. Calendar events, reminders,

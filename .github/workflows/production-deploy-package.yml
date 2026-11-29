@@ -54,7 +54,9 @@ jobs:
             "research_section": "R3",
             "capture_routing_section": "R4",
             "browser_agent_orb": "selected-page-actions-v1",
-            "browser_extension_version": "22.22.0",
+            "browser_page_reading": "quoted-source-suggestions-v1",
+            "browser_extension_version": "22.24.0",
+            "browser_page_auto_reading": "vp3.browser-page-auto-reading.v1",
             "project_knowledge_section": "R11",
             "minimum_mission_schema": 79,
             "build": "vp3-cloud-main-${VP3_RELEASE_SHA:0:12}",
@@ -74,6 +76,8 @@ jobs:
             "canvas_workflow_checks": "sample-actions-one-repair-v1",
             "canvas_image_generation": "private-specialist-queue-v1",
             "canvas_image_automation": "owner-trigger-grants-v1",
+            "canvas_image_reference_editing": "approved-private-sources-v1",
+            "canvas_image_gallery": "reviewed-version-reuse-v1",
             "canvas_image_generation_upgrade_note": "docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt",
             "notification_reliability": "semantic-wake-v1",
             "agent_phone_shell": "account-context-v1",
@@ -83,12 +87,21 @@ jobs:
             "specialist_invitations": "grounded-current-sources-v1",
             "specialist_management": "SM1-owner-package-policy-v1",
             "specialist_management_upgrade_note": "docs/SPECIALIST-MANAGEMENT-DEPLOY.txt",
+            "specialist_usage": "SM2A-readonly-ledger-visibility-v1",
+            "specialist_usage_upgrade_note": "docs/SPECIALIST-USAGE-DEPLOY.txt",
+            "specialist_pricing": "SM2B-private-package-planning-v1",
+            "specialist_pricing_upgrade_note": "docs/SPECIALIST-PRICING-DEPLOY.txt",
             "profile_voice_continuity": "signed-conversation-turns-v1",
             "profile_voice_reports": "verified-carrier-receipts-v1",
             "profile_owner_followthrough": "exact-request-targets-reminders-v1",
+            "profile_private_draft_specialist": "original-assignment-cloud-homeserver-v1",
             "profile_voice_followthrough_upgrade_note": "docs/PROFILE-VOICE-FOLLOWTHROUGH-DEPLOY.txt",
             "profile_image_owner_notices": "verified-native-chat-v1",
             "profile_image_owner_notices_upgrade_note": "docs/PROFILE-IMAGE-OWNER-NOTICES-DEPLOY.txt",
+            "profile_visitor_reply_notifications": "verified-email-account-return-v1",
+            "profile_visitor_reply_crm": "verified-owner-contacts-v1",
+            "profile_visitor_reply_views": "visible-exact-message-v1",
+            "profile_visitor_replies_upgrade_note": "docs/PROFILE-VISITOR-REPLIES-DEPLOY.txt",
             "phone_canvas_loading": "bounded-read-retry-v1",
             "member_transcriptions": "account-bound-library-v1",
             "admin_shell": "standard-header-v1",
@@ -168,6 +181,9 @@ jobs:
           EOF
 
           test -s _deploy/VP3_RELEASE.json
+          test -s _deploy/includes/profile-owner-draft-specialist-v1.php
+          test -s _deploy/includes/profile-owner-drafts-v1.php
+          test -s _deploy/includes/profile-specialist-workspace-v1.php
           test -f _deploy/includes/profile-webmcp-owner-health-v201.php
           test -f _deploy/includes/profile-webmcp-discovery-v110.php
           test -f _deploy/docs/PROFILE-WEBMCP-DISCOVERY-DEPLOY.txt
@@ -363,6 +379,18 @@ jobs:
           test -f _deploy/docs/PROFILE-VOICE-FOLLOWTHROUGH-DEPLOY.txt
           test -f _deploy/includes/profile-image-owner-notice-v1.php
           test -f _deploy/docs/PROFILE-IMAGE-OWNER-NOTICES-DEPLOY.txt
+          test -f _deploy/includes/profile-visitor-replies-schema-v1.php
+          test -f _deploy/includes/profile-visitor-replies-v1.php
+          test -f _deploy/includes/profile-visitor-replies-crm-v1.php
+          test -f _deploy/includes/profile-reply-analytics-v1.php
+          test -f _deploy/profile-visitor-replies-v1.js
+          test -f _deploy/profile-visitor-replies-v1.css
+          test -f _deploy/profile-owner-reply-status-v1.js
+          test -f _deploy/profile-owner-reply-status-v1.css
+          test -f _deploy/profile-reply-return.php
+          test -f _deploy/profile-reply-return-v1.js
+          test -f _deploy/profile-reply-return-v1.css
+          test -f _deploy/docs/PROFILE-VISITOR-REPLIES-DEPLOY.txt
           test -f _deploy/includes/profile-response-analytics-v1.php
           test -f _deploy/assets/twilio-voice-2.18.5.min.js
           test -f _deploy/profile-phone-v1.js
@@ -399,6 +427,13 @@ jobs:
           test -f _deploy/browser-companion/on-page-orb-worker-v1.js
           test -f _deploy/browser-companion/on-page-actions-v1.js
           test -f _deploy/browser-companion/on-page-actions-v1.css
+          test -f _deploy/browser-companion/page-reading-v1.js
+          test -f _deploy/includes/browser-page-reading-v1.php
+          test -f _deploy/includes/browser-page-auto-v1.php
+          test -f _deploy/includes/browser-page-auto-schema-v1.php
+          test -f _deploy/browser-companion/automatic-reading-worker-v1.js
+          test -f _deploy/browser-companion/automatic-reading-observer-v1.js
+          test -f _deploy/browser-companion/automatic-reading-v1.js
           test -f _deploy/browser-companion/orb-settings-v1.js
           test -f _deploy/docs/BROWSER-ON-PAGE-AGENT-DEPLOY.txt
           test -f _deploy/includes/agent-integration-diagnostics-v1.php
@@ -669,7 +704,20 @@ jobs:
           test -f _deploy/budget-governance.php
           test -f _deploy/budget-governance-v2560.css
           test -f _deploy/upgrade.php
+          for path in api/specialist-usage-v1.php includes/agent-specialist-usage-v1.php \
+                      includes/agent-specialist-usage-http-v1.php includes/ai-usage-report-v1.php \
+                      specialist-usage-v1.js specialist-usage-v1.css admin/ai-data-usage-v236.php \
+                      includes/notifications.php admin/_header.php admin/_footer.php admin/admin.js \
+                      docs/SPECIALIST-USAGE-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
           test -f _deploy/includes/ai-usage-accounting-v032.php
+          for path in api/specialist-pricing-v1.php includes/agent-specialist-pricing-v1.php \
+                      includes/agent-specialist-pricing-storage-v1.php includes/agent-specialist-pricing-http-v1.php \
+                      specialist-pricing-v1.js specialist-pricing-v1.css admin/packages.php \
+                      includes/bootstrap.php includes/chat-engine.php docs/SPECIALIST-PRICING-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
           test -f _deploy/includes/ai-service-policy-v1.php
           test -f _deploy/includes/ai-service-usage-v1.php
           test -f _deploy/includes/user-llm-v1.php
@@ -687,6 +735,10 @@ jobs:
           test -f _deploy/chat-research-specialist-v1.css
           test -s _deploy/coding-canvas-images-v1.js
           test -s _deploy/includes/coding-canvas-images-v1.php
+          test -s _deploy/includes/coding-canvas-image-references-v1.php
+          test -s _deploy/includes/coding-canvas-image-reuse-v1.php
+          test -s _deploy/coding-canvas-image-gallery-v1.js
+          test -s _deploy/coding-canvas-image-gallery-v1.css
           test -s _deploy/includes/coding-canvas-images-schema-v1.php
           test -s _deploy/docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt
           test -f _deploy/chat-coding-canvas-v1.js

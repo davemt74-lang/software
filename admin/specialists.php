@@ -35,7 +35,7 @@ $adminTitle='Specialists';$adminActive='specialists';require __DIR__.'/_header.p
 ?>
 <section class="admin-section-heading">
   <div><span class="eyebrow">Agent management</span><h2>Specialists</h2><p>Manage platform availability or restrict specialists for an individual account. Users choose their own active team.</p></div>
-  <div class="actions"><a class="button" href="<?=e(url('/admin/packages.php'))?>">Package allowances</a><a class="button" href="<?=e(url('/admin/entitlements.php'))?>">Account grants</a></div>
+  <div class="actions"><a class="button" href="<?=e(url('/admin/packages.php'))?>">Package allowances</a><a class="button" href="<?=e(url('/admin/entitlements.php'))?>">Account grants</a><?php if($owner!==null&&has_permission('ai.manage',$actor,true)):?><a class="button" href="<?=e(url('/admin/ai-data-usage-v236.php?user='.$owner.'#specialist-usage'))?>">Specialist usage</a><?php endif;?></div>
 </section>
 <?php if($error):?><div class="notice error" role="alert"><?=e($error)?></div><?php endif;?>
 <?php if($notice):?><div class="notice" role="status"><?=e($notice)?></div><?php endif;?>

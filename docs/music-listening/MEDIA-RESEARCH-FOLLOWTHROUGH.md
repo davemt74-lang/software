@@ -13,7 +13,7 @@ artist in the exact Section 5 release; it is not inferred from the core gate.
 The complete finding-to-action path is integrated with
 [artist and album discovery](ARTIST-ALBUM-DISCOVERY.md), whose exact release
 qualification also owns the final reader actions below.
-Its focused PR must supply fresh exact-source Media gates and paired Discovery
+The Discovery implementation PR owns fresh exact-source Media gates and paired
 reader-action images. The original local Discovery captures were not recovered
 after the execution interruption; the recorded earlier results are historical.
 The full-scope score therefore remains pending the final Section 5 candidate,

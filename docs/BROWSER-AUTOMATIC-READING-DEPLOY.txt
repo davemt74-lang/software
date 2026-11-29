@@ -1,0 +1,17 @@
+Chrome 22.24.0 / VP3 automatic website reading
+
+1. Upload the matching complete VP3 Cloud archive and run Database Upgrade.
+2. Replace your unpacked Browser Companion folder with the matching Chrome archive.
+3. Open chrome://extensions and Reload VP3 Browser Companion; refresh existing webpages.
+4. Enable Agent presence and Chrome access for the website.
+5. In the protected Agent panel, expand Automatic reading and Enable on this website.
+
+Automatic reading starts OFF. Defaults: three analyses per website per UTC day,
+at least two minutes apart. Only the focused active visible page can be read.
+A quiet dot on the orb opens saved suggestions. All saves and specialist Chat
+requests remain reviewed. Changing Chats pauses automatic reading.
+
+Pause this website / Pause all websites stop future dispatches. Requests already
+sent to a provider can finish into their saved receipt. Reopening saved results
+does not spend more tokens. The existing background AI allowance and selected
+Agent compute settings apply; HomeServer-only routes are not silently overridden.

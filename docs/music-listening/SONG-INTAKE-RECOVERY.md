@@ -9,17 +9,17 @@ Local fixtures alone do not establish a released score.
 
 Implementation and release qualification are tracked in
 [PR #988](https://github.com/davemt74-lang/software/pull/988), following the
-qualified Catalog release in #983. Intake remains unmerged and its final score
-is pending. The corrected c6 Intake artifact recorded 138 checks and 18 images
-per engine, with all 36 hosted images reviewed. Its own API, native database and
-compatibility gates passed; a separate retained Performance WebKit page-error
-failure still blocks the complete release gate.
+qualified Catalog release in #983. The owning PR records the current candidate,
+merge status, final score and untouched Cloud archive qualification. The corrected
+c6 Intake artifact recorded 138 checks and 18 images per engine, with all 36 hosted
+images reviewed. Its own API, native database and compatibility gates passed.
 
-The subsequent c7 candidate adds observation-only diagnostics to that retained
-browser test while preserving its requests and strict assertions. It does not
-establish a production fix or waive the failure. The owning PR records the current
-investigation, exact candidate, fresh CI and eventual actual-main/archive gates.
-The earlier failed layouts and fixture attempts remain historical evidence.
+The earlier retained Performance browser failures remain failed historical
+evidence. The owning PR records the source-backed distinction between native
+uncaught errors and WebKit reload diagnostics, the corrected lifecycle probes,
+and the required fresh paired browser results. No diagnostic correction waives
+those failures or establishes a release without the exact candidate, actual-main
+and archive gates. Earlier failed layouts and fixture attempts are also retained.
 
 ## One explicit row per song
 

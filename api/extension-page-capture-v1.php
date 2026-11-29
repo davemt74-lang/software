@@ -3,7 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/extension-device-auth-v2001.php';
 require_once dirname(__DIR__).'/includes/agent-chat-runtime-v2160.php';
-require_once dirname(__DIR__).'/includes/browser-page-capture-v1.php';
+require_once dirname(__DIR__).'/includes/browser-page-auto-v1.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
@@ -17,11 +17,11 @@ if(($_SERVER['HTTP_X_VP3_CONTRACT_VERSION']??'')!=='1')browser_page_json_v1(422,
 try{
     $raw=(string)file_get_contents('php://input');if(strlen($raw)>500000)throw new DomainException('Selected page request is too large.',413);
     $input=json_decode($raw,true,32,JSON_THROW_ON_ERROR);if(!is_array($input)||array_is_list($input))throw new DomainException('A selected page request is required.',422);
-    $action=$input['action']??'';if(!is_string($action)||!in_array($action,['options','history','prepare','status','analyze','save'],true))throw new DomainException('Choose a page action.',422);
-    $keys=['action','agent_id','conversation_id'];$keys=array_merge($keys,match($action){'prepare'=>['request_id','source'],'status'=>['id'],'analyze'=>['id','image','timezone','confirmed'],'save'=>['id','kind','fields','confirmed'],default=>[]});
+    $action=$input['action']??'';if(!is_string($action)||!in_array($action,['options','history','prepare','status','analyze','save','auto_list','auto_enable','auto_pause','auto_prepare','auto_analyze','auto_cancel'],true))throw new DomainException('Choose a page action.',422);
+    $keys=['action','agent_id','conversation_id'];$keys=array_merge($keys,match($action){'prepare'=>['request_id','source'],'status'=>['id'],'analyze'=>['id','image','timezone','confirmed'],'save'=>['id','kind','fields','confirmed'],'auto_enable'=>['site','daily_limit','interval_seconds','request_id','confirmed'],'auto_pause'=>['grant_id'],'auto_prepare'=>['grant_id','generation','source','request_id'],'auto_analyze'=>['grant_id','generation','id','timezone'],'auto_cancel'=>['id'],default=>[]});
     if(array_diff(array_keys($input),$keys))throw new DomainException('Unsupported page action fields.',422);
     foreach(['agent_id','conversation_id'] as $key)if(!is_int($input[$key]??null)||$input[$key]<0)throw new DomainException('Choose an exact Agent and Chat.',422);
-    if(in_array($action,['analyze','save'],true)&&($input['confirmed']??null)!==true)throw new DomainException('Review and confirm this action.',422);
+    if(in_array($action,['analyze','save','auto_enable'],true)&&($input['confirmed']??null)!==true)throw new DomainException('Review and confirm this action.',422);
     $pdo=db();if(!$pdo)throw new DomainException('Storage is unavailable.',503);
     $session=vp3_extension_session_authenticate_v2001($pdo);if(!$session)throw new DomainException('Connect Browser Companion to VP3.',401);
     $q=$pdo->prepare('SELECT * FROM users WHERE id=?');$q->execute([(int)$session['user_id']]);$user=$q->fetch(PDO::FETCH_ASSOC);
@@ -42,8 +42,11 @@ try{
     };
     browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current);
     if($action==='options'){
+        require_once dirname(__DIR__).'/includes/agent-specialist-management-v1.php';
+        $specialists=[];
+        foreach(['curiosity','research'] as $specialist)$specialists[$specialist]=(bool)vp3_specialist_management_access_v1($pdo,$user,$specialist,false)['allowed'];
         $knowledge=vp3_extension_session_has_capability_v2001($session,'knowledge.write')&&personal_capability_has_v242('personal_knowledge.manage',$user)&&personal_capability_has_v242('personal_knowledge.access',$user);
-        $result=['contract'=>BROWSER_PAGE_CAPTURE_V1,'agent_id'=>vp3_agent_chat_agent_id_v380($agent),'timezone'=>user_calendar_default_timezone_v1300($pdo,$user),
+        $result=['contract'=>BROWSER_PAGE_CAPTURE_V1,'agent_id'=>vp3_agent_chat_agent_id_v380($agent),'timezone'=>user_calendar_default_timezone_v1300($pdo,$user),'specialists'=>$specialists,
             'knowledge'=>$knowledge,'folders'=>$knowledge?personal_knowledge_folders($pdo,$user):[],
             'annotation'=>vp3_extension_session_has_capability_v2001($session,'team.share.create'),
             'task'=>vp3_extension_session_has_capability_v2001($session,'task.propose')&&personal_capability_has_v242('agent_brain.access',$user),
@@ -54,11 +57,17 @@ try{
         $args=[(int)$user['id'],(string)$session['device_id'],vp3_agent_chat_agent_id_v380($agent)];if($chat>0)$args[]=$chat;
         $q=$pdo->prepare($sql);$q->execute($args);$items=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){if(!vp3_agent_chat_conversation_v380($pdo,(int)$row['conversation_id'],(int)$user['id'],$agent))continue;$source=json_decode(ai_decrypt_secret($row['source_enc']),true,32,JSON_THROW_ON_ERROR);$items[]=['id'=>$row['id'],'title'=>$source['title'],'state'=>$row['state'],'conversation_id'=>(int)$row['conversation_id'],'created_epoch'=>(int)$row['created_epoch']];}
         $result=['contract'=>BROWSER_PAGE_CAPTURE_V1,'items'=>$items];
-    }elseif($action==='prepare')$result=browser_page_prepare_v1($pdo,$user,$session,$agent,$input,$current);
+    }elseif($action==='auto_list')$result=browser_page_auto_list_v1($pdo,$user,$session);
+    elseif($action==='auto_enable')$result=browser_page_auto_enable_v1($pdo,$user,$session,$agent,$chat,$input,$current);
+    elseif($action==='auto_pause')$result=browser_page_auto_pause_v1($pdo,$user,$session,isset($input['grant_id'])?(string)$input['grant_id']:null);
+    elseif($action==='auto_prepare')$result=browser_page_auto_prepare_v1($pdo,$user,$session,$agent,$chat,$input,$current);
+    elseif($action==='prepare')$result=browser_page_prepare_v1($pdo,$user,$session,$agent,$input,$current);
     else{
         if(!is_string($input['id']??null)||$chat<1)throw new DomainException('Choose a saved selection in this Chat.',422);
         $row=browser_page_row_v1($pdo,$user,$session,$agent,$input['id'],$current);if((int)$row['conversation_id']!==$chat)throw new DomainException('The selected Chat changed.',409);
         $result=match($action){'status'=>browser_page_status_v1($pdo,$user,$session,$agent,$input['id'],$current),'analyze'=>browser_page_analyze_v1($pdo,$user,$session,$agent,$input['id'],$input,$current),
+            'auto_analyze'=>browser_page_analyze_v1($pdo,$user,$session,$agent,$input['id'],$input,$current,null,BrowserPageAutomaticDispatchV1::resolve($pdo,$user,$session,$agent,$chat,$input['id'],(string)($input['grant_id']??''),(string)($input['generation']??''),$current)),
+            'auto_cancel'=>browser_page_auto_cancel_v1($pdo,$user,$session,$agent,$input['id'],$current),
             'save'=>is_string($input['kind']??null)&&is_array($input['fields']??null)&&!array_is_list($input['fields'])?browser_page_save_v1($pdo,$user,$session,$agent,$input['id'],$input['kind'],$input['fields'],$current):throw new DomainException('Review the action fields.',422)};
     }
     if(!$current())throw new DomainException('Browser access changed.',403);

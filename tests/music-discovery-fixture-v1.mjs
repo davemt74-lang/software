@@ -15,18 +15,18 @@ export const musicDiscoveryRoute='/api/music-discovery-v1.php';
 export async function startMusicDiscoveryFixture({research=true}={}){
   const previousPhp=process.env.PHP_BINARY;
   if(process.env.VP3_PHP_BINARY)process.env.PHP_BINARY=process.env.VP3_PHP_BINARY;
-  let chat;
-  try{chat=await startMusicChatFixture();}
-  finally{if(previousPhp===undefined)delete process.env.PHP_BINARY;else process.env.PHP_BINARY=previousPhp;}
-  try{
-    const copy=file=>{const target=path.join(chat.root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(repository,file),target);};
+  let chat,copy;
+  // Build every derived PHP dispatcher and asset before the host starts serving
+  // requests. Database seeds below still use the established canonical writers.
+  try{chat=await startMusicChatFixture({prepare:({root})=>{
+    copy=file=>{const target=path.join(root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(repository,file),target);};
     for(const file of ['api/music-discovery-v1.php','api/music-session-v1.php','api/media-research-v1.php','api/media-research-reminder-v1.php',
       'tests/fixtures/music-discovery-v1.php','tests/fixtures/music-history-v1.php','profile.php','track.php',
       'artist-track-audio.php','artist-album-cover.php','artist-track-cover.php','chat-media-research-v1.js','chat-media-research-v1.css','stonefellow-ui.css']){
       if(fs.existsSync(path.join(repository,file)))copy(file);
     }
     for(const file of fs.readdirSync(repository))if(/^(?:profile|agent-orb|voice-lease|member-|chat-notifications-drawer|vp3-authenticated-runtime-bridge|chat-header-ui|chat-canvas-media).*\.(?:css|js)$/.test(file))copy(file);
-    const hostFile=path.join(chat.root,'tests/fixtures/music-chat-v1.php');
+    const hostFile=path.join(root,'tests/fixtures/music-chat-v1.php');
     const hostSource=fs.readFileSync(hostFile,'utf8');
     assert.equal(hostSource.split('return parent::prepare($query,$options);').length,2,'The actual host SQL compatibility seam is required');
     fs.writeFileSync(hostFile,hostSource.replace('return parent::prepare($query,$options);',`
@@ -45,7 +45,7 @@ export async function startMusicDiscoveryFixture({research=true}={}){
       const source=permissions.match(new RegExp('^function '+name+'\\([^]*?^\\}','m'))?.[0];
       assert.ok(source,'Canonical artwork permission helper is required: '+name);return source;
     }).join('\n');
-    fs.appendFileSync(path.join(chat.root,'includes/bootstrap.php'),`
+    fs.appendFileSync(path.join(root,'includes/bootstrap.php'),`
 ${visibility}
 ${validVisibility}
 ${roleHelpers}
@@ -58,6 +58,33 @@ require_once __DIR__.'/agent-commerce-v800.php';
 require_once __DIR__.'/agent-catch-up-v1.php';
 if(!empty($_SERVER['HTTP_X_TEST_PARTICIPANT']))$GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['participant_id'=>22];
 `);
+    // Isolated member chrome, matching the established native music fixtures.
+    // The public profile controller, identity/visibility lookup and music markup
+    // are untouched; unrelated signed-in voice/navigation services are omitted.
+    fs.writeFileSync(path.join(root,'includes/member-header.php'),`<header class="chat-topbar member-header" data-member-header><div class="chat-topbar-title member-header-title"><strong><?= e($memberHeaderTitle??'Profile') ?></strong><span><?= e($memberHeaderSubtitle??'') ?></span></div></header><link rel="stylesheet" href="/chat-header-ui.css" data-member-header-ui><link rel="stylesheet" href="/member-page-scroll.css" data-member-page-scroll>`);
+    for(const username of ['dawn-ensemble','other-dawn']){
+      const directory=path.join(root,username);fs.mkdirSync(directory,{recursive:true});
+      fs.writeFileSync(path.join(directory,'index.php'),`<?php $_GET['username']='${username}';require dirname(__DIR__).'/profile.php';`);
+    }
+
+    // Preserve the established real Chat renderer and Player bridge; add only
+    // the production discovery/research module configuration at the host seam.
+    fs.writeFileSync(path.join(root,'chat.php'),`<?php
+require __DIR__.'/includes/bootstrap.php';
+ob_start();music_chat_http_page_v1();$html=(string)ob_get_clean();
+$scope=['endpoint'=>'/api/music-discovery-v1.php','csrf'=>csrf_token(),'userId'=>(int)(current_user()['id']??0),'agentId'=>(int)($_GET['agent_id']??7)];
+$session=['endpoint'=>'/api/music-session-v1.php','csrf'=>csrf_token(),'userId'=>$scope['userId'],'agentId'=>$scope['agentId'],'conversationId'=>(int)($_GET['conversation_id']??42)];
+$binding=vp3_catch_up_page_binding_v1(current_user());
+$research=['endpoint'=>'/api/media-research-v1.php','reminderEndpoint'=>'/api/media-research-reminder-v1.php','csrfToken'=>csrf_token(),'ownerKey'=>(string)$scope['userId'],'agentId'=>$scope['agentId'],'workingAttentionBinding'=>$binding,'timezone'=>'UTC'];
+$extra='<link rel="stylesheet" href="/assets/css/music-discovery-v1.css"><link rel="stylesheet" href="/assets/css/music-session-v1.css"><link rel="stylesheet" href="/chat-media-research-v1.css"><script>window.VP3_MUSIC_DISCOVERY_V1_CONFIG='.json_encode($scope,JSON_HEX_TAG|JSON_HEX_AMP).';window.VP3_MUSIC_SESSION_V1_CONFIG='.json_encode($session,JSON_HEX_TAG|JSON_HEX_AMP).';window.VP3_MEDIA_RESEARCH_V1='.json_encode($research,JSON_HEX_TAG|JSON_HEX_AMP).';window.STONEFELLOW_CHAT.workingAttentionBinding='.json_encode($binding).';</script><script src="/assets/js/music-discovery-v1.js"></script><script src="/assets/js/music-session-v1.js"></script><script src="/chat-media-research-v1.js"></script>';
+$player='<section class="chat-canvas-view chat-player-canvas" data-chat-view="player" hidden><header class="chat-player-page-head"><div><span>Stonefellow</span><h1>Player</h1><p>Your signed-in music home.</p></div></header></section>';
+$html=str_replace('<div id="chatWelcome" hidden></div>','<div id="chatWelcome" hidden></div>'.$player,$html);
+$html=str_replace('<header class="fixture-top">','<header class="fixture-top"><button type="button" class="vp3-music-history-launch" data-chat-view-target="chat">Chat</button><button type="button" class="vp3-music-history-launch" data-chat-view-target="player">Player</button> ',$html);
+echo str_replace('<script src="/chat.js"></script>',$extra.'<script src="/chat.js"></script>',$html);
+`);
+  }});}
+  finally{if(previousPhp===undefined)delete process.env.PHP_BINARY;else process.env.PHP_BINARY=previousPhp;}
+  try{
     const seed=JSON.parse(chat.run("require STONEFELLOW_ROOT.'/tests/fixtures/music-discovery-v1.php';echo json_encode(music_discovery_fixture_v1(db()),JSON_THROW_ON_ERROR);"));
     const researchSeed=research?JSON.parse(chat.run(`require STONEFELLOW_ROOT.'/tests/fixtures/music-discovery-v1.php';echo json_encode(music_discovery_research_fixture_v1(db(),${php(seed)}),JSON_THROW_ON_ERROR);`)):null;
     chat.run(`require STONEFELLOW_ROOT.'/tests/fixtures/music-history-v1.php';music_history_fixture_schema_v1(db());vp3_music_session_schema_v1(db());db()->exec("INSERT OR IGNORE INTO user_agent_data_rules VALUES(7,'knowledge','playback-history','allow')");`);
@@ -83,30 +110,6 @@ if(!empty($_SERVER['HTTP_X_TEST_PARTICIPANT']))$GLOBALS['VP3_PARTICIPANT_RESOURC
       for(const index of match[2].matchAll(/UNIQUE KEY (\w+) \(([^)]+)\)/g))chat.run(`db()->exec(${php('CREATE UNIQUE INDEX IF NOT EXISTS '+index[1]+' ON '+table+' ('+index[2]+')')});`);
     }
     chat.run("db()->exec(\"ALTER TABLE users ADD COLUMN avatar_path VARCHAR(500) DEFAULT ''\");db()->exec(\"ALTER TABLE users ADD COLUMN email VARCHAR(190) DEFAULT ''\");");
-    // Isolated member chrome, matching the established native music fixtures.
-    // The public profile controller, identity/visibility lookup and music markup
-    // are untouched; unrelated signed-in voice/navigation services are omitted.
-    fs.writeFileSync(path.join(chat.root,'includes/member-header.php'),`<header class="chat-topbar member-header" data-member-header><div class="chat-topbar-title member-header-title"><strong><?= e($memberHeaderTitle??'Profile') ?></strong><span><?= e($memberHeaderSubtitle??'') ?></span></div></header><link rel="stylesheet" href="/chat-header-ui.css" data-member-header-ui><link rel="stylesheet" href="/member-page-scroll.css" data-member-page-scroll>`);
-    for(const username of ['dawn-ensemble','other-dawn']){
-      const directory=path.join(chat.root,username);fs.mkdirSync(directory,{recursive:true});
-      fs.writeFileSync(path.join(directory,'index.php'),`<?php $_GET['username']='${username}';require dirname(__DIR__).'/profile.php';`);
-    }
-
-    // Preserve the established real Chat renderer and Player bridge; add only
-    // the production discovery/research module configuration at the host seam.
-    fs.writeFileSync(path.join(chat.root,'chat.php'),`<?php
-require __DIR__.'/includes/bootstrap.php';
-ob_start();music_chat_http_page_v1();$html=(string)ob_get_clean();
-$scope=['endpoint'=>'/api/music-discovery-v1.php','csrf'=>csrf_token(),'userId'=>(int)(current_user()['id']??0),'agentId'=>(int)($_GET['agent_id']??7)];
-$session=['endpoint'=>'/api/music-session-v1.php','csrf'=>csrf_token(),'userId'=>$scope['userId'],'agentId'=>$scope['agentId'],'conversationId'=>(int)($_GET['conversation_id']??42)];
-$binding=vp3_catch_up_page_binding_v1(current_user());
-$research=['endpoint'=>'/api/media-research-v1.php','reminderEndpoint'=>'/api/media-research-reminder-v1.php','csrfToken'=>csrf_token(),'ownerKey'=>(string)$scope['userId'],'agentId'=>$scope['agentId'],'workingAttentionBinding'=>$binding,'timezone'=>'UTC'];
-$extra='<link rel="stylesheet" href="/assets/css/music-discovery-v1.css"><link rel="stylesheet" href="/assets/css/music-session-v1.css"><link rel="stylesheet" href="/chat-media-research-v1.css"><script>window.VP3_MUSIC_DISCOVERY_V1_CONFIG='.json_encode($scope,JSON_HEX_TAG|JSON_HEX_AMP).';window.VP3_MUSIC_SESSION_V1_CONFIG='.json_encode($session,JSON_HEX_TAG|JSON_HEX_AMP).';window.VP3_MEDIA_RESEARCH_V1='.json_encode($research,JSON_HEX_TAG|JSON_HEX_AMP).';window.STONEFELLOW_CHAT.workingAttentionBinding='.json_encode($binding).';</script><script src="/assets/js/music-discovery-v1.js"></script><script src="/assets/js/music-session-v1.js"></script><script src="/chat-media-research-v1.js"></script>';
-$player='<section class="chat-canvas-view chat-player-canvas" data-chat-view="player" hidden><header class="chat-player-page-head"><div><span>Stonefellow</span><h1>Player</h1><p>Your signed-in music home.</p></div></header></section>';
-$html=str_replace('<div id="chatWelcome" hidden></div>','<div id="chatWelcome" hidden></div>'.$player,$html);
-$html=str_replace('<header class="fixture-top">','<header class="fixture-top"><button type="button" class="vp3-music-history-launch" data-chat-view-target="chat">Chat</button><button type="button" class="vp3-music-history-launch" data-chat-view-target="player">Player</button> ',$html);
-echo str_replace('<script src="/chat.js"></script>',$extra.'<script src="/chat.js"></script>',$html);
-`);
     const request=async(action,fields={},options={})=>{
       const response=await chat.postJson(musicDiscoveryRoute,{protocol:musicDiscoveryProtocol,action,agent_id:7,conversation_id:42,selection:seed.selections.native,...fields},options);
       return {status:response.status,data:await chat.json(response),headers:response.headers};

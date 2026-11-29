@@ -209,7 +209,7 @@ function vp3_profile_commerce_exchange_current_v1(PDO $pdo,int $owner,array $pub
     $history=['conversations'=>[$conversationId=>$conversation],'valid'=>[$conversationId=>$binding],
         'messages'=>[(int)$visitor['id']=>$visitor],'sessions'=>[$sid=>$session]];
     $stamp=vp3_profile_analytics_utc_v1($turn['created_at']??null);
-    if($stamp===null||!vp3_profile_analytics_turn_valid_v1($turn,$history,$owner))return null;
+    if($stamp===null||!vp3_profile_analytics_turn_valid_v1($turn,$history,$owner,$pdo))return null;
     $turn['_at']=$stamp;
     $run=vp3_profile_analytics_rows_v1($pdo,"SELECT id,agent_id,source_key,source_kind,workflow_type FROM agent_workflow_runs WHERE id=? AND owner_user_id=? AND source_kind='profile_visitor_turn'",[(int)$turn['run_id'],$owner],true)[0]??null;
     $action=vp3_profile_analytics_rows_v1($pdo,"SELECT id,run_id,action_key,capability_key FROM agent_workflow_actions WHERE id=? AND owner_user_id=? AND capability_key='profile.visitor.reply'",[(int)$turn['action_id'],$owner],true)[0]??null;
@@ -292,7 +292,7 @@ function vp3_profile_commerce_exchanges_v1(PDO $pdo,int $owner,array $publicatio
     $actions=vp3_profile_analytics_rows_v1($pdo,"SELECT id,run_id,action_key,capability_key FROM agent_workflow_actions WHERE owner_user_id=? AND capability_key='profile.visitor.reply' ORDER BY id",[$owner],true);
     $receipts=vp3_profile_analytics_rows_v1($pdo,'SELECT * FROM agent_workflow_receipts WHERE owner_user_id=? ORDER BY id',[$owner],true);
     $turnMap=[];$runMap=[];$actionMap=[];$receiptMap=[];
-    foreach($turns as $row){$at=vp3_profile_analytics_utc_v1($row['created_at']??null);if($at!==null&&vp3_profile_analytics_turn_valid_v1($row,$history,$owner))$turnMap[(int)$row['id']]=$row+['_at'=>$at];}
+    foreach($turns as $row){$at=vp3_profile_analytics_utc_v1($row['created_at']??null);if($at!==null&&vp3_profile_analytics_turn_valid_v1($row,$history,$owner,$pdo))$turnMap[(int)$row['id']]=$row+['_at'=>$at];}
     foreach($runs as $row)$runMap[(int)$row['id']]=$row;foreach($actions as $row)$actionMap[(int)$row['id']]=$row;
     foreach($receipts as $row)$receiptMap[$row['receipt_key']][]=$row;
     $count=['current'=>0,'previous'=>0];$gap=false;$items=[];

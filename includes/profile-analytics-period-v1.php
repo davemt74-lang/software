@@ -7,6 +7,7 @@ require_once __DIR__.'/profile-agent-boundary-v390.php';
 require_once __DIR__.'/profile-image-analytics-v1.php';
 require_once __DIR__.'/profile-response-analytics-v1.php';
 require_once __DIR__.'/profile-voice-analytics-v1.php';
+require_once __DIR__.'/profile-reply-analytics-v1.php';
 
 function vp3_profile_analytics_json_v1(mixed $value): ?array
 {
@@ -141,7 +142,25 @@ function vp3_profile_analytics_native_history_v1(PDO $pdo,int $owner): array
     }
     return $out;
 }
-function vp3_profile_analytics_turn_valid_v1(array $turn,array $history,int $owner): bool
+/** Prove a saved browser admission without acquiring today's public access. */
+function vp3_profile_analytics_saved_credential_v1(?PDO $pdo,array $conversation,array $binding,string $credential,?int $at,string $revision='',mixed $marker=null,int $precision=1): bool
+{
+    if(hash_equals((string)$binding['credential_hash'],$credential))return true;
+    if($pdo===null||$at===null)return false;
+    require_once __DIR__.'/profile-visitor-replies-v1.php';
+    $grant=null;
+    if($marker!==null){
+        if(!vp3_profile_visitor_replies_admission_valid_v1($marker)||!hash_equals($revision,$marker['visitor_auth_revision']))return false;
+        if($precision===1000){
+            if(intdiv($marker['admitted_at_ms'],1000)!==intdiv($at,1000))return false;
+            $at=$marker['admitted_at_ms'];$precision=1;
+        }elseif($marker['admitted_at_ms']>$at)return false;
+        $grant=$marker['grant_id'];
+    }
+    return vp3_profile_visitor_replies_saved_authority_v1($pdo,$conversation,array_replace($binding,['credential_hash'=>$credential]),$at,$revision,$precision,$grant);
+}
+
+function vp3_profile_analytics_turn_valid_v1(array $turn,array $history,int $owner,?PDO $pdo=null): bool
 {
     $cid=(int)$turn['conversation_id'];$c=$history['conversations'][$cid]??null;$b=$history['valid'][$cid]??null;
     $m=$history['messages'][(int)$turn['visitor_message_id']]??null;$snapshot=vp3_profile_analytics_json_v1($turn['accepted_json']??null);
@@ -149,7 +168,9 @@ function vp3_profile_analytics_turn_valid_v1(array $turn,array $history,int $own
         ||(int)$turn['owner_user_id']!==$owner||$turn['transport']!=='native'||$m['sender_type']!=='visitor'
         ||(int)$m['conversation_id']!==$cid||(int)($m['sender_user_id']??0)!==(int)$turn['visitor_user_id']
         ||(int)$turn['profile_agent_id']!==(int)$c['profile_agent_id']||(int)$turn['profile_session_id']!==(int)$c['profile_session_id']
-        ||(int)$turn['visitor_user_id']!==$b['visitor_user_id']||!hash_equals($b['credential_hash'],(string)$turn['credential_hash']))return false;
+        ||(int)$turn['visitor_user_id']!==$b['visitor_user_id']
+        ||!vp3_profile_analytics_saved_credential_v1($pdo,$c,$b,(string)$turn['credential_hash'],vp3_profile_analytics_utc_v1($turn['created_at']??null),
+            (string)($snapshot['visitor_auth_revision']??''),$snapshot['visitor_return']??null,1000))return false;
     foreach(['profile_fingerprint','agent_fingerprint','session_fingerprint','message_sha256'] as $field)
         if(!is_string($snapshot[$field]??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$snapshot[$field]))return false;
     $session=$history['sessions'][(int)$turn['profile_session_id']]??[];
@@ -179,13 +200,14 @@ function vp3_profile_analytics_contact_v1(PDO $pdo,array $event,int $owner): arr
         ||($p['profile_username']??null)!==$profile['username']||!hash_equals($p['session_hash'],hash('sha256',(string)$session['session_key'])))return ['verified'=>false];
     $cid=$p['public_conversation_id'];
     if($cid>0){
-        $c=vp3_profile_analytics_rows_v1($pdo,'SELECT owner_user_id,profile_agent_id,profile_session_id,visitor_user_id FROM profile_agent_conversations WHERE id=?',[$cid],true)[0]??null;
+        $c=vp3_profile_analytics_rows_v1($pdo,'SELECT id,owner_user_id,profile_agent_id,profile_session_id,visitor_user_id FROM profile_agent_conversations WHERE id=?',[$cid],true)[0]??null;
         $rows=vp3_profile_analytics_rows_v1($pdo,"SELECT context_json FROM profile_agent_messages WHERE conversation_id=? AND sender_type='system' ORDER BY id",[$cid],true);
         $binding=count($rows)===1?vp3_profile_analytics_json_v1($rows[0]['context_json']):null;
         if(!$c||(int)$c['owner_user_id']!==$owner||(int)$c['profile_agent_id']!==$p['profile_agent_id']
             ||(int)$c['profile_session_id']!==$p['profile_session_id']||(int)($c['visitor_user_id']??0)!==$p['visitor_user_id']
             ||!vp3_profile_agent_conversation_authority_valid_v1($binding,$owner)||$binding['transport']!=='native'
-            ||!hash_equals($binding['credential_hash'],$p['credential_hash']))return ['verified'=>false];
+            ||!vp3_profile_analytics_saved_credential_v1($pdo,$c,$binding,$p['credential_hash'],vp3_profile_analytics_epoch_v1($event['recorded_at_utc_ms']??null),
+                (string)($p['visitor_auth_revision']??''),$p['visitor_return']??null))return ['verified'=>false];
     }
     if($p['accepted_message_id']>0){
         $m=vp3_profile_analytics_rows_v1($pdo,"SELECT message,sender_user_id FROM profile_agent_messages WHERE id=? AND conversation_id=? AND sender_type='visitor'",[$p['accepted_message_id'],$cid],true)[0]??null;
@@ -310,7 +332,7 @@ function vp3_profile_analytics_conversations_v1(PDO $pdo,int $owner,array $windo
     $gaps=array_fill_keys($keys,false);$replies=[];$unverified=[];$replyIds=['owner'=>[],'agent'=>[]];
     foreach($turns as $turn){
         $stamp=vp3_profile_analytics_utc_v1($turn['created_at']??null);$cid=(int)$turn['conversation_id'];$mid=(int)$turn['visitor_message_id'];$id=(int)$turn['id'];
-        if(!vp3_profile_analytics_turn_valid_v1($turn,$history,$owner)||$stamp===null){$gaps['accepted_visitor_turns']=$gaps['active_conversations']=$gaps['new_conversations']=true;continue;}
+        if(!vp3_profile_analytics_turn_valid_v1($turn,$history,$owner,$pdo)||$stamp===null){$gaps['accepted_visitor_turns']=$gaps['active_conversations']=$gaps['new_conversations']=true;continue;}
         $valid[$id]=$turn+['_at'=>$stamp];$byMessage[$mid]=$id;
         $side=vp3_profile_analytics_window_key_v1($stamp,$window);
         if($side!==null){$numbers[$side]['accepted_visitor_turns']++;$active[$side][$cid]=true;
@@ -400,11 +422,18 @@ function vp3_profile_analytics_calls_v1(PDO $pdo,int $owner,array $window,array 
         'acceptance_delay'=>['eligible'=>0,'verified'=>0,'unverifiable'=>0]];
     foreach($rows as $row){
         $id=(int)$row['id'];$cid=(int)$row['conversation_id'];$c=$history['conversations'][$cid]??null;$binding=$history['valid'][$cid]??null;
+        $authority=vp3_profile_analytics_json_v1($row['authority_json']??null);
+        $admittedAt=vp3_profile_analytics_epoch_v1($row['created_at_ms']??null);
+        if(($row['offered_by']??'')==='owner'&&$binding&&!hash_equals($binding['credential_hash'],(string)$row['credential_hash'])){
+            // An owner offer is claimed by a browser only on acceptance or
+            // decline; its earlier offered clock proves no visitor credential.
+            $admittedAt=vp3_profile_analytics_epoch_v1($row['accepted_at_ms']??null)
+                ??(($row['state']??'')==='declined'?vp3_profile_analytics_epoch_v1($row['ended_at_ms']??null):null);
+        }
         $proof=$c&&$binding&&(int)$row['profile_agent_id']===(int)$c['profile_agent_id']
             &&(int)$row['profile_session_id']===(int)$c['profile_session_id']&&(int)$row['visitor_user_id']===(int)($c['visitor_user_id']??0)
-            &&hash_equals($binding['credential_hash'],(string)$row['credential_hash']);
+            &&vp3_profile_analytics_saved_credential_v1($pdo,$c,$binding,(string)$row['credential_hash'],$admittedAt,(string)($authority['visitor_auth_revision']??''));
         try{vp3_profile_call_integrity_pa3c($row);}catch(VP3ProfileCallException){$proof=false;}
-        $authority=vp3_profile_analytics_json_v1($row['authority_json']??null);
         $proof=$proof&&is_array($authority)&&($authority['contract']??null)==='vp3.profile-call-authority.v1';
         foreach(['profile_fingerprint','agent_fingerprint','session_fingerprint'] as $field)
             if(!is_string($authority[$field]??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$authority[$field]))$proof=false;
@@ -499,12 +528,18 @@ function vp3_profile_analytics_order_v1(PDO $pdo,array $order,array $items,array
             ||($itemMeta['profile_checkout_review_id']??null)!==$meta['profile_checkout_review_id']
             ||($itemMeta['profile_conversation_id']??null)!==($meta['profile_conversation_id']??null)
             ||!vp3_profile_analytics_table_v1($pdo,'profile_conversation_checkouts_pa5'))return false;
-        $rows=vp3_profile_analytics_rows_v1($pdo,'SELECT owner_user_id,profile_agent_id,profile_session_id,visitor_user_id,conversation_id,credential_hash,review_id,product_id,connection_id,order_id FROM profile_conversation_checkouts_pa5 WHERE review_id=?',[$meta['profile_checkout_review_id']],true);
+        $rows=vp3_profile_analytics_rows_v1($pdo,'SELECT owner_user_id,profile_agent_id,profile_session_id,visitor_user_id,conversation_id,credential_hash,review_id,product_id,connection_id,order_id,created_at_unix,buyer_ciphertext FROM profile_conversation_checkouts_pa5 WHERE review_id=?',[$meta['profile_checkout_review_id']],true);
         $review=count($rows)===1?$rows[0]:null;$cid=(int)($meta['profile_conversation_id']??0);$binding=$history['valid'][$cid]??null;$c=$history['conversations'][$cid]??null;
         if(!$review||!$binding||!$c||(int)$review['owner_user_id']!==$owner||(int)$review['order_id']!==(int)$order['id']
             ||(int)$review['connection_id']!==(int)$order['connection_id']||(int)$review['product_id']!==$pid||(int)$review['conversation_id']!==$cid
             ||(int)$review['profile_agent_id']!==(int)$c['profile_agent_id']||(int)$review['profile_session_id']!==(int)$c['profile_session_id']
-            ||(int)$review['visitor_user_id']!==$binding['visitor_user_id']||!hash_equals($binding['credential_hash'],(string)$review['credential_hash']))return false;
+            ||(int)$review['visitor_user_id']!==$binding['visitor_user_id'])return false;
+        if(!hash_equals($binding['credential_hash'],(string)$review['credential_hash'])){
+            require_once __DIR__.'/profile-conversation-checkout-pa5.php';
+            $secret=vp3_profile_checkout_secret_pa5($review);$marker=$secret['visitor_return']??null;
+            if(!is_array($marker)||!vp3_profile_analytics_saved_credential_v1($pdo,$c,$binding,(string)$review['credential_hash'],
+                vp3_profile_analytics_epoch_v1((string)((int)$review['created_at_unix']*1000)),(string)($marker['visitor_auth_revision']??''),$marker,1000))return false;
+        }
     }elseif(isset($meta['profile_conversation_id']))return false;
     return true;
 }
@@ -720,7 +755,7 @@ function vp3_profile_analytics_backlog_v1(PDO $pdo,int $owner,int $now,?array $h
             $rows=vp3_profile_analytics_rows_v1($pdo,"SELECT * FROM profile_agent_handoff_turns_pa3 WHERE owner_user_id=? AND state IN ('awaiting_delivery','awaiting_owner','owner_requested','owner_claimed','agent_ready','agent_running') ORDER BY id",[$owner],true);
             $pending=0;$pendingCoverage='complete';$pendingReason='complete';
             foreach($rows as $row){
-                if(!vp3_profile_analytics_turn_valid_v1($row,$history,$owner)){$pendingCoverage='partial';$pendingReason='source_proof_incomplete';continue;}
+                if(!vp3_profile_analytics_turn_valid_v1($row,$history,$owner,$pdo)){$pendingCoverage='partial';$pendingReason='source_proof_incomplete';continue;}
                 ++$pending;
             }
         }
@@ -779,6 +814,10 @@ function vp3_profile_analytics_period_v1(PDO $pdo,array $scope,array $selection=
         catch(Throwable $error){if(vp3_profile_analytics_retryable_v1($error))throw $error;$responses=vp3_profile_response_analytics_empty_v1($error->getCode()===424?'storage_unconfigured':'storage_unavailable');}
         try{if($historyError)throw $historyError;$voice=vp3_profile_voice_analytics_v1($pdo,$owner,$window,$history,$observed);}
         catch(Throwable $error){if(vp3_profile_analytics_retryable_v1($error))throw $error;$voice=vp3_profile_voice_analytics_empty_v1($error->getCode()===424?'storage_unconfigured':'storage_unavailable');}
+        // This adapter independently proves each committed reply and its native
+        // binding. Optional notification storage cannot make chat totals fail.
+        try{$replies=vp3_profile_reply_analytics_v1($pdo,$owner,$window,$observed);}
+        catch(Throwable $error){if(vp3_profile_analytics_retryable_v1($error))throw $error;$replies=vp3_profile_reply_analytics_empty_v1($error->getCode()===424?'storage_unconfigured':'storage_unavailable');}
         $points=$events['points']+$conversations['points']+$calls['points']+$commerce['points']+$images['points'];$metrics=[];
         foreach($catalog as $key=>[$group,$label,$unit,$definition])$metrics[]=vp3_profile_analytics_metric_v1($key,$group,$label,$unit,$definition,$points[$key]['current'],$points[$key]['previous']);
         $groups=[];foreach(['events'=>$events,'conversations'=>$conversations,'calls'=>$calls,'commerce'=>$commerce,'images'=>$images] as $key=>$value)
@@ -793,32 +832,34 @@ function vp3_profile_analytics_period_v1(PDO $pdo,array $scope,array $selection=
             $usable=$usable||$point['coverage']==='complete'||($point['coverage']==='partial'&&$point['observed_value']!==null);
             $complete=$complete&&$point['coverage']==='complete';$hasUnavailable=$hasUnavailable||$point['reason']==='storage_unavailable';}
         $coverage=$complete?'ready':($usable?'limited':($hasUnavailable?'unavailable':'unconfigured'));
-        if(in_array($coverage,['unavailable','unconfigured'],true))foreach(array_merge($responses['activity']['metrics'],$responses['targets']['activity']['metrics'],$voice['activity']['metrics']) as $metric){
+        if(in_array($coverage,['unavailable','unconfigured'],true))foreach(array_merge($responses['activity']['metrics'],$responses['targets']['activity']['metrics'],$voice['activity']['metrics'],$replies['activity']['metrics']) as $metric){
             foreach(['current','previous'] as $side){$point=$metric[$side];$value=$point['coverage']==='complete'?$point['value']:$point['observed_value'];
                 if($value!==null&&$value>0){$coverage='limited';break 2;}}
         }
-        $evidence=array_merge($events['evidence'],$conversations['evidence'],$calls['evidence'],$commerce['evidence'],$images['evidence'],$responses['evidence'],$responses['targets']['evidence'],$voice['evidence']);
+        $evidence=array_merge($events['evidence'],$conversations['evidence'],$calls['evidence'],$commerce['evidence'],$images['evidence'],$responses['evidence'],$responses['targets']['evidence'],$voice['evidence'],$replies['evidence']);
         usort($evidence,static fn(array $a,array $b):int=>strcmp(json_encode($a,JSON_THROW_ON_ERROR),json_encode($b,JSON_THROW_ON_ERROR)));
         $money=$commerce['money']??[];$cohorts=$conversations['cohorts'];$breakdowns=$calls['breakdowns'];
         $revision=vp3_profile_analytics_hash_v1([VP3_PROFILE_ANALYTICS_PERIOD_V1,$owner,$scope['agent_id'],$scope['conversation_id'],$period['ref'],
-            $coverage,$metrics,$groups,$money,$cohorts,$breakdowns,$images['usage'],$responses['activity'],$responses['targets']['activity'],$voice['activity'],$evidence]);
+            $coverage,$metrics,$groups,$money,$cohorts,$breakdowns,$images['usage'],$responses['activity'],$responses['targets']['activity'],$voice['activity'],$replies['activity'],$evidence]);
         $backlog=vp3_profile_analytics_backlog_v1($pdo,$owner,$observed,$history);
         $backlog['image_allowance']=vp3_profile_image_analytics_allowance_v1($pdo,$owner,$observed);
         $backlog['image_failures']=$images['failures'];
         $backlogBaseRevision=$backlog['revision'];
         $backlog['owner_requests']=$responses['backlog'];
         $backlog['owner_response_targets']=$responses['targets']['backlog'];
+        $backlog['reply_delivery']=$replies['backlog'];
         try{$backlog['owner_requests']=vp3_profile_response_analytics_suggestions_v1($pdo,$scope,$backlog['owner_requests']);}
         catch(Throwable $error){if(vp3_profile_analytics_retryable_v1($error))throw $error;
             $backlog['owner_requests']['knowledge']=['coverage'=>'unavailable','reason'=>'storage_unavailable','candidates_truncated'=>false];}
         $knowledgePermissions=in_array($backlog['owner_requests']['knowledge']['coverage'],['complete','partial'],true)?['personal_knowledge.access']:[];
-        $backlog['revision']=vp3_profile_analytics_hash_v1([$backlogBaseRevision,$backlog['image_allowance'],$backlog['image_failures'],$backlog['owner_requests'],$backlog['owner_response_targets']]);
+        $backlog['revision']=vp3_profile_analytics_hash_v1([$backlogBaseRevision,$backlog['image_allowance'],$backlog['image_failures'],$backlog['owner_requests'],$backlog['owner_response_targets'],$backlog['reply_delivery']]);
         if($backlog['coverage']==='ready'&&($backlog['image_allowance']['coverage']!=='complete'||$backlog['image_failures']['coverage']!=='complete'))$backlog['coverage']='limited';
         $scope=vp3_profile_analytics_authority_current_v1($pdo,$scope,true,$knowledgePermissions);
         $result=['contract'=>VP3_PROFILE_ANALYTICS_PERIOD_V1,'ref'=>$period['ref'],'revision'=>$revision,'coverage'=>$coverage,'observed_at_utc_ms'=>$observed,
             'window'=>$window,'period_options'=>$period['period_options'],'metrics'=>$metrics,'groups'=>$groups,
             'first_reply_cohorts'=>$cohorts,'call_breakdowns'=>$breakdowns,'money'=>$money,'image_usage'=>$images['usage'],
-            'response_activity'=>$responses['activity'],'response_targets'=>$responses['targets']['activity'],'browser_voice_activity'=>$voice['activity'],'backlog'=>$backlog];
+            'response_activity'=>$responses['activity'],'response_targets'=>$responses['targets']['activity'],'browser_voice_activity'=>$voice['activity'],
+            'reply_delivery_activity'=>$replies['activity'],'backlog'=>$backlog];
         if($owns){
             $pdo->commit();
             // This is a new current authority read after the aggregate snapshot,
@@ -834,7 +875,7 @@ function vp3_profile_analytics_period_v1(PDO $pdo,array $scope,array $selection=
                 catch(Throwable $error){if(vp3_profile_analytics_retryable_v1($error))throw $error;$currentNotes=$responses['backlog'];
                     $currentNotes['knowledge']=['coverage'=>'unavailable','reason'=>'storage_unavailable','candidates_truncated'=>false];}
                 $result['backlog']['owner_requests']=$currentNotes;
-                $result['backlog']['revision']=vp3_profile_analytics_hash_v1([$backlogBaseRevision,$backlog['image_allowance'],$backlog['image_failures'],$currentNotes,$backlog['owner_response_targets']]);
+                $result['backlog']['revision']=vp3_profile_analytics_hash_v1([$backlogBaseRevision,$backlog['image_allowance'],$backlog['image_failures'],$currentNotes,$backlog['owner_response_targets'],$backlog['reply_delivery']]);
             }
             $pdo->commit();
         }

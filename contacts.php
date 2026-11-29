@@ -239,7 +239,8 @@ foreach($agentContacts as $agentContact){
               if ($label === '') $label = $contactRef !== '' ? 'Guest ' . substr($contactRef, 2) : 'Guest visitor';
               $stage = (string)($contact['stage'] ?? 'new_visitor');
               $relationship = trim((string)($contact['relationship_scope'] ?? 'none'));
-              $searchText = strtolower(trim($label . ' ' . $contactRef . ' ' . $stage . ' ' . $relationship . ' human person'));
+              $verifiedEmail=trim((string)($contact['verified_email']??''));
+              $searchText = strtolower(trim($label . ' ' . $contactRef . ' ' . $stage . ' ' . $relationship . ' '.$verifiedEmail.' human person'));
               $lastActivity = (string)($contact['conversation_last_at'] ?? '');
               $lastSeen = (string)($contact['last_seen_at'] ?? '');
               if ($lastActivity === '' || (strtotime($lastSeen) !== false && strtotime($lastActivity) < strtotime($lastSeen))) $lastActivity = $lastSeen;
@@ -252,6 +253,7 @@ foreach($agentContacts as $agentContact){
                 <div class="contacts-person-copy">
                   <strong><?= e($label) ?></strong>
                   <small><?= e($contactRef !== '' ? $contactRef : (!empty($contact['signed_in']) ? 'Known member' : 'Guest')) ?><?php if ($relationship !== '' && $relationship !== 'none'): ?> · <?= e(str_replace('_',' ',$relationship)) ?><?php endif; ?></small>
+                  <?php if($verifiedEmail!==''): ?><small><?= e($verifiedEmail) ?> · Verified email</small><small><a href="<?= e((string)$contact['crm_contact_url']) ?>">Open CRM contact</a> · <?= !empty($contact['reply_notifications_enabled'])?'Email replies on':'Email replies off' ?></small><?php endif; ?>
                 </div>
               </div>
               <div class="contacts-cell" data-label="Stage"><span class="contacts-stage <?= e($stage) ?>"><?= e(contacts_stage_label($stage)) ?></span><small>Human</small></div>

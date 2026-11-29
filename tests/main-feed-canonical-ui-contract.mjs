@@ -113,7 +113,7 @@ assert.match(profileAttention, /canonical\(\)\.mountProfileAttention\?\.\(\{cont
 assert.match(profileAttention, /markerMatches\(element,item,bound\)[\s\S]*item\.chat_conversation_id===bound\.conversation_id && item\.chat_agent_id===bound\.agent_id/, 'Saved Profile cards must remain bound to their captured conversation and Agent');
 assert.match(chat, /mountProfileAttention:mountProfileAttentionPa4b/, 'Canonical Chat must retain the explicit Profile attention mount hook');
 assert.doesNotMatch(notifications + profileAttention, /\.openConversation\s*\??\.?(\s*)\(/, 'Background attention must not automatically navigate to another private Chat');
-assert.match(notifications, /queueSpeech\(String\(data\.message \|\| ''\)\)/, 'Speech must happen only after canonical canvas presentation succeeds');
+assert.match(notifications, /const surfaced = await showAttentionConversation\([\s\S]*?if \(!surfaced\) \{\s*throw new Error\('Actionable notification could not be surfaced in Agent Chat\.'\);\s*\}[\s\S]*?queueSpeech\(String\(data\.message \|\| ''\), \(\) => attentionIsCurrent\(generation\)\)/, 'Speech must follow the canonical surfaced guard and remain eligible only in its current page generation');
 assert.match(memberNav, /'chat','Main Feed',url\('\/chat\.php'\)/, 'User menu must label Agent Chat as Main Feed');
 assert.doesNotMatch(memberNav, /'stem_studio'|'video_editor'/, 'Editor workspaces must not appear in the user menu');
 assert.match(profileAgent, /profile-agent-sidebar-brand" href="<\?= e\(url\('\/'\)\) \?>"/, 'Profile Agent logo must return to authenticated home');

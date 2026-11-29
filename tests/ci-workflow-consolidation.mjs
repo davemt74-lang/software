@@ -129,15 +129,25 @@ for(const test of [
   'agent-specialist-runtime-v1.php','agent-specialist-runtime-jobs-v1.php','agent-specialist-initiative-v1.php',
   'agent-specialist-native-v1.php','agent-specialist-direct-v1.php','agent-specialist-email-canvas-v1.php',
   'agent-specialist-initiative-recovery-v1.php','agent-specialist-management-mysql-v1.php',
-  'specialist-permissions-current-mysql-v1.php','agent-specialist-gmail-v1.php','ai-service-usage-v1.php'
+  'specialist-permissions-current-mysql-v1.php','agent-specialist-gmail-v1.php','ai-service-usage-v1.php',
+  'agent-specialist-usage-v1.php','specialist-usage-balance-v1.php','ai-usage-report-v1.php','ai-usage-accounting-v032.php',
+  'agent-specialist-pricing-v1.php','specialist-pricing-context-v1.php'
 ]){
   assert.ok(specialists.includes(`php tests/${test}`),`Specialist policy, runtime and accounting acceptance must retain ${test}`);
 }
-for(const test of ['specialist-management-http-v1.mjs','specialist-management-browser-v1.mjs','specialist-management-http-browser-v1.mjs']){
+for(const test of ['specialist-management-http-v1.mjs','specialist-management-browser-v1.mjs','specialist-management-http-browser-v1.mjs',
+  'specialist-usage-http-v1.mjs','specialist-usage-browser-v1.mjs','specialist-usage-http-browser-v1.mjs','ai-usage-report-browser-v1.mjs',
+  'specialist-pricing-http-v1.mjs','specialist-pricing-browser-v1.mjs','specialist-pricing-http-browser-v1.mjs']){
   assert.ok(specialists.includes(`node tests/${test}`),`Specialist user/admin HTTP and desktop/mobile acceptance must retain ${test}`);
 }
 assert.match(specialists,/actions\/upload-artifact@v4/,'Specialist browser evidence must remain available for release review');
+for(const command of ['php tests/agent-specialist-usage-v1.php mysql','php tests/specialist-usage-balance-v1.php mysql',
+  'php tests/ai-usage-report-v1.php mysql','node tests/specialist-usage-http-v1.mjs mysql',
+  'node tests/specialist-pricing-http-v1.mjs mysql','node tests/specialist-pricing-http-browser-v1.mjs mysql']){
+  assert.ok(specialists.includes(command),`Specialist usage must retain native MySQL acceptance: ${command}`);
+}
 assert.doesNotMatch(specialists,/continue-on-error:\s*true/,'Specialist management failures must not become advisory checks');
+assert.match(specialists,/VP3_SM2B_SCREENSHOT_DIR:\s*artifacts\/specialist-pricing/,'Package pricing must retain reviewable browser evidence');
 
 for(const name of archived){
   assert.ok(!active.includes(name),`historical workflow ${name} must not be both active and archived`);

@@ -91,6 +91,8 @@ jobs:
           php tests/agent-image-generation-v1.php
           php tests/coding-canvas-images-v1.php
           php tests/coding-canvas-images-automatic-v1.php
+          php tests/coding-canvas-image-references-v1.php
+          php tests/coding-canvas-image-gallery-v1.php
           php tests/phone-canvas-images-v1.php
           node tests/coding-canvas-images-http-v1.mjs
           php tests/agent-image-transport-v1.php
@@ -376,7 +378,9 @@ jobs:
             check_webkit_launch
           fi
       - name: Test private Canvas image interactions and phone-sized previews
-        run: node tests/coding-canvas-images-browser.mjs
+        run: |
+          node tests/coding-canvas-images-browser.mjs
+          node tests/coding-canvas-image-gallery-browser.mjs
 
       - name: Test pairing, the installed agent name and disconnect in Chat
         run: node tests/connected-sites-browser.mjs

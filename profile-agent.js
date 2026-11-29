@@ -27,7 +27,7 @@
   const attachmentHelpOptions=shell.querySelector('[data-profile-attachment-help-options]');
   const ownerPreview=Boolean(shell.querySelector('[data-profile-chat-preview]'));
   const extraPanels=[];
-  let imageSurface=null;
+  let imageSurface=null,replySurface=null;
   let openPanel=null,attachmentHelpKind='image',attachmentHelpDestination='';
   function showPanel(next,focus=true){
     const previous=openPanel;
@@ -40,6 +40,7 @@
     for(const button of [addImage,addFile])button?.setAttribute('aria-expanded',String(next===attachmentHelp&&button===attachmentHelp.button));
     if(thread){thread.hidden=Boolean(next);if(!next)thread.scrollTop=thread.scrollHeight;}
     imageSurface?.onPanelChange?.(next);
+    replySurface?.refresh();
     if(focus){if(next)next.panel.querySelector('h2')?.focus();else previous?.button?.focus();}
   }
   async function loadImageCollection(){
@@ -131,6 +132,9 @@
   let chat=null,responsePolicy=null,choiceTouched=false,endBusy=false,presenceBusy=false,uncertainEnd=null;
   let retryStorageKey=storageKey+':pending';
   let initialStatePending=true,sessionRefreshing=false,checkoutReturnSeen=false,imageRecoveryBusy=false;
+  const returnConversationId=Number.isSafeInteger(cfg.returnConversationId)&&cfg.returnConversationId>0?cfg.returnConversationId:0;
+  const returnReplyMessageId=Number.isSafeInteger(cfg.returnReplyMessageId)&&cfg.returnReplyMessageId>0?cfg.returnReplyMessageId:0;
+  let replyReturnHandled=false,replyReturnTarget=0,replyReturnNotice=null;
   const submitLabel=submit.querySelector('[data-profile-send-label]')||submit;
   const originalSubmitLabel=submitLabel.textContent||'Send';
   function labelSubmit(label){submitLabel.textContent=label;if(submitLabel!==submit)submit.title=label;}
@@ -473,12 +477,15 @@
   function appendMessage(type,text,id=0,promotion=null,attachment=null,imageEdit=null){
     if(!String(text||'').trim()&&!attachment&&!imageEdit)return;
     if(id>0&&thread.querySelector(`[data-message-id="${id}"]`)){lastMessageId=Math.max(lastMessageId,id);return;}
+    // Incoming polls must not pull a visitor away from the history they are
+    // reading. A reply below the fold is not evidence that it was viewed.
+    const followLatest=thread.scrollHeight-thread.clientHeight-thread.scrollTop<48||(type==='visitor'&&id===0);
     const node=messageNode(type,text,id,attachment,imageEdit);
     const card=type==='agent'?promotionNode(promotion):null;
     if(card)node.append(card);
     const host=checkoutHost?.parentNode===thread?checkoutHost:callHost?.parentNode===thread?callHost:null;
     if(host)thread.insertBefore(node,host);else thread.appendChild(node);
-    if(id>lastMessageId)lastMessageId=id;thread.scrollTop=thread.scrollHeight;
+    if(id>lastMessageId)lastMessageId=id;if(followLatest)thread.scrollTop=thread.scrollHeight;
     return node;
   }
   function renderMessages(messages){
@@ -706,11 +713,13 @@
       uncertainEnd=null;
     }
     showHandoffStatus();
+    replySurface?.refresh();
   }
   function resetConversation(){
     if(queuedAttachment||pendingSend?.upload)textarea.value='';
     setQueuedAttachment(null);
     imageSurface?.reset();
+    replySurface?.reset();
     callSurface?.invalidate('The visitor conversation changed.');phoneSurface?.invalidate('The visitor conversation changed. Your microphone is off.');checkoutSurface?.reset();callContextEpoch++;
     requestEpoch++;conversationId=0;conversationStatus='open';lastMessageId=0;handoff=null;chat=null;responsePolicy=null;choiceTouched=false;uncertainEnd=null;rememberConversation();clearTimeout(pollTimer);pollTimer=0;updateChatChoice();
   }
@@ -731,7 +740,7 @@
     status.append(notice,reload);
   }
   function canRefreshInitialSession(){
-    if(!initialStatePending||!alive||sessionChanged||hadConversationAtStartup||conversationId||pendingSend||sending||textarea.value||checkoutReturnSeen)return false;
+    if(!initialStatePending||!alive||sessionChanged||hadConversationAtStartup||conversationId||pendingSend||sending||textarea.value||checkoutReturnSeen||returnConversationId)return false;
     try{return !sessionStorage.getItem(storageKey+':checkout-prepare');}catch(_error){return false;}
   }
   async function refreshInitialSession(){
@@ -749,7 +758,7 @@
     return true;
   }
   async function request(action,payload={},method='POST',endpoint=cfg.endpoint,upload=null){
-    const independentRequest=Boolean((cfg.callEndpoint&&endpoint===cfg.callEndpoint)||(cfg.browserPhoneEndpoint&&endpoint===cfg.browserPhoneEndpoint)||(cfg.speechEndpoint&&endpoint===cfg.speechEndpoint)||(cfg.checkoutEndpoint&&endpoint===cfg.checkoutEndpoint));
+    const independentRequest=Boolean(['reply_notifications_subscribe','reply_notifications_stop','reply_notifications_viewed'].includes(action)||(cfg.callEndpoint&&endpoint===cfg.callEndpoint)||(cfg.browserPhoneEndpoint&&endpoint===cfg.browserPhoneEndpoint)||(cfg.speechEndpoint&&endpoint===cfg.speechEndpoint)||(cfg.checkoutEndpoint&&endpoint===cfg.checkoutEndpoint));
     const epoch=independentRequest?callContextEpoch:requestEpoch;
     const identity=`${cfg.username}|${cfg.conversationNamespace||''}|${cfg.profileToken||''}`;
     const options={method,credentials:'same-origin',cache:'no-store'};
@@ -786,10 +795,56 @@
     if(!r.ok||!data?.ok){const error=new Error(data?.error||'Profile Agent is unavailable.');error.status=r.status;error.code=data?.code||'';throw error;}
     return data;
   }
+  function showReplyReturnNotice(message){
+    if(!replyReturnNotice){
+      replyReturnNotice=document.createElement('div');replyReturnNotice.className='profile-reply-return-notice';replyReturnNotice.setAttribute('role','status');form.before(replyReturnNotice);
+    }
+    const text=document.createElement('span');text.textContent=message;
+    const retry=document.createElement('button');retry.type='button';retry.textContent='Retry opening reply';retry.className='profile-agent-panel-action';
+    retry.addEventListener('click',()=>{retry.disabled=true;replyReturnHandled=false;void loadState().finally(()=>{retry.disabled=false;});});
+    replyReturnNotice.replaceChildren(text,retry);
+  }
+  function revealReturnedReply(){
+    if(!replyReturnTarget)return;
+    const cid=conversationId,mid=replyReturnTarget,epoch=requestEpoch;
+    requestAnimationFrame(()=>{
+      if(!alive||sessionChanged||conversationId!==cid||requestEpoch!==epoch)return;
+      const node=thread.querySelector(`.profile-agent-message.owner[data-message-id="${mid}"]`);
+      replyReturnTarget=0;
+      if(!node){showReplyReturnNotice('The conversation reopened, but the linked owner reply could not be shown.');return;}
+      node.dataset.profileReturnReply='';node.tabIndex=-1;node.scrollIntoView({block:'center'});node.focus({preventScroll:true});replySurface?.refresh();
+    });
+  }
   async function loadState(){
     try{
       let data=null;
-      if(checkoutSurface){
+      if(returnConversationId&&!replyReturnHandled){
+        replyReturnHandled=true;
+        // These are selectors only. The landing page establishes the secure
+        // grant; normal state authorization still proves this exact thread.
+        const profileUrl=new URL(window.location.href);
+        profileUrl.searchParams.delete('profile_conversation');profileUrl.searchParams.delete('profile_reply');
+        window.history.replaceState(window.history.state,'',profileUrl);
+        try{
+          const candidate=await request('state',{conversation_id:returnConversationId,...(returnReplyMessageId?{reply_message_id:returnReplyMessageId}:{})},'GET');
+          if(candidate.conversation?.conversation_id!==returnConversationId)throw new Error('The returned conversation could not be verified.');
+          if(conversationId!==returnConversationId){
+            const hadDraft=Boolean(textarea.value||pendingSend);
+            if(pendingSend)savePending(null);
+            resetConversation();labelSubmit(originalSubmitLabel);
+            if(hadDraft)formNotice='You have a draft from another conversation. Review it before sending it here.';
+          }
+          conversationId=returnConversationId;rememberConversation();data=candidate;replyReturnTarget=returnReplyMessageId;
+          replyReturnNotice?.remove();replyReturnNotice=null;
+          if(shell.hidden)document.querySelector('[data-open-profile-agent]')?.click();
+          showPanel(null,false);
+        }catch(error){
+          if(error.stale||invalidVisitorSession(error))throw error;
+          showReplyReturnNotice('This reply link could not reopen its conversation. Your current chat is unchanged.');
+          if(shell.hidden)document.querySelector('[data-open-profile-agent]')?.click();
+        }
+      }
+      if(!data&&checkoutSurface&&!returnConversationId){
         const profileUrl=new URL(window.location.href);
         const returnIds=profileUrl.searchParams.getAll('profile_checkout');
         if(returnIds.length){
@@ -821,6 +876,8 @@
       clearStateError();
       imageSurface?.update(data);
       renderMessages(data.messages||[]);refreshPromotionCards(data.active_promotion_keys);applyConversationState(data.conversation||null,data.handoff,data.chat,data.response);
+      replySurface?.update(data.reply_notifications);
+      revealReturnedReply();
       if(conversationId){startPolling();void checkoutSurface?.refresh();}
       if(pendingSend&&!sessionChanged)void sendSaved(pendingSend);
       else void dispatchIfDue();
@@ -846,6 +903,7 @@
       imageSurface?.update(data);
       refreshPromotionCards(data.active_promotion_keys);
       applyConversationState(data.conversation||null,data.handoff,data.chat,data.response);
+      replySurface?.update(data.reply_notifications);
       void dispatchIfDue();
     }catch(error){
       if(!error.stale&&invalidVisitorSession(error)){stopChangedSession();return;}
@@ -877,6 +935,7 @@
       if(stateErrorNotice){renderMessages(data.messages||[]);refreshPromotionCards(data.active_promotion_keys);clearStateError();if(conversationId)startPolling();}
       imageSurface?.update(data);
       applyConversationState(data.conversation||null,data.handoff,data.chat,data.response);void dispatchIfDue();
+      replySurface?.update(data.reply_notifications);
     }
     catch(error){if(!error.stale&&invalidVisitorSession(error))stopChangedSession();}
     finally{presenceBusy=false;}
@@ -955,6 +1014,7 @@
         setQueuedAttachment(null);
       }
       savePending(null);accepted=true;applyConversationState(data.conversation||null,data.handoff,data.chat,data.response);startPolling();
+      replySurface?.update(data.reply_notifications);
       checkoutSurface?.showOffers(data.checkout_products);
       if(saved.conversation_id===0)void checkoutSurface?.refresh();
     }catch(error){
@@ -1149,11 +1209,27 @@
       }
     });
   }
+  if(window.VP3ProfileVisitorRepliesV1&&settings.panel){
+    replySurface=window.VP3ProfileVisitorRepliesV1.mount({shell,thread,form,settingsHost:settings.panel,ownerName:cfg.ownerName,preferencesUrl:cfg.notificationPreferencesUrl,
+      context:()=>({key:[cfg.username,cfg.conversationNamespace,cfg.profileToken,conversationId,callContextEpoch].join('|'),id:conversationId,
+        ready:alive&&!initialStatePending&&!sessionChanged,active:alive&&!initialStatePending&&!sessionChanged&&!shell.hidden&&!thread.hidden&&!openPanel,
+        sessionChanged,awaitingOwner:waitingForResponse()||handoff?.state==='owner_claimed'}),
+      request:async(action,payload)=>{
+        try{return await request(action,payload);}
+        catch(error){if(!error.stale&&invalidVisitorSession(error))stopChangedSession();throw error;}
+      },
+      refresh:async()=>{
+        try{const data=await request('state',{},'GET');replySurface?.update(data.reply_notifications);}
+        catch(error){if(!error.stale&&invalidVisitorSession(error))stopChangedSession();throw error;}
+      },
+      openSettings:()=>showPanel(settings)
+    });
+  }
   window.addEventListener('pagehide',event=>{
     if(event.persisted&&!pendingSend&&!queuedAttachment&&!imageSurface?.hasDraft()){
       try{sessionStorage.setItem(storageKey+':restore-draft',JSON.stringify({conversation_id:conversationId,message:textarea.value}));}catch(_error){}
     }
-    callSurface?.stop('You left the profile.');phoneSurface?.stop('You left the profile. Your microphone is off.');checkoutSurface?.reset(true);imageSurface?.reset(true);alive=false;callContextEpoch++;requestEpoch++;clearTimeout(pollTimer);clearInterval(presenceTimer);clearInterval(choiceTimer);clearInterval(countdownTimer);clearInterval(checkoutTimer);
+    callSurface?.stop('You left the profile.');phoneSurface?.stop('You left the profile. Your microphone is off.');checkoutSurface?.reset(true);imageSurface?.reset(true);replySurface?.reset(true);alive=false;callContextEpoch++;requestEpoch++;clearTimeout(pollTimer);clearInterval(presenceTimer);clearInterval(choiceTimer);clearInterval(countdownTimer);clearInterval(checkoutTimer);
   },{once:true});
   // A back/forward-cache restore also restores alive=false and the stopped
   // timers. Reload to recheck current account/session authority before showing
@@ -1167,6 +1243,7 @@
     if(!alive||sessionChanged)return;
     if(sessionRefreshing){sessionRefreshing=false;textarea.disabled=false;submit.disabled=false;}
     updateAttachmentControls();
+    replySurface?.refresh();
     if(conversationId)startPolling();
     void loadSpeechPreference();void checkoutSurface?.refresh();void phoneSurface?.refresh();
     if(!shell.hidden)void callSurface?.refresh();

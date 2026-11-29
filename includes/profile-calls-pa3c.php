@@ -155,7 +155,14 @@ function vp3_profile_call_context_pa3c(PDO $pdo,int $owner,int $cid,bool $lock=f
         'agent_fingerprint'=>vp3_profile_call_fingerprint_pa3c($agent,['id','owner_user_id']),'session_fingerprint'=>vp3_profile_call_fingerprint_pa3c($session,['id','owner_user_id','session_key']),'visitor_auth_revision'=>$visitorRevision];
     if($expected){
         foreach(['owner_user_id'=>$owner,'conversation_id'=>$cid,'profile_agent_id'=>$aid,'profile_session_id'=>$sid,'visitor_user_id'=>$visitor] as $key=>$value)if((int)($expected[$key]??-1)!==$value)vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
-        if(!hash_equals((string)$expected['credential_hash'],$binding['credential_hash'])||!is_string($expected['authority_json'])||strlen($expected['authority_json'])>4096)vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
+        if(!is_string($expected['credential_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$expected['credential_hash'])||!is_string($expected['authority_json'])||strlen($expected['authority_json'])>4096)vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
+        if(!hash_equals($expected['credential_hash'],$binding['credential_hash'])){
+            // A returned browser owns this call only while its exact saved
+            // conversation grant is current, including during provider work.
+            $returned=$binding;$returned['credential_hash']=$expected['credential_hash'];
+            if(!vp3_profile_visitor_replies_grant_valid_v1($pdo,$conversation,$returned,null,$lock))vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
+            $binding=$returned;
+        }
         $saved=json_decode($expected['authority_json'],true);if(!is_array($saved)||array_keys($saved)!==array_keys($snapshot))vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
         foreach($snapshot as $key=>$value)if(!is_string($saved[$key])||!hash_equals($saved[$key],$value))vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
     }
@@ -172,7 +179,13 @@ function vp3_profile_call_authorize_pa3c(PDO $pdo,string $role,array $auth,int $
         $auth=vp3_profile_handoff_owner_pa3($pdo,$auth,$chat,$aid);$owner=(int)$auth['id'];
     }else vp3_profile_call_error_pa3c('PROFILE_CALL_INVALID',422);
     $context=vp3_profile_call_context_pa3c($pdo,$owner,$cid,$lock,$row);
-    if($role==='visitor'&&!hash_equals($context['binding']['credential_hash'],$auth['conversation_authority']['credential_hash']))vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
+    if($role==='visitor'&&!hash_equals($context['binding']['credential_hash'],$auth['conversation_authority']['credential_hash'])){
+        $unclaimedOwnerOffer=$row!==null&&$row['offered_by']==='owner'&&$row['state']==='offered';
+        if(($row!==null&&!$unclaimedOwnerOffer)||!vp3_profile_visitor_replies_grant_valid_v1($pdo,$context['conversation'],$auth['conversation_authority'],$auth['visitor_return_grant']??null,$lock))vp3_profile_call_error_pa3c('PROFILE_CALL_UNAVAILABLE',403);
+        // This is a local call identity, never a rewrite of the hidden public
+        // conversation binding. An owner offer is claimed atomically below.
+        $context['binding']['credential_hash']=$auth['conversation_authority']['credential_hash'];
+    }
     return ['owner'=>$owner,'auth'=>$auth,'context'=>$context];
 }
 function vp3_profile_call_delivery_check_pa3c(PDO $pdo,array $row,array $input): array
@@ -250,7 +263,7 @@ function vp3_profile_call_visitor_state_pa3c(PDO $pdo,array $ctx,int $cid): arra
     vp3_profile_call_require_pa3c($pdo);$cid=vp3_profile_call_id_pa3c($cid);$checked=vp3_profile_call_authorize_pa3c($pdo,'visitor',$ctx,$cid);$owner=$checked['owner'];
     $q=$pdo->prepare('SELECT * FROM profile_calls_pa3c WHERE owner_user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 5');$q->execute([$owner,$cid]);$calls=[];$pending=false;
     $ready=vp3_profile_call_provider_ready_pa3c();
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){$valid=true;try{vp3_profile_call_context_pa3c($pdo,$owner,$cid,false,$row);}catch(VP3ProfileCallException $e){$valid=false;}$card=vp3_profile_call_projection_pa3c($row,'visitor',$valid);$card['can_return_to_agent']=$valid&&vp3_profile_call_can_return_pa3c($pdo,$row);try{vp3_profile_call_ready_pa3c($row);}catch(VP3ProfileCallException $e){$card['can_accept']=false;$card['can_join']=false;if($valid)$card['reason']='configuration_changed';}$calls[]=$card;if(in_array($card['state'],['offered','preparing','ready','active','ending'],true))$pending=true;}
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){$valid=true;try{vp3_profile_call_authorize_pa3c($pdo,'visitor',$checked['auth'],$cid,[],$row);}catch(VP3ProfileCallException $e){$valid=false;}$card=vp3_profile_call_projection_pa3c($row,'visitor',$valid);$card['can_return_to_agent']=$valid&&vp3_profile_call_can_return_pa3c($pdo,$row);try{vp3_profile_call_ready_pa3c($row);}catch(VP3ProfileCallException $e){$card['can_accept']=false;$card['can_join']=false;if($valid)$card['reason']='configuration_changed';}$calls[]=$card;if(in_array($card['state'],['offered','preparing','ready','active','ending'],true))$pending=true;}
     $busy=vp3_profile_call_owner_busy_pa3c($pdo,$owner);$reachable=vp3_profile_handoff_reachable_pa3($pdo,$owner);
     $out=['contract'=>VP3_PROFILE_CALL_PA3C,'calls'=>$calls,'can_offer'=>($ready['ready']??false)===true&&!$pending&&!$busy&&$reachable,'reason'=>$busy?'owner_busy':(!$reachable?'owner_unavailable':(($ready['ready']??false)?'':(string)($ready['reason']??'not_configured'))),'server_now_ms'=>vp3_profile_call_now_pa3c(),'conversation_id'=>$cid];
     $out['assistance_offer']=$out['can_offer']?vp3_profile_call_assistance_offer_pa3c($pdo,$owner,$checked['context']['agent']):null;
@@ -352,6 +365,11 @@ function vp3_profile_call_action_pa3c(PDO $pdo,string $role,array $auth,array $i
             vp3_profile_call_authorize_pa3c($pdo,$role,$auth,$cid,$input,$row,true);if($role==='owner')vp3_profile_call_delivery_check_pa3c($pdo,$row,$input);if((int)$row['revision']!==$revision)vp3_profile_call_error_pa3c();
             if(in_array($op,['accept','decline','cancel'],true)){
                 if($row['state']!=='offered'||$now>=(int)$row['offer_expires_at_ms']||(($op==='cancel')!==($row['offered_by']===$role)))vp3_profile_call_error_pa3c();
+                if($role==='visitor'&&$row['offered_by']==='owner'&&!hash_equals($row['credential_hash'],$auth['conversation_authority']['credential_hash'])){
+                    if((int)$row['provider_started_at_ms']>0||$row['provider_lease_token']!==''||$row['room_sid']!=='')vp3_profile_call_error_pa3c();
+                    $row['credential_hash']=$auth['conversation_authority']['credential_hash'];$row['binding_hash']=vp3_profile_call_binding_hash_pa3c($row);
+                    $pdo->prepare("UPDATE profile_calls_pa3c SET credential_hash=?,binding_hash=? WHERE id=? AND owner_user_id=? AND state='offered'")->execute([$row['credential_hash'],$row['binding_hash'],$id,$owner]);
+                }
                 if($op==='accept'){
                     vp3_profile_call_ready_pa3c($row);if(vp3_profile_call_owner_busy_pa3c($pdo,$owner))vp3_profile_call_error_pa3c('PROFILE_CALL_BUSY',409);
                     if(!empty($row['assisted'])&&(!vp3_profile_call_activity_can_capture_pa3c($pdo,$row,true)||($role==='visitor'&&!hash_equals(vp3_profile_call_assistance_incoming_notice_pa3c($row),$notice)))){

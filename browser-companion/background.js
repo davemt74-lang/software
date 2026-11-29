@@ -1,8 +1,8 @@
 const VP3_DEFAULT_BASE = 'https://vp3.me';
 const VP3_CONTRACT_VERSION = '1';
-const VP3_EXTENSION_VERSION = '22.22.0';
+const VP3_EXTENSION_VERSION = '22.24.0';
 const VP3_MEDIA_CLIP_MAX_SECONDS = 90;
-importScripts('screenshots-store.js', 'screenshots-worker.js', 'chat-research-worker.js', 'on-page-orb-worker-v1.js');
+importScripts('screenshots-store.js', 'screenshots-worker.js', 'chat-research-worker.js', 'page-reading-v1.js', 'on-page-orb-worker-v1.js', 'automatic-reading-worker-v1.js');
 
 const storage = {
   async get(keys = null) { return chrome.storage.local.get(keys); },
@@ -161,8 +161,9 @@ async function deviceToken() {
   return token.toLowerCase();
 }
 
-async function authorizedFetch(path, options = {}, capability = '') {
-  const context = await connectionContext();
+async function authorizedFetch(path, options = {}, capability = '', expectedContext = null) {
+  const context = expectedContext || await connectionContext();
+  if(expectedContext&&!await connectionStillCurrent(context))throw new Error('Browser connection changed.');
   const token = context.token;
   try {
     const result = await fetchJson(path, {
@@ -2644,6 +2645,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(typeof vp3OrbMessageV1!=='function')throw new Error('Reload Browser Companion.');
       return vp3OrbMessageV1(message,sender,orbOpening);
     }
+    if(String(message?.type||'').startsWith('auto_'))return vp3AutoMessageV1(message,sender);
     switch (message?.type) {
       case 'page_capture': if(!vp3OrbInternalV1(sender))throw new Error('Use page actions from Browser Companion.');return authorizedFetch('/api/extension-page-capture-v1.php',{method:'POST',json:message.payload||{}},'agent.message');
       case 'state': return publicState();

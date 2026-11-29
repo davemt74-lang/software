@@ -74,7 +74,7 @@ try{
         if(!$profile||empty($profile['is_active'])||empty($profile['is_public']))vp3_profile_agent_public_unavailable_v1();
         // The Profile page establishes the native session. Call requests only
         // read it, so denied/replayed requests cannot change the CRM identity.
-        $auth=vp3_profile_agent_public_context_v110($pdo,$profile,$user,true);profile_calls_namespace_pa3c($input,$auth);
+        $auth=vp3_profile_agent_public_context_v110($pdo,$profile,$user,true,max(0,(int)($input['conversation_id']??0)));profile_calls_namespace_pa3c($input,$auth);
         if($method==='POST'&&(!is_string($input['profile_token']??null)||!profile_chat_token_valid((int)$auth['owner_user_id'],$input['profile_token'])))profile_calls_json_pa3c(false,['code'=>'PROFILE_SESSION_EXPIRED','error'=>'Profile session expired. Refresh and try again.'],419);
         $cid=vp3_profile_call_id_pa3c($input['conversation_id']??0,true);
         if($operation==='state'){

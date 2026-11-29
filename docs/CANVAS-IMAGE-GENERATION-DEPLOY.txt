@@ -1,8 +1,11 @@
-CANVAS APP IMAGE GENERATION — MANUAL AND AUTOMATIC
+CANVAS APP IMAGES — GENERATION, REFERENCE EDITS AND VARIANTS
 
 Deploy the complete merged Cloud archive and run Database Upgrade once. The
 existing Canvas installer adds the image-permission and request-provenance
-tables. Read-only app loads never install schema. No new API key or background
+tables, the default-off edit_enabled permission and reference_json provenance.
+The Images gallery also installs an explicit per-version source approval table,
+opaque source grant identities and a review version for concurrent owner edits.
+Read-only app loads never install schema. No new API key or background
 queue configuration is required: this uses the existing Image Specialist,
 provider selection, AI funding, quota accounting and private Media Library.
 
@@ -15,6 +18,58 @@ Approving connected phones is a separate, initially disabled choice. Each real
 request generates one medium-quality PNG using the account's existing AI credit
 or personal-key policy. Live outputs are saved automatically and privately in
 Media Library. The app may display its own exact version's saved results.
+
+REFERENCE EDITS AND VARIANTS
+
+Separately enable "Allow edits using this app's saved images and attached
+photo" in Image generation. This is initially off, even for apps already
+allowed to generate. To use a photo, attach it through App image before Test
+and Apply. Replacing an active app's attachment creates a private draft for
+review; the running version and its existing image history remain intact.
+
+An edit may use this exact app/version's verified completed generated image,
+or its owner-approved attached photo. Ordinary attached photos retain the
+4 MiB bound; verified generated outputs may be up to 25 MiB. The host checks
+private ownership, exact content hash and canonical completion provenance.
+App code cannot browse other Media Library images or provide URLs or pixels.
+Every edit creates a new private result and preserves its original. The app
+can offer original/variant choices and load earlier history for reuse.
+
+SHARED IMAGES GALLERY
+
+Open Images in the owner Canvas editor to browse saved originals, variations,
+statuses and source lineage. Two thumbnails are loaded initially; previews
+are loaded on demand and at most four are retained. Preview opens a full-screen
+viewer. Choose Use as reference, describe the edit and click Create variation.
+The original is retained. These controls share the app's canonical request
+identity and uncertain-result recovery; opening or refreshing creates no paid
+request. Already admitted jobs can continue through the existing worker.
+
+On a connected phone, Images opens a full-screen gallery with Back to app.
+Image review also fills the screen. The paired phone retains the same current
+app, enrollment and image authority, without a main-user login.
+
+After changing the app, Test and Apply the new version and review its image
+permissions. No earlier images or execution permissions are inherited. In
+Images -> Reuse images from earlier versions, preview the previous results,
+select up to 20 and choose Allow selected images in this version. Only the
+owner can manage this selection. It reuses immutable canonical assets without
+copying files, making provider requests or consuming image allowance.
+
+The owner can remove an approval by unchecking it and saving. Reads and future
+edits through the new version then lose that source. Already completed new
+variants remain saved. Revoking and reapproving the same image does not revive
+old queued edits. Unchanged source approvals remain valid when another source
+is added. Concurrent changes require a reload and review rather than silently
+overwriting another tab. Paid in-flight usage is still accounted even when a
+revoked result cannot be published. Public apps receive no private image access.
+
+Manual edits require a real click. Automatic edits additionally require the
+chosen startup/event/timer permission; connected phones require the separate
+phone permission. All edits share generation's daily cap, credit policy,
+canonical queue and no-replay recovery. Changing a source under an existing
+request or automatic key is rejected. Revocation and source changes are
+checked before dispatch and again before publication.
 
 AUTOMATIC GENERATION
 
@@ -67,7 +122,10 @@ and the paid request is never automatically replayed.
 
 APP API
 
-CanvasImages.available is a boolean. CanvasImages.mode is live, sample, or
+CanvasImages.available and CanvasImages.canEdit are booleans.
+CanvasImages.reference is null or a frozen {id,title} descriptor for the
+approved attached photo; it contains no pixels, asset ID or file URL.
+CanvasImages.mode is live, sample, or
 unavailable. generate({prompt,title?,size?,background?,automatic?}) returns a
 Promise for a queued job. Without automatic, call it synchronously from a real
 button-click handler before any await. Prompt: 3–4000 characters; title: up to
@@ -89,7 +147,23 @@ Example initialization (handle errors in the app):
   }).then(job => CanvasUI.text('#status', job.status))
     .catch(error => CanvasUI.text('#status', error.message));
 
+edit({source,prompt,title?,size?,background?,automatic?}) returns a Promise
+for a new image job. Source is a completed job ID from this app/version, or
+CanvasImages.reference.id. For example, from a real button click:
+  CanvasImages.edit({
+    source: CanvasImages.reference.id,
+    prompt: 'Keep the subject and make the background a watercolor garden'
+  }).then(job => CanvasUI.text('#status', job.status))
+    .catch(error => CanvasUI.text('#status', error.message));
+Check reference is non-null and canEdit is true before offering this action.
+The same call may include an owner-enabled automatic trigger and stable key.
+
 list() returns a Promise for the last twelve jobs for this exact app version.
+The result also includes earlier-version images explicitly approved for this
+version; source_revision identifies their origin. The original job ID remains
+valid for show/status/edit while its source approval remains in force.
+list({before:lastJob.id}) returns the next earlier twelve; an empty page ends
+history. Preserve job IDs to select an original or a previous variant.
 status(id) returns a Promise for one job; poll active work at most once per
 1500ms. show(selector,id) displays a completed result inside one div or section
 and resolves {shown:true}. At most four images can be displayed simultaneously.
@@ -98,7 +172,8 @@ interrupted request before requesting a
 new image. An uncertain admission retains the same request identity, including
 across a reload, and cannot become a silent second paid request.
 
-Jobs expose id, request_id, trigger, status, title, message, image_available,
+Jobs expose id, request_id, operation (generate/edit), source_id (opaque or
+null), trigger, status, title, message, image_available,
 saved_to_library and timing fields. Samples additionally expose sample:true.
 The isolated generated worker receives no image bytes, file URL, provider
 credential, arbitrary network access or access to the rest of Media Library.

@@ -23,6 +23,8 @@ require_once __DIR__ . '/includes/profile-agent-knowledge-v1.php';
 require_once __DIR__ . '/includes/profile-browser-phone-schema-v1.php';
 require_once __DIR__ . '/includes/profile-browser-voice-schema-v1.php';
 require_once __DIR__ . '/includes/profile-response-followthrough-v1.php';
+require_once __DIR__ . '/includes/profile-visitor-replies-v1.php';
+require_once __DIR__ . '/includes/profile-visitor-replies-crm-v1.php';
 require_once __DIR__ . '/includes/profile-image-catalog-v1.php';
 require_once __DIR__ . '/includes/profile-image-edit-v1.php';
 require_once __DIR__ . '/includes/profile-owner-drafts-v1.php';
@@ -79,6 +81,7 @@ try {
     vp3_connected_sites_ensure_schema_v100($pdo);
     crm_v180_ensure_schema($pdo);
     campaigns_rewards_platform_ensure_schema_v100($pdo);
+    vp3_profile_visitor_replies_crm_install_v1($pdo);
     vp3_phone_caller_contacts_ensure_schema_v1($pdo);
     campaigns_rewards_ensure_schema_v100($pdo);
     campaigns_rewards_journey_release_ensure_schema_v123($pdo);
@@ -136,6 +139,7 @@ try {
     vp3_profile_browser_phone_install_v1($pdo);
     vp3_profile_browser_voice_install_v1($pdo);
     vp3_profile_response_followthrough_install_v1($pdo);
+    vp3_profile_visitor_replies_install_v1($pdo);
     vp3_profile_event_clock_install_v1($pdo);
     agent_job_engine_ensure_schema_v1900($pdo);
     agent_work_control_ensure_schema_v173($pdo);

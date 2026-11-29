@@ -683,6 +683,9 @@ window.VP3_PROFILE_WEBMCP={
 <script src="<?= e(url('/profile-image-owner-preview-v1.js?v='.substr(hash_file('sha256',__DIR__.'/profile-image-owner-preview-v1.js'),0,12))) ?>"></script>
 <?php endif; ?>
 <script src="<?= e(url('/profile-image-edits-v1.js?v='.substr(hash_file('sha256',__DIR__.'/profile-image-edits-v1.js'),0,12))) ?>"></script>
+<link rel="stylesheet" href="<?= e(url('/profile-visitor-replies-v1.css?v='.substr(hash_file('sha256',__DIR__.'/profile-visitor-replies-v1.css'),0,12))) ?>">
+<script src="<?= e(url('/profile-visitor-replies-v1.js?v='.substr(hash_file('sha256',__DIR__.'/profile-visitor-replies-v1.js'),0,12))) ?>"></script>
+<script>Object.assign(window.STONEFELLOW_PROFILE_AGENT,{notificationPreferencesUrl:<?= json_encode(url('/notification-settings.php'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,returnConversationId:<?= (int)(is_scalar($_GET['profile_conversation']??null)?max(0,(int)$_GET['profile_conversation']):0) ?>,returnReplyMessageId:<?= (int)(is_scalar($_GET['profile_reply']??null)?max(0,(int)$_GET['profile_reply']):0) ?>});</script>
 <script src="<?= e(url('/profile-agent.js?v=profile-direct-calls-pa3c-'.substr(hash_file('sha256',__DIR__.'/profile-agent.js'),0,12))) ?>"></script>
 <?php endif; ?>
 </body>

@@ -155,7 +155,7 @@ async function fixture({cards=[ownerCard()],cid=42,storage=new Map(),hidden=fals
  check(work.input.conversation_id===1202&&work.input.turn_id===202&&work.input.chat_conversation_id===42&&work.input.chat_agent_id===7,'explicit reply captures the displayed visitor and private Chat identities');
  check(f.card(202).querySelectorAll('button').every(n=>n.disabled)&&f.card(202).querySelector('textarea').disabled,'pending reply disables all controls on that card');
  work.resolve();await f.settle();check(b.value===''&&a.value==='Draft for first'&&f.privateInput.value==='PRIVATE CHAT DRAFT','verified reply clears only its exact sent draft');
- check(f.card(202).textContent.includes('Reply sent to this visitor.'),'confirmed owner reply has truthful targeted feedback');f.stop();
+ check(f.card(202).textContent.includes('Reply saved. Notification and viewing status appear with the reply.'),'confirmed owner reply has truthful targeted feedback');f.stop();
 }
 {
  const f=await fixture();await f.frames();const pending=f.hold('doorbell_reply');await f.submit(101,'Keep after uncertain response');const work=await pending;
@@ -200,18 +200,18 @@ for(const failed of [false,true]){
  const f=await fixture({cards:[ownerCard(101),ownerCard(202)]});await f.frames();const pending=f.hold('doorbell_reply');await f.submit(101,'Old context reply');const work=await pending;
  await f.changeContext(55);const current=f.card(202);current.querySelector('textarea').value='New context draft';current.querySelector('textarea').dispatchEvent(new Event('input'));
  work.resolve({turn_id:101,conversation_id:1101,request_id:work.input.request_id},failed?503:200);await f.settle();
- check(f.activeCid===55&&current.querySelector('textarea').value==='New context draft'&&!current.textContent.includes('Reply sent to this visitor.')&&!current.textContent.includes('could not be confirmed'),'late '+(failed?'failure':'success')+' cannot clear or overwrite the new Chat context');
+ check(f.activeCid===55&&current.querySelector('textarea').value==='New context draft'&&!current.textContent.includes('Reply saved. Notification and viewing status appear with the reply.')&&!current.textContent.includes('could not be confirmed'),'late '+(failed?'failure':'success')+' cannot clear or overwrite the new Chat context');
  check(!f.requests.some(r=>r.action==='openConversation'),'background visitor presentation never opens or switches private conversations');f.stop();
 }
 {
  const f=await fixture();await f.frames();const pending=f.hold('doorbell_reply');await f.submit(101,'Stalled request draft');const work=await pending;
  f.turns.set(101,ownerCard(101,{state:'awaiting_owner',revision:2,acknowledged_at_ms:f.clock,pickup_deadline_ms:f.clock+15000}));await f.timeout();
  check(f.card(101).querySelector('textarea').value==='Stalled request draft'&&!f.card(101).querySelector('[data-doorbell-action="reply"]').disabled&&f.card(101).textContent.includes('could not be confirmed'),'stalled request times out without trapping the card or losing the draft');
- work.resolve();await f.settle();check(f.card(101).querySelector('textarea').value==='Stalled request draft'&&!f.card(101).textContent.includes('Reply sent to this visitor.')&&f.requests.filter(r=>r.action==='doorbell_reply').length===1,'late transport result after timeout does not rewrite state or trigger automatic retry');f.stop();
+ work.resolve();await f.settle();check(f.card(101).querySelector('textarea').value==='Stalled request draft'&&!f.card(101).textContent.includes('Reply saved. Notification and viewing status appear with the reply.')&&f.requests.filter(r=>r.action==='doorbell_reply').length===1,'late transport result after timeout does not rewrite state or trigger automatic retry');f.stop();
 }
 {
  const f=await fixture();await f.frames();const pending=f.hold('doorbell_reply');await f.submit(101,'Keep on mismatched receipt');const work=await pending;work.resolve({turn_id:202,conversation_id:1202});await f.settle();
- check(f.card(101).querySelector('textarea').value==='Keep on mismatched receipt'&&!f.card(101).textContent.includes('Reply sent to this visitor.'),'mismatched mutation identity cannot clear the draft or announce success');f.stop();
+ check(f.card(101).querySelector('textarea').value==='Keep on mismatched receipt'&&!f.card(101).textContent.includes('Reply saved. Notification and viewing status appear with the reply.'),'mismatched mutation identity cannot clear the draft or announce success');f.stop();
 }
 {
  const f = await fixture();
