@@ -1,7 +1,7 @@
   </main>
 </div>
 
-<script src="<?= e(url('/admin/admin.js?v=profile-notifications-v1341-20261027')) ?>"></script>
+<script src="<?= e(url('/admin/admin.js?v=specialist-usage-sm2a-20261128')) ?>"></script>
 <?php $stemMediaHealthV229 = basename((string)($_SERVER['SCRIPT_NAME'] ?? '')) === 'stems.php'; ?>
 <?php if ($stemMediaHealthV229): ?>
 <style data-stem-media-health-v229>
@@ -194,8 +194,10 @@ window.STONEFELLOW_ARTIST_CMS_V186=<?= json_encode([
 <?php
 // Keep Admin's existing Agent controls. A calling user's personal Phone is a
 // separate account capability and remains available while visiting Admin.
+// Usage reporting deliberately avoids starting automatic phone/Agent polling.
 $adminPersonalPhoneUser=current_user();
-if($adminPersonalPhoneUser&&has_permission('chat.access',$adminPersonalPhoneUser)&&has_permission('account.access',$adminPersonalPhoneUser)){
+$adminUsageReadOnly=defined('VP3_SPECIALIST_USAGE_READ_ONLY')&&VP3_SPECIALIST_USAGE_READ_ONLY===true;
+if(!$adminUsageReadOnly&&$adminPersonalPhoneUser&&has_permission('chat.access',$adminPersonalPhoneUser)&&has_permission('account.access',$adminPersonalPhoneUser)){
     echo vp3_phone_workspace_runtime_v1($adminPersonalPhoneUser);
     echo vp3_agent_phone_shell_assets_v1($adminPersonalPhoneUser);
 }
