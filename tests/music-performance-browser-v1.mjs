@@ -10,6 +10,89 @@ const artifacts=resolve(process.env.MUSIC_PERFORMANCE_ARTIFACT_DIR||`artifacts/m
 mkdirSync(artifacts,{recursive:true});
 const f=await startMusicPerformanceFixture(),native=await startMusicPerformanceDestinationFixture();
 let browser,checks=0;const evidence=[],screenshots=[],errors=[];
+// Observation only: retain bounded failure context without changing requests,
+// page lifecycle, or the strict no-page-errors assertion below.
+const diagnosticLimits={events:600,bytes:262144,text:4096,stack:16384};
+const diagnosticStarted=Date.now(),diagnosticEvents=[];
+let diagnosticBytes=0,diagnosticDropped=0,diagnosticSequence=0,diagnosticRequestSequence=0;
+const diagnosticRequests=new WeakMap();
+const diagnosticQueryKeys=new Set(['action','agent_id','after_id','scope','conversation_id','first_chat','workspace','music_report','period','timezone','channel','traffic','recording_id','album_id','site_id','limit','offset','tab']);
+function diagnosticClip(value,limit){
+  const text=String(value??''),marker='…[truncated]';
+  return text.length>limit?text.slice(0,Math.max(0,limit-marker.length))+marker.slice(0,limit):text;
+}
+function diagnosticUrl(value){
+  try{
+    const url=new URL(String(value));
+    if(!['http:','https:'].includes(url.protocol))return '[non-HTTP URL]';
+    url.username='';url.password='';url.hash='';
+    for(const [key,item] of [...url.searchParams]){
+      if(!diagnosticQueryKeys.has(key)||!/^[A-Za-z0-9_./:-]{0,120}$/.test(item))url.searchParams.set(key,'[redacted]');
+    }
+    return diagnosticClip(url.toString(),diagnosticLimits.text);
+  }catch{return '[unavailable URL]';}
+}
+function diagnosticText(value,limit=diagnosticLimits.text){
+  const text=String(value??'')
+    .replace(/https?:\/\/[^\s<>"'`]+/g,value=>diagnosticUrl(value))
+    .replace(/\b(authorization|cookie)\s*:[^\r\n]*/gi,'$1: [redacted]')
+    .replace(/\b((?:password|secret|signature|api[_-]?key|(?:csrf|access|refresh|session)[_-]?(?:token|id)?|token)\s*[:=]\s*)(?:Bearer\s+)?[^\s,;&]+/gi,'$1[redacted]');
+  return diagnosticClip(text,limit);
+}
+function diagnosticError(error){
+  return {name:diagnosticText(error?.name||'Error',120),message:diagnosticText(error?.message??error),stack:diagnosticText(error?.stack||'',diagnosticLimits.stack)};
+}
+function recordDiagnostic(page,kind,data={}){
+  const event={sequence:++diagnosticSequence,elapsed_ms:Date.now()-diagnosticStarted,page,kind,...data};
+  const bytes=Buffer.byteLength(JSON.stringify(event));
+  if(bytes>diagnosticLimits.bytes){diagnosticDropped++;return;}
+  while(diagnosticEvents.length&&(diagnosticEvents.length>=diagnosticLimits.events||diagnosticBytes+bytes>diagnosticLimits.bytes)){
+    diagnosticBytes-=Buffer.byteLength(JSON.stringify(diagnosticEvents.shift()));diagnosticDropped++;
+  }
+  diagnosticEvents.push(event);diagnosticBytes+=bytes;
+}
+function diagnosticSnapshot(){
+  return {version:1,started_at:new Date(diagnosticStarted).toISOString(),limits:diagnosticLimits,
+    retained_events:diagnosticEvents.length,retained_event_bytes:diagnosticBytes,dropped_events:diagnosticDropped,events:diagnosticEvents};
+}
+async function observePage(page,label){
+  const requestId=request=>{
+    if(!diagnosticRequests.has(request))diagnosticRequests.set(request,++diagnosticRequestSequence);
+    return diagnosticRequests.get(request);
+  };
+  page.on('pageerror',error=>recordDiagnostic(label,'pageerror',{url:diagnosticUrl(page.url()),error:diagnosticError(error)}));
+  page.on('console',message=>{
+    if(['error','warning'].includes(message.type()))recordDiagnostic(label,'console',{level:message.type(),url:diagnosticUrl(page.url()),text:diagnosticText(message.text())});
+  });
+  page.on('request',request=>recordDiagnostic(label,'request',{request_id:requestId(request),url:diagnosticUrl(request.url()),method:request.method(),resource_type:request.resourceType(),navigation:request.isNavigationRequest()}));
+  page.on('response',response=>recordDiagnostic(label,'response',{request_id:requestId(response.request()),url:diagnosticUrl(response.url()),status:response.status()}));
+  page.on('requestfinished',request=>recordDiagnostic(label,'requestfinished',{request_id:requestId(request),url:diagnosticUrl(request.url())}));
+  page.on('requestfailed',request=>recordDiagnostic(label,'requestfailed',{request_id:requestId(request),url:diagnosticUrl(request.url()),error:diagnosticText(request.failure()?.errorText)}));
+  page.on('framenavigated',frame=>{if(frame===page.mainFrame())recordDiagnostic(label,'navigation',{url:diagnosticUrl(frame.url())});});
+  page.on('close',()=>recordDiagnostic(label,'close'));
+  page.on('crash',()=>recordDiagnostic(label,'crash'));
+  await page.exposeBinding('__vp3PerformanceDiagnostic',(_source,event)=>{
+    recordDiagnostic(label,'document',{event:diagnosticText(event?.event,40),url:diagnosticUrl(event?.url),
+      browser_time_ms:Number(event?.time)||0,document_origin_ms:Number(event?.origin)||0,
+      hidden:event?.hidden===true,ready_state:diagnosticText(event?.readyState,40),persisted:event?.persisted===true});
+  });
+  await page.addInitScript(()=>{
+    const observe=event=>{
+      // A closing document can discard the diagnostic binding. Observing it
+      // must not create a rejection or interfere with the actual page event.
+      try{
+        const report=window.__vp3PerformanceDiagnostic;
+        if(typeof report!=='function')return;
+        void Promise.resolve(report({event:event.type,url:location.href,time:Date.now(),origin:performance.timeOrigin,
+          hidden:document.hidden,readyState:document.readyState,persisted:event.persisted===true})).catch(()=>{});
+      }catch{}
+    };
+    window.addEventListener('pagehide',observe,{capture:true});
+    window.addEventListener('pageshow',observe,{capture:true});
+    document.addEventListener('visibilitychange',observe,{capture:true});
+    document.addEventListener('DOMContentLoaded',observe,{once:true});
+  });
+}
 const equal=(a,b,label)=>{assert.deepEqual(a,b,label);checks++;evidence.push(label);};
 const ok=(a,label)=>{assert.ok(a,label);checks++;evidence.push(label);};
 const launch={headless:true};
@@ -35,6 +118,7 @@ try{
   await f.plan(query,plan);
   browser=await playwright[browserName].launch(launch);
   const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'America/Phoenix'}),page=await context.newPage();
+  await observePage(page,'original-chat');
   page.on('pageerror',e=>errors.push(e.message));
   const requests=[],turns=[];
   page.on('request',r=>{if(new URL(r.url()).pathname===performanceRoute&&r.method()==='POST')requests.push(r.postDataJSON());});
@@ -122,7 +206,7 @@ try{
   equal(await page.locator('.vp3-performance-metrics strong').allTextContents(),['3','45 s','50%','3'],'History restores the exact original Chat snapshot, not a later transient refresh');
   equal(requests.filter(x=>x.action==='review').length,reviewsBeforeHistory,'History restore does not mint or acknowledge a display proof');
 
-  const other=await context.newPage();other.on('pageerror',e=>errors.push(e.message));
+  const other=await context.newPage();await observePage(other,'rediscovered-chat');other.on('pageerror',e=>errors.push(e.message));
   await other.goto(f.base+'/chat.php?conversation_id=15');await ready(other);
   const projected=(await f.performance('read',{conversation_id:15,reference:report.reference,result_hash:report.result_hash})).data.performance;
   const previousReviewed=(await f.latest(15)).reference;
@@ -142,6 +226,7 @@ try{
   await f.rows('UPDATE music_listening_sessions_v1 SET accepted_played_ms=20000 WHERE session_id=3301');
 
   const firstContext=await browser.newContext({viewport:{width:390,height:844}}),first=await firstContext.newPage();
+  await observePage(first,'first-chat-recovery');
   first.on('pageerror',e=>errors.push(e.message));
   await first.goto(f.base+'/chat.php?first_chat=1');await ready(first);
   equal(await first.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0,'First-ever Chat starts with literal zero');
@@ -163,7 +248,7 @@ try{
 
   // Open the exact action emitted by a report against the actual native page.
   const nativeContext=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'UTC',extraHTTPHeaders:{'X-User':'11'}});
-  const destination=await nativeContext.newPage();destination.on('pageerror',e=>errors.push(e.message));const nativeRequests=[];
+  const destination=await nativeContext.newPage();await observePage(destination,'native-destination');destination.on('pageerror',e=>errors.push(e.message));const nativeRequests=[];
   destination.on('request',r=>{if(/\/api\/music-(analytics|listening-totals)-v1\.php$/.test(r.url())&&r.method()==='POST')nativeRequests.push({url:r.url(),body:r.postDataJSON()});});
   const dated=native.report('dated',{workspace_id:1,period:'7d',timezone:'America/Phoenix',channel:'provider',traffic:'audience',site_id:native.seed.production.site_id,recording_id:native.seed.recordings[10]});
   equal((await destination.goto(native.base+dated.performance.actions[0].url)).status(),200,'Exact dated action opens actual Music Workspace');
@@ -197,7 +282,13 @@ try{
   await nativeContext.close();
   equal(errors,[],'Actual browser runtimes complete without page errors');
   ok(!/Fatal error|PHP Warning|Parse error/.test(f.logs+'\n'+native.logs),'Actual controllers and destination page emit no PHP failures');
-  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:browserName,checks,skips:0,screenshots,evidence},null,2)+'\n');
+  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:browserName,checks,skips:0,screenshots,evidence,diagnostics:diagnosticSnapshot()},null,2)+'\n');
   console.log('MUSIC_PERFORMANCE_BROWSER_V1=PASS '+browserName+' ('+checks+' checks; '+screenshots.length+' screenshots; zero skips)');
-}catch(error){console.error(f.logs.slice(-2000)+'\n'+native.logs.slice(-2000));throw error;}
+}catch(error){
+  try{
+    writeFileSync(join(artifacts,'failure.json'),JSON.stringify({browser:browserName,checks,screenshots,error:diagnosticError(error),
+      page_error_count:errors.length,page_errors:errors.slice(-32).map(value=>diagnosticText(value)),diagnostics:diagnosticSnapshot()},null,2)+'\n');
+  }catch(diagnosticFailure){console.error('Unable to save browser failure diagnostics: '+diagnosticText(diagnosticFailure?.message));}
+  console.error(f.logs.slice(-2000)+'\n'+native.logs.slice(-2000));throw error;
+}
 finally{await browser?.close();f.close();native.close();}
