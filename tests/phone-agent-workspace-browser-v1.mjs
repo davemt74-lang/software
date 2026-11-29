@@ -211,9 +211,13 @@ await page.route('https://phone-agent.test/**',async route=>{
   }
   if(url.searchParams.has('workspace_canvas')){
     assert.equal(url.searchParams.get('source_revision'),rows[3].source_revision);
-    nativeRequests.push({...input});assert.equal(input.action,'open');assert.equal(input.canvas_id,canvasId);assert.equal(input.revision,1);
+    nativeRequests.push({...input});assert.equal(input.canvas_id,canvasId);assert.equal(input.revision,1);
+    if(input.action==='image_list')return ok({image_jobs:[{id:imageId,request_id:imageId,title:'Saved app illustration',message:'',status:'completed',operation:'generate',source_id:null,source_revision:1,image_available:true,saved_to_library:true}]});
+    if(input.action==='image_pixels')return ok({image_pixels:{id:imageId,title:'Saved app illustration',data:'data:image/png;base64,'+png.toString('base64')}});
+    assert.equal(input.action,'open');
     if(canvasReadFailures>0){canvasReadFailures--;return route.abort('failed');}
     return ok({canvas:{id:canvasId,title:'A little creative break',active_revision:1},state:{revision:0,value:{}},command_grants:{app_data:{app_access:false}},email_source:false,
+      image_generation:{enabled:true,can_generate:true,edit_enabled:true,revision_token:hash(900),automatic_triggers:[]},
       revision:{id:1,commands:[],artifact:{html:'<section><h1>A little creative break</h1><p id="result">Ready to play</p><button id="spark">Try a spark</button></section>',
         css:'body{background:#eff7f3;color:#174e46}section{padding:28px;font:18px system-ui}button{font:inherit;padding:14px;border-radius:12px;border:0;background:#0a665b;color:white}',
         js:'CanvasUI.on("#spark","click",()=>CanvasUI.text("#result","A fresh idea is taking shape."));'}}});
@@ -460,8 +464,15 @@ try{
   await canvas.getByRole('button',{name:'Try a spark'}).click();await canvas.getByText('A fresh idea is taking shape.').waitFor();
   assert.equal(nativeRequests.filter(q=>q.action==='open').length,canvasReadsBefore+2,'An interrupted saved Canvas read gets exactly one bounded retry.');
   await bounds(true);assert.equal(await page.locator('.phone-header').isVisible(),false);
+  await nativeFrame().getByRole('button',{name:'Images',exact:true}).click();
+  await nativeFrame().getByText('Saved app illustration',{exact:true}).waitFor();
+  assert.equal(await nativeFrame().getByText('Reuse images from earlier versions',{exact:true}).isVisible(),false);
+  assert.ok(await nativeFrame().locator('.phone-agent-canvas-gallery[open]').evaluate(el=>Math.abs(el.getBoundingClientRect().width-innerWidth)<2&&Math.abs(el.getBoundingClientRect().height-innerHeight)<2),'Native phone gallery has one full-screen review surface');
+  await nativeFrame().locator('.vp3-image-gallery-card').getByRole('button',{name:'Preview',exact:true}).click();
+  await nativeFrame().locator('.vp3-image-gallery-viewer[open] img').evaluate(image=>image.decode());
+  await nativeFrame().getByRole('button',{name:'Close image',exact:true}).click();await nativeFrame().getByRole('button',{name:'Back to app',exact:true}).click();
   const canvasBox=await agent().boundingBox();assert.ok(canvasBox.x===0&&canvasBox.y===0&&canvasBox.width===390&&canvasBox.height===700,'Canvas occupies the full app viewport.');
-  await screenshot('agent-canvas-phone.png');assert.ok(nativeRequests.every(input=>['get','open'].includes(input.action)),'Viewing a saved private canvas does not dispatch generation, source writes, or model calls.');
+  await screenshot('agent-canvas-phone.png');assert.ok(nativeRequests.every(input=>['get','open','image_list','image_pixels'].includes(input.action)),'Viewing a saved private canvas and image gallery does not dispatch generation, source writes, or model calls.');
   await back().click();
   canvasReadFailures=2;await card(id(4)).getByRole('button',{name:'Open canvas'}).click();
   await nativeFrame().getByText(/This Canvas could not load because the connection was interrupted/).waitFor();

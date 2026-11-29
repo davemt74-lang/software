@@ -38,6 +38,8 @@
   function clearPrivate() {
     window.dispatchEvent(new Event('stonefellow:chat-context-changing'));
     canvas?.images?.close();
+    canvas?.gallery?.close();
+    canvas?.galleryDialog?.close();
     content.replaceChildren();thread.replaceChildren();canvas = null;
     retryOpen.hidden=true;
   }
@@ -313,7 +315,7 @@
       maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:canSave,email,gmail,sources,
       libraryImage:result.library_image?.image,fullPage:true,
       openableSources:Object.fromEntries([...links].map(([kind,records]) => [kind,[...records.keys()]]))});
-    canvas?.images?.close();
+    canvas?.images?.close();canvas?.gallery?.close();canvas?.galleryDialog?.close();
     canvas = {frame,key,ready:false,stateRevision:result.state.revision};
     if (imageMode === 'live') canvas.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner:cfg.ownerKey,agent:cfg.agentId,canvasId:input.canvas_id,revision:input.revision,
@@ -322,6 +324,19 @@
       request:(action,fields) => api(cfg.canvasEndpoint,action,fields),isCurrent:() => !closed && canvas?.frame === frame && frame.isConnected,
       reply:message => frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,...message},'*'),report
     });
+    const galleryHost = node('section'),galleryDialog = node('dialog'),galleryOpen = node('button','Images'),galleryClose = node('button','Back to app');
+    galleryDialog.className = 'phone-agent-canvas-gallery';galleryOpen.type = galleryClose.type = 'button';
+    galleryDialog.append(galleryClose,galleryHost);heading.append(galleryOpen,galleryDialog);canvas.galleryDialog = galleryDialog;
+    galleryOpen.addEventListener('click',() => {galleryDialog.showModal();const details = galleryHost.querySelector('details');if (details) details.open = true;galleryClose.focus();});
+    galleryClose.addEventListener('click',() => galleryDialog.close());
+    galleryDialog.addEventListener('close',() => {const details = galleryHost.querySelector('details');if (details) details.open = false;galleryOpen.focus();});
+    const galleryContext = {key:[cfg.ownerKey,cfg.agentId,input.canvas_id,input.revision,result.image_generation?.revision_token].join(':'),
+      canvasId:input.canvas_id,revision:input.revision,permission:result.image_generation?.revision_token,
+      canGenerate:imageMode === 'live',canEdit:result.image_generation?.edit_enabled === true,canManage:false,reference:imageReference};
+    canvas.gallery = window.VP3CanvasImageGalleryV1?.create({host:galleryHost,
+      getContext:() => !closed && canvas?.frame === frame ? galleryContext : null,getBridge:() => canvas?.frame === frame ? canvas.images : null,
+      request:(action,fields) => api(cfg.canvasEndpoint,action,fields)});
+    canvas.gallery?.bind(galleryContext);
     const timeout = setTimeout(() => {if (canvas?.frame === frame && !canvas.ready) {frame.remove();report('This Canvas did not finish loading. Reopen it from Agent.');}},15000);
     const receive = async event => {
       if (closed || canvas?.frame !== frame || event.source !== frame.contentWindow || event.origin !== 'null'
