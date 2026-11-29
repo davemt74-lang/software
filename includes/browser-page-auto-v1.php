@@ -37,7 +37,7 @@ function browser_page_auto_list_v1(PDO $pdo,array $user,array $session): array
     if(!browser_page_auto_ready_v1())return ['ready'=>false,'grants'=>[]];
     $q=$pdo->prepare('SELECT * FROM browser_page_auto_grants_v1 WHERE owner_user_id=? AND device_id=? ORDER BY site,id LIMIT 100');
     $q->execute([(int)$user['id'],(string)$session['device_id']]);
-    return ['ready'=>true,'grants'=>array_map('browser_page_auto_public_v1',$q->fetchAll(PDO::FETCH_ASSOC))];
+    return ['ready'=>true,'annotation'=>vp3_annotation_access_v1($pdo,$user,true),'grants'=>array_map('browser_page_auto_public_v1',$q->fetchAll(PDO::FETCH_ASSOC))];
 }
 function browser_page_auto_grant_v1(PDO $pdo,array $user,array $session,?array $agent,int $chat,string $id,string $generation,Closure $current): array
 {
@@ -56,6 +56,7 @@ function browser_page_auto_enable_v1(PDO $pdo,array $user,array $session,?array 
     $request=$input['request_id']??'';if(!is_string($request)||!preg_match('/\A[a-f0-9]{32}\z/D',$request))throw new DomainException('Choose a new website permission request.',422);
     $limit=$input['daily_limit']??3;$interval=$input['interval_seconds']??120;
     if(!is_int($limit)||$limit<1||$limit>20||!is_int($interval)||$interval<120||$interval>3600)throw new DomainException('Choose 1–20 daily analyses and an interval of 2–60 minutes.',422);
+    vp3_annotation_require_v1($pdo,$user,true);
     browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current);
     return browser_page_auto_atomic_v1($pdo,static function()use($pdo,$user,$session,$agent,$chat,$site,$limit,$interval,$request,$current):array{
         browser_page_auto_owner_lock_v1($pdo,$user);browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current);
@@ -66,6 +67,7 @@ function browser_page_auto_enable_v1(PDO $pdo,array $user,array $session,?array 
             $adopted=$chat===(int)$old['conversation_id']&&hash_equals($old['request_hash'],browser_page_hash_v1([vp3_agent_chat_agent_id_v380($agent),0,$site,$limit,$interval]));
             if(!(int)$old['enabled']||(!hash_equals($old['request_hash'],$requestHash)&&!$adopted))throw new DomainException('This website permission request changed or was paused.',409);
             browser_page_scope_v1($pdo,$user,$session,$agent,(int)$old['conversation_id'],$current);
+            vp3_annotation_job_v1($pdo,$user,true,'annotation-auto',$old['id'].':'.$old['generation']);
             return browser_page_auto_public_v1($old);
         }
         if(!$old){$n=$pdo->prepare('SELECT COUNT(*) FROM browser_page_auto_grants_v1 WHERE owner_user_id=? AND device_id=?');$n->execute([(int)$user['id'],(string)$session['device_id']]);if((int)$n->fetchColumn()>=100)throw new DomainException('This browser already has many enabled websites.',429);}
@@ -73,6 +75,7 @@ function browser_page_auto_enable_v1(PDO $pdo,array $user,array $session,?array 
         $generation=bin2hex(random_bytes(16));$now=time();
         if($old)$pdo->prepare('UPDATE browser_page_auto_grants_v1 SET agent_id=?,conversation_id=?,generation=?,request_key=?,request_hash=?,enabled=1,daily_limit=?,interval_seconds=?,updated_epoch=? WHERE id=?')->execute([vp3_agent_chat_agent_id_v380($agent),$cid,$generation,$request,$requestHash,$limit,$interval,$now,$id]);
         else $pdo->prepare('INSERT INTO browser_page_auto_grants_v1(id,owner_user_id,device_id,agent_id,conversation_id,site,generation,request_key,request_hash,enabled,daily_limit,interval_seconds,day_key,created_epoch,updated_epoch) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)')->execute([$id,(int)$user['id'],(string)$session['device_id'],vp3_agent_chat_agent_id_v380($agent),$cid,$site,$generation,$request,$requestHash,$limit,$interval,gmdate('Y-m-d'),$now,$now]);
+        vp3_annotation_job_v1($pdo,$user,true,'annotation-auto',$id.':'.$generation,true);
         return browser_page_auto_public_v1(browser_page_auto_grant_v1($pdo,$user,$session,$agent,$cid,$id,$generation,$current));
     });
 }
@@ -96,6 +99,7 @@ function browser_page_auto_fingerprint_v1(array $source,int $agent,int $chat): s
 function browser_page_auto_prepare_v1(PDO $pdo,array $user,array $session,?array $agent,int $chat,array $input,Closure $current): array
 {
     $grant=browser_page_auto_grant_v1($pdo,$user,$session,$agent,$chat,(string)($input['grant_id']??''),(string)($input['generation']??''),$current);
+    vp3_annotation_job_v1($pdo,$user,true,'annotation-auto',$grant['id'].':'.$grant['generation']);
     $raw=$input['source']??null;
     if(!is_array($raw)||array_diff(array_keys($raw),['url','title','text','mode','image','captured_at','page'])||($raw['mode']??null)!=='text'||($raw['image']??'')!==''||!isset($raw['page']))throw new DomainException('Automatic reading accepts only captured page text.',422);
     $source=['url'=>browser_page_text_v1($raw['url']??'',2048),'text'=>browser_page_text_v1($raw['text']??'',6000),'page'=>browser_page_reading_source_v1($raw['page'])];
@@ -134,6 +138,7 @@ final class BrowserPageAutomaticDispatchV1
         if(!$b||$b['grant_id']!==$grant||(int)$row['conversation_id']!==$chat)throw new DomainException('This automatic result belongs to another Agent Chat.',403);
         return new self($pdo,$user,$session,$agent,$chat,$capture,$grant,$generation,$current);
     }
+    public function annotation(): Vp3SpecialistRuntimeV1{return vp3_annotation_job_v1($this->pdo,$this->user,true,'annotation-auto',$this->grant.':'.$this->generation);}
     public function matches(string $capture): bool{return $capture===$this->capture;}
     public function route(?array $reserved=null): array
     {
@@ -151,6 +156,7 @@ final class BrowserPageAutomaticDispatchV1
             if((int)$q->fetchColumn()>0)throw new DomainException('Another automatic page reading is still running.',429);
             $p=browser_page_auto_public_v1($g);
             if($p['remaining']<1||$p['next_allowed_epoch']>time())throw new DomainException('The automatic reading limit or interval was reached.',429);
+            $this->annotation()->assertCurrent();
             $claimCapture();
             $this->pdo->prepare('UPDATE browser_page_auto_grants_v1 SET day_key=?,used_reads=?,last_dispatch_epoch=?,updated_epoch=? WHERE id=?')->execute([gmdate('Y-m-d'),$p['used_reads']+1,time(),time(),$g['id']]);
             browser_page_auto_grant_v1($this->pdo,$this->user,$this->session,$this->agent,$this->chat,$this->grant,$this->generation,$this->current);

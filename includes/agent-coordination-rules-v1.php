@@ -55,6 +55,7 @@ function vp3_coordination_rule_definitions_v1(): array
             'high_priority'=>['label'=>'High priority','default'=>'ask'],
             'due_soon'=>['label'=>'Due soon','default'=>'watch'],
         ]],
+        'annotation'=>['label'=>'Annotation','triggers'=>['saved_finding'=>['label'=>'Saved annotation ready to review','default'=>'watch','actions'=>['watch','report']]]],
         'curiosity'=>['label'=>'Curiosity','triggers'=>[
             'open_question'=>['label'=>'A question that would help the Agent understand you','default'=>'ask',
                 'actions'=>['watch','ask']],

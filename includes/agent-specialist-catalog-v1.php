@@ -17,6 +17,7 @@ function vp3_specialist_catalog_v1(): array
         'app-suggestions'=>['App Suggestions', 'extra', false, 'Suggest useful apps from your workflows; shares the Coding slot.'],
         'transcripts'=>['Transcriptions', 'extra', false, 'Review authorized recordings and their transcripts.'],
         'image-generator'=>['Agent Images', 'extra', false, 'Create and revise images from your approved requests.'],
+        'annotation'=>['Annotation', 'extra', false, 'Read approved pages and email selections, preserve annotations and prepare reviewed follow-up.'],
         'canvas'=>['Canvas Apps', 'extra', false, 'Help you work with your saved interactive canvas apps.'],
         'mission'=>['Missions', 'extra', false, 'Coordinate sustained objectives and their verified outcomes.'],
         'connected-sites'=>['Connected Sites', 'extra', false, 'Review and coordinate work across your connected sites.'],
@@ -52,7 +53,7 @@ function vp3_specialist_management_id_v1(string $specialist): string
     $id = match ($specialist) {
         'email'=>'gmail', 'image', 'images', 'image_generation'=>'image-generator',
         'missions'=>'mission', 'agent-eyes'=>'eyes', 'transcriptions', 'transcript'=>'transcripts',
-        'canvas-apps'=>'canvas', 'agent-development'=>'development', 'brainstorming'=>'brainstorm',
+        'annotations'=>'annotation', 'annotate'=>'annotation', 'canvas-apps'=>'canvas', 'agent-development'=>'development', 'brainstorming'=>'brainstorm',
         default=>$specialist,
     };
     if (!isset(vp3_specialist_catalog_v1()[$id])) throw new InvalidArgumentException('Choose an available specialist.');

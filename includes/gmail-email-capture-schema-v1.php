@@ -28,6 +28,9 @@ function gmail_email_capture_install_v1(PDO $pdo): void
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') $pdo->exec("CREATE INDEX IF NOT EXISTS $index ON $table ($columns)");
         else { $q=$pdo->query("SHOW INDEX FROM $table WHERE Key_name='$index'");if (!$q->fetch()) $pdo->exec("CREATE INDEX $index ON $table ($columns)"); }
     }
+    $index='idx_gmail_capture_chat';$columns='owner_user_id,agent_id,conversation_id,created_epoch,id';
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$pdo->exec("CREATE INDEX IF NOT EXISTS $index ON agent_gmail_captures_v1($columns)");
+    elseif(!$pdo->query("SHOW INDEX FROM agent_gmail_captures_v1 WHERE Key_name='$index'")->fetch())$pdo->exec("CREATE INDEX $index ON agent_gmail_captures_v1($columns)");
 }
 
 function gmail_email_capture_ready_v1(PDO $pdo): bool

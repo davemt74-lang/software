@@ -54,8 +54,10 @@ function usage_http_session(int $owner): array
         'csrf_token'=>bin2hex(random_bytes(32))];
     $session=session_id();
     $binding=vp3_specialist_management_http_binding_v1(['id'=>$owner],$session,$_SESSION['csrf_token']);
+    require_once STONEFELLOW_ROOT.'/includes/agent-catch-up-v1.php';
+    $attention=vp3_catch_up_page_binding_v1(['id'=>$owner]);
     session_write_close();
-    return ['cookie'=>'PHPSESSID='.$session,'binding'=>$binding];
+    return ['cookie'=>'PHPSESSID='.$session,'binding'=>$binding,'attention'=>$attention];
 }
 function usage_http_snapshot(): array
 {

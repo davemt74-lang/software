@@ -20,8 +20,9 @@ async function vp3AutoRegisterV1(){
 async function vp3AutoBadgeV1(tab,enabled,ready){await chrome.tabs.sendMessage(tab.id,{type:'vp3_orb_control',action:'automatic',enabled:!!enabled,ready:!!ready},{frameId:0}).catch(()=>{});}
 async function vp3AutoStatusV1(){
   const c=await connectionContext(),s=await vp3AutoStateV1(c),tab=await vp3AutoTabV1();
+  const live=await vp3AutoApiV1('auto_list',{},c);
   const site=vp3OrbSiteV1(tab?.url),grant=s.grants.find(g=>g.site===site)||null;
-  return {site,grant,sites:s.grants.map(g=>({site:g.site,enabled:!!g.armed})),ready:true};
+  return {site,grant,annotation:live.annotation||null,sites:s.grants.map(g=>({site:g.site,enabled:!!g.armed})),ready:true};
 }
 async function vp3AutoEnableV1(payload){
   const c=await connectionContext(),tab=await vp3AutoTabV1();if(!tab||payload.site!==vp3OrbSiteV1(tab.url))throw Error('Allow the Agent on this website and keep its tab focused first.');
@@ -56,6 +57,8 @@ async function vp3AutoTickV1(){
   if(vp3AutoBusyV1)return;vp3AutoBusyV1=true;let c,g,prepared=null,epoch=vp3AutoEpochV1;
   try{
     c=await connectionContext();const tab=await vp3AutoTabV1();if(!tab)return;const s=await vp3AutoStateV1(c);g=s.grants.find(g=>g.site===vp3OrbSiteV1(tab.url)&&g.enabled&&g.armed);if(!g)return;
+    const livePolicy=await vp3AutoApiV1('auto_list',{},c);
+    if(livePolicy.annotation?.allowed===false){await vp3AutoPatchV1(c,g.id,g.generation,{armed:false,enabled:false,error:'Annotation is unavailable or paused. Review it in Chat → Specialists, then enable this website again.'});await vp3AutoBadgeV1(tab,false,false);return;}
     const read=(await chrome.scripting.executeScript({target:{tabId:tab.id},func:vp3ReadVisiblePageV1}))[0],v=read?.result;
     if(!v?.visible||!v.ready||v.url!==tab.url||Array.from(v.text||'').length<40)return;
     const u=new URL(v.url),fingerprint=await vp3AutoKeyV1({base_url:JSON.stringify([g.id,g.generation,u.origin,u.pathname,v.text,!!v.truncated]),token:''});

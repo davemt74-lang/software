@@ -9,6 +9,16 @@
     status.setAttribute('role','status');
     const refresh = button('Refresh images',() => void load(false)),more = button('Load earlier images',() => void load(true));
     const controls = make('div','','vp3-image-gallery-actions');controls.append(refresh,more);
+    const areasPanel = make('fieldset','','vp3-image-gallery-areas'),areasLegend = make('legend','Image areas'),areaLabel = make('label','Image area'),areaPicker = make('select');areaLabel.append(areaPicker);
+    const areaCurrent = make('p'),areaCandidate = make('p','Choose “Use in app” on a saved image below.'),areaStatus = make('p');areaStatus.setAttribute('role','status');
+    const areaApply = button('Use selected image',event => {if (event.isTrusted) void saveArea('select',candidateId);});
+    const areaClear = button('Clear image area',event => {if (event.isTrusted) void saveArea('select',null);});
+    const areaUndo = button('Undo image choice',event => {if (event.isTrusted) void saveArea('undo',null);});
+    const areaReload = button('Reload image areas',() => void loadAreas());
+    const areaRecover = button('Recover last image choice',event => {if (event.isTrusted) void saveArea('recover',null);});
+    const areaPreview = button('Preview current image',() => {const area = areaView?.areas.find(a => a.name === areaPicker.value);if (area?.image_id) void show(area.image_id);});
+    const areaActions = make('div','','vp3-image-gallery-actions');areaActions.append(areaApply,areaPreview,areaUndo,areaClear,areaReload,areaRecover);
+    areasPanel.append(areasLegend,areaLabel,areaCurrent,areaCandidate,areaActions,areaStatus);
     const sourceLabel = make('p','Choose an image to create a variation.'),promptLabel = make('label','Describe your edit'),prompt = make('textarea');
     prompt.rows = 3;prompt.maxLength = 4000;promptLabel.append(prompt);
     const edit = button('Create variation',event => {if (event.isTrusted) void vary();}),editingInfo = make('p');
@@ -19,9 +29,10 @@
     reuse.append(make('summary','Reuse images from earlier versions'),make('p','Select up to 20 saved images for this version. This does not enable generation, editing, automatic requests or phone access.'),reuseList,reuseMore,reuseSave,reuseReload,reuseStatus);
     const dialog = make('dialog','','vp3-image-gallery-viewer'),close = button('Close image',() => dialog.close()),full = make('img'),caption = make('p');
     full.alt = '';dialog.append(close,full,caption);dialog.addEventListener('close',() => {full.removeAttribute('src');});
-    box.append(summary,status,controls,grid,attached,sourceLabel,promptLabel,editingInfo,make('p','A variation uses your AI credits and creates a new private image. Your original is kept.'),edit,reuse,dialog);host.append(box);
+    box.append(summary,status,controls,areasPanel,grid,attached,sourceLabel,promptLabel,editingInfo,make('p','A variation uses your AI credits and creates a new private image. Your original is kept.'),edit,reuse,dialog);host.append(box);
     let selected = null,boundBridge = null,epoch = 0,busy = false,writing = false,chosen = '',cursor,ended = false,timer = 0,disposed = false,initialized = false;
     let reuseToken = null,reuseCursor = null,reuseBusy = false,reuseBlocked = false;
+    let areaView = null,areaBusy = false,areaBlocked = false,candidateId = null;
     const cards = new Map(),previews = new Map(),choices = new Set(),reuseRows = new Map();
     const current = (version = epoch) => !disposed && version === epoch && selected && selected.key === getContext()?.key && boundBridge === getBridge();
     const fields = () => ({canvas_id:selected.canvasId,revision:selected.revision,expected_permission:selected.permission});
@@ -36,6 +47,13 @@
       reuse.hidden = selected?.canManage !== true;reuseSave.disabled = !active || reuseBusy || reuseBlocked || !reuseToken;
       reuseMore.hidden = !reuseCursor;reuseMore.disabled = reuseBusy;reuseReload.disabled = reuseBusy;
       for (const row of reuseRows.values()) row.input.disabled = reuseBusy || reuseBlocked;
+      areasPanel.hidden = !boundBridge?.hasAreas;
+      const area = areaView?.areas.find(a => a.name === areaPicker.value),areaDisabled = !active || areaBusy || areaBlocked || !areaView || !area;
+      areaPicker.disabled = !active || areaBusy;areaApply.disabled = areaDisabled || !candidateId;areaClear.disabled = areaDisabled || !area.has_selection;areaUndo.disabled = areaDisabled || !area.can_undo;
+      areaPreview.disabled = !active || !area?.available;areaReload.disabled = !active || areaBusy;
+      areaRecover.hidden = boundBridge?.pendingSelection?.() !== true;areaRecover.disabled = !active || areaBusy;
+      areaCurrent.textContent = area ? area.available ? 'Last loaded choice: ' + area.title + (area.can_undo ? ' · Previous: ' + area.previous_title : '') : area.has_selection ? 'The saved image is unavailable. Choose another image.' : 'No saved image in this area.' : 'This app has no saved image areas.';
+      for (const card of cards.values()) {card.inApp.hidden = !boundBridge?.hasAreas;card.inApp.disabled = !active || !card.job.image_available || areaBusy;}
     }
     function schedule() {
       clearTimeout(timer);
@@ -54,13 +72,15 @@
         const root = make('article','','vp3-image-gallery-card'),title = make('strong'),state = make('p'),lineage = make('p'),image = make('img');image.hidden = true;
         const preview = button('Preview',() => void show(job.id)),use = button('Use as reference',() => {chosen = job.id;sourceLabel.textContent = 'Selected: ' + cards.get(job.id).job.title;update();});
         const source = button('View source image',() => void show(cards.get(job.id).job.source_id));
-        root.append(title,state,lineage,image,preview,use,source);card = {root,title,state,lineage,image,preview,use,source};cards.set(job.id,card);grid.append(root);
+        const inApp = button('Use in app',() => {candidateId = job.id;areaCandidate.textContent = 'Selected image: ' + cards.get(job.id).job.title;update();areasPanel.scrollIntoView({block:'nearest'});areaApply.focus();});
+        root.append(title,state,lineage,image,preview,inApp,use,source);card = {root,title,state,lineage,image,preview,use,source,inApp};cards.set(job.id,card);grid.append(root);
       }
       card.job = job;card.title.textContent = job.title;card.state.textContent = job.status + (job.message ? ' · ' + job.message : '');
       card.lineage.textContent = job.source_revision && job.source_revision !== selected.revision ? 'Approved from version ' + job.source_revision
         : job.operation === 'edit' ? 'Variation · original preserved' : 'Original';
       card.preview.disabled = !job.image_available;card.use.disabled = !job.image_available || !selected.canEdit || writing;
       card.source.hidden = !uuid.test(job.source_id || '');
+      card.inApp.hidden = !boundBridge?.hasAreas;card.inApp.disabled = !job.image_available || areaBusy;
       card.root.dataset.imageId = job.id;
     }
     async function thumbnail(id,version = epoch) {
@@ -94,9 +114,28 @@
         jobs.forEach(render);if (older || cursor === undefined) {cursor = jobs.at(-1)?.id;ended = jobs.length < 12;}
         status.textContent = cards.size ? '' : 'No images yet. Generate one in your app, or approve an image from an earlier version.';schedule();
         void thumbnails(jobs,version);
+        if (boundBridge.hasAreas && !areaView && !areaBusy) void loadAreas();
       } catch (error) {if (current(version)) status.textContent = error.message;}
       finally {if (current(version)) {busy = false;update();}}
     }
+    async function loadAreas() {
+      if (!current() || !boundBridge?.hasAreas || areaBusy) return;
+      const version = epoch,prior = areaPicker.value;areaBusy = true;areaStatus.textContent = 'Loading image areas…';update();
+      try {const value = await boundBridge.selections();if (!current(version)) return;areaView = value;areaBlocked = false;areaPicker.replaceChildren();
+        for (const area of value.areas) {const option = make('option',area.label);option.value = area.name;areaPicker.append(option);}if (value.areas.some(a => a.name === prior)) areaPicker.value = prior;
+        areaStatus.textContent = value.areas.length ? 'Choices are saved for this app version. Selecting an image uses no generation credits.' : 'Ask the Coding Agent to add named image areas to this app.';
+      } catch (error) {if (current(version)) {areaBlocked = true;areaStatus.textContent = error.message;}}
+      finally {if (current(version)) {areaBusy = false;update();}}
+    }
+    async function saveArea(operation,id) {
+      if (!current() || areaBusy || operation !== 'recover' && (!areaView || areaBlocked)) return;
+      const version = epoch,area = areaPicker.value,expected = areaView?.revision_token;areaBusy = true;areaStatus.textContent = 'Saving image choice…';update();
+      try {const options = {expected_revision:expected};const value = operation === 'recover' ? await boundBridge.recoverSelection() : operation === 'undo' ? await boundBridge.undo(area,options) : await boundBridge.select(area,id,options);
+        if (!current(version)) return;areaView = value;areaBlocked = false;areaStatus.textContent = value.applied === false ? 'That choice was already recorded. A later choice has been kept.' : 'Image choice saved. No image was generated.';
+      } catch (error) {if (current(version)) {areaBlocked = true;areaStatus.textContent = error.message;}}
+      finally {if (current(version)) {areaBusy = false;update();}}
+    }
+    areaPicker.addEventListener('change',update);
     async function vary() {
       if (edit.disabled || !current()) return;
       const version = epoch,bridge = boundBridge,source = chosen,text = prompt.value;writing = true;status.textContent = 'Saving image request…';update();
@@ -149,7 +188,8 @@
       const bridge = context ? getBridge() : null;
       if (initialized && context?.key === selected?.key && boundBridge === bridge) return;
       initialized = true;
-      epoch++;clearTimeout(timer);selected = context;boundBridge = bridge;chosen = '';busy = writing = reuseBusy = reuseBlocked = false;cursor = undefined;ended = false;reuseToken = reuseCursor = null;
+      epoch++;clearTimeout(timer);selected = context;boundBridge = bridge;chosen = '';busy = writing = reuseBusy = reuseBlocked = areaBusy = areaBlocked = false;cursor = undefined;ended = false;reuseToken = reuseCursor = null;
+      areaView = null;candidateId = null;areaPicker.replaceChildren();areaCandidate.textContent = 'Choose “Use in app” on a saved image below.';areaStatus.textContent = '';
       cards.clear();previews.clear();reuseRows.clear();choices.clear();grid.replaceChildren();reuseList.replaceChildren();prompt.value = '';full.removeAttribute('src');if (dialog.open) dialog.close();
       box.hidden = !context;status.textContent = context?.canGenerate ? '' : 'Apply a tested app version and enable image generation to use its gallery.';sourceLabel.textContent = 'Choose an image to create a variation.';reuseStatus.textContent = '';update();if (box.open && context?.canGenerate) void load(false);
     }

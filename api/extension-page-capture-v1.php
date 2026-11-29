@@ -49,6 +49,8 @@ try{
         $result=['contract'=>BROWSER_PAGE_CAPTURE_V1,'agent_id'=>vp3_agent_chat_agent_id_v380($agent),'timezone'=>user_calendar_default_timezone_v1300($pdo,$user),'specialists'=>$specialists,
             'knowledge'=>$knowledge,'folders'=>$knowledge?personal_knowledge_folders($pdo,$user):[],
             'annotation'=>vp3_extension_session_has_capability_v2001($session,'team.share.create'),
+            'annotation_specialist'=>vp3_annotation_access_v1($pdo,$user),
+            'annotation_background'=>vp3_annotation_access_v1($pdo,$user,true),
             'task'=>vp3_extension_session_has_capability_v2001($session,'task.propose')&&personal_capability_has_v242('agent_brain.access',$user),
             'calendar'=>has_permission('account.access',$user),'ready'=>table_exists('browser_page_captures_v1')];
     }elseif($action==='history'){

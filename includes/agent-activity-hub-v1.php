@@ -814,7 +814,7 @@ function vp3_agent_activity_product_marketing_v1(PDO $pdo,array $scope,DateTimeI
 }
 
 function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $conversationId = 0, string $view = '',
-    string $collection = '', ?int $cursor = null, int $listId = 0): array
+    string $collection = '', int|string|null $cursor = null, int $listId = 0): array
 {
     $scope = vp3_agent_activity_scope_v1($pdo, $user, $agentId, $conversationId);
     $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
@@ -825,6 +825,7 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
     $codingOnly = $view === 'coding';
     $marketingOnly = $view === 'marketing';
     $profileOnly = $view === 'profile';
+    $annotationOnly = $view === 'annotation';
     if ($transcriptsOnly && !has_permission('artist_listening.access',$scope['user'])) {
         throw new RuntimeException('Transcription access changed.',403);
     }
@@ -842,6 +843,7 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
         'gmail_inbox'=>['Gmail Inbox Review', static fn() => vp3_agent_activity_gmail_review_v1($pdo, $scope, $now, $gmailOnly)],
         'gmail_outcomes'=>['Gmail', static fn() => vp3_agent_activity_gmail_outcomes_v1($pdo, $scope, $now)],
     ];
+    if($annotationOnly){require_once __DIR__.'/agent-annotation-workspace-v1.php';$readers=['annotations'=>['Saved annotations',static fn()=>$scope['conversation_id']<1?['items'=>[],'coverage'=>'ready','next_cursor'=>null]:vp3_annotation_page_v1($pdo,$scope,is_string($cursor)?$cursor:null)]];}
     if ($gmailOnly) $readers = ['gmail_inbox'=>$readers['gmail_inbox']];
     if ($mediaOnly || $curiosityOnly || $transcriptsOnly || $profileOnly || in_array($view, ['location','operator'], true)) $readers = [];
     if ($codingOnly) $readers = array_intersect_key($readers, array_flip(['canvases','canvas_suggestions']));
@@ -880,13 +882,13 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
     $attention = [];
     $pages = [];
     foreach ($readers as $id => [$label, $read]) {
-        $paged = in_array($id, $inventory, true);
+        $paged = $id==='annotations'||in_array($id, $inventory, true);
         if ($paged) $pages[$id] = ['next_cursor'=>null];
         try {
             $result = $read();
             $hasCoverage = $view === 'planning' || in_array($id, ['missions','suggestions','canvas_suggestions','marketing'], true);
             $items = $hasCoverage || $paged ? $result['items'] : $result;
-            $coverage[$id] = $hasCoverage ? $result['coverage'] : 'ready';
+            $coverage[$id] = $hasCoverage || $id==='annotations' ? $result['coverage'] : 'ready';
             if ($paged) $pages[$id]['next_cursor'] = $result['next_cursor'];
             if ($id === 'suggestions') $attention = $result['status'];
         } catch (Throwable $error) {
@@ -894,8 +896,12 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
             $coverage[$id] = $error->getCode() === 403 ? 'forbidden' : 'unavailable';
         }
         if($id==='recording'&&!$items){unset($coverage[$id]);continue;}
-        $limit = $id === 'canvas_suggestions' ? 7 : (in_array($view,['planning','marketing'],true) ? 8 : 3);
+        $limit = $id === 'canvas_suggestions' ? 7 : (in_array($view,['planning','marketing','annotation'],true) ? 8 : 3);
         $sections[] = ['id'=>$id, 'label'=>$label, 'items'=>$paged ? $items : array_slice($items, 0, $limit)];
+    }
+    if($annotationOnly){
+        $attention['specialists']=[in_array($coverage['annotations'],['ready','limited'],true)?vp3_annotation_status_v1($pdo,$scope,['items'=>$sections[0]['items']]):['id'=>'annotation','state'=>'blocked','detail'=>'Saved annotation history is currently unavailable. Refresh after reviewing your access.','progress'=>null]];
+        $attention['annotation_targets']=['curiosity'=>vp3_specialist_runtime_access_v1($pdo,$scope['user'],'curiosity')['allowed'],'research'=>vp3_specialist_runtime_access_v1($pdo,$scope['user'],'research')['allowed'],'calendar'=>has_permission('account.access',$scope['user']),'knowledge'=>personal_capability_has_v242('personal_knowledge.access',$scope['user'])&&personal_capability_has_v242('personal_knowledge.manage',$scope['user'])];
     }
     $nativeListening=[];
     if ($view === '' || $mediaOnly) {
@@ -1098,11 +1104,11 @@ function vp3_agent_activity_hub_request_v1(PDO $pdo, array $user, string $method
     if ((int)($user['id'] ?? 0) < 1 || $binding === '' || !hash_equals(vp3_catch_up_page_binding_v1($user), $binding)) {
         throw new RuntimeException('Your Agent session changed.', 403);
     }
-    if (!in_array($view, ['', 'gmail', 'tasks', 'planning', 'media', 'curiosity', 'transcripts', 'coding', 'marketing', 'profile', 'location', 'operator'], true)) throw new RuntimeException('Choose a valid activity view.', 422);
-    if (!in_array($collection, ['', 'reviews', 'all', 'tasks', 'lists', 'reminders', 'list_items'], true)
+    if (!in_array($view, ['', 'gmail', 'tasks', 'planning', 'media', 'curiosity', 'transcripts', 'coding', 'marketing', 'profile', 'location', 'operator', 'annotation'], true)) throw new RuntimeException('Choose a valid activity view.', 422);
+    if ($view!=='annotation'&&(!in_array($collection, ['', 'reviews', 'all', 'tasks', 'lists', 'reminders', 'list_items'], true)
         || ($view !== 'tasks' && $collection !== '')
         || ($cursor !== '' && (in_array($collection, ['', 'reviews', 'all'], true) || !vp3_agent_activity_inventory_id_v1($cursor)))
-        || ($collection === 'list_items' ? !vp3_agent_activity_inventory_id_v1($listId) : $listId !== '')) {
+        || ($collection === 'list_items' ? !vp3_agent_activity_inventory_id_v1($listId) : $listId !== ''))) {
         throw new RuntimeException('Choose a valid activity inventory page.', 422);
     }
     foreach ([$agentId, $conversationId] as $id) {
@@ -1110,6 +1116,11 @@ function vp3_agent_activity_hub_request_v1(PDO $pdo, array $user, string $method
             || (int)$id > 9007199254740991) {
             throw new RuntimeException('Choose an exact Agent and conversation.', 422);
         }
+    }
+    if($view==='annotation'){
+        if($collection!==''||$listId!==''||!is_string($cursor))throw new RuntimeException('Choose an Annotation history page.',422);
+        require_once __DIR__.'/agent-annotation-workspace-v1.php';vp3_annotation_cursor_v1($cursor);
+        return vp3_agent_activity_hub_v1($pdo,$user,(int)$agentId,(int)$conversationId,$view,'',$cursor);
     }
     return vp3_agent_activity_hub_v1($pdo, $user, (int)$agentId, (int)$conversationId, $view,
         $collection, $cursor === '' ? null : (int)$cursor, (int)$listId);
