@@ -38,7 +38,7 @@ permission=false;check(!(await call({type:'orb_boot'},content)).ok,'revoked webs
 check((await call({type:'orb_position',position:{x:.4,y:.7}},content)).ok&&local.orb_position_v1.x===.4,'orb position is persisted independently of page material');
 check(!(await call({type:'orb_position',position:{x:Infinity,y:1}},content)).ok,'non-finite positions cannot corrupt the floating control');
 await call({type:'orb_action',action:'read_page'},content);check(session.pending_orb_action_v1.action==='read_page'&&session.pending_orb_action_v1.capture.selected_text==='Visible article, no input fields','Read this page ignores a highlight and captures the rendered main content');
-const pageReadId=session.pending_orb_action_v1.request_id;await call({type:'orb_action',action:'read_page'},content);check(session.pending_orb_action_v1.request_id===pageReadId,'Reopening an unchanged document preserves the paid reading identity');
+const pageReadId=session.pending_orb_action_v1.request_id;await call({type:'orb_action',action:'read_page'},content);check(session.pending_orb_action_v1.request_id!==pageReadId,'A new page gesture receives a fresh capture identity so another Chat cannot inherit its request');
 check(!JSON.stringify(session.pending_orb_action_v1).includes('page_text_excerpt'),'The page reading handoff contains only the bounded source, not an unrelated full-body capture');
 await call({type:'orb_hide',scope:'site'},content);check(local.orb_preferences_v1.hidden.includes('https://example.test'),'hide-site settings survive as site rules without storing the page URL');
 check(!(await call({type:'orb_boot'},content)).ok,'a hidden website cannot immediately bootstrap another orb');

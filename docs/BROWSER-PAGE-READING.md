@@ -21,9 +21,9 @@ selected Agent, Chat, route, quota and accounting. Its dedicated JSON contract
 has no tools. Only captured text, title, source domain and supplied date/time
 context enter this analysis; the private page URL stays in the encrypted source
 receipt. The existing one-dispatch claim and encrypted answer recovery apply.
-Repeated opening of an unchanged pending page in the same document and account
-within five minutes keeps the original capture identity and reuses its result.
-Recent selections can reopen an older saved result without another inference.
+Recent selections reopen the original saved result without another inference,
+including after a first capture creates its native Chat. Each new page gesture
+creates a fresh capture identity so Chat changes cannot inherit an old request.
 
 Key points, Curiosity questions, product research and suggested dates must carry
 a literal quote present in the frozen capture. Unmatched proposals are omitted;

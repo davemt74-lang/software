@@ -522,7 +522,7 @@ and choose Read page in the protected panel. It shows a saved page summary, key 
 and useful Curiosity/Research questions. Ask a follow-up or keep the summary in
 Knowledge using the existing Chat and native save review. Text reading is bounded
 to 6,000 rendered main-content characters and excludes form fields, hidden text
-and embedded frames. Partial captures are labelled. Reopening the same unchanged
-page handoff within five minutes reuses its saved reading. No analysis starts
+and embedded frames. Partial captures are labelled. Recent selections reopen a saved
+reading without another analysis; a new page gesture creates a new capture. No analysis starts
 just because a page opens. Install the matching Cloud update before reloading
 the extension. Full scope: `docs/BROWSER-PAGE-READING.md`.

@@ -63,7 +63,13 @@ function browser_page_prepare_v1(PDO $pdo,array $user,array $session,?array $age
         browser_page_scope_v1($pdo,$user,$session,$agent,$chat,$current);
         $pdo->prepare('SELECT id FROM users WHERE id=?'.agent_commerce_lock_pa2($pdo))->execute([(int)$user['id']]);
         $q=$pdo->prepare('SELECT * FROM browser_page_captures_v1 WHERE id=?'.agent_commerce_lock_pa2($pdo));$q->execute([$id]);$old=$q->fetch(PDO::FETCH_ASSOC);
-        if($old){if(!hash_equals($old['input_hash'],$hash))throw new DomainException('This request belongs to a different page selection.',409);return browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);}
+        if($old){
+            // A first capture creates a canonical Chat. Reopening that exact receipt
+            // may now name the created Chat, but cannot change its source or scope.
+            $adopted=$chat>0&&$chat===(int)$old['conversation_id']&&hash_equals($old['input_hash'],browser_page_hash_v1([0,$source]));
+            if(!hash_equals($old['input_hash'],$hash)&&!$adopted)throw new DomainException('This request belongs to a different page selection.',409);
+            return browser_page_row_v1($pdo,$user,$session,$agent,$id,$current);
+        }
         $rate=$pdo->prepare('SELECT COUNT(*) FROM browser_page_captures_v1 WHERE owner_user_id=? AND created_epoch>=?');$rate->execute([(int)$user['id'],time()-60]);if((int)$rate->fetchColumn()>=30)throw new DomainException('Many page selections were prepared recently. Try again in a minute.',429);
         $cid=$chat;if(!$cid)$cid=(int)vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,$source['title']?:'Page selection')['id'];
         $pdo->prepare("INSERT INTO browser_page_captures_v1(id,owner_user_id,device_id,agent_id,conversation_id,request_key,input_hash,state,source_enc,created_epoch,updated_epoch) VALUES(?,?,?,?,?,?,?,'prepared',?,?,?)")
