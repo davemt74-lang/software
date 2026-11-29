@@ -6,6 +6,7 @@ require_once __DIR__.'/coding-canvas-images-schema-v1.php';
 require_once __DIR__.'/agent-image-generation-v1.php';
 require_once __DIR__.'/agent-image-reference-v1.php';
 require_once __DIR__.'/coding-canvas-image-references-v1.php';
+require_once __DIR__.'/coding-canvas-image-reuse-v1.php';
 
 const VP3_CODING_CANVAS_IMAGES_V1='canvas-images-v1-20261128';
 const VP3_CODING_CANVAS_IMAGES_LIMIT_V1=20;
@@ -329,8 +330,10 @@ function vp3_coding_canvas_images_binding_v1(PDO $pdo,array $ctx,array $settings
     $generation=vp3_coding_canvas_id_v1($generation);
     $q=$pdo->prepare('SELECT * FROM vp3_coding_canvas_image_requests_v1 WHERE generation_id=? AND owner_user_id=? AND canvas_id=?');
     $q->execute([$generation,(int)$ctx['user']['id'],$ctx['canvas']['id']]);$row=$q->fetch(PDO::FETCH_ASSOC);
-    if(!$row||(int)$row['agent_id']!==(int)$ctx['canvas']['agent_id']||(int)$row['conversation_id']!==$ctx['origin']
-        ||(int)$row['revision']!==(int)$ctx['version']['id']||!hash_equals($row['source_hash'],$ctx['version']['source_hash']))throw new RuntimeException('This app image request is unavailable.',404);
+    if(!$row||(int)$row['agent_id']!==(int)$ctx['canvas']['agent_id']||(int)$row['conversation_id']!==$ctx['origin'])throw new RuntimeException('This app image request is unavailable.',404);
+    if((int)$row['revision']!==(int)$ctx['version']['id']||!hash_equals($row['source_hash'],$ctx['version']['source_hash'])){
+        $row['reuse_grant']=vp3_coding_canvas_image_reuse_need_v1($pdo,$ctx,$row);
+    }
     return $row;
 }
 
@@ -369,6 +372,7 @@ function vp3_coding_canvas_images_view_v1(PDO $pdo,array $user,int $agent,int $c
     $reference=$binding['reference_json']===null?null:json_decode($binding['reference_json'],true,16,JSON_THROW_ON_ERROR);
     return ['id'=>$view['id'],'request_id'=>$binding['request_id'],'trigger'=>$binding['trigger_kind'],
         'operation'=>$reference===null?'generate':'edit','source_id'=>$reference['source_id']??null,
+        'source_revision'=>(int)$binding['revision'],
         'status'=>$withdrawn?'withdrawn':($view['status']==='completed'&&!$ready?'file_unavailable':$view['status']),
         'title'=>$view['title'],'message'=>$withdrawn?'The image permission changed before this request finished.':$view['message'],'created_at'=>$view['created_at'],
         'provider_started_at'=>$view['provider_started_at'],'active_lease_expires_at'=>$view['active_lease_expires_at'],
@@ -378,14 +382,16 @@ function vp3_coding_canvas_images_view_v1(PDO $pdo,array $user,int $agent,int $c
 function vp3_coding_canvas_images_list_v1(PDO $pdo,array $user,int $agent,int $chat,string $id,int $revision,string $permission,?string $before=null): array
 {
     $ctx=vp3_coding_canvas_images_context_v1($pdo,$user,$agent,$chat,$id,$revision);$settings=vp3_coding_canvas_images_need_v1($pdo,$ctx,$permission);
-    $params=[(int)$ctx['user']['id'],$id,$revision,$ctx['version']['source_hash']];$cursor='';
+    $params=[(int)$ctx['user']['id'],$id,$revision,$ctx['version']['source_hash'],(int)$ctx['user']['id'],$id,$revision,$ctx['version']['source_hash']];$cursor='';
     if($before!==null){
         $binding=vp3_coding_canvas_images_binding_v1($pdo,$ctx,$settings,$before);
         $cursor=' AND (created_at<? OR (created_at=? AND request_key<?))';
         array_push($params,$binding['created_at'],$binding['created_at'],$binding['request_key']);
     }
     $q=$pdo->prepare('SELECT generation_id FROM vp3_coding_canvas_image_requests_v1 WHERE owner_user_id=? AND canvas_id=?
-        AND revision=? AND source_hash=?'.$cursor.' ORDER BY created_at DESC,request_key DESC LIMIT 12');
+        AND ((revision=? AND source_hash=?) OR generation_id IN
+            (SELECT generation_id FROM vp3_coding_canvas_image_reuse_v1 WHERE owner_user_id=? AND canvas_id=? AND revision=? AND source_hash=?))'
+        .$cursor.' ORDER BY created_at DESC,request_key DESC LIMIT 12');
     $q->execute($params);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
     $out=[];foreach($ids as $generation)$out[]=vp3_coding_canvas_images_view_v1($pdo,$ctx['user'],$agent,$chat,$id,$revision,$permission,$generation);
     return $out;

@@ -1,0 +1,23 @@
+.vp3-image-gallery{margin:16px 0;padding:16px;border:1px solid #cdd9d5;border-radius:12px;background:#fff;color:#18322d;min-width:0;font:inherit}
+.vp3-image-gallery[hidden],.vp3-image-gallery [hidden]{display:none!important}
+.vp3-image-gallery summary{cursor:pointer;font-weight:650;min-height:44px;display:flex;align-items:center}
+.vp3-image-gallery p{line-height:1.5;overflow-wrap:anywhere}
+.vp3-image-gallery button,.vp3-image-gallery textarea{font:inherit;box-sizing:border-box;min-height:44px;max-width:100%;white-space:normal}
+.vp3-image-gallery button{padding:9px 13px;border:1px solid #b8cbc5;border-radius:8px;background:#f5f9f7;color:inherit;cursor:pointer}
+.vp3-image-gallery button:disabled{opacity:.55;cursor:default}
+.vp3-image-gallery-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.vp3-image-gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
+.vp3-image-gallery-card{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:12px;border:1px solid #dbe5e1;border-radius:10px;min-width:0}
+.vp3-image-gallery-card strong,.vp3-image-gallery-card p{overflow-wrap:anywhere;max-width:100%;margin:0}
+.vp3-image-gallery-card img{width:100%;height:160px;object-fit:contain;background:#f6f7f8}
+.vp3-image-gallery>label{display:grid;gap:8px;margin:12px 0}
+.vp3-image-gallery textarea{width:100%;padding:10px;border:1px solid #b8cbc5;border-radius:8px;resize:vertical}
+.vp3-image-gallery-reuse{display:grid;gap:12px;margin:12px 0}
+.vp3-image-gallery-reuse label{display:flex;gap:10px;align-items:flex-start;line-height:1.5;overflow-wrap:anywhere}
+.vp3-image-gallery-reuse input{width:20px;height:20px;flex:none;margin:2px 0}
+.vp3-image-gallery-viewer{box-sizing:border-box;width:100dvw;height:100dvh;max-width:100dvw;max-height:100dvh;margin:0;padding:16px;border:0;background:#fff;color:#18322d}
+.vp3-image-gallery-viewer[open]{display:flex;flex-direction:column;gap:12px}
+.vp3-image-gallery-viewer::backdrop{background:#132d29b3}
+.vp3-image-gallery-viewer button{align-self:flex-end;flex:none}
+.vp3-image-gallery-viewer img{display:block;min-height:0;flex:1;width:100%;object-fit:contain}
+.vp3-image-gallery-viewer p{margin:0;flex:none}
