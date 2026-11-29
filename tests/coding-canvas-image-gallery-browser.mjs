@@ -110,6 +110,13 @@ try{
   await card('Older image 8').getByRole('button',{name:'Preview',exact:true}).click();await request;
   await page.evaluate(()=>window.switchAccount());release();holdPixels=null;
   assert.equal(await page.locator('dialog[open]').count(),0);assert.equal(await page.locator('.vp3-image-gallery img[src]').count(),0,'Account changes remove previews and discard late private pixels');
+  await page.setViewportSize({width:1280,height:900});await mount();await card('Original cactus').waitFor();
+  for(let i=0;i<14;i++){const job=done('History refresh image '+i);jobs.set(job.id,job);}
+  await page.getByRole('button',{name:'Refresh images',exact:true}).click();await card('History refresh image 13').waitFor();
+  assert.equal(await page.locator('.vp3-image-gallery-card').count(),12,'Refreshing restarts the cursor after more than one page of new images');
+  await page.getByRole('button',{name:'Load earlier images',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.vp3-image-gallery-card').length===24);
+  await page.getByRole('button',{name:'Load earlier images',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.vp3-image-gallery-card').length===29);
+  assert.equal(new Set(await page.locator('.vp3-image-gallery-card').evaluateAll(cards=>cards.map(c=>c.dataset.imageId))).size,29,'Refresh and older pages retain every intervening result exactly once');
   await mount({enabled:false});const before=requests.length;
   await page.getByText('Apply a tested app version and enable image generation to use its gallery.',{exact:true}).waitFor();
   assert.equal(requests.length,before,'An unapproved version cannot read history or spend credits through the gallery');

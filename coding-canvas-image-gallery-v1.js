@@ -90,6 +90,7 @@
       const version = epoch,bridge = boundBridge;busy = true;status.textContent = 'Loading images…';update();
       try {
         const jobs = await bridge.list(older && cursor ? {before:cursor} : {});if (!current(version)) return;
+        if (!older) {cards.clear();grid.replaceChildren();cursor = undefined;ended = false;}
         jobs.forEach(render);if (older || cursor === undefined) {cursor = jobs.at(-1)?.id;ended = jobs.length < 12;}
         status.textContent = cards.size ? '' : 'No images yet. Generate one in your app, or approve an image from an earlier version.';schedule();
         void thumbnails(jobs,version);
