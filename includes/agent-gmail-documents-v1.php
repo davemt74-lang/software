@@ -275,6 +275,7 @@ function agent_gmail_document_action_v1(PDO $pdo,array $user,array $principal,in
         return ['draft'=>$draft];
     }
     if ($action!=='analyze') throw new DomainException('Choose an attachment action.',422);
+    $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$user,'gmail');
     $request=$input['request_id']??null;$instruction=$input['instruction']??'';
     if (!is_string($request)||!preg_match('/\A[a-f0-9]{32}\z/D',$request)||!is_string($instruction)||!mb_check_encoding($instruction,'UTF-8')||mb_strlen($instruction)>600||preg_match('/[\p{Cc}]/u',$instruction)) throw new DomainException('Enter a short question about this attachment.',422);
     if (!$part['supported']) throw new DomainException('Choose a PDF or supported image up to 2 MiB.',422);
@@ -305,13 +306,14 @@ function agent_gmail_document_action_v1(PDO $pdo,array $user,array $principal,in
         agent_gmail_document_current_v1($pdo,$user,$principal,$chat,$source,$current);
         $bytes=agent_gmail_document_bytes_v1($read,$part,$http);
         agent_gmail_document_current_v1($pdo,$user,$principal,$chat,$source,$current);
-        require_once __DIR__.'/agent-brain-soul-v1.php';$soul=agent_brain_soul_profile_v1($user,'email');
+        require_once __DIR__.'/agent-brain-soul-v1.php';$soul=$specialistRuntime->soulProfile()?:agent_brain_soul_profile_v1($user,'email');
         $mail=agent_connection_gmail_read_message_v1($read['raw']);
         $prompt=json_encode(['owner_instruction'=>$instruction?:'Summarize this attachment, identify important missing details, and suggest a short reply asking about those gaps.',
             'email_soul'=>$soul['content'],'message'=>['subject'=>$mail['subject'],'from'=>$mail['from'],'body'=>mb_substr($mail['body'],0,4000)],
             'attachment'=>['name'=>$part['name'],'mime'=>$part['mime']]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $byteHash=hash('sha256',$bytes);$dispatched=false;
-        $before=static function()use($pdo,$user,$principal,$chat,$source,$current,$http,$owner,$agent,$id,$part,$byteHash,$model,$route,&$dispatched): bool {
+        $before=static function()use($pdo,$user,$principal,$chat,$source,$current,$http,$owner,$agent,$id,$part,$byteHash,$model,$route,$specialistRuntime,&$dispatched): bool {
+            $specialistRuntime->assertCurrent();
             if ($dispatched) throw new DomainException('This attachment review was already dispatched.',409);
             if ($model===null) agent_gmail_document_cloud_route_v1($pdo,$user,$agent,$route);
             $liveRead=agent_gmail_document_read_v1($pdo,$user,$principal,$chat,$source,$current,$http);
@@ -320,16 +322,19 @@ function agent_gmail_document_action_v1(PDO $pdo,array $user,array $principal,in
             $q=$pdo->prepare("UPDATE agent_gmail_document_reviews_v1 SET state='dispatched',updated_epoch=? WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=? AND state='preparing' AND lease_epoch>?");
             $q->execute([time(),$id,$owner,$agent,$chat,time()]);
             if ($q->rowCount()!==1) throw new DomainException('This attachment review is no longer current.',409);
+            $specialistRuntime->assertCurrent();
             $dispatched=true;return true;
         };
         $control=['surface'=>'tool_json','protocol'=>AGENT_GMAIL_DOCUMENT_PROTOCOL_V1,'gmail_document_review'=>true,
             'before_gmail_document_dispatch'=>$before,'gmail_document'=>['mime'=>$part['mime'],'name'=>$part['name'],'bytes'=>$bytes]];
+        if($specialistRuntime->receipt())$control['_specialist_runtime']=$specialistRuntime;
         $service=['service'=>'conversation','stage'=>AGENT_GMAIL_DOCUMENT_PROTOCOL_V1,'agent_id'=>$agent,'conversation_id'=>$chat,'job_key'=>'gmail-document:'.$id,'background'=>false];
         if ($model) $answer=$model($prompt,$service,$control);
         else {
             require_once __DIR__.'/ai-runtime-v100.php';
             $answer=ai_v100_with_service_context($service,static fn()=>ai_generate_chat_response($prompt,[],[],$user,'main_ai',$control));
         }
+        $specialistRuntime->assertCurrent();
         if (!$dispatched||empty($answer['ok'])) throw new DomainException(!empty($answer['quota_exhausted'])?'The account has reached its AI allowance. No attachment summary was saved.':'The selected model could not review this attachment. No summary was saved.',503);
         $review=agent_gmail_document_result_v1((string)($answer['answer']??''),$part['mime']);
         $liveRead=agent_gmail_document_read_v1($pdo,$user,$principal,$chat,$source,$current,$http);
@@ -338,6 +343,7 @@ function agent_gmail_document_action_v1(PDO $pdo,array $user,array $principal,in
         $origin=$source;unset($origin['expires']);
         $result=['review'=>$review,'bytes_sha256'=>$byteHash,'soul'=>['version'=>$soul['version'],'revision'=>$soul['revision']],
             'provenance'=>['source'=>$origin,'part'=>$part]];
+        $specialistRuntime->assertCurrent();
         $pdo->prepare("UPDATE agent_gmail_document_reviews_v1 SET state='ready',result_enc=?,lease_epoch=0,updated_epoch=? WHERE id=? AND state='dispatched'")
             ->execute([ai_encrypt_secret(json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),time(),$id]);
     } catch (Throwable $error) {

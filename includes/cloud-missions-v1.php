@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-worker-cloud-v1910.php';
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/agent-work-control-v173.php';
 require_once __DIR__.'/cloud-mission-web-v1.php';
 
@@ -27,6 +28,10 @@ function cloud_mission_authority_v1(PDO $pdo,array $user,array $m,bool $activeRe
     if(!has_permission('chat.access',$user))throw new RuntimeException('Mission access changed.',403);
     if((int)$m['agent_id']>0){$a=user_agent_get_v236($pdo,(int)$user['id'],(int)$m['agent_id']);if(!$a||empty($a['is_active']))throw new RuntimeException('Mission Agent is unavailable.',403);}
     $scheduled=false;if(table_exists('agent_cloud_mission_schedule_runs_v1')){require_once __DIR__.'/cloud-mission-schedules-v1.php';$scheduled=cloud_mission_schedule_authority_v1($pdo,$user,$m);}
+    if($activeReview){
+        $managementConfig=json_decode($m['config_json'],true,16,JSON_THROW_ON_ERROR);
+        vp3_specialist_runtime_assert_v1($pdo,$user,'mission',$scheduled,$managementConfig['_specialist_management']??null,true);
+    }
     if($activeReview)cloud_mission_web_check_catalog_v1($pdo,$user,json_decode($m['config_json'],true,16,JSON_THROW_ON_ERROR));
     if($activeReview&&!$scheduled&&($m['review_until']===''||strtotime($m['review_until'])<time()))throw new RuntimeException('Mission assignment review expired. Prepare a fresh Mission.',409);
     if(table_exists('agent_screen_handoffs_v1'))require_once __DIR__.'/agent-screen-handoffs-v1.php';
@@ -34,6 +39,7 @@ function cloud_mission_authority_v1(PDO $pdo,array $user,array $m,bool $activeRe
 }
 function cloud_mission_prepare_v1(PDO $pdo,array $user,array $input): array
 {
+    $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,'mission');
     if(!cloud_mission_ready_v1($pdo))throw new RuntimeException('Cloud job engine needs its current database upgrade.',503);
     $objective=$input['objective']??null;$request=$input['request_id']??null;$cid=$input['thread_id']??0;$aid=(int)($input['agent_id']??0);
     if(!is_string($objective)||trim($objective)===''||mb_strlen($objective)>4000||!is_string($request)||!preg_match('/^[A-Za-z0-9._:-]{8,128}$/D',$request)||!is_int($cid)||$cid<0)throw new InvalidArgumentException('Use a Mission objective, stable request ID and current conversation.');
@@ -45,7 +51,7 @@ function cloud_mission_prepare_v1(PDO $pdo,array $user,array $input): array
         $pdo->prepare("INSERT INTO agent_workflow_runs(owner_user_id,agent_id,workflow_type,origin,source_kind,source_key,source_hash,dedupe_key,title,goal,decision_summary,status,risk_level,requires_approval,approval_status,execution_target,capability_key,max_attempts,retry_backoff_seconds,timeout_seconds,current_action_id) VALUES(?,?,'cloud_mission','chat','cloud_mission',?,?,?,?,?,?,'approval_pending','low',1,'pending','cloud','missions.analyze',3,60,240,NULL)")->execute([(int)$user['id'],$aid?:null,$id,sha1($objective),hash('sha256','cloud-mission:'.$user['id'].':'.$request),mb_substr($objective,0,190),$objective,'Cloud analysis using explicitly reviewed read capabilities.']);$run=(int)$pdo->lastInsertId();
         $assignments=[];$q=$pdo->prepare("INSERT INTO agent_workflow_actions(run_id,owner_user_id,sequence_no,action_key,action_type,label,summary,status,requires_approval,execution_target,capability_key,max_attempts,timeout_seconds) VALUES(?,?,?,?,'execute',?,?,'approval_pending',1,'cloud','missions.analyze',3,240)");
         foreach(['Evidence analyst','Synthesis reviewer'] as $i=>$label){$tid=cloud_mission_uuid_v1($id.':task:'.$i);$q->execute([$run,(int)$user['id'],$i+1,$tid,$label,$i===0?'Analyze the reviewed source evidence for this objective.':'Review the prior analysis, identify uncertainty and produce the final answer.']);$assignments[]=['task_id'=>$tid,'tools'=>[],'max_calls'=>0,'actions'=>[],'max_actions'=>0,'output'=>'analysis','browser_url'=>''];}
-        $config=['thread_id'=>$cid,'max_parallel'=>1,'assignments'=>$assignments];$pdo->prepare('INSERT INTO agent_cloud_missions_v1(mission_id,owner_user_id,agent_id,request_id,request_hash,run_id,config_json,created_at) VALUES(?,?,?,?,?,?,?,?)')->execute([$id,(int)$user['id'],$aid,$request,$hash,$run,json_encode($config,JSON_THROW_ON_ERROR),$now]);
+        $config=['thread_id'=>$cid,'max_parallel'=>1,'assignments'=>$assignments,'_specialist_management'=>vp3_specialist_runtime_stamp_v1($specialistState)];$pdo->prepare('INSERT INTO agent_cloud_missions_v1(mission_id,owner_user_id,agent_id,request_id,request_hash,run_id,config_json,created_at) VALUES(?,?,?,?,?,?,?,?)')->execute([$id,(int)$user['id'],$aid,$request,$hash,$run,json_encode($config,JSON_THROW_ON_ERROR),$now]);
         agent_workflow_event_v1400($pdo,(int)$user['id'],$run,'mission_prepared','','approval_pending','user','Cloud Mission prepared for assignment review.',['mission_id'=>$id]);if($ownsTransaction)$pdo->commit();return cloud_mission_view_v1($pdo,$user,cloud_mission_row_v1($pdo,$user,$id));
     }catch(Throwable $e){if($ownsTransaction&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
@@ -84,13 +90,14 @@ function cloud_mission_view_v1(PDO $pdo,array $user,array $m): array
 }
 function cloud_mission_configure_v1(PDO $pdo,array $user,array $input): array
 {
+    $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,'mission');
     $id=(string)($input['mission_id']??'');$rid=(string)($input['request_id']??'');if(!preg_match('/^[a-f0-9-]{36}$/D',$rid)||($input['confirmed']??false)!==true)throw new InvalidArgumentException('Review and confirm the Mission assignment change.');
     $hash=hash('sha256',json_encode([$id,$input['expected_revision']??null,$input['assignments']??null],JSON_THROW_ON_ERROR));$pdo->beginTransaction();try{
         $m=cloud_mission_row_v1($pdo,$user,$id,true);$q=$pdo->prepare('SELECT request_hash FROM agent_cloud_mission_operations_v1 WHERE owner_user_id=? AND request_id=?');$q->execute([(int)$user['id'],$rid]);$old=$q->fetchColumn();if($old){if(!hash_equals($old,$hash))throw new RuntimeException('This operation ID belongs to a different review.',409);$pdo->commit();return cloud_mission_tools_v1($m);}
         $run=cloud_mission_run_v1($pdo,$user,$m,true);cloud_mission_authority_v1($pdo,$user,$m);if($run['status']!=='approval_pending'||(int)$m['revision']!==($input['expected_revision']??null))throw new RuntimeException('The Mission review changed. Refresh assignments.',409);
         $draft=$input['assignments']??[];if(($draft['max_parallel']??null)!==1)throw new InvalidArgumentException('Cloud Missions currently run one worker at a time.');$tasks=agent_workflow_actions_v1400($pdo,(int)$user['id'],(int)$run['id']);$entries=$draft['assignments']??[];if(!is_array($entries)||count($entries)!==count($tasks))throw new InvalidArgumentException('Review every Mission worker.');$seen=[];
         foreach($entries as &$entry){$tid=$entry['task_id']??'';if(isset($seen[$tid])||!in_array($tid,array_column($tasks,'action_key'),true))throw new InvalidArgumentException('Choose each current worker once.');$seen[$tid]=true;$tools=$entry['tools']??[];$calls=$entry['max_calls']??null;if(!is_array($tools)||array_diff($tools,['knowledge.search','brain.recall','web.search','web.read'])||!is_int($calls)||$calls<0||$calls>3||count($tools)>$calls||!empty($entry['actions'])||!empty($entry['max_actions'])||!empty($entry['browser_url'])||!in_array($entry['output']??'', ['analysis','sources','document'],true))throw new InvalidArgumentException('Cloud assignments support bounded Knowledge, Brain and public web reads with draft output only.');if(in_array('knowledge.search',$tools,true)&&!personal_knowledge_available($user))throw new RuntimeException('Knowledge access unavailable.',403);if(in_array('brain.recall',$tools,true)&&!personal_capability_has_v242('agent_brain.access',$user))throw new RuntimeException('Brain access unavailable.',403);$web=cloud_mission_web_config_v1($entry,$pdo,$user);if($web&&!cloud_mission_web_ready_v1())throw new RuntimeException('Web collection needs the PHP cURL and DOM extensions on this host.',503);$entry=['task_id'=>$tid,'tools'=>array_values(array_unique($tools)),'max_calls'=>$calls,'actions'=>[],'max_actions'=>0,'browser_url'=>'','output'=>$entry['output']]+($web?['web'=>$web]:[]);}unset($entry);
-        $oldConfig=json_decode($m['config_json'],true);$config=['thread_id'=>$oldConfig['thread_id']??0,'max_parallel'=>1,'assignments'=>$entries];$now=gmdate('Y-m-d H:i:s');$until=gmdate('Y-m-d H:i:s',time()+900);$pdo->prepare('UPDATE agent_cloud_missions_v1 SET config_json=?,revision=revision+1,reviewed_at=?,review_until=? WHERE mission_id=? AND owner_user_id=?')->execute([json_encode($config,JSON_THROW_ON_ERROR),$now,$until,$id,(int)$user['id']]);$pdo->prepare('INSERT INTO agent_cloud_mission_operations_v1(owner_user_id,request_id,mission_id,request_hash) VALUES(?,?,?,?)')->execute([(int)$user['id'],$rid,$id,$hash]);agent_workflow_event_v1400($pdo,(int)$user['id'],(int)$run['id'],'mission_assignments_reviewed','approval_pending','approval_pending','user','Cloud read capabilities and cumulative budgets reviewed.');$pdo->commit();return cloud_mission_tools_v1(cloud_mission_row_v1($pdo,$user,$id));
+        $oldConfig=json_decode($m['config_json'],true);$config=['thread_id'=>$oldConfig['thread_id']??0,'max_parallel'=>1,'assignments'=>$entries,'_specialist_management'=>vp3_specialist_runtime_stamp_v1($specialistState)];$now=gmdate('Y-m-d H:i:s');$until=gmdate('Y-m-d H:i:s',time()+900);$pdo->prepare('UPDATE agent_cloud_missions_v1 SET config_json=?,revision=revision+1,reviewed_at=?,review_until=? WHERE mission_id=? AND owner_user_id=?')->execute([json_encode($config,JSON_THROW_ON_ERROR),$now,$until,$id,(int)$user['id']]);$pdo->prepare('INSERT INTO agent_cloud_mission_operations_v1(owner_user_id,request_id,mission_id,request_hash) VALUES(?,?,?,?)')->execute([(int)$user['id'],$rid,$id,$hash]);agent_workflow_event_v1400($pdo,(int)$user['id'],(int)$run['id'],'mission_assignments_reviewed','approval_pending','approval_pending','user','Cloud read capabilities and cumulative budgets reviewed.');$pdo->commit();return cloud_mission_tools_v1(cloud_mission_row_v1($pdo,$user,$id));
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
 function cloud_mission_execute_claim_v1(PDO $pdo,array $user,array $claim,?callable $model=null,?array $webTransport=null): array
@@ -104,6 +111,7 @@ function cloud_mission_execute_claim_v1(PDO $pdo,array $user,array $claim,?calla
         $attempt=(int)($claim['action']['attempt_count']??1);$webEnabled=(bool)array_intersect($entry['tools'],['web.search','web.read']);$baseCalls=count(array_diff($entry['tools'],['web.search','web.read']));$used=($attempt-1)*$baseCalls;if($used+$baseCalls>$entry['max_calls'])throw new RuntimeException('The cumulative read budget is exhausted. Prepare a fresh Mission.',409);
         $context=[];$refs=[];
         $scheduled=function_exists('cloud_mission_schedule_link_v1')?cloud_mission_schedule_link_v1($pdo,$m['mission_id']):null;
+        $specialistRuntime=Vp3SpecialistRuntimeV1::begin($pdo,$user,'mission',$scheduled!==null,$config['_specialist_management']??null,true);
         foreach($entry['tools'] as $tool){
             if($tool==='knowledge.search'){
                 if(!personal_knowledge_available($user))throw new RuntimeException('Knowledge access changed.',403);
@@ -123,10 +131,12 @@ function cloud_mission_execute_claim_v1(PDO $pdo,array $user,array $claim,?calla
         cloud_mission_result_authority_v1($pdo,$user,$m,['source_refs'=>$sourceRefs]);
         if(!agent_job_heartbeat_v1900($pdo,$user,(int)$run['id'],(int)$claim['action']['id'],$claim['lease_token'],20,'Analyzing approved Cloud evidence',240))throw new RuntimeException('Mission was paused or cancelled before inference.',409);
         $instruction="Mission objective:\n".$run['goal']."\nWorker: ".$run['action_label']."\nAssignment: ".$run['action_summary']."\nRequested output: ".$entry['output'];
-        $result=$model?$model($instruction,$context,$user):ai_generate_chat_response($instruction,[],$context,$user,'main_ai',['surface'=>'cloud_mission']);
+        $specialistRuntime->assertCurrent();
+        $result=$model?$model($instruction,$context,$user):ai_generate_chat_response($instruction,[],$context,$user,'main_ai',['surface'=>'cloud_mission','_specialist_runtime'=>$specialistRuntime]);
         if(empty($result['ok']))throw new RuntimeException('Cloud inference did not return a confirmed result. Review the provider or quota, then retry explicitly.',503);
         $answer=trim((string)($result['answer']??''));if($answer==='')throw new RuntimeException('Cloud inference returned no output.',503);$m=cloud_mission_row_v1($pdo,$user,$m['mission_id']);cloud_mission_authority_v1($pdo,$user,$m,true);cloud_mission_result_authority_v1($pdo,$user,$m,['source_refs'=>$sourceRefs]);
-        $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,'Cloud Mission worker completed with model output.',['mission_output'=>mb_substr($answer,0,16000),'source_refs'=>$sourceRefs,'evidence_hash'=>$evidenceHash,'web_collection'=>$webSnapshot['collection_id']??'','read_calls'=>$readCalls,'provider'=>(string)($result['provider']??'configured'),'effect_state'=>'analysis_complete'],'',false);
+        $specialistRuntime->assertCurrent();
+        $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,'Cloud Mission worker completed with model output.',['mission_output'=>mb_substr($answer,0,16000),'source_refs'=>$sourceRefs,'evidence_hash'=>$evidenceHash,'web_collection'=>$webSnapshot['collection_id']??'','read_calls'=>$readCalls,'provider'=>(string)($result['provider']??'configured'),'effect_state'=>'analysis_complete','specialist_receipt'=>$specialistRuntime->receipt()],'',false);
         if($scheduled)cloud_mission_schedule_sync_v1($pdo,$user,$m['mission_id']);
         return ['ok'=>true,'reason'=>'completed','receipt'=>$receipt];
     }catch(Throwable $e){

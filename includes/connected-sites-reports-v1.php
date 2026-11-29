@@ -185,6 +185,8 @@ function vp3_connected_sites_scan_v1(PDO $pdo, array $user, ?DateTimeImmutable $
 {
     $owner = vp3_connected_sites_report_owner_v1($user);
     if ($pdo->inTransaction()) throw new LogicException('Connected site reads must run outside a database transaction.');
+    require_once __DIR__.'/agent-specialist-native-v1.php';
+    $specialist = vp3_specialist_native_current_v1($pdo,$user,'connected-sites',true);
     if (!vp3_connected_sites_report_ready_v1($pdo)) return ['state'=>'upgrade_required'];
     $now ??= new DateTimeImmutable('now',new DateTimeZone('UTC'));
     $target ??= vp3_connected_sites_due_v1($pdo,$user,$now)[0] ?? null;
@@ -210,15 +212,18 @@ function vp3_connected_sites_scan_v1(PDO $pdo, array $user, ?DateTimeImmutable $
     $expectedChecked = ($before['grant_revision'] ?? null) === $grant ? (int)$before['checked_at'] : 0;
     if ($expectedChecked >= $checked || ($target['checked_at'] ?? $expectedChecked) !== $expectedChecked) return ['state'=>'superseded'];
     try {
+        $specialist->assertCurrent();
         $result = vp3_gelato_operation_v1($pdo,$owner,$id,'tickets.open.read',$location,request:$transport,limit:50);
+        $specialist->assertCurrent();
         $snapshot = vp3_connected_sites_ticket_snapshot_v1($result,$id,$location,$checked);
     } catch (RuntimeException $error) {
         if ($error instanceof PDOException || $error->getCode() === 404) throw $error;
         $snapshot = ['state'=>$error->getCode()===403?'authorization_required':'unavailable'];
     }
 
-    return agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$owner,$id,$location,$grant,$checked,$expectedChecked,$snapshot,$commitAuthority): array {
+    return agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$owner,$id,$location,$grant,$checked,$expectedChecked,$snapshot,$commitAuthority,$specialist): array {
         vp3_gelato_knowledge_lock_owner_v1($pdo,$owner);
+        $specialist->assertCurrent();
         if ($commitAuthority !== null) $commitAuthority();
         if (vp3_connected_sites_report_grant_v1(vp3_gelato_connection_v1($pdo,$owner,$id,true)) !== $grant) {
             throw new RuntimeException('The connected site read permission changed.',403);

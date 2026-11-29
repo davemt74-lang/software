@@ -111,7 +111,7 @@ fixtures do not certify actual hosted accounts or a physical device.
 
 ## Deployment
 
-Install the complete Cloud ZIP, then run the existing Database Upgrade once.
+Install the complete Cloud ZIP, then complete the current Database Upgrade.
 The additive snapshot table is installed only by explicit setup/upgrade; readers
 do not perform DDL. Existing music measurement upgrades remain prerequisites.
 See [deployment notes](../MUSIC-PERFORMANCE-DEPLOY.txt).

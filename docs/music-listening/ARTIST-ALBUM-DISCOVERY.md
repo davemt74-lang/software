@@ -6,6 +6,30 @@ research. The implementation PR owns the exact candidate, final release score,
 workflow results, visual review, merge and complete Cloud archive. Local fixture
 passes alone do not establish a released score.
 
+## Release status and evidence
+
+The implementation is published on its working branch; its focused PR follows
+the qualified [Intake PR #988](https://github.com/davemt74-lang/software/pull/988)
+merge. Intake remains under release qualification. Discovery and the complete
+Media reader action set have no final released score yet.
+
+The durable #988 continuation checkpoint records the earlier integrated service
+and actual HTTP results: 215 and 1,439 checks respectively on each PHP 8.1/8.4
+runtime. The earlier Chromium/WebKit journeys recorded 503 checks and 32 images
+per engine. Those are historical results. The original 64 local images, capture
+manifest bytes and test logs were not recovered after the execution interruption;
+fresh local browser attempts on the prior SM1 integration had stopped at startup.
+They do not establish a browser pass for this restored candidate.
+
+The restored integration preserves 23 of the 25 recorded capture-source files.
+The two reviewed changes are the current SM1 permission helper and the fixture's
+import of that real helper. These release notes were reconstructed from the
+published source and durable PR records, rather than recovered as the original
+unpublished commit. Fresh ordinary CI must qualify service/API/native/browser
+behavior on the final exact source and supply new paired images for review.
+Current-base candidate checks, actual-main checks and the untouched official
+full Cloud ZIP remain required before a final 10/10 score.
+
 ## From a song to its artist
 
 Explore artist and View album retain the originating result, playlist or saved

@@ -13,6 +13,12 @@ artist in the exact Section 5 release; it is not inferred from the core gate.
 The complete finding-to-action path is integrated with
 [artist and album discovery](ARTIST-ALBUM-DISCOVERY.md), whose exact release
 qualification also owns the final reader actions below.
+Its focused PR must supply fresh exact-source Media gates and paired Discovery
+reader-action images. The original local Discovery captures were not recovered
+after the execution interruption; the recorded earlier results are historical.
+The full-scope score therefore remains pending the final Section 5 candidate,
+actual-main and untouched Cloud archive qualification. Neither the original
+#978 cancellation nor the narrower #980 core release completes that action set.
 The initial audit found that a private ready research result could have no usable
 Open result action, transient specialist progress was not a research archive,
 and overview research opened only two pages after searching four subject areas.

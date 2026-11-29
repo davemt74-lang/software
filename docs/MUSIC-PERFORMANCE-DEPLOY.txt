@@ -1,6 +1,6 @@
 Artist performance assistant
 
-Install the complete verified VP3 Cloud ZIP and run Database Upgrade once.
+Install the complete verified VP3 Cloud ZIP and complete the current Database Upgrade.
 The upgrade adds music_performance_snapshots_v1 for immutable report evidence,
 request bindings and explicit review acknowledgments. No new cron is needed.
 Existing Music Workspace, catalog and listening measurement upgrades are required.

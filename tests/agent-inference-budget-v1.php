@@ -49,6 +49,7 @@ function check_budget(bool $ok,string $message):void
 }
 foreach(['agent-inference-budget-v1.php','ai-settings.php'] as $file){
     $source=file_get_contents(dirname(__DIR__).'/includes/'.$file);
+    $source=str_replace('__DIR__',var_export(dirname(__DIR__).'/includes',true),$source);
     eval('namespace '.__NAMESPACE__.'; use \\Throwable; use \\RuntimeException; use \\InvalidArgumentException; use \\PDO;'
         .substr($source,strpos($source,'declare(strict_types=1);')+strlen('declare(strict_types=1);')));
 }

@@ -207,7 +207,22 @@ function agent_email_followthrough_register_v1(PDO $pdo,array $draft,array $rece
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$id,$owner,$operation,$connection['id'],$connection['authorization_key'],
         $connection['client_fingerprint'],$connection['account_email'],$draft['agent_id'],$draft['conversation_id'],$draft['id'],$marker,
         $deadline,$config['time_zone'],$config['priority'],(int)$config['prepare_if_overdue'],$now,$now]);
-    return agent_email_followthrough_for_watch_v1($pdo,$watch);
+    $saved=agent_email_followthrough_for_watch_v1($pdo,$watch);
+    if($saved!==null&&$config['prepare_if_overdue']){
+        $current=agent_email_followthrough_binding_current_v1($pdo,$owner,(int)$draft['agent_id'],(int)$draft['conversation_id'],['followthrough_id'=>$saved['id']],true,false);
+        agent_email_followthrough_specialist_admit_v1($pdo,$current['user'],$saved);
+    }
+    return $saved;
+}
+
+/** A verified manual send and deterministic reply watch do not depend on AI preparation availability. */
+function agent_email_followthrough_specialist_admit_v1(PDO $pdo,array $user,array $row): void
+{
+    try{
+        vp3_specialist_native_job_v1($pdo,$user,'gmail',true,'gmail-followthrough',$row['id'].':'.$row['source_revision'],true);
+    }catch(Vp3SpecialistUnavailableV1){
+        // The native watch remains valid; no inference assignment was admitted.
+    }
 }
 
 /** Null matching is not absence evidence: an exact, well-ordered sent anchor is mandatory. */
@@ -490,7 +505,9 @@ function agent_email_followthrough_update_v1(PDO $pdo,array $user,array $princip
                     $row['followup_sent_message_id'],$watch['thread_id'],$row['connection_id'],$row['authorization_key'],
                     $row['account_email'],$row['agent_id'],$row['conversation_id'],$watch['recipient_email']]);
         }
-        return agent_email_followthrough_for_watch_v1($pdo,$watch);
+        $saved=agent_email_followthrough_for_watch_v1($pdo,$watch);
+        if($operation==='deadline'&&$saved!==null&&!empty($saved['prepare_if_overdue']))agent_email_followthrough_specialist_admit_v1($pdo,$current['user'],$saved);
+        return $saved;
     });
     return agent_email_followthrough_public_v1($pdo,$row);
 }

@@ -5,6 +5,7 @@ require_once __DIR__.'/agent-coordination-source-registry-v1.php';
 require_once __DIR__.'/agent-coordination-rules-v1.php';
 require_once __DIR__.'/agent-profile-specialist-v1.php';
 require_once __DIR__.'/agent-product-marketing-summary-v1.php';
+require_once __DIR__.'/agent-specialist-catalog-v1.php';
 
 /** Identify the specialist that owns an existing executor. Tool admission stays with its adapter. */
 function vp3_initiative_tool_specialist_v1(string $tool): ?string
@@ -33,7 +34,12 @@ function vp3_initiative_tool_specialist_v1(string $tool): ?string
 /** Attribute a persisted assignment after its existing scope and receipt checks. */
 function vp3_initiative_goal_specialist_v1(array $goal): ?string
 {
+    if (($goal['opportunity_lane'] ?? null) === 'app_suggestions') return 'app-suggestions';
+    if (isset($goal['eyes_visit_ref'])) return 'eyes';
     $tool = $goal['tool'] ?? '';
+    if($tool==='connected-sites.scan'&&($goal['connected_site_target']['provider']??null)==='stoneward')return 'media';
+    if ($tool === 'chat.check_in' && is_string($goal['primary'] ?? null)
+        && str_starts_with($goal['primary'], 'eyes-visit:')) return 'eyes';
     if ($tool === 'reminders.read' && ($goal['office_entry'] ?? null) === true) return 'tasks';
     if ($tool === 'work.prepare_private' && is_string($goal['primary'] ?? null)
         && str_starts_with($goal['primary'],'specialist:profile:')
@@ -41,6 +47,17 @@ function vp3_initiative_goal_specialist_v1(array $goal): ?string
     if($tool==='work.prepare_private'&&is_string($goal['primary']??null)
         &&str_starts_with($goal['primary'],'specialist:marketing:')
         &&vp3_product_marketing_ref_kind_v1(substr($goal['primary'],11))!==null)return 'marketing';
+    if(in_array($tool,['work.prepare_private','chat.check_in'],true)&&is_string($goal['primary']??null)){
+        $primary=$goal['primary'];
+        if(preg_match('/\Acuriosity-finding:[a-f0-9]{32}\z/D',$primary))return 'curiosity';
+        if(preg_match('/\A(?:task|task-list):[1-9][0-9]{0,17}\z/D',$primary))return 'tasks';
+        if(preg_match('/\A(?:calendar:event|reminder):[1-9][0-9]{0,17}(?:@[0-9]{8}T[0-9]{6}Z)?\z/D',$primary))return 'planning';
+        $source=str_starts_with($primary,'specialist:')?substr($primary,11):$primary;
+        foreach(vp3_coordination_source_registry_v1() as $family=>$definition){
+            if($definition['specialist']==='casual')continue;
+            if(preg_match('~\A'.preg_quote($family,'~').':(?:'.$definition['native_ref'].')\z~D',$source))return $definition['specialist'];
+        }
+    }
     if ($tool === 'coordination.review') {
         $route = $goal['coordination_route']['specialist'] ?? null;
         if ($route === 'casual' && is_string($goal['primary'] ?? null)) {
@@ -53,11 +70,18 @@ function vp3_initiative_goal_specialist_v1(array $goal): ?string
             };
         }
         $specialist = $goal['coordination_work']['specialist'] ?? $route;
-        if ($specialist !== 'casual' && in_array($specialist, array_column(vp3_coordination_source_registry_v1(), 'specialist'), true)) {
+        if (is_string($specialist) && isset(vp3_specialist_catalog_v1()[$specialist])) {
             return $specialist;
         }
     }
     return is_string($tool) ? vp3_initiative_tool_specialist_v1($tool) : null;
+}
+
+/** These markers are authored by the existing owner-request adapters, not the model plan. */
+function vp3_initiative_specialist_background_v1(array $goal): bool
+{
+    return !isset($goal['owner_canvas_start']) && !isset($goal['followthrough'])
+        && !isset($goal['followup']) && !isset($goal['owner_continuation']);
 }
 
 /** Describe the registered report sources and ready tools supplied by the current assessment. */

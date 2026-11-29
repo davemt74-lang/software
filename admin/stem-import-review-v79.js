@@ -382,6 +382,7 @@
       .is-project-only .stem-import-review-warning{padding:12px 24px;margin:0;background:#edf3f9;color:#385871;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
       @media(max-width:820px){.stem-import-review-shell{padding:10px}.stem-import-review-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stem-import-stem-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stem-import-review header{flex-direction:column}.stem-import-review-badges{justify-content:flex-start}.stem-import-review footer{align-items:flex-start;flex-direction:column}.stem-import-review-actions{width:100%}.stem-import-review-actions button{flex:1}}
       @media(max-width:520px){.stem-import-review-main{padding:16px 14px 2px}.stem-import-review header,.stem-import-review footer{padding:16px 14px}.stem-import-review-grid,.stem-import-stem-grid{grid-template-columns:1fr}.stem-import-review label.wide,.stem-import-stem-grid .description{grid-column:auto}.stem-import-review label.full{grid-column:1}.stem-import-review-actions{flex-direction:column}}
+      @media(max-width:520px){.is-project-only .stem-import-review-section-head{flex-direction:column;align-items:stretch}.is-project-only .stem-import-review-section-head>*{min-width:0;max-width:100%}.is-project-only .stem-import-review-auto{white-space:normal;overflow-wrap:anywhere}}
     `;
     document.head.appendChild(style);
   }

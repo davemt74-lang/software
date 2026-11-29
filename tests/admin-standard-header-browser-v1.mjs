@@ -10,17 +10,18 @@ const root=path.resolve(new URL('..',import.meta.url).pathname),temp=fs.mkdtempS
 for(const dir of ['admin','includes'])fs.mkdirSync(path.join(temp,dir));
 for(const file of ['_header.php','admin-header-standard-v1.css'])fs.copyFileSync(path.join(root,'admin',file),path.join(temp,'admin',file));
 fs.writeFileSync(path.join(temp,'includes/bootstrap.php'),`<?php
-function require_login(){}function current_user(){return ['id'=>1,'display_name'=>'David Evans','email'=>'david@example.test','roles'=>['admin']];}
-function user_role_labels($u){return ['Admin'];}function flash($k){return null;}function notification_unread_count($u){return 0;}function notification_recent($u,$n){return [];}
+function require_login(){}function current_user(){return ['id'=>1,'display_name'=>'David Evans','email'=>'david@example.test','roles'=>[getenv('VP3_HEADER_NON_ADMIN')?'member':'admin']];}
+function user_role_labels($u){return array_map('ucfirst',$u['roles']);}function flash($k){return null;}function notification_unread_count($u){return 0;}function notification_recent($u,$n){return [];}
 function db(){static $p;return $p??=new PDO('sqlite::memory:');}
 function has_permission($p,$u=null){return !getenv('VP3_HEADER_RESTRICTED')||in_array($p,['admin.access','account.access'],true);}
 function permission_v105_has($p){return false;}function user_has_role($r,$u){return in_array($r,$u['roles']);}
 function user_avatar_url($u){return '';}function user_initials($u){return 'DE';}function url($p){return $p;}function e($v){return htmlspecialchars((string)$v,ENT_QUOTES);}
 function vp3_phone_workspace_available_v1($p,$u){return !getenv('VP3_HEADER_RESTRICTED');}
+require ${JSON.stringify(root+'/includes/subscription-access.php')};
 require ${JSON.stringify(root+'/includes/phone-workspace-ui-v1.php')};
 `);
-function render(canvas,restricted){
- return execFileSync(process.env.PHP_BINARY||'php',['-r',`$adminTitle=${JSON.stringify(canvas?'Music Studio':'Runtime status')};$adminCanvasMode=${canvas?'true':'false'};require ${JSON.stringify(temp+'/admin/_header.php')};`],{encoding:'utf8',env:{...process.env,VP3_HEADER_RESTRICTED:restricted?'1':''}})
+function render(canvas,restricted,nonAdmin){
+ return execFileSync(process.env.PHP_BINARY||'php',['-r',`$adminTitle=${JSON.stringify(canvas?'Music Studio':'Runtime status')};$adminCanvasMode=${canvas?'true':'false'};require ${JSON.stringify(temp+'/admin/_header.php')};`],{encoding:'utf8',env:{...process.env,VP3_HEADER_RESTRICTED:restricted?'1':'',VP3_HEADER_NON_ADMIN:nonAdmin?'1':''}})
   +(canvas?'<div class="daw-canvas-header">Project controls</div><div class="daw-studio"><section style="min-width:0;overflow:hidden">Studio workspace</section></div>':'<section><h2>Admin workspace</h2><p>Page content</p></section>')
   +'</main></div><script src="/admin/admin.js"></script></body></html>';
 }
@@ -28,7 +29,7 @@ const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://fixture');
  if(u.pathname==='/api/member-notifications.php'){res.setHeader('Content-Type','application/json');return res.end('{"ok":true,"unread":0,"items":[]}');}
  if(u.pathname.endsWith('.css')||u.pathname.endsWith('.js')){const file=path.join(root,u.pathname);res.setHeader('Content-Type',u.pathname.endsWith('.css')?'text/css':'text/javascript');return res.end(fs.readFileSync(file));}
- res.setHeader('Content-Type','text/html');res.end(render(u.searchParams.has('canvas'),u.searchParams.has('restricted')));
+ res.setHeader('Content-Type','text/html');res.end(render(u.searchParams.has('canvas'),u.searchParams.has('restricted'),u.searchParams.has('non_admin')));
 });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 try{
@@ -36,6 +37,7 @@ try{
   const page=await browser.newPage({viewport:{width,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:'+server.address().port+'/admin/review.php'+(canvas?'?canvas=1':''));
   assert.equal(await page.locator('[data-admin-standard-header]').count(),1);assert.equal(await page.locator('.admin-mobile-bar').count(),0);
+  assert.equal(await page.locator('#adminSidebar a[href="/admin/specialists.php"]').count(),1,'Internal administrators with users.manage see Specialists');
   const phone=page.locator('[data-admin-standard-header] [data-phone-workspace-toggle]');await phone.waitFor();
   const header=await page.locator('[data-admin-standard-header]').boundingBox();assert.ok(header.x>=-1&&header.x+header.width<=width+1);
   await page.locator('#adminUserMenuButton').click();const menu=page.locator('#adminUserDropdown');await menu.waitFor();
@@ -53,6 +55,10 @@ try{
  }
  const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port+'/admin/review.php?restricted=1');await page.locator('#adminUserMenuButton').click();
  assert.deepEqual(await page.locator('#adminUserDropdown a').allTextContents(),['Account settings','Admin dashboard','Sign out']);assert.equal(await page.locator('[data-phone-workspace-toggle]').count(),0);
+ assert.equal(await page.locator('#adminSidebar a[href="/admin/specialists.php"]').count(),0,'Administrators without users.manage do not see Specialists');
+ await page.goto('http://127.0.0.1:'+server.address().port+'/admin/review.php?non_admin=1');
+ assert.equal(await page.locator('#adminSidebar a[href="/admin/packages.php"]').count(),1,'The non-admin fixture retains delegated users.manage access');
+ assert.equal(await page.locator('#adminSidebar a[href="/admin/specialists.php"]').count(),0,'Delegated users.manage does not expose internal specialist controls');
  const runtime=fs.readFileSync(path.join(root,'admin/runtime-status.php'),'utf8');assert.ok(runtime.includes("require __DIR__.'/_header.php'"));assert.ok(runtime.includes("require __DIR__.'/_footer.php'"));
- console.log('ADMIN_STANDARD_HEADER_BROWSER_V1=PASS (7 cases)');
+ console.log('ADMIN_STANDARD_HEADER_BROWSER_V1=PASS (8 cases)');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true});}

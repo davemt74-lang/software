@@ -41,7 +41,7 @@ export async function startMusicDiscoveryFixture({research=true}={}){
     const visibility=permissions.match(/^function visibility_options\(\): array\s*\{[\s\S]*?^\}/m)?.[0];
     const validVisibility=permissions.match(/^function valid_visibility\(string \$visibility\): bool\s*\{[\s\S]*?^\}/m)?.[0];
     assert.ok(visibility&&validVisibility,'Canonical visibility vocabulary is required');
-    const roleHelpers=['user_roles','valid_role','user_account_types_for_user_id','user_roles_for_user','user_has_role'].map(name=>{
+    const roleHelpers=['user_roles','valid_role','permission_current_read_suffix_v1','user_account_types_for_user_id','user_roles_for_user','user_has_role'].map(name=>{
       const source=permissions.match(new RegExp('^function '+name+'\\([^]*?^\\}','m'))?.[0];
       assert.ok(source,'Canonical artwork permission helper is required: '+name);return source;
     }).join('\n');

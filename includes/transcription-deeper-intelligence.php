@@ -578,6 +578,16 @@ function transcription_app_status_v307(PDO $pdo,array $user,?array $session,?arr
 function transcription_app_analyze_v307(
     PDO $pdo,array $user,int $sessionId,string $mode,array $requestedApps,mixed $workflowInput=[],array $comparison=[]
 ): array {
+    require_once __DIR__.'/agent-specialist-native-v1.php';
+    $registry = transcription_app_registry_v307();
+    $hasAi = (bool)array_filter($requestedApps, static fn($id): bool=>is_string($id) && ($registry[$id]['execution'] ?? '') === 'ai');
+    $work = static fn()=>transcription_app_analyze_native_v307($pdo,$user,$sessionId,$mode,$requestedApps,$workflowInput,$comparison);
+    return $hasAi ? Vp3SpecialistNativeScopeV1::run($pdo,$user,'transcripts',$mode==='live',$work) : $work();
+}
+
+function transcription_app_analyze_native_v307(
+    PDO $pdo,array $user,int $sessionId,string $mode,array $requestedApps,mixed $workflowInput=[],array $comparison=[]
+): array {
     $workflow=transcription_workflow_normalize_v304($workflowInput);
     $result=transcription_app_analyze_v306($pdo,$user,$sessionId,$mode,$requestedApps,$workflow);
     $session=artist_listening_v172_session($pdo,$user,$sessionId);

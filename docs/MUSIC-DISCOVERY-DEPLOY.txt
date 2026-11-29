@@ -1,8 +1,11 @@
 ARTIST AND ALBUM DISCOVERY
 
 Install the complete verified Cloud ZIP. This section adds no tables or cron jobs.
-The existing Music Chat, catalog and Media research upgrades remain prerequisites;
-run the current Database Upgrade if those schemas have not been installed.
+The existing Music Chat, catalog and Media research upgrades remain prerequisites.
+Complete the current Database Upgrade for the entire installed package. Its
+shared Specialist Management migration processes up to 250 accounts per request;
+if more accounts remain, run it again until complete. See
+docs/SPECIALIST-MANAGEMENT-DEPLOY.txt for the SM1 migration and recovery guidance.
 
 From a current native song result, playlist or saved session in private Agent Chat,
 choose Explore artist or View album. The panel opens the verified artist and

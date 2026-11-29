@@ -197,6 +197,8 @@ function cloud_mission_schedule_prior_v1(PDO $pdo,array $user,array $m): array
 /** One owner/slot is serialized in MySQL. Advancing the slot and creating its canonical job are atomic. */
 function cloud_mission_schedule_tick_v1(PDO $pdo,array $user,?DateTimeImmutable $clock=null): array
 {
+    $specialistState=vp3_specialist_runtime_access_v1($pdo,$user,'mission',true);
+    if(!$specialistState['allowed'])return ['ok'=>true,'created'=>0,'skipped'=>0,'reason'=>$specialistState['reason']];
     $now=cloud_mission_schedule_now_v1($clock);$created=0;$skipped=0;
     $q=$pdo->prepare("SELECT mission_id FROM agent_cloud_mission_schedule_runs_v1 WHERE owner_user_id=? AND report_state IN ('pending','blocked') ORDER BY due_at LIMIT 40");$q->execute([(int)$user['id']]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)cloud_mission_schedule_sync_v1($pdo,$user,$id);
     $q=$pdo->prepare("SELECT schedule_id FROM agent_cloud_mission_schedules_v1 WHERE owner_user_id=? AND status='active' AND next_run_at<=? ORDER BY next_run_at LIMIT 5");$q->execute([(int)$user['id'],$now]);
@@ -210,7 +212,7 @@ function cloud_mission_schedule_tick_v1(PDO $pdo,array $user,?DateTimeImmutable 
             $slot=$s['next_run_at'];$config=json_decode($template['config_json'],true,16,JSON_THROW_ON_ERROR);
             $m=cloud_mission_prepare_v1($pdo,$user,['objective'=>$s['objective'],'thread_id'=>$config['thread_id']??0,'agent_id'=>(int)$s['agent_id'],'request_id'=>'scheduled:'.$id.':'.strtotime($slot)]);
             $plan=json_decode($s['config_json'],true,16,JSON_THROW_ON_ERROR);foreach($plan as $i=>&$a)$a=['task_id'=>$m['tasks'][$i]['id']]+$a;unset($a);
-            $pdo->prepare('UPDATE agent_cloud_missions_v1 SET config_json=?,revision=1,reviewed_at=?,review_until=? WHERE mission_id=? AND owner_user_id=?')->execute([json_encode(['thread_id'=>$config['thread_id']??0,'max_parallel'=>1,'assignments'=>$plan],JSON_THROW_ON_ERROR),$now,$now,$m['id'],(int)$user['id']]);
+            $pdo->prepare('UPDATE agent_cloud_missions_v1 SET config_json=?,revision=1,reviewed_at=?,review_until=? WHERE mission_id=? AND owner_user_id=?')->execute([json_encode(['thread_id'=>$config['thread_id']??0,'max_parallel'=>1,'assignments'=>$plan,'_specialist_management'=>vp3_specialist_runtime_stamp_v1($specialistState)],JSON_THROW_ON_ERROR),$now,$now,$m['id'],(int)$user['id']]);
             $pdo->prepare('INSERT INTO agent_cloud_mission_schedule_runs_v1(schedule_id,owner_user_id,due_at,mission_id,grant_hash,created_at) VALUES(?,?,?,?,?,?)')->execute([$id,(int)$user['id'],$slot,$m['id'],$s['grant_hash'],$now]);
             $canonical=cloud_mission_row_v1($pdo,$user,$m['id']);cloud_mission_schedule_authority_v1($pdo,$user,$canonical);agent_workflow_approve_v1400($pdo,$user,(int)$canonical['run_id'],'scheduler');
             $pdo->prepare("UPDATE agent_cloud_mission_schedules_v1 SET next_run_at=?,last_run_at=?,last_error='',updated_at=? WHERE schedule_id=? AND owner_user_id=?")->execute([cloud_mission_schedule_next_v1(json_decode($s['timing_json'],true),$now),$now,$now,$id,(int)$user['id']]);$pdo->commit();$created++;

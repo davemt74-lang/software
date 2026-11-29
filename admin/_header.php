@@ -76,6 +76,7 @@ $adminUserMenuLinks[]=['label'=>'Sign out','url'=>url('/logout.php'),'group'=>'s
           <?php if (has_permission('users.manage')): ?>
             <a class="<?= $adminActive === 'users' ? 'active' : '' ?>" href="<?= e(url('/admin/users.php')) ?>"><span>Users</span></a>
             <a class="<?= $adminActive === 'packages' ? 'active' : '' ?>" href="<?= e(url('/admin/packages.php')) ?>"><span>Packages</span></a>
+            <?php if(subscription_is_internal_admin($user)):?><a class="<?= $adminActive === 'specialists' ? 'active' : '' ?>" href="<?= e(url('/admin/specialists.php')) ?>"><span>Specialists</span></a><?php endif;?>
             <a class="<?= $adminActive === 'billing' ? 'active' : '' ?>" href="<?= e(url('/admin/billing.php')) ?>"><span>Billing</span></a>
             <a class="<?= $adminActive === 'phone' ? 'active' : '' ?>" href="<?= e(url('/admin/phone.php')) ?>"><span>Phone &amp; Messaging</span></a>
             <a class="<?= $adminActive === 'profile-calls' ? 'active' : '' ?>" href="<?= e(url('/admin/profile-calls.php')) ?>"><span>Profile voice &amp; video</span></a>

@@ -37,9 +37,14 @@ function vp3_initiative_brainstorm_pending_v1(PDO $pdo,array $user,array $payloa
         ORDER BY r.id DESC LIMIT 25");
     $q->execute([(int)$user['id'],(string)vp3_initiative_binding_agent_v1($binding),
         (string)$binding['conversation_id'],(string)$binding['revision']]);
+    // Enqueue appends this execution fence after the scheduler builds its work.
+    // Compare work identity here only; saved goals and their runtime authority
+    // checks retain the complete immutable fence.
+    unset($payload['_specialist_management']);
     $semantic=vp3_initiative_brainstorm_semantic_v1($payload);
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $json){
         $pending=json_decode((string)$json,true,16);
+        if(is_array($pending))unset($pending['_specialist_management']);
         if(is_array($pending)&&is_array($pending['binding']??null)
             &&vp3_initiative_brainstorm_semantic_v1($pending)===$semantic)return true;
     }

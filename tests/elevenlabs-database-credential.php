@@ -62,8 +62,9 @@ function curl_exec(object $ch):string|bool{
     }
     return $raw;
 }
-function load_source(string $source):void{
+function load_source(string $source,?string $directory=null):void{
     $source=substr($source,strpos($source,'declare(strict_types=1);')+strlen('declare(strict_types=1);'));
+    $source=str_replace('__DIR__',var_export($directory??dirname(__DIR__).'/includes',true),$source);
     eval('namespace '.__NAMESPACE__.'; use \\Throwable; use \\RuntimeException; use \\PDO;'.$source);
 }
 load_source(\file_get_contents($repo.'/includes/ai-settings.php'));
@@ -82,7 +83,7 @@ if($child){
         $token=str_repeat('a',48);$_GET['token']=$token;
         $_SESSION['stonefellow_voice_v117'][$token]=['user_id'=>7,'text'=>'Speak this fixture.','voice_id'=>'fixture-voice','model_id'=>'eleven_flash_v2_5','output_format'=>'mp3_22050_32','expires'=>time()+60];
     }
-    load_source($voiceSource);exit;
+    load_source($voiceSource,$repo.'/api');exit;
 }
 
 function request(array $scenario):array{

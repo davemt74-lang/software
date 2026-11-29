@@ -9,6 +9,7 @@
   let voiceBusy = false;
   let lastFocus = null;
   let stateLoadVersion = 0;
+  let selectedTab = 'general';
 
   const agentOrbShapes = new Set(['orbit','particle_face']);
 
@@ -60,10 +61,14 @@
       <button class="chat-settings-backdrop" type="button" data-close-chat-settings tabindex="-1" aria-label="Close Chat Settings"></button>
       <section class="chat-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="chatSettingsTitle">
         <header class="chat-settings-head">
-          <div><h2 id="chatSettingsTitle">Chat Settings</h2><p>Availability, direct messages, Agent appearance and Profile Agent chat.</p></div>
+          <div><h2 id="chatSettingsTitle">Chat Settings</h2><p>Availability, messages and your specialist agents.</p></div>
           <button class="chat-settings-close" type="button" data-close-chat-settings aria-label="Close Chat Settings">×</button>
         </header>
-        <form id="chatSettingsForm">
+        <nav class="chat-settings-tabs" role="tablist" aria-label="Chat settings sections">
+          <button id="chatSettingsGeneralTab" type="button" role="tab" data-chat-settings-tab="general" aria-selected="true" aria-controls="chatSettingsForm">General</button>
+          <button id="chatSettingsSpecialistsTab" type="button" role="tab" data-chat-settings-tab="specialists" aria-selected="false" aria-controls="chatSettingsSpecialistsPanel" tabindex="-1">Specialists</button>
+        </nav>
+        <form id="chatSettingsForm" role="tabpanel" aria-labelledby="chatSettingsGeneralTab">
           <div class="chat-settings-body">
             <section class="chat-settings-section">
               <div class="chat-settings-section-title"><strong>Availability</strong><span>Choose whether other VP3 users see you as online. Offline also turns off live-text requests from your public Profile.</span></div>
@@ -96,6 +101,9 @@
             <button class="primary" id="chatSettingsSave" type="submit">Save settings</button>
           </footer>
         </form>
+        <section id="chatSettingsSpecialistsPanel" role="tabpanel" aria-labelledby="chatSettingsSpecialistsTab" hidden>
+          <p class="chat-settings-specialists-loading" role="status">Loading specialist settings…</p>
+        </section>
       </section>`;
     document.body.appendChild(modal);
     return modal;
@@ -262,19 +270,40 @@
     }
   }
 
-  function openModal() {
+  function selectTab(tab, focus = false) {
+    selectedTab = tab === 'specialists' ? 'specialists' : 'general';
+    modal.querySelectorAll('[data-chat-settings-tab]').forEach(item => {
+      const selected = item.dataset.chatSettingsTab === selectedTab;
+      item.setAttribute('aria-selected', String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      if (selected && focus) item.focus();
+    });
+    form.hidden = selectedTab !== 'general';
+    const specialistPanel = document.getElementById('chatSettingsSpecialistsPanel');
+    specialistPanel.hidden = selectedTab !== 'specialists';
+    const specialistPlaceholder = specialistPanel.querySelector('.chat-settings-specialists-loading');
+    if (selectedTab === 'specialists' && specialistPlaceholder && !window.VP3SpecialistManagement) {
+      specialistPlaceholder.textContent = window.STONEFELLOW_SPECIALIST_MANAGEMENT
+        ? 'Specialist settings could not load. Reload this chat to try again.'
+        : 'Specialist settings are available in your own Agent chat.';
+    }
+    window.dispatchEvent(new CustomEvent('vp3:chat-settings-tab', {detail:{tab:selectedTab}}));
+  }
+
+  function openModal(tab = 'general') {
     lastFocus = document.activeElement;
     modal.hidden = false;
     modal.setAttribute('aria-hidden', 'false');
     document.body.classList.add('chat-settings-open');
+    selectTab(tab,tab === 'specialists');
     setStatus('');
     void syncState(true).then(() => {
-      form?.elements.namedItem('presence_mode')?.focus();
+      if (!modal.hidden && selectedTab === 'general') form?.elements.namedItem('presence_mode')?.focus();
     });
   }
 
   function closeModal() {
-    if (busy) return;
+    if (busy || window.VP3SpecialistManagement?.isBusy?.()) return;
     modal.hidden = true;
     modal.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('chat-settings-open');
@@ -400,7 +429,17 @@
     player.appendChild(close);
   }
 
-  button?.addEventListener('click', openModal);
+  button?.addEventListener('click', () => openModal());
+  modal.querySelector('.chat-settings-tabs')?.addEventListener('click', event => {
+    const tab = event.target.closest('[data-chat-settings-tab]');
+    if (tab) selectTab(tab.dataset.chatSettingsTab);
+  });
+  modal.querySelector('.chat-settings-tabs')?.addEventListener('keydown', event => {
+    if (!event.target.matches('[data-chat-settings-tab]') || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const tab = event.key === 'Home' ? 'general' : event.key === 'End' ? 'specialists' : selectedTab === 'general' ? 'specialists' : 'general';
+    selectTab(tab, true);
+  });
   modal.querySelectorAll('[data-close-chat-settings]').forEach(node => node.addEventListener('click', closeModal));
   form?.addEventListener('submit', saveSettings);
   document.addEventListener('change', event => {
@@ -419,5 +458,7 @@
     ensureNotificationNextToProfile();
   }).observe(topbar, { childList:true, subtree:true });
   installPlayerClose();
+  window.VP3ChatSettings = Object.freeze({open:openModal,selectTab});
+  window.dispatchEvent(new Event('vp3:chat-settings-ready'));
   void syncState(false);
 })();

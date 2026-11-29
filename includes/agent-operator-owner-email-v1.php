@@ -160,6 +160,8 @@ function vp3_operator_owner_email_prepare_v1(PDO $pdo,array $context,array $cand
                 'end_at_utc'=>gmdate('Y-m-d H:i:s',$end),'timezone'=>$live['preferences']['timezone']],
                 'agent',(int)$gates['line']['agent_id'],VP3_OPERATOR_OWNER_EMAIL_PREFIX_V1.$id);
             $eventId=(int)$event['id'];
+            require_once __DIR__.'/agent-specialist-native-v1.php';
+            vp3_specialist_native_job_v1($pdo,$live['user'],'operator',true,'operator-occurrence',$eventId.':'.$now,true);
             $pdo->prepare('UPDATE phone_agent_email_call_requests_v1 SET event_id=? WHERE id=? AND owner_user_id=?')->execute([$eventId,$id,$owner]);
             $pdo->prepare('INSERT INTO phone_operator_scheduled_assignments_v1(owner_user_id,event_id,contact_id,agent_id,number_id,conversation_id,chat_agent_id,event_revision,destination_hash,line_binding,enabled,revision,next_due_epoch)
                 VALUES(?,?,0,?,?,?,?,?,?,?,1,1,0)')->execute([$owner,$eventId,(int)$gates['line']['agent_id'],(int)$p['number_id'],

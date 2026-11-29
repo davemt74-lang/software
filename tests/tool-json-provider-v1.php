@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/includes/agent-tool-json-v1.php';
+require_once dirname(__DIR__).'/includes/agent-specialist-runtime-v1.php';
 // Actual provider builders and system-prompt function; only configuration/HTTP dependencies are fixtures.
 $source=file_get_contents(dirname(__DIR__).'/includes/ai-settings.php');
 $a=strpos($source,'function ai_system_prompt(');$b=strpos($source,'function ai_history_messages(',$a);

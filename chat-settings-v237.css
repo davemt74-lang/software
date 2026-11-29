@@ -31,12 +31,18 @@
 .chat-settings-presence-label{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
 
 .chat-settings-modal[hidden]{display:none!important}
+.chat-settings-modal [hidden]{display:none!important}
 .chat-settings-modal{position:fixed;z-index:20300;inset:0;display:grid;place-items:center;padding:18px}
 .chat-settings-backdrop{position:absolute;inset:0;border:0;background:rgba(15,23,42,.36);backdrop-filter:blur(3px);cursor:default}
 .chat-settings-dialog{position:relative;z-index:1;width:min(560px,100%);max-height:min(760px,calc(100dvh - 36px));overflow:auto;border:1px solid #d1d5db;border-radius:14px;background:#fff;box-shadow:0 28px 80px rgba(15,23,42,.22)}
 .chat-settings-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;border-bottom:1px solid #e5e7eb;background:rgba(255,255,255,.97);backdrop-filter:blur(10px)}
 .chat-settings-head h2{margin:0;color:#111827;font-size:1rem}
 .chat-settings-head p{margin:3px 0 0;color:#6b7280;font-size:.62rem;line-height:1.4}
+.chat-settings-tabs{display:flex;gap:18px;padding:0 18px;border-bottom:1px solid #e5e7eb;background:#fff}
+.chat-settings-tabs button{appearance:none;min-height:44px;padding:10px 1px;border:0;border-bottom:2px solid transparent;background:transparent;color:#6b7280;font:inherit;font-size:.76rem;cursor:pointer}
+.chat-settings-tabs button[aria-selected="true"]{color:#111827;border-bottom-color:#111827;font-weight:700}
+.chat-settings-tabs button:focus-visible{outline:2px solid #2563eb;outline-offset:-3px;border-radius:3px}
+.chat-settings-specialists-loading{padding:18px;margin:0;color:#5b6676;font-size:.8rem}
 .chat-settings-close{appearance:none;width:32px;height:32px;border:1px solid #d1d5db;border-radius:50%;background:#fff;color:#374151;cursor:pointer;font-size:1.15rem;line-height:1}
 .chat-settings-body{display:grid;gap:0}
 .chat-settings-section{display:grid;gap:12px;padding:17px 18px;border-bottom:1px solid #e5e7eb}

@@ -39,6 +39,9 @@ function vp3_operator_current_request_v1(PDO $pdo,array $row,int $now,?string $a
     $id=(int)$row['event_id'];
     $end=(int)$row['end_epoch'];
     if($now<(int)$row['start_epoch']||$now>=$end)return ['reason'=>'outside_occurrence'];
+    require_once __DIR__.'/agent-specialist-native-v1.php';
+    try { vp3_specialist_native_job_v1($pdo,['id'=>$owner],'operator',true,'operator-occurrence',$id.':'.(int)$row['start_epoch']); }
+    catch (RuntimeException $error) { return ['reason'=>'specialist_unavailable']; }
     $query=$pdo->prepare('SELECT * FROM phone_operator_scheduled_assignments_v1 WHERE owner_user_id=? AND event_id=?');
     $query->execute([$owner,$id]);
     $assignment=$query->fetch(PDO::FETCH_ASSOC);

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-tool-json-v1.php';
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/homeserver-profile-agent-v235.php';
 require_once __DIR__.'/agent-inference-budget-v1.php';
 require_once __DIR__.'/agent-initiative-errors-v1.php';
@@ -149,6 +150,15 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
         throw new InvalidArgumentException('An email writing suggestion requires its explicit owner dispatch claim.');
     }
     $guardedDispatch=$gmailFollowthrough||$phoneEmailCall||$emailPreference;
+    $runtimeControl=['surface'=>'tool_json','protocol'=>$protocol,'gmail_followthrough_draft'=>$gmailFollowthrough];
+    if(($job['_specialist_runtime']??null) instanceof Vp3SpecialistRuntimeV1)$runtimeControl['_specialist_runtime']=$job['_specialist_runtime'];
+    $runtimeControl=vp3_specialist_runtime_control_v1($pdo,$user,$runtimeControl,$job);
+    $specialistRuntime=$runtimeControl['_specialist_runtime']??null;
+    if($specialistRuntime!==null){
+        $beforeInference=vp3_specialist_runtime_before_dispatch_v1($runtimeControl,$beforeInference);
+        $job=array_replace($job,$specialistRuntime->receipt());
+    }
+    unset($job['_specialist_runtime']);
     unset($job['gmail_followthrough_draft'],$job['phone_agent_email_call_decision'],$job['email_preference_suggestion']);
     $route=vp3_initiative_inference_health_v1($pdo,$user,$agentId,$background);
     if(empty($route['ready']))throw vp3_initiative_inference_blocked_v1($route);
@@ -159,7 +169,7 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
         try{
             $run=homeserver_execution_v230_execute((int)$user['id'],'agent.infer.local',[
                 'messages'=>[
-                    ['role'=>'system','content'=>vp3_tool_json_contract_v1($protocol)],
+                    ['role'=>'system','content'=>vp3_tool_json_contract_v1($protocol).($specialistRuntime?->instructions()??'')],
                     ['role'=>'user','content'=>$prompt],
                 ],
             ],null,$transientContext);
@@ -174,6 +184,7 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
                 'compute_source'=>is_string($result['compute_source']??null)?$result['compute_source']:'homeserver_local',
                 'usage'=>is_array($result['usage']??null)?$result['usage']:[],
             ];
+            if($specialistRuntime!==null)$GLOBALS['vp3_initiative_inference_last_v1']['specialist_receipt']=$specialistRuntime->receipt();
         }catch(Throwable $e){
             $current=vp3_initiative_inference_health_v1($pdo,$user,$agentId,$background);
             if($guardedDispatch||empty($route['cloud_fallback_allowed'])||empty($current['ready'])
@@ -197,6 +208,7 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
         if(!$guardedDispatch&&$beforeInference!==null)$beforeInference();
         if($transientContext)vp3_initiative_transient_route_current_v1($pdo,$user,$agentId,'vp3_cloud',$background);
         $control=['surface'=>'tool_json','protocol'=>$protocol];$dispatchFailure=null;
+        if($specialistRuntime!==null)$control['_specialist_runtime']=$specialistRuntime;
         if($guardedDispatch){
             // Consume the persisted one-use claim after the usage reservation
             // lock, immediately before the single actual provider request.
@@ -231,7 +243,9 @@ function vp3_initiative_infer_scoped_v1(PDO $pdo,array $user,int $agentId,string
             'service_attempt_ids'=>is_array($result['service_attempt_ids']??null)?$result['service_attempt_ids']:[],
             'cloud_tokens_charged'=>max(0,(int)($result['cloud_tokens_charged']??0)),
             'usage'=>is_array($result['usage']??null)?$result['usage']:[]];
+        if($specialistRuntime!==null)$GLOBALS['vp3_initiative_inference_last_v1']['specialist_receipt']=$specialistRuntime->receipt();
     }
+    if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
     if($answer==='')throw new Vp3InitiativeModelDiagnosticV1('response_empty');
     if(strlen($answer)>65536)throw new Vp3InitiativeModelDiagnosticV1('response_too_large');
     return $answer;

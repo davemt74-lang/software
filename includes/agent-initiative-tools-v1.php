@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
+require_once __DIR__.'/agent-specialist-runtime-v1.php';
 require_once __DIR__.'/agent-tool-receipts-v1.php';
 require_once __DIR__.'/agent-tool-json-v1.php';
 require_once __DIR__.'/agent-initiative-checkin-v1.php';
@@ -258,6 +259,10 @@ function vp3_initiative_tools_catalog_v1(PDO $pdo,array $user,array $binding,arr
     foreach($catalog as $id=>$entry){
         $specialist=vp3_initiative_tool_specialist_v1($id);
         if($specialist!==null)$entry['specialist']=$specialist;
+        if($specialist!==null&&$specialist!=='ob1'){
+            $access=vp3_specialist_runtime_access_v1($pdo,$scope['user'],$specialist);
+            if(!$access['allowed']){$entry['ready']=false;$entry['reason']=$access['reason'];}
+        }
         $acceptedArtifacts=vp3_initiative_result_inputs_v1($id);
         if($acceptedArtifacts)$entry['accepts_artifacts']=$acceptedArtifacts;
         if(isset($producerTypes[$id]))$entry['produces_artifacts']=[$producerTypes[$id]];
@@ -559,7 +564,7 @@ function vp3_initiative_tools_result_current_v1(PDO $pdo,array $user,array $bind
 
 /** The outer canonical workflow owns completion and Chat delivery; tools return verifiable effects only. */
 function vp3_initiative_tool_execute_v1(PDO $pdo,array $user,array $binding,array $job,array $evidence,string $dedupe,
-    ?callable $model=null,?callable $checkLease=null,?array $researchTransport=null,array $workflow=[]): array
+    ?callable $model=null,?callable $checkLease=null,?array $researchTransport=null,array $workflow=[],?Vp3SpecialistRuntimeV1 $specialistRuntime=null): array
 {
     if(!preg_match('/\A[a-f0-9]{64}\z/D',$dedupe)||!is_string($job['tool']??null)||!is_string($job['focus']??null)
         ||trim($job['focus'])===''||mb_strlen($job['focus'])>1000||!is_string($job['primary']??null)||!isset($evidence[$job['primary']])){
@@ -606,7 +611,7 @@ function vp3_initiative_tool_execute_v1(PDO $pdo,array $user,array $binding,arra
                 if($checkLease)$checkLease();vp3_initiative_tools_current_v1($pdo,$user,$binding,$evidence);
                 if(!vp3_curiosity_gmail_catalog_v1($pdo,$user,$binding,$evidence))throw new Vp3InitiativeSourcesChangedV1();
             };
-            $prepared=vp3_curiosity_gmail_prepare_v1($pdo,$scope['user'],$binding,$goal,$model,$authorize,$researchTransport['gmail_http']??null);
+            $prepared=vp3_curiosity_gmail_prepare_v1($pdo,$scope['user'],$binding,$goal,$model,$authorize,$researchTransport['gmail_http']??null,$specialistRuntime);
             return $prepared['result']+['curiosity_gmail_draft'=>$prepared['draft']];
         }
         if($tool==='image.prepare'){

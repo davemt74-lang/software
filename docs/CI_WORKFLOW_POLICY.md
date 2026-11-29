@@ -70,6 +70,22 @@ does not publish deployment packages; Production Deploy remains the artifact
 authority. Its reviewed filename and required database/browser coverage are
 registered in the consolidation check.
 
+## Specialist management gate
+
+`specialist-management-v1.yml` is the shared gate for specialist activation,
+package slots, private Souls and execution revocation. It runs on pull requests,
+main pushes and manual dispatch because these controls span shared Chat, package,
+permission and native worker paths. PHP 8.1/8.4 checks cover policy, Soul history,
+admission, provider dispatch and accounting. An explicitly configured MySQL 8
+service verifies concurrent slot allocation, current permissions and revocation;
+real PHP HTTP and Chromium journeys cover user/admin controls and desktop/mobile
+rails. Browser screenshots are retained for review.
+
+Future specialist-management phases should extend this gate. Its reviewed
+filename and required policy, runtime, database, HTTP and browser commands are
+registered in the consolidation check. Failures remain blocking; the gate does
+not publish production deployment packages.
+
 ## Historical phases
 
 Historical YAML definitions are stored in `.github/workflow-archive/`. The test files they reference remain in `tests/`; they have not been deleted.

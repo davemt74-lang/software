@@ -24,7 +24,7 @@ function gh_native_role_function(string $name): void
     }
     throw new RuntimeException('Missing native role reader '.$name);
 }
-foreach(['user_roles','valid_role','user_account_types_for_user_id','user_roles_for_user','user_has_role','permissions_schema_ready'] as $native)gh_native_role_function($native);
+foreach(['user_roles','valid_role','permission_current_read_suffix_v1','user_account_types_for_user_id','user_roles_for_user','user_has_role','permissions_schema_ready'] as $native)gh_native_role_function($native);
 
 $historyChecks=0;$historyModels=0;
 function gh_check(bool $ok,string $label): void

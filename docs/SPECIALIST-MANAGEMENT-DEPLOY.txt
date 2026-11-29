@@ -1,0 +1,76 @@
+VP3 Cloud - Specialist Management SM1
+
+INSTALLATION
+1. Back up the current database and private application data.
+2. Extract the full Cloud archive over the existing application. Preserve the
+   site's config.php, private/ and uploads/. They are excluded from this archive.
+3. Sign in as an administrator and run Database Upgrade. The specialist migration
+   processes up to 250 existing accounts per request. If the upgrade remains
+   incomplete, run it again until all accounts are migrated. Repeated runs preserve
+   already migrated choices and never move the original account cutoff. If saved
+   policy data or rollout metadata has been lost, restore a consistent database
+   backup first; Database Upgrade cannot reconstruct those choices or the cutoff.
+4. Refresh an owner Chat session. The gear popup has General and Specialists tabs.
+   Specialist jobs queued before this upgrade without a verifiable assignment
+   will stop and require a fresh request. Saved work and completed results remain.
+
+NEW ACCOUNTS
+Tasks & Lists, Planning & Scheduling, Research, Brainstorming and Curiosity are
+selected initially. Profile and Media are included operating specialists that
+start off. Native product permissions, data connections, consent and AI allowance
+still apply. These defaults do not grant missing product access.
+
+EXISTING ACCOUNTS
+Existing specialist access and supported native off/on-request preferences are
+preserved. A legacy package with a blank specialist allowance preserves legacy
+access until an administrator configures its allowance or a specialist slot grant
+starts. Once a slot grant has started, its expiry/revocation does not restore legacy
+access. New accounts on an unconfigured package receive no extra-value slots.
+Missing saved records or managed storage after installation fail closed. Restore
+lost policy data and rollout metadata from a consistent database backup; resume
+Database Upgrade only after that restoration.
+
+PACKAGE AND ADMIN CONTROLS
+Admin > Packages has a finite Extra specialist slots field plus an eligible
+specialist list. A value of 5 permits five selected extra slot groups while the
+subscription is valid. Coding and App Suggestions share one group. Zero adds no
+package slots; active finite add-on grants can still add slots. Slots count
+selections; compute continues through the existing AI allowance
+and usage ledger. Changing names, switching selections or disabling a specialist
+does not reset usage or extend billing periods.
+
+Admin > Specialists can disable a specialist globally or for one account.
+Account-level Allow cannot override a platform denial, package eligibility or
+native permissions. Lower allowances retain saved choices and pause surplus
+selections using a consistent specialist order. Existing grants compose with packages.
+No new price, provider rate or commission percentage is installed. Configure the
+commercial package price and AI allowance using the existing billing controls.
+
+USER SETTINGS AND PRIVATE SOULS
+Only effectively active specialists appear in the chat rail and mobile drawer.
+Selected idle or waiting specialists remain visible. Users may give each specialist
+a display name and edit its private Soul, including while it is off. Souls are
+versioned privately per owner and stable specialist identity. Save, reset and
+restore append history. Main Agent and existing Email Soul history are preserved.
+Nicknames are display preferences; this release does not add a natural-language
+nickname command parser.
+
+RUNTIME
+Disabling a specialist blocks its new work and fences queued work against the
+activation, administrator and package-policy generation that admitted it. Re-enable
+does not replay work admitted before a disable. Native job leases, source scopes,
+approvals, HomeServer routing and compute accounting remain mandatory. Work already
+sent to an external provider may finish and incur its legitimate usage; result
+handling rechecks the current policy before specialist publication.
+
+Manual product tools and delivery of previously saved reminders retain their
+original authorization. For example, a manually invoked Canvas app image primitive
+is not an autonomous Image specialist request. Private owner Souls are not supplied
+to public Profile visitors or phone/participant sessions.
+
+RELEASE EVIDENCE
+VP3_RELEASE.json identifies the exact source commit. Qualification results and the
+entry-point coverage record are kept in docs/specialist-management/ in the source
+repository. Automated tests use disposable databases and controlled provider
+transports; they do not send customer mail, place calls or charge live AI providers.
+The archive is a deployment deliverable. Its creation does not deploy the live site.
