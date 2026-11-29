@@ -1,0 +1,19 @@
+.profile-reply-notifications{padding-top:14px;margin-top:14px;border-top:1px solid var(--profile-line,#ddd);font-size:12px;line-height:1.5}
+.profile-reply-notifications[hidden],.profile-reply-notifications-prompt[hidden],.profile-reply-notifications [hidden]{display:none}
+.profile-reply-notifications h3{margin:0 0 8px;font-size:14px}
+.profile-reply-notifications-summary{font-weight:650;color:var(--profile-text,#171513)!important}
+.profile-reply-notifications-email{display:grid;gap:7px;margin:12px 0}
+.profile-reply-notifications-email label{font-weight:650}
+.profile-reply-notifications-email input{box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:9px 10px;border:1px solid var(--profile-line,#ddd);border-radius:8px;background:#fff;color:var(--profile-text,#171513);font-family:inherit;font-size:16px;line-height:1.4}
+.profile-reply-notifications-email p{margin:0}
+.profile-reply-notifications .profile-agent-panel-action{font-size:12px;min-height:44px;white-space:normal}
+.profile-reply-notifications .profile-agent-panel-action:disabled{opacity:.6;cursor:default}
+.profile-reply-notifications-preference{margin:8px 0!important}
+.profile-reply-notifications-preference a{color:inherit;text-underline-offset:2px}
+.profile-reply-notifications-notice{margin:10px 0 0!important}
+.profile-reply-notifications-notice:empty{display:none}
+.profile-reply-notifications-prompt{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-top:1px solid var(--profile-line,#ddd);background:var(--profile-soft,#f6f5f2);font-size:12px;line-height:1.4}
+.profile-reply-notifications-prompt>span{min-width:0}
+.profile-reply-notifications-prompt button{flex-shrink:0;max-width:64%;min-height:44px;padding:7px 9px;border:1px solid var(--profile-line,#ddd);border-radius:8px;background:#fff;color:var(--profile-text,#171513);font:inherit;font-weight:650;cursor:pointer}
+.profile-reply-return-notice{margin:0;padding:9px 12px;border-top:1px solid var(--profile-line,#ddd);font-size:12px;line-height:1.4;background:var(--profile-soft,#f6f5f2);overflow-wrap:anywhere}
+.profile-agent-message[data-profile-return-reply]{outline:2px solid #6c7662;outline-offset:2px}

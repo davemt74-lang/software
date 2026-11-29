@@ -111,6 +111,35 @@ const freshSend=h.calls.find(row=>row.payload.action==='conversation_action')?.p
 check(h.state.writes===1&&freshSend?.turn_id===102&&freshSend.revision===2&&freshSend.message==='A fresh reply to the current visitor'&&!freshSend.prepare_request_id,'fresh manual reply binds to the current turn without reusing the stale generated draft');
 h.controller.dispose();
 
+// Specialist policy is a private assistance decision, not loss of owner reply access.
+h=harness();h.state.views.get(1).assistance={can_prepare:false,reason:'specialist_user_disabled'};await flush();
+h.fill('Owner-written answer while assistance is off');let opened='';
+h.window.VP3SpecialistManagement={open(id){opened=id;return true;},refresh(){return Promise.resolve(true);}};
+h.button('Open Profile specialist settings').click();await flush();
+check(opened==='profile'&&h.state.prepares===0&&h.state.writes===0,'availability shortcut opens the existing exact specialist without enabling or sending');
+check(h.host.textContent.includes('Turn on the private Profile specialist')&&h.button('Prepare private draft').disabled&&!h.button('Send reply to visitor').disabled,'private specialist denial has clear copy while manual reply remains available');
+h.submit();await flush();check(h.state.writes===1&&!h.calls.find(row=>row.payload.action==='conversation_action').payload.prepare_request_id,'manual owner reply does not borrow unavailable specialist authority');h.controller.dispose();
+
+// Once a saved attempt is explicitly denied, even an old detached retry control
+// cannot resume it; availability restoration requires a new owner request.
+h=harness();await flush();let loseDenied=true;
+h.state.override=(payload,normal)=>{
+  const result=normal(payload);
+  if(payload.action==='draft_prepare'){
+    Object.assign(result.draft,{state:'failed',text:'',current:false,reason:'specialist_superseded_assignment',can_resume:false,can_regenerate:false});
+    if(loseDenied){loseDenied=false;throw new Error('Lost policy denial response');}
+  }
+  return result;
+};
+h.button('Prepare private draft').click();await flush();const oldRetry=h.button('Retry saved preparation');oldRetry.click();await flush();
+const deniedPreparation=h.calls.filter(row=>row.payload.action==='draft_prepare').at(-1).payload;
+check(h.host.textContent.includes('It will not resume automatically.')&&!h.button('Retry saved preparation'),'recovered policy denial becomes terminal rather than queued or uncertain');
+const beforeOldRetry=h.calls.length;oldRetry.click();await flush();check(h.calls.length===beforeOldRetry,'stale detached retry control cannot re-arm a denied specialist request');
+h.state.override=null;h.state.drafts.get(1).can_regenerate=true;await h.controller.refresh();await flush();
+check(h.calls.filter(row=>row.payload.action==='draft_prepare').length===2&&h.host.textContent.includes('available now'),'fresh permitted source exposes a new action without automatically resuming old preparation');
+h.button('Prepare a new draft').click();await flush();const replacement=h.calls.filter(row=>row.payload.action==='draft_prepare').at(-1).payload;
+check(replacement.prepare_request_id!==deniedPreparation.prepare_request_id&&replacement.supersedes_request_id===deniedPreparation.prepare_request_id,'new preparation explicitly supersedes the old denied request with a fresh identity');h.controller.dispose();
+
 // Response loss after a real mutation preserves the immutable operation through reopen.
 h=harness();await flush();let droppedReply=true;
 h.state.override=(payload,normal)=>{const result=normal(payload);if(payload.action==='conversation_action'&&droppedReply){droppedReply=false;throw new Error('Lost committed reply');}return result;};
@@ -119,7 +148,7 @@ check(h.button('Send reply to visitor').disabled&&h.button('Retry previous actio
 h.controller.dispose();h.mount();await flush();h.button('Retry previous action').click();await flush();
 const sends=h.calls.filter(row=>row.payload.action==='conversation_action');
 check(sends.length===2&&JSON.stringify(sends[0].payload)===JSON.stringify(sends[1].payload),'retry preserves original text, turn, revision and request ID');
-check(h.state.writes===1&&h.host.textContent.includes('Your reply was sent'),'one receipt resolves the uncertain operation');
+check(h.state.writes===1&&h.host.textContent.includes('Your reply was saved'),'one receipt resolves the uncertain operation');
 h.controller.dispose();
 
 // A POST disposed during flight must wake the newly mounted controls when it settles.

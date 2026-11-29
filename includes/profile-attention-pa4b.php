@@ -95,15 +95,44 @@ function vp3_profile_attention_capture_source_pa4b(PDO $pdo,int $owner,array $se
     $sha='';if($mid>0){$q=$pdo->prepare("SELECT message,sender_user_id FROM profile_agent_messages WHERE id=? AND conversation_id=? AND sender_type='visitor'");$q->execute([$mid,$cid]);$message=$q->fetch(PDO::FETCH_ASSOC);if(!$message||(int)($message['sender_user_id']??0)!==$visitorId)return null;$sha=hash('sha256',(string)$message['message']);}
     $q=$pdo->prepare('SELECT username FROM user_profiles WHERE user_id=?');$q->execute([$owner]);$username=$q->fetchColumn();if(!is_string($username)||$username==='')return null;
     $revision='';if($visitorId>0){$q=$pdo->prepare('SELECT password_hash,is_active FROM users WHERE id=?');$q->execute([$visitorId]);$member=$q->fetch(PDO::FETCH_ASSOC);if(!$member||empty($member['is_active']))return null;$revision=hash('sha256',$visitorId.'|'.(string)$member['password_hash']);}
-    return ['contract'=>'vp3.profile-event-authority.v1','owner_user_id'=>$owner,'profile_agent_id'=>$agentId,'profile_session_id'=>(int)$session['id'],'visitor_user_id'=>$visitorId,'credential_hash'=>$authority['credential_hash'],'session_hash'=>hash('sha256',(string)$session['session_key']),'profile_username'=>$username,'visitor_auth_revision'=>$revision,'public_conversation_id'=>$cid,'accepted_message_id'=>$mid,'accepted_message_sha256'=>$sha];
+    $proof=['contract'=>'vp3.profile-event-authority.v1','owner_user_id'=>$owner,'profile_agent_id'=>$agentId,'profile_session_id'=>(int)$session['id'],'visitor_user_id'=>$visitorId,'credential_hash'=>$authority['credential_hash'],'session_hash'=>hash('sha256',(string)$session['session_key']),'profile_username'=>$username,'visitor_auth_revision'=>$revision,'public_conversation_id'=>$cid,'accepted_message_id'=>$mid,'accepted_message_sha256'=>$sha];
+    if($cid>0&&function_exists('vp3_profile_visitor_replies_capture_authority_v1')){
+        $admission=vp3_profile_visitor_replies_capture_authority_v1($pdo,['owner_user_id'=>$owner,'conversation_authority'=>$authority],$cid);
+        if($admission!==null)$proof['visitor_return']=$admission;
+    }
+    return $proof;
 }
-function vp3_profile_attention_native_source_pa4b(PDO $pdo,array $proof,array $event,?array $profile,?array $session,?array $binding,int $cid): bool
+function vp3_profile_attention_native_source_pa4b(PDO $pdo,array $proof,array $event,?array $profile,?array $session,?array $binding,int $cid,?int $admittedAtMs=null,int $precisionMs=1): bool
 {
     if(($proof['contract']??null)!=='vp3.profile-event-authority.v1'||strlen(json_encode($proof,JSON_THROW_ON_ERROR))>4096)return false;
     foreach(['owner_user_id','profile_agent_id','profile_session_id','visitor_user_id'] as $key)if(!is_int($proof[$key]??null)||$proof[$key]!== (int)($event[$key]??0))return false;
     foreach(['credential_hash','session_hash'] as $key)if(!is_string($proof[$key]??null)||!preg_match('/^[a-f0-9]{64}$/D',$proof[$key]))return false;
     if(!$profile||!$session||($proof['profile_username']??null)!==$profile['username']||!hash_equals($proof['session_hash'],hash('sha256',(string)$session['session_key']))||($proof['public_conversation_id']??null)!==$cid)return false;
-    if($cid>0&&(!$binding||($binding['transport']??null)!=='native'||!hash_equals($proof['credential_hash'],(string)$binding['credential_hash'])))return false;
+    if($cid>0){
+        if(!$binding||($binding['transport']??null)!=='native')return false;
+        if(!hash_equals($proof['credential_hash'],(string)$binding['credential_hash'])){
+            // Historical owner evidence proves the browser at admission. A
+            // later grant expiry does not rewrite the saved statement, and
+            // this proof never authorizes a new public read or media request.
+            if(!function_exists('vp3_profile_visitor_replies_saved_authority_v1')||!is_string($proof['visitor_auth_revision']??null))return false;
+            $authority=['contract'=>'vp3.profile-conversation-authority.v1','transport'=>'native','owner_user_id'=>$proof['owner_user_id'],'visitor_user_id'=>$proof['visitor_user_id'],'credential_hash'=>$proof['credential_hash']];
+            $q=$pdo->prepare('SELECT * FROM profile_agent_conversations WHERE id=? AND owner_user_id=?');$q->execute([$cid,$proof['owner_user_id']]);$conversation=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$conversation||(int)$conversation['profile_agent_id']!==$proof['profile_agent_id']||(int)$conversation['profile_session_id']!==$proof['profile_session_id']||(int)($conversation['visitor_user_id']??0)!==$proof['visitor_user_id'])return false;
+            $eventAt=vp3_profile_event_clock_millis_v1($event['recorded_at_utc_ms']??null);$eventPrecision=1;
+            if($eventAt===null){$eventAt=vp3_profile_attention_timestamp_pa4b($event['created_at']??null);$eventPrecision=1000;}
+            $grantId=null;$saved=$proof['visitor_return']??null;
+            if($saved!==null){
+                if(!is_array($saved)||($saved['contract']??null)!=='vp3.profile-visitor-return-admission.v1'||!is_string($saved['grant_id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$saved['grant_id'])||!is_int($saved['admitted_at_ms']??null)||$saved['admitted_at_ms']<1||($saved['visitor_auth_revision']??null)!==$proof['visitor_auth_revision'])return false;
+                // The message event is recorded before the turn in the same
+                // admission transaction. Its accepted-turn fallback therefore
+                // uses the trusted turn clock, not that earlier event clock.
+                $boundAt=$admittedAtMs??$eventAt;$boundPrecision=$admittedAtMs===null?$eventPrecision:$precisionMs;
+                if($boundAt===null||$saved['admitted_at_ms']>$boundAt+$boundPrecision-1||($admittedAtMs!==null&&$saved['admitted_at_ms']<$boundAt))return false;
+                $admittedAtMs=$saved['admitted_at_ms'];$precisionMs=1;$grantId=$saved['grant_id'];
+            }elseif($admittedAtMs===null){$admittedAtMs=$eventAt;$precisionMs=$eventPrecision;}
+            if($admittedAtMs===null||!vp3_profile_visitor_replies_saved_authority_v1($pdo,$conversation,$authority,$admittedAtMs,$proof['visitor_auth_revision'],$precisionMs,$grantId))return false;
+        }
+    }
     $visitor=$proof['visitor_user_id'];$revision='';if($visitor>0){$q=$pdo->prepare('SELECT password_hash,is_active FROM users WHERE id=?');$q->execute([$visitor]);$member=$q->fetch(PDO::FETCH_ASSOC);if(!$member||empty($member['is_active']))return false;$revision=hash('sha256',$visitor.'|'.(string)$member['password_hash']);}
     if(!is_string($proof['visitor_auth_revision']??null)||!hash_equals($revision,$proof['visitor_auth_revision']))return false;
     if(!is_int($proof['accepted_message_id']??null)||$proof['accepted_message_id']<0||!is_string($proof['accepted_message_sha256']??null))return false;
@@ -119,12 +148,13 @@ function vp3_profile_attention_accepted_source_pa4b(PDO $pdo,array $event,?array
     $filter=$exact?' AND visitor_message_id=?':($mid>0?' AND visitor_message_id<?':'');
     $q=$pdo->prepare('SELECT * FROM profile_agent_handoff_turns_pa3 WHERE owner_user_id=? AND conversation_id=?'.$filter.' ORDER BY visitor_message_id DESC LIMIT 1');$params=[(int)$event['owner_user_id'],$cid];if($filter!=='')$params[]=$mid;$q->execute($params);$turn=$q->fetch(PDO::FETCH_ASSOC);if(!$turn)return null;
     foreach(['owner_user_id','profile_agent_id','profile_session_id','visitor_user_id'] as $field)if((int)$turn[$field]!== (int)($event[$field]??0))return false;
-    if(!$profile||!$agent||!$session||!$binding||$turn['transport']!=='native'||!hash_equals((string)$turn['credential_hash'],(string)($binding['credential_hash']??'')))return false;
+    if(!$profile||!$agent||!$session||!$binding||$turn['transport']!=='native')return false;
     $snapshot=vp3_profile_attention_json_pa4b($turn['accepted_json']??null,4096);if(($snapshot['contract']??null)!=='vp3.profile-accepted-turn.pa3')return false;
     if(!function_exists('vp3_profile_agent_accepted_fingerprint_pa3'))require_once __DIR__.'/profile-agent-accepted-turn-pa3.php';
     foreach(['profile_fingerprint'=>[$profile,['user_id','username','display_name','bio','profile_agent_instructions','profile_agent_greeting']],'agent_fingerprint'=>[$agent,['id','owner_user_id','display_name','is_active']],'session_fingerprint'=>[$session,['id','owner_user_id','session_key']]] as $field=>[$row,$keys])if(!is_string($snapshot[$field]??null)||!hash_equals($snapshot[$field],vp3_profile_agent_accepted_fingerprint_pa3($row,$keys)))return false;
     $proof=['contract'=>'vp3.profile-event-authority.v1','owner_user_id'=>(int)$turn['owner_user_id'],'profile_agent_id'=>(int)$turn['profile_agent_id'],'profile_session_id'=>(int)$turn['profile_session_id'],'visitor_user_id'=>(int)$turn['visitor_user_id'],'credential_hash'=>$turn['credential_hash'],'session_hash'=>hash('sha256',(string)$session['session_key']),'profile_username'=>$profile['username'],'visitor_auth_revision'=>$snapshot['visitor_auth_revision']??null,'public_conversation_id'=>$cid,'accepted_message_id'=>(int)$turn['visitor_message_id'],'accepted_message_sha256'=>$snapshot['message_sha256']??null];
-    return vp3_profile_attention_native_source_pa4b($pdo,$proof,$event,$profile,$session,$binding,$cid);
+    if(array_key_exists('visitor_return',$snapshot))$proof['visitor_return']=$snapshot['visitor_return'];
+    return vp3_profile_attention_native_source_pa4b($pdo,$proof,$event,$profile,$session,$binding,$cid,vp3_profile_attention_timestamp_pa4b($turn['created_at']??null),1000);
 }
 /** Immutable event/message evidence is distinct from current display consent. */
 function vp3_profile_event_source_pa4b(PDO $pdo,array $user,int $eventId,array $context=[],bool $lock=false): array
@@ -235,6 +265,10 @@ function vp3_profile_attention_message_sent_pa4b(PDO $pdo,array $conversation,in
     $q=$pdo->prepare('SELECT * FROM profile_visit_sessions WHERE id=? AND owner_user_id=?');$q->execute([(int)$conversation['profile_session_id'],$owner]);$session=$q->fetch(PDO::FETCH_ASSOC);if(!$session)vp3_profile_attention_error_pa4b('PROFILE_ATTENTION_UNAVAILABLE',403);$session['visitor_user_id']=$conversation['visitor_user_id'];
     $metadata=['conversation_id'=>(int)$conversation['id'],'message_id'=>$messageId,'sender_type'=>$message['sender_type'],'sender_user_id'=>$message['sender_user_id']===null?null:(int)$message['sender_user_id']];
     $q=$pdo->prepare("SELECT metadata_json FROM profile_events WHERE owner_user_id=? AND profile_session_id=? AND event_type='message_received' ORDER BY id DESC LIMIT 100");$q->execute([$owner,(int)$conversation['profile_session_id']]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){$prior=vp3_profile_attention_json_pa4b($raw);if(($prior['conversation_id']??null)===(int)$conversation['id']&&is_array($prior['source_authority']??null)){$metadata['source_authority']=$prior['source_authority'];break;}}
+    if($message['sender_type']==='owner'){
+        require_once __DIR__.'/profile-visitor-replies-v1.php';
+        vp3_profile_visitor_replies_record_owner_v1($pdo,$owner,(int)$conversation['id'],$messageId);
+    }
     return profile_event_create($pdo,$owner,$session,'message_sent',10,(int)$conversation['profile_agent_id'],$metadata,hash('sha256','profile-message-sent|'.$owner.'|'.$messageId));
 }
 

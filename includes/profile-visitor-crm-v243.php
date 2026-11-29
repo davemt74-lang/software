@@ -329,8 +329,12 @@ function profile_visitor_contact_list_v243(PDO $pdo, int $ownerUserId, int $limi
         $row['stage'] = $row['conversation_count'] > 0
             ? (!empty($row['signed_in']) ? 'member_engaged' : 'guest_engaged')
             : ($row['visit_count'] > 1 ? 'returning_visitor' : 'new_visitor');
-        unset($row['id'], $row['session_key'], $row['visitor_user_id'], $row['view_count']);
+        unset($row['id'], $row['session_key'], $row['view_count']);
     }
+    unset($row);
+    require_once __DIR__.'/profile-visitor-replies-v1.php';
+    $rows=vp3_profile_visitor_replies_crm_visitors_v1($pdo,$ownerUserId,$rows);
+    foreach($rows as &$row)unset($row['visitor_user_id']);
     unset($row);
     return $rows;
 }

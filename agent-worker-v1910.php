@@ -83,6 +83,16 @@ function agent_worker_profile_attention_maintenance_v1910(PDO $pdo,int $limit): 
     return $result;
 }
 
+function agent_worker_profile_reply_maintenance_v1(PDO $pdo,int $limit): array
+{
+    require_once __DIR__.'/includes/profile-visitor-replies-v1.php';
+    try{return vp3_profile_visitor_replies_maintenance_v1($pdo,max(1,min(20,$limit)));}
+    catch(Throwable $error){
+        agent_runtime_v125_trace('worker.profile_replies.failed',['error_class'=>get_class($error)]);
+        return ['failed'=>1,'reason'=>'profile_reply_delivery_unavailable'];
+    }
+}
+
 function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLimit): array
 {
     if($executor==='profile'){
@@ -90,7 +100,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         require_once __DIR__.'/includes/profile-calls-pa3c.php';
         try{$calls=vp3_profile_call_runner_pa3c($pdo,$ownerLimit);}
         catch(Throwable $e){$calls=['failed'=>1,'reason'=>'call_recovery_unavailable'];agent_runtime_v125_trace('worker.profile_calls.failed',['error_class'=>get_class($e)]);}
-        return vp3_profile_handoff_runner_pa3($pdo,$ownerLimit)+['calls'=>$calls,'speech'=>agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit),'attention'=>agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit),'completed_at'=>gmdate('c')];
+        return vp3_profile_handoff_runner_pa3($pdo,$ownerLimit)+['calls'=>$calls,'speech'=>agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit),'attention'=>agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit),'reply_notifications'=>agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit),'completed_at'=>gmdate('c')];
     }
     $counts=['owners'=>0,'cloud_completed'=>0,'homeserver_completed'=>0,'no_work'=>0,'failed'=>0];
     if($executor==='all'||$executor==='cloud'){
@@ -104,6 +114,7 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         }
         $counts['profile_speech']=agent_worker_profile_speech_maintenance_v1910($pdo,$ownerLimit);
         $counts['profile_attention']=agent_worker_profile_attention_maintenance_v1910($pdo,$ownerLimit);
+        $counts['profile_reply_notifications']=agent_worker_profile_reply_maintenance_v1($pdo,$ownerLimit);
         require_once __DIR__.'/includes/agent-initiative-followups-v1.php';
         $counts['scheduled_followups']=vp3_initiative_followup_worker_maintenance_v1($pdo,$ownerLimit);
         try{

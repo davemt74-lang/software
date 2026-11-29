@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/profile-event-clock-v1.php';
 require_once __DIR__.'/profile-agent-responses-v1.php';
+require_once __DIR__.'/profile-visitor-replies-v1.php';
 const VP3_PROFILE_EVENT_CREATE_CLOCK_CONTRACT_V1 = 'vp3.profile-event-clock.v1';
 
 const STONEFELLOW_PROFILE_AGENT_BUILD = 'profile-agent-attention-20260903';
@@ -594,6 +595,7 @@ function profile_agent_message_received_v1341(PDO $pdo,array $profile,array $age
 {
     $owner=(int)$profile['user_id'];$cid=(int)$conversation['id'];
     if($messageId<1||(int)$conversation['owner_user_id']!==$owner||(int)$conversation['profile_session_id']!==(int)$session['id'])throw new DomainException('Profile message ownership mismatch.');
+    vp3_profile_visitor_replies_record_visitor_v1($pdo,$owner,$cid,$messageId);
     $event=profile_event_create($pdo,$owner,$session,'message_received',80,(int)$agent['id'],['conversation_id'=>$cid,'message_id'=>$messageId],hash('sha256','profile-message|'.$owner.'|'.$messageId));
     if(!$event)return;
     profile_attention_from_event($pdo,$event,$session,$agent,$cid,'Visitor said: “'.mb_strimwidth(trim($message),0,420,'…').'”');

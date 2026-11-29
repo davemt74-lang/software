@@ -158,7 +158,7 @@ try{
   await page.evaluate(()=>window.STONEFELLOW_PROFILE_ACTIVITY.open({tab:'conversations',conversationId:fixtureSeed.primary}));
   await panel().getByRole('button',{name:'Retry previous action',exact:true}).waitFor();
   await panel().getByRole('button',{name:'Retry previous action',exact:true}).click();
-  await panel().getByText('Your reply was sent to this visitor.',{exact:true}).waitFor();
+  await panel().getByText('Your reply was saved. Notification and viewing status appear with the reply.',{exact:true}).waitFor();
   const replies=requests.filter(row=>row.payload.action==='conversation_action'&&row.payload.operation==='reply');
   check(replies.length===2&&JSON.stringify(replies[0].payload)===JSON.stringify(replies[1].payload),'reopened reply recovery uses the same turn/revision/message/request ID');
   check((await stored()).profile_agent_messages.filter(row=>row.sender_type==='owner'&&Number(row.conversation_id)===server.seed.primary).length===1,'canonical response-loss retry leaves one public owner reply');

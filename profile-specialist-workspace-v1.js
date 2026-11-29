@@ -75,6 +75,12 @@
     owner_answers_after_target:['count','Owner answers after target'],owner_answers_target_off:['count','Owner answers with target off'],owner_answers_target_unknown:['count','Answers with unknown target evidence']};
   const targetCurrentCatalog={waiting_with_target:'Waiting questions with a target',overdue_now:'Overdue questions now',waiting_target_off:'Waiting questions with target off',
     waiting_target_unknown:'Waiting questions with unknown target',reminders_scheduled:'Scheduled question reminders',reminders_due:'Question reminders due now'};
+  const replyMetricCatalog={
+    reply_messages_saved:['count','Tracked owner replies saved'],reply_notifications_queued:['count','Reply notifications queued'],
+    reply_notifications_sent:['count','Reply notifications sent'],reply_notifications_failed:['count','Reply notification failures'],
+    reply_messages_viewed:['count','Owner replies viewed'],reply_messages_unviewed_at_period_end:['count','Replies without viewed confirmation at period end'],
+    median_reply_view_seconds:['seconds','Median saved-to-viewed delay'],resumed_conversations:['count','Conversations with a visitor reply']
+  };
   const voiceTerminalStates={completed:'Completed',busy:'Busy',no_answer:'No answer',failed:'Failed',canceled:'Canceled',expired:'Expired'};
   const analyticsCoverage=new Set(['ready','limited','unavailable','unconfigured']);
   const analyticsPointCoverage=new Set(['complete','partial','unavailable']);
@@ -405,6 +411,7 @@
     if(!additionalPeriod(value.response_targets,'vp3.profile-response-target-analytics.v1','verified_owner_reply_cycles','owner_response_targets',targetMetricCatalog))return null;
     if(value.response_targets&&['current','previous'].some(side=>value.response_targets[side].answered_cycles!==null&&!nonnegative(value.response_targets[side].answered_cycles)))return null;
     if(!targetBacklogModel(backlog.owner_response_targets,value.observed_at_utc_ms))return null;
+    if(!replyAnalyticsModel(value.reply_delivery_activity,backlog.reply_delivery,window,value.observed_at_utc_ms))return null;
     return value;
   }
   function additionalPeriod(value,expectedContract,recordScope,group,catalog) {
@@ -433,6 +440,40 @@
       ||row.due_at_ms>observed||typeof row.overdue_seconds!=='number'||!Number.isFinite(row.overdue_seconds)||Math.abs(row.overdue_seconds-(observed-row.due_at_ms)/1000)>.000001)return false;ids.add(row.request_id);}
     return value.coverage!=='unavailable'||!value.overdue.length;
   }
+  function replyAnalyticsModel(activity,backlog,window,observed) {
+    if(activity===undefined&&backlog===undefined)return true;
+    if(!additionalPeriod(activity,'vp3.profile-reply-analytics.v1','recorded_owner_reply_evidence','reply_delivery',replyMetricCatalog)
+      ||!activity||activity.clock!=='server_receipt_utc'||backlog?.contract!=='vp3.profile-reply-analytics.v1'
+      ||!analyticsPointCoverage.has(backlog.coverage)||!Object.hasOwn(analyticsReasons,backlog.reason)
+      ||!Array.isArray(backlog.oldest_unviewed)||backlog.oldest_unviewed.length>10||!Array.isArray(backlog.failed)||backlog.failed.length>10
+      ||!['source_truncated','unviewed_truncated','failed_truncated'].every(key=>typeof backlog[key]==='boolean'))return false;
+    for(const side of ['current','previous']){
+      const part=activity[side],range=side==='current'?window:window.previous,ids=new Set();
+      if(!(part.view_sample_size===null||nonnegative(part.view_sample_size))||!Array.isArray(part.resumed)||part.resumed.length>10||typeof part.resumed_truncated!=='boolean')return false;
+      if(part.coverage==='unavailable'&&(part.view_sample_size!==null||part.resumed.length||part.resumed_truncated))return false;
+      if(part.coverage!=='unavailable'&&!nonnegative(part.view_sample_size))return false;
+      for(const row of part.resumed){
+        if(!positive(row?.message_id)||!positive(row.conversation_id)||ids.has(row.conversation_id)||!positive(row.visitor_reply_message_id)
+          ||row.visitor_reply_message_id<=row.message_id||!positive(row.replied_at_ms)||row.replied_at_ms<range.from_utc_ms||row.replied_at_ms>=range.to_utc_ms||row.replied_at_ms>observed)return false;
+        ids.add(row.conversation_id);
+      }
+    }
+    for(const key of ['unviewed','failed']){
+      const count=backlog[key+'_count'],subset=backlog['observed_'+key+'_count'],rows=key==='unviewed'?backlog.oldest_unviewed:backlog.failed,ids=new Set();
+      if(backlog.coverage==='complete'&&(!nonnegative(count)||subset!==null)||backlog.coverage==='partial'&&(count!==null||!nonnegative(subset))
+        ||backlog.coverage==='unavailable'&&(count!==null||subset!==null||rows.length))return false;
+      for(const row of rows){
+        const evidence=replyEvidenceModel(row);
+        if(!evidence?.available||ids.has(evidence.message_id)||['saved_at_ms','queued_at_ms','sent_at_ms','failed_at_ms','viewed_at_ms','replied_at_ms'].some(key=>evidence[key]!==null&&evidence[key]>observed)
+          ||key==='unviewed'&&evidence.viewed_at_ms!==null||key==='failed'&&evidence.notification_status!=='failed')return false;
+        ids.add(evidence.message_id);
+      }
+    }
+    return backlog.coverage==='unavailable'?backlog.unknown_count===null:nonnegative(backlog.unknown_count);
+  }
+  function replyEvidenceModel(value) {
+    return window.VP3ProfileOwnerReplyStatusV1?.normalize(value,value?.conversation_id,value?.message_id)||null;
+  }
   function analyticsLedgerAmount(value,currency,withSign=false) {
     if(typeof value!=='string'||!/^-?(?:0|[1-9][0-9]*)$/.test(value))return 'Unavailable';
     const negative=value.startsWith('-'),digits=negative?value.slice(1):value;
@@ -460,7 +501,8 @@
     const callView=value.callView==='history'?'history':'current';
     const analyticsView=value.analyticsView==='traffic'?'traffic':'periods';
     const analyticsPeriodRef=analyticsRef(value.analyticsRef)?.ref||'';
-    return {tab,publicConversationId,callId,callView,analyticsView,analyticsRef:analyticsPeriodRef};
+    const replyMessageId=tab==='conversations'&&publicConversationId&&positive(value.replyMessageId)&&value.replyMessageId<Number.MAX_SAFE_INTEGER?value.replyMessageId:0;
+    return {tab,publicConversationId,replyMessageId,callId,callView,analyticsView,analyticsRef:analyticsPeriodRef};
   }
   const currentCallStates=new Set(['offered','preparing','ready','active','ending']);
   const terminalCallStates=new Set(['ended','declined','cancelled','expired','failed']);
@@ -618,6 +660,7 @@
   const textSource=value=>value?{turnId:value.current_turn?.turn_id||0,revision:value.current_turn?.revision||0,sourceRevision:value.conversation.source_revision}:null;
   const sameTextSource=(a,b)=>a!==null&&b!==null&&JSON.stringify(a)===JSON.stringify(b);
   const unsettledPreparation=saved=>saved.prepareAttempt&&['pending','queued','running','uncertain'].includes(saved.prepareAttempt.state);
+  const specialistDraftReason=reason=>typeof reason==='string'&&/^specialist_[a-z_]{1,80}$/.test(reason);
   function scopeDrafts(context) {
     const account=JSON.stringify([context.ownerUserId,context.workingAttentionBinding]);
     if (account!==savedAccount) { savedScopes.clear();savedAccount=account; }
@@ -798,6 +841,18 @@
       }
     }
     function draftReason(reason) {
+      if(specialistDraftReason(reason))return ({
+        specialist_user_disabled:'Turn on the private Profile specialist in Chat Settings to prepare a reply draft.',
+        specialist_platform_disabled:'Private Profile drafting is disabled by the site administrator.',
+        specialist_account_disabled:'Private Profile drafting is disabled for your account by an administrator.',
+        specialist_permission_unavailable:'Your account does not currently have permission for private Profile drafting. Check the specialist settings or ask an administrator.',
+        specialist_capability_unavailable:'Private Profile drafting is not currently available for your account. Check the specialist settings for access details.',
+        specialist_package_unavailable:'Your current package does not include this private specialist. Check the specialist settings for access details.',
+        specialist_no_extra_slots:'Your current package has no available specialist slots. Review the specialist settings before preparing a draft.',
+        specialist_slots_exceeded:'Your active specialists exceed the current package allowance. Review the specialist settings before preparing a draft.',
+        specialist_on_request_only:'The private Profile specialist is available only for work you request. Review its settings, then prepare a new draft.',
+        specialist_superseded_assignment:'The specialist settings changed after this preparation was saved. Check the current settings, then prepare a new draft.'
+      })[reason]||'Private Profile specialist availability could not be verified. Check its settings before preparing a new draft.';
       return ({no_accepted_turn:'This historical conversation has no current accepted visitor turn. You can still reply manually.',
         owner_claim_required:'Take over this conversation before preparing a private reply draft.',
         owner_takeover_required:'Take over this conversation before preparing a private reply draft.',
@@ -806,6 +861,15 @@
         reply_unavailable:'Private assistance is unavailable while replies are closed for this visitor turn.',
         source_changed:'The visitor conversation changed. Review the current messages before preparing another draft.',
         unavailable:'Private reply assistance is unavailable for this conversation.'})[reason] || 'Private reply assistance is not available for the current turn.';
+    }
+    function openProfileSpecialistSettings() {
+      if(!currentScope())return;
+      rememberInput();
+      if(window.VP3SpecialistManagement?.open?.('profile')===true){
+        void window.VP3SpecialistManagement.refresh?.({quiet:true});return;
+      }
+      if(typeof window.VP3ChatSettings?.open==='function'){window.VP3ChatSettings.open('specialists');return;}
+      say('Open Chat Settings, then choose Specialists and Profile. If settings do not open, reload Chat after saving your reply.');
     }
     function applyDraft(saved,draft) {
       saved.draft=draft;
@@ -834,9 +898,12 @@
       renderThread(threadData,saved);
     }
     async function loadConversation(mine,id,before=0) {
-      const result=await request('conversation',{public_conversation_id:id,...(before?{before_message_id:before}:{})});
+      const selectedReply=selection.replyMessageId,from=before||(selectedReply?selectedReply+1:0);
+      const result=await request('conversation',{public_conversation_id:id,...(from?{before_message_id:from}:{})});
       if (!current(mine)||selection.publicConversationId!==id) return;
       const value=conversationView(result.data,id);if (!value) throw new Error('The selected conversation could not be verified.');
+      if(!before&&selectedReply&&!value.messages.items.some(row=>row.message_id===selectedReply&&row.sender_type==='owner'))
+        throw new Error('The selected saved reply is no longer available. Open the conversation from the conversation list to view its current messages.');
       const saved=entry(id);
       if (before&&threadData) {
         const messages=new Map([...value.messages.items,...threadData.messages.items].map(row=>[row.message_id,row]));
@@ -852,6 +919,9 @@
             saved.draftStatus='unavailable';saved.notice='Saved reply draft status could not be verified. Check the draft before requesting another.';renderThread(value,saved);
           }
         }
+      }
+      if(!before&&selectedReply&&current(mine)&&selection.publicConversationId===id&&!document.activeElement?.matches('input,textarea,select,button,a')){
+        const row=content.querySelector('[data-profile-selected-reply]');row?.focus();row?.scrollIntoView({block:'nearest'});
       }
     }
     function renderVoiceTimeline(view) {
@@ -968,6 +1038,7 @@
       const focus=Boolean(previousInput&&previousInput===document.activeElement);
       const selectionStart=focus?document.activeElement.selectionStart:0,selectionEnd=focus?document.activeElement.selectionEnd:0;
       const id=value.public_conversation_id,turn=value.current_turn;
+      const canReply=turn?turn.can_reply===true:value.conversation.can_manual_reply===true;
       const busy=saved.actionAttempt?.pending||saved.prepareAttempt?.pending;
       const uncertain=saved.actionAttempt?.state==='uncertain';
       const textIsStale=()=>Boolean(saved.text&&(!sameTextSource(saved.textSource,textSource(value))
@@ -982,11 +1053,19 @@
       content.replaceChildren();
       content.append(button('Back to conversations',()=>select({tab:'conversations'})));
       const who=plain(value.conversation.visitor_label,240)||'Visitor conversation';
-      content.append(heading(who,'Replies here are sent to this visitor as the Profile owner.'));
+      content.append(heading(who,'Replies here are saved in this visitor’s conversation as the Profile owner.'));
+      if(selection.replyMessageId){
+        const selected=node('div','','vp3-profile-reply-selection');selected.append(node('p','Showing the selected reply and earlier messages.'),
+          button('View latest messages',()=>select({tab:'conversations',publicConversationId:id})));content.append(selected);
+      }
       const messages=node('ol','','vp3-profile-messages');messages.setAttribute('aria-label','Conversation messages');
       for (const message of value.messages.items) {
         const row=node('li','','vp3-profile-message');row.dataset.sender=message.sender_type;row.dataset.messageId=String(message.message_id);
         row.append(node('strong',message.sender_type==='owner'?'You':message.sender_type==='visitor'?'Visitor':'Profile Agent'),node('p',message.text),node('small',dateText(message.created_at)));
+        if(message.sender_type==='owner'&&window.VP3ProfileOwnerReplyStatusV1){
+          const evidence=node('div');window.VP3ProfileOwnerReplyStatusV1.render(evidence,message.reply_delivery,id,message.message_id);row.append(evidence);
+        }
+        if(message.message_id===selection.replyMessageId){row.dataset.profileSelectedReply='';row.tabIndex=-1;}
         if(message.voice)row.append(node('span',message.voice.kind==='visitor_question'?'Spoken question · browser phone':'Profile Agent voice answer · saved text','vp3-profile-voice-label'));
         const attachment=message.attachment;
         const href=localUrl(attachment?.url);
@@ -1050,16 +1129,26 @@
       const draftBox=node('section','','vp3-profile-draft');draftBox.dataset.profileDraft='';draftBox.append(heading('Private reply draft','Review and edit a draft before sending it to this visitor.'));
       const assistance=value.assistance||{};
       const canPrepare=assistance.can_prepare===true;
+      const draft=saved.draft;
+      const specialistUnavailable=!canPrepare&&specialistDraftReason(assistance.reason);
+      const specialistStopped=draft?.state==='failed'&&specialistDraftReason(draft.reason);
       const instructionLabel=node('label','What should the draft cover?');
       const instruction=node('textarea');instruction.rows=2;instruction.maxLength=1000;instruction.dataset.profileDraftInstruction='';instruction.value=saved.instruction;
       instruction.placeholder='Optional guidance for this reply';instruction.disabled=Boolean(busy||!canPrepare);
       instruction.addEventListener('input',()=>{saved.instruction=instruction.value;});instructionLabel.append(instruction);draftBox.append(instructionLabel);
       if (!canPrepare) draftBox.append(node('p',draftReason(assistance.reason),'vp3-profile-note'));
+      if(specialistStopped&&canPrepare&&draft.can_regenerate===true)
+        draftBox.append(node('p','The private Profile specialist is available now. Choose “Prepare a new draft” to start a fresh preparation.','vp3-profile-note'));
+      else if(specialistStopped&&(!specialistUnavailable||draft.reason!==assistance.reason))
+        draftBox.append(node('p',draftReason(draft.reason),'vp3-profile-note'));
+      if(specialistUnavailable||specialistStopped){
+        const settings=button('Open Profile specialist settings',openProfileSpecialistSettings);settings.dataset.profileSpecialistSettings='';draftBox.append(settings);
+        if(canReply)draftBox.append(node('p','You can still write your own reply below.','vp3-profile-note'));
+      }
       const prepare=button('Prepare private draft',()=>void prepareDraft(value,saved,false));
       prepare.disabled=Boolean(!canPrepare||busy||uncertain||saved.draftStatus!=='verified'||unsettledPreparation(saved)||saved.draft&&saved.draft.state!=='sent');draftBox.append(prepare);
-      const draft=saved.draft;
       if (draft) {
-        const label={queued:'Draft saved; awaiting preparation.',running:'Preparing a private reply…',ready:'Private draft ready to review.',uncertain:'The draft outcome could not be confirmed.',failed:'The private draft could not be prepared.',stale:'The conversation changed. This earlier draft needs review.',sent:'This draft has a recorded send receipt.'}[draft.state];
+        const label=specialistStopped?'This preparation was stopped. It will not resume automatically.':{queued:'Draft saved; awaiting preparation.',running:'Preparing a private reply…',ready:'Private draft ready to review.',uncertain:'The draft outcome could not be confirmed.',failed:'The private draft could not be prepared.',stale:'The conversation changed. This earlier draft needs review.',sent:'This draft has a recorded send receipt.'}[draft.state];
         draftBox.append(node('p',label,'vp3-profile-draft-status'));
         if (draft.text&&draft.state!=='ready') { const prior=node('details');prior.append(node('summary','View saved draft'),node('p',draft.text));draftBox.append(prior); }
         if (draft.state==='ready'&&draft.current&&draft.text!==saved.text) {
@@ -1099,14 +1188,16 @@
           saved.notice='';feedback?.remove();
         }
       });label.append(input);form.append(label);
-      const canReply=turn?turn.can_reply===true:value.conversation.can_manual_reply===true;
       input.disabled=Boolean(busy||!canReply);
       const send=node('button','Send reply to visitor');send.type='submit';send.disabled=Boolean(!canReply||busy||uncertain||staleText);
       form.append(send);form.addEventListener('submit',event=>{event.preventDefault();void performAction('reply',value,saved);});content.append(form);
       if (staleText) {
         const changed=node('section','','vp3-profile-recovery');
         staleRecovery=changed;
-        changed.append(node('p','The conversation changed after this text was started. Review the current messages before using it for a new reply.'));
+        const specialistChanged=saved.linkedPrepareId&&specialistStopped&&sameTextSource(saved.textSource,textSource(value));
+        changed.append(node('p',specialistChanged
+          ?'Private Profile specialist settings or availability changed after this draft was prepared. Review the saved text before using it as your manual reply.'
+          :'The conversation changed after this text was started. Review the current messages before using it for a new reply.'));
         const review=button('Use this text for the current reply',()=>{
           if(!currentScope()||busy||uncertain)return;
           saved.textSource=textSource(value);saved.linkedPrepareId='';saved.edited=true;saved.notice='Text reviewed for the current visitor turn. It will be sent as your manual reply.';renderThread(value,saved);
@@ -1150,8 +1241,12 @@
           if (saved.text===attempt.raw) {saved.text='';saved.edited=false;saved.textSource=null;saved.linkedPrepareId='';}
           if (result.data.draft) {const draft=draftModel(result.data.draft,id);if(draft)applyDraft(saved,draft);}
         }
-        saved.notice=operation==='reply'?'Your reply was sent to this visitor.':operation==='claim'?'You are now responding to this visitor.':operation==='delegate'?'The Profile Agent is responding.':'Conversation resolved.';
-        if (currentScope()&&selection.tab==='conversations'&&selection.publicConversationId===id) {threadData=fresh;selectedData=fresh;}
+        saved.notice=operation==='reply'?'Your reply was saved. Notification and viewing status appear with the reply.':operation==='claim'?'You are now responding to this visitor.':operation==='delegate'?'The Profile Agent is responding.':'Conversation resolved.';
+        if (currentScope()&&selection.tab==='conversations'&&selection.publicConversationId===id) {
+          // Canonical action receipts contain the current message page. Clear
+          // any historical highlight before showing the newly saved answer.
+          selection.replyMessageId=0;threadData=fresh;selectedData=fresh;
+        }
         window.dispatchEvent(new Event('vp3:profile-handoff-refresh'));
       } catch(error) {
         attempt.state=[400,401,403,404,405,409,422].includes(error.status)?'failed':'uncertain';
@@ -1178,7 +1273,7 @@
           source_revision:value.conversation.source_revision,instruction:saved.instruction.trim(),
           ...(regenerate&&saved.draft?{supersedes_request_id:saved.draft.prepare_request_id}:{})},state:'pending',pending:true};
         saved.prepareAttempt=attempt;
-      } else if (!attempt) return;
+      } else if (!attempt||saved.draft?.state==='failed'&&specialistDraftReason(saved.draft.reason)) return;
       attempt.pending=true;saved.notice='Preparing a private reply…';renderThread(value,saved);
       try {
         const result=await request('draft_prepare',attempt.payload,{method:'POST'});
@@ -1699,6 +1794,46 @@
           button('Open conversation',()=>select({tab:'conversations',publicConversationId:row.conversation_id})));list.append(item);}details.append(list);if(value.truncated)details.append(node('small','Showing up to 10 verified overdue questions.'));section.append(details);}
       return section;
     }
+    function replySourceButton(row,label='Open saved reply') {
+      const open=button(label,()=>select({tab:'conversations',publicConversationId:row.conversation_id,replyMessageId:row.message_id}));
+      open.dataset.profileReplyConversation=String(row.conversation_id);open.dataset.profileReplyMessage=String(row.message_id);return open;
+    }
+    function replyPeriodView(value) {
+      const section=node('section','','vp3-profile-period-group');section.dataset.profileReplyPeriod='';
+      section.append(node('h4','Saved replies and visitor return'),node('p',
+        'Each event counts in the period when it was recorded. Sending a notification does not confirm delivery or viewing. Historical replies without tracking records are outside these measures.'));
+      if(value.coverage!=='complete')section.append(node('p',analyticsReasons[value.reason]||'Some reply evidence could not be verified.'));
+      if(value.coverage==='unavailable')return section;
+      section.append(analyticsTable(value.metrics,false,false,replyMetricCatalog));
+      section.append(node('p',value.current.view_sample_size+' verified viewed repl'+(value.current.view_sample_size===1?'y':'ies')+
+        ' in the saved-to-viewed timing sample. Replies without a viewed acknowledgement are excluded from that timing sample.'));
+      const resumed=(part,label)=>{
+        const detail=node('details','','vp3-profile-period-definitions');detail.append(node('summary',label));
+        if(!part.resumed.length)detail.append(node('p','No visitor reply events were verified in this period.'));
+        else{const list=node('ol');for(const row of part.resumed){const item=node('li');item.append(
+          node('p','Visitor replied · '+new Date(row.replied_at_ms).toLocaleString()),replySourceButton(row));list.append(item);}detail.append(list);}
+        if(part.resumed_truncated)detail.append(node('small','Showing up to 10 conversations with a visitor reply.'));return detail;
+      };
+      section.append(resumed(value.current,'Conversations with a visitor reply in this period'),resumed(value.previous,'Previous period visitor replies'));
+      const definitions=node('details','','vp3-profile-period-definitions'),list=node('dl');definitions.append(node('summary','Reply tracking definitions and coverage'));
+      for(const metric of value.metrics)list.append(node('dt',replyMetricCatalog[metric.key][1]),node('dd',metric.definition));definitions.append(list);section.append(definitions);return section;
+    }
+    function replyBacklogView(value) {
+      const section=node('section','','vp3-profile-response-current');section.dataset.profileReplyBacklog='';section.append(node('h4','Saved replies needing follow-up now'));
+      if(value.coverage==='unavailable'){section.append(node('p','Reply tracking is unavailable. '+(analyticsReasons[value.reason]||'')));return section;}
+      const unviewed=value.coverage==='complete'?value.unviewed_count:value.observed_unviewed_count,failed=value.coverage==='complete'?value.failed_count:value.observed_failed_count;
+      section.append(node('p',unviewed+' saved repl'+(unviewed===1?'y':'ies')+' without a viewed confirmation · '+failed+' notification failure'+(failed===1?'':'s')+
+        (value.coverage==='partial'?' in the verified subset':'')));
+      section.append(node('p','No viewed confirmation means this chat has not recorded a visible acknowledgement. It does not establish that the answer was unread in email. A visitor reply is a separate fact.'));
+      if(value.coverage==='partial')section.append(node('p','Some tracked evidence could not be verified'+(value.source_truncated?' or exceeds the 10,000-reply report limit':'')+'. These are observed counts, not a complete backlog.'));
+      for(const [rows,label,truncated] of [[value.oldest_unviewed,'Oldest replies without viewed confirmation',value.unviewed_truncated],[value.failed,'Notification failures',value.failed_truncated]]){
+        if(!rows.length)continue;const detail=node('details','','vp3-profile-period-definitions'),list=node('ol');detail.append(node('summary',label));
+        for(const row of rows){const item=node('li'),evidence=node('div');item.append(node('p','Reply saved · '+new Date(row.saved_at_ms).toLocaleString()));
+          window.VP3ProfileOwnerReplyStatusV1?.render(evidence,row,row.conversation_id,row.message_id);item.append(evidence,replySourceButton(row));list.append(item);}
+        detail.append(list);if(truncated)detail.append(node('small','Showing up to 10 matching saved replies.'));section.append(detail);
+      }
+      return section;
+    }
     function renderAnalyticsPeriod(target,value,mine) {
       const frame=node('section','','vp3-profile-period');frame.dataset.profileAnalyticsPeriod=value.ref;
       const meta=node('div','','vp3-profile-period-meta');
@@ -1746,6 +1881,7 @@
         if(group==='images'&&value.response_activity)frame.append(responsePeriod(value.response_activity));
         if(group==='images'&&value.response_targets)frame.append(additionalPeriodView(value.response_targets,targetMetricCatalog,'Owner response targets',
           'Targets are frozen when each question is submitted. These measures use verified owner answers in the selected period; reminder changes and later settings do not move the original due time.','targets'));
+        if(group==='conversations'&&value.reply_delivery_activity)frame.append(replyPeriodView(value.reply_delivery_activity));
         if(group==='calls'&&value.browser_voice_activity)frame.append(additionalPeriodView(value.browser_voice_activity,voiceMetricCatalog,'Browser phone calling',
           'Twilio browser calls are reported separately from native Profile calls. Times use saved server receipts. A request, route, connection and owner answer are distinct events.','voice'));
       }
@@ -1758,6 +1894,7 @@
       backlog.append(node('h4','Current activity and allowance'),analyticsImageCurrent(value.backlog));
       if(value.backlog.owner_requests)backlog.append(responseBacklog(value.backlog.owner_requests));
       if(value.backlog.owner_response_targets)backlog.append(targetBacklogView(value.backlog.owner_response_targets));
+      if(value.backlog.reply_delivery)backlog.append(replyBacklogView(value.backlog.reply_delivery));
       for(const point of value.backlog.metrics){
         const row=node('section');row.dataset.profileBacklog=point.key;
         row.append(node('h5',point.key==='current_unresolved_conversations'?'Current unresolved conversations':'Current unanswered visitor requests'));
@@ -1885,12 +2022,29 @@
     const attemptChanged=(key,id)=>{
       if(alive&&key===initialKey&&currentScope()&&selection.tab==='conversations'&&selection.publicConversationId===id&&threadData)renderThread(threadData,entry(id));
     };
+    // Settings events are only a signal to read current scoped authority. They
+    // never grant draft access or resume a previously denied preparation.
+    const specialistOwnerBinding=window.STONEFELLOW_SPECIALIST_MANAGEMENT?.ownerBinding;
+    const specialistPolicy=value=>{
+      if(!specialistOwnerBinding||value?.ownerBinding!==specialistOwnerBinding||!Array.isArray(value.state?.specialists))return null;
+      const row=value.state.specialists.find(item=>item?.id==='profile');
+      return row?JSON.stringify([value.state.revision,row.active,row.available,row.enabled,row.reason,row.activity_mode]):null;
+    };
+    let specialistPolicySeen=specialistPolicy(window.VP3SpecialistManagement?.snapshot?.());
+    const specialistChanged=event=>{
+      if(!currentScope())return;
+      const policy=specialistPolicy(event.detail);
+      if(policy===null||policy===specialistPolicySeen)return;
+      specialistPolicySeen=policy;
+      if(selection.tab==='conversations'&&selection.publicConversationId&&threadData)void refresh();
+    };
     attemptListeners.add(attemptChanged);
+    window.addEventListener?.('vp3:specialist-management-updated',specialistChanged);
     for (const [key,control] of controls) {control.setAttribute('aria-selected',String(key===selection.tab));control.tabIndex=key===selection.tab?0:-1;}
     content.setAttribute('aria-labelledby','vp3ProfileWorkspaceTab-'+selection.tab);
     void refresh();
     return Object.freeze({select,refresh,dispose(){
-      if(!alive)return;rememberInput();alive=false;generation++;attemptListeners.delete(attemptChanged);for(const controller of requests.keys())controller.abort();requests.clear();disposeTab();root.remove();
+      if(!alive)return;rememberInput();alive=false;generation++;attemptListeners.delete(attemptChanged);window.removeEventListener?.('vp3:specialist-management-updated',specialistChanged);for(const controller of requests.keys())controller.abort();requests.clear();disposeTab();root.remove();
     }});
   }
   let pendingAnalyticsDestination=null;

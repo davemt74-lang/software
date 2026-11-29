@@ -62,7 +62,7 @@ try{
     if($visitor){
         if(!is_string($input['username']??null)||strlen($input['username'])>60)vp3_profile_speech_error_pa4a('PROFILE_SPEECH_INVALID',422);
         $profile=profile_by_username($pdo,profile_username_normalize($input['username']));if(!$profile||empty($profile['is_active'])||empty($profile['is_public']))vp3_profile_agent_public_unavailable_v1();
-        $context=vp3_profile_agent_public_context_v110($pdo,$profile,current_user(),true);profile_speech_namespace_pa4a($input,$context);
+        $context=vp3_profile_agent_public_context_v110($pdo,$profile,current_user(),true,max(0,(int)($input['conversation_id']??0)));profile_speech_namespace_pa4a($input,$context);
         $cid=vp3_profile_speech_id_pa4a($input['conversation_id']??0,true);if($cid>0)vp3_profile_agent_public_bound_conversation_v1($pdo,$context,$cid);
         if($method==='POST'&&(!is_string($input['profile_token']??null)||!profile_chat_token_valid((int)$context['owner_user_id'],$input['profile_token'])))profile_speech_json_pa4a(false,['code'=>'PROFILE_SESSION_EXPIRED','error'=>'Profile session expired. Refresh and try again.'],419);
         $recheckVisitor=static function()use($pdo,$context,$input):void{profile_speech_refresh_session_pa4a();vp3_profile_agent_public_live_v1($pdo,$context);profile_speech_namespace_pa4a($input,$context);profile_speech_unlock_session_pa4a();};

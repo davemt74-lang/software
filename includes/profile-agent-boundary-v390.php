@@ -42,8 +42,13 @@ function vp3_profile_agent_public_conversation_v390(
        ||(int)($stored['profile_agent_id']??0)!==$profileAgentId
        ||(int)($stored['profile_session_id']??0)!==$profileSessionId
        ||(int)$stored['visitor_user_id']!==(int)$authority['visitor_user_id']
-       ||!hash_equals((string)$stored['transport'],(string)$authority['transport'])
-       ||!hash_equals((string)$stored['credential_hash'],(string)$authority['credential_hash']))return null;
+       ||!hash_equals((string)$stored['transport'],(string)$authority['transport']))return null;
+    if(!hash_equals((string)$stored['credential_hash'],(string)$authority['credential_hash'])){
+        require_once __DIR__.'/profile-visitor-replies-v1.php';
+        // A verified return authorizes this exact conversation in this browser.
+        // The original hidden binding and every other conversation stay intact.
+        if(!vp3_profile_visitor_replies_grant_valid_v1($pdo,$row,$authority,null,$forUpdate))return null;
+    }
     return $row;
 }
 

@@ -18,7 +18,7 @@ try{
     $pdo=db();if(!$pdo instanceof PDO)vp3_profile_browser_phone_error_v1('PROFILE_PHONE_NOT_READY',503,'Profile calling is unavailable.');
     $profile=profile_by_username($pdo,$input['username']);if(!$profile)vp3_profile_browser_phone_error_v1('PROFILE_PHONE_NOT_FOUND',404,'This Profile is unavailable.');
     // Calls use an existing native visitor session; reads never create a visit.
-    $ctx=vp3_profile_agent_public_context_v110($pdo,$profile,current_user(),true);
+    $ctx=vp3_profile_agent_public_context_v110($pdo,$profile,current_user(),true,max(0,(int)($input['conversation_id']??0)));
     $namespace=$input['conversation_namespace']??null;$expected=hash('sha256','profile-widget-v1|'.$ctx['conversation_authority']['credential_hash']);
     if(!is_string($namespace)||!hash_equals($expected,$namespace))throw new VP3ProfileAgentPublicException('PROFILE_SESSION_CHANGED','Your visitor session changed. Refresh this profile before continuing.',409);
     if($method==='POST'&&(!is_string($input['profile_token']??null)||!profile_chat_token_valid((int)$ctx['owner_user_id'],$input['profile_token'])))throw new VP3ProfileAgentPublicException('PROFILE_SESSION_EXPIRED','Profile session expired. Refresh and try again.',419);

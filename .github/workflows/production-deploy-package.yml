@@ -91,9 +91,14 @@ jobs:
             "profile_voice_continuity": "signed-conversation-turns-v1",
             "profile_voice_reports": "verified-carrier-receipts-v1",
             "profile_owner_followthrough": "exact-request-targets-reminders-v1",
+            "profile_private_draft_specialist": "original-assignment-cloud-homeserver-v1",
             "profile_voice_followthrough_upgrade_note": "docs/PROFILE-VOICE-FOLLOWTHROUGH-DEPLOY.txt",
             "profile_image_owner_notices": "verified-native-chat-v1",
             "profile_image_owner_notices_upgrade_note": "docs/PROFILE-IMAGE-OWNER-NOTICES-DEPLOY.txt",
+            "profile_visitor_reply_notifications": "verified-email-account-return-v1",
+            "profile_visitor_reply_crm": "verified-owner-contacts-v1",
+            "profile_visitor_reply_views": "visible-exact-message-v1",
+            "profile_visitor_replies_upgrade_note": "docs/PROFILE-VISITOR-REPLIES-DEPLOY.txt",
             "phone_canvas_loading": "bounded-read-retry-v1",
             "member_transcriptions": "account-bound-library-v1",
             "admin_shell": "standard-header-v1",
@@ -165,6 +170,9 @@ jobs:
           EOF
 
           test -s _deploy/VP3_RELEASE.json
+          test -s _deploy/includes/profile-owner-draft-specialist-v1.php
+          test -s _deploy/includes/profile-owner-drafts-v1.php
+          test -s _deploy/includes/profile-specialist-workspace-v1.php
           test -f _deploy/includes/profile-webmcp-owner-health-v201.php
           test -f _deploy/includes/profile-webmcp-discovery-v110.php
           test -f _deploy/docs/PROFILE-WEBMCP-DISCOVERY-DEPLOY.txt
@@ -342,6 +350,18 @@ jobs:
           test -f _deploy/docs/PROFILE-VOICE-FOLLOWTHROUGH-DEPLOY.txt
           test -f _deploy/includes/profile-image-owner-notice-v1.php
           test -f _deploy/docs/PROFILE-IMAGE-OWNER-NOTICES-DEPLOY.txt
+          test -f _deploy/includes/profile-visitor-replies-schema-v1.php
+          test -f _deploy/includes/profile-visitor-replies-v1.php
+          test -f _deploy/includes/profile-visitor-replies-crm-v1.php
+          test -f _deploy/includes/profile-reply-analytics-v1.php
+          test -f _deploy/profile-visitor-replies-v1.js
+          test -f _deploy/profile-visitor-replies-v1.css
+          test -f _deploy/profile-owner-reply-status-v1.js
+          test -f _deploy/profile-owner-reply-status-v1.css
+          test -f _deploy/profile-reply-return.php
+          test -f _deploy/profile-reply-return-v1.js
+          test -f _deploy/profile-reply-return-v1.css
+          test -f _deploy/docs/PROFILE-VISITOR-REPLIES-DEPLOY.txt
           test -f _deploy/includes/profile-response-analytics-v1.php
           test -f _deploy/assets/twilio-voice-2.18.5.min.js
           test -f _deploy/profile-phone-v1.js
