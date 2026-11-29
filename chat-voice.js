@@ -46,6 +46,7 @@
   // Saved continuous mode never opens capture on a new page. Auto Greet can
   // open a bounded reply window after a separate permission check.
   let voiceOn=false;
+  let waitingForChat=false;
   let responseWindowOwned=false,responseWindowClosing=false,responseWindowTimer=0,responseCleanupTimer=0,responseWindowUntil=0;
   let greetingResponseWindow=false;
   let autoGreet=cfg.autoGreetEnabled===true,greetingListenText=null;
@@ -705,12 +706,13 @@
       if(!recognitionRestoreTimer)recognitionRestoreTimer=setTimeout(()=>{
         recognitionRestoreTimer=0;
         if(!voiceOn||!runtime.isRestoring())return;
-        disableVoice({persist:false});setAgentState('error','Your conversation could not finish loading. Open a conversation or start a new chat, then select the microphone to retry.');
+        waitingForChat=true;disableVoice({persist:false});setAgentState('error','Your conversation could not finish loading. Check the connection message below, then select the microphone to retry.');
       },RESTORE_WAIT_MS);
       scheduleListening(120,'conversation-restore');return false;
     }
     clearRestoreWait();
-    if(runtime?.isReady?.()===false){disableVoice({persist:true});setAgentState('error','Open a conversation or start a new chat before listening.');return false;}
+    if(runtime?.isReady?.()===false){waitingForChat=true;disableVoice({persist:false});setAgentState('error','Chat has not connected. Check the connection message below, then select the microphone.');return false;}
+    waitingForChat=false;
     // Dictation can continue an existing draft. Selecting the microphone must
     // not submit it; only newly recognized speech starts the turn-end timer.
     if(['enable','manual','already-enabled'].includes(reason)&&input.value.trim()&&!pendingFinalTranscript)pendingFinalTranscript=input.value.trim();
@@ -1350,7 +1352,12 @@
   syncConversation(lastConversationId);syncButton();if(button.disabled){voiceOn=false;writeMode();setAgentState('error','Voice recognition is not available in this browser.');}else setAgentState('idle');renderDebug();
   window.addEventListener('storage',event=>{if(event.key===AGENT_VOICE_SYNC_KEY&&event.newValue){try{const sync=JSON.parse(event.newValue);if(sync?.enabled===false){agentVoiceMaster=false;if(voiceOn)disableVoice({persist:true});}}catch(error){}return;}if(event.key!==MODE_KEY)return;const next=event.newValue==='1'&&agentVoiceMaster;if(next===voiceOn)return;if(!next)disableVoice({persist:false});});
   window.addEventListener('stonefellow:voice-lease-lost',()=>{if(voiceOn)disableVoice({persist:false});});
-  window.addEventListener('stonefellow:chat-context-changing',()=>{queuedTranscript='';disableVoice({persist:true});});
+  window.addEventListener('stonefellow:chat-context-changing',event=>{queuedTranscript='';disableVoice({persist:event.detail?.initialRestore!==true});});
+  window.addEventListener('vp3:chat-context-ready',()=>{
+    if(waitingForChat&&ChatRuntime?.isReady?.()===true&&!ChatRuntime?.isRestoring?.()){
+      waitingForChat=false;if(!voiceOn)setAgentState('idle');
+    }
+  });
   const stopGreetingCapture=reason=>{cancelProactivePost(reason);if(greetingResponseWindow)finishResponseWindow();};
   function suspendForFocusLoss(){
     clearMicrophoneActivity();

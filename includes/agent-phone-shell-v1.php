@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__.'/agent-chat-boundary-v380.php';
 require_once __DIR__.'/phone-workspace-v1.php';
+require_once __DIR__.'/phone-tracking-chat-v1.php';
+require_once __DIR__.'/participant-chat-v1.php';
+require_once __DIR__.'/knowledge-retrieval-v162.php';
+require_once __DIR__.'/agent-capability-chat-v1.php';
 
 function vp3_agent_phone_shell_ready_v1(PDO $pdo): bool
 {

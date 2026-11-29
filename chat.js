@@ -403,7 +403,7 @@
       if(initiativePosts.get(initiativeReplyTarget.message_id)?.revision!==initiativeReplyTarget.revision)initiativeReplyTarget.stale=true;
       renderInitiativeReplyV1();
     }
-    keepDraft(input.value); recoveryStatus();
+    keepDraft(input.value); if(contextReady)recoveryStatus();
   } });
   window.addEventListener('pagehide', () => {
     if (!initialRestorePending&&!pendingSend?.parkedReply) keepDraft(pendingSend?.message ?? composerDraftValue(), pendingSend?.conversationId ?? conversationId);
@@ -420,6 +420,7 @@
     }
     if (!initialRestorePending && !restoringConversation) keepDraft();
     window.dispatchEvent(new CustomEvent('stonefellow:chat-context-changing',{detail:{preserveTranscriptSource:true}}));
+    if(!contextReady&&document.querySelector('[data-chat-history-retry]'))return;
     recoveryStatus(!contextReady ? 'Open a conversation or start a new chat before sending.' : navigator.onLine === false ? 'You are offline. Your message is kept.' : 'Restoring your conversation. Your message is kept.');
   }, true);
   let voiceMode = false;
@@ -4673,7 +4674,7 @@
     }
   }
 
-  async function loadConversation(id, sourceMessageId = 0, {initialRestore = false} = {}) {
+  async function loadConversation(id, sourceMessageId = 0, {initialRestore = false, preserveDraft = false} = {}) {
     const historyAtRequest = historyAuthority, ownerAtRequest = Number(cfg.userId), agentAtRequest = Number(cfg.agentId || 0);
     const historyIsCurrent = () => historyAtRequest === historyAuthority && historyParticipant <= 0
       && Number(window.STONEFELLOW_CHAT?.userId) === ownerAtRequest
@@ -4720,6 +4721,7 @@
     });
     const withParkedSources=loading.then(async data=>{
       if(revision!==chatRevision||!historyIsCurrent())return data;
+      if(!Array.isArray(data.messages))throw Object.assign(new Error('Invalid conversation response.'),{code:'invalid_history_response'});
       const loadedIds=new Set(data.messages.map(message=>Number(message.id)));
       const missing=privateParkedReplies(Number(id)).map(record=>record.reply.message_id)
         .filter(messageId=>!loadedIds.has(messageId)).slice(0,40);
@@ -4734,7 +4736,12 @@
     const data = await Promise.race([withParkedSources, deadline]);
 
     if(revision!==chatRevision || !historyIsCurrent())return false;
+    const disconnectedDraft=preserveDraft?input.value:'';
     conversationId = Number(id); contextReady=true; rememberConversation(); restoreDraft();
+    if(disconnectedDraft.trim()){
+      if(!input.value){input.value=disconnectedDraft;composerDraftOrigin=null;autoSize();keepDraft(input.value,conversationId,null);}
+      else if(input.value!==disconnectedDraft)recoveryStatus('Your saved draft is in this Chat. The draft typed while disconnected is kept in New Chat.');
+    }
     lastLoadedMessageId = 0;
     document.dispatchEvent(new CustomEvent('stonefellow:task-start',{detail:{title:'Agent Chat · active conversation',key:`chat:${conversationId}`}}));
     thread.querySelectorAll('.message').forEach(el => el.remove());
@@ -6142,30 +6149,52 @@
   }
 
   // Stored IDs are hints only: the server still authorizes every history load.
-  async function restoreInitialConversationV101() {
+  async function restoreInitialConversationV101({retry=false}={}) {
     const {id,remembered}=initialConversation();
     const missing=error=>error.status===404||(error.status===400&&['Conversation not found.','Conversation not found for this agent.'].includes(error.message));
+    const authority=historyAuthority;
+    let expectedRevision=chatRevision;
+    const current=()=>expectedRevision===chatRevision&&authority===historyAuthority&&initiativeIdentityMatchesV1()
+      &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    const restore=async target=>{
+      expectedRevision=chatRevision+1;
+      return loadConversation(target,0,{initialRestore:true,preserveDraft:retry});
+    };
     try {
       if (String(cfg.initialView || 'chat') === 'chat' && id > 0) {
-        const expectedFallbackRevision=chatRevision+1;
-        try { await loadConversation(id, 0, {initialRestore:true}); }
+        try { await restore(id); }
         catch (error) {
-          if(chatRevision!==expectedFallbackRevision)return;
+          if(!current())return;
           if(!missing(error))throw error;
           const fallback=Number(cfg.initialConversationId || 0);
           if(!remembered||fallback<1||fallback===id)throw error;
-          try { await loadConversation(fallback, 0, {initialRestore:true}); }
-          catch (fallbackError) {
-            if(chatRevision!==expectedFallbackRevision+1)return;
-            throw fallbackError;
-          }
+          await restore(fallback);
         }
       }
       else { contextReady=true; restoreDraft(); }
     } catch (error) {
+      if(!current())return;
       if (error.status === 401) return;
       if (missing(error)) { contextReady=true; conversationId=0; rememberConversation(); restoreDraft(); }
-      recoveryStatus('Conversation history is unavailable. Your drafts are kept.');
+      const status=Number(error.status)||0;
+      const sessionChanged=[403,419].includes(status);
+      const reason=error.code==='invalid_history_response'?'The server returned an incomplete conversation response.':
+        sessionChanged?'Your Chat session needs to be refreshed.':status===429?'Chat is busy. Try loading it again shortly.':
+        status>=500?'The server could not load this conversation.':error.name==='TypeError'?'Chat could not connect to the server.':
+        /timed out/i.test(error.message)?'Loading this conversation timed out.':'This conversation could not be loaded.';
+      recoveryStatus(reason+' Your saved chats and drafts are kept.'+(status?' (HTTP '+status+')':''));
+      if(!missing(error)){
+        const button=document.createElement('button');button.type='button';button.dataset.chatHistoryRetry='';
+        button.textContent=sessionChanged?'Refresh Chat':'Retry loading Chat';
+        button.addEventListener('click',()=>{
+          if(!current()||initialRestorePending||restoringConversation||busy)return;
+          if(sessionChanged){window.location.reload();return;}
+          initialRestorePending=true;
+          recoveryStatus('Loading your saved conversation… Your drafts are kept.');
+          void restoreInitialConversationV101({retry:true});
+        });
+        document.getElementById('chatRecoveryStatus')?.append(' ',button);
+      }
     } finally { initialRestorePending = false; window.dispatchEvent(new Event('vp3:chat-context-ready')); }
     presentIntroV101();
   }
