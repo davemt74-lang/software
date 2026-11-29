@@ -158,9 +158,9 @@
           if (pixels?.id !== entry.generationId || typeof pixels.title !== 'string' || typeof pixels.data !== 'string'
             || pixels.data.length > 34952558 || !/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(pixels.data)) throw new Error();
           const slots = select(entry.selector);
-          if (slots.length !== 1 || !['div','section','article','output'].includes(slots[0].localName) || imageAreas.has(slots[0].dataset.canvasImageSlot)) throw new Error();
+          if (slots.length !== 1 || !['div','section','article','output'].includes(slots[0].localName) || [...imageAreas.values()].some(area => slots[0] === area || slots[0].contains(area))) throw new Error();
           const existing = root.querySelectorAll('[data-canvas-generated-image]');
-          if ([...existing].filter(el => !el.closest('[data-canvas-image-slot]')).length >= 4-imageAreas.size && !slots[0].querySelector('[data-canvas-generated-image]')) throw new Error();
+          if ([...existing].filter(el => ![...imageAreas.values()].some(area => area.contains(el))).length >= 4-imageAreas.size && !slots[0].querySelector('[data-canvas-generated-image]')) throw new Error();
           const figure = document.createElement('div');figure.dataset.canvasGeneratedImage = 'true';
           const image = document.createElement('img');image.className = 'vp3-canvas-generated-image';image.alt = pixels.title;image.decoding = 'async';image.src = pixels.data;
           figure.append(image);
@@ -397,7 +397,7 @@
 
       for (const node of root.querySelectorAll('[data-canvas-image-slot]')) {
         const name = node.dataset.canvasImageSlot;
-        if (!['div','section'].includes(node.localName) || !/^[a-z][a-z0-9_-]{0,39}$/.test(name || '') || imageAreas.has(name) || imageAreas.size >= 4 || node.parentElement?.closest('[data-canvas-image-slot]')) throw new Error('Invalid image areas.');
+        if (!['div','section'].includes(node.localName) || !/^[a-z][a-z0-9_-]{0,39}$/.test(name || '') || imageAreas.has(name) || imageAreas.size >= 4 || node.parentElement?.closest('[data-canvas-image-slot]') || node.hasAttribute('data-canvas-library-image') || node.children.length || node.textContent.trim()) throw new Error('Invalid image areas.');
         imageAreas.set(name,node);
       }
       // Load the generated source separately so it cannot change the syntax of the trusted runtime.

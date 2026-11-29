@@ -177,6 +177,7 @@
     const reload = make('button','Reload image permissions');reload.type = 'button';reload.hidden = true;
     const status = make('p');status.setAttribute('role','status');status.className = 'vp3-coding-canvas-description';
     box.append(make('p','Allow this saved app version to use your Image Specialist and AI credits. Each request creates one medium-quality image, saved privately to your Media Library. Draft and test previews use labeled samples.'),
+      make('p','These permissions also control saved image choices in the app. The phone permission includes choosing images, and each automatic switch also allows saved-image choices for that trigger. Selecting an existing image uses no generation credits.'),
       label('Allow image generation in this app',enabled),label('Allow edits using this app’s saved images and attached photo',edit),
       label('Also allow approved connected phones to generate images',phone),limitLabel,
       make('p','Automatic generation is optional. Choose when this app’s code may request images while the app is open. Automatic and button requests share the daily limit.'),

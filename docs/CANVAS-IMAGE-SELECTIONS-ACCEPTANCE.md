@@ -4,7 +4,7 @@ Score one point for each verified gate. Ten points requires passing integration 
 
 | Gate | Evidence |
 | --- | --- |
-| 1. Defined areas | Up to four named div/section areas come from immutable saved HTML; invalid, duplicate, foreign or dynamically invented names cannot write |
+| 1. Defined areas | Up to four empty, dedicated div/section areas come from immutable saved HTML; invalid, nonempty, duplicate, foreign or dynamically invented names cannot write; display calls cannot replace area parents or bypass the image cap |
 | 2. Persistence | Current choices survive reloads and are shared with approved phones independently of CanvasData |
 | 3. Review and undo | Preview does not mutate; ready replacements preserve previous images; clear and undo work; unfinished/failed images leave current content intact |
 | 4. Code and gestures | Manual SDK changes require a real click; automatic selections require current owner trigger permission; stable event receipts cannot override later choices |

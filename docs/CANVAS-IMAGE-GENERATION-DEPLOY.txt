@@ -42,6 +42,9 @@ The Coding Agent can declare up to four empty image areas in saved HTML:
 Names start with a lowercase letter and contain up to 40 lowercase letters,
 digits, underscores or hyphens. Labels may contain up to 80 characters. Use
 separate, non-nested div/section containers and keep them intact in app code.
+Close each area explicitly and keep attached-photo markers in their own
+containers. The general display API cannot overwrite an area or its parent;
+invented dynamic markers cannot bypass the four-image display limit.
 Old apps without these markers continue to use their existing image behavior.
 Ask the Coding Agent to add the areas, then Test, Apply and review permissions.
 
