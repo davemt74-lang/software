@@ -79,7 +79,15 @@
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==='session'&&changes.pending_orb_action_v1&&!changes.pending_orb_action_v1.newValue&&pending){if(record){pending=null;photo.hidden=true;photo.removeAttribute('src');renderButtons();}else clear();}if(area==='local'&&(changes.device_token||changes.base_url)){clear();bridge.clearPrivateScope();}});
   chrome.tabs.onUpdated.addListener((id,change)=>{if(pending?.tab_id===id&&(change.url||change.status==='loading'))clear();});
   chrome.tabs.onActivated?.addListener(info=>{if(pending&&info.tabId!==pending.tab_id)clear();});
-  window.VP3PageActionsV1={receive,scopeChanged(){if(!adopting&&lastScope&&lastScope!==signature())clear();},clear};
+  async function openSaved(id,scope){
+    clear();const g=generation;root.hidden=false;adopting=true;
+    try{await bridge.adoptScope(scope.agent_id,scope.conversation_id);lastScope=signature();}finally{adopting=false;}
+    if(!valid(g))return;options=await api('options');const data=await api('status',{id});if(!valid(g))return;
+    record=data;picker.value='read_page';renderForm();renderRecord();status.textContent='Saved page suggestions. Review before saving or sending a request.';
+    if(data.received_answer&&!data.result){result.hidden=false;result.textContent=data.received_answer;}
+    root.scrollIntoView({block:'start'});
+  }
+  window.VP3PageActionsV1={receive,openSaved,scopeChanged(){if(!adopting&&lastScope&&lastScope!==signature())clear();},clear};
   setInterval(()=>{if(!adopting&&lastScope&&lastScope!==signature())clear();},500);
   receive().catch(e=>{status.textContent=e.message;});
 })();

@@ -72,6 +72,7 @@ $files = [
     'chat-research-worker.js',
     'on-page-orb-v1.js',
     'on-page-orb-worker-v1.js', 'page-reading-v1.js',
+    'automatic-reading-worker-v1.js', 'automatic-reading-observer-v1.js', 'automatic-reading-v1.js',
     'on-page-actions-v1.js',
     'on-page-actions-v1.css',
     'orb-settings-v1.js',

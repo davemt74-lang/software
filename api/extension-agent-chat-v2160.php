@@ -82,7 +82,8 @@ try{
     $input=vp3_extension_agent_input_v2160();
     $action=trim((string)($input['action']??'list'));
     $requestedAgentId=max(0,(int)($input['agent_id']??0));
-    $activeAgent=$requestedAgentId>0
+    if(isset($input['exact_agent'])&&!is_bool($input['exact_agent']))throw new DomainException('Choose an exact Agent.',422);
+    $activeAgent=($requestedAgentId>0||($input['exact_agent']??false)===true)
         ?vp3_agent_chat_resolve_agent_v380($pdo,$user,$requestedAgentId)
         :vp3_agent_chat_runtime_default_agent_v2160($pdo,$user);
     $principal=vp3_agent_chat_principal_v380($user,$activeAgent);
