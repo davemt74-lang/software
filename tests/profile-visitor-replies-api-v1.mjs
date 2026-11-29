@@ -70,6 +70,8 @@ try{
   r=await post({action:'reply_notifications_viewed',conversation_id:cid,message_ids:[mid],...returnAuth},returned);check(r.status===200&&r.data.reply_views.message_ids[0]===mid,'visible acknowledgement records only the exact owner reply');
   const viewed=snapshot().profile_visitor_reply_events_v1[0].viewed_at_ms;
   r=await post({action:'reply_notifications_viewed',conversation_id:cid,message_ids:[mid],...returnAuth},returned);check(r.status===200&&snapshot().profile_visitor_reply_events_v1[0].viewed_at_ms===viewed,'duplicate acknowledgement preserves the first viewing time');
+  // Seed the elapsed anti-spam interval; fast fixture runs must not depend on wall time.
+  invoke('elapsed_visitor_interval');
   r=await post({action:'message',conversation_id:cid,message:'Thank you, I have seen the answer.',async:true,chat_mode:'agent',client_request_id:'9'.repeat(32),...returnAuth},returned);
   check(r.status===200&&r.data.conversation_id===cid&&snapshot().profile_visitor_reply_events_v1[0].visitor_reply_message_id,'returned visitor can continue the same native conversation and produce continuation evidence');
   invoke('age_history');r=await get({action:'state',conversation_id:cid,reply_message_id:mid},returned);
