@@ -58,7 +58,7 @@ function vp3_annotation_item_v1(PDO $pdo,array $scope,array $entry): ?array
         $origin=$saved['source']+['expires'=>time()+900];
         $origin=gmail_email_capture_source_open_v1($scope['user'],bin2hex(ai_encrypt_secret(json_encode($origin,JSON_THROW_ON_ERROR))));
         if(!hash_equals($row['source_hash'],gmail_email_capture_source_hash_v1($origin,$scope['agent_id'],$scope['conversation_id'])))return null;
-        gmail_email_capture_current_v1($pdo,$scope['user'],$scope['principal'],$scope['conversation_id'],$origin,static fn()=>vp3_annotation_scope_v1($pdo,$scope)!==[]);
+        gmail_email_capture_current_v1($pdo,$scope['user'],$scope['principal'],$scope['conversation_id'],$origin,static fn()=>vp3_annotation_scope_v1($pdo,$scope)!==[],false);
         $source=['title'=>$saved['subject'],'text'=>$saved['selected_text'],'url'=>'','mode'=>$saved['mode']];
         $result=empty($row['result_enc'])?null:json_decode(ai_decrypt_secret($row['result_enc']),true,32,JSON_THROW_ON_ERROR);
         if($state==='failed'&&!empty($row['answer_enc']))$received=mb_substr(ai_decrypt_secret($row['answer_enc']),0,2000);
@@ -80,7 +80,7 @@ function vp3_annotation_status_v1(PDO $pdo,array $scope,?array $page=null): arra
 /** OB1 reads bounded saved findings, with stable source revisions and no mailbox or website request. */
 function vp3_coordination_annotation_sources_v1(PDO $pdo,array $scope,?array $refs): array
 {
-    if(!vp3_annotation_access_v1($pdo,$scope['user'])['allowed'])return ['items'=>[],'coverage'=>'disabled'];
+    if(!vp3_annotation_access_v1($pdo,$scope['user'])['allowed'])return ['items'=>[],'coverage'=>'unconfigured'];
     $page=$refs===null?vp3_annotation_page_v1($pdo,$scope):['items'=>[],'coverage'=>'ready'];$items=[];
     if($refs!==null)foreach($refs as $ref){$item=vp3_annotation_exact_v1($pdo,$scope,$ref);if($item!==null)$page['items'][]=$item;}
     foreach($page['items'] as $card){if($card['annotation']['state']!=='ready'&&$card['annotation']['source_kind']!=='note')continue;$ref='annotation:'.$card['id'];if($refs!==null&&!in_array($card['id'],$refs,true))continue;

@@ -843,7 +843,7 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
         'gmail_inbox'=>['Gmail Inbox Review', static fn() => vp3_agent_activity_gmail_review_v1($pdo, $scope, $now, $gmailOnly)],
         'gmail_outcomes'=>['Gmail', static fn() => vp3_agent_activity_gmail_outcomes_v1($pdo, $scope, $now)],
     ];
-    if($annotationOnly){require_once __DIR__.'/agent-annotation-workspace-v1.php';$readers=['annotations'=>['Saved annotations',static fn()=>vp3_annotation_page_v1($pdo,$scope,is_string($cursor)?$cursor:null)]];}
+    if($annotationOnly){require_once __DIR__.'/agent-annotation-workspace-v1.php';$readers=['annotations'=>['Saved annotations',static fn()=>$scope['conversation_id']<1?['items'=>[],'coverage'=>'ready','next_cursor'=>null]:vp3_annotation_page_v1($pdo,$scope,is_string($cursor)?$cursor:null)]];}
     if ($gmailOnly) $readers = ['gmail_inbox'=>$readers['gmail_inbox']];
     if ($mediaOnly || $curiosityOnly || $transcriptsOnly || $profileOnly || in_array($view, ['location','operator'], true)) $readers = [];
     if ($codingOnly) $readers = array_intersect_key($readers, array_flip(['canvases','canvas_suggestions']));
@@ -901,7 +901,7 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
     }
     if($annotationOnly){
         $attention['specialists']=[in_array($coverage['annotations'],['ready','limited'],true)?vp3_annotation_status_v1($pdo,$scope,['items'=>$sections[0]['items']]):['id'=>'annotation','state'=>'blocked','detail'=>'Saved annotation history is currently unavailable. Refresh after reviewing your access.','progress'=>null]];
-        $attention['annotation_targets']=['curiosity'=>vp3_specialist_management_access_v1($pdo,$scope['user'],'curiosity')['allowed'],'research'=>vp3_specialist_management_access_v1($pdo,$scope['user'],'research')['allowed'],'calendar'=>has_permission('account.access',$scope['user']),'knowledge'=>personal_capability_has_v242('personal_knowledge.access',$scope['user'])&&personal_capability_has_v242('personal_knowledge.manage',$scope['user'])];
+        $attention['annotation_targets']=['curiosity'=>vp3_specialist_runtime_access_v1($pdo,$scope['user'],'curiosity')['allowed'],'research'=>vp3_specialist_runtime_access_v1($pdo,$scope['user'],'research')['allowed'],'calendar'=>has_permission('account.access',$scope['user']),'knowledge'=>personal_capability_has_v242('personal_knowledge.access',$scope['user'])&&personal_capability_has_v242('personal_knowledge.manage',$scope['user'])];
     }
     $nativeListening=[];
     if ($view === '' || $mediaOnly) {

@@ -807,6 +807,7 @@
   }
 
   function openSpecialistSettings() {
+    if(family(selectedSpecialist)==='annotation'&&typeof window.VP3SpecialistManagement?.open==='function'){close(false);window.VP3SpecialistManagement.open('annotation');return;}
     if (specialistSettings) { closeSpecialistSettings(); return; }
     const current = scope();
     if (!current || accessRejected) return;
@@ -1988,7 +1989,7 @@
   function validAnnotation(a){return a&&['browser','email','note'].includes(a.source_kind)&&['prepared','preparing','dispatching','dispatched','cancelled','failed','ready','saved'].includes(a.state)&&a.historical===true&&typeof a.captured_at==='string'&&Number.isFinite(Date.parse(a.captured_at))&&typeof a.selected_text==='string'&&a.selected_text.length<=12000&&typeof a.note==='string'&&a.note.length<=8192&&typeof a.received_answer==='string'&&a.received_answer.length<=4000&&typeof a.source_url==='string'&&a.source_url.length<=2048&&Array.isArray(a.quotes)&&a.quotes.length<=4&&a.quotes.every(q=>typeof q==='string'&&q.length<=600&&a.selected_text.includes(q));}
   function appendAnnotation(copy,item,current){
     const a=item.annotation;if(!validAnnotation(a))return;
-    copy.append(node('small',a.source_kind+' · '+a.state+' · '+new Date(a.captured_at).toLocaleString()+' · Historical captured material','vp3-agent-activity-detail'));
+    copy.append(node('small','Historical capture · '+a.source_kind+' · '+a.state+' · '+new Date(a.captured_at).toLocaleString(),'vp3-agent-activity-detail'));
     const details=node('details'),summary=node('summary','Captured source and evidence');details.append(summary);
     const text=node('p',a.selected_text||'Selected image region; screenshot pixels are not retained.');text.style.whiteSpace='pre-wrap';text.style.overflowWrap='anywhere';details.append(text);
     for(const quote of a.quotes)details.append(node('blockquote',quote));

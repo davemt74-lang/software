@@ -19,6 +19,9 @@ function browser_page_capture_install_v1(PDO $pdo): void {
     $indexes=$sqlite?'':',INDEX idx_browser_page_scope(owner_user_id,device_id,agent_id,conversation_id,created_epoch),INDEX idx_browser_page_rate(owner_user_id,created_epoch)';
     $pdo->exec("CREATE TABLE IF NOT EXISTS browser_page_captures_v1(id CHAR(32) PRIMARY KEY,owner_user_id BIGINT NOT NULL,device_id VARCHAR(64) NOT NULL,agent_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,request_key CHAR(32) NOT NULL,input_hash CHAR(64) NOT NULL,state VARCHAR(20) NOT NULL,source_enc MEDIUMTEXT NOT NULL,answer_enc MEDIUMTEXT NULL,result_enc MEDIUMTEXT NULL,effects_enc MEDIUMTEXT NULL,reason VARCHAR(40) NULL,lease_epoch BIGINT NOT NULL DEFAULT 0,created_epoch BIGINT NOT NULL,updated_epoch BIGINT NOT NULL$indexes)$tail");
     if($sqlite){$pdo->exec('CREATE INDEX IF NOT EXISTS idx_browser_page_scope ON browser_page_captures_v1(owner_user_id,device_id,agent_id,conversation_id,created_epoch)');$pdo->exec('CREATE INDEX IF NOT EXISTS idx_browser_page_rate ON browser_page_captures_v1(owner_user_id,created_epoch)');}
+    $historyIndex='idx_browser_page_chat';
+    if($sqlite)$pdo->exec("CREATE INDEX IF NOT EXISTS $historyIndex ON browser_page_captures_v1(owner_user_id,agent_id,conversation_id,created_epoch,id)");
+    elseif(!$pdo->query("SHOW INDEX FROM browser_page_captures_v1 WHERE Key_name='$historyIndex'")->fetch())$pdo->exec("CREATE INDEX $historyIndex ON browser_page_captures_v1(owner_user_id,agent_id,conversation_id,created_epoch,id)");
     browser_page_auto_install_v1($pdo);
 }
 function browser_page_scope_v1(PDO $pdo,array $user,array $session,?array $agent,int $chat,Closure $current): array {

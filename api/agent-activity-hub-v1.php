@@ -2,13 +2,14 @@
 declare(strict_types=1);
 
 // Reuse the private-report read-only bootstrap mode; no scheduled work on history GET.
-if(($_SERVER['REQUEST_METHOD']??'')==='GET'&&($_GET['view']??'')==='annotation')define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
+if(($_GET['view']??'')==='annotation')define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 require dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/agent-activity-hub-v1.php';
 
 header('Content-Type: application/json; charset=UTF-8');
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
 header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
 
 try {
     $user = current_user();

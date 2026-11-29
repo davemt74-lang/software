@@ -31,6 +31,7 @@ function capture_r4_ensure_schema(?PDO $pdo=null): void
       UNIQUE KEY uq_capture_r4_share (browser_share_id),
       INDEX idx_capture_r4_owner (owner_user_id,id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    if(!$pdo->query("SHOW INDEX FROM browser_capture_deliveries_r4 WHERE Key_name='idx_capture_r4_chat'")->fetch())$pdo->exec('CREATE INDEX idx_capture_r4_chat ON browser_capture_deliveries_r4(owner_user_id,conversation_id,created_at,id)');
 }
 
 function capture_r4_permission(array $session,array $user): void

@@ -6,7 +6,7 @@
   function button(text,fn,cls=''){const b=node('button',text,cls);b.type='button';b.addEventListener('click',fn);return b;}
   const head=node('header');head.append(node('strong','Selected page actions'));const full=button('All tools',()=>document.body.classList.remove('orb-compact-v1')),close=button('Close',()=>clear(true));head.append(full,close);root.append(head);
   const sourceLink=node('a');sourceLink.target='_blank';sourceLink.rel='noopener noreferrer';root.append(sourceLink);
-  const annotationState=node('p','','orb-small');root.append(annotationState);
+  const annotationState=node('p','','orb-small');root.append(annotationState,button('Annotation settings',()=>run(()=>bridge.openAnnotationSettings())));
   const provenance=node('p','Review the selection and choose what to save.','orb-small');root.append(provenance);
   const quoteDetails=node('details');quoteDetails.append(node('summary','Selected text'));const quote=node('pre');quoteDetails.append(quote);root.append(quoteDetails);const photo=node('img');photo.alt='Selected webpage region';photo.hidden=true;root.append(photo);
   const picker=node('select');picker.setAttribute('aria-label','Selected page action');

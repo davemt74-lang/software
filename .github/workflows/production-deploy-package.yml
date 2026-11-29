@@ -55,7 +55,9 @@ jobs:
             "capture_routing_section": "R4",
             "browser_agent_orb": "selected-page-actions-v1",
             "browser_page_reading": "quoted-source-suggestions-v1",
-            "browser_extension_version": "22.24.0",
+            "browser_extension_version": "22.25.0",
+            "annotation_specialist": "package-managed-v1",
+            "annotation_workspace": "saved-source-review-v1",
             "browser_page_auto_reading": "vp3.browser-page-auto-reading.v1",
             "project_knowledge_section": "R11",
             "minimum_mission_schema": 79,
@@ -89,6 +91,8 @@ jobs:
             "specialist_management_upgrade_note": "docs/SPECIALIST-MANAGEMENT-DEPLOY.txt",
             "specialist_usage": "SM2A-readonly-ledger-visibility-v1",
             "specialist_usage_upgrade_note": "docs/SPECIALIST-USAGE-DEPLOY.txt",
+            "specialist_pricing": "SM2B-private-package-planning-v1",
+            "specialist_pricing_upgrade_note": "docs/SPECIALIST-PRICING-DEPLOY.txt",
             "profile_voice_continuity": "signed-conversation-turns-v1",
             "profile_voice_reports": "verified-carrier-receipts-v1",
             "profile_owner_followthrough": "exact-request-targets-reminders-v1",
@@ -401,6 +405,9 @@ jobs:
           test -f _deploy/browser-companion/on-page-actions-v1.css
           test -f _deploy/browser-companion/page-reading-v1.js
           test -f _deploy/includes/browser-page-reading-v1.php
+          test -f _deploy/includes/agent-annotation-runtime-v1.php
+          test -f _deploy/includes/agent-annotation-workspace-v1.php
+          test -f _deploy/docs/ANNOTATION-SPECIALIST-DEPLOY.txt
           test -f _deploy/includes/browser-page-auto-v1.php
           test -f _deploy/includes/browser-page-auto-schema-v1.php
           test -f _deploy/browser-companion/automatic-reading-worker-v1.js
@@ -684,6 +691,12 @@ jobs:
             test -s "_deploy/$path"
           done
           test -f _deploy/includes/ai-usage-accounting-v032.php
+          for path in api/specialist-pricing-v1.php includes/agent-specialist-pricing-v1.php \
+                      includes/agent-specialist-pricing-storage-v1.php includes/agent-specialist-pricing-http-v1.php \
+                      specialist-pricing-v1.js specialist-pricing-v1.css admin/packages.php \
+                      includes/bootstrap.php includes/chat-engine.php docs/SPECIALIST-PRICING-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
           test -f _deploy/includes/ai-service-policy-v1.php
           test -f _deploy/includes/ai-service-usage-v1.php
           test -f _deploy/includes/user-llm-v1.php

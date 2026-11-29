@@ -25,6 +25,7 @@
   const pause=button('Pause this website',async()=>{epoch++;request=null;await send('auto_pause',{site:current.site});status.textContent='Website paused. Saved suggestions remain available.';});
   const pauseAll=button('Pause all websites',async()=>{epoch++;request=null;await send('auto_pause');status.textContent='All automatic website reading paused.';});
   const review=button('Review saved suggestions',async()=>{const g=current?.grant;if(g?.last?.id)await window.VP3PageActionsV1.openSaved(g.last.id,g);});
+  button('Annotation settings',()=>bridge.openAnnotationSettings());
   root.append(row,status);view.prepend(root);
   async function consume(){const r=await send('auto_consume');if(!r||r.id===lastReview)return;await window.VP3PageActionsV1.openSaved(r.id,r);lastReview=r.id;}
   window.VP3AutomaticReadingV1={scopeChanging(){epoch++;request=null;send('auto_pause').then(()=>{status.textContent='Automatic reading paused because you changed Chats.';return refresh();}).catch(e=>{status.textContent=e.message;});}};

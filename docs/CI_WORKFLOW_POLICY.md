@@ -81,6 +81,13 @@ service verifies concurrent slot allocation, current permissions and revocation;
 real PHP HTTP and Chromium journeys cover user/admin controls and desktop/mobile
 rails. Browser screenshots are retained for review.
 
+SM2B extends this same gate with integer pricing arithmetic, private planning
+storage, actual read-only and save HTTP requests, current authorization and
+native revision races. The browser job also has an explicit MySQL 8 service so
+the existing package editor is exercised through its real PHP page. Both the
+focused preview renderer and native package-editor journeys retain screenshots.
+No extra permanent workflow is introduced for the pricing phase.
+
 Future specialist-management phases should extend this gate. Its reviewed
 filename and required policy, runtime, database, HTTP and browser commands are
 registered in the consolidation check. Failures remain blocking; the gate does

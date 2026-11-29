@@ -48,6 +48,16 @@ $automatic=browser_page_auto_prepare_v1($pdo,$user,$session,null,11,$autoInput,$
 sr_edit('annotation',['enabled'=>false]);sr_reject(fn()=>BrowserPageAutomaticDispatchV1::resolve($pdo,$user,$session,null,11,$automatic['id'],$grant['id'],$grant['generation'],$current)->annotation(),'Disabling stops the old automatic execution');
 sr_edit('annotation',['enabled'=>true]);sr_reject(fn()=>browser_page_auto_prepare_v1($pdo,$user,$session,null,11,$autoInput,$current),'Re-enabling Annotation cannot revive an old website permission assignment');
 $grantInput['request_id']=str_repeat('b',32);$fresh=browser_page_auto_enable_v1($pdo,$user,$session,null,11,$grantInput,$current);sr_check($fresh['generation']!==$grant['generation']&&$fresh['used_reads']===0,'A fresh website approval gets a new fence without fabricating usage');
+$freshInput=$input('A fresh article for verified automatic Annotation accounting.');$freshInput+=['grant_id'=>$fresh['id'],'generation'=>$fresh['generation']];
+$autoCapture=browser_page_auto_prepare_v1($pdo,$user,$session,null,11,$freshInput,$current);
+$automatic=BrowserPageAutomaticDispatchV1::resolve($pdo,$user,$session,null,11,$autoCapture['id'],$fresh['id'],$fresh['generation'],$current);
+$autoModel=static function($p,$s,$c,$i)use($model):array{sr_check($s['service']==='initiative'&&$s['background']===true&&$c['_specialist_runtime']->specialist()==='annotation','Automatic Annotation uses the existing background Initiative allowance');return $model($p,$s,$c,$i);};
+sr_check(browser_page_analyze_v1($pdo,$user,$session,null,$autoCapture['id'],[],$current,$autoModel,$automatic)['state']==='ready','An explicitly approved automatic Annotation saves its native result');
+$late=browser_page_prepare_v1($pdo,$user,$session,null,$input('A late provider answer must remain recoverable after Annotation is disabled.'),$current);
+$lateModel=static function($p,$s,$c,$i)use($model):array{$answer=$model($p,$s,$c,$i);sr_edit('annotation',['enabled'=>false]);return $answer;};
+sr_reject(fn()=>browser_page_analyze_v1($pdo,$user,$session,null,$late['id'],[],$current,$lateModel),'Disabling Annotation during inference fences a late result');
+$retained=browser_page_status_v1($pdo,$user,$session,null,$late['id'],$current);sr_check($retained['state']==='failed'&&$retained['result']===null&&str_contains($retained['received_answer'],'Saved source summary'),'The paid late answer is retained without committing stale analysis');
+sr_edit('annotation',['enabled'=>true]);
 $pdo->exec("UPDATE package_entitlements SET is_enabled=0 WHERE capability_key='specialist.annotation.access'");sr_reject(fn()=>vp3_annotation_require_v1($pdo,$user),'Package withdrawal prevents new Annotation work');
 sr_check(browser_page_status_v1($pdo,$user,$session,null,$draft['id'],$current)['state']==='ready','Package withdrawal preserves the saved private work');
 $pdo->exec("UPDATE package_entitlements SET is_enabled=1 WHERE capability_key='specialist.annotation.access'");
