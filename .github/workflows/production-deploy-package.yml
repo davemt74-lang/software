@@ -43,6 +43,7 @@ jobs:
             --exclude='uploads/' \
             --exclude='tests/' \
             --exclude='tools/' \
+            --exclude='artifacts/' \
             --exclude='_deploy/' \
             --exclude='*.md' \
             --exclude='*.zip'
@@ -98,6 +99,8 @@ jobs:
             "profile_visitor_reply_crm": "verified-owner-contacts-v1",
             "profile_visitor_reply_views": "visible-exact-message-v1",
             "profile_visitor_replies_upgrade_note": "docs/PROFILE-VISITOR-REPLIES-DEPLOY.txt",
+            "profile_reply_followthrough": "exact-private-review-reminders-v1",
+            "profile_reply_followthrough_upgrade_note": "docs/PROFILE-REPLY-FOLLOWTHROUGH-DEPLOY.txt",
             "phone_canvas_loading": "bounded-read-retry-v1",
             "member_transcriptions": "account-bound-library-v1",
             "admin_shell": "standard-header-v1",
@@ -353,6 +356,9 @@ jobs:
           test -f _deploy/includes/profile-visitor-replies-v1.php
           test -f _deploy/includes/profile-visitor-replies-crm-v1.php
           test -f _deploy/includes/profile-reply-analytics-v1.php
+          test -f _deploy/includes/profile-reply-followthrough-schema-v1.php
+          test -f _deploy/includes/profile-reply-followthrough-v1.php
+          test -f _deploy/docs/PROFILE-REPLY-FOLLOWTHROUGH-DEPLOY.txt
           test -f _deploy/profile-visitor-replies-v1.js
           test -f _deploy/profile-visitor-replies-v1.css
           test -f _deploy/profile-owner-reply-status-v1.js

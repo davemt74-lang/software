@@ -23,15 +23,22 @@ function vp3_profile_visitor_replies_error_v1(string $code='PROFILE_REPLY_UNAVAI
 }
 function vp3_profile_visitor_replies_now_v1(): int{return (int)floor(microtime(true)*1000);}
 function vp3_profile_visitor_replies_lock_v1(PDO $pdo): string{return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';}
-function vp3_profile_visitor_replies_atomic_v1(PDO $pdo,callable $run): mixed
+function vp3_profile_visitor_replies_atomic_v1(PDO $pdo,callable $run,bool $readCommitted=false): mixed
 {
     // Only database work belongs in this callback. Mail is attempted after its
     // claim commits, so an isolated, rolled-back admission can safely retry a
     // native snapshot/deadlock conflict without repeating an external send.
     $own=!$pdo->inTransaction();$attempt=0;
+    if($readCommitted&&!$own)throw new RuntimeException('Current reply review needs a fresh transaction.',409);
     while(true){
         $attempt++;$savepoint='profile_reply_'.bin2hex(random_bytes(6));$finished=false;
-        if($own)$pdo->beginTransaction();else $pdo->exec('SAVEPOINT '.$savepoint);
+        if($own){
+            // Apply before every attempt: MySQL consumes this setting for one
+            // transaction, including a rolled-back deadlock attempt. Private
+            // review needs fresh permission/evidence reads before its commit.
+            if($readCommitted&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            $pdo->beginTransaction();
+        }else $pdo->exec('SAVEPOINT '.$savepoint);
         try{$result=$run();$finished=true;if($own)$pdo->commit();else $pdo->exec('RELEASE SAVEPOINT '.$savepoint);return $result;}
         catch(Throwable $error){
             if($pdo->inTransaction()){if($own)$pdo->rollBack();else{$pdo->exec('ROLLBACK TO SAVEPOINT '.$savepoint);$pdo->exec('RELEASE SAVEPOINT '.$savepoint);}}
@@ -279,6 +286,13 @@ function vp3_profile_visitor_replies_owner_message_v1(PDO $pdo,array $source,int
     return $message;
 }
 
+/** Shared owner evidence wakes the private Agent, independent of the public responder. */
+function vp3_profile_visitor_replies_wake_v1(PDO $pdo,int $owner): void
+{
+    require_once __DIR__.'/agent-coordination-source-change-v1.php';
+    vp3_coordination_source_changed_v1($pdo,$owner,null);
+}
+
 /** Called in the same transaction as the exact canonical owner message. No provider work. */
 function vp3_profile_visitor_replies_record_owner_v1(PDO $pdo,int $owner,int $cid,int $messageId): void
 {
@@ -295,6 +309,7 @@ function vp3_profile_visitor_replies_record_owner_v1(PDO $pdo,int $owner,int $ci
     $now=vp3_profile_visitor_replies_now_v1();
     $pdo->prepare('INSERT INTO profile_visitor_reply_events_v1(reply_message_id,conversation_id,owner_user_id,profile_agent_id,visitor_user_id,binding_hash,message_hash,saved_at_ms,channel,subscription_revision,notification_status,queued_at_ms,failure_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
         ->execute([$messageId,$cid,$owner,$source['profile_agent_id'],$source['visitor_user_id'],$source['binding_hash'],$hash,$now,$eligible?$sub['channel']:null,$eligible?(int)$sub['revision']:null,$state,$state==='queued'?$now:null,$reason]);
+    vp3_profile_visitor_replies_wake_v1($pdo,$owner);
 }
 /** A later committed visitor message proves continuation, independently of viewing. */
 function vp3_profile_visitor_replies_record_visitor_v1(PDO $pdo,int $owner,int $cid,int $messageId): void
@@ -306,6 +321,7 @@ function vp3_profile_visitor_replies_record_visitor_v1(PDO $pdo,int $owner,int $
     if(!$row||(int)($row['sender_user_id']??0)!==$source['visitor_user_id'])vp3_profile_visitor_replies_error_v1();
     $now=vp3_profile_visitor_replies_now_v1();
     $pdo->prepare('UPDATE profile_visitor_reply_events_v1 SET replied_at_ms=?,visitor_reply_message_id=? WHERE owner_user_id=? AND conversation_id=? AND reply_message_id<? AND replied_at_ms IS NULL AND saved_at_ms<=? AND binding_hash=?')->execute([$now,$messageId,$owner,$cid,$messageId,$now,$source['binding_hash']]);
+    vp3_profile_visitor_replies_wake_v1($pdo,$owner);
 }
 function vp3_profile_visitor_replies_unknown_v1(int $cid,int $mid): array
 {
@@ -372,14 +388,16 @@ function vp3_profile_visitor_replies_viewed_v1(PDO $pdo,array $ctx,int $cid,arra
     if(!array_is_list($messageIds)||!$messageIds||count($messageIds)>50)vp3_profile_visitor_replies_error_v1('PROFILE_REPLY_INVALID',422);
     foreach($messageIds as $id)if(!is_int($id)||$id<1)vp3_profile_visitor_replies_error_v1('PROFILE_REPLY_INVALID',422);
     $messageIds=array_values(array_unique($messageIds));$marked=vp3_profile_visitor_replies_atomic_v1($pdo,function()use($pdo,$ctx,$cid,$messageIds):array{
-        $source=vp3_profile_visitor_replies_bound_v1($pdo,$ctx,$cid,true);$now=vp3_profile_visitor_replies_now_v1();$marked=[];
+        $source=vp3_profile_visitor_replies_bound_v1($pdo,$ctx,$cid,true);$now=vp3_profile_visitor_replies_now_v1();$marked=[];$changed=false;
         foreach($messageIds as $id){
             if(!vp3_profile_visitor_replies_owner_message_v1($pdo,$source,$id))vp3_profile_visitor_replies_error_v1();
             $q=$pdo->prepare('SELECT * FROM profile_visitor_reply_events_v1 WHERE reply_message_id=? AND owner_user_id=? AND conversation_id=?'.vp3_profile_visitor_replies_lock_v1($pdo));$q->execute([$id,$source['owner_user_id'],$cid]);$row=$q->fetch(PDO::FETCH_ASSOC);
             if(!$row)continue;$evidence=vp3_profile_visitor_replies_evidence_v1($pdo,$source['owner_user_id'],$row,$source);if(!$evidence['available'])continue;
             if($now<(int)$row['saved_at_ms'])continue;
             $pdo->prepare('UPDATE profile_visitor_reply_events_v1 SET viewed_at_ms=COALESCE(viewed_at_ms,?) WHERE reply_message_id=?')->execute([$now,$id]);$marked[]=$id;
+            $changed=$changed||$row['viewed_at_ms']===null;
         }
+        if($changed)vp3_profile_visitor_replies_wake_v1($pdo,$source['owner_user_id']);
         return $marked;
     });
     return ['contract'=>'vp3.profile-visitor-reply-viewed.v1','conversation_id'=>$cid,'message_ids'=>$marked];
@@ -659,9 +677,10 @@ function vp3_profile_visitor_replies_finish_mail_v1(PDO $pdo,array $mail,string 
     if(!in_array($outcome,['sent','failed','uncertain'],true))throw new InvalidArgumentException('Invalid reply mail outcome.');
     vp3_profile_visitor_replies_atomic_v1($pdo,function()use($pdo,$mail,$outcome):void{
         $now=vp3_profile_visitor_replies_now_v1();$code=$outcome==='failed'?'mail_rejected':($outcome==='uncertain'?'mail_outcome_unknown':'');
-        $q=$pdo->prepare('SELECT status FROM profile_visitor_reply_tokens_v1 WHERE id=?'.vp3_profile_visitor_replies_lock_v1($pdo));$q->execute([$mail['token_id']]);if($q->fetchColumn()!=='sending')return;
+        $q=$pdo->prepare('SELECT status,owner_user_id FROM profile_visitor_reply_tokens_v1 WHERE id=?'.vp3_profile_visitor_replies_lock_v1($pdo));$q->execute([$mail['token_id']]);$ticket=$q->fetch(PDO::FETCH_ASSOC);if(!$ticket||$ticket['status']!=='sending')return;
         $pdo->prepare('UPDATE profile_visitor_reply_tokens_v1 SET status=?,sent_at_ms=CASE WHEN ?=\'sent\' THEN COALESCE(sent_at_ms,?) ELSE sent_at_ms END,token_enc=\'\',failure_code=? WHERE id=? AND status=\'sending\'')->execute([$outcome,$outcome,$now,$code,$mail['token_id']]);
         if($mail['reply_message_id']!==null)$pdo->prepare('UPDATE profile_visitor_reply_events_v1 SET notification_status=?,sent_at_ms=CASE WHEN ?=\'sent\' THEN COALESCE(sent_at_ms,?) ELSE sent_at_ms END,failed_at_ms=CASE WHEN ?=\'failed\' THEN COALESCE(failed_at_ms,?) ELSE failed_at_ms END,failure_code=? WHERE reply_message_id=? AND notification_status=\'sending\'')->execute([$outcome,$outcome,$now,$outcome,$now,$code,$mail['reply_message_id']]);
+        if($mail['reply_message_id']!==null)vp3_profile_visitor_replies_wake_v1($pdo,(int)$ticket['owner_user_id']);
     });
 }
 function vp3_profile_visitor_replies_maintenance_v1(PDO $pdo,int $limit=20,?callable $mailSender=null): array

@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
 /** Persistent isolated SQL fixture serving unchanged production Profile APIs. */
-export async function startProfileWorkspaceServer({analytics=true,imageAnalytics=false,responseAnalytics=false,voiceReporting=false,replyReporting=false,imageNotices=false,marketing=false,marketingAgent=7,specialistManagement=false}={}){
+export async function startProfileWorkspaceServer({analytics=true,imageAnalytics=false,responseAnalytics=false,voiceReporting=false,replyReporting=false,replyFollowthrough=false,imageNotices=false,marketing=false,marketingAgent=7,specialistManagement=false}={}){
   if(![0,7].includes(marketingAgent)||marketing&&marketingAgent===0&&!analytics)throw new Error('Unsupported isolated Marketing fixture scope.');
   if(imageNotices&&!analytics)throw new Error('The image notice fixture requires the canonical analytics schema.');
   if(replyReporting&&!analytics)throw new Error('The reply reporting fixture requires the canonical analytics schema.');
@@ -22,9 +22,9 @@ export async function startProfileWorkspaceServer({analytics=true,imageAnalytics
     copyFileSync(join(root,'api',file),join(temp,'api',file));
     writeFileSync(join(temp,'includes',file),'<?php require_once '+quote(join(root,'includes',file))+';');
   }
-  if(voiceReporting||imageNotices){
+  if(voiceReporting||imageNotices||replyFollowthrough){
     copyFileSync(join(root,'api/profile-agent.php'),join(temp,'api/profile-agent.php'));
-    for(const name of ['profile-agent-transcription-context.php','profile-agent-public-service-v110.php','profile-agent-handoff-pa3.php','profile-chat-attachments-v1.php','profile-image-edit-v1.php','profile-response-followthrough-v1.php','profile-image-owner-notice-v1.php'])
+    for(const name of ['profile-agent-transcription-context.php','profile-agent-public-service-v110.php','profile-agent-handoff-pa3.php','profile-chat-attachments-v1.php','profile-image-edit-v1.php','profile-response-followthrough-v1.php','profile-image-owner-notice-v1.php','profile-agent-knowledge-v1.php'])
       writeFileSync(join(temp,'includes',name),'<?php require_once '+quote(join(root,'includes',name))+';');
   }
   if(marketing)for(const name of ['initiative-work-marketing-v1.php','initiative-work-marketing-promotion-v1.php','initiative-marketing-plans-v1.php'])writeFileSync(join(temp,'includes',name),'<?php require_once '+quote(join(root,'includes',name))+';');
@@ -45,6 +45,7 @@ export async function startProfileWorkspaceServer({analytics=true,imageAnalytics
     ${responseAnalytics?'require '+quote(join(root,'tests/fixtures/profile-response-analytics-data-v1.php'))+';':''}
     ${voiceReporting?'require '+quote(join(root,'tests/fixtures/profile-voice-reporting-data-v1.php'))+';':''}
     ${replyReporting?'require '+quote(join(root,'tests/fixtures/profile-reply-reporting-data-v1.php'))+';':''}
+    ${replyFollowthrough?'require '+quote(join(root,'tests/fixtures/profile-reply-followthrough-data-v1.php'))+';':''}
     require ${quote(join(root,'includes/profile-analytics-destination-v1.php'))};
     ${marketing?'require '+quote(join(root,'tests/fixtures/profile-commerce-followthrough-data-v1.php'))+'; require '+quote(join(root,'includes/marketing-followthrough-destination-v1.php'))+';':''}
     function pws_server_seed():array{
@@ -106,6 +107,7 @@ export async function startProfileWorkspaceServer({analytics=true,imageAnalytics
       pa3_login(1);`:''}
       ${imageNotices?"$seed['image_notice']=pwin_seed(db());":''}
       ${specialistManagement?'profile_owner_draft_specialist_fixture_v1(db());':''}
+      ${replyFollowthrough?"$seed['reply_followthrough']=profile_reply_followthrough_fixture_v1(db(),$seed['analytics']??null);":''}
       $seed['clock']=$GLOBALS['pa3Now'];
       file_put_contents(${quote(join(temp,'seed.json'))},json_encode($seed,JSON_THROW_ON_ERROR));
       file_put_contents(${quote(join(temp,'provider-dispatches'))},'');
@@ -190,6 +192,13 @@ export async function startProfileWorkspaceServer({analytics=true,imageAnalytics
     window.STONEFELLOW_NOTIFICATION_CENTER={close:()=>{}};
     </script>${assets.filter(file=>file.endsWith('.js')).map(file=>`<script src="/${file}"></script>`).join('')}</body></html>`;
   writeFileSync(join(temp,'page.html'),page);
+  if(replyFollowthrough){
+    const views=['inbox','visitors','radar','agent','knowledge','profile','analytics'];
+    const markup='<main class="profile-agent-app"><nav>'+views.map(tab=>'<button data-pa-tab="'+tab+'">'+tab+'</button>').join('')+'<button id="profileAgentRefresh">Refresh</button></nav><div id="profileAgentNotice"></div><div id="profileAgentServiceStatus"></div><div id="profileAgentMetrics"></div><div id="profileAgentPortal">'
+      +'<section data-pa-view="inbox"><div id="profileAgentAttention"></div><div id="profileAgentConversations"></div><div id="profileAgentThread" class="profile-agent-thread"></div></section>'
+      +[['visitors','Visitors'],['radar','Radar'],['agent','Settings'],['knowledge','Knowledge'],['profile','ProfileSettings'],['analytics','Analytics']].map(([view,id])=>'<section data-pa-view="'+view+'"><div id="profileAgent'+id+'"></div></section>').join('')+'</div></main>';
+    writeFileSync(join(temp,'portal-page.html'),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Exact saved Profile reply acceptance</title><link rel="stylesheet" href="__BASE__/profile-agent-portal.css"><link rel="stylesheet" href="__BASE__/profile-owner-reply-status-v1.css"><style>body{font:15px/1.5 system-ui}[data-pa-view]{display:none}[data-pa-view].active{display:block}.profile-agent-app{display:block}.profile-agent-thread{min-height:200px}nav{padding:10px}</style></head><body>'+markup+'<script>window.PROFILE_AGENT_PORTAL={endpoint:"__BASE__/api/profile-agent.php",csrf:__CSRF__};</script><script src="__BASE__/profile-owner-reply-status-v1.js"></script><script src="__BASE__/profile-agent-portal.js"></script></body></html>');
+  }
   const chatPage=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Profile period destination acceptance</title>
 <link rel="stylesheet" href="__BASE__/chat.css">
 <link rel="stylesheet" href="__BASE__/agent-orb.css">
@@ -238,12 +247,13 @@ ${marketing?['media-library-picker-v1.js','chat-marketing-creative-render-v1.js'
     $appBase=str_starts_with($originalPath,'/nested/app/')?'/nested/app':'';
     $path=$appBase!==''?substr($originalPath,strlen($appBase)):$originalPath;
     if($path==='/health'){echo 'ready';return;}
-    $assets=${JSON.stringify([...assets,'chat.js','chat.css'])};
+    $assets=${JSON.stringify([...assets,'chat.js','chat.css',...(replyFollowthrough?['profile-agent-portal.js','profile-agent-portal.css']:[])])};
     if(in_array(ltrim($path,'/'),$assets,true)){header('Content-Type: '.(str_ends_with($path,'.css')?'text/css':'text/javascript').'; charset=utf-8');readfile(${quote(root)}.ltrim($path,'/'));return;}
-    if(in_array($path,${JSON.stringify(['/api/profile-specialist-workspace-v1.php','/api/agent-activity-hub-v1.php',...(voiceReporting||imageNotices?['/api/profile-agent.php']:[]),...(marketing?['/api/marketing-followthrough-v1.php','/api/initiative-workbench-v1.php']:[])])},true)){require __DIR__.$path;return;}
+    if(in_array($path,${JSON.stringify(['/api/profile-specialist-workspace-v1.php','/api/agent-activity-hub-v1.php',...(voiceReporting||imageNotices||replyFollowthrough?['/api/profile-agent.php']:[]),...(marketing?['/api/marketing-followthrough-v1.php','/api/initiative-workbench-v1.php']:[])])},true)){require __DIR__.$path;return;}
     require __DIR__.'/includes/bootstrap.php';
     if(in_array($path,['/session','/','/chat.php'],true)&&!current_user())pa3_login(1);
     if($path==='/session'){header('Content-Type:application/json');echo json_encode(['binding'=>vp3_catch_up_page_binding_v1(current_user()),'csrf'=>csrf_token(),'seed'=>$seed]);return;}
+    ${replyFollowthrough?"if($path==='/profile-agent.php'){header('Content-Type:text/html; charset=utf-8');echo str_replace(['__BASE__','__CSRF__'],[$appBase,json_encode(csrf_token(),JSON_THROW_ON_ERROR)],file_get_contents(__DIR__.'/portal-page.html'));return;}":''}
     if($path==='/chat.php'){
       // Production authority proves selection; this fixture has one known owned fallback Chat.
       $requested=vp3_profile_analytics_destination_request_v1($originalQuery);$marketingRequested=${marketing?'vp3_marketing_followthrough_destination_request_v1($originalQuery)':'null'};
@@ -278,12 +288,20 @@ ${marketing?['media-library-picker-v1.js','chat-marketing-creative-render-v1.js'
     if($path==='/fixture/state'){
       $state=[];foreach(['profile_agent_messages','profile_agent_handoff_operations_pa3','profile_owner_drafts_v1','profile_calls_pa3c','chat_messages'] as $table)$state[$table]=db()->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);
       ${imageNotices?"$state['image_edits']=db()->query('SELECT request_id,state,result_message_id FROM profile_image_edits_v1')->fetchAll(PDO::FETCH_ASSOC);":''}
+      ${replyFollowthrough?"foreach(['profile_reply_followthrough_v1','profile_reply_followthrough_operations_v1','profile_visitor_reply_events_v1','profile_visitor_reply_subscriptions_v1'] as $table)$state[$table]=db()->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);":''}
       $dispatches=file_get_contents(${quote(join(temp,'provider-dispatches'))});$state['provider_dispatches']=$dispatches===''?[]:explode("\\n",trim($dispatches));
       header('Content-Type:application/json');echo json_encode($state,JSON_THROW_ON_ERROR);return;
     }
     if($path==='/fixture/control'&&($_SERVER['REQUEST_METHOD']??'')==='POST'){
       $input=json_decode(file_get_contents('php://input'),true);$action=$input['action']??'';
       if($action==='revoke')db()->exec("DELETE FROM role_permissions WHERE role=(SELECT role FROM users WHERE id=1) AND permission_key='profile_chat.access'");
+      ${replyFollowthrough?`elseif($action==='rpf_history'){
+        $case=$seed['reply_followthrough'][(string)($input['case']??'failed')];
+        $q=db()->prepare("INSERT INTO profile_agent_messages(conversation_id,sender_type,sender_user_id,message,context_json,created_at) VALUES(?,'visitor',?,?, '{}',?)");
+        for($i=1;$i<=130;$i++)$q->execute([(int)$case['cid'],(int)$case['visitor']?:null,'Later portal history '.$i.'.',gmdate('Y-m-d H:i:s')]);
+      }`:''}
+      ${replyFollowthrough?"elseif($action==='rpf_contact_revoke')db()->prepare('UPDATE profile_visitor_reply_subscriptions_v1 SET owner_contact_consent=0 WHERE conversation_id=?')->execute([(int)$seed['reply_followthrough'][(string)($input['case']??'failed')]['cid']]);":''}
+      ${replyFollowthrough?"elseif(str_starts_with($action,'rpf_')){profile_reply_followthrough_fixture_control_v1(db(),$seed['reply_followthrough'],$action,(string)($input['case']??'failed'));$seed['clock']=$GLOBALS['pa3Now'];file_put_contents("+quote(join(temp,'seed.json'))+",json_encode($seed,JSON_THROW_ON_ERROR));}":''}
       elseif($action==='restore')db()->exec("INSERT OR IGNORE INTO role_permissions(role,permission_key) SELECT role,'profile_chat.access' FROM users WHERE id=1");
       ${specialistManagement?"elseif($action==='specialist_enable'||$action==='specialist_disable')profile_owner_draft_specialist_fixture_update_v1(db(),$action==='specialist_enable');":''}
       ${imageNotices?`elseif($action==='image_notice_reference_change')file_put_contents(media_studio_user_root(1).'/notice-reference-193001.png',pwin_png(192,5));

@@ -474,6 +474,39 @@
   function replyEvidenceModel(value) {
     return window.VP3ProfileOwnerReplyStatusV1?.normalize(value,value?.conversation_id,value?.message_id)||null;
   }
+  function replyContactUrl(value) {
+    if(value===null||value===undefined)return '';
+    if(!positive(value.id)||!plain(value.label,240))return '';
+    const href=localUrl(value.url),endpoint=localUrl(window.VP3_PROFILE_WORKSPACE_V1?.endpoint);
+    if(!href||!endpoint)return '';
+    const url=new URL(href,location.origin),base=new URL(endpoint,location.origin).pathname.replace(/\/api\/[^/]+$/,'');
+    return url.pathname===base+'/contacts.php'&&[...url.searchParams].length===1
+      &&url.searchParams.get('edit_cloud')===String(value.id)?href:'';
+  }
+  function replyFollowthroughItem(value,id) {
+    if(!value||value.conversation_id!==id||!positive(value.message_id)||!nonnegative(value.revision)||!revision(value.source_revision)
+      ||!['pending','later','reviewed'].includes(value.state)||![null,'notification_failed','notification_unconfirmed','owner_review_due'].includes(value.reason)
+      ||typeof value.eligible!=='boolean'||typeof value.can_review!=='boolean'
+      ||(value.state==='later'?!positive(value.review_at_ms):value.review_at_ms!==null)
+      ||value.crm_contact!==null&&value.crm_contact!==undefined&&!replyContactUrl(value.crm_contact))return null;
+    const evidence=replyEvidenceModel(value.evidence);
+    if(!evidence?.available||evidence.conversation_id!==id||evidence.message_id!==value.message_id)return null;
+    if(value.reason==='notification_failed'&&(evidence.notification_status!=='failed'||evidence.viewed_at_ms!==null)
+      ||value.reason==='notification_unconfirmed'&&(evidence.notification_status!=='uncertain'||evidence.viewed_at_ms!==null)
+      ||value.reason==='owner_review_due'&&value.state!=='later')return null;
+    return value;
+  }
+  function replyFollowthroughModel(value,id) {
+    if(value===undefined)return true;
+    if(value?.contract!=='vp3.profile-reply-followthrough.v1'||typeof value.ready!=='boolean'||!positive(value.server_now_ms)
+      ||typeof value.truncated!=='boolean'||!Array.isArray(value.items)||value.items.length>100||!value.ready&&value.items.length)return false;
+    const ids=new Set();
+    for(const item of value.items){
+      if(!replyFollowthroughItem(item,id)||ids.has(item.message_id)||item.reason==='owner_review_due'&&item.review_at_ms>value.server_now_ms)return false;
+      ids.add(item.message_id);
+    }
+    return true;
+  }
   function analyticsLedgerAmount(value,currency,withSign=false) {
     if(typeof value!=='string'||!/^-?(?:0|[1-9][0-9]*)$/.test(value))return 'Unavailable';
     const negative=value.startsWith('-'),digits=negative?value.slice(1):value;
@@ -627,7 +660,8 @@
   function conversationView(value,id) {
     if (value?.public_conversation_id!==id || !value.conversation || !revision(value.conversation.source_revision)
       || !value.messages || !Array.isArray(value.messages.items) || value.messages.items.length>100
-      || typeof value.messages.has_more!=='boolean'||!voiceTimelineModel(value.voice_timeline)||!imageUsesModel(value.image_uses,id)) return null;
+      || typeof value.messages.has_more!=='boolean'||!voiceTimelineModel(value.voice_timeline)||!imageUsesModel(value.image_uses,id)
+      ||!replyFollowthroughModel(value.reply_followthrough,id)) return null;
     const ids=new Set();
     for (const message of value.messages.items) {
       if (!positive(message?.message_id) || ids.has(message.message_id) || !['visitor','owner','agent'].includes(message.sender_type)
@@ -676,7 +710,7 @@
     const cfg=window.VP3_PROFILE_WORKSPACE_V1||{};
     const endpoint=localUrl(cfg.endpoint);
     if (!host || !endpoint || !plain(cfg.csrf,512)) return null;
-    let alive=true,generation=0,selection=normalizeSelection(initialSelection),analyticsView=null,callActivity=null,followthroughView=null;
+    let alive=true,generation=0,conversationRead=0,selection=normalizeSelection(initialSelection),analyticsView=null,callActivity=null,followthroughView=null;
     let followthroughHost=null,followthroughKey='';
     let selectedData=null,threadData=null,threadEntry=null,conversations=null,callPage=null;
     const analyticsSelection={analyticsView:selection.analyticsView,analyticsRef:selection.analyticsRef};
@@ -710,6 +744,11 @@
     function entry(id) {
       if (!drafts.has(id)) drafts.set(id,{text:'',textSource:null,linkedPrepareId:'',edited:false,instruction:'',draft:null,draftStatus:'unknown',prepareAttempt:null,actionAttempt:null,notice:''});
       return drafts.get(id);
+    }
+    function replyReviewEntry(saved,messageId) {
+      if(!saved.replyReviews)saved.replyReviews=new Map();
+      if(!saved.replyReviews.has(messageId))saved.replyReviews.set(messageId,{open:false,time:'',notice:'',attempt:null});
+      return saved.replyReviews.get(messageId);
     }
     function rememberInput() {
       if (!threadEntry) return;
@@ -898,9 +937,12 @@
       renderThread(threadData,saved);
     }
     async function loadConversation(mine,id,before=0) {
+      const read=++conversationRead;
       const selectedReply=selection.replyMessageId,from=before||(selectedReply?selectedReply+1:0);
-      const result=await request('conversation',{public_conversation_id:id,...(from?{before_message_id:from}:{})});
-      if (!current(mine)||selection.publicConversationId!==id) return;
+      let result;
+      try{result=await request('conversation',{public_conversation_id:id,...(from?{before_message_id:from}:{})});}
+      catch(error){if(!current(mine)||read!==conversationRead||selection.publicConversationId!==id)return;throw error;}
+      if (!current(mine)||read!==conversationRead||selection.publicConversationId!==id) return;
       const value=conversationView(result.data,id);if (!value) throw new Error('The selected conversation could not be verified.');
       if(!before&&selectedReply&&!value.messages.items.some(row=>row.message_id===selectedReply&&row.sender_type==='owner'))
         throw new Error('The selected saved reply is no longer available. Open the conversation from the conversation list to view its current messages.');
@@ -914,13 +956,13 @@
       if (!before) {
         try { await recoverDraft(id,mine,saved); }
         catch(error) {
-          if (current(mine)&&selection.publicConversationId===id) {
+          if (current(mine)&&read===conversationRead&&selection.publicConversationId===id) {
             if ([401,403,419].includes(error.status)) throw error;
             saved.draftStatus='unavailable';saved.notice='Saved reply draft status could not be verified. Check the draft before requesting another.';renderThread(value,saved);
           }
         }
       }
-      if(!before&&selectedReply&&current(mine)&&selection.publicConversationId===id&&!document.activeElement?.matches('input,textarea,select,button,a')){
+      if(!before&&selectedReply&&current(mine)&&read===conversationRead&&selection.publicConversationId===id&&!document.activeElement?.matches('input,textarea,select,button,a')){
         const row=content.querySelector('[data-profile-selected-reply]');row?.focus();row?.scrollIntoView({block:'nearest'});
       }
     }
@@ -1032,6 +1074,109 @@
       references.append(grid);section.append(references);
       return section;
     }
+    function currentReplyReview(item,mine=generation) {
+      if(!current(mine)||selection.tab!=='conversations'||selection.publicConversationId!==item.conversation_id)return null;
+      const fresh=threadData?.reply_followthrough?.items.find(row=>row.message_id===item.message_id);
+      return fresh&&fresh.source_revision===item.source_revision&&fresh.revision===item.revision?fresh:null;
+    }
+    function renderReplyReview(value,item,saved) {
+      const mine=generation,record=replyReviewEntry(saved,item.message_id);
+      const section=node('section','','vp3-profile-reply-followthrough');section.dataset.profileReplyFollowthrough=String(item.message_id);
+      section.setAttribute('aria-label','Follow-up for this saved reply');
+      const active=()=>section.isConnected&&currentReplyReview(item,mine);
+      const busy=Boolean(record.attempt?.pending||saved.actionAttempt?.pending||saved.prepareAttempt?.pending);
+      const uncertain=record.attempt?.state==='uncertain';
+      section.append(node('h4','Follow up on this reply'));
+      const explanation=item.state==='reviewed'?'You marked this reply reviewed.'
+        :item.reason==='owner_review_due'?'The time you chose to review this reply has arrived.'
+        :item.state==='later'?'Review reminder set for '+new Date(item.review_at_ms).toLocaleString()+'.'
+        :item.reason==='notification_failed'?'The notification for this saved reply failed.'
+        :item.reason==='notification_unconfirmed'?'The notification attempt has no confirmed result.'
+        :'Choose whether you want to review this saved reply again.';
+      section.append(node('p',explanation,'vp3-profile-reply-review-state'));
+      if(!item.evidence.viewed_at_ms)section.append(node('p','This chat has no viewed confirmation. This does not tell us whether an email was read.','vp3-profile-note'));
+      const contactUrl=replyContactUrl(item.crm_contact);
+      if(contactUrl){const link=node('a',item.crm_contact.label);link.href=contactUrl;link.dataset.profileReplyContact=String(item.crm_contact.id);
+        link.addEventListener('click',event=>{if(!active())event.preventDefault();});section.append(link);}
+      if(item.can_review){
+        const actions=node('div','','vp3-profile-reply-review-actions');
+        const canReply=value.current_turn?value.current_turn.can_reply===true:value.conversation.can_manual_reply===true;
+        const focusControl=(selector)=>{if(!active())return;const input=content.querySelector(selector);if(input&&!input.disabled){input.focus();input.scrollIntoView({block:'nearest'});}};
+        if(canReply){const write=button('Write follow-up',()=>focusControl('[data-profile-reply-body]'));write.disabled=busy;actions.append(write);}
+        if(value.assistance?.can_prepare===true){const draft=button('Open private reply draft',()=>focusControl('[data-profile-draft-instruction]'));draft.disabled=busy;actions.append(draft);}
+        const reviewed=button(item.state==='reviewed'?'Reopen review':'Mark reviewed',()=>{
+          if(active())void performReplyReview(item,saved,item.state==='reviewed'?'reopen':'reviewed',null,mine);
+        });reviewed.disabled=Boolean(busy||uncertain);actions.append(reviewed);
+        const later=button(item.state==='later'?'Change review reminder':'Remind me later',()=>{
+          if(!active()||busy||uncertain)return;record.open=!record.open;record.notice='';renderThread(threadData,saved);
+          if(record.open)content.querySelector('[data-profile-reply-followthrough="'+item.message_id+'"] [data-profile-reply-review-time]')?.focus();
+        });later.disabled=Boolean(busy||uncertain);actions.append(later);section.append(actions);
+        if(record.open){
+          const form=node('form','','vp3-profile-reply-review-form'),label=node('label','When should this reply be reviewed?');
+          const input=node('input');input.type='datetime-local';input.required=true;input.value=record.time;input.dataset.profileReplyReviewTime='';
+          const localTime=stamp=>{const date=new Date(stamp);return new Date(stamp-date.getTimezoneOffset()*60000).toISOString().slice(0,16);};
+          input.min=localTime(Math.ceil((value.reply_followthrough.server_now_ms+60000)/60000)*60000);
+          input.max=localTime(value.reply_followthrough.server_now_ms+30*86400000);
+          input.disabled=Boolean(busy||uncertain);input.addEventListener('input',()=>{if(active())record.time=input.value;});label.append(input);form.append(label);
+          const submit=node('button','Save review reminder');submit.type='submit';submit.disabled=Boolean(busy||uncertain);form.append(submit);
+          form.addEventListener('submit',event=>{
+            event.preventDefault();if(!active()||busy||uncertain)return;
+            const at=new Date(input.value).getTime();
+            const now=threadData.reply_followthrough.server_now_ms;
+            if(!Number.isSafeInteger(at)||at<now+60000||at>now+30*86400000){record.notice='Choose a review at least one minute ahead and within thirty days.';renderThread(threadData,saved);return;}
+            record.time=input.value;void performReplyReview(item,saved,'review_later',at,mine);
+          });
+          form.append(node('small','Choose a time within 30 days. Uses '+(Intl.DateTimeFormat().resolvedOptions().timeZone||'your device timezone')+'. This is an internal reminder; it sends no message to the visitor.'));
+          section.append(form);
+        }
+      }else section.append(node('p','This saved reply is no longer available for current follow-up review. View the latest messages before deciding whether to reply.','vp3-profile-note'));
+      if(uncertain){
+        const recovery=node('div','','vp3-profile-reply-review-recovery');recovery.setAttribute('role','status');
+        recovery.append(node('p','The review change may have been saved. Recover that same change before making another.'),button('Retry saved review change',()=>{
+          if(active()&&!record.attempt?.pending)void performReplyReview(item,saved,record.attempt.payload.operation,null,mine,true);
+        }));section.append(recovery);
+      }
+      if(record.notice){const feedback=node('p',record.notice,'vp3-profile-feedback');feedback.setAttribute('role','status');section.append(feedback);}
+      return section;
+    }
+    async function performReplyReview(item,saved,operation,at,mine=generation,retry=false) {
+      rememberInput();
+      const id=item.conversation_id,record=replyReviewEntry(saved,item.message_id),fresh=currentReplyReview(item,mine);
+      if(!fresh||record.attempt?.pending||saved.actionAttempt?.pending||saved.prepareAttempt?.pending)return;
+      if(!retry&&(!fresh.can_review||record.attempt?.state==='uncertain'))return;
+      let attempt=record.attempt;
+      if(!retry){
+        attempt={payload:{public_conversation_id:id,reply_message_id:item.message_id,operation,revision:item.revision,source_revision:item.source_revision,
+          request_id:randomId(),...(operation==='review_later'?{review_at_ms:at}:{})},state:'pending',pending:true};record.attempt=attempt;
+      }else if(!attempt||attempt.state!=='uncertain')return;
+      attempt.pending=true;record.notice='Saving your review choice…';renderThread(threadData,saved);
+      try{
+        const result=await request('reply_followthrough_action',attempt.payload,{method:'POST'}),data=result.data;
+        if(data.public_conversation_id!==id||data.request_id!==attempt.payload.request_id||data.operation!==attempt.payload.operation
+          ||typeof data.duplicate!=='boolean'||!data.reply_followthrough||!replyFollowthroughModel(data.reply_followthrough,id)
+          ||data.item!==null&&(!replyFollowthroughItem(data.item,id)||data.item.message_id!==item.message_id))throw new Error('The reply review receipt could not be verified.');
+        attempt.state='complete';record.open=false;
+        record.notice=operation==='reviewed'?'Reply marked reviewed.':operation==='review_later'?'Your review reminder was saved.':'Reply review reopened.';
+        if(current(mine)&&selection.tab==='conversations'&&selection.publicConversationId===id){
+          threadData={...threadData,reply_followthrough:data.reply_followthrough};selectedData=threadData;
+          await loadConversation(mine,id);
+        }
+        window.dispatchEvent(new Event('vp3:profile-handoff-refresh'));
+      }catch(error){
+        if(attempt.state==='complete'){statusError(error,mine);return;}
+        attempt.state=[400,401,403,404,405,409,419,422].includes(error.status)?'failed':'uncertain';
+        record.notice=attempt.state==='uncertain'?'The review change could not be confirmed. Retry the same change to recover its saved result.':errorMessage(error);
+        if([401,403,419].includes(error.status)){statusError(error,mine);return;}
+        if([404,409].includes(error.status)&&current(mine)&&selection.publicConversationId===id){
+          threadData=selectedData=null;content.replaceChildren(node('p','The reply changed. Checking current evidence…','vp3-profile-empty'));
+          try{await loadConversation(mine,id);}catch(readError){statusError(readError,mine);}
+        }
+      }finally{
+        attempt.pending=false;
+        if(current(mine)&&selection.tab==='conversations'&&selection.publicConversationId===id&&threadData)renderThread(threadData,saved);
+        for(const listener of attemptListeners)listener(initialKey,id);
+      }
+    }
     function renderThread(value,saved) {
       if (!value || selection.tab!=='conversations'||selection.publicConversationId!==value.public_conversation_id||!currentScope()) return;
       const previousInput=content.querySelector('[data-profile-reply-body]');
@@ -1063,7 +1208,9 @@
         const row=node('li','','vp3-profile-message');row.dataset.sender=message.sender_type;row.dataset.messageId=String(message.message_id);
         row.append(node('strong',message.sender_type==='owner'?'You':message.sender_type==='visitor'?'Visitor':'Profile Agent'),node('p',message.text),node('small',dateText(message.created_at)));
         if(message.sender_type==='owner'&&window.VP3ProfileOwnerReplyStatusV1){
-          const evidence=node('div');window.VP3ProfileOwnerReplyStatusV1.render(evidence,message.reply_delivery,id,message.message_id);row.append(evidence);
+          const review=value.reply_followthrough?.items.find(item=>item.message_id===message.message_id);
+          const evidence=node('div');window.VP3ProfileOwnerReplyStatusV1.render(evidence,review?.evidence||message.reply_delivery,id,message.message_id);row.append(evidence);
+          if(review)row.append(renderReplyReview(value,review,saved));
         }
         if(message.message_id===selection.replyMessageId){row.dataset.profileSelectedReply='';row.tabIndex=-1;}
         if(message.voice)row.append(node('span',message.voice.kind==='visitor_question'?'Spoken question · browser phone':'Profile Agent voice answer · saved text','vp3-profile-voice-label'));
@@ -1106,6 +1253,7 @@
       }
       if (!value.messages.items.length) messages.append(node('li','No saved messages.','vp3-profile-empty'));
       content.append(messages);
+      if(value.reply_followthrough?.ready===false)content.append(node('p','Reply follow-up choices could not be verified. You can still review the conversation and write a reply below.','vp3-profile-note'));
       renderVoiceTimeline(value.voice_timeline);
       const responder={owner:'You are responding.',agent:'The Profile Agent is responding.',waiting:'Waiting for an owner response.',none:'No current responder.'};
       const state=node('p',turn?(responder[turn.responder]||'Responder status is unavailable.'):'Historical conversation.','vp3-profile-note');
@@ -1244,8 +1392,9 @@
         saved.notice=operation==='reply'?'Your reply was saved. Notification and viewing status appear with the reply.':operation==='claim'?'You are now responding to this visitor.':operation==='delegate'?'The Profile Agent is responding.':'Conversation resolved.';
         if (currentScope()&&selection.tab==='conversations'&&selection.publicConversationId===id) {
           // Canonical action receipts contain the current message page. Clear
-          // any historical highlight before showing the newly saved answer.
-          selection.replyMessageId=0;threadData=fresh;selectedData=fresh;
+          // any historical highlight and invalidate earlier pending reads
+          // before showing the newly saved answer.
+          conversationRead++;selection.replyMessageId=0;threadData=fresh;selectedData=fresh;
         }
         window.dispatchEvent(new Event('vp3:profile-handoff-refresh'));
       } catch(error) {
@@ -1960,6 +2109,15 @@
         const destination=analyticsSource(source,chatUrl);
         if(!context||!destination||destination.chatAgentId!==context.chatAgentId||destination.chatConversationId!==context.chatConversationId)return false;
         return select({tab:'analytics',analyticsView:'periods',analyticsRef:destination.ref});
+      }
+      const reply=/^profile:reply:([1-9][0-9]*)$/.exec(source?.ref||'');
+      if(reply){
+        const href=localUrl(source.href),profile=localUrl(cfg.profileUrl);if(!href||!profile)return false;
+        const url=new URL(href,location.origin),replyMessageId=Number(reply[1]),publicConversationId=Number(url.searchParams.get('conversation'));
+        if(url.pathname!==new URL(profile,location.origin).pathname||[...url.searchParams].length!==3||url.searchParams.get('tab')!=='inbox'
+          ||url.searchParams.get('reply_message_id')!==String(replyMessageId)||!positive(replyMessageId)||replyMessageId>=Number.MAX_SAFE_INTEGER
+          ||!positive(publicConversationId)||url.searchParams.get('conversation')!==String(publicConversationId))return false;
+        return select({tab:'conversations',publicConversationId,replyMessageId});
       }
       const match=/^profile:(conversation|call):([1-9][0-9]*)$/.exec(source?.ref||'');
       if (!match) return false;

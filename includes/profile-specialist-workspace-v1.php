@@ -8,6 +8,7 @@ require_once __DIR__.'/profile-owner-reply-v1.php';
 require_once __DIR__.'/profile-voice-owner-view-v1.php';
 require_once __DIR__.'/profile-image-owner-notice-v1.php';
 require_once __DIR__.'/profile-owner-draft-specialist-v1.php';
+require_once __DIR__.'/profile-reply-followthrough-v1.php';
 
 const VP3_PROFILE_WORKSPACE_V1='vp3.profile-workspace.v1';
 
@@ -200,7 +201,8 @@ function vp3_profile_workspace_conversation_v1(PDO $pdo,array $scope,int $cid,in
         'assistance'=>['can_prepare'=>$source['can_prepare'],'reason'=>$source['assistance_reason']],
         'image_uses'=>$imageUses,
         'voice_timeline'=>$voice['voice_timeline'],
-        'response_followthrough'=>vp3_profile_response_followthrough_conversation_v1($pdo,(int)$scope['user']['id'],$cid)];
+        'response_followthrough'=>vp3_profile_response_followthrough_conversation_v1($pdo,(int)$scope['user']['id'],$cid),
+        'reply_followthrough'=>vp3_profile_reply_followthrough_conversation_v1($pdo,(int)$scope['user']['id'],$cid)];
 }
 
 function vp3_profile_workspace_overview_v1(PDO $pdo,array $scope): array
@@ -266,8 +268,8 @@ function vp3_profile_workspace_request_v1(PDO $pdo,array $user,string $method,ar
     ?callable $sessionGuard=null,?callable $model=null): array
 {
     $action=$input['action']??'overview';
-    $reads=['overview','conversations','conversation','current_turn','draft_status','analytics','analytics_period','revenue','calls','call_activity','call_outcome'];
-    $writes=['conversation_action','draft_prepare','call_set_assistance','call_research'];
+    $reads=['overview','conversations','conversation','current_turn','draft_status','reply_followthrough','analytics','analytics_period','revenue','calls','call_activity','call_outcome'];
+    $writes=['conversation_action','draft_prepare','reply_followthrough_action','call_set_assistance','call_research'];
     if(!is_string($action)||!in_array($action,array_merge($reads,$writes),true))throw new RuntimeException('Choose a valid Profile workspace action.',422);
     if($method!==(in_array($action,$reads,true)?'GET':'POST'))throw new RuntimeException('Use the correct method for this Profile action.',405);
     if($binding===''||!hash_equals(vp3_catch_up_page_binding_v1($user),$binding))throw new RuntimeException('Your Profile session changed.',403);
@@ -276,6 +278,8 @@ function vp3_profile_workspace_request_v1(PDO $pdo,array $user,string $method,ar
         'current_turn'=>['public_conversation_id'],'draft_status'=>['public_conversation_id','prepare_request_id','latest'],
         'conversation_action'=>['public_conversation_id','turn_id','revision','operation','request_id','message','prepare_request_id'],
         'draft_prepare'=>['public_conversation_id','turn_id','revision','source_revision','prepare_request_id','instruction','supersedes_request_id'],
+        'reply_followthrough'=>['public_conversation_id','reply_message_id'],
+        'reply_followthrough_action'=>['public_conversation_id','reply_message_id','operation','revision','source_revision','request_id','review_at_ms'],
         'analytics'=>['property_id','days'],'analytics_period'=>['ref','period'],'calls'=>['public_conversation_id','call_id','filter','cursor'],'call_activity'=>['public_conversation_id','call_id','after'],
         'call_outcome'=>['public_conversation_id','call_id','section','cursor'],
         'call_set_assistance'=>['public_conversation_id','call_id','enabled','assistance_revision'],
@@ -286,7 +290,7 @@ function vp3_profile_workspace_request_v1(PDO $pdo,array $user,string $method,ar
     $scope=vp3_profile_workspace_scope_v1($pdo,$user,$agent,$chat);
     if($chat===0&&$action!=='overview')throw new RuntimeException('Save this Chat before opening the Profile workspace.',422);
     $cid=isset($input['public_conversation_id'])?vp3_profile_workspace_id_v1($input['public_conversation_id']):0;
-    if(in_array($action,['conversation','current_turn','draft_status','conversation_action','draft_prepare'],true)&&$cid===0)throw new RuntimeException('Choose an exact visitor conversation.',422);
+    if(in_array($action,['conversation','current_turn','draft_status','conversation_action','draft_prepare','reply_followthrough','reply_followthrough_action'],true)&&$cid===0)throw new RuntimeException('Choose an exact visitor conversation.',422);
     if(in_array($action,['draft_prepare','draft_status'],true))require_once __DIR__.'/profile-owner-drafts-v1.php';
     if(in_array($action,['analytics','revenue'],true))require_once __DIR__.'/profile-specialist-analytics-v1.php';
     if($action==='analytics_period')require_once __DIR__.'/profile-analytics-period-v1.php';
@@ -298,6 +302,8 @@ function vp3_profile_workspace_request_v1(PDO $pdo,array $user,string $method,ar
         'conversation_action'=>vp3_profile_workspace_action_v1($pdo,$scope,$input,$sessionGuard),
         'draft_prepare'=>['public_conversation_id'=>$cid,'draft'=>vp3_profile_owner_draft_prepare_v1($pdo,$scope,$input,$sessionGuard,$model)],
         'draft_status'=>['public_conversation_id'=>$cid,'draft'=>vp3_profile_owner_draft_status_v1($pdo,$scope,$cid,$input)],
+        'reply_followthrough'=>vp3_profile_reply_followthrough_read_v1($pdo,$scope,$cid,vp3_profile_workspace_id_v1($input['reply_message_id']??0,true)),
+        'reply_followthrough_action'=>vp3_profile_reply_followthrough_action_v1($pdo,$scope,$input,$sessionGuard),
         'analytics'=>['analytics'=>vp3_profile_specialist_analytics_v1($pdo,$scope,vp3_profile_workspace_id_v1($input['property_id']??0,true),vp3_profile_workspace_id_v1($input['days']??30))],
         'revenue'=>['revenue'=>vp3_profile_specialist_revenue_v1($pdo,$scope)],
         'analytics_period'=>['analytics_period'=>vp3_profile_analytics_period_v1($pdo,$scope,array_intersect_key($input,array_flip(['ref','period'])))],

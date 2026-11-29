@@ -9,6 +9,7 @@ $newTables=['agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_ac
     'profile_browser_voice_turns_v1','profile_browser_phone_events_v1',
     'profile_visitor_reply_subscriptions_v1','profile_visitor_reply_events_v1','profile_visitor_reply_tokens_v1',
     'profile_visitor_reply_grants_v1','profile_visitor_reply_operations_v1','profile_visitor_reply_limits_v1','profile_visitor_reply_crm_links_v1',
+    'profile_reply_followthrough_v1','profile_reply_followthrough_operations_v1',
     'profile_calls_pa3c','profile_call_slots_pa3c','profile_call_operations_pa3c','profile_call_deliveries_pa3c',
     'profile_call_assistance_pa3c','profile_call_research_pa3c',
     'profile_visitor_voices_pa4a','profile_speech_items_pa4a','profile_speech_attempts_pa4a',
@@ -30,6 +31,8 @@ $partialSpeech=[
     'partial-profile-reply-return'=>['profile_visitor_reply_tokens_v1','source_credential_hash'],
     'partial-profile-reply-grant'=>['profile_visitor_reply_grants_v1','auth_revision'],
     'partial-profile-reply-crm'=>['profile_visitor_reply_crm_links_v1','consent_version'],
+    'partial-profile-reply-review'=>['profile_reply_followthrough_v1','source_identity'],
+    'partial-profile-reply-review-operation'=>['profile_reply_followthrough_operations_v1','request_hash'],
     'partial-conversation-checkout-review'=>['profile_conversation_checkouts_pa5','product_snapshot_hash'],
     'partial-speech-voice'=>['profile_visitor_voices_pa4a','assignment_revision'],
     'partial-speech-source'=>['profile_speech_items_pa4a','source_hash'],
@@ -172,6 +175,7 @@ require_once dirname(__DIR__).'/includes/profile-browser-voice-schema-v1.php';
 require_once dirname(__DIR__).'/includes/profile-response-followthrough-v1.php';
 require_once dirname(__DIR__).'/includes/profile-visitor-replies-schema-v1.php';
 require_once dirname(__DIR__).'/includes/profile-visitor-replies-crm-v1.php';
+require_once dirname(__DIR__).'/includes/profile-reply-followthrough-schema-v1.php';
 require_once dirname(__DIR__).'/includes/profile-chat-attachments-v1.php';
 require dirname(__DIR__).'/includes/profile-calls-pa3c.php';
 require_once dirname(__DIR__).'/includes/profile-call-activity-pa3c.php';
@@ -267,6 +271,7 @@ if($modern){
     vp3_profile_browser_voice_install_v1($fixture);
     vp3_profile_visitor_replies_install_v1($fixture);
     vp3_profile_visitor_replies_crm_install_v1($fixture);
+    vp3_profile_reply_followthrough_install_v1($fixture);
     $fixture->exec("INSERT INTO profile_agent_response_settings_v1(owner_user_id,mode,revision,created_at_ms,updated_at_ms) VALUES(1,'user_responses',4,1800000000000,1800000001000)");
     $fixture->exec('UPDATE profile_agent_response_settings_v1 SET target_seconds=3600 WHERE owner_user_id=1');
     if ($mode !== 'missing-coding-canvas') vp3_coding_canvas_schema_v1($fixture);
@@ -430,7 +435,8 @@ if($music){
     check(vp3_profile_browser_voice_ready_v1($fixture),'Upgrade skipped Profile voice turns or verified call event storage');
     check(vp3_profile_response_followthrough_ready_v1($fixture),'Upgrade skipped Profile targets or exact reminder revisions');
     check(vp3_profile_visitor_replies_ready_v1($fixture)&&vp3_profile_visitor_replies_crm_ready_v1($fixture),'Upgrade skipped visitor reply evidence, consent or verified CRM association storage');
-    foreach(['profile_visitor_reply_subscriptions_v1','profile_visitor_reply_events_v1','profile_visitor_reply_tokens_v1','profile_visitor_reply_grants_v1','profile_visitor_reply_operations_v1','profile_visitor_reply_crm_links_v1'] as $table)
+    check(vp3_profile_reply_followthrough_ready_v1($fixture),'Upgrade skipped exact reply review state or idempotent action receipts');
+    foreach(['profile_reply_followthrough_v1','profile_reply_followthrough_operations_v1','profile_visitor_reply_subscriptions_v1','profile_visitor_reply_events_v1','profile_visitor_reply_tokens_v1','profile_visitor_reply_grants_v1','profile_visitor_reply_operations_v1','profile_visitor_reply_crm_links_v1'] as $table)
         check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not invent visitor notification, contact or return authority in '.$table);
     check(vp3_profile_response_target_settings_v1($fixture,1)['target_seconds']===($mode==='post'?0:3600),'Upgrade changed a saved target or enabled a default target');
     check((int)$fixture->query('SELECT COUNT(*) FROM profile_browser_voice_turns_v1')->fetchColumn()===0
@@ -467,7 +473,7 @@ if($music){
 } elseif ($mode === 'csrf') {
     check($error === 'Session expired. Please try again.' && $dbCalls === 0 && $calls === [], 'CSRF rejection allowed upgrade work');
 } else {
-    $needsConnection = isset($partialSpeech[$mode]) || $missingYouTube || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || in_array($mode,['missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
+    $needsConnection = isset($partialSpeech[$mode]) || $missingYouTube || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
 }

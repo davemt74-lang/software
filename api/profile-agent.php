@@ -166,15 +166,23 @@ if(in_array($action,$ownerActions,true)){
     if($action==='conversation_messages'){
         $cid=max(0,(int)($input['conversation_id']??0));
         if(!vp3_profile_agent_owner_conversation_v390($pdo,$cid,$uid))profile_agent_json(false,['error'=>'Conversation not found.'],404);
+        $replyMessageId=0;
+        if(array_key_exists('reply_message_id',$input)){
+            $raw=$input['reply_message_id'];
+            if((!is_string($raw)&&!is_int($raw))||!preg_match('/\A[1-9][0-9]{0,15}\z/D',(string)$raw)
+                ||(int)$raw>9007199254740991)profile_agent_json(false,['error'=>'Choose an exact saved reply.'],422);
+            $replyMessageId=(int)$raw;$q=$pdo->prepare("SELECT id FROM profile_agent_messages WHERE conversation_id=? AND id=? AND sender_type='owner'");
+            $q->execute([$cid,$replyMessageId]);if(!$q->fetchColumn())profile_agent_json(false,['error'=>'The selected saved reply is no longer available.'],404);
+        }
         $conversation=profile_runtime_conversation_owner($pdo,$cid,$uid)?:throw new RuntimeException('Conversation not found.');
-        $messages=profile_agent_messages($pdo,$cid);
+        $messages=profile_agent_messages($pdo,$cid,120,$replyMessageId);
         if(personal_capability_has_v242('profile_chat.access',$user))$messages=vp3_profile_chat_attachment_messages_v1($pdo,$messages);
         if(personal_capability_has_v242('profile_chat.access',$user))$messages=vp3_profile_image_edit_messages_v1($pdo,$uid,$cid,$messages,true);
         require_once dirname(__DIR__).'/includes/profile-agent-knowledge-v1.php';
         $messages=vp3_profile_knowledge_messages_v1($pdo,$uid,$cid,$messages);
         $messages=vp3_profile_visitor_replies_owner_messages_v1($pdo,$uid,$cid,$messages);
         $response=vp3_profile_response_projection_v1($pdo,$uid,$cid);$conversation['response']=$response;
-        profile_agent_json(true,['conversation'=>$conversation,'messages'=>$messages,'response'=>$response]);
+        profile_agent_json(true,['conversation'=>$conversation,'messages'=>$messages,'response'=>$response,'selected_reply_message_id'=>$replyMessageId]);
     }
     if($action==='owner_attachment'){
         $cid=(int)($input['conversation_id']??0);

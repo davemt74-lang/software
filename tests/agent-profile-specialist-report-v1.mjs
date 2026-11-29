@@ -64,9 +64,21 @@ check(descendants(rendered,'a').length===1,'the report exposes only its exact ve
 
 for(const [kind,id,url] of [
   ['call',91,'/vp3/profile-agent.php?tab=inbox&conversation=71'],
+  ['reply',93,'/vp3/profile-agent.php?tab=inbox&conversation=71&reply_message_id=93'],
   ['event',92,'/vp3/profile-agent.php?tab=visitors&session=3'],
   ['followup',94,'/vp3/artist-listening.php?session=5']
 ])check(model(report({findings:[source(kind,id,url)]}))!==null,kind+' exact source route is supported');
+for(const url of [
+  '/vp3/profile-agent.php?tab=inbox&conversation=71&reply_message_id=94',
+  '/vp3/profile-agent.php?tab=inbox&conversation=71',
+  '/vp3/profile-agent.php?tab=inbox&conversation=71&reply_message_id=93&reply_message_id=93',
+  '/vp3/profile-agent.php?tab=inbox&conversation=71&reply_message_id=93&conversation=72',
+  '/vp3/profile-agent.php?tab=inbox&conversation=71&reply_message_id=93#reply',
+  '/other/profile-agent.php?tab=inbox&conversation=71&reply_message_id=93',
+  '/vp3/profile-agent.php?tab=visitors&conversation=71&reply_message_id=93',
+  '/vp3/profile-agent.php?tab=inbox&conversation=0&reply_message_id=93',
+  '/vp3/profile-agent.php?tab=inbox&conversation=71&reply_message_id=93&redirect=/contacts.php'
+])check(model(report({findings:[source('reply',93,url)]}))===null,'reply finding rejects a mismatched or ambiguous exact destination: '+url);
 check(model(report({findings:[source('event',93,'/vp3/profile-agent.php?tab=inbox&conversation=71')]}))===null,
   'visit event sources cannot be presented as an Inbox conversation');
 for(const url of [
