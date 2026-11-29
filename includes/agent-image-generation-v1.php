@@ -415,7 +415,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $count=vp3_image_count_v1($config);$maxOutput=16000*$count;
         if(!table_exists('agent_image_generation_assets_v1'))vp3_image_schema_v1($pdo);
         $ownerProfileReference=($config['mode']??null)==='profile_owner_reference';
-        $reference=($config['mode']??null)==='chat_reference'||$ownerProfileReference;
+        $canvasReference=($config['mode']??null)==='canvas_app'&&isset($config['reference']);
+        $reference=($config['mode']??null)==='chat_reference'||$ownerProfileReference||$canvasReference;
         if($reference)$edit=true;
         $icon=($config['mode']??null)==='canvas_icon';
         if($icon){
@@ -427,7 +428,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         if($canvasApp){
             require_once __DIR__.'/coding-canvas-images-v1.php';
             vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
-            $edit=false;
+            $edit=$canvasReference;
         }
         $route=vp3_image_route_v1($pdo,$user,$config);$target=$route['target'];$funding=$route['funding'];$policy=$route['policy'];
         if($edit){
@@ -435,6 +436,9 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             if($ownerProfileReference){
                 require_once __DIR__.'/profile-image-owner-generation-v1.php';
                 $resolveSource='vp3_profile_owner_image_job_source_v1';
+            }elseif($canvasReference){
+                require_once __DIR__.'/coding-canvas-images-v1.php';
+                $resolveSource='vp3_coding_canvas_image_reference_job_source_v1';
             }elseif($reference){
                 require_once __DIR__.'/agent-image-reference-v1.php';
                 $resolveSource='vp3_image_reference_job_source_v1';

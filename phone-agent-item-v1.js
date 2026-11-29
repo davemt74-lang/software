@@ -305,8 +305,10 @@
     frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy = 'no-referrer';
     const key = cfg.nonce;
     const imageMode = !active ? 'sample' : result.image_generation?.can_generate === true && window.VP3CanvasImagesHostV1 ? 'live' : 'unavailable';
+    const imageReference = window.VP3CanvasImagesHostV1?.attachedReference(result.library_image) || null;
     frame.srcdoc = runtime.createDocument({channel:runtime.channel,nonce:key,parentOrigin:location.origin,
-      images:{mode:imageMode,automatic:{triggers:result.image_generation?.automatic_triggers || [],timer_interval_seconds:result.image_generation?.timer_interval_seconds || 900}},
+      images:{mode:imageMode,edit_enabled:result.image_generation?.edit_enabled === true,reference:imageReference,
+        automatic:{triggers:result.image_generation?.automatic_triggers || [],timer_interval_seconds:result.image_generation?.timer_interval_seconds || 900}},
       artifact:result.revision.artifact,state:appData ? result.state.value : {},workerKey:runtime.token(),
       maxText:runtime.maxText,stateLimit:runtime.stateLimit,canSaveState:canSave,email,gmail,sources,
       libraryImage:result.library_image?.image,fullPage:true,
@@ -315,7 +317,8 @@
     canvas = {frame,key,ready:false,stateRevision:result.state.revision};
     if (imageMode === 'live') canvas.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner:cfg.ownerKey,agent:cfg.agentId,canvasId:input.canvas_id,revision:input.revision,
-        sourceHash:result.revision.source_hash,permission:result.image_generation.revision_token,automaticTriggers:result.image_generation.automatic_triggers},
+        sourceHash:result.revision.source_hash,permission:result.image_generation.revision_token,automaticTriggers:result.image_generation.automatic_triggers,
+        editEnabled:result.image_generation.edit_enabled,referenceId:imageReference?.id},
       request:(action,fields) => api(cfg.canvasEndpoint,action,fields),isCurrent:() => !closed && canvas?.frame === frame && frame.isConnected,
       reply:message => frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,...message},'*'),report
     });
@@ -331,7 +334,7 @@
         const url = local(links.get(eventData.command)?.get(eventData.id));
         if (url) window.open(url,'_blank','noopener,noreferrer');
       }
-      if (eventData.kind === 'image_rpc' && (canvas.ready || eventData.action !== 'generate')) {void canvas.images?.receive(eventData);return;}
+      if (eventData.kind === 'image_rpc' && (canvas.ready || !['generate','edit'].includes(eventData.action))) {void canvas.images?.receive(eventData);return;}
       if (eventData.kind !== 'save') return;
       const respond = (value,error) => {if (canvas?.frame === frame) frame.contentWindow?.postMessage({channel:runtime.channel,nonce:key,kind:'saved',id:eventData.id,value,error},'*');};
       if (!canvas.ready || !canSave || saving || !Number.isSafeInteger(eventData.id)

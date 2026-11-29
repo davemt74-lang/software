@@ -1748,14 +1748,17 @@
       ready:false,saving:false,timer:0,localSource,workflowMode:workflowOptions?.mode??null,channel
     };
     const imageMode = !isActive ? 'sample' : current.image_generation?.can_generate === true && window.VP3CanvasImagesHostV1 ? 'live' : 'unavailable';
+    const imageReference = window.VP3CanvasImagesHostV1?.attachedReference(current.library_image) || null;
     if (imageMode === 'live') candidate.images = window.VP3CanvasImagesHostV1.createBridge({
       context:{owner,agent,canvasId:candidate.canvasId,revision:candidate.revision,sourceHash:current.revision.source_hash,
-        permission:current.image_generation.revision_token,automaticTriggers:current.image_generation.automatic_triggers},
+        permission:current.image_generation.revision_token,automaticTriggers:current.image_generation.automatic_triggers,
+        editEnabled:current.image_generation.edit_enabled,referenceId:imageReference?.id},
       request:(action,fields,signal) => api(action,fields,candidate.scope,signal),isCurrent:() => validFrame(candidate),
       reply:message => candidate.element.contentWindow?.postMessage({channel,nonce,...message},'*'),report
     });
     const payload = {channel,nonce,parentOrigin:location.origin,artifact,state,workerKey:token(),maxText,stateLimit,email,
-      images:{mode:imageMode,automatic:{triggers:current.image_generation?.automatic_triggers || [],timer_interval_seconds:current.image_generation?.timer_interval_seconds || 900}},
+      images:{mode:imageMode,edit_enabled:current.image_generation?.edit_enabled === true,reference:imageReference,
+        automatic:{triggers:current.image_generation?.automatic_triggers || [],timer_interval_seconds:current.image_generation?.timer_interval_seconds || 900}},
       emailCheck:connected && (testing||workflowOptions?.mode==='check') ? emailFixtureSubjects : null,gmail,canSaveState,sources,
       workflowMode:workflowOptions?.mode??null,
       libraryImage:current.library_image?.image,
@@ -1841,7 +1844,7 @@
     if (event.data.kind === 'error') failPreview(candidate,event.data.reason);
     if (event.data.kind === 'email_test_failed' && (candidate.testing||candidate.workflowMode==='check')) failPreview(candidate,'email_workflow');
     if (event.data.kind === 'save') void saveFromPreview(candidate,event.data);
-    if (event.data.kind === 'image_rpc' && (candidate.ready || event.data.action !== 'generate')) void candidate.images?.receive(event.data);
+    if (event.data.kind === 'image_rpc' && (candidate.ready || !['generate','edit'].includes(event.data.action))) void candidate.images?.receive(event.data);
     if (event.data.kind === 'open_email' && candidate.snapshot && !candidate.testing && !candidate.workflowMode) {
       const row = candidate.snapshot.rows.find(item => item.id === event.data.id);
       const binding = window.STONEFELLOW_CHAT?.workingAttentionBinding;

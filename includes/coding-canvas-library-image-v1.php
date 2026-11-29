@@ -110,7 +110,7 @@ function vp3_coding_canvas_library_image_view_v1(PDO $pdo,array $user,array $can
     $active=(int)$canvas['active_revision']===$revision;
     $draft=(int)$canvas['draft_revision']===$revision;
     $editable=$cid>0&&$cid===(int)$canvas['conversation_id']&&personal_capability_has_v242('personal_knowledge.manage',$user);
-    $mode=$editable ? ($isPublished ? ($canvas['draft_revision']===null ? 'draft_copy' : 'select_draft')
+    $mode=$editable ? ($isPublished||$active ? ($canvas['draft_revision']===null ? 'draft_copy' : 'select_draft')
         : ($active||$draft ? 'edit' : 'read_only')) : 'read_only';
     $view=['state'=>'ready','token'=>$manifest['token'],'mode'=>$mode,'image'=>null];
     $attachment=$manifest['image'];
@@ -147,7 +147,7 @@ function vp3_coding_canvas_library_image_save_v1(PDO $pdo,array $user,int $agent
         $image=$imageId===null ? null : array_intersect_key(vp3_coding_canvas_library_image_read_v1($pdo,$owner,$imageId),
             ['id'=>true,'title'=>true,'digest'=>true]);
         if($manifest['image']===$image)return $base;
-        if(vp3_coding_canvas_library_image_publication_v1($pdo,$canvas,true)===$revision){
+        if((int)$canvas['active_revision']===$revision||vp3_coding_canvas_library_image_publication_v1($pdo,$canvas,true)===$revision){
             if($canvas['draft_revision']!==null){
                 throw new RuntimeException('Select the existing private draft before attaching the image.',409);
             }
