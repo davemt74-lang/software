@@ -107,21 +107,39 @@ function vp3_phone_push_delivery_subject_v1(mixed $subject):bool
         &&filter_var($p['host'],FILTER_VALIDATE_IP)===false&&!str_ends_with(strtolower($p['host']),'.localhost');
 }
 
+/** Accept the contact people enter in Admin; transport always gets a VAPID URI. */
+function vp3_phone_push_delivery_contact_v1(string $contact):?string
+{
+    $contact=trim($contact);
+    if(filter_var($contact,FILTER_VALIDATE_EMAIL)!==false)$contact='mailto:'.$contact;
+    return vp3_phone_push_delivery_subject_v1($contact)?$contact:null;
+}
+
 /** Admin web PHP need not be the same version as the scheduled transport PHP. */
 function vp3_phone_push_delivery_configure_v1(PDO $pdo,array $admin,array $input,int $now,?string $testKey=null):array
 {
-    vp3_phone_push_delivery_need_v1(function_exists('has_permission')&&has_permission('users.manage',$admin)
-        &&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),403);
-    vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
-    vp3_phone_push_delivery_need_v1(!array_diff(array_keys($input),['enabled','subject','revision'])
-        &&is_bool($input['enabled']??null)&&is_int($input['revision']??null)&&is_string($input['subject']??null)
-        &&($input['subject']===''&&!$input['enabled']||vp3_phone_push_delivery_subject_v1($input['subject'])));
+    if(!function_exists('has_permission')||!has_permission('users.manage',$admin)
+        ||function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)
+        throw new RuntimeException('An administrator with user-management access must save notification delivery.',403);
+    if(!vp3_phone_push_delivery_ready_v1($pdo))
+        throw new RuntimeException('Run Database Upgrade before saving connected phone notification delivery.',503);
+    if(array_diff(array_keys($input),['enabled','subject','revision'])
+        ||!is_bool($input['enabled']??null)||!is_int($input['revision']??null)||!is_string($input['subject']??null))
+        throw new RuntimeException('Refresh Admin → Phone and try saving notification delivery again.',422);
+    $contact=vp3_phone_push_delivery_contact_v1($input['subject']);
+    if($contact===null&&($input['enabled']||trim($input['subject'])!==''))
+        throw new RuntimeException('Enter a notification support contact: an email address (admin@example.com) or a public HTTPS URL.',422);
+    $input['subject']=$contact??'';
     vp3_phone_transaction_v1($pdo,static function()use($pdo,$input,$now,$testKey):array{
         // Enrollment already locks this row before delivery configuration.
         $push=vp3_phone_push_config_v1($pdo,true);$c=vp3_phone_push_delivery_config_v1($pdo,true);
-        vp3_phone_push_delivery_need_v1($c!==null,503);
-        vp3_phone_push_delivery_need_v1((int)$c['revision']===$input['revision']&&(int)$c['revision']<9007199254740990,409);
-        if($input['enabled'])vp3_phone_push_delivery_need_v1(vp3_phone_push_config_valid_v1($push,vp3_phone_push_master_v1($testKey)),503);
+        if($c===null)throw new RuntimeException('Run Database Upgrade before saving connected phone notification delivery.',503);
+        if((int)$c['revision']!==$input['revision']||(int)$c['revision']>=9007199254740990)
+            throw new RuntimeException('Notification settings changed in another tab. Review the current settings and save again.',409);
+        if($input['enabled']&&!vp3_phone_push_config_valid_v1($push,vp3_phone_push_master_v1($testKey)))
+            throw new RuntimeException(empty($push['public_key'])&&empty($push['private_cipher'])
+                ?'Enable notification enrollment above to prepare the server keys, then save delivery.'
+                :'The saved notification keys cannot be opened. Restore the existing protected VP3 credential key before enabling delivery; preserve existing phone subscriptions.',503);
         if((bool)$c['enabled']===$input['enabled']&&$c['subject']===$input['subject'])return [];
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_delivery_config_v1 SET enabled=?,subject=?,revision=revision+1,updated_epoch=? WHERE id=1',
             [(int)$input['enabled'],$input['subject'],$now]);

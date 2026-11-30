@@ -17,6 +17,14 @@ if (!access_schema_ready()) {
 }
 
 $user = current_user();
+$adminAgentSurface=(string)($_GET['admin_agent']??'')==='1';
+if($adminAgentSurface){
+    require_permission('admin.access');
+    require_once __DIR__.'/includes/admin-agent-v1.php';
+    try{$adminSurfaceAgent=db()?vp3_admin_agent_find_v1(db(),$user):null;
+        if(!$adminSurfaceAgent||(string)($_GET['agent']??'')!==(string)$adminSurfaceAgent['id'])throw new RuntimeException('Open the Admin Agent from the Admin workspace.',403);
+    }catch(Throwable $error){http_response_code(403);exit('Open the Admin Agent from an authorized Admin workspace.');}
+}
 $chatCanEditStems = has_permission('tracks.manage', $user) || has_permission('producer.access', $user);
 agent_brain_ensure_user_soul($user);
 if (agent_brain_schema_ready()) {
@@ -470,15 +478,16 @@ if ($pdo) {
         }
     }
 
+    $adminHistoryScope=$adminAgentSurface?' AND c.user_agent_id=?':(user_agent_system_schema_ready_v236($pdo)?" AND NOT EXISTS (SELECT 1 FROM user_agents admin_a WHERE admin_a.id=c.user_agent_id AND admin_a.agent_role='platform_admin')":'');
     $stmt = $pdo->prepare(
         'SELECT c.id,c.title,c.updated_at,COALESCE(MAX(m.id),0) AS latest_message_id
          FROM chat_conversations c
          LEFT JOIN chat_messages m ON m.conversation_id=c.id
-         WHERE c.user_id=?
+         WHERE c.user_id=?'.$adminHistoryScope.'
          GROUP BY c.id
          ORDER BY latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 40'
     );
-    $stmt->execute([(int)$user['id']]);
+    $stmt->execute($adminAgentSurface?[(int)$user['id'],(int)$adminSurfaceAgent['id']]:[(int)$user['id']]);
     $recent = $stmt->fetchAll();
 
     // v101: message IDs provide a deterministic activity order even when

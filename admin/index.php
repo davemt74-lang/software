@@ -86,6 +86,8 @@ require __DIR__.'/_header.php';
   <article class="admin-kpi"><div class="admin-kpi-head"><span>AI usage</span><span>30 days</span></div><strong><?= number_format($metrics['ai_tokens_30d']) ?></strong><small><?= number_format($metrics['ai_requests_30d']) ?> recorded AI request<?= $metrics['ai_requests_30d']===1?'':'s' ?></small></article>
 </section>
 
+<?php require __DIR__.'/_music-summary-v1.php'; ?>
+
 <div class="admin-dashboard-grid">
   <section class="admin-dashboard-card">
     <div class="admin-dashboard-card-head"><div><h3>New user trend</h3><p><?= number_format($metrics['new_30d']) ?> new users in the last 30 days</p></div><a class="btn button-small" href="<?= e(url('/admin/users.php')) ?>">View users</a></div>

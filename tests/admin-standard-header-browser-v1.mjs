@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('..',import.meta.url).pathname),temp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-admin-header-'));
 for(const dir of ['admin','includes'])fs.mkdirSync(path.join(temp,dir));
-for(const file of ['_header.php','admin-header-standard-v1.css'])fs.copyFileSync(path.join(root,'admin',file),path.join(temp,'admin',file));
+for(const file of ['_header.php','admin-header-standard-v1.css','admin-agent-v1.css'])fs.copyFileSync(path.join(root,'admin',file),path.join(temp,'admin',file));
 fs.writeFileSync(path.join(temp,'includes/bootstrap.php'),`<?php
 function require_login(){}function current_user(){return ['id'=>1,'display_name'=>'David Evans','email'=>'david@example.test','roles'=>[getenv('VP3_HEADER_NON_ADMIN')?'member':'admin']];}
 function user_role_labels($u){return array_map('ucfirst',$u['roles']);}function flash($k){return null;}function notification_unread_count($u){return 0;}function notification_recent($u,$n){return [];}

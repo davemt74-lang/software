@@ -52,10 +52,19 @@ try{
     foreach(['https://localhost/push','https://ops.localhost/push','https://127.0.0.1/push','https://example.test:443/push','https://example.test/push?contact=ops','https://user@example.test/push','https://example.test/push#contact'] as $subject)
         ppd_check(!vp3_phone_push_delivery_subject_v1($subject),'admin and worker agree on rejected VAPID subject form');
     ppd_check(vp3_phone_push_delivery_subject_v1('https://example.test/phone-push')&&vp3_phone_push_delivery_subject_v1('mailto:ops@example.test'),'public HTTPS and mailto VAPID contacts are accepted consistently');
+    ppd_check(vp3_phone_push_delivery_contact_v1('  ops@example.test  ')==='mailto:ops@example.test','Admin accepts an ordinary email and stores the required VAPID URI');
+    ppd_check(vp3_phone_push_delivery_contact_v1('https://example.test/support')==='https://example.test/support','Admin preserves a valid HTTPS support contact');
+    ppd_check(vp3_phone_push_delivery_contact_v1("ops@example.test\r\nX:1")===null,'Admin normalization does not allow contact header injection');
+    try{vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'revision'=>1,'subject'=>''],$now,$key);throw new LogicException('Missing support contact was accepted.');}
+    catch(RuntimeException $error){ppd_check($error->getCode()===422&&str_contains($error->getMessage(),'notification support contact'),'Empty enabled contact explains how to fix the save');}
+    $beforeInvalid=vp3_phone_push_delivery_config_v1($pdo);
+    ppd_reject(422,fn()=>vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'revision'=>1,'subject'=>'example.test'],$now,$key),'Ambiguous bare hostname rejected rather than guessing support URL');
+    ppd_check(vp3_phone_push_delivery_config_v1($pdo)===$beforeInvalid,'Rejected admin save leaves configuration and revisions unchanged');
     ppd_reject(503,fn()=>vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'revision'=>1,'subject'=>'mailto:ops@example.test'],$now,$key),'delivery cannot invent missing protected credentials');
     vp3_phone_push_configure_v1($pdo,$admin,true,$now,$key);
-    vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'revision'=>1,'subject'=>'mailto:ops@example.test'],$now,$key);
+    vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'revision'=>1,'subject'=>'ops@example.test'],$now,$key);
     $config=vp3_phone_push_delivery_config_v1($pdo);
+    ppd_check($config['subject']==='mailto:ops@example.test','Ordinary email actually persists as the normalized contact');
     ppd_reject(409,fn()=>vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>false,'revision'=>1,'subject'=>''],$now,$key),'stale delivery editor rejected');
     vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'revision'=>2,'subject'=>'mailto:ops@example.test'],$now,$key);
     ppd_check((int)vp3_phone_push_delivery_config_v1($pdo)['revision']===2,'same configuration does not advance revision');
