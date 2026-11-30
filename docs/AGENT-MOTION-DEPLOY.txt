@@ -23,3 +23,17 @@ In Chat, type ddd to open diagnostics. Agent Eyes now includes motion versions,
 effective FPS, p95 inference/queue timing, model readiness and pause reasons.
 Copy/Download report includes these numeric diagnostics, without hand samples.
 This runtime update adds no database migration or whole-body recognition.
+
+Camera startup recovery: eyes-startup-v1
+The Eyes panel now reports loading stages and offers Retry camera after a
+failure. Model readiness is validated before camera permission is requested.
+Stop and Chat changes fence pending work; late camera grants release tracks.
+Retry is manual and waits for prior detector/model work to settle. Failed
+models recover using pinned settings and fresh network loading for this page.
+If optional hand models fail, enable Pinch again to retry on the same stream.
+The visible Camera readiness section in ddd and Copy/Download reports includes
+safe stage, version, asset and HTTP metadata. Raw provider errors are omitted.
+On the target PC, test cold and warm startup, denied camera permission, an
+interrupted model download followed by Retry, Stop during startup and Pinch
+alongside participant tracking. Automated browser fixtures do not establish
+physical camera or GPU performance.

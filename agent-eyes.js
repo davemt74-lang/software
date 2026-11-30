@@ -1,16 +1,125 @@
 /* Participant recognition stays local; TV Watching separately opts into screen crops. */
 (() => {
   'use strict';
+  const RUNTIME_VERSION='3.3.6',RUNTIME_URL='https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/dist/human.esm.js';
+  const MODEL_BASE='https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/models/';
+  const MODEL_ASSETS={participant_models:[['blazeface','blazeface.json'],['facemesh','facemesh.json'],['faceres','faceres.json']],hand_models:[['handtrack','handtrack.json'],['handskeleton','handlandmark-lite.json']]};
+  const FACE_CONFIG={backend:'webgl',debug:false,modelBasePath:MODEL_BASE,face:{enabled:true,detector:{enabled:true,modelPath:'blazeface.json',maxDetected:8,minConfidence:.65},mesh:{enabled:true,modelPath:'facemesh.json'},description:{enabled:true,modelPath:'faceres.json'},iris:{enabled:false},emotion:{enabled:false},antispoof:{enabled:false},liveness:{enabled:false}},body:{enabled:false},hand:{enabled:false},object:{enabled:false},gesture:{enabled:false},segmentation:{enabled:false}};
+  const HAND_CONFIG={hand:{enabled:true,landmarks:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0,detector:{modelPath:'handtrack.json'},skeleton:{modelPath:'handlandmark-lite.json'}}};
+  const stageLabels={runtime:'Loading camera software…',backend:'Preparing camera processing…',participant_models:'Loading participant recognition models…',camera:'Waiting for camera permission…',video:'Starting camera preview…',inference:'Checking camera processing…',hand_models:'Loading hand controls…',ready:'Camera processing is ready.'};
+  function startupError(stage,code,asset=null,status=null){return Object.assign(new Error(code),{eyesStage:stage,eyesCode:code,asset,status});}
+  function startupMessage(error){
+    if(error.eyesCode==='cancelled')return 'Camera startup stopped.';
+    if(error.eyesCode==='camera_denied')return 'Camera permission was denied. Allow camera access in this browser, then retry.';
+    if(error.eyesCode==='camera_not_found')return 'No camera was found. Connect a camera, then retry.';
+    if(error.eyesCode==='camera_busy')return 'The camera is busy. Close another camera activity, then retry.';
+    if(error.eyesCode==='stage_timeout')return error.eyesStage==='hand_models'?'Hand controls timed out. Enable Pinch to retry.':'Camera startup timed out. Retry camera when you are ready.';
+    if(error.eyesStage==='hand_models')return 'Hand controls could not load. Enable Pinch to retry.';
+    if(error.eyesStage==='runtime')return 'Camera software could not load. Check your connection, then retry.';
+    if(error.eyesStage==='backend')return 'Camera processing could not initialize. Retry camera.';
+    if(error.eyesStage==='participant_models')return 'Some camera models could not load. Check your connection, then retry.';
+    return 'Camera processing could not start. Retry camera.';
+  }
   async function boot(){
     const adapter=window.VP3_ORB_ADAPTER;if(!adapter||window.VP3AgentEyes||new URLSearchParams(location.search).get('orb_embed')==='1')return;
     const core=window.VP3EyesCore.create(),session=crypto.randomUUID();
     let generation=0,stream=null,engine=null,timer=0,profiles=[],observations=[],currentRows=[],starting=false,enrolling=false,pendingEnrollment=false,pending=[],flushing=false,profileVersion=0,profileSignature='',introduction=null,savingIntroduction=false,recognitionOffer=null,refreshing=false,stablePhoto=null;const photoRetry=new Map();
     let presenceSequence=0,presenceBinding=null,presenceCaptureBinding=null,pendingCaptureBinding=null,captureId='',presenceObservedAt='',presenceTransition='unknown',presenceTransitionAt='',presenceObjectLabels=[],presenceObjectDetection=false;
     let greetingRevision=0,previousDiagnostics='',latestProfileLoad=null,motionModelState='unloaded';
+    let HumanClass=null,runtimeAttempts=0,sessionWork=null,engineNeedsReset=false,backendReady=false,faceReady=false,pendingCamera=null,freshModels=false;
+    let startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null},startupScope=null;
     const arrivedTracks=new Set(),savedVisits=new Map();
     const panel=document.createElement('section');panel.className='vp3-eyes-panel';panel.hidden=true;panel.setAttribute('aria-label','Agent Eyes');
     panel.innerHTML='<header><strong>Agent Eyes</strong><button type="button" data-eyes-close aria-label="Close Agent Eyes">×</button></header><div class="vp3-eyes-content"><p data-eyes-status role="status">Camera is off.</p><div class="vp3-eyes-actions"><button type="button" data-eyes-start>Start camera</button><button type="button" data-eyes-stop disabled>Stop camera</button></div><div class="vp3-eyes-camera"><video muted playsinline></video><div class="vp3-eyes-boxes"></div></div><p data-eyes-people>No participants in view.</p><label><input type="checkbox" data-eyes-pause-hidden checked> Pause camera when this page is hidden</label><label><input type="checkbox" data-eyes-greetings checked> Greet arrivals automatically</label><details><summary>Introduce / recognize a participant</summary><p>A tracking ID is temporary. A local visual match is provisional and grants no account access.</p><label>Existing participant<select data-eyes-profile aria-label="Existing participant"></select></label><label>Or introduce someone<input type="text" data-eyes-name maxlength="120" placeholder="Participant name"></label><label><input type="checkbox" data-eyes-consent> This participant agrees to save local visual samples for recognition.</label><label><input type="checkbox" data-eyes-photo-refresh checked> Refresh saved photos weekly while this participant is clearly recognized</label><div class="vp3-eyes-actions"><button type="button" data-eyes-enroll>Take and save three photos</button><button type="button" data-eyes-forget>Forget local samples</button></div></details><details><summary>Recent Agent Eyes activity</summary><ol data-eyes-history></ol></details><p>Participant frames and visual samples stay in this browser. TV Watching has separate controls for cropped-screen sharing and account history.</p></div>';
     document.body.append(panel);const q=s=>panel.querySelector(s),video=q('video'),status=q('[data-eyes-status]');
+    const startupStatus=document.createElement('p');startupStatus.dataset.eyesStartupStatus='';startupStatus.setAttribute('role','status');startupStatus.hidden=true;status.after(startupStatus);
+    function startupChanged(){
+      startupStatus.hidden=startup.state==='idle';
+      startupStatus.textContent=startup.state==='failed'?startupMessage({eyesStage:startup.failure?.stage,eyesCode:startup.failure?.code}):startup.state==='cancelled'?'Camera startup stopped.':stageLabels[startup.stage]||'';
+      q('[data-eyes-start]').textContent=startup.state==='failed'&&!stream?'Retry camera':'Start camera';publishDiagnostics();
+    }
+    function activeWork(work){
+      return work&&work===sessionWork&&work.token===generation&&!work.controller.signal.aborted
+        &&(!document.hidden||(!pauseHidden.checked&&!!stream))
+        &&(adapter.isMainChat?.()!==true||!work.identity||sameIdentity(work.identity,chatIdentity()))
+        &&(!work.conversation||readyConversation()===work.conversation);
+    }
+    function checkWork(work,signal){if(!activeWork(work)||signal?.aborted)throw startupError('off','cancelled');}
+    function markFailure(work,error){
+      if(!activeWork(work)||error.eyesCode==='cancelled')return;
+      startup={...startup,state:'failed',stage:error.eyesStage||'inference',failure:{stage:error.eyesStage||'inference',code:error.eyesCode||'inference_failed',asset:error.asset||null,status:error.status||null,at:new Date().toISOString()}};
+      startupChanged();
+    }
+    async function bounded(work,stage,operation,timeout=30000,visible=true){
+      checkWork(work);if(visible){startup={...startup,state:'loading',stage,failure:null};startupChanged();}
+      const controller=new AbortController();let timer,abort;
+      const cancelled=new Promise((_,reject)=>{abort=()=>{controller.abort();reject(startupError(stage,'cancelled'));};work.controller.signal.addEventListener('abort',abort,{once:true});});
+      const expired=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(startupError(stage,'stage_timeout'));},timeout);});
+      try{const result=await Promise.race([Promise.resolve().then(()=>operation(controller.signal)),cancelled,expired]);checkWork(work,controller.signal);return result;}
+      catch(error){const safe=error?.eyesCode?error:startupError(stage,stage==='runtime'?'runtime_unavailable':stage==='backend'?'backend_unavailable':stage==='camera'?(error?.name==='NotAllowedError'?'camera_denied':error?.name==='NotFoundError'?'camera_not_found':error?.name==='NotReadableError'?'camera_busy':'camera_unavailable'):stage==='video'?'camera_unavailable':stage==='inference'?'inference_failed':'model_unavailable',stage==='runtime'?'human.esm.js':null);if(stage==='inference'&&safe.eyesCode!=='cancelled')engineNeedsReset=true;markFailure(work,safe);throw safe;}
+      finally{clearTimeout(timer);work.controller.signal.removeEventListener('abort',abort);}
+    }
+    function queued(work,signal,operation){const next=detection.catch(()=>{}).then(()=>{checkWork(work,signal);return operation();});detection=next;return next;}
+    function resetOwnedModels(){
+      for(const model of new Set(Object.values(engine?.models?.models||{})))try{model?.dispose?.();}catch(_){}
+      engine?.reset?.();engine?.models?.reset?.();engine=null;freshModels=true;backendReady=false;faceReady=false;motionPrepared=false;motionModelState='unloaded';engineNeedsReset=false;clearPresence();
+    }
+    async function modelFetch(work,signal,operation){
+      const previous=window.fetch,base=new URL(MODEL_BASE);let active=true,fault=null;
+      function wrapped(input,init){
+        let url;try{url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href);}catch{}
+        if(!active||!url||url.origin!==base.origin||!url.pathname.startsWith(base.pathname))return previous.apply(this,arguments);
+        const joined=new AbortController(),existing=init?.signal||input?.signal,abort=()=>joined.abort();
+        for(const s of [signal,existing]){if(s?.aborted)abort();else s?.addEventListener('abort',abort,{once:true});}
+        const asset=url.pathname.split('/').at(-1),safeAsset=/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\.(json|bin)$/.test(asset)?asset:null;
+        return Promise.resolve().then(()=>previous.call(this,input,{...init,signal:joined.signal})).then(response=>{if(!response.ok&&!fault)fault={asset:safeAsset,status:response.status};return response;},error=>{if(!fault)fault={asset:safeAsset,status:null};throw error;}).finally(()=>{for(const s of [signal,existing])s?.removeEventListener('abort',abort);});
+      }
+      window.fetch=wrapped;
+      try{await operation();checkWork(work,signal);return fault;}
+      finally{active=false;if(window.fetch===wrapped)window.fetch=previous;}
+    }
+    function validateModels(stage,fault){
+      // Human 3.3.6 can resolve load() with a non-working GraphModel prototype.
+      // Its download stats must also say loaded, not just models.loaded().
+      if(typeof engine.models?.stats!=='function'||typeof engine.models?.loaded!=='function')throw startupError(stage,'model_unavailable');
+      const stats=engine.models.stats().modelStats,loaded=engine.models.loaded();
+      if(!Array.isArray(stats)||!Array.isArray(loaded))throw startupError(stage,'model_unavailable');
+      for(const [name,asset] of MODEL_ASSETS[stage]){
+        if(!loaded.includes(name)||!stats.some(row=>row.name===asset.replace(/\.json$/,'')&&row.loaded===true))throw startupError(stage,'model_unavailable',fault?.asset||asset,fault?.status||null);
+      }
+    }
+    async function prepareModels(work,hands=false){
+      if(work.cameraStarted&&engine&&!engineNeedsReset&&backendReady&&faceReady&&(!hands||motionPrepared))return;
+      if(!HumanClass)await bounded(work,'runtime',async()=>{
+        const attempt=runtimeAttempts++,url=RUNTIME_URL+(attempt?'?vp3_retry='+attempt:'');
+        const module=await import(url);checkWork(work);HumanClass=module.Human||module.default;
+        if(typeof HumanClass!=='function')throw startupError('runtime','runtime_unavailable','human.esm.js');
+      },15000);
+      await bounded(work,'backend',signal=>queued(work,signal,async()=>{
+        try{
+          if(engineNeedsReset)resetOwnedModels();if(!engine)engine=new HumanClass({...FACE_CONFIG,...(freshModels?{cacheModels:false}:{})});
+          if(engine.version&&engine.version!==RUNTIME_VERSION){HumanClass=null;throw startupError('runtime','runtime_version_mismatch','human.esm.js');}
+          if(!backendReady&&engine.init)await engine.init();checkWork(work,signal);
+          if(engine.tf?.getBackend&&engine.tf.getBackend()!=='webgl')throw startupError('backend','backend_unavailable');
+          backendReady=true;
+        }catch(error){engineNeedsReset=true;throw error;}
+      }),15000,!backendReady||engineNeedsReset||!faceReady);
+      if(!faceReady)await bounded(work,'participant_models',signal=>queued(work,signal,async()=>{
+        try{const fault=await modelFetch(work,signal,()=>engine.load(FACE_CONFIG));validateModels('participant_models',fault);checkWork(work,signal);faceReady=true;}
+        catch(error){engineNeedsReset=true;throw error;}
+      }));
+      if(hands&&!motionPrepared)await bounded(work,'hand_models',signal=>queued(work,signal,async()=>{
+        motionModelState='loading';publishDiagnostics();
+        try{const fault=await modelFetch(work,signal,()=>engine.load(HAND_CONFIG));validateModels('hand_models',fault);checkWork(work,signal);motionPrepared=true;motionModelState='ready';}
+        catch(error){motionModelState='failed';engineNeedsReset=true;throw error;}
+        finally{publishDiagnostics();}
+      }));
+      if(hands&&activeWork(work)&&work.cameraStarted){startup={...startup,state:'ready',stage:'ready',failure:null};startupChanged();}
+    }
+    function startupSnapshot(){
+      if(adapter.isMainChat?.()===true&&startupScope&&(!sameIdentity(startupScope,chatIdentity())||(startupScope.conversation_id&&readyConversation()!==startupScope.conversation_id)))return null;
+      return {...startup,failure:startup.failure?{...startup.failure}:null,runtime_version:RUNTIME_VERSION,participant_models:faceReady?'ready':'unavailable',hand_models:motionModelState,cache_mode:freshModels?'fresh_network':'browser_cache'};
+    }
     const speakerStatus=document.createElement('p');speakerStatus.dataset.eyesSpeaker='';speakerStatus.setAttribute('role','status');q('.vp3-eyes-camera').after(speakerStatus);
     const legend=document.createElement('p');legend.textContent='Blue: tracked participant. Green: recent voice match (up to 3 seconds).';speakerStatus.after(legend);
     let speakerTimer=0;const boxNodes=new Map();
@@ -98,7 +207,7 @@
         else if(!profiles.some(localSamples))state='no_samples';
       }
       const binding=presenceBinding||presenceCaptureBinding||pendingCaptureBinding||chatIdentity();
-      return {state,chat_linked:!!presenceBinding,waiting_for_chat:!!pendingCaptureBinding,owner_user_id:binding?.owner_user_id||0,agent_id:binding?.agent_id??0,conversation_id:binding?.conversation_id||0,capture_generation:generation,motion_model:motionModelState};
+      return {state,chat_linked:!!presenceBinding,waiting_for_chat:!!pendingCaptureBinding,owner_user_id:binding?.owner_user_id||0,agent_id:binding?.agent_id??0,conversation_id:binding?.conversation_id||0,capture_generation:generation,motion_model:motionModelState,startup:startupSnapshot()};
     }
     function publishDiagnostics(){
       const next=JSON.stringify(diagnostics());if(next===previousDiagnostics)return;previousDiagnostics=next;
@@ -214,25 +323,30 @@
       finally{savingIntroduction=false;}
     }
     async function stop(reason='Camera is off.'){
+      sessionWork?.controller.abort();
+      if(startup.state==='loading')startup={...startup,state:'cancelled',failure:null};
+      else if(startup.state==='ready')startup={...startup,state:'idle',stage:'off'};
       void window.VP3TVWatching?.stop();
       window.dispatchEvent(new Event('vp3:agent-eyes-stopped'));
       introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');
       generation++;starting=false;pendingEnrollment=false;stablePhoto=null;cameraIndicator(false);q('[data-eyes-consent]').checked=false;clearTimeout(timer);timer=0;
       if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.srcObject=null;observations=[];currentRows=[];presenceObjectLabels=[];presenceObjectDetection=false;
       const endedAt=new Date().toISOString();core.clear().forEach(event=>log(event,endedAt,true));
-      presenceCaptureBinding=null;pendingCaptureBinding=null;captureId='';arrivedTracks.clear();savedVisits.clear();draw([]);savedPortraits();say(reason);q('[data-eyes-start]').disabled=false;q('[data-eyes-stop]').disabled=true;
+      presenceCaptureBinding=null;pendingCaptureBinding=null;captureId='';arrivedTracks.clear();savedVisits.clear();draw([]);savedPortraits();say(reason);q('[data-eyes-start]').disabled=false;q('[data-eyes-stop]').disabled=true;startupChanged();
     }
     let detection=Promise.resolve(),motionPrepared=false,lastMotionVideoTime=-1;
-    function detectFrame(snapshot=false){const next=detection.catch(()=>{}).then(()=>detectOneFrame(snapshot));detection=next;return next;}
+    function detectFrame(snapshot=false){const work=sessionWork;return bounded(work,'inference',signal=>queued(work,signal,()=>detectOneFrame(snapshot)),15000,starting);}
     async function detectOneFrame(snapshot=false){
+      if(!faceReady)throw startupError('participant_models','model_unavailable');
       let source=video;
       if(snapshot){source=document.createElement('canvas');source.width=video.videoWidth;source.height=video.videoHeight;if(!source.width||!source.height)throw Error('Wait for a clear camera frame.');source.getContext('2d').drawImage(video,0,0);}
       const tv=window.VP3TVWatching,enabled=tv?.needsDetection()===true;let result;
-      try{result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled}});}catch(error){if(!enabled)throw error;tv.detectorFailed();result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled:false}});}
+      try{result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled}});if(enabled&&result?.error)throw startupError('inference','inference_failed');}catch(error){if(!enabled)throw error;tv.detectorFailed();result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled:false}});}
+      if(result?.error){engineNeedsReset=true;faceReady=false;throw startupError('inference','inference_failed');}
       return snapshot?{...result,portraitSource:source}:result;
     }
     function roomFaces(result){const tv=window.VP3TVWatching,boxes=tv?.screenBoxes(result.object,video.videoWidth,video.videoHeight)||[];return (result.face||[]).filter(face=>!tv?.faceOnScreen(face,boxes,video.videoWidth,video.videoHeight));}
-    async function scan(token){
+    async function scan(token,firstResult=null){
       if(token!==generation||!stream)return;
       let failureMessage='Camera privacy settings could not be checked.';
       try{
@@ -245,7 +359,7 @@
         if(enrolling||refreshing){timer=setTimeout(()=>void scan(token),900);return;}
         bindRestoredChat(liveContext&&sameChat(liveContext,adapter.liveSensoryContext?.())?liveContext:null);
         failureMessage='The local face detector could not process the camera frame.';
-        const observedAt=new Date().toISOString(),result=await detectFrame();if(token!==generation||!stream)return;if(enrolling||refreshing){timer=setTimeout(()=>void scan(token),900);return;}
+        const observedAt=new Date().toISOString(),result=firstResult||await detectFrame();if(token!==generation||!stream)return;if(enrolling||refreshing){timer=setTimeout(()=>void scan(token),900);return;}
         // Check the current roster after inference before using any local samples.
         failureMessage='Participant profiles or local samples could not be checked.';
         await loadProfiles();if(token!==generation||!stream)return;
@@ -295,7 +409,7 @@
         say(`Camera active · ${update.rows.length} participant${update.rows.length===1?'':'s'} in view.`
           +chatStatus);
         void flush();
-      }catch(_){if(token===generation)return void stop(`Agent Eyes stopped. ${failureMessage}`);}
+      }catch(error){if(token===generation){if(error.eyesStage==='inference')engineNeedsReset=true;return void stop(error.eyesCode?startupMessage(error):`Agent Eyes stopped. ${failureMessage}`);}}
       if(token===generation&&stream)timer=setTimeout(()=>void scan(token),900);
     }
     async function refreshPhoto(token,result){
@@ -319,28 +433,32 @@
       starting=true;const token=++generation;q('[data-eyes-start]').disabled=true;q('[data-eyes-stop]').disabled=false;
       captureId=crypto.randomUUID();presenceCaptureBinding=adapter.liveSensoryContext?.()||null;
       pendingCaptureBinding=!presenceCaptureBinding&&adapter.isMainChat?.()===true&&chatRuntime()?.isInitialRestorePending?.()===true?chatIdentity():null;
+      startupScope=presenceCaptureBinding?{...presenceCaptureBinding}:chatIdentity();
+      const work={token,identity:chatIdentity(),conversation:presenceCaptureBinding?.conversation_id||0,controller:new AbortController(),cameraStarted:false};sessionWork=work;
+      startup={version:'eyes-startup-v1',state:'loading',stage:'runtime',attempt:startup.attempt+1,failure:null};startupChanged();
       presenceObservedAt='';presenceTransition='unknown';presenceTransitionAt='';publishDiagnostics();
       let acquired=null;
       try{
         if(!await cameraAllowed())throw Error('Camera is unavailable while privacy is enabled or another camera activity is running.');
-        say('Loading local camera models…');
-        if(!engine){
-          const module=await import('https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/dist/human.esm.js');if(token!==generation)return;
-          const Human=module.Human||module.default;
-          engine=new Human({backend:'webgl',debug:false,modelBasePath:'https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/models/',face:{enabled:true,detector:{enabled:true,maxDetected:8,minConfidence:.65},mesh:{enabled:true},description:{enabled:true},iris:{enabled:false},emotion:{enabled:false},antispoof:{enabled:false},liveness:{enabled:false}},body:{enabled:false},hand:{enabled:false},object:{enabled:false},gesture:{enabled:false},segmentation:{enabled:false}});
-          await engine.load();
-        }
-        if(token!==generation)return;
+        await prepareModels(work);checkWork(work);
         if(!await cameraAllowed())throw Error('Camera privacy or session changed.');
-        acquired=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:{ideal:'user'}},audio:false});
+        acquired=await bounded(work,'camera',async signal=>{
+          if(pendingCamera)await pendingCamera.catch(()=>{});checkWork(work,signal);
+          const request=Promise.resolve().then(()=>{checkWork(work,signal);return navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:{ideal:'user'}},audio:false});});
+          pendingCamera=request;
+          request.then(value=>{if(!activeWork(work)||signal.aborted)value.getTracks().forEach(t=>t.stop());},()=>{}).finally(()=>{if(pendingCamera===request)pendingCamera=null;});
+          return request;
+        });
         if(token!==generation){acquired.getTracks().forEach(t=>t.stop());return;}
         stream=acquired;acquired=null;lastMotionVideoTime=-1;cameraIndicator(true);for(const track of stream.getTracks()){
           track.addEventListener('ended',()=>{if(token===generation)void stop('Camera disconnected.');},{once:true});
           track.addEventListener('mute',()=>{if(token===generation)clearPresence();});
-        }video.srcObject=stream;await video.play();if(token!==generation)return;starting=false;
+        }video.srcObject=stream;await bounded(work,'video',()=>video.play(),10000);checkWork(work);
+        const firstResult=await detectFrame();checkWork(work);
+        starting=false;work.cameraStarted=true;startup={...startup,state:'ready',stage:'ready',failure:null};startupChanged();
         window.dispatchEvent(new Event('vp3:agent-eyes-started'));
-        await scan(token);
-      }catch(error){if(acquired)acquired.getTracks().forEach(t=>t.stop());if(token===generation)await stop(String(error.message||'Camera could not start.'));}
+        void scan(token,firstResult);
+      }catch(error){if(acquired)acquired.getTracks().forEach(t=>t.stop());if(token===generation){if(!error.eyesCode)markFailure(work,startupError('camera','camera_unavailable'));await stop(startupMessage(error));}}
     }
     async function enroll(){
       if(enrolling||refreshing)return;pendingEnrollment=false;if(!stream||currentRows.length!==1||observations.length!==1)return enrollmentSay('Start the camera with exactly one participant in view.');
@@ -370,8 +488,10 @@
     window.addEventListener('blur',clearPresence);
     window.addEventListener('vp3:chat-context-ready',settleInitialCapture);
     window.addEventListener('stonefellow:chat-context-changing',event=>{
-      clearPresence();if(adapter.isMainChat?.()!==true||(!stream&&!starting))return;
+      clearPresence();if(adapter.isMainChat?.()!==true)return;
       if(event.detail?.initialRestore===true&&chatRuntime()?.isInitialRestorePending?.()===true&&sameIdentity(chatIdentity(),pendingCaptureBinding)&&!pendingCaptureBinding.conversation_id)return;
+      startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null};startupScope=null;
+      if(!stream&&!starting){startupChanged();return;}
       void stop('Camera stopped because the Chat context changed.');
     });
     const retry=setInterval(()=>void flush(),5000);
@@ -380,28 +500,24 @@
     async function refreshProfiles(){await loadProfiles();currentRows=currentRows.map(row=>{const p=profiles.find(p=>String(p.id)===String(row.participant_id));if(p&&(row.identity_source!=='local_visual_similarity'||localSamples(p)))return {...row,display_name:p.name};savedVisits.delete(row.track_id);return {...row,participant_id:'',display_name:'',identity_source:'unidentified'};});draw(currentRows);}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}
     function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight,frame_rate:stream.getVideoTracks()[0]?.getSettings?.().frameRate||30}:null;}
-    function detectMotionFrame(){
+    async function detectMotionFrame(){
       const source=motionSource(),token=generation,queuedAt=performance.now();
-      if(!source)return Promise.resolve(null);
-      const next=detection.catch(()=>{}).then(async()=>{
+      if(!source)return null;
+      const work=sessionWork,prepared=motionPrepared&&!engineNeedsReset,loadStarted=performance.now();await prepareModels(work,true);const modelLoadMs=prepared?0:Math.max(0,performance.now()-loadStarted);
+      const next=queued(work,work.controller.signal,async()=>{
         if(token!==generation||!motionSource()||!sameChat(source.context,motionSource().context))return null;
-        const queueMs=Math.max(0,performance.now()-queuedAt);let modelLoadMs=0;
-        if(!motionPrepared){
-          const started=performance.now();motionModelState='loading';publishDiagnostics();
-          try{await engine.load({hand:{enabled:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0}});motionPrepared=true;motionModelState='ready';}
-          catch(error){motionModelState='failed';throw error;}
-          finally{modelLoadMs=Math.max(0,performance.now()-started);publishDiagnostics();}
-        }
+        const queueMs=Math.max(0,performance.now()-queuedAt-modelLoadMs);
         if(token!==generation||!motionSource())return null;
         const timestamp=performance.now();
         if(video.currentTime===lastMotionVideoTime)return {status:'waiting',timestamp};
         lastMotionVideoTime=video.currentTime;
-        const result=await engine.detect(video,{face:{enabled:false},hand:{enabled:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0},body:{enabled:false},object:{enabled:false}});
+        const result=await engine.detect(video,{face:{enabled:false},...HAND_CONFIG,body:{enabled:false},object:{enabled:false}});
+        if(result?.error){engineNeedsReset=true;motionPrepared=false;motionModelState='failed';const error=startupError('inference','inference_failed');markFailure(work,error);throw error;}
         if(token!==generation||!motionSource())return null;
         const inferenceMs=Math.max(0,performance.now()-timestamp),timings={queue_ms:queueMs,inference_ms:inferenceMs,model_load_ms:modelLoadMs};
         if(inferenceMs>600)return {status:'stale',timestamp,timings};
         return {status:'ready',hands:result.hand||[],timestamp,width:video.videoWidth,height:video.videoHeight,participant_count:currentRows.length,timings};
-      });detection=next;return next;
+      });return next;
     }
     window.addEventListener('vp3:motion-observed',()=>draw(currentRows));
     window.VP3AgentEyes={motionSource,detectMotionFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,toggle:()=>{panel.hidden=!panel.hidden;if(!panel.hidden)void loadProfiles().then(savedPortraits).catch(()=>say('Participant list unavailable.'));},stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};

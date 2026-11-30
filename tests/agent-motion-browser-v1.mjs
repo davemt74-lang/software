@@ -1,3 +1,4 @@
+import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -42,7 +43,7 @@ const mock=`export class Human{
 let checks=0;const pass=name=>{checks++;console.log('PASS '+name);};
 try{
  const page=await browser.newPage({viewport:{width:1100,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:mock}));
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture(mock)}));
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3AgentMotion);
  await page.evaluate(()=>VP3AgentEyes.toggle());assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);
  await page.locator('[data-motion-enabled]').click();await page.waitForFunction(()=>!document.querySelector('[data-motion-enabled]').checked);assert.equal(await page.evaluate(()=>acquisitions),0);

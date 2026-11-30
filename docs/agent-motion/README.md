@@ -71,3 +71,40 @@ and recognizer release for both builds. Warm models, then record 60 seconds of
 `ddd` diagnostics with Pinch enabled and the same participant scan settings.
 Compare effective FPS, queue/inference p95, interruptions and actual gesture
 success; report the device details. Keep raw camera media out of debug reports.
+
+## Camera startup and recovery
+
+`eyes-startup-v1` reports software import, WebGL backend initialization,
+participant models, permission, preview and the first successful inference.
+It validates Human 3.3.6 model download stats as well as logical model entries;
+a resolved loader promise alone does not establish readiness. Hand models load
+only after Pinch is enabled. A failed hand load keeps the same camera stream.
+
+The software, backend and first inference stages allow 15 seconds each; model
+loads and camera permission allow 30 seconds, and preview playback allows 10.
+Stop and Chat changes cancel the attempt immediately. Owned model fetches are
+aborted where supported. A late permission grant releases its tracks. Actual
+detector/model operations remain serialized after a UI deadline; Retry waits
+for their settlement before resetting models, so operations cannot overlap.
+An unresponsive browser/GPU operation may require closing the page; a deadline
+cannot force the browser to finish it.
+
+Recovery is manual: **Retry camera**, or enable Pinch again after a hand-model
+failure. There is no automatic camera restart. Recovery disposes only this
+engine's graph models, resets the provider's model state and reconstructs it
+with the full pinned configuration. Recovery bypasses Human's model cache for
+this page session; it does not clear unrelated browser caches or stored
+participant samples. The pinned runtime receives a retry query only after a
+failed import. Startup readiness finishes after the first valid detector
+result; participant account requests continue independently.
+
+`ddd` has a visible **Camera readiness** section and includes the same fields
+in Copy/Download: stage, attempt, pinned version, model/cache state and a safe
+failure code, known asset basename and HTTP status when available. No model
+response body, provider exception text, camera content or URL is exported.
+Diagnostics belong to the current owner, Agent and Chat.
+
+Run `node tests/agent-eyes-startup-browser-v1.mjs` and
+`node tests/chat-connection-diagnostics-browser-v1.mjs`. See
+[startup acceptance](STARTUP-ACCEPTANCE.md) for the scored completion criteria
+and the separate physical-device trial.
