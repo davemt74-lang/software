@@ -9,13 +9,13 @@ const analysis={coverage:'readable',summary:'Camera launch is on December 12.',e
     {title:'Offer deadline',start_local:'2026-12-14T16:00',end_local:'',timezone:'America/Phoenix',note:'Review the deadline.'}]};
 let checks=0;
 async function check(label,fn){await fn();checks++;console.log('PASS '+label);}
-async function setup(viewport={width:1100,height:900},modal=false){
-  const page=await browser.newPage({viewport}),errors=[],requests=[],records=new Map(),saves=new Map(),receipts=new Map();
+async function setup(viewport={width:1100,height:900},modal=false,inputOptions={}){
+  const page=await browser.newPage({viewport,...inputOptions}),errors=[],requests=[],highlightReads=[],records=new Map(),saves=new Map(),receipts=new Map();
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('https://capture.test/**',async route=>{
     const request=route.request();
     if(request.method()==='POST'){
-      const body=request.postDataJSON();requests.push(body);
+      const body=request.postDataJSON();(body.action==='highlights'?highlightReads:requests).push(body);
       const denied=await page.evaluate(()=>window.denyStatus||0);if(denied)return route.fulfill({status:denied,json:{ok:false,error:'Email access changed.'}});
       assert.equal(body.owner_key,'1');assert.equal(body.agent_id,7);assert.equal(body.conversation_id,11);assert.equal(body.csrf_token,'capture-csrf');
       if(body.action==='reopen'){
@@ -25,8 +25,19 @@ async function setup(viewport={width:1100,height:900},modal=false){
         return route.fulfill({json:{ok:true,message:await page.evaluate(()=>window.emailMessage),capture}});
       }
       assert.equal(body.source_ref,'ab'.repeat(100));
+      if(body.action==='highlights'){
+        if(await page.evaluate(()=>window.deferHighlights||false)){await page.evaluate(()=>window.highlightsWaiting=true);await page.waitForFunction(()=>window.releaseHighlights,{timeout:5000});}
+        const rows=[...records.values()].filter(v=>['saved','ready'].includes(v.state)&&v.anchor).reverse(),offset=body.cursor?50:0;
+        return route.fulfill({json:{ok:true,highlights:{items:rows.slice(offset,offset+50).map(v=>({...v,result:undefined,actions:undefined})),next_cursor:rows.length>offset+50?'next-highlight-page':null}}});
+      }
+      if(body.action==='annotate'){
+        assert.ok(body.anchor?.version===1);assert.ok(body.anchor.text||body.anchor.region);
+        const value=records.get(body.request_id)||{id:body.request_id,kind:'annotation',state:'saved',reason:null,result:null,received_text:'',received_response_retained:false,selected_text:body.text,note:body.note,anchor:body.anchor,mode:'text',created_at:new Date().toISOString(),actions:[]};records.set(value.id,value);
+        if(await page.evaluate(()=>window.loseAnnotationBody)){await page.evaluate(()=>window.loseAnnotationBody=false);return route.fulfill({status:503,json:{ok:false,error:'Lost annotation response'}});}
+        return route.fulfill({json:{ok:true,capture:value}});
+      }
       if(body.action==='analyze'){
-        const value={id:body.request_id,state:'ready',reason:null,result:analysis,received_text:'',received_response_retained:true,selected_text:body.text,mode:body.mode,created_at:new Date().toISOString(),actions:[]};records.set(body.request_id,value);
+        const value={id:body.request_id,kind:'analysis',state:'ready',reason:null,result:analysis,received_text:'',received_response_retained:true,selected_text:body.text,note:'',anchor:body.anchor||null,mode:body.mode,created_at:new Date().toISOString(),actions:[]};records.set(body.request_id,value);
         if(await page.evaluate(()=>window.loseAnalysisBody)){await page.evaluate(()=>window.loseAnalysisBody=false);return route.fulfill({status:503,json:{ok:false,error:'Lost response'}});}
         return route.fulfill({json:{ok:true,capture:value}});
       }
@@ -37,7 +48,7 @@ async function setup(viewport={width:1100,height:900},modal=false){
       if(body.action==='history'){
         if(await page.evaluate(()=>window.deferHistory||false)){await page.evaluate(()=>window.historyWaiting=true);await page.waitForFunction(()=>window.releaseHistory,{timeout:5000});}
         const rows=[...records.values()].reverse(),offset=body.cursor?10:0;
-        return route.fulfill({json:{ok:true,history:{items:rows.slice(offset,offset+10).map(v=>({id:v.id,state:v.state,reason:v.reason,mode:v.mode,created_at:v.created_at,excerpt:v.selected_text,summary:v.result?.summary||'',received_response_retained:v.received_response_retained})),next_cursor:rows.length>offset+10?'next-page':null,actions:[...receipts.values()]}}});
+        return route.fulfill({json:{ok:true,history:{items:rows.slice(offset,offset+10).map(v=>({id:v.id,kind:v.kind||'analysis',state:v.state,reason:v.reason,mode:v.mode,note:v.note||'',anchor:v.anchor||null,selected_text:v.selected_text,created_at:v.created_at,excerpt:v.selected_text,summary:v.result?.summary||'',received_response_retained:v.received_response_retained})),next_cursor:rows.length>offset+10?'next-page':null,actions:[...receipts.values()]}}});
       }
       const effect={...body};delete effect.capture_id;const hash=JSON.stringify(effect),id=saves.get(hash)||saves.size+1;saves.set(hash,id);
       const receipt={id:id.toString(16).padStart(64,'0'),kind:body.action,record_id:id,available:true,status:body.action==='task'?'open':'saved',title:body.fields.title||'Finding shared in Chat',detail:body.fields.notes||body.fields.message||body.fields.start_local||body.fields.date||'',href:body.action==='calendar'?`https://capture.test/calendar-event.php?id=${id}`:body.action==='chat'?'https://capture.test/chat.php?agent_id=7&conversation_id=11':null,created_at:new Date().toISOString()};receipts.set(receipt.id,receipt);
@@ -48,23 +59,25 @@ async function setup(viewport={width:1100,height:900},modal=false){
     return route.fulfill({contentType:'text/html',body:'<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:16px;font-family:Arial"><input id="chatInput" aria-label="Chat draft"><main id="email"></main></body></html>'});
   });
   async function boot(navigate=true){
-  if(navigate)await page.goto('https://capture.test/');await page.addStyleTag({content:css});
+  if(navigate)await page.goto('https://capture.test/');await page.addStyleTag({content:'[hidden]{display:none!important}\n'+css});
   if(modal)await page.evaluate(()=>{const dialog=document.createElement('dialog');dialog.id='sourceReader';dialog.style.cssText='width:min(900px,calc(100vw - 24px));max-height:90vh;overflow:auto;box-sizing:border-box';const close=document.createElement('button');close.textContent='Close original email';close.onclick=()=>dialog.close();dialog.append(close,document.getElementById('email'));document.body.append(dialog);dialog.showModal();});
   await page.evaluate(()=>{
     window.cfg={owner_key:'1',agent_id:7,conversation_id:11};window.STONEFELLOW_CHAT={userId:1,agentId:7};
     window.VP3_CHAT_EMAIL_V1={ownerKey:'1',agentId:7,csrf:'capture-csrf',captureEndpoint:'/api/gmail-email-capture-v1.php'};
     window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>window.cfg.conversation_id,agentId:()=>window.cfg.agent_id,isReady:()=>true,isRestoring:()=>false,
       stageSpecialistPrompt:(text,cid)=>{const input=document.getElementById('chatInput');if(cid!==window.cfg.conversation_id||input.value)return false;input.value=text;return true;}};
-    window.pickers=[];window.mediaOrder=[];window.stopped=0;window.popups=[];window.linkReceipts=[];
+    window.pickers=[];window.mediaOrder=[];window.stopped=0;window.popups=[];window.linkReceipts=[];window.captureTracks=[];window.frameReleases=[];
     window.open=(...args)=>{window.popups.push(args);return null;};
     window.CropTarget={fromElement:async element=>({element})};
     Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getDisplayMedia:async options=>{
+      const pickerIndex=window.pickers.length;
       window.pickers.push({gesture:navigator.userActivation.isActive,options});
       if(window.deferPicker)await new Promise(resolve=>window.releasePicker=resolve);
       if(window.rejectPicker)throw new DOMException('Cancelled','NotAllowedError');
       const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;
       const ctx=canvas.getContext('2d');ctx.fillStyle='#800080';ctx.fillRect(0,0,800,600);
       const stream=canvas.captureStream(30),track=stream.getVideoTracks()[0],stop=track.stop.bind(track);
+      stream.fixturePickerIndex=pickerIndex;window.captureTracks[pickerIndex]=track;
       track.getSettings=()=>({displaySurface:window.wrongSurface?'window':'browser'});
       track.cropTo=async target=>{
         window.mediaOrder.push('crop');assertTarget(target.element);
@@ -77,6 +90,12 @@ async function setup(viewport={width:1100,height:900},modal=false){
     }}});
     const descriptor=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'srcObject');
     Object.defineProperty(HTMLMediaElement.prototype,'srcObject',{configurable:true,get:descriptor.get,set(value){if(value)window.mediaOrder.push('video');descriptor.set.call(this,value);}});
+    const requestFrame=HTMLVideoElement.prototype.requestVideoFrameCallback;
+    HTMLVideoElement.prototype.requestVideoFrameCallback=function(callback){
+      const index=this.srcObject?.fixturePickerIndex;
+      if(window.deferFrames&&Number.isInteger(index)){window.frameReleases[index]=()=>callback(performance.now(),{});return index+1;}
+      return requestFrame.call(this,callback);
+    };
   });
   for(const content of scripts)await page.addScriptTag({content});
   await page.evaluate(()=>{
@@ -89,17 +108,135 @@ async function setup(viewport={width:1100,height:900},modal=false){
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   }
   await boot();
-  return {page,errors,requests,records,saves,receipts,reload:async()=>{await page.reload();await boot(false);}};
+  return {page,errors,requests,highlightReads,records,saves,receipts,reload:async()=>{await page.reload();await boot(false);}};
 }
-async function dragRegion(page,selector='#date'){
-  const box=await page.frameLocator('iframe').locator(selector).boundingBox();assert.ok(box);
-  await page.getByRole('button',{name:'Capture area',exact:true}).click();
-  await page.mouse.move(box.x+1,box.y+1);await page.mouse.down();await page.mouse.move(box.x+Math.min(box.width-2,330),box.y+box.height-1,{steps:6});await page.mouse.up();
+async function dragRegion(page,selector='#date',{plain=false,reverse=false,screenshots=null}={}){
+  const target=plain?page.locator(selector):page.frameLocator('iframe').locator(selector);
+  await target.scrollIntoViewIfNeeded();const box=await target.boundingBox();assert.ok(box);
+  const from={x:box.x+1,y:box.y+1},to={x:box.x+Math.min(box.width-2,330),y:box.y+box.height-1};
+  const start=reverse?to:from,end=reverse?from:to,input=await page.context().newCDPSession(page);
+  // Chromium's native input keeps these events trusted without Playwright's
+  // drag-listener injection, whose timers cannot run in the scriptless email frame.
+  await input.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:start.x,y:start.y,buttons:0});
+  await input.send('Input.dispatchMouseEvent',{type:'mousePressed',x:start.x,y:start.y,button:'left',buttons:1,clickCount:1});
+  for(let i=1;i<=6;i++)await input.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:start.x+(end.x-start.x)*i/6,y:start.y+(end.y-start.y)*i/6,button:'left',buttons:1});
+  const live=page.locator('.vp3-email-capture-box:not([hidden])');assert.equal(await live.count(),1);
+  const painted=await live.evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {display:s.display,visibility:s.visibility,border:s.borderStyle,borderWidth:parseFloat(s.borderWidth),fill:s.backgroundColor,width:r.width,height:r.height};});
+  assert.notEqual(painted.display,'none');assert.equal(painted.visibility,'visible');assert.notEqual(painted.border,'none');assert.ok(painted.borderWidth>=2&&painted.width>4&&painted.height>4);assert.ok(!['transparent','rgba(0, 0, 0, 0)'].includes(painted.fill),'Live drag region must have a visible fill');
+  if(screenshots&&process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS){await fs.mkdir(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS,{recursive:true});await page.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/'+screenshots+'-during.png',fullPage:true});}
+  await input.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:end.x,y:end.y,button:'left',buttons:0,clickCount:1});await input.detach();assert.equal(await live.count(),1);
   await page.getByRole('menu',{name:'Selected email actions'}).waitFor();
+  if(screenshots&&process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await page.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/'+screenshots+'-after.png',fullPage:true});
+}
+async function selectNativeText(page,selector,{plain=false}={}){
+  const target=plain?page.locator(selector):page.frameLocator('iframe').locator(selector);
+  await target.evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);const selected=el.ownerDocument.getSelection();selected.removeAllRanges();selected.addRange(range);});
+}
+async function waitForSavedHighlights(page){
+  await page.locator('.vp3-email-saved-highlight').first().waitFor({state:'visible'});
+  const paint=await page.locator('.vp3-email-saved-highlight').first().evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {width:r.width,height:r.height,visibility:s.visibility,events:s.pointerEvents};});
+  assert.ok(paint.width>0&&paint.height>0);assert.equal(paint.visibility,'visible');assert.equal(paint.events,'none');
 }
 try{
-  const {page,errors,requests,saves}=await setup();
-  await check('opening email does not request capture, inference or external navigation',async()=>{assert.equal(await page.evaluate(()=>pickers.length+popups.length),0);assert.equal(requests.length,0);});
+  const gestures=await setup(),gp=gestures.page;
+  await check('ordinary email clicks and links preserve native behavior without starting a selection',async()=>{
+    await gp.frameLocator('iframe').locator('#date').click();assert.equal(await gp.getByRole('menu').count(),0);assert.equal(await gp.locator('.vp3-email-capture-box:not([hidden])').count(),0);
+    await gp.frameLocator('iframe').getByRole('link',{name:'Open product details'}).click();assert.deepEqual(await gp.evaluate(()=>linkReceipts),['https://product.example.test/item']);assert.equal(await gp.getByRole('menu').count(),0);assert.equal(gestures.requests.length,0);
+  });
+  await check('native highlighted text is captured by Email actions instead of the whole email',async()=>{
+    await selectNativeText(gp,'#product');await gp.getByRole('button',{name:'Email actions',exact:true}).click();
+    assert.equal(await gp.getByLabel('Selected email text',{exact:true}).inputValue(),'Example Camera X2');assert.equal(gestures.requests.length,0);await gp.getByRole('button',{name:'Close',exact:true}).click();
+    await selectNativeText(gp,'#date');await gp.getByRole('button',{name:'Email actions',exact:true}).click();
+    assert.equal(await gp.getByLabel('Selected email text',{exact:true}).inputValue(),'December 12 at 10:00');await gp.getByRole('button',{name:'Close',exact:true}).click();
+  });
+  await check('dragging a link shows the selected region without following the link',async()=>{
+    const before=await gp.evaluate(()=>linkReceipts.length);await dragRegion(gp,'a');assert.equal(await gp.evaluate(()=>linkReceipts.length),before);assert.equal(await gp.evaluate(()=>popups.length),0);await gp.keyboard.press('Escape');
+  });
+  await check('a reverse drag selects only its bounded email text',async()=>{
+    await dragRegion(gp,'#date',{reverse:true});await gp.getByRole('menuitem',{name:'Analyze text (uses AI)',exact:true}).focus();await gp.keyboard.press('Escape');
+    await gp.getByRole('button',{name:'Email actions',exact:true}).click();assert.equal(await gp.getByLabel('Selected email text',{exact:true}).inputValue(),'December 12 at 10:00');await gp.getByRole('button',{name:'Close',exact:true}).click();
+  });
+  assert.deepEqual(gestures.errors,[]);await gp.close();
+  const repeated=await setup(),rp=repeated.page;
+  await check('repeated native text selections keep the anchor for the selected occurrence',async()=>{
+    await rp.frameLocator('iframe').locator('#product').evaluate(el=>{const copy=el.cloneNode(true);copy.id='productRepeated';el.ownerDocument.querySelector('#outside').after(copy);});
+    const saveOccurrence=async(selector,note)=>{await selectNativeText(rp,selector);await rp.getByRole('button',{name:'Email actions',exact:true}).click();await rp.getByRole('button',{name:'Save annotation',exact:true}).first().click();await rp.getByLabel('Annotation note (optional)',{exact:true}).fill(note);await rp.getByRole('button',{name:'Save annotation',exact:true}).last().click();await rp.getByText('Annotation saved.',{exact:true}).last().waitFor();await rp.getByRole('button',{name:'Back to email',exact:true}).click();return repeated.requests.filter(r=>r.action==='annotate').at(-1);};
+    const first=await saveOccurrence('#product','First occurrence'),second=await saveOccurrence('#productRepeated','Second occurrence');
+    assert.equal(first.text,second.text);assert.ok(second.anchor.text.start>first.anchor.text.start);assert.notDeepEqual(second.anchor.text,first.anchor.text);assert.equal(repeated.records.size,2);
+    const selected=await rp.locator('.vp3-email-capture-box:not([hidden])').boundingBox(),target=await rp.frameLocator('iframe').locator('#productRepeated').boundingBox();assert.ok(selected.y>=target.y-2&&selected.y<=target.y+target.height);
+  });
+  assert.deepEqual(repeated.errors,[]);await rp.close();
+  const cancelled=await setup(),cancelPage=cancelled.page;
+  await check('Escape cancels an in-progress direct drag without leaving a stuck region',async()=>{
+    const box=await cancelPage.frameLocator('iframe').locator('#date').boundingBox(),input=await cancelPage.context().newCDPSession(cancelPage);
+    await input.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:box.x+1,y:box.y+1,buttons:0});await input.send('Input.dispatchMouseEvent',{type:'mousePressed',x:box.x+1,y:box.y+1,button:'left',buttons:1,clickCount:1});await input.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:box.x+200,y:box.y+box.height-1,button:'left',buttons:1});
+    assert.equal(await cancelPage.locator('.vp3-email-capture-box:not([hidden])').count(),1);await cancelPage.keyboard.press('Escape');await input.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:box.x+200,y:box.y+box.height-1,button:'left',buttons:0,clickCount:1});await input.detach();assert.equal(await cancelPage.getByRole('menu').count(),0);assert.equal(await cancelPage.locator('.vp3-email-capture-box:not([hidden])').count(),0);
+    await dragRegion(cancelPage);await cancelPage.keyboard.press('Escape');assert.equal(cancelled.requests.length,0);
+  });
+  assert.deepEqual(cancelled.errors,[]);await cancelPage.close();
+  const plainCapture=await setup(),plainPage=plainCapture.page;
+  await check('plain text supports direct drag and a visible region without a Capture area mode',async()=>{
+    await plainPage.getByRole('button',{name:'Plain text',exact:true}).click();await dragRegion(plainPage,'.vp3-gmail-email-plain p',{plain:true,screenshots:'capture-direct-plain'});
+    await plainPage.keyboard.press('Escape');await plainPage.getByRole('button',{name:'Email actions',exact:true}).click();const value=await plainPage.getByLabel('Selected email text',{exact:true}).inputValue();assert.ok(value.length>0);assert.ok('Camera launch December 12 at 10:00. Example Camera X2.'.includes(value));assert.equal(plainCapture.requests.length,0);
+  });
+  assert.deepEqual(plainCapture.errors,[]);await plainPage.close();
+  const touchCapture=await setup({width:390,height:844},false,{isMobile:true,hasTouch:true}),touchPage=touchCapture.page;
+  await check('touch scrolling through a long email does not activate the direct mouse capture gesture',async()=>{
+    await touchPage.frameLocator('iframe').locator('body').evaluate(body=>{for(let i=0;i<40;i++){const line=document.createElement('p');line.textContent='Email reading line '+i;body.append(line);}});
+    await touchPage.waitForFunction(()=>document.querySelector('iframe').clientHeight>1500);
+    const input=await touchPage.context().newCDPSession(touchPage);
+    await input.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:180,y:650}]});
+    for(let y=600;y>=250;y-=50)await input.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:180,y}]});
+    await input.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await input.detach();
+    await touchPage.waitForFunction(()=>scrollY>0);assert.equal(await touchPage.getByRole('menu').count(),0);assert.equal(await touchPage.locator('.vp3-email-capture-box:not([hidden])').count(),0);assert.equal(touchCapture.requests.length,0);assert.ok(await touchPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  });
+  assert.deepEqual(touchCapture.errors,[]);await touchPage.close();
+  const annotations=await setup(),ap=annotations.page,note='Check this product later. <img src=x onerror="window.annotationExecuted=true">';
+  await check('a manually saved annotation keeps its text, private note and source anchor without AI',async()=>{
+    await ap.evaluate(()=>window.VP3SpecialistManagement={snapshot:()=>({state:{specialists:[{id:'annotation',allowed:false}]}})});
+    await dragRegion(ap,'#product',{screenshots:'capture-direct-formatted'});await ap.getByRole('menuitem',{name:'Save annotation',exact:true}).click();
+    assert.equal(await ap.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).isDisabled(),true);
+    assert.equal(await ap.getByLabel('Selected email text',{exact:true}).inputValue(),'Example Camera X2');await ap.getByLabel('Annotation note (optional)',{exact:true}).fill(note);
+    await ap.getByRole('button',{name:'Save annotation',exact:true}).last().click();await ap.getByText('Annotation saved.',{exact:true}).last().waitFor();
+    const saved=[...annotations.records.values()][0];assert.equal(saved.kind,'annotation');assert.equal(saved.state,'saved');assert.equal(saved.note,note);assert.equal(saved.selected_text,'Example Camera X2');assert.equal(saved.anchor.version,1);assert.equal(saved.anchor.text.exact,'Example Camera X2');assert.ok(saved.anchor.region.width>4);assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);assert.equal(annotations.saves.size,0);
+    assert.equal(await ap.evaluate(()=>window.annotationExecuted),undefined);assert.equal(await ap.getByLabel('Chat draft').inputValue(),'');
+  });
+  await check('reloading restores the saved email highlight and note without another analysis',async()=>{
+    await annotations.reload();await waitForSavedHighlights(ap);await ap.getByRole('button',{name:'Saved annotations',exact:true}).click();await ap.getByRole('button',{name:'Reopen annotation',exact:true}).click();await ap.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();
+    assert.equal(await ap.getByLabel('Selected email text',{exact:true}).inputValue(),'Example Camera X2');assert.match(await ap.locator('.vp3-email-capture-dialog').innerText(),/Check this product later/);assert.equal(await ap.evaluate(()=>window.annotationExecuted),undefined);assert.equal(annotations.records.size,1);assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);
+    await ap.getByRole('button',{name:'Back to email',exact:true}).click();assert.equal(await ap.locator('.vp3-email-capture-box:not([hidden])').count(),1);await waitForSavedHighlights(ap);
+  });
+  await check('saved text highlights survive display changes and remain visible on a phone',async()=>{
+    await ap.getByRole('button',{name:'Plain text',exact:true}).click();await waitForSavedHighlights(ap);await ap.getByRole('button',{name:'Formatted',exact:true}).click();await waitForSavedHighlights(ap);
+    await ap.setViewportSize({width:390,height:844});await waitForSavedHighlights(ap);assert.ok(await ap.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await ap.getByRole('button',{name:'Saved annotations',exact:true}).click();const bounds=await ap.locator('.vp3-email-capture-dialog').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=391);await ap.getByRole('button',{name:'Reopen annotation',exact:true}).click();await ap.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();assert.match(await ap.locator('.vp3-email-capture-dialog').innerText(),/Check this product later/);
+    if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await ap.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-saved-note-phone.png',fullPage:true});
+    await ap.getByRole('button',{name:'Back to email',exact:true}).click();assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);
+  });
+  await check('a highlight without a note retries one exact save and preserves a typed Chat draft',async()=>{
+    await ap.getByLabel('Chat draft').fill('Keep this draft');await dragRegion(ap);await ap.getByRole('menuitem',{name:'Save annotation',exact:true}).click();assert.equal(await ap.getByLabel('Annotation note (optional)',{exact:true}).getAttribute('required'),null);
+    await ap.evaluate(()=>window.loseAnnotationBody=true);await ap.getByRole('button',{name:'Save annotation',exact:true}).last().click();await ap.getByRole('button',{name:'Retry annotation',exact:true}).waitFor();const firstSave=annotations.requests.at(-1);
+    await ap.getByRole('button',{name:'Retry annotation',exact:true}).click();await ap.getByText('Annotation saved.',{exact:true}).last().waitFor();assert.deepEqual(annotations.requests.at(-1),firstSave);assert.equal(annotations.records.size,2);assert.equal([...annotations.records.values()][1].note,'');assert.equal(await ap.getByLabel('Chat draft').inputValue(),'Keep this draft');assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);
+  });
+  assert.deepEqual(annotations.errors,[]);await ap.close();
+  const delayedHighlights=await setup(),dhp=delayedHighlights.page;
+  delayedHighlights.records.set([...annotations.records.keys()][0],{...[...annotations.records.values()][0]});
+  await check('a delayed highlight restoration cannot reveal saved material after switching Chats',async()=>{
+    await dhp.evaluate(()=>window.deferHighlights=true);await dhp.getByRole('button',{name:'Plain text',exact:true}).click();await dhp.waitForFunction(()=>window.highlightsWaiting);
+    await dhp.evaluate(()=>{dispatchEvent(new Event('stonefellow:chat-context-changing'));window.releaseHighlights=true;});await dhp.waitForTimeout(50);
+    assert.equal(await dhp.locator('.vp3-email-saved-highlight,.vp3-email-capture-dialog,.vp3-email-capture-box').count(),0);assert.equal(delayedHighlights.requests.length,0);
+  });
+  assert.deepEqual(delayedHighlights.errors,[]);await dhp.close();
+  const historyRace=await setup(),hrp=historyRace.page;
+  await check('an older Saved annotations response cannot replace the newer Recent analyses view',async()=>{
+    await hrp.evaluate(()=>window.deferHighlights=true);await hrp.getByRole('button',{name:'Saved annotations',exact:true}).click();await hrp.waitForFunction(()=>window.highlightsWaiting);
+    await hrp.getByRole('button',{name:'Saved analyses',exact:true}).click();await hrp.getByText('Saved analyses loaded. Choose one to reopen.',{exact:true}).last().waitFor();
+    const response=hrp.waitForResponse(r=>r.request().method()==='POST'&&r.request().postDataJSON().action==='highlights');await hrp.evaluate(()=>window.releaseHighlights=true);await (await response).finished();await hrp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await hrp.locator('.vp3-email-capture-history').getByRole('heading',{name:'Recent analyses',exact:true}).count(),1);assert.equal(await hrp.locator('.vp3-email-capture-history').getByRole('heading',{name:'Saved annotations',exact:true}).count(),0);assert.equal(historyRace.requests.filter(r=>r.action!=='history').length,0);
+  });
+  assert.deepEqual(historyRace.errors,[]);await hrp.close();
+  const {page,errors,requests,highlightReads,saves}=await setup();
+  await check('opening email restores highlights with one read and does not request inference or external navigation',async()=>{assert.equal(await page.evaluate(()=>pickers.length+popups.length),0);assert.equal(requests.length,0);assert.equal(highlightReads.length,1);assert.equal(await page.getByRole('button',{name:'Capture area',exact:true}).count(),0);});
   await check('a trusted drag selects only visible text in the email region',async()=>{
     await dragRegion(page);await page.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();
     const text=await page.getByRole('textbox',{name:'Selected email text'}).inputValue();assert.match(text,/December 12 at 10:00/);assert.doesNotMatch(text,/Outside|Example Camera/);
@@ -182,6 +319,16 @@ try{
     await late.page.evaluate(()=>{dispatchEvent(new Event('stonefellow:chat-context-changing'));releasePicker();});await late.page.waitForFunction(()=>window.latestTrack?.readyState==='ended');assert.equal(late.requests.length,0);assert.equal(await late.page.locator('.vp3-email-capture-dialog').count(),0);
   });
   assert.deepEqual(late.errors,[]);await late.page.close();
+  const snapRace=await setup(),srp=snapRace.page;
+  await check('an older capture finishing after resize cannot stop or reopen the newer capture',async()=>{
+    await srp.evaluate(()=>window.deferFrames=true);await dragRegion(srp);await srp.getByRole('menuitem',{name:'Snap photo',exact:true}).click();await srp.waitForFunction(()=>typeof frameReleases[0]==='function');
+    await srp.setViewportSize({width:1000,height:900});await srp.waitForFunction(()=>captureTracks[0].readyState==='ended'&&!document.querySelector('.vp3-email-capture-host').hasAttribute('data-vp3-capturing-photo'));
+    await dragRegion(srp);await srp.getByRole('menuitem',{name:'Snap photo',exact:true}).click();await srp.waitForFunction(()=>typeof frameReleases[1]==='function');assert.equal(await srp.evaluate(()=>captureTracks[1].readyState),'live');
+    await srp.evaluate(()=>frameReleases[0]());await srp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await srp.evaluate(()=>captureTracks[1].readyState),'live');assert.equal(await srp.getByRole('button',{name:'Email actions',exact:true}).isDisabled(),true);assert.equal(await srp.locator('.vp3-email-capture-dialog[open]').count(),0);assert.equal(await srp.locator('[data-vp3-capturing-photo]').count(),1);
+    await srp.evaluate(()=>frameReleases[1]());await srp.getByAltText('Captured email area').waitFor();await srp.waitForFunction(()=>captureTracks[1].readyState==='ended');assert.equal(await srp.getByRole('button',{name:'Analyze photo (uses AI)',exact:true}).isEnabled(),true);assert.equal(snapRace.requests.length,0);
+  });
+  assert.deepEqual(snapRace.errors,[]);await srp.close();
   const wrong=await setup();
   await check('a non-tab share is rejected and stopped without photo inference',async()=>{
     await wrong.page.evaluate(()=>window.wrongSurface=true);await dragRegion(wrong.page);await wrong.page.getByRole('menuitem',{name:'Snap photo',exact:true}).click();
@@ -195,11 +342,11 @@ try{
   const hidden=await setup();
   await check('closing and reopening a reader restores fresh controls without the old selection',async()=>{
     await dragRegion(hidden.page);await hidden.page.keyboard.press('Escape');await hidden.page.evaluate(()=>document.getElementById('email').hidden=true);await hidden.page.waitForFunction(()=>document.querySelectorAll('.vp3-email-capture-box').length===0);
-    await hidden.page.evaluate(()=>document.getElementById('email').hidden=false);await hidden.page.getByRole('button',{name:'Capture area',exact:true}).waitFor();assert.equal(await hidden.page.locator('.vp3-email-capture-box:not([hidden])').count(),0);
+    await hidden.page.evaluate(()=>document.getElementById('email').hidden=false);await hidden.page.getByRole('button',{name:'Email actions',exact:true}).waitFor();assert.equal(await hidden.page.locator('.vp3-email-capture-box:not([hidden])').count(),0);
   });
   await check('revoked email access scrubs saved analysis and disables the old reader tools',async()=>{
     await hidden.page.getByRole('button',{name:'Email actions',exact:true}).click();await hidden.page.evaluate(()=>window.denyStatus=409);await hidden.page.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();
-    await hidden.page.getByText('Email access changed. Reopen the original email.',{exact:true}).waitFor();assert.equal(await hidden.page.locator('.vp3-email-capture-dialog,.vp3-email-capture-box').count(),0);assert.equal(await hidden.page.getByRole('button',{name:'Capture area',exact:true}).count(),0);
+    await hidden.page.getByText('Email access changed. Reopen the original email.',{exact:true}).waitFor();assert.equal(await hidden.page.locator('.vp3-email-capture-dialog,.vp3-email-capture-box').count(),0);assert.equal(await hidden.page.getByRole('button',{name:'Email actions',exact:true}).count(),0);
   });
   assert.deepEqual(hidden.errors,[]);await hidden.page.close();
   const sourceClosed=await setup({width:1100,height:900},true);
@@ -237,7 +384,7 @@ try{
     await hp.getByRole('button',{name:'Recent analyses',exact:true}).click();await hp.getByRole('button',{name:'More analyses',exact:true}).click();await hp.waitForFunction(()=>document.querySelectorAll('.vp3-email-capture-history-item').length===13);assert.equal(await hp.getByRole('button',{name:'Reopen analysis',exact:true}).count(),13);assert.equal(history.requests.filter(r=>r.action==='analyze').length,1);
   });
   await check('history and saved actions fit a phone-sized viewport',async()=>{
-    await hp.setViewportSize({width:390,height:844});assert.ok(await hp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const box=await hp.locator('.vp3-email-capture-dialog').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=391);
+    await hp.setViewportSize({width:390,height:844});await hp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));assert.ok(await hp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const box=await hp.locator('.vp3-email-capture-dialog').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=391);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await hp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-history-phone.png',fullPage:true});
   });
   assert.deepEqual(history.errors,[]);await hp.close();
@@ -270,13 +417,13 @@ try{
   await check('date selection prioritizes calendar and reminder without dispatching analysis or saves',async()=>{
     await dragRegion(cp);const menu=cp.getByRole('menu');
     assert.deepEqual(await menu.locator('[data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction)),['calendar','reminder','text']);
-    assert.equal(await menu.getByRole('menuitem').count(),10);assert.equal(contextual.requests.length,0);assert.equal(await cp.evaluate(()=>pickers.length+popups.length),0);
+    assert.equal(await menu.getByRole('menuitem').count(),11);assert.equal(contextual.requests.length,0);assert.equal(await cp.evaluate(()=>pickers.length+popups.length),0);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-desktop.png',fullPage:true});
     await menu.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();assert.equal(contextual.saves.size,0);assert.equal(await cp.getByLabel('Date',{exact:true}).inputValue(),'');
   });
   await check('typed product selection immediately promotes research and Amazon while preserving every action once',async()=>{
     await selectText('Example Camera X2');assert.deepEqual(await suggestionIds(),['research','amazon','text']);
-    const all=await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));assert.equal(all.length,10);assert.equal(new Set(all).size,10);
+    const all=await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));assert.equal(all.length,11);assert.equal(new Set(all).size,11);
     assert.equal(contextual.requests.length,0);assert.equal(await cp.getByRole('button',{name:'Search Amazon',exact:true}).count(),1);
   });
   await check('a requested follow-up prioritizes an editable task and reminder without saving',async()=>{
@@ -307,7 +454,7 @@ try{
     await cp.setViewportSize({width:390,height:844});await cp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await selectText('Please review the camera offer by December 12.');assert.deepEqual(await suggestionIds(),['task','calendar','research']);assert.ok(await cp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.equal(await cp.locator('.vp3-email-capture-notice').innerText(),'Selected text updated. Choose an action.');
-    assert.equal(await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').count(),10);
+    assert.equal(await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').count(),11);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-phone.png',fullPage:true});
     await cp.getByRole('button',{name:'Close',exact:true}).click();await dragRegion(cp,'#product');const box=await cp.getByRole('menu').boundingBox();assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=391&&box.y+box.height<=845);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-phone.png',fullPage:true});
@@ -318,6 +465,10 @@ try{
     await pp.frameLocator('iframe').locator('#date').evaluate(el=>{const img=document.createElement('img');img.id='photoRegion';img.width=180;img.height=70;img.alt='Selected photo';img.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="70"><rect width="180" height="70" fill="green"/></svg>');el.replaceWith(img);});
     await pp.frameLocator('iframe').locator('#photoRegion').click({button:'right'});await pp.getByRole('menu').waitFor();
     assert.equal(await pp.getByRole('menu').locator('[data-suggested]').first().getAttribute('data-email-capture-action'),'snap');assert.equal(await pp.evaluate(()=>pickers.length),0);assert.equal(photoContext.requests.length,0);
+  });
+  await check('dragging a real email image keeps the visible region and suppresses native image dragging',async()=>{
+    await pp.keyboard.press('Escape');await pp.frameLocator('iframe').locator('body').evaluate(body=>{window.nativeImageDrags=[];body.addEventListener('dragstart',event=>window.nativeImageDrags.push(event.defaultPrevented));});
+    await dragRegion(pp,'#photoRegion');assert.ok((await pp.frameLocator('iframe').locator('body').evaluate(()=>window.nativeImageDrags)).every(Boolean));assert.equal(await pp.getByRole('menu').locator('[data-suggested]').first().getAttribute('data-email-capture-action'),'snap');assert.equal(photoContext.requests.length,0);
   });
   await check('a captured photo promotes its explicit analysis and does not analyze automatically',async()=>{
     await pp.getByRole('menuitem',{name:'Snap photo',exact:true}).click();await pp.getByAltText('Captured email area').waitFor();

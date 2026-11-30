@@ -21,7 +21,8 @@ function gmail_email_capture_history_v1(PDO $pdo,array $user,array $principal,in
     $q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
     foreach (array_slice($rows,0,10) as $row) {
         $value=gmail_email_capture_public_v1(gmail_email_capture_expire_v1($pdo,$row));
-        $items[]=['id'=>$value['id'],'state'=>$value['state'],'reason'=>$value['reason'],'mode'=>$value['mode'],'created_at'=>$value['created_at'],
+        $items[]=['id'=>$value['id'],'kind'=>$value['kind'],'state'=>$value['state'],'reason'=>$value['reason'],'mode'=>$value['mode'],'created_at'=>$value['created_at'],
+            'note'=>$value['note'],'anchor'=>$value['anchor'],'selected_text'=>$value['selected_text'],
             'excerpt'=>mb_substr($value['selected_text'],0,160),'summary'=>mb_substr((string)($value['result']['summary']??''),0,240),
             'received_response_retained'=>$value['received_response_retained']];
     }
@@ -30,6 +31,36 @@ function gmail_email_capture_history_v1(PDO $pdo,array $user,array $principal,in
         'epoch'=>(int)$last['created_epoch'],'id'=>$last['id'],'expires'=>time()+900],JSON_THROW_ON_ERROR)));}
     if ($current()===false) throw new DomainException('Private email access changed.',403);
     return ['items'=>$items,'next_cursor'=>$next,'actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$source)];
+}
+
+/** Repaint saved selections in an already opened exact email. SELECT only; no Gmail or model call. */
+function gmail_email_capture_highlights_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,?string $cursor,Closure $current): array
+{
+    gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current,false);
+    if (!gmail_email_capture_ready_v1($pdo)) throw new DomainException('Run Database Upgrade to reopen saved email annotations.',503);
+    $owner=(int)$user['id'];$agent=(int)($principal['agent_id']??0);$hash=gmail_email_capture_source_hash_v1($source,$agent,$chat);
+    $args=[$owner,$agent,$chat,$hash];$where='';
+    if ($cursor!==null) {
+        if (strlen($cursor)>2000||!preg_match('/\A(?:[a-f0-9]{2})+\z/D',$cursor)) throw new DomainException('Refresh the saved annotation list.',422);
+        $c=json_decode(ai_decrypt_secret(hex2bin($cursor)),true,8);
+        if (!is_array($c)||array_keys($c)!==['kind','owner','agent','chat','source','epoch','id','expires']||$c['kind']!=='highlights'
+            ||$c['owner']!==$owner||$c['agent']!==$agent||$c['chat']!==$chat||$c['source']!==$hash||!is_int($c['epoch'])||$c['epoch']<1
+            ||!is_string($c['id'])||!preg_match('/\A[a-f0-9]{32}\z/D',$c['id'])||!is_int($c['expires'])||$c['expires']<time()||$c['expires']>time()+900)
+            throw new DomainException('Refresh the saved annotation list.',422);
+        $where=' AND (created_epoch<? OR (created_epoch=? AND id<?))';array_push($args,$c['epoch'],$c['epoch'],$c['id']);
+    }
+    $q=$pdo->prepare("SELECT * FROM agent_gmail_captures_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND source_hash=? AND state IN ('saved','ready')".$where.' ORDER BY created_epoch DESC,id DESC LIMIT 51');
+    $q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
+    foreach (array_slice($rows,0,50) as $row) {
+        $value=gmail_email_capture_public_v1($row,false);
+        if ($value['kind']!=='annotation'&&$value['anchor']===null) continue;
+        $items[]=array_intersect_key($value,array_flip(['id','kind','state','mode','note','anchor','selected_text','created_at']));
+    }
+    $next=null;
+    if (count($rows)>50) {$last=$rows[49];$next=bin2hex(ai_encrypt_secret(json_encode(['kind'=>'highlights','owner'=>$owner,'agent'=>$agent,'chat'=>$chat,'source'=>$hash,
+        'epoch'=>(int)$last['created_epoch'],'id'=>$last['id'],'expires'=>time()+900],JSON_THROW_ON_ERROR)));}
+    gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current,false);
+    return ['items'=>$items,'next_cursor'=>$next];
 }
 
 function gmail_email_capture_expire_v1(PDO $pdo,array $row): array

@@ -198,6 +198,7 @@ jobs:
         run: |
           php tests/gmail-email-capture-v1.php
           php tests/gmail-email-capture-history-v1.php
+          php tests/annotation-gmail-native-v1.php
           php tests/gmail-email-capture-provider-v1.php
           php tests/agent-curiosity-email-captures-v1.php
           for file in includes/gmail-email-capture*.php api/gmail-email-capture-v1.php; do php -l "$file"; done
