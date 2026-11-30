@@ -59,7 +59,7 @@ Stated song counts, Play, saved playlists, both-source discovery and explicit
 VP3-only music retain their existing contract. General video searches keep
 the existing provider, consent, quota, current-video checks and cached-result
 scope; this repair grants no access and starts no playback. Regression evidence
-includes 377 parser/provider/SQLite assertions, 110 typed/voice HTTP assertions,
+includes 401 parser/provider/SQLite assertions, 110 typed/voice HTTP assertions,
 405 Music API assertions, and the production YouTube service exercised with a
 simulated Google transport. Hosted API results still require a deployed test.
 
