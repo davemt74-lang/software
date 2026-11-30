@@ -5,6 +5,27 @@ to the existing Music Library and an explicit shared contributor review. Its PR
 owns the exact candidate, ten acceptance results, actual merge and complete Cloud
 archive qualification. A working implementation does not establish a release score.
 
+## Released acceptance
+
+All ten criteria are qualified at **10/10** in
+[PR #983](https://github.com/davemt74-lang/software/pull/983), merged as
+`61fcf370b38066e688689377d5147fe526503a1e`. Its candidate
+`4208e4be826511cdde377121e3eed84c39582799` and actual merge share tree
+`f6bc21fe037d693fbc12dc2d963d1c08c17bf648`. All 22 candidate workflows passed
+(65 successful jobs and four scope-proven skips), followed by all 21 actual-main
+workflows (62 successful jobs and four skips), with every software checkout
+verified. Both browser engines passed 165 checks; all 36 hosted images were
+reviewed. The [actual-main Catalog workflow](https://github.com/davemt74-lang/software/actions/runs/46184519056)
+also passed the 88 service, 211 client, 409 HTTP and native concurrency checks.
+
+The untouched [official full Cloud ZIP](https://github.com/davemt74-lang/software/actions/runs/46184519121/artifacts/15278384625)
+matches all 3,349 expected source files and the complete 105-field manifest.
+Its SHA-256 is
+`596ba956cf3a76c80402efdf309c8d7baaab6791c08cf4ec79cb7906b796712c`.
+These are the recorded Catalog release results, not fresh results for a later
+integrated candidate. Live deployment, migration and physical-device acceptance
+retain their separate boundaries.
+
 ## Review the current catalog
 
 Choose **Review catalog** in a Music Workspace you manage. Search by song and
@@ -91,6 +112,6 @@ implementation PR.
 
 ## Deployment
 
-Install the complete Cloud archive and run the existing Database Upgrade once.
+Install the complete Cloud archive and complete the current Database Upgrade.
 Only setup/upgrade installs review-plan storage. Readers perform no DDL. Existing
 Music Metadata schema remains required. See the [deployment note](../MUSIC-CATALOG-REVIEW-DEPLOY.txt).

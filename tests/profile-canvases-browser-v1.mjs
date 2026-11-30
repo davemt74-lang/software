@@ -26,7 +26,7 @@ if(process.argv.includes('--render-only')){
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const server=http.createServer((request,response)=>{
   const url=new URL(request.url,'http://localhost');
-  if(/^\/[a-z0-9-]+\.(?:css|js)$/.test(url.pathname)){
+  if(/^\/[a-z0-9-]+\.(?:css|js)$/.test(url.pathname)||['/assets/css/profile-music-discovery-v1.css','/assets/js/profile-music-discovery-v1.js'].includes(url.pathname)){
     const file=root+url.pathname.slice(1);
     if(fs.existsSync(file)){response.writeHead(200,{'Content-Type':url.pathname.endsWith('.css')?'text/css':'text/javascript'});response.end(fs.readFileSync(file));return;}
   }

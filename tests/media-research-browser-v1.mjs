@@ -154,7 +154,7 @@ try{
     check((await link.getAttribute('href')).startsWith('https://research.example/'));
     check((await link.getAttribute('rel')).includes('noopener'));
   }
-  await capture(page,'desktop-private-ready',reader(page).locator('.vp3-media-research-actions'));
+  await capture(page,'desktop-private-ready',reader(page).locator('.vp3-media-research-actions:has([data-research-save])'));
   const beforeSave=await count('agent_reminders_v1'),workflowCount=await count('agent_workflow_runs');
   const saveWaiting=changed(page,'save');await reader(page).getByRole('button',{name:'Save for later',exact:true}).click();
   const saved=await result(saveWaiting);await settled(page);
@@ -219,13 +219,13 @@ try{
   await reader(phone).waitFor({state:'visible'});await settled(phone);
   check((await reader(phone).textContent()).includes('wood fired oven temperature'),'An exact report URL opens after initial Chat restoration.');
   check(!new URL(phone.url()).searchParams.has('media_research_run'),'The one-use report route is consumed.');
-  await capture(phone,'mobile390-reader',reader(phone).locator('.vp3-media-research-actions'));
+  await capture(phone,'mobile390-reader',reader(phone).locator('.vp3-media-research-actions:has([data-research-save])'));
   const narrow=await pageFor({width:320,height:720});await library(narrow,'saved');
   equal(await rows(narrow).count(),2);await capture(narrow,'mobile320-library',rows(narrow).first().getByRole('button',{name:'Open result'}));
   const narrowRead=changed(narrow,'read');await rows(narrow).first().getByRole('button',{name:'Open result'}).click();
   const narrowResult=await result(narrowRead);await settled(narrow);
   await visibleBrief(narrow,narrowResult.research);
-  await capture(narrow,'mobile320-reader',reader(narrow).locator('.vp3-media-research-actions'));
+  await capture(narrow,'mobile320-reader',reader(narrow).locator('.vp3-media-research-actions:has([data-research-save])'));
   await fixture.control("UPDATE settings SET setting_value='0' WHERE setting_key='youtube_topic_research_owner_1'");
   const refresh=changed(narrow,'read');await panel(narrow).getByRole('button',{name:'Refresh',exact:true}).click();await result(refresh,403);await settled(narrow);
   equal(await reader(narrow).textContent(),'','Revoked results clear body and sources before showing recovery.');

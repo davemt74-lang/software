@@ -5,6 +5,22 @@ to Music Library and durable recovery to the active REAPER importer. The section
 PR owns exact candidate, merge, CI, visual and complete Cloud archive qualification.
 Local fixtures alone do not establish a released score.
 
+## Release status
+
+Implementation and release qualification are tracked in
+[PR #988](https://github.com/davemt74-lang/software/pull/988), following the
+qualified Catalog release in #983. The owning PR records the current candidate,
+merge status, final score and untouched Cloud archive qualification. The corrected
+c6 Intake artifact recorded 138 checks and 18 images per engine, with all 36 hosted
+images reviewed. Its own API, native database and compatibility gates passed.
+
+The earlier retained Performance browser failures remain failed historical
+evidence. The owning PR records the source-backed distinction between native
+uncaught errors and WebKit reload diagnostics, the corrected lifecycle probes,
+and the required fresh paired browser results. No diagnostic correction waives
+those failures or establishes a release without the exact candidate, actual-main
+and archive gates. Earlier failed layouts and fixture attempts are also retained.
+
 ## One explicit row per song
 
 A batch contains up to 30 intended songs. Each row has a title, an optional existing

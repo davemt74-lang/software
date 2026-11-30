@@ -1,6 +1,6 @@
 MUSIC CATALOG REVIEW
 
-Install the complete Cloud ZIP and run the existing Database Upgrade once.
+Install the complete Cloud ZIP and complete the current Database Upgrade.
 The additive review-plan/receipt table is installed only by setup or explicit
 upgrade. Catalog review readers never perform schema changes.
 

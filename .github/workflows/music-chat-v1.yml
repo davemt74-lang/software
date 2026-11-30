@@ -6,6 +6,15 @@ on:
       - 'includes/music-chat-*.php'
       - 'includes/music-history-*.php'
       - 'includes/music-preferences-*.php'
+      - 'includes/music-discovery-*.php'
+      - 'api/music-discovery-*.php'
+      - 'assets/js/music-discovery-*.js'
+      - 'assets/css/music-discovery-*.css'
+      - 'assets/js/profile-music-discovery-*.js'
+      - 'assets/css/profile-music-discovery-*.css'
+      - 'tests/music-discovery-*'
+      - 'tests/fixtures/music-discovery-*'
+      - 'profile.php'
       - 'includes/music-performance-*.php'
       - 'api/music-performance-*.php'
       - 'chat-music-performance-v1.*'
@@ -74,6 +83,15 @@ on:
       - 'includes/music-chat-*.php'
       - 'includes/music-history-*.php'
       - 'includes/music-preferences-*.php'
+      - 'includes/music-discovery-*.php'
+      - 'api/music-discovery-*.php'
+      - 'assets/js/music-discovery-*.js'
+      - 'assets/css/music-discovery-*.css'
+      - 'assets/js/profile-music-discovery-*.js'
+      - 'assets/css/profile-music-discovery-*.css'
+      - 'tests/music-discovery-*'
+      - 'tests/fixtures/music-discovery-*'
+      - 'profile.php'
       - 'includes/music-performance-*.php'
       - 'api/music-performance-*.php'
       - 'chat-music-performance-v1.*'
@@ -265,6 +283,20 @@ jobs:
           MUSIC_TEST_MYSQL_USER: root
           MUSIC_TEST_MYSQL_PASSWORD: music-test-only
         run: php tests/music-performance-mysql-v1.php
+      - name: Exact artist discovery, bounded public pages and read-only research
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          php tests/music-discovery-v1.php
+          node tests/music-discovery-client-v1.mjs
+          node tests/music-discovery-api-v1.mjs
+      - name: Native MySQL exact discovery and current publication authority
+        env:
+          MUSIC_DISCOVERY_RESET_TEST_DB: "1"
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+        run: php tests/music-discovery-mysql-v1.php
       - name: Production JavaScript syntax
         run: |
           node --check assets/js/music-chat-v1.js
@@ -272,6 +304,8 @@ jobs:
           node --check assets/js/music-preferences-v1.js
           node --check assets/js/music-session-v1.js
           node --check chat-music-performance-v1.js
+          node --check assets/js/music-discovery-v1.js
+          node --check assets/js/profile-music-discovery-v1.js
           node --check chat.js
           node --check chat-youtube-v1.js
           node --check chat-voice.js
@@ -301,6 +335,16 @@ jobs:
           php tests/music-performance-v1.php
           php tests/music-performance-chat-v1.php
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Discovery service and actual HTTP compatibility
+        env:
+          VP3_PHP_BINARY: php
+        run: |
+          php tests/music-discovery-v1.php
+          node tests/music-discovery-api-v1.mjs
+
   music-chat-browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -314,6 +358,8 @@ jobs:
       MUSIC_PREFERENCES_BROWSER: ${{ matrix.browser }}
       MUSIC_SESSION_BROWSER: ${{ matrix.browser }}
       MUSIC_PERFORMANCE_BROWSER: ${{ matrix.browser }}
+      MUSIC_DISCOVERY_BROWSER: ${{ matrix.browser }}
+      MUSIC_DISCOVERY_ARTIFACT_DIR: artifacts/music-discovery-v1/${{ matrix.browser }}
       MUSIC_PERFORMANCE_ARTIFACT_DIR: artifacts/music-performance-v1/${{ matrix.browser }}
       VP3_PHP_BINARY: php
       MUSIC_CHAT_ARTIFACT_DIR: artifacts/music-chat-v1/${{ matrix.browser }}
@@ -344,6 +390,8 @@ jobs:
         run: node tests/music-session-browser-v1.mjs
       - name: Actual artist report, source comparison and exact workspace destination
         run: node tests/music-performance-browser-v1.mjs
+      - name: Exact artist, album, research, Player and public profile journey
+        run: node tests/music-discovery-browser-v1.mjs
       - name: Publish screenshots and assertion evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -382,5 +430,13 @@ jobs:
         with:
           name: music-performance-${{ matrix.browser }}
           path: artifacts/music-performance-v1/${{ matrix.browser }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish discovery screenshots and assertion evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-discovery-${{ matrix.browser }}
+          path: artifacts/music-discovery-v1/${{ matrix.browser }}/
           if-no-files-found: error
           retention-days: 14

@@ -138,10 +138,14 @@ jobs:
             "media_research_protocol": "vp3_media_research_v1",
             "media_research_storage": "canonical-results-revisioned-bookmarks-v1",
             "media_research_reminders": "existing-ledger-exact-source-v1",
+            "media_research_followup": "source-bound-drafts-prepared-videos-native-artists-v1",
             "media_research_upgrade_note": "docs/MEDIA-RESEARCH-DEPLOY.txt",
             "music_performance_protocol": "vp3_music_performance_v1",
             "music_performance_comparison": "preceding_equal_calendar_days_v1",
             "music_performance_upgrade_note": "docs/MUSIC-PERFORMANCE-DEPLOY.txt",
+            "music_discovery_protocol": "vp3_music_discovery_v1",
+            "music_discovery_identity": "canonical-artist-and-published-album-v1",
+            "music_discovery_deploy_note": "docs/MUSIC-DISCOVERY-DEPLOY.txt",
             "music_catalog_review_protocol": "vp3_music_catalog_review_v1",
             "music_catalog_review_commit": "reviewed-atomic-contributor-replacement-v1",
             "music_catalog_review_upgrade_note": "docs/MUSIC-CATALOG-REVIEW-DEPLOY.txt",
@@ -275,6 +279,7 @@ jobs:
           test -f _deploy/includes/agent-media-research-v1.php
           test -f _deploy/includes/agent-media-research-chat-v1.php
           test -f _deploy/includes/agent-media-research-reminders-v1.php
+          test -f _deploy/includes/agent-media-research-followup-v1.php
           test -f _deploy/api/media-research-v1.php
           test -f _deploy/api/media-research-reminder-v1.php
           test -f _deploy/chat-media-research-v1.js
@@ -287,6 +292,14 @@ jobs:
           test -f _deploy/chat-music-performance-v1.js
           test -f _deploy/chat-music-performance-v1.css
           test -f _deploy/docs/MUSIC-PERFORMANCE-DEPLOY.txt
+          test -f _deploy/includes/music-discovery-v1.php
+          test -f _deploy/includes/music-discovery-profile-v1.php
+          test -f _deploy/api/music-discovery-v1.php
+          test -f _deploy/assets/js/music-discovery-v1.js
+          test -f _deploy/assets/css/music-discovery-v1.css
+          test -f _deploy/assets/js/profile-music-discovery-v1.js
+          test -f _deploy/assets/css/profile-music-discovery-v1.css
+          test -f _deploy/docs/MUSIC-DISCOVERY-DEPLOY.txt
           test -f _deploy/includes/music-catalog-review-v1.php
           test -f _deploy/api/music-catalog-review-v1.php
           test -f _deploy/assets/js/music-catalog-review-v1.js
