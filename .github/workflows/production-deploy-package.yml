@@ -55,6 +55,9 @@ jobs:
             "research_section": "R3",
             "capture_routing_section": "R4",
             "browser_agent_orb": "selected-page-actions-v1",
+            "pinch_motion_connection": "v1-hand21-examples-only",
+            "pinch_source": "1.7.0",
+            "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
             "browser_page_reading": "quoted-source-suggestions-v1",
             "browser_extension_version": "22.25.0",
             "annotation_specialist": "package-managed-v1",
@@ -938,6 +941,13 @@ jobs:
           grep -q 'workspace_calls' _deploy/api/phone-location-v1.php
           grep -q 'voice_review' _deploy/includes/phone-agent-workspace-native-v1.php
           grep -q 'emailCallSettingsApi' _deploy/includes/agent-orb.php
+          for path in agent-motion-v1.js agent-motion-v1.css modules/agent-motion-v1.js \
+                      modules/pinch/v1.7.0/SOURCE.json modules/pinch/v1.7.0/gesture-engine.js \
+                      modules/pinch/v1.7.0/hand-actions.js modules/pinch/v1.7.0/hand-poses.js \
+                      modules/pinch/v1.7.0/hand-swipes.js api/agent-motion-training-v1.php \
+                      includes/agent-motion-training-v1.php docs/AGENT-MOTION-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
 
           # Production updates must never touch local secrets or user/runtime data.
           test ! -e _deploy/.git

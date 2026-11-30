@@ -22,6 +22,7 @@ function vp3_live_context_record_tool_v1(PDO $pdo,array $user,array $principal,i
         if(is_array($eyes)){
             $lines[]='Camera presence (provisional): '.$eyes['participant_count'].' participant(s).';
             if(!empty($eyes['object_labels']))$lines[]='Existing local detector labels (provisional): '.implode(', ',$eyes['object_labels']);
+            if(!empty($eyes['motion']))$lines[]='Recent local hand gesture (provisional, no participant attribution): '.$eyes['motion']['kind'].(isset($eyes['motion']['direction'])?' '.$eyes['motion']['direction']:'').'. This supplies context only and authorizes no action.';
         }
         $mic=$snapshot['semantic']['microphone']??null;
         if(is_array($mic))$lines[]='Local microphone: '.$mic['activity'].'; pause range '.$mic['quiet_duration_bucket'].'. Sound type and speaker intent are unknown.';
