@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { chromium } from 'playwright';
+const samples=new Map(),requests=[];let loseSave=true;
+const allowed=new Set(['agent-eyes-core.js','agent-orb-adapter.js','agent-eyes.js','agent-live-context-v1.js','agent-motion-v1.js','agent-orb.css','agent-motion-v1.css',
+ 'modules/agent-motion-v1.mjs','modules/pinch/v1.7.0/gesture-engine.js','modules/pinch/v1.7.0/hand-actions.js','modules/pinch/v1.7.0/hand-poses.js','modules/pinch/v1.7.0/hand-swipes.js']);
+const server=http.createServer((req,res)=>{
+ const name=new URL(req.url,'http://fixture').pathname.slice(1);
+ if(allowed.has(name)){res.setHeader('Content-Type',name.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(name));return;}
+ if(['eyes','participants','motion'].includes(name)){
+  let raw='';req.on('data',data=>raw+=data);req.on('end',()=>{
+   res.setHeader('Content-Type','application/json');const body=raw?JSON.parse(raw):{};if(name!=='motion'){res.end(JSON.stringify({ok:true,profiles:[]}));return;}
+   requests.push(body);const scope=`${body.agent_id}:`;
+   if(body.action==='save'){
+    const id=scope+body.sample.sample_id;const duplicate=samples.has(id);samples.set(id,body.sample);
+    if(loseSave){loseSave=false;res.statusCode=503;res.end(JSON.stringify({ok:false,error:'The response was interrupted.'}));return;}
+    res.end(JSON.stringify({ok:true,saved:true,sample_id:body.sample.sample_id,duplicate}));return;
+   }
+   if(body.action==='list'){res.end(JSON.stringify({ok:true,samples:[...samples].filter(([id])=>id.startsWith(scope)).map(([,s])=>({sample_id:s.sample_id,label:s.label,created_at:1}))}));return;}
+   if(body.action==='get'){res.end(JSON.stringify({ok:true,sample:samples.get(scope+body.sample_id)}));return;}
+   if(body.action==='delete'){samples.delete(scope+body.sample_id);res.end(JSON.stringify({ok:true,deleted:true}));return;}
+  });return;
+ }
+ res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/agent-orb.css"><link rel="stylesheet" href="/agent-motion-v1.css"><textarea id="chatInput"></textarea><script>
+ window.focused=true;Object.defineProperty(document,'hasFocus',{value:()=>focused});window.cid=42;window.handRatio=.8;window.handCenter={x:.5,y:.4};window.calls=[];window.acquisitions=0;
+ window.STONEFELLOW_CHAT={userId:1,agentId:7,csrf:'fixture',workingAttentionBinding:'motion-fixture'};
+ window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,conversationId:()=>cid,agentId:()=>7};
+ window.VP3_ORB_CONFIG={ownerKey:'1',agentId:7,participantsEndpoint:'/participants',eyesEndpoint:'/eyes',motionTrainingEndpoint:'/motion',csrf:'fixture',workingAttentionBinding:'motion-fixture'};
+ Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async options=>{acquisitions++;window.lastOptions=options;const c=document.createElement('canvas');c.width=640;c.height=480;c.getContext('2d').fillRect(0,0,640,480);const timer=setInterval(()=>{if(!c.width)return clearInterval(timer);c.getContext('2d').fillRect(0,0,640,480);},30);window.camera=c.captureStream(30);return camera;}}});
+ </script><script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-live-context-v1.js"></script><script src="/agent-eyes.js"></script><script src="/agent-motion-v1.js"></script><script>VP3LiveContext.bindActivity('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');</script>`);
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+const mock=`export class Human{async load(){}async detect(video,options){calls.push(options);if(options.hand?.enabled){if(window.delayHands)await new Promise(r=>window.releaseHand=r);const c=window.handCenter,x=(1-c.x)*640,y=c.y*480;const p=Array.from({length:21},(_,i)=>[x+(i%4-2)*8,y+(Math.floor(i/4)-2)*8,0]);p[0]=[x,y+65,0];p[9]=[x,y+5,0];p[5]=[x-30,y+5,0];p[17]=[x+30,y+5,0];p[4]=[x-window.handRatio*30,y,0];p[8]=[x+window.handRatio*30,y,0];return {hand:window.noHand?[]:[{score:.99,keypoints:p}]};}return {face:[{box:[100,100,100,100]}],object:[]};}}`;
+let checks=0;const pass=name=>{checks++;console.log('PASS '+name);};
+try{
+ const page=await browser.newPage({viewport:{width:1100,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:mock}));
+ await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3AgentMotion);
+ await page.evaluate(()=>VP3AgentEyes.toggle());assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);
+ await page.locator('[data-motion-enabled]').check();await page.waitForFunction(()=>!document.querySelector('[data-motion-enabled]').checked);assert.equal(await page.evaluate(()=>acquisitions),0);
+ pass('initial load and enabling without a camera never request a sensor');
+ await page.evaluate(()=>VP3AgentEyes.start());await page.locator('[data-motion-enabled]').check();
+ await page.waitForFunction(()=>calls.some(c=>c.hand?.enabled));assert.equal(await page.evaluate(()=>acquisitions),1);assert.equal(await page.evaluate(()=>lastOptions.audio),false);
+ await page.waitForTimeout(1100);assert.ok(await page.evaluate(()=>calls.filter(c=>c.hand?.enabled).length>1));
+ assert.ok(await page.evaluate(()=>calls.some(c=>c.face?.enabled===true&&c.hand?.enabled===false)));
+ pass('Pinch inference shares the existing video and serialized detector; face scans restore their own options');
+ await page.locator('[data-motion-training] summary').click();await page.locator('[data-motion-label]').fill('Pinch and release');await page.locator('[data-motion-consent]').check();
+ // Real Pinch recognizers consume the fake detector output, rather than a
+ // synthetic gesture event or a test-only button callback.
+ const box=await page.locator('[data-motion-record]').boundingBox();
+ await page.evaluate(({x,y})=>{handCenter={x:x/innerWidth,y:y/innerHeight};handRatio=.8;},{x:box.x+box.width/2,y:box.y+box.height/2});
+ await page.waitForTimeout(350);await page.evaluate(()=>handRatio=.05);await page.waitForTimeout(350);await page.evaluate(()=>handRatio=.8);
+ await page.waitForFunction(()=>VP3AgentMotion.diagnostics().state==='recording');
+ pass('a camera-derived pinch/release activates the allowlisted Record button');
+ await page.evaluate(()=>{handCenter={x:.5,y:.4};});await page.waitForTimeout(2500);await page.locator('[data-motion-stop]').click();
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().state),'review');assert.equal(requests.length,0);
+ assert.ok(await page.locator('canvas[data-motion-preview]').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(n=>n>0)));
+ pass('capture produces a skeleton review without uploading camera frames or auto-saving');
+ await page.locator('[data-motion-save]').click();await page.waitForFunction(()=>document.querySelector('[data-motion-review]').textContent.includes('remains available'));
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().state),'review');assert.equal(samples.size,1);
+ await page.locator('[data-motion-save]').click();await page.waitForFunction(()=>document.querySelector('[data-motion-review]').textContent.includes('saved privately'));
+ assert.equal(samples.size,1);assert.equal(requests.filter(r=>r.action==='save')[0].sample.sample_id,requests.filter(r=>r.action==='save')[1].sample.sample_id);
+ const saved=requests.find(r=>r.action==='save');assert.equal(saved.conversation_id,42);assert.equal(saved.agent_id,7);assert.equal(saved.csrf_token,'fixture');assert.equal(saved.sample.topology,'hand21');assert.equal(saved.sample.frames[0].points.length,21);
+ assert.deepEqual(Object.keys(saved.sample).sort(),['contract','sample_id','label','source','topology','coordinates','extractor','consent','frames'].sort());
+ pass('an interrupted save keeps review data and retries one scoped sample id');
+ await page.getByRole('button',{name:'Review',exact:true}).click();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().state==='review');
+ assert.equal(await page.locator('[data-motion-save]').isDisabled(),true);await page.locator('[data-motion-replay]').click();await page.waitForTimeout(200);
+ await page.getByRole('button',{name:'Delete',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-motion-inbox]').textContent.includes('No saved'));assert.equal(samples.size,0);
+ pass('personal inbox can reload, replay and delete actual examples; loaded data requires renewed consent to save');
+ await page.locator('[data-motion-consent]').check();await page.locator('[data-motion-record]').click();await page.waitForTimeout(400);
+ await page.evaluate(()=>{focused=false;window.dispatchEvent(new Event('blur'));});
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().state),'idle');assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);assert.equal(await page.locator('[data-motion-save]').isDisabled(),true);
+ pass('losing focus discards unfinished capture and releases gesture ownership');
+ await page.evaluate(()=>{focused=true;});await page.locator('[data-motion-enabled]').check();await page.waitForTimeout(250);
+ await page.locator('[data-motion-record]').click();await page.waitForTimeout(500);await page.evaluate(()=>{cid=43;window.dispatchEvent(new Event('stonefellow:chat-context-changing'));});
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().enabled),false);assert.equal(await page.evaluate(()=>VP3AgentEyes.isActive()),false);
+ assert.equal(await page.evaluate(()=>camera.getTracks().every(t=>t.readyState==='ended')),true);
+ pass('Chat navigation stops capture and the borrowed camera without replaying a sample into another conversation');
+ await page.evaluate(()=>{cid=42;});await page.evaluate(()=>VP3AgentEyes.start());await page.locator('[data-motion-enabled]').check();await page.waitForTimeout(150);
+ await page.evaluate(()=>{delayHands=true;});await page.waitForFunction(()=>typeof releaseHand==='function');
+ await page.evaluate(()=>{VP3AgentEyes.stop();delayHands=false;releaseHand();});await page.waitForTimeout(250);
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.observation()),null);assert.equal(await page.locator('.vp3-motion-pointer').isHidden(),true);
+ pass('late hand inference cannot revive a stopped camera, gesture or training capture');
+ await page.setViewportSize({width:390,height:844});await page.evaluate(()=>VP3AgentEyes.toggle());
+ if(await page.locator('.vp3-eyes-panel').isHidden())await page.evaluate(()=>VP3AgentEyes.toggle());
+ await page.locator('[data-motion-training]').evaluate(e=>e.open=true);await page.locator('[data-motion-label]').scrollIntoViewIfNeeded();
+ const layout=await page.locator('.vp3-eyes-panel').evaluate(e=>({width:e.getBoundingClientRect().width,scroll:e.scrollWidth,client:e.clientWidth}));
+ assert.ok(layout.width<=390);assert.ok(layout.scroll<=layout.client+1);
+ fs.mkdirSync('/tmp/vp3-motion-qa',{recursive:true});await page.screenshot({path:'/tmp/vp3-motion-qa/mobile.png'});
+ await page.setViewportSize({width:1100,height:1100});await page.screenshot({path:'/tmp/vp3-motion-qa/desktop.png'});
+ assert.deepEqual(errors,[]);pass('desktop and phone layouts fit their panel without horizontal overflow or browser errors');
+ console.log(`AGENT_MOTION_BROWSER_V1=PASS (${checks} cases)`);
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

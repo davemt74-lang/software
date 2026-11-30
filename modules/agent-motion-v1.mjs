@@ -1,0 +1,86 @@
+import { GestureEngine } from './pinch/v1.7.0/gesture-engine.js';
+import { HandActionRecognizer } from './pinch/v1.7.0/hand-actions.js';
+import { HandPoseRecognizer } from './pinch/v1.7.0/hand-poses.js';
+import { HandSwipeRecognizer, wristMotionSample } from './pinch/v1.7.0/hand-swipes.js';
+
+export const MOTION_CONTRACT = 'vp3.motion.sample.v1';
+const empty = () => ({ left: null, right: null });
+const finite = n => typeof n === 'number' && Number.isFinite(n);
+
+/** Human supplies pixel keypoints. Pinch consumes mirrored image coordinates.
+ * v1 deliberately accepts one hand, without claiming anatomical handedness or
+ * associating a hand with a recognized face. `left` is an internal slot only. */
+export function humanHandInput(rows, width, height) {
+  if (!Array.isArray(rows) || rows.length !== 1 || !(width > 0) || !(height > 0)) return empty();
+  const hand = rows[0];
+  if (!finite(hand.score) || hand.score < .65 || !Array.isArray(hand.keypoints) || hand.keypoints.length !== 21) return empty();
+  const points = Array.from(hand.keypoints, p => Array.isArray(p) && finite(p[0]) && finite(p[1])
+    ? { x: 1 - p[0] / width, y: p[1] / height } : null);
+  if (!points.every(p => p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) return empty();
+  const distance = (a, b) => Math.hypot((a.x - b.x) * width / height, a.y - b.y);
+  const palm = (distance(points[0], points[9]) + distance(points[5], points[17])) / 2;
+  if (palm < .018) return empty();
+  return { left: { x: (points[4].x + points[8].x) / 2, y: (points[4].y + points[8].y) / 2,
+    ratio: Math.min(5, distance(points[4], points[8]) / palm), landmarks: points, confidence: hand.score }, right: null };
+}
+
+export class PinchConnection {
+  constructor(onEvent = () => {}) { this.onEvent = onEvent; this.reset(); }
+  reset() {
+    this.last = null;
+    this.gesture = new GestureEngine(); this.poses = new HandPoseRecognizer();
+    this.actions = new HandActionRecognizer({ onEvent: event => this.onEvent({ ...event, source: 'camera', slot: 'single-hand' }) });
+    this.swipes = new HandSwipeRecognizer({ onEvent: event => this.onEvent({ ...event, source: 'camera', slot: 'single-hand' }) });
+  }
+  update(hands, time, { target = null, aspect = 1 } = {}) {
+    if (!finite(time) || (this.last !== null && time <= this.last)) return null;
+    if (this.last !== null && time - this.last > 250) this.reset();
+    this.last = time;
+    const snapshot = this.gesture.update(hands, time, { allowDrawing: false });
+    const poses = this.poses.update(hands, snapshot.hands, time, { aspect });
+    const previous = this.swipes.getSnapshot();
+    const state = this.swipes.update({ left: wristMotionSample(hands.left, aspect), right: null }, snapshot.hands, poses, time,
+      { blocked: { left: !!this.actions.getSnapshot().left.capturedTargetId } });
+    this.actions.update(snapshot.hands, time, { targets: { left: target }, suppressedHands: { left: state.left.owned || previous.left.owned } });
+    return { hand: snapshot.hands.left, pose: poses.left, swipe: state.left };
+  }
+}
+
+/** The connection collects examples; it does not train or claim recognition. */
+export class MotionSampleRecorder {
+  constructor() { this.cancel(); }
+  cancel() { this.state = 'idle'; this.sample = null; this.started = null; this.last = null; this.lastSeen = null; }
+  begin({ id, label, consent, context, captureId }) {
+    const clean = typeof label === 'string' ? label.trim() : '';
+    if (!consent || !clean || [...clean].length > 80 || /[\x00-\x1f\x7f]/.test(clean)) throw Error('Enter a motion name and agree to save this example.');
+    if (!context || !Number.isSafeInteger(context.owner_user_id) || context.owner_user_id < 1
+      || !Number.isSafeInteger(context.agent_id) || context.agent_id < 0 || !Number.isSafeInteger(context.conversation_id) || context.conversation_id < 1) throw Error('Open a ready, saved Chat first.');
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id || '') || typeof captureId !== 'string' || !captureId) throw Error('A live camera session is required.');
+    this.cancel(); this.state = 'recording'; this.context = { ...context }; this.captureId = captureId;
+    this.sample = { contract: MOTION_CONTRACT, sample_id: id, label: clean, source: 'camera', topology: 'hand21',
+      coordinates: 'mirrored_image_xy', extractor: 'human-3.3.6', consent: true, frames: [] };
+  }
+  observe(hand, time, context, captureId) {
+    if (this.state !== 'recording') return false;
+    if (captureId !== this.captureId || !context || ['owner_user_id', 'agent_id', 'conversation_id'].some(k => context[k] !== this.context[k])) {
+      this.cancel(); throw Error('Recording discarded because the Chat or camera changed.');
+    }
+    if (!finite(time) || (this.last !== null && time <= this.last)) return false;
+    this.last = time;
+    if (this.lastSeen !== null && time - this.lastSeen > 600) { this.cancel(); throw Error('Tracking was interrupted. Record again with one hand clearly visible.'); }
+    if (!hand?.landmarks || hand.landmarks.length !== 21) return false;
+    if (!hand.landmarks.every(p => p && finite(p.x) && finite(p.y) && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) return false;
+    if (this.started === null) this.started = time;
+    this.lastSeen = time;
+    const t = Math.round(time - this.started), frames = this.sample.frames;
+    if (t > 12000 || frames.length >= 81) return 'complete';
+    if (frames.length && t - frames.at(-1).t_ms < 150) return false;
+    frames.push({ t_ms: t, points: hand.landmarks.map(p => [Number(p.x.toFixed(5)), Number(p.y.toFixed(5))]) });
+    return true;
+  }
+  finish() {
+    if (this.state !== 'recording' || this.sample.frames.length < 10 || this.sample.frames.at(-1).t_ms < 2000) throw Error('Record at least two seconds of clear motion before reviewing.');
+    this.state = 'review'; return structuredClone(this.sample);
+  }
+  packet() { if (this.state !== 'review') throw Error('Review a completed example first.'); return structuredClone(this.sample); }
+}

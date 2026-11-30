@@ -37,7 +37,7 @@
     if(!value)return null;
     const copy=clone(value);delete copy.observed_at;
     for(const row of copy.screens||[]){delete row.captured_at;if(row.tab_audio){delete row.tab_audio.captured_at;delete row.tab_audio.duration_seconds;delete row.tab_audio.capture_id;delete row.tab_audio.session_id;for(const event of row.tab_audio.audio_events||[]){delete event.start_seconds;delete event.end_seconds;}}}
-    if(copy.eyes){delete copy.eyes.observed_at;delete copy.eyes.last_event_at;delete copy.eyes.chat_input_observed_at;}
+    if(copy.eyes){delete copy.eyes.observed_at;delete copy.eyes.last_event_at;delete copy.eyes.chat_input_observed_at;if(copy.eyes.motion)delete copy.eyes.motion.observed_at;}
     if(copy.microphone){delete copy.microphone.observed_at;copy.microphone.quiet_duration_bucket=quietBucket(copy.microphone.quiet_duration_ms||0);delete copy.microphone.quiet_duration_ms;delete copy.microphone.observed_window_ms;}
     return copy;
   }
@@ -106,6 +106,7 @@
       }
       if(!session)session=crypto.randomUUID();
       const safeEyes=eye?.active?{...clone(eye),observed_at:wireTime(eye.observed_at),...(eye.last_event_at?{last_event_at:wireTime(eye.last_event_at)}:{})}:null;
+      if(safeEyes?.motion){if(Date.now()-stamp(safeEyes.motion.observed_at)>10000)delete safeEyes.motion;else safeEyes.motion.observed_at=wireTime(safeEyes.motion.observed_at);}
       if(safeEyes?.participant_count){
         const age=Date.now()-recentChatInputAt;
         safeEyes.recent_chat_input=recentChatInputAt>0&&age>=0&&age<chatInputTtl;
@@ -147,6 +148,9 @@
     }
     if(fresh(value.last_event_at))eyes.last_event_at=value.last_event_at;
     if(value.object_detection_active===true&&Array.isArray(value.object_labels)){eyes.object_detection_active=true;eyes.object_labels=[...new Set(value.object_labels.filter(item=>typeof item==='string'&&/^[a-zA-Z][a-zA-Z0-9 _-]{0,59}$/.test(item)).slice(0,8))];}
+    const motion=value.motion;
+    if(motion&&fresh(motion.observed_at)&&Date.now()-stamp(motion.observed_at)<=10000&&['pinchclick','hold','swipe'].includes(motion.kind)
+      &&(motion.kind!=='swipe'||['left','right','up','down'].includes(motion.direction))){eyes.motion={kind:motion.kind,observed_at:motion.observed_at,...(motion.kind==='swipe'?{direction:motion.direction}:{})};}
     snapshot();
   });
   window.addEventListener('vp3:microphone-activity',event=>{
