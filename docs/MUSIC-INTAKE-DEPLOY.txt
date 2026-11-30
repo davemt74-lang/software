@@ -9,6 +9,14 @@ and Music Metadata upgrades remain required.
 The upgrade readiness check includes all three new tables. An older installation
 keeps Run Upgrade visible until its current intake and recovery schema is ready.
 
+Current account.access and Music Workspace authority govern saved reads, retries
+and mutations. Native intake/project pages recheck authority after collecting
+private data. Intake-owned MySQL transactions use READ COMMITTED and a final
+current-scope check before the canonical commit; an access change rolls back
+song/state/receipt writes while retaining original staged files for an authorized
+retry. Ordinary catalog transaction behavior and existing stored identities stay
+compatible. This authority correction adds no schema or production migration.
+
 In Music Library, choose Add several songs. Confirm one row for each intended
 song: title, existing album if desired, required listening master, optional
 artwork and optional REAPER ZIP. Each successful row is an unpublished draft.

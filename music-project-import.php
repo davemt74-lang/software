@@ -9,12 +9,13 @@ if(!$pdo){http_response_code(503);exit('Database unavailable.');}
 $workspaceId=max(0,(int)($_GET['workspace']??0));$catalogId=max(0,(int)($_GET['track']??0));$legacyId=max(0,(int)($_GET['source_track']??0));
 if($workspaceId<1||($catalogId<1&&$legacyId<1)){http_response_code(400);exit('Choose a saved Music Library track first.');}
 try{
+    if(!has_permission('account.access',$user))throw new RuntimeException('Account access is unavailable.');
     if($catalogId>0){
         if(!music_workspace_resources_v330_can_access($pdo,$workspaceId,$user))throw new RuntimeException('Workspace access is required.');
         $catalog=music_workspace_resources_v330_catalog_track($pdo,$workspaceId,$catalogId);
         if(!$catalog)throw new RuntimeException('The saved song is unavailable.');
         $sourceId=(int)($catalog['source_track_id']??0);
-        $query=$pdo->prepare('SELECT * FROM tracks WHERE id=? AND workspace_id=? LIMIT 1');$query->execute([$sourceId,$workspaceId]);$track=$query->fetch();
+        $query=$pdo->prepare('SELECT * FROM tracks WHERE id=? AND workspace_id=? LIMIT 1');$query->execute([$sourceId,$workspaceId]);$track=$query->fetch();$query->closeCursor();
         if(!$track){
             http_response_code(409);?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Review this song’s Studio link</title></head><body><main><h1>Review this song’s Studio link</h1><p>The saved production track is unavailable. Open the song details to review its mapping before importing a project.</p><a href="<?= e(url('/music-library.php?workspace='.$workspaceId.'&tab=tracks&edit='.$catalogId.'#editor')) ?>">Open song details</a></main></body></html><?php exit;
         }
@@ -36,6 +37,7 @@ if($project){
     $rpp=realpath(STONEFELLOW_ROOT.'/'.ltrim((string)($project['rpp_file_path']??''),'/'));
     $rppReady=$base&&$rpp&&str_starts_with($rpp,rtrim($base,DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR)&&is_file($rpp)&&is_readable($rpp)&&filesize($rpp)>0;
 }
+if(!has_permission('account.access',$user)){http_response_code(403);exit('This track is not available for project import.');}
 $back=$catalogId>0?url('/music-library.php?workspace='.$workspaceId.'&edit='.$catalogId.'#editor'):url('/music-file-repair.php?workspace='.$workspaceId);
 $self=url('/music-project-import.php?workspace='.$workspaceId.($catalogId>0?'&track='.$catalogId:'&source_track='.$legacyId));
 $studio=url('/admin/stems.php?track='.$sourceId.'&return='.rawurlencode($self));

@@ -34,6 +34,9 @@ on:
       - 'stem-media-v34.php'
       - 'tests/music-*'
       - 'tests/fixtures/music-catalog-review-*'
+      - 'tests/fixtures/music-intake-authority-*'
+      - 'docs/music-listening/SONG-INTAKE-RECOVERY.md'
+      - 'docs/MUSIC-INTAKE-DEPLOY.txt'
       - 'tests/player-history-api.mjs'
       - '.github/workflows/music-song-metadata-v1.yml'
   push:
@@ -70,6 +73,9 @@ on:
       - 'stem-media-v34.php'
       - 'tests/music-*'
       - 'tests/fixtures/music-catalog-review-*'
+      - 'tests/fixtures/music-intake-authority-*'
+      - 'docs/music-listening/SONG-INTAKE-RECOVERY.md'
+      - 'docs/MUSIC-INTAKE-DEPLOY.txt'
       - 'tests/player-history-api.mjs'
       - '.github/workflows/music-song-metadata-v1.yml'
   workflow_dispatch:
@@ -202,13 +208,26 @@ jobs:
 
   catalog-review-php81:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: music-test-only
+          MYSQL_DATABASE: vp3_music_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -pmusic-test-only"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.1'
-          extensions: mbstring, pdo_sqlite, fileinfo
+          extensions: mbstring, pdo_mysql, pdo_sqlite, fileinfo
           coverage: none
       - name: Canonical metadata and reviewed batch compatibility
         run: |
@@ -224,6 +243,18 @@ jobs:
         run: |
           node tests/music-intake-api-v1.mjs
           node tests/music-stem-recovery-api-v1.mjs
+          node tests/music-intake-authority-api-v1.mjs
+      - name: Supported PHP native intake, project recovery and authority rollback
+        env:
+          MUSIC_INTAKE_RESET_TEST_DB: "1"
+          MUSIC_STEM_RECOVERY_RESET_TEST_DB: "1"
+          MUSIC_TEST_MYSQL_DSN: 'mysql:host=127.0.0.1;port=3306;dbname=vp3_music_test;charset=utf8mb4'
+          MUSIC_TEST_MYSQL_USER: root
+          MUSIC_TEST_MYSQL_PASSWORD: music-test-only
+        run: |
+          php tests/music-intake-mysql-v1.php
+          php tests/music-stem-recovery-mysql-v1.php
+          php tests/music-intake-authority-mysql-v1.php
 
   intake:
     runs-on: ubuntu-latest
@@ -260,6 +291,7 @@ jobs:
           node tests/music-intake-api-v1.mjs
           node tests/music-stem-recovery-api-v1.mjs
           node tests/stem-reaper-recovery-v235.mjs
+          node tests/music-intake-authority-api-v1.mjs
       - name: Native MySQL interruption, locking and durable receipts
         env:
           MUSIC_INTAKE_RESET_TEST_DB: "1"
@@ -270,6 +302,7 @@ jobs:
         run: |
           php tests/music-intake-mysql-v1.php
           php tests/music-stem-recovery-mysql-v1.php
+          php tests/music-intake-authority-mysql-v1.php
       - name: Install browser fixture runtime
         id: browser_runtime
         if: ${{ !cancelled() }}
