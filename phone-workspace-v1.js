@@ -274,7 +274,7 @@
       const muted=remote?remoteState().muted:entry?.call?.isMuted?.()===true;
       const mute=action(muted?'Unmute':'Mute',()=>remote?continuity.control('mute',id,!muted):continuityControl('mute',id,!muted),'mute','vp3-phone-button');mute.setAttribute('aria-pressed',String(muted));
       const keypad=action('Keypad',()=>{callbarKeypad=!callbarKeypad;renderCallBar();},'keypad','vp3-phone-button');keypad.disabled=phase!=='active';keypad.setAttribute('aria-expanded',String(callbarKeypad));
-      action('Hang up',()=>remote?continuity.control('hangup',id):endActive('Call ended.'),'hangup','vp3-phone-button vp3-phone-danger');
+      action('Hang up',()=>remote?continuity.control('hangup',id):continuityControl('hangup',id),'hangup','vp3-phone-button vp3-phone-danger');
     }else action('Cancel',()=>stopDevice('Call canceled.'),'cancel','vp3-phone-button vp3-phone-danger');
     const contents=[heading,controls];
     if(callbarKeypad&&!ringing&&phase==='active'){
