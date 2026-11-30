@@ -328,6 +328,17 @@ try {
             }
             $metadata = ['source_asset_id'=>$sourceId, 'width'=>$image[0], 'height'=>$image[1]];
         }
+        if($meta['source']==='call_reference'){
+            if(!defined('VP3_PHONE_AGENT_NATIVE_V1')||VP3_PHONE_AGENT_NATIVE_V1!=='media'||$meta['media_type']!=='photo'||$size>4*1024*1024)
+                throw new RuntimeException('This reference photo needs the current approved call.',403);
+            $image=@getimagesize($part);
+            if(!$image||($image['mime']??'')!==$meta['mime_type']||min($image[0],$image[1])<1||max($image[0],$image[1])>4096||$image[0]*$image[1]>16777216)
+                throw new RuntimeException('Choose a complete JPEG, PNG or WebP up to 4 MB and 4096 pixels per side.',422);
+            if($meta['mime_type']==='image/png'){
+                require_once dirname(__DIR__).'/includes/agent-image-provider-v1.php';vp3_image_png_check_v1((string)file_get_contents($part));
+            }
+            $metadata=['width'=>$image[0],'height'=>$image[1]];
+        }
         if ($meta['source'] === 'promotion_design') {
             $creativeId = $metadata['creative_id'] ?? null;
             $image = @getimagesize($part);

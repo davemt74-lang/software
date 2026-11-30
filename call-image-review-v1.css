@@ -1,0 +1,8 @@
+.vp3-call-image-review{display:grid;gap:12px;min-width:0;margin-top:20px;padding-top:16px;border-top:1px solid currentColor}
+.vp3-call-image-review h2,.vp3-call-image-review p{margin:0;overflow-wrap:anywhere}
+.vp3-call-image-versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
+.vp3-call-image-versions figure{display:grid;gap:8px;align-content:start;min-width:0;margin:0}
+.vp3-call-image-versions img{display:block;width:100%;max-height:320px;object-fit:contain;border-radius:8px}
+.vp3-call-image-review label{display:grid;gap:8px;min-width:0}
+.vp3-call-image-review textarea{box-sizing:border-box;width:100%;max-width:100%;min-height:88px;resize:vertical;font:inherit}
+.vp3-call-image-review button,.vp3-call-image-review a{box-sizing:border-box;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}

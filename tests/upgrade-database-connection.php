@@ -17,7 +17,7 @@ $newTables=['agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_ac
     'profile_conversation_checkouts_pa5','agent_product_launches_v1',
     'agent_promotion_publications_v1','agent_promotion_clicks_v1','agent_promotion_orders_v1',
     'vp3_youtube_watch_v1','vp3_youtube_playhead_v1','vp3_youtube_saved_playlists_v1','vp3_youtube_playlist_plays_v1',
-    'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1','vp3_coding_canvas_image_selections_v1','vp3_coding_canvas_image_selection_ops_v1','vp3_canvas_image_chat_v1','vp3_call_image_grants_v1','vp3_call_image_requests_v1'];
+    'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1','vp3_coding_canvas_image_selections_v1','vp3_coding_canvas_image_selection_ops_v1','vp3_canvas_image_chat_v1','vp3_call_image_grants_v1','vp3_call_image_requests_v1','vp3_call_image_reviews_v1','vp3_call_image_review_actions_v1'];
 $partialSpeech=[
     'partial-app-chat-selection'=>['vp3_canvas_image_chat_v1','selection_token'],
     'partial-app-chat-permission'=>['vp3_canvas_image_chat_v1','permission_token'],
@@ -25,6 +25,15 @@ $partialSpeech=[
     'partial-call-images-phone'=>['vp3_call_image_grants_v1','enrollment_json'],
     'partial-call-images-delivery'=>['vp3_call_image_requests_v1','delivery_state'],
     'partial-call-images-notice'=>['vp3_call_image_requests_v1','notice_claimed'],
+    'partial-call-images-reference-grant'=>['vp3_call_image_grants_v1','reference_enabled'],
+    'partial-call-images-reference-proof'=>['vp3_call_image_requests_v1','reference_json'],
+    'partial-call-images-parent'=>['vp3_call_image_requests_v1','parent_generation_id'],
+    'partial-call-images-review-version'=>['vp3_call_image_requests_v1','review_revision'],
+    'partial-call-images-review-input'=>['vp3_call_image_requests_v1','input_hash'],
+    'partial-call-images-opened'=>['vp3_call_image_requests_v1','opened_epoch'],
+    'partial-call-images-selected'=>['vp3_call_image_reviews_v1','selected_generation_id'],
+    'partial-call-images-photo'=>['vp3_call_image_reviews_v1','reference_json'],
+    'partial-call-images-action'=>['vp3_call_image_review_actions_v1','input_hash'],
     'partial-auto-greet'=>['team_user_presence','auto_greet_enabled'],
     'partial-profile-response-mode'=>['profile_agent_response_settings_v1','mode'],
     'partial-profile-owner-request'=>['profile_agent_owner_requests_v1','settled_at_ms'],
