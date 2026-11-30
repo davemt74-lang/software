@@ -68,6 +68,27 @@ function action_mysql_owner(string $query): int
 }
 function action_mysql_ref(array $loaded): array{return ['message_id'=>(int)$loaded['message']['id'],'reply_ref'=>$loaded['state']['reply_ref'],'revision'=>$loaded['state']['revision']];}
 function action_mysql_load(int $message): array{return vp3_initiative_followthrough_load_v1(db(),action_mysql_user(),action_mysql_principal(),10,$message);}
+function action_mysql_seed_failure_diagnostic(array $executed,array $claim): array
+{
+    // Retain only existing public enum codes from the exact claimed action.
+    // Never print the receipt, draft, provider output, exception or lease token.
+    $result=[];$matched=false;$run=$executed['receipt']['run']??null;
+    if(is_array($run)&&is_int($run['id']??null)&&$run['id']===($claim['run_id']??null)&&is_array($run['actions']??null)){
+        foreach($run['actions'] as $action){
+            if(!is_array($action)||!is_int($action['id']??null)||$action['id']!==($claim['action']['id']??null))continue;
+            $matched=true;$result=is_array($action['result']??null)?$action['result']:[];break;
+        }
+    }
+    $allowed=[
+        'reason'=>['execution_no_longer_active','specialist_unavailable','assessment_sources_changed','assessment_unverified',
+            'source_unavailable','public_search_unavailable','model_unavailable','quota_exhausted','route_unavailable','initiative_unconfirmed'],
+        'failure_phase'=>['binding','sources','assessment','tool','validation','commit','delivery'],
+        'failure_cause'=>['source_changed','source_unavailable','public_search_unavailable','storage_error','invalid_data','access_changed','conflict','unconfirmed'],
+    ];
+    $safe=['fixture_preparation_failure'=>true,'claimed_action_receipt'=>$matched];
+    foreach($allowed as $key=>$codes){$value=$key==='reason'?($executed[$key]??null):($result[$key]??null);$safe[$key]=in_array($value,$codes,true)?$value:'unavailable';}
+    return $safe;
+}
 function action_mysql_seed(string $label,array $supportingTools=[]): array
 {
     $pdo=db();$u=action_mysql_user();$p=action_mysql_principal();
@@ -107,7 +128,10 @@ function action_mysql_seed(string $label,array $supportingTools=[]): array
         if(db()->inTransaction())throw new LogicException('Native draft inference held a transaction.');
         return json_encode(['draft'=>'This exact saved task can advance through an owner-reviewed private action.'],JSON_THROW_ON_ERROR);
     });
-    if(empty($executed['ok']))throw new RuntimeException('Actual native preparation failed.');
+    if(empty($executed['ok'])){
+        fwrite(STDERR,json_encode(action_mysql_seed_failure_diagnostic($executed,$claim),JSON_THROW_ON_ERROR).PHP_EOL);
+        throw new RuntimeException('Actual native preparation failed.');
+    }
     $q=$pdo->prepare('SELECT result_json FROM agent_workflow_actions WHERE run_id=?');$q->execute([$run]);$saved=json_decode((string)$q->fetchColumn(),true,32,JSON_THROW_ON_ERROR);
     $message=(int)($saved['initiative_message_id']??0);if(!$message)throw new RuntimeException('Actual native preparation was not delivered.');
     return ['message_id'=>$message,'task_id'=>$task,'loaded'=>action_mysql_load($message)];

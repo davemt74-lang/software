@@ -11,6 +11,7 @@ require_login();
 require_once dirname(__DIR__).'/includes/stem-import-media.php';
 require_once dirname(__DIR__).'/includes/music-project-import.php';
 require_once dirname(__DIR__).'/includes/music-import-upload-limits-v1.php';
+require_once dirname(__DIR__).'/includes/music-stem-recovery-v1.php';
 
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
@@ -33,6 +34,10 @@ function direct_stem_json(array $payload, int $status = 200): never
 {
     global $requestId, $responded;
 
+    $payload = music_stem_recovery_finish_v1($payload, $status);
+    if (!empty($payload['ok']) && isset($GLOBALS['VP3_STEM_RECOVERY_IDENTITY_V1'])) {
+        $payload = array_replace($payload, $GLOBALS['VP3_STEM_RECOVERY_IDENTITY_V1']);
+    }
     $responded = true;
     $payload['request_id'] = $requestId;
     $payload['importer_build'] = STONEFELLOW_DIRECT_BUILD;
@@ -67,6 +72,7 @@ register_shutdown_function(static function (): void {
         return;
     }
 
+    music_stem_recovery_rollback_v1();
     $error = error_get_last();
     if (!$error || !in_array((int)$error['type'], [
         E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR
@@ -109,6 +115,8 @@ function direct_stem_session_dir(int $userId, string $uploadId): string
         throw new RuntimeException('Invalid upload session.');
     }
 
+    if (isset($_POST['recovery_protocol'])) return music_stem_recovery_directory_v1($userId, $uploadId);
+
     return STONEFELLOW_ROOT
         . '/private/direct-stem-uploads/u' . $userId
         . '/' . $uploadId;
@@ -121,6 +129,7 @@ function direct_stem_state_path(string $dir): string
 
 function direct_stem_load_state(string $dir): array
 {
+    if ($context = music_stem_recovery_context_v1()) return music_stem_recovery_state_v1($context['row']);
     $path = direct_stem_state_path($dir);
 
     if (!is_file($path)) {
@@ -153,6 +162,7 @@ function direct_stem_active_revision(array $rows): string
 
 function direct_stem_save_state(string $dir, array $state): void
 {
+    if (music_stem_recovery_context_v1()) { music_stem_recovery_store_state_v1($state); return; }
     $json = json_encode(
         $state,
         JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
@@ -587,7 +597,11 @@ if (!can_manage_track_production($track,$user)) {
 }
 
 try {
-    direct_stem_clean_sessions();
+    if (isset($_POST['recovery_protocol'])) {
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        $handled = music_stem_recovery_enter_v1($pdo, $user, $_POST, $_FILES);
+        if ($handled !== null) direct_stem_json($handled);
+    } else direct_stem_clean_sessions();
     $dir = direct_stem_session_dir($userId, $uploadId);
 
     if ($action === 'probe') {
@@ -1257,8 +1271,8 @@ try {
         }
 
         // Only filesystem setup here. No DB query and no RPP parsing.
-        $importToken = date('Ymd-His')
-            . '-' . substr(bin2hex(random_bytes(6)), 0, 12);
+        $importToken = music_stem_recovery_context_v1() ? 'recovery-' . $uploadId
+            : date('Ymd-His') . '-' . substr(bin2hex(random_bytes(6)), 0, 12);
 
         $stemDir = STONEFELLOW_ROOT
             . '/uploads/stems/track-' . $trackId
@@ -1354,7 +1368,7 @@ try {
                 DIRECTORY_SEPARATOR
             ) . DIRECTORY_SEPARATOR . $projectFile;
 
-            if (!@rename(
+            if (!music_stem_recovery_copy_v1(
                 (string)$state['rpp_path'],
                 $projectFinal
             )) {
@@ -1421,7 +1435,7 @@ try {
                   time_signature,project_sample_rate,
                   media_sample_rate,project_start_seconds,master_plugin_chain_json,
                   imported_by_user_id,imported_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NOW())'
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)'
             );
 
             $stmt->execute([
@@ -1443,6 +1457,10 @@ try {
             $save['project_id'] =
                 (int)$pdo->lastInsertId();
             $save['created_project'] = true;
+            if($recoveryContext=music_stem_recovery_context_v1()){
+                $pdo->prepare('UPDATE track_projects SET workspace_id=? WHERE id=? AND track_id=?')
+                    ->execute([(int)$recoveryContext['row']['workspace_id'],(int)$save['project_id'],$trackId]);
+            }
         }
 
         $oldStems = stems_for_track($trackId);
@@ -1643,6 +1661,10 @@ try {
                 'Stem database row was not created.'
             );
         }
+        if($recoveryContext=music_stem_recovery_context_v1()){
+            $pdo->prepare('UPDATE track_stems SET workspace_id=? WHERE id=? AND track_id=? AND project_id=? AND is_active=0')
+                ->execute([(int)$recoveryContext['row']['workspace_id'],$rowId,$trackId,(int)$save['project_id']]);
+        }
 
         // Preserve the HostGator-safe narrow INSERT, then enrich the row in a
         // separate narrow UPDATE with parsed and user-reviewed production data.
@@ -1745,7 +1767,7 @@ try {
                     'Uploaded stem file disappeared before placement.'
                 );
             }
-        } elseif (!@rename((string)$pending['temp'], $final)) {
+        } elseif (!music_stem_recovery_copy_v1((string)$pending['temp'], $final)) {
             throw new RuntimeException(
                 'Could not move the uploaded stem into final storage.'
             );
@@ -1809,13 +1831,14 @@ try {
                !is_file($savedRpp) || !is_readable($savedRpp) || filesize($savedRpp)<1)
                 throw new RuntimeException('REAPER project file is missing; import was not activated.');
         }
-        $pdo->beginTransaction();
+        $finishOwnsTransaction = !$pdo->inTransaction();
+        if ($finishOwnsTransaction) $pdo->beginTransaction();
 
         try {
-            $lock=$pdo->prepare('SELECT id FROM tracks WHERE id=? FOR UPDATE');
+            $lock=$pdo->prepare('SELECT id FROM tracks WHERE id=?' . music_stem_recovery_lock_v1($pdo));
             $lock->execute([$trackId]);
             if (!$lock->fetchColumn()) throw new RuntimeException('Track no longer exists.');
-            $active=$pdo->prepare('SELECT id,file_path,updated_at FROM track_stems WHERE track_id=? AND is_active=1 ORDER BY id FOR UPDATE');
+            $active=$pdo->prepare('SELECT id,file_path,updated_at FROM track_stems WHERE track_id=? AND is_active=1 ORDER BY id' . music_stem_recovery_lock_v1($pdo));
             $active->execute([$trackId]);
             $before=array_map('intval',$save['active_stem_ids'] ?? []);sort($before);
             $activeRows=$active->fetchAll();
@@ -1829,7 +1852,7 @@ try {
                     'UPDATE track_projects
                      SET project_name=?,source_zip_name=?,rpp_file_name=?,rpp_file_path=?,
                          tempo_bpm=?,time_signature=?,project_sample_rate=?,media_sample_rate=?,
-                         project_start_seconds=?,master_plugin_chain_json=?,imported_by_user_id=?,imported_at=NOW()
+                         project_start_seconds=?,master_plugin_chain_json=?,imported_by_user_id=?,imported_at=CURRENT_TIMESTAMP
                      WHERE id=?'
                 );
 
@@ -1864,6 +1887,9 @@ try {
                 }
             }
 
+            // A recovered package imports production media only. Song title,
+            // listening master, artwork and publication remain their own edits.
+            if (!music_stem_recovery_context_v1()) {
             $reviewTrack = is_array($state['review']['track'] ?? null)
                 ? $state['review']['track']
                 : [];
@@ -1912,7 +1938,8 @@ try {
             }
 
             music_project_import_sync_catalog($pdo,$trackId);
-            $pdo->commit();
+            }
+            if ($finishOwnsTransaction) $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -1920,16 +1947,26 @@ try {
             throw $e;
         }
 
-        foreach (($save['old_paths'] ?? []) as $oldPath) {
-            // A song may explicitly use an imported file as its original audio.
-            // Replacing project stems must not delete that separate reference.
-            if((string)$oldPath===(string)($track['audio_path']??''))continue;
-            stem_delete_path_if_local((string)$oldPath);
-            stem_cleanup_empty_parent((string)$oldPath);
-        }
-
-        direct_stem_cleanup($dir);
-        music_project_import_activity($user,$trackId,$projectId,$total);
+        $recoveredImport = music_stem_recovery_context_v1() !== null;
+        music_stem_recovery_defer_v1(static function () use ($pdo, $save, $track, $dir, $user, $trackId, $projectId, $total, $recoveredImport): void {
+            // Recovery cleanup is persisted and retried by its terminal ledger.
+            // This existing activity notification remains best-effort once.
+            if($recoveredImport){music_project_import_activity($user,$trackId,$projectId,$total);return;}
+            foreach (($save['old_paths'] ?? []) as $oldPath) {
+                if ((string)$oldPath === (string)($track['audio_path'] ?? '')) continue;
+                if ($recoveredImport) {
+                    foreach ([['tracks','audio_path'],['artist_catalog_tracks_v181','audio_path'],['track_projects','rpp_file_path'],['track_stems','file_path']] as [$table,$field]) {
+                        $references = $pdo->prepare('SELECT 1 FROM ' . $table . ' WHERE ' . $field . '=? LIMIT 1');
+                        $references->execute([(string)$oldPath]);
+                        if ($references->fetchColumn()) continue 2;
+                    }
+                }
+                stem_delete_path_if_local((string)$oldPath);
+                stem_cleanup_empty_parent((string)$oldPath);
+            }
+            direct_stem_cleanup($dir);
+            music_project_import_activity($user, $trackId, $projectId, $total);
+        });
 
         direct_stem_log(
             $requestId,
@@ -2017,8 +2054,14 @@ try {
         . ': ' . $e->getMessage()
     );
 
+    music_stem_recovery_rollback_v1();
+    $recovery = isset($_POST['recovery_protocol']);
+    $status = (int)$e->getCode();
+    $expected = $e instanceof RuntimeException && !($e instanceof PDOException)
+        && in_array($status, [401,403,404,409,410,413,419,422,423,429,503], true);
     direct_stem_json([
         'ok'=>false,
-        'error'=>$e->getMessage(),
-    ], 400);
+        'error'=>$recovery && !$expected ? 'The import step could not complete. Read its saved progress before retrying.' : $e->getMessage(),
+        'conflict'=>$recovery && $status===409,
+    ], $recovery ? ($expected ? $status : 503) : 400);
 }

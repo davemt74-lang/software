@@ -44,21 +44,29 @@ function artist_music_v185_owned_path(int $workspaceId,string $storedPath): ?str
     return $path;
 }
 
+/** Shared content validation; callers must establish their own upload provenance. */
+function artist_music_v185_validate_audio_file(string $path,string $name): array
+{
+    global $config;
+    if($path===''||!is_file($path)||!is_readable($path)||is_link($path))throw new RuntimeException('The audio file is unavailable.',422);
+    $max=max(1,(int)($config['uploads']['max_artist_audio_bytes']??(256*1024*1024)));$size=(int)filesize($path);
+    if($size<1||$size>$max)throw new RuntimeException('Audio file exceeds the configured music upload limit.',422);
+    $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));$allowedExt=['mp3','m4a','wav','ogg'];
+    if(!in_array($ext,$allowedExt,true))throw new RuntimeException('Choose an MP3, M4A, WAV, or OGG file.',422);
+    $allowedMime=['audio/mpeg','audio/mp4','audio/x-m4a','audio/wav','audio/x-wav','audio/vnd.wave','audio/ogg','application/ogg'];
+    if(function_exists('finfo_open')){
+        $f=finfo_open(FILEINFO_MIME_TYPE);
+        if($f){$det=finfo_file($f,$path);finfo_close($f);$mime=is_string($det)?strtolower(trim($det)):'';if($mime===''||!in_array($mime,$allowedMime,true))throw new RuntimeException('The uploaded file is not recognized as supported audio.',422);}
+    }
+    return ['extension'=>$ext,'size'=>$size];
+}
+
 function artist_music_v185_store_audio(array $upload,int $workspaceId): string
 {
     if($workspaceId<1)throw new RuntimeException('Music Workspace is required.',422);
     if(!$upload||(int)($upload['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE)return '';
     if((int)($upload['error']??UPLOAD_ERR_OK)!==UPLOAD_ERR_OK||!is_uploaded_file((string)($upload['tmp_name']??'')))throw new RuntimeException('Audio upload failed.',422);
-    global $config;
-    $max=max(1,(int)($config['uploads']['max_artist_audio_bytes']??(256*1024*1024)));$size=(int)filesize((string)$upload['tmp_name']);
-    if($size<1||$size>$max)throw new RuntimeException('Audio file exceeds the configured music upload limit.',422);
-    $name=(string)($upload['name']??'');$ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));$allowedExt=['mp3','m4a','wav','ogg'];
-    if(!in_array($ext,$allowedExt,true))throw new RuntimeException('Choose an MP3, M4A, WAV, or OGG file.',422);
-    $allowedMime=['audio/mpeg','audio/mp4','audio/x-m4a','audio/wav','audio/x-wav','audio/vnd.wave','audio/ogg','application/ogg'];
-    if(function_exists('finfo_open')){
-        $f=finfo_open(FILEINFO_MIME_TYPE);
-        if($f){$det=finfo_file($f,(string)$upload['tmp_name']);finfo_close($f);$mime=is_string($det)?strtolower(trim($det)):'';if($mime===''||!in_array($mime,$allowedMime,true))throw new RuntimeException('The uploaded file is not recognized as supported audio.',422);}
-    }
+    $validated=artist_music_v185_validate_audio_file((string)$upload['tmp_name'],(string)($upload['name']??''));$ext=$validated['extension'];
     $dir=STONEFELLOW_ROOT.'/uploads/artist-music/'.$workspaceId;
     if(!is_dir($dir)&&!mkdir($dir,0750,true)&&!is_dir($dir))throw new RuntimeException('Music audio storage is unavailable.',503);
     $root=STONEFELLOW_ROOT.'/uploads/artist-music';if(!is_file($root.'/.htaccess'))@file_put_contents($root.'/.htaccess',"Require all denied\nDeny from all\n");

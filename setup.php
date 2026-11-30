@@ -7,6 +7,8 @@ require_once __DIR__.'/includes/music-session-v1.php';
 require_once __DIR__.'/includes/agent-media-research-v1.php';
 require_once __DIR__.'/includes/music-performance-v1.php';
 require_once __DIR__.'/includes/music-catalog-review-v1.php';
+require_once __DIR__.'/includes/music-intake-v1.php';
+require_once __DIR__.'/includes/music-stem-recovery-v1.php';
 require_once __DIR__.'/includes/agent-operator-owner-phone-v1.php';
 require_once __DIR__ . '/includes/phone-tracking-v1.php';
 require_once __DIR__ . '/includes/phone-tracking-chat-v1.php';
@@ -129,6 +131,8 @@ try {
     vp3_media_research_schema_v1($pdo);
     vp3_music_performance_schema_v1($pdo);
     music_catalog_review_schema_v1($pdo);
+    music_intake_schema_v1($pdo);
+    music_stem_recovery_schema_v1($pdo);
     reminder_schema_v1($pdo);
     profile_agent_ensure_schema($pdo);
     vp3_profile_responses_install_v1($pdo);

@@ -40,6 +40,8 @@ jobs:
           php tests/events_automation_section13.php
           node tests/notifications_state_section13.mjs
           node tests/chat-notifications-brain-v240.mjs
+          node tests/chat-notifications-lifecycle-v240.mjs
+          node tests/profile-notifications-v1341.mjs
       - name: PHP syntax
         run: |
           php -l includes/agent-event-infrastructure-v1920.php

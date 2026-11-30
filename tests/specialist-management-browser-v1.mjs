@@ -11,7 +11,20 @@ fs.mkdirSync(screenshots,{recursive:true});
 const source=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const scripts=['chat-settings-v237.js','chat-specialist-management-v1.js','chat-specialist-rail-v1.js','chat-mobile-specialists-v1.js'];
 const styles=['chat-settings-v237.css','chat-specialist-management-v1.css','chat-specialist-rail-v1.css'];
-const errors=[],posts=[];
+const errors=[],posts=[],rosterReads=[];
+let heldRosterRead=null;
+function holdRosterRead(){
+  const hold={record:null};
+  hold.entered=new Promise(resolve=>{hold.enter=resolve;});
+  hold.released=new Promise(resolve=>{hold.release=resolve;});
+  hold.finished=new Promise(resolve=>{hold.finish=resolve;});
+  return hold;
+}
+async function bounded(promise,label){
+  let timeout;
+  try{return await Promise.race([promise,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Specialist browser timed out: '+label)),7000);})]);}
+  finally{clearTimeout(timeout);}
+}
 const unavailableMessage='Specialist settings are unavailable. Ask an administrator to check Database Upgrade and stored settings.';
 let revision=1,failNext=false,soulConflict=false,ownerMismatch=false;
 let state={contract:'vp3.specialist-management.v1',ready:true,version:1,revision:'r1',origin:'configured',
@@ -47,7 +60,15 @@ await page.route(origin+'/**',async route=>{
         soulFor(id);
         return route.fulfill({json:soulResponse(id,version!==null?{preview:{version:Number(version),content:soulHistory.get(id)[Number(version)]}}:{})});
       }
-      return route.fulfill({json:{ok:true,state,ownerBinding:ownerMismatch?'different-owner':'fixture-owner'}});
+      const response={ok:true,state:structuredClone(state),ownerBinding:ownerMismatch?'different-owner':'fixture-owner'};
+      const record={index:rosterReads.length,ownerBinding:response.ownerBinding,revision:response.state.revision,completed:false};
+      let finishRecord;record.finished=new Promise(resolve=>{finishRecord=resolve;});
+      rosterReads.push(record);
+      const hold=heldRosterRead;
+      if(hold){heldRosterRead=null;hold.record=record;hold.enter();await hold.released;}
+      try{await route.fulfill({json:response});record.completed=true;}
+      finally{finishRecord();hold?.finish();}
+      return;
     }
     const data=req.postDataJSON();posts.push(data);
     assert.equal(data.ownerBinding,'fixture-owner');assert.equal(req.headers()['x-csrf-token'],'fixture-csrf');
@@ -204,24 +225,47 @@ try{
     assert.equal(await page.locator('[data-sm1-soul-text]').count(),0);
     assert.equal(await page.evaluate(()=>VP3ChatSpecialists.snapshot({includeResults:true}).length),0);
     assert.match(await page.locator('.sm1-notice').innerText(),/your own Agent chat/);
-    // Returning renders the retained draft before its roster GET finishes.
-    // Wait for the verified apply so the following refresh is not skipped as already loading.
-    await page.evaluate(expectedRevision=>{
-      window.specialistOwnerReturnApplied=false;
-      const applied=event=>{
-        if(event.detail?.ownerBinding!=='fixture-owner'||event.detail?.state?.revision!==expectedRevision)return;
-        window.specialistOwnerReturnApplied=true;
-        window.removeEventListener('vp3:specialist-management-updated',applied);
-      };
-      window.addEventListener('vp3:specialist-management-updated',applied);
-      window.privateParticipant=null;window.dispatchEvent(new Event('vp3:participant-selection-changed'));
-    },state.revision);
-    await page.waitForFunction(()=>window.specialistOwnerReturnApplied===true);
-    await page.locator('[data-sm1-soul-text]').waitFor();
-    assert.equal(await page.locator('[data-sm1-soul-text]').inputValue(),'A private owner draft must not appear in participant context.');
+    const hold=holdRosterRead();heldRosterRead=hold;
+    let primaryError=null;
+    try{
+      await page.evaluate(()=>{
+        window.ownerReturnApplied=null;
+        window.addEventListener('vp3:specialist-management-updated',event=>{window.ownerReturnApplied={revision:event.detail.state.revision,ownerBinding:event.detail.ownerBinding};},{once:true});
+        window.privateParticipant=null;window.dispatchEvent(new Event('vp3:participant-selection-changed'));
+      });
+      await bounded(hold.entered,'owner-return roster request');
+      await page.locator('[data-sm1-soul-text]').waitFor();
+      assert.equal(await page.locator('[data-sm1-soul-text]').inputValue(),'A private owner draft must not appear in participant context.');
+      assert.equal(hold.record.completed,false);
+      assert.equal(await page.locator('.sm1-notice').textContent(),'Loading specialists…');
+      const readsWhileHeld=rosterReads.length;
+      assert.equal(await page.evaluate(()=>VP3SpecialistManagement.refresh()),false);
+      assert.equal(rosterReads.length,readsWhileHeld,'A loading refresh must not start a second roster request');
+      assert.equal(await page.evaluate(()=>window.ownerReturnApplied),null);
+      hold.release();
+      await bounded(hold.finished,'owner-return response delivery');
+      assert.equal(hold.record.completed,true);
+      assert.equal(hold.record.ownerBinding,'fixture-owner');
+      await page.waitForFunction(expected=>window.ownerReturnApplied?.revision===expected.revision
+        &&window.ownerReturnApplied?.ownerBinding===expected.ownerBinding
+        &&document.querySelector('.sm1-notice')?.textContent===''
+        &&VP3SpecialistManagement.snapshot()?.state.revision===expected.revision,
+      {revision:hold.record.revision,ownerBinding:hold.record.ownerBinding});
+    }catch(error){primaryError=error;throw error;}
+    finally{
+      if(heldRosterRead===hold)heldRosterRead=null;
+      hold.release();
+      if(hold.record)try{await bounded(hold.finished,'held roster cleanup');}
+      catch(error){if(!primaryError)throw error;console.error('Held roster cleanup also failed:',error);}
+    }
   });
   await check('A mismatched account response revokes the local roster instead of applying it',async()=>{
-    ownerMismatch=true;await page.evaluate(()=>VP3SpecialistManagement.refresh());
+    ownerMismatch=true;const beforeMismatch=rosterReads.length;
+    assert.equal(await page.evaluate(()=>VP3SpecialistManagement.refresh()),false);
+    assert.equal(rosterReads.length,beforeMismatch+1,'The deliberate mismatch check must send one roster request');
+    await bounded(rosterReads.at(-1).finished,'mismatched-account response delivery');
+    assert.equal(rosterReads.at(-1).ownerBinding,'different-owner');
+    assert.equal(rosterReads.at(-1).completed,true);
     assert.equal(await page.evaluate(()=>VP3ChatSpecialists.snapshot({includeResults:true}).length),0);
     assert.match(await page.locator('.sm1-notice').textContent(),/account changed/);
   });
