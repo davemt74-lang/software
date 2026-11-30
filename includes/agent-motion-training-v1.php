@@ -2,6 +2,13 @@
 declare(strict_types=1);
 
 /** Private sample inbox only. No model training, public contribution or reward writes. */
+function vp3_motion_training_ready_v1(?PDO $pdo=null): bool
+{
+    $pdo??=function_exists('db')?db():null;if(!$pdo)return false;
+    try{return $pdo->query('SELECT owner_user_id,agent_scope_id,sample_id,conversation_id,label,sample_json,sample_sha256,created_at FROM agent_motion_samples_v1 WHERE 1=0')!==false;}
+    catch(PDOException $e){return false;}
+}
+
 function vp3_motion_training_schema_v1(PDO $pdo): void
 {
     $tail=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
@@ -48,7 +55,7 @@ function vp3_motion_training_request_v1(PDO $pdo,array $user,array $input): arra
     if(!is_int($cid)||$cid<1||!is_int($aid)||$aid<0)throw new InvalidArgumentException('A saved Chat is required.');
     $context=vp3_eyes_conversation_context($pdo,$user,$cid);
     if($context['agent_namespace']!==($aid?'agent:'.$aid:'system'))throw new RuntimeException('The Chat Agent changed.',403);
-    try{$pdo->query('SELECT sample_id FROM agent_motion_samples_v1 WHERE 1=0');}catch(PDOException $e){throw new RuntimeException('Run upgrade.php to enable the personal motion inbox.',409);}
+    if(!vp3_motion_training_ready_v1($pdo))throw new RuntimeException('Run upgrade.php to enable the personal motion inbox.',409);
     $owner=(int)$user['id'];$action=$input['action']??'';
     if($action==='list'){
         $q=$pdo->prepare('SELECT sample_id,label,created_at FROM agent_motion_samples_v1 WHERE owner_user_id=? AND agent_scope_id=? ORDER BY created_at DESC,sample_id LIMIT 20');$q->execute([$owner,$aid]);

@@ -113,6 +113,7 @@ require_once __DIR__ . '/includes/agent-connection-health-v1.php';
 require_once __DIR__ . '/includes/agent-connection-youtube-consent-v1.php';
 require_once __DIR__ . '/includes/agent-connection-youtube-playback-v1.php';
 require_once __DIR__ . '/includes/agent-initiative-youtube-playlist-v1.php';
+require_once __DIR__ . '/includes/agent-motion-training-v1.php';
 require_permission('users.manage');
 
 function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
@@ -442,7 +443,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_stoneward_schema_ready_v1($schemaConnection)
         && vp3_stoneward_playback_ready_v1($schemaConnection)
         && vp3_gelato_knowledge_ready_v1($schemaConnection)
-        && vp3_connected_sites_report_ready_v1($schemaConnection);
+        && vp3_connected_sites_report_ready_v1($schemaConnection)
+        && vp3_motion_training_ready_v1($schemaConnection);
 }
 
 $error = '';
