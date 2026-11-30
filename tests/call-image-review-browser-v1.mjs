@@ -15,13 +15,13 @@ try{
   await context.route('https://call-images.test/**',route=>new URL(route.request().url()).searchParams.has('image_file')?route.fulfill({contentType:'image/png',body:Buffer.from(pixel.split(',')[1],'base64')}):route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>*{box-sizing:border-box}body{font:16px system-ui;margin:16px;background:#faf9f7;color:#232323}main{max-width:720px;margin:auto}button,a{padding:10px;font:inherit}button{cursor:pointer}img{max-width:100%}</style><main id="host"></main>'}));
   await page.goto('https://call-images.test/');await page.addStyleTag({content:css});await page.addScriptTag({content:script});
   await page.evaluate(()=>{
-   window.controller=new AbortController();window.requests=[];window.uploads=[];window.receipts=new Map();window.loseReply=true;window.hold=false;
+   window.controller=new AbortController();window.displayReceipts=[];window.requests=[];window.uploads=[];window.receipts=new Map();window.loseReply=true;window.hold=false;
    const image={available:true,mime_type:'image/png',url:'/api/phone-location-v1.php?workspace_image=1&image_file=1'};
-   window.state={revision:5,selected_id:'second',versions:[{id:'first',label:'Version 1',asset:image},{id:'second',label:'Version 2',asset:{...image,url:image.url+'2'}}],active:true,reference_enabled:true,has_reference:false,remaining_requests:1};
-   window.mount=()=>VP3CallImageReviewV1.mount({host:document.getElementById('host'),review:structuredClone(state),signal:controller.signal,
+   window.state={revision:5,selected_id:'second',versions:[{id:'first',label:'Version 1',asset:image},{id:'second',label:'Version 2',asset:{...image,url:image.url+'2'}}],active:true,reference_enabled:true,has_reference:false,remaining_requests:1,followups_available:true};
+   window.mount=()=>VP3CallImageReviewV1.mount({displayed:async id=>{displayReceipts.push(id);},host:document.getElementById('host'),review:structuredClone(state),signal:controller.signal,
     request:async(action,fields={})=>{
      requests.push({action,fields:structuredClone(fields)});
-     if(action==='call_review')return {review:structuredClone(state)};
+     if(action==='call_review'||action==='call_followup')return {review:structuredClone(state)};
      if(hold)await new Promise(resolve=>{window.release=resolve;});
      if(!receipts.has(fields.request_id)){
       if(action==='call_select'){state.selected_id=fields.selected_id;state.has_reference=false;state.revision++;}
@@ -34,9 +34,16 @@ try{
    window.view=mount();
   });
   check(await page.getByRole('img').count()===2,'Both delivered versions can be compared');
+  await page.waitForFunction(()=>displayReceipts.length===2);
+  check(await page.evaluate(()=>new Set(displayReceipts).size)===2,'Loaded image versions that enter the foreground viewport report their display');
+  await page.getByRole('button',{name:'Request reminder',exact:true}).click();
+  await page.getByText('The account owner can review and save this request in the original Chat.').waitFor();
+  check(await page.evaluate(()=>requests.filter(x=>x.action==='call_followup').length)===1,'The caller requests owner review before a reminder is saved');
+  await page.evaluate(()=>{loseReply=true;});
   await page.getByRole('button',{name:'Use version 1',exact:true}).click();
   await page.getByRole('button',{name:'Retry saved request'}).click();
   await page.getByText('Version 1 · Selected',{exact:true}).waitFor();
+  check(await page.evaluate(()=>displayReceipts.length)===2,'Rerendered delivered versions do not repeat their display receipt');
   const retry=await page.evaluate(()=>requests.filter(x=>x.action==='call_select'));
   check(retry.length===2&&retry[0].fields.request_id===retry[1].fields.request_id,'A lost reply retries the exact saved request identity');
   assert.deepEqual(retry[0],retry[1]);checks++;

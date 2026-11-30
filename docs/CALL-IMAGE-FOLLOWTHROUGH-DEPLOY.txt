@@ -1,0 +1,32 @@
+Call image receipts, saved summaries and reviewed follow-ups
+
+Install the complete Cloud package, retain config.php, private/ and uploads/,
+and run Database Upgrade before refreshing VP3 and the approved phone.
+The upgrade adds only call-image action receipts. It preserves existing images,
+Chat history, grants, folders, projects and reminders.
+
+The approved phone reports an image as displayed only after the raster has loaded
+and at least half is in its foreground viewport. Delivery and downloading alone
+are not display confirmation. This is a browser display receipt, not proof that
+a person looked at or understood the image. Retained images require the same
+current approved device enrollment and exact delivered source.
+
+Open any generated call image in its original Chat, then Call image summary.
+The summary retains versions, chosen result, phone delivery/display timestamps,
+revision lineage and follow-up results after the call ends. The recording report
+points back to this summary when the call used images.
+
+Addressed voice and approved phone requests can propose saving the selected image
+to Knowledge or setting a review reminder. The account owner reviews the exact
+image in the original private Chat before saving. Choose an owned Knowledge folder
+and optional permitted project, or an explicit reminder time and timezone.
+Knowledge uses the existing private note/index; project association is a pointer.
+Reminders use the existing scheduler and deliver once in the original Chat.
+
+At most five proposals per call. Comparison, displaying, summaries and follow-ups
+make no image-provider calls. Completed action receipts restore exact lost-response
+retries. A changed decision needs a new proposal. Provider work remains under the
+existing two-image-per-call allowance and normal account budget.
+
+Repository fixtures do not establish real carrier, physical handset or background
+delivery behavior. Qualify those against the deployment's enabled providers.

@@ -87,6 +87,8 @@ jobs:
             "canvas_image_selections": "versioned-named-areas-v1",
             "canvas_image_chat": "exact-area-reviewed-edits-v1",
             "call_images": "live-participation-canonical-images-v1",
+            "call_visual_apps": "optional-visual-proposals-private-coding-drafts-phone-previews-v1",
+            "call_image_followthrough": "display-receipts-saved-summary-reviewed-knowledge-reminders-v1",
             "call_image_collaboration": "exact-versions-phone-feedback-reference-photos-v1",
             "conversation_images_upgrade_note": "docs/CONVERSATION-IMAGES-DEPLOY.txt",
             "canvas_image_generation_upgrade_note": "docs/CANVAS-IMAGE-GENERATION-DEPLOY.txt",
@@ -764,9 +766,17 @@ jobs:
           test -s _deploy/includes/coding-canvas-image-selections-v1.php
           test -s _deploy/includes/canvas-image-chat-v1.php
           test -s _deploy/includes/call-images-v1.php
+          test -s _deploy/includes/call-visuals-v1.php
+          test -s _deploy/includes/call-visuals-schema-v1.php
+          test -s _deploy/docs/CALL-VISUAL-APPS-DEPLOY.txt
           test -s _deploy/includes/call-image-review-v1.php
           test -s _deploy/call-image-review-v1.js
           test -s _deploy/call-image-review-v1.css
+          test -s _deploy/includes/call-image-followups-v1.php
+          test -s _deploy/includes/call-image-followups-schema-v1.php
+          test -s _deploy/call-image-followups-v1.js
+          test -s _deploy/call-image-followups-v1.css
+          test -s _deploy/docs/CALL-IMAGE-FOLLOWTHROUGH-DEPLOY.txt
           test -s _deploy/docs/CALL-IMAGE-COLLABORATION-DEPLOY.txt
           test -s _deploy/includes/conversation-images-schema-v1.php
           test -s _deploy/docs/CONVERSATION-IMAGES-DEPLOY.txt

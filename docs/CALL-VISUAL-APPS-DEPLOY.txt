@@ -1,0 +1,35 @@
+Optional call visuals and private app drafts
+
+Install the complete Cloud package, retain config.php/private/uploads, run Database
+Upgrade and refresh VP3 and the connected phone after ending an older live call.
+The additive migration installs proposal/dispatch/delivery receipts and three
+call-only settings that start off: visual suggestions, app drafts and app sharing.
+
+During a consented two-sided Agent call, open Images during this call. Enable image
+requests first. Optionally enable one relevant visual idea; the existing bounded
+conversation model can ask whether an illustration would help. This proposal uses
+no image request. Say “Agent, create that suggested image” during the next two
+minutes to accept the exact pending idea, or “Agent, skip that suggested image”.
+A generic yes does not authorize generation. The existing two-image call allowance,
+account image route and usage limits still apply. Turning settings off, pausing,
+removing the Agent or changing its call grant fences stale suggestions.
+
+Enable one private app draft separately. Say “Agent, build an app for…” with a clear
+brief. This invokes the existing Coding Agent queue, chosen model and account budget.
+At most one app request is admitted per call. A failed call attempt cannot be retried through the generic Coding button; further work needs a new explicit owner Chat request. Private code streams, draft storage,
+workflow tests and owner review remain in Canvas. No command grants, public Site
+or publication are created by a phone request. App authority is rechecked before
+provider dispatch, during checkpoints and before saving the draft.
+
+Optional app sharing uses the same exact approved caller phone enrollment as image
+sharing. The private draft preview arrives in its Phone Inbox through the existing
+Canvas sandbox; it is labelled untested and unpublished. The Agent announces actual
+Inbox delivery in the conversation through the protected interruptible speech path.
+A different phone does not inherit the app. Delivery grants are checked at discovery,
+open and push, including when another app revision replaces the delivered one.
+If access changes or the call ends before completion, automatic sharing stops.
+The owner can open the saved private source in the original Chat.
+
+Repository tests use deterministic carrier, model and speech fixtures. Physical
+handset/background delivery, real model code quality and live audio timing still
+need installation acceptance with that account's enabled services.

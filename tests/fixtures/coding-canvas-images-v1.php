@@ -10,7 +10,7 @@ if(getenv('VP3_CLOUD_SCHEDULE_DSN')){
 if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',getenv('VP3_CANVAS_IMAGES_ROOT')?:sys_get_temp_dir().'/vp3-canvas-images-'.bin2hex(random_bytes(5)));
 require_once __DIR__.'/image-generation-v1.php';
 require_once dirname(__DIR__,2).'/includes/coding-canvas-images-v1.php';
-function personal_knowledge_available(array $user): bool{return personal_capability_has_v242('personal_knowledge.access',$user);}
+if(!function_exists('personal_knowledge_available')){function personal_knowledge_available(array $user): bool{return personal_capability_has_v242('personal_knowledge.access',$user);}}
 $GLOBALS['initiativeScreenAccess']=true;
 if(!table_exists('knowledge_items')){
     $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';

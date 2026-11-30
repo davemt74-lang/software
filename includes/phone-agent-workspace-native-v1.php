@@ -165,7 +165,7 @@ function vp3_phone_agent_native_action_v1(PDO $pdo,array $context,string $kind,a
             &&in_array($action,['open','save_state','email_data','command_data','image_generate','image_edit','image_status','image_advance','image_list','image_pixels','image_selections','image_selection_save','image_selection_pixels'],true),403);
     } elseif ($kind==='image') {
         if ($item['source_kind']==='image') {
-            vp3_phone_agent_workspace_need_v1(in_array($action,['get','call_review','call_select','call_revise'],true)
+            vp3_phone_agent_workspace_need_v1(in_array($action,['get','call_review','call_select','call_revise','call_displayed','call_followup'],true)
                 &&($input['generation_id']??null)===$target['generation_id'],403);
         } else {
             vp3_phone_agent_workspace_need_v1($item['source_kind']==='gmail_draft'&&$item['state']==='needs_review'
@@ -204,6 +204,8 @@ function vp3_phone_agent_native_image_v1(PDO $pdo,array $context,array $input): 
 {
     $allowed=['action','owner_key','csrf_token','generation_id'];
     if(in_array($input['action']??null,['call_select','call_revise'],true))$allowed=[...$allowed,'expected_revision','request_id',($input['action']==='call_select'?'selected_id':'prompt')];
+    if(($input['action']??null)==='call_displayed')$allowed[]='viewed_id';
+    if(($input['action']??null)==='call_followup')$allowed=[...$allowed,'kind','request_id','selected_id','expected_revision'];
     vp3_phone_agent_workspace_need_v1(!array_diff(array_keys($input),$allowed)
         &&($input['owner_key']??null)===(string)$context['scope']['user']['id'],403);
     vp3_phone_agent_workspace_need_v1(is_string($input['csrf_token']??null)&&is_string($_SESSION['csrf_token']??null)
