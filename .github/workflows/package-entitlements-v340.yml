@@ -389,6 +389,7 @@ jobs:
         run: |
           php tests/phone-push-delivery-v1.php
           php tests/phone-push-vapid-cache-v1.php
+          node tests/chat-phone-http-v1.mjs
 
   phone-browser:
     runs-on: ubuntu-24.04
@@ -412,6 +413,8 @@ jobs:
       - name: Cross-page personal phone and member transcription review
         run: |
           node tests/agent-phone-shell-browser-v1.mjs
+          node tests/chat-startup-recovery-browser-v1.mjs
+          node tests/chat-connection-diagnostics-browser-v1.mjs
           node tests/member-transcriptions-browser-v1.mjs
           node tests/admin-standard-header-browser-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs

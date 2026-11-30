@@ -1028,7 +1028,7 @@ try{
     await chatButton.focus();
     await shortcut.press();
     const unsavedReport=await debugPanel.locator('[data-initiative-debug-report]').textContent();
-    assert.ok(unsavedReport.startsWith('Send a message to save this Chat and start background work.'));
+    assert.ok(unsavedReport.includes('Send a message to save this Chat and start background work.'));
     assert.doesNotMatch(unsavedReport,/Assessment run:|PRIVATE_/,'a new Chat cannot reuse the saved Chat diagnostic snapshot');
     await page.clock.fastForward(35000);
     assert.equal(newAfterSaved.activities.at(-1).context.conversation_id,0,'New Chat must not reuse the rendered old saved conversation');

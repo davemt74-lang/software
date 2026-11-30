@@ -221,6 +221,131 @@ try{
   }
   equal(f.snapshot(),preparedBefore,'Research library and follow-through make no durable changes, provider writes, saved items or Chat messages');
 
+  // Native keyboard acceptance uses a separate real320px context. Keep every
+  // original mouse journey/capture intact; the research reader is not a modal.
+  {
+    const context=await contextFor(320,740);context.setDefaultTimeout(30000);context.setDefaultNavigationTimeout(30000);
+    const page=await context.newPage();activePage=page;page.on('pageerror',error=>errors.push(error.message));
+    const requests=[],bindings=[],focusStates=[];let revoked=false;
+    const kind=url=>new URL(url).pathname===musicDiscoveryRoute?'discovery':new URL(url).pathname==='/api/media-research-v1.php'?'research':null;
+    page.on('request',request=>{
+      if(!request.url().startsWith(f.base))return;const input=body(request),endpoint=kind(request.url());
+      allRequests.push({url:new URL(request.url()).pathname,action:input.action,intent:input.intent});
+      if(endpoint)requests.push({endpoint,action:input.action,intent:input.intent||null});
+    });
+    try{
+      equal((await page.goto(f.base+'/chat.php?conversation_id=42&agent_id=7')).status(),200,'Keyboard320 opens the actual native Chat');
+      await page.waitForFunction(()=>window.VP3_MUSIC_DISCOVERY_V1&&window.VP3_MUSIC_SESSION_V1&&window.STONEFELLOW_CHAT_CONTINUITY?.isReady?.()&&window.STONEFELLOW_CHAT_CONTINUITY.conversationId()===42);
+      await origin(page).locator('[data-discovery-explore]').waitFor();
+      const originalDraft='Keep my keyboard research question',before=f.snapshot(),messagesBefore=count('chat_messages');
+      const playTables=['track_play_sessions','track_play_events','vp3_youtube_playback_v1','vp3_youtube_playlist_plays_v1','music_session_requests_v1'],playsBefore=playTables.map(count);
+      await page.locator('#chatInput').fill(originalDraft);
+      await page.evaluate(()=>{
+        const identify=node=>{
+          for(const [selector,name]of [['[data-discovery-explore]','explore'],['[data-music-discovery] h4','discovery-heading'],['[data-discovery-refresh]','refresh'],['[data-discovery-close]','close'],
+            ['[data-chat-view-target="player"]','player'],['[data-media-research-open]','library'],['[data-research-open-result]','open-result'],['[data-research-reader] > h3','reader-heading'],
+            ['[data-research-ask]','ask'],['[data-research-videos]','videos'],['[data-research-artist]','artist'],['[data-research-followup-use]','use-question'],['#chatInput','composer']])if(node?.matches(selector))return name;
+          return node?.matches('button')&&node.textContent==='Back to Chat'?'back-chat':'other';
+        };
+        const keys=[];document.addEventListener('keydown',event=>{
+          if(['Enter',' ','Tab','Escape'].includes(event.key))keys.push({key:event.key,shift:event.shiftKey,trusted:event.isTrusted,repeat:event.repeat,alt:event.altKey,ctrl:event.ctrlKey,meta:event.metaKey,target:identify(event.target)});
+        },{capture:true,passive:true});window.__discoveryKeyboardProbe={keys,focus:()=>identify(document.activeElement)};
+      });
+      const focus=()=>page.evaluate(()=>window.__discoveryKeyboardProbe.focus());
+      const press=async(control,key)=>{
+        await control.waitFor({state:'visible'});const target=await control.elementHandle();
+        try{await page.waitForFunction(node=>node?.isConnected&&!node.disabled,target);await control.focus();
+          await page.waitForFunction(node=>node?.isConnected&&!node.disabled&&document.activeElement===node,target);await page.keyboard.press(key);
+        }finally{await target?.dispose();}
+      };
+      const keyResponse=async(control,key,endpoint,action,intent=null)=>{
+        const pending=page.waitForResponse(response=>kind(response.url())===endpoint&&body(response.request()).action===action&&(!intent||body(response.request()).intent===intent));
+        await press(control,key);const response=await pending,data=await response.json(),input=body(response.request());
+        const value=endpoint==='discovery'?data:action==='list'?data.library:action==='read'?data.research:data.followup;
+        bindings.push({endpoint,action,intent,status:response.status(),ok:data.ok,requestScope:[input.agent_id,input.conversation_id],requestReference:input.reference||null,requestHash:input.result_hash||null,
+          responseScope:value?[value.owner_user_id,value.agent_id,value.conversation_id]:null,reference:value?.reference||null,hash:value?.result_hash||null});
+        return {status:response.status(),data};
+      };
+      const researchIdle=()=>page.waitForFunction(()=>document.querySelector('[data-media-research-library]')?.getAttribute('aria-busy')==='false');
+      const openPrepared=async()=>{
+        await press(page.locator('[data-chat-view-target="player"]'),'Enter');await page.waitForFunction(()=>document.querySelector('#chatThread')?.dataset.view==='player');
+        const listing=await keyResponse(page.locator('[data-media-research-open]'),'Space','research','list');await researchIdle();
+        const opened=await keyResponse(page.locator('[data-research-entry] [data-research-open-result]').first(),'Enter','research','read');
+        await reader(page).waitFor({state:'visible'});await researchIdle();return {listing,opened};
+      };
+      const follow=async(intent,key='Enter',use=false)=>{
+        const action=reader(page).locator(use?'[data-research-followup-use]':'[data-research-'+(intent==='ask'?'ask':intent==='videos'?'videos':'artist')+']');
+        const response=await keyResponse(action,key,'research','followup',intent);
+        if(response.status===403)await reader(page).waitFor({state:'hidden'});else if(use)await reader(page).waitFor({state:'hidden'});else{await researchIdle();await reader(page).locator('[data-research-followup]').waitFor({state:'visible'});}
+        return response;
+      };
+      const opener=origin(page).locator('[data-discovery-explore]'),opened=await keyResponse(opener,'Enter','discovery','read');await idle(page);
+      equal([opened.status,opened.data.ok,opened.data.origin.selection,opened.data.artist.workspace_id,opened.data.artist.artist_user_id],[200,true,f.seed.selections.native,14,11],'Keyboard320 Enter opens the exact canonical artist through actual HTTP');
+      await page.waitForFunction(()=>document.activeElement?.matches('[data-music-discovery] h4'));focusStates.push(await focus());
+      equal(focusStates.at(-1),'discovery-heading','Keyboard320 native discovery initially focuses its heading');
+      await page.keyboard.press('Tab');focusStates.push(await focus());equal(focusStates.at(-1),'refresh','Keyboard320 native Tab reaches Refresh discovery');
+      await page.keyboard.press('Tab');focusStates.push(await focus());equal(focusStates.at(-1),'close','Keyboard320 native Tab reaches Back to song');
+      await page.keyboard.press('Shift+Tab');focusStates.push(await focus());equal(focusStates.at(-1),'refresh','Keyboard320 native Shift+Tab returns to Refresh discovery');
+      await page.keyboard.press('Escape');await panel(page).waitFor({state:'detached'});focusStates.push(await focus());
+      equal({panels:await panel(page).count(),expanded:await opener.getAttribute('aria-expanded'),focused:await opener.evaluate(node=>document.activeElement===node)},{panels:0,expanded:'false',focused:true},'Keyboard320 native Escape closes discovery and restores the exact current opener');
+      const first=await openPrepared();
+      equal([first.listing.data.library.items[0].reference,first.listing.data.library.items[0].result_hash],[prepared.research.reference,prepared.research.result_hash],'Keyboard320 native Space opens the current private finding in Research library');
+      equal([first.opened.data.research.reference,first.opened.data.research.result_hash,first.opened.data.research.delivery,first.opened.data.research.origin.message_id],[prepared.research.reference,prepared.research.result_hash,'private',null],'Keyboard320 native Enter opens the exact unposted research result');
+      await page.waitForFunction(()=>document.activeElement?.matches('[data-research-reader] > h3'));focusStates.push(await focus());
+      await page.keyboard.press('Tab');focusStates.push(await focus());equal(focusStates.at(-1),'ask','Keyboard320 native Tab reaches Ask a follow-up from the reader heading');
+      const asked=await follow('ask'),question=asked.data.followup;
+      equal([question.mode,question.reference,question.result_hash],['draft',prepared.research.reference,prepared.research.result_hash],'Keyboard320 native Ask binds the exact current saved evidence');
+      ok(question.prompt.includes(prepared.research.checked_at)&&question.prompt.includes(prepared.research.sources[0].url),'Keyboard320 proposed question retains its checked date and supporting source');
+      const askDraft=await page.locator('#chatInput').inputValue();equal(askDraft,originalDraft,'Keyboard320 Ask preserves the existing composer draft');
+      const videos=(await follow('videos','Space')).data.followup,videoUrls=['https://www.youtube.com/watch?v=vp300000001','https://www.youtube.com/watch?v=vp300000002'];
+      equal([videos.mode,videos.videos.map(video=>video.url)],['videos',videoUrls],'Keyboard320 native Space returns only the exact eligible prepared videos');
+      equal(await reader(page).locator('[data-research-video-link]').evaluateAll(nodes=>nodes.map(node=>node.href)),videoUrls,'Keyboard320 prepared video links match the actual current response');
+      const artist=(await follow('artist')).data.followup;
+      equal([artist.mode,artist.artist.workspace_id,artist.artist.artist_user_id],['artist',14,11],'Keyboard320 native Explore artist keeps canonical native identity');
+      const artistHref=await reader(page).locator('[data-research-artist-link]').getAttribute('href');equal(artistHref,f.base+'/dawn-ensemble','Keyboard320 artist action exposes the exact available native profile');
+      await press(page.getByRole('button',{name:'Back to Chat',exact:true}),'Enter');await page.waitForFunction(()=>document.querySelector('#chatThread')?.dataset.view==='chat'&&document.activeElement?.id==='chatInput');focusStates.push(await focus());
+      equal({focus:focusStates.at(-1),draft:await page.locator('#chatInput').inputValue(),readerVisible:await reader(page).isVisible()},{focus:'composer',draft:originalDraft,readerVisible:false},'Keyboard320 native Back to Chat restores composer focus and keeps the draft');
+      const second=await openPrepared();
+      equal([second.opened.data.research.reference,second.opened.data.research.result_hash],[prepared.research.reference,prepared.research.result_hash],'Keyboard320 reopening retains the same exact private research');
+      const askedAgain=(await follow('ask')).data.followup;
+      equal(askedAgain.prompt,question.prompt,'Keyboard320 a new native Ask rechecks and returns the same sourced question');
+      await page.locator('#chatInput').fill('');const staged=(await follow('ask','Enter',true)).data.followup;
+      equal({mode:staged.mode,reference:staged.reference,hash:staged.result_hash,prompt:await page.locator('#chatInput').inputValue(),returnedPrompt:staged.prompt},{mode:'draft',reference:prepared.research.reference,hash:prepared.research.result_hash,prompt:question.prompt,returnedPrompt:question.prompt},'Keyboard320 explicit native Add question freshly authorizes and stages the exact returned prompt');
+      await page.waitForFunction(()=>document.querySelector('#chatThread')?.dataset.view==='chat'&&document.activeElement?.id==='chatInput');focusStates.push(await focus());
+      equal(focusStates.at(-1),'composer','Keyboard320 explicit question staging returns focus to the Chat composer');
+      const third=await openPrepared();
+      equal([third.opened.data.research.reference,third.opened.data.research.result_hash],[prepared.research.reference,prepared.research.result_hash],'Keyboard320 current reader opens the same finding before authority withdrawal');
+      f.execute('UPDATE users SET account_allowed=0 WHERE id=11');revoked=true;const denied=await follow('ask');
+      equal([denied.status,denied.data.ok],[403,false],'Keyboard320 native follow-up enforces actual current authority');
+      equal({visible:await reader(page).isVisible(),privateNodes:await page.locator('[data-research-video-link],[data-research-followup-draft],[data-research-artist-link]').count()},{visible:false,privateNodes:0},'Keyboard320 authority withdrawal clears the private reader and its actions');
+      equal(await page.locator('#chatInput').inputValue(),staged.prompt,'Keyboard320 denied follow-up keeps the explicitly staged composer draft');
+      f.execute('UPDATE users SET account_allowed=1 WHERE id=11');revoked=false;
+      const after=f.snapshot();equal(after,before,'Keyboard320 browsing and follow-through leave every durable server table unchanged');
+      equal(count('chat_messages'),messagesBefore,'Keyboard320 native follow-up and staging never Send a Chat turn');
+      equal(playTables.map(count),playsBefore,'Keyboard320 native navigation never creates playback or queue receipts');
+      const baseBinding={requestScope:[7,42],responseScope:[11,7,42],status:200,ok:true,requestReference:null,requestHash:null,reference:null,hash:null};
+      const listing={...baseBinding,endpoint:'research',action:'list',intent:null},readBinding={...baseBinding,endpoint:'research',action:'read',intent:null,requestReference:prepared.research.reference,reference:prepared.research.reference,hash:prepared.research.result_hash};
+      const followBinding=intent=>({...readBinding,action:'followup',intent,requestHash:prepared.research.result_hash});
+      const expectedBindings=[{...baseBinding,endpoint:'discovery',action:'read',intent:null},listing,readBinding,followBinding('ask'),followBinding('videos'),followBinding('artist'),
+        listing,readBinding,followBinding('ask'),followBinding('ask'),listing,readBinding,{...followBinding('ask'),status:403,ok:false,responseScope:null,reference:null,hash:null}];
+      equal({requests,bindings},{requests:expectedBindings.map(({endpoint,action,intent})=>({endpoint,action,intent})),bindings:expectedBindings},'Keyboard320 all13 real HTTP requests retain exact scope references hashes and current response status');
+      const keys=await page.evaluate(()=>window.__discoveryKeyboardProbe.keys);
+      const expectedKeys=[['Enter',false,'explore'],['Tab',false,'discovery-heading'],['Tab',false,'refresh'],['Tab',true,'close'],['Escape',false,'refresh'],
+        ['Enter',false,'player'],[' ',false,'library'],['Enter',false,'open-result'],['Tab',false,'reader-heading'],['Enter',false,'ask'],[' ',false,'videos'],['Enter',false,'artist'],['Enter',false,'back-chat'],
+        ['Enter',false,'player'],[' ',false,'library'],['Enter',false,'open-result'],['Enter',false,'ask'],['Enter',false,'use-question'],
+        ['Enter',false,'player'],[' ',false,'library'],['Enter',false,'open-result'],['Enter',false,'ask']]
+        .map(([key,shift,target])=>({key,shift,target,trusted:true,repeat:false,alt:false,ctrl:false,meta:false}));
+      equal(keys,expectedKeys,'Keyboard320 records the exact22 trusted native Enter Space Tab Shift+Tab Escape inputs');
+      const playerState={pages:context.pages().length,youtubeFrames:await page.locator('iframe[src*="youtube"]').count(),playing:await page.locator('audio').evaluateAll(nodes=>nodes.filter(node=>!node.paused).length)};
+      equal(playerState,{pages:1,youtubeFrames:0,playing:0},'Keyboard320 reader actions open no popup provider player or implicit audio');
+      const hashValue=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      evidence.push({label:'keyboard phone320',keyboardJourney:{version:1,viewport:[320,740],keys,focusStates,requests,bindings,reference:prepared.research.reference,resultHash:prepared.research.result_hash,
+        checkedAt:prepared.research.checked_at,sourceUrl:prepared.research.sources[0].url,videoUrls,artistUrl:artistHref,expectedArtistUrl:f.base+'/dawn-ensemble',
+        originalDraft,retainedDraft:askDraft,stagedPrompt:staged.prompt,deniedDraft:await page.locator('#chatInput').inputValue(),beforeSha256:hashValue(before),afterSha256:hashValue(after),
+        messagesBefore,messagesAfter:count('chat_messages'),playsBefore,playsAfter:playTables.map(count),playerState,readerWithdrawn:!await reader(page).isVisible()}});
+    }finally{if(revoked)f.execute('UPDATE users SET account_allowed=1 WHERE id=11');await context.close();}
+  }
+
   const context=await contextFor(1440,1000),page=await pageFor(context);
   const playlist=page.locator(`[data-music-playlist-id="${f.seed.playlist.playlist.id}"]`);
   const playlistRead=await readClick(page,playlist.locator('.vp3-music-item [data-discovery-explore]').first());

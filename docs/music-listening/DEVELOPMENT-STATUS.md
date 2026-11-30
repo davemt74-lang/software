@@ -20,6 +20,11 @@ current-base candidate, actual-main checks and untouched full Cloud ZIP gates;
 [Intake PR #988](https://github.com/davemt74-lang/software/pull/988) owns the
 predecessor release records.
 
+The separately reviewed native keyboard journey adds 32 assertions to the retained
+503-check baseline, for an expected 535 checks and 32 images per engine. It covers
+focus, Escape/Back, draft-preserving actions and fresh authority checks. These
+expected counts require the final hosted run; they are not a current browser pass.
+
 These status notes are reconstructed from the published source and durable PR
 records. They do not claim recovery of the lost unpublished integration commit or
 its local artifacts. At reconstructed checkpoint `ecb99218`, the Discovery
@@ -28,30 +33,32 @@ permission helper and its fixture import. Later current-main integration,
 including native Profile replies, is reconciled separately against the final
 exact 25-file source manifest.
 
-**Song intake and project recovery implementation and release qualification are recorded in
-[PR #988](https://github.com/davemt74-lang/software/pull/988).**
-The [intake contract](SONG-INTAKE-RECOVERY.md) covers explicit master/artwork/project
+**Song intake and project recovery is undergoing release qualification in
+[PR #988](https://github.com/davemt74-lang/software/pull/988).** The
+[intake contract](SONG-INTAKE-RECOVERY.md) covers explicit master/artwork/project
 associations, unpublished canonical drafts, read-only reload, content-verified
-Resume and durable completion receipts. The corrected c6 Intake artifact passed
-138 checks with 18 images in each engine, and all 36 hosted images were reviewed.
-Its API/native/compatibility gates also passed. The owning PR records current
-release status and the subsequent source-backed correction distinguishing native
-uncaught errors from WebKit reload diagnostics. Earlier failed attempts remain
-failed historical evidence. Final qualification requires the exact current-source
-candidate, actual-main gates and original full Cloud ZIP recorded by that PR.
+Resume and durable completion receipts. Actual multipart HTTP and native process
+interruption tests exercise real lock waits, current authority and reference-safe
+cleanup. The paired browser gate now includes native keyboard traversal, focus
+containment and cancellation. Current candidate results and retained failures
+belong to the PR; current-source CI, actual merge and the original full Cloud ZIP
+remain release gates. Artist and album discovery follows the qualified intake
+release and completes the broader Media reader actions.
 
 **Catalog metadata review is released at 10/10** in
 [PR #983](https://github.com/davemt74-lang/software/pull/983), merge
-`61fcf370b38066e688689377d5147fe526503a1e`. All 22 candidate workflows passed
-(65 successful jobs and four scope-proven skips), followed by all 21 actual-main
-workflows (62 successful jobs and four skips), with exact checkout and tree proof.
-Both engines passed 165 browser checks and all 36 hosted images were reviewed.
-Its untouched full Cloud ZIP matches all 3,349 source files and the complete
-105-field manifest; SHA-256
+`61fcf370b38066e688689377d5147fe526503a1e`. All 22 final candidate workflows
+passed (65 successful jobs and four conditional skips), followed by all 21
+actual-main workflows (62 successful jobs and four conditional skips). Exact
+checkout/tree evidence and all 36 final candidate browser images were reviewed.
+The untouched official full Cloud ZIP matches all 3,349 included source files
+and all 105 generated manifest fields; SHA-256
 `596ba956cf3a76c80402efdf309c8d7baaab6791c08cf4ec79cb7906b796712c`.
-The [contract](CATALOG-METADATA-REVIEW.md) and PR retain the scored criteria and
-the exact Play/history and Browser Companion corrections. The owner-approved
-[five-section sequence](NEXT-SECTIONS.md) continues after each qualified release.
+Its [contract](CATALOG-METADATA-REVIEW.md) owns bounded findings, exact editor
+fields, complete shared contributor previews, atomic reviewed changes and durable
+receipt recovery. The broader release also corrects a race between explicit Play
+and background history and stale cleanup of pending browser actions. Earlier failed
+candidates and their evidence limits remain recorded in the PR.
 
 **Artist performance is released at 10/10** in
 [PR #980](https://github.com/davemt74-lang/software/pull/980), merge
@@ -197,8 +204,8 @@ The original documentation checks resolved 40 relative links and 49 pinned sourc
 | MC4A — Saved listening sessions | Released in [PR #972](https://github.com/davemt74-lang/software/pull/972) at `841a4855`, all ten criteria and exact release qualification passed. [Contract](MC4A-MUSIC-SESSIONS.md). |
 | Media research and follow-through | Section 1 core merged in [PR #978](https://github.com/davemt74-lang/software/pull/978); cumulative core/readiness qualified on `009e3e41` in #980. Full reader actions await Section 5 release. [Contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md). |
 | Artist performance assistant | **10/10 released** in [PR #980](https://github.com/davemt74-lang/software/pull/980), merge `009e3e41`; all applicable candidate/main workflows and the complete original Cloud ZIP verified. [Contract](ARTIST-PERFORMANCE-ASSISTANT.md). |
-| Catalog metadata review | **10/10 released** in [PR #983](https://github.com/davemt74-lang/software/pull/983), merge `61fcf370`; all applicable candidate/main workflows, exact source and original full Cloud ZIP verified. [Contract](CATALOG-METADATA-REVIEW.md). |
-| Song and stem intake/recovery | Section 4 implementation and current candidate, merge, score and archive qualification are recorded in [PR #988](https://github.com/davemt74-lang/software/pull/988). Earlier failed attempts remain historical evidence. [Contract](SONG-INTAKE-RECOVERY.md). |
+| Catalog metadata review | **10/10 released** in [PR #983](https://github.com/davemt74-lang/software/pull/983), merge `61fcf370`; all applicable candidate/main workflows and the complete original Cloud ZIP verified. [Contract](CATALOG-METADATA-REVIEW.md). |
+| Song and stem intake/recovery | Release qualification in [PR #988](https://github.com/davemt74-lang/software/pull/988); current candidate, actual merge and original archive gates remain pending. [Contract](SONG-INTAKE-RECOVERY.md). |
 | Artist and album discovery | Section 5 is implemented, including the complete research-reader actions. Its implementation PR owns fresh current-source CI/images, the exact merge and original archive gates; final qualification is not inferred from the branch checkpoint. [Contract](ARTIST-ALBUM-DISCOVERY.md). |
 | ML4 — Funded earnings and statements | Not started; policy decisions required before real accrual |
 | ML5 — Payouts and reconciliation | Not started; settlement/provider decisions required |

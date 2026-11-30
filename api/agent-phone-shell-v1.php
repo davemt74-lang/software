@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/includes/bootstrap.php';
+require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
+require_once dirname(__DIR__).'/includes/participant-chat-v1.php';
+require_once dirname(__DIR__).'/includes/knowledge-retrieval-v162.php';
+require_once dirname(__DIR__).'/includes/agent-capability-chat-v1.php';
 require_once dirname(__DIR__).'/includes/agent-phone-shell-v1.php';
 header('Content-Type: application/json; charset=UTF-8');header('Cache-Control: no-store, private');header('X-Content-Type-Options: nosniff');
 try{
@@ -22,4 +26,11 @@ try{
     }
     else throw new RuntimeException('Unknown action.',422);
     echo json_encode(['ok'=>true,'owner_user_id'=>(int)$user['id']]+$result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
-}catch(Throwable $error){$status=$error instanceof VP3PhoneWorkspaceException?$error->httpStatus:(in_array($error->getCode(),[403,405,409,413,415,419,422,503],true)?$error->getCode():503);http_response_code($status);echo json_encode(['ok'=>false,'error'=>$status===503?'Phone needs its database upgrade or is temporarily unavailable.':'Phone access could not be confirmed.']);}
+}catch(Throwable $error){
+    $status=$error instanceof VP3PhoneWorkspaceException?$error->httpStatus:(in_array($error->getCode(),[403,405,409,413,415,419,422,503],true)?$error->getCode():503);
+    http_response_code($status);
+    if($status===503)error_log(json_encode(['event'=>'phone_shell_unavailable','error_class'=>get_class($error),
+        'file'=>basename($error->getFile()),'line'=>$error->getLine()]));
+    $upgrade=$error instanceof VP3PhoneWorkspaceException&&$error->publicCode==='phone_upgrade_required';
+    echo json_encode(['ok'=>false,'error'=>$status===503?($upgrade?'Phone requires the Cloud database upgrade.':'Phone activity is temporarily unavailable.'):'Phone access could not be confirmed.']);
+}
