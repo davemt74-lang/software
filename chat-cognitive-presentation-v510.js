@@ -940,6 +940,13 @@
       if(phone.failures)lines.push('Phone consecutive failures: '+phone.failures+' · Next attempt '+initiativeDebugTime(phone.retryAt));
     }
     const transport={pending:'Pending',complete:'Completed',http_error:'HTTP error',aborted:'Cancelled',network_or_blocked:'Network failure or blocked request'};
+    const workspace=connection.phoneWorkspace;
+    if(workspace){
+      lines.push('Phone workspace: '+[transport[workspace.reason]||'Unknown',workspace.status?'HTTP '+workspace.status:workspace.reason==='pending'?'No response yet':'No HTTP response',
+        workspace.durationMs===null?'':workspace.durationMs+' ms',initiativeDebugTime(workspace.at)].filter(Boolean).join(' · '));
+      const fault=workspace.diagnostic;
+      if(fault)lines.push('Phone failure: '+[fault.component,fault.failure,fault.source,fault.line?'Line '+fault.line:''].filter(Boolean).join(' · '));
+    }else lines.push('Phone workspace: No state request recorded in this page');
     for(const row of (connection.requests||[]).slice(-12)){
       lines.push('Request: '+[row.method,row.endpoint,row.action,transport[row.reason]||'Unknown',
         row.status?'HTTP '+row.status:row.reason==='pending'?'No response yet':'No HTTP response',
@@ -1088,6 +1095,9 @@
     }
     if (['invalid_json','object_required','unexpected_fields','invalid_disposition','missing_draft','invalid_draft','output_too_large','response_empty'].includes(failure.office_report_error)) {
       rows.push(['Office report rejection',failure.office_report_error]);
+    }
+    if (['output_too_large','invalid_json','invalid_envelope','invalid_job','invalid_job_sources','invalid_opportunities'].includes(failure.assessment_error)) {
+      rows.push(['Assessment rejection',failure.assessment_error]);
     }
     if (['openai','anthropic'].includes(failure.model_provider)) {
       rows.push(['Recorded AI provider',failure.model_provider === 'openai' ? 'OpenAI' : 'Anthropic']);

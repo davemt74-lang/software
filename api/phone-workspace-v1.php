@@ -5,6 +5,7 @@ require_once dirname(__DIR__).'/includes/phone-workspace-v1.php';
 require_once dirname(__DIR__).'/includes/phone-browser-v1.php';
 require_once dirname(__DIR__).'/includes/phone-recording-pipeline-v1.php';
 require_once dirname(__DIR__).'/includes/phone-call-continuity-v1.php';
+require_once dirname(__DIR__).'/includes/phone-workspace-diagnostics-v1.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
@@ -22,9 +23,16 @@ try{
         $input=json_decode($body,true,32,JSON_THROW_ON_ERROR);
     }
     $pdo=db();if(!$pdo)vp3_phone_workspace_error_v1('phone_unavailable',503,'Phone is temporarily unavailable.');
+    // Authentication and the page binding were checked above; the service below
+    // still rechecks live ownership, permissions and conversation access. Saved
+    // Phone data must not hold every same-session Chat/Gmail request behind it.
+    if($method==='GET'&&($input['action']??'state')==='state'){
+        current_user();
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    }
     $result=vp3_phone_workspace_request_v1($pdo,current_user(),$method,$input,(string)($_SESSION['csrf_token']??''));
     echo json_encode(['ok'=>true]+$result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 }catch(VP3PhoneWorkspaceException $error){http_response_code($error->httpStatus);echo json_encode(['ok'=>false,'error'=>$error->publicCode,'message'=>$error->getMessage()]);}
 catch(InvalidArgumentException $error){http_response_code(422);echo json_encode(['ok'=>false,'error'=>'invalid_phone_request','message'=>$error->getMessage()]);}
-catch(RuntimeException $error){$status=in_array($error->getCode(),[403,404,409,422],true)?$error->getCode():503;http_response_code($status);echo json_encode(['ok'=>false,'error'=>'phone_unavailable','message'=>$status===503?'Phone is temporarily unavailable.':$error->getMessage()]);}
-catch(Throwable){http_response_code(503);echo '{"ok":false,"error":"phone_unavailable","message":"Phone is temporarily unavailable."}';}
+catch(RuntimeException $error){$status=in_array($error->getCode(),[403,404,409,422],true)?$error->getCode():503;http_response_code($status);echo $status===503?vp3_phone_workspace_failure_json_v1($error):json_encode(['ok'=>false,'error'=>'phone_unavailable','message'=>$error->getMessage()]);}
+catch(Throwable $error){http_response_code(503);echo vp3_phone_workspace_failure_json_v1($error);}

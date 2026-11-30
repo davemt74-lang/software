@@ -404,6 +404,9 @@ function vp3_initiative_runtime_failure_v1(PDO $pdo,int $owner,array $run,bool $
         +($capability==='initiative.prepare'&&is_string($tool)&&preg_match('/\A[a-z_]+(?:\.[a-z_]+){1,3}\z/D',$tool)?['step'=>$tool]:[])
         +($modelReason!==null?['model_diagnostic'=>$modelCode]:[])
         +($officeFormat!==null?['office_report_error'=>$officeFormat]:[])
+        +($storedError==='assessment_unverified'&&$receiptMatches
+            &&in_array($receipt['assessment_error']??null,Vp3InitiativePlanValidationV1::CODES,true)
+            ?['assessment_error'=>$receipt['assessment_error']]:[])
         +($modelStatus!==false?['model_http_status'=>$modelStatus]:[])+$meter+$sourceDiagnostic;
 }
 

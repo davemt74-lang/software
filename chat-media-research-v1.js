@@ -48,14 +48,16 @@
     window.addEventListener(event, () => { interaction++; }, {capture:true, passive:true});
   }
   const attached = new WeakSet();
-  function allowed() {
+  function ownerContext() {
     const chat = window.STONEFELLOW_CHAT, live = continuity();
     return !suspended && String(window.VP3_MEDIA_RESEARCH_V1?.ownerKey) === String(owner)
       && window.VP3_MEDIA_RESEARCH_V1?.agentId === agent && window.VP3_MEDIA_RESEARCH_V1?.csrfToken === cfg.csrfToken
       && Number(chat?.userId) === owner && Number(chat?.agentId || 0) === agent
       && chat?.workingAttentionBinding === binding && live?.agentId?.() === agent
-      && live?.isReady?.() === true && !live?.isRestoring?.()
       && !window.VP3ParticipantContinuity?.selectedContext?.();
+  }
+  function allowed() {
+    return ownerContext() && continuity()?.isReady?.() === true && !continuity()?.isRestoring?.();
   }
   function current(session) {
     return active === session && session?.generation === generation && allowed()
@@ -239,7 +241,13 @@
     } finally { clearTimeout(timeout); session.requests.delete(controller); }
   }
   async function begin() {
-    if (!allowed() || continuity()?.isBusy?.()) return null;
+    if (!allowed()) {
+      if (ownerContext()) continuity()?.showTurnNotice?.(
+        'Research library reopens saved artist and topic reports. It will be available when Chat connects.',
+        {preserveRecovery:true});
+      return null;
+    }
+    if (continuity()?.isBusy?.()) return null;
     if (current(active) && active.pending) {
       if (!active.busy) display('Your earlier request is not confirmed yet. Retry it before opening another result.', () => { void sendPending(active); });
       return null;
@@ -707,9 +715,16 @@
   }
   window.VP3MediaResearchV1 = Object.freeze({version:1, openLibrary, openResult, attachMessage, close:leave});
   for (const host of [document.querySelector('.chat-topbar-actions'), document.querySelector('.chat-player-page-head')]) {
-    if (host && !host.querySelector('[data-media-research-open]')) {
-      const open = node('button', 'Research library'); open.type = 'button'; open.dataset.mediaResearchOpen = '';
-      open.className = 'vp3-media-research-launch'; host.append(open);
+    if (host) {
+      const open = host.querySelector('[data-media-research-open]') || node('button');
+      open.type = 'button'; open.dataset.mediaResearchOpen = '';
+      open.className = 'vp3-media-research-launch';
+      open.setAttribute('aria-label', 'Research library');
+      open.title = 'Research library — reopen saved artist and topic reports';
+      open.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M3 4.5h5a4 4 0 0 1 4 4v12a4 4 0 0 0-4-4H3zM21 4.5h-5a4 4 0 0 0-4 4v12a4 4 0 0 1 4-4h5z"/></svg>';
+      // The shared profile menu remains the final header control.
+      const profile = host.querySelector('.member-profile-menu');
+      if (profile) host.insertBefore(open, profile); else host.append(open);
     }
   }
   for (const open of document.querySelectorAll('[data-media-research-open]')) {

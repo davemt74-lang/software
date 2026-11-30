@@ -58,12 +58,14 @@ $asset=static fn(string $file):string=>url('/'.$file.'?v='.substr(hash_file('sha
   <link rel="stylesheet" href="<?= e($asset('gmail-documents-v1.css')) ?>">
   <link rel="stylesheet" href="<?= e($asset('gmail-email-display-v1.css')) ?>">
   <link rel="stylesheet" href="<?= e($asset('phone-agent-item-v1.css')) ?>">
+  <link rel="stylesheet" href="<?= e($asset('call-image-review-v1.css')) ?>">
   <link rel="stylesheet" href="<?= e($asset('coding-canvas-image-gallery-v1.css')) ?>">
   <?php if($clientPayload!==null): ?>
   <script id="phoneAgentItemData" type="application/json" nonce="<?= e($nonce) ?>"><?= json_encode($clientPayload,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_THROW_ON_ERROR) ?></script>
   <script src="<?= e($asset('coding-canvas-image-selections-v1.js')) ?>" defer></script>
   <script src="<?= e($asset('coding-canvas-images-v1.js')) ?>" defer></script>
   <script src="<?= e($asset('coding-canvas-image-gallery-v1.js')) ?>" defer></script>
+  <script src="<?= e($asset('call-image-review-v1.js')) ?>" defer></script>
   <script src="<?= e($asset('phone-agent-item-v1.js')) ?>" defer></script>
   <?php endif; ?>
   <?php if($payload!==null): ?>

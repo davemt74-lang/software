@@ -83,7 +83,7 @@ function vp3_media_preferences_annotate_v1(array $item,array $snapshot,string $s
     $state=array_intersect_key($signal,array_flip(['source','source_id','preference','preference_revision',
         'play_count','measured_plays','measured_seconds','deliberate_skips','reason']));
     if(in_array($item['kind']??null,['track','resume'],true))$item['playback_revision']=$item['revision'];
-    $item['revision']=hash('sha256',json_encode([$item['revision'],$snapshot['revision'],$state],JSON_THROW_ON_ERROR));
+    $item['revision']=hash('sha256',json_encode([$item['revision'],$snapshot['scope_revision'],$signal],JSON_THROW_ON_ERROR));
     $item['music_preference']=$state;
     if($reason!=='')$item['summary']=mb_substr(trim($item['summary'].' '.$reason),0,600);
     if($preference==='dislike'){

@@ -38,7 +38,7 @@ try{
    const page=await context.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
    if(failure==='timeout')await page.clock.install();
    await page.goto(origin,{waitUntil:'domcontentloaded'});
-   if(failure==='timeout'){await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isRestoring());await page.clock.runFor(10020);}
+   if(failure==='timeout'){await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isRestoring());await page.clock.runFor(30020);}
    const retry=page.locator('[data-chat-history-retry]');await retry.waitFor();
    assert.equal(await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()),false);
    assert.doesNotMatch(await page.locator('#chatRecoveryStatus').innerText(),/SQLSTATE|private-provider/);

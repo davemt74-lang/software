@@ -38,7 +38,7 @@ const server=http.createServer(async(req,res)=>{
   if(denied||req.headers['x-vp3-working-attention']!==bindings.get(owner)){res.statusCode=403;return res.end('{"ok":false,"error":"phone_account_changed"}');}
   if(Number(data.agent_id)===9){res.statusCode=403;return res.end('{"ok":false,"error":"phone_scope_changed"}');}
   if(data.action==='state')return res.end(JSON.stringify({ok:true,state:nativeState(owner)}));
-  if(data.action==='token'){assert.equal(Number(data.conversation_id),owner===1?101:202);tokenCounts.set(owner,(tokenCounts.get(owner)||0)+1);return res.end(JSON.stringify({ok:true,token:'synthetic-transport-token-not-a-provider-credential',identity:'fixture-'+owner,expires_at:Date.now()+300000}));}
+  if(data.action==='token'){assert.ok((owner===1?[101,303]:[202]).includes(Number(data.conversation_id)));tokenCounts.set(owner,(tokenCounts.get(owner)||0)+1);return res.end(JSON.stringify({ok:true,token:'synthetic-transport-token-not-a-provider-credential',identity:'fixture-'+owner,expires_at:Date.now()+300000}));}
   if(data.action==='bind_call'){const call=calls.get(data.call_id);assert.equal(call?.owner,owner);assert.equal(Number(data.conversation_id),call.conversation_id);return res.end(JSON.stringify({ok:true,call}));}
   res.statusCode=400;return res.end('{"ok":false}');
  }
@@ -61,7 +61,8 @@ const server=http.createServer(async(req,res)=>{
 });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 const transport=()=>{
- const proof=window.phoneMediaFixture={devices:[],calls:[],accepted:0,disconnected:0,mediaStarts:0,packets:[]};
+ const assertDigit=value=>{if(!/^[0-9*#]$/.test(value))throw new Error('Unexpected keypad token');};
+ const proof=window.phoneMediaFixture={devices:[],calls:[],accepted:0,disconnected:0,mediaStarts:0,packets:[],digits:[]};
  const nativePost=BroadcastChannel.prototype.postMessage;
  BroadcastChannel.prototype.postMessage=function(data){if(data?.protocol==='vp3-phone-window-v1'){proof.packets.push({name:this.name,data:structuredClone(data)});if(proof.dropReplies&&data.type==='reply')return;}return nativePost.call(this,data);};
  class Call{
@@ -87,6 +88,7 @@ const transport=()=>{
    this.phase='open';this.emit('accept');
   }
   mute(v){this.muted=v;for(const t of this.stream?.getAudioTracks()||[])t.enabled=!v;}isMuted(){return this.muted;}
+  sendDigits(value){assertDigit(value);proof.digits.push({id:this.id,value});}
   reject(){this.disconnect();}disconnect(){if(this.phase==='closed')return;proof.disconnected++;this.phase='closed';clearInterval(this.sampleTimer);this.audioSource?.disconnect();if(this.audio)void this.audio.close().catch(()=>{});for(const t of this.stream?.getTracks()||[])t.stop();this.left?.close();this.right?.close();this.emit('disconnect');}
   getLocalStream(){return this.stream||null;}getRemoteStream(){return this.remote||null;}
  }
@@ -105,7 +107,7 @@ async function incoming(host,callId){calls.set(callId,{owner:1,public_id:callId,
 async function live(host){await host.waitForFunction(()=>{const c=phoneMediaFixture.calls.at(-1);return c?.left?.signalingState==='stable'&&c.audio?.state==='running'&&c.samples>0&&c.stream?.getTracks().every(t=>t.readyState==='live');});}
 try{
  const blocked=await setup(),bp=await blocked.newPage();await bp.addInitScript(()=>window.open=()=>null);await bp.goto(base+'/member.php');await openPhone(bp);await bp.getByRole('button',{name:'Open calling window',exact:true}).click();await bp.getByText(/browser blocked the calling window/).waitFor();assert.equal(tokenCounts.size,0);await blocked.close();pass('blocked pop-up has a recovery message and creates no SDK registration or call');
- const missing=await setup(),mp=await missing.newPage();await mp.goto(base+'/member.php?bridge=missing');await openPhone(mp);await mp.getByText(/calling window could not load/).waitFor();assert.equal(await mp.evaluate(()=>phoneMediaFixture.devices.length),0);assert.equal(tokenCounts.size,0);await missing.close();pass('a missing continuity asset fails closed without creating an inline SDK or microphone');
+ const missing=await setup(),mp=await missing.newPage();await mp.goto(base+'/member.php?bridge=missing');await openPhone(mp);await mp.getByText(/Browser calling could not initialize/).waitFor();assert.equal(await mp.evaluate(()=>phoneMediaFixture.devices.length),0);assert.equal(tokenCounts.size,0);await missing.close();pass('a missing continuity asset fails closed without creating an inline SDK or microphone');
  const context=await setup(),page=await context.newPage();await page.goto(base+'/member.php');await openPhone(page);assert.equal(await page.evaluate(()=>phoneMediaFixture.devices.length),0);assert.equal(tokenCounts.size,0);const host=await openOwner(page);assert.equal(await host.evaluate(()=>phoneMediaFixture.devices.length),0);await enable(host);assert.equal(tokenCounts.get(1),1);pass('actual PHP runtime opens one calling owner and registers only after its Enable click');
  const first='a'.repeat(32);await incoming(host,first);await page.goto(base+'/admin/settings.php');await page.locator('.vp3-agent-phone-card').getByRole('button',{name:'Answer',exact:true}).click();await live(host);assert.equal(await host.evaluate(()=>phoneMediaFixture.accepted),1);pass('Admin Answer controls the exact incoming call with a real browser microphone and peer connection');
  captionCall=first;
@@ -141,6 +143,66 @@ try{
  await page.waitForFunction(()=>VP3PhoneWorkspaceV1.attention()?.call_id==='b'.repeat(32));assert.equal(await host2.evaluate(()=>phoneMediaFixture.calls.at(-1).phase),'open');pass('reopening uses a new owner epoch and ignores stale state and commands from the old call');
  await page.goto(base+'/member.php?owner=2');await openPhone(page);assert.equal(await page.locator('.vp3-phone-remote-call').count(),0);assert.equal(tokenCounts.get(2)||0,0);await host2.evaluate(()=>VP3PhoneWorkspaceV1.refresh());await host2.waitForFunction(()=>phoneMediaFixture.devices.every(d=>d.destroyed)&&phoneMediaFixture.calls.every(c=>c.phase==='closed'));pass('account switching exposes no prior caller and revokes the older owner’s SDK and microphone');
  assert.deepEqual(errors,[]);await context.close();
+ calls.clear();requests.length=0;tokenCounts.clear();
+ const inline=await setup(),ip=await inline.newPage();await ip.goto(base+'/member.php');await openPhone(ip);
+ assert.equal(await ip.evaluate(()=>VP3_PHONE_WORKSPACE_V1.continuity_role),'inline');
+ await enable(ip);assert.equal(inline.pages().length,1);assert.equal(tokenCounts.get(1),1);assert.equal(await ip.evaluate(()=>VP3PhoneContinuityV1.isOwner()),true);
+ await ip.evaluate(()=>{window.fixtureOpen=window.open;window.open=()=>null;});
+ await ip.getByRole('button',{name:'Open calling window',exact:true}).click();await ip.getByText(/browser blocked the calling window/).waitFor();
+ assert.equal(await ip.evaluate(()=>VP3PhoneWorkspaceV1.continuitySnapshot().registered),true);assert.equal(await ip.evaluate(()=>phoneMediaFixture.devices.filter(d=>!d.destroyed).length),1);
+ await ip.evaluate(()=>window.open=window.fixtureOpen);pass('a blocked optional pop-up preserves an already enabled inline connection');
+ await ip.locator('.vp3-phone-panel').getByRole('button',{name:'Close phone workspace',exact:true}).click();assert.equal(await ip.locator('.vp3-phone-callbar').isVisible(),false);
+ pass('default PHP runtime enables calling in the current tab without opening a pop-up');
+ const third='c'.repeat(32);await incoming(ip,third);
+ const dock=ip.locator('.vp3-phone-callbar');await dock.getByRole('button',{name:'Answer',exact:true}).click();await live(ip);
+ assert.equal(inline.pages().length,1);assert.equal(tokenCounts.get(1),1);assert.equal(await ip.evaluate(()=>phoneMediaFixture.devices.length),1);
+ await dock.getByRole('button',{name:'Mute',exact:true}).click();await ip.waitForFunction(()=>phoneMediaFixture.calls.at(-1).isMuted());
+ await dock.getByRole('button',{name:'Unmute',exact:true}).click();await ip.waitForFunction(()=>!phoneMediaFixture.calls.at(-1).isMuted());
+ await dock.getByRole('button',{name:'Keypad',exact:true}).click();await dock.getByRole('button',{name:'Send tone 5',exact:true}).click();
+ assert.deepEqual(await ip.evaluate(()=>phoneMediaFixture.digits),[{id:third,value:'5'}]);
+ const audioIdentity=await ip.evaluate(()=>({peer:phoneMediaFixture.calls.at(-1).peerKey,lease:STONEFELLOW_VOICE_LEASE_V122.tabId}));
+ await dock.getByRole('button',{name:'Open Phone',exact:true}).click();assert.equal(await dock.isVisible(),false);
+ assert.equal(await ip.getByRole('button',{name:'Open calling window',exact:true}).isEnabled(),false);
+ await ip.locator('.vp3-phone-panel').getByRole('button',{name:'Close phone workspace',exact:true}).click();await live(ip);
+ assert.deepEqual(await ip.evaluate(()=>({peer:phoneMediaFixture.calls.at(-1).peerKey,lease:STONEFELLOW_VOICE_LEASE_V122.tabId})),audioIdentity);
+ pass('compact in-page controls answer, mute, send exact DTMF and reopen Phone while retaining the same real media');
+ const peer=await inline.newPage();await peer.goto(base+'/member.php');await openPhone(peer);await peer.waitForFunction(()=>VP3PhoneContinuityV1.snapshot().registered);
+ assert.equal(await peer.evaluate(()=>phoneMediaFixture.devices.length),0);assert.equal(tokenCounts.get(1),1);
+ await peer.locator('.vp3-phone-panel').getByRole('button',{name:'Close phone workspace',exact:true}).click();
+ const peerDock=peer.locator('.vp3-phone-callbar');await peerDock.getByRole('button',{name:'Keypad',exact:true}).click();await peerDock.getByRole('button',{name:'Send tone #',exact:true}).click();
+ await ip.waitForFunction(()=>phoneMediaFixture.digits.length===2);assert.equal(await ip.evaluate(()=>phoneMediaFixture.digits.at(-1).id),third);
+ pass('another inline tab projects the exact call controls without another SDK or microphone');
+ await ip.evaluate(()=>{window.dispatchEvent(new Event('stonefellow:chat-context-changing'));VP3PhoneWorkspaceV1.contextChanged({conversation_id:303,agent_id:7,ready:true});});
+ assert.equal(await ip.evaluate(()=>VP3PhoneWorkspaceV1.continuitySnapshot().scope.conversation_id),101);await live(ip);
+ assert.equal(await ip.evaluate(()=>phoneMediaFixture.calls.at(-1).peerKey),audioIdentity.peer);
+ pass('changing the selected Chat keeps the active call bound to its original conversation');
+ const dialog=ip.waitForEvent('dialog');const reload=ip.reload().catch(()=>null);const warning=await dialog;assert.equal(warning.type(),'beforeunload');await warning.dismiss();await reload;await live(ip);
+ pass('refreshing the inline call page warns before disconnecting; dismissing keeps audio alive');
+ for(const width of [1280,390,320]){
+   await ip.setViewportSize({width,height:850});const bounds=await dock.boundingBox();assert.ok(bounds&&bounds.x>=-1&&bounds.x+bounds.width<=width+1&&bounds.y>=0&&bounds.y+bounds.height<=850);
+   assert.equal(await dock.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+   fs.mkdirSync(path.join(root,'tests/artifacts'),{recursive:true});await ip.screenshot({path:path.join(root,'tests/artifacts/phone-inline-callbar-'+width+'.png')});
+ }
+ pass('compact call controls and keypad fit desktop and narrow phone viewports');
+ await dock.getByRole('button',{name:'Hang up',exact:true}).click();await ip.waitForFunction(()=>phoneMediaFixture.calls.at(-1).phase==='closed');
+ await ip.waitForFunction(()=>VP3PhoneWorkspaceV1.continuitySnapshot().scope.conversation_id===303);
+ assert.equal(await ip.evaluate(()=>phoneMediaFixture.calls[0].stream.getTracks().every(t=>t.readyState==='ended')),true);
+ pass('hangup releases original media and applies the Chat selected during the call');
+ await peer.close();await inline.close();assert.deepEqual(errors,[]);
+ calls.clear();requests.length=0;tokenCounts.clear();
+ const raced=await setup(),left=await raced.newPage(),right=await raced.newPage();
+ await Promise.all([left.goto(base+'/member.php'),right.goto(base+'/member.php')]);await Promise.all([openPhone(left),openPhone(right)]);
+ await Promise.all([left,right].map(p=>p.evaluate(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Enable calls in this browser').click())));
+ await left.waitForFunction(()=>VP3PhoneWorkspaceV1.continuitySnapshot().registered||VP3PhoneContinuityV1.snapshot().registered);
+ await right.waitForFunction(()=>VP3PhoneWorkspaceV1.continuitySnapshot().registered||VP3PhoneContinuityV1.snapshot().registered);
+ assert.equal(tokenCounts.get(1),1);assert.equal((await left.evaluate(()=>phoneMediaFixture.devices.length))+(await right.evaluate(()=>phoneMediaFixture.devices.length)),1);
+ pass('simultaneous inline enables reserve one real Web Lock before requesting any second credential or SDK');
+ const winner=await left.evaluate(()=>VP3PhoneContinuityV1.isOwner())?left:right;
+ const optional=winner.waitForEvent('popup');await winner.getByRole('button',{name:'Open calling window',exact:true}).click();const detached=await optional;await enable(detached);
+ assert.equal((await left.evaluate(()=>phoneMediaFixture.devices.filter(d=>!d.destroyed).length))+(await right.evaluate(()=>phoneMediaFixture.devices.filter(d=>!d.destroyed).length)),0);
+ assert.equal(await detached.evaluate(()=>phoneMediaFixture.devices.filter(d=>!d.destroyed).length),1);assert.equal(tokenCounts.get(1),2);
+ pass('choosing the optional window while idle releases the inline SDK before its single replacement registers');
+ await raced.close();assert.deepEqual(errors,[]);
  console.log('PHONE_CALL_CONTINUITY_BROWSER_V1=PASS ('+count+' cases; real browser media and PeerConnection lifetime, isolated provider transport)');
 }catch(error){
  for(const c of browser.contexts())for(const p of c.pages())try{console.error('Continuity diagnostics',JSON.stringify({url:p.url(),state:await p.evaluate(()=>({snapshot:window.VP3PhoneContinuityV1?.snapshot(),native:window.VP3PhoneWorkspaceV1?.continuitySnapshot?.(),media:window.phoneMediaFixture&&{accepted:phoneMediaFixture.accepted,starts:phoneMediaFixture.mediaStarts,calls:phoneMediaFixture.calls.map(c=>({phase:c.phase,left:c.left?.connectionState,right:c.right?.connectionState,tracks:c.stream?.getTracks().map(t=>t.readyState)})),packets:phoneMediaFixture.packets.slice(-4)},notice:document.querySelector('.vp3-phone-notice')?.textContent})),errors,requests:requests.slice(-5)}));}catch{}
