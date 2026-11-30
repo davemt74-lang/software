@@ -23,6 +23,12 @@ $dsn=preg_replace('/;?dbname=[^;]*/i','',getenv('VP3_TEST_MYSQL_DSN'));
 $user=getenv('VP3_TEST_MYSQL_USER');$pass=getenv('VP3_TEST_MYSQL_PASS');
 $pdo=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 if(($argv[1]??'')==='cleanup'){$pdo->exec('DROP DATABASE IF EXISTS '.$database);exit;}
+if(in_array($argv[1]??'',['break-phone-read','restore-phone-read'],true)){
+    $pdo->exec('USE '.$database);
+    $pdo->exec($argv[1]==='break-phone-read'
+        ?'ALTER TABLE phone_cloud_numbers_v100 CHANGE phone_e164 hidden_phone_e164 VARCHAR(20) NOT NULL'
+        :'ALTER TABLE phone_cloud_numbers_v100 CHANGE hidden_phone_e164 phone_e164 VARCHAR(20) NOT NULL');exit;
+}
 if(($argv[1]??'')==='upgrade-contacts'){
     define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';
     campaigns_rewards_core_crm_ensure_v100(db());vp3_profile_visitor_replies_crm_install_v1(db());vp3_phone_caller_contacts_ensure_schema_v1(db());
@@ -130,14 +136,25 @@ try{
    const data=JSON.parse(text);assert.equal(data.ok,status===200);checks++;return data;
  };
  const dueLaunch=run('launch-state');
- const readPhone=async({identity='owner',binding=sessions[identity].binding,agent=0,conversation=1,status=200}={})=>{
+ const readPhone=async({identity='owner',binding=sessions[identity].binding,agent=0,conversation=1,status=200,failure}={})=>{
    const response=await fetch(base+'/api/phone-workspace-v1.php?action=state&agent_id='+agent+'&conversation_id='+conversation,{signal:AbortSignal.timeout(3000),headers:{Cookie:sessions[identity].cookie,'X-VP3-Working-Attention':binding}});
    const text=await response.text();assert.equal(response.status,status,text+'\n'+logs.slice(-1500));
-   const data=JSON.parse(text);assert.equal(data.ok,status===200);checks++;return data.state;
+   const data=JSON.parse(text);assert.equal(data.ok,status===200);
+   if(failure){
+    assert.equal(data.error,'phone_unavailable');assert.equal(data.diagnostic?.component,'connections');assert.equal(data.diagnostic?.failure,failure);
+    assert.equal(response.headers.get('x-vp3-phone-component'),'connections');assert.equal(response.headers.get('x-vp3-phone-failure'),failure);
+    assert.equal(data.diagnostic.source,'phone-workspace-v1.php');assert.ok(data.diagnostic.line>0);
+    assert.equal(response.headers.get('x-vp3-phone-source'),data.diagnostic.source);assert.equal(Number(response.headers.get('x-vp3-phone-line')),data.diagnostic.line);
+    assert.doesNotMatch(text,/SQLSTATE|hidden_phone|SELECT |\/tmp\/|fixture-hash/);
+   }else if(status!==200)assert.equal(response.headers.get('x-vp3-phone-failure'),null,'Authorization errors expose no storage metadata');
+   checks++;return data.state;
  };
  const phoneState=await readPhone();assert.equal(phoneState.numbers.length,1);assert.equal(phoneState.calls.length,1);assert.equal(phoneState.voicemails.length,1);
  assert.deepEqual(phoneState.contacts_readiness,{ready:false});assert.deepEqual(phoneState.contacts,[], 'Legacy unscoped CRM contacts must stay hidden without disabling saved calls and voicemail');
  const namedPhone=await readPhone({agent:7,conversation:2});assert.equal(namedPhone.numbers.length,1);assert.equal(namedPhone.calls.length,1);assert.equal(namedPhone.voicemails.length,1);
+ run('break-phone-read');
+ try{await readPhone({status:503,failure:'missing_column'});}finally{run('restore-phone-read');}
+ assert.deepEqual(await readPhone(),phoneState,'Storage diagnostics neither migrate data nor prevent recovery');
  await hold('lock-launch');
  assert.deepEqual(await readPhone(),phoneState,'Saved Phone tabs must not wait for unrelated due work');
  for(const api of ['chat.php','chat-v236.php']){

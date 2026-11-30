@@ -14,7 +14,7 @@ window.VP3_COGNITIVE_PRESENTATION_V510={agentId:0,workingAttentionBinding:'PRIVA
 <script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat.js"></script><script src="/chat-cognitive-presentation-v510.js"></script>`;
 try{
  for(const missingCore of [false,true]){
-  const context=await browser.newContext({acceptDownloads:true});let stage='failed',release;const sends=[],errors=[];
+  const context=await browser.newContext({acceptDownloads:true});let stage='failed',release,releasePhone;const sends=[],errors=[];
   try{
    await context.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedDebug=text;}}}));
    await context.route(origin+'/**',async route=>{
@@ -27,6 +27,11 @@ try{
     if(url.pathname==='/api/player-library-v76.php')return route.abort('failed');
     if(url.pathname==='/api/agent-phone-shell-v1.php')return route.fulfill({status:503,json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
     if(url.pathname==='/api/cognitive-presentation-v510.php')return route.fulfill({status:503,json:{ok:false,error:'temporarily unavailable'}});
+    if(url.pathname==='/api/phone-workspace-v1.php'){
+      if(url.searchParams.has('held'))await new Promise(resolve=>releasePhone=resolve);
+      return route.fulfill({status:503,headers:{'X-VP3-Phone-Component':'connections','X-VP3-Phone-Failure':'missing_column',
+        'X-VP3-Phone-Source':'phone-workspace-v1.php','X-VP3-Phone-Line':'123'},json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
+    }
     if(url.pathname==='/api/chat.php'){
      const body=route.request().postDataJSON();
      if(body.action==='send')sends.push(body);
@@ -58,10 +63,19 @@ try{
    const text=await connection.innerText();
    assert.match(text,/Phone activity polling: Backing off/);assert.match(text,/Phone consecutive failures: 3/);
    assert.match(text,/agent-phone-shell-v1.php.*HTTP 503/);assert.match(text,/player-library-v76.php.*No HTTP response/);
-   assert.match(text,/phone-workspace-v1.php.*state.*HTTP 404/);assert.match(text,/gmail-inbox-initial-v1.php.*check_overdue.*HTTP 404/);
+   assert.match(text,/phone-workspace-v1.php.*state.*HTTP 503/);assert.match(text,/gmail-inbox-initial-v1.php.*check_overdue.*HTTP 404/);
+   assert.match(text,/Phone workspace: HTTP error.*HTTP 503/);assert.match(text,/Phone failure: connections.*missing_column.*phone-workspace-v1.php.*Line 123/);
+   await page.evaluate(()=>{void fetch('/api/phone-workspace-v1.php?action=state&held=1');});
+   await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().phoneWorkspace.reason==='pending');
+   await page.evaluate(async()=>{for(let i=0;i<50;i++)await fetch('/api/agent-chat-read-v1.php?action=sidebar');});
+   assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().requests.some(r=>r.endpoint==='phone-workspace-v1.php')),false);
+   releasePhone();
+   await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().phoneWorkspace.reason==='http_error');
+   await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-connection]').textContent.includes('Phone failure: connections'));
+   assert.match(await connection.innerText(),/Phone workspace: HTTP error.*HTTP 503/,'The latest Phone result survives unrelated polling and still finishes after eviction');
    assert.match(text,/missing.js.*asset_load_failed/);assert.match(text,/broken-source.js.*ReferenceError/);
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
-   const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
+   const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.match(copied,/Phone failure: connections.*missing_column/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
    assert.doesNotMatch(JSON.stringify(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot())),/PRIVATE_/);
    const downloading=page.waitForEvent('download');await panel.getByRole('button',{name:'Download report',exact:true}).click();const download=await downloading;
    assert.match(download.suggestedFilename(),/^VP3-Chat-Diagnostics-.*\.txt$/);
@@ -88,7 +102,7 @@ try{
    await page.evaluate(()=>{window.STONEFELLOW_CHAT.userId=2;window.dispatchEvent(new Event('vp3:chat-connection-diagnostics-changed'));});
    assert.equal(await panel.count(),0);assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot()),null);checks++;
    console.log('ok - ddd connection report, copy/download and owner fence with '+(missingCore?'missing Chat script':'failed and recovered history'));
-  }finally{release?.();await context.close();}
+  }finally{release?.();releasePhone?.();await context.close();}
  }
  console.log('CHAT_CONNECTION_DIAGNOSTICS=PASS ('+checks+' journeys)');
 }finally{await browser.close();}

@@ -237,6 +237,7 @@ jobs:
           php tests/phone-subscription-access-v1.php
           php tests/phone-assigned-entrypoints-v1.php
           php tests/phone-browser-workspace-v1.php
+          php tests/phone-workspace-diagnostics-v1.php
           php tests/phone-browser-workspace-v1.php global-context
           php tests/phone-browser-workspace-v1.php call-continuity
           php tests/phone-tracking-chat-v1.php global-activity

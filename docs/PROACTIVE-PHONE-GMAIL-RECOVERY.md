@@ -91,3 +91,27 @@ The exact production Phone exception and actual live proactive delivery still
 require deployment verification. No merge, deployment, model-output validity,
 all-specialist health, or closed-browser worker execution is implied by the
 local results.
+
+## Remaining Phone failure after ea69be5945f0
+
+The owner confirmed restored YouTube searches. The live report verifies Gmail
+digests and specialist posts, Media's handoff and a Research delivery. Phone
+continues to show the generic unavailable state even after a hard refresh. The
+latest report also records an Initiative `storage_error`; that separate job
+does not establish the cause of the Phone failure.
+
+The copied report's last twelve requests can omit Phone when unrelated polling
+is busy. The follow-up retains the latest Phone state request separately,
+including its eventual completion if it aged out of the general request list.
+The endpoint supplies only closed fault categories, a Phone component, an
+allowlisted source basename and line number through response metadata and its
+error JSON. Diagnostics still do not read response bodies or retain exception
+messages, SQL, query parameters, phone numbers or credentials. Existing
+authentication, assignment, Chat scope and explicit-upgrade responses remain
+unchanged. A native missing-column fault verifies the complete HTTP response
+and recovery; browser tests flood the request list before the Phone response
+arrives and check Copy/Download and owner isolation.
+
+This follow-up repairs failure visibility. It does not identify or claim to
+repair the owner's remaining production exception without the new Phone fault
+details or the server log.
