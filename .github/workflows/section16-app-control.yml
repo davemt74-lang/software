@@ -24,6 +24,8 @@ jobs:
       - name: Pinch and personal motion connection
         run: |
           node tests/agent-motion-v1.mjs
+          node tests/agent-motion-runtime-v1.mjs
+          node tools/benchmark-agent-motion-runtime-v1.mjs --output /tmp/vp3-motion-qa/runtime-benchmark.json
           php tests/agent-motion-training-v1.php
           php tests/upgrade-database-connection.php missing-agent_motion_samples_v1
           php tests/upgrade-database-connection.php partial-motion-sample-hash
@@ -39,11 +41,14 @@ jobs:
         run: |
           node tests/agent-motion-browser-v1.mjs
           node tests/agent-live-sensory-producers-browser.mjs
+          node tests/chat-connection-diagnostics-browser-v1.mjs
       - name: Save motion connection previews
         if: always() && matrix.php == '8.3'
         uses: actions/upload-artifact@v4
         with:
           name: agent-motion-previews
-          path: /tmp/vp3-motion-qa/*.png
+          path: |
+            /tmp/vp3-motion-qa/*.png
+            /tmp/vp3-motion-qa/runtime-benchmark.json
           if-no-files-found: ignore
           retention-days: 7

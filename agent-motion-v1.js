@@ -16,8 +16,10 @@
     const q=selector=>section.querySelector(selector),enabled=q('[data-motion-enabled]'),status=q('[data-motion-status]'),review=q('[data-motion-review]');
     const pointer=document.createElement('div');pointer.className='vp3-motion-pointer';pointer.hidden=true;pointer.setAttribute('aria-hidden','true');document.body.append(pointer);
     let connection=null,recorder=null,loading=null,epoch=0,loopTimer=0,replayTimer=0,recordTimer=0,activeKey='',captureId='',saving=false,latest=null,requestGeneration=0,inboxGeneration=0;
+    let metrics=null,pacer=null,runtimeVersion='unloaded',lastFrameAt=null,lastDiagnosticsAt=-Infinity,pauseReason='off',trackingState='off';
     const endpoint=()=>window.VP3_ORB_CONFIG?.motionTrainingEndpoint;
-    const say=text=>{status.textContent=String(text);};
+    const say=text=>{const value=String(text);if(status.textContent!==value)status.textContent=value;};
+    function runtimeChanged(force=false){const now=performance.now();if(force||now-lastDiagnosticsAt>=1000){lastDiagnosticsAt=now;window.dispatchEvent(new Event('vp3:motion-diagnostics-changed'));}}
     function buttons(){
       const recording=recorder?.state==='recording',ready=recorder?.state==='review';
       q('[data-motion-record]').disabled=!enabled.checked||recording||saving;
@@ -31,14 +33,16 @@
       clearTimeout(recordTimer);recordTimer=0;recorder?.cancel();clearPreview();review.textContent=message;buttons();
     }
     function publish(){window.dispatchEvent(new Event('vp3:motion-observed'));}
-    function suspend(message='Pinch is off.'){
+    function suspend(message='Pinch is off.',reason='user_disabled'){
       epoch++;clearTimeout(loopTimer);loopTimer=0;enabled.checked=false;pointer.hidden=true;connection?.reset();latest=null;publish();
+      pauseReason=reason;trackingState='off';runtimeChanged(true);
       q('[data-motion-consent]').checked=false;
       discard('No recording. Camera video is never saved.');say(message);buttons();
     }
     async function loadModule(){
       if(!loading)loading=import(moduleUrl).then(module=>{
-        recorder=new module.MotionSampleRecorder();connection=new module.PinchConnection(onGesture);return module;
+        recorder=new module.MotionSampleRecorder();connection=new module.PinchConnection(onGesture);
+        metrics=new module.MotionRuntimeMetrics();pacer=new module.MotionFramePacer();runtimeVersion=module.MOTION_RUNTIME_VERSION;return module;
       }).catch(error=>{loading=null;throw error;});
       return loading;
     }
@@ -66,39 +70,52 @@
       }
     }
     async function loop(token){
+      const cycleStarted=performance.now();
       const source=safe();
       if(token!==epoch||!enabled.checked)return;
-      if(!source||key(source.context)!==activeKey||source.capture_id!==captureId)return suspend('Pinch stopped because the camera or Chat changed.');
+      if(!source||key(source.context)!==activeKey||source.capture_id!==captureId)return suspend('Pinch stopped because the camera or Chat changed.','context_changed');
       try{
         const frame=await window.VP3AgentEyes.detectMotionFrame();if(token!==epoch)return;
-        const current=safe();if(!current||key(current.context)!==activeKey||current.capture_id!==captureId)return suspend('Pinch stopped because the camera or Chat changed.');
-        if(!frame)return suspend('Hand tracking is unavailable. Start the camera and enable Pinch again.');
-        const module=await loading;if(token!==epoch)return;
-        const hands=module.humanHandInput(frame.hands,frame.width,frame.height);
-        const hand=frame.participant_count>1?null:hands.left;hands.left=hand;
-        const snapshot=connection.update(hands,frame.timestamp,{target:targetAt(hand),aspect:frame.width/frame.height});
-        pointer.hidden=!hand;if(hand){pointer.style.left=`${hand.x*innerWidth}px`;pointer.style.top=`${hand.y*innerHeight}px`;pointer.dataset.pinched=String(snapshot?.hand?.pinched===true);}
-        say(frame.participant_count>1?'Use one participant at a time for this first connection.':hand?`Pinch connected · ${snapshot?.pose?.pose||'tracking'}.`:'Pinch connected · show one clear hand.');
-        if(recorder?.state==='recording'){
-          const result=recorder.observe(hand,frame.timestamp,current.context,current.capture_id,frame.width/frame.height);
-          review.textContent=`Recording · ${recorder.sample?.frames.length||0} skeleton frames. Keep one hand in view.`;
-          if(result==='complete')finish(true);
+        const current=safe();if(!current||key(current.context)!==activeKey||current.capture_id!==captureId)return suspend('Pinch stopped because the camera or Chat changed.','context_changed');
+        if(!frame)return suspend('Hand tracking is unavailable. Start the camera and enable Pinch again.','tracking_unavailable');
+        const receivedAt=performance.now();metrics.record(frame,receivedAt);runtimeChanged();
+        if(frame.status==='stale')return suspend('Hand tracking took too long. Enable Pinch to retry.','slow_inference');
+        if(frame.status==='waiting'){
+          // A repeated decoded image is not evidence of a missing hand. Do not
+          // feed it into recognizers or the recorder as a new observation.
+          if(lastFrameAt!==null&&receivedAt-lastFrameAt>600)return suspend('The camera stopped supplying fresh frames. Enable Pinch to retry.','camera_stalled');
+          if(lastFrameAt!==null&&receivedAt-lastFrameAt>250){connection.reset();pointer.hidden=true;trackingState='waiting_frame';if(latest){latest=null;publish();}}
+        }else{
+          lastFrameAt=receivedAt;
+          const module=await loading;if(token!==epoch)return;
+          const hands=module.humanHandInput(frame.hands,frame.width,frame.height);
+          const hand=frame.participant_count>1?null:hands.left;hands.left=hand;
+          const snapshot=connection.update(hands,frame.timestamp,{target:targetAt(hand),aspect:frame.width/frame.height});
+          pointer.hidden=!hand;if(hand){pointer.style.left=`${hand.x*innerWidth}px`;pointer.style.top=`${hand.y*innerHeight}px`;pointer.dataset.pinched=String(snapshot?.hand?.pinched===true);}
+          trackingState=frame.participant_count>1?'multiple_participants':hand?'tracking':'no_hand';
+          say(frame.participant_count>1?'Use one participant at a time for this first connection.':hand?`Pinch connected · ${snapshot?.pose?.pose||'tracking'}.`:'Pinch connected · show one clear hand.');
+          if(recorder?.state==='recording'){
+            const result=recorder.observe(hand,frame.timestamp,current.context,current.capture_id,frame.width/frame.height);
+            review.textContent=`Recording · ${recorder.sample?.frames.length||0} skeleton frames. Keep one hand in view.`;
+            if(result==='complete')finish(true);
+          }
         }
       }catch(error){
         if(token!==epoch)return;
         if(recorder?.state!=='recording'&&/Tracking was interrupted|Recording discarded/.test(error.message||''))discard(error.message);
-        else return suspend(String(error.message||'Hand tracking stopped. Enable Pinch to retry.'));
+        else return suspend(String(error.message||'Hand tracking stopped. Enable Pinch to retry.'),window.VP3AgentEyes?.diagnostics?.()?.motion_model==='failed'?'model_load_failed':'tracking_failed');
       }
-      if(token===epoch&&enabled.checked)loopTimer=setTimeout(()=>void loop(token),70);
+      if(token===epoch&&enabled.checked)loopTimer=setTimeout(()=>void loop(token),pacer.delay(cycleStarted,performance.now()));
     }
     async function enable(){
       if(!enabled.checked)return suspend();
-      const source=safe();if(!source?.context||!endpoint())return suspend('Start Agent Eyes in a ready, saved Chat before enabling Pinch.');
+      const source=safe();if(!source?.context||!endpoint())return suspend('Start Agent Eyes in a ready, saved Chat before enabling Pinch.','camera_not_ready');
       const token=++epoch;clearTimeout(loopTimer);say('Loading Pinch hand controls…');
-      try{await loadModule();if(token!==epoch||!enabled.checked)return;const current=safe();
-        if(!current||key(source.context)!==key(current.context)||source.capture_id!==current.capture_id)return suspend('The camera or Chat changed while loading.');
-        activeKey=key(current.context);captureId=current.capture_id;connection.reset();buttons();void loop(token);
-      }catch(error){if(token===epoch)suspend(String(error.message||'Pinch could not load.'));}
+      pauseReason='';trackingState='loading';runtimeChanged(true);
+      try{const module=await loadModule();if(token!==epoch||!enabled.checked)return;const current=safe();
+        if(!current||key(source.context)!==key(current.context)||source.capture_id!==current.capture_id)return suspend('The camera or Chat changed while loading.','context_changed');
+        activeKey=key(current.context);captureId=current.capture_id;connection.reset();metrics.reset();pacer=new module.MotionFramePacer(current.frame_rate);lastFrameAt=null;buttons();runtimeChanged(true);void loop(token);
+      }catch(error){if(token===epoch)suspend(String(error.message||'Pinch could not load.'),'module_load_failed');}
     }
     function drawFrame(frame){
       const canvas=q('canvas'),ctx=canvas.getContext('2d');canvas.hidden=!frame;canvas.width=Math.round(240*(recorder?.sample?.image_aspect||4/3));ctx.clearRect(0,0,canvas.width,canvas.height);if(!frame)return;
@@ -165,13 +182,18 @@
     q('[data-motion-replay]').addEventListener('click',replay);q('[data-motion-discard]').addEventListener('click',()=>discard());
     q('[data-motion-refresh]').addEventListener('click',()=>void inbox());
     q('[data-motion-consent]').addEventListener('change',()=>{if(!q('[data-motion-consent]').checked&&recorder?.state==='recording')discard('Recording discarded because consent was turned off.');buttons();});
-    window.addEventListener('vp3:agent-eyes-stopped',()=>suspend('Pinch stopped with the camera.'));
-    window.addEventListener('stonefellow:chat-context-changing',()=>{requestGeneration++;suspend('Pinch stopped because the Chat changed.');q('[data-motion-inbox]').replaceChildren();q('[data-motion-consent]').checked=false;});
-    window.addEventListener('blur',()=>{if(enabled.checked)suspend('Pinch paused while this window is out of focus. Enable it to resume.');});
-    document.addEventListener('visibilitychange',()=>{if(document.hidden){requestGeneration++;suspend('Pinch paused while this page is hidden.');}});
-    window.addEventListener('pagehide',()=>{requestGeneration++;suspend();pointer.remove();});
-    window.VP3AgentMotion=Object.freeze({disable:suspend,observation:()=>enabled.checked&&latest&&Date.now()-Date.parse(latest.observed_at)<=10000?{...latest}:null,
-      diagnostics:()=>({enabled:enabled.checked,state:recorder?.state||'idle',training_status:'examples_only',shared_training_available:false,rewards_available:false})});
+    window.addEventListener('vp3:agent-eyes-stopped',()=>suspend('Pinch stopped with the camera.','camera_stopped'));
+    window.addEventListener('stonefellow:chat-context-changing',()=>{requestGeneration++;metrics?.reset();suspend('Pinch stopped because the Chat changed.','context_changed');q('[data-motion-inbox]').replaceChildren();q('[data-motion-consent]').checked=false;});
+    window.addEventListener('blur',()=>{if(enabled.checked)suspend('Pinch paused while this window is out of focus. Enable it to resume.','window_unfocused');});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){requestGeneration++;suspend('Pinch paused while this page is hidden.','page_hidden');}});
+    window.addEventListener('pagehide',()=>{requestGeneration++;suspend('Pinch is off.','page_closed');pointer.remove();});
+    function diagnostics(){
+      const runtime=metrics?.snapshot(performance.now())||null;if(runtime&&!enabled.checked)runtime.effective_fps=0;
+      return {enabled:enabled.checked,state:recorder?.state||'idle',tracking:trackingState,pause_reason:pauseReason,runtime_version:runtimeVersion,
+        pinch_version:'1.7.0',extractor:'human-3.3.6',target_fps:pacer?.fps||0,metrics:runtime,
+        training_status:'examples_only',shared_training_available:false,rewards_available:false};
+    }
+    window.VP3AgentMotion=Object.freeze({disable:suspend,diagnostics,observation:()=>enabled.checked&&latest&&Date.now()-Date.parse(latest.observed_at)<=10000?{...latest}:null});
     buttons();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();

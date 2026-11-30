@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
-const files=['chat-connection-diagnostics-v1.js','chat.js','chat-cognitive-presentation-v510.js'];
+const files=['chat-connection-diagnostics-v1.js','chat.js','chat-cognitive-presentation-v510.js','chat-cognitive-presentation-v510.css'];
 const sources=Object.fromEntries(await Promise.all(files.map(async name=>[name,await fs.readFile(new URL('../'+name,import.meta.url),'utf8')])));
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 const origin='https://chat-connection-diagnostics.test';let checks=0;
-const html=`<!doctype html><meta charset="utf-8"><body><button id="newChatButton">New Chat</button><div id="chatHistory"></div>
+const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/chat-cognitive-presentation-v510.css"><body><button id="newChatButton">New Chat</button><div id="chatHistory"></div>
 <button id="chatAgentBriefButton">Agent Brief</button><aside id="chatAgentBriefPopover" hidden><div data-agent-brief-content></div><footer></footer></aside>
 <section id="chatThread" data-view="chat"><div id="chatWelcome"></div><section id="chatLiveContext" hidden></section></section><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button></form>
 <script>window.STONEFELLOW_CHAT={userId:1,agentId:0,initialConversationId:42,initialView:'chat',endpoint:'/api/chat.php',csrf:'PRIVATE_CSRF_CANARY',workingAttentionBinding:'PRIVATE_BINDING_CANARY'};
@@ -21,7 +21,7 @@ try{
     const url=new URL(route.request().url());
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
     if(missingCore&&url.pathname==='/chat.js')return route.fulfill({status:404,body:'missing asset'});
-    if(sources[url.pathname.slice(1)])return route.fulfill({contentType:'text/javascript',body:sources[url.pathname.slice(1)]});
+    if(sources[url.pathname.slice(1)])return route.fulfill({contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript',body:sources[url.pathname.slice(1)]});
     if(url.pathname==='/broken-source.js')return route.fulfill({contentType:'text/javascript',body:"throw new ReferenceError('PRIVATE_EXCEPTION_CANARY')"});
     if(url.pathname==='/missing.js')return route.fulfill({status:404,body:'missing asset'});
     if(url.pathname==='/api/player-library-v76.php')return route.abort('failed');
@@ -74,12 +74,36 @@ try{
    await page.waitForFunction(()=>document.querySelector('[data-initiative-debug-connection]').textContent.includes('Phone failure: connections'));
    assert.match(await connection.innerText(),/Phone workspace: HTTP error.*HTTP 503/,'The latest Phone result survives unrelated polling and still finishes after eviction');
    assert.match(text,/missing.js.*asset_load_failed/);assert.match(text,/broken-source.js.*ReferenceError/);
+   await page.evaluate(()=>{
+    window.VP3AgentEyes={diagnostics:()=>({owner_user_id:1,agent_id:0,conversation_id:0,state:'off',motion_model:'ready'})};
+    window.VP3AgentMotion={diagnostics:()=>({enabled:false,tracking:'off',pause_reason:'window_unfocused',runtime_version:'pacing-metrics-v1',
+      pinch_version:'1.7.0',extractor:'human-3.3.6',target_fps:30,metrics:{effective_fps:24.5,inference_p95_ms:22,queue_p95_ms:8,model_load_ms:140,inferred:120,repeated:4,stale:1},
+      sample:'PRIVATE_MOTION_CANARY',landmarks:'PRIVATE_LANDMARK_CANARY'})};
+    window.dispatchEvent(new Event('vp3:motion-diagnostics-changed'));
+   });
+   await page.waitForFunction(()=>document.querySelector('.chat-initiative-debug').textContent.includes('Motion frame rate: 24.5 FPS'));
+   assert.match(await panel.innerText(),/Motion p95: inference 22 ms.*queue 8 ms.*model load 140 ms/);
+   assert.match(await panel.innerText(),/Motion pause reason: Window lost focus/);
+   if(!missingCore){
+    await fs.mkdir('/tmp/vp3-motion-qa',{recursive:true});
+    for(const [name,width,height] of [['desktop',1366,768],['mobile',360,800]]){
+     await page.setViewportSize({width,height});const motion=panel.locator('[data-initiative-debug-motion-runtime]');await motion.scrollIntoViewIfNeeded();
+     const layout=await motion.evaluate(el=>({scroll:el.scrollWidth,client:el.clientWidth}));
+     assert.ok(layout.scroll<=layout.client+1,'Motion diagnostics fit '+name);
+     await page.screenshot({path:'/tmp/vp3-motion-qa/runtime-ddd-'+name+'.png'});
+    }
+    await page.setViewportSize({width:1280,height:720});
+   }
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
    const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.match(copied,/Phone failure: connections.*missing_column/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
+   assert.match(copied,/Motion versions: pacing-metrics-v1.*Pinch 1.7.0.*human-3.3.6/);
    assert.doesNotMatch(JSON.stringify(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot())),/PRIVATE_/);
    const downloading=page.waitForEvent('download');await panel.getByRole('button',{name:'Download report',exact:true}).click();const download=await downloading;
    assert.match(download.suggestedFilename(),/^VP3-Chat-Diagnostics-.*\.txt$/);
    const report=await fs.readFile(await download.path(),'utf8');assert.match(report,/Chat connection:/);assert.doesNotMatch(report,/PRIVATE_/);checks++;
+   assert.match(report,/Motion frames: 120 inferred.*4 repeated.*1 stale/);
+   await page.evaluate(()=>{VP3AgentEyes.diagnostics=()=>({owner_user_id:2,agent_id:0,conversation_id:0,state:'off'});window.dispatchEvent(new Event('vp3:motion-diagnostics-changed'));});
+   assert.doesNotMatch(await panel.innerText(),/Motion frame rate:/,'A foreign owner cannot contribute motion diagnostics');
    await panel.getByRole('button',{name:'Close',exact:true}).click();
    if(!missingCore){
     await page.clock.install();await page.clock.pauseAt(new Date(Date.now()+1000));stage='pending';await page.locator('[data-chat-history-retry]').click();await open();
