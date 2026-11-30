@@ -60,7 +60,7 @@ const server=http.createServer((req,res)=>{
    const input=JSON.parse(body);res.setHeader('Content-Type','application/json');
    assert.equal(req.method,'POST');assert.equal(input.csrf_token,'fixture-csrf');assert.equal(input.call_id,outgoingId);
    assert.equal(input.agent_id,2);assert.equal(input.conversation_id,10);
-   captionCalls.push({action:input.action,agent_id:input.agent_id,conversation_id:input.conversation_id,seq:input.seq,consent_attested:input.consent_attested,capture_mode:input.capture_mode,suggestions_attested:input.suggestions_attested,bytes:input.pcm?Buffer.from(input.pcm,'base64').length:0,localBytes:input.local_pcm?Buffer.from(input.local_pcm,'base64').length:0,receiptCount:input.receipts?.length||0,voice_consent_attested:input.voice_consent_attested,source_seq:input.source_seq,session_seconds:input.session_seconds,max_decisions:input.max_decisions,max_responses:input.max_responses,enabled:input.enabled,send_to_phone:input.send_to_phone});
+   captionCalls.push({action:input.action,agent_id:input.agent_id,conversation_id:input.conversation_id,seq:input.seq,consent_attested:input.consent_attested,capture_mode:input.capture_mode,suggestions_attested:input.suggestions_attested,bytes:input.pcm?Buffer.from(input.pcm,'base64').length:0,localBytes:input.local_pcm?Buffer.from(input.local_pcm,'base64').length:0,receiptCount:input.receipts?.length||0,voice_consent_attested:input.voice_consent_attested,source_seq:input.source_seq,session_seconds:input.session_seconds,max_decisions:input.max_decisions,max_responses:input.max_responses,enabled:input.enabled,send_to_phone:input.send_to_phone,visual_suggestions:input.visual_suggestions,apps_enabled:input.apps_enabled,app_phone_enabled:input.app_phone_enabled});
    const token='f'.repeat(64);let result={};
    if(input.action==='start'){
     if(captionStartGate){captionStartGate.seen=true;await captionStartGate.promise;}
@@ -934,6 +934,7 @@ try{
   await page.locator('.vp3-phone-callbar').getByRole('button',{name:'Open Phone',exact:true}).click();
   assert.equal(captionCalls.filter(c=>c.action==='participation_stop'||c.action==='stop').length,stopsBeforeClose,'Closing Phone preserves the consented Agent session and call-image grant');
   assert.equal(await caption.getByLabel('Allow image requests for this call',{exact:true}).isChecked(),true);
+  for(const label of ['Offer one relevant visual idea during this call','Allow one private app draft during this call','Send the app draft preview to the caller’s approved phone'])assert.equal(await caption.getByLabel(label,{exact:true}).isChecked(),true,'The exact call retains its saved '+label);
   assert.equal(captionCalls.filter(c=>c.action==='voice_prepare').length,1,'Image settings cannot create another speech reservation');
 
   assert.equal(await page.evaluate(()=>phoneFixture.calls.at(-1).status()),'open');
