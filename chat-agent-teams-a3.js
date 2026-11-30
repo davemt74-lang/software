@@ -176,7 +176,11 @@ async function followupOperation(decision,mid){
   if(!response.followup)throw new Error('Command status was not returned. Retry the same decision.');
   followupRetry=null;renderFollowup(response.followup,context);
   const m=response.followup.mission;
-  if(m){selected=m.id;const index=items.findIndex(x=>x.id===m.id);if(index>=0)items[index]=m;else items.unshift(m);if(m.chat_task&&m.status==='planned'){const contract=await api('tools.get',{mission_id:m.id});if(context!==JSON.stringify(taskContext()))return;toolsByMission.set(m.id,contract.tools);toolDrafts.set(m.id,m.chat_task.draft);root.open=true;}showList();showMission(m);publishProgress();}
+  if(m){selected=m.id;const index=items.findIndex(x=>x.id===m.id);if(index>=0)items[index]=m;else items.unshift(m);if(m.chat_task&&m.status==='planned'){const contract=await api('tools.get',{mission_id:m.id});if(context!==JSON.stringify(taskContext()))return;toolsByMission.set(m.id,contract.tools);toolDrafts.set(m.id,m.chat_task.draft);
+   // This response already loaded the exact revised Mission. The deferred
+   // opening event must not replace its confirmation with an inventory reload.
+   lastRefresh=Date.now();root.open=true;
+  }showList();showMission(m);publishProgress();}
   say(response.followup.status==='applied'?(review.operation==='scope'?'Revised plan prepared. Review assignments before starting specialists.':'Mission command applied.'):response.followup.status==='dismissed'?'Mission command dismissed.':'Review the exact mission command.');
  }catch(e){if([401,403,419].includes(e.status)){followupReview=null;followupHost.hidden=true;storeFollowup();}if(e.status&&e.status<500)followupRetry=null;say((e.message||'Command response interrupted.')+' No automatic retry will run.');}
  finally{setBusy(false);followupHost.querySelectorAll('button,input').forEach(b=>b.disabled=false);}
