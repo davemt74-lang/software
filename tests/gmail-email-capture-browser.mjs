@@ -13,6 +13,9 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
   const page=await browser.newPage({viewport,...inputOptions}),errors=[],requests=[],highlightReads=[],records=new Map(),saves=new Map(),receipts=new Map();
   const analysisFixture={result:analysis,state:'ready',defer:false,finishAfterGets:0,abort:false},pendingAnalyses=[];
   const saveFixture={defer:false},pendingSaves=[];
+  const cardFor=value=>({id:value.id,capture_id:value.id,source_revision:'c'.repeat(64),owner_user_id:1,agent_id:7,conversation_id:11,chat_message_id:value.chat_message_id||0,
+    subject:'Camera launch <script>bad()</script>',from:'sender@example.test',selected_text:value.selected_text||'',note:value.note||'',mode:value.mode||'text',
+    summary:(value.reading?.result||value.result)?.summary||'',extracted_text:(value.reading?.result||value.result)?.extracted_text||'',created_at:value.created_at,actions:value.actions||[],available:true});
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('https://capture.test/**',async route=>{
     const request=route.request();
@@ -27,6 +30,27 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
         return route.fulfill({json:{ok:true,message:await page.evaluate(()=>window.emailMessage),capture}});
       }
       assert.equal(body.source_ref,'ab'.repeat(100));
+      if(body.action==='prepare_chat'){
+        const value=records.get(body.capture_id||body.request_id)||{id:body.request_id,kind:'annotation',state:'saved',reason:null,result:null,
+          selected_text:body.text||'',note:body.note||'',anchor:body.anchor||null,mode:'text',created_at:new Date().toISOString(),actions:[]};
+        if(body.reading_id){const reading=records.get(body.reading_id);assert.ok(reading);assert.equal(reading.selected_text,value.selected_text);value.reading=structuredClone(reading);}
+        records.set(value.id,value);
+        if(await page.evaluate(()=>window.deferPrepareChat||false)){await page.evaluate(()=>window.prepareChatWaiting=true);await page.waitForFunction(()=>window.releasePrepareChat,{timeout:5000});}
+        try{return await route.fulfill({json:{ok:true,capture:value,card:cardFor(value),chat_message_id:value.chat_message_id||0}});}
+        finally{if(!page.isClosed())await page.evaluate(()=>window.prepareChatDelivered=true);}
+      }
+      if(body.action==='handoff'){
+        assert.ok(['research','amazon'].includes(body.route));assert.equal(body.status,body.route==='research'?'prepared':'opened');
+        const value=records.get(body.capture_id);assert.ok(value,'External handoff is tied to a canonical capture');
+        const receipt={id:body.request_id,kind:body.route,status:body.status,title:body.query,detail:body.route==='research'?'Research prepared in Chat.':'Amazon search opened.',available:true,href:null};
+        value.actions=value.actions.filter(action=>action.id!==receipt.id);value.actions.push(receipt);value.chat_message_id=9001;
+        if(await page.evaluate(()=>window.loseHandoffBody||false)){await page.evaluate(()=>window.loseHandoffBody=false);return route.fulfill({status:503,json:{ok:false,error:'Lost activity response'}});}
+        return route.fulfill({json:{ok:true,card:cardFor(value),chat_message_id:9001}});
+      }
+      if(body.action==='action_issue'){
+        const value=records.get(body.capture_id);assert.ok(value);assert.equal(body.status,'unconfirmed');
+        return route.fulfill({json:{ok:true,card:cardFor(value),chat_message_id:value.chat_message_id||0}});
+      }
       if(body.action==='highlights'){
         if(await page.evaluate(()=>window.deferHighlights||false)){await page.evaluate(()=>window.highlightsWaiting=true);await page.waitForFunction(()=>window.releaseHighlights,{timeout:5000});}
         const rows=[...records.values()].filter(v=>['saved','ready'].includes(v.state)&&v.anchor).reverse(),offset=body.cursor?50:0;
@@ -59,14 +83,15 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
         const rows=[...records.values()].reverse(),offset=body.cursor?10:0;
         return route.fulfill({json:{ok:true,history:{items:rows.slice(offset,offset+10).map(v=>({id:v.id,kind:v.kind||'analysis',state:v.state,reason:v.reason,mode:v.mode,note:v.note||'',anchor:v.anchor||null,selected_text:v.selected_text,created_at:v.created_at,excerpt:v.selected_text,summary:v.result?.summary||'',received_response_retained:v.received_response_retained})),next_cursor:rows.length>offset+10?'next-page':null,actions:[...receipts.values()]}}});
       }
-      const effect={...body};delete effect.capture_id;const hash=JSON.stringify(effect),id=saves.get(hash)||saves.size+1;saves.set(hash,id);
+      const effect={...body};delete effect.capture_id;delete effect.request_id;const hash=JSON.stringify(effect),id=saves.get(hash)||saves.size+1;saves.set(hash,id);
       const receipt={id:id.toString(16).padStart(64,'0'),kind:body.action,record_id:id,available:true,status:body.action==='task'?'open':'saved',title:body.fields.title||'Finding shared in Chat',detail:body.fields.notes||body.fields.message||body.fields.start_local||body.fields.date||'',href:body.action==='calendar'?`https://capture.test/calendar-event.php?id=${id}`:body.action==='chat'?'https://capture.test/chat.php?agent_id=7&conversation_id=11':null,created_at:new Date().toISOString()};receipts.set(receipt.id,receipt);
-      const saved=records.get(body.capture_id);if(saved&&!saved.actions.some(v=>v.id===receipt.id))saved.actions.push(receipt);
+      const saved=records.get(body.capture_id);if(saved){saved.chat_message_id=9001;if(!saved.actions.some(v=>v.id===receipt.id))saved.actions.push(receipt);}
       let delivered;
       if(saveFixture.defer){const done=new Promise(resolve=>delivered=resolve);await new Promise(resolve=>pendingSaves.push({release:resolve,done}));}
       try{
         if(await page.evaluate(()=>window.loseSaveBody)){await page.evaluate(()=>window.loseSaveBody=false);return await route.fulfill({status:503,json:{ok:false,error:'Lost save reply'}});}
-        return await route.fulfill({json:{ok:true,saved:{id,kind:body.action,message:({calendar:'Calendar event saved.',reminder:'Reminder saved.',task:'Task saved.',chat:'Finding sent to Chat.'})[body.action],action:receipt}}});
+        return await route.fulfill({json:{ok:true,saved:{id,kind:body.action,message:({calendar:'Calendar event saved.',reminder:'Reminder saved.',task:'Task saved.',chat:'Finding sent to Chat.'})[body.action],action:receipt,
+          ...(saved?{card:cardFor(saved),chat_message_id:9001}:{})}}});
       }finally{delivered?.();}
     }
     return route.fulfill({contentType:'text/html',body:'<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:16px;font-family:Arial"><textarea id="chatInput" aria-label="Chat draft"></textarea><main id="email"></main></body></html>'});
@@ -77,11 +102,19 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
   await page.evaluate(()=>{
     window.cfg={owner_key:'1',agent_id:7,conversation_id:11};window.STONEFELLOW_CHAT={userId:1,agentId:7};
     window.VP3_CHAT_EMAIL_V1={ownerKey:'1',agentId:7,csrf:'capture-csrf',captureEndpoint:'/api/gmail-email-capture-v1.php'};
-    window.stagedPrompts=[];
+    window.stagedPrompts=[];window.stagedCaptures=[];window.refreshedCaptureCards=[];
     window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>window.cfg.conversation_id,agentId:()=>window.cfg.agent_id,isReady:()=>true,isRestoring:()=>false,
-      stageSpecialistPrompt:(text,cid)=>{const input=document.getElementById('chatInput');if(typeof text!=='string'||!text.trim()||text.length>8000||cid!==window.cfg.conversation_id||input.value.trim()&&input.value!==text)return false;if(input.value===text)return true;input.value=text;window.stagedPrompts.push({text,cid});return true;}};
-    window.pickers=[];window.mediaOrder=[];window.stopped=0;window.popups=[];window.linkReceipts=[];window.captureTracks=[];window.frameReleases=[];
-    window.open=(...args)=>{window.popups.push(args);return null;};
+      stageSpecialistPrompt:(text,cid)=>{const input=document.getElementById('chatInput');if(typeof text!=='string'||!text.trim()||text.length>8000||cid!==window.cfg.conversation_id||input.value.trim()&&input.value!==text)return false;if(input.value===text)return true;input.value=text;window.stagedPrompts.push({text,cid});return true;},
+      stageGmailCapturePrompt:(text,cid,card,route='agent')=>{const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87;if(!chat.stageSpecialistPrompt(text,cid))return false;window.stagedCaptures.push({text,cid,card,route});return true;},
+      refreshGmailCaptureCard:(card,cid,messageId)=>{window.refreshedCaptureCards.push({card,cid,messageId});return cid===window.cfg.conversation_id;}};
+    window.pickers=[];window.mediaOrder=[];window.stopped=0;window.popups=[];window.searchWindows=[];window.linkReceipts=[];window.captureTracks=[];window.frameReleases=[];
+    window.open=(...args)=>{
+      if(window.blockSearchPopup)return null;
+      const index=window.popups.length;window.popups.push(args);
+      const doc=document.implementation.createHTMLDocument(''),popup={closed:false,opener:window,document:doc,
+        location:{href:'about:blank',replace(url){this.href=url;window.popups[index][0]=url;}},close(){this.closed=true;}};
+      window.searchWindows.push(popup);return popup;
+    };
     window.CropTarget={fromElement:async element=>({element})};
     Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getDisplayMedia:async options=>{
       const pickerIndex=window.pickers.length;
@@ -303,7 +336,7 @@ try{
   await check('a lost save acknowledgement retries the same reviewed fields',async()=>{
     await page.getByRole('button',{name:'Set reminder',exact:true}).click();await page.getByLabel('Remind me at',{exact:true}).fill('2026-12-11T10:00');
     await page.evaluate(()=>window.loseSaveBody=true);await page.getByRole('button',{name:'Save reminder',exact:true}).click();await page.getByRole('button',{name:'Retry save',exact:true}).waitFor();
-    const original=requests.at(-1);assert.equal(await page.getByLabel('Suggested date',{exact:true}).isDisabled(),true);await page.getByRole('button',{name:'Retry save',exact:true}).click();await page.getByText('Reminder saved.',{exact:true}).waitFor();assert.deepEqual(requests.at(-1),original);assert.equal(saves.size,2);
+    const original=requests.filter(request=>request.action==='reminder').at(-1);assert.equal(await page.getByLabel('Suggested date',{exact:true}).isDisabled(),true);await page.getByRole('button',{name:'Retry save',exact:true}).click();await page.getByText('Reminder saved.',{exact:true}).waitFor();assert.deepEqual(requests.at(-1),original);assert.equal(saves.size,2);
   });
   await check('multiple dates can be selected without silently saving another event',async()=>{
     await page.getByRole('button',{name:'Add to calendar',exact:true}).click();await page.getByLabel('Suggested date',{exact:true}).selectOption('1');
@@ -324,12 +357,12 @@ try{
   await check('research preserves an existing draft and stages only the reviewed search phrase',async()=>{
     await page.getByRole('button',{name:'Email actions',exact:true}).click();await page.getByRole('button',{name:'Research product in Chat',exact:true}).click();
     await page.getByLabel('Search phrase',{exact:true}).fill('Example Camera X2');await page.evaluate(()=>document.getElementById('chatInput').value='Keep my draft');
-    await page.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await page.getByLabel('Chat draft').inputValue(),'Keep my draft');
-    await page.evaluate(()=>document.getElementById('chatInput').value='');await page.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await page.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');
+    await page.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await page.getByText('Finish the current Chat turn or save your typed draft, then try again.',{exact:true}).waitFor();assert.equal(await page.getByLabel('Chat draft').inputValue(),'Keep my draft');
+    await page.evaluate(()=>document.getElementById('chatInput').value='');await page.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await page.waitForFunction(()=>document.getElementById('chatInput').value==='/research Example Camera X2');assert.equal(await page.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');await page.locator('.vp3-email-capture-dialog').waitFor({state:'hidden'});
   });
   await check('Amazon search requires its explicit reviewed action',async()=>{
     await page.getByRole('button',{name:'Email actions',exact:true}).click();await page.getByRole('button',{name:'Search Amazon',exact:true}).click();await page.getByLabel('Search phrase',{exact:true}).fill('Example Camera X2');
-    await page.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Search Amazon',exact:true}).click();const result=await page.evaluate(()=>popups.at(-1));assert.equal(result[0],'https://www.amazon.com/s?k=Example+Camera+X2');assert.equal(result[2],'noopener,noreferrer');
+    await page.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Search Amazon',exact:true}).click();await page.getByText('Amazon search opened. The search is recorded with this email capture in Chat.',{exact:true}).waitFor();const result=await page.evaluate(()=>({url:popups.at(-1)[0],opener:searchWindows.at(-1).opener,referrer:searchWindows.at(-1).document.querySelector('meta[name="referrer"]').content}));assert.equal(result.url,'https://www.amazon.com/s?k=Example+Camera+X2');assert.equal(result.opener,null);assert.equal(result.referrer,'no-referrer');
     await page.getByRole('button',{name:'Close',exact:true}).click();
   });
   await check('Snap uses a trusted current-tab picker and stops after a cropped JPEG',async()=>{
@@ -508,7 +541,7 @@ try{
     await dragRegion(mp);await mp.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();const pending=await waitForPendingAnalysis(manualPreparation);
     await mp.getByLabel('Title',{exact:true}).fill('Manually reviewed appointment');await mp.getByLabel('Date',{exact:true}).fill('2026-12-20');await mp.getByLabel('Start time',{exact:true}).fill('14:30');await mp.getByLabel('Notes (optional)',{exact:true}).fill('Keep these reviewed notes.');
     await mp.getByRole('button',{name:'Use current details',exact:true}).click();await mp.evaluate(()=>window.loseSaveBody=true);
-    await mp.getByRole('button',{name:'Save calendar event',exact:true}).click();await mp.getByRole('button',{name:'Retry save',exact:true}).waitFor();const firstSave=manualPreparation.requests.at(-1);
+    await mp.getByRole('button',{name:'Save calendar event',exact:true}).click();await mp.getByRole('button',{name:'Retry save',exact:true}).waitFor();const firstSave=manualPreparation.requests.filter(request=>request.action==='calendar').at(-1);
     await deliverResponse(mp,pending);assert.equal(await mp.getByLabel('Date',{exact:true}).inputValue(),'2026-12-20');assert.equal(await mp.getByLabel('Start time',{exact:true}).inputValue(),'14:30');assert.equal(await mp.getByLabel('Notes (optional)',{exact:true}).inputValue(),'Keep these reviewed notes.');
     assert.equal(await mp.getByLabel('Title',{exact:true}).isDisabled(),true);await mp.getByRole('button',{name:'Retry save',exact:true}).click();await mp.getByText('Calendar event saved.',{exact:true}).waitFor();
     assert.deepEqual(manualPreparation.requests.at(-1),firstSave);assert.equal(manualPreparation.saves.size,1);assert.equal(manualPreparation.requests.filter(r=>r.action==='analyze').length,1);
@@ -580,15 +613,18 @@ try{
   });
   await check('Ask Agent prepares an editable source-aware prompt and preserves an existing Chat draft',async()=>{
     await np.getByRole('button',{name:'Ask Agent in Chat',exact:true}).click();const prompt=await np.getByLabel('Agent request',{exact:true}).inputValue();
-    assert.match(prompt,/Example Camera X2/);assert.ok(prompt.includes(ownerNote));assert.match(prompt,/sender@example\.test/);assert.match(prompt,/Camera launch/);assert.ok(!prompt.includes('ab'.repeat(100)));assert.doesNotMatch(prompt,/source_ref|data:image/);assert.ok(prompt.length<=8000);
+    const preview=await np.locator('.vp3-email-capture-context').innerText();assert.match(preview,/Example Camera X2/);assert.ok(preview.includes(ownerNote));assert.match(preview,/sender@example\.test/);assert.match(preview,/Camera launch/);
+    assert.doesNotMatch(prompt,/Example Camera X2|sender@example\.test|source_ref|data:image/);assert.ok(!prompt.includes(ownerNote));assert.ok(prompt.length<=6000);assert.equal(await np.getByLabel('Agent request',{exact:true}).getAttribute('maxlength'),'6000');
     assert.equal(await np.getByLabel('Agent request',{exact:true}).isEditable(),true);assert.equal(await np.getByLabel('Chat draft').inputValue(),'');assert.deepEqual(await np.evaluate(()=>stagedPrompts),[]);
-    await np.evaluate(()=>document.getElementById('chatInput').value='Keep my unfinished draft');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await np.getByLabel('Chat draft').inputValue(),'Keep my unfinished draft');assert.deepEqual(await np.evaluate(()=>stagedPrompts),[]);
-    const reviewed=prompt+'\n\nCompare the options for me.';await np.getByLabel('Agent request',{exact:true}).fill(reviewed);await np.evaluate(()=>document.getElementById('chatInput').value='');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await np.getByLabel('Chat draft').inputValue(),reviewed);assert.deepEqual(await np.evaluate(()=>stagedPrompts),[{text:reviewed,cid:11}]);
+    await np.evaluate(()=>document.getElementById('chatInput').value='Keep my unfinished draft');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await np.getByText('Finish the current Chat turn or save your typed draft, then try again.',{exact:true}).waitFor();assert.equal(await np.getByLabel('Chat draft').inputValue(),'Keep my unfinished draft');assert.deepEqual(await np.evaluate(()=>stagedPrompts),[]);
+    const reviewed=prompt+'\n\nCompare the options for me.';await np.getByLabel('Agent request',{exact:true}).fill(reviewed);await np.evaluate(()=>document.getElementById('chatInput').value='');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await np.waitForFunction(text=>document.getElementById('chatInput').value===text,reviewed);assert.equal(await np.getByLabel('Chat draft').inputValue(),reviewed);assert.deepEqual(await np.evaluate(()=>stagedPrompts),[{text:reviewed,cid:11}]);
+    const staged=await np.evaluate(()=>stagedCaptures.at(-1));assert.equal(staged.route,'agent');assert.equal(staged.card.selected_text,'Example Camera X2');assert.equal(staged.card.note,ownerNote);assert.ok(staged.card.capture_id);
     assert.equal(noteHandoff.requests.filter(r=>['analyze','chat','task','calendar','reminder'].includes(r.action)).length,0);assert.equal(await np.evaluate(()=>window.noteExecuted),undefined);
   });
   await check('research carries only its reviewed public phrase and excludes the saved note and source',async()=>{
     await np.evaluate(()=>document.getElementById('chatInput').value='');await np.getByRole('button',{name:'Email actions',exact:true}).click();await np.getByRole('button',{name:'Research product in Chat',exact:true}).click();
-    assert.equal(await np.getByLabel('Search phrase',{exact:true}).inputValue(),'Example Camera X2');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await np.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');
+    assert.equal(await np.getByLabel('Search phrase',{exact:true}).inputValue(),'Example Camera X2');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await np.waitForFunction(()=>document.getElementById('chatInput').value==='/research Example Camera X2');assert.equal(await np.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');
+    const staged=await np.evaluate(()=>stagedCaptures.at(-1));assert.equal(staged.route,'research');assert.equal(staged.text,'/research Example Camera X2');assert.doesNotMatch(staged.text,/sender@example|Compare the warranty|Source email/);
     assert.equal(noteHandoff.requests.filter(r=>r.action==='analyze').length,0);assert.equal(noteHandoff.saves.size,0);
   });
   assert.deepEqual(noteHandoff.errors,[]);await np.close();
@@ -601,21 +637,22 @@ try{
   });
   assert.deepEqual(photoPrepared.errors,[]);await ip.close();
   const editedPhoto=await setup(),ep=editedPhoto.page;editedPhoto.analysisFixture.defer=true;
-  await check('editing an image-only Agent request keeps the instruction and adds the newly read capture context',async()=>{
+  await check('editing an image-only Agent request keeps the instruction and adds newly read text to its separate source preview',async()=>{
     await openPhotoSelection(ep);await ep.getByRole('menuitem',{name:'Ask Agent in Chat',exact:true}).click();const pending=await waitForPendingAnalysis(editedPhoto);
     const instruction='Compare the pictured options and explain the warranty.';await ep.getByLabel('Agent request',{exact:true}).fill(instruction);await deliverResponse(ep,pending);
-    await ep.waitForFunction(()=>document.querySelector('textarea[name="prompt"]')?.value.includes('Camera launch December 12 at 10:00.'));
-    const prompt=await ep.getByLabel('Agent request',{exact:true}).inputValue();assert.ok(prompt.includes(instruction));assert.match(prompt,/Camera launch December 12 at 10:00/);assert.ok(!prompt.includes('ab'.repeat(100)));assert.doesNotMatch(prompt,/data:image/);
-    await ep.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await ep.getByLabel('Chat draft').inputValue(),prompt);assert.equal(editedPhoto.requests.filter(r=>r.action==='analyze').length,1);assert.equal(editedPhoto.saves.size,0);
+    await ep.waitForFunction(()=>document.querySelector('.vp3-email-capture-context')?.textContent.includes('Camera launch December 12 at 10:00.'));
+    const prompt=await ep.getByLabel('Agent request',{exact:true}).inputValue();assert.equal(prompt,instruction);assert.doesNotMatch(prompt,/Camera launch December 12|data:image/);
+    await ep.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await ep.waitForFunction(text=>document.getElementById('chatInput').value===text,prompt);assert.equal(await ep.getByLabel('Chat draft').inputValue(),prompt);assert.equal(editedPhoto.requests.filter(r=>r.action==='analyze').length,1);assert.equal(editedPhoto.saves.size,0);
+    const staged=await ep.evaluate(()=>stagedCaptures.at(-1));assert.equal(staged.card.extracted_text,analysis.extracted_text);assert.equal(staged.card.mode,'photo');
   });
   assert.deepEqual(editedPhoto.errors,[]);await ep.close();
   const boundedPhoto=await setup(),bp=boundedPhoto.page;boundedPhoto.analysisFixture.defer=true;
-  await check('a nearly full Agent request preserves the owner instruction and gives OCR priority over long source metadata',async()=>{
+  await check('a nearly full Agent request retains its complete instruction while the source preview carries image text',async()=>{
     await bp.evaluate(()=>window.emailMessage.subject='A long email subject '.repeat(30).slice(0,500));await openPhotoSelection(bp);await bp.getByRole('menuitem',{name:'Ask Agent in Chat',exact:true}).click();const pending=await waitForPendingAnalysis(boundedPhoto);
-    const instruction='Compare these product options and keep my requirements. '.repeat(160).slice(0,7600);await bp.getByLabel('Agent request',{exact:true}).fill(instruction);await deliverResponse(bp,pending);
-    await bp.waitForFunction(()=>document.querySelector('textarea[name="prompt"]')?.value.includes('Camera launch December 12 at 10:00.'));
-    const prompt=await bp.getByLabel('Agent request',{exact:true}).inputValue();assert.ok(prompt.startsWith(instruction.trim()));assert.ok(prompt.length<=8000);assert.match(prompt,/Camera launch December 12 at 10:00/);
-    await bp.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await bp.getByLabel('Chat draft').inputValue(),prompt);assert.equal(boundedPhoto.requests.filter(r=>r.action==='analyze').length,1);assert.equal(boundedPhoto.saves.size,0);
+    const instruction='Compare these product options and keep my requirements. '.repeat(160).slice(0,5600).trim();await bp.getByLabel('Agent request',{exact:true}).fill(instruction);await deliverResponse(bp,pending);
+    await bp.waitForFunction(()=>document.querySelector('.vp3-email-capture-context')?.textContent.includes('Camera launch December 12 at 10:00.'));
+    const prompt=await bp.getByLabel('Agent request',{exact:true}).inputValue();assert.equal(prompt,instruction.trim());assert.ok(prompt.length<=6000);assert.doesNotMatch(prompt,/Camera launch December 12/);
+    await bp.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await bp.waitForFunction(text=>document.getElementById('chatInput').value===text,prompt);assert.equal(await bp.getByLabel('Chat draft').inputValue(),prompt);assert.equal(boundedPhoto.requests.filter(r=>r.action==='analyze').length,1);assert.equal(boundedPhoto.saves.size,0);
   });
   assert.deepEqual(boundedPhoto.errors,[]);await bp.close();
   const resizedPhoto=await setup(),rpp=resizedPhoto.page;resizedPhoto.analysisFixture.defer=true;
@@ -657,9 +694,60 @@ try{
   const longResearch=await setup(),lr=longResearch.page;
   await check('a long captured product passage prepares a concise research query without carrying private source details',async()=>{
     await lr.getByRole('button',{name:'Email actions',exact:true}).click();await lr.getByLabel('Selected email text',{exact:true}).fill('Please compare this camera with the alternatives. '.repeat(5)+'Contact owner@private.example.test at https://private.example.test/token=secret.');await lr.getByRole('button',{name:'Research product in Chat',exact:true}).click();
-    await lr.waitForFunction(()=>document.querySelector('input[name="query"]')?.value==='Example Camera X2');await lr.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await lr.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');assert.equal(longResearch.requests.filter(r=>r.action==='analyze').length,1);assert.equal(longResearch.saves.size,0);
+    await lr.waitForFunction(()=>document.querySelector('input[name="query"]')?.value==='Example Camera X2');await lr.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await lr.waitForFunction(()=>document.getElementById('chatInput').value==='/research Example Camera X2');assert.equal(await lr.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');assert.equal(longResearch.requests.filter(r=>r.action==='analyze').length,1);assert.equal(longResearch.saves.size,0);
   });
   assert.deepEqual(longResearch.errors,[]);await lr.close();
+  const cancelledPreparation=await setup(),cc=cancelledPreparation.page;
+  await check('closing the action while its source is being saved cancels native execution and leaves a reusable canonical capture',async()=>{
+    await dragRegion(cc,'#product');await cc.getByRole('menuitem',{name:'Save as task',exact:true}).click();await cc.evaluate(()=>window.deferPrepareChat=true);
+    await cc.getByRole('button',{name:'Save task',exact:true}).click();await cc.waitForFunction(()=>window.prepareChatWaiting);
+    await cc.getByRole('button',{name:'Close',exact:true}).click();await cc.evaluate(()=>window.releasePrepareChat=true);await cc.waitForFunction(()=>window.prepareChatDelivered);
+    await cc.getByRole('button',{name:'Email actions',exact:true}).click();await cc.getByRole('button',{name:'Save task',exact:true}).waitFor();await cc.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent==='Save task')?.disabled);
+    assert.equal(cancelledPreparation.requests.filter(r=>r.action==='task').length,0);assert.equal(cancelledPreparation.records.size,1);
+    await cc.getByRole('button',{name:'Save task',exact:true}).click();await cc.getByText('Task saved.',{exact:true}).waitFor();assert.equal(cancelledPreparation.saves.size,1);assert.equal(cancelledPreparation.records.size,1);
+    assert.equal(cancelledPreparation.requests.filter(r=>r.action==='analyze').length,0);
+  });
+  assert.deepEqual(cancelledPreparation.errors,[]);await cc.close();
+  const latePreparation=await setup(),lprep=latePreparation.page;
+  await check('a late source preparation cannot stage its instruction in a different Chat',async()=>{
+    await dragRegion(lprep,'#product');await lprep.getByRole('menuitem',{name:'Ask Agent in Chat',exact:true}).click();await lprep.evaluate(()=>window.deferPrepareChat=true);
+    await lprep.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await lprep.waitForFunction(()=>window.prepareChatWaiting);
+    await lprep.evaluate(()=>{cfg.conversation_id=12;dispatchEvent(new Event('stonefellow:chat-context-changing'));window.releasePrepareChat=true;});await lprep.waitForFunction(()=>window.prepareChatDelivered);
+    assert.deepEqual(await lprep.evaluate(()=>stagedCaptures),[]);assert.equal(await lprep.getByLabel('Chat draft').inputValue(),'');assert.equal(await lprep.locator('.vp3-email-capture-dialog').count(),0);
+  });
+  assert.deepEqual(latePreparation.errors,[]);await lprep.close();
+  const enriched=await setup(),en=enriched.page;
+  await check('a later saved reading enriches the same manual capture and is reused after reopening',async()=>{
+    await dragRegion(en,'#product');await en.getByRole('menuitem',{name:'Save as task',exact:true}).click();await en.getByRole('button',{name:'Save task',exact:true}).click();await en.getByText('Task saved.',{exact:true}).waitFor();
+    const canonical=enriched.requests.find(r=>r.action==='task').capture_id;assert.ok(canonical);await en.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await en.waitForFunction(()=>document.querySelector('.vp3-email-capture-notice')?.textContent.startsWith('Analysis ready'));
+    const reading=enriched.requests.find(r=>r.action==='analyze').request_id;assert.notEqual(reading,canonical);await en.getByRole('button',{name:'Ask Agent in Chat',exact:true}).click();await en.getByRole('button',{name:'Prepare in Chat',exact:true}).click();await en.waitForFunction(()=>stagedCaptures.length===1);
+    const prepared=enriched.requests.filter(r=>r.action==='prepare_chat').at(-1),staged=await en.evaluate(()=>stagedCaptures[0]);assert.equal(prepared.capture_id,canonical);assert.equal(prepared.reading_id,reading);assert.equal(staged.card.capture_id,canonical);assert.equal(staged.card.extracted_text,analysis.extracted_text);
+    await enriched.reload();await en.getByRole('button',{name:'Saved annotations',exact:true}).click();await en.getByRole('button',{name:'Reopen annotation',exact:true}).click();await en.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();await en.getByRole('button',{name:'Add to calendar',exact:true}).click();
+    await en.waitForFunction(()=>document.querySelector('input[name="date"]')?.value==='2026-12-12');assert.equal(enriched.requests.filter(r=>r.action==='analyze').length,1);
+  });
+  assert.deepEqual(enriched.errors,[]);await en.close();
+  const externalRetry=await setup(),er=externalRetry.page;
+  await check('an Amazon activity retry reuses one opened search and its exact capture',async()=>{
+    await dragRegion(er,'#product');await er.getByRole('menuitem',{name:'Search Amazon',exact:true}).click();await er.evaluate(()=>window.loseHandoffBody=true);
+    await er.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Search Amazon',exact:true}).click();await er.getByRole('button',{name:'Retry activity save',exact:true}).waitFor();assert.equal(await er.evaluate(()=>popups.length),1);
+    const first=externalRetry.requests.filter(r=>r.action==='handoff').at(-1);await er.getByRole('button',{name:'Retry activity save',exact:true}).click();await er.getByText('Amazon search opened. The search is recorded with this email capture in Chat.',{exact:true}).waitFor();
+    assert.deepEqual(externalRetry.requests.filter(r=>r.action==='handoff').at(-1),first);assert.equal(await er.evaluate(()=>popups.length),1);assert.equal(externalRetry.records.size,1);assert.equal(externalRetry.saves.size,0);assert.equal(externalRetry.requests.filter(r=>r.action==='analyze').length,0);
+  });
+  assert.deepEqual(externalRetry.errors,[]);await er.close();
+  const blockedSearch=await setup(),bs=blockedSearch.page;
+  await check('a blocked Amazon tab is not recorded as an opened search',async()=>{
+    await dragRegion(bs,'#product');await bs.getByRole('menuitem',{name:'Search Amazon',exact:true}).click();await bs.evaluate(()=>window.blockSearchPopup=true);await bs.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Search Amazon',exact:true}).click();
+    await bs.getByText('Allow a new tab to open the Amazon search, then try again.',{exact:true}).waitFor();assert.equal(blockedSearch.requests.filter(r=>r.action==='handoff').length,0);assert.equal(blockedSearch.records.size,0);
+  });
+  assert.deepEqual(blockedSearch.errors,[]);await bs.close();
+  const navigatedSearch=await setup(),ns=navigatedSearch.page;
+  await check('an Amazon tab navigated by the owner during preparation is neither redirected nor closed',async()=>{
+    await dragRegion(ns,'#product');await ns.getByRole('menuitem',{name:'Search Amazon',exact:true}).click();await ns.evaluate(()=>window.deferPrepareChat=true);
+    await ns.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Search Amazon',exact:true}).click();await ns.waitForFunction(()=>window.prepareChatWaiting);
+    await ns.evaluate(()=>{searchWindows.at(-1).location.href='https://example.test/owner-chosen-page';window.releasePrepareChat=true;});await ns.getByText('The Amazon search tab changed or closed. Try again to open it. Retry keeps the same details.',{exact:true}).waitFor();
+    const state=await ns.evaluate(()=>({href:searchWindows.at(-1).location.href,closed:searchWindows.at(-1).closed}));assert.equal(state.href,'https://example.test/owner-chosen-page');assert.equal(state.closed,false);assert.equal(navigatedSearch.requests.filter(request=>request.action==='handoff').length,0);
+  });
+  assert.deepEqual(navigatedSearch.errors,[]);await ns.close();
   const contextual=await setup(),cp=contextual.page;
   await annotationAllowed(cp,false);
   const suggestionIds=()=>cp.locator('.vp3-email-capture-dialog [data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));

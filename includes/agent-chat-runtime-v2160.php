@@ -18,6 +18,7 @@ require_once __DIR__.'/agent-capability-awareness-v1.php';
 require_once __DIR__.'/agent-capability-chat-v1.php';
 require_once __DIR__.'/connected-sites-chat-v1.php';
 require_once __DIR__.'/agent-connection-email-chat-v1.php';
+require_once __DIR__.'/agent-gmail-capture-chat-v1.php';
 require_once __DIR__.'/agent-connection-youtube-chat-v1.php';
 require_once __DIR__.'/music-chat-v1.php';
 require_once __DIR__.'/music-history-chat-v1.php';
@@ -648,6 +649,7 @@ function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,
     $rows=agent_connection_gmail_inbox_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=agent_connection_email_followup_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_coordination_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
+    $rows=vp3_agent_gmail_capture_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     foreach($rows as &$row){
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true);
@@ -770,6 +772,7 @@ function vp3_agent_chat_auto_voice_image_send_v2160(PDO $pdo,array $user,?array 
 
 function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,array $principal,array $input,bool $brainAllowed,?callable $currentAuthority=null,bool $allowConnectedSites=false): array
 {
+    if(array_key_exists('gmail_capture_v1',$input))return vp3_agent_gmail_capture_send_v1($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,$currentAuthority,$allowConnectedSites);
     if($allowConnectedSites){
         $performanceReplay=vp3_music_performance_runtime_replay_v1($pdo,$user,$principal,$input,$currentAuthority);
         if($performanceReplay!==null)return $performanceReplay;
@@ -1045,7 +1048,8 @@ function vp3_agent_chat_send_inner_v2160(
     bool $brainAllowed,
     ?callable $currentAuthority=null,
     bool $allowConnectedSites=false,
-    ?array &$initiativeProgress=null
+    ?array &$initiativeProgress=null,
+    ?array $gmailCapture=null
 ): array {
 
 $userId=(int)($user['id']??0);
@@ -1099,6 +1103,7 @@ if(function_exists('vp3_live_session_note_action_v2370')){
     ]);}catch(Throwable $e){error_log('VP3 live-session Chat user action failed: '.$e->getMessage());}
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];
+unset($rawAgentContext['gmail_capture_v1'],$rawAgentContext['gmail_capture_id'],$rawAgentContext['gmail_capture_card_v1'],$rawAgentContext['gmail_capture_ref_v1']);
 unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 unset($rawAgentContext['working_context_ref'],$rawAgentContext['initiative_reply'],$rawAgentContext['initiative_followthrough'],$rawAgentContext['followthrough'],$rawAgentContext['advisory_context'],$rawAgentContext['verified_followthrough'],$rawAgentContext['initiative_reply_anchor_v1'],$rawAgentContext['initiative_reply_recovery'],$rawAgentContext['initiative_request'],$rawAgentContext['initiative_claim'],$rawAgentContext['initiative_voice_request'],$rawAgentContext['initiative_reply_unassociated_v1']);
@@ -1141,8 +1146,12 @@ $history=vp3_coordination_chat_history_v1($pdo,$user,$activeAgentId,$conversatio
 $history=vp3_music_performance_chat_history_v1($pdo,$user,$activeAgentId,$conversationId,$history);
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
+$history=vp3_agent_gmail_capture_model_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,$gmailCapture);
 if(!$ephemeralProtocol){
-    if($initiativeProgress!==null){
+    if($gmailCapture!==null){
+        if($currentAuthority)$currentAuthority();
+        $userMessageId=$gmailCapture['user_message_id'];
+    }elseif($initiativeProgress!==null){
         $userMessageId=vp3_agent_chat_followthrough_save_user_v2160($pdo,$user,$activeAgent,$principal,$conversationId,$query,$currentAuthority,$initiativeProgress['implicit_reply']??null);
     }else{
         $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,?,?,?,?)');
@@ -1273,7 +1282,7 @@ unset($persistedAgentContext['screen_observations']);
 unset($persistedAgentContext['transcript_selected_text']);
 $agentContext['chat_user_message_id']=$userMessageId;
 $agentContext['music_performance_context_v1']=vp3_music_performance_runtime_context_v1($user,$principal,$input,$musicPerformanceRequestedConversationId,$conversationId,$userMessageId);
-$archiveOrdinaryUser=$capabilityTool===null&&$brainAllowed&&$userMessageId>0;
+$archiveOrdinaryUser=$gmailCapture===null&&$capabilityTool===null&&$brainAllowed&&$userMessageId>0;
 if($capabilityTool===null&&!$ephemeralProtocol){$capabilityCandidate=vp3_capability_chat_v1($pdo,$user,$principal,$query,$agentContext,!empty($r6Packet['active'])?$r6Packet['state']['scope']:($input['knowledge_scope']??null),$history,null,$currentAuthority);if(!empty($capabilityCandidate['handled']))$capabilityTool=$capabilityCandidate;}
 if(is_array($capabilityTool['music_performance_snapshot_v1']??null)){
     $connectionAuthority();
@@ -1324,6 +1333,7 @@ if(!empty($toolResult['handled'])){
     $runtimePlan=vp3_agent_runtime_tool_plan_v420($userId,$activeAgentId,'chat');$answer=(string)$toolResult['answer'];$context=[];$execution=vp3_agent_runtime_finalize_v420($runtimePlan,chat_execution_v019_tool(),'vp3_tool');$capabilityRoute=['version'=>'v4.20','capability'=>'tools','planned_source'=>'vp3_tool','actual_source'=>'vp3_tool','supported'=>true,'ready'=>true,'fallback_used'=>false,'reason'=>'vp3_tool_handled'];
 }else{
     $runtimePlan=vp3_agent_runtime_plan_v420($pdo,$user,$activeAgentId,'chat',$serviceContext);
+    if($gmailCapture!==null&&$currentAuthority)$currentAuthority();
     if(!empty($runtimePlan['try_homeserver'])&&!empty($runtimePlan['home']['supported'])){
         $homeAttempted=true;
         $homeResult=homeserver_agent_v025_chat($user,$query,$conversationId,$history,$principal,$activeAgent,$agentContext,!empty($runtimePlan['homeserver_cloud_allowed']),knowledge_retrieval_v162_normalize_scope($input['knowledge_scope']??null)['mode']==='all'&&($r6Packet['state']['scope']['mode']??'all')!=='off',!empty($r6Packet['active'])&&$r6Packet['state']['scope']['mode']!=='off'?['conversation_id'=>$conversationId,'agent_id'=>$activeAgentId,'state_revision'=>$r6Packet['state']['revision'],'attachments'=>$r6Packet['attachments'],'query'=>$query,'fingerprint'=>$r6Packet['fingerprint']]:[]);
@@ -1345,9 +1355,11 @@ if(!empty($toolResult['handled'])){
         throw new RuntimeException(vp3_agent_runtime_block_message_v420($runtimePlan));
     }else{
         chat_ai_response_outcome([]);
-        $result=ai_v100_with_service_context($serviceContext,static function()use($query,$history,$user,$principal,$agentContext,$input,$conversationId,$r6Packet,$knowledgeContext):array{
+        $result=ai_v100_with_service_context($serviceContext,static function()use($query,$history,$user,$principal,$agentContext,$input,$conversationId,$r6Packet,$knowledgeContext,$gmailCapture,$currentAuthority):array{
+            if($gmailCapture!==null&&$currentAuthority)$currentAuthority();
             $result=knowledge_retrieval_v162_generate_answer($query,$history,$user,$principal,$agentContext,$input['knowledge_scope']??null,$conversationId,$r6Packet);
             if(!is_array($result)||!array_key_exists('answer',$result)||!isset($result['context'])||!is_array($result['context'])){
+                if($gmailCapture!==null&&$currentAuthority)$currentAuthority();
                 $result=chat_generate_answer_policy_v236($query,$history,$user,$principal,$agentContext,$conversationId);
                 $result['knowledge']=$knowledgeContext;
             }
@@ -1474,6 +1486,11 @@ if($youtubeSearchResults!==null){
 }
 if($knowledgeDraft){$r9Recheck();foreach($knowledgeDraft['drafts'] as $r9Draft)knowledge_r9_validate($pdo,$user,'cloud:'.$conversationId,$r6Namespace,$r9Draft);}
 $messageContext['chat_user_message_id']=$userMessageId;
+if($gmailCapture!==null){
+    if($currentAuthority)$currentAuthority();
+    $messageContext['gmail_capture_id']=$gmailCapture['request']['capture_id'];
+    $messageContext['skip_brain_archive']=true;
+}
 $contextJson=json_encode($messageContext,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
 $assistantMessageId=0;$verifiedEmailReceipt=null;
 if(!$ephemeralProtocol&&!empty($toolResult['email_outcome_chat_message_id'])){
@@ -1526,10 +1543,10 @@ if($assistantMessageId===0){
             try{agent_connection_youtube_results_save_v1($pdo,$userId,$conversationId,$assistantMessageId,$youtubeSearchResults);}
             catch(PDOException $error){error_log('VP3 YouTube result history could not be saved.');}
         }
-        if($brainAllowed&&$meetingPrep===null&&empty($toolResult['transcript_context'])&&!isset($toolResult['connected_site_context_v1'])&&empty($toolResult['email_private_read_v1'])&&!$musicChatTool&&!$publicResearchTool&&!$initiativeStatusRead)agent_brain_archive_and_parse($user,$conversationId,$assistantMessageId,'assistant',$answer,$inputMode);
+        if($gmailCapture===null&&$brainAllowed&&$meetingPrep===null&&empty($toolResult['transcript_context'])&&!isset($toolResult['connected_site_context_v1'])&&empty($toolResult['email_private_read_v1'])&&!$musicChatTool&&!$publicResearchTool&&!$initiativeStatusRead)agent_brain_archive_and_parse($user,$conversationId,$assistantMessageId,'assistant',$answer,$inputMode);
         $pdo->prepare('UPDATE chat_conversations SET updated_at=NOW() WHERE id=?')->execute([$conversationId]);
     }
-}elseif($verifiedEmailReceipt&&$brainAllowed&&function_exists('agent_brain_archive_message')){
+}elseif($gmailCapture===null&&$verifiedEmailReceipt&&$brainAllowed&&function_exists('agent_brain_archive_message')){
     // History and Brain index the same generic Chat receipt, without any draft/body.
     try{
         agent_brain_archive_message($user,$conversationId,$assistantMessageId,'assistant',

@@ -1,0 +1,35 @@
+.vp3-gmail-capture-card{box-sizing:border-box;border:1px solid #bed2ea;border-radius:12px;background:#fff;color:#172b46;padding:14px;width:100%;min-width:0;overflow-wrap:anywhere;text-align:left}
+.vp3-gmail-capture-heading,.vp3-gmail-capture-action-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.vp3-gmail-capture-heading>strong{font-size:.78rem;text-transform:uppercase;letter-spacing:.05em;color:#416186}
+.vp3-gmail-capture-card h4{margin:7px 0 4px;font-size:1rem;line-height:1.4}
+.vp3-gmail-capture-card p{margin:5px 0;white-space:pre-wrap;line-height:1.5}
+.vp3-gmail-capture-from,.vp3-gmail-capture-hint,.vp3-gmail-capture-action-heading>span{font-size:.8rem;color:#536783}
+.vp3-gmail-capture-excerpt{border-left:3px solid #5a86bd;padding:4px 0 4px 10px;margin:12px 0!important}
+.vp3-gmail-capture-selection{margin-top:10px}
+.vp3-gmail-capture-card summary{cursor:pointer;color:#1d568d;padding:5px 0;font-size:.86rem;font-weight:600}
+.vp3-gmail-capture-passage{margin:12px 0;font-size:.86rem}
+.vp3-gmail-capture-passage>strong{font-size:.78rem;color:#536783}
+.vp3-gmail-capture-controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.vp3-gmail-capture-card button,.vp3-gmail-capture-card a,.vp3-gmail-capture-reference button{appearance:none;border:1px solid #c8d5e6;border-radius:7px;background:#f6f9fd;color:#1d568d;padding:7px 10px;font:inherit;font-size:.8rem;line-height:1.4;cursor:pointer;text-decoration:none}
+.vp3-gmail-capture-card button:focus-visible,.vp3-gmail-capture-card a:focus-visible,.vp3-gmail-capture-reference button:focus-visible{outline:2px solid #2865a5;outline-offset:2px}
+.vp3-gmail-capture-card button:disabled{opacity:.6;cursor:wait}
+.vp3-gmail-capture-actions{list-style:none;padding:0;margin:13px 0 0;border-top:1px solid #e1e8f1}
+.vp3-gmail-capture-action{padding:11px 0;border-bottom:1px solid #e7edf5;font-size:.86rem}
+.vp3-gmail-capture-action:last-child{border-bottom:0;padding-bottom:0}
+.vp3-gmail-capture-action-heading>strong{font-size:.83rem}
+.vp3-gmail-capture-reference{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;min-width:0;font-size:.78rem;color:#536783;overflow-wrap:anywhere}
+.vp3-gmail-capture-host{margin:10px 0;min-width:0;width:100%}
+[data-gmail-capture-draft]{box-sizing:border-box;width:100%;min-width:0;margin-bottom:9px;pointer-events:auto}
+[data-gmail-capture-draft] .vp3-gmail-capture-card{padding:10px 12px}
+[data-gmail-capture-draft] .vp3-gmail-capture-card h4{font-size:.9rem}
+[data-gmail-capture-draft] .vp3-gmail-capture-excerpt{font-size:.82rem;margin:7px 0!important}
+.message:has(>.message-body>[data-gmail-capture-message-host]){max-width:100%}
+@media(max-width:600px){.vp3-gmail-capture-card{padding:11px}.vp3-gmail-capture-card button,.vp3-gmail-capture-card a,.vp3-gmail-capture-reference button{min-height:40px}.vp3-gmail-capture-heading{gap:7px}.vp3-gmail-capture-controls{gap:6px}}
+
+.vp3-gmail-capture-native-detail{margin:7px 0;padding:9px 11px;border:1px solid #d5e1ee;border-radius:8px;background:#f7faff;overflow-wrap:anywhere}
+.vp3-gmail-capture-selection-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 24px));max-height:85dvh;overflow:auto;padding:18px;border:1px solid #bed2ea;border-radius:12px;background:#fff;color:#172b46;text-align:left}
+.vp3-gmail-capture-selection-dialog::backdrop{background:#0f172a70}
+.vp3-gmail-capture-selection-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;padding:8px 0;background:#fff;border-bottom:1px solid #e1e8f1}
+.vp3-gmail-capture-selection-dialog h3{font-size:1rem;margin:0}.vp3-gmail-capture-selection-dialog p{white-space:pre-wrap;overflow-wrap:anywhere}
+[data-gmail-capture-draft] .vp3-gmail-capture-excerpt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+@media(max-width:600px){[data-gmail-capture-draft] .vp3-gmail-capture-card{padding:8px 10px}[data-gmail-capture-draft] .vp3-gmail-capture-from{display:none}[data-gmail-capture-draft] .vp3-gmail-capture-card h4{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.vp3-gmail-capture-selection-dialog{padding:12px}}
