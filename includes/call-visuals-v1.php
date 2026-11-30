@@ -108,6 +108,8 @@ function vp3_call_app_reconcile_v1(PDO $pdo,array $user,array $request): void
 function vp3_call_app_phone_allowed_v1(PDO $pdo,array $user,string $canvas,array $device,array $enrollment,int $now): bool
 {
     if(!vp3_call_visuals_ready_v1($pdo)){
+        // Legacy native Canvas readers predate the Coding queue and cannot contain call-created apps.
+        if(!schema_metadata_table_exists($pdo,'vp3_coding_canvas_versions_v1')||!schema_metadata_table_exists($pdo,'agent_workflow_runs'))return true;
         // A missing upgrade table cannot turn call-created code into ordinary phone content.
         $q=vp3_call_image_sql_v1($pdo,'SELECT r.goal FROM vp3_coding_canvas_versions_v1 v JOIN agent_workflow_runs r ON r.id=v.run_id WHERE v.canvas_id=? AND r.owner_user_id=? LIMIT 100',[$canvas,(int)$user['id']]);
         foreach($q->fetchAll(PDO::FETCH_COLUMN) as $json)if(isset(json_decode($json,true,16,JSON_THROW_ON_ERROR)['call_origin']))return false;
