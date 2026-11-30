@@ -207,9 +207,9 @@ if(cloud){
  });
  await test('Conversation history timeout releases restoration and rejects late history',async()=>{
   const b=browser(),timer=clock(b),waiting=deferred();let signal,commits=0;b.document.dispatchEvent=()=>true;
-  Object.assign(b.context,{chatRevision:0,restoringConversation:0,conversationId:1,contextReady:false,lastLoadedMessageId:0,historyAuthority:0,historyParticipant:0,
+  Object.assign(b.context,{chatRevision:0,restoringConversation:0,conversationHistoryRead:null,conversationId:1,contextReady:false,lastLoadedMessageId:0,historyAuthority:0,historyParticipant:0,
    leaveChat(){b.context.chatRevision++;},api:(_payload,ownedSignal)=>{signal=ownedSignal;return waiting.promise;},
-   rememberConversation(){commits++;},restoreDraft(){},thread:b.element('chatThread'),welcome:null,closeNav(){},setChatCanvasView(){}});
+   rememberConversation(){commits++;},restoreDraft(){},recoveryStatus(){},showChatTurnNotice(){},thread:b.element('chatThread'),welcome:null,closeNav(){},setChatCanvasView(){}});
   const ui=source('chat.js');
   const bindingFrom=ui.indexOf('  const cfg = window.STONEFELLOW_CHAT;'),bindingTo=ui.indexOf('  const thread =',bindingFrom);
   const stateFrom=ui.indexOf('  let initiativeReplyTarget ='),stateTo=ui.indexOf('  function saveParkedReplies()',stateFrom);
@@ -225,10 +225,13 @@ if(cloud){
   b.context.sessionStorage=b.context.localStorage;
   b.window.STONEFELLOW_CHAT={userId:1,agentId:0,endpoint:'/api/chat.php',csrf:'fixture',workingAttentionBinding:'fixture-session'};
   vm.runInNewContext(ui.slice(bindingFrom,bindingTo)+ui.slice(stateFrom,stateTo)
-   +['initiativeIdentityMatchesV1','validInitiativeReplyV1','recoveryDrafts','privateParkedReplies',
+   +['readChat','initiativeIdentityMatchesV1','validInitiativeReplyV1','recoveryDrafts','privateParkedReplies',
      'restoreInitiativeReplyV1','renderParkedInitiativeRepliesV1','loadConversation'].map(chatFunction).join('')
    +'\nwindow.loadHistoryForTest=loadConversation;',b.context);
   const turn=b.window.loadHistoryForTest(7).catch(error=>error);await timer.advance(10000);
+  assert.equal(signal.aborted,false,'A slow read must survive the former ten-second cutoff');
+  assert.equal(b.context.restoringConversation,1);
+  await timer.advance(20000);
   assert.match((await turn).message,/timed out/i);assert.equal(signal.aborted,true);assert.equal(b.context.restoringConversation,0);assert.equal(commits,0);
   waiting.resolve({messages:[]});await flush();assert.equal(b.context.conversationId,1);assert.equal(commits,0);
   b.context.api=async()=>({messages:[]});await b.window.loadHistoryForTest(8);

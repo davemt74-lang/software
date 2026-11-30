@@ -385,6 +385,8 @@ $invalid=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],static funct
     return $badPlan;
 });
 $assessmentError=$invalid['health']['assessment_error']??[];
+runtime_check(($invalid['health']['failure_detail']['assessment_error']??null)===($assessmentError['code']??null),
+    'the scoped failure receipt exposes the same closed assessment rejection code for specialist diagnostics');
 $failure=$invalid['health']['failure_detail']??[];
 runtime_check(!$invalid['ok']&&$invalid['reason']==='assessment_unverified'&&$invalid['health']['state']==='failed'
     &&$invalid['health']['reason']==='assessment_unverified'&&$invalid['health']['retry_due_at']===''

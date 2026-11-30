@@ -170,6 +170,11 @@ function vp3_call_image_queue_review_v1(PDO $pdo,array $user,array $g,array $pla
             vp3_call_image_sql_v1($pdo,'INSERT INTO vp3_call_image_requests_v1(request_key,call_id,owner_user_id,agent_id,conversation_id,grant_id,source_seq,generation_id,prompt_hash,notice_seq,created_epoch,reference_json,parent_generation_id,review_revision,input_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 [$key,(int)$g['call_id'],(int)$user['id'],(int)$g['agent_id'],(int)$g['conversation_id'],$g['grant_id'],$seq,$id,hash('sha256',$plan['prompt']),-($count+1),time(),
                     $base?json_encode($base['reference'],JSON_THROW_ON_ERROR):null,$base['parent']??null,(int)$state['revision'],$hash]);
+            if(isset($plan['visual_proposal_id'])){
+                $proposal=vp3_call_image_sql_v1($pdo,'SELECT * FROM vp3_call_visual_proposals_v1 WHERE proposal_id=? AND call_id=?',[$plan['visual_proposal_id'],$g['call_id']])->fetch(PDO::FETCH_ASSOC);
+                if(!$proposal||$proposal['state']!=='pending'||!(int)$g['visual_suggestions']||$proposal['grant_id']!==$g['grant_id']||(int)$proposal['expires_epoch']<=time()||$proposal['prompt']!==$plan['prompt'])throw new RuntimeException('The exact suggested image changed.',409);
+                vp3_call_image_sql_v1($pdo,"UPDATE vp3_call_visual_proposals_v1 SET state='accepted',generation_id=? WHERE call_id=? AND state='pending'",[$id,$g['call_id']]);
+            }
             unset($plan['operation']);
             return [...$plan,'model'=>$model,'mode'=>'call_image',...($base?['reference'=>$base['reference']]:[]),
                 'call_image'=>['request_key'=>$key,'grant_id'=>$g['grant_id'],'caller_reference'=>$base['caller_reference']??false,'phone_review'=>!empty($plan['phone_review'])]];

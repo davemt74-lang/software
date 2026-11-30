@@ -199,4 +199,9 @@ await test('the final AI check can wait for its pending image announcement',asyn
  await f.c.start('addressed',{max_decisions:1,max_responses:2});f.c.observe(f.receipts(1,'Agent, create an image of a cactus'));await f.advance(1000);
  assert.equal(f.c.snapshot.checks_remaining,0);assert.equal(f.c.snapshot.phase,'listening');await f.advance(10000);assert.equal(f.plays.length,1);
 });
+await test('the app preview delivery uses the protected notice path and remains interruptible',async()=>{
+ let sent=false;const f=fixture({imageNotices:true,request:action=>{if(action==='image_notice'){if(sent)return {call_id:'a'.repeat(32),state:'wait'};sent=true;return {...imageNotice(),based_on_seq:-100,text:'I sent the private app draft preview to the approved phone Inbox. It is untested and has not been published.'};}}});
+ await f.c.start();await f.advance(2000);assert.equal(f.plays.length,1);assert.equal(f.calls.find(c=>c.action==='voice_prepare').fields.source_seq,-100);
+ f.c.activity();await f.flush();assert.equal(f.c.snapshot.phase,'listening');assert.ok(f.stops.length>0);f.c.stop();
+});
 console.log('PHONE_OPERATOR_SESSION_CONTROLS_JS=PASS ('+count+' total cases)');

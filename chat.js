@@ -321,10 +321,10 @@
     }
     host.hidden = !message; host.textContent = message;
   }
-  function showChatTurnNotice(message = '') {
+  function showChatTurnNotice(message = '', {preserveRecovery = false} = {}) {
     thread.querySelector('[data-chat-turn-notice]')?.remove();
     if (!message) return;
-    recoveryStatus();
+    if (!preserveRecovery) recoveryStatus();
     if (welcome) welcome.hidden = true;
     // Give local feedback the Chat layout without exposing it as an Agent result.
     const element = messageElement('chat-turn-notice', '');
@@ -351,6 +351,8 @@
       clearConnectedSitePlayback();
     }
     chatRevision++;
+    conversationHistoryRead?.abort();
+    conversationHistoryRead = null;
     conversationMessageSync?.controller.abort();
     cancelYoutubeLocalTurn();
     cancelEmailInstructionTurnV1();
@@ -392,7 +394,9 @@
   }
   // The displayed conversation owns edits until a history load commits its new
   // selection. Persist them even while loading; Send remains gated separately.
-  input.addEventListener('input', event => { composerDraftRevision++; if (!busy && !initialRestorePending) {
+  input.addEventListener('input', event => { composerDraftRevision++;
+    if (!busy && initialRestorePending && event.isTrusted) keepDraft(input.value,0,null);
+    if (!busy && !initialRestorePending) {
     const draft=event.isTrusted ? input.value : composerDraftValue();
     if(event.isTrusted)composerDraftOrigin=draft.trim()?{kind:'typed_draft',text:draft}:null;
     else if(composerDraftOrigin?.text!==draft)composerDraftOrigin=null;
@@ -442,6 +446,7 @@
   let pendingConversationSync = 0;
   let conversationMessageSync = null;
   let historyListRequest = null;
+  let conversationHistoryRead = null;
   let canvasMessageStatus = null;
   let canvasActivityStatus = null;
   let canvasFallback = null;
@@ -4701,15 +4706,22 @@
     window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id)});
     restoringConversation++;
     const controller = new AbortController();
-    let restoreTimer = 0;
+    conversationHistoryRead = controller;
+    let restoreTimer = 0, slowRestoreTimer = 0;
     try {
+    slowRestoreTimer = window.setTimeout(() => {
+      if (revision === chatRevision && historyIsCurrent()) {
+        recoveryStatus('Still opening this conversation. Your draft is kept.');
+        window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id),durationMs:Math.round(performance.now()-loadStarted)});
+      }
+    }, 10000);
     const deadline = new Promise((_, reject) => {
       restoreTimer = window.setTimeout(() => {
         reject(new Error('Conversation loading timed out. Your draft is kept.'));
         controller.abort();
-      }, 10000);
+      }, 30000);
     });
-    const load = messageId => api({
+    const load = messageId => readChat({
       action:'load',
       conversation_id:Number(id),
       ...(messageId ? {source_message_id:messageId} : {})
@@ -4738,7 +4750,9 @@
     const data = await Promise.race([withParkedSources, deadline]);
 
     if(revision!==chatRevision || !historyIsCurrent())return false;
-    const disconnectedDraft=preserveDraft?input.value:'';
+    recoveryStatus(); showChatTurnNotice();
+    const disconnectedDraft=preserveDraft||initialRestore?input.value:'';
+    if(disconnectedDraft.trim())keepDraft(disconnectedDraft,0,null);
     conversationId = Number(id); contextReady=true; rememberConversation(); restoreDraft();
     if(disconnectedDraft.trim()){
       if(!input.value){input.value=disconnectedDraft;composerDraftOrigin=null;autoSize();keepDraft(input.value,conversationId,null);}
@@ -4834,7 +4848,8 @@
       }
       throw error;
     } finally {
-      window.clearTimeout(restoreTimer);restoringConversation--;
+      window.clearTimeout(restoreTimer);window.clearTimeout(slowRestoreTimer);restoringConversation--;
+      if(conversationHistoryRead===controller)conversationHistoryRead=null;
       if(revision===chatRevision&&!restoringConversation){restoreInitiativeReplyV1();renderParkedInitiativeRepliesV1();}
       window.dispatchEvent(new Event('vp3:chat-context-ready'));
     }

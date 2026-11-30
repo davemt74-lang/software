@@ -44,6 +44,7 @@ if ($csrf === '' || !hash_equals(csrf_token(), $csrf)) {
 
 $action = (string)($input['action'] ?? 'send');
 $userId = (int)$user['id'];
+if (in_array($action, ['list','load','messages_after'], true) && session_status() === PHP_SESSION_ACTIVE) session_write_close();
 
 function chat_conversation_owned(PDO $pdo, int $conversationId, int $userId): ?array
 {
@@ -163,7 +164,6 @@ try {
             echo json_encode(['ok'=>false,'code'=>'conversation_not_found','error'=>'Conversation not found.']);
             exit;
         }
-        initiative_product_launch_chat_v1($pdo,$userId,(int)($conversation['user_agent_id']??0),$conversationId);
         $stmt = $pdo->prepare('SELECT id,role,message,context_json,created_at FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 300');
         $stmt->execute([$conversationId]);
         $agentId=(int)($conversation['user_agent_id']??0);

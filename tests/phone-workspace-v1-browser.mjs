@@ -9,6 +9,7 @@ const root=process.cwd(),source=await fs.readFile(path.join(root,'phone-workspac
 const captureSource=await fs.readFile(path.join(root,'phone-operator-capture-v1.js'),'utf8');
 const mixerSource=await fs.readFile(path.join(root,'phone-operator-voice-mixer-v1.js'),'utf8');
 const participationSource=await fs.readFile(path.join(root,'phone-operator-participation-v1.js'),'utf8');
+const continuitySource=await fs.readFile(path.join(root,'phone-call-continuity-v1.js'),'utf8');
 const shellStyles=new Map(await Promise.all(['chat.css','chat-header-ui.css','stonefellow-ui.css'].map(async file=>['/'+file,await fs.readFile(path.join(root,file),'utf8')])));
 const fixtureHead='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>*,*::before,*::after{box-sizing:border-box}body{margin:0}</style><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/chat-header-ui.css"><link rel="stylesheet" href="/phone-workspace-v1.css">';
 const headerShell=button=>'<header class="chat-topbar member-header"><div class="chat-topbar-title"><strong>Agent Chat</strong></div><div class="chat-topbar-actions member-header-actions"><div class="chat-top-menu">'+button+'</div></div></header>';
@@ -44,6 +45,7 @@ let state=fixture(),authorized=true,apiCalls=[],apiMethods=[],stateFailure=null,
 const wav=Buffer.alloc(44+16000*2*4);wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://fixture');
+ if(url.pathname==='/phone-call-continuity-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(continuitySource);}
  if(url.pathname==='/phone-operator-voice-mixer-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(mixerSource);}
  if(url.pathname==='/phone-operator-participation-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(participationSource);}
  if(url.pathname==='/phone-operator-capture-v1.js'){res.setHeader('Content-Type','text/javascript');return res.end(captureSource);}
@@ -58,7 +60,7 @@ const server=http.createServer((req,res)=>{
    const input=JSON.parse(body);res.setHeader('Content-Type','application/json');
    assert.equal(req.method,'POST');assert.equal(input.csrf_token,'fixture-csrf');assert.equal(input.call_id,outgoingId);
    assert.equal(input.agent_id,2);assert.equal(input.conversation_id,10);
-   captionCalls.push({action:input.action,seq:input.seq,consent_attested:input.consent_attested,capture_mode:input.capture_mode,suggestions_attested:input.suggestions_attested,bytes:input.pcm?Buffer.from(input.pcm,'base64').length:0,localBytes:input.local_pcm?Buffer.from(input.local_pcm,'base64').length:0,receiptCount:input.receipts?.length||0,voice_consent_attested:input.voice_consent_attested,source_seq:input.source_seq,session_seconds:input.session_seconds,max_decisions:input.max_decisions,max_responses:input.max_responses,enabled:input.enabled,send_to_phone:input.send_to_phone});
+   captionCalls.push({action:input.action,agent_id:input.agent_id,conversation_id:input.conversation_id,seq:input.seq,consent_attested:input.consent_attested,capture_mode:input.capture_mode,suggestions_attested:input.suggestions_attested,bytes:input.pcm?Buffer.from(input.pcm,'base64').length:0,localBytes:input.local_pcm?Buffer.from(input.local_pcm,'base64').length:0,receiptCount:input.receipts?.length||0,voice_consent_attested:input.voice_consent_attested,source_seq:input.source_seq,session_seconds:input.session_seconds,max_decisions:input.max_decisions,max_responses:input.max_responses,enabled:input.enabled,send_to_phone:input.send_to_phone});
    const token='f'.repeat(64);let result={};
    if(input.action==='start'){
     if(captionStartGate){captionStartGate.seen=true;await captionStartGate.promise;}
@@ -99,9 +101,9 @@ const server=http.createServer((req,res)=>{
    else if(input.action==='image_notice'){result={call_id:outgoingId,state:'wait'};}
    else if(['images_status','images_save'].includes(input.action)){
     assert.equal(input.token,token);assert.equal(input.participation_token,'1'.repeat(64));
-    state.operator_live.fixtureImages??={revision:0,enabled:false,send_to_phone:false,phone_available:true};
+    state.operator_live.fixtureImages??={revision:0,enabled:false,send_to_phone:false,phone_available:true,visuals_available:true,visual_suggestions:false,apps_enabled:false,app_phone_enabled:false};
     const images=state.operator_live.fixtureImages;
-    if(input.action==='images_save'){assert.equal(input.expected_revision,images.revision);assert.equal(typeof input.enabled,'boolean');assert.equal(typeof input.send_to_phone,'boolean');images.revision++;images.enabled=input.enabled;images.send_to_phone=input.send_to_phone;}
+    if(input.action==='images_save'){assert.equal(input.expected_revision,images.revision);assert.equal(typeof input.enabled,'boolean');assert.equal(typeof input.send_to_phone,'boolean');images.revision++;images.enabled=input.enabled;images.send_to_phone=input.send_to_phone;for(const key of ['visual_suggestions','apps_enabled','app_phone_enabled']){assert.equal(typeof input[key],'boolean');images[key]=input[key];}}
     result={call_id:outgoingId,...images};
    }
    else if(input.action==='participation_decide'){
@@ -250,7 +252,8 @@ const server=http.createServer((req,res)=>{
   });return;
  }
  const cid=url.searchParams.get('new')==='1'?0:10;
- res.setHeader('Content-Type','text/html');res.end(`${fixtureHead}${headerShell('<button class="chat-icon-button vp3-phone-header-button" data-phone-workspace-toggle aria-label="Phone"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a13 13 0 0 1-7-7l2-2-2-5Z"/></svg></button>')}<div id="chatThread" class="chat-thread"></div><script>window.VP3_PHONE_WORKSPACE_V1=${JSON.stringify({endpoint:'/api/phone-workspace-v1.php',operator_live_endpoint:'/api/phone-operator-live-v1.php',operator_capture_url:'/phone-operator-capture-v1.js',greeting_endpoint:'/api/phone-voicemail-greeting-v1.php',greeting_capture_url:'/phone-voicemail-capture-v1.js',urlbase:'/',csrf:'fixture-csrf',owner_id:1,agent_id:2,conversation_id:cid,sdk_url:'/assets/twilio-voice-2.18.5.min.js',sdk_integrity:integrity})};window.currentConversation=${cid};window.STONEFELLOW_CHAT_CONTINUITY={conversationId:()=>window.currentConversation,isReady:()=>true,isRestoring:()=>false,isBusy:()=>false,ensureConversation:async()=>{window.currentConversation=12;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:12,agent_id:2,ready:true});return 12;}};</script><script src="/phone-operator-voice-mixer-v1.js"></script><script src="/phone-operator-participation-v1.js"></script><script src="/phone-workspace-v1.js"></script>`);
+ const inlineOptions=url.searchParams.has('inline')?{continuity_role:'inline',continuity_url:'/phone-call-window-v1.php?owner=1',attention_binding:'f'.repeat(64)}:{};
+ res.setHeader('Content-Type','text/html');res.end(`${fixtureHead}${headerShell('<button class="chat-icon-button vp3-phone-header-button" data-phone-workspace-toggle aria-label="Phone"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a13 13 0 0 1-7-7l2-2-2-5Z"/></svg></button>')}<div id="chatThread" class="chat-thread"></div><script>window.VP3_PHONE_WORKSPACE_V1=${JSON.stringify({...inlineOptions,endpoint:'/api/phone-workspace-v1.php',operator_live_endpoint:'/api/phone-operator-live-v1.php',operator_capture_url:'/phone-operator-capture-v1.js',greeting_endpoint:'/api/phone-voicemail-greeting-v1.php',greeting_capture_url:'/phone-voicemail-capture-v1.js',urlbase:'/',csrf:'fixture-csrf',owner_id:1,agent_id:2,conversation_id:cid,sdk_url:'/assets/twilio-voice-2.18.5.min.js',sdk_integrity:integrity})};window.currentConversation=${cid};window.STONEFELLOW_CHAT_CONTINUITY={conversationId:()=>window.currentConversation,isReady:()=>true,isRestoring:()=>false,isBusy:()=>false,ensureConversation:async()=>{window.currentConversation=12;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:12,agent_id:2,ready:true});return 12;}};</script><script src="/phone-operator-voice-mixer-v1.js"></script><script src="/phone-operator-participation-v1.js"></script>${inlineOptions.continuity_role?'<script src="/phone-call-continuity-v1.js"></script>':''}<script src="/phone-workspace-v1.js"></script>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
@@ -697,6 +700,12 @@ try{
    await editor.getByRole('button',{name:'Save contact',exact:true}).click();await page.getByRole('button',{name:'+ Scheduled call',exact:true}).waitFor();
    assert.equal(apiCalls.filter(call=>call.action==='save_phone_contact').length,1);assert.equal(apiCalls.find(call=>call.action==='save_phone_contact').relationship,'Friend');
    await page.getByRole('button',{name:'+ Scheduled call',exact:true}).click();const schedule=page.getByRole('form',{name:'Scheduled call',exact:true});
+   await page.clock.setFixedTime(new Date('2026-11-30T17:00:37Z'));
+   await schedule.getByLabel('Time zone',{exact:true}).fill('America/Phoenix');await schedule.getByRole('button',{name:'In one minute',exact:true}).click();
+   assert.equal(await schedule.getByLabel('First call date',{exact:true}).inputValue(),'2026-11-30');assert.equal(await schedule.getByLabel('Call time',{exact:true}).inputValue(),'10:02','Minute precision rounds up rather than accepting less than sixty seconds');
+   await schedule.getByLabel('Time zone',{exact:true}).fill('Pacific/Kiritimati');await schedule.getByRole('button',{name:'In one minute',exact:true}).click();
+   assert.equal(await schedule.getByLabel('First call date',{exact:true}).inputValue(),'2026-12-01');assert.equal(await schedule.getByLabel('Call time',{exact:true}).inputValue(),'07:02','The selected timezone controls the local calendar day');
+   assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false,'The time preset cannot schedule or dial by itself');
    await schedule.getByLabel('First call date',{exact:true}).fill('2026-12-03');await schedule.getByLabel('Call time',{exact:true}).fill('17:15');await schedule.getByLabel('Time zone',{exact:true}).fill('UTC');
    await schedule.getByLabel('Repeat',{exact:true}).selectOption('daily');await schedule.getByLabel('Call notes and objectives',{exact:true}).fill('Review progress\nAgree the next step.');
    await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await schedule.getByLabel('Repeat',{exact:true}).inputValue(),'daily');
@@ -852,7 +861,7 @@ try{
   await page.evaluate(()=>{const d=phoneFixture.voiceFixture;try{d.a.stop();d.b.stop();}catch(_){}for(const track of d.remote.getTracks())track.stop();});
  });
  for(const speaker of ['caller','owner'])await check(speaker+' interrupts an automatically approved conversation without another microphone or playback click',async()=>{
-  await fresh('',{viewport:speaker==='owner'?{width:320,height:740}:{width:1360,height:900}});captionCalls=[];
+  await fresh('?inline=1',{viewport:speaker==='owner'?{width:320,height:740}:{width:1360,height:900}});captionCalls=[];
   state.operator_live={available:true,assist_available:true,voice_available:true,participation_available:true,controls_available:true,eligible:false,call_id:'',state:'off',reason:''};
   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   await page.getByRole('button',{name:'Prepare Agent voice for browser calls',exact:true}).click();
@@ -904,11 +913,27 @@ try{
   await caption.getByText('Agent paused for you and is listening.',{exact:true}).waitFor();
   await page.evaluate(()=>phoneFixture.voiceFixture.interruptionTone.stop());
   await caption.getByRole('button',{name:'Images during this call',exact:true}).click();
+  assert.equal(await caption.getByLabel('Offer one relevant visual idea during this call',{exact:true}).isChecked(),false);
+  assert.equal(await caption.getByLabel('Allow one private app draft during this call',{exact:true}).isChecked(),false);
   await caption.getByLabel('Allow image requests for this call',{exact:true}).check();
   await caption.getByLabel('Send completed images to the caller’s phone Inbox',{exact:true}).check();
+  await caption.getByLabel('Offer one relevant visual idea during this call',{exact:true}).check();
+  await caption.getByLabel('Allow one private app draft during this call',{exact:true}).check();
+  await caption.getByLabel('Send the app draft preview to the caller’s approved phone',{exact:true}).check();
   await caption.getByRole('button',{name:'Save call image settings',exact:true}).click();
   await caption.getByText('Saved. Say: Agent, create an image of…',{exact:true}).waitFor();
-  const imageSave=captionCalls.filter(c=>c.action==='images_save').at(-1);assert.equal(imageSave.enabled,true);assert.equal(imageSave.send_to_phone,true);
+  const imageSave=captionCalls.filter(c=>c.action==='images_save').at(-1);assert.equal(imageSave.enabled,true);assert.equal(imageSave.send_to_phone,true);assert.equal(imageSave.visual_suggestions,true);assert.equal(imageSave.apps_enabled,true);assert.equal(imageSave.app_phone_enabled,true);
+  assert.equal(await page.evaluate(()=>VP3PhoneContinuityV1.isOwner()),true,'PR1000 call-image grants work with the actual inline calling coordinator');
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.contextChanged({conversation_id:77,agent_id:2,ready:true}));
+  assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.continuitySnapshot().scope.conversation_id),10,'An active image-capable call retains its original Chat');
+  await caption.getByRole('button',{name:'Close image settings',exact:true}).click();await caption.getByRole('button',{name:'Images during this call',exact:true}).click();
+  assert.equal(captionCalls.filter(c=>c.action==='images_status').at(-1).conversation_id,10,'Image settings continue to address the original call rather than the newly selected Chat');
+  await caption.getByText('Checking image permissions…',{exact:true}).waitFor({state:'hidden'});
+  const stopsBeforeClose=captionCalls.filter(c=>c.action==='participation_stop'||c.action==='stop').length;
+  await drawer.getByRole('button',{name:'Close phone workspace',exact:true}).click();
+  await page.locator('.vp3-phone-callbar').getByRole('button',{name:'Open Phone',exact:true}).click();
+  assert.equal(captionCalls.filter(c=>c.action==='participation_stop'||c.action==='stop').length,stopsBeforeClose,'Closing Phone preserves the consented Agent session and call-image grant');
+  assert.equal(await caption.getByLabel('Allow image requests for this call',{exact:true}).isChecked(),true);
   assert.equal(captionCalls.filter(c=>c.action==='voice_prepare').length,1,'Image settings cannot create another speech reservation');
 
   assert.equal(await page.evaluate(()=>phoneFixture.calls.at(-1).status()),'open');
@@ -935,7 +960,9 @@ try{
   const paid=captionCalls.filter(row=>row.action==='voice_prepare').length;await page.waitForTimeout(300);
   assert.equal(captionCalls.filter(row=>row.action==='voice_prepare').length,paid);
   assert.equal(await page.evaluate(()=>phoneFixture.calls.at(-1).status()),'open');
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.contextChanged({conversation_id:10,agent_id:2,ready:true}));
   await drawer.getByRole('button',{name:'Hang up',exact:true}).click();
+  assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.continuitySnapshot().scope.conversation_id),10,'Returning to the original Chat clears the obsolete deferred context after hangup');
   await page.evaluate(()=>{for(const track of phoneFixture.voiceFixture.remote.getTracks())track.stop();});
  });
  if(actualState)await check('the unmodified PHP projection renders both voicemail namespaces and saved processing policy',async()=>{

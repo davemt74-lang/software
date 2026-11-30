@@ -5,11 +5,12 @@
   const owner=Number(cfg.userId),agent=Number(cfg.agentId||0),binding=String(cfg.workingAttentionBinding||'');
   if(!Number.isSafeInteger(owner)||owner<1||!binding)return;
   const endpoints=new Set(['chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
-    'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php']);
+    'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
+    'phone-workspace-v1.php','gmail-inbox-initial-v1.php']);
   const actions=new Set(['load','list','activity','messages_after','new','send','state','history','attention','recent_history',
-    'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics']);
-  const requests=[],assets=[];let history=null,sequence=0,disposed=false,participant=0;
-  const clear=()=>{requests.length=0;assets.length=0;history=null;};
+    'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent']);
+  const requests=[],assets=[];let history=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0;
+  const clear=()=>{requests.length=0;assets.length=0;history=null;phoneWorkspace=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -20,8 +21,9 @@
     }catch{return '';}
   }
   const duration=start=>Math.max(0,Math.round(performance.now()-start));
+  const copyRequest=row=>({...row,...(row.diagnostic?{diagnostic:{...row.diagnostic}}:{})});
   function finish(row,start,status,reason){
-    if(!current()||!requests.includes(row))return;
+    if(!current()||!requests.includes(row)&&row!==phoneWorkspace)return;
     row.status=Number.isInteger(status)&&status>=100&&status<=599?status:null;
     row.reason=reason;row.durationMs=duration(start);row.finishedAt=new Date().toISOString();changed();
   }
@@ -38,8 +40,21 @@
     const start=performance.now(),signal=init?.signal||input?.signal;
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
+    if(name==='phone-workspace-v1.php'&&action==='state')phoneWorkspace=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
+      if(row===phoneWorkspace&&current()&&!response.ok){
+        const pick=(header,values)=>{const value=response.headers?.get(header);return values.includes(value)?value:'';};
+        const component=pick('X-VP3-Phone-Component',['request','access','connections','contacts','call_history','caller_history','active_call',
+          'voicemail','recording_settings','voicemail_settings','live_assistance','call_companion','calling_configuration','state']);
+        const failure=pick('X-VP3-Phone-Failure',['unexpected_error','missing_column','missing_table','storage_busy','storage_connection',
+          'storage_permission','storage_collation','storage_query','runtime_error']);
+        const source=pick('X-VP3-Phone-Source',['phone-workspace-v1.php','phone-browser-v1.php','phone-cloud-v100.php',
+          'phone-recording-pipeline-v1.php','phone-voicemail-v1.php','phone-call-companion-v1.php','agent-operator-live-v1.php',
+          'phone-managed-control-v1.php','ai-settings.php','db.php']);
+        const line=Number(response.headers?.get('X-VP3-Phone-Line'));
+        if(component&&failure)row.diagnostic={component,failure,source,line:source&&Number.isSafeInteger(line)&&line>0&&line<100000?line:0};
+      }
       finish(row,start,response.status,response.ok?'complete':'http_error');return response;
     },error=>{finish(row,start,null,signal?.aborted?'aborted':'network_or_blocked');throw error;});}
     catch(error){finish(row,start,null,signal?.aborted?'aborted':'network_or_blocked');throw error;}
@@ -69,7 +84,8 @@
     const phone=shell?.ownerId===owner?shell.activityStatus?.()||null:null;
     return {build:'chat-connection-diagnostics-v1',state:!runtime?'runtime_missing':restoring?'loading':ready?'ready':'unavailable',
       online:navigator.onLine!==false,ready,restoring,conversationId:ready?Number(runtime.conversationId?.()||0):0,
-      history:history?{...history}:null,phone,requests:requests.slice(-25).map(row=>({...row})),assets:assets.map(row=>({...row}))};
+      history:history?{...history}:null,phone,phoneWorkspace:phoneWorkspace?copyRequest(phoneWorkspace):null,
+      requests:requests.slice(-25).map(copyRequest),assets:assets.map(row=>({...row}))};
   }
   window.addEventListener('stonefellow:chat-context-changing',()=>{
     if(history?.state==='loading'){history={...history,state:'cancelled',reason:'aborted',at:new Date().toISOString()};changed();}

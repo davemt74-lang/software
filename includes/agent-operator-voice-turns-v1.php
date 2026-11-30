@@ -146,7 +146,7 @@ function vp3_operator_voice_claim_v1(PDO $pdo,array $scope,string $public,string
         if(!$row||$row['state']!=='ready'||(int)$row['expires_epoch']<=$now||!hash_equals($row['token_hash'],hash('sha256',$turn))
             ||($seq>0&&(int)$assist['last_suggestion_seq']!==$seq))
             vp3_phone_workspace_error_v1('operator_voice_changed',409,'The approved voice turn cannot be played.');
-        if($seq<0){$notice=vp3_call_image_sql_v1($pdo,'SELECT notice FROM vp3_call_image_requests_v1 WHERE call_id=? AND notice_seq=?',[$id,$seq])->fetchColumn();vp3_call_image_notice_check_v1($pdo,$fresh['user'],$id,$seq,(string)$notice,$now,true);}
+        if($seq<0){$notice=$seq===-100?vp3_call_image_sql_v1($pdo,'SELECT notice FROM vp3_call_app_requests_v1 WHERE call_id=?',[$id])->fetchColumn():vp3_call_image_sql_v1($pdo,'SELECT notice FROM vp3_call_image_requests_v1 WHERE call_id=? AND notice_seq=?',[$id,$seq])->fetchColumn();vp3_call_image_notice_check_v1($pdo,$fresh['user'],$id,$seq,(string)$notice,$now,true);}
         $samples=(int)$row['samples'];$end=$now+(int)ceil($samples/16000)+3;
         if($samples<1600||$samples>VP3_OPERATOR_VOICE_MAX_SAMPLES_V1||$end>(int)$session['expires_epoch'])
             vp3_phone_workspace_error_v1('operator_voice_changed',409,'The voice turn would exceed the call authorization.');

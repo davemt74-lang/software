@@ -129,6 +129,16 @@ await test('an unavailable recording schema leaves connections, contacts and cal
  const retry=voicemail.querySelector('button');assert.equal(retry.textContent,'Retry');assert.equal(retry.disabled,false);
  b.state.recording_readiness={ready:true};retry.click();await flush();assert.match(voicemail.textContent,/No saved voicemail/);assert.ok(b.field('record-call'));assert.ok(b.findButton('Save after-call settings'));assert.ok(b.calls.every(call=>call.action==='state'));b.window.VP3PhoneWorkspaceV1.dispose();
 });
+await test('a legacy CRM cannot hide saved lines and voicemail or imply that Contacts is empty',async()=>{
+ const b=setup();b.state.contacts_readiness={ready:false};b.state.contacts=[];
+ await flush();b.toggle.click();await flush();assert.equal(b.field('number').value,'1');
+ b.findButton('Contacts').click();const contacts=b.document.getElementById('vp3PhoneSection-contacts');
+ assert.match(contacts.textContent,/Cloud database upgrade/);assert.doesNotMatch(contacts.textContent,/No contacts/);
+ b.findButton('Voicemail').click();assert.match(b.document.getElementById('vp3PhoneSection-voicemail').textContent,/Synthetic transcript/);
+ b.state.contacts_readiness={ready:true};b.state.contacts=[{id:7,name:'Restored caller',phone_e164:'+16025550888'}];
+ contacts.querySelector('button').click();await flush();b.findButton('Contacts').click();assert.match(contacts.textContent,/Restored caller/);
+ assert.ok(b.calls.every(call=>call.action==='state'));b.window.VP3PhoneWorkspaceV1.dispose();
+});
 await test('authentication and assignment errors still erase private phone content rather than offering a retry',async()=>{
  for(const status of [401,403]){
   const b=setup();await flush();b.toggle.click();await flush();b.setAuthorized(false,status);await b.window.VP3PhoneWorkspaceV1.refresh();await flush();

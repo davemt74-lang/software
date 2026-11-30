@@ -162,7 +162,7 @@ function vp3_coding_canvas_clear_abandoned_v1(PDO $pdo, array $user): void
 function vp3_coding_canvas_queue_v1(
     PDO $pdo, array $user, int $agentId, int $conversationId, string $requestId, string $prompt,
     ?string $canvasId = null, ?int $revision = null, ?string $diagnostic = null, ?array $initiativeOrigin = null,
-    ?array $commands = null, ?int $retryOf = null, ?array $editContext = null
+    ?array $commands = null, ?int $retryOf = null, ?array $editContext = null, ?array $callOrigin = null
 ): array {
     $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,'coding');
     if (!agent_job_engine_schema_ready_v1900($pdo) || !agent_job_control_ready_v1900($pdo)
@@ -178,6 +178,7 @@ function vp3_coding_canvas_queue_v1(
     $dedupe = hash('sha256', 'coding_canvas:'.$requestId);
     $requestFields = [$capability, $agentId, $conversationId, $prompt, $canvasId, $revision, $diagnostic];
     if ($editContext !== null) $requestFields[] = ['edit_context'=>$editContext];
+    if ($callOrigin !== null) $requestFields[] = ['call_origin'=>$callOrigin];
     if ($initiativeOrigin !== null) $requestFields[] = ['initiative_origin'=>$initiativeOrigin];
     if ($retryOf !== null) $requestFields[] = ['retry_of'=>$retryOf];
     if ($commands !== null) {
@@ -194,6 +195,7 @@ function vp3_coding_canvas_queue_v1(
         vp3_ai_service_usage_lock_owner_v1($pdo, $owner);
         $user = vp3_coding_canvas_scope_v1($pdo, $user, $agentId, $conversationId);
         vp3_coding_canvas_authority_v1($pdo, $user, $agentId, true);
+        if($callOrigin!==null){require_once __DIR__.'/call-images-v1.php';if($repair||$initiativeOrigin!==null||$retryOf!==null||($callOrigin['request_id']??null)!==$requestId||($callOrigin['prompt_hash']??null)!==hash('sha256',$prompt)||($callOrigin['agent_id']??null)!==$agentId||($callOrigin['conversation_id']??null)!==$conversationId)throw new RuntimeException('The call app request changed.',409);$user=vp3_call_app_origin_current_v1($pdo,$user,$callOrigin);}
         if ($initiativeOrigin !== null) {
             require_once __DIR__.'/agent-initiative-canvas-v1.php';
             $target = isset($initiativeOrigin['target']) ? vp3_initiative_canvas_target_v1($initiativeOrigin['target']) : null;
@@ -271,6 +273,7 @@ function vp3_coding_canvas_queue_v1(
             'model' => $model,
             '_specialist_management' => vp3_specialist_runtime_stamp_v1($specialistState),
         ];
+        if($callOrigin!==null)$goal['call_origin']=$callOrigin;
         if ($initiativeOrigin !== null) $goal['initiative_origin'] = $initiativeOrigin;
         if ($retryOf !== null) $goal['retry_of'] = $retryOf;
         if ($editContext !== null) $goal['edit_context'] = $editContext;
@@ -492,6 +495,7 @@ function vp3_coding_canvas_sources_current_v1(PDO $pdo, array $user, int $agentI
 {
     $seen = [$runId=>true];
     for ($depth = 0; $depth < 32; $depth++) {
+        if(isset($goal['call_origin'])){require_once __DIR__.'/call-images-v1.php';return vp3_call_app_origin_current_v1($pdo,$user,$goal['call_origin'],$runId,$goal['canvas_id'],$goal['prompt']);}
         if (isset($goal['initiative_origin'])) {
             require_once __DIR__.'/agent-initiative-canvas-v1.php';
             return vp3_initiative_canvas_origin_current_v1($pdo, $user, $goal['initiative_origin'], $runId);

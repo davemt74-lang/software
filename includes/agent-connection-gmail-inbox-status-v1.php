@@ -11,15 +11,18 @@ function agent_connection_gmail_inbox_status_time_v1(mixed $value): ?DateTimeImm
     return $time && $time->format('Y-m-d H:i:s') === $value ? $time : null;
 }
 
-/** Give the normally scheduled worker two minutes, or wait for an existing lease to expire. */
-function agent_connection_gmail_inbox_due_overdue_v1(?DateTimeImmutable $due, bool $claimed, DateTimeImmutable $now): bool
+/** New scans allow the scheduled worker two minutes; saved pages can continue as soon as due. */
+function agent_connection_gmail_inbox_due_overdue_v1(?DateTimeImmutable $due, bool $claimed, DateTimeImmutable $now, bool $continuation=false): bool
 {
-    return $due !== null && $due->getTimestamp() + ($claimed ? 0 : 120) <= $now->getTimestamp();
+    return $due !== null && $due->getTimestamp() + ($claimed || $continuation ? 0 : 120) <= $now->getTimestamp();
 }
 
-function agent_connection_gmail_inbox_overdue_ref_v1(array $policy): string
+function agent_connection_gmail_inbox_overdue_ref_v1(array $policy,?array $sync=null): string
 {
-    return agent_connection_gmail_inbox_key_v1($policy,'overdue-check-v1:'.$policy['revision'].':'.$policy['next_check_at'].':'.$policy['claim_key']);
+    $checkpoint=($sync['status']??null)==='pending'?':'.hash('sha256',json_encode([
+        $sync['mode'],$sync['baseline'],$sync['page_token'],(int)$sync['pages'],(int)$sync['checked'],
+    ],JSON_THROW_ON_ERROR)):'';
+    return agent_connection_gmail_inbox_key_v1($policy,'overdue-check-v1:'.$policy['revision'].':'.$policy['next_check_at'].':'.$policy['claim_key'].$checkpoint);
 }
 
 /** Offer one due thread or one initial catch-up for a previously opted-in account. */
@@ -57,7 +60,8 @@ function agent_connection_gmail_inbox_check_overdue_v1(PDO $pdo, array $user, st
     if ($scope['state'] !== 'ready' || !$scope['provider_ready'] || $scope['generation'] === null) return;
     $policy = $scope['policy'];
     $now = new DateTimeImmutable('now',new DateTimeZone('UTC'));
-    if (!hash_equals(agent_connection_gmail_inbox_overdue_ref_v1($policy),$checkRef)) {
+    $sync=agent_connection_gmail_inbox_sync_row_v1($pdo,$policy);
+    if (!hash_equals(agent_connection_gmail_inbox_overdue_ref_v1($policy,$sync),$checkRef)) {
         if ($chatTarget === null || !agent_connection_gmail_inbox_chat_target_v1($pdo,$scope,
             $chatTarget['agent_id'],$chatTarget['conversation_id'])) return;
         $report = agent_connection_gmail_inbox_content_work_v1($pdo,$scope,$now);
@@ -72,7 +76,7 @@ function agent_connection_gmail_inbox_check_overdue_v1(PDO $pdo, array $user, st
         return;
     }
     if (!agent_connection_gmail_inbox_due_overdue_v1(agent_connection_gmail_inbox_status_time_v1($policy['next_check_at']),
-            !empty($policy['claim_key']),$now)
+            !empty($policy['claim_key']),$now,($sync['status']??null)==='pending'&&$policy['last_status']!=='retrying')
         || !agent_connection_gmail_inbox_receipts_ready_v1($pdo) || !agent_connection_gmail_inbox_batches_ready_v1($pdo)) return;
 
     $checked = agent_connection_gmail_inbox_run_due_v1($pdo,$policy,$http);
@@ -170,13 +174,15 @@ function agent_connection_gmail_inbox_background_view_v1(
     $canReadBatches = $scope['provider_ready'] && $scope['generation'] !== null
         && agent_connection_gmail_inbox_batches_ready_v1($pdo);
     $ready = $canReadBatches && agent_connection_gmail_inbox_receipts_ready_v1($pdo);
+    $syncRow=agent_connection_gmail_inbox_sync_row_v1($pdo,$policy);
+    $continuation=($syncRow['status']??null)==='pending'&&$policy['last_status']!=='retrying';
 
     $state = match (true) {
         !$ready => 'unavailable',
         $policy['last_status'] === 'restart_required' && $due === null => 'restart_required',
         $due === null => 'unavailable',
         $working => 'working',
-        agent_connection_gmail_inbox_due_overdue_v1($due,$claimed,$now) => 'overdue',
+        agent_connection_gmail_inbox_due_overdue_v1($due,$claimed,$now,$continuation) => 'overdue',
         $policy['last_status'] === 'retrying' => 'retrying',
         $policy['last_status'] === 'checked' && $lastChecked !== null => 'checked',
         in_array($policy['last_status'],['waiting','restart_required'],true) => 'scheduled',
@@ -220,7 +226,7 @@ function agent_connection_gmail_inbox_background_view_v1(
         }
     }
     if ($includeCheckRef) {
-        if ($state === 'overdue') $view['check_ref'] = agent_connection_gmail_inbox_overdue_ref_v1($policy);
+        if ($state === 'overdue') $view['check_ref'] = agent_connection_gmail_inbox_overdue_ref_v1($policy,$syncRow);
         $reportCheck = agent_connection_gmail_inbox_content_work_v1($pdo,$scope,$now);
         if ($reportCheck !== null) $view['content_check_ref'] = $reportCheck['ref'];
     }

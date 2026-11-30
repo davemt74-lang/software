@@ -99,6 +99,7 @@ jobs:
           php tests/call-images-v1.php
           php tests/call-image-collaboration-v1.php
           php tests/call-image-followups-v1.php
+          php tests/call-visual-apps-v1.php
           node tests/coding-canvas-images-http-v1.mjs
           php tests/agent-image-transport-v1.php
           node tests/chat-canvas-media-api.mjs

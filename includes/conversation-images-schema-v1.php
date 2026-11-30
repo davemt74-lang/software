@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/schema-metadata.php';
 require_once __DIR__.'/call-image-followups-schema-v1.php';
+require_once __DIR__.'/call-visuals-schema-v1.php';
 
 /** Installer only. These are grants and receipts; the native image queue owns execution. */
 function vp3_conversation_images_install_v1(PDO $pdo): void
@@ -37,6 +38,7 @@ function vp3_conversation_images_install_v1(PDO $pdo): void
     }
     if(!schema_metadata_column_exists($pdo,'vp3_call_image_grants_v1','reference_enabled'))
         $pdo->exec('ALTER TABLE vp3_call_image_grants_v1 ADD COLUMN reference_enabled INTEGER NOT NULL DEFAULT 0');
+    vp3_call_visuals_install_v1($pdo);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_call_image_reviews_v1(
         call_id BIGINT PRIMARY KEY,grant_id CHAR(64) NOT NULL,revision INTEGER NOT NULL DEFAULT 0,
         selected_generation_id CHAR(36) NULL,reference_json TEXT NULL,updated_epoch BIGINT NOT NULL)".$suffix);
@@ -68,6 +70,6 @@ function vp3_call_image_review_ready_v1(PDO $pdo): bool
         $pdo->query('SELECT call_id,reference_enabled FROM vp3_call_image_grants_v1 WHERE 1=0');
         $pdo->query('SELECT reference_json,parent_generation_id,review_revision,input_hash,opened_epoch FROM vp3_call_image_requests_v1 WHERE 1=0');
         $pdo->query('SELECT call_id,grant_id,revision,selected_generation_id,reference_json,updated_epoch FROM vp3_call_image_reviews_v1 WHERE 1=0');
-        $pdo->query('SELECT action_key,input_hash,generation_id,kind FROM vp3_call_image_review_actions_v1 WHERE 1=0');return vp3_call_image_followups_ready_v1($pdo);
+        $pdo->query('SELECT action_key,input_hash,generation_id,kind FROM vp3_call_image_review_actions_v1 WHERE 1=0');return vp3_call_image_followups_ready_v1($pdo)&&vp3_call_visuals_ready_v1($pdo);
     }catch(PDOException){return false;}
 }
