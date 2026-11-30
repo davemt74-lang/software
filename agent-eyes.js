@@ -457,7 +457,8 @@
         const firstResult=await detectFrame();checkWork(work);
         starting=false;work.cameraStarted=true;startup={...startup,state:'ready',stage:'ready',failure:null};startupChanged();
         window.dispatchEvent(new Event('vp3:agent-eyes-started'));
-        void scan(token,firstResult);
+        // Initial Chat restore must bind before the observation is inferred.
+        void scan(token,pendingCaptureBinding?null:firstResult);
       }catch(error){if(acquired)acquired.getTracks().forEach(t=>t.stop());if(token===generation){if(!error.eyesCode)markFailure(work,startupError('camera','camera_unavailable'));await stop(startupMessage(error));}}
     }
     async function enroll(){

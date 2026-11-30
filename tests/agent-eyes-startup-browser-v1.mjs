@@ -17,7 +17,7 @@ const server=http.createServer((req,res)=>{
  const nativeFetch=window.fetch;window.fetch=function(input,init){if(String(input).startsWith('${models}'))init?.signal?.addEventListener('abort',()=>modelFetchAborts++,{once:true});return nativeFetch.call(this,input,init);};
  window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};
  window.STONEFELLOW_CHAT={userId:1,agentId:7,csrf:'fixture',workingAttentionBinding:'fixture'};
- window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,conversationId:()=>cid,agentId:()=>agent};window.STONEFELLOW_CHAT_CONTINUITY=STONEFELLOW_CHAT_CONTINUITY_V87;
+ window.restoring=false;window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>!restoring,isRestoring:()=>restoring,isInitialRestorePending:()=>restoring,conversationId:()=>cid,agentId:()=>agent};window.STONEFELLOW_CHAT_CONTINUITY=STONEFELLOW_CHAT_CONTINUITY_V87;
  window.VP3_ORB_CONFIG={ownerKey:'1',agentId:7,participantsEndpoint:'/participants',eyesEndpoint:'/eyes',motionTrainingEndpoint:'/motion',csrf:'fixture',workingAttentionBinding:'fixture'};
  window.addEventListener('vp3:participant-presence',e=>presence.push(e.detail));
  const nativePlay=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){if(fault==='play_delay')return new Promise(r=>window.releasePlay=()=>nativePlay.call(this).then(r));return nativePlay.call(this);};
@@ -43,7 +43,7 @@ const mock=`export class Human{
    this.graphs[name]={dispose(){}};this.ready[name]=response.ok&&!(fault==='face_silent'&&name==='facemesh')&&!(fault==='hand_silent'&&hand);
   }
  }finally{activeLoads--;}}
- async detect(){detects++;if(fault==='inference_throw')throw Error('PRIVATE_INFERENCE_CANARY');if(fault==='inference_fail')return {face:[],error:'PRIVATE_INFERENCE_CANARY'};return {face:[],hand:[],object:[]};}
+ async detect(){detects++;if(fault==='inference_delay')await new Promise(resolve=>{if(detects===1)window.releaseFirstInference=resolve;else window.releaseNextInference=resolve;});if(fault==='inference_throw')throw Error('PRIVATE_INFERENCE_CANARY');if(fault==='inference_fail')return {face:[],error:'PRIVATE_INFERENCE_CANARY'};return {face:[],hand:[],object:[]};}
 }`;
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
@@ -113,6 +113,13 @@ try{
  await fresh('face_delay');await page.evaluate(()=>void VP3AgentEyes.start());await page.waitForFunction(()=>typeof releaseFace==='function');
  await page.evaluate(()=>{cid=43;fault='';releaseFace();});await page.waitForTimeout(100);
  assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await off(),true);pass('a changed saved Chat is checked again even without a navigation event');
+
+ await fresh('inference_delay');await page.evaluate(()=>{restoring=true;void VP3AgentEyes.start();});await page.waitForFunction(()=>typeof releaseFirstInference==='function');
+ await page.evaluate(()=>{restoring=false;releaseFirstInference();});await page.waitForTimeout(100);
+ assert.equal(await page.evaluate(()=>presence.some(row=>row.active)),false,'A frame inferred during initial restore cannot become evidence in the restored Chat');
+ await page.waitForFunction(()=>typeof releaseNextInference==='function');
+ await page.evaluate(()=>{fault='';releaseNextInference();});await page.waitForFunction(()=>presence.some(row=>row.active));
+ assert.ok(await page.evaluate(()=>detects)>=2);pass('a saved Chat restored during first inference receives only a new detection after binding');
 
  await fresh('permission_denied');await start();assert.equal(await off(),true);
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.failure.code),'camera_denied');

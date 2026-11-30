@@ -11,7 +11,7 @@ is **10/10 for this scoped startup/recovery implementation**, not a claim of
 | 3 | Backend failures and unexpected backends prevent camera acquisition and can recover. | Initialization and wrong-backend cases. |
 | 4 | Deadlines restore usable controls and serialize outstanding work before reset/retry. | Model timeout with immediate Retry; max concurrent loads is one. |
 | 5 | Stalled owned model requests abort, and recovery preserves pinned configuration while bypassing the failed model cache. | Fetch timeout and fresh-network constructor assertions. |
-| 6 | Stop and Chat changes prevent late model completion from opening a camera. | Stop, navigation event and changed saved Chat without an event. |
+| 6 | Stop and Chat changes prevent late model completion from opening a camera; an initial Chat restore consumes a fresh detection after binding. | Stop, navigation event, changed saved Chat without an event, and restoration during first inference. |
 | 7 | Permission errors, late grants and playback timeouts release stale tracks; Retry leaves one active stream. | Camera denial, delayed permission, permission timeout and preview timeout. |
 | 8 | Optional hand-model failures recover on the existing Eyes camera; detector error results cannot count as working inference. | Hand failure/retry and error-result cases; retained Pinch browser suite. |
 | 9 | Readiness is visible in the panel and ddd; Copy/Download expose only bounded public metadata under owner/Agent/Chat fences. | Startup fixture plus ddd allowlist, identity and export assertions. |
