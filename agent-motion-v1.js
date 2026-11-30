@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const scriptUrl=document.currentScript?.src||location.href;
-  const moduleUrl=new URL('./modules/agent-motion-v1.mjs?v=1',scriptUrl).href;
+  const moduleUrl=new URL(window.VP3_ORB_CONFIG?.motionModuleUrl||'./modules/agent-motion-v1.mjs?v=1',scriptUrl).href;
   const context=()=>window.VP3_ORB_ADAPTER?.liveSensoryContext?.()||null;
   const key=value=>value?JSON.stringify([value.owner_user_id,value.agent_id,value.conversation_id]):'';
   const safe=()=>!document.hidden&&document.hasFocus()&&window.VP3AgentEyes?.motionSource?.();
@@ -44,7 +44,7 @@
     function targetAt(hand){
       if(!hand)return null;const x=hand.x*innerWidth,y=hand.y*innerHeight;let target=null,best=36;
       for(const button of section.querySelectorAll('[data-motion-target]')){
-        if(button.disabled||!button.checkVisibility())continue;
+        if(button.disabled||!(button.checkVisibility?.()??button.getClientRects().length>0))continue;
         const r=button.getBoundingClientRect();
         const distance=Math.hypot(x-Math.max(r.left,Math.min(r.right,x)),y-Math.max(r.top,Math.min(r.bottom,y)));
         if(distance<best){best=distance;target=button.dataset.motionTarget;}
@@ -55,7 +55,7 @@
       const source=safe();if(!enabled.checked||!source||key(source.context)!==activeKey||source.capture_id!==captureId)return;
       if(event.type==='pinchclick'&&typeof event.targetId==='string'){
         const button=[...section.querySelectorAll('[data-motion-target]')].find(b=>b.dataset.motionTarget===event.targetId);
-        if(button&&!button.disabled&&button.checkVisibility())button.click();
+        if(button&&!button.disabled&&(button.checkVisibility?.()??button.getClientRects().length>0))button.click();
       }
       // The observation is deliberately bounded. No frames, names, sample labels
       // or commands enter the Agent's temporary conversational context.

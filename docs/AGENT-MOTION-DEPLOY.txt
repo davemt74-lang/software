@@ -1,0 +1,16 @@
+Agent Eyes: Pinch and the initial motion training connection
+
+Deploy the complete Cloud archive and run the existing upgrade.php flow.
+In a ready saved Chat, open Agent Eyes, start the camera, then enable Pinch.
+Show one clear hand. Pinch and release over a motion button to select it.
+Enter a motion name and opt into recording before collecting an example.
+Stop after 2-12 seconds, review/replay the skeleton, then explicitly Save.
+The personal inbox supports review and deletion for the current Agent.
+
+This release collects private hand21 examples only. It does not train a
+classifier, recognize whole-body activities, offer shared contributions,
+attribute hands to recognized faces, or award tokens. Those are future stages.
+Raw camera video is not recorded or sent to the training endpoint.
+Controls start off. The existing pinned Human runtime loads its hand models
+on demand; production CDN/model availability and physical-camera quality
+still require a target-device trial.
