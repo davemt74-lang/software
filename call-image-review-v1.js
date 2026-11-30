@@ -39,7 +39,7 @@
       const oldDraft=panel.querySelector('textarea')?.value??draft;draft=oldDraft;
       panel.replaceChildren();panel.setAttribute('aria-busy',String(busy));
       panel.append(node('h2','Call images'));
-      const description=node('p',state.active?`${state.remaining_requests} image requests left in this call, including revisions.`:'This call has ended or its image permission changed. Saved delivered versions remain available.');panel.append(description);
+      const description=node('p',state.active?`${state.remaining_requests} image ${state.remaining_requests===1?'request':'requests'} left in this call, including revisions.`:'This call has ended or its image permission changed. Saved delivered versions remain available.');panel.append(description);
       const versions=node('div');versions.className='vp3-call-image-versions';
       for(const version of state.versions||[]){
         const card=node('figure'),image=node('img'),caption=node('figcaption',version.label+(version.id===state.selected_id?' · Selected':''));
@@ -58,7 +58,7 @@
       submit.addEventListener('click',()=>{if(pending||draft.trim())void mutate('call_revise',{prompt:draft.trim()});else{message='Describe the change first.';render();}});panel.append(submit);
       if(typeof upload==='function'&&state.reference_enabled){
         const file=node('input');file.type='file';file.accept='image/jpeg,image/png,image/webp';file.hidden=true;file.setAttribute('aria-label','Choose a reference photo for this call');file.addEventListener('change',()=>void attach(file.files?.[0]));
-        const button=node('button','Use my reference photo');button.type='button';button.disabled=busy||Boolean(pending)||!state.remaining_requests;button.dataset.reviewFocus='upload';button.addEventListener('click',()=>file.click());
+        const button=node('button','Use my reference photo');button.type='button';button.disabled=busy||Boolean(pending)||!state.remaining_requests||(state.remaining_photo_uploads??2)<1;button.dataset.reviewFocus='upload';button.addEventListener('click',()=>file.click());
         panel.append(button,file,node('p','Choose your photo to share it with the account owner and use it for image work during this call. Up to 4 MB; two photo uploads per call.'));
       }
       const status=node('p',message);status.setAttribute('role','status');status.setAttribute('aria-live','polite');panel.append(status);

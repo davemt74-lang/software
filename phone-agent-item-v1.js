@@ -265,7 +265,7 @@
       figure.append(image,caption,download);images.append(figure);
     }
     if (!images.children.length) throw new Error('The saved image file is currently unavailable.');
-    content.append(images);report('');
+    if(!result.review||!window.VP3CallImageReviewV1)content.append(images);report('');
     if(result.review&&window.VP3CallImageReviewV1){
       imageReview=window.VP3CallImageReviewV1.mount({host:content,review:result.review,signal:life.signal,
         request:(action,fields={})=>api(cfg.imageEndpoint,action,{generation_id:target.generation_id,...fields}),

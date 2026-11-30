@@ -165,7 +165,7 @@ function vp3_phone_agent_native_action_v1(PDO $pdo,array $context,string $kind,a
             &&in_array($action,['open','save_state','email_data','command_data','image_generate','image_edit','image_status','image_advance','image_list','image_pixels','image_selections','image_selection_save','image_selection_pixels'],true),403);
     } elseif ($kind==='image') {
         if ($item['source_kind']==='image') {
-            vp3_phone_agent_workspace_need_v1(in_array($action,['get','call_review','call_select','call_revise','call_opened'],true)
+            vp3_phone_agent_workspace_need_v1(in_array($action,['get','call_review','call_select','call_revise'],true)
                 &&($input['generation_id']??null)===$target['generation_id'],403);
         } else {
             vp3_phone_agent_workspace_need_v1($item['source_kind']==='gmail_draft'&&$item['state']==='needs_review'
@@ -177,6 +177,7 @@ function vp3_phone_agent_native_action_v1(PDO $pdo,array $context,string $kind,a
             require_once __DIR__.'/call-images-v1.php';
             [$user,$grant]=vp3_call_image_review_phone_v1($pdo,$context);vp3_call_image_authority_v1($pdo,$user,$grant,time());
             vp3_phone_agent_workspace_need_v1((bool)$grant['reference_enabled']&&in_array($action,['begin','chunk','finish'],true),403);
+            if($action==='begin'&&(int)vp3_call_image_sql_v1($pdo,"SELECT COUNT(*) FROM vp3_call_image_review_actions_v1 WHERE call_id=? AND grant_id=? AND kind='reference'",[$grant['call_id'],$grant['grant_id']])->fetchColumn()>=2)throw new RuntimeException('This call has used its two reference photo uploads.',429);
             if($action==='begin')vp3_phone_agent_workspace_need_v1(($input['media_type']??null)==='photo'&&($input['source']??null)==='call_reference'
                 &&in_array($input['mime_type']??null,['image/jpeg','image/png','image/webp'],true)
                 &&ctype_digit((string)($input['file_size']??''))&&(int)$input['file_size']>0&&(int)$input['file_size']<=4*1024*1024,422);

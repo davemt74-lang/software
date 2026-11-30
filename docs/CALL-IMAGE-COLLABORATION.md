@@ -28,6 +28,8 @@ checks and must not be described as repository-tested behavior.
 
 ## Status
 
-Section 1 is in implementation. No new feature is released or scored 10/10 yet.
+Section 1 is in draft [PR #1003](https://github.com/davemt74-lang/software/pull/1003). No new feature is released or scored 10/10 yet.
+
+The checkpoint `9341579cf17abcbd4a2342c1ba55f2ac47ee3c96` passed 35 new native cases on SQLite and MariaDB, 38 retained call-image cases, 20 app-image cases, 97 composer assertions and 167 upgrade cases. Its Chromium/WebKit journeys pass at 1280, 390 and 320 pixels; all six captures in artifact `15410091093` were reviewed. The strengthened working revision adds interrupted-post recovery, protected selection speech, photo admission limits and 178 upgrade cases, and requires its own final CI. Deployment instructions are in `CALL-IMAGE-COLLABORATION-DEPLOY.txt`.
 Subsequent sections remain authorized and pending; continue after each reviewed
 section is merged. Persist exact commits, checks and remaining work here.

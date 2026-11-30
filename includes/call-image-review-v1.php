@@ -190,6 +190,7 @@ function vp3_call_image_review_view_v1(PDO $pdo,array $user,array $g,?array $pho
     $versions=vp3_call_image_versions_v1($pdo,$user,$g,$phone);
     return ['revision'=>(int)$state['revision'],'selected_id'=>$state['selected_generation_id'],'versions'=>$versions,
         'active'=>$active,'reference_enabled'=>$active&&(bool)$g['reference_enabled'],
+        'remaining_photo_uploads'=>max(0,2-(int)vp3_call_image_sql_v1($pdo,"SELECT COUNT(*) FROM vp3_call_image_review_actions_v1 WHERE call_id=? AND grant_id=? AND kind='reference'",[$g['call_id'],$g['grant_id']])->fetchColumn()),
         'has_reference'=>$state['reference_json']!==null,'remaining_requests'=>max(0,2-(int)vp3_call_image_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_call_image_requests_v1 WHERE call_id=?',[(int)$g['call_id']])->fetchColumn())];
 }
 
@@ -197,10 +198,10 @@ function vp3_call_image_review_view_v1(PDO $pdo,array $user,array $g,?array $pho
 function vp3_call_image_review_request_v1(PDO $pdo,array $context,array $input): array
 {
     $action=$input['action'];
-    if(!in_array($action,['call_review','call_select','call_revise','call_opened'],true))throw new InvalidArgumentException('Choose a supported image review action.',422);
+    if(!in_array($action,['call_review','call_select','call_revise'],true))throw new InvalidArgumentException('Choose a supported image review action.',422);
     $admit=vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$context,$input,$action):array{
         [$user,$g,$r]=vp3_call_image_review_phone_v1($pdo,$context);$state=vp3_call_image_review_row_v1($pdo,$g);
-        if(in_array($action,['call_review','call_opened'],true))return compact('user','g','r');
+        if(in_array($action,['call_review'],true))return compact('user','g','r');
         vp3_call_image_authority_v1($pdo,$user,$g,time());
         if(!is_int($input['expected_revision']??null)||$input['expected_revision']<0||!is_string($input['request_id']??null))throw new InvalidArgumentException('Use the current image review.',422);
         vp3_coding_canvas_id_v1($input['request_id']);

@@ -26,6 +26,8 @@ try{
     call_image_check(vp3_call_image_revision_plan_v1('Agent, make the background darker')['operation']==='revise','The natural spoken background request is a concrete revision');
     foreach(['Make it blue','Agent, maybe later, make it blue','Agent, make it blue and send it to someone','Agent, remove my emails','Agent, use https://example.com as a photo'] as $text)
         call_image_check(vp3_call_image_revision_plan_v1($text)===null,'Discussion, links and unrelated tools cannot admit image work: '.$text);
+    $empty=call_image_fixture_v1();review_enable_test_v1($empty);
+    call_image_deny(409,fn()=>call_image_request_test_v1($empty,'Agent, make it darker'),'A vague revision without an available image cannot queue paid work');
     $ctx=call_image_fixture_v1();review_enable_test_v1($ctx);call_image_request_test_v1($ctx,'Agent, create an image of a mountain');$first=review_job_test_v1();
     review_complete_test_v1($first);$context=review_context_test_v1($first);
     $opened=vp3_phone_agent_native_image_v1($pdo,$context,review_input_test_v1($first,'get'));
@@ -49,6 +51,10 @@ try{
     $selected=call_image_request_test_v1($ctx,'Agent, use the first version',3);
     call_image_check($selected['state']==='speak'&&str_contains($selected['text'],'Version 1')&&$calls===2,'A spoken version choice offers a protected confirmation without generating another image');
     call_image_check(vp3_call_image_review_row_v1($pdo,$g)['selected_generation_id']===$first['generation_id'],'The spoken first-version choice changes the exact saved selection after the paid cap');
+    $voice=vp3_operator_voice_prepare_v1($pdo,$ctx['scope'],$ctx['public'],$ctx['token'],3,$selected['text'],$selected['proof'],false,time(),static fn():string=>str_repeat("\0",64000),null,$ctx['participation']);
+    call_image_check($voice['state']==='ready'&&$calls===2,'The version-choice confirmation passes the real protected speech admission without another image call');
+    vp3_operator_voice_claim_v1($pdo,$ctx['scope'],$ctx['public'],$ctx['token'],3,$voice['turn_token'],time(),$ctx['participation']);
+    vp3_operator_voice_finish_v1($pdo,$ctx['scope'],$ctx['public'],$ctx['token'],3,$voice['turn_token'],time());
     $review=vp3_call_image_review_row_v1($pdo,$g);$input=review_input_test_v1($first,'call_select',['expected_revision'=>(int)$review['revision'],'request_id'=>agent_event_uuid_v1920(),'selected_id'=>$revision['generation_id']]);
     vp3_phone_agent_native_image_v1($pdo,$context,$input);$saved=vp3_call_image_review_row_v1($pdo,$g);
     vp3_phone_agent_native_image_v1($pdo,$context,$input);
@@ -59,7 +65,14 @@ try{
     $ctx=call_image_fixture_v1();review_enable_test_v1($ctx);call_image_request_test_v1($ctx,'Agent, create an image of a cactus');$first=review_job_test_v1();review_complete_test_v1($first);$context=review_context_test_v1($first);
     $g=vp3_call_image_grant_v1($pdo,$ctx['id']);$state=vp3_call_image_review_row_v1($pdo,$g);
     $input=review_input_test_v1($first,'call_revise',['expected_revision'=>(int)$state['revision'],'request_id'=>agent_event_uuid_v1920(),'prompt'=>'Make it look like a watercolor painting']);
-    $before=$calls;$queued=vp3_phone_agent_native_image_v1($pdo,$context,$input);$revision=review_job_test_v1();
+    $before=$calls;
+    $GLOBALS['imageFixtureTransactionObserver']=static function()use($pdo):void{
+        $count=(int)$pdo->query("SELECT COUNT(*) FROM vp3_call_image_review_actions_v1 WHERE generation_id IS NOT NULL")->fetchColumn();
+        if($count>0)throw new RuntimeException('simulated interrupted progress response',599);
+    };
+    call_image_deny(599,fn()=>vp3_phone_agent_native_image_v1($pdo,$context,$input),'A progress-post interruption can happen after durable image admission');
+    unset($GLOBALS['imageFixtureTransactionObserver']);
+    $queued=vp3_phone_agent_native_image_v1($pdo,$context,$input);$revision=review_job_test_v1();
     call_image_check($queued['queued']['id']===$revision['generation_id']&&$calls===$before,'Explicit phone feedback queues the existing Image Specialist without synchronous provider work');
     $repeat=vp3_phone_agent_native_image_v1($pdo,$context,$input);
     call_image_check(review_job_test_v1()['generation_id']===$revision['generation_id']&&$calls===$before,'Retrying the same phone feedback cannot create or charge for another image');
@@ -71,6 +84,11 @@ try{
     review_reapprove_test_v1();
 
     $ctx=call_image_fixture_v1();review_enable_test_v1($ctx,true);call_image_request_test_v1($ctx,'Agent, create an image of a garden');$first=review_job_test_v1();review_complete_test_v1($first);$context=review_context_test_v1($first);$g=vp3_call_image_grant_v1($pdo,$ctx['id']);
+    $upload=['action'=>'begin','media_type'=>'photo','mime_type'=>'image/png','source'=>'call_reference','file_size'=>'200'];
+    $bad=$upload;$bad['file_size']=(string)(4*1024*1024+1);call_image_deny(422,fn()=>vp3_phone_agent_native_action_v1($pdo,$context,'media',$bad),'Oversized caller photos are denied before upload starts');
+    $bad=$upload;$bad['mime_type']='image/svg+xml';call_image_deny(422,fn()=>vp3_phone_agent_native_action_v1($pdo,$context,'media',$bad),'Caller uploads accept only the supported raster types');
+    call_image_deny(403,fn()=>vp3_phone_agent_native_action_v1($pdo,$context,'media',['action'=>'browse','type'=>'photo']),'Caller photo permission does not expose the owner Media Library');
+    call_image_deny(403,fn()=>vp3_phone_agent_native_action_v1($pdo,$context,'media',['action'=>'finish','token'=>str_repeat('a',32)]),'A caller cannot finish an upload outside this native image card');
     $state=vp3_call_image_review_row_v1($pdo,$g);$photo=base64_decode(image_fixture_response_v1()['data'][0]['b64_json']);$root=media_studio_ensure_user_root(1);file_put_contents($root.'/caller-photo.png',$photo);
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$pdo->sqliteCreateFunction('NOW',fn()=>gmdate('Y-m-d H:i:s'));
     $photoId=media_studio_create_asset($owner,'photo','image/png','private/user-media/1/caller-photo.png',strlen($photo),'Caller photo','call_reference');
@@ -81,8 +99,14 @@ try{
     call_image_check(vp3_call_image_review_row_v1($pdo,$g)['revision']===$attached['revision'],'A lost photo-attachment reply cannot attach it twice');
     call_image_deny(409,fn()=>vp3_call_image_reference_upload_v1($pdo,$context,$binding,['asset'=>['id'=>$asset['id']]]),'An earlier owned generated image is not a caller upload');
     $bad=$binding;$bad['call_grant']=str_repeat('a',64);call_image_deny(409,fn()=>vp3_call_image_reference_upload_v1($pdo,$context,$bad,['asset'=>['id'=>$photoId]]),'An upload from another grant cannot attach to the current call');
+    $secondPhoto=media_studio_create_asset($owner,'photo','image/png','private/user-media/1/caller-photo.png',strlen($photo),'Second caller photo','call_reference');
+    $newBinding=$binding;$newBinding['review_revision']=(int)$attached['revision'];vp3_call_image_reference_upload_v1($pdo,$context,$newBinding,['asset'=>['id'=>$secondPhoto]]);
+    $thirdPhoto=media_studio_create_asset($owner,'photo','image/png','private/user-media/1/caller-photo.png',strlen($photo),'Third caller photo','call_reference');
+    $newBinding['review_revision']=(int)vp3_call_image_review_row_v1($pdo,$g)['revision'];
+    call_image_deny(429,fn()=>vp3_call_image_reference_upload_v1($pdo,$context,$newBinding,['asset'=>['id'=>$thirdPhoto]]),'The server enforces the two-photo call allowance');
+    call_image_deny(429,fn()=>vp3_phone_agent_native_action_v1($pdo,$context,'media',$upload),'An exhausted photo allowance also stops another upload before accepting bytes');
     call_image_request_test_v1($ctx,'Agent, make this photo look like a watercolor painting',2);$revision=review_job_test_v1();$config=json_decode($revision['config_json'],true);
-    call_image_check($config['reference']['asset_id']===$photoId&&$config['call_image']['caller_reference']===true,'The exact caller photo is frozen into a normal revision job');
+    call_image_check($config['reference']['asset_id']===$secondPhoto&&$config['call_image']['caller_reference']===true,'The exact caller photo is frozen into a normal revision job');
     $done=review_complete_test_v1($revision,static function($url,$body)use($pdo,$device):void{
         call_image_check(str_ends_with($url,'/images/edits'),'Caller photo revisions reuse the canonical editor');
         $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET enabled=0,revision=revision+1 WHERE device_id=?')->execute([$device]);
