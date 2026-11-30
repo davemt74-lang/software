@@ -40,7 +40,12 @@ function vp3_call_image_settings_v1(PDO $pdo,array $scope,string $public,string 
 {
     if(!vp3_conversation_images_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade for images during calls.',503);
     return vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$scope,$public,$token,$participation,$now,$save):array{
-        [$fresh,$call,$session]=vp3_operator_voice_authority_v1($pdo,$scope,$public,$token,$now,$participation);
+        $fresh=vp3_operator_live_lock_owner_v1($pdo,$scope);$call=vp3_operator_live_call_v1($pdo,$fresh,$public,$now,true);
+        $session=vp3_operator_live_row_v1($pdo,(int)$call['id'],true);$assist=vp3_operator_live_assist_row_v1($pdo,(int)$call['id'],true);
+        if(!vp3_operator_live_session_matches_v1($session,$call,$fresh,$token,$now)||!$assist||$assist['capture_mode']!=='both'||!(int)$assist['suggestions_enabled'])
+            throw new RuntimeException('The live Agent call permission changed.',409);
+        // Caption processing may continue while the owner changes metadata-only image settings.
+
         $part=vp3_operator_participation_check_v1($pdo,(int)$call['id'],$participation,$now);
         $old=vp3_call_image_grant_v1($pdo,(int)$call['id']);$recipient=vp3_call_image_recipient_v1($pdo,$fresh['user'],$call,$fresh['agent_id'],$now);
         if($save!==null){

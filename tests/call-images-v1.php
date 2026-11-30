@@ -63,6 +63,10 @@ try{
     $pdo->prepare('UPDATE crm_contacts SET connected_phone_id=? WHERE id=1')->execute([$device]);
     $ctx=call_image_fixture_v1();$settings=call_image_settings_test_v1($ctx);
     call_image_check(!$settings['enabled']&&$settings['phone_available'],'Images start off even when a phone is approved');
+    $pdo->prepare('UPDATE phone_operator_live_sessions_v1 SET pending_seq=1 WHERE call_id=?')->execute([$ctx['id']]);
+    call_image_check(call_image_settings_test_v1($ctx)['phone_available'],'An in-flight caption does not block metadata-only image settings');
+    $pdo->prepare('UPDATE phone_operator_live_sessions_v1 SET pending_seq=0 WHERE call_id=?')->execute([$ctx['id']]);
+
     call_image_check(call_image_request_test_v1($ctx,'Agent, create an image of a desert sunrise')['image_update']===false,'Off permission cannot queue image work');
     call_image_check((int)$pdo->query('SELECT COUNT(*) FROM agent_image_generations_v1')->fetchColumn()===0,'Off requests make no canonical or provider job');
     call_image_check(vp3_call_image_plan_v1('Agent, create an image of a mountain tomorrow')===null,'Deferred call instructions do not create paid work');
