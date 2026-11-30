@@ -33,7 +33,12 @@ const server=http.createServer((req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
-const mock=`export class Human{async load(){}async detect(video,options){calls.push(options);if(options.hand?.enabled){if(window.delayHands)await new Promise(r=>window.releaseHand=r);const c=window.handCenter,x=(1-c.x)*640,y=c.y*480;const p=Array.from({length:21},(_,i)=>[x+(i%4-2)*8,y+(Math.floor(i/4)-2)*8,0]);p[0]=[x,y+65,0];p[9]=[x,y+5,0];p[5]=[x-30,y+5,0];p[17]=[x+30,y+5,0];p[4]=[x-window.handRatio*30,y,0];p[8]=[x+window.handRatio*30,y,0];return {hand:window.noHand?[]:[{score:.99,keypoints:p}]};}return {face:[{box:[100,100,100,100]}],object:[]};}}`;
+const mock=`export class Human{
+ async load(options){if(options?.hand?.enabled&&window.failHandLoad)throw Error('Fixture model unavailable');}
+ async detect(video,options){calls.push(options);window.activeDetections=(window.activeDetections||0)+1;window.maxConcurrent=Math.max(window.maxConcurrent||0,activeDetections);
+ try{if(options.hand?.enabled){if(window.handDelayMs)await new Promise(r=>setTimeout(r,handDelayMs));if(window.delayHands)await new Promise(r=>window.releaseHand=r);const c=window.handCenter,x=(1-c.x)*640,y=c.y*480;const p=Array.from({length:21},(_,i)=>[x+(i%4-2)*8,y+(Math.floor(i/4)-2)*8,0]);p[0]=[x,y+65,0];p[9]=[x,y+5,0];p[5]=[x-30,y+5,0];p[17]=[x+30,y+5,0];p[4]=[x-window.handRatio*30,y,0];p[8]=[x+window.handRatio*30,y,0];return {hand:window.noHand?[]:[{score:.99,keypoints:p}]};}return {face:[{box:[100,100,100,100]}],object:[]};}
+ finally{window.activeDetections--;}}
+}`;
 let checks=0;const pass=name=>{checks++;console.log('PASS '+name);};
 try{
  const page=await browser.newPage({viewport:{width:1100,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -46,7 +51,25 @@ try{
  await page.waitForFunction(()=>calls.some(c=>c.hand?.enabled));assert.equal(await page.evaluate(()=>acquisitions),1);assert.equal(await page.evaluate(()=>lastOptions.audio),false);
  await page.waitForTimeout(1100);assert.ok(await page.evaluate(()=>calls.filter(c=>c.hand?.enabled).length>1));
  assert.ok(await page.evaluate(()=>calls.some(c=>c.face?.enabled===true&&c.hand?.enabled===false)));
+ assert.equal(await page.evaluate(()=>maxConcurrent),1);
  pass('Pinch inference shares the existing video and serialized detector; face scans restore their own options');
+ await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics?.inferred>=3);
+ const runtime=await page.evaluate(()=>VP3AgentMotion.diagnostics());
+ assert.equal(runtime.runtime_version,'pacing-metrics-v1');assert.equal(runtime.pinch_version,'1.7.0');
+ assert.ok(runtime.target_fps>0&&runtime.target_fps<=30);assert.ok(runtime.metrics.effective_fps>0);
+ assert.ok(runtime.metrics.inference_p95_ms>=0&&runtime.metrics.queue_p95_ms>=0);
+ assert.doesNotMatch(JSON.stringify(runtime),/landmarks|keypoints|sample_id|owner_user_id/);
+ pass('live runtime diagnostics report bounded numeric throughput and separate detector/queue timing');
+ const frozen=await page.evaluate(async()=>{
+   const video=document.querySelector('.vp3-eyes-camera video'),time=video.currentTime;
+   Object.defineProperty(video,'currentTime',{configurable:true,get:()=>time});
+   try{await new Promise(r=>setTimeout(r,80));const first=VP3AgentMotion.diagnostics().metrics;
+     await new Promise(r=>setTimeout(r,120));const second=VP3AgentMotion.diagnostics().metrics;
+     return {first,second,enabled:VP3AgentMotion.diagnostics().enabled};
+   }finally{delete video.currentTime;}
+ });
+ assert.equal(frozen.first.inferred,frozen.second.inferred);assert.ok(frozen.second.repeated>frozen.first.repeated);assert.equal(frozen.enabled,true);
+ pass('repeated decoded frames skip inference without pretending the hand disappeared');
  await page.evaluate(()=>handRatio=.05);await page.waitForFunction(()=>VP3LiveContext.snapshot()?.eyes?.motion?.kind==='hold');
  const observation=await page.evaluate(()=>VP3LiveContext.snapshot().eyes.motion);assert.deepEqual(Object.keys(observation).sort(),['kind','observed_at']);
  await page.evaluate(()=>handRatio=.8);await page.waitForTimeout(250);pass('real recognition supplies a bounded gesture to the canonical Chat context without hand frames or identity claims');
@@ -92,6 +115,26 @@ try{
  await page.evaluate(()=>{VP3AgentEyes.stop();delayHands=false;releaseHand();});await page.waitForTimeout(250);
  assert.equal(await page.evaluate(()=>VP3AgentMotion.observation()),null);assert.equal(await page.locator('.vp3-motion-pointer').isHidden(),true);
  pass('late hand inference cannot revive a stopped camera, gesture or training capture');
+ await page.evaluate(()=>VP3AgentEyes.start());await page.evaluate(()=>handDelayMs=650);await page.locator('[data-motion-enabled]').check();
+ await page.waitForFunction(()=>VP3AgentMotion.diagnostics().pause_reason==='slow_inference');
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().metrics.stale),1);assert.equal(await page.evaluate(()=>VP3AgentEyes.isActive()),true);
+ await page.evaluate(()=>handDelayMs=0);
+ pass('slow inference is rejected with an explicit diagnostic while the shared camera remains available');
+ await page.locator('[data-motion-enabled]').check();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics.inferred>0);
+ await page.evaluate(()=>{const video=document.querySelector('.vp3-eyes-camera video'),time=video.currentTime;Object.defineProperty(video,'currentTime',{configurable:true,get:()=>time});});
+ await page.waitForFunction(()=>VP3AgentMotion.diagnostics().pause_reason==='camera_stalled');
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().enabled),false);assert.equal(await page.evaluate(()=>VP3AgentMotion.observation()),null);
+ await page.evaluate(()=>{delete document.querySelector('.vp3-eyes-camera video').currentTime;return VP3AgentEyes.stop();});
+ pass('a stalled camera clears gesture ownership and reports missing fresh frames');
+ await page.reload();await page.waitForFunction(()=>window.VP3AgentMotion);await page.evaluate(()=>{failHandLoad=true;return VP3AgentEyes.start();});
+ await page.evaluate(()=>VP3AgentEyes.toggle());await page.locator('[data-motion-enabled]').check();
+ await page.waitForFunction(()=>VP3AgentMotion.diagnostics().pause_reason==='model_load_failed');
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().motion_model),'failed');assert.equal(await page.evaluate(()=>acquisitions),1);
+ await page.evaluate(()=>failHandLoad=false);await page.locator('[data-motion-enabled]').check();
+ await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics.inferred>0);
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().motion_model),'ready');assert.equal(await page.evaluate(()=>acquisitions),1);
+ await page.evaluate(()=>VP3AgentEyes.stop());
+ pass('a failed hand-model load can be retried explicitly using the same camera');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>VP3AgentEyes.toggle());
  if(await page.locator('.vp3-eyes-panel').isHidden())await page.evaluate(()=>VP3AgentEyes.toggle());
  await page.locator('[data-motion-training]').evaluate(e=>e.open=true);await page.locator('[data-motion-label]').scrollIntoViewIfNeeded();

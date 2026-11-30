@@ -1024,7 +1024,8 @@
     try {
       const capture = window.VP3AgentEyes?.diagnostics?.();
       return capture?.owner_user_id === pageChatOwner && capture.agent_id === pageAgent
-        && (!capture.conversation_id || capture.conversation_id === conversationId) ? capture : null;
+        && (!capture.conversation_id || capture.conversation_id === conversationId)
+        ? {...capture,motion:window.VP3AgentMotion?.diagnostics?.()||null} : null;
     } catch (_error) {
       return null;
     }
@@ -1050,6 +1051,27 @@
       lines.push(`Camera: ${captureLabels[capture.state]}`);
       if (capture.state !== 'off') lines.push(`Camera to Chat: ${capture.chat_linked === true && id(capture.conversation_id)
         ? 'Linked to this Chat' : capture.waiting_for_chat === true ? 'Waiting for saved Chat' : 'Local to this browser'}`);
+    }
+    const motion=capture?.motion;
+    if(motion){
+      const tracking={off:'Off',loading:'Loading',tracking:'Tracking one hand',no_hand:'No clear hand',multiple_participants:'Multiple participants',waiting_frame:'Waiting for fresh frames'};
+      const pauses={off:'Not enabled',user_disabled:'Disabled by user',camera_not_ready:'Camera or saved Chat not ready',
+        camera_stopped:'Camera stopped',context_changed:'Camera or Chat changed',tracking_unavailable:'Detector unavailable',
+        slow_inference:'Detection exceeded 600 ms',camera_stalled:'No fresh camera frame for 600 ms',
+        model_load_failed:'Hand model failed to load',module_load_failed:'Pinch module failed to load',tracking_failed:'Tracking failed',
+        window_unfocused:'Window lost focus',page_hidden:'Page hidden',page_closed:'Page closed'};
+      const version=value=>typeof value==='string'&&/^[a-zA-Z0-9._-]{1,40}$/.test(value)?value:'unavailable';
+      const number=value=>Number.isFinite(value)&&value>=0&&value<=1000000000?Math.round(value*10)/10:null;
+      const ms=value=>number(value)===null?'not measured':number(value)+' ms';
+      const metrics=motion.metrics||{},fps=number(metrics.effective_fps),target=number(motion.target_fps);
+      lines.push('Pinch: '+(motion.enabled===true?'Enabled':'Off')+' · '+(tracking[motion.tracking]||'Unavailable'));
+      lines.push('Motion versions: '+version(motion.runtime_version)+' · Pinch '+version(motion.pinch_version)+' · '+version(motion.extractor));
+      lines.push('Motion frame rate: '+(fps===null?'not measured':fps+' FPS')+' · target '+(target===null?'not measured':target+' FPS'));
+      lines.push('Motion p95: inference '+ms(metrics.inference_p95_ms)+' · queue '+ms(metrics.queue_p95_ms)+' · model load '+ms(metrics.model_load_ms));
+      lines.push('Motion frames: '+(number(metrics.inferred)??0)+' inferred · '+(number(metrics.repeated)??0)+' repeated · '+(number(metrics.stale)??0)+' stale');
+      const model={unloaded:'Not loaded',loading:'Loading',ready:'Ready',failed:'Load failed'};
+      lines.push('Motion hand model: '+(model[capture.motion_model]||'Unavailable'));
+      if(Object.hasOwn(pauses,motion.pause_reason))lines.push('Motion pause reason: '+pauses[motion.pause_reason]);
     }
     if (Object.hasOwn(visitLabels,status?.visit_state)) {
       lines.push(`Current visit: ${visitLabels[status.visit_state]}`);
@@ -1782,6 +1804,9 @@
     current.connectionState=connection?.state||null;
     const connectionLines=browserConnectionLines(connection);
     current.connection.textContent=connectionLines.join('\n');
+    const motionLines=eyesDebugLines(browserEyes,null,null).filter(line=>/^(?:Pinch:|Motion )/.test(line));
+    current.motionRuntime.hidden=!motionLines.length;
+    current.motionReport.textContent=motionLines.join('\n');
     const signals = debugActivitySignals(current);
     renderDebugDashboard(current,browserCanvas,browserVoice,signals);
     const unsaved = connection&&connection.state!=='ready'
@@ -1892,6 +1917,7 @@
       '<p role="status" data-initiative-debug-copy-status></p></div></div></header>' +
       '<div class="initiative-debug-content"><p role="status" data-initiative-debug-read></p>' +
       '<section aria-label="Chat connection diagnostics"><h3>Chat connection</h3><pre data-initiative-debug-connection></pre></section>' +
+      '<section data-initiative-debug-motion-runtime hidden aria-label="Motion runtime diagnostics"><h3>Motion runtime</h3><pre data-initiative-debug-motion-report></pre></section>' +
       '<section class="initiative-debug-activity" aria-labelledby="initiativeDebugActivityTitle">' +
       '<div class="initiative-debug-activity-heading"><h3 id="initiativeDebugActivityTitle">Specialist activity</h3>' +
       '<button type="button" data-initiative-debug-motion aria-pressed="true">Animate waveforms</button></div>' +
@@ -1911,6 +1937,7 @@
     const refresh = panel.querySelector('[data-initiative-debug-refresh]');
     refresh.disabled = conversationId === 0;
     const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
+      motionRuntime:panel.querySelector('[data-initiative-debug-motion-runtime]'),motionReport:panel.querySelector('[data-initiative-debug-motion-report]'),
       history:panel.querySelector('[data-initiative-debug-history]'),historyReport:panel.querySelector('[data-initiative-debug-history-report]'),
       returnFocus:document.activeElement,meta:panel.querySelector('[data-initiative-debug-meta]'),
       readNotice:panel.querySelector('[data-initiative-debug-read]'),
@@ -3163,6 +3190,7 @@
   window.addEventListener('vp3:chat-connection-diagnostics-changed',updateInitiativeDebug);
   window.addEventListener('vp3:gmail-digest-render-changed',updateInitiativeDebug);
   window.addEventListener('vp3:eyes-diagnostics-changed',updateInitiativeDebug);
+  window.addEventListener('vp3:motion-diagnostics-changed',updateInitiativeDebug);
 
   window.addEventListener('stonefellow:agent-stop', () => {
     noticeVoiceEpoch++;
