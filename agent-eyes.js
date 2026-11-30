@@ -179,7 +179,7 @@
         if(visit&&greetingAllowed()&&visit.greetings_allowed&&visit.greeting_revision===greetingRevision&&identity_source==='local_visual_similarity'&&participant_id===visit.participant_id)row.visit_ref=visit.ref;
         return row;
       }):[];
-      window.dispatchEvent(new CustomEvent('vp3:participant-presence',{detail:{active,context_allowed:active&&!!context,rows:visibleRows,context,observed_at:presenceObservedAt,sequence:++presenceSequence,capture_generation:generation,greetings_allowed:greetingAllowed(),last_event:presenceTransition,last_event_at:presenceTransitionAt,object_detection_active:active&&presenceObjectDetection,object_labels:active?presenceObjectLabels:[]}}));
+      window.dispatchEvent(new CustomEvent('vp3:participant-presence',{detail:{active,context_allowed:active&&!!context,rows:visibleRows,context,observed_at:presenceObservedAt,sequence:++presenceSequence,capture_generation:generation,greetings_allowed:greetingAllowed(),last_event:presenceTransition,last_event_at:presenceTransitionAt,object_detection_active:active&&presenceObjectDetection,object_labels:active?presenceObjectLabels:[],motion:active?window.VP3AgentMotion?.observation?.()||null:null}}));
       const mirrored=q('[data-eyes-mirror]').checked;video.style.transform=mirrored?'scaleX(-1)':'';
       window.VP3AgentOrb?.follow?.(q('[data-eyes-follow]').checked?rows:[],{mirrored});
       for(const [id,node] of boxNodes)if(!rows.some(r=>r.track_id===id)){node.remove();boxNodes.delete(id);}
@@ -222,13 +222,13 @@
       const endedAt=new Date().toISOString();core.clear().forEach(event=>log(event,endedAt,true));
       presenceCaptureBinding=null;pendingCaptureBinding=null;captureId='';arrivedTracks.clear();savedVisits.clear();draw([]);savedPortraits();say(reason);q('[data-eyes-start]').disabled=false;q('[data-eyes-stop]').disabled=true;
     }
-    let detection=Promise.resolve();
+    let detection=Promise.resolve(),motionPrepared=false,lastMotionVideoTime=-1;
     function detectFrame(snapshot=false){const next=detection.catch(()=>{}).then(()=>detectOneFrame(snapshot));detection=next;return next;}
     async function detectOneFrame(snapshot=false){
       let source=video;
       if(snapshot){source=document.createElement('canvas');source.width=video.videoWidth;source.height=video.videoHeight;if(!source.width||!source.height)throw Error('Wait for a clear camera frame.');source.getContext('2d').drawImage(video,0,0);}
       const tv=window.VP3TVWatching,enabled=tv?.needsDetection()===true;let result;
-      try{result=await engine.detect(source,{object:{enabled}});}catch(error){if(!enabled)throw error;tv.detectorFailed();result=await engine.detect(source,{object:{enabled:false}});}
+      try{result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled}});}catch(error){if(!enabled)throw error;tv.detectorFailed();result=await engine.detect(source,{face:{enabled:true},hand:{enabled:false},object:{enabled:false}});}
       return snapshot?{...result,portraitSource:source}:result;
     }
     function roomFaces(result){const tv=window.VP3TVWatching,boxes=tv?.screenBoxes(result.object,video.videoWidth,video.videoHeight)||[];return (result.face||[]).filter(face=>!tv?.faceOnScreen(face,boxes,video.videoWidth,video.videoHeight));}
@@ -379,7 +379,24 @@
     function rejectCurrent(){introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. What is your name?');}
     async function refreshProfiles(){await loadProfiles();currentRows=currentRows.map(row=>{const p=profiles.find(p=>String(p.id)===String(row.participant_id));if(p&&(row.identity_source!=='local_visual_similarity'||localSamples(p)))return {...row,display_name:p.name};savedVisits.delete(row.track_id);return {...row,participant_id:'',display_name:'',identity_source:'unidentified'};});draw(currentRows);}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}
-    window.VP3AgentEyes={acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,toggle:()=>{panel.hidden=!panel.hidden;if(!panel.hidden)void loadProfiles().then(savedPortraits).catch(()=>say('Participant list unavailable.'));},stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
+    function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight}:null;}
+    function detectMotionFrame(){
+      const source=motionSource(),token=generation;
+      if(!source)return Promise.resolve(null);
+      const next=detection.catch(()=>{}).then(async()=>{
+        if(token!==generation||!motionSource()||!sameChat(source.context,motionSource().context))return null;
+        if(!motionPrepared){await engine.load({hand:{enabled:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0}});motionPrepared=true;}
+        if(token!==generation||!motionSource())return null;
+        const timestamp=performance.now();
+        if(video.currentTime===lastMotionVideoTime)return {hands:[],timestamp,width:video.videoWidth,height:video.videoHeight,participant_count:currentRows.length};
+        lastMotionVideoTime=video.currentTime;
+        const result=await engine.detect(video,{face:{enabled:false},hand:{enabled:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0},body:{enabled:false},object:{enabled:false}});
+        if(token!==generation||!motionSource()||performance.now()-timestamp>600)return null;
+        return {hands:result.hand||[],timestamp,width:video.videoWidth,height:video.videoHeight,participant_count:currentRows.length};
+      });detection=next;return next;
+    }
+    window.addEventListener('vp3:motion-observed',()=>draw(currentRows));
+    window.VP3AgentEyes={motionSource,detectMotionFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,toggle:()=>{panel.hidden=!panel.hidden;if(!panel.hidden)void loadProfiles().then(savedPortraits).catch(()=>say('Participant list unavailable.'));},stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();
 })();

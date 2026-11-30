@@ -113,6 +113,7 @@ require_once __DIR__ . '/includes/agent-connection-health-v1.php';
 require_once __DIR__ . '/includes/agent-connection-youtube-consent-v1.php';
 require_once __DIR__ . '/includes/agent-connection-youtube-playback-v1.php';
 require_once __DIR__ . '/includes/agent-initiative-youtube-playlist-v1.php';
+require_once __DIR__ . '/includes/agent-motion-training-v1.php';
 require_permission('users.manage');
 
 function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
@@ -442,7 +443,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_stoneward_schema_ready_v1($schemaConnection)
         && vp3_stoneward_playback_ready_v1($schemaConnection)
         && vp3_gelato_knowledge_ready_v1($schemaConnection)
-        && vp3_connected_sites_report_ready_v1($schemaConnection);
+        && vp3_connected_sites_report_ready_v1($schemaConnection)
+        && vp3_motion_training_ready_v1($schemaConnection);
 }
 
 $error = '';
@@ -653,6 +655,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_task_lists_schema_v1($pdo);
             require_once __DIR__.'/includes/participant-updates-v1.php';
             vp3_participant_updates_schema_v1($pdo);
+            require_once __DIR__.'/includes/agent-motion-training-v1.php';
+            vp3_motion_training_schema_v1($pdo);
             crm_v180_ensure_schema();
             campaigns_rewards_platform_ensure_schema_v100($pdo);
             vp3_profile_visitor_replies_crm_install_v1($pdo);

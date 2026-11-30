@@ -1,0 +1,13 @@
+{
+  "project": "Pinch Canvas",
+  "version": "1.7.0",
+  "source_commit": "6d0e10b1fdb04626a25ebd1ea77d70cb3934830e",
+  "source_archive": "Pinch-Canvas-v1.7.0-Source.zip",
+  "policy": "Pinned unmodified source; update by importing a verified Pinch release. VP3 adapters live outside this directory.",
+  "sha256": {
+    "gesture-engine.js": "974d6537031d986fbfc912d595dd69d25068e0344343241baf6ded7fdaa98b74",
+    "hand-actions.js": "8479d89e0e781d0930bfad700a713aac67ddc129acda46923b127f2812e328df",
+    "hand-poses.js": "7a80d88d817f335fc802fd14b754d6ff94e9c9145bc4716bb929c08c1288d9ef",
+    "hand-swipes.js": "b8c6ccdba4579a1dc1a3e73b097ca836a65a0b600c1aa33f3ff75997debb79b5"
+  }
+}

@@ -59,6 +59,13 @@ jobs:
           php tests/cloud-provider-preservation.php
           php tests/ai-direct-account-v1.php
 
+      - name: Pinch and personal motion connection
+        run: |
+          node tests/agent-motion-v1.mjs
+          php tests/agent-motion-training-v1.php
+          php -l api/agent-motion-training-v1.php
+          node --check agent-motion-v1.js
+
       - name: Current capability awareness and permission isolation
         run: |
           php tests/agent-capability-awareness-v1.php
