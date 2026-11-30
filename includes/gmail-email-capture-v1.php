@@ -191,11 +191,16 @@ function gmail_email_capture_save_v1(PDO $pdo,array $user,array $principal,int $
     if (!is_array($fields)||array_is_list($fields)) throw new DomainException('Review the event or reminder details.',422);
     $title=gmail_email_capture_text_v1($fields['title']??'',190);
     if ($title==='') throw new DomainException('Enter an event or reminder title.',422);
-    foreach ($fields as $value) if (!is_string($value)||mb_strlen($value)>1000) throw new DomainException('Enter plain-text event or reminder details.',422);
+    try {$ownerNotes=gmail_email_capture_text_v1(array_key_exists('notes',$fields)?$fields['notes']:'',4000);}
+    catch (DomainException $e) {throw new DomainException('Enter plain-text notes up to 4,000 characters.',422,$e);}
+    // An omitted or blank note must replay the legacy native effect, not create another one.
+    if ($ownerNotes==='') unset($fields['notes']);else $fields['notes']=$ownerNotes;
+    foreach ($fields as $field=>$value) if (!is_string($value)||mb_strlen($value)>($field==='notes'?4000:1000)) throw new DomainException('Enter plain-text event or reminder details.',422);
     $zone=gmail_email_capture_text_v1($fields['timezone']??'',80);
     try {new DateTimeZone($zone);} catch (Throwable) {throw new DomainException('Choose a valid time zone.',422);}
     $sourceKey=gmail_email_capture_source_hash_v1($source,(int)($principal['agent_id']??0),$chat);
     $notes='Source email: '.$mail['subject']."\nFrom: ".$mail['from']."\nGmail message: ".$mail['message_id']."\nSelected email text:\n".$text;
+    if ($ownerNotes!=='') $notes.="\n\nOwner notes:\n".$ownerNotes;
     $key=gmail_email_capture_hash_v1([$sourceKey,$action,$title,$zone,$fields,$text]);
     $guard=static function()use($pdo,$user,$principal,$chat,$source,$current):void{
         if ($current()===false) throw new DomainException('Private email access changed.',403);
@@ -205,21 +210,23 @@ function gmail_email_capture_save_v1(PDO $pdo,array $user,array $principal,int $
     };
     if ($action==='calendar') {
         if (!has_permission('account.access',$user)) throw new DomainException('Calendar access is unavailable.',403);
-        if (array_diff(array_keys($fields),['title','timezone','date','start_time','end_date','end_time','location'])) throw new DomainException('Review the calendar fields.',422);
+        if (array_diff(array_keys($fields),['title','timezone','date','start_time','end_date','end_time','location','notes'])) throw new DomainException('Review the calendar fields.',422);
+        if (mb_strlen($notes)>10000) throw new DomainException('Shorten the selected email text or notes to keep the calendar description within 10,000 characters.',422);
         try {user_calendar_local_range_v1300($fields,$zone);} catch (RuntimeException $e) {throw new DomainException($e->getMessage(),422,$e);}
         $saved=section12_owner_transaction($pdo,(int)$user['id'],static function()use($pdo,$user,$principal,$chat,$source,$capture,$fields,$title,$zone,$notes,$key,$guard):array{
-            $guard();$event=user_calendar_create_local_event_v1300($pdo,$user,array_replace($fields,['title'=>$title,'timezone'=>$zone,'description'=>$notes]),'user',null,'gmail-capture:'.$key);
+            $guard();unset($fields['notes']);$event=user_calendar_create_local_event_v1300($pdo,$user,array_replace($fields,['title'=>$title,'timezone'=>$zone,'description'=>$notes]),'user',null,'gmail-capture:'.$key);
             $receipt=gmail_email_capture_record_action_v1($pdo,$user,$principal,$chat,$source,$capture,$key,'calendar',(int)$event['id']);
             $guard();return ['id'=>(int)$event['id'],'action'=>$receipt];
         });
         return ['kind'=>'calendar']+$saved+['message'=>'Calendar event saved.','source'=>['subject'=>$mail['subject'],'from'=>$mail['from']]];
     }
-    if (array_diff(array_keys($fields),['title','timezone','start_local'])) throw new DomainException('Review the reminder fields.',422);
+    if (array_diff(array_keys($fields),['title','timezone','start_local','notes'])) throw new DomainException('Review the reminder fields.',422);
     if (!reminder_ready_v1($pdo)) throw new DomainException('Run Database Upgrade to enable reminders.',503);
     $schedule=['title'=>$title,'timezone'=>$zone,'start_local'=>$fields['start_local']??'','recurrence'=>'none','delivery'=>'both'];
     reminder_schedule_v1($schedule,reminder_now_v1());
     $origin=['connection'=>$source['connection'],'message'=>$source['message'],'thread'=>$source['thread'],'revision'=>$source['revision'],
         'subject'=>$mail['subject'],'from'=>$mail['from'],'selected_text'=>$text];
+    if ($ownerNotes!=='') $origin+=['notes'=>$ownerNotes,'source_hash'=>$sourceKey];
     $result=agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$source,$capture,$key,$schedule,$notes,$guard,$origin):array{
         $guard();$r=reminder_execute_locked_v1($pdo,(int)$user['id'],'cloud:'.$chat,'gmail-capture:'.$key,json_encode([$schedule,$notes],JSON_THROW_ON_ERROR),['operation'=>'create','schedule'=>$schedule],[],$chat,null,$schedule['timezone']);
         // Keep provenance in the canonical receipt, without adding a second reminder ledger.

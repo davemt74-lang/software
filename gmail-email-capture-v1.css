@@ -24,6 +24,7 @@
 .vp3-email-capture-origin{font-size:.85rem;color:#526174;overflow-wrap:anywhere}
 .vp3-email-capture-dialog textarea,.vp3-email-capture-dialog input,.vp3-email-capture-dialog select{box-sizing:border-box;max-width:100%;width:100%;border:1px solid #b9c6d6;border-radius:7px;padding:10px;font:inherit;background:#fff;color:#172032}
 .vp3-email-capture-dialog textarea{resize:vertical;min-height:90px;max-height:260px}
+.vp3-email-capture-dialog [hidden]{display:none!important}
 .vp3-email-capture-dialog img{display:block;max-width:100%;max-height:320px;margin:12px auto;border:1px solid #cad3df;object-fit:contain}.vp3-email-capture-dialog img[hidden]{display:none}
 .vp3-email-capture-actions{margin:14px 0}
 .vp3-email-capture-actions .vp3-email-capture-action-items{display:flex;flex-wrap:wrap;gap:8px}

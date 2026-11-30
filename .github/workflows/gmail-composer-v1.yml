@@ -196,6 +196,7 @@ jobs:
           for file in includes/agent-gmail-document*.php api/gmail-documents-v1.php; do php -l "$file"; done
       - name: Owner-selected email regions, source fences and native action kernels
         run: |
+          php tests/gmail-email-capture-input-v1.php
           php tests/gmail-email-capture-v1.php
           php tests/gmail-email-capture-history-v1.php
           php tests/annotation-gmail-native-v1.php

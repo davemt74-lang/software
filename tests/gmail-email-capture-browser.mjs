@@ -11,6 +11,8 @@ let checks=0;
 async function check(label,fn){await fn();checks++;console.log('PASS '+label);}
 async function setup(viewport={width:1100,height:900},modal=false,inputOptions={}){
   const page=await browser.newPage({viewport,...inputOptions}),errors=[],requests=[],highlightReads=[],records=new Map(),saves=new Map(),receipts=new Map();
+  const analysisFixture={result:analysis,state:'ready',defer:false,finishAfterGets:0,abort:false},pendingAnalyses=[];
+  const saveFixture={defer:false},pendingSaves=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('https://capture.test/**',async route=>{
     const request=route.request();
@@ -37,12 +39,19 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
         return route.fulfill({json:{ok:true,capture:value}});
       }
       if(body.action==='analyze'){
-        const value={id:body.request_id,kind:'analysis',state:'ready',reason:null,result:analysis,received_text:'',received_response_retained:true,selected_text:body.text,note:'',anchor:body.anchor||null,mode:body.mode,created_at:new Date().toISOString(),actions:[]};records.set(body.request_id,value);
-        if(await page.evaluate(()=>window.loseAnalysisBody)){await page.evaluate(()=>window.loseAnalysisBody=false);return route.fulfill({status:503,json:{ok:false,error:'Lost response'}});}
-        return route.fulfill({json:{ok:true,capture:value}});
+        const fixture={...analysisFixture};
+        const value={id:body.request_id,kind:'analysis',state:fixture.state,reason:fixture.state==='failed'?'invalid_response':null,result:fixture.result,received_text:'',received_response_retained:fixture.state==='ready',selected_text:body.text,note:body.note||'',anchor:body.anchor||null,mode:body.mode,created_at:new Date().toISOString(),actions:[],finishAfterGets:fixture.finishAfterGets,gets:0};records.set(body.request_id,value);
+        let delivered;
+        if(fixture.defer){const done=new Promise(resolve=>delivered=resolve);await new Promise(resolve=>pendingAnalyses.push({id:body.request_id,release:resolve,done}));}
+        try{
+          if(fixture.abort)return await route.abort('timedout');
+          if(await page.evaluate(()=>window.loseAnalysisBody)){await page.evaluate(()=>window.loseAnalysisBody=false);return await route.fulfill({status:503,json:{ok:false,error:'Lost response'}});}
+          return await route.fulfill({json:{ok:true,capture:value}});
+        }finally{delivered?.();}
       }
       if(body.action==='get'){
         const value=records.get(body.capture_id||body.request_id);if(value?.finishOnPoll&&++value.gets>1)value.state='ready';
+        if(value?.finishAfterGets&&++value.gets>=value.finishAfterGets){value.state='ready';value.received_response_retained=true;}
         return route.fulfill({json:{ok:true,capture:value}});
       }
       if(body.action==='history'){
@@ -53,10 +62,14 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
       const effect={...body};delete effect.capture_id;const hash=JSON.stringify(effect),id=saves.get(hash)||saves.size+1;saves.set(hash,id);
       const receipt={id:id.toString(16).padStart(64,'0'),kind:body.action,record_id:id,available:true,status:body.action==='task'?'open':'saved',title:body.fields.title||'Finding shared in Chat',detail:body.fields.notes||body.fields.message||body.fields.start_local||body.fields.date||'',href:body.action==='calendar'?`https://capture.test/calendar-event.php?id=${id}`:body.action==='chat'?'https://capture.test/chat.php?agent_id=7&conversation_id=11':null,created_at:new Date().toISOString()};receipts.set(receipt.id,receipt);
       const saved=records.get(body.capture_id);if(saved&&!saved.actions.some(v=>v.id===receipt.id))saved.actions.push(receipt);
-      if(await page.evaluate(()=>window.loseSaveBody)){await page.evaluate(()=>window.loseSaveBody=false);return route.fulfill({status:503,json:{ok:false,error:'Lost save reply'}});}
-      return route.fulfill({json:{ok:true,saved:{id,kind:body.action,message:({calendar:'Calendar event saved.',reminder:'Reminder saved.',task:'Task saved.',chat:'Finding sent to Chat.'})[body.action],action:receipt}}});
+      let delivered;
+      if(saveFixture.defer){const done=new Promise(resolve=>delivered=resolve);await new Promise(resolve=>pendingSaves.push({release:resolve,done}));}
+      try{
+        if(await page.evaluate(()=>window.loseSaveBody)){await page.evaluate(()=>window.loseSaveBody=false);return await route.fulfill({status:503,json:{ok:false,error:'Lost save reply'}});}
+        return await route.fulfill({json:{ok:true,saved:{id,kind:body.action,message:({calendar:'Calendar event saved.',reminder:'Reminder saved.',task:'Task saved.',chat:'Finding sent to Chat.'})[body.action],action:receipt}}});
+      }finally{delivered?.();}
     }
-    return route.fulfill({contentType:'text/html',body:'<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:16px;font-family:Arial"><input id="chatInput" aria-label="Chat draft"><main id="email"></main></body></html>'});
+    return route.fulfill({contentType:'text/html',body:'<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:16px;font-family:Arial"><textarea id="chatInput" aria-label="Chat draft"></textarea><main id="email"></main></body></html>'});
   });
   async function boot(navigate=true){
   if(navigate)await page.goto('https://capture.test/');await page.addStyleTag({content:'[hidden]{display:none!important}\n'+css});
@@ -64,8 +77,9 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
   await page.evaluate(()=>{
     window.cfg={owner_key:'1',agent_id:7,conversation_id:11};window.STONEFELLOW_CHAT={userId:1,agentId:7};
     window.VP3_CHAT_EMAIL_V1={ownerKey:'1',agentId:7,csrf:'capture-csrf',captureEndpoint:'/api/gmail-email-capture-v1.php'};
+    window.stagedPrompts=[];
     window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>window.cfg.conversation_id,agentId:()=>window.cfg.agent_id,isReady:()=>true,isRestoring:()=>false,
-      stageSpecialistPrompt:(text,cid)=>{const input=document.getElementById('chatInput');if(cid!==window.cfg.conversation_id||input.value)return false;input.value=text;return true;}};
+      stageSpecialistPrompt:(text,cid)=>{const input=document.getElementById('chatInput');if(typeof text!=='string'||!text.trim()||text.length>8000||cid!==window.cfg.conversation_id||input.value.trim()&&input.value!==text)return false;if(input.value===text)return true;input.value=text;window.stagedPrompts.push({text,cid});return true;}};
     window.pickers=[];window.mediaOrder=[];window.stopped=0;window.popups=[];window.linkReceipts=[];window.captureTracks=[];window.frameReleases=[];
     window.open=(...args)=>{window.popups.push(args);return null;};
     window.CropTarget={fromElement:async element=>({element})};
@@ -108,7 +122,7 @@ async function setup(viewport={width:1100,height:900},modal=false,inputOptions={
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   }
   await boot();
-  return {page,errors,requests,highlightReads,records,saves,receipts,reload:async()=>{await page.reload();await boot(false);}};
+  return {page,errors,requests,highlightReads,records,saves,receipts,analysisFixture,pendingAnalyses,saveFixture,pendingSaves,reload:async()=>{await page.reload();await boot(false);}};
 }
 async function dragRegion(page,selector='#date',{plain=false,reverse=false,screenshots=null}={}){
   const target=plain?page.locator(selector):page.frameLocator('iframe').locator(selector);
@@ -137,6 +151,30 @@ async function waitForSavedHighlights(page){
   const paint=await page.locator('.vp3-email-saved-highlight').first().evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {width:r.width,height:r.height,visibility:s.visibility,events:s.pointerEvents};});
   assert.ok(paint.width>0&&paint.height>0);assert.equal(paint.visibility,'visible');assert.equal(paint.events,'none');
 }
+async function annotationAllowed(page,allowed){
+  await page.evaluate(allowed=>window.VP3SpecialistManagement={snapshot:()=>({state:{specialists:[{id:'annotation',allowed}]}})},allowed);
+}
+async function waitForPendingAnalysis(fixture){
+  for(let attempt=0;attempt<100;attempt++){
+    if(fixture.pendingAnalyses.length)return fixture.pendingAnalyses.shift();
+    await fixture.page.waitForTimeout(20);
+  }
+  assert.fail('The chosen action did not prepare the selected capture.');
+}
+async function waitForPendingSave(fixture){
+  for(let attempt=0;attempt<100;attempt++){
+    if(fixture.pendingSaves.length)return fixture.pendingSaves.shift();
+    await fixture.page.waitForTimeout(20);
+  }
+  assert.fail('The reviewed action did not submit its save.');
+}
+async function deliverResponse(page,pending){
+  pending.release();await pending.done;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+}
+async function openPhotoSelection(page){
+  await page.frameLocator('iframe').locator('#date').evaluate(el=>{const img=document.createElement('img');img.id='actionPhoto';img.width=180;img.height=70;img.alt='Selected product photo';img.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="70"><rect width="180" height="70" fill="green"/></svg>');el.replaceWith(img);});
+  await page.frameLocator('iframe').locator('#actionPhoto').click({button:'right'});await page.getByRole('menu',{name:'Selected email actions'}).waitFor();
+}
 try{
   const gestures=await setup(),gp=gestures.page;
   await check('ordinary email clicks and links preserve native behavior without starting a selection',async()=>{
@@ -160,7 +198,7 @@ try{
   const repeated=await setup(),rp=repeated.page;
   await check('repeated native text selections keep the anchor for the selected occurrence',async()=>{
     await rp.frameLocator('iframe').locator('#product').evaluate(el=>{const copy=el.cloneNode(true);copy.id='productRepeated';el.ownerDocument.querySelector('#outside').after(copy);});
-    const saveOccurrence=async(selector,note)=>{await selectNativeText(rp,selector);await rp.getByRole('button',{name:'Email actions',exact:true}).click();await rp.getByRole('button',{name:'Save annotation',exact:true}).first().click();await rp.getByLabel('Annotation note (optional)',{exact:true}).fill(note);await rp.getByRole('button',{name:'Save annotation',exact:true}).last().click();await rp.getByText('Annotation saved.',{exact:true}).last().waitFor();await rp.getByRole('button',{name:'Back to email',exact:true}).click();return repeated.requests.filter(r=>r.action==='annotate').at(-1);};
+    const saveOccurrence=async(selector,note)=>{await selectNativeText(rp,selector);await rp.getByRole('button',{name:'Email actions',exact:true}).click();await rp.getByRole('button',{name:'Save annotation',exact:true}).first().click();await rp.getByLabel('Annotation note (optional)',{exact:true}).fill(note);await rp.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Save annotation',exact:true}).click();await rp.getByText('Annotation saved.',{exact:true}).last().waitFor();await rp.getByRole('button',{name:'Back to email',exact:true}).click();return repeated.requests.filter(r=>r.action==='annotate').at(-1);};
     const first=await saveOccurrence('#product','First occurrence'),second=await saveOccurrence('#productRepeated','Second occurrence');
     assert.equal(first.text,second.text);assert.ok(second.anchor.text.start>first.anchor.text.start);assert.notDeepEqual(second.anchor.text,first.anchor.text);assert.equal(repeated.records.size,2);
     const selected=await rp.locator('.vp3-email-capture-box:not([hidden])').boundingBox(),target=await rp.frameLocator('iframe').locator('#productRepeated').boundingBox();assert.ok(selected.y>=target.y-2&&selected.y<=target.y+target.height);
@@ -197,7 +235,7 @@ try{
     await dragRegion(ap,'#product',{screenshots:'capture-direct-formatted'});await ap.getByRole('menuitem',{name:'Save annotation',exact:true}).click();
     assert.equal(await ap.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).isDisabled(),true);
     assert.equal(await ap.getByLabel('Selected email text',{exact:true}).inputValue(),'Example Camera X2');await ap.getByLabel('Annotation note (optional)',{exact:true}).fill(note);
-    await ap.getByRole('button',{name:'Save annotation',exact:true}).last().click();await ap.getByText('Annotation saved.',{exact:true}).last().waitFor();
+    await ap.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Save annotation',exact:true}).click();await ap.getByText('Annotation saved.',{exact:true}).last().waitFor();
     const saved=[...annotations.records.values()][0];assert.equal(saved.kind,'annotation');assert.equal(saved.state,'saved');assert.equal(saved.note,note);assert.equal(saved.selected_text,'Example Camera X2');assert.equal(saved.anchor.version,1);assert.equal(saved.anchor.text.exact,'Example Camera X2');assert.ok(saved.anchor.region.width>4);assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);assert.equal(annotations.saves.size,0);
     assert.equal(await ap.evaluate(()=>window.annotationExecuted),undefined);assert.equal(await ap.getByLabel('Chat draft').inputValue(),'');
   });
@@ -215,7 +253,7 @@ try{
   });
   await check('a highlight without a note retries one exact save and preserves a typed Chat draft',async()=>{
     await ap.getByLabel('Chat draft').fill('Keep this draft');await dragRegion(ap);await ap.getByRole('menuitem',{name:'Save annotation',exact:true}).click();assert.equal(await ap.getByLabel('Annotation note (optional)',{exact:true}).getAttribute('required'),null);
-    await ap.evaluate(()=>window.loseAnnotationBody=true);await ap.getByRole('button',{name:'Save annotation',exact:true}).last().click();await ap.getByRole('button',{name:'Retry annotation',exact:true}).waitFor();const firstSave=annotations.requests.at(-1);
+    await ap.evaluate(()=>window.loseAnnotationBody=true);await ap.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Save annotation',exact:true}).click();await ap.getByRole('button',{name:'Retry annotation',exact:true}).waitFor();const firstSave=annotations.requests.at(-1);
     await ap.getByRole('button',{name:'Retry annotation',exact:true}).click();await ap.getByText('Annotation saved.',{exact:true}).last().waitFor();assert.deepEqual(annotations.requests.at(-1),firstSave);assert.equal(annotations.records.size,2);assert.equal([...annotations.records.values()][1].note,'');assert.equal(await ap.getByLabel('Chat draft').inputValue(),'Keep this draft');assert.equal(annotations.requests.filter(r=>r.action==='analyze').length,0);
   });
   assert.deepEqual(annotations.errors,[]);await ap.close();
@@ -238,11 +276,13 @@ try{
   const {page,errors,requests,highlightReads,saves}=await setup();
   await check('opening email restores highlights with one read and does not request inference or external navigation',async()=>{assert.equal(await page.evaluate(()=>pickers.length+popups.length),0);assert.equal(requests.length,0);assert.equal(highlightReads.length,1);assert.equal(await page.getByRole('button',{name:'Capture area',exact:true}).count(),0);});
   await check('a trusted drag selects only visible text in the email region',async()=>{
+    await annotationAllowed(page,false);
     await dragRegion(page);await page.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();
     const text=await page.getByRole('textbox',{name:'Selected email text'}).inputValue();assert.match(text,/December 12 at 10:00/);assert.doesNotMatch(text,/Outside|Example Camera/);
     assert.equal(requests.length,0);assert.equal(await page.locator('.vp3-email-capture-dialog script').count(),0);
   });
   await check('text analysis sends the selected excerpt with its exact private scope',async()=>{
+    await annotationAllowed(page,true);await page.getByLabel('Selected email text',{exact:true}).fill('December 12 at 10:00');
     await page.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await page.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();
     const r=requests.find(r=>r.action==='analyze');assert.equal(r.mode,'text');assert.equal(r.image,'');assert.match(r.text,/December 12/);assert.doesNotMatch(r.text,/Outside/);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS){await fs.mkdir(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS,{recursive:true});await page.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-desktop.png',fullPage:true});}
@@ -282,7 +322,7 @@ try{
   });
   await check('Amazon search requires its explicit reviewed action',async()=>{
     await page.getByRole('button',{name:'Email actions',exact:true}).click();await page.getByRole('button',{name:'Search Amazon',exact:true}).click();await page.getByLabel('Search phrase',{exact:true}).fill('Example Camera X2');
-    await page.getByRole('button',{name:'Search Amazon',exact:true}).last().click();const result=await page.evaluate(()=>popups.at(-1));assert.equal(result[0],'https://www.amazon.com/s?k=Example+Camera+X2');assert.equal(result[2],'noopener,noreferrer');
+    await page.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Search Amazon',exact:true}).click();const result=await page.evaluate(()=>popups.at(-1));assert.equal(result[0],'https://www.amazon.com/s?k=Example+Camera+X2');assert.equal(result[2],'noopener,noreferrer');
     await page.getByRole('button',{name:'Close',exact:true}).click();
   });
   await check('Snap uses a trusted current-tab picker and stops after a cropped JPEG',async()=>{
@@ -411,23 +451,226 @@ try{
     await lateHistory.page.evaluate(()=>{dispatchEvent(new Event('stonefellow:chat-context-changing'));window.releaseHistory=true;});await lateHistory.page.waitForTimeout(50);assert.equal(await lateHistory.page.locator('.vp3-email-capture-dialog,.vp3-email-capture-history').count(),0);assert.equal(lateHistory.requests.filter(r=>r.action==='analyze').length,0);
   });
   assert.deepEqual(lateHistory.errors,[]);await lateHistory.page.close();
+  const prepared=await setup(),pf=prepared.page;
+  prepared.analysisFixture.defer=true;
+  prepared.analysisFixture.result={...analysis,dates:analysis.dates.map((date,i)=>({...date,location:i?'':'Main studio'}))};
+  await check('choosing calendar focuses an editable form and prepares only the selected capture',async()=>{
+    await dragRegion(pf);await pf.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();const pending=await waitForPendingAnalysis(prepared);
+    assert.equal(await pf.getByLabel('Title',{exact:true}).isEditable(),true);assert.equal(await pf.getByLabel('Date',{exact:true}).isEditable(),true);
+    assert.equal(await pf.getByRole('button',{name:'Save calendar event',exact:true}).isDisabled(),true);
+    assert.equal(await pf.getByLabel('Date',{exact:true}).evaluate(el=>el===document.activeElement),true);
+    const bounds=await pf.getByLabel('Date',{exact:true}).boundingBox();assert.ok(bounds.y>=0&&bounds.y+bounds.height<=900,'The chosen action must be in the visible viewport.');
+    await pf.getByLabel('Title',{exact:true}).fill('Owner chosen launch');await pf.getByLabel('Time zone',{exact:true}).fill('Europe/London');await pf.getByLabel('Notes (optional)',{exact:true}).fill('My edited event note.');
+    await deliverResponse(pf,pending);await pf.waitForFunction(()=>document.querySelector('input[name="date"]')?.value==='2026-12-12');
+    assert.equal(await pf.getByLabel('Title',{exact:true}).inputValue(),'Owner chosen launch');assert.equal(await pf.getByLabel('Time zone',{exact:true}).inputValue(),'Europe/London');assert.equal(await pf.getByLabel('Notes (optional)',{exact:true}).inputValue(),'My edited event note.');
+    assert.equal(await pf.getByLabel('Start time',{exact:true}).inputValue(),'10:00');assert.equal(await pf.getByLabel('Location (optional)',{exact:true}).inputValue(),'Main studio');
+    assert.equal(prepared.requests.filter(r=>r.action==='analyze').length,1);assert.equal(prepared.requests[0].text,'December 12 at 10:00');assert.equal(prepared.requests[0].mode,'text');assert.equal(prepared.requests[0].image,'');assert.equal(prepared.saves.size,0);
+    await pf.getByRole('button',{name:'Save calendar event',exact:true}).click();await pf.getByText('Calendar event saved.',{exact:true}).waitFor();assert.equal(prepared.saves.size,1);assert.equal(prepared.requests.at(-1).fields.notes,'My edited event note.');
+  });
+  await check('a prepared result fills another destination without another analysis or automatic save',async()=>{
+    await pf.getByRole('button',{name:'Set reminder',exact:true}).click();assert.equal(await pf.getByLabel('Remind me at',{exact:true}).inputValue(),'2026-12-12T10:00');
+    assert.match(await pf.getByLabel('Notes (optional)',{exact:true}).inputValue(),/Review the date/);assert.equal(await pf.getByLabel('Title',{exact:true}).isEditable(),true);
+    assert.equal(prepared.requests.filter(r=>r.action==='analyze').length,1);assert.equal(prepared.saves.size,1);
+    if(process.env.VP3_GMAIL_PREFILL_SCREENSHOTS){await fs.mkdir(process.env.VP3_GMAIL_PREFILL_SCREENSHOTS,{recursive:true});await pf.screenshot({path:process.env.VP3_GMAIL_PREFILL_SCREENSHOTS+'/prefilled-reminder-desktop.png',fullPage:true});}
+  });
+  await check('choosing a different suggested date updates edited schedule fields while preserving the owner title and note',async()=>{
+    await pf.getByRole('button',{name:'Add to calendar',exact:true}).click();await pf.getByLabel('Title',{exact:true}).fill('My title for the selected event');await pf.getByLabel('Notes (optional)',{exact:true}).fill('Keep my custom event note.');
+    await pf.getByLabel('Date',{exact:true}).fill('2026-12-16');await pf.getByLabel('Start time',{exact:true}).fill('08:15');await pf.getByLabel('Time zone',{exact:true}).fill('UTC');await pf.getByLabel('Location (optional)',{exact:true}).fill('An earlier location');await pf.getByLabel('Suggested date',{exact:true}).selectOption('1');
+    assert.equal(await pf.getByLabel('Date',{exact:true}).inputValue(),'2026-12-14');assert.equal(await pf.getByLabel('Start time',{exact:true}).inputValue(),'16:00');assert.equal(await pf.getByLabel('Time zone',{exact:true}).inputValue(),'America/Phoenix');assert.equal(await pf.getByLabel('Location (optional)',{exact:true}).inputValue(),'');assert.equal(await pf.getByLabel('End date',{exact:true}).inputValue(),'');
+    assert.equal(await pf.getByLabel('Title',{exact:true}).inputValue(),'My title for the selected event');assert.equal(await pf.getByLabel('Notes (optional)',{exact:true}).inputValue(),'Keep my custom event note.');assert.equal(prepared.requests.filter(r=>r.action==='analyze').length,1);assert.equal(prepared.saves.size,1);
+  });
+  await check('the populated action form fits a phone viewport and keeps its fields visible',async()=>{
+    await pf.setViewportSize({width:390,height:844});await pf.getByRole('button',{name:'Add to calendar',exact:true}).click();
+    assert.ok(await pf.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const bounds=await pf.locator('.vp3-email-capture-dialog').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=391);
+    const active=await pf.evaluate(()=>{const el=document.activeElement,r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return {inside:Boolean(el.closest('.vp3-email-capture-dialog form')),top:r.top,bottom:r.bottom,unobscured:hit===el||el.contains(hit)};});assert.ok(active.inside&&active.top>=0&&active.bottom<=844&&active.unobscured,'The focused field must be visible below the sticky dialog header.');
+    assert.equal(await pf.getByLabel('Date',{exact:true}).inputValue(),'2026-12-12');assert.equal(prepared.requests.filter(r=>r.action==='analyze').length,1);
+    if(process.env.VP3_GMAIL_PREFILL_SCREENSHOTS)await pf.screenshot({path:process.env.VP3_GMAIL_PREFILL_SCREENSHOTS+'/prefilled-calendar-phone.png',fullPage:true});
+  });
+  assert.deepEqual(prepared.errors,[]);await pf.close();
+  const sharedPreparation=await setup(),shp=sharedPreparation.page;sharedPreparation.analysisFixture.defer=true;
+  await check('switching Calendar to Reminder shares the in-flight analysis and preserves the new form edits',async()=>{
+    await dragRegion(shp);await shp.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();const pending=await waitForPendingAnalysis(sharedPreparation);
+    await shp.getByRole('button',{name:'Set reminder',exact:true}).click();await shp.getByLabel('Title',{exact:true}).fill('My follow-up reminder');await shp.getByLabel('Notes (optional)',{exact:true}).fill('Use the reminder destination.');
+    await deliverResponse(shp,pending);await shp.waitForFunction(()=>document.querySelector('input[name="start_local"]')?.value==='2026-12-12T10:00');
+    assert.equal(await shp.getByLabel('Title',{exact:true}).inputValue(),'My follow-up reminder');assert.equal(await shp.getByLabel('Notes (optional)',{exact:true}).inputValue(),'Use the reminder destination.');assert.equal(await shp.getByLabel('Date',{exact:true}).count(),0);
+    assert.equal(sharedPreparation.requests.filter(r=>r.action==='analyze').length,1);assert.equal(sharedPreparation.saves.size,0);assert.equal(await shp.getByRole('button',{name:'Save reminder',exact:true}).isEnabled(),true);
+  });
+  assert.deepEqual(sharedPreparation.errors,[]);await shp.close();
+  const manualPreparation=await setup(),mp=manualPreparation.page;manualPreparation.analysisFixture.defer=true;
+  await check('using current details freezes a reviewed retry while a late preparation completes',async()=>{
+    await dragRegion(mp);await mp.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();const pending=await waitForPendingAnalysis(manualPreparation);
+    await mp.getByLabel('Title',{exact:true}).fill('Manually reviewed appointment');await mp.getByLabel('Date',{exact:true}).fill('2026-12-20');await mp.getByLabel('Start time',{exact:true}).fill('14:30');await mp.getByLabel('Notes (optional)',{exact:true}).fill('Keep these reviewed notes.');
+    await mp.getByRole('button',{name:'Use current details',exact:true}).click();await mp.evaluate(()=>window.loseSaveBody=true);
+    await mp.getByRole('button',{name:'Save calendar event',exact:true}).click();await mp.getByRole('button',{name:'Retry save',exact:true}).waitFor();const firstSave=manualPreparation.requests.at(-1);
+    await deliverResponse(mp,pending);assert.equal(await mp.getByLabel('Date',{exact:true}).inputValue(),'2026-12-20');assert.equal(await mp.getByLabel('Start time',{exact:true}).inputValue(),'14:30');assert.equal(await mp.getByLabel('Notes (optional)',{exact:true}).inputValue(),'Keep these reviewed notes.');
+    assert.equal(await mp.getByLabel('Title',{exact:true}).isDisabled(),true);await mp.getByRole('button',{name:'Retry save',exact:true}).click();await mp.getByText('Calendar event saved.',{exact:true}).waitFor();
+    assert.deepEqual(manualPreparation.requests.at(-1),firstSave);assert.equal(manualPreparation.saves.size,1);assert.equal(manualPreparation.requests.filter(r=>r.action==='analyze').length,1);
+  });
+  assert.deepEqual(manualPreparation.errors,[]);await mp.close();
+  for(const recovery of ['poll','timeout']){
+    const resumed=await setup(),rr=resumed.page;Object.assign(resumed.analysisFixture,{defer:true,state:recovery==='poll'?'dispatched':'ready',finishAfterGets:recovery==='poll'?2:0,abort:recovery==='timeout'});
+    await check('action preparation preserves edited fields through '+(recovery==='poll'?'saved-attempt polling':'a lost transport response'),async()=>{
+      await dragRegion(rr);await rr.getByRole('menuitem',{name:'Set reminder',exact:true}).click();const pending=await waitForPendingAnalysis(resumed);
+      await rr.getByLabel('Title',{exact:true}).fill('My reminder title');await rr.getByLabel('Notes (optional)',{exact:true}).fill('My reminder details.');await deliverResponse(rr,pending);
+      await rr.waitForFunction(()=>document.querySelector('input[name="start_local"]')?.value==='2026-12-12T10:00');assert.equal(await rr.getByLabel('Title',{exact:true}).inputValue(),'My reminder title');assert.equal(await rr.getByLabel('Notes (optional)',{exact:true}).inputValue(),'My reminder details.');
+      assert.equal(resumed.requests.filter(r=>r.action==='analyze').length,1);assert.ok(resumed.requests.some(r=>r.action==='get'));assert.equal(resumed.saves.size,0);assert.equal(await rr.getByRole('button',{name:'Save reminder',exact:true}).isEnabled(),true);
+    });
+    assert.deepEqual(resumed.errors,[]);await rr.close();
+  }
+  for(const change of ['action','close','selection','conversation']){
+    const stale=await setup(),sp=stale.page;stale.analysisFixture.defer=true;
+    await check('a late automatic preparation cannot overwrite a newer '+change,async()=>{
+      await dragRegion(sp);await sp.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();const pending=await waitForPendingAnalysis(stale);
+      if(change==='action'){
+        await sp.getByRole('button',{name:'Save as task',exact:true}).click();await sp.getByLabel('Task title',{exact:true}).fill('Task edited after switching');await sp.getByLabel('Task notes (optional)',{exact:true}).fill('Keep the newer task details.');
+      }else if(change==='close'){await sp.getByLabel('Title',{exact:true}).fill('My paused calendar draft');await sp.getByRole('button',{name:'Close',exact:true}).click();}
+      else if(change==='selection'){
+        await sp.getByLabel('Selected email text',{exact:true}).fill('An unrelated second excerpt.');await sp.getByRole('button',{name:'Save as task',exact:true}).click();await sp.getByLabel('Task title',{exact:true}).fill('Second excerpt task');
+      }else await sp.evaluate(()=>{cfg.conversation_id=12;dispatchEvent(new Event('stonefellow:chat-context-changing'));});
+      await deliverResponse(sp,pending);
+      if(change==='action'){assert.equal(await sp.getByLabel('Task title',{exact:true}).inputValue(),'Task edited after switching');assert.equal(await sp.getByLabel('Task notes (optional)',{exact:true}).inputValue(),'Keep the newer task details.');assert.equal(await sp.getByLabel('Date',{exact:true}).count(),0);}
+      else if(change==='close'){
+        assert.equal(await sp.locator('.vp3-email-capture-dialog[open]').count(),0);await sp.getByRole('button',{name:'Email actions',exact:true}).click();
+        assert.equal(await sp.getByLabel('Title',{exact:true}).inputValue(),'My paused calendar draft');assert.equal(await sp.getByLabel('Title',{exact:true}).isEditable(),true);assert.equal(await sp.getByRole('button',{name:'Save calendar event',exact:true}).isEnabled(),true);
+      }
+      else if(change==='selection'){assert.equal(await sp.getByLabel('Task title',{exact:true}).inputValue(),'Second excerpt task');assert.match(await sp.getByLabel('Task notes (optional)',{exact:true}).inputValue(),/An unrelated second excerpt/);assert.doesNotMatch(await sp.getByLabel('Task notes (optional)',{exact:true}).inputValue(),/Camera launch|December 12/);}
+      else assert.equal(await sp.locator('.vp3-email-capture-dialog,.vp3-email-capture-result').count(),0);
+      assert.equal(stale.requests.filter(r=>r.action==='analyze').length,1);assert.equal(stale.saves.size,0);assert.equal(await sp.getByLabel('Chat draft').inputValue(),'');
+    });
+    assert.deepEqual(stale.errors,[]);await sp.close();
+  }
+  for(const outcome of ['success','lost response']){
+    const closedSave=await setup(),cs=closedSave.page;closedSave.saveFixture.defer=true;
+    await check('closing and reopening an action retains a pending save '+outcome,async()=>{
+      await dragRegion(cs,'#product');await cs.getByRole('menuitem',{name:'Save as task',exact:true}).click();await cs.getByLabel('Task title',{exact:true}).fill('Reviewed task before closing');await cs.getByLabel('Task notes (optional)',{exact:true}).fill('Keep this saved task detail.');
+      if(outcome==='lost response')await cs.evaluate(()=>window.loseSaveBody=true);
+      await cs.getByRole('button',{name:'Save task',exact:true}).click();const pending=await waitForPendingSave(closedSave),original=closedSave.requests.at(-1);
+      await cs.getByRole('button',{name:'Close',exact:true}).click();await deliverResponse(cs,pending);assert.equal(await cs.locator('.vp3-email-capture-dialog[open]').count(),0);
+      await cs.getByRole('button',{name:'Email actions',exact:true}).click();assert.equal(await cs.getByLabel('Task title',{exact:true}).inputValue(),'Reviewed task before closing');
+      if(outcome==='lost response'){closedSave.saveFixture.defer=false;await cs.getByRole('button',{name:'Retry save',exact:true}).click();}
+      await cs.getByText('Task saved.',{exact:true}).waitFor();if(outcome==='lost response')assert.deepEqual(closedSave.requests.at(-1),original);assert.equal(closedSave.saves.size,1);assert.equal(closedSave.requests.filter(r=>r.action==='analyze').length,0);assert.match(await cs.locator('.vp3-email-capture-completed').innerText(),/Reviewed task before closing/);
+    });
+    assert.deepEqual(closedSave.errors,[]);await cs.close();
+  }
+  const historyForm=await setup(),hf=historyForm.page;
+  await check('reading saved history does not invalidate a still-visible reviewed action form',async()=>{
+    await dragRegion(hf,'#product');await hf.getByRole('menuitem',{name:'Save as task',exact:true}).click();await hf.getByLabel('Task title',{exact:true}).fill('Task kept while reviewing history');
+    await hf.getByRole('button',{name:'Saved analyses',exact:true}).click();await hf.getByText('No saved analyses for this email in this Chat yet.',{exact:true}).waitFor();
+    await hf.getByRole('button',{name:'Save task',exact:true}).click();await hf.getByText('Task saved.',{exact:true}).waitFor();assert.equal(historyForm.saves.size,1);assert.equal(historyForm.requests.at(-1).fields.title,'Task kept while reviewing history');
+  });
+  assert.deepEqual(historyForm.errors,[]);await hf.close();
+  const noteHandoff=await setup(),np=noteHandoff.page,ownerNote='Compare the warranty before buying. <img src=x onerror="window.noteExecuted=true">';
+  await check('a current annotation note follows literal task and Chat prefills without AI',async()=>{
+    await dragRegion(np,'#product');await np.getByRole('menuitem',{name:'Save annotation',exact:true}).click();await np.getByLabel('Annotation note (optional)',{exact:true}).fill(ownerNote);
+    await np.getByRole('button',{name:'Save as task',exact:true}).click();const taskNotes=await np.getByLabel('Task notes (optional)',{exact:true}).inputValue();assert.ok(taskNotes.includes(ownerNote));assert.match(taskNotes,/Example Camera X2/);
+    await np.getByRole('button',{name:'Send finding to Chat',exact:true}).click();const finding=await np.getByLabel('Finding to share',{exact:true}).inputValue();assert.ok(finding.includes(ownerNote));assert.match(finding,/Example Camera X2/);assert.equal(noteHandoff.requests.length,0);
+    await np.getByRole('button',{name:'Save annotation',exact:true}).click();assert.equal(await np.getByLabel('Annotation note (optional)',{exact:true}).inputValue(),ownerNote);await np.locator('.vp3-email-capture-dialog form').getByRole('button',{name:'Save annotation',exact:true}).click();await np.getByText('Annotation saved.',{exact:true}).last().waitFor();
+  });
+  await check('a reopened owner note fills calendar and reminder notes with Annotation disabled',async()=>{
+    await noteHandoff.reload();await annotationAllowed(np,false);await np.getByRole('button',{name:'Saved annotations',exact:true}).click();await np.getByRole('button',{name:'Reopen annotation',exact:true}).click();await np.getByText('Saved annotation reopened.',{exact:true}).last().waitFor();
+    for(const action of ['Add to calendar','Set reminder']){await np.getByRole('button',{name:action,exact:true}).click();assert.ok((await np.getByLabel('Notes (optional)',{exact:true}).inputValue()).includes(ownerNote));}
+    assert.equal(noteHandoff.requests.filter(r=>r.action==='analyze').length,0);assert.equal(noteHandoff.saves.size,0);
+  });
+  await check('Ask Agent prepares an editable source-aware prompt and preserves an existing Chat draft',async()=>{
+    await np.getByRole('button',{name:'Ask Agent in Chat',exact:true}).click();const prompt=await np.getByLabel('Agent request',{exact:true}).inputValue();
+    assert.match(prompt,/Example Camera X2/);assert.ok(prompt.includes(ownerNote));assert.match(prompt,/sender@example\.test/);assert.match(prompt,/Camera launch/);assert.ok(!prompt.includes('ab'.repeat(100)));assert.doesNotMatch(prompt,/source_ref|data:image/);assert.ok(prompt.length<=8000);
+    assert.equal(await np.getByLabel('Agent request',{exact:true}).isEditable(),true);assert.equal(await np.getByLabel('Chat draft').inputValue(),'');assert.deepEqual(await np.evaluate(()=>stagedPrompts),[]);
+    await np.evaluate(()=>document.getElementById('chatInput').value='Keep my unfinished draft');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await np.getByLabel('Chat draft').inputValue(),'Keep my unfinished draft');assert.deepEqual(await np.evaluate(()=>stagedPrompts),[]);
+    const reviewed=prompt+'\n\nCompare the options for me.';await np.getByLabel('Agent request',{exact:true}).fill(reviewed);await np.evaluate(()=>document.getElementById('chatInput').value='');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await np.getByLabel('Chat draft').inputValue(),reviewed);assert.deepEqual(await np.evaluate(()=>stagedPrompts),[{text:reviewed,cid:11}]);
+    assert.equal(noteHandoff.requests.filter(r=>['analyze','chat','task','calendar','reminder'].includes(r.action)).length,0);assert.equal(await np.evaluate(()=>window.noteExecuted),undefined);
+  });
+  await check('research carries only its reviewed public phrase and excludes the saved note and source',async()=>{
+    await np.evaluate(()=>document.getElementById('chatInput').value='');await np.getByRole('button',{name:'Email actions',exact:true}).click();await np.getByRole('button',{name:'Research product in Chat',exact:true}).click();
+    assert.equal(await np.getByLabel('Search phrase',{exact:true}).inputValue(),'Example Camera X2');await np.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await np.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');
+    assert.equal(noteHandoff.requests.filter(r=>r.action==='analyze').length,0);assert.equal(noteHandoff.saves.size,0);
+  });
+  assert.deepEqual(noteHandoff.errors,[]);await np.close();
+  const photoPrepared=await setup(),ip=photoPrepared.page;
+  await check('an image-only action captures under the trusted click then resumes its populated form',async()=>{
+    await openPhotoSelection(ip);await ip.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();await ip.waitForFunction(()=>document.querySelector('input[name="date"]')?.value==='2026-12-12');
+    assert.equal(await ip.evaluate(()=>pickers.length),1);assert.equal(await ip.evaluate(()=>pickers[0].gesture),true);assert.equal(await ip.evaluate(()=>latestTrack.readyState),'ended');assert.equal(await ip.getByLabel('Selected email text',{exact:true}).inputValue(),'');
+    const request=photoPrepared.requests.find(r=>r.action==='analyze');assert.equal(request.mode,'photo');assert.equal(request.text,'');assert.match(request.image,/^data:image\/jpeg;base64,/);assert.equal('url' in request,false);assert.equal(photoPrepared.saves.size,0);
+    await ip.getByRole('button',{name:'Save as task',exact:true}).click();assert.match(await ip.getByLabel('Task notes (optional)',{exact:true}).inputValue(),/Camera launch December 12 at 10:00/);assert.equal(photoPrepared.requests.filter(r=>r.action==='analyze').length,1);assert.equal(await ip.evaluate(()=>pickers.length),1);
+  });
+  assert.deepEqual(photoPrepared.errors,[]);await ip.close();
+  const editedPhoto=await setup(),ep=editedPhoto.page;editedPhoto.analysisFixture.defer=true;
+  await check('editing an image-only Agent request keeps the instruction and adds the newly read capture context',async()=>{
+    await openPhotoSelection(ep);await ep.getByRole('menuitem',{name:'Ask Agent in Chat',exact:true}).click();const pending=await waitForPendingAnalysis(editedPhoto);
+    const instruction='Compare the pictured options and explain the warranty.';await ep.getByLabel('Agent request',{exact:true}).fill(instruction);await deliverResponse(ep,pending);
+    await ep.waitForFunction(()=>document.querySelector('textarea[name="prompt"]')?.value.includes('Camera launch December 12 at 10:00.'));
+    const prompt=await ep.getByLabel('Agent request',{exact:true}).inputValue();assert.ok(prompt.includes(instruction));assert.match(prompt,/Camera launch December 12 at 10:00/);assert.ok(!prompt.includes('ab'.repeat(100)));assert.doesNotMatch(prompt,/data:image/);
+    await ep.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await ep.getByLabel('Chat draft').inputValue(),prompt);assert.equal(editedPhoto.requests.filter(r=>r.action==='analyze').length,1);assert.equal(editedPhoto.saves.size,0);
+  });
+  assert.deepEqual(editedPhoto.errors,[]);await ep.close();
+  const boundedPhoto=await setup(),bp=boundedPhoto.page;boundedPhoto.analysisFixture.defer=true;
+  await check('a nearly full Agent request preserves the owner instruction and gives OCR priority over long source metadata',async()=>{
+    await bp.evaluate(()=>window.emailMessage.subject='A long email subject '.repeat(30).slice(0,500));await openPhotoSelection(bp);await bp.getByRole('menuitem',{name:'Ask Agent in Chat',exact:true}).click();const pending=await waitForPendingAnalysis(boundedPhoto);
+    const instruction='Compare these product options and keep my requirements. '.repeat(160).slice(0,7600);await bp.getByLabel('Agent request',{exact:true}).fill(instruction);await deliverResponse(bp,pending);
+    await bp.waitForFunction(()=>document.querySelector('textarea[name="prompt"]')?.value.includes('Camera launch December 12 at 10:00.'));
+    const prompt=await bp.getByLabel('Agent request',{exact:true}).inputValue();assert.ok(prompt.startsWith(instruction.trim()));assert.ok(prompt.length<=8000);assert.match(prompt,/Camera launch December 12 at 10:00/);
+    await bp.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await bp.getByLabel('Chat draft').inputValue(),prompt);assert.equal(boundedPhoto.requests.filter(r=>r.action==='analyze').length,1);assert.equal(boundedPhoto.saves.size,0);
+  });
+  assert.deepEqual(boundedPhoto.errors,[]);await bp.close();
+  const resizedPhoto=await setup(),rpp=resizedPhoto.page;resizedPhoto.analysisFixture.defer=true;
+  await check('resizing an image during preparation keeps an editable manual form and rejects the obsolete OCR result',async()=>{
+    await openPhotoSelection(rpp);await rpp.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();const pending=await waitForPendingAnalysis(resizedPhoto);
+    await rpp.getByLabel('Title',{exact:true}).fill('My event after resizing');await rpp.setViewportSize({width:1000,height:900});await rpp.waitForFunction(()=>!document.querySelector('img[alt="Captured email area"]')?.getAttribute('src'));
+    assert.equal(await rpp.getByLabel('Title',{exact:true}).isEditable(),true);assert.equal(await rpp.getByRole('button',{name:'Save calendar event',exact:true}).isEnabled(),true);
+    await deliverResponse(rpp,pending);assert.equal(await rpp.getByLabel('Title',{exact:true}).inputValue(),'My event after resizing');assert.equal(await rpp.getByLabel('Date',{exact:true}).inputValue(),'');
+    await rpp.getByLabel('Date',{exact:true}).fill('2026-12-22');await rpp.getByLabel('Start time',{exact:true}).fill('09:30');await rpp.getByRole('button',{name:'Save calendar event',exact:true}).click();await rpp.getByText('Calendar event saved.',{exact:true}).waitFor();assert.equal(resizedPhoto.saves.size,1);assert.equal(resizedPhoto.requests.filter(r=>r.action==='analyze').length,1);
+  });
+  assert.deepEqual(resizedPhoto.errors,[]);await rpp.close();
+  for(const outcome of ['cancelled','disabled','unreadable','failed']){
+    const unavailable=await setup(),up=unavailable.page;
+    await check('image preparation '+outcome+' leaves the chosen action editable without saving or repeating AI',async()=>{
+      if(outcome==='cancelled')await up.evaluate(()=>window.rejectPicker=true);
+      if(outcome==='disabled')await annotationAllowed(up,false);
+      if(outcome==='unreadable')unavailable.analysisFixture.result={coverage:'unreadable',summary:'This photo cannot be read.',extracted_text:'',product_query:'',dates:[]};
+      if(outcome==='failed')Object.assign(unavailable.analysisFixture,{state:'failed',result:null});
+      await openPhotoSelection(up);await up.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();await up.getByLabel('Title',{exact:true}).waitFor();
+      await up.waitForFunction(()=>{const b=[...document.querySelectorAll('.vp3-email-capture-dialog button')].find(el=>el.textContent==='Save calendar event');return b&&!b.disabled;});
+      assert.equal(await up.getByLabel('Date',{exact:true}).inputValue(),'');assert.equal(await up.getByLabel('Title',{exact:true}).isEditable(),true);await up.getByLabel('Title',{exact:true}).fill('My manual event');await up.getByRole('button',{name:'Save calendar event',exact:true}).click();assert.equal(unavailable.saves.size,0);
+      assert.equal(unavailable.requests.filter(r=>r.action==='analyze').length,['unreadable','failed'].includes(outcome)?1:0);assert.equal(await up.evaluate(()=>pickers.length),outcome==='disabled'?0:1);
+      if(['unreadable','failed'].includes(outcome))assert.equal(await up.evaluate(()=>latestTrack.readyState),'ended');
+    });
+    assert.deepEqual(unavailable.errors,[]);await up.close();
+  }
+  const partial=await setup(),dp=partial.page;
+  partial.analysisFixture.result={coverage:'partial',summary:'The event day is known; the starting time is missing.',extracted_text:'Studio open day on December 18.',product_query:'',dates:[{title:'Studio open day',start_local:'',end_local:'',start_date:'2026-12-18',start_time:'',end_date:'',end_time:'',timezone:'America/Phoenix',location:'Studio foyer',note:'Ask the sender for the start time.'}]};
+  await check('a date-only capture fills the known day and location while leaving an unknown time for review',async()=>{
+    await dragRegion(dp);await dp.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();await dp.waitForFunction(()=>document.querySelector('input[name="date"]')?.value==='2026-12-18');
+    assert.equal(await dp.getByLabel('Start time',{exact:true}).inputValue(),'');assert.equal(await dp.getByLabel('End date',{exact:true}).inputValue(),'');assert.equal(await dp.getByLabel('Location (optional)',{exact:true}).inputValue(),'Studio foyer');assert.match(await dp.getByLabel('Notes (optional)',{exact:true}).inputValue(),/Ask the sender for the start time/);
+    await dp.getByRole('button',{name:'Save calendar event',exact:true}).click();assert.equal(partial.saves.size,0);assert.equal(partial.requests.filter(r=>r.action==='analyze').length,1);
+  });
+  await check('a date-only reminder keeps the known day in notes and does not invent a midnight schedule',async()=>{
+    await dp.getByRole('button',{name:'Set reminder',exact:true}).click();assert.equal(await dp.getByLabel('Remind me at',{exact:true}).inputValue(),'');assert.match(await dp.getByLabel('Notes (optional)',{exact:true}).inputValue(),/2026-12-18/);assert.match(await dp.getByLabel('Notes (optional)',{exact:true}).inputValue(),/Ask the sender for the start time/);assert.match(await dp.getByLabel('Notes (optional)',{exact:true}).inputValue(),/Studio foyer/);
+    await dp.getByRole('button',{name:'Save reminder',exact:true}).click();assert.equal(partial.saves.size,0);assert.equal(partial.requests.filter(r=>r.action==='analyze').length,1);
+  });
+  assert.deepEqual(partial.errors,[]);await dp.close();
+  const longResearch=await setup(),lr=longResearch.page;
+  await check('a long captured product passage prepares a concise research query without carrying private source details',async()=>{
+    await lr.getByRole('button',{name:'Email actions',exact:true}).click();await lr.getByLabel('Selected email text',{exact:true}).fill('Please compare this camera with the alternatives. '.repeat(5)+'Contact owner@private.example.test at https://private.example.test/token=secret.');await lr.getByRole('button',{name:'Research product in Chat',exact:true}).click();
+    await lr.waitForFunction(()=>document.querySelector('input[name="query"]')?.value==='Example Camera X2');await lr.getByRole('button',{name:'Prepare in Chat',exact:true}).click();assert.equal(await lr.getByLabel('Chat draft').inputValue(),'/research Example Camera X2');assert.equal(longResearch.requests.filter(r=>r.action==='analyze').length,1);assert.equal(longResearch.saves.size,0);
+  });
+  assert.deepEqual(longResearch.errors,[]);await lr.close();
   const contextual=await setup(),cp=contextual.page;
+  await annotationAllowed(cp,false);
   const suggestionIds=()=>cp.locator('.vp3-email-capture-dialog [data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));
   async function selectText(value){await cp.getByLabel('Selected email text',{exact:true}).fill(value);}
   await check('date selection prioritizes calendar and reminder without dispatching analysis or saves',async()=>{
     await dragRegion(cp);const menu=cp.getByRole('menu');
-    assert.deepEqual(await menu.locator('[data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction)),['calendar','reminder','text']);
-    assert.equal(await menu.getByRole('menuitem').count(),11);assert.equal(contextual.requests.length,0);assert.equal(await cp.evaluate(()=>pickers.length+popups.length),0);
+    assert.deepEqual(await menu.locator('[data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction)),['calendar','reminder']);
+    assert.equal(await menu.getByRole('menuitem').count(),12);assert.equal(contextual.requests.length,0);assert.equal(await cp.evaluate(()=>pickers.length+popups.length),0);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-desktop.png',fullPage:true});
     await menu.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();assert.equal(contextual.saves.size,0);assert.equal(await cp.getByLabel('Date',{exact:true}).inputValue(),'');
   });
   await check('typed product selection immediately promotes research and Amazon while preserving every action once',async()=>{
-    await selectText('Example Camera X2');assert.deepEqual(await suggestionIds(),['research','amazon','text']);
-    const all=await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));assert.equal(all.length,11);assert.equal(new Set(all).size,11);
+    await selectText('Example Camera X2');assert.deepEqual(await suggestionIds(),['research','amazon']);
+    const all=await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));assert.equal(all.length,12);assert.equal(new Set(all).size,12);
     assert.equal(contextual.requests.length,0);assert.equal(await cp.getByRole('button',{name:'Search Amazon',exact:true}).count(),1);
   });
   await check('a requested follow-up prioritizes an editable task and reminder without saving',async()=>{
-    await selectText('Please review the contract and send your feedback.');assert.deepEqual(await suggestionIds(),['task','reminder','text']);
+    await selectText('Please review the contract and send your feedback.');assert.deepEqual(await suggestionIds(),['task','reminder']);
     await cp.getByRole('button',{name:'Save as task',exact:true}).click();assert.match(await cp.getByLabel('Task title',{exact:true}).inputValue(),/Please review/);assert.equal(contextual.saves.size,0);
   });
   await check('explicit reminders lead date and task suggestions without assigning a time',async()=>{
@@ -438,6 +681,7 @@ try{
     await selectText('Please review the camera offer by December 12.');assert.deepEqual(await suggestionIds(),['task','calendar','research']);assert.equal(contextual.requests.length,0);
   });
   await check('ordinary text falls back to analysis instead of inventing a date or product',async()=>{
+    await annotationAllowed(cp,true);
     await selectText('Thanks for the thoughtful conversation.');assert.deepEqual(await suggestionIds(),['text']);assert.equal(contextual.requests.length,0);
   });
   await check('links addresses and product model numbers do not become context from URL tokens or email headers',async()=>{
@@ -446,6 +690,7 @@ try{
     await selectText('<img src=x onerror="alert(1)"> Plain selected excerpt.');assert.deepEqual(await suggestionIds(),['text']);assert.equal(await cp.locator('.vp3-email-capture-actions img,.vp3-email-capture-actions script').count(),0);assert.equal(contextual.requests.length,0);
   });
   await check('editing a selection clears stale analysis recommendations and carries no data from another excerpt',async()=>{
+    await annotationAllowed(cp,true);
     await selectText('Selected excerpt');await cp.getByRole('button',{name:'Analyze text (uses AI)',exact:true}).click();await cp.getByText('Analysis ready. Review the details before saving an action.',{exact:true}).last().waitFor();
     assert.deepEqual(await suggestionIds(),['calendar','research','amazon']);assert.equal(contextual.requests.filter(r=>r.action==='analyze').length,1);
     await selectText('Unrelated new excerpt.');assert.deepEqual(await suggestionIds(),['text']);assert.equal(contextual.requests.filter(r=>r.action==='analyze').length,1);
@@ -454,7 +699,7 @@ try{
     await cp.setViewportSize({width:390,height:844});await cp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await selectText('Please review the camera offer by December 12.');assert.deepEqual(await suggestionIds(),['task','calendar','research']);assert.ok(await cp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.equal(await cp.locator('.vp3-email-capture-notice').innerText(),'Selected text updated. Choose an action.');
-    assert.equal(await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').count(),11);
+    assert.equal(await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').count(),12);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-phone.png',fullPage:true});
     await cp.getByRole('button',{name:'Close',exact:true}).click();await dragRegion(cp,'#product');const box=await cp.getByRole('menu').boundingBox();assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=391&&box.y+box.height<=845);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-phone.png',fullPage:true});

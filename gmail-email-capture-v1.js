@@ -7,6 +7,15 @@
   const contextWords=value=>bounded(value,30000)
     .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)\S+|\b(?:mailto|tel|sms|javascript|data):\S+|\b\S+@\S+\b/gi,' ').toLowerCase();
   const uuid = () => crypto.randomUUID().replaceAll('-','');
+  const formLabels={calendar:'Add to calendar',reminder:'Set reminder',task:'Save as task',chat:'Send finding to Chat',agent:'Ask Agent in Chat',research:'Research product in Chat',amazon:'Search Amazon'};
+  const formText=(value,max,mark=false)=>{
+    const text=String(value??'');if(text.length<=max)return text;
+    const suffix=mark?'\n[Excerpt shortened to fit.]':'';
+    return text.slice(0,Math.max(0,max-suffix.length)).replace(/[\uD800-\uDBFF]$/u,'')+suffix;
+  };
+  const publicQuery=(value,max)=>formText(String(value??'')
+    .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)\S+|\b(?:mailto|tel|sms|javascript|data):\S+|\b\S+@\S+\b/gi,' ')
+    .replace(/<[^>]*>|(?:\+?\d[\d\s().-]{6,}\d)|[?&=]\S+/g,' ').replace(/\s+/g,' ').trim(),max);
   function scope() {
     const cfg=window.VP3_CHAT_EMAIL_V1,live=window.STONEFELLOW_CHAT;
     const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
@@ -86,6 +95,7 @@
     const life=new AbortController(),key=signature(captured),doc=body.ownerDocument,sourceDialog=root.closest('dialog');
     let disposed=false,drag=null,region=null,selection='',photo='',anchor=null,generation=0,busy=false,stream=null,analysis=null,analysisRequest=null,poll=0,currentActions=[],historyCursor=null;
     let pendingNative=null,skipClickUntil=0,highlightCursor=null,highlightLoad=0,historyView=0,annotationAttempt=null,snapRun=0,snapActive=0;
+    let ownerNote='',activeForm=null,automaticWork=null;
     const savedHighlights=new Map(),view=frame?'formatted':'plain';
     const current=()=>!disposed&&root.isConnected&&root.getClientRects().length>0&&(!sourceDialog||sourceDialog.open)&&signature(scope())===key&&isCurrent();
     const button=(label,fn)=>{const el=node('button',label);el.type='button';el.addEventListener('click',event=>{if(event.isTrusted&&current())void fn(event);});return el;};
@@ -114,12 +124,12 @@
     const history=node('section','','vp3-email-capture-history');history.hidden=true;
     const back=button('Back to email',()=>{dialog.close();root.scrollIntoView({block:'nearest'});});
     const annotationSettings=node('a','Annotation settings');const settingsUrl=new URL(location.href);settingsUrl.searchParams.set('specialist','annotation');settingsUrl.searchParams.delete('annotation_history');annotationSettings.href=settingsUrl.href;annotationSettings.target='_blank';annotationSettings.rel='noopener noreferrer';
-    dialog.append(heading,origin,annotationSettings,back,selected,image,notice,output,history,controls,completed,formHost);root.append(dialog);
+    dialog.append(heading,origin,annotationSettings,back,selected,image,notice,output,history,formHost,controls,completed);root.append(dialog);
     let lastFocus=null;
     const say=text=>{if(current()){status.textContent=text;notice.textContent=text;}};
     const snapshot=()=>({generation,text:selection,photo});
     const matches=s=>current()&&s.generation===generation&&s.text===selection&&s.photo===photo;
-    function clearAttempt() {clearTimeout(poll);poll=0;analysis=analysisRequest=null;currentActions=[];output.replaceChildren();completed.replaceChildren();formHost.replaceChildren();history.hidden=true;history.replaceChildren();historyCursor=null;}
+    function clearAttempt() {clearTimeout(poll);poll=0;analysis=analysisRequest=null;automaticWork=null;activeForm=null;ownerNote='';currentActions=[];output.replaceChildren();completed.replaceChildren();formHost.replaceChildren();history.hidden=true;history.replaceChildren();historyCursor=null;}
     function changed() {generation++;historyView++;annotationAttempt=null;clearAttempt();}
     function localRect(rect) {
       const base=content.getBoundingClientRect();return {x:rect.left-base.left,y:rect.top-base.top,width:rect.width,height:rect.height};
@@ -274,19 +284,14 @@
       {id:'text',label:'Analyze text (uses AI)',run:()=>analyze('text')},
       {id:'snap',label:'Snap photo',run:event=>snap(event)},
       {id:'photo',label:'Analyze photo (uses AI)',run:()=>analyze('photo')},
-      {id:'calendar',label:'Add to calendar',run:()=>showForm('calendar')},
-      {id:'reminder',label:'Set reminder',run:()=>showForm('reminder')},
-      {id:'task',label:'Save as task',run:()=>showForm('task')},
-      {id:'chat',label:'Send finding to Chat',run:()=>showForm('chat')},
-      {id:'research',label:'Research product in Chat',run:()=>showForm('research')},
-      {id:'amazon',label:'Search Amazon',run:()=>showForm('amazon')},
+      ...Object.entries(formLabels).map(([id,label])=>({id,label,run:event=>openAction(id,event)})),
     ];
     const annotationPolicy=()=>window.VP3SpecialistManagement?.snapshot?.()?.state?.specialists?.find(s=>s.id==='annotation');
     const available=id=>!(['text','photo'].includes(id)&&annotationPolicy()?.allowed===false||id==='text'&&!selection.trim()||id==='photo'&&!photo||id==='snap'&&!region);
-    const disabled=id=>busy||!available(id);
+    const disabled=id=>busy||!available(id)||(['text','photo'].includes(id)&&automaticWork?.pending&&matches(automaticWork.snapshot));
     const actionViewId=uuid();
     function suggestedActions() {
-      const ready=analysis?.state==='ready'?analysis.result:null;
+      const ready=readyCapture()?.result;
       // Rank this selection locally. URLs, account data and other emails are not inputs.
       const text=contextWords([selection,typeof ready?.extracted_text==='string'?ready.extracted_text:''].join('\n'));
       const month='(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
@@ -329,7 +334,7 @@
         section.append(heading,itemsHost);host.append(section);
         for(const item of items){
           const action=registry.find(x=>x.id===item.id),el=button(action.label,event=>{
-            menu.hidden=true;if(action.id!=='snap')openPreview();void action.run(event);
+            menu.hidden=true;if(action.id!=='snap'&&!formLabels[action.id])openPreview();void action.run(event);
           });
           el.dataset.emailCaptureAction=action.id;el.disabled=disabled(action.id);if(forMenu)el.setAttribute('role','menuitem');
           if(recommended){
@@ -362,7 +367,7 @@
     });
     document.addEventListener('pointerdown',event=>{if(!menu.contains(event.target))menu.hidden=true;},{signal:life.signal});
     document.addEventListener('keydown',event=>{if(event.key==='Escape'){menu.hidden=true;if(drag)cancelDrag();}},{signal:life.signal});
-    dialog.addEventListener('close',()=>{menu.hidden=true;lastFocus?.isConnected&&lastFocus.focus({preventScroll:true});});
+    dialog.addEventListener('close',()=>{menu.hidden=true;if(activeForm){activeForm.acceptPrefill=false;activeForm.stopPreparation?.();}lastFocus?.isConnected&&lastFocus.focus({preventScroll:true});});
     if(doc!==document)doc.addEventListener('pointerdown',()=>{menu.hidden=true;},{signal:life.signal});
     async function request(action,fields={},timeout=25000) {
       if(!current())throw Error('The selected email changed.');
@@ -435,8 +440,9 @@
       }catch(error){if(current()&&show&&matches(s)&&viewIntent===historyView){history.replaceChildren(node('h3','Saved annotations'),node('p',error.message));say(error.message);}}
     }
     function showAnnotationForm() {
-      if(busy)return;historyView++;history.hidden=true;formHost.replaceChildren();const form=node('form'),label=node('label','Annotation note (optional)'),note=node('textarea'),info=node('p');
-      note.rows=4;note.maxLength=4096;note.name='note';note.value=bounded(analysis?.note||'',4096);label.append(note);info.setAttribute('role','status');
+      if(busy)return;activeForm=null;historyView++;history.hidden=true;formHost.replaceChildren();const form=node('form'),label=node('label','Annotation note (optional)'),note=node('textarea'),info=node('p');
+      note.rows=4;note.maxLength=4096;note.name='note';note.value=bounded(ownerNote,4096);label.append(note);info.setAttribute('role','status');
+      note.addEventListener('input',()=>{ownerNote=bounded(note.value,4096);annotationAttempt=null;});
       form.append(node('h3','Save annotation'),label,node('p','Keep this selection and your note with the original email.'));
       const save=button('Save annotation',()=>form.requestSubmit());form.append(save,info);formHost.append(form);annotationAttempt=null;note.focus();
       form.addEventListener('submit',async event=>{
@@ -500,6 +506,7 @@
       analysis=value;output.replaceChildren();renderCompleted(value.actions);
       if(value.state==='saved'){
         if(value.kind!=='annotation'||typeof value.note!=='string'||value.note.length>8192||value.result!==null)throw Error('The saved annotation could not be verified.');
+        ownerNote=value.note;
         output.append(node('h3','Your annotation'),node('p',value.note||'Saved highlight'));
         if(anchor&&!region)output.append(node('p','The saved text and note are available. The original highlight cannot be matched in this email layout.'));
       }else if(value.state==='ready'){
@@ -527,8 +534,9 @@
     }
     async function analyze(mode) {
       if(busy||!current()||mode==='text'&&!selection.trim()||mode==='photo'&&!photo)return;
+      if(automaticWork?.pending&&matches(automaticWork.snapshot))return;
       if(annotationPolicy()?.allowed===false){say('Enable Annotation in Chat → Specialists to analyze this selection. Saved results and manual actions remain available.');return;}
-      historyView++;history.hidden=true;const attempt=analysisRequest=uuid(),s=snapshot();busy=true;refreshControls();output.replaceChildren();formHost.replaceChildren();say((annotationPolicy()?.display_name||'Annotation')+' is analyzing the selected email area…');
+      activeForm=null;automaticWork=null;historyView++;history.hidden=true;const attempt=analysisRequest=uuid(),s=snapshot();busy=true;refreshControls();output.replaceChildren();formHost.replaceChildren();say((annotationPolicy()?.display_name||'Annotation')+' is analyzing the selected email area…');
       try {
         const data=await request('analyze',{request_id:attempt,mode,text:selection,image:mode==='photo'?photo:'',timezone:timezone(),anchor},140000);
         if(!matches(s)||analysisRequest!==attempt)return;showAnalysis(data.capture);keepHighlight(data.capture);
@@ -570,79 +578,188 @@
         canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
         canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
         const jpeg=canvas.toDataURL('image/jpeg',.75);if(jpeg.length>420000)throw Error('Select a smaller photo area.');
-        changed();photo=jpeg;image.src=photo;image.hidden=false;completed=true;say('Photo captured. Sharing has stopped. Choose Analyze photo when ready.');
+        const note=ownerNote;changed();ownerNote=note;photo=jpeg;image.src=photo;image.hidden=false;completed=true;say('Photo captured. Sharing has stopped. Choose an action when ready.');
       }catch(error){if(current()&&attempt===snapRun)say(error.name==='NotAllowedError'?'Photo capture was cancelled.':error.message);}
       finally {
         for(const track of ownStream?.getTracks()||[])track.stop();if(stream===ownStream)stream=null;if(video)video.srcObject=null;
         if(attempt===snapRun){snapActive=0;content.removeAttribute('data-vp3-capturing-photo');if(current()){busy=false;if(matches(s)||completed)openPreview();refreshControls();}}
       }
+      return completed;
     }
-    function showForm(kind) {
-      if(busy)return;historyView++;history.hidden=true;formHost.replaceChildren();const form=node('form'),fields={},info=node('p');info.setAttribute('role','status');
-      form.append(node('h3',({calendar:'Add to calendar',reminder:'Set reminder',task:'Save as task',chat:'Send finding to Chat',research:'Research product in Chat',amazon:'Search Amazon'})[kind]));
-      const field=(name,label,type,value='',max=500)=>{const wrapper=node('label',label),input=node(type==='textarea'?'textarea':'input');if(type==='textarea')input.rows=4;else input.type=type;input.name=name;input.value=value;input.maxLength=max;input.required=true;wrapper.append(input);fields[name]=input;form.append(wrapper);return input;};
-      const suggested=analysis?.state==='ready'?analysis.result:null;
-      const date=suggested?.dates?.[0]||{},defaultTitle=bounded(date.title||selection.trim().split('\n')[0]||message.subject||'',190);
-      let dateChoice=null;
-      if(['calendar','reminder'].includes(kind)&&suggested?.dates?.length>1){
-        const label=node('label','Suggested date'),select=node('select');select.setAttribute('aria-label','Suggested date');dateChoice=select;
-        for(const [i,d] of suggested.dates.entries()){const option=node('option',[d.title,dateLabel(d.start_local)].filter(Boolean).join(' · '));option.value=String(i);select.append(option);}
-        label.append(select);form.append(label);
-      }
-      if(['task','chat'].includes(kind)){
-        const finding=[suggested?.summary,suggested?.extracted_text||selection].filter(Boolean).join('\n\n');
-        if(kind==='task'){field('title','Task title','text',bounded(defaultTitle,180),180);field('notes','Task notes (optional)','textarea',bounded(finding,4000),4000).required=false;}
-        else field('message','Finding to share','textarea',bounded(finding,8000),8000);
-        form.append(node('p',kind==='task'?'Save to this Agent’s existing tasks with the email source attached.':'Save this reviewed finding in this Chat. Your typed Chat draft is kept.'));
-      }else if(['research','amazon'].includes(kind)) {
-        const cleaned=selection.replace(/https?:\/\/\S+|\b\S+@\S+\b/g,'').replace(/\s+/g,' ').trim();
-        const max=kind==='research'?120:160;
-        field('query','Search phrase','text',bounded(suggested?.product_query||cleaned,max),max);
-        form.append(node('p',kind==='research'?'Prepare a request in Chat. Your current Chat draft is kept.':'Open an Amazon search for this phrase.'));
-      }else {
-        field('title','Title','text',defaultTitle,190);
-        if(kind==='calendar'){
-          field('date','Date','date',date.start_local?.slice(0,10)||'');field('start_time','Start time','time',date.start_local?.slice(11,16)||'');
-          field('end_date','End date','date',date.end_local?.slice(0,10)||date.start_local?.slice(0,10)||'').required=false;
-          field('end_time','End time','time',date.end_local?.slice(11,16)||'').required=false;
-          field('location','Location (optional)','text','',500).required=false;
-        }else field('start_local','Remind me at','datetime-local',date.start_local||'');
-        field('timezone','Time zone','text',date.timezone||timezone(),80);
-        form.append(node('p','Review the date, time and time zone. The email source and selected text stay attached to this action.'));
-      }
-      dateChoice?.addEventListener('change',()=>{
-        const d=suggested.dates[Number(dateChoice.value)];if(!d)return;
-        fields.title.value=d.title||defaultTitle;fields.timezone.value=d.timezone||timezone();
-        if(kind==='calendar'){
-          fields.date.value=d.start_local?.slice(0,10)||'';fields.start_time.value=d.start_local?.slice(11,16)||'';
-          fields.end_date.value=d.end_local?.slice(0,10)||d.start_local?.slice(0,10)||'';fields.end_time.value=d.end_local?.slice(11,16)||'';
-        }else fields.start_local.value=d.start_local||'';
-      });
-      const save=button(({calendar:'Save calendar event',reminder:'Save reminder',task:'Save task',chat:'Send to Chat',research:'Prepare in Chat',amazon:'Search Amazon'})[kind],()=>form.requestSubmit());
-      form.append(save,info);formHost.append(form);
-      form.addEventListener('submit',async event=>{
-        event.preventDefault();if(!current()||busy||!form.reportValidity())return;
-        const values=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value.trim()]));
-        if(kind==='research'){
-          const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
-          if(chat?.stageSpecialistPrompt?.('/research '+values.query,captured.conversation_id)!==true){info.textContent='Finish the current Chat turn or save your typed draft, then try again.';return;}
-          dialog.close();root.closest('dialog')?.close();return;
-        }
-        if(kind==='amazon'){
-          const url=new URL('https://www.amazon.com/s');url.searchParams.set('k',values.query);
-          window.open(url.href,'_blank','noopener,noreferrer');info.textContent='Amazon search opened.';return;
-        }
-        const s=snapshot();busy=true;for(const input of Object.values(fields))input.disabled=true;if(dateChoice)dateChoice.disabled=true;save.disabled=true;info.textContent='Saving…';refreshControls();
+    function readyCapture() {
+      if(analysis?.state==='ready')return analysis;
+      return automaticWork?.value?.state==='ready'&&matches(automaticWork.snapshot)?automaticWork.value:null;
+    }
+    function actionContext(value=readyCapture()) {
+      const result=value?.state==='ready'&&value.kind!=='annotation'?value.result:null;
+      const readable=result&&result.coverage!=='unreadable';
+      return {text:selection,note:ownerNote,result,summary:readable?result.summary||'':'',extracted:readable?result.extracted_text||'':'',
+        query:readable?result.product_query||'':'',dates:readable&&Array.isArray(result.dates)?result.dates:[],captureId:value?.id||analysis?.id||null};
+    }
+    function contextText(context,max,withSource=false) {
+      const sections=[];
+      if(withSource)sections.push('Source email: '+bounded(message.subject||'(No subject)',500)+(message.from?'\nFrom: '+bounded(message.from,500):''));
+      if(context.note)sections.push('Your annotation:\n'+formText(context.note,Math.min(2000,Math.floor(max/3)),true));
+      if(context.summary)sections.push('Analysis:\n'+formText(context.summary,1200,true));
+      if(context.text)sections.push('Selected email text:\n'+context.text);
+      if(context.extracted&&quoteText(context.extracted)!==quoteText(context.text))sections.push('Text read from the captured area:\n'+context.extracted);
+      return formText(sections.join('\n\n'),max,true);
+    }
+    function actionValues(kind,context,index=0) {
+      const d=context.dates[index]||{},first=(context.text||context.extracted).trim().split('\n')[0]||message.subject||'';
+      if(kind==='task')return {title:formText(first,180),notes:contextText(context,4000)};
+      if(kind==='chat')return {message:contextText(context,8000)};
+      if(kind==='agent')return {prompt:formText('Help me with this selected email. Use the quoted content below as reference material.\n\n'+contextText(context,7900,true),8000,true)};
+      if(['research','amazon'].includes(kind))return {query:publicQuery(context.query||context.extracted||context.text,kind==='research'?120:160)};
+      const date=d.start_date||d.start_local?.slice(0,10)||'',time=d.start_time||d.start_local?.slice(11,16)||'';
+      const partial=kind==='reminder'&&!(date&&time)?[date?'Captured date: '+date:'',time?'Captured time: '+time:''].filter(Boolean).join('\n'):'';
+      const notes=[context.note?'Your annotation:\n'+context.note:'',partial,kind==='reminder'&&d.location?'Location: '+d.location:'',d.note?'Date details:\n'+d.note:''].filter(Boolean).join('\n\n');
+      const values={title:formText(d.title||first,190),timezone:d.timezone||timezone(),notes:formText(notes,4000,true)};
+      if(kind==='calendar')Object.assign(values,{date,start_time:time,end_date:d.end_date||d.end_local?.slice(0,10)||'',
+        end_time:d.end_time||d.end_local?.slice(11,16)||'',location:formText(d.location||'',500)});
+      else values.start_local=d.start_local||(date&&time?date+'T'+time:'');
+      return values;
+    }
+    function needsPreparation(kind,context) {
+      if(context.result)return false;
+      if(photo)return true;
+      if(!selection.trim())return false;
+      return ['calendar','reminder'].includes(kind)||(['research','amazon'].includes(kind)&&(selection.length>120||selection.includes('\n')));
+    }
+    function readForAction() {
+      const s=snapshot();
+      if(automaticWork&&matches(automaticWork.snapshot))return automaticWork;
+      const work={snapshot:s,request:uuid(),pending:true,value:null,error:null};automaticWork=work;
+      work.promise=(async()=>{
+        let value=null;const until=Date.now()+190000;
         try {
-          const data=await request(kind,{text:selection,fields:values,...(analysis?.id?{capture_id:analysis.id}:{})});if(!matches(s))return;
+          const data=await request('analyze',{request_id:work.request,mode:photo?'photo':'text',text:selection,image:photo||'',timezone:timezone(),anchor},140000);value=data.capture||{};
+        }catch(error){if([401,403,404,409,419,422,429].includes(error.status))throw error;}
+        while(matches(s)&&automaticWork===work&&Date.now()<until){
+          if(value?.state==='ready'){
+            const result=value.result;
+            if(!/^[a-f0-9]{32}$/.test(value.id)||value.kind==='annotation'||!result||!['readable','partial','unreadable'].includes(result.coverage)
+              ||typeof result.summary!=='string'||result.summary.length>8000||typeof result.extracted_text!=='string'||result.extracted_text.length>24000
+              ||typeof result.product_query!=='string'||result.product_query.length>640||!Array.isArray(result.dates)||result.dates.length>5
+              ||result.dates.some(d=>!d||typeof d!=='object'||Array.isArray(d)||Object.entries(d).some(([name,value])=>!['title','start_local','end_local','timezone','note','start_date','start_time','end_date','end_time','location'].includes(name)||typeof value!=='string'||value.length>2000)))throw Error('The captured details could not be verified. Enter or review the fields below.');
+            work.value=value;return value;
+          }
+          if(value?.state==='failed')throw Error(value.reason==='not_dispatched'?'The selected area could not be read. Enter or review the fields below.':'The reading did not finish. Enter or review the fields below; check the saved analysis before trying again.');
+          if(value&& !['preparing','dispatched'].includes(value.state))throw Error('The captured details could not be verified. Enter or review the fields below.');
+          if(value)await new Promise(resolve=>setTimeout(resolve,1800));
+          if(!matches(s)||automaticWork!==work)return null;
+          try {const data=await request('get',{request_id:work.request});value=data.capture||{};}
+          catch(error){if([401,403,404,409,419,422,429].includes(error.status))throw error;await new Promise(resolve=>setTimeout(resolve,1800));}
+        }
+        if(matches(s)&&automaticWork===work)throw Error('Reading is still pending. Enter the details below or reopen the saved analysis later.');
+        return null;
+      })().catch(error=>{work.error=error;return null;}).finally(()=>{work.pending=false;if(current())refreshControls();});
+      refreshControls();return work;
+    }
+    async function openAction(kind,event) {
+      if(busy||!current())return;
+      if(region&&!selection.trim()&&!photo&&!readyCapture()){
+        if(annotationPolicy()?.allowed===false){openPreview();showForm(kind,{skipPreparation:true,reason:'Enable Annotation to read image text, or enter the details below.'});return;}
+        const before=snapshot(),ok=await snap(event);
+        if(!current()||(!ok&&!matches(before)))return;
+        openPreview();showForm(kind,{skipPreparation:!ok,reason:ok?'':notice.textContent||'Photo capture was cancelled. Enter the details below.'});return;
+      }
+      openPreview();showForm(kind);
+    }
+    function showForm(kind,{skipPreparation=false,reason=''}={}) {
+      if(busy||!current())return;historyView++;history.hidden=true;formHost.replaceChildren();
+      const form=node('form'),fields={},info=node('p'),dateWrapper=node('label','Suggested date'),dateChoice=node('select');
+      const state={kind,form,fields,snapshot:snapshot(),context:actionContext(),dirty:new Set(),acceptPrefill:true,preparing:false,frozen:null};activeForm=state;
+      const sameForm=()=>current()&&activeForm===state&&matches(state.snapshot)&&form.isConnected;
+      const here=()=>sameForm()&&dialog.open;
+      form.setAttribute('aria-label',formLabels[kind]);form.append(node('h3',formLabels[kind]));info.setAttribute('role','status');
+      const values=actionValues(kind,state.context);
+      const field=(name,label,type,max=500,required=true)=>{
+        const wrapper=node('label',label),input=node(type==='textarea'?'textarea':'input');if(type==='textarea')input.rows=4;else input.type=type;
+        input.name=name;input.value=values[name]||'';input.maxLength=max;input.required=required;wrapper.append(input);fields[name]=input;form.append(wrapper);
+        for(const event of ['input','change'])input.addEventListener(event,()=>state.dirty.add(name));return input;
+      };
+      if(['calendar','reminder'].includes(kind)){dateChoice.setAttribute('aria-label','Suggested date');dateWrapper.append(dateChoice);form.append(dateWrapper);}
+      if(kind==='task'){field('title','Task title','text',180);field('notes','Task notes (optional)','textarea',4000,false);}
+      else if(kind==='chat')field('message','Finding to share','textarea',8000);
+      else if(kind==='agent')field('prompt','Agent request','textarea',8000);
+      else if(['research','amazon'].includes(kind))field('query','Search phrase','text',kind==='research'?120:160);
+      else {
+        field('title','Title','text',190);
+        if(kind==='calendar'){field('date','Date','date');field('start_time','Start time','time');field('end_date','End date','date',500,false);field('end_time','End time','time',500,false);field('location','Location (optional)','text',500,false);}
+        else field('start_local','Remind me at','datetime-local');
+        field('timezone','Time zone','text',80);field('notes','Notes (optional)','textarea',4000,false);
+      }
+      form.append(node('p',({task:'Save to this Agent’s existing tasks with the email source attached.',chat:'Save this reviewed finding in this Chat. Your typed Chat draft is kept.',
+        agent:'Prepare this request in Chat, then send it when ready. Your current Chat draft is kept.',research:'Only this reviewed public search phrase goes to Research. Your current Chat draft is kept.',
+        amazon:'Only this reviewed search phrase goes to Amazon.',calendar:'Review the date, time and time zone. The email source and selected text stay attached.',reminder:'Review the date, time and time zone. The email source and selected text stay attached.'})[kind]));
+      const save=button(({calendar:'Save calendar event',reminder:'Save reminder',task:'Save task',chat:'Send to Chat',agent:'Prepare in Chat',research:'Prepare in Chat',amazon:'Search Amazon'})[kind],()=>form.requestSubmit());
+      const captureReview=node('section'),captureLabel=node('label','Newly read captured details'),captureText=node('textarea');captureText.readOnly=true;captureText.rows=5;captureLabel.append(captureText);captureReview.hidden=true;
+      let pendingDetails='',pendingField=null;
+      const appendDetails=()=>{
+        if(!pendingDetails||!pendingField)return false;
+        const prefix=pendingField.value+(pendingField.value?'\n\n':''),room=pendingField.maxLength-prefix.length;
+        if(room<Math.min(pendingDetails.length,200)){info.textContent='Your edited text is kept. Shorten it to make room, then add the captured details, or choose Use current details.';return false;}
+        const part=formText(pendingDetails,room,true);pendingField.value=prefix+part;
+        const shortened=part!==pendingDetails;pendingDetails='';captureReview.hidden=!shortened;addDetails.hidden=true;useCurrent.hidden=true;save.disabled=false;
+        info.textContent=shortened?'A shortened capture excerpt was added after your edited text. Review it and the full captured details below.':'Captured details added after your edited text. Review them before continuing.';return true;
+      };
+      const addDetails=button('Add captured details',()=>{if(here())appendDetails();});captureReview.append(captureLabel,addDetails);
+      state.stopPreparation=()=>{if(!sameForm()||(!state.preparing&&!pendingDetails))return;const omitted=!!pendingDetails;state.acceptPrefill=false;state.preparing=false;pendingDetails='';addDetails.hidden=true;useCurrent.hidden=true;save.disabled=false;info.textContent=omitted?'Your edited text is kept. The newly read details shown below were not added.':'Review or complete the captured details below. Any reading already started will remain in Recent analyses.';};
+      const useCurrent=button('Use current details',()=>{if(here())state.stopPreparation();});useCurrent.hidden=true;
+      form.append(captureReview,info,useCurrent,save);formHost.append(form);
+      const setDates=()=>{const chosen=dateChoice.value;dateChoice.replaceChildren();for(const [i,d] of state.context.dates.entries()){const option=node('option',[d.title,dateLabel(d.start_local)||d.start_date].filter(Boolean).join(' · '));option.value=String(i);dateChoice.append(option);}dateWrapper.hidden=state.context.dates.length<2;if(chosen&&Number(chosen)<state.context.dates.length)dateChoice.value=chosen;};
+      const apply=(explicitDate=false)=>{const next=actionValues(kind,state.context,Number(dateChoice.value)||0);for(const [name,value] of Object.entries(next))if(fields[name]&&(!state.dirty.has(name)||explicitDate&&['date','start_time','end_date','end_time','start_local','timezone','location'].includes(name)))fields[name].value=value;};
+      setDates();dateChoice.addEventListener('change',()=>{if(here()&&!state.frozen)apply(true);});
+      info.textContent=reason||'Captured content added. Review the details before continuing.';
+      dialog.style.scrollPaddingTop=(heading.getBoundingClientRect().height+16)+'px';form.scrollIntoView({block:'start'});const focus=Object.values(fields).find(input=>input.required&&!input.value)||Object.values(fields)[0];focus?.focus({preventScroll:true});
+      if(!skipPreparation&&needsPreparation(kind,state.context)){
+        if(annotationPolicy()?.allowed===false)info.textContent='Annotation is off. Review or complete the captured details below.';
+        else {
+          state.preparing=true;save.disabled=true;useCurrent.hidden=false;info.textContent='Preparing captured details with '+bounded(annotationPolicy()?.display_name||'Annotation',60)+' (uses AI)…';
+          const work=readForAction();
+          void work.promise.then(value=>{
+            if(!here()||!state.acceptPrefill||state.frozen)return;
+            state.preparing=false;save.disabled=false;useCurrent.hidden=true;
+            if(!value){info.textContent=work.error?.message||'Enter or review the captured details below.';return;}
+            const previous=state.context;state.context=actionContext(value);setDates();apply();keepHighlight(value);
+            info.textContent=value.result.coverage==='unreadable'?'The captured area could not be read. Enter the details below.':'Captured content added. Review the details before continuing.';
+            const fieldName=({task:'notes',chat:'message',agent:'prompt'})[kind],input=fields[fieldName];
+            if(input&&state.dirty.has(fieldName)){
+              const absent=text=>text&& !quoteText(input.value).includes(quoteText(text));
+              const delta={text:'',note:'',summary:state.context.summary!==previous.summary&&absent(state.context.summary)?state.context.summary:'',extracted:state.context.extracted!==previous.extracted&&quoteText(state.context.extracted)!==quoteText(state.context.text)&&absent(state.context.extracted)?state.context.extracted:''};
+              if(delta.summary||delta.extracted){
+                pendingDetails=formText([delta.extracted?'Text read from the captured area:\n'+delta.extracted:'',delta.summary?'Analysis:\n'+delta.summary:'',kind==='agent'&&!input.value.includes('Source email:')?contextText({},2500,true):''].filter(Boolean).join('\n\n'),30000,true);
+                pendingField=input;captureText.value=pendingDetails;captureReview.hidden=false;addDetails.hidden=false;
+                if(!appendDetails()){save.disabled=true;useCurrent.hidden=false;}
+              }
+            }
+          });
+        }
+      }else if(state.context.result?.coverage==='unreadable')info.textContent='The captured area could not be read. Enter the details below.';
+      form.addEventListener('submit',async event=>{
+        event.preventDefault();if(!here()||busy||state.preparing||pendingDetails||!form.reportValidity())return;
+        const reviewed=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value.trim()]));
+        if(['research','amazon'].includes(kind)&&publicQuery(reviewed.query,kind==='research'?120:160)!==reviewed.query.replace(/\s+/g,' ')){info.textContent='Use a public product name or topic without links or contact details.';return;}
+        if(kind==='research'||kind==='agent'){
+          const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY,prompt=kind==='research'?'/research '+reviewed.query:reviewed.prompt;
+          if(chat?.stageSpecialistPrompt?.(prompt,captured.conversation_id)!==true){info.textContent='Finish the current Chat turn or save your typed draft, then try again.';return;}
+          lastFocus=null;dialog.close();root.closest('dialog')?.close();
+          const composer=document.getElementById('chatInput');
+          requestAnimationFrame(()=>{if(signature(scope())===key&&composer?.isConnected&&composer.value===prompt.trim()&&!composer.disabled&&!document.querySelector('dialog[open]'))composer.focus();});return;
+        }
+        if(kind==='amazon'){const url=new URL('https://www.amazon.com/s');url.searchParams.set('k',reviewed.query);window.open(url.href,'_blank','noopener,noreferrer');info.textContent='Amazon search opened.';return;}
+        state.acceptPrefill=false;state.frozen??={text:state.context.text,fields:reviewed,...(state.context.captureId?{capture_id:state.context.captureId}:{})};
+        state.saving=true;busy=true;for(const input of Object.values(fields))input.disabled=true;dateChoice.disabled=true;save.disabled=true;info.textContent='Saving…';refreshControls();
+        try {
+          const data=await request(kind,state.frozen);if(!sameForm())return;
           info.textContent=data.saved?.message||'Saved.';save.textContent='Saved';
           if(data.saved?.action){const updated=[data.saved.action,...currentActions.filter(x=>x.id!==data.saved.action.id)];renderCompleted(updated);if(analysis)analysis.actions=updated;}
-        }catch(error){if(matches(s)){
+        }catch(error){if(sameForm()){
           info.textContent=error.message+(error.status===422?'':' Retry keeps the same details.');
-          if(error.status===422){for(const input of Object.values(fields))input.disabled=false;if(dateChoice)dateChoice.disabled=false;}
+          if(error.status===422){state.frozen=null;for(const input of Object.values(fields))input.disabled=false;dateChoice.disabled=false;}
           save.textContent=error.status===422?'Save corrected details':'Retry save';save.disabled=false;
-        }}
-        finally {if(matches(s)){busy=false;refreshControls();}}
+        }}finally{state.saving=false;if(matches(state.snapshot)){busy=false;refreshControls();}}
       });
     }
     let size=null;
@@ -650,7 +767,13 @@
       const rect=content.getBoundingClientRect(),next=[rect.width,rect.height];
       if(size&&size.some((v,i)=>Math.abs(v-next[i])>1)){
         cancelDrag();
-        if(photo||stream||snapActive){generation++;snapRun++;snapActive=0;clearTimeout(poll);poll=0;busy=false;photo='';image.hidden=true;image.removeAttribute('src');for(const track of stream?.getTracks()||[])track.stop();stream=null;content.removeAttribute('data-vp3-capturing-photo');}
+        if(photo||stream||snapActive){
+          activeForm?.stopPreparation?.();generation++;snapRun++;snapActive=0;clearTimeout(poll);poll=0;busy=activeForm?.saving===true;
+          photo='';image.hidden=true;image.removeAttribute('src');for(const track of stream?.getTracks()||[])track.stop();stream=null;content.removeAttribute('data-vp3-capturing-photo');
+          // Reflow invalidates live pixels, not the owner's reviewed form or save.
+          // The original reading retains its own old snapshot and cannot fill it.
+          if(activeForm)activeForm.snapshot=snapshot();
+        }
         if(anchor&&!restoreHighlight(anchor))say('The email layout changed. Your saved text is kept; select the image area again if needed.');
         paintHighlights();refreshControls();
       }
