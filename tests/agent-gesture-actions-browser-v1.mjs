@@ -49,7 +49,8 @@ try{
  const ready=async()=>{await page.evaluate(()=>VP3AgentEyes.start());await page.locator('[data-motion-enabled]').check();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics?.inferred>=5);};
  const mode=async value=>{await page.locator('[data-gesture-mode]').selectOption(value);await page.waitForFunction(v=>VP3AgentMotion.diagnostics().gesture_actions.mode===v,value);};
  const fresh=async()=>{const n=await page.evaluate(()=>{handCenter={x:.15,y:.2};handRatio=.8;return VP3AgentMotion.diagnostics().metrics.inferred;});await page.waitForFunction(n=>VP3AgentMotion.diagnostics().metrics.inferred>=n+5,n);};
- const double=async()=>{await fresh();await page.evaluate(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));handRatio=.05;await wait(140);handRatio=.8;await wait(140);handRatio=.05;await wait(140);handRatio=.8;await wait(200);});};
+ const pose=async ratio=>{const before=await page.evaluate(ratio=>{handRatio=ratio;return {inferred:VP3AgentMotion.diagnostics().metrics.inferred,at:performance.now()};},ratio);await page.waitForFunction(before=>VP3AgentMotion.diagnostics().metrics.inferred>=before.inferred+3&&performance.now()-before.at>=120,before);};
+ const double=async()=>{await fresh();await pose(.05);await pose(.8);await pose(.05);await pose(.8);};
  await open();assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-gesture-mode]').inputValue(),'off');assert.equal(await page.locator('[data-gesture-trigger=doublepinch]').inputValue(),'focus_chat');
  await page.locator('[data-gesture-mode]').selectOption('active');await page.waitForFunction(()=>document.querySelector('[data-gesture-mode]').value==='off');assert.equal(await page.evaluate(()=>acquisitions),0);
  pass('opening preferences or selecting activation cannot start a camera');
@@ -58,7 +59,7 @@ try{
  assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().gesture_actions.last.result),'preview');assert.equal(await page.locator('#chatInput').inputValue(),'Keep this draft');
  assert.equal(await page.evaluate(()=>document.activeElement===document.getElementById('chatInput')),false);
  pass('real double pinch previews the mapping and preserves the Chat draft');
- await mode('active');await double();await page.waitForFunction(()=>document.activeElement===document.getElementById('chatInput'));
+ await mode('active');await page.evaluate(()=>handDelayMs=70);await double();await page.waitForFunction(()=>document.activeElement===document.getElementById('chatInput'));await page.evaluate(()=>handDelayMs=0);
  assert.equal(await page.locator('#chatInput').inputValue(),'Keep this draft');assert.equal(await page.evaluate(()=>acquisitions),1);assert.equal(requests.filter(r=>r.action==='save').length,0);
  pass('active camera recognition focuses the existing Chat without sending or saving');
  await page.evaluate(()=>{window.agentStops=0;VP3_ORB_ADAPTER.stop=()=>agentStops++;});
@@ -79,7 +80,7 @@ try{
  // Target capture owns the entire double pinch; no extra global stop occurs.
  await page.locator('[data-gesture-control=open_examples]').scrollIntoViewIfNeeded();const box=await page.locator('[data-gesture-control=open_examples]').boundingBox();
  await page.evaluate(({x,y})=>{handCenter={x:x/innerWidth,y:y/innerHeight};handRatio=.8;},{x:box.x+box.width/2,y:box.y+box.height/2});await page.waitForTimeout(1200);
- await page.evaluate(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms));handRatio=.05;await wait(140);handRatio=.8;await wait(140);handRatio=.05;await wait(140);handRatio=.8;});await page.waitForTimeout(250);
+ await pose(.05);await pose(.8);await pose(.05);await pose(.8);
  assert.equal(await page.evaluate(()=>agentStops),1);assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().gesture_actions.last.action),'open_examples');
  pass('point-and-select never also invokes an empty-space global mapping');
  await page.evaluate(()=>{focused=false;window.dispatchEvent(new Event('blur'));});
