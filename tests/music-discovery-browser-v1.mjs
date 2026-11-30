@@ -229,7 +229,7 @@ try{
     const requests=[],bindings=[],focusStates=[];let revoked=false;
     const kind=url=>new URL(url).pathname===musicDiscoveryRoute?'discovery':new URL(url).pathname==='/api/media-research-v1.php'?'research':null;
     page.on('request',request=>{
-      if(!request.url().startsWith(f.base))return;const input=body(request),endpoint=kind(request.url());
+      if(!request.url().startsWith(f.base))return;const input=body(request) ?? {},endpoint=kind(request.url());
       allRequests.push({url:new URL(request.url()).pathname,action:input.action,intent:input.intent});
       if(endpoint)requests.push({endpoint,action:input.action,intent:input.intent||null});
     });

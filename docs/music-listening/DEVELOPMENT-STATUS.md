@@ -2,7 +2,7 @@
 
 ## Current state
 
-**Artist and album discovery is implemented and awaiting fresh release qualification.**
+**Artist and album discovery is implemented in [PR #1001](https://github.com/davemt74-lang/software/pull/1001), which owns its fresh release qualification.**
 Its [contract](ARTIST-ALBUM-DISCOVERY.md) connects exact current Chat songs to
 native artists, published albums/recordings and existing sourced research. Public
 profile links reach exact targets beyond the earlier initial caps. Explicit
@@ -33,17 +33,19 @@ permission helper and its fixture import. Later current-main integration,
 including native Profile replies, is reconciled separately against the final
 exact 25-file source manifest.
 
-**Song intake and project recovery is undergoing release qualification in
-[PR #988](https://github.com/davemt74-lang/software/pull/988).** The
+**Song intake and project recovery is merged in
+[PR #988](https://github.com/davemt74-lang/software/pull/988) at `f84a6f65be9daf83fa8c457be52c57e99db36f69`.** The
 [intake contract](SONG-INTAKE-RECOVERY.md) covers explicit master/artwork/project
 associations, unpublished canonical drafts, read-only reload, content-verified
 Resume and durable completion receipts. Actual multipart HTTP and native process
 interruption tests exercise real lock waits, current authority and reference-safe
 cleanup. The paired browser gate now includes native keyboard traversal, focus
-containment and cancellation. Current candidate results and retained failures
-belong to the PR; current-source CI, actual merge and the original full Cloud ZIP
-remain release gates. Artist and album discovery follows the qualified intake
-release and completes the broader Media reader actions.
+containment and cancellation. The final candidate passed all 22 applicable
+workflows, with 68 successful jobs and four declared conditional skips; its exact
+merged tree was verified. The PR records retained failures, actual-main CI and
+the original full Cloud ZIP qualification before assigning the released score.
+Artist and album discovery follows the qualified intake release and completes
+the broader Media reader actions.
 
 **Catalog metadata review is released at 10/10** in
 [PR #983](https://github.com/davemt74-lang/software/pull/983), merge
@@ -205,8 +207,8 @@ The original documentation checks resolved 40 relative links and 49 pinned sourc
 | Media research and follow-through | Section 1 core merged in [PR #978](https://github.com/davemt74-lang/software/pull/978); cumulative core/readiness qualified on `009e3e41` in #980. Full reader actions await Section 5 release. [Contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md). |
 | Artist performance assistant | **10/10 released** in [PR #980](https://github.com/davemt74-lang/software/pull/980), merge `009e3e41`; all applicable candidate/main workflows and the complete original Cloud ZIP verified. [Contract](ARTIST-PERFORMANCE-ASSISTANT.md). |
 | Catalog metadata review | **10/10 released** in [PR #983](https://github.com/davemt74-lang/software/pull/983), merge `61fcf370`; all applicable candidate/main workflows and the complete original Cloud ZIP verified. [Contract](CATALOG-METADATA-REVIEW.md). |
-| Song and stem intake/recovery | Release qualification in [PR #988](https://github.com/davemt74-lang/software/pull/988); current candidate, actual merge and original archive gates remain pending. [Contract](SONG-INTAKE-RECOVERY.md). |
-| Artist and album discovery | Section 5 is implemented, including the complete research-reader actions. Its implementation PR owns fresh current-source CI/images, the exact merge and original archive gates; final qualification is not inferred from the branch checkpoint. [Contract](ARTIST-ALBUM-DISCOVERY.md). |
+| Song and stem intake/recovery | Merged in [PR #988](https://github.com/davemt74-lang/software/pull/988) at `f84a6f65`; that PR records actual-main and original archive qualification before assigning the released score. [Contract](SONG-INTAKE-RECOVERY.md). |
+| Artist and album discovery | Section 5 is implemented in [PR #1001](https://github.com/davemt74-lang/software/pull/1001), including the complete research-reader actions. That PR owns fresh current-source CI/images, the exact merge and original archive gates; final qualification is not inferred from the branch checkpoint. [Contract](ARTIST-ALBUM-DISCOVERY.md). |
 | ML4 — Funded earnings and statements | Not started; policy decisions required before real accrual |
 | ML5 — Payouts and reconciliation | Not started; settlement/provider decisions required |
 | ML6 — Artist Agent, support and release acceptance | Artist performance is released in Section 2; remaining support and joint live release acceptance keep their separate gates. |

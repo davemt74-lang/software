@@ -37,6 +37,10 @@ for (const file of ['profile.css','profile-cleanup-v174.css','profile-conversion
   'chat-notifications-drawer-v240.js','chat-notifications-drawer-v240.css','chat-header-ui.css','member-page-scroll.css','member-agent-voice-menu.css','member-agent-voice-menu.js','vp3-authenticated-runtime-bridge.js','member-shell-v77.js']) {
   fs.symlinkSync(path.resolve(file), path.join(tmp, file));
 }
+for (const file of ['assets/css/profile-music-discovery-v1.css','assets/js/profile-music-discovery-v1.js']) {
+  fs.mkdirSync(path.dirname(path.join(tmp, file)), {recursive:true});
+  fs.symlinkSync(path.resolve(file), path.join(tmp, file));
+}
 fs.copyFileSync('api/profile-agent.php', path.join(tmp, 'api/profile-agent.php'));
 fs.copyFileSync('api/profile-phone-v1.php', path.join(tmp, 'api/profile-phone-v1.php'));
 fs.writeFileSync(path.join(tmp, 'includes/bootstrap.php'), `<?php

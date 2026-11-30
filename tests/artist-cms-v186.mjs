@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const read=path=>fs.readFileSync(path,'utf8');
 const media=read('admin/artist-media.php'),mediaRuntime=read('includes/artist-media-v182.php'),posts=read('admin/artist-posts.php'),postRuntime=read('includes/artist-posts-v183.php'),shows=read('admin/artist-shows.php'),showRuntime=read('includes/artist-shows-v184.php'),music=read('admin/artist-music.php')+read('includes/music-catalog.php')+read('includes/music-song-metadata-form-v1.php'),musicRuntime=read('includes/artist-music-v185.php'),routing=read('includes/artist-admin-routing-v185.php'),adminFooter=read('admin/_footer.php'),adminNav=read('admin/artist-cms-nav-v186.js'),legacyProfile=read('artist-profile.php'),canonicalProfile=read('profile.php'),profileDomain=read('includes/profile-agent.php'),header=read('includes/header.php'),bootstrap=read('includes/bootstrap.php'),upgrade=read('upgrade.php'),workflow=read('.github/workflows/recovery-baseline.yml');
+const discoveryProfile=read('includes/music-discovery-profile-v1.php');
 
 // Artist CMS storage and ownership remain canonical.
 assert.match(media,/user_has_role\('artist',\$user\)/);assert.match(media,/artist_media_v182_store_photo/);assert.match(media,/WHERE id=\? AND workspace_id=\?/);assert.match(media,/enctype="multipart\/form-data"/);assert.match(mediaRuntime,/is_uploaded_file/);assert.match(mediaRuntime,/getimagesize/);assert.match(mediaRuntime,/image\/jpeg/);assert.match(mediaRuntime,/image\/png/);assert.match(mediaRuntime,/image\/webp/);assert.match(mediaRuntime,/uploads\/artist-media\/.*workspaceId/s);
@@ -20,14 +21,22 @@ assert.match(profileDomain,/function profile_public_catalog/);assert.match(profi
 for(const tab of ['music','calendar','photos','posts','merch','about'])assert.match(canonicalProfile,new RegExp("profileTabs\\['"+tab+"'\\]"));
 assert.match(canonicalProfile,/data-profile-tab/);assert.match(canonicalProfile,/data-profile-panel/);
 assert.match(canonicalProfile,/artist-profile-image\.php/);
-assert.match(canonicalProfile,/artist-music-image\.php\?type=album&id=/);
-assert.match(canonicalProfile,/artist-track-audio\.php\?track=/);
+// Profile consumes the canonical projection; Artist Admin retains its legacy audio route.
+assert.match(canonicalProfile,/require_once __DIR__\.'\/includes\/music-discovery-profile-v1\.php'/);
+assert.match(canonicalProfile,/vp3_music_discovery_profile_page_v1\(\$pdo,\$profile,\$viewer,\$musicInput\)/);
+assert.match(canonicalProfile,/\$tracks=\$musicPage\['recordings'\]\['items'\];\$albums=\$musicPage\['albums'\]\['items'\]/);
+assert.match(discoveryProfile,/artist-music-image\.php\?type=album&id=/);
+assert.match(canonicalProfile,/src="<\?= e\(\(string\)\$album\['cover_url'\]\) \?>"/);
+assert.match(music,/artist-track-audio\.php\?track=/);
+assert.match(discoveryProfile,/'audio_url'=>\$reason===null\?url\('\/media\.php\?track='\.\$player\.'&type=audio'\):null/);
+assert.match(canonicalProfile,/\$track\['audio_url'\]&&\$track\['available'\]/);
+assert.match(canonicalProfile,/src="<\?= e\(\(string\)\$track\['audio_url'\]\) \?>"/);
 assert.match(canonicalProfile,/<audio controls preload="none"/);
 assert.match(canonicalProfile,/content-image\.php\?type=artist_photo&id=/);
 assert.match(canonicalProfile,/artist-post-image\.php\?post=/);
 assert.match(canonicalProfile,/This user has no public calendar events/);
 assert.match(canonicalProfile,/Open media ↗/);
-assert.match(canonicalProfile,/Singles & Tracks/);
+assert.match(canonicalProfile,/<h3 id="profileMusicRecordings" tabindex="-1"><\?= \$musicPage\['album'\]\?'Album recordings':'Recordings' \?><\/h3>/);
 assert.match(canonicalProfile,/Profile Agent/);
 assert.match(canonicalProfile,/profile-agent\.js/);
 assert.match(canonicalProfile,/\$catalogViewer=\$preview\?null:\$viewer/);
