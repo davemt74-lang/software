@@ -37,11 +37,31 @@ else{$grant=agent_connections_require_grant_v1($pdo,1,1,'read',$gmailGrant,false
 unset($proof['expires']);
 $email=$pdo->prepare("INSERT INTO agent_gmail_captures_v1(id,owner_user_id,agent_id,conversation_id,request_key,source_hash,input_hash,state,capture_enc,result_enc,lease_epoch,created_epoch,updated_epoch) VALUES(?,1,11,13,?,?,?,'ready',?,?,0,?,?)");
 for($i=1;$i<=3;$i++){$id=str_repeat((string)($i+6),32);$s=['source'=>$proof,'subject'=>'Saved email '.$i,'mode'=>'text','selected_text'=>'Historical email selection '.$i];$email->execute([$id,$id,gmail_email_capture_source_hash_v1($proof,11,13),str_repeat('b',64),ai_encrypt_secret(json_encode($s)),ai_encrypt_secret(json_encode(['summary'=>'Historical email interpretation '.$i])),($at-1)*1000000+$i,$at]);$all[]='email:'.$id;}
+$manualId=str_repeat('a',32);$manualText='Historical email evidence';
+$manualAnchor=['version'=>1,'text'=>['exact'=>$manualText,'prefix'=>'','suffix'=>'','start'=>0,'end'=>strlen($manualText)]];
+$manual=['source'=>$proof,'subject'=>'Owner email annotation','mode'=>'text','kind'=>'annotation','selected_text'=>$manualText,'note'=>'Keep this owner note <script>untrusted()</script>.','anchor'=>$manualAnchor];
+$pdo->prepare("INSERT INTO agent_gmail_captures_v1(id,owner_user_id,agent_id,conversation_id,request_key,source_hash,input_hash,state,capture_enc,lease_epoch,created_epoch,updated_epoch) VALUES(?,1,11,13,?,?,?,'saved',?,0,?,?)")
+    ->execute([$manualId,$manualId,gmail_email_capture_source_hash_v1($proof,11,13),str_repeat('c',64),ai_encrypt_secret(json_encode($manual)),$at*1000000,$at]);$all[]='email:'.$manualId;
 annotation_writable(false);$before=$mysql?0:(int)$pdo->query('SELECT total_changes()')->fetchColumn();$seen=[];$cursor=null;$pageCount=0;
 do{$page=vp3_annotation_page_v1($pdo,$scope,$cursor);activity_check(count($page['items'])<=8,'Each merged page is bounded');activity_check($page['coverage']==='ready','Native local Gmail proof is readable without fetching or locks');foreach($page['items'] as $item){activity_check(!in_array($item['id'],$seen,true),'Pagination has no duplicate saved capture');$seen[]=$item['id'];} $cursor=$page['next_cursor'];activity_check(++$pageCount<=10,'Pagination progresses');}while($cursor!==null);
 sort($seen);sort($all);activity_check($seen===$all,'Browser readings, email selections and manual notes appear exactly once across tied pages');
 $first=vp3_annotation_page_v1($pdo,$scope);$emailCard=array_values(array_filter($first['items'],static fn($x)=>$x['annotation']['source_kind']==='email'))[0];
 activity_check($emailCard['annotation']['historical']===true&&!str_contains(json_encode($emailCard),$gmailGrant),'Saved email is explicitly historical and carries no source grant or mailbox token');
+$manualCard=vp3_annotation_exact_v1($pdo,$scope,'email:'.$manualId);
+activity_check($manualCard['annotation']['manual']===true&&$manualCard['annotation']['state']==='saved'&&$manualCard['annotation']['note']===$manual['note']
+    &&str_starts_with($manualCard['detail'],'Owner annotation:')&&$manualCard['annotation']['received_answer']==='','Manual email notes remain exact owner text and never become a generated interpretation');
+$manualStatus=vp3_annotation_status_v1($pdo,$scope,['items'=>[$manualCard]]);
+activity_check($manualStatus['annotation_counts']['notes']===1&&$manualStatus['annotation_counts']['ready']===0,'An email note counts as a note instead of a paid reading');
+$manualSource=$proof+['expires'=>time()+900];$highlightGuard=static fn()=>vp3_annotation_scope_v1($pdo,$scope)!==[];
+$highlights=gmail_email_capture_highlights_v1($pdo,$user,$scope['principal'],13,$manualSource,null,$highlightGuard);
+activity_check(count($highlights['items'])===1&&$highlights['items'][0]['id']===$manualId&&$highlights['items'][0]['anchor']===$manualAnchor&&$highlights['items'][0]['note']===$manual['note'],
+    'Reopening an exact email restores its persisted note and highlight without fetching Gmail or any SQL write');
+$changedSource=array_replace($manualSource,['revision'=>str_repeat('d',64)]);
+activity_check(gmail_email_capture_highlights_v1($pdo,$user,$scope['principal'],13,$changedSource,null,$highlightGuard)['items']===[],
+    'A different current email revision does not inherit the old visual highlight');
+$manualFinding=vp3_coordination_annotation_sources_v1($pdo,$scope,['email:'.$manualId]);
+activity_check(count($manualFinding['items'])===1&&str_contains(json_encode($manualFinding),'Owner annotation')&&!str_contains(json_encode($manualFinding),$gmailGrant),
+    'OB1 receives the explicitly labeled owner note without inventing an AI reading or copying its Gmail grant');
 $card=vp3_annotation_exact_v1($pdo,$scope,'browser:'.$browserIds[1]);activity_check($card['annotation']['source_url']===''&&$card['annotation']['quotes']===['literal quote'],'Unsafe source URLs and invented quotes are excluded');
 $bad=vp3_annotation_exact_v1($pdo,$scope,'browser:'.$browserIds[3]);activity_check($bad['annotation']['received_answer']==='Received response from the paid attempt','Failed paid answers remain inspectable');
 foreach(['browser:1','note:'.str_repeat('a',32),'note:0','email:'.str_repeat('a',32).':private'] as $invalid)activity_check(vp3_annotation_exact_v1($pdo,$scope,$invalid)===null,'Exact native references reject malformed selectors');
@@ -57,6 +77,7 @@ annotation_writable(true);$pdo->exec('UPDATE agent_connections_v1 SET read_enabl
 $revoked=vp3_annotation_page_v1($pdo,$scope);activity_check($revoked['coverage']==='limited'&&count(array_filter($revoked['items'],static fn($x)=>$x['annotation']['source_kind']==='email'))===0,'Revoking Gmail hides saved email selections while preserving permitted browser and manual history');
 $revokedHub=vp3_agent_activity_hub_request_v1($pdo,$user,'GET','11','13',vp3_catch_up_page_binding_v1($user),'annotation');activity_check($revokedHub['coverage']['annotations']==='limited','Partial source coverage is carried through to the native workspace');
 activity_check(vp3_annotation_exact_v1($pdo,$scope,$emailCard['id'])===null,'An exact old email reference cannot bypass source revocation');
+activity_rejects(403,static fn()=>gmail_email_capture_highlights_v1($pdo,$user,$scope['principal'],13,$manualSource,null,$highlightGuard));
 $cursor=$revoked['next_cursor'];$older=vp3_annotation_page_v1($pdo,$scope,$cursor);activity_check($older['items']!==[],'Older permitted work remains reachable across revoked source gaps');
 annotation_writable(true);$pdo->exec('UPDATE browser_shares_v2010 SET deleted_at=CURRENT_TIMESTAMP WHERE id=1');annotation_writable(false);
 activity_check(vp3_annotation_exact_v1($pdo,$scope,'note:1')===null&&vp3_coordination_annotation_sources_v1($pdo,$scope,['note:1'])['items']===[],'Deleted manual annotations are withdrawn from exact history and OB1 rereads');

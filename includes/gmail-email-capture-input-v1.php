@@ -10,6 +10,40 @@ function gmail_email_capture_text_v1(mixed $value,int $limit): string
     return trim($value);
 }
 
+/** Selection anchors are display hints for one exact source revision, never authority. */
+function gmail_email_capture_anchor_v1(mixed $value,string $selected): ?array
+{
+    if ($value===null) return null;
+    if (!is_array($value)||array_is_list($value)||array_diff(array_keys($value),['version','text','region'])
+        ||($value['version']??null)!==1||(!isset($value['text'])&&!isset($value['region']))) throw new DomainException('Select the email area again before saving its highlight.',422);
+    $anchor=['version'=>1];
+    if (isset($value['text'])) {
+        $text=$value['text'];
+        if (!is_array($text)||array_is_list($text)||array_diff(array_keys($text),['exact','prefix','suffix','start','end'])) throw new DomainException('Select the email text again.',422);
+        $exact=gmail_email_capture_text_v1($text['exact']??null,6000);
+        $normal=static fn(string $s):string=>trim((string)preg_replace('/[\s\p{Z}]+/u',' ',$s));
+        if ($exact===''||$exact!==$normal($exact)||$exact!==$normal($selected)) throw new DomainException('The highlight no longer matches the selected email text.',422);
+        foreach (['prefix','suffix'] as $field) gmail_email_capture_text_v1($text[$field]??null,128);
+        if (!is_int($text['start']??null)||!is_int($text['end']??null)||$text['start']<0||$text['end']>5000000||$text['end']<=$text['start']
+            ||$text['end']-$text['start']!==intdiv(strlen(mb_convert_encoding($exact,'UTF-16LE','UTF-8')),2)) throw new DomainException('The email highlight position is invalid.',422);
+        $anchor['text']=['exact'=>$exact,'prefix'=>$text['prefix'],'suffix'=>$text['suffix'],'start'=>$text['start'],'end'=>$text['end']];
+    }
+    if (isset($value['region'])) {
+        $region=$value['region'];$fields=['x','y','width','height','body_width','body_height'];
+        if (!is_array($region)||array_is_list($region)||array_diff(array_keys($region),[...$fields,'view'])||!in_array($region['view']??null,['formatted','plain'],true)) throw new DomainException('Select the email area again.',422);
+        $out=[];
+        foreach ($fields as $field) {
+            $number=$region[$field]??null;
+            if ((!is_int($number)&&!is_float($number))||!is_finite((float)$number)||$number<0||$number>1000000
+                ||(!in_array($field,['x','y'],true)&&$number<=0)) throw new DomainException('The email highlight area is invalid.',422);
+            $out[$field]=$number;
+        }
+        if ($out['x']+$out['width']>$out['body_width']+1||$out['y']+$out['height']>$out['body_height']+1) throw new DomainException('The highlight must stay inside the email.',422);
+        $anchor['region']=$out+['view'=>$region['view']];
+    }
+    return $anchor;
+}
+
 function gmail_email_capture_input_v1(array $input): array
 {
     $text=gmail_email_capture_text_v1($input['text']??'',6000);

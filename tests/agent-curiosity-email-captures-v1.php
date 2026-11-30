@@ -77,6 +77,11 @@ foreach([[$owner,array_replace($binding,['conversation_id'=>12,'agent_id'=>8])],
     cc_check($other===[],'A foreign owner, Agent or Chat cannot borrow a capture finding');
 }
 cc_seed('failed finding',['state'=>'failed']);cc_seed('pending finding',['state'=>'dispatched','lease_epoch'=>time()+300]);
+$manualOrigin=$captureSource;unset($manualOrigin['expires']);
+$manualRecord=['source'=>$manualOrigin,'subject'=>$captureMail['subject'],'mode'=>'text','kind'=>'annotation','selected_text'=>$captureMail['body'],'note'=>'An owner note, not an AI interpretation.','anchor'=>null];
+$manualId=cc_seed('manual owner annotation',['state'=>'saved','capture_enc'=>ai_encrypt_secret(json_encode($manualRecord,JSON_THROW_ON_ERROR)),'answer_enc'=>null,'result_enc'=>null]);
+cc_check(vp3_gmail_capture_findings_v1($pdo,$owner,$binding,['email-capture:'.$manualId])===[],
+    'A saved owner note cannot enter the Gmail AI-interpretation adapter as a paid analysis');
 cc_seed('unreadable finding',['result_enc'=>ai_encrypt_secret(json_encode(array_replace($captureResult,['coverage'=>'unreadable']),JSON_THROW_ON_ERROR))]);
 cc_seed('malformed finding',['result_enc'=>ai_encrypt_secret('{"unverified":true}')]);
 cc_seed('sensitive finding',['result_enc'=>ai_encrypt_secret(json_encode(array_replace($captureResult,['summary'=>'The password is private.']),JSON_THROW_ON_ERROR))]);
@@ -244,4 +249,43 @@ $stale=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($staleRun),st
 },null,false);
 cc_check(!$stale['ok']&&vp3_curiosity_analysis_report_v1($pdo,$owner,$binding)===null,
     'A changed paid capture during inference fences the stale derived report before commit');
+
+// Exercise the real manual-save kernel on this existing SQLite/MySQL source fixture.
+// SQLite retains the fixture's established SQL adapter; native row-lock acceptance
+// remains in annotation-gmail-native-v1.php and is never claimed by this fallback.
+$manualHttpCalls=0;
+$manualTransport=static function(string $method,string $url,array $headers,?array $body,bool $form)use(&$manualHttpCalls,$captureMail):array{
+    ++$manualHttpCalls;
+    cc_check($method==='GET'&&str_contains($url,'/messages/'.$captureMail['message_id'].'?format=full')&&$body===null&&!$form,
+        'Manual annotation source validation reads only its original Gmail message');
+    return ['status'=>200,'json'=>['id'=>$captureMail['message_id'],'threadId'=>$captureMail['thread_id'],'internalDate'=>(string)((time()-100)*1000),
+        'labelIds'=>$captureMail['labels'],'payload'=>['mimeType'=>'text/plain','headers'=>[['name'=>'Subject','value'=>$captureMail['subject']],['name'=>'From','value'=>$captureMail['from']]],
+            'body'=>['data'=>rtrim(strtr(base64_encode($captureMail['body']),'+/','-_'),'=')]]]];
+};
+$manualGuard=static fn()=>agent_connection_email_chat_authority_v1($pdo,$owner,$captureScope['principal'],11)!==[];
+$manualAnchor=['version'=>1,'text'=>['exact'=>$captureMail['body'],'prefix'=>'','suffix'=>'','start'=>0,'end'=>strlen($captureMail['body'])]];
+$manualInput=['request_id'=>bin2hex(random_bytes(16)),'text'=>$captureMail['body'],'note'=>'Owner-reviewed preparation note','anchor'=>$manualAnchor];
+$manualRuns=canvas_pipeline_count('agent_workflow_runs');$manualCount=canvas_pipeline_count('agent_gmail_captures_v1');
+$savedManual=gmail_email_capture_annotate_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,$manualInput,$manualGuard,$manualTransport);
+$replayedManual=gmail_email_capture_annotate_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,$manualInput,$manualGuard,$manualTransport);
+cc_check($savedManual===$replayedManual&&$savedManual['kind']==='annotation'&&$savedManual['state']==='saved'&&$savedManual['result']===null
+    &&canvas_pipeline_count('agent_gmail_captures_v1')===$manualCount+1&&canvas_pipeline_count('agent_workflow_runs')===$manualRuns,
+    'The actual manual-save kernel and lost-reply replay keep one annotation without any specialist job');
+$manualRow=gmail_email_capture_row_v1($pdo,1,7,11,$savedManual['id']);$encodedManual=json_encode($manualRow);
+cc_check($manualRow['answer_enc']===null&&$manualRow['result_enc']===null&&!str_contains($encodedManual,$manualInput['note'])&&!str_contains($encodedManual,'RAW_CAPTURE_TEXT_PRIVATE'),
+    'The actual saved note and highlight are encrypted without storing a fabricated analysis');
+$beforeReadHttp=$manualHttpCalls;$highlightPage=gmail_email_capture_highlights_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,null,$manualGuard);
+$ownManual=array_values(array_filter($highlightPage['items'],static fn($x)=>$x['id']===$savedManual['id']))[0];
+cc_check($ownManual['anchor']===$manualAnchor&&$ownManual['note']===$manualInput['note']&&$manualHttpCalls===$beforeReadHttp,
+    'Saved highlight restoration returns the actual stored selection and note without repeating Gmail traffic');
+cc_reject(static fn()=>gmail_email_capture_annotate_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,array_replace($manualInput,['note'=>'Different owner note']),$manualGuard,$manualTransport),
+    'Reusing a save request cannot overwrite different reviewed annotation content');
+$rolledInput=array_replace($manualInput,['request_id'=>bin2hex(random_bytes(16))]);$rolledId=substr(gmail_email_capture_hash_v1([1,7,11,$rolledInput['request_id']]),0,32);
+$rolledGuard=static function()use($manualGuard,$pdo,$rolledId):bool{$manualGuard();return !$pdo->inTransaction()||gmail_email_capture_row_v1($pdo,1,7,11,$rolledId)===null;};
+cc_reject(static fn()=>gmail_email_capture_annotate_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,$rolledInput,$rolledGuard,$manualTransport),
+    'A late owner-authority failure rejects the saved note transaction');
+cc_check(gmail_email_capture_row_v1($pdo,1,7,11,$rolledId)===null,'A rejected manual save rolls back its encrypted note and highlight together');
+$reopenedManual=gmail_email_capture_reopen_v1($pdo,$owner,$captureScope['principal'],11,$savedManual['id'],$manualGuard,$manualTransport);
+cc_check($reopenedManual['capture']['note']===$manualInput['note']&&$reopenedManual['capture']['anchor']===$manualAnchor&&$reopenedManual['capture']['result']===null,
+    'Reopening the actual manual source preserves its note and highlight without asking for an interpretation');
 echo 'CURIOSITY_EMAIL_CAPTURES=PASS ('.($checks-$captureStart).' checks, '.($mysql?'mysql':'sqlite').')'.PHP_EOL;

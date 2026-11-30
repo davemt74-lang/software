@@ -16,14 +16,51 @@ function gmail_email_capture_row_v1(PDO $pdo,int $owner,int $agent,int $chat,str
     $q->execute([$id,$owner,$agent,$chat]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
-function gmail_email_capture_public_v1(array $row): array
+function gmail_email_capture_public_v1(array $row,bool $withResult=true): array
 {
     $capture=json_decode(ai_decrypt_secret($row['capture_enc']),true,16,JSON_THROW_ON_ERROR);
-    return ['id'=>$row['id'],'state'=>$row['state'],'reason'=>$row['reason'],
+    $kind=($capture['kind']??'analysis')==='annotation'?'annotation':'analysis';
+    return ['id'=>$row['id'],'kind'=>$kind,'state'=>$row['state'],'reason'=>$row['reason'],
         'mode'=>$capture['mode'],'selected_text'=>$capture['selected_text'],'created_at'=>gmdate('Y-m-d\TH:i:s\Z',intdiv((int)$row['created_epoch'],1000000)),'actions'=>[],
-        'result'=>$row['state']==='ready'?json_decode(ai_decrypt_secret($row['result_enc']),true,16,JSON_THROW_ON_ERROR):null,
-        'received_text'=>$row['state']==='failed'&&$row['answer_enc']!==null?mb_substr(ai_decrypt_secret($row['answer_enc']),0,12000):'',
+        'note'=>$kind==='annotation'?(string)($capture['note']??''):'','anchor'=>$capture['anchor']??null,
+        'result'=>$withResult&&$kind==='analysis'&&$row['state']==='ready'?json_decode(ai_decrypt_secret($row['result_enc']),true,16,JSON_THROW_ON_ERROR):null,
+        'received_text'=>$withResult&&$row['state']==='failed'&&$row['answer_enc']!==null?mb_substr(ai_decrypt_secret($row['answer_enc']),0,12000):'',
         'received_response_retained'=>$row['answer_enc']!==null];
+}
+
+/** Save an owner's note/highlight in the existing encrypted capture ledger, without inference. */
+function gmail_email_capture_annotate_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,array $input,
+    Closure $current,?callable $http=null): array
+{
+    if ($pdo->inTransaction()) throw new LogicException('Save email annotations outside a transaction.');
+    $request=$input['request_id']??null;
+    if (!is_string($request)||!preg_match('/\A[a-f0-9]{32}\z/D',$request)) throw new DomainException('Choose a new email annotation request.',422);
+    $text=gmail_email_capture_text_v1($input['text']??'',6000);$note=gmail_email_capture_text_v1($input['note']??'',4096);
+    $anchor=gmail_email_capture_anchor_v1($input['anchor']??null,$text);
+    if ($text===''&&$note===''&&$anchor===null) throw new DomainException('Select an email area or write an annotation note.',422);
+    if (!gmail_email_capture_ready_v1($pdo)) throw new DomainException('Run Database Upgrade to save email annotations.',503);
+    $mail=gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$source,$current,$http);
+    $owner=(int)$user['id'];$agent=(int)($principal['agent_id']??0);$sourceHash=gmail_email_capture_source_hash_v1($source,$agent,$chat);
+    $hash=gmail_email_capture_hash_v1([$sourceHash,'annotation',$text,$note,$anchor]);
+    $id=substr(gmail_email_capture_hash_v1([$owner,$agent,$chat,$request]),0,32);
+    return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$source,$current,$mail,$owner,$agent,$sourceHash,$hash,$id,$request,$text,$note,$anchor):array{
+        gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current);
+        $pdo->prepare('SELECT id FROM users WHERE id=?'.agent_commerce_lock_pa2($pdo))->execute([$owner]);
+        $old=gmail_email_capture_row_v1($pdo,$owner,$agent,$chat,$id);
+        if ($old) {
+            if (!hash_equals($old['source_hash'],$sourceHash)||!hash_equals($old['input_hash'],$hash)) throw new DomainException('This annotation request belongs to a different selection or note.',409);
+        } else {
+            $origin=$source;unset($origin['expires']);
+            $record=['source'=>$origin,'subject'=>$mail['subject'],'from'=>$mail['from'],'kind'=>'annotation','mode'=>'text',
+                'selected_text'=>$text,'note'=>$note,'anchor'=>$anchor,'image_sha256'=>null];
+            $pdo->prepare("INSERT INTO agent_gmail_captures_v1(id,owner_user_id,agent_id,conversation_id,request_key,source_hash,input_hash,state,capture_enc,lease_epoch,created_epoch,updated_epoch)
+                VALUES(?,?,?,?,?,?,?,'saved',?,0,?,?)")
+                ->execute([$id,$owner,$agent,$chat,$request,$sourceHash,$hash,ai_encrypt_secret(json_encode($record,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),(int)floor(microtime(true)*1000000),time()]);
+            $old=gmail_email_capture_row_v1($pdo,$owner,$agent,$chat,$id);
+        }
+        gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current);
+        return gmail_email_capture_public_v1($old);
+    });
 }
 
 /** A bounded foreground analysis, with exactly one consumed physical dispatch claim. */
@@ -41,9 +78,12 @@ function gmail_email_capture_analyze_v1(PDO $pdo,array $user,array $principal,in
     $request=$input['request_id']??null;
     if (!is_string($request)||!preg_match('/\A[a-f0-9]{32}\z/D',$request)) throw new DomainException('Choose a new email analysis request.',422);
     $capture=gmail_email_capture_input_v1($input);
-    $hash=gmail_email_capture_hash_v1([$sourceHash,$capture['mode'],$capture['text'],hash('sha256',$capture['image'])]);
+    $anchor=gmail_email_capture_anchor_v1($input['anchor']??null,$capture['text']);
+    $hashInput=[$sourceHash,$capture['mode'],$capture['text'],hash('sha256',$capture['image'])];
+    if ($anchor!==null) $hashInput[]=$anchor; // Preserve exact replay identities of older unanchored analyses.
+    $hash=gmail_email_capture_hash_v1($hashInput);
     $id=substr(gmail_email_capture_hash_v1([$owner,$agent,$chat,$request]),0,32);
-    $claim=agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$current,$owner,$agent,$id,$request,$sourceHash,$hash,$capture,$source,$mail):bool{
+    $claim=agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$current,$owner,$agent,$id,$request,$sourceHash,$hash,$capture,$anchor,$source,$mail):bool{
         $current();agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
         agent_connections_require_grant_v1($pdo,$owner,$source['connection'],'read',$source['grant']);
         $pdo->prepare('SELECT id FROM users WHERE id=?'.agent_commerce_lock_pa2($pdo))->execute([$owner]);
@@ -53,8 +93,8 @@ function gmail_email_capture_analyze_v1(PDO $pdo,array $user,array $principal,in
             return false;
         }
         $origin=$source;unset($origin['expires']);
-        $record=['source'=>$origin,'subject'=>$mail['subject'],'from'=>$mail['from'],'mode'=>$capture['mode'],
-            'selected_text'=>$capture['text'],'image_sha256'=>$capture['image']===''?null:hash('sha256',$capture['image'])];
+        $record=['source'=>$origin,'subject'=>$mail['subject'],'from'=>$mail['from'],'kind'=>'analysis','mode'=>$capture['mode'],
+            'selected_text'=>$capture['text'],'anchor'=>$anchor,'image_sha256'=>$capture['image']===''?null:hash('sha256',$capture['image'])];
         $pdo->prepare("INSERT INTO agent_gmail_captures_v1(id,owner_user_id,agent_id,conversation_id,request_key,source_hash,input_hash,state,capture_enc,lease_epoch,created_epoch,updated_epoch)
             VALUES(?,?,?,?,?,?,?,'preparing',?,?,?,?)")
             ->execute([$id,$owner,$agent,$chat,$request,$sourceHash,$hash,ai_encrypt_secret(json_encode($record,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),time()+180,(int)floor(microtime(true)*1000000),time()]);
@@ -133,7 +173,7 @@ function gmail_email_capture_reopen_v1(PDO $pdo,array $user,array $principal,int
     $source=$origin['source'];$mail=gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$source,$current,$http,true);
     $token=gmail_email_capture_source_v1($pdo,$user,$source['connection'],$source['grant'],$mail);
     if($token===null)throw new DomainException('Reopen the original email to view this analysis.',409);
-    $result=gmail_email_capture_result_v1(ai_decrypt_secret((string)$row['result_enc']));
+    $result=($origin['kind']??'analysis')==='annotation'?null:gmail_email_capture_result_v1(ai_decrypt_secret((string)$row['result_enc']));
     $capture=array_replace(gmail_email_capture_public_v1($row),['result'=>$result,'actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$source,$id)]);
     gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current);
     return ['message'=>array_intersect_key($mail,array_flip(['subject','from','body','display']))+['capture_source'=>$token], 'capture'=>$capture];

@@ -1,8 +1,13 @@
-.vp3-email-capture-host{position:relative}
+.vp3-email-capture-host{position:relative;isolation:isolate;overflow:clip}
+.vp3-email-capture-host>.vp3-gmail-email-frame,.vp3-email-capture-host>.vp3-gmail-email-plain{position:relative;z-index:0}
 .vp3-email-capture-status{flex:1 1 14rem;font-size:.8rem;color:#526174}
-.vp3-email-capture-overlay{position:absolute;inset:0;z-index:5;cursor:crosshair;touch-action:none;background:rgba(53,117,212,.025)}
-.vp3-email-capture-box{position:absolute;z-index:6;pointer-events:none;border:2px solid #3575d4;box-sizing:border-box;background:transparent}
-.vp3-email-capture-overlay[hidden],.vp3-email-capture-box[hidden],.vp3-email-capture-menu[hidden]{display:none}
+.vp3-email-capture-box{position:absolute;display:block;z-index:6;pointer-events:none;border:3px solid #1764d6;outline:2px solid #fff;outline-offset:0;box-sizing:border-box;background:rgba(37,116,235,.16);box-shadow:0 0 0 3px #173d784d}
+.vp3-email-capture-dimensions{position:absolute;left:-3px;top:-26px;max-width:min(180px,calc(100vw - 48px));padding:3px 7px;border:1px solid #fff;border-radius:4px;background:#1458b9;color:#fff;font:600 11px/16px Arial,sans-serif;white-space:nowrap;box-shadow:0 1px 4px #17203233}
+.vp3-email-saved-highlights{position:absolute;inset:0;z-index:4;pointer-events:none}
+.vp3-email-saved-highlight{position:absolute;display:block;box-sizing:border-box;border:1px solid #b97906;background:rgba(255,203,66,.30);border-radius:2px;pointer-events:none}
+.vp3-email-capture-host[data-vp3-capturing-photo] .vp3-email-capture-box{border-color:transparent;outline-color:transparent;box-shadow:none;background:transparent}
+.vp3-email-capture-host[data-vp3-capturing-photo] .vp3-email-capture-dimensions,.vp3-email-capture-host[data-vp3-capturing-photo] .vp3-email-saved-highlights{visibility:hidden}
+.vp3-email-capture-box[hidden],.vp3-email-capture-menu[hidden]{display:none!important}
 .vp3-email-capture-menu{position:fixed;z-index:10020;display:flex;flex-direction:column;box-sizing:border-box;width:min(320px,calc(100vw - 16px));max-height:80dvh;overflow:auto;padding:6px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;box-shadow:0 8px 28px #15274130}
 .vp3-email-capture-menu .vp3-email-capture-action-items{display:flex;flex-direction:column}
 .vp3-email-capture-action-heading{margin:5px 8px 7px;font-size:.75rem;font-weight:600;color:#526174}

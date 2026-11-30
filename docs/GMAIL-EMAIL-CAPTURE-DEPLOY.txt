@@ -5,10 +5,32 @@ also creates agent_gmail_captures_v1 through the existing Connections installer.
 No provider analysis is dispatched before that storage is ready.
 
 Open an exact email from private owner Chat, Inbox Review, or the reply editor's
-Original Email section. Formatted and plain-text readers provide Capture area
-and Email actions. Drag over an area, or highlight text and right-click it.
-Email actions is the visible keyboard/touch alternative. Mailbox summaries do not
+Original Email section. Drag directly over formatted or plain-text email content
+to mark an area; there is no Capture area button. A shaded blue boundary appears
+during the drag and remains after release. Ordinary link clicks still work.
+Hold Shift for native mouse text selection, then choose Email actions or
+right-click the selected text. Email actions uses the current native selection.
+Touch scrolling and native text selection remain available. Mailbox summaries do not
 get capture controls; participant and paired Phone sessions do not acquire them.
+
+Saved annotations and highlights
+Save annotation keeps an optional private owner note with its selected text or
+area in the existing encrypted capture ledger, without running a model or
+requiring the paid Annotation specialist. Identical save retries return the same
+record. Saved annotations and shared Annotation history identify these as owner
+notes, separately from AI interpretations. Existing Chat drafts are preserved.
+
+Opening the email restores the first page of saved highlights without a Gmail
+fetch, token refresh, model call or background job. More annotations loads the
+next bounded page. Current owner, Agent, Chat and Gmail authority still apply;
+reopening a saved annotation rechecks the original email content.
+
+Text highlights follow their passage after reflow and can match between formatted
+and plain views. Ambiguous or missing passages are not highlighted at an invented
+location; saved text and notes remain readable. Image-only areas require their
+original view and layout dimensions. Active selections are blue; saved highlights
+are amber. Decorations are hidden while capturing the selected area's pixels.
+This update adds no new schema migration beyond the existing capture tables.
 
 Context-aware action menu
 The right-click menu and Email actions panel now put up to three Suggested
@@ -28,6 +50,8 @@ blank until the user supplies them or explicitly runs an analysis and reviews it
 Unrecognized excerpts fall back to Analyze text. No action is removed by ranking.
 
 Actions
+- Save annotation: save the selected passage or area with an optional owner note.
+- Saved annotations: reopen saved notes and highlights for this email and Chat.
 - Analyze text: analyze the selected excerpt through the selected Agent's native
   foreground Conversation service. Only that excerpt and source headers are sent.
 - Snap photo: explicitly choose this VP3 tab in the browser picker. Native Region
@@ -76,8 +100,9 @@ Browser and model requirements
 Text selection and action forms work in the existing responsive owner reader.
 Photo capture requires getDisplayMedia plus native CropTarget/track.cropTo support
 (currently supported desktop Chromium browsers). Unsupported browsers keep text
-actions. The whole marked photo area must fit in the viewport. Email layout,
-owner, Agent, Chat or source changes clear the pending capture. Browser sharing
+actions. The whole marked photo area must fit in the viewport. Layout changes
+cancel pending photo capture while text anchors are rematched. Owner, Agent, Chat
+or source changes clear the pending capture. Browser sharing
 permission is requested only on Snap. There is no full-screen snapshot fallback.
 
 Analysis honors the Agent's compute/privacy route. Its current Cloud model must
