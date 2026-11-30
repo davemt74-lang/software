@@ -27,7 +27,7 @@
     let presenceSequence=0,presenceBinding=null,presenceCaptureBinding=null,pendingCaptureBinding=null,captureId='',presenceObservedAt='',presenceTransition='unknown',presenceTransitionAt='',presenceObjectLabels=[],presenceObjectDetection=false;
     let greetingRevision=0,previousDiagnostics='',latestProfileLoad=null,motionModelState='unloaded';
     let HumanClass=null,runtimeAttempts=0,sessionWork=null,engineNeedsReset=false,backendReady=false,faceReady=false,pendingCamera=null,freshModels=false;
-    let startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null},startupScope=null;
+    let startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'},startupScope=null;
     const arrivedTracks=new Set(),savedVisits=new Map();
     const panel=document.createElement('section');panel.className='vp3-eyes-panel';panel.hidden=true;panel.setAttribute('aria-label','Agent Eyes');
     panel.innerHTML='<header><strong>Agent Eyes</strong><button type="button" data-eyes-close aria-label="Close Agent Eyes">×</button></header><div class="vp3-eyes-content"><p data-eyes-status role="status">Camera is off.</p><div class="vp3-eyes-actions"><button type="button" data-eyes-start>Start camera</button><button type="button" data-eyes-stop disabled>Stop camera</button></div><div class="vp3-eyes-camera"><video muted playsinline></video><div class="vp3-eyes-boxes"></div></div><p data-eyes-people>No participants in view.</p><label><input type="checkbox" data-eyes-pause-hidden checked> Pause camera when this page is hidden</label><label><input type="checkbox" data-eyes-greetings checked> Greet arrivals automatically</label><details><summary>Introduce / recognize a participant</summary><p>A tracking ID is temporary. A local visual match is provisional and grants no account access.</p><label>Existing participant<select data-eyes-profile aria-label="Existing participant"></select></label><label>Or introduce someone<input type="text" data-eyes-name maxlength="120" placeholder="Participant name"></label><label><input type="checkbox" data-eyes-consent> This participant agrees to save local visual samples for recognition.</label><label><input type="checkbox" data-eyes-photo-refresh checked> Refresh saved photos weekly while this participant is clearly recognized</label><div class="vp3-eyes-actions"><button type="button" data-eyes-enroll>Take and save three photos</button><button type="button" data-eyes-forget>Forget local samples</button></div></details><details><summary>Recent Agent Eyes activity</summary><ol data-eyes-history></ol></details><p>Participant frames and visual samples stay in this browser. TV Watching has separate controls for cropped-screen sharing and account history.</p></div>';
@@ -47,7 +47,8 @@
     function checkWork(work,signal){if(!activeWork(work)||signal?.aborted)throw startupError('off','cancelled');}
     function markFailure(work,error){
       if(!activeWork(work)||error.eyesCode==='cancelled')return;
-      startup={...startup,state:'failed',stage:error.eyesStage||'inference',failure:{stage:error.eyesStage||'inference',code:error.eyesCode||'inference_failed',asset:error.asset||null,status:error.status||null,at:new Date().toISOString()}};
+      const failure={stage:error.eyesStage||'inference',code:error.eyesCode||'inference_failed',asset:error.asset||null,status:error.status||null,at:new Date().toISOString()};
+      startup={...startup,state:'failed',stage:failure.stage,failure,last_failure:{...failure},recovery_result:startup.recovery_result==='retrying'?'failed':'not_attempted'};
       startupChanged();
     }
     async function bounded(work,stage,operation,timeout=30000,visible=true){
@@ -64,7 +65,7 @@
       for(const model of new Set(Object.values(engine?.models?.models||{})))try{model?.dispose?.();}catch(_){}
       engine?.reset?.();engine?.models?.reset?.();engine=null;freshModels=true;backendReady=false;faceReady=false;motionPrepared=false;motionModelState='unloaded';engineNeedsReset=false;clearPresence();
     }
-    async function modelFetch(work,signal,operation){
+    async function modelFetch(work,signal,stage,operation){
       const previous=window.fetch,base=new URL(MODEL_BASE);let active=true,fault=null;
       function wrapped(input,init){
         let url;try{url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href);}catch{}
@@ -76,6 +77,7 @@
       }
       window.fetch=wrapped;
       try{await operation();checkWork(work,signal);return fault;}
+      catch(error){if(fault&&!signal.aborted&&!error?.eyesCode)throw startupError(stage,'model_unavailable',fault.asset,fault.status);throw error;}
       finally{active=false;if(window.fetch===wrapped)window.fetch=previous;}
     }
     function validateModels(stage,fault){
@@ -90,6 +92,7 @@
     }
     async function prepareModels(work,hands=false){
       if(work.cameraStarted&&engine&&!engineNeedsReset&&backendReady&&faceReady&&(!hands||motionPrepared))return;
+      if(engineNeedsReset&&startup.last_failure){startup={...startup,recovery_result:'retrying'};startupChanged();}
       if(!HumanClass)await bounded(work,'runtime',async()=>{
         const attempt=runtimeAttempts++,url=RUNTIME_URL+(attempt?'?vp3_retry='+attempt:'');
         const module=await import(url);checkWork(work);HumanClass=module.Human||module.default;
@@ -105,20 +108,20 @@
         }catch(error){engineNeedsReset=true;throw error;}
       }),15000,!backendReady||engineNeedsReset||!faceReady);
       if(!faceReady)await bounded(work,'participant_models',signal=>queued(work,signal,async()=>{
-        try{const fault=await modelFetch(work,signal,()=>engine.load(FACE_CONFIG));validateModels('participant_models',fault);checkWork(work,signal);faceReady=true;}
+        try{const fault=await modelFetch(work,signal,'participant_models',()=>engine.load(FACE_CONFIG));validateModels('participant_models',fault);checkWork(work,signal);faceReady=true;}
         catch(error){engineNeedsReset=true;throw error;}
       }));
       if(hands&&!motionPrepared)await bounded(work,'hand_models',signal=>queued(work,signal,async()=>{
         motionModelState='loading';publishDiagnostics();
-        try{const fault=await modelFetch(work,signal,()=>engine.load(HAND_CONFIG));validateModels('hand_models',fault);checkWork(work,signal);motionPrepared=true;motionModelState='ready';}
+        try{const fault=await modelFetch(work,signal,'hand_models',()=>engine.load(HAND_CONFIG));validateModels('hand_models',fault);checkWork(work,signal);motionPrepared=true;motionModelState='ready';}
         catch(error){motionModelState='failed';engineNeedsReset=true;throw error;}
         finally{publishDiagnostics();}
       }));
-      if(hands&&activeWork(work)&&work.cameraStarted){startup={...startup,state:'ready',stage:'ready',failure:null};startupChanged();}
+      if(hands&&activeWork(work)&&work.cameraStarted){startup={...startup,state:'ready',stage:'ready',failure:null,recovery_result:startup.last_failure?'recovered':'not_attempted'};startupChanged();}
     }
     function startupSnapshot(){
       if(adapter.isMainChat?.()===true&&startupScope&&(!sameIdentity(startupScope,chatIdentity())||(startupScope.conversation_id&&readyConversation()!==startupScope.conversation_id)))return null;
-      return {...startup,failure:startup.failure?{...startup.failure}:null,runtime_version:RUNTIME_VERSION,participant_models:faceReady?'ready':'unavailable',hand_models:motionModelState,cache_mode:freshModels?'fresh_network':'browser_cache'};
+      return {...startup,failure:startup.failure?{...startup.failure}:null,last_failure:startup.last_failure?{...startup.last_failure}:null,runtime_version:RUNTIME_VERSION,participant_models:faceReady?'ready':'unavailable',hand_models:motionModelState,cache_mode:freshModels?'fresh_network':'browser_cache'};
     }
     const speakerStatus=document.createElement('p');speakerStatus.dataset.eyesSpeaker='';speakerStatus.setAttribute('role','status');q('.vp3-eyes-camera').after(speakerStatus);
     const legend=document.createElement('p');legend.textContent='Blue: tracked participant. Green: recent voice match (up to 3 seconds).';speakerStatus.after(legend);
@@ -324,7 +327,7 @@
     }
     async function stop(reason='Camera is off.'){
       sessionWork?.controller.abort();
-      if(startup.state==='loading')startup={...startup,state:'cancelled',failure:null};
+      if(startup.state==='loading')startup={...startup,state:'cancelled',failure:null,recovery_result:startup.recovery_result==='retrying'?'cancelled':startup.recovery_result};
       else if(startup.state==='ready')startup={...startup,state:'idle',stage:'off'};
       void window.VP3TVWatching?.stop();
       window.dispatchEvent(new Event('vp3:agent-eyes-stopped'));
@@ -435,7 +438,8 @@
       pendingCaptureBinding=!presenceCaptureBinding&&adapter.isMainChat?.()===true&&chatRuntime()?.isInitialRestorePending?.()===true?chatIdentity():null;
       startupScope=presenceCaptureBinding?{...presenceCaptureBinding}:chatIdentity();
       const work={token,identity:chatIdentity(),conversation:presenceCaptureBinding?.conversation_id||0,controller:new AbortController(),cameraStarted:false};sessionWork=work;
-      startup={version:'eyes-startup-v1',state:'loading',stage:'runtime',attempt:startup.attempt+1,failure:null};startupChanged();
+      const lastFailure=startup.last_failure||startup.failure||null;
+      startup={version:'eyes-startup-v1',state:'loading',stage:'runtime',attempt:startup.attempt+1,failure:null,last_failure:lastFailure,recovery_result:lastFailure?'retrying':'not_attempted'};startupChanged();
       presenceObservedAt='';presenceTransition='unknown';presenceTransitionAt='';publishDiagnostics();
       let acquired=null;
       try{
@@ -455,7 +459,7 @@
           track.addEventListener('mute',()=>{if(token===generation)clearPresence();});
         }video.srcObject=stream;await bounded(work,'video',()=>video.play(),10000);checkWork(work);
         const firstResult=await detectFrame();checkWork(work);
-        starting=false;work.cameraStarted=true;startup={...startup,state:'ready',stage:'ready',failure:null};startupChanged();
+        starting=false;work.cameraStarted=true;startup={...startup,state:'ready',stage:'ready',failure:null,recovery_result:startup.last_failure?'recovered':'not_attempted'};startupChanged();
         window.dispatchEvent(new Event('vp3:agent-eyes-started'));
         // Initial Chat restore must bind before the observation is inferred.
         void scan(token,pendingCaptureBinding?null:firstResult);
@@ -491,7 +495,7 @@
     window.addEventListener('stonefellow:chat-context-changing',event=>{
       clearPresence();if(adapter.isMainChat?.()!==true)return;
       if(event.detail?.initialRestore===true&&chatRuntime()?.isInitialRestorePending?.()===true&&sameIdentity(chatIdentity(),pendingCaptureBinding)&&!pendingCaptureBinding.conversation_id)return;
-      startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null};startupScope=null;
+      startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'};startupScope=null;
       if(!stream&&!starting){startupChanged();return;}
       void stop('Camera stopped because the Chat context changed.');
     });

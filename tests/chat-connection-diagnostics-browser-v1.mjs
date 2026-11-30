@@ -77,7 +77,7 @@ try{
    await page.evaluate(()=>{
     window.eyesDiagnostic={owner_user_id:1,agent_id:0,conversation_id:0,state:'off',motion_model:'ready',
       startup:{version:'eyes-startup-v1',state:'failed',stage:'participant_models',attempt:2,runtime_version:'3.3.6',
-        participant_models:'unavailable',hand_models:'unloaded',cache_mode:'fresh_network',
+        participant_models:'unavailable',hand_models:'unloaded',cache_mode:'fresh_network',recovery_result:'failed',
         failure:{code:'model_unavailable',asset:'facemesh.json',status:404,message:'PRIVATE_PROVIDER_CANARY',url:'https://private.test/PRIVATE_URL_CANARY'}}};
     window.VP3AgentEyes={diagnostics:()=>eyesDiagnostic};
     window.VP3AgentMotion={diagnostics:()=>({enabled:false,tracking:'off',pause_reason:'window_unfocused',runtime_version:'pacing-metrics-v1',
@@ -94,6 +94,7 @@ try{
    assert.match(await panel.innerText(),/Camera readiness: Failed.*Participant models/);
    assert.match(await panel.innerText(),/Camera last failure: Model could not load.*facemesh.json.*HTTP 404/);
    assert.match(await panel.innerText(),/Camera model cache: Fresh network recovery/);
+   assert.match(await panel.innerText(),/Camera recovery: Retry failed/);
    if(!missingCore){
     await fs.mkdir('/tmp/vp3-motion-qa',{recursive:true});
     for(const [name,width,height] of [['desktop',1366,768],['mobile',360,800]]){
@@ -120,6 +121,12 @@ try{
    assert.match(report,/Motion frames: 120 inferred.*4 repeated.*1 stale/);
    assert.match(report,/Camera startup attempt: 2.*manual retry/);
    assert.match(report,/Gesture actions: Preview only/);
+   assert.match(report,/Camera recovery: Retry failed/);
+   await page.evaluate(()=>{const startup=eyesDiagnostic.startup;startup.last_failure={...startup.failure,stage:'participant_models'};startup.failure=null;startup.state='ready';startup.stage='ready';startup.recovery_result='recovered';window.dispatchEvent(new Event('vp3:eyes-diagnostics-changed'));});
+   await page.waitForFunction(()=>document.querySelector('.chat-initiative-debug').textContent.includes('Camera recovery: Recovered'));
+   assert.match(await panel.innerText(),/Camera last failure: Model could not load.*Participant models.*facemesh.json.*HTTP 404/);
+   await panel.getByRole('button',{name:'Copy report',exact:true}).click();
+   const recoveredReport=await page.evaluate(()=>copiedDebug);assert.match(recoveredReport,/Camera recovery: Recovered/);assert.match(recoveredReport,/facemesh.json.*HTTP 404/);assert.doesNotMatch(recoveredReport,/PRIVATE_/);
    await page.evaluate(()=>{eyesDiagnostic.startup.failure={code:'PRIVATE_CODE_CANARY',asset:'PRIVATE_ASSET_CANARY',status:'PRIVATE_STATUS_CANARY'};window.dispatchEvent(new Event('vp3:eyes-diagnostics-changed'));});
    assert.doesNotMatch(await panel.innerText(),/PRIVATE_/,'Readiness fields are individually allowlisted');
    for(const mismatch of [{owner_user_id:2},{agent_id:2},{conversation_id:999}]){

@@ -104,6 +104,11 @@ failure code, known asset basename and HTTP status when available. No model
 response body, provider exception text, camera content or URL is exported.
 Diagnostics belong to the current owner, Agent and Chat.
 
+The latest sanitized failure survives a successful retry in this Chat. The
+report identifies its stage/asset alongside an explicit recovery result:
+No retry attempted, Retry in progress, Retry failed, Retry stopped or Recovered.
+Chat/account changes clear the previous scope's failure and recovery receipt.
+
 Run `node tests/agent-eyes-startup-browser-v1.mjs` and
 `node tests/chat-connection-diagnostics-browser-v1.mjs`. See
 [startup acceptance](STARTUP-ACCEPTANCE.md) for the scored completion criteria
@@ -135,4 +140,7 @@ its normal behavior, including stopping ongoing voice and screen sharing.
 `ddd` shows the activation mode and last allowlisted action/result, including
 Preview only and Control unavailable. Copy/Download use the same bounded
 fields without landmarks, mapping labels or provider exception text.
+The optional Pinch module has a 15-second import deadline. Reopen the controls
+or enable Pinch to retry after a blocked download. Retry refreshes both the
+adapter and its unchanged pinned dependency URLs; late imports start no sensor.
 See [gesture acceptance](GESTURE-ACTIONS.md) for verification and device trials.

@@ -20,7 +20,7 @@
     const pointer=document.createElement('div');pointer.className='vp3-motion-pointer';pointer.hidden=true;pointer.setAttribute('aria-hidden','true');document.body.append(pointer);
     let connection=null,recorder=null,loading=null,epoch=0,loopTimer=0,replayTimer=0,recordTimer=0,activeKey='',captureId='',saving=false,latest=null,requestGeneration=0,inboxGeneration=0;
     let metrics=null,pacer=null,runtimeVersion='unloaded',lastFrameAt=null,lastDiagnosticsAt=-Infinity,pauseReason='off',trackingState='off';
-    let actionRouter=null,actionModule=null,mappingStorageKey='',lastGestureFrameAt=-Infinity;
+    let actionRouter=null,actionModule=null,mappingStorageKey='',lastGestureFrameAt=-Infinity,moduleAttempts=0;
     const endpoint=()=>window.VP3_ORB_CONFIG?.motionTrainingEndpoint;
     const say=text=>{const value=String(text);if(status.textContent!==value)status.textContent=value;};
     function runtimeChanged(force=false){const now=performance.now();if(force||now-lastDiagnosticsAt>=1000){lastDiagnosticsAt=now;window.dispatchEvent(new Event('vp3:motion-diagnostics-changed'));}}
@@ -47,11 +47,14 @@
       discard('No recording. Camera video is never saved.');say(message);buttons();
     }
     async function loadModule(){
-      if(!loading)loading=import(moduleUrl).then(module=>{
+      if(!loading){
+        const url=new URL(moduleUrl),attempt=moduleAttempts++;if(attempt)url.searchParams.set('vp3_retry',String(attempt));let deadline;
+        loading=Promise.race([import(url.href),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('Pinch controls timed out. Enable Pinch or reopen gesture actions to retry.')),15000);})]).then(module=>{
         recorder=new module.MotionSampleRecorder();connection=new module.PinchConnection(onGesture);
         metrics=new module.MotionRuntimeMetrics();pacer=new module.MotionFramePacer();runtimeVersion=module.MOTION_RUNTIME_VERSION;
         actionModule=module;actionRouter=new module.GestureActionRouter();setupMappings();return module;
-      }).catch(error=>{loading=null;throw error;});
+        }).catch(error=>{loading=null;throw error;}).finally(()=>clearTimeout(deadline));
+      }
       return loading;
     }
     function setupMappings(){

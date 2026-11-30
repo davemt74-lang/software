@@ -98,6 +98,22 @@ try{
  await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw Error('Storage blocked');};});await page.locator('[data-gesture-trigger=hold]').selectOption('pause_pinch');assert.match(await page.locator('[data-gesture-status]').innerText(),/browser storage is unavailable/);
  await page.locator('[data-gesture-reset]').click();assert.equal(await page.locator('[data-gesture-trigger=hold]').inputValue(),'stop_agent');
  pass('blocked browser storage retains usable local preferences and Reset');
+ const bare=async()=>{await page.goto(origin);await page.waitForFunction(()=>window.VP3AgentMotion&&window.VP3AgentEyes);await page.evaluate(()=>VP3AgentEyes.toggle());await page.locator('[data-motion-mappings] summary').click();};
+ const reopen=async()=>{await page.locator('[data-motion-mappings] summary').click();await page.locator('[data-motion-mappings] summary').click();await page.waitForFunction(()=>document.querySelectorAll('[data-gesture-trigger]').length===6);};
+ for(const asset of ['modules/agent-motion-v1.js','modules/pinch/v1.7.0/hand-poses.js']){
+  const pattern='**/'+asset+'*';let blocked=true;
+  await page.route(pattern,route=>{if(blocked){blocked=false;return route.abort('failed');}return route.continue();});
+  await bare();await page.waitForFunction(()=>document.querySelector('[data-gesture-status]').textContent.includes('could not load'));
+  await reopen();assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-gesture-mode]').inputValue(),'off');await page.unroute(pattern);
+ }
+ pass('blocked root and dependency ESM downloads recover by reopening, without refresh or sensors');
+ let releaseModule,holding=true;const pattern='**/modules/agent-motion-v1.js*';
+ await page.route(pattern,async route=>{if(holding)await new Promise(r=>releaseModule=r);return route.continue();});
+ await page.goto(origin);await page.waitForFunction(()=>window.VP3AgentMotion);await page.clock.install();await page.evaluate(()=>VP3AgentEyes.toggle());await page.locator('[data-motion-mappings] summary').click();
+ while(!releaseModule)await new Promise(r=>setTimeout(r,10));await page.clock.runFor(15010);
+ await page.waitForFunction(()=>document.querySelector('[data-gesture-status]').textContent.includes('could not load'));
+ holding=false;releaseModule();await page.clock.resume();await reopen();await page.unroute(pattern);
+ assert.equal(await page.evaluate(()=>acquisitions),0);pass('a timed-out optional runtime ignores late completion and supports a fresh manual retry');
  for(const [name,width,height] of [['desktop',1366,900],['mobile',360,800],['narrow',320,700]]){
   await page.setViewportSize({width,height});await page.locator('[data-gesture-mode]').scrollIntoViewIfNeeded();const layout=await page.locator('.vp3-eyes-panel').evaluate(e=>({scroll:e.scrollWidth,client:e.clientWidth}));assert.ok(layout.scroll<=layout.client+1);
   fs.mkdirSync('/tmp/vp3-motion-qa',{recursive:true});await page.screenshot({path:`/tmp/vp3-motion-qa/gesture-actions-${name}.png`});

@@ -33,6 +33,8 @@ models recover using pinned settings and fresh network loading for this page.
 If optional hand models fail, enable Pinch again to retry on the same stream.
 The visible Camera readiness section in ddd and Copy/Download reports includes
 safe stage, version, asset and HTTP metadata. Raw provider errors are omitted.
+The last safe failure survives successful Retry; the report explicitly shows
+retrying, failed, stopped or recovered, scoped to the same owner/Agent/Chat.
 On the target PC, test cold and warm startup, denied camera permission, an
 interrupted model download followed by Retry, Stop during startup and Pinch
 alongside participant tracking. Automated browser fixtures do not establish

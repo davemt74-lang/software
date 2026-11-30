@@ -1046,9 +1046,12 @@
       'Camera startup attempt: '+(Number.isSafeInteger(startup.attempt)&&startup.attempt>=0?startup.attempt:0)+' · manual retry',
       'Camera models: participants '+(models[startup.participant_models]||'Unavailable')+' · hands '+(models[startup.hand_models]||'Unavailable'),
       'Camera model cache: '+(startup.cache_mode==='fresh_network'?'Fresh network recovery':'Browser cache')];
-    if(startup.failure){
-      const failure=startup.failure,detail=[reasons[failure.code]||'Unavailable'];
-      if(['human.esm.js','blazeface.json','facemesh.json','faceres.json','handtrack.json','handlandmark-lite.json'].includes(failure.asset))detail.push(failure.asset);
+    const recovery={not_attempted:'No retry attempted',retrying:'Retry in progress',recovered:'Recovered',failed:'Retry failed',cancelled:'Retry stopped'};
+    if(Object.hasOwn(recovery,startup.recovery_result))lines.push('Camera recovery: '+recovery[startup.recovery_result]);
+    if(startup.failure||startup.last_failure){
+      const failure=startup.failure||startup.last_failure,detail=[reasons[failure.code]||'Unavailable'];
+      if(Object.hasOwn(stages,failure.stage))detail.push(stages[failure.stage]);
+      if(typeof failure.asset==='string'&&(failure.asset==='human.esm.js'||/^(?:blazeface|facemesh|faceres|handtrack|handlandmark-lite)(?:\.json|(?:-part[1-9][0-9]?of[1-9][0-9]?)?\.bin)$/.test(failure.asset)))detail.push(failure.asset);
       if(Number.isInteger(failure.status)&&failure.status>=400&&failure.status<=599)detail.push('HTTP '+failure.status);
       lines.push('Camera last failure: '+detail.join(' · '));
     }

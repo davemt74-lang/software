@@ -13,7 +13,7 @@ separate until David's camera/browser trial.
 | 5 | Current focused Chat and exact camera session are rechecked at activation. | Scope predicate tests and navigation during delayed inference. |
 | 6 | Stop, blur, hidden page and navigation revoke activation. | Motion lifecycle regressions; explicit rearming required. |
 | 7 | Recording/saving and captured targets exclude global mappings. | Real recording/double-pinch and held training-target checks. |
-| 8 | Per-owner/Agent preferences survive reload safely; corrupt/blocked storage works. | Separate owner, invalid names/JSON, storage rejection and Reset. |
+| 8 | Per-owner/Agent preferences and blocked imports recover safely. | Separate owner, invalid/blocked storage and Reset; blocked module/dependency and timed-out import recovery without refresh. |
 | 9 | Visible results and ddd exports expose bounded action metadata. | UI and Copy/Download diagnostics with private canaries. |
 | 10 | Existing startup, camera, training and responsive controls remain functional. | Startup/motion/sensory suites; desktop, 360px, 320px previews; final CI. |
 

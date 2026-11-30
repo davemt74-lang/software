@@ -1,7 +1,10 @@
-import { GestureEngine } from './pinch/v1.7.0/gesture-engine.js';
-import { HandActionRecognizer } from './pinch/v1.7.0/hand-actions.js';
-import { HandPoseRecognizer } from './pinch/v1.7.0/hand-poses.js';
-import { HandSwipeRecognizer, wristMotionSample } from './pinch/v1.7.0/hand-swipes.js';
+// A failed ESM fetch is cached by browsers. An explicit retry must also use
+// fresh URLs for these unchanged, version-pinned dependencies.
+const retry=new URL(import.meta.url).searchParams.get('vp3_retry');
+const pinned=name=>{const url=new URL('./pinch/v1.7.0/'+name,import.meta.url);if(/^[1-9][0-9]{0,8}$/.test(retry||''))url.searchParams.set('vp3_retry',retry);return url.href;};
+const [{GestureEngine},{HandActionRecognizer},{HandPoseRecognizer},{HandSwipeRecognizer,wristMotionSample}]=await Promise.all([
+  import(pinned('gesture-engine.js')),import(pinned('hand-actions.js')),import(pinned('hand-poses.js')),import(pinned('hand-swipes.js'))
+]);
 
 export const MOTION_CONTRACT = 'vp3.motion.sample.v1';
 export const MOTION_RUNTIME_VERSION = 'pacing-metrics-v1';
