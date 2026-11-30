@@ -2,25 +2,32 @@
 
 ## Current state
 
-**Song intake and project recovery is locally qualified and awaiting its focused PR.**
-The [intake contract](SONG-INTAKE-RECOVERY.md) covers explicit master/artwork/project
+**Song intake and project recovery is undergoing release qualification in
+[PR #988](https://github.com/davemt74-lang/software/pull/988).** The
+[intake contract](SONG-INTAKE-RECOVERY.md) covers explicit master/artwork/project
 associations, unpublished canonical drafts, read-only reload, content-verified
-Resume and durable completion receipts. Actual multipart HTTP, native process
-interruption and paired Chromium/WebKit qualification pass. The native tests
-exercise real lock waits, current authority and reference-safe cleanup. The
-focused PR follows the qualified Catalog merge; current-source CI, merge and
-the original full Cloud ZIP remain release gates.
+Resume and durable completion receipts. Actual multipart HTTP and native process
+interruption tests exercise real lock waits, current authority and reference-safe
+cleanup. The paired browser gate now includes native keyboard traversal, focus
+containment and cancellation. Current candidate results and retained failures
+belong to the PR; current-source CI, actual merge and the original full Cloud ZIP
+remain release gates. Artist and album discovery follows the qualified intake
+release and completes the broader Media reader actions.
 
-**Catalog metadata review is in [PR #983](https://github.com/davemt74-lang/software/pull/983).** The owner approved
-[all five next sections](NEXT-SECTIONS.md) on 2026-11-28, with scored acceptance,
-PR, qualified merge and continuation after each section. Its
-[contract](CATALOG-METADATA-REVIEW.md) covers bounded findings, exact native editor
+**Catalog metadata review is released at 10/10** in
+[PR #983](https://github.com/davemt74-lang/software/pull/983), merge
+`61fcf370b38066e688689377d5147fe526503a1e`. All 22 final candidate workflows
+passed (65 successful jobs and four conditional skips), followed by all 21
+actual-main workflows (62 successful jobs and four conditional skips). Exact
+checkout/tree evidence and all 36 final candidate browser images were reviewed.
+The untouched official full Cloud ZIP matches all 3,349 included source files
+and all 105 generated manifest fields; SHA-256
+`596ba956cf3a76c80402efdf309c8d7baaab6791c08cf4ec79cb7906b796712c`.
+Its [contract](CATALOG-METADATA-REVIEW.md) owns bounded findings, exact editor
 fields, complete shared contributor previews, atomic reviewed changes and durable
-receipt recovery. Local service, actual HTTP, native concurrency and paired-browser
-qualification pass. Current-source CI, merge and original archive gates remain
-required. Its broader gate also exposed a retained explicit-Play/background-history
-race and a pending browser-action cleanup race; those corrections preserve the
-existing authority and user-gesture boundaries.
+receipt recovery. The broader release also corrects a race between explicit Play
+and background history and stale cleanup of pending browser actions. Earlier failed
+candidates and their evidence limits remain recorded in the PR.
 
 **Artist performance is released at 10/10** in
 [PR #980](https://github.com/davemt74-lang/software/pull/980), merge
@@ -166,8 +173,8 @@ The original documentation checks resolved 40 relative links and 49 pinned sourc
 | MC4A — Saved listening sessions | Released in [PR #972](https://github.com/davemt74-lang/software/pull/972) at `841a4855`, all ten criteria and exact release qualification passed. [Contract](MC4A-MUSIC-SESSIONS.md). |
 | Media research and follow-through | Section 1 core merged in [PR #978](https://github.com/davemt74-lang/software/pull/978); cumulative core/readiness qualified on `009e3e41` in #980. Full reader actions await Section 5 release. [Contract](MEDIA-RESEARCH-FOLLOWTHROUGH.md). |
 | Artist performance assistant | **10/10 released** in [PR #980](https://github.com/davemt74-lang/software/pull/980), merge `009e3e41`; all applicable candidate/main workflows and the complete original Cloud ZIP verified. [Contract](ARTIST-PERFORMANCE-ASSISTANT.md). |
-| Catalog metadata review | Section 3 is in [PR #983](https://github.com/davemt74-lang/software/pull/983); local qualification passed and current-source release gates remain pending. [Contract](CATALOG-METADATA-REVIEW.md). |
-| Song and stem intake/recovery | Section 4 is locally qualified and awaiting its focused PR after Catalog; exact CI, merge and original archive gates remain pending. [Contract](SONG-INTAKE-RECOVERY.md). |
+| Catalog metadata review | **10/10 released** in [PR #983](https://github.com/davemt74-lang/software/pull/983), merge `61fcf370`; all applicable candidate/main workflows and the complete original Cloud ZIP verified. [Contract](CATALOG-METADATA-REVIEW.md). |
+| Song and stem intake/recovery | Release qualification in [PR #988](https://github.com/davemt74-lang/software/pull/988); current candidate, actual merge and original archive gates remain pending. [Contract](SONG-INTAKE-RECOVERY.md). |
 | ML4 — Funded earnings and statements | Not started; policy decisions required before real accrual |
 | ML5 — Payouts and reconciliation | Not started; settlement/provider decisions required |
 | ML6 — Artist Agent, support and release acceptance | Artist performance is released in Section 2; remaining support and joint live release acceptance keep their separate gates. |

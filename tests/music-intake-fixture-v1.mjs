@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {startStemRecoveryFixture, stemRecoveryDescriptor, stemRecoveryFingerprint} from './music-stem-recovery-fixture-v1.mjs';
 
@@ -42,11 +42,38 @@ $config['uploads']=array_replace($config['uploads'],json_decode(file_get_content
 function role_label(string $role):string{return ucfirst($role);}
 ${visibility}
 if(PHP_SAPI==='cli-server'&&in_array(parse_url((string)($_SERVER['REQUEST_URI']??''),PHP_URL_PATH),['/api/music-intake-v1.php','/api/stem-direct-v79.php'],true)){
+    // Read-only diagnostic on a separate descriptor of PHP's actual upload.
+    // This never replaces the production stream, changes its position or relaxes
+    // its size/hash checks. Auth fields, raw bytes and reply bodies are omitted.
+    $chunkDiagnostic=null;
+    if(parse_url((string)($_SERVER['REQUEST_URI']??''),PHP_URL_PATH)==='/api/music-intake-v1.php'&&($_POST['action']??null)==='chunk'){
+        $upload=$_FILES['chunk']??[];$temporary=is_string($upload['tmp_name']??null)?$upload['tmp_name']:'';
+        $uploaded=$temporary!==''&&is_uploaded_file($temporary);$probe=$uploaded?@fopen($temporary,'rb'):false;
+        $stat=is_resource($probe)?fstat($probe):false;$rewind=is_resource($probe)?fseek($probe,0):null;$read=null;$sha=null;
+        if(is_resource($probe)&&$rewind===0&&is_array($stat)&&$stat['size']<=1048576){$hash=hash_init('sha256');$read=hash_update_stream($hash,$probe);$sha=hash_final($hash);}
+        if(is_resource($probe))fclose($probe);
+        $session=$_POST['session_id']??null;$asset=$_POST['asset_key']??null;$index=$_POST['chunk_index']??null;
+        $chunkDiagnostic=['session_id'=>is_string($session)&&preg_match('/^[a-f0-9]{32}$/D',$session)?$session:null,
+            'asset_key'=>in_array($asset,['master','artwork'],true)?$asset:null,'chunk_index'=>is_string($index)&&preg_match('/^[0-9]{1,10}$/D',$index)?(int)$index:null,
+            'requestContentLength'=>(int)($_SERVER['CONTENT_LENGTH']??0),'uploadReportedBytes'=>is_int($upload['size']??null)?$upload['size']:null,
+            'uploadError'=>is_int($upload['error']??null)?$upload['error']:null,'uploadedFile'=>$uploaded,'probeOpened'=>$probe!==false,
+            'probeStatBytes'=>is_array($stat)?$stat['size']:null,'probeRewindResult'=>$rewind,'probeReadBytes'=>$read,'probeSha256'=>$sha];
+    }
     // Controlled transport fault: let the real controller/writer finish, then
     // discard exactly one successful acknowledgement. Browser file bytes travel
     // unchanged; WebKit's Inspector postData would otherwise corrupt binary data
     // when a test proxy tries to replay multipart through route.fetch().
-    ob_start(static function(string $output):string{
+    ob_start(static function(string $output)use($chunkDiagnostic):string{
+        if($chunkDiagnostic!==null){
+            $reply=json_decode($output,true);$message=is_array($reply)?($reply['error']??null):null;
+            $guard=match($message){'The received chunk size does not match its immutable file position.'=>'size_or_rewind',
+                'The received file chunk is incomplete.'=>'read_or_rewind',default=>null};
+            $record=$chunkDiagnostic+['httpStatus'=>http_response_code(),'replyOk'=>is_array($reply)&&is_bool($reply['ok']??null)?$reply['ok']:null,
+                'replyCode'=>is_array($reply)&&in_array($reply['code']??null,['invalid_request','conflict','expired','busy','upload_limit','permission_denied','sign_in_required','session_changed','unavailable','quota','request_failed'],true)?$reply['code']:null,'controllerGuard'=>$guard];
+            $line=json_encode($record,JSON_THROW_ON_ERROR)."\\n";$journal=STONEFELLOW_ROOT.'/intake-chunk-diagnostics.jsonl';
+            if((is_file($journal)?filesize($journal):0)+strlen($line)<=1048576){if(@file_put_contents($journal,$line,FILE_APPEND|LOCK_EX)===false)error_log('Intake diagnostic journal write failed.');}
+            else @file_put_contents(STONEFELLOW_ROOT.'/intake-chunk-diagnostics-overflow','1');
+        }
         $fault=STONEFELLOW_ROOT.'/intake-drop-ack.json';if(!is_file($fault))return $output;
         $plan=json_decode((string)file_get_contents($fault),true,512,JSON_THROW_ON_ERROR);
         $input=$_POST?:json_decode((string)file_get_contents('php://input'),true);
@@ -115,7 +142,22 @@ sys.stdout.buffer.write(b.getvalue())`],{input:JSON.stringify({rpp:rpp.toString(
     const directory=(session,user=11,workspace=1)=>path.join(stem.root,'private/music-intake-v1','u'+user,'w'+workspace,typeof session==='string'?session:session.session_id);
     const dropAck=(action,endpoint='intake')=>fs.writeFileSync(path.join(stem.root,'intake-drop-ack.json'),JSON.stringify({action,endpoint}));
     const droppedAck=()=>JSON.parse(fs.readFileSync(path.join(stem.root,'intake-dropped-ack.json'),'utf8'));
+    const chunkDiagnostics=()=>{
+      const journal=path.join(stem.root,'intake-chunk-diagnostics.jsonl');
+      if(!fs.existsSync(journal))return {available:false,overflow:false,rows:[]};
+      const manifests=new Map(stem.query('SELECT session_id,manifest_json FROM music_intake_sessions_v1').map(row=>[row.session_id,JSON.parse(row.manifest_json)]));
+      const knownFiles=[files.master,stem.wav,artwork],sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+      const rows=fs.readFileSync(journal,'utf8').trim().split('\n').map(line=>{
+        const row=JSON.parse(line),asset=manifests.get(row.session_id)?.assets.find(asset=>asset.key===row.asset_key);
+        const start=asset&&Number.isSafeInteger(row.chunk_index)&&row.chunk_index>=0&&row.chunk_index*asset.chunk_bytes<asset.size?row.chunk_index*asset.chunk_bytes:null;
+        const end=start!==null?Math.min(asset.size,start+asset.chunk_bytes):null;
+        const original=asset?knownFiles.find(bytes=>bytes.length===asset.size&&stemRecoveryFingerprint(bytes,asset.chunk_bytes)===asset.fingerprint):null;
+        return {...row,expected:start!==null?{start,end,bytes:end-start,sha256:original?sha(original.subarray(start,end)):null}:null,
+          streamObservation:'Independent read-only fixture probe; the production controller handle is not instrumented.'};
+      });
+      return {available:true,overflow:fs.existsSync(path.join(stem.root,'intake-chunk-diagnostics-overflow')),rows};
+    };
     return {...stem,stem,files,artwork,mp3,project,rpp,manifest,request,checked,start,chunk,upload,commit,coreSnapshot,metadata,canonicalInput,directory,configure,
-      dropAck,droppedAck,install:()=>stem.run('music_intake_schema_v1(db());'),get logs(){return stem.logs;}};
+      dropAck,droppedAck,chunkDiagnostics,install:()=>stem.run('music_intake_schema_v1(db());'),get logs(){return stem.logs;}};
   }catch(error){stem.close();throw error;}
 }

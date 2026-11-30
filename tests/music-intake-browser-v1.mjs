@@ -10,6 +10,7 @@ const engine=process.env.MUSIC_INTAKE_BROWSER||'chromium';assert.ok(['chromium',
 const artifacts=resolve(process.env.MUSIC_INTAKE_ARTIFACT_DIR||`artifacts/music-intake-v1/${engine}`);mkdirSync(artifacts,{recursive:true});
 const f=await startMusicIntakeFixture();let browser,activePage,liveRequests=[],checks=0;
 const evidence=[],screenshots=[],errors=[];
+const transportSnapshots=[],transportPageIds=new WeakMap();let transportPageSequence=0,transportCaptureError=false;
 const equal=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;evidence.push(label);};
 const ok=(value,label)=>{assert.ok(value,label);checks++;evidence.push(label);};
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -80,10 +81,45 @@ const restoreActionGeometry=async(page,review,label)=>{
   ok(value.completeText&&value.noButtonClipping,label+' the complete Restore Parsed Suggestions label is visible');
   ok(value.hitPoints.every(point=>point.hitsAction),label+' Restore Parsed Suggestions receives center, edge and text-line clicks');
 };
-const contextFor=async(width,height)=>{const context=await browser.newContext({viewport:{width,height},extraHTTPHeaders:{'X-User':'11'}});const [name,...parts]=f.cookie.split('=');await context.addCookies([{name,value:parts.join('='),url:f.base}]);return context;};
+// Observe native Blob metadata with no added asynchronous wait. Preserve the
+// original fetch arguments/return/rejection and every existing transport route.
+const observeIntakeChunks=()=>{
+  const nativeFetch=window.fetch,probe={timeOrigin:performance.timeOrigin,chunks:[],overflow:false,observerError:false};
+  window.__intakeChunkDiagnostics=probe;
+  window.fetch=function(...args){
+    try{
+      const [input,init]=args,body=init?.body,requestUrl=typeof input==='string'?new URL(input,location.href):input instanceof URL?input:null;
+      if(requestUrl?.origin===location.origin&&requestUrl.pathname==='/api/music-intake-v1.php'&&body instanceof FormData&&body.get('action')==='chunk'){
+        const chunk=body.get('chunk'),session=body.get('session_id'),asset=body.get('asset_key'),index=body.get('chunk_index');
+        if(probe.chunks.length>=256)probe.overflow=true;
+        else probe.chunks.push({session_id:typeof session==='string'&&/^[a-f0-9]{32}$/.test(session)?session:null,
+          asset_key:['master','artwork'].includes(asset)?asset:null,chunk_index:typeof index==='string'&&/^\d{1,10}$/.test(index)?Number(index):null,
+          nativeBlobBytes:chunk instanceof Blob?chunk.size:null});
+      }
+    }catch(_){probe.observerError=true;}
+    return Reflect.apply(nativeFetch,this,args);
+  };
+};
+const captureTransport=async page=>{
+  if(!page||page.isClosed())return;
+  const value=await page.evaluate(()=>window.__intakeChunkDiagnostics||null);
+  if(value){if(!transportPageIds.has(page))transportPageIds.set(page,++transportPageSequence);value.page=transportPageIds.get(page);
+    const prior=transportSnapshots.findIndex(row=>row.page===value.page&&row.timeOrigin===value.timeOrigin);if(prior>=0)transportSnapshots[prior]=value;else if(transportSnapshots.length<32)transportSnapshots.push(value);else throw new Error('Chunk diagnostic document bound exceeded.');}
+};
+const transportDetails=()=>{try{return {nativeDocuments:transportSnapshots,nativeCaptureError:transportCaptureError,server:f.chunkDiagnostics()};}catch(_){return {nativeDocuments:transportSnapshots,nativeCaptureError:transportCaptureError,serverReadError:true};}};
+const contextFor=async(width,height)=>{const context=await browser.newContext({viewport:{width,height},extraHTTPHeaders:{'X-User':'11'}});const [name,...parts]=f.cookie.split('=');await context.addCookies([{name,value:parts.join('='),url:f.base}]);await context.addInitScript(observeIntakeChunks);return context;};
 const file=(name,buffer,mimeType='application/octet-stream')=>({name,mimeType,buffer});
 const choose=async(page,id,role,buffer,name)=>page.locator(row(id)+` [data-intake-file="${role}"]`).setInputFiles(file(name,buffer));
 const waitIdle=async(page,id)=>page.waitForFunction(id=>{const n=document.querySelector(`[data-intake-item="${id}"]`);return n&&n.querySelector('[data-intake-resume]')&&!n.querySelector('[data-intake-resume]').disabled;},id);
+const waitReview=async(page,review,id)=>{
+  const ready=await page.waitForFunction(id=>{
+    const item=document.querySelector(`[data-intake-item="${id}"]`);
+    if(item?.querySelector('.mi-status.error')?.getClientRects().length)return 'error';
+    return [...document.querySelectorAll('[role="dialog"]')].some(node=>node.querySelector('[data-review-save]')&&node.getClientRects().length)?'review':false;
+  },id,{timeout:30000});
+  try{if(await ready.jsonValue()==='error')throw new Error('Intake reported an error before project review; see the original page state and bounded chunk diagnostics.');}finally{await ready.dispose();}
+  await review.waitFor();
+};
 const waitSaved=async(page,id,project=false)=>page.waitForFunction(({id,project})=>{const n=document.querySelector(`[data-intake-item="${id}"]`);return n&&(project?n.querySelector('.mi-state')?.textContent==='Complete':n.textContent.includes('Edit song details'));},{id,project});
 const nativeProjectRead=async(context,target,label)=>{
   const destination=await context.newPage();destination.on('pageerror',error=>errors.push(error.message));
@@ -130,7 +166,7 @@ try{
       ok(saved(first)&&saved(first).status==='uploading','Lost start response creates one server identity');equal(count('artist_catalog_tracks_v181'),catalogBefore,'Lost start creates no catalog song');
       const original=requests.filter(r=>r.endpoint==='intake'&&r.action==='start').at(-1),startId=saved(first).session_id;
       await show(page.locator(row(first)+' .mi-status'));await capture(page,'start-interrupted-phone390.png');
-      const beforeReload=requests.length,core=f.coreSnapshot();await page.reload();await ready(page);await settleNavigation(page);
+      const beforeReload=requests.length,core=f.coreSnapshot();await captureTransport(page);await page.reload();await ready(page);await settleNavigation(page);
       ok(requests.slice(beforeReload).every(r=>['probe','list','read','status'].includes(r.action)),'Reload after lost start only discovers saved progress');equal(f.coreSnapshot(),core,'Reload cannot save or overwrite catalog data');
       equal(saved(first).session_id,startId,'Reload recovers the same original session');
       ok(await page.locator(row(first)+' [data-intake-title]').evaluate(node=>node.readOnly),'Started title remains frozen after reload');
@@ -143,7 +179,7 @@ try{
       lose.add('chunk');await page.locator(row(first)+' [data-intake-resume]').click();await waitIdle(page,first);await page.waitForFunction(id=>document.querySelector(`[data-intake-item="${id}"] .mi-status.error`),first);
       equal(JSON.parse(saved(first).assets_json).master.received_bytes,65536,'Lost chunk response retains exactly the server acknowledged bytes');
       equal(f.droppedAck().status,200,'Deliberate acknowledgement loss follows a successful actual binary browser upload');
-      const beforeChunkReload=requests.length;await page.reload();await ready(page);await settleNavigation(page);
+      const beforeChunkReload=requests.length;await captureTransport(page);await page.reload();await ready(page);await settleNavigation(page);
       ok(requests.slice(beforeChunkReload).every(r=>['probe','list','read','status'].includes(r.action)),'Reload after lost chunk remains read-only');
       ok((await page.locator(row(first)).textContent()).includes('64 KB'),'Reopened item explains its saved byte progress');
       await show(page.locator(row(first)+' .mi-files'));await capture(page,'saved-progress-phone390.png');
@@ -152,7 +188,7 @@ try{
       equal(saved(first).status,'committed','Lost final response still has one atomic completed song');equal(count('artist_catalog_tracks_v181'),catalogBefore+1,'Uncertain completion creates exactly one song');
       ok(requests.slice(beforeResume).filter(r=>r.action==='chunk'&&r.asset_key==='master').every(r=>Number(r.chunk_index)>=1),'Resume starts at the confirmed offset');
       equal(requests.filter(r=>r.action==='start'&&r.item_id===first).map(({endpoint,...body})=>body),[original].map(({endpoint,...body})=>body),'Original item UUID and payload remain immutable');
-      const beforeCompletedReload=requests.length,completed=f.coreSnapshot();await page.reload();await ready(page);await settleNavigation(page);await waitSaved(page,first);
+      const beforeCompletedReload=requests.length,completed=f.coreSnapshot();await captureTransport(page);await page.reload();await ready(page);await settleNavigation(page);await waitSaved(page,first);
       ok(requests.slice(beforeCompletedReload).every(r=>['probe','list','read','status'].includes(r.action)),'Reload of completed song never starts its optional project');equal(f.coreSnapshot(),completed,'Completed rediscovery has no second catalog effect');
       ok((await page.locator(row(first)).textContent()).includes('project pending'),'Saved master and unfinished project are shown separately');
       await show(page.locator(row(first)));await capture(page,'project-pending-phone390.png');
@@ -170,14 +206,14 @@ try{
         await page.locator('[data-intake-pause]').click();releaseChunk?.();await waitIdle(page,first);
         await page.waitForFunction(id=>document.querySelector(`[data-intake-item="${id}"] .mi-state`)?.textContent==='Paused',first);
         equal(saved(first).status,'paused','Actual Pause queue retains its existing server upload');
-        const paused=f.snapshot(),before=requests.length;await page.reload();await ready(page);await settleNavigation(page);equal(f.snapshot(),paused,'A paused queue survives reload without a state change');
+        const paused=f.snapshot(),before=requests.length;await captureTransport(page);await page.reload();await ready(page);await settleNavigation(page);equal(f.snapshot(),paused,'A paused queue survives reload without a state change');
         ok(requests.slice(before).every(r=>['probe','list','read','status'].includes(r.action)),'Reopening a paused queue never starts work');
         await show(page.locator(row(first)+' .mi-status'));await capture(page,'paused-phone320.png');
         for(const [role,bytes,name]of [['master',f.files.master,'Evening light.wav'],['artwork',f.artwork,'Cover.png'],['project',f.project,'Evening light REAPER.zip']])await choose(page,first,role,bytes,name);
         await page.locator(row(first)+' [data-intake-resume]').click();
       }else await page.locator('[data-intake-start]').click();
     }
-    const review=page.locator('[role="dialog"]').filter({has:page.locator('[data-review-save]')});await review.waitFor();
+    const review=page.locator('[role="dialog"]').filter({has:page.locator('[data-review-save]')});await waitReview(page,review,first);
     equal(saved(first).status,'committed',label+' master is saved independently before project review');
     equal(count('track_stems'),stemsBefore,label+' reviewed project has not activated new stems yet');
     ok((await review.textContent()).includes('Piano.mp3'),label+' actual ZIP parser shows the exact original stem');
@@ -189,13 +225,13 @@ try{
       await review.locator('[data-review-cancel]').click();await waitSaved(page,first);
       await page.waitForFunction(id=>/optional.*cancelled/i.test(document.querySelector(`[data-intake-item="${id}"]`)?.textContent||''),first);
       equal(f.query('SELECT COUNT(*) AS n FROM track_stems WHERE track_id=?',[receipt(first).production_track_id])[0].n,0,'Cancelling review leaves the saved song without new stems');
-      const cancelSnapshot=f.coreSnapshot(),before=requests.length;await page.reload();await ready(page);await settleNavigation(page);equal(f.coreSnapshot(),cancelSnapshot,'Reload retains the cancelled optional project without starting again');ok(requests.slice(before).every(r=>['probe','list','read','status'].includes(r.action)),'Cancelled project recovery is read-only');
+      const cancelSnapshot=f.coreSnapshot(),before=requests.length;await captureTransport(page);await page.reload();await ready(page);await settleNavigation(page);equal(f.coreSnapshot(),cancelSnapshot,'Reload retains the cancelled optional project without starting again');ok(requests.slice(before).every(r=>['probe','list','read','status'].includes(r.action)),'Cancelled project recovery is read-only');
     }else{
       await review.locator('[data-review-save]').click();
       if(label==='phone390'){
         await page.waitForFunction(id=>document.querySelector(`[data-intake-item="${id}"] .mi-status.error`),first);
         const recovered=await f.stem.checked(f.stem.request({workspace_id:1,track_id:receipt(first).production_track_id,upload_id:'0'.repeat(32)},'list'));equal(recovered.items[0].status,'complete','Lost project final acknowledgement preserves its completed server receipt');
-        const before=requests.length,core=f.coreSnapshot();await page.reload();await ready(page);await settleNavigation(page);await waitSaved(page,first,true);
+        const before=requests.length,core=f.coreSnapshot();await captureTransport(page);await page.reload();await ready(page);await settleNavigation(page);await waitSaved(page,first,true);
         ok(requests.slice(before).every(r=>['probe','list','read','status'].includes(r.action)),'Reload discovers completed project without save/init/chunk requests');equal(f.coreSnapshot(),core,'Project recovery cannot rewrite the saved song or stems');
       }else await waitSaved(page,first,true);
       const stem=f.query('SELECT * FROM track_stems WHERE track_id=?',[receipt(first).production_track_id]);equal(stem.length,1,label+' exact intended production track receives one stem');equal(hash(readFileSync(join(f.root,stem[0].file_path))),hash(f.mp3),label+' production parser saved the original MP3');
@@ -242,7 +278,7 @@ try{
       equal(await page.locator('[data-intake-item]').count(),0,'Current authority loss clears private queue titles, file identities and actions');equal(await page.evaluate(()=>localStorage.getItem('vp3.music-intake.v1:11:1')),null,'Current authority loss removes the old workspace browser checkpoint');equal(f.snapshot(),revoked,'Revoked refresh performs no upload or catalog write');
       await capture(page,'revoked-phone320.png');f.execute('UPDATE users SET enabled=1 WHERE id=11');
     }
-    await context.close();
+    await captureTransport(page);await context.close();
   }
   // Keep the original mouse journeys intact and qualify keyboard use on a
   // separate real queue. A disabled upload trigger is not a focus-return target.
@@ -289,7 +325,7 @@ try{
       await page.locator(row(id)+' [data-intake-resume]').focus();focusStates.push(await focus());
       equal(focusStates.at(-1),'start-song','Keyboard320 can focus the native Start song action');
       await page.keyboard.press('Enter');
-      const review=page.locator('[role="dialog"]').filter({has:page.locator('[data-review-save]')});await review.waitFor();
+      const review=page.locator('[role="dialog"]').filter({has:page.locator('[data-review-save]')});await waitReview(page,review,id);
       equal(saved(id).status,'committed','Keyboard320 Enter saves the master before project review');
       const originalReceiptJson=saved(id).receipt_json,target=receipt(id);
       await page.waitForFunction(()=>document.activeElement?.matches('[data-review-project="project_name"]'));
@@ -340,14 +376,14 @@ try{
       evidence.push({label:'keyboard phone320',keyboardJourney:{version:1,viewport:[320,740],keys,focusStates,backgroundBefore,backgroundDuring,backgroundAfter,
         retained:{catalogsAdded:retained.catalogsAdded,status:retained.status,originalReceiptRetained:retained.receiptJson===originalReceiptJson},
         masterSha256,expectedMasterSha256,cancellation,dialogClosed:await review.count()===0,continued,coreBefore}});
-    }finally{await context.close();}
+    }finally{try{await captureTransport(page);}catch(_){transportCaptureError=true;}finally{await context.close();}}
   }
   equal(errors,[],'Native queue, parser, review and destination runtime emit no uncaught browser errors');
   ok(!/Fatal error|graph sync failed/.test(f.logs),'Actual host routes have all required production schema fields');
   equal(hashes(f.root,fixtureSources),fixtureSourceHashes,'Actual copied production source remains unchanged throughout the browser journey');
   equal(hashes(repository,fixtureSources),fixtureSourceHashes,'Browser evidence binds the exact current production source');
   equal(hashes(repository,harnessSources),harnessSourceHashes,'Browser harness source remains frozen throughout the journey');
-  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:engine,checks,skips:0,screenshots,evidence,sourceHashes:{...fixtureSourceHashes,...harnessSourceHashes},fixtureHostSha256:hash(readFileSync(join(f.root,'includes/bootstrap.php')))},null,2)+'\n');
+  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:engine,checks,skips:0,screenshots,evidence,sourceHashes:{...fixtureSourceHashes,...harnessSourceHashes},fixtureHostSha256:hash(readFileSync(join(f.root,'includes/bootstrap.php'))),chunkDiagnostics:transportDetails()},null,2)+'\n');
   console.log(`MUSIC_INTAKE_BROWSER_V1=PASS ${checks} checks; ${engine}; ${screenshots.length} screenshots; actual intake/v79 HTTP and native routes; zero skips`);
-}catch(error){let pageText='',ack=null;try{pageText=await activePage?.locator('body').textContent();await activePage?.screenshot({path:join(artifacts,'failure.png')});}catch(_){}try{ack=f.droppedAck();}catch(_){}writeFileSync(join(artifacts,'failure.json'),JSON.stringify({error:error.stack,checks,errors,pageText,ack,evidence,sourceHashes:{...fixtureSourceHashes,...harnessSourceHashes},requests:liveRequests,logs:f.logs},null,2));throw error;}
+}catch(error){let pageText='',ack=null;try{await captureTransport(activePage);}catch(_){transportCaptureError=true;}try{pageText=await activePage?.locator('body').textContent();await activePage?.screenshot({path:join(artifacts,'failure.png')});}catch(_){}try{const value=f.droppedAck();ack={endpoint:value.endpoint,action:value.action,status:value.status};}catch(_){}writeFileSync(join(artifacts,'failure.json'),JSON.stringify({error:error.stack,checks,errors,pageText,ack,evidence,sourceHashes:{...fixtureSourceHashes,...harnessSourceHashes},requests:liveRequests.map(value=>Object.fromEntries(['endpoint','action','session_id','asset_key','chunk_index','workspace_id'].filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]))),chunkDiagnostics:transportDetails(),logs:f.logs},null,2));throw error;}
 finally{await browser?.close();f.close();}
