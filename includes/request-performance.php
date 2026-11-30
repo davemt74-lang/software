@@ -10,6 +10,24 @@ function request_performance_media_read(): bool
         ], true);
 }
 
+/** History reads must not run unrelated queues or reconciliation before returning saved messages. */
+function request_performance_chat_history_read(): bool
+{
+    static $read = null;
+    if ($read !== null) return $read;
+    $read = false;
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') return false;
+    $script = realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    if (!in_array($script, [STONEFELLOW_ROOT.'/api/chat.php', STONEFELLOW_ROOT.'/api/chat-v236.php'], true)) return false;
+    // Match the controllers' JSON/form action parsing. This affects optional
+    // maintenance only; authentication, subscription and permission gates still run.
+    $raw = (string)file_get_contents('php://input', false, null, 0, 65537);
+    if (strlen($raw) > 65536) return false;
+    $input = json_decode($raw, true);
+    if (!is_array($input)) $input = $_POST;
+    return $read = in_array($input['action'] ?? 'send', ['list','load','messages_after'], true);
+}
+
 /** Appointment delivery can wait on mail transport. Run request-driven maintenance only on its own surfaces. */
 function request_performance_appointment_housekeeping(): bool
 {

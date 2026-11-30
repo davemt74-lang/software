@@ -414,6 +414,7 @@ jobs:
         run: |
           node tests/agent-phone-shell-browser-v1.mjs
           node tests/chat-startup-recovery-browser-v1.mjs
+          node tests/chat-history-slow-browser-v1.mjs
           node tests/chat-connection-diagnostics-browser-v1.mjs
           node tests/member-transcriptions-browser-v1.mjs
           node tests/admin-standard-header-browser-v1.mjs

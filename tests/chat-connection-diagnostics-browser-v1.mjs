@@ -67,7 +67,7 @@ try{
    if(!missingCore){
     await page.clock.install();await page.clock.pauseAt(new Date(Date.now()+1000));stage='pending';await page.locator('[data-chat-history-retry]').click();await open();
     assert.match(await connection.innerText(),/Chat connection: Loading the conversation/);
-    await page.clock.runFor(10020);
+    await page.clock.runFor(30020);
     await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().history.reason==='timeout');
     assert.match(await connection.innerText(),/Latest history load: Failed.*Timed out/);
     release?.();await panel.getByRole('button',{name:'Close',exact:true}).click();stage='ready';await page.locator('[data-chat-history-retry]').click();
