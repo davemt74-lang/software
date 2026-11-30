@@ -143,7 +143,10 @@ try {
   execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec(file_get_contents($argv[2]));",path.join(root,'data.sqlite'),
     path.join(repo,'tests/fixtures/phone-camera-chat-shell.sql')]);
   const port=await localPort(), origin='http://127.0.0.1:'+port;
-  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe']});
+  // Two polling companions and the real owner page need independent PHP
+  // workers, as on the production host. One development worker starves assets.
+  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{
+    env:{...process.env,PHP_CLI_SERVER_WORKERS:'4'},detached:true,stdio:['ignore','ignore','pipe']});
   server.stderr.on('data',chunk=>logs+=chunk);
   for (let tries=0;tries<50;tries++) {
     if (await fetch(origin+'/health.txt').then(r=>r.ok).catch(()=>false)) break;
@@ -223,8 +226,8 @@ try {
   if (browser) await browser.close();
   if (server && server.exitCode===null) {
     const closed=new Promise(resolve=>server.once('close',resolve));
-    server.kill();
-    const force=setTimeout(()=>server.kill('SIGKILL'),1000);
+    try{process.kill(-server.pid,'SIGTERM');}catch{server.kill();}
+    const force=setTimeout(()=>{try{process.kill(-server.pid,'SIGKILL');}catch{server.kill('SIGKILL');}},1000);
     await closed;
     clearTimeout(force);
   }
