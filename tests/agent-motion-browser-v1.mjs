@@ -23,10 +23,10 @@ const server=http.createServer((req,res)=>{
    if(body.action==='delete'){samples.delete(scope+body.sample_id);res.end(JSON.stringify({ok:true,deleted:true}));return;}
   });return;
  }
- res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/agent-orb.css"><link rel="stylesheet" href="/agent-motion-v1.css"><textarea id="chatInput"></textarea><script>
- window.focused=true;Object.defineProperty(document,'hasFocus',{value:()=>focused});window.cid=42;window.handRatio=.8;window.handCenter={x:.5,y:.4};window.calls=[];window.acquisitions=0;
+ res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/agent-orb.css"><link rel="stylesheet" href="/agent-motion-v1.css"><form id="chatForm"><textarea id="chatInput"></textarea></form><script>
+ window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};window.focused=true;Object.defineProperty(document,'hasFocus',{value:()=>focused});window.cid=42;window.handRatio=.8;window.handCenter={x:.5,y:.4};window.calls=[];window.acquisitions=0;
  window.STONEFELLOW_CHAT={userId:1,agentId:7,csrf:'fixture',workingAttentionBinding:'motion-fixture'};
- window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,conversationId:()=>cid,agentId:()=>7};
+ window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,conversationId:()=>cid,agentId:()=>7};window.STONEFELLOW_CHAT_CONTINUITY=window.STONEFELLOW_CHAT_CONTINUITY_V87;
  window.VP3_ORB_CONFIG={ownerKey:'1',agentId:7,participantsEndpoint:'/participants',eyesEndpoint:'/eyes',motionTrainingEndpoint:'/motion',csrf:'fixture',workingAttentionBinding:'motion-fixture'};
  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async options=>{acquisitions++;window.lastOptions=options;const c=document.createElement('canvas');c.width=640;c.height=480;c.getContext('2d').fillRect(0,0,640,480);const timer=setInterval(()=>{if(!c.width)return clearInterval(timer);c.getContext('2d').fillRect(0,0,640,480);},30);window.camera=c.captureStream(30);return camera;}}});
  </script><script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-live-context-v1.js"></script><script src="/agent-eyes.js"></script><script src="/agent-motion-v1.js"></script><script>VP3LiveContext.bindActivity('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');</script>`);
@@ -40,17 +40,20 @@ try{
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:mock}));
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3AgentMotion);
  await page.evaluate(()=>VP3AgentEyes.toggle());assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);
- await page.locator('[data-motion-enabled]').check();await page.waitForFunction(()=>!document.querySelector('[data-motion-enabled]').checked);assert.equal(await page.evaluate(()=>acquisitions),0);
+ await page.locator('[data-motion-enabled]').click();await page.waitForFunction(()=>!document.querySelector('[data-motion-enabled]').checked);assert.equal(await page.evaluate(()=>acquisitions),0);
  pass('initial load and enabling without a camera never request a sensor');
  await page.evaluate(()=>VP3AgentEyes.start());await page.locator('[data-motion-enabled]').check();
  await page.waitForFunction(()=>calls.some(c=>c.hand?.enabled));assert.equal(await page.evaluate(()=>acquisitions),1);assert.equal(await page.evaluate(()=>lastOptions.audio),false);
  await page.waitForTimeout(1100);assert.ok(await page.evaluate(()=>calls.filter(c=>c.hand?.enabled).length>1));
  assert.ok(await page.evaluate(()=>calls.some(c=>c.face?.enabled===true&&c.hand?.enabled===false)));
  pass('Pinch inference shares the existing video and serialized detector; face scans restore their own options');
+ await page.evaluate(()=>handRatio=.05);await page.waitForFunction(()=>VP3LiveContext.snapshot()?.eyes?.motion?.kind==='hold');
+ const observation=await page.evaluate(()=>VP3LiveContext.snapshot().eyes.motion);assert.deepEqual(Object.keys(observation).sort(),['kind','observed_at']);
+ await page.evaluate(()=>handRatio=.8);await page.waitForTimeout(250);pass('real recognition supplies a bounded gesture to the canonical Chat context without hand frames or identity claims');
  await page.locator('[data-motion-training] summary').click();await page.locator('[data-motion-label]').fill('Pinch and release');await page.locator('[data-motion-consent]').check();
  // Real Pinch recognizers consume the fake detector output, rather than a
  // synthetic gesture event or a test-only button callback.
- const box=await page.locator('[data-motion-record]').boundingBox();
+ await page.locator('[data-motion-record]').scrollIntoViewIfNeeded();const box=await page.locator('[data-motion-record]').boundingBox();
  await page.evaluate(({x,y})=>{handCenter={x:x/innerWidth,y:y/innerHeight};handRatio=.8;},{x:box.x+box.width/2,y:box.y+box.height/2});
  await page.waitForTimeout(350);await page.evaluate(()=>handRatio=.05);await page.waitForTimeout(350);await page.evaluate(()=>handRatio=.8);
  await page.waitForFunction(()=>VP3AgentMotion.diagnostics().state==='recording');
@@ -64,7 +67,7 @@ try{
  await page.locator('[data-motion-save]').click();await page.waitForFunction(()=>document.querySelector('[data-motion-review]').textContent.includes('saved privately'));
  assert.equal(samples.size,1);assert.equal(requests.filter(r=>r.action==='save')[0].sample.sample_id,requests.filter(r=>r.action==='save')[1].sample.sample_id);
  const saved=requests.find(r=>r.action==='save');assert.equal(saved.conversation_id,42);assert.equal(saved.agent_id,7);assert.equal(saved.csrf_token,'fixture');assert.equal(saved.sample.topology,'hand21');assert.equal(saved.sample.frames[0].points.length,21);
- assert.deepEqual(Object.keys(saved.sample).sort(),['contract','sample_id','label','source','topology','coordinates','extractor','consent','frames'].sort());
+ assert.deepEqual(Object.keys(saved.sample).sort(),['contract','sample_id','label','source','topology','coordinates','image_aspect','extractor','consent','frames'].sort());
  pass('an interrupted save keeps review data and retries one scoped sample id');
  await page.getByRole('button',{name:'Review',exact:true}).click();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().state==='review');
  assert.equal(await page.locator('[data-motion-save]').isDisabled(),true);await page.locator('[data-motion-replay]').click();await page.waitForTimeout(200);

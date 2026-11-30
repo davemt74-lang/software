@@ -12,7 +12,7 @@ $pdo->exec('PRAGMA foreign_keys=ON;CREATE TABLE users(id INTEGER PRIMARY KEY);IN
  CREATE TABLE chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER);INSERT INTO chat_conversations VALUES(42,1,7),(43,1,8),(44,2,9),(45,1,NULL),(46,1,10)');
 $checks=0;function motion_check(bool $ok,string $name):void{if(!$ok)throw new LogicException($name);$GLOBALS['checks']++;echo "PASS $name\n";}
 function motion_reject(callable $fn,string $name):void{try{$fn();}catch(InvalidArgumentException|RuntimeException $e){motion_check(true,$name);return;}throw new LogicException($name);}
-$sample=['contract'=>'vp3.motion.sample.v1','sample_id'=>'11111111-1111-4111-8111-111111111111','label'=>'Pinch and release','source'=>'camera','topology'=>'hand21','coordinates'=>'mirrored_image_xy','extractor'=>'human-3.3.6','consent'=>true,'frames'=>[]];
+$sample=['contract'=>'vp3.motion.sample.v1','sample_id'=>'11111111-1111-4111-8111-111111111111','label'=>'Pinch and release','source'=>'camera','topology'=>'hand21','coordinates'=>'mirrored_image_xy','image_aspect'=>4/3,'extractor'=>'human-3.3.6','consent'=>true,'frames'=>[]];
 for($i=0;$i<16;$i++)$sample['frames'][]=['t_ms'=>$i*160,'points'=>array_fill(0,21,[.2,.3])];
 $base=['agent_id'=>7,'conversation_id'=>42];$u=['id'=>1];
 motion_reject(fn()=>vp3_motion_training_request_v1($pdo,$u,$base+['action'=>'list']),'missing upgrade has a recoverable response');
@@ -28,6 +28,7 @@ foreach([['agent_id'=>8,'conversation_id'=>42],['agent_id'=>7,'conversation_id'=
 foreach(['source'=>'simulated','consent'=>false,'topology'=>'body33','extractor'=>'other','coordinates'=>'world','label'=>str_repeat('a',81)] as $field=>$value){$bad=$sample;$bad[$field]=$value;motion_reject(fn()=>vp3_motion_sample_v1($bad),'reject invalid '.$field);}
 foreach(['video','photo','participant_id','shared','tokens','authentication_authority'] as $field){$bad=$sample;$bad[$field]=true;motion_reject(fn()=>vp3_motion_sample_v1($bad),'reject unsupported '.$field);}
 foreach([-1,NAN,INF,'0.5',1.01] as $value){$bad=$sample;$bad['frames'][0]['points'][0][0]=$value;motion_reject(fn()=>vp3_motion_sample_v1($bad),'reject non-finite, out-of-range or non-numeric coordinates');}
+foreach([NAN,INF,0,10,'wide'] as $value){$bad=$sample;$bad['image_aspect']=$value;motion_reject(fn()=>vp3_motion_sample_v1($bad),'reject invalid camera image shape');}
 $bad=$sample;$bad['frames'][2]['t_ms']=100;motion_reject(fn()=>vp3_motion_sample_v1($bad),'reject backwards clock');
 $bad=$sample;$bad['frames'][1]['t_ms']=900;motion_reject(fn()=>vp3_motion_sample_v1($bad),'reject interrupted recordings');
 $bad=$sample;$bad['frames'][0]['points'][0][]=1;motion_reject(fn()=>vp3_motion_sample_v1($bad),'reject depth or hidden payload');

@@ -59,6 +59,13 @@ jobs:
           php tests/cloud-provider-preservation.php
           php tests/ai-direct-account-v1.php
 
+      - name: Pinch and personal motion connection
+        run: |
+          node tests/agent-motion-v1.mjs
+          php tests/agent-motion-training-v1.php
+          php -l api/agent-motion-training-v1.php
+          node --check agent-motion-v1.js
+
       - name: Current capability awareness and permission isolation
         run: |
           php tests/agent-capability-awareness-v1.php
@@ -380,6 +387,19 @@ jobs:
             ./node_modules/.bin/playwright install-deps webkit
             check_webkit_launch
           fi
+      - name: Test Agent Eyes Pinch and motion training connection
+        run: |
+          node tests/agent-motion-browser-v1.mjs
+          node tests/agent-live-sensory-producers-browser.mjs
+      - name: Save motion connection previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-motion-previews
+          path: /tmp/vp3-motion-qa/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Test private Canvas image interactions and phone-sized previews
         run: |
           node tests/coding-canvas-images-browser.mjs

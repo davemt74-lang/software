@@ -79,7 +79,7 @@
         pointer.hidden=!hand;if(hand){pointer.style.left=`${hand.x*innerWidth}px`;pointer.style.top=`${hand.y*innerHeight}px`;pointer.dataset.pinched=String(snapshot?.hand?.pinched===true);}
         say(frame.participant_count>1?'Use one participant at a time for this first connection.':hand?`Pinch connected · ${snapshot?.pose?.pose||'tracking'}.`:'Pinch connected · show one clear hand.');
         if(recorder?.state==='recording'){
-          const result=recorder.observe(hand,frame.timestamp,current.context,current.capture_id);
+          const result=recorder.observe(hand,frame.timestamp,current.context,current.capture_id,frame.width/frame.height);
           review.textContent=`Recording · ${recorder.sample?.frames.length||0} skeleton frames. Keep one hand in view.`;
           if(result==='complete')finish(true);
         }
@@ -100,12 +100,12 @@
       }catch(error){if(token===epoch)suspend(String(error.message||'Pinch could not load.'));}
     }
     function drawFrame(frame){
-      const canvas=q('canvas'),ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);if(!frame)return;
+      const canvas=q('canvas'),ctx=canvas.getContext('2d');canvas.width=Math.round(240*(recorder?.sample?.image_aspect||4/3));ctx.clearRect(0,0,canvas.width,canvas.height);if(!frame)return;
       ctx.strokeStyle='#70d6ca';ctx.fillStyle='#eafcf9';ctx.lineWidth=2;
       for(const chain of [[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20],[5,9,13,17]]){
-        ctx.beginPath();for(const [j,i] of chain.entries()){const p=frame.points[i];if(j)ctx.lineTo(p[0]*320,p[1]*240);else ctx.moveTo(p[0]*320,p[1]*240);}ctx.stroke();
+        ctx.beginPath();for(const [j,i] of chain.entries()){const p=frame.points[i];if(j)ctx.lineTo(p[0]*canvas.width,p[1]*240);else ctx.moveTo(p[0]*canvas.width,p[1]*240);}ctx.stroke();
       }
-      for(const p of frame.points){ctx.beginPath();ctx.arc(p[0]*320,p[1]*240,2.5,0,Math.PI*2);ctx.fill();}
+      for(const p of frame.points){ctx.beginPath();ctx.arc(p[0]*canvas.width,p[1]*240,2.5,0,Math.PI*2);ctx.fill();}
     }
     function replay(){
       if(recorder?.state!=='review')return;clearTimeout(replayTimer);const frames=recorder.packet().frames;let i=0;
@@ -114,7 +114,7 @@
     function begin(){
       const source=safe();if(!enabled.checked||!source||key(source.context)!==activeKey||source.capture_id!==captureId)return say('Enable Pinch in the current Chat first.');
       try{
-        clearPreview();recorder.begin({id:crypto.randomUUID(),label:q('[data-motion-label]').value,consent:q('[data-motion-consent]').checked,context:source.context,captureId:source.capture_id});
+        clearPreview();recorder.begin({id:crypto.randomUUID(),label:q('[data-motion-label]').value,consent:q('[data-motion-consent]').checked,context:source.context,captureId:source.capture_id,aspect:source.image_aspect});
         connection.reset();latest=null;publish();review.textContent='Recording · show one clear hand. Stop after two to twelve seconds.';
         clearTimeout(recordTimer);recordTimer=setTimeout(()=>finish(true),12500);buttons();
       }catch(error){review.textContent=error.message;buttons();}

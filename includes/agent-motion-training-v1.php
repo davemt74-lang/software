@@ -10,13 +10,15 @@ function vp3_motion_training_schema_v1(PDO $pdo): void
 
 function vp3_motion_sample_v1(array $raw): array
 {
-    $keys=['contract','sample_id','label','source','topology','coordinates','extractor','consent','frames'];
+    $keys=['contract','sample_id','label','source','topology','coordinates','image_aspect','extractor','consent','frames'];
     if(array_diff(array_keys($raw),$keys)||count($raw)!==count($keys))throw new InvalidArgumentException('Unsupported motion sample fields.');
     if(($raw['contract']??null)!=='vp3.motion.sample.v1'||($raw['source']??null)!=='camera'||($raw['topology']??null)!=='hand21'
         ||($raw['coordinates']??null)!=='mirrored_image_xy'||($raw['extractor']??null)!=='human-3.3.6'||($raw['consent']??null)!==true)
         throw new InvalidArgumentException('A reviewed, consented camera hand example is required.');
     if(!is_string($raw['sample_id']??null)||!preg_match('/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/Di',$raw['sample_id']))throw new InvalidArgumentException('Invalid sample reference.');
     if(!is_string($raw['label']??null)||!preg_match('/\A[^\p{C}]{1,80}\z/uD',$raw['label'])||trim($raw['label'])==='')throw new InvalidArgumentException('Enter a motion name of up to 80 characters.');
+    $aspect=$raw['image_aspect']??null;
+    if((!is_float($aspect)&&!is_int($aspect))||!is_finite((float)$aspect)||$aspect<.25||$aspect>4)throw new InvalidArgumentException('Invalid camera image shape.');
     $frames=$raw['frames']??null;
     if(!is_array($frames)||!array_is_list($frames)||count($frames)<10||count($frames)>81)throw new InvalidArgumentException('Record two to twelve seconds of clear motion.');
     $last=-1;$safe=[];
@@ -36,7 +38,7 @@ function vp3_motion_sample_v1(array $raw): array
     }
     if($last<2000)throw new InvalidArgumentException('Record at least two seconds of clear motion.');
     return ['contract'=>'vp3.motion.sample.v1','sample_id'=>strtolower($raw['sample_id']),'label'=>trim($raw['label']),
-        'source'=>'camera','topology'=>'hand21','coordinates'=>'mirrored_image_xy','extractor'=>'human-3.3.6','consent'=>true,'frames'=>$safe];
+        'source'=>'camera','topology'=>'hand21','coordinates'=>'mirrored_image_xy','image_aspect'=>round((float)$aspect,5),'extractor'=>'human-3.3.6','consent'=>true,'frames'=>$safe];
 }
 
 function vp3_motion_training_request_v1(PDO $pdo,array $user,array $input): array

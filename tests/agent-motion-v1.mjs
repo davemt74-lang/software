@@ -22,7 +22,7 @@ feed(.1,1200);feed(.1,1300);connection.update({left:null,right:null},1400);feed(
 assert.equal(events.filter(e=>e.type==='pinchclick').length,1,'missing hand is not a release');
 console.log('PASS real Pinch close/open selects once; missing hands and stale gaps cancel ownership');
 const context={owner_user_id:1,agent_id:7,conversation_id:42};
-const options={id:'11111111-1111-4111-8111-111111111111',label:'Pinch and release',consent:true,context,captureId:'camera-one'};
+const options={id:'11111111-1111-4111-8111-111111111111',label:'Pinch and release',consent:true,context,captureId:'camera-one',aspect:4/3};
 const recorder=new MotionSampleRecorder();assert.throws(()=>recorder.begin({...options,consent:false}));
 recorder.begin(options);for(let i=0;i<16;i++)recorder.observe(input.left,i*160,context,'camera-one');
 const packet=recorder.finish();assert.equal(packet.frames.length,16);assert.equal(packet.frames[0].t_ms,0);assert.equal(packet.frames.at(-1).t_ms,2400);
@@ -33,6 +33,7 @@ recorder.begin(options);recorder.observe(input.left,100,context,'camera-one');
 assert.throws(()=>recorder.observe(input.left,200,{...context,conversation_id:43},'camera-one'));assert.equal(recorder.state,'idle');
 recorder.begin(options);recorder.observe(input.left,100,context,'camera-one');
 assert.throws(()=>recorder.observe(input.left,800,context,'camera-one'));assert.equal(recorder.state,'idle');
+recorder.begin(options);assert.throws(()=>recorder.observe(input.left,100,context,'camera-one',16/9));assert.equal(recorder.state,'idle');
 recorder.begin(options);assert.throws(()=>recorder.finish());recorder.cancel();assert.throws(()=>recorder.packet());
 console.log('PASS changed Chat, missing evidence and incomplete captures cannot become reviewable samples');
 console.log('AGENT_MOTION_V1=PASS');

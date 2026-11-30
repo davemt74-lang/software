@@ -49,22 +49,24 @@ export class PinchConnection {
 /** The connection collects examples; it does not train or claim recognition. */
 export class MotionSampleRecorder {
   constructor() { this.cancel(); }
-  cancel() { this.state = 'idle'; this.sample = null; this.started = null; this.last = null; this.lastSeen = null; }
-  begin({ id, label, consent, context, captureId }) {
+  cancel() { this.state = 'idle'; this.sample = null; this.started = null; this.last = null; this.lastSeen = null; this.context = null; this.captureId = null; }
+  begin({ id, label, consent, context, captureId, aspect }) {
     const clean = typeof label === 'string' ? label.trim() : '';
     if (!consent || !clean || [...clean].length > 80 || /[\x00-\x1f\x7f]/.test(clean)) throw Error('Enter a motion name and agree to save this example.');
     if (!context || !Number.isSafeInteger(context.owner_user_id) || context.owner_user_id < 1
       || !Number.isSafeInteger(context.agent_id) || context.agent_id < 0 || !Number.isSafeInteger(context.conversation_id) || context.conversation_id < 1) throw Error('Open a ready, saved Chat first.');
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id || '') || typeof captureId !== 'string' || !captureId) throw Error('A live camera session is required.');
+    if (!finite(aspect) || aspect < .25 || aspect > 4) throw Error('A valid camera image is required.');
     this.cancel(); this.state = 'recording'; this.context = { ...context }; this.captureId = captureId;
     this.sample = { contract: MOTION_CONTRACT, sample_id: id, label: clean, source: 'camera', topology: 'hand21',
-      coordinates: 'mirrored_image_xy', extractor: 'human-3.3.6', consent: true, frames: [] };
+      coordinates: 'mirrored_image_xy', image_aspect: Number(aspect.toFixed(5)), extractor: 'human-3.3.6', consent: true, frames: [] };
   }
-  observe(hand, time, context, captureId) {
+  observe(hand, time, context, captureId, aspect = this.sample?.image_aspect) {
     if (this.state !== 'recording') return false;
     if (captureId !== this.captureId || !context || ['owner_user_id', 'agent_id', 'conversation_id'].some(k => context[k] !== this.context[k])) {
       this.cancel(); throw Error('Recording discarded because the Chat or camera changed.');
     }
+    if (!finite(aspect) || Math.abs(aspect - this.sample.image_aspect) > .005) { this.cancel(); throw Error('Recording discarded because the camera image shape changed.'); }
     if (!finite(time) || (this.last !== null && time <= this.last)) return false;
     this.last = time;
     if (this.lastSeen !== null && time - this.lastSeen > 600) { this.cancel(); throw Error('Tracking was interrupted. Record again with one hand clearly visible.'); }

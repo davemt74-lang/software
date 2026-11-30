@@ -36,6 +36,7 @@ controls. Multi-person motion attribution belongs to a future tested version.
 | `source` | `camera`; simulated examples cannot be saved |
 | `topology` | `hand21` |
 | `coordinates` | `mirrored_image_xy`; normalized x/y, not measured 3D |
+| `image_aspect` | Captured image width / height, 0.25–4; preserved for correct replay and future geometry |
 | `extractor` | `human-3.3.6` |
 | `consent` | Explicit `true` |
 | `frames` | 10–81 frames, each `{t_ms, points}` with exactly 21 `[x,y]` pairs |
