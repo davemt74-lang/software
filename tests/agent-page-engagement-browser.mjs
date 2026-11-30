@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import {chromium} from 'playwright';
 const script=await fs.readFile(new URL('../agent-page-engagement-v1.js',import.meta.url),'utf8');
 const css=await fs.readFile(new URL('../agent-page-engagement-v1.css',import.meta.url),'utf8');
+await fs.mkdir(new URL('./artifacts/',import.meta.url),{recursive:true});
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
 let journeys=0;
 try{

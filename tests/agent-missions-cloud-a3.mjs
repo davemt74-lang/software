@@ -42,7 +42,8 @@ assert.match(js,/window\.confirm/,'require explicit confirmation before replay')
 assert.match(js,/setInterval/,'support live progress refresh');
 assert.match(js,/document\.hidden/,'suspend hidden-tab polling');
 assert.match(js,/aria-live="polite"/,'announcements must be accessible');
-assert.match(brain,/VP3_AGENT_TEAMS_A3_BRAIN/,'must extend the canonical Brain drawer');
+assert.doesNotMatch(brain,/window\.VP3_AGENT_TEAMS_A3_BRAIN\(body\)/,'ordinary Brain views must not mount the global Mission backlog');
+assert.match(readFileSync('agent-top-of-mind-v1.js','utf8'),/data-top-of-mind-research-missions/,'Research owns the Mission inventory entry');
 assert.match(js,/window\.VP3_AGENT_TEAMS_A3_BRAIN=renderBrain/,'mission UI must supply Brain renderer');
 assert.match(js,/data-agent-teams-brain-a3/,'Brain mission section must have stable identity');
 assert.match(css,/max-height:/,'bound panel height inside chat');
