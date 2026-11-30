@@ -111,6 +111,16 @@ function vp3_call_image_decide_v1(PDO $pdo,array $scope,string $public,string $t
         if(!$g||!(int)$g['enabled'])return ['off'=>true,'seq'=>$seq];
         vp3_call_image_authority_v1($pdo,$fresh['user'],$g,$now);
         if($seq<=(int)$part['resume_seq']||(int)$assist['last_suggestion_epoch']>$now-8||vp3_operator_voice_busy_v1($pdo,(int)$call['id'],$now))throw new RuntimeException('Wait for the current conversation turn to finish.',409);
+        if(($plan['operation']??null)==='followup'){
+            require_once __DIR__.'/call-image-followups-v1.php';
+            $review=vp3_call_image_review_row_v1($pdo,$g);$selected=$review['selected_generation_id'];
+            if(!is_string($selected)||$review['reference_json']!==null)throw new RuntimeException('Choose a completed image version before requesting a follow-up.',409);
+            vp3_call_image_followup_propose_v1($pdo,$fresh['user'],$g,$selected,$plan['kind'],$plan['text'],hash('sha256','voice-image-followup:'.$g['grant_id'].':'.$seq));
+            vp3_call_image_sql_v1($pdo,'UPDATE phone_operator_live_assist_v1 SET last_suggestion_seq=?,last_suggestion_epoch=? WHERE call_id=?',[$seq,$now,(int)$call['id']]);
+            $text='I posted that image follow-up for review in the original Chat. Choose its destination or reminder time there to save it.';
+            return ['selection'=>['call_id'=>$public,'based_on_seq'=>$seq,'state'=>'speak','text'=>$text,
+                'proof'=>vp3_operator_participation_proof_v1($assist,$public,$seq,$text,$part['token_hash']),'image_update'=>true]];
+        }
         if(($plan['operation']??null)==='select'){
             $versions=vp3_call_image_versions_v1($pdo,$fresh['user'],$g);$index=match($plan['choice']){'first'=>0,'second'=>1,'latest'=>count($versions)-1};
             if(!isset($versions[$index]))throw new RuntimeException('That completed image version is unavailable.',409);

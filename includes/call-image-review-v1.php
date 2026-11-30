@@ -5,6 +5,9 @@ declare(strict_types=1);
 function vp3_call_image_revision_plan_v1(string $caption): ?array
 {
     if(!preg_match('/\A(?:hey[, ]+)?(?:agent|assistant|vp3)[,.:]?\s+(.+)\z/isu',trim($caption),$m))return null;
+    if(mb_strlen($caption)>1200||preg_match('~https?://|[\x00-\x1f]~iu',$caption))return null;
+    if(preg_match('/\A(?:please\s+)?(?:save|add)\s+(?:this|that|the selected)\s+(?:image|picture|version)\s+to\s+(?:my\s+)?(?:knowledge|project)\b/iu',$m[1]))return ['operation'=>'followup','kind'=>'knowledge','text'=>$m[1]];
+    if(preg_match('/\A(?:please\s+)?remind\s+(?:me|us)\s+to\s+(?:review|check|look at)\s+(?:this|that|the selected)\s+(?:image|picture|version)\b/iu',$m[1]))return ['operation'=>'followup','kind'=>'reminder','text'=>$m[1]];
     if(preg_match('/\A(?:please\s+)?use\s+(?:the\s+)?(first|second|latest)\s+(?:image|picture|version)[.!]?\z/iu',$m[1],$choice))
         return ['operation'=>'select','choice'=>strtolower($choice[1])];
     if(preg_match('/\Amake\s+(?:(?:the|its)\s+)?(background|foreground|lighting|contrast|brightness|saturation)\s+(.+)\z/isu',$m[1],$part))$m[1]='Change the '.$part[1].' to '.$part[2];
@@ -190,6 +193,7 @@ function vp3_call_image_review_view_v1(PDO $pdo,array $user,array $g,?array $pho
     $versions=vp3_call_image_versions_v1($pdo,$user,$g,$phone);
     return ['revision'=>(int)$state['revision'],'selected_id'=>$state['selected_generation_id'],'versions'=>$versions,
         'active'=>$active,'reference_enabled'=>$active&&(bool)$g['reference_enabled'],
+        'followups_available'=>vp3_call_image_followups_ready_v1($pdo),
         'remaining_photo_uploads'=>max(0,2-(int)vp3_call_image_sql_v1($pdo,"SELECT COUNT(*) FROM vp3_call_image_review_actions_v1 WHERE call_id=? AND grant_id=? AND kind='reference'",[$g['call_id'],$g['grant_id']])->fetchColumn()),
         'has_reference'=>$state['reference_json']!==null,'remaining_requests'=>max(0,2-(int)vp3_call_image_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_call_image_requests_v1 WHERE call_id=?',[(int)$g['call_id']])->fetchColumn())];
 }
@@ -198,10 +202,32 @@ function vp3_call_image_review_view_v1(PDO $pdo,array $user,array $g,?array $pho
 function vp3_call_image_review_request_v1(PDO $pdo,array $context,array $input): array
 {
     $action=$input['action'];
-    if(!in_array($action,['call_review','call_select','call_revise'],true))throw new InvalidArgumentException('Choose a supported image review action.',422);
+    if(!in_array($action,['call_review','call_select','call_revise','call_displayed','call_followup'],true))throw new InvalidArgumentException('Choose a supported image review action.',422);
     $admit=vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$context,$input,$action):array{
+        if(in_array($action,['call_displayed','call_followup'],true))vp3_image_lock_owner_v1($pdo,(int)$context['scope']['user']['id']);
         [$user,$g,$r]=vp3_call_image_review_phone_v1($pdo,$context);$state=vp3_call_image_review_row_v1($pdo,$g);
-        if(in_array($action,['call_review'],true))return compact('user','g','r');
+        if($action==='call_displayed'){
+            $id=$input['viewed_id']??null;
+            if(!is_string($id)||!in_array($id,array_column(vp3_call_image_versions_v1($pdo,$user,$g,$context['scope']),'id'),true))throw new RuntimeException('This displayed version is unavailable.',404);
+            $seen=vp3_call_image_sql_v1($pdo,'SELECT * FROM vp3_call_image_requests_v1 WHERE generation_id=? AND call_id=?',[$id,$g['call_id']])->fetch(PDO::FETCH_ASSOC);
+            if($seen['opened_epoch']===null){
+                $changed=vp3_call_image_sql_v1($pdo,'UPDATE vp3_call_image_requests_v1 SET opened_epoch=? WHERE request_key=? AND opened_epoch IS NULL',[time(),$seen['request_key']]);
+                if($changed->rowCount()===1)vp3_call_image_post_v1($pdo,$seen,'The image was displayed on the caller’s approved phone.');
+            }
+            return compact('user','g','r');
+        }
+        if($action==='call_followup'){
+            vp3_call_image_authority_v1($pdo,$user,$g,time());
+            if(!is_string($input['request_id']??null)||!in_array($input['kind']??null,['knowledge','reminder'],true))throw new InvalidArgumentException('Choose a call image follow-up.',422);
+            vp3_coding_canvas_id_v1($input['request_id']);
+            if(($input['expected_revision']??null)!==(int)$state['revision']||($input['selected_id']??null)!==$state['selected_generation_id']||$state['reference_json']!==null)throw new RuntimeException('Choose the current completed image version again.',409);
+            if(!in_array($input['selected_id'],array_column(vp3_call_image_versions_v1($pdo,$user,$g,$context['scope']),'id'),true))throw new RuntimeException('That call image is unavailable.',404);
+            require_once __DIR__.'/call-image-followups-v1.php';
+            vp3_call_image_followup_propose_v1($pdo,$user,$g,$input['selected_id'],$input['kind'],'The caller requested '.($input['kind']==='knowledge'?'saving this image to Knowledge.':'a reminder to review this image.'),
+                hash('sha256','phone-image-followup:'.$g['grant_id'].':'.$context['scope']['device']['id'].':'.$input['request_id']));
+            return compact('user','g','r');
+        }
+        if($action==='call_review')return compact('user','g','r');
         vp3_call_image_authority_v1($pdo,$user,$g,time());
         if(!is_int($input['expected_revision']??null)||$input['expected_revision']<0||!is_string($input['request_id']??null))throw new InvalidArgumentException('Use the current image review.',422);
         vp3_coding_canvas_id_v1($input['request_id']);

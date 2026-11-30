@@ -1,11 +1,13 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/call-image-followups-schema-v1.php';
 
 /** Installer only. These are grants and receipts; the native image queue owns execution. */
 function vp3_conversation_images_install_v1(PDO $pdo): void
 {
     if($pdo->inTransaction())throw new LogicException('Install image metadata outside a transaction.');
+    vp3_call_image_followups_install_v1($pdo);
     $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci':'';
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_canvas_image_chat_v1(
         generation_id CHAR(36) PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,
@@ -66,6 +68,6 @@ function vp3_call_image_review_ready_v1(PDO $pdo): bool
         $pdo->query('SELECT call_id,reference_enabled FROM vp3_call_image_grants_v1 WHERE 1=0');
         $pdo->query('SELECT reference_json,parent_generation_id,review_revision,input_hash,opened_epoch FROM vp3_call_image_requests_v1 WHERE 1=0');
         $pdo->query('SELECT call_id,grant_id,revision,selected_generation_id,reference_json,updated_epoch FROM vp3_call_image_reviews_v1 WHERE 1=0');
-        $pdo->query('SELECT action_key,input_hash,generation_id,kind FROM vp3_call_image_review_actions_v1 WHERE 1=0');return true;
+        $pdo->query('SELECT action_key,input_hash,generation_id,kind FROM vp3_call_image_review_actions_v1 WHERE 1=0');return vp3_call_image_followups_ready_v1($pdo);
     }catch(PDOException){return false;}
 }

@@ -37,6 +37,9 @@ try{
         vp3_canvas_image_chat_apply_v1($pdo,$user,$aid,$cid,$input['generation_id'],$action==='app_undo');
         $row=vp3_image_row_v1($pdo,$user,$input['generation_id']);$view=vp3_image_view_v1($pdo,$user,$row);
         $view['app_target']=vp3_canvas_image_chat_projection_v1($pdo,$user,$row);$result=['generation'=>$view];
+    }elseif(in_array($action,['call_summary','call_followup_prepare','call_followup_save','call_followup_cancel','call_followup_options'],true)){
+        require_once dirname(__DIR__).'/includes/call-image-followups-v1.php';
+        $result=vp3_call_image_followup_request_v1($pdo,$user,$aid,$cid,$input);
     }elseif(in_array($action,['get','tick','recover','cancel'],true)){
         $id=$input['generation_id']??null;if(!is_string($id))throw new InvalidArgumentException('Choose an image request.');
         if(!table_exists('agent_image_generations_v1'))throw new RuntimeException('Image request not found.',404);
@@ -55,10 +58,14 @@ try{
         require_once dirname(__DIR__).'/includes/canvas-image-chat-v1.php';
         $view['app_target']=vp3_canvas_image_chat_projection_v1($pdo,$user,$row);
         require_once dirname(__DIR__).'/includes/call-images-v1.php';vp3_call_image_reconcile_v1($pdo,$user,$row);
+        if(($view['mode']??null)==='call_image'){
+            $callImage=vp3_call_image_sql_v1($pdo,'SELECT opened_epoch FROM vp3_call_image_requests_v1 WHERE generation_id=? AND owner_user_id=?',[$id,(int)$user['id']])->fetch(PDO::FETCH_ASSOC);
+            if($callImage)$view['call_image']=['displayed_at'=>$callImage['opened_epoch']===null?null:gmdate('c',(int)$callImage['opened_epoch'])];
+        }
         $result=['generation'=>$view];
     }else throw new InvalidArgumentException('Unknown media operation.');
     echo json_encode(['ok'=>true]+$result,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 }catch(Throwable $e){
-    $status=$e instanceof InvalidArgumentException||$e instanceof JsonException?422:($e instanceof PDOException?503:(in_array($e->getCode(),[401,403,404,405,409,413,419,422,503],true)?$e->getCode():503));
+    $status=$e instanceof InvalidArgumentException||$e instanceof JsonException?422:($e instanceof PDOException?503:(in_array($e->getCode(),[401,403,404,405,409,413,419,422,429,503],true)?$e->getCode():503));
     http_response_code($status);echo json_encode(['ok'=>false,'error'=>$e instanceof PDOException?'Media storage is unavailable.':($status===503?'The media operation could not be verified. Refresh its status before creating another request.':$e->getMessage())]);
 }

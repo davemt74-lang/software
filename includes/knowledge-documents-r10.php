@@ -49,17 +49,29 @@ function knowledge_r10_write(PDO $pdo,array $user,array $row,array $preview): ar
 }
 /** Project association is a pointer in the immutable action receipt, never another Knowledge copy. */
 function knowledge_r10_project_documents(PDO $pdo,array $user,string $project,?int $id=null): array {
-    if(!table_exists('chat_knowledge_actions_r8')||!personal_capability_has_v242('personal_knowledge.access',$user))return [];
+    if(!personal_capability_has_v242('personal_knowledge.access',$user))return [];
     capture_r5_project($pdo,$user,$project);$args=[$user['id'],$project];
     $sql="SELECT result_json FROM chat_knowledge_actions_r8 WHERE owner_user_id=? AND status='applied' AND JSON_UNQUOTE(JSON_EXTRACT(preview_json,'$.operation'))='knowledge.create' AND JSON_UNQUOTE(JSON_EXTRACT(preview_json,'$.target.destination.project_id'))=?";
     if($id!==null){$sql.=" AND JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.record_key'))=?";$args[]='knowledge_items:'.$id;}
-    $q=$pdo->prepare($sql.' ORDER BY created_at DESC LIMIT 100');$q->execute($args);$out=[];
-    foreach($q->fetchAll(PDO::FETCH_COLUMN) as $json){
+    $receipts=[];if(table_exists('chat_knowledge_actions_r8')){$q=$pdo->prepare($sql.' ORDER BY created_at DESC LIMIT 100');$q->execute($args);$receipts=$q->fetchAll(PDO::FETCH_COLUMN);}$out=[];
+    foreach($receipts as $json){
         $receipt=json_decode($json,true,32,JSON_THROW_ON_ERROR);$key=$receipt['record_key']??'';
         try{[$table,$record]=workspace_native_owned_row_v1($pdo,(int)$user['id'],'knowledge',$key);workspace_native_authorize_v1($pdo,(int)$user['id'],$table,$record);
             if((int)($record['folder_id']??0)>0&&!personal_knowledge_folder($pdo,$user,(int)$record['folder_id']))continue;
             $out[]=['id'=>(int)$record['id'],'title'=>$record['title'],'url'=>url('/knowledge.php?edit='.$record['id'])];
         }catch(RuntimeException $e){}
+    }
+    if(table_exists('vp3_call_image_followups_v1')){
+        $args=[(int)$user['id'],$project];$filter='';if($id!==null){$filter=' AND knowledge_id=?';$args[]=$id;}
+        $q=$pdo->prepare("SELECT knowledge_id FROM vp3_call_image_followups_v1 WHERE owner_user_id=? AND project_id=? AND state='completed' AND kind='knowledge' AND knowledge_id IS NOT NULL".$filter.' ORDER BY created_epoch DESC LIMIT 100');$q->execute($args);
+        $seen=array_fill_keys(array_column($out,'id'),true);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $knowledge){
+            if(isset($seen[(int)$knowledge]))continue;
+            try{[$table,$record]=workspace_native_owned_row_v1($pdo,(int)$user['id'],'knowledge','knowledge_items:'.$knowledge);workspace_native_authorize_v1($pdo,(int)$user['id'],$table,$record);
+                if((int)($record['folder_id']??0)>0&&!personal_knowledge_folder($pdo,$user,(int)$record['folder_id']))continue;
+                $out[]=['id'=>(int)$record['id'],'title'=>$record['title'],'url'=>url('/knowledge.php?edit='.$record['id'])];$seen[(int)$record['id']]=true;
+            }catch(RuntimeException){}
+        }
     }
     return $out;
 }

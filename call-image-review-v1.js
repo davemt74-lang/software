@@ -1,13 +1,32 @@
 (() => {
   'use strict';
-  function mount({host,review,request,upload,signal}) {
+  function mount({host,review,request,upload,displayed,signal}) {
     if(!host||!review||typeof request!=='function')return null;
     const node=(tag,text='')=>{const el=document.createElement(tag);el.textContent=text;return el;};
     const panel=node('section');panel.className='vp3-call-image-review';panel.setAttribute('aria-label','Call image versions and feedback');host.append(panel);
     let state=review,busy=false,closed=false,pending=null,message='',timer=null;
+    const seen=new Set(),notifying=new Set(),observers=new Set(),visibilityChecks=new Set();
     const id=()=>crypto.randomUUID();
     const current=()=>!closed&&!signal?.aborted&&panel.isConnected;
-    function close(){closed=true;clearTimeout(timer);panel.remove();}
+    const foreground=()=>{if(!document.hidden)for(const check of visibilityChecks)check();};
+    document.addEventListener('visibilitychange',foreground);
+    function close(){closed=true;clearTimeout(timer);for(const observer of observers)observer.disconnect();observers.clear();visibilityChecks.clear();document.removeEventListener('visibilitychange',foreground);panel.remove();}
+    function observeImage(image,id){
+      if(typeof displayed!=='function'||typeof IntersectionObserver!=='function')return;
+      const mark=async()=>{
+        if(!current()||document.hidden||!image.complete||!image.naturalWidth||seen.has(id)||notifying.has(id))return;
+        notifying.add(id);try{await displayed(id);if(current())seen.add(id);}catch{}finally{notifying.delete(id);}
+      };
+      let visible=false;const observer=new IntersectionObserver(entries=>{visible=entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.5);if(visible)void mark();},{threshold:[.5]});
+      observers.add(observer);observer.observe(image);const check=()=>{if(visible)void mark();};visibilityChecks.add(check);image.addEventListener('load',check);
+    }
+    async function followup(kind){
+      if(!current()||busy||pending||!state.selected_id||state.has_reference)return;
+      busy=true;message='Posting your image follow-up request…';const fields={kind,request_id:id(),selected_id:state.selected_id,expected_revision:state.revision};render();
+      try{const result=await request('call_followup',fields);if(current()){state=result.review;message='The account owner can review and save this request in the original Chat.';}}
+      catch(error){if(current())message=error.message;}
+      finally{busy=false;if(current())render();}
+    }
     signal?.addEventListener('abort',close,{once:true});
     async function refresh(){
       if(!current()||busy)return;
@@ -38,6 +57,7 @@
       const focused=panel.contains(document.activeElement)?document.activeElement?.dataset.reviewFocus:null;
       const oldDraft=panel.querySelector('textarea')?.value??draft;draft=oldDraft;
       panel.replaceChildren();panel.setAttribute('aria-busy',String(busy));
+      for(const observer of observers)observer.disconnect();observers.clear();visibilityChecks.clear();
       panel.append(node('h2','Call images'));
       const description=node('p',state.active?`${state.remaining_requests} image ${state.remaining_requests===1?'request':'requests'} left in this call, including revisions.`:'This call has ended or its image permission changed. Saved delivered versions remain available.');panel.append(description);
       const versions=node('div');versions.className='vp3-call-image-versions';
@@ -45,6 +65,7 @@
         const card=node('figure'),image=node('img'),caption=node('figcaption',version.label+(version.id===state.selected_id?' · Selected':''));
         const url=new URL(version.asset.url,location.href);if(url.origin!==location.origin||url.username||url.password)continue;
         image.src=url.href;image.alt=version.label;image.loading='lazy';image.decoding='async';
+        observeImage(image,version.id);
         const select=node('button','Use '+version.label.toLowerCase());select.type='button';select.disabled=busy||!state.active||Boolean(pending)||version.id===state.selected_id&&!state.has_reference;
         select.dataset.reviewFocus=version.id;select.addEventListener('click',()=>void mutate('call_select',{selected_id:version.id}));
         const save=node('a','Save '+version.label.toLowerCase());save.href=url.href;save.download='';save.rel='noreferrer';
@@ -62,6 +83,12 @@
         panel.append(button,file,node('p','Choose your photo to share it with the account owner and use it for image work during this call. Up to 4 MB; two photo uploads per call.'));
       }
       const status=node('p',message);status.setAttribute('role','status');status.setAttribute('aria-live','polite');panel.append(status);
+      if(state.followups_available){
+        for(const [kind,label]of [['knowledge','Request Knowledge save'],['reminder','Request reminder']]){
+          const button=node('button',label);button.type='button';button.disabled=busy||Boolean(pending)||!state.active||!state.selected_id||state.has_reference;
+          button.addEventListener('click',()=>void followup(kind));panel.append(button);
+        }
+      }
       const reload=node('button','Refresh image versions');reload.type='button';reload.disabled=busy;reload.dataset.reviewFocus='refresh';reload.addEventListener('click',()=>void refresh());panel.append(reload);
       if(focused)Array.from(panel.querySelectorAll('[data-review-focus]')).find(el=>el.dataset.reviewFocus===focused)?.focus({preventScroll:true});
     }

@@ -1,0 +1,8 @@
+.vp3-call-image-followups{display:grid;gap:10px;min-width:0;margin-top:12px}
+.vp3-call-image-summary-row,.vp3-call-image-followup-proposal{display:grid;gap:8px;padding:12px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:10px;min-width:0}
+.vp3-call-image-followups h3,.vp3-call-image-followups p{margin:0;overflow-wrap:anywhere}
+.vp3-call-image-followups label{display:grid;gap:6px;min-width:0}
+.vp3-call-image-followups input,.vp3-call-image-followups select,.vp3-call-image-followups button{box-sizing:border-box;max-width:100%;min-width:0;min-height:44px;font:inherit}
+.vp3-call-image-followups button{white-space:normal;overflow-wrap:anywhere}
+
+.vp3-call-image-summary-row img{display:block;max-width:100%;max-height:240px;object-fit:contain;border-radius:8px}

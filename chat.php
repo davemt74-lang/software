@@ -631,6 +631,8 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-specialis
     . '<script src="'.e(url('/chat-specialist-rail-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-specialist-rail-v1.js'),0,12))).'"></script>'
     . '<script src="'.e(url('/chat-mobile-specialists-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-mobile-specialists-v1.js'),0,12))).'" defer></script>'
     . '<link rel="stylesheet" href="'.e(url('/chat-canvas-media-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-canvas-media-v1.css'),0,12))).'">'
+    . '<link rel="stylesheet" href="'.e(url('/call-image-followups-v1.css?v='.substr(hash_file('sha256',__DIR__.'/call-image-followups-v1.css'),0,12))).'">'
+    . '<script src="'.e(url('/call-image-followups-v1.js?v='.substr(hash_file('sha256',__DIR__.'/call-image-followups-v1.js'),0,12))).'"></script>'
     . '<script>window.VP3_CANVAS_MEDIA_V1='.json_encode(['endpoint'=>url('/api/chat-canvas-media-v1.php'),'csrf'=>csrf_token(),'userId'=>(int)$user['id'],'agentId'=>(int)($activeUserAgent['id']??0)],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE).';</script>'
     . '<script src="'.e(url('/chat-canvas-media-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-canvas-media-v1.js'),0,12))).'"></script>';
 $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-image-composer-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-image-composer-v1.css'),0,12))).'">'

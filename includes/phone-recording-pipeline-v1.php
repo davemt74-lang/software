@@ -445,6 +445,11 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
             if($questions)$text.="\n\nCall agenda\n".count($questions).' saved questions. Open Phone → Recent calls → Review call agenda for source-linked progress. An answer is not proof a real-world objective is complete.';
         }
     }
+    if($job['origin_kind']==='browser'&&!vp3_phone_voicemail_job_v1($job)&&table_exists('vp3_call_image_requests_v1')){
+        $q=$pdo->prepare('SELECT COUNT(*) FROM vp3_call_image_requests_v1 WHERE call_id=? AND owner_user_id=? AND conversation_id=? AND agent_id=?');
+        $q->execute([(int)$call['id'],(int)$job['owner_user_id'],(int)$job['conversation_id'],(int)$call['chat_agent_id']]);
+        if((int)$q->fetchColumn()>0)$text.="\n\nCall images\nOpen an image in this original Chat → Call image summary to review its versions, phone display receipts and saved follow-ups.";
+    }
     if((int)$job['session_id']>0)$text.="\n\nTranscript: ".url('/artist-listening.php?session='.(int)$job['session_id']);
     if($job['origin_kind']==='browser'&&($call['transport_kind']??'')!=='managed_callback'&&!vp3_phone_voicemail_job_v1($job)&&$transcribed&&!empty(vp3_phone_recording_decode_v1($job['policy_json'])['analyze']))
         $text.="\n\nFor a task or reminder from this call, ask “show call follow-ups” in this Chat. You can review the exact proposal before saving.";
