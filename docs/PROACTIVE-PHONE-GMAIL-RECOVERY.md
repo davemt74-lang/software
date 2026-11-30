@@ -112,6 +112,36 @@ unchanged. A native missing-column fault verifies the complete HTTP response
 and recovery; browser tests flood the request list before the Phone response
 arrives and check Copy/Download and owner isolation.
 
-This follow-up repairs failure visibility. It does not identify or claim to
-repair the owner's remaining production exception without the new Phone fault
-details or the server log.
+This follow-up repaired failure visibility. The owner then reported the exact
+remaining failure described below.
+
+## Confirmed call-companion collation repair
+
+The report from the diagnostic candidate identifies `call_companion`,
+`storage_collation`, `phone-call-companion-v1.php` line 96. A native MariaDB
+fixture reproduces that exact HTTP 503 and diagnostic through the unmodified
+controller and full production bootstrap: the saved contact has an approved
+paired phone, and a completed call has one shared information item.
+
+The call-share installer specified `CHARSET=utf8mb4` without a collation, while
+the pairing/information tables specify `utf8mb4_unicode_ci`. The companion
+projection joined their opaque string IDs directly. Incompatible collations
+therefore abort the complete Phone state, hiding otherwise valid connections,
+contacts, recent calls and voicemail. A legacy CRM link can have the same issue
+in the preceding device lookup. SQLite-only companion coverage could not expose
+the native collation conflict.
+
+The repaired read compares device, profile and exchange tokens as bytes
+(`CAST(... AS BINARY)` on MySQL/MariaDB, `CAST(... AS BLOB)` on SQLite). This
+changes no names, message text or database collation. Owner, exact original
+Chat/call, approval, current profile revision, request permissions and expiry
+checks remain in place. New call-share tables explicitly use the canonical
+collation; existing tables need no conversion or polling-time migration.
+
+The native HTTP suite passes 47 authenticated requests. Coverage includes the two mismatched-collation lookups, one exact
+shared item, all four saved sections, unchanged stored collations, another Chat,
+another owner, revoked permission, expired/stale information and changed token
+bytes. The same fixture fails at the reported source line before the repair.
+Existing SQLite Phone/contact/schema suites remain compatible. A fresh deployed
+Phone read is the remaining acceptance step; no live recovery is claimed from
+the local reproduction.

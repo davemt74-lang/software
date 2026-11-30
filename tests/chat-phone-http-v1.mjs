@@ -34,6 +34,46 @@ if(($argv[1]??'')==='upgrade-contacts'){
     campaigns_rewards_core_crm_ensure_v100(db());vp3_profile_visitor_replies_crm_install_v1(db());vp3_phone_caller_contacts_ensure_schema_v1(db());
     db()->exec("INSERT INTO crm_contacts(public_id,owner_user_id,name,email,email_normalized,phone,status) VALUES('11111111-1111-4111-8111-111111111111',1,'Known caller','',NULL,'+16025550999','active'),('22222222-2222-4222-8222-222222222222',2,'Foreign contact','',NULL,'+16025550777','active')");exit;
 }
+if(($argv[1]??'')==='companion-fixture'){
+    define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';$pdo=db();
+    $device=$pdo->query("SELECT id FROM vp3_phone_devices_v1 WHERE owner_user_id=1 AND device_status='approved' LIMIT 1")->fetchColumn();
+    $contact=(int)$pdo->query("SELECT id FROM crm_contacts WHERE owner_user_id=1 AND name='Known caller'")->fetchColumn();
+    if(!$device||!$contact)throw new RuntimeException('The existing owner pairing and contact are required.');
+    $profile=str_repeat('b',32);$call=str_repeat('c',32);$exchange=str_repeat('e',32);$now=time();
+    $pdo->prepare('DELETE FROM vp3_phone_communication_profiles_v1 WHERE owner_user_id=1 AND device_id=?')->execute([$device]);
+    $pdo->prepare('INSERT INTO vp3_phone_communication_profiles_v1(owner_user_id,device_id,profile_id,revision,owner_requests,holder_requests,updated_epoch) VALUES(1,?,?,1,1,1,?)')->execute([$device,$profile,$now]);
+    $pdo->prepare('UPDATE crm_contacts SET connected_phone_id=? WHERE id=? AND owner_user_id=1')->execute([$device,$contact]);
+    $pdo->prepare("INSERT INTO phone_browser_calls_v1(public_id,owner_user_id,agent_id,phone_number_id,phone_e164,peer_e164,direction,conversation_id,chat_agent_id,state,created_epoch,updated_epoch) VALUES(?,1,7,1,'+16025550101','+16025550999','inbound',2,7,'completed',?,?)")->execute([$call,$now,$now]);
+    $pdo->prepare("INSERT INTO vp3_phone_information_v1(owner_user_id,device_id,profile_id,exchange_id,profile_revision,version,kind,state,message,response,created_epoch,updated_epoch,expires_epoch) VALUES(1,?,?,?,1,1,'update','pending','Fixture companion item','',?,?,?)")->execute([$device,$profile,$exchange,$now,$now,$now+3600]);
+    $pdo->prepare('INSERT INTO phone_call_shares_v1(owner_user_id,call_id,contact_id,device_id,exchange_id) VALUES(1,?,?,?,?)')->execute([$call,$contact,$device,$exchange]);
+    // Reproduce the existing unqualified utf8mb4 table default against the
+    // pairing/information installer's explicit utf8mb4_unicode_ci tables.
+    $pdo->exec('ALTER TABLE phone_call_shares_v1 CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');exit;
+}
+if(in_array($argv[1]??'',['companion-mode','companion-collations','companion-crm-collation'],true)){
+    $pdo->exec('USE '.$database);
+    if($argv[1]==='companion-collations'){
+        echo json_encode($pdo->query("SELECT TABLE_NAME,COLUMN_NAME,COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('phone_call_shares_v1','vp3_phone_information_v1','crm_contacts') AND COLUMN_NAME IN ('connected_phone_id','device_id','exchange_id') ORDER BY TABLE_NAME,COLUMN_NAME")->fetchAll(PDO::FETCH_ASSOC));exit;
+    }
+    if($argv[1]==='companion-crm-collation'){
+        $pdo->exec('ALTER TABLE crm_contacts MODIFY connected_phone_id CHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL');exit;
+    }
+    $mode=$argv[2]??'ready';
+    if(!in_array($mode,['ready','withdrawn','expired','stale','share_device_case','share_exchange_case','info_profile_case','contact_device_case'],true))throw new RuntimeException('Unknown fixture mode.');
+    $device=$pdo->query("SELECT id FROM vp3_phone_devices_v1 WHERE owner_user_id=1 AND device_status='approved' LIMIT 1")->fetchColumn();
+    $pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET owner_requests=1,holder_requests=1,revision=1 WHERE owner_user_id=1');
+    $pdo->prepare('UPDATE crm_contacts SET connected_phone_id=? WHERE owner_user_id=1')->execute([$device]);
+    $pdo->prepare('UPDATE phone_call_shares_v1 SET device_id=?,exchange_id=? WHERE owner_user_id=1')->execute([$device,str_repeat('e',32)]);
+    $pdo->prepare('UPDATE vp3_phone_information_v1 SET profile_id=?,profile_revision=1,expires_epoch=? WHERE owner_user_id=1')->execute([str_repeat('b',32),time()+3600]);
+    if($mode==='withdrawn')$pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET holder_requests=0 WHERE owner_user_id=1');
+    if($mode==='expired')$pdo->exec('UPDATE vp3_phone_information_v1 SET expires_epoch=1 WHERE owner_user_id=1');
+    if($mode==='stale')$pdo->exec('UPDATE vp3_phone_information_v1 SET profile_revision=2 WHERE owner_user_id=1');
+    if($mode==='share_device_case')$pdo->exec('UPDATE phone_call_shares_v1 SET device_id=UPPER(device_id) WHERE owner_user_id=1');
+    if($mode==='share_exchange_case')$pdo->exec('UPDATE phone_call_shares_v1 SET exchange_id=UPPER(exchange_id) WHERE owner_user_id=1');
+    if($mode==='info_profile_case')$pdo->exec('UPDATE vp3_phone_information_v1 SET profile_id=UPPER(profile_id) WHERE owner_user_id=1');
+    if($mode==='contact_device_case')$pdo->exec('UPDATE crm_contacts SET connected_phone_id=UPPER(connected_phone_id) WHERE owner_user_id=1');
+    exit;
+}
 if(in_array($argv[1]??'',['lock-launch','lock-history','lock-phone','phone-waiting','history-waiting','launch-state','queries'],true)){
     $pdo->exec('USE '.$database);
     if($argv[1]==='queries'){echo json_encode($pdo->query("SELECT STATE,INFO FROM information_schema.PROCESSLIST WHERE DB='".$database."'")->fetchAll(PDO::FETCH_ASSOC));exit;}
@@ -95,7 +135,7 @@ $other=['cookie'=>'PHPSESSID='.session_id(),'csrf'=>csrf_token(),'binding'=>vp3_
 echo json_encode(['owner'=>$first,'other'=>$other]);
 `;
 let server,blocker,logs='',checks=0;
-const run=action=>execFileSync(php,['-d','display_errors=0','-d','error_reporting=22527','-d','session.save_path='+root+'/sessions',root+'/setup.php',action],{env,encoding:'utf8',maxBuffer:200000});
+const run=(...actions)=>execFileSync(php,['-d','display_errors=0','-d','error_reporting=22527','-d','session.save_path='+root+'/sessions',root+'/setup.php',...actions],{env,encoding:'utf8',maxBuffer:200000});
 async function hold(action){
  blocker=spawn(php,[root+'/setup.php',action],{env,stdio:['pipe','pipe','pipe']});
  await new Promise((resolve,reject)=>{
@@ -190,6 +230,29 @@ try{
  const upgradedPhone=await readPhone({agent:7,conversation:2});
  assert.deepEqual(upgradedPhone.contacts_readiness,{ready:true});assert.equal(upgradedPhone.contacts.length,1);assert.equal(upgradedPhone.contacts[0].name,'Known caller');
  assert.equal(upgradedPhone.voicemails.length,1);assert.equal(upgradedPhone.calls.length,1);assert.doesNotMatch(JSON.stringify(upgradedPhone),/Foreign contact/);
+ run('companion-fixture');
+ const mixedCollations=run('companion-collations');
+ assert.ok(JSON.parse(mixedCollations).some(c=>c.TABLE_NAME==='phone_call_shares_v1'&&c.COLLATION_NAME==='utf8mb4_general_ci'));
+ assert.ok(JSON.parse(mixedCollations).some(c=>c.TABLE_NAME==='vp3_phone_information_v1'&&c.COLLATION_NAME==='utf8mb4_unicode_ci'));
+ const companion=await readPhone({agent:7,conversation:2});
+ assert.equal(companion.numbers.length,1);assert.equal(companion.contacts.length,1);assert.equal(companion.calls.length,2);assert.equal(companion.voicemails.length,1);
+ assert.deepEqual(companion.companion_cards['c'.repeat(32)]?.items,[{message:'Fixture companion item',state:'pending'}],
+   'The real Phone state must load the exact authorized companion item across mixed collations');
+ assert.equal(run('companion-collations'),mixedCollations,'State reads do not convert existing tables');
+ run('companion-crm-collation');
+ assert.deepEqual((await readPhone({agent:7,conversation:2})).companion_cards,companion.companion_cards,
+   'A legacy CRM/device collation difference also keeps the exact companion card');
+ for(const mode of ['withdrawn','expired','stale','share_device_case','share_exchange_case','info_profile_case','contact_device_case']){
+   run('companion-mode',mode);
+   const fenced=await readPhone({agent:7,conversation:2});
+   assert.equal(fenced.numbers.length,1);assert.equal(fenced.calls.length,2);assert.equal(fenced.voicemails.length,1);
+   assert.doesNotMatch(JSON.stringify(fenced.companion_cards),/Fixture companion item/,'Current authority and exact tokens fence '+mode);
+ }
+ run('companion-mode','ready');
+ assert.deepEqual((await readPhone({agent:7,conversation:2})).companion_cards,companion.companion_cards);
+ assert.deepEqual((await readPhone()).companion_cards,[],'The owner\'s other Chat cannot project the original call exchange');
+ await readPhone({identity:'other',agent:7,conversation:2,status:403});
+ console.log('ok - mixed Phone/CRM collations load every saved tab and preserve exact exchange, scope, expiry and consent checks');
  console.log('ok - saved Phone tabs preserve live authorization and leave same-session Chat/Gmail responsive');
  const phone=await call('agent-phone-shell-v1.php',{action:'activity'});
  assert.equal(phone.updates.length,1);assert.equal(phone.updates[0].agent_id,7);assert.equal(phone.updates[0].conversation_id,2);
