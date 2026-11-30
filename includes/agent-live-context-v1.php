@@ -133,6 +133,15 @@ function vp3_live_context_eyes_v1(array $raw,int $now): ?array
         }
         $safe['object_detection_active']=true;$safe['object_labels']=array_keys($labels);sort($safe['object_labels'],SORT_STRING);
     }
+    $motion=$raw['motion']??null;
+    if(is_array($motion)&&in_array($motion['kind']??null,['pinchclick','hold','swipe'],true)){
+        $at=vp3_live_context_time_v1($motion['observed_at']??null);
+        if(vp3_live_context_fresh_v1($at,$now)&&$now-$at<=10000
+            &&($motion['kind']!=='swipe'||in_array($motion['direction']??null,['left','right','up','down'],true))){
+            $safe['motion']=['kind'=>$motion['kind'],'observed_at'=>$motion['observed_at']];
+            if($motion['kind']==='swipe')$safe['motion']['direction']=$motion['direction'];
+        }
+    }
     return $safe;
 }
 
@@ -200,6 +209,7 @@ function vp3_live_context_semantic_v1(array $packet): array
     }unset($screen);
     if(is_array($safe['eyes']))unset($safe['eyes']['observed_at'],$safe['eyes']['last_event_at'],$safe['eyes']['chat_input_observed_at'],
         $safe['eyes']['active'],$safe['eyes']['context_allowed'],$safe['eyes']['visit_ref']);
+    if(isset($safe['eyes']['motion']))unset($safe['eyes']['motion']['observed_at']);
     if(is_array($safe['microphone']))unset($safe['microphone']['observed_at'],$safe['microphone']['quiet_duration_ms'],
         $safe['microphone']['observed_window_ms'],$safe['microphone']['active'],$safe['microphone']['context_allowed']);
     return $safe;

@@ -47,7 +47,7 @@ function vp3_annotation_page_v1(PDO $pdo,array $scope,?string $before=null): arr
 }
 function vp3_annotation_item_v1(PDO $pdo,array $scope,array $entry): ?array
 {
-    $row=$entry['row'];$kind=$entry['kind'];$result=null;$source=[];$note='';$state=(string)($row['state']??'saved');$received='';
+    $row=$entry['row'];$kind=$entry['kind'];$result=null;$source=[];$note='';$state=(string)($row['state']??'saved');$received='';$manual=$kind==='note';
     if($kind==='browser'){
         $source=json_decode(ai_decrypt_secret($row['source_enc']),true,32,JSON_THROW_ON_ERROR);$result=empty($row['result_enc'])?null:json_decode(ai_decrypt_secret($row['result_enc']),true,32,JSON_THROW_ON_ERROR);
         if($state==='failed'&&!empty($row['answer_enc']))$received=mb_substr(ai_decrypt_secret($row['answer_enc']),0,2000);
@@ -60,21 +60,24 @@ function vp3_annotation_item_v1(PDO $pdo,array $scope,array $entry): ?array
         if(!hash_equals($row['source_hash'],gmail_email_capture_source_hash_v1($origin,$scope['agent_id'],$scope['conversation_id'])))return null;
         gmail_email_capture_current_v1($pdo,$scope['user'],$scope['principal'],$scope['conversation_id'],$origin,static fn()=>vp3_annotation_scope_v1($pdo,$scope)!==[],false);
         $source=['title'=>$saved['subject'],'text'=>$saved['selected_text'],'url'=>'','mode'=>$saved['mode']];
-        $result=empty($row['result_enc'])?null:json_decode(ai_decrypt_secret($row['result_enc']),true,32,JSON_THROW_ON_ERROR);
+        $manual=($saved['kind']??'analysis')==='annotation';
+        if ($manual&&($state!=='saved'||!is_string($saved['note']??null))) return null;
+        $note=$manual?$saved['note']:'';
+        $result=$manual||empty($row['result_enc'])?null:json_decode(ai_decrypt_secret($row['result_enc']),true,32,JSON_THROW_ON_ERROR);
         if($state==='failed'&&!empty($row['answer_enc']))$received=mb_substr(ai_decrypt_secret($row['answer_enc']),0,2000);
     }else{$source=['title'=>$row['source_title'],'url'=>$row['source_url'],'text'=>$row['selected_text'],'mode'=>'text'];$note=$row['user_note'];}
     $title=vp3_agent_activity_text_v1($source['title']??'',190)?:'Saved Annotation';$summary=vp3_agent_activity_text_v1($result['summary']??$note,1500);
     $text=mb_substr((string)($source['text']??''),0,6000);$url=(string)($source['url']??'');$u=parse_url($url);
     if(!$u||!in_array($u['scheme']??'',['http','https'],true)||empty($u['host'])||isset($u['user'])||isset($u['pass']))$url='';
     $quotes=[];foreach($result['highlights']??[] as $highlight)if(is_string($highlight['quote']??null)&&$highlight['quote']!==''&&str_contains($text,$highlight['quote']))$quotes[]=mb_substr($highlight['quote'],0,300);
-    return ['id'=>$kind.':'.$row['id'],'kind'=>'annotation_capture','title'=>$title,'detail'=>$summary?:($state==='failed'?'This attempt failed. Its received response is retained.':'Captured material for review.'),'actions'=>[],
-        'annotation'=>['source_kind'=>$kind,'state'=>$state,'captured_at'=>gmdate('c',intdiv($entry['at'],1000000)),'source_url'=>$url,'selected_text'=>$text,'note'=>mb_substr($note,0,4096),'quotes'=>array_slice($quotes,0,4),'received_answer'=>$received,
-            'next_step'=>'Review the source and saved interpretation before preparing an action.','historical'=>true]];
+    return ['id'=>$kind.':'.$row['id'],'kind'=>'annotation_capture','title'=>$title,'detail'=>$manual?('Owner annotation'.($summary!==''?': '.$summary:'. Saved highlight; no AI analysis.')):($summary?:($state==='failed'?'This attempt failed. Its received response is retained.':'Captured material for review.')),'actions'=>[],
+        'annotation'=>['source_kind'=>$kind,'capture_kind'=>$manual?'annotation':'analysis','manual'=>$manual,'state'=>$state,'captured_at'=>gmdate('c',intdiv($entry['at'],1000000)),'source_url'=>$url,'selected_text'=>$text,'note'=>mb_substr($note,0,4096),'quotes'=>array_slice($quotes,0,4),'received_answer'=>$received,
+            'next_step'=>$manual?'Review the owner’s saved note and selected source before preparing an action.':'Review the source and saved interpretation before preparing an action.','historical'=>true]];
 }
 function vp3_annotation_status_v1(PDO $pdo,array $scope,?array $page=null): array
 {
     $page??=vp3_annotation_page_v1($pdo,$scope);$counts=['ready'=>0,'failed'=>0,'working'=>0,'notes'=>0];
-    foreach($page['items'] as $item){$a=$item['annotation'];if($a['source_kind']==='note')$counts['notes']++;elseif($a['state']==='ready')$counts['ready']++;elseif($a['state']==='failed')$counts['failed']++;elseif(in_array($a['state'],['dispatching','dispatched'],true))$counts['working']++;}
+    foreach($page['items'] as $item){$a=$item['annotation'];if(!empty($a['manual'])||$a['source_kind']==='note')$counts['notes']++;elseif($a['state']==='ready')$counts['ready']++;elseif($a['state']==='failed')$counts['failed']++;elseif(in_array($a['state'],['dispatching','dispatched'],true))$counts['working']++;}
     return ['id'=>'annotation','state'=>$counts['working']?'working':($counts['ready']?'ready':'idle'),'detail'=>$counts['ready'].' saved readings ready to review · '.$counts['notes'].' notes · '.$counts['failed'].' failed attempts retained. Counts cover this history page.','progress'=>null,'annotation_counts'=>$counts];
 }
 /** OB1 reads bounded saved findings, with stable source revisions and no mailbox or website request. */
@@ -83,7 +86,7 @@ function vp3_coordination_annotation_sources_v1(PDO $pdo,array $scope,?array $re
     if(!vp3_annotation_access_v1($pdo,$scope['user'])['allowed'])return ['items'=>[],'coverage'=>'unconfigured'];
     $page=$refs===null?vp3_annotation_page_v1($pdo,$scope):['items'=>[],'coverage'=>'ready'];$items=[];
     if($refs!==null)foreach($refs as $ref){$item=vp3_annotation_exact_v1($pdo,$scope,$ref);if($item!==null)$page['items'][]=$item;}
-    foreach($page['items'] as $card){if($card['annotation']['state']!=='ready'&&$card['annotation']['source_kind']!=='note')continue;$ref='annotation:'.$card['id'];if($refs!==null&&!in_array($card['id'],$refs,true))continue;
+    foreach($page['items'] as $card){if($card['annotation']['state']!=='ready'&&empty($card['annotation']['manual'])&&$card['annotation']['source_kind']!=='note')continue;$ref='annotation:'.$card['id'];if($refs!==null&&!in_array($card['id'],$refs,true))continue;
         $item=vp3_coordination_source_item_v1($ref,'annotation',$card['title'],$card['detail'],$card['annotation']['next_step'],'',vp3_agent_activity_chat_href_v1($scope['agent_id'],$scope['conversation_id']).'&specialist=annotation','open','normal',[$card]);$item['trigger']='saved_finding';$items[$ref]=$item;
     }
     return ['items'=>$items,'coverage'=>$page['coverage']];

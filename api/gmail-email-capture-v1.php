@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+// Restoring highlights must not run incidental bootstrap maintenance or background work.
+$gmailCaptureRaw=file_get_contents('php://input',false,null,0,460001);
+$gmailCaptureProbe=is_string($gmailCaptureRaw)&&strlen($gmailCaptureRaw)<=460000?json_decode($gmailCaptureRaw,true,12):null;
+if (is_array($gmailCaptureProbe)&&($gmailCaptureProbe['action']??null)==='highlights') define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
+unset($gmailCaptureProbe);
 require_once dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/agent-chat-runtime-v2160.php';
 require_once dirname(__DIR__).'/includes/gmail-email-capture-v1.php';
@@ -10,13 +15,13 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 try {
     if (($_SERVER['REQUEST_METHOD']??'')!=='POST') throw new DomainException('Use POST for email selections.',405);
-    $raw=file_get_contents('php://input',false,null,0,460001);
+    $raw=$gmailCaptureRaw;
     if (!is_string($raw)||strlen($raw)>460000) throw new DomainException('The email selection is too large.',413);
     $input=json_decode($raw,true,12,JSON_THROW_ON_ERROR);
     if (!is_array($input)||array_is_list($input)) throw new DomainException('Choose a valid email selection action.',422);
     $reopen=($input['action']??null)==='reopen';
     $base=['action','owner_key','agent_id','conversation_id','csrf_token',...($reopen?[]:['source_ref'])];
-    $fields=match($input['action']??null){'analyze'=>['request_id','mode','text','image','timezone'],'get'=>['capture_id','request_id'],'reopen'=>['capture_id'],'history'=>['cursor'],'calendar','reminder','task','chat'=>['text','fields','capture_id'],default=>throw new DomainException('Choose an email selection action.',422)};
+    $fields=match($input['action']??null){'analyze'=>['request_id','mode','text','image','timezone','anchor'],'annotate'=>['request_id','text','note','anchor'],'get'=>['capture_id','request_id'],'reopen'=>['capture_id'],'history','highlights'=>['cursor'],'calendar','reminder','task','chat'=>['text','fields','capture_id'],default=>throw new DomainException('Choose an email selection action.',422)};
     if (!is_array($input)||array_is_list($input)||array_diff(array_keys($input),[...$base,...$fields])||(!$reopen&&!is_string($input['source_ref']??null))) throw new DomainException('Choose a valid email selection action.',422);
     if (defined('VP3_PHONE_AGENT_NATIVE_V1')||vp3_participant_scope_v1()!==null) throw new DomainException('Open your private owner Chat to use email selections.',403);
     $user=current_user();
@@ -34,13 +39,15 @@ try {
         $input['capture_id']=substr(gmail_email_capture_hash_v1([(int)$user['id'],$input['agent_id'],$input['conversation_id'],$input['request_id']]),0,32);
     }
     if (in_array($input['action'],['get','reopen'],true)&&(!is_string($input['capture_id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$input['capture_id']))) throw new DomainException('Choose a saved email analysis.',422);
-    if ($input['action']==='history'&&isset($input['cursor'])&&!is_string($input['cursor'])) throw new DomainException('Refresh the saved analysis list.',422);
+    if (in_array($input['action'],['history','highlights'],true)&&isset($input['cursor'])&&!is_string($input['cursor'])) throw new DomainException('Refresh the saved analysis list.',422);
     if ($input['action']==='analyze') ignore_user_abort(true);
     $result=match($input['action']) {
         'analyze'=>['capture'=>gmail_email_capture_analyze_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input,$current)],
+        'annotate'=>['capture'=>gmail_email_capture_annotate_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input,$current)],
         'get'=>['capture'=>gmail_email_capture_get_v1($pdo,$user,$principal,$input['conversation_id'],$source,(string)($input['capture_id']??''),$current)],
         'reopen'=>gmail_email_capture_reopen_v1($pdo,$user,$principal,$input['conversation_id'],$input['capture_id'],$current),
         'history'=>['history'=>gmail_email_capture_history_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input['cursor']??null,$current)],
+        'highlights'=>['highlights'=>gmail_email_capture_highlights_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input['cursor']??null,$current)],
         'task','chat'=>['saved'=>gmail_email_capture_finding_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input['action'],$input,$current)],
         default=>['saved'=>gmail_email_capture_save_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input['action'],$input,$current)],
     };

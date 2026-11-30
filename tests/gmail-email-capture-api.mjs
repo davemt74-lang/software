@@ -10,6 +10,7 @@ try{
   for(const name of ['gmail-email-capture-source-v1.php','gmail-email-capture-input-v1.php'])copyFileSync(new URL('../includes/'+name,import.meta.url),join(root,'includes',name));
   copyFileSync(new URL('../api/gmail-email-capture-v1.php',import.meta.url),join(root,'api/gmail-email-capture-v1.php'));
   writeFileSync(join(root,'includes/bootstrap.php'),`<?php
+header('X-Fixture-Read-Only-Bootstrap: '.(defined('VP3_SPECIALIST_USAGE_READ_ONLY')&&VP3_SPECIALIST_USAGE_READ_ONLY?'1':'0'));
 session_start();
 if(isset($_SERVER['HTTP_X_FIXTURE_PHONE']))define('VP3_PHONE_AGENT_NATIVE_V1',true);
 function current_user():?array{return isset($_SERVER['HTTP_X_FIXTURE_ANONYMOUS'])?null:['id'=>(int)($_SERVER['HTTP_X_FIXTURE_OWNER']??1)];}
@@ -38,8 +39,16 @@ function agent_email_preferences_http_current_v1(PDO $pdo,array $user,array $pri
   writeFileSync(join(root,'includes/gmail-email-capture-v1.php'),`<?php
 require_once __DIR__.'/gmail-email-capture-source-v1.php';require_once __DIR__.'/gmail-email-capture-input-v1.php';
 function gmail_email_capture_analyze_v1($pdo,$user,$principal,$chat,$source,$input,$current):array{
- $current();$c=gmail_email_capture_input_v1($input);header('X-Fixture-Capture: analyze');
- return ['id'=>substr(gmail_email_capture_hash_v1([$user['id'],$principal['agent_id'],$chat,$input['request_id']]),0,32),'state'=>'ready','result'=>['summary'=>'Scoped selected text']];
+ $current();$c=gmail_email_capture_input_v1($input);$anchor=gmail_email_capture_anchor_v1($input['anchor']??null,$c['text']);header('X-Fixture-Capture: analyze');
+ return ['id'=>substr(gmail_email_capture_hash_v1([$user['id'],$principal['agent_id'],$chat,$input['request_id']]),0,32),'kind'=>'analysis','state'=>'ready','anchor'=>$anchor,'result'=>['summary'=>'Scoped selected text']];
+}
+function gmail_email_capture_annotate_v1($pdo,$user,$principal,$chat,$source,$input,$current):array{
+ $current();if(!is_string($input['request_id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$input['request_id']))throw new DomainException('Invalid annotation request.',422);
+ $text=gmail_email_capture_text_v1($input['text']??'',6000);$note=gmail_email_capture_text_v1($input['note']??'',4096);$anchor=gmail_email_capture_anchor_v1($input['anchor']??null,$text);
+ header('X-Fixture-Capture: annotate');return ['id'=>substr(gmail_email_capture_hash_v1([$user['id'],$principal['agent_id'],$chat,$input['request_id']]),0,32),'kind'=>'annotation','state'=>'saved','mode'=>'text','selected_text'=>$text,'note'=>$note,'anchor'=>$anchor,'result'=>null,'actions'=>[]];
+}
+function gmail_email_capture_highlights_v1($pdo,$user,$principal,$chat,$source,$cursor,$current):array{
+ $current();header('X-Fixture-Capture: highlights');return ['items'=>[],'next_cursor'=>null];
 }
 function gmail_email_capture_get_v1($pdo,$user,$principal,$chat,$source,$id,$current):array{
  $current();if(!preg_match('/^[a-f0-9]{32}$/D',$id))throw new DomainException('Invalid saved result.',422);
@@ -70,12 +79,39 @@ function gmail_email_capture_save_v1($pdo,$user,$principal,$chat,$source,$action
   let n=0;
   const expect=async(body,headers,status,label)=>{const {r}=await post(body,headers);assert.equal(r.status,status,label);n++;};
   let {r,data}=await post();assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'analyze');assert.equal(r.headers.get('cache-control'),'private, no-store');assert.equal(r.headers.get('referrer-policy'),'no-referrer');n++;
+  assert.equal(r.headers.get('x-fixture-read-only-bootstrap'),'0','Explicit AI analysis keeps its normal execution path');n++;
   const id=data.capture.id;
   const get={...input,action:'get'};for(const field of ['mode','text','image','timezone'])delete get[field];
   ({r,data}=await post(get));assert.equal(r.status,200);assert.equal(data.capture.id,id,'Lost-body GET derives the exact same scoped saved attempt identity');n++;
   for(const action of ['calendar','reminder']){const body={...input,action,fields:{title:'Reviewed action'}};for(const key of ['request_id','mode','image','timezone'])delete body[key];const {r}=await post(body);assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),action);n++;}
   const base={owner_key:input.owner_key,agent_id:7,conversation_id:11,csrf_token:input.csrf_token,source_ref:token};
   ({r,data}=await post({...base,action:'history'}));assert.equal(r.status,200);assert.deepEqual(data.history.items,[]);assert.equal(r.headers.get('x-fixture-capture'),'history');n++;
+  const anchor={version:1,text:{exact:input.text,prefix:'',suffix:'',start:0,end:input.text.length},region:{x:2,y:4,width:180,height:30,body_width:400,body_height:200,view:'formatted'}};
+  const annotation={...base,action:'annotate',request_id:'e'.repeat(32),text:input.text,note:'My reviewed note.',anchor};
+  ({r,data}=await post(annotation));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'annotate');assert.equal(r.headers.get('x-fixture-read-only-bootstrap'),'0');assert.equal(data.capture.kind,'annotation');assert.equal(data.capture.state,'saved');assert.equal(data.capture.note,'My reviewed note.');assert.deepEqual(data.capture.anchor,anchor);assert.equal(data.capture.result,null);n++;
+  ({r,data}=await post({...input,anchor}));assert.equal(r.status,200);assert.equal(data.capture.kind,'analysis');assert.deepEqual(data.capture.anchor,anchor);n++;
+  const highlights={...base,action:'highlights'};
+  ({r,data}=await post(highlights));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'highlights');assert.equal(r.headers.get('x-fixture-read-only-bootstrap'),'1','Highlight reads must disable incidental work before bootstrap runs');assert.equal(r.headers.get('cache-control'),'private, no-store');assert.deepEqual(data.highlights,{items:[],next_cursor:null});n++;
+  await expect({...highlights,cursor:[]},{},422,'non-string highlights cursor');
+  await expect({...annotation,mode:'photo'},{},422,'manual annotations cannot invoke photo analysis');
+  await expect({...annotation,anchor:[]},{},422,'array highlight anchor');
+  await expect({...annotation,anchor:{...anchor,text:{...anchor.text,exact:'Another email'}}},{},422,'highlight quote must match its selected text');
+  await expect({...annotation,anchor:{...anchor,region:{...anchor.region,x:399}}},{},422,'highlight remains within the email body');
+  await expect({...annotation,anchor:{...anchor,text:{...anchor.text,end:2}}},{},422,'highlight quote offsets match UTF-16 text length');
+  await expect({...annotation,note:'a'.repeat(4097)},{},422,'manual notes are bounded');
+  await expect({...annotation,request_id:[]},{},422,'manual annotation identity is a valid request ID');
+  for(const body of [annotation,highlights]){
+    await expect(body,{'X-Fixture-Anonymous':'1'},401,body.action+' requires owner login');
+    await expect({...body,owner_key:'2'},{},409,body.action+' rejects a changed account');
+    await expect({...body,csrf_token:'bad'},{},419,body.action+' requires CSRF');
+    await expect({...body,agent_id:8},{},403,body.action+' cannot cross Agents');
+    await expect({...body,conversation_id:12},{},403,body.action+' cannot cross Chats');
+    await expect(body,{'X-Fixture-Phone':'1'},403,body.action+' is not paired Phone authority');
+    await expect(body,{'X-Fixture-Participant':'1'},403,body.action+' is not participant authority');
+    await expect(body,{'X-Fixture-Revoked':'1'},403,body.action+' rechecks current private scope');
+    await expect({...body,source_ref:'invalid'},{},422,body.action+' requires its signed email source');
+    await expect({...body,source_ref:Buffer.from(JSON.stringify({...source,owner:2})).toString('hex')},{},409,body.action+' cannot borrow a foreign email source');
+  }
   for(const action of ['task','chat']){({r,data}=await post({...base,action,capture_id:id,text:'Reviewed excerpt',fields:action==='task'?{title:'Reviewed task',notes:'Finding'}:{message:'Reviewed finding'}}));assert.equal(r.status,200);assert.equal(data.saved.kind,action);assert.equal(r.headers.get('x-fixture-capture'),action);n++;}
   await expect(input,{'X-Fixture-Anonymous':'1'},401,'anonymous capture');
   await expect(input,{'X-Fixture-Deny':'1'},401,'revoked Chat entitlement');

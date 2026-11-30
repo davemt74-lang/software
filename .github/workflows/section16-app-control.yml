@@ -17,7 +17,33 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: mbstring
+          extensions: mbstring, pdo_sqlite
       - run: php tests/apps-control-section16.php
       - run: node tests/system-apps-v290-contract.mjs
       - run: node tests/ci-workflow-consolidation.mjs
+      - name: Pinch and personal motion connection
+        run: |
+          node tests/agent-motion-v1.mjs
+          php tests/agent-motion-training-v1.php
+          php tests/upgrade-database-connection.php missing-agent_motion_samples_v1
+          php tests/upgrade-database-connection.php partial-motion-sample-hash
+          php tests/upgrade-database-connection.php complete-get
+          php tests/upgrade-database-connection.php post
+      - name: Prepare motion browser acceptance
+        if: matrix.php == '8.3'
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          bash tools/install-ci-chromium.sh
+      - name: Camera ownership, Pinch and training UI
+        if: matrix.php == '8.3'
+        run: |
+          node tests/agent-motion-browser-v1.mjs
+          node tests/agent-live-sensory-producers-browser.mjs
+      - name: Save motion connection previews
+        if: always() && matrix.php == '8.3'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-motion-previews
+          path: /tmp/vp3-motion-qa/*.png
+          if-no-files-found: ignore
+          retention-days: 7
