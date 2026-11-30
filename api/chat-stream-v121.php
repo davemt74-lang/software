@@ -50,6 +50,13 @@ $imageReferenceId=vp3_chat_image_reference_input_v1($input);
 $initiativeReply=vp3_agent_chat_initiative_reply_v2160($input);
 if($initiativeReply!==null&&$conversationId<1)throw new RuntimeException('A saved owner Chat is required for this reply.',422);
 $input['input_mode']='voice';$participantActor=vp3_participant_chat_actor_v1($pdo,$user,$input);if($initiativeReply!==null&&($participantActor!==null||vp3_participant_scope_v1()!==null))throw new RuntimeException('Use the private owner Chat for this reply.',403);
+if(array_key_exists('gmail_capture_v1',$input)){
+    $done=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,null,true);
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    chat_v121_emit(['type'=>'start','conversation_id'=>$done['conversation_id'],'user_message_id'=>$done['user_message_id'],
+        'assistant_message_id'=>$done['assistant_message_id'],'agent_id'=>$agentScopeId]);
+    chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);chat_v121_emit(['type'=>'done','data'=>$done]);exit;
+}
 $performanceReplay=vp3_music_performance_runtime_replay_v1($pdo,$user,$principal,$input);
 if($performanceReplay!==null||($initiativeReply===null&&empty($input['ephemeral_protocol'])&&vp3_music_performance_request_v1($query))){
     $done=$performanceReplay??vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,null,true);

@@ -9,6 +9,7 @@ require_once __DIR__.'/agent-gmail-document-input-v1.php';
 require_once __DIR__.'/user-calendar-v1300.php';
 require_once __DIR__.'/agent-reminders-v1.php';
 require_once __DIR__.'/gmail-email-capture-history-v1.php';
+require_once __DIR__.'/gmail-email-capture-chat-v1.php';
 
 function gmail_email_capture_row_v1(PDO $pdo,int $owner,int $agent,int $chat,string $id): ?array
 {
@@ -22,7 +23,7 @@ function gmail_email_capture_public_v1(array $row,bool $withResult=true): array
     $kind=($capture['kind']??'analysis')==='annotation'?'annotation':'analysis';
     return ['id'=>$row['id'],'kind'=>$kind,'state'=>$row['state'],'reason'=>$row['reason'],
         'mode'=>$capture['mode'],'selected_text'=>$capture['selected_text'],'created_at'=>gmdate('Y-m-d\TH:i:s\Z',intdiv((int)$row['created_epoch'],1000000)),'actions'=>[],
-        'note'=>$kind==='annotation'?(string)($capture['note']??''):'','anchor'=>$capture['anchor']??null,
+        'note'=>(string)($capture['chat_note']??($kind==='annotation'?($capture['note']??''):'')),'anchor'=>$capture['anchor']??null,
         'result'=>$withResult&&$kind==='analysis'&&$row['state']==='ready'?json_decode(ai_decrypt_secret($row['result_enc']),true,16,JSON_THROW_ON_ERROR):null,
         'received_text'=>$withResult&&$row['state']==='failed'&&$row['answer_enc']!==null?mb_substr(ai_decrypt_secret($row['answer_enc']),0,12000):'',
         'received_response_retained'=>$row['answer_enc']!==null];
@@ -156,7 +157,7 @@ function gmail_email_capture_get_v1(PDO $pdo,array $user,array $principal,int $c
     if (!gmail_email_capture_ready_v1($pdo)) throw new DomainException('Run Database Upgrade to enable email area analysis.',503);
     $row=gmail_email_capture_row_v1($pdo,(int)$user['id'],(int)($principal['agent_id']??0),$chat,$id);
     if (!$row||!hash_equals($row['source_hash'],gmail_email_capture_source_hash_v1($source,(int)($principal['agent_id']??0),$chat))) throw new DomainException('This analysis belongs to another email selection.',404);
-    return array_replace(gmail_email_capture_public_v1(gmail_email_capture_expire_v1($pdo,$row)),
+    return array_replace(gmail_email_capture_chat_capture_v1($pdo,$user,$principal,$chat,gmail_email_capture_expire_v1($pdo,$row)),
         ['actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$source,$id)]);
 }
 
@@ -174,7 +175,7 @@ function gmail_email_capture_reopen_v1(PDO $pdo,array $user,array $principal,int
     $token=gmail_email_capture_source_v1($pdo,$user,$source['connection'],$source['grant'],$mail);
     if($token===null)throw new DomainException('Reopen the original email to view this analysis.',409);
     $result=($origin['kind']??'analysis')==='annotation'?null:gmail_email_capture_result_v1(ai_decrypt_secret((string)$row['result_enc']));
-    $capture=array_replace(gmail_email_capture_public_v1($row),['result'=>$result,'actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$source,$id)]);
+    $capture=array_replace(gmail_email_capture_chat_capture_v1($pdo,$user,$principal,$chat,$row),['result'=>$result,'actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$source,$id)]);
     gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,$current);
     return ['message'=>array_intersect_key($mail,array_flip(['subject','from','body','display']))+['capture_source'=>$token], 'capture'=>$capture];
 }
@@ -202,6 +203,7 @@ function gmail_email_capture_save_v1(PDO $pdo,array $user,array $principal,int $
     $notes='Source email: '.$mail['subject']."\nFrom: ".$mail['from']."\nGmail message: ".$mail['message_id']."\nSelected email text:\n".$text;
     if ($ownerNotes!=='') $notes.="\n\nOwner notes:\n".$ownerNotes;
     $key=gmail_email_capture_hash_v1([$sourceKey,$action,$title,$zone,$fields,$text]);
+    $request=$input['request_id']??null;
     $guard=static function()use($pdo,$user,$principal,$chat,$source,$current):void{
         if ($current()===false) throw new DomainException('Private email access changed.',403);
         agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
@@ -213,10 +215,11 @@ function gmail_email_capture_save_v1(PDO $pdo,array $user,array $principal,int $
         if (array_diff(array_keys($fields),['title','timezone','date','start_time','end_date','end_time','location','notes'])) throw new DomainException('Review the calendar fields.',422);
         if (mb_strlen($notes)>10000) throw new DomainException('Shorten the selected email text or notes to keep the calendar description within 10,000 characters.',422);
         try {user_calendar_local_range_v1300($fields,$zone);} catch (RuntimeException $e) {throw new DomainException($e->getMessage(),422,$e);}
-        $saved=section12_owner_transaction($pdo,(int)$user['id'],static function()use($pdo,$user,$principal,$chat,$source,$capture,$fields,$title,$zone,$notes,$key,$guard):array{
+        $saved=section12_owner_transaction($pdo,(int)$user['id'],static function()use($pdo,$user,$principal,$chat,$source,$capture,$fields,$title,$zone,$notes,$key,$guard,$request):array{
             $guard();unset($fields['notes']);$event=user_calendar_create_local_event_v1300($pdo,$user,array_replace($fields,['title'=>$title,'timezone'=>$zone,'description'=>$notes]),'user',null,'gmail-capture:'.$key);
             $receipt=gmail_email_capture_record_action_v1($pdo,$user,$principal,$chat,$source,$capture,$key,'calendar',(int)$event['id']);
-            $guard();return ['id'=>(int)$event['id'],'action'=>$receipt];
+            $card=gmail_email_capture_chat_finish_action_v1($pdo,$user,$principal,$chat,$source,$capture,$request,$receipt);
+            $guard();return ['id'=>(int)$event['id'],'action'=>$receipt]+$card;
         });
         return ['kind'=>'calendar']+$saved+['message'=>'Calendar event saved.','source'=>['subject'=>$mail['subject'],'from'=>$mail['from']]];
     }
@@ -227,7 +230,7 @@ function gmail_email_capture_save_v1(PDO $pdo,array $user,array $principal,int $
     $origin=['connection'=>$source['connection'],'message'=>$source['message'],'thread'=>$source['thread'],'revision'=>$source['revision'],
         'subject'=>$mail['subject'],'from'=>$mail['from'],'selected_text'=>$text];
     if ($ownerNotes!=='') $origin+=['notes'=>$ownerNotes,'source_hash'=>$sourceKey];
-    $result=agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$source,$capture,$key,$schedule,$notes,$guard,$origin):array{
+    $result=agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$source,$capture,$key,$schedule,$notes,$guard,$origin,$request):array{
         $guard();$r=reminder_execute_locked_v1($pdo,(int)$user['id'],'cloud:'.$chat,'gmail-capture:'.$key,json_encode([$schedule,$notes],JSON_THROW_ON_ERROR),['operation'=>'create','schedule'=>$schedule],[],$chat,null,$schedule['timezone']);
         // Keep provenance in the canonical receipt, without adding a second reminder ledger.
         if (!isset($r['email_capture_source_enc'])) {
@@ -237,7 +240,8 @@ function gmail_email_capture_save_v1(PDO $pdo,array $user,array $principal,int $
         }
         $id=(int)($r['tool_receipt']['record_id']??0);
         $receipt=gmail_email_capture_record_action_v1($pdo,$user,$principal,$chat,$source,$capture,$key,'reminder',$id);
-        $guard();return ['id'=>$id,'message'=>$r['answer'],'action'=>$receipt];
+        $card=gmail_email_capture_chat_finish_action_v1($pdo,$user,$principal,$chat,$source,$capture,$request,$receipt);
+        $guard();return ['id'=>$id,'message'=>$r['answer'],'action'=>$receipt]+$card;
     });
     return ['kind'=>'reminder']+$result+['source'=>['subject'=>$mail['subject'],'from'=>$mail['from']]];
 }

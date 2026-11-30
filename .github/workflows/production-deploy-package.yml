@@ -208,6 +208,10 @@ jobs:
           test -f _deploy/docs/PROFILE-WEBMCP-OWNER-HEALTH-DEPLOY.txt
           test -f _deploy/gmail-email-capture-v1.js
           test -f _deploy/gmail-email-capture-v1.css
+          test -f _deploy/chat-gmail-capture-v1.js
+          test -f _deploy/chat-gmail-capture-v1.css
+          test -f _deploy/includes/gmail-email-capture-chat-v1.php
+          test -f _deploy/includes/agent-gmail-capture-chat-v1.php
           test -f _deploy/api/gmail-email-capture-v1.php
           test -f _deploy/includes/gmail-email-capture-v1.php
           test -f _deploy/includes/gmail-email-capture-source-v1.php

@@ -46,3 +46,7 @@
 .vp3-email-capture-source-dialog>header button{font:inherit;padding:9px 12px;border:1px solid #b9c6d6;border-radius:7px;background:#f8fafc;color:#172032}
 .vp3-email-capture-source-dialog>p{font-size:.9rem;color:#526174}
 @media(max-width:600px){.vp3-email-capture-dialog{padding:14px;width:calc(100vw - 16px)}.vp3-email-capture-actions button{flex:1 1 46%;font-size:.85rem}}
+
+.vp3-email-capture-context{padding:12px 14px;margin:14px 0;border:1px solid #cbd8e8;border-radius:9px;background:#f7faff;min-width:0;overflow-wrap:anywhere}
+.vp3-email-capture-context h4{font-size:.95rem;margin:0 0 8px}.vp3-email-capture-context p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+.vp3-email-capture-context details+details{margin-top:10px}.vp3-email-capture-context summary{cursor:pointer;font-size:.85rem;font-weight:600;color:#354b69}
