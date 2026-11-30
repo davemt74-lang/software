@@ -22,6 +22,7 @@ const waitForPanelEntrance = async panel => {
 };
 const errors = [];
 const requests = [];
+const viewRequests = [];
 let gated;
 page.on('pageerror',error => { errors.push(error.message); if (process.env.VP3_TEST_DEBUG) console.log(error.message); });
 if (process.env.VP3_TEST_DEBUG) await page.addInitScript(() => addEventListener('message',event => { if (event.data?.channel==='vp3-orb') console.log(JSON.stringify({kind:event.data.kind,conversation:event.data.conversation,conversation_id:event.data.conversation_id,accepted:event.data.accepted})); }));
@@ -38,6 +39,7 @@ await page.route('https://activity.test/api/hub**',async route => {
   assert.equal(url.searchParams.get('agent_id'),'7');
   const cid = Number(url.searchParams.get('conversation_id'));
   requests.push(cid);
+  viewRequests.push(url.searchParams.get('view')||'');
   const state = {
     contract:'vp3.agent.activity.v1',agent_name:'Longfellow',current_chat:{title:'Workshop research'},owner_user_id:1,agent_id:7,conversation_id:cid,working_attention_binding:'fixture-binding',observed_at:new Date().toISOString(),coverage:{},
     sections:[
@@ -52,6 +54,7 @@ await page.route('https://activity.test/api/hub**',async route => {
     ]
   };
   const collection = url.searchParams.get('collection');
+  if(url.searchParams.get('view')==='research')state.sections=state.sections.filter(section=>section.id==='missions');
   if(url.searchParams.get('view')==='curiosity'){
     const source={attachment_review_id:'a'.repeat(32),agent_id:7,conversation_id:cid,label:'Saved attachment review: Quote Q-104.pdf',href:'/chat.php?agent=7&conversation_id='+cid+'&attachment_review='+'a'.repeat(32)};
     state.curiosity_report={source_coverage:'ready',themes:[],attention:null,pending_question:null,
@@ -388,6 +391,13 @@ try {
   await open();
   await hub.getByRole('button',{name:'Open mission',exact:true}).click();
   assert.deepEqual(await page.evaluate(() => window.calls.at(-1)),['mission','mission-one']);
+
+  await page.evaluate(()=>window.VP3AgentActivityHub.openSpecialist('research',document.getElementById('chatInput'),{label:'Research',fullReport:true}));
+  await specialist.getByText('Comet investigation',{exact:true}).waitFor();
+  assert.equal(viewRequests.at(-1),'research','Research requests its scoped Mission inventory');
+  assert.equal(await specialist.getByText('Prepare workshop',{exact:true}).count(),0,'Research does not mount unrelated global activity');
+  await specialist.getByRole('button',{name:'Open mission',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1)),['mission','mission-one'],'Research opens the existing native Mission review');
 
   await page.setViewportSize({width:390,height:740});
   await open();

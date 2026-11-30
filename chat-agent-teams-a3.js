@@ -355,8 +355,9 @@ const missionSpecialistKeys=new Set();
 const noticeHost=el('section','vp3-mission-notifications');noticeHost.setAttribute('aria-label','Mission notifications');
 root.querySelector('.vp3-teams-body').insertBefore(noticeHost,list);
 const liveSummary=el('section','vp3-mission-live-summary');liveSummary.setAttribute('aria-label','Live mission progress');liveSummary.setAttribute('aria-live','polite');
-if(chatThread)chatThread.insertBefore(liveSummary,chatThread.querySelector('.chat-listening-continuation'));
-else shell.insertBefore(liveSummary,root);
+// Inventory belongs to the explicitly opened Mission workspace. Polling must
+// never put the account backlog ahead of this Chat's saved/unread messages.
+root.querySelector('.vp3-teams-body').insertBefore(liveSummary,list);
 const dismissedLiveMissions=new Map();
 function missionDisplayKey(){
  const {agent_id,thread_id}=taskContext();
@@ -442,7 +443,7 @@ function renderLiveSummary(){
  liveSummary.replaceChildren();
  const viewKey=missionDisplayKey(),dismissed=missionDisplayDismissals(viewKey);
  const active=items.filter(m=>!dismissed.has(m.id)&&(['running','waiting_review','planned'].includes(m.status)||['awaiting_approval','awaiting_delivery','attention'].includes(m.progress?.state)));
- liveSummary.hidden=!active.length;
+ liveSummary.hidden=!root.open||!active.length;
  for(const m of active.slice(0,4)){
   const card=el('article','vp3-mission-live-card');card.dataset.missionId=m.id;card.dataset.progressState=progressState(m);
   card.appendChild(el('strong','',missionProgress(m)+' · '+missionObjective(m.objective)));
@@ -512,7 +513,9 @@ async function markMissionNotice(id){
  finally{setBusy(false);}
 }
 async function pollProgress(){
- if(progressInflight||busy||document.hidden)return;
+ const noticesOpen=document.body.classList.contains('chat-notification-drawer-open')
+  &&document.querySelector('#chatNotificationDrawer [data-activity-details="missions"][open]');
+ if(progressInflight||busy||document.hidden||!root.open&&!noticesOpen)return;
  progressInflight=true;const generation=viewGeneration,context=JSON.stringify(taskContext()),orbGeneration=missionOrbGeneration;
  const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),26000);
  try{
@@ -558,6 +561,9 @@ runtimeSelect.addEventListener('change',clearMissionOrbJobs);
 window.addEventListener('pagehide',()=>{missionOrbPageActive=false;clearMissionOrbJobs();});
 window.addEventListener('pageshow',()=>{missionOrbPageActive=true;});
 window.addEventListener('online',()=>void pollProgress());
+document.addEventListener('toggle',event=>{
+ if(event.target?.matches?.('#chatNotificationDrawer [data-activity-details="missions"][open]'))void pollProgress();
+},true);
 if(!linkedMission)void pollProgress();
 
 function showList(){
@@ -1243,7 +1249,9 @@ async function operation(action,id,taskId,decision){
  }catch(e){say(e.message||'Mission action failed.');}finally{setBusy(false);}
 }
 root.addEventListener('toggle',()=>{
- if(root.open&&!busy&&Date.now()-lastRefresh>5000){setBusy(true);load().catch(e=>say(e.message||'HomeServer is unavailable.')).finally(()=>setBusy(false));}
+ renderLiveSummary();
+ if(root.open&&!busy&&Date.now()-lastRefresh>5000){setBusy(true);load().catch(e=>say(e.message||'HomeServer is unavailable.')).finally(()=>{setBusy(false);void pollProgress();});}
+ else if(root.open)void pollProgress();
 });
 root.addEventListener('click',ev=>{
  const target=ev.target.closest('button[data-action]');if(!target||!root.contains(target))return;

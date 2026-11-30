@@ -314,6 +314,10 @@ activity_check(array_column($sections['reminders']['items'],'title')===['Owner r
 activity_check(!isset($sections['office_reviews']), 'The full activity feed does not load private Office review details');
 activity_check(array_column($sections['calendar']['items'],'title')===['Today event','Future event'], 'Seven-day Calendar includes future events and excludes foreign or cancelled events');
 activity_check(count($sections['missions']['items'])===1 && $sections['missions']['items'][0]['actions'][0]['mission_id']===$missionId, 'An active Mission retains its canonical exact source ID');
+$research=vp3_agent_activity_hub_v1($pdo,$user,11,11,'research');
+activity_check(array_column($research['sections'],'id')===['missions']
+    &&$research['sections'][0]['items'][0]['actions'][0]['mission_id']===$missionId,
+    'Research reads the existing exact-Agent Mission inventory without unrelated Office or media feeds');
 activity_check(array_column($sections['canvases']['items'],'title')===['Coding Agent','Saved draft'], 'Canvas work combines an active Coding Agent and saved draft metadata');
 activity_check($sections['canvases']['items'][0]['actions'][0]['conversation_id']===11
     && $sections['canvases']['items'][0]['detail']==='A private draft is queued. · fixture-coder', 'Active coding work spans owned Chats with exact source navigation and actual status');

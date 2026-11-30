@@ -70,14 +70,12 @@ try{
       assert.match(await page.locator('.chat-brain-history').innerText(),/A saved conversation message/);
       assert.equal(await page.locator('[data-eyes-timeline]').count(),0,'Conversation History has no duplicate Eyes feed');
     });
-    await test(`mission and schedule cards share one scroll surface at ${viewport.width}px`,async()=>{
+    await test(`Mission notices stay explicit and Brain has one scroll surface at ${viewport.width}px`,async()=>{
       await page.getByRole('tab',{name:/^Activity/}).click();
       assert.equal(await page.locator('[data-mission-notices] .vp3-activity-card-head').count(),1);
       await page.getByRole('tab',{name:'Agent Brain',exact:true}).click();
-      await page.waitForSelector('.vp3-schedules-brain .vp3-schedule-row');
-      assert.match(await page.locator('.vp3-schedules-brain').innerText(),/America\/Phoenix/);
-      const dates=await page.locator('.vp3-schedules-brain .vp3-activity-dates>div').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
-      assert.ok(dates.every(width=>width>=115),'Date labels need usable columns');
+      assert.equal(await page.locator('.vp3-schedules-brain,.vp3-teams-brain-row').count(),0,
+        'Opening Brain does not mount the global Mission and worker backlog');
       const overflow=await page.locator('[data-notification-drawer-body]').evaluate(body=>({horizontal:body.scrollWidth>body.clientWidth+1,nested:[...body.querySelectorAll('*')].filter(node=>['auto','scroll'].includes(getComputedStyle(node).overflowY)&&node.scrollHeight>node.clientHeight+1).length}));
       if(overflow.horizontal)console.error('OVERFLOW',await page.locator('[data-notification-drawer-body]').evaluate(body=>[...body.querySelectorAll('*')].map(node=>({tag:node.tagName,cls:node.className,width:node.getBoundingClientRect().width,right:node.getBoundingClientRect().right,text:node.textContent.slice(0,80)})).filter(node=>node.right>body.getBoundingClientRect().left+body.clientWidth+1)));
       if(process.env.VP3_ACTIVITY_SCREENSHOT)await page.screenshot({path:process.env.VP3_ACTIVITY_SCREENSHOT.replace('.png','-brain-'+viewport.width+'.png')});

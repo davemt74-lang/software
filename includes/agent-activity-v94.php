@@ -60,6 +60,7 @@ function agent_activity_v94_context_key(string $surface,array $context=[]): stri
     $project=max(0,(int)($context['project_id']??0));
     $conversation=max(0,(int)($context['conversation_id']??0));
     if($surface==='chat'&&$conversation>0)return 'chat:'.$conversation;
+    if($surface==='agent_page'&&$conversation>0)return 'agent_page:'.$conversation;
     if($surface==='stem'&&$track>0)return 'stem:'.$track;
     if($surface==='video'&&$project>0)return 'video:'.$project;
     return $surface;
@@ -77,7 +78,7 @@ function agent_activity_v94_task_title(string $surface,array $context=[]): strin
     return $surface==='chat'?'Agent Chat':'';
 }
 
-function agent_activity_v94_record(array $user,string $surface,string $state,array $context=[],string $reason='heartbeat'): array
+function agent_activity_v94_record(array $user,string $surface,string $state,array $context=[],string $reason='heartbeat',?array $memberPage=null): array
 {
     $uid=(int)($user['id']??0);$pdo=db();
     $surface=preg_replace('/[^a-z0-9_-]/','',strtolower($surface))?:'chat';
@@ -122,6 +123,12 @@ function agent_activity_v94_record(array $user,string $surface,string $state,arr
     $conversationId=max(0,(int)($context['conversation_id']??0));if($conversationId<1)$conversationId=max(0,(int)($prevDetails['conversation_id']??0));
     $context['conversation_id']=$conversationId;$contextKey=agent_activity_v94_context_key($surface,$context);
     $details=['track_id'=>max(0,(int)($context['track_id']??0)),'project_id'=>max(0,(int)($context['project_id']??0)),'conversation_id'=>$conversationId,'path'=>mb_substr((string)($context['path']??''),0,300),'visible'=>!empty($context['visible'])];
+    // Only the authenticated member-page controller supplies this argument.
+    // Client JSON passed as ordinary activity context cannot create it.
+    if($surface==='agent_page'&&$memberPage!==null){
+        $details['member_page']=$memberPage;
+        $details['page_busy']=($context['page_busy']??null)!==false;
+    }
     if($tab!==''&&$focused!==null){
         $details['activity_tab']=$tab;$details['focused']=$focused;
         if($validObservation){$details['activity_observed_at']=$observed;$details['activity_sequence']=$sequence;}

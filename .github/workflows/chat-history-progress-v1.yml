@@ -10,6 +10,18 @@ on:
       - 'chat-cognitive-presentation-v510.js'
       - 'agent-orb.css'
       - 'includes/agent-orb.php'
+      - 'agent-page-engagement-v1.*'
+      - 'api/agent-page-engagement-v1.php'
+      - 'includes/agent-page-engagement-v1.php'
+      - 'includes/agent-activity-v94.php'
+      - 'includes/agent-initiative-v1.php'
+      - 'includes/agent-initiative-voice-v1.php'
+      - 'agent-top-of-mind-v1.js'
+      - 'agent-activity-hub-v1.js'
+      - 'includes/agent-activity-hub-v1.php'
+      - 'chat-agent-teams-a3.js'
+      - 'chat-notifications-drawer-v240.js'
+      - 'tests/agent-page-engagement*'
       - 'includes/agent-chat-history-page-v1.php'
       - 'api/chat.php'
       - 'api/chat-v236.php'
@@ -52,6 +64,10 @@ jobs:
           node-version: '22'
       - name: Canonical bounded history windows
         run: php tests/chat-history-page-v1.php
+      - name: Canonical member-page presence, receipts, voice and Research inventory
+        run: |
+          php tests/agent-page-engagement-v1.php
+          php tests/agent-activity-hub-v1.php
       - name: Authenticated production controllers on native MySQL
         env:
           PHP_BINARY: php
@@ -69,6 +85,13 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --ignore-scripts playwright@1.62.1
       - run: npx playwright install --with-deps chromium
+      - name: Member-page engagement and explicit Mission workspace
+        run: |
+          node tests/agent-page-engagement-browser.mjs
+          node tests/agent-missions-cloud-a5c8-browser.mjs
+          node tests/agent-missions-cloud-a5c10-browser.mjs
+          node tests/agent-missions-cloud-a5c11-browser.mjs
+          node tests/agent-activity-hub-browser.mjs
       - name: Progress, paging, actor fencing and drafts at desktop and phone widths
         run: node tests/chat-history-progress-browser-v1.mjs
       - name: Existing timeout, cancellation, retry and connection reports

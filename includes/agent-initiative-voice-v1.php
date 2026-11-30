@@ -96,6 +96,16 @@ function vp3_initiative_voice_context_v1(PDO $pdo,array $user,int $aid,int $cid,
     }
     $q=$pdo->prepare('SELECT * FROM agent_activity_state WHERE user_id=? LIMIT 1');$q->execute([(int)$scope['user']['id']]);$row=$q->fetch(PDO::FETCH_ASSOC);
     $details=json_decode((string)($row['details_json']??''),true,32,JSON_THROW_ON_ERROR);
+    if(($input['member_page']??false)===true){
+        $page=$details['member_page']??null;
+        if(($row['surface']??null)!=='agent_page'||!is_array($page)
+            ||($page['owner_user_id']??null)!==(int)$scope['user']['id']||($page['agent_id']??null)!==$aid
+            ||($page['conversation_id']??null)!==$cid||($page['policy_revision']??null)!==($policy['revision']??null)
+            ||($details['activity_tab']??null)!==$tab||($details['page_busy']??null)!==false
+            ||($details['focused']??null)!==true||($details['visible']??null)!==true)
+            return $defer($result,'live_context_changed','The member page is no longer available.');
+        return $result;
+    }
     $reason=match(true){
         !is_array($details)=>'attention_unavailable',
         ($details['activity_tab']??null)!==$tab=>'tab_changed',

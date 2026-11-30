@@ -36,6 +36,19 @@ if(($argv[1]??'')==='history-pages'){
     for($i=0;$i<326;$i++)$q->execute(['assistant','History page '.$i,'{}',$i%2?'2020-01-01 00:00:00':'2099-01-01 00:00:00']);
     echo (int)$pdo->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id=1')->fetchColumn();exit;
 }
+if(in_array($argv[1]??'',['member-page-on','member-page-off','member-page-presence'],true)){
+    define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';$pdo=db();
+    require_once $root.'/includes/agent-page-engagement-v1.php';
+    if($argv[1]==='member-page-presence'){
+        $q=$pdo->query('SELECT surface,context_key,details_json FROM agent_activity_state WHERE user_id=1');echo json_encode($q->fetch(PDO::FETCH_ASSOC));exit;
+    }
+    agent_job_engine_ensure_schema_v1900($pdo);
+    vp3_agent_memory_scope_ensure_schema_v410($pdo);
+    $owner=$pdo->query('SELECT * FROM users WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+    $agent=vp3_agent_chat_resolve_agent_v380($pdo,$owner,7);$principal=vp3_agent_chat_principal_v380($owner,$agent);
+    $result=vp3_initiative_chat_v1($pdo,$owner,$principal,['conversation_id'=>2],$argv[1]==='member-page-on'?'on':'off',null);
+    echo json_encode($result);exit;
+}
 if(($argv[1]??'')==='upgrade-contacts'){
     define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';
     campaigns_rewards_core_crm_ensure_v100(db());vp3_profile_visitor_replies_crm_install_v1(db());vp3_phone_caller_contacts_ensure_schema_v1(db());
@@ -160,7 +173,7 @@ try{
  await fs.cp(path.join(source,'includes'),path.join(root,'includes'),{recursive:true});
  await fs.copyFile(path.join(source,'schema.sql'),path.join(root,'schema.sql'));
  await fs.mkdir(path.join(root,'api'));await fs.mkdir(path.join(root,'sessions'));
- for(const name of ['chat.php','chat-v236.php','agent-phone-shell-v1.php','phone-workspace-v1.php'])await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
+ for(const name of ['chat.php','chat-v236.php','agent-phone-shell-v1.php','phone-workspace-v1.php','agent-page-engagement-v1.php'])await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
  await fs.writeFile(path.join(root,'api','session-probe.php'),`<?php
  require dirname(__DIR__).'/includes/bootstrap.php';header('Content-Type: application/json');header('Cache-Control: no-store');
  $user=current_user();$input=json_decode(file_get_contents('php://input'),true);
@@ -183,6 +196,27 @@ try{
    const data=JSON.parse(text);assert.equal(data.ok,status===200);checks++;return data;
  };
  const dueLaunch=run('launch-state');
+ const pageState=async(agent=7,identity='owner',binding=sessions[identity].binding,status=200)=>{
+   const response=await fetch(base+'/api/agent-page-engagement-v1.php?agent_id='+agent,{headers:{Cookie:sessions[identity].cookie,'X-VP3-Working-Attention':binding}});
+   const text=await response.text();assert.equal(response.status,status,text+'\n'+logs.slice(-1500));checks++;return JSON.parse(text);
+ };
+ assert.equal((await pageState()).state.enabled,false,'member pages do not opt an Agent into Initiative');
+ const enabled=run('member-page-on');const member=(await pageState()).state;assert.equal(member.conversation_id,2,enabled);assert.equal(member.enabled,true);
+ const pulse={action:'pulse',agent_id:7,conversation_id:2,policy_revision:member.policy_revision,after_id:member.latest_id,
+   visible:true,focused:true,page_busy:false,activity_tab:'d'.repeat(32),activity_observed_at:Date.now(),activity_sequence:1};
+ await call('agent-page-engagement-v1.php',pulse);
+ const observation=JSON.parse(run('member-page-presence'));assert.equal(observation.surface,'agent_page');
+ const observed=JSON.parse(observation.details_json);assert.equal(observed.member_page.agent_id,7);assert.equal(observed.chat_focused,undefined);
+ await call('agent-page-engagement-v1.php',{...pulse,conversation_id:3},{status:409});
+ await call('agent-page-engagement-v1.php',{...pulse,policy_revision:'f'.repeat(32)},{status:409});
+ await call('agent-page-engagement-v1.php',{...pulse,page_busy:'false'},{status:422});
+ await call('agent-page-engagement-v1.php',pulse,{csrf:'expired',status:419});
+ await call('agent-page-engagement-v1.php',pulse,{binding:sessions.other.binding,status:403});
+ await pageState(7,'other',sessions.other.binding,403);
+ await call('agent-page-engagement-v1.php',{...pulse,activity_sequence:2,activity_observed_at:Date.now(),visible:false,focused:false});
+ assert.equal(JSON.parse(JSON.parse(run('member-page-presence')).details_json).focused,false);
+ run('member-page-off');await call('agent-page-engagement-v1.php',pulse,{status:409});
+ console.log('ok - authenticated member-page destination, heartbeat, focus release, Agent/owner/session/CSRF/revision and typed-observation fences');
  const readPhone=async({identity='owner',binding=sessions[identity].binding,agent=0,conversation=1,status=200,failure}={})=>{
    const response=await fetch(base+'/api/phone-workspace-v1.php?action=state&agent_id='+agent+'&conversation_id='+conversation,{signal:AbortSignal.timeout(3000),headers:{Cookie:sessions[identity].cookie,'X-VP3-Working-Attention':binding}});
    const text=await response.text();assert.equal(response.status,status,text+'\n'+logs.slice(-1500));
