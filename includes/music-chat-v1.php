@@ -47,6 +47,14 @@ function vp3_music_chat_parse_v1(string $request): ?array
     if($text===''||preg_match('/\A(?:do not|don[\x{2019}\x27]t|never|how|why|what|when|which|who|explain|tell me)\b/iu',$text))return null;
     if(preg_match('/\b(?:watch history|listening history|listen(?:ed|ing) history|played (?:earlier|yesterday)|resume (?:my |the )?last|continue (?:my |the )?last)\b/iu',$text)
         ||preg_match('~\A(?:/dj\b|/music\s+resume\b|(?:start|stop|turn (?:on|off))\s+(?:the\s+)?DJ\b)~iu',$text))return null;
+    // Explicit video searches retain the existing YouTube route. Otherwise a
+    // title/artist search becomes a one-song exact match, retains "YouTube for"
+    // in its query, and applies Music Chat's category filter. Song-count and
+    // playlist requests, including combined VP3/YouTube requests, stay here.
+    $youtubeFirst=preg_match('~\A(?:(?:search|seach)(?:\s+for)?|find|show|look\s+up)(?:\s+me)?\s+(?:an?\s+)?(?:(?:videos?\s+)?on\s+)?you\s*tube\b~iu',$text)===1;
+    $youtubeLast=preg_match('~\A(?:(?:search|seach)(?:\s+for)?|look\s+up)(?:\s+me)?\s+.+\s+(?:on|from)\s+you\s*tube\z~iu',$text)===1;
+    $mixedSources=preg_match('~\byou\s*tube(?:\s+videos?)?\s+(?:and|or|\+)\s+(?:VP3|(?:(?:my|the|main)\s+)?(?:music|audio)\s+library)\b~iu',$text)===1;
+    if(($youtubeFirst||$youtubeLast)&&!$mixedSources)return null;
     // These named local services already have their own read/capability route.
     // The public parser shields quoted song and playlist titles before this check.
     if(preg_match('/\b(?:Home\s*Server|(?:Music|Media)\s+Server)\b/iu',$text))return null;

@@ -71,6 +71,15 @@ foreach([
     'Show me how to create a playlist',
     "Create a playlist but don't save it",
     'Find a video about pizza on YouTube',
+    'Search YouTube for Grateful Dead',
+    'Search YouTube greatful dead eyes of the world',
+    'Search YouTube for greatful dead eyes of the world',
+    'seach youtube greatful dead eyes of the world',
+    'seach youtube for greatful dead eyes of the world',
+    'Search YouTube for hand navigation',
+    'Search for Grateful Dead Eyes of the World on YouTube',
+    'Could you please search YouTube for Grateful Dead?',
+    'Will you search YouTube for Grateful Dead?',
     'Play chess',
     'What did I play yesterday?',
     'Show my listening history',
@@ -91,6 +100,8 @@ foreach([
     'Play the next YouTube song',
 ] as $request)music_intent_equal(vp3_music_chat_plan_v1($request),null,'Unrelated discussion, negation, video, or history stays on its route: '.$request);
 music_intent_equal(vp3_music_chat_plan_v1('Play the second one')['selection']['index'],2,'Ordinal is global result position');
+foreach(['Search YouTube and VP3 for calm music','Search YouTube and my music library for jazz'] as $request)
+    music_intent_equal(vp3_music_chat_plan_v1($request)['source']??null,'both','Combined source search remains in Music Chat: '.$request);
 music_intent_equal(vp3_music_chat_plan_v1('Play that playlist')['intent'],'play_playlist','Saved playlist followup is explicit');
 music_intent_equal(vp3_music_chat_plan_v1('Play Night Drive playlist')['playlist_name'],'Night Drive','Named saved playlist lookup is exact');
 music_intent_equal(vp3_music_chat_plan_v1('Create a ten-song playlist called "Night Drive"')['playlist_title'],'Night Drive','Named create preserves title');

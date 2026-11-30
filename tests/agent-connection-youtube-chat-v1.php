@@ -71,6 +71,13 @@ $http = static function(string $url, array $headers) use (&$calls): array {
 
 foreach ([
     'Search YouTube for café dough'=>'café dough',
+    'Search YouTube for Grateful Dead'=>'Grateful Dead',
+    'Search YouTube greatful dead eyes of the world'=>'greatful dead eyes of the world',
+    'Search YouTube for greatful dead eyes of the world'=>'greatful dead eyes of the world',
+    'seach youtube greatful dead eyes of the world'=>'greatful dead eyes of the world',
+    'seach youtube for greatful dead eyes of the world'=>'greatful dead eyes of the world',
+    'Could you please search YouTube for Grateful Dead?'=>'Grateful Dead',
+    'Will you search YouTube for Grateful Dead?'=>'Grateful Dead',
     'Could you find videos about fermentation on YouTube?'=>'videos about fermentation',
     'Show me videos on YouTube about fermentation'=>'fermentation',
     'Find me a YouTube video about pizza'=>'pizza',
@@ -490,4 +497,31 @@ youtube_chat_check($disabledFollowup['tool_receipt']['reason'] === 'setup_requir
 youtube_chat_check($find([$ref])['items']===[],'Media exact lookup respects YouTube consent revocation');
 youtube_chat_check($calls === $priorCalls && agent_connection_youtube_usage_v1($pdo) === $priorUsage,
     'Recalling results does not spend provider quota or create a search');
+// Exact reported requests reach the real general-search service. Only Google
+// transport is simulated; query normalization, consent/quota and result checks
+// are production code.
+putenv('VP3_YOUTUBE_API_KEY=fixture-youtube-server-key-1234567890');
+agent_connection_youtube_set_consent_v1($pdo,1,true);
+foreach(['Search YouTube for Grateful Dead'=>'Grateful Dead',
+    'seach youtube for greatful dead eyes of the world'=>'greatful dead eyes of the world',
+    'Search YouTube for hand navigation'=>'hand navigation'] as $request=>$topic){
+    $providerSearches=0;
+    $provider=static function(string $url,array $headers)use($topic,&$providerSearches):array{
+        parse_str((string)parse_url($url,PHP_URL_QUERY),$params);
+        $ids=['repair00001','repair00002','repair00003'];
+        if(str_starts_with($url,VP3_YOUTUBE_STATUS_ENDPOINT_V1.'?'))return ['status'=>200,'json'=>['items'=>array_map(
+            static fn(string $id):array=>['id'=>$id,'snippet'=>['title'=>'Checked video','channelTitle'=>'Fixture channel','categoryId'=>'22'],
+                'status'=>['embeddable'=>true,'madeForKids'=>false,'privacyStatus'=>'public']],$ids)]];
+        $providerSearches++;
+        youtube_chat_check(str_starts_with($url,VP3_YOUTUBE_SEARCH_ENDPOINT_V1.'?')&&($params['q']??null)===$topic
+            &&!isset($params['videoCategoryId']),'the reported topic reaches general YouTube search without source words or a music filter');
+        return ['status'=>200,'json'=>['items'=>array_map(static fn(string $id):array=>[
+            'id'=>['kind'=>'youtube#video','videoId'=>$id],'snippet'=>['title'=>'Checked video','channelTitle'=>'Fixture channel']],$ids)]];
+    };
+    $search=agent_connection_youtube_chat_v1($pdo,$owner,$principal,agent_connection_youtube_chat_plan_v1($request),11,null,$provider);
+    youtube_chat_check($providerSearches===1&&($search['tool_receipt']['capability']??null)==='youtube.search'
+        &&($search['youtube_results']['query']??null)===$topic&&count($search['youtube_results']['videos']??[])===3
+        &&empty($search['music_chat_v1']),'an explicit YouTube search returns verified video results rather than one exact Songs match');
+}
+putenv('VP3_YOUTUBE_API_KEY');
 echo 'AGENT_CONNECTION_YOUTUBE_CHAT_V1=PASS'.PHP_EOL;
