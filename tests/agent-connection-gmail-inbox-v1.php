@@ -562,13 +562,33 @@ try {
     inbox_check(($autoSync['mode'] ?? null)==='catchup' && $autoSync['status']==='pending'
         && $reportPolicy['next_check_at']<=agent_commerce_time_pa2(),
         'opting into content analysis schedules a quiet catch-up without a separate catch-up checkbox');
-    $emptyCatchUp = static function (string $method,string $url): array {
+    $continuationReads=0;
+    $emptyCatchUp = static function (string $method,string $url)use(&$continuationReads): array {
         if ($method!=='GET' || !str_ends_with((string)parse_url($url,PHP_URL_PATH),'/messages')) {
             throw new LogicException('Expected a historical Gmail list request.');
         }
+        $continuationReads++;
         return ['status'=>200,'json'=>['messages'=>[]]];
     };
-    agent_connection_gmail_inbox_run_due_v1($pdo,$reportPolicy,$emptyCatchUp);
+    $continuationScope=agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner);
+    $continuationView=agent_connection_gmail_inbox_background_view_v1($pdo,$continuationScope,0,includeCheckRef:true);
+    inbox_check($continuationView['state']==='overdue'&&preg_match('/^[a-f0-9]{64}$/D',$continuationView['check_ref'])
+        &&$continuationReads===0,'a saved inbox catch-up is immediately eligible in open Chat without provider work on a status read');
+    $oldCheckpoint=agent_connection_gmail_inbox_overdue_ref_v1($reportPolicy);
+    agent_connection_gmail_inbox_check_overdue_v1($pdo,$owner,$oldCheckpoint,$emptyCatchUp);
+    inbox_check($continuationReads===0,'an older check reference cannot advance a different catch-up checkpoint');
+    $future=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+60 seconds');
+    $pdo->prepare('UPDATE agent_connection_gmail_inbox_v1 SET claim_key=?,next_check_at=? WHERE owner_user_id=1')
+        ->execute(['active-worker-claim',$future->format('Y-m-d H:i:s')]);
+    $claimedView=agent_connection_gmail_inbox_background_view_v1($pdo,agent_connection_gmail_inbox_bound_scope_v1($pdo,$owner),0,includeCheckRef:true);
+    agent_connection_gmail_inbox_check_overdue_v1($pdo,$owner,$continuationView['check_ref'],$emptyCatchUp);
+    inbox_check($claimedView['state']==='working'&&!isset($claimedView['check_ref'])&&$continuationReads===0,
+        'continuation never steals an active worker claim');
+    $pdo->prepare('UPDATE agent_connection_gmail_inbox_v1 SET claim_key=NULL,next_check_at=? WHERE owner_user_id=1')
+        ->execute([$reportPolicy['next_check_at']]);
+    agent_connection_gmail_inbox_check_overdue_v1($pdo,$owner,$continuationView['check_ref'],$emptyCatchUp);
+    agent_connection_gmail_inbox_check_overdue_v1($pdo,$owner,$continuationView['check_ref'],$emptyCatchUp);
+    inbox_check($continuationReads===1,'the current Chat continuation imports once and stale repeats do not reread the provider');
     inbox_check(agent_connection_gmail_inbox_sync_row_v1($pdo,$reportPolicy)['status']==='complete',
         'the automatic catch-up can be completed by the existing worker lease');
     $pdo->prepare("UPDATE agent_connection_gmail_inbox_v1 SET last_status='checked',last_checked_at=?,next_check_at=? WHERE owner_user_id=1")

@@ -59,24 +59,58 @@ and bounded numeric history identifiers. Query strings, credentials, request
 bodies, response text and exception messages are omitted. Account, session and
 participant changes fence the snapshot and exports.
 
+## History timeout follow-up
+
+The owner's subsequent `ddd` report records conversation 35 timing out at
+10,001 ms without an HTTP status, while activity, sidebar, phone and context
+requests return HTTP 200. This establishes the browser history deadline; it
+does not identify the live server's particular query or lock.
+
+Both Chat history controllers previously ran product/promotion catch-up before
+reading saved messages. A native database regression holds a due product-launch
+row locked: the previous build's history request waits behind that unrelated
+work. History reads now leave catch-up to the existing activity/worker path.
+Their bootstrap also skips optional runtime cleanup, Commerce housekeeping and
+background reconciliation. Subscription transitions, contextual roles, account
+permissions, CSRF, page binding and all source-specific history projections
+continue to run. After authentication, page binding and CSRF checks, saved-history
+reads close the PHP session so a slow query cannot lock other requests from
+the same browser. A second native regression holds the actual history SELECT
+and completes a separately authenticated same-session request before releasing it.
+
+The browser shows a progress message at ten seconds and permits a history read
+up to thirty seconds before offering Retry. This remains a bounded read; it
+does not retry inference. Starting New Chat cancels the old load immediately.
+Drafts typed during initial loading survive success or retry; when a saved
+conversation already has a draft, the newly typed text remains in New Chat.
+
+Research Library reopens saved artist/topic research reports. Its header control
+is now a labeled book icon before the shared profile menu, keeping the profile
+picture at the far right. A click while Chat is disconnected explains the
+feature and its waiting state without removing the history Retry control.
+
 ## Validation and limits
 
 - `tests/chat-phone-http-v1.mjs`: actual production bootstrap, authentication,
   permissions and unmodified controllers on native MySQL-compatible storage;
   system and named Chat history, private phone message hydration, durable
-  content-free notifications, owner isolation, stale binding and expired CSRF.
+  content-free notifications, owner isolation, stale binding and expired CSRF;
+  a locked product job and concurrent authenticated same-session requests while
+  the actual history SELECT is blocked.
 - `tests/chat-startup-recovery-browser-v1.mjs`: production Chat, voice and phone
   scripts; server/network/session/timeouts and malformed history responses;
   draft retention, readiness, no model replay, stale retry fencing and backoff.
 - `tests/chat-connection-diagnostics-browser-v1.mjs`: actual debugger, transport
   observer, `ddd` shortcut, Copy/Download, failed and missing Chat runtime,
   timeout/recovery, private-data exclusion and changed-account fencing.
+- `tests/chat-history-slow-browser-v1.mjs`: successful history after the former
+  ten-second cutoff, bounded timeout/retry, drafts, New Chat cancellation,
+  blocked/recovered Research Library and an icon-only, profile-last header at
+  1280, 390 and 320 pixels.
 - Existing cross-page phone, Chat continuity, send recovery and speech recovery
   suites cover their respective established paths.
 
-The original live Chat-history failure is not yet diagnosed from the supplied
-activity response (`conversation_id: 0`); that response is the separate poller.
-The user's failed-request/Console report is still needed to distinguish a
-history endpoint error, blocked asset, deployment mismatch or timeout. The
-reproduced phone dependency failure and the Chat recovery defect are verified
-separately; this change does not claim to repair an unobserved live backend error.
+The supplied live report identifies a history timeout. The removed maintenance
+dependency and session contention are reproduced separately on native storage;
+the exact blocker on the owner's installation and recovery after deployment
+still require live verification.

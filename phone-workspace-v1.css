@@ -2,6 +2,15 @@
    transcription canvas (20210); below the settings modal (20300). */
 .vp3-phone-workspace{position:fixed;inset:0;z-index:20220;display:flex;justify-content:flex-end;color:#172033;font:14px/1.5 system-ui,sans-serif}
 .vp3-phone-workspace[hidden],.vp3-phone-workspace [hidden]{display:none!important}
+.vp3-phone-callbar{box-sizing:border-box;position:fixed;right:18px;bottom:calc(110px + env(safe-area-inset-bottom));z-index:20215;width:min(430px,calc(100vw - 24px));max-height:calc(100dvh - 140px);overflow:auto;padding:12px;border:1px solid #b7d3c6;border-radius:14px;background:#f6fcf8;color:#172033;box-shadow:0 8px 28px #17203324;font:13px/1.4 system-ui,sans-serif}
+.vp3-phone-callbar[hidden]{display:none!important}
+.vp3-phone-callbar-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;min-width:0}
+.vp3-phone-callbar-heading>div{display:grid;min-width:0;gap:3px}
+.vp3-phone-callbar-heading strong{font-size:13px}.vp3-phone-callbar-heading span{font-size:12px;overflow-wrap:anywhere}
+.vp3-phone-callbar-controls{display:flex;gap:7px;flex-wrap:wrap}.vp3-phone-callbar-controls button{flex:1 1 80px;min-height:44px}
+.vp3-phone-callbar-keypad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px}.vp3-phone-callbar-keypad button{min-height:44px;font-size:18px}
+.vp3-phone-callbar :focus-visible{outline:2px solid #2e65a5;outline-offset:2px}
+@media(max-width:500px){.vp3-phone-callbar{right:12px;left:12px;width:auto}}
 .vp3-phone-backdrop{position:absolute;inset:0;border:0;background:rgba(15,23,42,.3);cursor:pointer}
 .vp3-phone-panel{position:relative;display:flex;flex-direction:column;width:min(460px,100%);height:100dvh;max-width:100%;background:#fff;box-shadow:-12px 0 40px rgba(15,23,42,.15);overflow:hidden}
 .vp3-phone-header{display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px;border-bottom:1px solid #e5e7eb;background:#fff}

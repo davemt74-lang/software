@@ -443,5 +443,9 @@ function vp3_music_preferences_snapshot_v1(PDO $pdo,array $user,int $agent,int $
     while($row=$q->fetch(PDO::FETCH_ASSOC))$currentPreferences[$row['source'].':'.$row['source_key']]=$row;
     if($currentPreferences!==$prefs)throw new RuntimeException('Music preferences changed during this read. Refresh them.',409);
     $revision=hash('sha256',json_encode([$scope['owner_user_id'],$agent,$cid,$sources,$items],JSON_THROW_ON_ERROR));
-    return ['protocol'=>VP3_MUSIC_PREFERENCES_PROTOCOL_V1,'ready'=>true,'revision'=>$revision,'items'=>$items,'coverage'=>$coverage];
+    // A discovery batch and an exact source recheck may contain different songs.
+    // Keep the batch revision, and separately fence each song to this same live
+    // principal and consent epoch without including unrelated candidate songs.
+    $scopeRevision=hash('sha256',json_encode([$scope['owner_user_id'],$agent,$cid,$sources],JSON_THROW_ON_ERROR));
+    return ['protocol'=>VP3_MUSIC_PREFERENCES_PROTOCOL_V1,'ready'=>true,'revision'=>$revision,'scope_revision'=>$scopeRevision,'items'=>$items,'coverage'=>$coverage];
 }

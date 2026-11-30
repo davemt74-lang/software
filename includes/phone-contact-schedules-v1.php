@@ -136,7 +136,7 @@ function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,i
         $keepsAnchor=$old&&in_array($old['recurrence'],['daily','weekly'],true)&&$recurrence!=='none'
             &&user_calendar_validate_utc_v1300((string)$old['start_at_utc'])->setTimezone(new DateTimeZone((string)$old['timezone']))->format('Y-m-d')===$input['date'];
         if(($start<$now+60&&!$keepsAnchor)||$start>$now+365*86400)
-            vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Choose a future first call within the next year.');
+            vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Schedule the first call at least one minute from now, within the next year.');
         // All reminders use the canonical recurrence projection and Calendar/bookings conflict check.
         $fromEpoch=max($now,$start);$fromDate=gmdate('Y-m-d H:i:s',$fromEpoch);
         $until=$recurrence==='none'?$start+$duration*60:$fromEpoch+90*86400;

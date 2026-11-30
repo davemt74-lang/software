@@ -2,6 +2,14 @@
 
 ## Current state
 
+**An explicit YouTube search routing repair is implemented in the recovery
+candidate [PR #1002](https://github.com/davemt74-lang/software/pull/1002).** General
+YouTube searches bypass MC1's exact song selection and music-category filter;
+ordinary song/count/playlist requests retain both sources. The
+[MC1 compatibility note](MC1-MUSIC-CHAT.md#explicit-youtube-search-regression)
+records the reported Grateful Dead queries, local regression coverage and the
+remaining hosted-provider acceptance. This candidate is not a merged release.
+
 **Artist and album discovery is implemented in [PR #1001](https://github.com/davemt74-lang/software/pull/1001), which owns its fresh release qualification.**
 Its [contract](ARTIST-ALBUM-DISCOVERY.md) connects exact current Chat songs to
 native artists, published albums/recordings and existing sourced research. Public

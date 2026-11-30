@@ -29,7 +29,7 @@ function vp3_phone_workspace_runtime_v1(array $user,int $agentId=0,int $conversa
         'build'=>$build,'owner_id'=>(int)$user['id'],'agent_id'=>max(0,$agentId),'conversation_id'=>max(0,$conversationId),
         'global_surface'=>!in_array(basename((string)($_SERVER['SCRIPT_NAME']??'')),['chat.php','chat-legacy-v108.php'],true),
         'context_endpoint'=>url('/api/agent-phone-shell-v1.php'),'attention_binding'=>vp3_catch_up_page_binding_v1($user),
-        'continuity_role'=>!empty($GLOBALS['VP3_PHONE_CONTINUITY_OWNER_V1'])?'owner':'view',
+        'continuity_role'=>!empty($GLOBALS['VP3_PHONE_CONTINUITY_OWNER_V1'])?'owner':'inline',
         'continuity_url'=>url('/phone-call-window-v1.php?owner='.(int)$user['id']),
         'greeting_endpoint'=>url('/api/phone-voicemail-greeting-v1.php'),'greeting_capture_url'=>url('/phone-voicemail-capture-v1.js?v='.$build),
         'sdk_url'=>url('/assets/twilio-voice-2.18.5.min.js'),

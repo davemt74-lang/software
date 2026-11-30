@@ -237,6 +237,7 @@ jobs:
           php tests/phone-subscription-access-v1.php
           php tests/phone-assigned-entrypoints-v1.php
           php tests/phone-browser-workspace-v1.php
+          php tests/phone-workspace-diagnostics-v1.php
           php tests/phone-browser-workspace-v1.php global-context
           php tests/phone-browser-workspace-v1.php call-continuity
           php tests/phone-tracking-chat-v1.php global-activity
@@ -414,6 +415,7 @@ jobs:
         run: |
           node tests/agent-phone-shell-browser-v1.mjs
           node tests/chat-startup-recovery-browser-v1.mjs
+          node tests/chat-history-slow-browser-v1.mjs
           node tests/chat-connection-diagnostics-browser-v1.mjs
           node tests/member-transcriptions-browser-v1.mjs
           node tests/admin-standard-header-browser-v1.mjs

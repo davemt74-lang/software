@@ -80,10 +80,14 @@ function vp3_phone_companion_cards_v1(PDO $pdo,array $scope,array $calls): array
     $contacts=[];
     foreach($calls as $call)if(($call['source_kind']??'')==='browser'&&$call['conversation_id']===$scope['conversation_id']&&$call['contact_id']>0)$contacts[$call['contact_id']]=true;
     if(!$contacts)return [];
+    // Pairing/profile/exchange IDs are opaque ASCII tokens. Older CRM and call
+    // share columns can have a different collation from the canonical Phone
+    // tables. Compare their bytes, preserving every owner/Chat/consent fence.
+    $identityType=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'BINARY':'BLOB';
     $ids=array_keys($contacts);$marks=implode(',',array_fill(0,count($ids),'?'));
     $q=$pdo->prepare("SELECT c.id,d.id AS device_id,d.device_name,p.profile_id,p.revision FROM crm_contacts c
-        JOIN vp3_phone_devices_v1 d ON d.id=c.connected_phone_id AND d.owner_user_id=c.owner_user_id
-        JOIN vp3_phone_communication_profiles_v1 p ON p.device_id=d.id AND p.owner_user_id=d.owner_user_id
+        JOIN vp3_phone_devices_v1 d ON CAST(d.id AS $identityType)=CAST(c.connected_phone_id AS $identityType) AND d.owner_user_id=c.owner_user_id
+        JOIN vp3_phone_communication_profiles_v1 p ON CAST(p.device_id AS $identityType)=CAST(d.id AS $identityType) AND p.owner_user_id=d.owner_user_id
         WHERE c.owner_user_id=? AND c.id IN ($marks) AND c.status<>'archived' AND d.device_status='approved' AND d.expires_at>? AND p.owner_requests=1 AND p.holder_requests=1");
     $q->execute([$scope['owner_user_id'],...$ids,time()]);$devices=$q->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);$cards=[];
     foreach($calls as $call){
@@ -94,8 +98,8 @@ function vp3_phone_companion_cards_v1(PDO $pdo,array $scope,array $calls): array
     if(!$cards)return [];
     $keys=array_keys($cards);$marks=implode(',',array_fill(0,count($keys),'?'));
     $q=$pdo->prepare("SELECT s.call_id,s.device_id,s.contact_id,i.message,i.state,i.created_epoch FROM phone_call_shares_v1 s
-        JOIN vp3_phone_information_v1 i ON i.owner_user_id=s.owner_user_id AND i.device_id=s.device_id AND i.exchange_id=s.exchange_id
-        JOIN vp3_phone_communication_profiles_v1 p ON p.owner_user_id=i.owner_user_id AND p.device_id=i.device_id AND p.profile_id=i.profile_id AND p.revision=i.profile_revision
+        JOIN vp3_phone_information_v1 i ON i.owner_user_id=s.owner_user_id AND CAST(i.device_id AS $identityType)=CAST(s.device_id AS $identityType) AND CAST(i.exchange_id AS $identityType)=CAST(s.exchange_id AS $identityType)
+        JOIN vp3_phone_communication_profiles_v1 p ON p.owner_user_id=i.owner_user_id AND CAST(p.device_id AS $identityType)=CAST(i.device_id AS $identityType) AND CAST(p.profile_id AS $identityType)=CAST(i.profile_id AS $identityType) AND p.revision=i.profile_revision
         WHERE s.owner_user_id=? AND s.call_id IN ($marks) AND i.state IN ('pending','acknowledged') AND i.expires_epoch>? ORDER BY i.created_epoch,i.exchange_id");
     $q->execute([$scope['owner_user_id'],...$keys,time()]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $item){

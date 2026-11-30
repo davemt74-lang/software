@@ -377,10 +377,13 @@ try{
   // receipt advance its canonical session while discovery remains visible.
   await page.locator('[data-chat-view-target="player"]').click();await page.locator('[data-music-session-open]').click();
   const sessionPanel=page.locator('[data-chat-view="player"] [data-music-session]');await sessionPanel.waitFor({state:'visible'});
+  const receiptCheckpoint=page.waitForResponse(response=>response.url().endsWith('/api/music-session-v1.php')&&body(response.request()).action==='checkpoint'&&Boolean(body(response.request()).receipt));
   await sessionPanel.getByRole('button',{name:/^(Resume|Play) session$/,exact:true}).click();
   await sessionPanel.locator('[data-music-state="playing"],[data-music-state="blocked"]').waitFor();
   if(await sessionPanel.locator('[data-music-state="blocked"]').count())await page.locator('#chatNowPlayingToggle').click();
   await page.waitForFunction(()=>window.VP3_MUSIC_CHAT_V1.queueSnapshot?.()?.receipt);
+  equal((await receiptCheckpoint).status(),200,'Playing receipt reaches the canonical session checkpoint before explicit discovery');
+  await page.waitForFunction(()=>document.querySelector('[data-chat-view="player"] [data-music-session]')?.getAttribute('aria-busy')==='false');
   const sessionOpen=await readClick(page,sessionPanel.locator('.vp3-music-item [data-discovery-explore]').first());
   equal(sessionOpen.origin.selection.kind,'session','Playing session exposes its canonical selector');
   const startRevision=sessionOpen.origin.selection.revision,reads=allRequests.filter(r=>r.url===musicDiscoveryRoute).length;

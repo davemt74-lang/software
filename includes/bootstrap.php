@@ -362,7 +362,7 @@ permission_v105_enforce_request_gates();
 artist_admin_routing_v185_apply();
 if (!$specialistUsageReadOnly && !$specialistPricingRequest) {
 agent_runtime_v125_boot();
-if (!request_performance_media_read()) {
+if (!request_performance_media_read() && !request_performance_chat_history_read() && !request_performance_phone_state_read()) {
 agent_runtime_v126_housekeeping_maybe();
 if (request_performance_appointment_housekeeping()) agent_appointment_lifecycle_housekeeping_maybe_v700();
 agent_commerce_housekeeping_maybe_v800();
