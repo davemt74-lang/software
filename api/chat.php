@@ -210,11 +210,14 @@ try {
 
     throw new RuntimeException('Unknown chat action.');
 } catch (Throwable $e) {
+    $captureError=array_key_exists('gmail_capture_v1',$input??[]);
     $followthroughError=$e instanceof VP3InitiativeReplyExceptionV2160||array_key_exists('initiative_reply',$input??[])||($action==='activity'&&array_key_exists('initiative_message_ids',$input??[]));
     $status=$followthroughError&&(in_array((int)$e->getCode(),[403,404,409,422,503],true))?(int)$e->getCode():($followthroughError?503:400);
     if($e instanceof Vp3AdminReportExceptionV1)$status=(int)$e->getCode();
+    if($captureError)$status=in_array((int)$e->getCode(),[403,404,409,422,429,502,503],true)?(int)$e->getCode():503;
     http_response_code($status);
     $error=$followthroughError?($status===409?'initiative_reply_stale':($status===403?'initiative_reply_forbidden':'initiative_reply_unavailable')):$e->getMessage();
+    if($captureError)$error=$e instanceof DomainException?$e->getMessage():'The email capture request could not be confirmed. Your request is kept; refresh its results before trying again.';
     $reason=$action==='send'&&$followthroughError&&$status===503?vp3_agent_chat_followthrough_failure_reason_v2160($e):null;
     echo json_encode(['ok'=>false,'error'=>$error]+($reason===null?[]:['followthrough_reason'=>$reason]));
 }

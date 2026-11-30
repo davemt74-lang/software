@@ -22,7 +22,7 @@ export const profileChatHelpers='let initializingConversationPa3=null;\n'+[
 // as the full Chat runtime. Keep its real declaration, including its idle value.
 const emailInstructionState=source.match(/^  let emailInstructionTurn = null;$/m);
 assert.ok(emailInstructionState,'Production Chat email instruction state exists');
-export const continuityExportHelpers=emailInstructionState[0]+'\n'+['stageSpecialistPrompt','parkCurrentProactiveReplyV1','showChatTurnNotice',
+export const continuityExportHelpers=emailInstructionState[0]+'\n'+['stageSpecialistPrompt','stageGmailCapturePrompt','refreshGmailCaptureCard','parkCurrentProactiveReplyV1','showChatTurnNotice',
   'chatCanvasStatus','proactiveVoiceStatus','refreshGmailUpdatesV1','mediaCommandContext','renderMusicHistoryResponse',
   'consumeMediaResearchDestinationV1'].map(chatFunction).join('');
 

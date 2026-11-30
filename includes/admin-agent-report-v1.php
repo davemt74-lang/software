@@ -37,7 +37,7 @@ function vp3_admin_report_request_v1(string $query):bool
 }
 
 function vp3_admin_report_route_v1(PDO $pdo,array $user,array $principal,array $input):bool
-{return empty($input['ephemeral_protocol'])&&!isset($input['initiative_reply'])&&is_string($input['message']??null)
+{return empty($input['ephemeral_protocol'])&&!isset($input['initiative_reply'])&&!array_key_exists('gmail_capture_v1',$input)&&is_string($input['message']??null)
     &&vp3_admin_report_request_v1($input['message'])&&vp3_admin_report_agent_v1($pdo,$user,$principal);}
 
 function vp3_admin_report_capable_v1(PDO $pdo,array $user,array $principal,int $cid=0):bool

@@ -66,6 +66,22 @@ function gmail_email_capture_finding_v1($pdo,$user,$principal,$chat,$source,$act
 function gmail_email_capture_save_v1($pdo,$user,$principal,$chat,$source,$action,$input,$current):array{
  $current();header('X-Fixture-Capture: '.$action);return ['kind'=>$action,'message'=>'Saved'];
 }
+function gmail_email_capture_chat_prepare_v1($pdo,$user,$principal,$chat,$source,$input,$current):array{
+ $capture=gmail_email_capture_annotate_v1($pdo,$user,$principal,$chat,$source,$input,$current);
+ foreach(['capture_id','reading_id'] as $key)if(isset($input[$key])&&(!is_string($input[$key])||!preg_match('/^[a-f0-9]{32}$/D',$input[$key])))throw new DomainException('Invalid capture identity.',422);
+ if(isset($input['capture_id']))$capture['id']=$input['capture_id'];header('X-Fixture-Capture: prepare_chat');
+ return ['capture'=>$capture,'card'=>['capture_id'=>$capture['id'],'selected_text'=>$capture['selected_text'],'note'=>$capture['note'],'chat_message_id'=>0],'chat_message_id'=>0];
+}
+function gmail_email_capture_chat_resolve_v1($pdo,$user,$agent,$chat,$id,$current):array{
+ $current();header('X-Fixture-Capture: chat_card');return ['card'=>['capture_id'=>$id,'chat_message_id'=>91,'available'=>true]];
+}
+function gmail_email_capture_chat_handoff_v1($pdo,$user,$principal,$chat,$source,$input,$current):array{
+ $current();if(!in_array($input['route']??null,['research','amazon'],true)||($input['status']??null)!==($input['route']==='research'?'prepared':'opened'))throw new DomainException('Invalid handoff.',422);
+ header('X-Fixture-Capture: handoff');return ['card'=>['capture_id'=>$input['capture_id'],'chat_message_id'=>91],'chat_message_id'=>91];
+}
+function gmail_email_capture_chat_issue_v1($pdo,$user,$principal,$chat,$source,$input,$current):array{
+ $current();header('X-Fixture-Capture: action_issue');return ['card'=>['capture_id'=>$input['capture_id'],'chat_message_id'=>91],'chat_message_id'=>91];
+}
 `);
   const port=await new Promise(resolve=>{const s=createServer().listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
   server=spawn(process.env.PHP_BINARY||'php',['-S',`127.0.0.1:${port}`,'-t',root],{stdio:['ignore','pipe','pipe']});
@@ -148,6 +164,35 @@ function gmail_email_capture_save_v1($pdo,$user,$principal,$chat,$source,$action
   await expect(reopen,{'X-Fixture-Phone':'1'},403,'reopen is not paired Phone authority');
   await expect(reopen,{'X-Fixture-Participant':'1'},403,'reopen is not participant authority');
   await expect(reopen,{'X-Fixture-Revoked':'1'},403,'reopen rechecks current access');
+  const prepare={...annotation,action:'prepare_chat'};
+  ({r,data}=await post(prepare));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'prepare_chat');assert.equal(data.card.selected_text,input.text);assert.equal(data.chat_message_id,0);n++;
+  ({r,data}=await post({...prepare,capture_id:id,reading_id:'f'.repeat(32)}));assert.equal(r.status,200);assert.equal(data.capture.id,id);n++;
+  const cardRead={...reopen,action:'chat_card'};
+  ({r,data}=await post(cardRead));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-read-only-bootstrap'),'1');assert.equal(data.card.capture_id,id);assert.equal(data.chat_message_id,91);n++;
+  await expect({...cardRead,source_ref:token},{},422,'saved card refresh accepts only the canonical scoped capture ID');
+  await expect({...cardRead,capture_id:[]},{},422,'saved card refresh rejects a malformed capture ID');
+  const handoff={...base,action:'handoff',capture_id:id,request_id:'f'.repeat(32),route:'research',query:'Camera comparison',status:'prepared'};
+  ({r,data}=await post(handoff));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'handoff');assert.equal(data.card.capture_id,id);n++;
+  ({r}=await post({...handoff,route:'amazon',status:'opened'}));assert.equal(r.status,200);n++;
+  await expect({...handoff,route:'calendar'},{},422,'public handoff cannot acquire a native mutation route');
+  await expect({...handoff,status:'completed'},{},422,'public handoff cannot invent a completed research result');
+  const issue={...base,action:'action_issue',capture_id:id,request_id:'f'.repeat(32),kind:'calendar',status:'unconfirmed'};
+  ({r,data}=await post(issue));assert.equal(r.status,200);assert.equal(data.chat_message_id,91);n++;
+  await expect({...issue,status:'failed'},{},422,'the browser cannot assert definite native failure');
+  await expect({...prepare,image:'data:image/jpeg;base64,Zm9v'},{},422,'preparing a Chat source does not start screenshot analysis');
+  await expect({...prepare,capture_id:[]},{},422,'preparing rejects malformed saved capture identity');
+  await expect({...prepare,reading_id:'foreign'},{},422,'preparing rejects malformed saved reading identity');
+  await expect({...base,action:'calendar',capture_id:id,request_id:[],text:'Capture',fields:{title:'Reviewed'}},{},422,'native action request identity is bounded and typed');
+  for(const body of [prepare,cardRead,handoff,issue]){
+    await expect(body,{'X-Fixture-Anonymous':'1'},401,body.action+' requires owner login');
+    await expect({...body,owner_key:'2'},{},409,body.action+' rejects changed owner');
+    await expect({...body,csrf_token:'bad'},{},419,body.action+' requires CSRF');
+    await expect({...body,agent_id:8},{},403,body.action+' cannot cross Agents');
+    await expect({...body,conversation_id:12},{},403,body.action+' cannot cross Chats');
+    await expect(body,{'X-Fixture-Phone':'1'},403,body.action+' cannot use paired Phone authority');
+    await expect(body,{'X-Fixture-Participant':'1'},403,body.action+' cannot use participant authority');
+    await expect(body,{'X-Fixture-Revoked':'1'},403,body.action+' rechecks current private scope');
+  }
   const system={...input,agent_id:0,conversation_id:14};({r}=await post(system));assert.equal(r.status,200);n++;
   console.log(`GMAIL_EMAIL_CAPTURE_HTTP=PASS (${n} cases)`);
 }catch(error){console.error(logs.slice(-3000));throw error;}

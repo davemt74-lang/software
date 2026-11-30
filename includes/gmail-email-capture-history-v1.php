@@ -103,6 +103,7 @@ function gmail_email_capture_reminder_notes_v1(PDO $pdo,array $user,array $princ
 /** Receipt links contain native IDs only. Never copy a second calendar/task payload. */
 function gmail_email_capture_action_receipt_v1(PDO $pdo,array $user,array $principal,array $row): array
 {
+    if(in_array($row['kind']??null,['agent','research','amazon','issue'],true))return gmail_email_capture_chat_action_receipt_v1($pdo,$user,$principal,$row);
     $owner=(int)$user['id'];$id=(int)$row['record_id'];$kind=$row['kind'];$native=null;$detail='';$href=null;
     if ($kind==='calendar'&&has_permission('account.access',$user)) {
         $native=user_calendar_event_v1300($pdo,$owner,$id);
@@ -123,8 +124,16 @@ function gmail_email_capture_action_receipt_v1(PDO $pdo,array $user,array $princ
             $meta=json_decode((string)($data['metadata_json']??''),true);$native['title']=$native['subject'];$native['status']=$meta['task_status']??'open';$detail=mb_substr((string)($data['memory_text']??''),0,6000);
         }
     } elseif ($kind==='chat') {
-        $q=$pdo->prepare("SELECT message FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'");$q->execute([$id,(int)$row['conversation_id'],$owner]);$body=$q->fetchColumn();
-        if ($body!==false) {$native=['title'=>'Finding shared in Chat','status'=>'saved'];$detail=mb_substr($body,0,10000);$href=url('/chat.php?agent_id='.(int)$row['agent_id'].'&conversation_id='.(int)$row['conversation_id']);}
+        $q=$pdo->prepare("SELECT message,context_json FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'");$q->execute([$id,(int)$row['conversation_id'],$owner]);$message=$q->fetch(PDO::FETCH_ASSOC);
+        if ($message) {
+            $context=json_decode((string)$message['context_json'],true);$body=$message['message'];
+            if(($context['source']??null)==='gmail_capture_card_v1'){
+                $event=gmail_email_capture_chat_event_read_v1($pdo,$user,$principal,$row);
+                $cardCapture=is_string($context['gmail_capture_id']??null)?gmail_email_capture_row_v1($pdo,$owner,(int)$row['agent_id'],(int)$row['conversation_id'],$context['gmail_capture_id']):null;
+                $body=$cardCapture&&hash_equals($row['source_hash'],$cardCapture['source_hash'])&&($event['kind']??null)==='chat'?($event['message']??null):null;
+            }
+            if(is_string($body)){$native=['title'=>'Finding shared in Chat','status'=>'saved'];$detail=mb_substr($body,0,10000);$href=url('/chat.php?agent_id='.(int)$row['agent_id'].'&conversation_id='.(int)$row['conversation_id']);}
+        }
     }
     return ['id'=>$row['id'],'kind'=>$kind,'record_id'=>$id,'available'=>$native!==null,'status'=>$native['status']??'unavailable',
         'title'=>$native['title']??'Saved action unavailable','detail'=>$detail,'href'=>$href,'created_at'=>gmdate('Y-m-d\TH:i:s\Z',(int)$row['created_epoch'])];
@@ -134,8 +143,8 @@ function gmail_email_capture_actions_v1(PDO $pdo,array $user,array $principal,in
 {
     $args=[(int)$user['id'],(int)($principal['agent_id']??0),$chat,gmail_email_capture_source_hash_v1($source,(int)($principal['agent_id']??0),$chat)];
     if ($capture!==null) $args[]=$capture;
-    $q=$pdo->prepare('SELECT * FROM agent_gmail_capture_actions_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND source_hash=?'.($capture!==null?' AND capture_id=?':'').' ORDER BY created_epoch DESC,id DESC LIMIT 40');
-    $q->execute($args);return array_map(static fn(array $r):array=>gmail_email_capture_action_receipt_v1($pdo,$user,$principal,$r),$q->fetchAll(PDO::FETCH_ASSOC));
+    $q=$pdo->prepare("SELECT * FROM agent_gmail_capture_actions_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND source_hash=? AND kind NOT IN ('card','attempt')".($capture!==null?' AND capture_id=?':'').' ORDER BY created_epoch DESC,id DESC LIMIT 40');
+    $q->execute($args);return array_values(array_filter(array_map(static fn(array $r):array=>gmail_email_capture_action_receipt_v1($pdo,$user,$principal,$r),$q->fetchAll(PDO::FETCH_ASSOC)),static fn(array $r):bool=>$r['status']!=='resolved'));
 }
 
 function gmail_email_capture_action_capture_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,array $input): string
@@ -175,12 +184,13 @@ function gmail_email_capture_finding_v1(PDO $pdo,array $user,array $principal,in
     if ($title===''||($kind==='chat'&&$finding==='')) throw new DomainException('Enter the finding you want to save.',422);
     $owner=(int)$user['id'];$agent=(int)($principal['agent_id']??0);$hash=gmail_email_capture_source_hash_v1($source,$agent,$chat);
     $effect=gmail_email_capture_hash_v1([$hash,$kind,$title,$finding,$text]);
+    $request=$input['request_id']??null;
     if ($kind==='task') {
         require_once __DIR__.'/agent-task-lists-v1.php';
         vp3_task_list_authorize_v1($pdo,$user,$principal,$chat);
         if (!vp3_task_lists_ready_v1($pdo)) throw new DomainException('Run Database Upgrade to enable tasks.',503);
     }
-    return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$source,$current,$capture,$kind,$title,$finding,$text,$owner,$agent,$hash,$effect,$mail):array{
+    return agent_commerce_atomic_pa2($pdo,static function()use($pdo,$user,$principal,$chat,$source,$current,$capture,$kind,$title,$finding,$text,$owner,$agent,$hash,$effect,$mail,$request):array{
         $guard=static function()use($pdo,$user,$principal,$chat,$source,$current,$owner,$kind):void{
             if ($current()===false) throw new DomainException('Private email access changed.',403);
             agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
@@ -202,6 +212,8 @@ function gmail_email_capture_finding_v1(PDO $pdo,array $user,array $principal,in
                 $meta['source_kind']='gmail_capture';$meta['email_capture_source_enc']=ai_encrypt_secret(json_encode($origin,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));$meta['owner_notes']=$finding;
                 $pdo->prepare('UPDATE agent_memory_items SET memory_text=?,metadata_json=? WHERE id=? AND user_id=?')
                     ->execute([$finding?:$title,json_encode($meta,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$id,$owner]);
+            } elseif($capture!=='') {
+                $card=gmail_email_capture_chat_ensure_card_v1($pdo,$user,$agent,$chat,$capture);$id=$card['chat_message_id'];
             } else {
                 $message='Finding from email: '.$mail['subject']."\nFrom: ".$mail['from']."\n\n".$finding;
                 $context=json_encode(['source'=>'owner_gmail_capture','gmail_capture_id'=>$capture,'email_source_enc'=>ai_encrypt_secret(json_encode($origin,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))],JSON_THROW_ON_ERROR);
@@ -209,8 +221,11 @@ function gmail_email_capture_finding_v1(PDO $pdo,array $user,array $principal,in
                 $pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([$chat,$owner]);
             }
         }
+        if($kind==='chat'&&$capture!=='')gmail_email_capture_chat_event_v1($pdo,$user,$agent,$chat,$capture,gmail_email_capture_hash_v1([$effect,$capture]),
+            ['kind'=>'chat','status'=>'saved','message'=>$finding]);
         $receipt=gmail_email_capture_record_action_v1($pdo,$user,$principal,$chat,$source,$capture,$effect,$kind,$id);
+        $card=gmail_email_capture_chat_finish_action_v1($pdo,$user,$principal,$chat,$source,$capture,$request,$receipt);
         $guard();
-        return ['kind'=>$kind,'id'=>$id,'message'=>$kind==='task'?'Task saved.':'Finding sent to Chat.','action'=>$receipt];
+        return ['kind'=>$kind,'id'=>$id,'message'=>$kind==='task'?'Task saved.':'Finding sent to Chat.','action'=>$receipt]+$card;
     });
 }

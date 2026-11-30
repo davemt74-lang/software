@@ -26,6 +26,7 @@ try{
     report_check(!vp3_admin_report_route_v1($pdo,$user,array_replace($principal,['agent_id'=>13]),['message'=>$message]),'Another administrator principal cannot be adopted');
     report_check(!vp3_admin_report_route_v1($pdo,$user,array_replace($principal,['kind'=>'profile']),['message'=>$message]),'Profile Agent cannot request internal totals');
     report_check(!vp3_admin_report_route_v1($pdo,$user,$principal,['message'=>$message,'ephemeral_protocol'=>'working']),'Ambient protocol does not aggregate reports');
+    report_check(!vp3_admin_report_route_v1($pdo,$user,$principal,['message'=>$message,'gmail_capture_v1'=>[]]),'An explicit Gmail capture keeps its own governed source route');
     report_check(!vp3_admin_report_request_v1('Email the campaign report')&&!vp3_admin_report_request_v1('Refund these sales')&&!vp3_admin_report_request_v1('Build a campaign analytics dashboard'),'Reporting does not swallow explicit business actions or development requests');
     foreach(['today'=>'today','the last 7 calendar days'=>'7d','the last 30 calendar days'=>'30d','all recorded time'=>'all'] as $phrase=>$period){$plan=vp3_admin_report_plan_v1('Explain this dashboard for '.$phrase.' in America/Phoenix','UTC',dashboard_fixture_clock());report_check($plan['options']['period']===$period&&$plan['options']['timezone']==='America/Phoenix','Explicit report period '.$period);}
     $plan=vp3_admin_report_plan_v1('Who used the most model tokens today in America/Phoenix?','UTC',dashboard_fixture_clock());

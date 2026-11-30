@@ -214,6 +214,26 @@ Acceptance rubric for this slice (baseline 3/10)
 The new native SQL integration acceptance and existing capture HTTP/browser
 acceptance cover these checks; the PR records the exact release qualification.
 
+Capture cards in Chat
+Install the complete release, including chat-gmail-capture-v1.js/.css and both
+includes/gmail-email-capture-chat-v1.php and includes/agent-gmail-capture-chat-v1.php.
+This update reuses the existing capture, action and Chat tables; it adds no schema.
+Choosing a destination action saves an unsaved selection without another AI read.
+One Chat card contains the selected content, annotation, saved interpretation and
+current native action results. Ask Agent stages an editable instruction with the
+capture attached; Send remains an owner action. Source revisions prevent an
+unreviewed note/reading change from silently altering a pending request.
+Task/reminder details are read again when opened. Lost save responses are checked
+against native receipts. Unknown outcomes are marked Not confirmed and can be
+reviewed without repeating an effect. Agent retries recover the original saved
+request/answer; an ambiguous interrupted request is not automatically dispatched
+again. Research receives the reviewed public topic, not the private email source.
+Source material stays in its encrypted capture record. Chat persists references
+and ordinary owner/Agent messages. Raw screenshot pixels are not retained.
+After deployment, verify a text capture, an image reading, two actions on one
+capture, Ask Agent with a typed draft, a page reload, and source reopening on a
+phone. Existing sharing-picker and model/OCR requirements remain unchanged.
+
 Validation
 Native MySQL acceptance covers encrypted results, single-use dispatch, replay,
 source/owner/Agent/Chat fences, revocation and real calendar/reminder kernels.

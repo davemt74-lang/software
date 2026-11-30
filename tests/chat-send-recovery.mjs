@@ -19,7 +19,7 @@ const helpers=['bindStoredMessagePa3','initiativeIdentityMatchesV1','validInitia
  'showParkedReplyAfterSend','bindFoodMonsterResultIcon','bindGmailResultTime','bindPrivateGmailDisplayV1','applyInitiativeFollowthroughV1',
  'bindCoordinationReplyV1','bindInitiativeActionV1','bindMeetingActionV1','bindResearchCanvasV1','bindMediaResearchV1','messageElement','addMessage','addTyping',
  'catchUpSourceLinks','publicResearchSourceLinks','attachAudioTracking'].map(chatFunction).join('');
-const sendOwner=['gmailReviewActionLabel','activeImageConflictV1','recoverBlockedImageDraftV1','cancelEmailInstructionTurnV1','sendMessage'].map(chatFunction).join('');
+const sendOwner=['gmailReviewActionLabel','activeImageConflictV1','recoverBlockedImageDraftV1','cancelEmailInstructionTurnV1','gmailCaptureRequestV1','sendMessage'].map(chatFunction).join('');
 const initiativeIdentity=section('  const initiativePage =', '  const thread =');
 const initiativeState=section('  let initiativeReplyTarget =', '  const recoveryKey =');
 function fixture(){
@@ -33,6 +33,10 @@ function fixture(){
   cfg:{userId:1,agentId:0,workingAttentionBinding:'fixture-session',csrf:'fixture',endpoint:'/api/chat.php'},thread,
   busy:false,contextReady:true,initialRestorePending:false,restoringConversation:0,conversationId:42,chatRevision:0,pendingSend:null,emailInstructionTurn:null,lastLoadedMessageId:0,
   composerDraftRevision:0,composerDraftOrigin:null,historyAuthority:0,historyParticipant:0,
+  // These existing recovery cases have no attached email. Run the production
+  // attachment guard in its empty state; full attachment lifecycles are covered
+  // by gmail-capture-chat-browser-v1.mjs with the actual browser/runtime.
+  gmailCaptureDraft:null,
   voiceMode:false,voiceSpeaking:false,
   setTimeout(fn,ms){const id=++sequence;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),
   keepDraft(text,id=42){if(text)drafts.set(id,text);else drafts.delete(id);},autoSize(){},showStop(){},setChatCanvasView(){},

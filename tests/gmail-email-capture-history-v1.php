@@ -125,12 +125,14 @@ gh_check(!$missing['available']&&$missing['status']==='unavailable'&&$missing['d
 
 $before=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();$chatFields=['message'=>'Reviewed finding <script>untrusted()</script>'];
 $shared=gh_finding('chat',$chatFields,$old);$replay=gh_finding('chat',$chatFields,$old);
-gh_check($shared===$replay&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$before+1,
-    'a reviewed Chat finding and lost-response replay save exactly one canonical message');
+gh_check($shared===$replay&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$before&&$shared['chat_message_id']===$event['chat_message_id'],
+    'a reviewed Chat finding and lost-response replay reuse the capture’s one canonical message');
 $q=$pdo->prepare('SELECT * FROM chat_messages WHERE id=?');$q->execute([$shared['id']]);$message=$q->fetch(PDO::FETCH_ASSOC);$context=json_decode($message['context_json'],true);
-$origin=json_decode(ai_decrypt_secret($context['email_source_enc']),true);
-gh_check((int)$message['conversation_id']===11&&(int)$message['user_id']===1&&$message['role']==='user'&&str_contains($message['message'],$chatFields['message'])
-    &&$origin['message']==='capture_one'&&!isset($origin['grant']),'Chat handoff is an explicit owner finding in the original Chat with encrypted source provenance');
+$actionQuery->execute([$shared['action']['id']]);$sharedAction=$actionQuery->fetch(PDO::FETCH_ASSOC);
+$findingEvent=gmail_email_capture_chat_event_read_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],$sharedAction);
+gh_check((int)$message['conversation_id']===11&&(int)$message['user_id']===1&&$message['role']==='user'&&$message['message']==='Email capture'
+    &&$context['source']==='gmail_capture_card_v1'&&$context['gmail_capture_id']===$old&&$findingEvent['message']===$chatFields['message']
+    &&!str_contains($message['context_json'],$chatFields['message']),'Chat handoff keeps the reviewed finding encrypted behind the original Chat’s canonical source card');
 gh_check($historyModels===$calls,'saving or replaying calendar, reminder and Chat actions runs no new model');
 gc_reject(static fn()=>gh_finding('chat',['message'=>'Denied fields','recipient'=>'someone@example.test'],$old),'a finding cannot introduce recipients or email-send authority',[422]);
 gc_reject(static fn()=>gh_finding('chat',$chatFields,str_repeat('0',32)),'a finding cannot attach a forged saved analysis',[409]);

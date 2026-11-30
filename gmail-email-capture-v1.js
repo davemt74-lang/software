@@ -95,7 +95,10 @@
     const life=new AbortController(),key=signature(captured),doc=body.ownerDocument,sourceDialog=root.closest('dialog');
     let disposed=false,drag=null,region=null,selection='',photo='',anchor=null,generation=0,busy=false,stream=null,analysis=null,analysisRequest=null,poll=0,currentActions=[],historyCursor=null;
     let pendingNative=null,skipClickUntil=0,highlightCursor=null,highlightLoad=0,historyView=0,annotationAttempt=null,snapRun=0,snapActive=0;
-    let ownerNote='',activeForm=null,automaticWork=null;
+    let ownerNote='',activeForm=null,automaticWork=null,chatCapture=null;
+    const pendingSearchWindows=new Set();
+    const ownBlank=popup=>{try{return !!popup&&!popup.closed&&popup.location.href==='about:blank';}catch{return false;}};
+    const closeSearchBlank=popup=>{pendingSearchWindows.delete(popup);if(ownBlank(popup)){try{popup.close();}catch{}}};
     const savedHighlights=new Map(),view=frame?'formatted':'plain';
     const current=()=>!disposed&&root.isConnected&&root.getClientRects().length>0&&(!sourceDialog||sourceDialog.open)&&signature(scope())===key&&isCurrent();
     const button=(label,fn)=>{const el=node('button',label);el.type='button';el.addEventListener('click',event=>{if(event.isTrusted&&current())void fn(event);});return el;};
@@ -129,7 +132,7 @@
     const say=text=>{if(current()){status.textContent=text;notice.textContent=text;}};
     const snapshot=()=>({generation,text:selection,photo});
     const matches=s=>current()&&s.generation===generation&&s.text===selection&&s.photo===photo;
-    function clearAttempt() {clearTimeout(poll);poll=0;analysis=analysisRequest=null;automaticWork=null;activeForm=null;ownerNote='';currentActions=[];output.replaceChildren();completed.replaceChildren();formHost.replaceChildren();history.hidden=true;history.replaceChildren();historyCursor=null;}
+    function clearAttempt() {clearTimeout(poll);poll=0;analysis=analysisRequest=null;automaticWork=null;activeForm=null;chatCapture=null;ownerNote='';currentActions=[];output.replaceChildren();completed.replaceChildren();formHost.replaceChildren();history.hidden=true;history.replaceChildren();historyCursor=null;}
     function changed() {generation++;historyView++;annotationAttempt=null;clearAttempt();}
     function localRect(rect) {
       const base=content.getBoundingClientRect();return {x:rect.left-base.left,y:rect.top-base.top,width:rect.width,height:rect.height};
@@ -367,7 +370,7 @@
     });
     document.addEventListener('pointerdown',event=>{if(!menu.contains(event.target))menu.hidden=true;},{signal:life.signal});
     document.addEventListener('keydown',event=>{if(event.key==='Escape'){menu.hidden=true;if(drag)cancelDrag();}},{signal:life.signal});
-    dialog.addEventListener('close',()=>{menu.hidden=true;if(activeForm){activeForm.acceptPrefill=false;activeForm.stopPreparation?.();}lastFocus?.isConnected&&lastFocus.focus({preventScroll:true});});
+    dialog.addEventListener('close',()=>{menu.hidden=true;if(activeForm){activeForm.acceptPrefill=false;activeForm.stopPreparation?.();activeForm.cancelPendingSearch?.();}lastFocus?.isConnected&&lastFocus.focus({preventScroll:true});});
     if(doc!==document)doc.addEventListener('pointerdown',()=>{menu.hidden=true;},{signal:life.signal});
     async function request(action,fields={},timeout=25000) {
       if(!current())throw Error('The selected email changed.');
@@ -379,6 +382,7 @@
         const data=await response.json().catch(()=>null);if(!current())throw Error('The selected email changed.');
         if(!response.ok||data?.ok!==true){
           const error=Error(data?.error||'The email action could not be completed.');error.status=response.status;
+          if(data?.card){error.card=data.card;error.chat_message_id=data.chat_message_id;}
           if([401,403,409,419].includes(response.status)){
             entry.accessRevoked=true;
             destroy();root.append(node('p',error.message+' Reopen the original email.','vp3-email-capture-notice'));
@@ -588,13 +592,21 @@
     }
     function readyCapture() {
       if(analysis?.state==='ready')return analysis;
-      return automaticWork?.value?.state==='ready'&&matches(automaticWork.snapshot)?automaticWork.value:null;
+      if(automaticWork?.value?.state==='ready'&&matches(automaticWork.snapshot))return automaticWork.value;
+      const reading=chatCapture?.reading||analysis?.reading;
+      return reading?.state==='ready'&&reading.kind!=='annotation'&&/^[a-f0-9]{32}$/.test(reading.id)
+        &&reading.selected_text===selection&&reading.result&&typeof reading.result.summary==='string'&&reading.result.summary.length<=8000
+        &&typeof reading.result.extracted_text==='string'&&reading.result.extracted_text.length<=24000
+        &&typeof reading.result.product_query==='string'&&reading.result.product_query.length<=640
+        &&Array.isArray(reading.result.dates)&&reading.result.dates.length<=5?reading:null;
     }
     function actionContext(value=readyCapture()) {
       const result=value?.state==='ready'&&value.kind!=='annotation'?value.result:null;
       const readable=result&&result.coverage!=='unreadable';
+      const canonical=chatCapture||(analysis?.kind==='annotation'&&analysis.state==='saved'?analysis:null)||value||(analysis?.state==='ready'?analysis:null);
       return {text:selection,note:ownerNote,result,summary:readable?result.summary||'':'',extracted:readable?result.extracted_text||'':'',
-        query:readable?result.product_query||'':'',dates:readable&&Array.isArray(result.dates)?result.dates:[],captureId:value?.id||analysis?.id||null};
+        query:readable?result.product_query||'':'',dates:readable&&Array.isArray(result.dates)?result.dates:[],
+        captureId:canonical?.id||null,captureAnchor:canonical?.anchor??null,readingId:result?value?.id:null};
     }
     function contextText(context,max,withSource=false) {
       const sections=[];
@@ -609,7 +621,7 @@
       const d=context.dates[index]||{},first=(context.text||context.extracted).trim().split('\n')[0]||message.subject||'';
       if(kind==='task')return {title:formText(first,180),notes:contextText(context,4000)};
       if(kind==='chat')return {message:contextText(context,8000)};
-      if(kind==='agent')return {prompt:formText('Help me with this selected email. Use the quoted content below as reference material.\n\n'+contextText(context,7900,true),8000,true)};
+      if(kind==='agent')return {prompt:'Help me with this selected email.'};
       if(['research','amazon'].includes(kind))return {query:publicQuery(context.query||context.extracted||context.text,kind==='research'?120:160)};
       const date=d.start_date||d.start_local?.slice(0,10)||'',time=d.start_time||d.start_local?.slice(11,16)||'';
       const partial=kind==='reminder'&&!(date&&time)?[date?'Captured date: '+date:'',time?'Captured time: '+time:''].filter(Boolean).join('\n'):'';
@@ -669,11 +681,21 @@
     function showForm(kind,{skipPreparation=false,reason=''}={}) {
       if(busy||!current())return;historyView++;history.hidden=true;formHost.replaceChildren();
       const form=node('form'),fields={},info=node('p'),dateWrapper=node('label','Suggested date'),dateChoice=node('select');
-      const state={kind,form,fields,snapshot:snapshot(),context:actionContext(),dirty:new Set(),acceptPrefill:true,preparing:false,frozen:null};activeForm=state;
+      const state={kind,form,fields,snapshot:snapshot(),context:actionContext(),dirty:new Set(),acceptPrefill:true,preparing:false,frozen:null,preparation:null,handoffId:uuid(),actionRequest:uuid(),searchWindow:null,searchOpened:false};activeForm=state;
       const sameForm=()=>current()&&activeForm===state&&matches(state.snapshot)&&form.isConnected;
       const here=()=>sameForm()&&dialog.open;
       form.setAttribute('aria-label',formLabels[kind]);form.append(node('h3',formLabels[kind]));info.setAttribute('role','status');
       const values=actionValues(kind,state.context);
+      const contextPreview=node('section','','vp3-email-capture-context');contextPreview.setAttribute('aria-label','Email capture attached to this request');
+      const renderContext=()=>{
+        contextPreview.replaceChildren(node('h4','Email capture'),node('p',bounded(message.subject||'(No subject)',500)+(message.from?' · '+bounded(message.from,500):''),'vp3-email-capture-origin'));
+        const section=(label,text)=>{if(!text)return;const part=node('details');part.open=label==='Selected email text'||label==='Your annotation';part.append(node('summary',label),node('p',text));contextPreview.append(part);};
+        section('Selected email text',state.context.text);section('Your annotation',state.context.note);
+        if(state.context.extracted&&quoteText(state.context.extracted)!==quoteText(state.context.text))section('Text read from the captured area',state.context.extracted);
+        section('Saved analysis',state.context.summary);
+        if(!state.context.text&&!state.context.extracted&&!state.context.note)contextPreview.append(node('p','The selected email area will stay linked to this request.'));
+      };
+      if(kind==='agent'){renderContext();form.append(contextPreview);}
       const field=(name,label,type,max=500,required=true)=>{
         const wrapper=node('label',label),input=node(type==='textarea'?'textarea':'input');if(type==='textarea')input.rows=4;else input.type=type;
         input.name=name;input.value=values[name]||'';input.maxLength=max;input.required=required;wrapper.append(input);fields[name]=input;form.append(wrapper);
@@ -682,7 +704,7 @@
       if(['calendar','reminder'].includes(kind)){dateChoice.setAttribute('aria-label','Suggested date');dateWrapper.append(dateChoice);form.append(dateWrapper);}
       if(kind==='task'){field('title','Task title','text',180);field('notes','Task notes (optional)','textarea',4000,false);}
       else if(kind==='chat')field('message','Finding to share','textarea',8000);
-      else if(kind==='agent')field('prompt','Agent request','textarea',8000);
+      else if(kind==='agent')field('prompt','Agent request','textarea',6000);
       else if(['research','amazon'].includes(kind))field('query','Search phrase','text',kind==='research'?120:160);
       else {
         field('title','Title','text',190);
@@ -691,7 +713,7 @@
         field('timezone','Time zone','text',80);field('notes','Notes (optional)','textarea',4000,false);
       }
       form.append(node('p',({task:'Save to this Agent’s existing tasks with the email source attached.',chat:'Save this reviewed finding in this Chat. Your typed Chat draft is kept.',
-        agent:'Prepare this request in Chat, then send it when ready. Your current Chat draft is kept.',research:'Only this reviewed public search phrase goes to Research. Your current Chat draft is kept.',
+        agent:'The email capture stays attached while you edit this instruction. Prepare it in Chat, then send when ready. Your current Chat draft is kept.',research:'Only this reviewed public search phrase goes to Research. Your current Chat draft is kept.',
         amazon:'Only this reviewed search phrase goes to Amazon.',calendar:'Review the date, time and time zone. The email source and selected text stay attached.',reminder:'Review the date, time and time zone. The email source and selected text stay attached.'})[kind]));
       const save=button(({calendar:'Save calendar event',reminder:'Save reminder',task:'Save task',chat:'Send to Chat',agent:'Prepare in Chat',research:'Prepare in Chat',amazon:'Search Amazon'})[kind],()=>form.requestSubmit());
       const captureReview=node('section'),captureLabel=node('label','Newly read captured details'),captureText=node('textarea');captureText.readOnly=true;captureText.rows=5;captureLabel.append(captureText);captureReview.hidden=true;
@@ -722,14 +744,14 @@
             if(!here()||!state.acceptPrefill||state.frozen)return;
             state.preparing=false;save.disabled=false;useCurrent.hidden=true;
             if(!value){info.textContent=work.error?.message||'Enter or review the captured details below.';return;}
-            const previous=state.context;state.context=actionContext(value);setDates();apply();keepHighlight(value);
+            const previous=state.context;state.context=actionContext(value);setDates();apply();keepHighlight(value);if(kind==='agent')renderContext();
             info.textContent=value.result.coverage==='unreadable'?'The captured area could not be read. Enter the details below.':'Captured content added. Review the details before continuing.';
-            const fieldName=({task:'notes',chat:'message',agent:'prompt'})[kind],input=fields[fieldName];
+            const fieldName=({task:'notes',chat:'message'})[kind],input=fields[fieldName];
             if(input&&state.dirty.has(fieldName)){
               const absent=text=>text&& !quoteText(input.value).includes(quoteText(text));
               const delta={text:'',note:'',summary:state.context.summary!==previous.summary&&absent(state.context.summary)?state.context.summary:'',extracted:state.context.extracted!==previous.extracted&&quoteText(state.context.extracted)!==quoteText(state.context.text)&&absent(state.context.extracted)?state.context.extracted:''};
               if(delta.summary||delta.extracted){
-                pendingDetails=formText([delta.extracted?'Text read from the captured area:\n'+delta.extracted:'',delta.summary?'Analysis:\n'+delta.summary:'',kind==='agent'&&!input.value.includes('Source email:')?contextText({},2500,true):''].filter(Boolean).join('\n\n'),30000,true);
+                pendingDetails=formText([delta.extracted?'Text read from the captured area:\n'+delta.extracted:'',delta.summary?'Analysis:\n'+delta.summary:''].filter(Boolean).join('\n\n'),30000,true);
                 pendingField=input;captureText.value=pendingDetails;captureReview.hidden=false;addDetails.hidden=false;
                 if(!appendDetails()){save.disabled=true;useCurrent.hidden=false;}
               }
@@ -737,29 +759,91 @@
           });
         }
       }else if(state.context.result?.coverage==='unreadable')info.textContent='The captured area could not be read. Enter the details below.';
+      const chatBridge=()=>window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
+      const refreshCard=data=>{
+        const card=data?.card;if(!card)return;
+        void chatBridge()?.refreshGmailCaptureCard?.(card,captured.conversation_id,data.chat_message_id||card.chat_message_id||0);
+      };
+      const prepareChat=async()=>{
+        state.preparation??={request_id:uuid(),text:state.context.text,note:state.context.note,anchor:state.context.captureId?state.context.captureAnchor:anchor,
+          ...(state.context.captureId?{capture_id:state.context.captureId}:{}),
+          ...(state.context.readingId&&state.context.readingId!==state.context.captureId?{reading_id:state.context.readingId}:{})};
+        const data=await request('prepare_chat',state.preparation);
+        if(!sameForm())return null;
+        if(!data.capture||!/^[a-f0-9]{32}$/.test(data.capture.id)||data.card?.capture_id!==data.capture.id)throw Error('The email capture could not be attached. Reopen the selection and try again.');
+        chatCapture=data.capture;state.context.captureId=data.capture.id;state.context.captureAnchor=data.capture.anchor??null;keepHighlight(data.capture);
+        return here()?data:null;
+      };
+      const closeBlank=()=>{
+        if(!state.searchWindow||state.searchOpened)return;
+        closeSearchBlank(state.searchWindow);state.searchWindow=null;
+      };
+      state.cancelPendingSearch=closeBlank;
+      const returnToChat=prompt=>{
+        lastFocus=null;dialog.close();sourceDialog?.close();
+        const composer=document.getElementById('chatInput');
+        requestAnimationFrame(()=>{if(signature(scope())===key&&composer?.isConnected&&composer.value===prompt.trim()&&!composer.disabled&&!document.querySelector('dialog[open]'))composer.focus();});
+      };
       form.addEventListener('submit',async event=>{
         event.preventDefault();if(!here()||busy||state.preparing||pendingDetails||!form.reportValidity())return;
-        const reviewed=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value.trim()]));
+        const reviewed=state.frozen?.fields||Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value.trim()]));
         if(['research','amazon'].includes(kind)&&publicQuery(reviewed.query,kind==='research'?120:160)!==reviewed.query.replace(/\s+/g,' ')){info.textContent='Use a public product name or topic without links or contact details.';return;}
-        if(kind==='research'||kind==='agent'){
-          const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY,prompt=kind==='research'?'/research '+reviewed.query:reviewed.prompt;
-          if(chat?.stageSpecialistPrompt?.(prompt,captured.conversation_id)!==true){info.textContent='Finish the current Chat turn or save your typed draft, then try again.';return;}
-          lastFocus=null;dialog.close();root.closest('dialog')?.close();
-          const composer=document.getElementById('chatInput');
-          requestAnimationFrame(()=>{if(signature(scope())===key&&composer?.isConnected&&composer.value===prompt.trim()&&!composer.disabled&&!document.querySelector('dialog[open]'))composer.focus();});return;
+        if(['agent','research'].includes(kind)&&typeof chatBridge()?.stageGmailCapturePrompt!=='function'){info.textContent='Refresh Chat to attach the captured email, then try again.';return;}
+        if(kind==='amazon'&&!state.searchOpened){
+          // Reserve the tab in the trusted click before any asynchronous save.
+          // Navigation happens only after the exact capture and query are frozen.
+          try{
+            state.searchWindow=window.open('about:blank','_blank');
+            if(!state.searchWindow||state.searchWindow.closed)throw Error('Allow a new tab to open the Amazon search, then try again.');
+            pendingSearchWindows.add(state.searchWindow);state.searchWindow.opener=null;
+            const meta=state.searchWindow.document.createElement('meta');meta.name='referrer';meta.content='no-referrer';state.searchWindow.document.head.append(meta);
+            state.searchWindow.document.title='Preparing Amazon search';
+          }catch(error){closeBlank();info.textContent=error.message||'The Amazon search tab could not be opened.';return;}
         }
-        if(kind==='amazon'){const url=new URL('https://www.amazon.com/s');url.searchParams.set('k',reviewed.query);window.open(url.href,'_blank','noopener,noreferrer');info.textContent='Amazon search opened.';return;}
-        state.acceptPrefill=false;state.frozen??={text:state.context.text,fields:reviewed,...(state.context.captureId?{capture_id:state.context.captureId}:{})};
-        state.saving=true;busy=true;for(const input of Object.values(fields))input.disabled=true;dateChoice.disabled=true;save.disabled=true;info.textContent='Saving…';refreshControls();
+        state.acceptPrefill=false;state.frozen??={text:state.context.text,fields:reviewed,request_id:state.actionRequest};
+        let nativeRequestStarted=false;
+        state.saving=true;busy=true;for(const input of Object.values(fields))input.disabled=true;dateChoice.disabled=true;save.disabled=true;info.textContent='Preparing email capture…';refreshControls();
         try {
-          const data=await request(kind,state.frozen);if(!sameForm())return;
-          info.textContent=data.saved?.message||'Saved.';save.textContent='Saved';
+          const prepared=await prepareChat();if(!prepared){if(sameForm()){state.frozen=null;for(const input of Object.values(fields))input.disabled=false;dateChoice.disabled=false;save.disabled=false;info.textContent='Review the captured details, then continue when ready.';}return;}
+          state.frozen.capture_id=prepared.capture.id;
+          if(kind==='agent'||kind==='research'){
+            const prompt=kind==='research'?'/research '+reviewed.query:reviewed.prompt;
+            if(chatBridge()?.stageGmailCapturePrompt(prompt,captured.conversation_id,prepared.card,kind)!==true){
+              info.textContent='Finish the current Chat turn or save your typed draft, then try again.';
+              state.frozen=null;for(const input of Object.values(fields))input.disabled=false;save.disabled=false;return;
+            }
+            if(kind==='research'){
+              try{
+                const logged=await request('handoff',{request_id:state.handoffId,capture_id:prepared.capture.id,route:'research',query:reviewed.query,status:'prepared'});
+                if(!here())return;refreshCard(logged);
+              }catch(error){if(sameForm()){info.textContent='The research request is prepared in Chat, but its capture activity could not be saved. Retry keeps the same request.';save.textContent='Retry activity save';save.disabled=false;}return;}
+            }
+            returnToChat(prompt);return;
+          }
+          if(kind==='amazon'){
+            if(!state.searchOpened){
+              if(!ownBlank(state.searchWindow))throw Error('The Amazon search tab changed or closed. Try again to open it.');
+              const url=new URL('https://www.amazon.com/s');url.searchParams.set('k',reviewed.query);
+              state.searchWindow.location.replace(url.href);state.searchOpened=true;pendingSearchWindows.delete(state.searchWindow);
+            }
+            const logged=await request('handoff',{request_id:state.handoffId,capture_id:prepared.capture.id,route:'amazon',query:reviewed.query,status:'opened'});
+            if(!sameForm())return;refreshCard(logged);info.textContent='Amazon search opened. The search is recorded with this email capture in Chat.';save.textContent='Opened';return;
+          }
+          info.textContent='Saving…';nativeRequestStarted=true;const data=await request(kind,state.frozen);if(!sameForm())return;
+          info.textContent=data.saved?.message||'Saved.';save.textContent='Saved';refreshCard(data.saved);
           if(data.saved?.action){const updated=[data.saved.action,...currentActions.filter(x=>x.id!==data.saved.action.id)];renderCompleted(updated);if(analysis)analysis.actions=updated;}
-        }catch(error){if(sameForm()){
-          info.textContent=error.message+(error.status===422?'':' Retry keeps the same details.');
-          if(error.status===422){state.frozen=null;for(const input of Object.values(fields))input.disabled=false;dateChoice.disabled=false;}
-          save.textContent=error.status===422?'Save corrected details':'Retry save';save.disabled=false;
-        }}finally{state.saving=false;if(matches(state.snapshot)){busy=false;refreshControls();}}
+        }catch(error){closeBlank();if(sameForm()){
+          if(error.card)refreshCard(error);
+          else if(nativeRequestStarted&&(!error.status||error.status===200||error.status>=500)){
+            // A missing save response cannot establish failure. Let the server
+            // reconcile a completed receipt before marking this attempt unconfirmed.
+            try{const issue=await request('action_issue',{capture_id:state.frozen.capture_id,request_id:state.actionRequest,kind,status:'unconfirmed'},5000);if(sameForm())refreshCard(issue);}catch{}
+            if(!sameForm())return;
+          }
+          info.textContent=state.searchOpened?'Amazon search opened, but its capture activity could not be saved. Retry records the same search without opening another tab.':error.message+(error.status===422?'':' Retry keeps the same details.');
+          if(error.status===422&&!state.searchOpened){state.frozen=null;state.preparation=null;state.actionRequest=uuid();for(const input of Object.values(fields))input.disabled=false;dateChoice.disabled=false;}
+          save.textContent=state.searchOpened?'Retry activity save':error.status===422?'Save corrected details':'Retry save';save.disabled=false;
+        }}finally{closeBlank();state.saving=false;if(matches(state.snapshot)){busy=false;refreshControls();}}
       });
     }
     let size=null;
@@ -781,7 +865,7 @@
     }):null;
     resize?.observe(content);
     function destroy() {
-      if(disposed)return;disposed=true;life.abort();clearTimeout(poll);for(const track of stream?.getTracks()||[])track.stop();stream=null;
+      if(disposed)return;disposed=true;life.abort();clearTimeout(poll);for(const popup of pendingSearchWindows)closeSearchBlank(popup);pendingSearchWindows.clear();for(const track of stream?.getTracks()||[])track.stop();stream=null;
       resize?.disconnect();cancelDrag();surfaceStyle.remove();body.classList.remove('vp3-email-capture-surface');body.removeAttribute('data-vp3-capturing');content.removeAttribute('data-vp3-capturing-photo');
       image.removeAttribute('src');selected.value='';output.replaceChildren();completed.replaceChildren();history.replaceChildren();formHost.replaceChildren();
       for(const el of [actions,annotations,recent,status,highlights,box,menu,dialog])el.remove();selection=photo='';anchor=null;savedHighlights.clear();analysis=analysisRequest=null;currentActions=[];historyCursor=null;views.delete(entry);
