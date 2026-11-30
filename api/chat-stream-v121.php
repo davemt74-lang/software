@@ -50,6 +50,12 @@ $imageReferenceId=vp3_chat_image_reference_input_v1($input);
 $initiativeReply=vp3_agent_chat_initiative_reply_v2160($input);
 if($initiativeReply!==null&&$conversationId<1)throw new RuntimeException('A saved owner Chat is required for this reply.',422);
 $input['input_mode']='voice';$participantActor=vp3_participant_chat_actor_v1($pdo,$user,$input);if($initiativeReply!==null&&($participantActor!==null||vp3_participant_scope_v1()!==null))throw new RuntimeException('Use the private owner Chat for this reply.',403);
+if(vp3_admin_report_route_v1($pdo,$user,$principal,$input)){
+    $done=vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,allowConnectedSites:true);
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    chat_v121_emit(['type'=>'start','conversation_id'=>$done['conversation_id'],'user_message_id'=>$done['user_message_id'],'assistant_message_id'=>$done['assistant_message_id'],'agent_id'=>$agentScopeId]);
+    chat_v121_emit(['type'=>'delta','delta'=>$done['answer']]);chat_v121_emit(['type'=>'done','data'=>$done]);exit;
+}
 $performanceReplay=vp3_music_performance_runtime_replay_v1($pdo,$user,$principal,$input);
 if($performanceReplay!==null||($initiativeReply===null&&empty($input['ephemeral_protocol'])&&vp3_music_performance_request_v1($query))){
     $done=$performanceReplay??vp3_agent_chat_send_v2160($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,null,true);
@@ -508,6 +514,7 @@ unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_refer
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
 $historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();
+$history=vp3_admin_report_history_v1($pdo,$user,$agentScopeId,$conversationId,$history,true);
 $history=vp3_coordination_chat_history_v1($pdo,$user,$agentScopeId,$conversationId,$history);
 $history=vp3_music_performance_chat_history_v1($pdo,$user,$agentScopeId,$conversationId,$history);
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);
@@ -671,7 +678,9 @@ if($brainAllowed){agent_background_v125_enqueue('conversation-summary',['user_id
     foreach($buffered as $event)chat_v121_emit($event);
 }
 chat_v121_emit(['type'=>'done','data'=>$done]);
-}catch(Throwable $e){if($assistantMessageId>0&&$pdo instanceof PDO){try{$pdo->prepare("DELETE FROM chat_messages WHERE id=? AND conversation_id=? AND message='' ")->execute([$assistantMessageId,$conversationId]);}catch(Throwable $cleanup){}}$publicError=ai_v100_safe_exception($e,'The voice conversation request could not be completed.');if($idempotencyClaimed&&$idempotencyScope!==''&&$idempotencyKey!==''){
+}catch(Throwable $e){
+    if($e instanceof Vp3AdminReportExceptionV1){http_response_code((int)$e->getCode());chat_v121_emit(['type'=>'error','status'=>(int)$e->getCode(),'code'=>'admin_report_unavailable','error'=>$e->getMessage()]);exit;}
+if($assistantMessageId>0&&$pdo instanceof PDO){try{$pdo->prepare("DELETE FROM chat_messages WHERE id=? AND conversation_id=? AND message='' ")->execute([$assistantMessageId,$conversationId]);}catch(Throwable $cleanup){}}$publicError=ai_v100_safe_exception($e,'The voice conversation request could not be completed.');if($idempotencyClaimed&&$idempotencyScope!==''&&$idempotencyKey!==''){
     $failedVoice=['ok'=>false,'error'=>$publicError,'conversation_id'=>$conversationId,'assistant_message_id'=>$assistantMessageId,'trace_id'=>agent_runtime_v125_trace_id()];
     if(isset($imageReferenceRequest))$failedVoice['image_reference_request_v1']=$imageReferenceRequest;
     if(!empty($emailReviewRequest))$failedVoice['gmail_query_hash']=hash('sha256',$query);

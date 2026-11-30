@@ -89,5 +89,19 @@
   });
   window.addEventListener('resize',layout);document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden)hide();});
   window.addEventListener('pagehide',()=>{disposed=true;clearTimeout(handshakeTimer);observer.disconnect();});
-  window.VP3AdminAgentV1={open,close:hide};
+  async function explain(options={}){
+    if(!current()||pendingText)return false;
+    const periods={today:'today',week:'this calendar week','7d':'the last 7 calendar days','30d':'the last 30 calendar days',all:'all recorded time'};
+    const period=periods[options.period],zone=options.timezone,rank=options.rank;
+    if(!period||typeof zone!=='string'||zone.length>80||!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+){0,2}$/.test(zone)||!['tokens','cost'].includes(rank))return false;
+    // Explicitly requested report text is separate from the user's unsent footer draft.
+    pendingText=`Explain this Admin dashboard for ${period} in ${zone}, with AI accounts ranked by ${rank==='tokens'?'model tokens':'estimated cost'}.`;
+    if(options.asof&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(options.asof))pendingText+=' As of '+options.asof+'.';
+    sentPending=false;
+    if(await open()){flush();return true;}return false;
+  }
+  for(const button of document.querySelectorAll('[data-admin-explain]')){
+    button.hidden=false;button.addEventListener('click',async()=>{button.disabled=true;button.setAttribute('aria-busy','true');try{await explain(button.dataset);}finally{button.disabled=false;button.removeAttribute('aria-busy');}});
+  }
+  window.VP3AdminAgentV1={open,close:hide,explain};
 })();

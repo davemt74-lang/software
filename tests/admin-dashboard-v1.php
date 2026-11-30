@@ -59,11 +59,11 @@ try{
     dashboard_check($g['operations']['worker']['state']==='fresh','Worker status uses a read-only observation');
     dashboard_check($g['music']['report']['summary']['qualified_plays']===1&&$g['music']['report']['summary']['listening_ms']===20000,'Music reads retained canonical audience totals');
     dashboard_check($g['music']['report']['channels']['provider']===null,'Missing music channel is unavailable, not zero');
-    foreach(['7d','30d','all'] as $period){$all=vp3_dashboard_report_v1($pdo,$owner,['period'=>$period,'timezone'=>'America/Phoenix'],$ctx);dashboard_check($all['groups']['users']['state']==='ready','Supported report period '.$period);}
+    foreach(['week','7d','30d','all'] as $period){$all=vp3_dashboard_report_v1($pdo,$owner,['period'=>$period,'timezone'=>'America/Phoenix'],$ctx);dashboard_check($all['groups']['users']['state']==='ready','Supported report period '.$period);}
     dashboard_check($all['groups']['ai']['activity']['previous']===null&&!$all['groups']['ai']['leaders'][0]['token_spike'],'All time has no invented comparison or spike');
     $dst=vp3_dashboard_options_v1(['period'=>'today','timezone'=>'America/New_York'],new DateTimeImmutable('2026-11-01 20:00:00 UTC'));
     dashboard_check($dst['start']==='2026-11-01 04:00:00'&&$dst['previous_end']==='2026-10-31 19:00:00','DST comparisons retain the same local time of day');
-    foreach([['period'=>'week'],['timezone'=>'Mars'],['rank'=>[]],['period'=>[]]] as $bad)dashboard_reject(fn()=>vp3_dashboard_options_v1($bad),422,'Unsupported filters reject safely');
+    foreach([['period'=>'quarter'],['timezone'=>'Mars'],['rank'=>[]],['period'=>[]]] as $bad)dashboard_reject(fn()=>vp3_dashboard_options_v1($bad),422,'Unsupported filters reject safely');
     foreach(array_keys(vp3_dashboard_record_catalog_v1()) as $kind){$detail=vp3_dashboard_records_v1($pdo,$owner,$input+['kind'=>$kind],$ctx);dashboard_check(count($detail['rows'])<=25&&!str_contains(json_encode($detail),'PRIVATE-'),'Safe record projection '.$kind);}
     $details=vp3_dashboard_records_v1($pdo,$owner,$input+['kind'=>'payments'],$ctx);
     dashboard_check($details['total']===3&&array_sum(array_column($details['rows'],'amount_cents'))===13000,'Payment drilldown reconciles with all currency totals');

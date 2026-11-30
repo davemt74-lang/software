@@ -283,6 +283,7 @@ jobs:
           php tests/phone-push-delivery-v1.php
           php tests/admin-agent-v1.php
           php tests/admin-dashboard-v1.php
+          php tests/admin-agent-report-v1.php
           php tests/phone-push-events-v1.php
           php tests/phone-push-vapid-cache-v1.php
           php tests/phone-push-transport-v1.php
@@ -393,6 +394,7 @@ jobs:
           php tests/phone-push-delivery-v1.php
           php tests/admin-agent-v1.php
           php tests/admin-dashboard-v1.php
+          php tests/admin-agent-report-v1.php
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 
@@ -425,6 +427,7 @@ jobs:
           node tests/admin-standard-header-browser-v1.mjs
           node tests/admin-agent-browser-v1.mjs
           node tests/admin-dashboard-browser-v1.mjs
+          node tests/admin-agent-report-http-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs
           node tests/canvas-phone-chat-browser-v1.mjs
       - uses: actions/upload-artifact@v4

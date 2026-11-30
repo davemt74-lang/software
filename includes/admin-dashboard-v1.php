@@ -12,12 +12,19 @@ const VP3_ADMIN_DASHBOARD_V1='vp3_admin_dashboard_v1';
 function vp3_dashboard_options_v1(array $input,?DateTimeImmutable $clock=null):array
 {
     $period=$input['period']??'30d';$zone=$input['timezone']??'UTC';$rank=$input['rank']??'cost';
-    if(!is_string($period)||!in_array($period,['today','7d','30d','all'],true)
+    if(!is_string($period)||!in_array($period,['today','week','7d','30d','all'],true)
         ||!is_string($zone)||!in_array($zone,DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC),true)
         ||!is_string($rank)||!in_array($rank,['cost','tokens'],true))throw new InvalidArgumentException('Choose a supported reporting period, timezone and usage ranking.',422);
-    $clock=($clock??new DateTimeImmutable('now',new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($zone));
-    $days=match($period){'today'=>1,'7d'=>7,'30d'=>30,default=>null};
+    $clock=($clock??new DateTimeImmutable('now',new DateTimeZone('UTC')));
+    if(array_key_exists('as_of',$input)){
+        $stamp=$input['as_of'];$anchor=is_string($stamp)?DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z',$stamp,new DateTimeZone('UTC')):false;
+        if(!$anchor||$anchor->format('Y-m-d\TH:i:s\Z')!==$stamp||$anchor>$clock)throw new InvalidArgumentException('Choose a valid reporting timestamp that is not in the future.',422);
+        $clock=$anchor;
+    }
+    $clock=$clock->setTimezone(new DateTimeZone($zone));
+    $days=match($period){'today'=>1,'week','7d'=>7,'30d'=>30,default=>null};
     $start=$days===null?null:$clock->setTime(0,0)->modify('-'.($days-1).' days');
+    if($period==='week')$start=$clock->modify('monday this week')->setTime(0,0);
     $utc=static fn(?DateTimeImmutable $date):?string=>$date?->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     return ['period'=>$period,'timezone'=>$zone,'rank'=>$rank,'as_of'=>$utc($clock),
         'start'=>$utc($start),'end'=>$utc($clock),'previous_start'=>$days===null?null:$utc($start->modify('-'.$days.' days')),
@@ -96,7 +103,7 @@ function vp3_dashboard_users_v1(PDO $pdo,array $o):array
     $logins=vp3_dashboard_row_v1($pdo,'SELECT COUNT(*) signed_in FROM users WHERE is_active=1 AND '.$where,$args);
     $recent=vp3_dashboard_rows_v1($pdo,'SELECT id,display_name,is_active,created_at,last_login_at FROM users WHERE created_at<? ORDER BY created_at DESC,id DESC LIMIT 6',[$o['end']]);
     $trend=[];$local=(new DateTimeImmutable($o['end'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($o['timezone']));
-    $days=$o['period']==='7d'?7:($o['period']==='today'?1:30);
+    $days=$o['period']==='week'?(int)$local->format('N'):($o['period']==='7d'?7:($o['period']==='today'?1:30));
     $expressions=[];$values=[];
     for($i=$days-1;$i>=0;$i--){$day=$local->setTime(0,0)->modify('-'.$i.' days');$next=$day->modify('+1 day');
         $start=$day->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');$end=min($o['end'],$next->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'));

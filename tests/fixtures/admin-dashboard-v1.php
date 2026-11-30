@@ -15,7 +15,9 @@ function column_exists(string $table,string $column):bool{return schema_metadata
 function url(string $p=''):string{return $p;}
 function e(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function setting(string $key,mixed $default=''):mixed{return $default;}
-function vp3_participant_scope_v1():?array{return $GLOBALS['dashboardParticipant']??null;}
+if(!defined('VP3_DASHBOARD_REAL_PARTICIPANT_FIXTURE')){
+    function vp3_participant_scope_v1():?array{return $GLOBALS['dashboardParticipant']??null;}
+}
 
 function dashboard_fixture_connect(string $dsn='sqlite::memory:'):PDO
 {

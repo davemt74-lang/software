@@ -15,7 +15,7 @@ The main Admin dashboard combines business inventory, dated activity, estimated 
 | Operations | Current failed/queued jobs, expired executing leases, worker observation and phone notification receipts | Reading does not execute/retry a job or send a push. Phone provider acceptance, authenticated device display reports and opens are separate observations for events queued in the selected period. Missing worker observation is unknown. |
 | Music | Retained audience starts, qualified listens, accepted listening time, completed plays, source channels and five leading artist workspaces | Canonical ML3A retained all-time audience totals, independent of the activity period. Missing source channels remain unavailable. Known previews, private/test traffic and removed/untracked history are not manufactured into audience totals. |
 
-Today, seven days and thirty days start at local midnight in the selected IANA timezone. UTC query bounds are inclusive at the start and exclusive at the snapshot instant. Comparisons shift the same local calendar period, including a partial last day. All-time has no invented prior period. Inventory, statuses and balances are current; the dashboard does not claim point-in-time historical inventory.
+Today, this calendar week, seven days and thirty days start at local midnight in the selected IANA timezone. This week starts on Monday and compares the same elapsed portion of the previous week. UTC query bounds are inclusive at the start and exclusive at the snapshot instant. Comparisons shift the same local calendar period, including a partial last day. All-time has no invented prior period. Inventory, statuses and balances are current; the dashboard does not claim point-in-time historical inventory. Source record links carry a validated `as_of` cutoff so reopening them later does not shift the activity period.
 
 Among the displayed top ten AI accounts, a usage-rise observation requires at least 10,000 reported model tokens and at least twice a nonzero comparable prior period. It links to account records for the same dates. This is a review signal, not an abuse determination, budget enforcement or an all-account anomaly detector. Zero prior usage is displayed without an infinite growth percentage.
 
@@ -33,9 +33,40 @@ Each section uses ten acceptance criteria: current authority, source definitions
 
 | Section | Local evidence | Hosted acceptance remaining |
 | --- | --- | --- |
-| Dashboard data and source records | `tests/admin-dashboard-v1.php`: 80 assertions on SQLite with query-only reads; the same suite is registered for native MySQL | Verify coverage and query latency with the production dataset |
+| Dashboard data and source records | `tests/admin-dashboard-v1.php`: 81 assertions on SQLite with query-only reads; the same suite is registered for native MySQL | Verify coverage and query latency with the production dataset |
 | Dashboard pages | `tests/admin-dashboard-browser-v1.mjs`: actual controllers/templates, desktop/390/320 px layouts, pagination, origins, filter navigation, private-field canaries, delegated access and retained Agent draft | Check deployed default timezone and real account balances |
 | Separate Admin Agent | `tests/admin-agent-v1.php` and `tests/admin-agent-browser-v1.mjs`: per-owner identity/history, personal-default isolation, first use, ready handshake, recent/new chat and role revocation | Confirm a real hosted model response under the Admin identity |
 | Phone notification activation | `tests/phone-push-delivery-v1.php`: contact normalization, permissions, schema/keys and failed-form behavior; existing push/browser regressions | Save production configuration and confirm an actual paired iPhone/PWA receives and opens a notification |
 
 CI runs are required on the final PR revision. A passing synthetic device receipt is not a claim of actual background delivery to a phone. No deployment or real provider call is performed by these tests.
+
+## Admin Agent report connection
+
+The separate Admin Agent now has a governed `admin.dashboard.read` executor. Explicit reporting questions and the dashboard's **Explain this dashboard** button use the same reporting functions as the page. They return server-formatted facts, comparisons, coverage notes and source links without sending platform metrics to a model for arithmetic or consuming provider tokens.
+
+Supported summaries cover the overview, growth, sales, campaigns, rewards, AI usage, subscriptions, operations, retained music performance and attention items. Questions can select today, this Monday-to-date calendar week, the last 7 or 30 calendar days, all retained time and an IANA timezone. AI accounts can rank by model tokens or known estimated cost; estimates, actual VP3 debits, missing prices, unknown usage, shared current balances and funding are labelled separately. Exact record selectors, unsupported periods and unavailable metrics ask for clarification. The report does not infer a cause from a change in totals.
+
+The button sends a normal reporting question into canonical Admin Chat with the displayed period, timezone, ranking and activity cutoff. It preserves an existing unsent footer draft, waits for Chat's ready acknowledgement and retains the draft if opening or composing fails. It appears only when the Admin Agent controls load. Dashboard views alone do not create an Agent, conversation or report.
+
+Typed, fallback and streaming Chat share the same executor. Each read verifies the active account, current Chat/account/Admin permissions, the exact reserved Agent identity and the conversation. Internal platform, AI and music permissions are rechecked before release and whenever a historical report is reopened. Another administrator, personal Agent, Profile Agent, participant or ambient protocol cannot inherit the report scope. Capability discovery also checks current authority and does not load the platform readers for ordinary member Chat.
+
+An explicit report persists only its canonical private Chat turn. The source tables are read-only. Saved assistant prose is a neutral receipt; its bounded evidence is stored in that exact assistant row, bound to owner, Agent, conversation and original question. Browser history gets a permission-checked projection with the raw snapshot removed. Fine-grained revocation withholds the affected sections; complete access revocation hides the report. General model history gets only a neutral receipt, and report turns skip personal Brain/Knowledge archival. Saved snapshots state their original reporting time. A new report explicitly refreshes; retry keys reuse the original reply, including a first turn whose start frame already assigned a new conversation ID. Current source-record views can show later status/deletion changes and do not reconstruct past inventory.
+
+### Report feature acceptance score
+
+The following ten implementation criteria are independently exercised. They describe build acceptance, not a claim that a hosted model or real phone has been tested. Final-head CI and the combined release's hosted checks remain separate release gates.
+
+| Criterion | Acceptance evidence | Points |
+| --- | --- | --- |
+| Verified figures | Reconciles with canonical currency, reward, AI debit, music and notification sources; no model arithmetic | 1/1 |
+| Current authority | Active account and section grants checked before read, response and saved-history projection | 1/1 |
+| Exact Admin scope | Personal/Profile/participant/foreign-owner and mismatched conversation requests cannot acquire platform scope | 1/1 |
+| Matching periods | Local midnight, Monday-to-date, comparable partial periods, frozen activity cutoff and unsupported-date clarification | 1/1 |
+| Source evidence | Server-derived links preserve period, timezone, account and cutoff; fabricated snapshots must match the persisted row | 1/1 |
+| Honest limits | Missing costs/usage/sources, current balances, recorded payment modes and MRR coverage remain explicit; no invented cause | 1/1 |
+| Private history | Raw evidence removed from browser payloads, revoked sections withheld, neutral model history and no personal archival | 1/1 |
+| Responsive controls | Explain at 1280/390/320 px; draft retention, one frame, readiness and blocked-draft handling | 1/1 |
+| Safe failures and retries | No source-table writes, no provider calls/debits, bound idempotency and sanitized typed/streaming errors | 1/1 |
+| Automated integration | `tests/admin-agent-report-v1.php` exercises actual canonical execution; `tests/admin-agent-report-http-v1.mjs` exercises actual HTTP endpoints and controls; existing regression gates retained | 1/1 |
+
+**Implementation acceptance: 10/10 on the listed build checks**, supported by 90 service checks and 40 checks through actual HTTP endpoints and responsive controls. The PHP report suite runs in the existing PHP 8.1/8.3 and native MySQL jobs; the HTTP/browser suite runs in the existing browser job. No additional workflow or server migration is required.

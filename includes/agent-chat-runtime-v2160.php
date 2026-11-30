@@ -24,6 +24,7 @@ require_once __DIR__.'/music-history-chat-v1.php';
 require_once __DIR__.'/music-preferences-chat-v1.php';
 require_once __DIR__.'/music-session-chat-v1.php';
 require_once __DIR__.'/music-performance-runtime-v1.php';
+require_once __DIR__.'/admin-agent-report-v1.php';
 require_once __DIR__.'/agent-artist-research-v1.php';
 require_once __DIR__.'/connected-gelato-v1.php';
 require_once __DIR__.'/knowledge-retrieval-v162.php';
@@ -638,6 +639,7 @@ function vp3_agent_chat_transcript_model_history_v2160(PDO $pdo,array $user,arra
 
 function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,int $conversationId,array $rows,array $input=[]): array
 {
+    $rows=vp3_admin_report_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_phone_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows,$input);
     $ownerId=(int)$user['id'];
     $rows=agent_connection_youtube_history_v1($pdo,$ownerId,$agentId,$conversationId,$rows);
@@ -770,6 +772,10 @@ function vp3_agent_chat_auto_voice_image_send_v2160(PDO $pdo,array $user,?array 
 
 function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,array $principal,array $input,bool $brainAllowed,?callable $currentAuthority=null,bool $allowConnectedSites=false): array
 {
+    if(vp3_admin_report_route_v1($pdo,$user,$principal,$input)){
+        if(!$allowConnectedSites)throw new RuntimeException('Open the private Admin Agent to read platform reports.',403);
+        return vp3_admin_report_send_v1($pdo,$user,$principal,$input,$currentAuthority);
+    }
     if($allowConnectedSites){
         $performanceReplay=vp3_music_performance_runtime_replay_v1($pdo,$user,$principal,$input,$currentAuthority);
         if($performanceReplay!==null)return $performanceReplay;
@@ -1137,6 +1143,7 @@ $emailRequest=$connectedSitePlan===null&&$allowConnectedSites&&!$ephemeralProtoc
     &&($emailOffer!==null||agent_connection_email_chat_plan_v1($query,$inputMode==='voice')!==null);
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
 $historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();$userMessageId=0;
+$history=vp3_admin_report_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
 $history=vp3_coordination_chat_history_v1($pdo,$user,$activeAgentId,$conversationId,$history);
 $history=vp3_music_performance_chat_history_v1($pdo,$user,$activeAgentId,$conversationId,$history);
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);

@@ -7,10 +7,12 @@ $pdo=db();$dashboard=null;$dashboardError='';
 try{
     if(!$pdo)throw new RuntimeException('Database unavailable.',503);
     $timezone='UTC';
-    if(function_exists('user_calendar_default_timezone_v1300'))$timezone=user_calendar_default_timezone_v1300($pdo,current_user());
+    if(!array_key_exists('timezone',$_GET)&&function_exists('user_calendar_default_timezone_v1300')){
+        try{$timezone=user_calendar_default_timezone_v1300($pdo,current_user());}catch(Throwable){}
+    }
     $dashboard=vp3_dashboard_report_v1($pdo,current_user(),[
         'period'=>$_GET['period']??'30d','timezone'=>$_GET['timezone']??$timezone,'rank'=>$_GET['rank']??'cost',
-    ]);
+    ]+(array_key_exists('as_of',$_GET)?['as_of'=>$_GET['as_of']]:[]));
 }catch(Throwable $error){
     $status=in_array((int)$error->getCode(),[403,409,422,503],true)?(int)$error->getCode():503;http_response_code($status);
     $dashboardError=$error instanceof InvalidArgumentException||$status===403?$error->getMessage():'Dashboard data is temporarily unavailable. Refresh to try again.';

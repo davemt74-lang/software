@@ -5,6 +5,7 @@ function vp3_dashboard_link_v1(array $options,string $kind,array $extra=[]):stri
 {
     return url('/admin/platform-records.php?'.http_build_query(array_replace([
         'kind'=>$kind,'period'=>$options['period'],'timezone'=>$options['timezone'],
+        'as_of'=>str_replace(' ','T',$options['as_of']).'Z',
     ],$extra),'','&',PHP_QUERY_RFC3986));
 }
 
@@ -13,6 +14,9 @@ function vp3_dashboard_money_v1(int $minor,string $currency):string
 
 function vp3_dashboard_cost_v1(int $micros):string
 {return $micros>0&&$micros<100?'< USD 0.0001':'USD '.number_format($micros/1000000,4);}
+
+function vp3_dashboard_funding_label_v1(string $key):string
+{return match($key){'user_provider'=>'User-supplied provider keys','homeserver_local'=>'User HomeServers',default=>vp3_specialist_usage_funding_v1()[$key]??'Unknown funding'};}
 
 function vp3_dashboard_delta_v1(?int $current,?int $previous):string
 {
