@@ -353,6 +353,8 @@
     chatRevision++;
     conversationHistoryRead?.abort();
     conversationHistoryRead = null;
+    for(const read of historySourceReads)read.abort();historySourceReads.clear();
+    earlierHistoryRead?.abort();earlierHistoryRead=null;historyPaging=null;historyPager?.remove();historyPager=null;historyNewerPager?.remove();historyNewerPager=null;historyFocusUnread=false;
     conversationMessageSync?.controller.abort();
     cancelYoutubeLocalTurn();
     cancelEmailInstructionTurnV1();
@@ -447,6 +449,8 @@
   let conversationMessageSync = null;
   let historyListRequest = null;
   let conversationHistoryRead = null;
+  const historySourceReads=new Set();
+  let earlierHistoryRead=null,historyPaging=null,historyPager=null,historyNewerPager=null,historyFocusUnread=false;
   let canvasMessageStatus = null;
   let canvasActivityStatus = null;
   let canvasFallback = null;
@@ -1063,6 +1067,7 @@
       body: JSON.stringify({...payload, csrf_token: cfg.csrf})
     });
     signal?.throwIfAborted();
+    if(payload.action==='load'&&!payload.before_message_id&&!payload.after_message_id&&signal===conversationHistoryRead?.signal)window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'response',conversationId:Number(payload.conversation_id),status:response.status});
 
     const data = await response.json().catch(() => ({
       ok:false,
@@ -2758,7 +2763,7 @@
         view.setAttribute('aria-label','Saved Agent reply');
         view._parkedReply=record;view._canRetry=canRetry;
         const heading=document.createElement('strong'),text=document.createElement('p'),actions=document.createElement('div');
-        heading.textContent=canRetry?'Reply saved for retry':'Reply saved. Retry is unavailable.';
+        heading.textContent=canRetry?'Reply saved for retry':!samePost&&!record.stale?'Reply saved. Open the original post to retry.':'Reply saved. Retry is unavailable.';
         text.textContent=record.text;
         actions.className='chat-agent-actions';
         const current=()=>view.isConnected&&privateParkedReplies(conversationId).includes(record);
@@ -2778,6 +2783,7 @@
           selectInitiativeRetryV1(post,record.reply);
           input.focus();
         });
+        if(!samePost&&!record.stale)action('Open original post',button=>void openParkedHistorySource(record,button));
         action('Copy reply',button=>{
           if(!navigator.clipboard?.writeText){recoveryStatus('Select the saved reply text to copy it.');return;}
           navigator.clipboard.writeText(record.text).then(()=>{if(current())button.textContent='Copied';})
@@ -4679,98 +4685,7 @@
     }
   }
 
-  async function loadConversation(id, sourceMessageId = 0, {initialRestore = false, preserveDraft = false} = {}) {
-    const historyAtRequest = historyAuthority, ownerAtRequest = Number(cfg.userId), agentAtRequest = Number(cfg.agentId || 0);
-    const historyIsCurrent = () => historyAtRequest === historyAuthority && historyParticipant <= 0
-      && Number(window.STONEFELLOW_CHAT?.userId) === ownerAtRequest
-      && Number(window.STONEFELLOW_CHAT?.agentId || 0) === agentAtRequest
-      && !window.VP3ParticipantContinuity?.selectedContext?.();
-
-    if (!sourceMessageId) {
-      const sourceParams = new URLSearchParams(location.search);
-      const sourceQuery = sourceParams.get('message_id');
-      if (Number(sourceParams.get('conversation_id')) === Number(id) && /^[1-9][0-9]{0,15}$/.test(sourceQuery || '')) {
-        const sourceCandidate = Number(sourceQuery);
-        if (Number.isSafeInteger(sourceCandidate)) sourceMessageId = sourceCandidate;
-      }
-    }
-    let draftSourceMessageId = 0;
-    if (!sourceMessageId && historyIsCurrent() && initiativeIdentityMatchesV1()) {
-      const draft = recoveryDrafts()[Number(id)];
-      if (draft?.initiative_binding === initiativePage.binding && validInitiativeReplyV1(draft.initiative_reply)) {
-        draftSourceMessageId = draft.initiative_reply.message_id;
-      }
-    }
-    leaveChat({initialRestore}); const revision = chatRevision;
-    const loadStarted=performance.now();
-    window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id)});
-    restoringConversation++;
-    const controller = new AbortController();
-    conversationHistoryRead = controller;
-    let restoreTimer = 0, slowRestoreTimer = 0;
-    try {
-    slowRestoreTimer = window.setTimeout(() => {
-      if (revision === chatRevision && historyIsCurrent()) {
-        recoveryStatus('Still opening this conversation. Your draft is kept.');
-        window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id),durationMs:Math.round(performance.now()-loadStarted)});
-      }
-    }, 10000);
-    const deadline = new Promise((_, reject) => {
-      restoreTimer = window.setTimeout(() => {
-        reject(new Error('Conversation loading timed out. Your draft is kept.'));
-        controller.abort();
-      }, 30000);
-    });
-    const load = messageId => readChat({
-      action:'load',
-      conversation_id:Number(id),
-      ...(messageId ? {source_message_id:messageId} : {})
-    }, controller.signal);
-    const loading = load(sourceMessageId || draftSourceMessageId).catch(error => {
-      if (draftSourceMessageId && error.message === 'This saved source is unavailable.'
-          && revision === chatRevision && historyIsCurrent() && !controller.signal.aborted) {
-        return load(0);
-      }
-      throw error;
-    });
-    const withParkedSources=loading.then(async data=>{
-      if(revision!==chatRevision||!historyIsCurrent())return data;
-      if(!Array.isArray(data.messages))throw Object.assign(new Error('Invalid conversation response.'),{code:'invalid_history_response'});
-      const loadedIds=new Set(data.messages.map(message=>Number(message.id)));
-      const missing=privateParkedReplies(Number(id)).map(record=>record.reply.message_id)
-        .filter(messageId=>!loadedIds.has(messageId)).slice(0,40);
-      if(!missing.length)return data;
-      try {
-        const saved=await api({action:'messages_after',conversation_id:Number(id),after_id:Number.MAX_SAFE_INTEGER,
-          pending_message_ids:missing,agent_context:{user_agent_id:agentAtRequest||0}},controller.signal);
-        const sources=Array.isArray(saved.messages)?saved.messages.filter(row=>row.role==='assistant'&&missing.includes(Number(row.id))):[];
-        return {...data,messages:[...sources,...data.messages]};
-      } catch (_) { return data; }
-    });
-    const data = await Promise.race([withParkedSources, deadline]);
-
-    if(revision!==chatRevision || !historyIsCurrent())return false;
-    recoveryStatus(); showChatTurnNotice();
-    const disconnectedDraft=preserveDraft||initialRestore?input.value:'';
-    if(disconnectedDraft.trim())keepDraft(disconnectedDraft,0,null);
-    conversationId = Number(id); contextReady=true; rememberConversation(); restoreDraft();
-    if(disconnectedDraft.trim()){
-      if(!input.value){input.value=disconnectedDraft;composerDraftOrigin=null;autoSize();keepDraft(input.value,conversationId,null);}
-      else if(input.value!==disconnectedDraft)recoveryStatus('Your saved draft is in this Chat. The draft typed while disconnected is kept in New Chat.');
-    }
-    lastLoadedMessageId = 0;
-    document.dispatchEvent(new CustomEvent('stonefellow:task-start',{detail:{title:'Agent Chat · active conversation',key:`chat:${conversationId}`}}));
-    thread.querySelectorAll('.message').forEach(el => el.remove());
-    if (welcome) welcome.hidden = true;
-
-    setChatCanvasView(
-      'chat',
-      {
-        newChat:false
-      }
-    );
-
-    data.messages.forEach(message => {
+  function renderSavedHistoryMessage(message) {
       let context = {sources:[],media:[],stem_media:[],actions:[],cards:[],playlist_title:''};
 
       if (message.context_json) {
@@ -4796,7 +4711,8 @@
         context.system_app_action_card || null,
         context.knowledge_actions_r9 || null,
         context.canvas_media || null,
-        context.youtube_results || null
+        context.youtube_results || null,
+        false
       );
       if(message.role==='assistant'){
         bindResearchCanvasV1(renderedMessage,context.research_canvas_v1,context.media_research_v1);
@@ -4825,7 +4741,199 @@
       if(message.role==='assistant')bindMeetingActionV1(renderedMessage,context.meeting_action);
       if(message.role==='assistant')bindProductLaunchV1(renderedMessage,context.product_launch);
       lastLoadedMessageId=Math.max(lastLoadedMessageId,Number(message.id||0));
+    return renderedMessage;
+  }
+
+  function insertHistoryMessage(element,id) {
+    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>node!==element&&Number(node.dataset.chatMessageId)>Number(id));
+    const pending=thread.querySelector('.message:not([data-chat-message-id])');
+    thread.insertBefore(element,next||pending||thread.querySelector('.chat-listening-continuation'));
+  }
+  async function openParkedHistorySource(record,button) {
+    if(busy||restoringConversation||!contextReady)return;
+    const cid=conversationId,revision=chatRevision,authority=historyAuthority,controller=new AbortController();historySourceReads.add(controller);
+    const current=()=>revision===chatRevision&&cid===conversationId&&authority===historyAuthority&&initiativeIdentityMatchesV1()&&privateParkedReplies(cid).includes(record);
+    button.disabled=true;button.textContent='Opening original post…';const timeout=setTimeout(()=>controller.abort(),30000);
+    try{
+      const data=await readChat({action:'load',conversation_id:cid,source_message_id:record.reply.message_id},controller.signal);
+      if(!current())return;
+      const row=data.messages?.find(item=>Number(item.id)===record.reply.message_id&&item.role==='assistant');
+      if(!row)throw new Error('Original post unavailable.');
+      let element=thread.querySelector('[data-chat-message-id="'+record.reply.message_id+'"]');
+      if(!element){element=renderSavedHistoryMessage(row);if(element)insertHistoryMessage(element,row.id);}
+      renderParkedInitiativeRepliesV1();element?.scrollIntoView({block:'center'});
+    }catch(error){if(current())recoveryStatus('The original post could not be opened. Your saved reply is kept.');}
+    finally{clearTimeout(timeout);historySourceReads.delete(controller);if(button.isConnected){button.disabled=false;button.textContent='Open original post';}}
+  }
+
+  function historyPage(data) {
+    const page=data?.history_page;
+    if(!page)return null;
+    if(page.version!==1||page.limit!==15||typeof page.has_more!=='boolean'
+      ||!Number.isSafeInteger(page.before_message_id)||page.before_message_id<0
+      ||page.has_more&&page.before_message_id<1)throw new Error('Invalid conversation page.');
+    return {...page};
+  }
+  function renderHistoryPager() {
+    historyPager?.remove();historyPager=null;
+    renderNewerHistoryPager();
+    if(!historyPaging?.has_more)return;
+    historyPager=document.createElement('button');historyPager.type='button';historyPager.className='chat-history-earlier';
+    historyPager.dataset.chatHistoryEarlier='';historyPager.textContent='LOAD OLDER POSTS';
+    historyPager.addEventListener('click',()=>void loadEarlierHistory());thread.prepend(historyPager);
+  }
+  function renderNewerHistoryPager() {
+    const next=[...thread.querySelectorAll('.message[data-chat-message-id]')].find(node=>Number(node.dataset.chatMessageId)>Number(historyPaging?.after_message_id||0))||thread.querySelector('.message:not([data-chat-message-id])')||thread.querySelector('.chat-listening-continuation');
+    historyNewerPager?.remove();historyNewerPager=null;
+    if(!historyPaging?.has_newer)return;
+    historyNewerPager=document.createElement('button');historyNewerPager.type='button';historyNewerPager.className='chat-history-earlier';
+    historyNewerPager.dataset.chatHistoryNewer='';historyNewerPager.textContent='LOAD MORE';
+    historyNewerPager.addEventListener('click',()=>void loadNewerHistory());
+    thread.insertBefore(historyNewerPager,next?.isConnected?next:null);
+  }
+  async function loadNewerHistory() {
+    if(earlierHistoryRead||!historyPaging?.has_newer||!contextReady)return;
+    const cid=conversationId,revision=chatRevision,cursor=historyPaging.after_message_id,through=historyPaging.latest_message_id;
+    const controller=new AbortController();earlierHistoryRead=controller;const button=historyNewerPager;
+    const current=()=>cid===conversationId&&revision===chatRevision&&contextReady&&initiativeIdentityMatchesV1()&&historyParticipant<=0;
+    button.disabled=true;button.textContent='LOADING NEWER POSTS…';
+    const timeout=setTimeout(()=>controller.abort(),30000);
+    try {
+      const data=await readChat({action:'load',conversation_id:cid,after_message_id:cursor,through_message_id:through},controller.signal);
+      if(!current())return;
+      const page=historyPage(data);if(!page||!Array.isArray(data.messages)||page.has_newer&&page.after_message_id<=cursor)throw new Error('Invalid history page.');
+      const existing=new Set([...thread.querySelectorAll('[data-chat-message-id]')].map(node=>Number(node.dataset.chatMessageId)));
+      for(const message of data.messages){
+        if(!current()||controller.signal.aborted)return;
+        if(existing.has(Number(message.id)))continue;
+        const el=renderSavedHistoryMessage(message);if(el)insertHistoryMessage(el,message.id);existing.add(Number(message.id));
+      }
+      historyPaging={...historyPaging,after_message_id:page.after_message_id,has_newer:page.has_newer};renderHistoryPager();
+    }catch(error){if(current()&&button.isConnected){button.disabled=false;button.textContent='RETRY NEWER POSTS';}}
+    finally{
+      clearTimeout(timeout);if(earlierHistoryRead===controller)earlierHistoryRead=null;
+    }
+  }
+  async function loadEarlierHistory() {
+    if(earlierHistoryRead||!historyPaging?.has_more||!contextReady)return;
+    const cid=conversationId,revision=chatRevision,authority=historyAuthority,cursor=historyPaging.before_message_id;
+    const controller=new AbortController();earlierHistoryRead=controller;
+    const current=()=>revision===chatRevision&&cid===conversationId&&authority===historyAuthority
+      &&contextReady&&initiativeIdentityMatchesV1()&&historyParticipant<=0&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    const button=historyPager;button.disabled=true;button.textContent='LOADING OLDER POSTS…';
+    const timeout=setTimeout(()=>controller.abort(new Error('Earlier messages took too long. Try again.')),30000);
+    try {
+      const data=await readChat({action:'load',conversation_id:cid,before_message_id:cursor},controller.signal);
+      if(!current())return;
+      if(!Array.isArray(data.messages))throw new Error('Invalid conversation response.');
+      const page=historyPage(data);if(!page||page.before_message_id>=cursor&&page.has_more)throw new Error('Invalid conversation page.');
+      const anchor=thread.querySelector('.message'),top=anchor?.getBoundingClientRect().top||0;
+      const existing=new Set([...thread.querySelectorAll('[data-chat-message-id]')].map(node=>Number(node.dataset.chatMessageId)));
+      for(const message of data.messages){
+        if(!current()||controller.signal.aborted)return;
+        if(existing.has(Number(message.id)))continue;
+        const el=renderSavedHistoryMessage(message);if(el)insertHistoryMessage(el,message.id);existing.add(Number(message.id));
+      }
+      historyPaging={...historyPaging,before_message_id:page.before_message_id,has_more:page.has_more};renderHistoryPager();
+      if(anchor)thread.scrollTop+=anchor.getBoundingClientRect().top-top;
+    } catch(error) {
+      if(current()&&button?.isConnected){button.disabled=false;button.textContent='RETRY OLDER POSTS';button.title=controller.signal.aborted?'Earlier messages took too long. Try again.':'Earlier messages could not load. Try again.';}
+    } finally {clearTimeout(timeout);if(earlierHistoryRead===controller)earlierHistoryRead=null;}
+  }
+
+  async function loadConversation(id, sourceMessageId = 0, {initialRestore = false, preserveDraft = false} = {}) {
+    const historyAtRequest = historyAuthority, ownerAtRequest = Number(cfg.userId), agentAtRequest = Number(cfg.agentId || 0);
+    const historyIsCurrent = () => historyAtRequest === historyAuthority && historyParticipant <= 0
+      && Number(window.STONEFELLOW_CHAT?.userId) === ownerAtRequest
+      && Number(window.STONEFELLOW_CHAT?.agentId || 0) === agentAtRequest
+      && !window.VP3ParticipantContinuity?.selectedContext?.();
+
+    if (!sourceMessageId) {
+      const sourceParams = new URLSearchParams(location.search);
+      const sourceQuery = sourceParams.get('message_id');
+      if (Number(sourceParams.get('conversation_id')) === Number(id) && /^[1-9][0-9]{0,15}$/.test(sourceQuery || '')) {
+        const sourceCandidate = Number(sourceQuery);
+        if (Number.isSafeInteger(sourceCandidate)) sourceMessageId = sourceCandidate;
+      }
+    }
+    let draftSourceMessageId = 0;
+    if (!sourceMessageId && historyIsCurrent() && initiativeIdentityMatchesV1()) {
+      const draft = recoveryDrafts()[Number(id)];
+      if (draft?.initiative_binding === initiativePage.binding && validInitiativeReplyV1(draft.initiative_reply)) {
+        draftSourceMessageId = draft.initiative_reply.message_id;
+      }
+    }
+    leaveChat({initialRestore}); const revision = chatRevision;
+    const loadStarted=performance.now();
+    window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'request',conversationId:Number(id)});
+    restoringConversation++;
+    const controller = new AbortController();
+    conversationHistoryRead = controller;
+    let restoreTimer = 0, slowRestoreTimer = 0;
+    try {
+    slowRestoreTimer = window.setTimeout(() => {
+      if (revision === chatRevision && historyIsCurrent()) {
+        recoveryStatus('Still opening this conversation. Your draft is kept.');
+        window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',conversationId:Number(id),durationMs:Math.round(performance.now()-loadStarted)});
+      }
+    }, 10000);
+    const deadline = new Promise((_, reject) => {
+      restoreTimer = window.setTimeout(() => {
+        const error=new Error('Conversation loading timed out. Your draft is kept.');reject(error);controller.abort(error);
+      }, 30000);
     });
+    const load = messageId => readChat({
+      action:'load',
+      conversation_id:Number(id),
+      ...(messageId ? {source_message_id:messageId} : {})
+    }, controller.signal);
+    const loading = load(sourceMessageId || draftSourceMessageId).catch(error => {
+      if (draftSourceMessageId && error.message === 'This saved source is unavailable.'
+          && revision === chatRevision && historyIsCurrent() && !controller.signal.aborted) {
+        return load(0);
+      }
+      throw error;
+    });
+    const data = await Promise.race([loading, deadline]);
+    if(!Array.isArray(data.messages))throw Object.assign(new Error('Invalid conversation response.'),{code:'invalid_history_response'});
+
+    if(revision!==chatRevision || !historyIsCurrent())return false;
+    recoveryStatus(); showChatTurnNotice();
+    const disconnectedDraft=preserveDraft||initialRestore?input.value:'';
+    if(disconnectedDraft.trim())keepDraft(disconnectedDraft,0,null);
+    conversationId = Number(id); contextReady=true; rememberConversation(); restoreDraft();
+    if(disconnectedDraft.trim()){
+      if(!input.value){input.value=disconnectedDraft;composerDraftOrigin=null;autoSize();keepDraft(input.value,conversationId,null);}
+      else if(input.value!==disconnectedDraft)recoveryStatus('Your saved draft is in this Chat. The draft typed while disconnected is kept in New Chat.');
+    }
+    lastLoadedMessageId = 0;
+    document.dispatchEvent(new CustomEvent('stonefellow:task-start',{detail:{title:'Agent Chat · active conversation',key:`chat:${conversationId}`}}));
+    thread.querySelectorAll('.message').forEach(el => el.remove());
+    if (welcome) welcome.hidden = true;
+
+    setChatCanvasView(
+      'chat',
+      {
+        newChat:false
+      }
+    );
+
+    historyPaging=historyPage(data);historyFocusUnread=!sourceMessageId;
+    for(let index=0;index<data.messages.length;index++){
+      if(revision!==chatRevision||!historyIsCurrent())return false;
+      controller.signal.throwIfAborted();renderSavedHistoryMessage(data.messages[index]);
+      if((index+1)%8===0&&index+1<data.messages.length){
+        window.VP3ChatConnectionDiagnosticsV1?.historyLoad({state:'loading',phase:'rendering',conversationId:Number(id),loaded:index+1,total:data.messages.length,durationMs:Math.round(performance.now()-loadStarted)});
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+    }
+    renderHistoryPager();
+    lastLoadedMessageId=Math.max(lastLoadedMessageId,Number(historyPaging?.latest_message_id)||0);
+    for(const pending of (historyPaging?.pending_message_ids||[]).slice(0,40)){
+      if(Number.isSafeInteger(pending)&&pending>0&&!pendingAssistantMessages.has(pending))pendingAssistantMessages.set(pending,Date.now());
+    }
+    const unreadLanding=historyFocusUnread&&historyPaging?.oldest_unread_message_id>0?thread.querySelector('[data-chat-message-id="'+historyPaging.oldest_unread_message_id+'"]'):null;
+    if(unreadLanding)thread.scrollTop+=unreadLanding.getBoundingClientRect().top-thread.getBoundingClientRect().top-64;else thread.scrollTop=thread.scrollHeight;
 
     document.querySelectorAll('.chat-history-item').forEach(btn => {
       btn.classList.toggle(
@@ -4840,6 +4948,7 @@
     return true;
     } catch(error) {
       if(revision===chatRevision&&historyIsCurrent()){
+        contextReady=false;
         const status=Number(error.status)||null;
         const reason=/timed out/i.test(error.message)?'timeout':error.name==='AbortError'?'aborted':
           error.code==='invalid_history_response'?'response':status>=500?'server':
@@ -6049,7 +6158,8 @@
     mountProfileAttention:mountProfileAttentionPa4b,
     isRestoring:() => initialRestorePending || restoringConversation > 0,
     isInitialRestorePending:() => initialRestorePending,
-    isReady:() => contextReady,
+    isReady:() => contextReady && restoringConversation === 0,
+    historyLanding:()=>({conversation_id:conversationId,focus_unread:historyFocusUnread}),
     isBusy:() => busy || emailInstructionTurn !== null || initialRestorePending || restoringConversation > 0,
     chatCanvasStatus,
     proactiveVoiceStatus,

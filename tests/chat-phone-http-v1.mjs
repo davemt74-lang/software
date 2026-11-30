@@ -29,6 +29,13 @@ if(in_array($argv[1]??'',['break-phone-read','restore-phone-read'],true)){
         ?'ALTER TABLE phone_cloud_numbers_v100 CHANGE phone_e164 hidden_phone_e164 VARCHAR(20) NOT NULL'
         :'ALTER TABLE phone_cloud_numbers_v100 CHANGE hidden_phone_e164 phone_e164 VARCHAR(20) NOT NULL');exit;
 }
+if(($argv[1]??'')==='history-pages'){
+    $pdo->exec('USE '.$database);
+    require_once $root.'/includes/agent-chat-read-v1.php';vp3_chat_read_ensure_schema_v1($pdo);
+    $q=$pdo->prepare('INSERT INTO chat_messages(conversation_id,role,message,context_json,created_at) VALUES(1,?,?,?,?)');
+    for($i=0;$i<326;$i++)$q->execute(['assistant','History page '.$i,'{}',$i%2?'2020-01-01 00:00:00':'2099-01-01 00:00:00']);
+    echo (int)$pdo->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id=1')->fetchColumn();exit;
+}
 if(($argv[1]??'')==='upgrade-contacts'){
     define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';
     campaigns_rewards_core_crm_ensure_v100(db());vp3_profile_visitor_replies_crm_install_v1(db());vp3_phone_caller_contacts_ensure_schema_v1(db());
@@ -78,7 +85,7 @@ if(in_array($argv[1]??'',['lock-launch','lock-history','lock-phone','phone-waiti
     $pdo->exec('USE '.$database);
     if($argv[1]==='queries'){echo json_encode($pdo->query("SELECT STATE,INFO FROM information_schema.PROCESSLIST WHERE DB='".$database."'")->fetchAll(PDO::FETCH_ASSOC));exit;}
     if($argv[1]==='history-waiting'){
-        echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT id,role,message,context_json,created_at FROM chat_messages%' AND STATE LIKE '%lock%'")->fetchColumn();exit;
+        echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE (INFO LIKE 'SELECT id,role,message,context_json,created_at FROM chat_messages%' OR INFO LIKE 'SELECT COALESCE(MAX(id),0) FROM chat_messages%') AND STATE LIKE '%lock%'")->fetchColumn();exit;
     }
     if($argv[1]==='phone-waiting'){
         echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT %phone_browser_calls_v1%' AND STATE LIKE '%lock%'")->fetchColumn();exit;
@@ -269,6 +276,33 @@ try{
   await call(api,{action:'load',conversation_id:1},{csrf:'expired',status:419});
   await call(api,{action:'load',conversation_id:1},{identity:'other',status:404});
  }
+ const expectedHistory=Number(run('history-pages'));
+ for(const endpoint of ['chat.php','chat-v236.php']){
+  const landing=await call(endpoint,{action:'load',conversation_id:1});
+  assert.ok(landing.history_page.oldest_unread_message_id>0);assert.equal(Number(landing.messages[0].id),landing.history_page.oldest_unread_message_id);
+  assert.equal(landing.history_page.has_newer,true);
+  let newer=landing.history_page.after_message_id,forwardIds=landing.messages.map(row=>Number(row.id));
+  while(newer){
+   const page=await call(endpoint,{action:'load',conversation_id:1,after_message_id:newer,through_message_id:landing.history_page.latest_message_id});
+   const ids=page.messages.map(row=>Number(row.id));assert.ok(ids.every(id=>id>newer));forwardIds.push(...ids);
+   newer=page.history_page.has_newer?page.history_page.after_message_id:0;
+  }
+  assert.equal(new Set(forwardIds).size,forwardIds.length);assert.ok(forwardIds.length>=326);
+  let before=Number.MAX_SAFE_INTEGER,all=[];
+  do{
+   const response=await call(endpoint,{action:'load',conversation_id:1,...(before?{before_message_id:before}:{})});
+   assert.equal(response.history_page.limit,15);assert.ok(response.messages.length<=15);
+   const ids=response.messages.map(m=>Number(m.id));assert.deepEqual(ids,[...ids].sort((a,b)=>a-b));
+   if(before)assert.ok(ids.every(id=>id<before));
+   all.push(...ids);before=response.history_page.has_more?response.history_page.before_message_id:0;
+  }while(before);
+  assert.equal(all.length,expectedHistory);assert.equal(new Set(all).size,all.length);
+  const pinned=await call(endpoint,{action:'load',conversation_id:1,source_message_id:1});
+  assert.ok(pinned.messages.some(row=>Number(row.id)===1),'An exact old source remains reachable outside the first page');
+  assert.ok(pinned.history_page.before_message_id>1,'A pinned source cannot skip intervening history pages');
+  await call(endpoint,{action:'load',conversation_id:1,before_message_id:all[0]},{identity:'other',status:404});
+ }
+ console.log('ok - both authorized history controllers page all saved rows without gaps, body sorting or lost source links');
  assert.doesNotMatch(logs,/Fatal error|SQLSTATE|Call to undefined function|phone_shell_unavailable/);
  console.log('CHAT_PHONE_HTTP=PASS ('+checks+' actual authenticated requests; native MySQL, production bootstrap, private history and durable phone receipts)');
 }catch(error){

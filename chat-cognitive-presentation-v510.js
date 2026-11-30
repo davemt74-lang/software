@@ -934,6 +934,14 @@
       lines.push('Latest history load: '+[state,'Conversation '+last.conversationId,last.status?'HTTP '+last.status:'No HTTP status recorded',
         reasons[last.reason],last.durationMs===null?'':last.durationMs+' ms',initiativeDebugTime(last.at)].filter(Boolean).join(' · '));
     }else lines.push('Latest history load: No load recorded in this page');
+    if(connection.history){
+      const stages={request:'Waiting for saved messages',response:'Reading server response',rendering:'Showing saved messages'};
+      if(stages[connection.history.phase])lines.push('History stage: '+stages[connection.history.phase]);
+    }
+    if(connection.historyRequest){
+      const request=connection.historyRequest;
+      lines.push('Latest history request: '+[request.reason==='pending'?'Pending':request.reason==='complete'?'Completed':request.reason==='aborted'?'Cancelled':'Failed',request.status?'HTTP '+request.status:'No HTTP response',request.durationMs===null?'':request.durationMs+' ms'].filter(Boolean).join(' · '));
+    }
     const phone=connection.phone;
     if(phone){
       lines.push('Phone activity polling: '+(phone.stopped?'Stopped':phone.delegated?'Shared with parent page':!phone.enabled?'Disabled':phone.checking?'Checking':phone.failures?'Backing off':'Active'));

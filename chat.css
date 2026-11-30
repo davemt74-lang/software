@@ -5961,3 +5961,8 @@ body.chat-create-modal-open{
 [data-phone-owner-reply] button { min-height:2.75rem; }
 [data-phone-owner-reply] [role="status"] { margin:0; }
 [data-phone-owner-reply] [role="status"]:empty { display:none; }
+
+.chat-history-earlier{display:block;margin:12px auto 20px;padding:10px 16px;min-height:44px;border:1px solid #cbd8df;border-radius:10px;background:#fff;color:#194351;cursor:pointer;font:inherit}
+.chat-history-earlier:disabled{cursor:progress;opacity:.65}
+.chat-history-earlier:focus-visible{outline:3px solid #0d8589;outline-offset:3px}
+#chatThread .message{scroll-margin-top:64px}

@@ -91,6 +91,10 @@ jobs:
             "agent_phone_shell": "account-context-v1",
             "phone_call_continuity": "inline-default-optional-window-v2",
             "phone_call_schedule_minimum_notice_seconds": 60,
+            "chat_history": "bounded-native-message-pages-v1",
+            "chat_history_page_size": 15,
+            "chat_loading_visual": "orb-stages-and-elapsed-time-v1",
+            "chat_loading_upgrade_note": "docs/CHAT-HISTORY-PROGRESS-DEPLOY.txt",
             "phone_agent_activity": "all-view-background-v1",
             "chat_sidebar_unread": "native-receipts-v1",
             "specialist_invitations": "grounded-current-sources-v1",
@@ -913,6 +917,7 @@ jobs:
                       includes/phone-agent-device-grants-v1.php includes/coding-canvas-phone-v1.php \
                       includes/phone-agent-alerts-v1.php includes/notification-read-transactions-v1.php docs/NOTIFICATIONS-RELIABILITY-V1.txt \
                       includes/agent-phone-shell-v1.php api/agent-phone-shell-v1.php agent-phone-shell-v1.js agent-composer-v1.css includes/phone-call-continuity-v1.php phone-call-window-v1.php phone-call-window-v1.css phone-call-continuity-v1.js docs/PHONE-CALL-CONTINUITY-DEPLOY.txt includes/member-transcriptions-v1.php admin/admin-header-standard-v1.css docs/AGENT-PHONE-CROSS-PAGE-DEPLOY.txt \
+                      includes/agent-chat-history-page-v1.php chat-loading-progress-v1.js docs/CHAT-HISTORY-PROGRESS-DEPLOY.txt \
                       phone-agent-workspace-v1.js phone-agent-workspace-v1.css phone-agent-workspace-media-v1.js \
                       phone-agent-item-v1.js phone-agent-item-v1.css docs/PHONE-AGENT-WORKSPACE-V1.txt; do
             test -s "_deploy/$path"

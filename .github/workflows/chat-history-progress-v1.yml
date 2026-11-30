@@ -1,0 +1,85 @@
+name: Saved Chat loading and Orb progress
+on:
+  pull_request:
+    paths:
+      - 'chat.js'
+      - 'chat.css'
+      - 'chat-message-unread-v1.js'
+      - 'chat-loading-progress-v1.js'
+      - 'chat-connection-diagnostics-v1.js'
+      - 'chat-cognitive-presentation-v510.js'
+      - 'agent-orb.css'
+      - 'includes/agent-orb.php'
+      - 'includes/agent-chat-history-page-v1.php'
+      - 'api/chat.php'
+      - 'api/chat-v236.php'
+      - 'tests/chat-history*'
+      - 'tests/chat-phone-http-v1.mjs'
+      - '.github/workflows/chat-history-progress-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: chat-history-progress-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  chat-history-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.3']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: history-fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -phistory-fixture"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring,pdo_sqlite,pdo_mysql,dom,zip,curl,gd
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Canonical bounded history windows
+        run: php tests/chat-history-page-v1.php
+      - name: Authenticated production controllers on native MySQL
+        env:
+          PHP_BINARY: php
+          VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306
+          VP3_TEST_MYSQL_USER: root
+          VP3_TEST_MYSQL_PASS: history-fixture
+        run: node tests/chat-phone-http-v1.mjs
+  chat-history-progress-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.62.1
+      - run: npx playwright install --with-deps chromium
+      - name: Progress, paging, actor fencing and drafts at desktop and phone widths
+        run: node tests/chat-history-progress-browser-v1.mjs
+      - name: Existing timeout, cancellation, retry and connection reports
+        run: |
+          node tests/chat-startup-recovery-browser-v1.mjs
+          node tests/chat-history-slow-browser-v1.mjs
+          node tests/chat-connection-diagnostics-browser-v1.mjs
+          node tests/chat-message-unread-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chat-history-progress-browser
+          path: test-results/chat-history-progress
+          if-no-files-found: warn

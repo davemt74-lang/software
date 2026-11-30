@@ -269,6 +269,9 @@ try {
 
   await overlay(true);
   const longId = addAssistant('Long verified reply. ' + 'This is a grounded detail in the current result. '.repeat(150));
+  // Opening now lands at the oldest NEW post. This scenario deliberately
+  // tests a reader already at the end, where a long new reply exposes its body.
+  await page.locator('#chatThread').evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await sync();
   await refresh();
   await badge(longId).waitFor();
