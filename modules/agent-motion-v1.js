@@ -5,6 +5,47 @@ import { HandSwipeRecognizer, wristMotionSample } from './pinch/v1.7.0/hand-swip
 
 export const MOTION_CONTRACT = 'vp3.motion.sample.v1';
 export const MOTION_RUNTIME_VERSION = 'pacing-metrics-v1';
+export const GESTURE_ACTION_VERSION = 'gesture-actions-v1';
+export const GESTURE_ACTIONS = Object.freeze({none:'No action',focus_chat:'Focus Chat',open_examples:'Open motion examples',stop_agent:'Stop Agent',pause_pinch:'Pause Pinch',stop_camera:'Stop camera'});
+export const GESTURE_TRIGGERS = Object.freeze({doublepinch:'Double pinch',hold:'Hold pinch for 3 seconds',swipe_left:'Swipe left',swipe_right:'Swipe right',swipe_up:'Swipe up',swipe_down:'Swipe down'});
+export const DEFAULT_GESTURE_MAPPINGS = Object.freeze({doublepinch:'focus_chat',hold:'stop_agent',swipe_left:'none',swipe_right:'none',swipe_up:'none',swipe_down:'open_examples'});
+
+/** Receives only the private recognizer callback, never public DOM events.
+ * A mapping is a local UI preference, not instruction or account authority. */
+export class GestureActionRouter {
+  constructor() { this.mappings={...DEFAULT_GESTURE_MAPPINGS};this.mode='off';this.last=null;this.lastAt=-Infinity; }
+  configure(value) {
+    this.mappings=Object.fromEntries(Object.keys(GESTURE_TRIGGERS).map(trigger=>[trigger,
+      Object.hasOwn(GESTURE_ACTIONS,value?.[trigger])?value[trigger]:DEFAULT_GESTURE_MAPPINGS[trigger]]));
+  }
+  setMode(mode) { this.mode=['off','preview','active'].includes(mode)?mode:'off';this.lastAt=-Infinity; }
+  clear() { this.setMode('off');this.last=null; }
+  route(event,{now,current,recording=false},perform) {
+    if(this.mode==='off'||!Number.isFinite(now)||!current()||recording||event?.source!=='camera'||event.slot!=='single-hand')return null;
+    let gesture=event.type,action;
+    if(gesture==='pinchclick') {
+      if(typeof event.targetId!=='string'||!event.targetId.startsWith('gesture:'))return null;
+      action=event.targetId.slice(8);if(!Object.hasOwn(GESTURE_ACTIONS,action))return null;
+    }else{
+      // A captured training/control target owns the whole pinch. Double taps
+      // remain two native clicks there; they never also run a global mapping.
+      if(event.targetId!=null)return null;
+      if(gesture==='swipe')gesture='swipe_'+event.direction;
+      if(!Object.hasOwn(GESTURE_TRIGGERS,gesture))return null;
+      action=this.mappings[gesture];
+    }
+    if(action==='none'||now-this.lastAt<1000)return null;
+    this.lastAt=now;
+    const receipt={gesture,action,result:this.mode==='preview'?'preview':'executed'};
+    this.last=receipt;
+    if(this.mode==='active'){
+      try { if(!current()||perform(action)!==true)receipt.result='unavailable'; }
+      catch { receipt.result='unavailable'; }
+    }
+    return {...receipt};
+  }
+  snapshot() { return {version:GESTURE_ACTION_VERSION,mode:this.mode,last:this.last?{...this.last}:null}; }
+}
 const empty = () => ({ left: null, right: null });
 const finite = n => typeof n === 'number' && Number.isFinite(n);
 
