@@ -1,0 +1,50 @@
+CALL IMAGE COLLABORATION
+
+Upload the complete Cloud deployment, preserving config.php, .env, private/ and
+uploads/. Run Database Upgrade and refresh Chat and the connected phone.
+
+The existing foreground browser-call permission, original private Chat, caller
+contact and approved phone enrollment remain authoritative. In Images during
+this call, allow image requests and optional Inbox delivery. To accept the
+caller's photo, also enable Allow caller reference photos during this call.
+New settings do not enroll another phone or widen its general app access.
+
+VOICE
+
+Agent, create an image of a mountain landscape.
+Agent, make the background darker.
+Agent, use the first version.
+Agent, use the second version.
+
+The current selected completed version is the editing base. A caller photo
+explicitly uploaded from a delivered image card can become the next base.
+Without an available exact base, a revision is rejected instead of guessing.
+Selection and comparison do not create images or spend image credits. Every
+paid generation/revision shares the existing two-image cap for that call.
+
+PHONE
+
+Open a delivered image in the phone Inbox. Compare saved versions, select one,
+download it, or describe one change and choose Request change. A revision is
+queued through the existing Image Specialist; its progress and result belong
+to the original owner Chat. The Agent confirms the actual delivery outcome
+using the existing interruptible voice path. Retrying an interrupted saved
+request uses its existing receipt instead of creating another paid job.
+
+When photo permission is on, Use my reference photo accepts JPEG, PNG or WebP
+up to 4 MB and 4096 pixels per side. The phone explains that the chosen photo
+is shared with the account owner for image work during the call. Two photo
+uploads are allowed per call. This control does not browse owner Media.
+The native phone file URL rechecks the exact delivered image and phone
+enrollment and does not require an owner login or expose an owner editor URL.
+
+CHECK AFTER DEPLOYMENT
+
+On the actual caller phone: create, open and save an image; request a voice
+revision; compare and select versions; upload a photo; interrupt the Agent's
+completion announcement. Check sharing off and revoked phone access. Repository
+fixtures do not establish physical handset, live provider or carrier timing.
+
+Confirmed viewing receipts, saved call image summaries, reviewed follow-through,
+optional visual suggestions and private call-created apps are the authorized
+following sections; this first section does not claim them as released.

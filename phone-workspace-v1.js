@@ -1509,12 +1509,19 @@
       phone.disabled=!settings.enabled||!settings.phone_available||session.imageSettingsBusy;phone.setAttribute('aria-label','Send completed images to the caller’s phone Inbox');
       phone.addEventListener('change',()=>{settings.send_to_phone=phone.checked;});
       const phoneLabel=node('label','vp3-phone-check');phoneLabel.append(phone,document.createTextNode('Send completed images to the caller’s phone Inbox'));panel.append(phoneLabel);
+      if(settings.collaboration_available){
+        const reference=node('input');reference.type='checkbox';reference.checked=settings.reference_enabled===true;
+        reference.disabled=!settings.enabled||!settings.send_to_phone||session.imageSettingsBusy;reference.setAttribute('aria-label','Allow caller reference photos during this call');
+        reference.addEventListener('change',()=>{settings.reference_enabled=reference.checked;});
+        const referenceLabel=node('label','vp3-phone-check');referenceLabel.append(reference,document.createTextNode('Allow caller reference photos during this call'));panel.append(referenceLabel);
+        panel.append(node('p','vp3-phone-meta','The caller can select versions, request a revision, or upload a reference photo from a delivered image. The two-image call limit includes revisions.'));
+      }
       panel.append(node('p','vp3-phone-meta',settings.phone_available?'Uses the caller’s assigned approved phone. The Agent confirms delivery in the conversation.':'Assign an approved connected phone with Agent access to this caller’s contact to enable delivery.'));
       const save=button('Save call image settings',async event=>{
         if(!event.isTrusted||!captionCurrent(entry,session)||session.imageSettingsBusy)return;
         session.imageSettingsBusy=true;render();
         try{const result=await liveCaptionRequest(entry,session,'images_save',{token:session.token,participation_token:controller.token,
-          enabled:settings.enabled===true,send_to_phone:settings.send_to_phone===true,expected_revision:settings.revision});
+          enabled:settings.enabled===true,send_to_phone:settings.send_to_phone===true,reference_enabled:settings.enabled===true&&settings.send_to_phone===true&&settings.reference_enabled===true,expected_revision:settings.revision});
           if(captionCurrent(entry,session)&&result.call_id===entry.info.public_id){session.imageSettings={...result};session.imageSettingsMessage='Saved. Say: Agent, create an image of…';}
         }catch(error){session.imageSettingsMessage=error.message;session.imageSettings=null;}
         finally{session.imageSettingsBusy=false;if(captionCurrent(entry,session))render();}

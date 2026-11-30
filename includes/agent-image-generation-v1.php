@@ -420,7 +420,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         if(!table_exists('agent_image_generation_assets_v1'))vp3_image_schema_v1($pdo);
         $ownerProfileReference=($config['mode']??null)==='profile_owner_reference';
         $canvasReference=($config['mode']??null)==='canvas_app'&&isset($config['reference']);
-        $reference=($config['mode']??null)==='chat_reference'||$ownerProfileReference||$canvasReference;
+        $callReference=$callImage&&isset($config['reference']);
+        $reference=($config['mode']??null)==='chat_reference'||$ownerProfileReference||$canvasReference||$callReference;
         if($reference)$edit=true;
         $icon=($config['mode']??null)==='canvas_icon';
         if($icon){
@@ -437,7 +438,9 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $route=vp3_image_route_v1($pdo,$user,$config);$target=$route['target'];$funding=$route['funding'];$policy=$route['policy'];
         if($edit){
             $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
-            if($ownerProfileReference){
+            if($callReference){
+                $resolveSource='vp3_call_image_reference_job_source_v1';
+            }elseif($ownerProfileReference){
                 require_once __DIR__.'/profile-image-owner-generation-v1.php';
                 $resolveSource='vp3_profile_owner_image_job_source_v1';
             }elseif($canvasReference){
