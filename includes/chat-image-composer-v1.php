@@ -15,7 +15,12 @@ function vp3_chat_image_reference_input_v1(array $input): int
 function vp3_chat_image_reference_context_v1(PDO $pdo,array $user,array $principal,array $input,array $context,?array &$reference=null): array
 {
     $reference=null;
-    unset($context['image_reference_asset_id'],$context['image_reference']);
+    unset($context['image_reference_asset_id'],$context['image_reference'],$context['canvas_image_target']);
+    if(array_key_exists('canvas_image_target',$input)){
+        require_once __DIR__.'/canvas-image-chat-v1.php';
+        $prepared=vp3_canvas_image_chat_prepare_v1($pdo,$user,(int)$principal['agent_id'],(int)($context['conversation_id']??0),vp3_canvas_image_chat_input_v1($input['canvas_image_target']));
+        if(vp3_chat_image_reference_input_v1($input)!==(int)$prepared['asset']['id'])throw new RuntimeException('The selected app base image changed.',409);
+    }
     $id=vp3_chat_image_reference_input_v1($input);
     if(!$id)return $context;
     if(!empty($input['ephemeral_protocol'])||array_key_exists('initiative_reply',$input)
@@ -33,7 +38,7 @@ function vp3_chat_image_reference_request_v1(PDO $pdo,array $user,array $princip
 {
     vp3_chat_image_reference_context_v1($pdo,$user,$principal,$input,$context,$reference);
     if($reference===null)return null;
-    return ['asset_id'=>$reference['asset_id'],'sha256'=>$reference['sha256'],'revision'=>$reference['revision'],
+    return [...(isset($input['canvas_image_target'])?['canvas_image_target'=>$input['canvas_image_target']]:[]),'asset_id'=>$reference['asset_id'],'sha256'=>$reference['sha256'],'revision'=>$reference['revision'],
         'query_hash'=>hash('sha256',trim((string)($input['message']??''))),
         'conversation_id'=>(int)($context['conversation_id']??0),'agent_id'=>(int)($principal['agent_id']??0)];
 }

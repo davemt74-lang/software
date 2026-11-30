@@ -4,7 +4,7 @@
   const hash = /^[a-f0-9]{64}$/;
   const make = (tag,text = '',className = '') => {const el = document.createElement(tag);el.textContent = text;el.className = className;return el;};
   const button = (text,action) => {const el = make('button',text);el.type = 'button';el.addEventListener('click',action);return el;};
-  function create({host,getContext,getBridge,request}) {
+  function create({host,getContext,getBridge,request,editInChat}) {
     const box = make('details','','vp3-image-gallery'),summary = make('summary','Images'),status = make('p'),grid = make('div','','vp3-image-gallery-grid');
     status.setAttribute('role','status');
     const refresh = button('Refresh images',() => void load(false)),more = button('Load earlier images',() => void load(true));
@@ -17,7 +17,19 @@
     const areaReload = button('Reload image areas',() => void loadAreas());
     const areaRecover = button('Recover last image choice',event => {if (event.isTrusted) void saveArea('recover',null);});
     const areaPreview = button('Preview current image',() => {const area = areaView?.areas.find(a => a.name === areaPicker.value);if (area?.image_id) void show(area.image_id);});
-    const areaActions = make('div','','vp3-image-gallery-actions');areaActions.append(areaApply,areaPreview,areaUndo,areaClear,areaReload,areaRecover);
+    const areaChat = button('Edit this image in Chat',async event => {
+      if(!event.isTrusted||!current()||areaBusy||typeof editInChat!=='function')return;
+      const area=areaView?.areas.find(a=>a.name===areaPicker.value);if(!area?.available)return;
+      const version=epoch;areaBusy=true;update();areaStatus.textContent='Checking the selected app image…';
+      try{
+        const data=await request('image_chat_target',{...fields(),area:area.name,expected_selection:areaView.revision_token});
+        if(!current(version))return;
+        if(await editInChat(data.app_image)!==true)throw Error('Open the original private Chat and finish its current action before attaching this image.');
+        areaStatus.textContent='Image attached to Chat.';
+      }catch(error){if(current(version))areaStatus.textContent=error.message;}
+      finally{if(current(version)){areaBusy=false;update();}}
+    });
+    const areaActions = make('div','','vp3-image-gallery-actions');areaActions.append(areaApply,areaPreview,areaChat,areaUndo,areaClear,areaReload,areaRecover);
     areasPanel.append(areasLegend,areaLabel,areaCurrent,areaCandidate,areaActions,areaStatus);
     const sourceLabel = make('p','Choose an image to create a variation.'),promptLabel = make('label','Describe your edit'),prompt = make('textarea');
     prompt.rows = 3;prompt.maxLength = 4000;promptLabel.append(prompt);
@@ -50,6 +62,7 @@
       areasPanel.hidden = !boundBridge?.hasAreas;
       const area = areaView?.areas.find(a => a.name === areaPicker.value),areaDisabled = !active || areaBusy || areaBlocked || !areaView || !area;
       areaPicker.disabled = !active || areaBusy;areaApply.disabled = areaDisabled || !candidateId;areaClear.disabled = areaDisabled || !area.has_selection;areaUndo.disabled = areaDisabled || !area.can_undo;
+      areaChat.hidden=typeof editInChat!=='function';areaChat.disabled=areaDisabled||!area?.available||selected?.canEdit!==true;
       areaPreview.disabled = !active || !area?.available;areaReload.disabled = !active || areaBusy;
       areaRecover.hidden = boundBridge?.pendingSelection?.() !== true;areaRecover.disabled = !active || areaBusy;
       areaCurrent.textContent = area ? area.available ? 'Last loaded choice: ' + area.title + (area.can_undo ? ' · Previous: ' + area.previous_title : '') : area.has_selection ? 'The saved image is unavailable. Choose another image.' : 'No saved image in this area.' : 'This app has no saved image areas.';

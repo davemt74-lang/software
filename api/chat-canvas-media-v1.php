@@ -31,6 +31,12 @@ try{
         $ids=$input['asset_ids']??null;if(!is_array($ids)||!array_is_list($ids)||count($ids)>12)throw new InvalidArgumentException('Choose up to twelve assets.');
         foreach($ids as $id)if(!is_int($id)||$id<1)throw new InvalidArgumentException('Invalid asset reference.');
         $assets=media_studio_assets_by_ids($ids,$user);$order=array_flip($ids);usort($assets,static fn($a,$b)=>$order[$a['id']]<=>$order[$b['id']]);vp3_image_scope_v1($pdo,$user,$principal,$context);$result=['assets'=>$assets];
+    }elseif(in_array($action,['app_apply','app_undo'],true)){
+        if(($input['confirmed']??null)!==true||!is_string($input['generation_id']??null))throw new InvalidArgumentException('Review the proposed app image first.');
+        require_once dirname(__DIR__).'/includes/canvas-image-chat-v1.php';
+        vp3_canvas_image_chat_apply_v1($pdo,$user,$aid,$cid,$input['generation_id'],$action==='app_undo');
+        $row=vp3_image_row_v1($pdo,$user,$input['generation_id']);$view=vp3_image_view_v1($pdo,$user,$row);
+        $view['app_target']=vp3_canvas_image_chat_projection_v1($pdo,$user,$row);$result=['generation'=>$view];
     }elseif(in_array($action,['get','tick','recover','cancel'],true)){
         $id=$input['generation_id']??null;if(!is_string($id))throw new InvalidArgumentException('Choose an image request.');
         if(!table_exists('agent_image_generations_v1'))throw new RuntimeException('Image request not found.',404);
@@ -46,6 +52,9 @@ try{
             'recover'=>vp3_image_recover_expired_v1($pdo,$user,$row),
             default=>vp3_image_view_v1($pdo,$user,$row),
         };
+        require_once dirname(__DIR__).'/includes/canvas-image-chat-v1.php';
+        $view['app_target']=vp3_canvas_image_chat_projection_v1($pdo,$user,$row);
+        require_once dirname(__DIR__).'/includes/call-images-v1.php';vp3_call_image_reconcile_v1($pdo,$user,$row);
         $result=['generation'=>$view];
     }else throw new InvalidArgumentException('Unknown media operation.');
     echo json_encode(['ok'=>true]+$result,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

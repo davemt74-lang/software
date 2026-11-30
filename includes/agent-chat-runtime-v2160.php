@@ -100,8 +100,9 @@ function vp3_agent_chat_image_turn_v2160(PDO $pdo,array $user,array $principal,a
         ||isset($input['working_context_ref']))return null;
     $referenceId=vp3_chat_image_reference_input_v1($input);
     if($referenceId>0){
-        if(!vp3_chat_image_reference_intent_allowed_v1($query))return null;
+        if(!vp3_chat_image_reference_intent_allowed_v1($query))return isset($input['canvas_image_target'])?['app_edit_clarification'=>true]:null;
         $plan=vp3_agent_chat_reply_image_plan_v1($query)??vp3_chat_image_reference_plan_v1($query);
+        if(isset($input['canvas_image_target']))return $plan!==null?['plan'=>$plan,'canvas_image_target'=>$input['canvas_image_target']]:['app_edit_clarification'=>true];
         return $plan!==null?['plan'=>$plan,'image_reference_asset_id'=>$referenceId]:null;
     }
     if(vp3_marketing_canvas_request_v1($query))return null;
@@ -148,6 +149,17 @@ function vp3_agent_chat_image_turn_result_v2160(PDO $pdo,array $user,array $prin
     ?callable $authority=null): array
 {
     $scope=['conversation_id'=>$cid,'chat_user_message_id'=>$mid];
+    if(isset($imageTurn['app_edit_clarification']))return ['handled'=>true,'actions'=>[],'sources'=>[],
+        'answer'=>'Describe the change you want to make to the selected app image. A completed result will need your review before it replaces the current image.',
+        'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','clarification_required','invalid_plan')];
+    if(isset($imageTurn['canvas_image_target'])){
+        $live=vp3_capability_live_user_v1($pdo,$user,$principal,$scope,$authority);
+        $job=vp3_canvas_image_chat_queue_v1($pdo,$live,$principal,$cid,$mid,$imageTurn['canvas_image_target'],$imageTurn['plan']);
+        return ['handled'=>true,'actions'=>[],'sources'=>[],
+            'answer'=>'I’ve queued the app image edit. Review the result here, then choose Apply to app.',
+            'canvas_media'=>['asset_ids'=>[],'generation_ids'=>[$job['id']]],
+            'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','completed','',$job['job_id'],1)];
+    }
     if(isset($imageTurn['image_reference_asset_id']))$scope['image_reference_asset_id']=$imageTurn['image_reference_asset_id'];
     if(isset($imageTurn['plan']))return vp3_capability_image_generate_v1($pdo,$user,$principal,$imageTurn['plan'],$scope,$authority);
     $result=['handled'=>true,'actions'=>[],'sources'=>[]];
@@ -1086,7 +1098,7 @@ if(function_exists('vp3_live_session_note_action_v2370')){
     ]);}catch(Throwable $e){error_log('VP3 live-session Chat user action failed: '.$e->getMessage());}
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];
-unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference']);
+unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 unset($rawAgentContext['working_context_ref'],$rawAgentContext['initiative_reply'],$rawAgentContext['initiative_followthrough'],$rawAgentContext['followthrough'],$rawAgentContext['advisory_context'],$rawAgentContext['verified_followthrough'],$rawAgentContext['initiative_reply_anchor_v1'],$rawAgentContext['initiative_reply_recovery'],$rawAgentContext['initiative_request'],$rawAgentContext['initiative_claim'],$rawAgentContext['initiative_voice_request'],$rawAgentContext['initiative_reply_unassociated_v1']);
 $workingSelection=null;

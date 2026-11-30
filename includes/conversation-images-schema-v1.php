@@ -1,0 +1,34 @@
+<?php
+declare(strict_types=1);
+
+/** Installer only. These are grants and receipts; the native image queue owns execution. */
+function vp3_conversation_images_install_v1(PDO $pdo): void
+{
+    if($pdo->inTransaction())throw new LogicException('Install image metadata outside a transaction.');
+    $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci':'';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_canvas_image_chat_v1(
+        generation_id CHAR(36) PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,
+        canvas_id CHAR(36) NOT NULL,revision INTEGER NOT NULL,area_name VARCHAR(40) NOT NULL,
+        selection_token CHAR(64) NOT NULL,permission_token CHAR(64) NOT NULL,source_id CHAR(36) NOT NULL,
+        request_id CHAR(36) NOT NULL,created_epoch BIGINT NOT NULL,
+        FOREIGN KEY(canvas_id) REFERENCES vp3_coding_canvases_v1(id) ON DELETE CASCADE)".$suffix);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_call_image_grants_v1(
+        call_id BIGINT PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,
+        grant_id CHAR(64) NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 1,
+        owner_fingerprint CHAR(64) NOT NULL,session_hash CHAR(64) NOT NULL,participation_hash CHAR(64) NOT NULL,
+        control_revision INTEGER NOT NULL,device_id CHAR(32) NULL,enrollment_json TEXT NULL,created_epoch BIGINT NOT NULL)".$suffix);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_call_image_requests_v1(
+        request_key CHAR(64) PRIMARY KEY,call_id BIGINT NOT NULL,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,
+        conversation_id BIGINT NOT NULL,grant_id CHAR(64) NOT NULL,source_seq INTEGER NOT NULL,generation_id CHAR(36) NOT NULL UNIQUE,
+        prompt_hash CHAR(64) NOT NULL,posted_message_id BIGINT NULL,delivery_state VARCHAR(16) NOT NULL DEFAULT 'pending',
+        item_ref CHAR(32) NULL,notice TEXT NULL,notice_seq INTEGER NOT NULL,notice_claimed INTEGER NOT NULL DEFAULT 0,
+        created_epoch BIGINT NOT NULL,UNIQUE(call_id,grant_id,source_seq))".$suffix);
+}
+function vp3_conversation_images_ready_v1(PDO $pdo): bool
+{
+    try{
+        $pdo->query('SELECT generation_id,selection_token,permission_token FROM vp3_canvas_image_chat_v1 WHERE 1=0');
+        $pdo->query('SELECT call_id,enabled,enrollment_json FROM vp3_call_image_grants_v1 WHERE 1=0');
+        $pdo->query('SELECT request_key,delivery_state,notice_claimed FROM vp3_call_image_requests_v1 WHERE 1=0');return true;
+    }catch(PDOException){return false;}
+}

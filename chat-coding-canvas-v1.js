@@ -303,7 +303,8 @@
     reference:window.VP3CanvasImagesHostV1?.attachedReference(current.library_image)
   } : null;
   const imageGallery = window.VP3CanvasImageGalleryV1?.create({host:imageGalleryHost,getContext:imageGalleryContext,
-    getBridge:() => frame?.images || null,request:(action,fields) => api(action,fields)});
+    getBridge:() => frame?.images || null,request:(action,fields) => api(action,fields),
+    editInChat:async value=>{const attached=await window.VP3ImageComposer?.attachCanvasImage(value);if(attached)closePanel();return attached===true;}});
   const publishing = node('details','','vp3-coding-canvas-commands vp3-coding-canvas-publishing');
   const publishingSummary = node('summary','Public publishing');
   const publishingBody = node('div','','vp3-coding-canvas-publishing-body');

@@ -64,6 +64,8 @@ function vp3_phone_agent_workspace_worker_enrollment_v1(PDO $pdo,array $expected
             $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',
                 [$owner,$agent,$reference['item_ref']])->fetch(PDO::FETCH_ASSOC);
             if(!$row||(int)$row['revision']!==$reference['revision'])continue;
+            require_once __DIR__.'/call-images-v1.php';
+            if(!vp3_call_image_phone_allowed_v1($pdo,$current['user'],$row['source_kind'],$row['source_id'],$current['device'],$current['enrollment'],$now))continue;
             $candidate=$candidates[$row['source_kind'].':'.$row['source_id']]??null;
             $receipt=vp3_phone_agent_workspace_receipt_v1($pdo,['enrollment'=>$current['enrollment']],$row);
             $wake=(int)($receipt['wake_revision']??0);

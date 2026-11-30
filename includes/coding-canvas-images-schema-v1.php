@@ -2,10 +2,12 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/conversation-images-schema-v1.php';
 
 /** Permission and provenance records only; Image Specialist remains the execution queue. */
 function vp3_coding_canvas_images_schema_v1(PDO $pdo): void
 {
+    vp3_conversation_images_install_v1($pdo);
     $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     $options=$mysql?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci':'';
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_coding_canvas_image_permissions_v1 (
