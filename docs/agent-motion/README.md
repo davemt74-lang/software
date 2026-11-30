@@ -4,7 +4,7 @@
 2. In a ready, saved Chat, open Agent Eyes and start its camera explicitly.
 3. Enable **Pinch hand controls**. Show one hand with the thumb and index open
    before pinching. Point toward a motion button, pinch and release to select.
-4. Open **Personal motion training connection**, enter a name and check the
+4. Open **Personal motion examples**, enter a name and check the
    recording consent box. Record at least two seconds, then Stop & review.
 5. Replay the skeleton and use **Save reviewed example** only if correct.
 6. Open the personal inbox to review or delete saved examples for this Agent.

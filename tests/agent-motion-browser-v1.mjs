@@ -59,7 +59,7 @@ try{
  await page.waitForFunction(()=>VP3AgentMotion.diagnostics().state==='recording');
  pass('a camera-derived pinch/release activates the allowlisted Record button');
  await page.evaluate(()=>{handCenter={x:.5,y:.4};});await page.waitForTimeout(2500);await page.locator('[data-motion-stop]').click();
- assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().state),'review');assert.equal(requests.length,0);
+ assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().state),'review');assert.equal(requests.length,0);assert.equal(await page.locator('canvas[data-motion-preview]').isVisible(),true);
  assert.ok(await page.locator('canvas[data-motion-preview]').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(n=>n>0)));
  pass('capture produces a skeleton review without uploading camera frames or auto-saving');
  await page.locator('[data-motion-save]').click();await page.waitForFunction(()=>document.querySelector('[data-motion-review]').textContent.includes('remains available'));

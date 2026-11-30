@@ -6,3 +6,5 @@
 .vp3-motion-pointer{position:fixed;z-index:19000;width:22px;height:22px;margin:-11px 0 0 -11px;border:3px solid #95ffee;border-radius:50%;background:#102e4166;pointer-events:none;box-shadow:0 0 0 4px #0b172899}
 .vp3-motion-pointer[data-pinched=true]{background:#8af4d9;border-color:white;transform:scale(.8)}.vp3-motion-pointer[hidden]{display:none}
 @media(max-width:480px){.vp3-motion{padding:10px}.vp3-motion .vp3-eyes-actions button{flex:1 1 120px;min-height:44px}.vp3-motion li button{min-height:44px}}
+
+.vp3-motion canvas[hidden]{display:none}
