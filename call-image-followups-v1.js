@@ -17,7 +17,7 @@
       input.addEventListener('input',()=>save(input.value));box.append(input);parent.append(box);return input;
     }
     function choices(parent,label,value,items,key,save){
-      const box=node('label',label),select=node('select');select.dataset.followupFocus=key;select.disabled=busy;
+      const box=node('label',label),select=node('select');select.dataset.followupFocus=key;select.disabled=busy;select.setAttribute('aria-label',label);
       for(const item of items){const option=node('option',item.title);option.value=String(item.id);select.append(option);}select.value=String(value);select.addEventListener('change',()=>save(select.value));box.append(select);parent.append(box);
     }
     async function save(proposal,draft,cancel=false){
