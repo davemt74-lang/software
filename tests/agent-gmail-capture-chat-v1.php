@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__.'/gmail-email-capture-chat-v1.php';
 require_once dirname(__DIR__).'/includes/cognitive-runtime-v500.php';
 require_once dirname(__DIR__).'/includes/agent-chat-runtime-v2160.php';
+require_once dirname(__DIR__).'/includes/agent-initiative-research-canvas-v1.php';
 require_once dirname(__DIR__).'/includes/agent-runtime-v125.php';
 
 $sendChecks=0;$physicalTurns=0;

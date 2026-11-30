@@ -639,6 +639,8 @@ function vp3_agent_chat_transcript_model_history_v2160(PDO $pdo,array $user,arra
 
 function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,int $conversationId,array $rows,array $input=[]): array
 {
+    // Replays can enter here through streaming Chat as well as the history APIs.
+    require_once __DIR__.'/agent-initiative-research-canvas-v1.php';
     $rows=vp3_phone_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows,$input);
     $ownerId=(int)$user['id'];
     $rows=agent_connection_youtube_history_v1($pdo,$ownerId,$agentId,$conversationId,$rows);
