@@ -92,14 +92,36 @@ gh_check($same['id']===$event['id']&&count(gh_get($ids[1])['actions'])===1&&coun
 $pdo->prepare("UPDATE user_calendar_events SET status='cancelled',title='Reviewed event title' WHERE id=?")->execute([$event['id']]);
 $updated=gh_get($old)['actions'][0];
 gh_check($updated['status']==='cancelled'&&$updated['title']==='Reviewed event title','saved action cards read current canonical state instead of a copied receipt title');
-$reminderFields=['title'=>'Saved analysis reminder','timezone'=>'America/Phoenix','start_local'=>'2026-12-11T10:00'];
+$reminderFields=['title'=>'Saved analysis reminder','timezone'=>'America/Phoenix','start_local'=>'2026-12-11T10:00','notes'=>'Take the annotated product comparison.'];
 $reminder=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',
     ['text'=>$GLOBALS['gcText'],'fields'=>$reminderFields,'capture_id'=>$old],gc_current(),'gc_http');
 gh_check($reminder['id']>0&&$reminder['action']['record_id']===$reminder['id']&&str_contains($reminder['action']['detail'],'America/Phoenix'),
     'a reminder receipt points at its canonical reminder and reviewed wall-clock schedule');
+$actionQuery=$pdo->prepare('SELECT * FROM agent_gmail_capture_actions_v1 WHERE id=?');$actionQuery->execute([$reminder['action']['id']]);$reminderAction=$actionQuery->fetch(PDO::FETCH_ASSOC);
+$nativeQuery=$pdo->prepare('SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=?');$nativeQuery->execute([$reminder['id'],1]);$nativeReminder=$nativeQuery->fetch(PDO::FETCH_ASSOC);
+$currentReminder=array_values(array_filter(gh_get($old)['actions'],static fn(array $action):bool=>$action['kind']==='reminder'))[0];
+gh_check(str_contains($currentReminder['detail'],"Notes:\n".$reminderFields['notes']),
+    'Reopening a saved analysis reads notes from the exact owned reminder creation receipt');
+foreach (['owner_user_id'=>2,'agent_id'=>8,'conversation_id'=>12,'effect_key'=>str_repeat('0',64),'source_hash'=>str_repeat('0',64),'record_id'=>$reminder['id']+1] as $field=>$value) {
+    gh_check(gmail_email_capture_reminder_notes_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],array_replace($reminderAction,[$field=>$value]),$nativeReminder)==='',
+        'Reminder note projection refuses mismatched '.$field.' provenance');
+}
+$turnQuery=$pdo->prepare('SELECT result_json FROM agent_reminder_turns_v1 WHERE owner_user_id=? AND thread_key=? AND request_key=?');
+$turnKey='gmail-capture:'.$reminderAction['effect_key'];$turnQuery->execute([1,'cloud:11',$turnKey]);$originalTurn=$turnQuery->fetchColumn();
+$changedTurn=json_decode($originalTurn,true,32,JSON_THROW_ON_ERROR);$changedTurn['tool_receipt']['record_id']=$reminder['id']+10000;
+$updateTurn=$pdo->prepare('UPDATE agent_reminder_turns_v1 SET result_json=? WHERE owner_user_id=? AND thread_key=? AND request_key=?');
+$updateTurn->execute([json_encode($changedTurn,JSON_THROW_ON_ERROR),1,'cloud:11',$turnKey]);
+gh_check(gmail_email_capture_reminder_notes_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],$reminderAction,$nativeReminder)==='',
+    'A canonical turn pointing at a different native reminder cannot supply its notes');
+$changedTurn=json_decode($originalTurn,true,32,JSON_THROW_ON_ERROR);$changedOrigin=json_decode(ai_decrypt_secret($changedTurn['email_capture_source_enc']),true,16,JSON_THROW_ON_ERROR);
+$changedOrigin['notes']=str_repeat('x',4001);$changedTurn['email_capture_source_enc']=ai_encrypt_secret(json_encode($changedOrigin,JSON_THROW_ON_ERROR));
+$updateTurn->execute([json_encode($changedTurn,JSON_THROW_ON_ERROR),1,'cloud:11',$turnKey]);
+gh_check(gmail_email_capture_reminder_notes_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],$reminderAction,$nativeReminder)==='',
+    'Malformed stored notes cannot bypass the bounded action history projection');
+$updateTurn->execute([$originalTurn,1,'cloud:11',$turnKey]);
 $pdo->prepare('DELETE FROM agent_reminders_v1 WHERE id=?')->execute([$reminder['id']]);
 $actions=gh_get($old)['actions'];$missing=array_values(array_filter($actions,static fn($a)=>$a['kind']==='reminder'))[0];
-gh_check(!$missing['available']&&$missing['status']==='unavailable','deleting a native reminder leaves a truthful unavailable reference, not an invented active reminder');
+gh_check(!$missing['available']&&$missing['status']==='unavailable'&&$missing['detail']==='','deleting a native reminder leaves a truthful unavailable reference without revealing orphaned notes');
 
 $before=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();$chatFields=['message'=>'Reviewed finding <script>untrusted()</script>'];
 $shared=gh_finding('chat',$chatFields,$old);$replay=gh_finding('chat',$chatFields,$old);

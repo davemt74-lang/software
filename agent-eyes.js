@@ -6,7 +6,7 @@
     const core=window.VP3EyesCore.create(),session=crypto.randomUUID();
     let generation=0,stream=null,engine=null,timer=0,profiles=[],observations=[],currentRows=[],starting=false,enrolling=false,pendingEnrollment=false,pending=[],flushing=false,profileVersion=0,profileSignature='',introduction=null,savingIntroduction=false,recognitionOffer=null,refreshing=false,stablePhoto=null;const photoRetry=new Map();
     let presenceSequence=0,presenceBinding=null,presenceCaptureBinding=null,pendingCaptureBinding=null,captureId='',presenceObservedAt='',presenceTransition='unknown',presenceTransitionAt='',presenceObjectLabels=[],presenceObjectDetection=false;
-    let greetingRevision=0,previousDiagnostics='',latestProfileLoad=null;
+    let greetingRevision=0,previousDiagnostics='',latestProfileLoad=null,motionModelState='unloaded';
     const arrivedTracks=new Set(),savedVisits=new Map();
     const panel=document.createElement('section');panel.className='vp3-eyes-panel';panel.hidden=true;panel.setAttribute('aria-label','Agent Eyes');
     panel.innerHTML='<header><strong>Agent Eyes</strong><button type="button" data-eyes-close aria-label="Close Agent Eyes">×</button></header><div class="vp3-eyes-content"><p data-eyes-status role="status">Camera is off.</p><div class="vp3-eyes-actions"><button type="button" data-eyes-start>Start camera</button><button type="button" data-eyes-stop disabled>Stop camera</button></div><div class="vp3-eyes-camera"><video muted playsinline></video><div class="vp3-eyes-boxes"></div></div><p data-eyes-people>No participants in view.</p><label><input type="checkbox" data-eyes-pause-hidden checked> Pause camera when this page is hidden</label><label><input type="checkbox" data-eyes-greetings checked> Greet arrivals automatically</label><details><summary>Introduce / recognize a participant</summary><p>A tracking ID is temporary. A local visual match is provisional and grants no account access.</p><label>Existing participant<select data-eyes-profile aria-label="Existing participant"></select></label><label>Or introduce someone<input type="text" data-eyes-name maxlength="120" placeholder="Participant name"></label><label><input type="checkbox" data-eyes-consent> This participant agrees to save local visual samples for recognition.</label><label><input type="checkbox" data-eyes-photo-refresh checked> Refresh saved photos weekly while this participant is clearly recognized</label><div class="vp3-eyes-actions"><button type="button" data-eyes-enroll>Take and save three photos</button><button type="button" data-eyes-forget>Forget local samples</button></div></details><details><summary>Recent Agent Eyes activity</summary><ol data-eyes-history></ol></details><p>Participant frames and visual samples stay in this browser. TV Watching has separate controls for cropped-screen sharing and account history.</p></div>';
@@ -98,7 +98,7 @@
         else if(!profiles.some(localSamples))state='no_samples';
       }
       const binding=presenceBinding||presenceCaptureBinding||pendingCaptureBinding||chatIdentity();
-      return {state,chat_linked:!!presenceBinding,waiting_for_chat:!!pendingCaptureBinding,owner_user_id:binding?.owner_user_id||0,agent_id:binding?.agent_id??0,conversation_id:binding?.conversation_id||0,capture_generation:generation};
+      return {state,chat_linked:!!presenceBinding,waiting_for_chat:!!pendingCaptureBinding,owner_user_id:binding?.owner_user_id||0,agent_id:binding?.agent_id??0,conversation_id:binding?.conversation_id||0,capture_generation:generation,motion_model:motionModelState};
     }
     function publishDiagnostics(){
       const next=JSON.stringify(diagnostics());if(next===previousDiagnostics)return;previousDiagnostics=next;
@@ -334,7 +334,7 @@
         if(!await cameraAllowed())throw Error('Camera privacy or session changed.');
         acquired=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:{ideal:'user'}},audio:false});
         if(token!==generation){acquired.getTracks().forEach(t=>t.stop());return;}
-        stream=acquired;acquired=null;cameraIndicator(true);for(const track of stream.getTracks()){
+        stream=acquired;acquired=null;lastMotionVideoTime=-1;cameraIndicator(true);for(const track of stream.getTracks()){
           track.addEventListener('ended',()=>{if(token===generation)void stop('Camera disconnected.');},{once:true});
           track.addEventListener('mute',()=>{if(token===generation)clearPresence();});
         }video.srcObject=stream;await video.play();if(token!==generation)return;starting=false;
@@ -379,20 +379,28 @@
     function rejectCurrent(){introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. What is your name?');}
     async function refreshProfiles(){await loadProfiles();currentRows=currentRows.map(row=>{const p=profiles.find(p=>String(p.id)===String(row.participant_id));if(p&&(row.identity_source!=='local_visual_similarity'||localSamples(p)))return {...row,display_name:p.name};savedVisits.delete(row.track_id);return {...row,participant_id:'',display_name:'',identity_source:'unidentified'};});draw(currentRows);}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}
-    function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight}:null;}
+    function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight,frame_rate:stream.getVideoTracks()[0]?.getSettings?.().frameRate||30}:null;}
     function detectMotionFrame(){
-      const source=motionSource(),token=generation;
+      const source=motionSource(),token=generation,queuedAt=performance.now();
       if(!source)return Promise.resolve(null);
       const next=detection.catch(()=>{}).then(async()=>{
         if(token!==generation||!motionSource()||!sameChat(source.context,motionSource().context))return null;
-        if(!motionPrepared){await engine.load({hand:{enabled:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0}});motionPrepared=true;}
+        const queueMs=Math.max(0,performance.now()-queuedAt);let modelLoadMs=0;
+        if(!motionPrepared){
+          const started=performance.now();motionModelState='loading';publishDiagnostics();
+          try{await engine.load({hand:{enabled:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0}});motionPrepared=true;motionModelState='ready';}
+          catch(error){motionModelState='failed';throw error;}
+          finally{modelLoadMs=Math.max(0,performance.now()-started);publishDiagnostics();}
+        }
         if(token!==generation||!motionSource())return null;
         const timestamp=performance.now();
-        if(video.currentTime===lastMotionVideoTime)return {hands:[],timestamp,width:video.videoWidth,height:video.videoHeight,participant_count:currentRows.length};
+        if(video.currentTime===lastMotionVideoTime)return {status:'waiting',timestamp};
         lastMotionVideoTime=video.currentTime;
         const result=await engine.detect(video,{face:{enabled:false},hand:{enabled:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0},body:{enabled:false},object:{enabled:false}});
-        if(token!==generation||!motionSource()||performance.now()-timestamp>600)return null;
-        return {hands:result.hand||[],timestamp,width:video.videoWidth,height:video.videoHeight,participant_count:currentRows.length};
+        if(token!==generation||!motionSource())return null;
+        const inferenceMs=Math.max(0,performance.now()-timestamp),timings={queue_ms:queueMs,inference_ms:inferenceMs,model_load_ms:modelLoadMs};
+        if(inferenceMs>600)return {status:'stale',timestamp,timings};
+        return {status:'ready',hands:result.hand||[],timestamp,width:video.videoWidth,height:video.videoHeight,participant_count:currentRows.length,timings};
       });detection=next;return next;
     }
     window.addEventListener('vp3:motion-observed',()=>draw(currentRows));

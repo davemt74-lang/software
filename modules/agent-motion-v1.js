@@ -4,8 +4,55 @@ import { HandPoseRecognizer } from './pinch/v1.7.0/hand-poses.js';
 import { HandSwipeRecognizer, wristMotionSample } from './pinch/v1.7.0/hand-swipes.js';
 
 export const MOTION_CONTRACT = 'vp3.motion.sample.v1';
+export const MOTION_RUNTIME_VERSION = 'pacing-metrics-v1';
 const empty = () => ({ left: null, right: null });
 const finite = n => typeof n === 'number' && Number.isFinite(n);
+
+/** Schedule against a frame period, including work already done. There is only
+ * one outstanding inference; a slow detector is never caught up in a burst. */
+export class MotionFramePacer {
+  constructor(fps = 30) { this.fps = finite(fps) ? Math.max(1, Math.min(30, fps)) : 30; }
+  delay(started, finished) {
+    const elapsed = finite(started) && finite(finished) ? Math.max(0, finished - started) : 0;
+    return Math.max(0, 1000 / this.fps - elapsed);
+  }
+}
+
+/** Local numeric telemetry only: never retain detector output, labels, images,
+ * account identifiers or recording contents. Snapshot returns detached data. */
+export class MotionRuntimeMetrics {
+  constructor() { this.reset(); }
+  reset() { this.rows = []; this.counts = { inferred: 0, repeated: 0, stale: 0 }; this.modelLoadMs = null; }
+  record(frame, receivedAt) {
+    if (!frame || !finite(receivedAt) || !['ready', 'waiting', 'stale'].includes(frame.status)) return false;
+    if (frame.status === 'ready' && this.rows.length && receivedAt <= this.rows.at(-1).at) return false;
+    const count = frame.status === 'ready' ? 'inferred' : frame.status === 'waiting' ? 'repeated' : 'stale';
+    this.counts[count] = Math.min(1000000000, this.counts[count] + 1);
+    if (frame.status !== 'ready') return true;
+    const timings = frame.timings || {}, row = { at: receivedAt };
+    for (const key of ['queue_ms', 'inference_ms', 'model_load_ms']) {
+      const value = timings[key];
+      row[key] = finite(value) && value >= 0 ? Math.min(600000, value) : null;
+    }
+    if (row.model_load_ms > 0) this.modelLoadMs = row.model_load_ms;
+    this.rows.push(row); if (this.rows.length > 180) this.rows.shift(); return true;
+  }
+  snapshot(now) {
+    const rounded = value => Math.round(value * 10) / 10;
+    const rows = finite(now) ? this.rows.filter(row => row.at <= now && now - row.at <= 5000) : [];
+    const age = this.rows.length && finite(now) ? Math.max(0, now - this.rows.at(-1).at) : null;
+    const span = rows.length > 1 ? rows.at(-1).at - rows[0].at : 0;
+    const percentile = key => {
+      const values = rows.map(row => row[key]).filter(finite).sort((a, b) => a - b);
+      return values.length ? rounded(values[Math.ceil(values.length * .95) - 1]) : null;
+    };
+    return { ...this.counts, window_samples: rows.length, window_ms: rounded(span),
+      effective_fps: span > 0 && age <= 600 ? rounded((rows.length - 1) * 1000 / span) : 0,
+      last_frame_age_ms: age === null ? null : rounded(Math.min(600000, age)),
+      inference_p95_ms: percentile('inference_ms'), queue_p95_ms: percentile('queue_ms'),
+      model_load_ms: this.modelLoadMs === null ? null : rounded(this.modelLoadMs) };
+  }
+}
 
 /** Human supplies pixel keypoints. Pinch consumes mirrored image coordinates.
  * v1 deliberately accepts one hand, without claiming anatomical handedness or

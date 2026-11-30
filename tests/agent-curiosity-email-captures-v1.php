@@ -288,4 +288,43 @@ cc_check(gmail_email_capture_row_v1($pdo,1,7,11,$rolledId)===null,'A rejected ma
 $reopenedManual=gmail_email_capture_reopen_v1($pdo,$owner,$captureScope['principal'],11,$savedManual['id'],$manualGuard,$manualTransport);
 cc_check($reopenedManual['capture']['note']===$manualInput['note']&&$reopenedManual['capture']['anchor']===$manualAnchor&&$reopenedManual['capture']['result']===null,
     'Reopening the actual manual source preserves its note and highlight without asking for an interpretation');
+
+// Exercise reviewed action notes with the same established SQLite/MySQL adapter.
+// The native MySQL capture tests retain independent row-lock and receipt-fence coverage.
+reminder_schema_v1($pdo);
+$reviewedNotes='Bring the selected workshop comparison.';
+foreach (['calendar'=>['user_calendar_events',['title'=>'Review selected workshop','timezone'=>'America/Phoenix','date'=>'2026-12-12','start_time'=>'10:00']],
+    'reminder'=>['agent_reminders_v1',['title'=>'Review selected workshop','timezone'=>'America/Phoenix','start_local'=>'2026-12-12T10:00']]] as $kind=>[$table,$fields]) {
+    $saveAction=static fn(array $reviewed,?Closure $guard=null):array=>gmail_email_capture_save_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,$kind,
+        ['text'=>$captureMail['body'],'fields'=>$reviewed,'capture_id'=>$savedManual['id']],$guard??$manualGuard,$manualTransport);
+    $legacyAction=$saveAction($fields);$blankAction=$saveAction($fields+['notes'=>" \n "]);
+    cc_check($legacyAction['id']===$blankAction['id'],'Actual '.$kind.' saves preserve legacy idempotency when optional notes are blank');
+    $notedAction=$saveAction($fields+['notes'=>$reviewedNotes]);$notedAgain=$saveAction($fields+['notes'=>$reviewedNotes]);
+    cc_check($notedAction===$notedAgain&&$notedAction['id']!==$legacyAction['id'],
+        'Actual '.$kind.' notes participate in the native effect identity and replay one reviewed record');
+    if ($kind==='calendar') {
+        $native=user_calendar_event_v1300($pdo,1,$notedAction['id']);
+        cc_check(str_ends_with($native['description'],"Owner notes:\n".$reviewedNotes)&&str_contains($native['description'],"Selected email text:\n".$captureMail['body']),
+            'Actual calendar notes remain distinct from the captured source text');
+    } else {
+        $reopenedActions=gmail_email_capture_actions_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,$savedManual['id']);
+        $reopenedAction=array_values(array_filter($reopenedActions,static fn(array $entry):bool=>$entry['id']===$notedAction['action']['id']))[0];
+        cc_check(str_contains($reopenedAction['detail'],"Notes:\n".$reviewedNotes),'Actual reminder reopening returns its verified encrypted owner notes');
+    }
+    $nativeCount=canvas_pipeline_count($table);$receiptCount=canvas_pipeline_count('agent_gmail_capture_actions_v1');$turnCount=canvas_pipeline_count('agent_reminder_turns_v1');
+    $lateGuard=static function()use($manualGuard,$table,$nativeCount):bool{$manualGuard();return canvas_pipeline_count($table)===$nativeCount;};
+    cc_reject(static fn()=>$saveAction(array_replace($fields,['title'=>'Fail final source guard','notes'=>'Roll back the reviewed note.']),$lateGuard),
+        'Actual noted '.$kind.' save rechecks final owner authority');
+    cc_check(canvas_pipeline_count($table)===$nativeCount&&canvas_pipeline_count('agent_gmail_capture_actions_v1')===$receiptCount
+        &&canvas_pipeline_count('agent_reminder_turns_v1')===$turnCount,
+        'A rejected noted '.$kind.' save rolls back native data and receipts together');
+}
+$calendarCount=canvas_pipeline_count('user_calendar_events');$tooLong=false;
+try {
+    gmail_email_capture_save_v1($pdo,$owner,$captureScope['principal'],11,$captureSource,'calendar',
+        ['text'=>str_repeat('x',6000),'fields'=>['title'=>'Oversized selected notes','date'=>'2026-12-12','start_time'=>'10:00','timezone'=>'America/Phoenix','notes'=>str_repeat('y',4000)]],
+        $manualGuard,$manualTransport);
+} catch (DomainException $error) {$tooLong=$error->getCode()===422&&str_contains($error->getMessage(),'10,000');}
+cc_check($tooLong&&canvas_pipeline_count('user_calendar_events')===$calendarCount,
+    'The actual calendar kernel rejects combined excerpt/notes overflow without truncation or partial data');
 echo 'CURIOSITY_EMAIL_CAPTURES=PASS ('.($checks-$captureStart).' checks, '.($mysql?'mysql':'sqlite').')'.PHP_EOL;

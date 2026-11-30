@@ -307,7 +307,7 @@ function renderScheduleForm(m){
  const isCloud=m.execution_target==='cloud';if(m.recurrence)return;
  const contract=toolsByMission.get(m.id);if(!(m.status==='planned'||(isCloud&&m.status==='completed'))||!m.chat_task||!contract?.configured||!contract.active||m.private||m.authority_current===false)return;
  if((contract.browser_requirements||[]).length)return;
- const panel=el('section','vp3-schedule-create');panel.setAttribute('aria-label','Schedule reviewed task');panel.appendChild(el('h4','','Schedule this reviewed task'));
+ const panel=el('section','vp3-schedule-create');panel.dataset.scheduleMissionId=m.id;panel.setAttribute('aria-label','Schedule reviewed task');panel.appendChild(el('h4','','Schedule this reviewed task'));
  const frequency=el('select');frequency.dataset.scheduleField='frequency';frequency.setAttribute('aria-label','Schedule frequency');
  for(const [value,label] of [['weekly','Weekly'],['daily','Daily']]){const option=el('option','',label);option.value=value;frequency.appendChild(option);}panel.appendChild(frequency);
  const weekday=el('select');weekday.dataset.scheduleField='weekday';weekday.setAttribute('aria-label','Schedule weekday');
@@ -329,7 +329,10 @@ async function scheduleOperation(action,id,onStatus){
   const panel=detail.querySelector('.vp3-schedule-create'),contract=toolsByMission.get(id);if(!panel||!contract?.active)return;
   const field=k=>panel.querySelector('[data-schedule-field="'+k+'"]').value;const time=field('time').split(':');
   payload={mission_id:id,expected_revision:contract.revision,confirmed:true,timing:{frequency:field('frequency'),weekday:Number(field('weekday')),hour:Number(time[0]),minute:Number(time[1]),timezone:field('timezone').trim()}};
-  if(panel.querySelector('[data-schedule-field="folder_id"]')){payload.folder_id=Number(field('folder_id'));payload.save_reports=true;}
+  if(panel.querySelector('[data-schedule-field="folder_id"]')){
+   if(field('folder_id')===''){report('Choose an available Mission report folder before scheduling.');return;}
+   payload.folder_id=Number(field('folder_id'));payload.save_reports=true;
+  }
   if(!window.confirm('Run this exact reviewed specialist plan on this schedule? Each run may use the configured model and tools within the reviewed budgets. Cloud runs also save private reports to the selected My Knowledge folder. Every proposed edit still requires separate approval.'))return;
  }else{
   const schedule=schedules.find(s=>s.id===id);if(!schedule)return;
@@ -576,9 +579,13 @@ function showList(){
   row.appendChild(main);row.appendChild(btn(selected===item.id?'Viewing':'View','get',item.id));list.appendChild(row);
  }
 }
-function draftKey(node){return ['ownerValueTask','ownerControlTask','ownerSearchTask','domApprovalTask','browserTask'].map(k=>node.dataset[k]?k+'|'+node.dataset[k]:'').join('');}
+function draftKey(node){
+ if(node.dataset.scheduleField)return 'schedule|'+node.closest('.vp3-schedule-create')?.dataset.scheduleMissionId+'|'+node.dataset.scheduleField;
+ return ['ownerValueTask','ownerControlTask','ownerSearchTask','domApprovalTask','browserTask'].map(k=>node.dataset[k]?k+'|'+node.dataset[k]:'').join('');
+}
+const missionDraftFields='input[data-owner-value-task],select[data-owner-control-task],select[data-owner-search-task],input[data-dom-approval-task],select[data-dom-approval-task],input[data-browser-task],[data-schedule-field]';
 function showMission(m){
- const draftValues=new Map(Array.from(detail.querySelectorAll('input[data-owner-value-task],select[data-owner-control-task],select[data-owner-search-task],input[data-dom-approval-task],select[data-dom-approval-task],input[data-browser-task]')).map(node=>[draftKey(node),node.value]));
+ const draftValues=new Map(Array.from(detail.querySelectorAll(missionDraftFields)).map(node=>[draftKey(node),node.value]));
  const openBrowsers=new Set(Array.from(detail.querySelectorAll('.vp3-worker-browser[open]'))
    .map(pane=>pane.dataset.browserWorker));
  selected=String(m.id||'');detail.hidden=false;detail.replaceChildren();
@@ -812,7 +819,7 @@ function showMission(m){
  if(events.length){detail.appendChild(el('h4','','Recent activity'));const history=el('ol','vp3-teams-events');
   events.forEach(e=>history.appendChild(el('li','',fmt(e.created_at)+' · '+(e.kind||'event'))));
   detail.appendChild(history);}
- detail.querySelectorAll('input[data-owner-value-task],select[data-owner-control-task],select[data-owner-search-task],input[data-dom-approval-task],select[data-dom-approval-task],input[data-browser-task]').forEach(node=>{const value=draftValues.get(draftKey(node));if(value!==undefined)node.value=value;});
+ detail.querySelectorAll(missionDraftFields).forEach(node=>{const value=draftValues.get(draftKey(node));if(value!==undefined)node.value=value;});
  showList();
 }
 function renderBrain(body){

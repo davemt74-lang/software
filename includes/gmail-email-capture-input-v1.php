@@ -75,12 +75,34 @@ function gmail_email_capture_result_v1(string $answer): array
     // Search phrases must not carry source URLs or address/token-like strings.
     if (preg_match('~https?://|www\.|[?&=]|\b[^\s@]+@[^\s@]+\b~i',$out['product_query'])) $out['product_query']='';
     foreach ($v['dates'] as $date) {
-        if (!is_array($date)||array_diff(array_keys($date),['title','start_local','end_local','timezone','note'])) throw new DomainException('The suggested date could not be verified.',502);
-        $d=[];foreach (['title'=>190,'start_local'=>16,'end_local'=>16,'timezone'=>80,'note'=>300] as $field=>$limit) $d[$field]=$readText($date[$field]??'', $limit);
+        $limits=['title'=>190,'start_local'=>16,'end_local'=>16,'timezone'=>80,'note'=>300,'location'=>500,
+            'start_date'=>10,'start_time'=>5,'end_date'=>10,'end_time'=>5];
+        if (!is_array($date)||array_diff(array_keys($date),array_keys($limits))) throw new DomainException('The suggested date could not be verified.',502);
+        $d=[];foreach ($limits as $field=>$limit) $d[$field]=$readText($date[$field]??'', $limit);
         try {new DateTimeZone($d['timezone']);} catch (Throwable) {$d['timezone']='';}
-        foreach (['start_local','end_local'] as $field) {
-            $at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$d[$field],new DateTimeZone($d['timezone']?:'UTC'));
-            if (!$at||$at->format('Y-m-d\TH:i')!==$d[$field]) $d[$field]='';
+        $zone=new DateTimeZone($d['timezone']?:'UTC');$utc=new DateTimeZone('UTC');
+        foreach (['start','end'] as $prefix) {
+            $local=$prefix.'_local';$day=$prefix.'_date';$time=$prefix.'_time';
+            foreach ([$day=>'Y-m-d',$time=>'H:i'] as $field=>$format) {
+                $part=DateTimeImmutable::createFromFormat('!'.$format,$d[$field],$utc);
+                if (!$part||$part->format($format)!==$d[$field]
+                    ||($field===$day&&!checkdate((int)substr($d[$field],5,2),(int)substr($d[$field],8,2),(int)substr($d[$field],0,4)))) $d[$field]='';
+            }
+            $at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$d[$local],$zone);
+            if (!$at||$at->format('Y-m-d\TH:i')!==$d[$local]
+                ||!checkdate((int)substr($d[$local],5,2),(int)substr($d[$local],8,2),(int)substr($d[$local],0,4))) $d[$local]='';
+            if ($d[$local]!=='') {
+                $localDay=substr($d[$local],0,10);$localTime=substr($d[$local],11,5);
+                if (($d[$day]!==''&&$d[$day]!==$localDay)||($d[$time]!==''&&$d[$time]!==$localTime)) {
+                    throw new DomainException('The suggested date contains conflicting dates or times. Its received response was retained.',502);
+                }
+                $d[$day]=$localDay;$d[$time]=$localTime;
+            } elseif ($d[$day]!==''&&$d[$time]!=='') {
+                $combined=$d[$day].'T'.$d[$time];$at=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$combined,$zone);
+                if ($at&&$at->format('Y-m-d\TH:i')===$combined) $d[$local]=$combined;
+                // A nonexistent wall-clock time must not be offered as a usable prefill.
+                else $d[$time]='';
+            }
         }
         $out['dates'][]=$d;
     }

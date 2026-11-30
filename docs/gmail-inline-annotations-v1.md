@@ -36,6 +36,53 @@ restore a unique matching text passage. Raw screenshot pixels are not retained.
 Capture borders, shading and saved highlights are temporarily hidden while the
 selected area's actual pixels are captured, then restored afterward.
 
+## Capture-to-action handoff
+
+Choosing an action from the right-click menu or Email actions opens its editable
+form, moves it into view, and fills the relevant fields from the current capture.
+Selected text, the current or saved annotation note, and any existing readable
+analysis follow the selection. Task titles use the selected passage instead of
+an unrelated date suggestion. Tasks and findings retain the context in their
+visible notes or message. Calendar and reminder forms include optional notes;
+the native save keeps those notes with the existing source receipt.
+
+Calendar and reminder actions prepare dates and location through the existing
+Annotation service when no ready result exists. A long research selection can
+use that same service to suggest a short public search phrase. Literal text
+handoffs to tasks, findings, or the Agent do not need an analysis. Ready results
+are reused, including when switching destinations. Concurrent forms for the
+same capture share one in-flight reading, and recovery checks that saved attempt
+without dispatching a second request.
+
+For an image-only region, choosing an action continues through the browser's
+explicit tab-sharing picker, crops the chosen area, stops sharing, then reads
+the image and fills the same action form. Capture alone does not start analysis.
+Annotation policy and the existing compute/privacy route still apply. Disabled
+Annotation, cancellation, unreadable images, missing details, and failed readings
+leave the chosen form available for manual completion. A date-only result keeps
+its known day without inventing a time or end date. Relative dates are grounded
+in the email's received date, not the day the owner opens the email.
+
+Fields remain editable while preparation runs. A later date suggestion fills
+only fields the owner has not edited; explicitly choosing a different suggested
+date updates its schedule and location. Newly read image context is appended to
+an edited request or notes without replacing the owner's text. A shortened
+excerpt is marked and the full read text remains visible. If there is no room,
+the owner can shorten the field and add the details or keep the current text.
+Partial reminder dates remain visible in Notes until a complete date and time
+are supplied. Use current details allows immediate manual review;
+an already dispatched reading may finish in Recent analyses. Changing selection,
+Chat, or destination fences the previous form, and closing a form stops its
+automatic fill. Saving freezes the reviewed payload so a lost-response retry
+keeps exactly the same details and native effect identity.
+
+Ask Agent in Chat prepares an editable request containing selected text, readable
+image text, annotation notes, and source subject/sender. Prepare in Chat stages
+it in the originating Chat; the owner sends it when ready. An existing different
+Chat draft is preserved. Research product in Chat and Search Amazon receive only
+their reviewed public search phrase, without annotation notes or private source
+headers. No opaque source token or raw screenshot is inserted into a Chat prompt.
+
 ## Storage and deployment
 
 This uses the existing encrypted `agent_gmail_captures_v1` records. Manual records
@@ -54,5 +101,8 @@ regions, native text selection, ordinary links, image capture decoration removal
 manual note persistence and source boundaries, reload/mode switching, shared
 Annotation history, and narrow-screen layouts. API and native persistence tests
 cover request scope, no-inference saves, idempotency, encryption, pagination,
-source changes, and revocation. Live deployment and actual browser sharing-picker
-behavior remain separate from deterministic provider fixtures.
+source changes, and revocation. Handoff acceptance covers automatic text/photo
+preparation, shared in-flight reading, partial dates and location, edit preservation,
+manual fallback, frozen retries, saved notes, Agent prompts, and public-query
+separation. Live deployment and actual browser sharing-picker behavior remain
+separate from deterministic provider fixtures.

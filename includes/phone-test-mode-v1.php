@@ -2,7 +2,6 @@
 declare(strict_types=1);
 require_once __DIR__.'/phone-workspace-v1.php';
 require_once __DIR__.'/agent-phone-shell-v1.php';
-require_once __DIR__.'/user-agent-system-v236.php';
 require_once __DIR__.'/agent-operator-owner-phone-v1.php';
 
 const VP3_PHONE_TEST_DELAY_V1=30;
@@ -91,6 +90,9 @@ function vp3_phone_test_view_v1(PDO $pdo,array $row,int $now): array
 }
 function vp3_phone_test_arm_v1(PDO $pdo,array $user,array $input,int $now): array
 {
+    // The schema installer is also used by narrow Phone integrations. Load the
+    // Chat principal runtime only when admitting an actual background test.
+    require_once __DIR__.'/user-agent-system-v236.php';
     vp3_phone_test_need_v1(($input['confirmed']??null)===true&&($input['mode']??null)==='TEST MODE','Confirm one TEST MODE call to your saved admin number.',422);
     $id=vp3_phone_information_id_v1($input['request_id']??null);$owner=(int)$user['id'];
     $aid=vp3_phone_workspace_id_v1($input['agent_id']??0,true);$number=vp3_phone_workspace_id_v1($input['number_id']??null);

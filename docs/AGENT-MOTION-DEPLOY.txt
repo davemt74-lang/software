@@ -14,3 +14,12 @@ Raw camera video is not recorded or sent to the training endpoint.
 Controls start off. The existing pinned Human runtime loads its hand models
 on demand; production CDN/model availability and physical-camera quality
 still require a target-device trial.
+
+Motion runtime: pacing-metrics-v1
+The frame period now includes queue/inference work, up to 30 FPS or the
+camera's lower reported rate. Repeated video images are skipped rather than
+treated as a missing hand. Existing camera, focus and Chat boundaries remain.
+In Chat, type ddd to open diagnostics. Agent Eyes now includes motion versions,
+effective FPS, p95 inference/queue timing, model readiness and pause reasons.
+Copy/Download report includes these numeric diagnostics, without hand samples.
+This runtime update adds no database migration or whole-body recognition.
