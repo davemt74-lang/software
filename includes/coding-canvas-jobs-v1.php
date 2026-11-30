@@ -125,7 +125,7 @@ function vp3_coding_canvas_job_view_v1(PDO $pdo, array $row): array
         'revision' => $revision,
         'reason' => $reason,
         'operation' => $row['capability_key'] === 'coding.repair' ? 'repair' : 'build',
-        'can_retry' => in_array($row['status'], ['failed', 'cancelled'], true),
+        'can_retry' => in_array($row['status'], ['failed', 'cancelled'], true) && !isset($goal['call_origin']),
         'model' => $goal['model'],
         'provider_attempt' => vp3_coding_canvas_provider_attempt_v1($pdo,$row),
         'live_source_available' => vp3_coding_canvas_response_ready_v1($pdo),
@@ -224,6 +224,7 @@ function vp3_coding_canvas_queue_v1(
         if ($retryOf !== null) {
             $original = vp3_coding_canvas_job_row_v1($pdo, $user, $retryOf);
             $originalGoal = json_decode((string)$original['goal'], true, 16, JSON_THROW_ON_ERROR);
+            if(isset($originalGoal['call_origin']))throw new RuntimeException('This call has used its app attempt. Start a new explicit request in the owner Chat for further work.',409);
             if ($initiativeOrigin !== null || !in_array($original['status'], ['failed', 'cancelled'], true)
                 || (int)$original['agent_id'] !== $agentId || (int)$originalGoal['conversation_id'] !== $conversationId
                 || $original['capability_key'] !== $capability || $originalGoal['prompt'] !== $prompt

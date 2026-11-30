@@ -16,7 +16,7 @@ removing the Agent or changing its call grant fences stale suggestions.
 
 Enable one private app draft separately. Say “Agent, build an app for…” with a clear
 brief. This invokes the existing Coding Agent queue, chosen model and account budget.
-At most one app request is admitted per call. Private code streams, draft storage,
+At most one app request is admitted per call. A failed call attempt cannot be retried through the generic Coding button; further work needs a new explicit owner Chat request. Private code streams, draft storage,
 workflow tests and owner review remain in Canvas. No command grants, public Site
 or publication are created by a phone request. App authority is rechecked before
 provider dispatch, during checkpoints and before saving the draft.
