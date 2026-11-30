@@ -17,22 +17,31 @@ const database='vp3_chat_phone_'+randomBytes(6).toString('hex');
 const env={...process.env,VP3_CHAT_PHONE_HTTP_ROOT:root,VP3_CHAT_PHONE_HTTP_DATABASE:database};
 const setup=`<?php
 $root=getenv('VP3_CHAT_PHONE_HTTP_ROOT');$database=getenv('VP3_CHAT_PHONE_HTTP_DATABASE');
+ini_set('display_errors','stderr');
 if(PHP_SAPI!=='cli'||!preg_match('/\\Avp3_chat_phone_[a-f0-9]{12}\\z/D',$database))throw new RuntimeException('Use an isolated fixture.');
 $dsn=preg_replace('/;?dbname=[^;]*/i','',getenv('VP3_TEST_MYSQL_DSN'));
 $user=getenv('VP3_TEST_MYSQL_USER');$pass=getenv('VP3_TEST_MYSQL_PASS');
 $pdo=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 if(($argv[1]??'')==='cleanup'){$pdo->exec('DROP DATABASE IF EXISTS '.$database);exit;}
-if(in_array($argv[1]??'',['lock-launch','lock-history','history-waiting','launch-state','queries'],true)){
+if(($argv[1]??'')==='upgrade-contacts'){
+    define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';
+    campaigns_rewards_core_crm_ensure_v100(db());vp3_profile_visitor_replies_crm_install_v1(db());vp3_phone_caller_contacts_ensure_schema_v1(db());
+    db()->exec("INSERT INTO crm_contacts(public_id,owner_user_id,name,email,email_normalized,phone,status) VALUES('11111111-1111-4111-8111-111111111111',1,'Known caller','',NULL,'+16025550999','active'),('22222222-2222-4222-8222-222222222222',2,'Foreign contact','',NULL,'+16025550777','active')");exit;
+}
+if(in_array($argv[1]??'',['lock-launch','lock-history','lock-phone','phone-waiting','history-waiting','launch-state','queries'],true)){
     $pdo->exec('USE '.$database);
     if($argv[1]==='queries'){echo json_encode($pdo->query("SELECT STATE,INFO FROM information_schema.PROCESSLIST WHERE DB='".$database."'")->fetchAll(PDO::FETCH_ASSOC));exit;}
     if($argv[1]==='history-waiting'){
         echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT id,role,message,context_json,created_at FROM chat_messages%' AND STATE LIKE '%lock%'")->fetchColumn();exit;
     }
+    if($argv[1]==='phone-waiting'){
+        echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT %phone_browser_calls_v1%' AND STATE LIKE '%lock%'")->fetchColumn();exit;
+    }
     if($argv[1]==='launch-state'){
         echo json_encode($pdo->query('SELECT last_stage,last_notice_key,next_check_at FROM agent_product_launches_v1 ORDER BY product_id')->fetchAll(PDO::FETCH_ASSOC));exit;
     }
     if($argv[1]==='lock-launch'){$pdo->beginTransaction();$pdo->query('SELECT product_id FROM agent_product_launches_v1 WHERE product_id=1 FOR UPDATE');}
-    else $pdo->exec('LOCK TABLES chat_messages WRITE');
+    else $pdo->exec($argv[1]==='lock-phone'?'LOCK TABLES phone_browser_calls_v1 WRITE':'LOCK TABLES chat_messages WRITE');
     echo "locked\\n";fflush(STDOUT);fgets(STDIN);
     if($pdo->inTransaction())$pdo->rollBack();else $pdo->exec('UNLOCK TABLES');exit;
 }
@@ -53,6 +62,18 @@ agent_commerce_ensure_schema_v800(db());initiative_product_launch_schema_v1(db()
 db()->exec("INSERT INTO user_agents(id,owner_user_id,agent_key,display_name) VALUES(7,1,'studio','Studio'),(8,2,'other','Other')");
 db()->exec("INSERT INTO chat_conversations(id,user_id,user_agent_id,title) VALUES(1,1,NULL,'Saved Chat'),(2,1,7,'Studio Chat'),(3,2,8,'Other private Chat')");
 db()->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(1,1,'assistant','Saved system conversation'),(2,1,'assistant','Saved named conversation'),(3,2,'assistant','Other private words')");
+vp3_phone_ensure_schema_v100(db());vp3_phone_sms_ensure_schema_v110(db());vp3_phone_voice_ensure_schema_v130(db());
+vp3_phone_workspace_ensure_schema_v1(db());vp3_phone_voicemail_install_v1(db());vp3_phone_recording_ensure_schema_v1(db());
+vp3_operator_auto_call_ensure_schema_v1(db());vp3_operator_live_ensure_schema_v1(db());
+VP3OperatorOwnerPhoneV1::install(db());vp3_profile_browser_phone_install_v1(db());
+crm_v180_ensure_schema();
+artist_listening_v172_ensure_schema();
+subscription_ensure_schema(db());subscription_grant_entitlement_v340(1,'phone.numbers',1);
+db()->exec("INSERT INTO phone_cloud_numbers_v100(id,provider_sid,phone_e164,owner_user_id,agent_id,voice_enabled) VALUES(1,'PNaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','+16025550101',1,7,1)");
+db()->exec("INSERT INTO phone_voice_calls_v130(id,provider,provider_call_sid,owner_user_id,phone_number_id,agent_id,caller_e164,called_e164,state) VALUES(1,'twilio','CAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,1,7,'+16025550999','+16025550101','completed')");
+db()->exec("INSERT INTO phone_voice_recordings_v130(call_id,owner_user_id,provider,provider_recording_sid,recording_status,duration_seconds) VALUES(1,1,'twilio','REaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','completed',12)");
+// Exercise the installed Phone read with saved history before starting HTTP.
+vp3_phone_workspace_state_v1(db(),['id'=>1],['agent_id'=>0,'conversation_id'=>1]);
 db()->exec("INSERT INTO agent_commerce_products_v800(id,owner_user_id,product_key,title) VALUES(1,1,'waiting-product','Waiting product')");
 db()->exec("INSERT INTO agent_product_launches_v1(product_id,owner_user_id,agent_id,conversation_id,next_check_at) VALUES(1,1,0,1,'2000-01-01 00:00:00')");
 $_SESSION=['user_id'=>1,'auth_password_fingerprint'=>auth_password_fingerprint(1,'fixture-hash'),'csrf_token'=>str_repeat('a',64)];reset_current_user_cache();
@@ -86,7 +107,7 @@ try{
  await fs.cp(path.join(source,'includes'),path.join(root,'includes'),{recursive:true});
  await fs.copyFile(path.join(source,'schema.sql'),path.join(root,'schema.sql'));
  await fs.mkdir(path.join(root,'api'));await fs.mkdir(path.join(root,'sessions'));
- for(const name of ['chat.php','chat-v236.php','agent-phone-shell-v1.php'])await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
+ for(const name of ['chat.php','chat-v236.php','agent-phone-shell-v1.php','phone-workspace-v1.php'])await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
  await fs.writeFile(path.join(root,'api','session-probe.php'),`<?php
  require dirname(__DIR__).'/includes/bootstrap.php';header('Content-Type: application/json');header('Cache-Control: no-store');
  $user=current_user();$input=json_decode(file_get_contents('php://input'),true);
@@ -109,7 +130,16 @@ try{
    const data=JSON.parse(text);assert.equal(data.ok,status===200);checks++;return data;
  };
  const dueLaunch=run('launch-state');
+ const readPhone=async({identity='owner',binding=sessions[identity].binding,agent=0,conversation=1,status=200}={})=>{
+   const response=await fetch(base+'/api/phone-workspace-v1.php?action=state&agent_id='+agent+'&conversation_id='+conversation,{signal:AbortSignal.timeout(3000),headers:{Cookie:sessions[identity].cookie,'X-VP3-Working-Attention':binding}});
+   const text=await response.text();assert.equal(response.status,status,text+'\n'+logs.slice(-1500));
+   const data=JSON.parse(text);assert.equal(data.ok,status===200);checks++;return data.state;
+ };
+ const phoneState=await readPhone();assert.equal(phoneState.numbers.length,1);assert.equal(phoneState.calls.length,1);assert.equal(phoneState.voicemails.length,1);
+ assert.deepEqual(phoneState.contacts_readiness,{ready:false});assert.deepEqual(phoneState.contacts,[], 'Legacy unscoped CRM contacts must stay hidden without disabling saved calls and voicemail');
+ const namedPhone=await readPhone({agent:7,conversation:2});assert.equal(namedPhone.numbers.length,1);assert.equal(namedPhone.calls.length,1);assert.equal(namedPhone.voicemails.length,1);
  await hold('lock-launch');
+ assert.deepEqual(await readPhone(),phoneState,'Saved Phone tabs must not wait for unrelated due work');
  for(const api of ['chat.php','chat-v236.php']){
    const history=await call(api,{action:'load',conversation_id:1},{signal:AbortSignal.timeout(2500)});assert.equal(history.messages[0].message,'Saved system conversation');
    await call(api,{action:'list'},{signal:AbortSignal.timeout(2500)});
@@ -130,6 +160,20 @@ try{
   await release();await pending;
  }
  console.log('ok - a blocked history SELECT leaves other authenticated same-session requests responsive');
+ await hold('lock-phone');
+ const waitingPhone=readPhone();waitingPhone.catch(()=>{});
+ let phoneWaiting=false;for(let n=0;n<50;n++){await new Promise(r=>setTimeout(r,20));if(Number(run('phone-waiting'))>0){phoneWaiting=true;break;}}
+ assert.ok(phoneWaiting,'The Phone read must reach its held table: '+run('queries'));
+ await call('session-probe.php',{action:'probe'},{signal:AbortSignal.timeout(1500)});
+ await release();await waitingPhone;
+ await readPhone({binding:sessions.other.binding,status:403});
+ await readPhone({identity:'other',status:403});
+ await readPhone({conversation:2,status:403});
+ run('upgrade-contacts');
+ const upgradedPhone=await readPhone({agent:7,conversation:2});
+ assert.deepEqual(upgradedPhone.contacts_readiness,{ready:true});assert.equal(upgradedPhone.contacts.length,1);assert.equal(upgradedPhone.contacts[0].name,'Known caller');
+ assert.equal(upgradedPhone.voicemails.length,1);assert.equal(upgradedPhone.calls.length,1);assert.doesNotMatch(JSON.stringify(upgradedPhone),/Foreign contact/);
+ console.log('ok - saved Phone tabs preserve live authorization and leave same-session Chat/Gmail responsive');
  const phone=await call('agent-phone-shell-v1.php',{action:'activity'});
  assert.equal(phone.updates.length,1);assert.equal(phone.updates[0].agent_id,7);assert.equal(phone.updates[0].conversation_id,2);
  assert.doesNotMatch(JSON.stringify(phone),/Private phone words/,'Global alerts remain content-free');

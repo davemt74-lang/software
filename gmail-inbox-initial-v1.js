@@ -802,7 +802,7 @@
     // The worker owns the lease. Slow repeated attempts on the same reference
     // so a temporarily stalled check can recover without repeated requests.
     const delay = lastCheckAttempt?.ref === ref && lastCheckAttempt.count >= 2 ? 300000 : 60000;
-    if (lastCheckAttempt && Date.now() - lastCheckAttempt.at < delay) return null;
+    if (lastCheckAttempt?.ref === ref && Date.now() - lastCheckAttempt.at < delay) return null;
     return ref;
   }
 

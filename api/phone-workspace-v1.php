@@ -22,6 +22,13 @@ try{
         $input=json_decode($body,true,32,JSON_THROW_ON_ERROR);
     }
     $pdo=db();if(!$pdo)vp3_phone_workspace_error_v1('phone_unavailable',503,'Phone is temporarily unavailable.');
+    // Authentication and the page binding were checked above; the service below
+    // still rechecks live ownership, permissions and conversation access. Saved
+    // Phone data must not hold every same-session Chat/Gmail request behind it.
+    if($method==='GET'&&($input['action']??'state')==='state'){
+        current_user();
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    }
     $result=vp3_phone_workspace_request_v1($pdo,current_user(),$method,$input,(string)($_SESSION['csrf_token']??''));
     echo json_encode(['ok'=>true]+$result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 }catch(VP3PhoneWorkspaceException $error){http_response_code($error->httpStatus);echo json_encode(['ok'=>false,'error'=>$error->publicCode,'message'=>$error->getMessage()]);}

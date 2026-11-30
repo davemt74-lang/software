@@ -28,6 +28,14 @@ function request_performance_chat_history_read(): bool
     return $read = in_array($input['action'] ?? 'send', ['list','load','messages_after'], true);
 }
 
+/** Saved Phone tabs must not wait on unrelated request-driven queues. */
+function request_performance_phone_state_read(): bool
+{
+    return ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'
+        && realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === STONEFELLOW_ROOT.'/api/phone-workspace-v1.php'
+        && ($_GET['action'] ?? 'state') === 'state';
+}
+
 /** Appointment delivery can wait on mail transport. Run request-driven maintenance only on its own surfaces. */
 function request_performance_appointment_housekeeping(): bool
 {

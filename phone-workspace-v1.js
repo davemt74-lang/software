@@ -688,6 +688,7 @@
   }
   function renderContacts(){
     const host=sections.contacts;host.replaceChildren();if(!state){listEmpty(host,'Phone contacts are unavailable.');return;}
+    if(state.contacts_readiness?.ready===false){listEmpty(host,'Phone contacts need the Cloud database upgrade. Ask an administrator to run upgrade.php, then retry.');host.append(button('Retry',()=>void refresh()));return;}
     if(phoneContactDraft){renderPhoneContact(host);return;}
     const tools=node('div','vp3-phone-contact-toolbar'),search=node('input');search.type='search';search.placeholder='Search contacts';search.setAttribute('aria-label','Search phone contacts');search.dataset.phoneFocusKey='contact-search';search.value=contactQuery;
     const add=button('+ Contact',()=>void openPhoneContact(0),'vp3-phone-button vp3-phone-primary');add.disabled=state.contact_details_ready!==true||Boolean(stateError||autoCallDraft||calendarDraft);tools.append(search,add);host.append(tools);

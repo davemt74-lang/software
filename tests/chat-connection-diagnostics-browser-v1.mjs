@@ -49,6 +49,8 @@ try{
    await page.evaluate(async()=>{
     window.VP3AgentPhoneShellV1={ownerId:1,activityStatus:()=>({enabled:true,stopped:false,delegated:false,checking:false,failures:3,retryAt:new Date(Date.now()+80000).toISOString()})};
     await fetch('/api/agent-phone-shell-v1.php?token=PRIVATE_QUERY_CANARY',{method:'POST',headers:{Authorization:'PRIVATE_HEADER_CANARY'},body:JSON.stringify({action:'activity',csrf_token:'PRIVATE_BODY_CANARY'})});
+    await fetch('/api/phone-workspace-v1.php?action=state&conversation_id=42&agent_id=0&private=PRIVATE_QUERY_CANARY');
+    await fetch('/api/gmail-inbox-initial-v1.php',{method:'POST',body:JSON.stringify({action:'check_overdue',csrf_token:'PRIVATE_BODY_CANARY',check_ref:'PRIVATE_CHECKPOINT_CANARY'})});
     await fetch('/api/player-library-v76.php?private=PRIVATE_QUERY_CANARY',{method:'POST',body:JSON.stringify({action:'recent_history',draft:'PRIVATE_DRAFT_CANARY'})}).catch(()=>{});
     for(const file of ['missing.js','broken-source.js']){const s=document.createElement('script');s.src='/'+file+'?token=PRIVATE_QUERY_CANARY';document.body.append(s);}
    });
@@ -56,6 +58,7 @@ try{
    const text=await connection.innerText();
    assert.match(text,/Phone activity polling: Backing off/);assert.match(text,/Phone consecutive failures: 3/);
    assert.match(text,/agent-phone-shell-v1.php.*HTTP 503/);assert.match(text,/player-library-v76.php.*No HTTP response/);
+   assert.match(text,/phone-workspace-v1.php.*state.*HTTP 404/);assert.match(text,/gmail-inbox-initial-v1.php.*check_overdue.*HTTP 404/);
    assert.match(text,/missing.js.*asset_load_failed/);assert.match(text,/broken-source.js.*ReferenceError/);
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
    const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);

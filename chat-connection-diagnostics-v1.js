@@ -5,9 +5,10 @@
   const owner=Number(cfg.userId),agent=Number(cfg.agentId||0),binding=String(cfg.workingAttentionBinding||'');
   if(!Number.isSafeInteger(owner)||owner<1||!binding)return;
   const endpoints=new Set(['chat.php','chat-v236.php','agent-phone-shell-v1.php','agent-missions-cloud-v1.php',
-    'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php']);
+    'chat-notifications-brain-v240.php','player-library-v76.php','agent-chat-read-v1.php','cognitive-presentation-v510.php',
+    'phone-workspace-v1.php','gmail-inbox-initial-v1.php']);
   const actions=new Set(['load','list','activity','messages_after','new','send','state','history','attention','recent_history',
-    'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics']);
+    'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent']);
   const requests=[],assets=[];let history=null,sequence=0,disposed=false,participant=0;
   const clear=()=>{requests.length=0;assets.length=0;history=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner

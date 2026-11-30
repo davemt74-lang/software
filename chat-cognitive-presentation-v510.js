@@ -1089,6 +1089,9 @@
     if (['invalid_json','object_required','unexpected_fields','invalid_disposition','missing_draft','invalid_draft','output_too_large','response_empty'].includes(failure.office_report_error)) {
       rows.push(['Office report rejection',failure.office_report_error]);
     }
+    if (['output_too_large','invalid_json','invalid_envelope','invalid_job','invalid_job_sources','invalid_opportunities'].includes(failure.assessment_error)) {
+      rows.push(['Assessment rejection',failure.assessment_error]);
+    }
     if (['openai','anthropic'].includes(failure.model_provider)) {
       rows.push(['Recorded AI provider',failure.model_provider === 'openai' ? 'OpenAI' : 'Anthropic']);
     }
