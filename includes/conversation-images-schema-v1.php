@@ -27,10 +27,20 @@ function vp3_conversation_images_install_v1(PDO $pdo): void
     foreach([
         'vp3_canvas_image_chat_v1'=>['selection_token'=>"CHAR(64) NOT NULL DEFAULT ''",'permission_token'=>"CHAR(64) NOT NULL DEFAULT ''"],
         'vp3_call_image_grants_v1'=>['enabled'=>'INTEGER NOT NULL DEFAULT 0','enrollment_json'=>'TEXT NULL'],
-        'vp3_call_image_requests_v1'=>['delivery_state'=>"VARCHAR(16) NOT NULL DEFAULT 'blocked'",'notice_claimed'=>'INTEGER NOT NULL DEFAULT 1'],
+        'vp3_call_image_requests_v1'=>['delivery_state'=>"VARCHAR(16) NOT NULL DEFAULT 'blocked'",'notice_claimed'=>'INTEGER NOT NULL DEFAULT 1',
+            'reference_json'=>'TEXT NULL','parent_generation_id'=>'CHAR(36) NULL','review_revision'=>'INTEGER NOT NULL DEFAULT 0',
+            'input_hash'=>"CHAR(64) NOT NULL DEFAULT ''",'opened_epoch'=>'BIGINT NULL'],
     ] as $table=>$columns)foreach($columns as $column=>$definition){
         if(!schema_metadata_column_exists($pdo,$table,$column))$pdo->exec('ALTER TABLE '.$table.' ADD COLUMN '.$column.' '.$definition);
     }
+    if(!schema_metadata_column_exists($pdo,'vp3_call_image_grants_v1','reference_enabled'))
+        $pdo->exec('ALTER TABLE vp3_call_image_grants_v1 ADD COLUMN reference_enabled INTEGER NOT NULL DEFAULT 0');
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_call_image_reviews_v1(
+        call_id BIGINT PRIMARY KEY,grant_id CHAR(64) NOT NULL,revision INTEGER NOT NULL DEFAULT 0,
+        selected_generation_id CHAR(36) NULL,reference_json TEXT NULL,updated_epoch BIGINT NOT NULL)".$suffix);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_call_image_review_actions_v1(
+        action_key CHAR(64) PRIMARY KEY,call_id BIGINT NOT NULL,grant_id CHAR(64) NOT NULL,
+        input_hash CHAR(64) NOT NULL,generation_id CHAR(36) NULL,kind VARCHAR(16) NOT NULL DEFAULT 'mutation',created_epoch BIGINT NOT NULL)".$suffix);
 
 }
 function vp3_conversation_images_ready_v1(PDO $pdo): bool
@@ -39,5 +49,15 @@ function vp3_conversation_images_ready_v1(PDO $pdo): bool
         $pdo->query('SELECT generation_id,selection_token,permission_token FROM vp3_canvas_image_chat_v1 WHERE 1=0');
         $pdo->query('SELECT call_id,enabled,enrollment_json FROM vp3_call_image_grants_v1 WHERE 1=0');
         $pdo->query('SELECT request_key,delivery_state,notice_claimed FROM vp3_call_image_requests_v1 WHERE 1=0');return true;
+    }catch(PDOException){return false;}
+}
+
+function vp3_call_image_review_ready_v1(PDO $pdo): bool
+{
+    try{
+        $pdo->query('SELECT call_id,reference_enabled FROM vp3_call_image_grants_v1 WHERE 1=0');
+        $pdo->query('SELECT reference_json,parent_generation_id,review_revision,input_hash,opened_epoch FROM vp3_call_image_requests_v1 WHERE 1=0');
+        $pdo->query('SELECT call_id,grant_id,revision,selected_generation_id,reference_json,updated_epoch FROM vp3_call_image_reviews_v1 WHERE 1=0');
+        $pdo->query('SELECT action_key,input_hash,generation_id,kind FROM vp3_call_image_review_actions_v1 WHERE 1=0');return true;
     }catch(PDOException){return false;}
 }

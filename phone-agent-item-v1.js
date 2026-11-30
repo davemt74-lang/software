@@ -25,7 +25,7 @@
     || !Number.isSafeInteger(cfg.conversationId) || cfg.conversationId < 1) return;
   const target = cfg.target;
   const life = new AbortController();
-  let closed = false,canvas = null,saving = false;
+  let closed = false,canvas = null,saving = false,imageReview = null;
   const post = (type,extra = {}) => {if (!closed && window.parent !== window) window.parent.postMessage({channel:cfg.channel,type,...extra},location.origin);};
   const node = (tag,text = '') => {const element = document.createElement(tag);element.textContent = text;return element;};
   const local = value => {
@@ -36,6 +36,7 @@
   const retryOpen=node('button','Try opening again');retryOpen.type='button';retryOpen.className='phone-agent-open-retry';retryOpen.hidden=true;status.after(retryOpen);
   let opening=false;
   function clearPrivate() {
+    imageReview?.close();imageReview=null;
     window.dispatchEvent(new Event('stonefellow:chat-context-changing'));
     canvas?.images?.close();
     canvas?.gallery?.close();
@@ -265,6 +266,24 @@
     }
     if (!images.children.length) throw new Error('The saved image file is currently unavailable.');
     content.append(images);report('');
+    if(result.review&&window.VP3CallImageReviewV1){
+      imageReview=window.VP3CallImageReviewV1.mount({host:content,review:result.review,signal:life.signal,
+        request:(action,fields={})=>api(cfg.imageEndpoint,action,{generation_id:target.generation_id,...fields}),
+        upload:async file=>{
+          const upload=async(action,fields={})=>{
+            const body=new FormData();body.set('action',action);body.set('csrf_token',cfg.csrf);
+            for(const [key,value]of Object.entries(fields))body.set(key,value);
+            const response=await fetch(local(cfg.mediaEndpoint),{method:'POST',credentials:'same-origin',cache:'no-store',signal:life.signal,body});
+            const payload=await response.json().catch(()=>null);
+            if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||'The photo upload could not be confirmed. Refresh image versions before trying again.');
+            return payload;
+          };
+          const started=await upload('begin',{media_type:'photo',mime_type:file.type,title:file.name,original_name:file.name,source:'call_reference',file_size:String(file.size)});
+          if(!/^[a-f0-9]{32}$/.test(started.token))throw new Error('The photo upload could not be started.');
+          await upload('chunk',{token:started.token,index:'0',total_chunks:'1',chunk:file});
+          await upload('finish',{token:started.token});
+        }});
+    }
   }
 
   async function openCanvas() {

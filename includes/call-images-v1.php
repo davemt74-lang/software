@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/conversation-images-schema-v1.php';
 require_once __DIR__.'/agent-image-generation-v1.php';
+require_once __DIR__.'/call-image-review-v1.php';
 
 function vp3_call_image_sql_v1(PDO $pdo,string $sql,array $args=[]): PDOStatement
 {
@@ -56,11 +57,16 @@ function vp3_call_image_settings_v1(PDO $pdo,array $scope,string $public,string 
                 $save['send_to_phone']?$recipient['device']['id']:null,$save['send_to_phone']?json_encode($recipient['enrollment'],JSON_THROW_ON_ERROR):null,$now];
             if($old)vp3_call_image_sql_v1($pdo,'UPDATE vp3_call_image_grants_v1 SET owner_user_id=?,agent_id=?,conversation_id=?,grant_id=?,enabled=?,revision=?,owner_fingerprint=?,session_hash=?,participation_hash=?,control_revision=?,device_id=?,enrollment_json=?,created_epoch=? WHERE call_id=?',[...$values,(int)$call['id']]);
             else vp3_call_image_sql_v1($pdo,'INSERT INTO vp3_call_image_grants_v1(owner_user_id,agent_id,conversation_id,grant_id,enabled,revision,owner_fingerprint,session_hash,participation_hash,control_revision,device_id,enrollment_json,created_epoch,call_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[...$values,(int)$call['id']]);
+            if(vp3_call_image_review_ready_v1($pdo)){
+                $refs=$save['reference_enabled']??false;if(!is_bool($refs)||($refs&&(!$save['enabled']||!$save['send_to_phone'])))throw new InvalidArgumentException('Enable image sharing before caller reference photos.',422);
+                vp3_call_image_sql_v1($pdo,'UPDATE vp3_call_image_grants_v1 SET reference_enabled=? WHERE call_id=?',[(int)$refs,(int)$call['id']]);
+            }
             $old=vp3_call_image_grant_v1($pdo,(int)$call['id']);
         }
         return ['call_id'=>$public,'revision'=>(int)($old['revision']??0),'enabled'=>$old!==null&&(bool)$old['enabled']
             &&hash_equals($old['participation_hash'],hash('sha256',$participation))&&(int)$old['control_revision']===(int)$part['control_revision'],
-            'send_to_phone'=>$old!==null&&$old['device_id']!==null,'phone_available'=>$recipient!==null];
+            'send_to_phone'=>$old!==null&&$old['device_id']!==null,'phone_available'=>$recipient!==null,
+            'reference_enabled'=>(bool)($old['reference_enabled']??false),'collaboration_available'=>vp3_call_image_review_ready_v1($pdo)];
     });
 }
 /** Re-evaluate native authority at admission, provider dispatch, and publication. No browser session is invented. */
@@ -95,12 +101,26 @@ function vp3_call_image_decide_v1(PDO $pdo,array $scope,string $public,string $t
         [$fresh,$call,$session,$assist]=vp3_operator_voice_authority_v1($pdo,$scope,$public,$token,$now,$participation);
         $part=vp3_operator_participation_check_v1($pdo,(int)$call['id'],$participation,$now);
         $source=vp3_operator_live_suggestion_evidence_v1($assist,$session,$public,$receipts,false);$seq=$source['last_seq'];$plan=null;
-        foreach($source['turns'] as $turn)if($turn['seq']===$seq&&($p=vp3_call_image_plan_v1($turn['caption']))!==null){$plan=$p;break;}
+        foreach($source['turns'] as $turn)if($turn['seq']===$seq){
+            $plan=vp3_call_image_plan_v1($turn['caption']);
+            if($plan===null&&vp3_call_image_review_ready_v1($pdo))$plan=vp3_call_image_revision_plan_v1($turn['caption']);
+            break;
+        }
         if($plan===null)return null;
         $g=vp3_call_image_grant_v1($pdo,(int)$call['id']);
         if(!$g||!(int)$g['enabled'])return ['off'=>true,'seq'=>$seq];
         vp3_call_image_authority_v1($pdo,$fresh['user'],$g,$now);
         if($seq<=(int)$part['resume_seq']||(int)$assist['last_suggestion_epoch']>$now-8||vp3_operator_voice_busy_v1($pdo,(int)$call['id'],$now))throw new RuntimeException('Wait for the current conversation turn to finish.',409);
+        if(($plan['operation']??null)==='select'){
+            $versions=vp3_call_image_versions_v1($pdo,$fresh['user'],$g);$index=match($plan['choice']){'first'=>0,'second'=>1,'latest'=>count($versions)-1};
+            if(!isset($versions[$index]))throw new RuntimeException('That completed image version is unavailable.',409);
+            $review=vp3_call_image_review_row_v1($pdo,$g);$selected=$versions[$index];
+            if($review['selected_generation_id']!==$selected['id']||$review['reference_json']!==null)vp3_call_image_review_write_v1($pdo,$g,$review,$selected['id'],null,$now);
+            vp3_call_image_sql_v1($pdo,'UPDATE phone_operator_live_assist_v1 SET last_suggestion_seq=?,last_suggestion_epoch=? WHERE call_id=?',[$seq,$now,(int)$call['id']]);
+            $text=$selected['label'].' is selected for your next image revision.';
+            return ['selection'=>['call_id'=>$public,'based_on_seq'=>$seq,'state'=>'speak','text'=>$text,
+                'proof'=>vp3_operator_participation_proof_v1($assist,$public,$seq,$text,$part['token_hash']),'image_update'=>true]];
+        }
         $old=vp3_call_image_sql_v1($pdo,'SELECT * FROM vp3_call_image_requests_v1 WHERE call_id=? AND grant_id=? AND source_seq=?',[(int)$call['id'],$g['grant_id'],$seq])->fetch(PDO::FETCH_ASSOC);
         if(!$old&&(int)vp3_call_image_sql_v1($pdo,'SELECT COUNT(*) FROM vp3_call_image_requests_v1 WHERE call_id=?',[(int)$call['id']])->fetchColumn()>=2)throw new RuntimeException('This call has used its two image requests.',429);
         $balance=vp3_operator_participation_balance_v1($pdo,$part,$now);
@@ -108,9 +128,13 @@ function vp3_call_image_decide_v1(PDO $pdo,array $scope,string $public,string $t
         return ['user'=>$fresh['user'],'grant'=>$g,'plan'=>$plan,'seq'=>$seq];
     });
     if($admit===null)return null;
+    if(isset($admit['selection']))return $admit['selection'];
     if(!empty($admit['off']))return ['call_id'=>$public,'based_on_seq'=>$admit['seq'],'state'=>'wait','image_update'=>false];
     $g=$admit['grant'];$plan=$admit['plan'];$seq=$admit['seq'];$user=$admit['user'];
-    $key=hash('sha256','call-image:'.$g['call_id'].':'.$g['grant_id'].':'.$seq);$native=vp3_image_workbench_key_v1((int)$user['id'],$key);
+    $key=hash('sha256','call-image:'.$g['call_id'].':'.$g['grant_id'].':'.$seq);
+    if(vp3_call_image_review_ready_v1($pdo))$job=vp3_call_image_queue_review_v1($pdo,$user,$g,$plan,$key,$seq);
+    else{
+$native=vp3_image_workbench_key_v1((int)$user['id'],$key);
     $id=substr($native,0,8).'-'.substr($native,8,4).'-'.substr($native,12,4).'-'.substr($native,16,4).'-'.substr($native,20,12);
     $principal=['kind'=>(int)$g['agent_id']>0?'user_agent':'system','owner_user_id'=>(int)$user['id'],'agent_id'=>(int)$g['agent_id']];
     $job=vp3_image_queue_work_v1($pdo,$user,$principal,['conversation_id'=>(int)$g['conversation_id']],$key,
@@ -125,6 +149,7 @@ function vp3_call_image_decide_v1(PDO $pdo,array $scope,string $public,string $t
             }elseif(!hash_equals($old['prompt_hash'],hash('sha256',$plan['prompt'])))throw new RuntimeException('This caption already has a different image request.',409);
             return [...$plan,'model'=>$model,'mode'=>'call_image','call_image'=>['request_key'=>$key,'grant_id'=>$g['grant_id']]];
         });
+    }
     vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$g,$job,$seq,$now):array{
         $r=vp3_call_image_sql_v1($pdo,'SELECT * FROM vp3_call_image_requests_v1 WHERE generation_id=?',[$job['id']])->fetch(PDO::FETCH_ASSOC);
         if($r&&$r['posted_message_id']===null){
@@ -149,7 +174,9 @@ function vp3_call_image_job_source_v1(PDO $pdo,array $user,array $row,array $con
     if(!$r||!$g||(int)$row['conversation_id']!==(int)$r['conversation_id']||(int)$row['agent_id']!==(int)$r['agent_id']
         ||($config['call_image']['request_key']??null)!==$r['request_key']||($config['call_image']['grant_id']??null)!==$r['grant_id']
         ||!hash_equals($r['prompt_hash'],hash('sha256',$config['prompt'])))throw new RuntimeException('call_image_permission_changed',409);
-    vp3_call_image_authority_v1($pdo,$user,$g,time());return $r;
+    vp3_call_image_authority_v1($pdo,$user,$g,time());
+    if(!empty($config['call_image']['phone_review'])&&!vp3_call_image_recipient_current_v1($pdo,$user,$r,$g,time()))throw new RuntimeException('call_image_permission_changed',409);
+    return $r;
 }
 function vp3_call_image_recipient_current_v1(PDO $pdo,array $user,array $r,array $g,int $now): ?array
 {
@@ -194,6 +221,13 @@ function vp3_call_image_reconcile_v1(PDO $pdo,array $user,array $generation): vo
                         $item=$stored['item_ref'];$state='inbox';$notice='Your image is ready in Canvas. I sent it to your phone’s Inbox.';
                     }
                 }catch(PDOException $e){throw $e;}catch(RuntimeException|DomainException){}
+            }
+        }
+        if($view['status']==='completed'&&vp3_call_image_review_ready_v1($pdo)){
+            $currentGrant=vp3_call_image_grant_v1($pdo,(int)$r['call_id']);
+            if($currentGrant&&hash_equals($currentGrant['grant_id'],$r['grant_id'])){
+                $review=vp3_call_image_review_row_v1($pdo,$currentGrant);
+                if((int)$review['revision']===(int)$r['review_revision'])vp3_call_image_review_write_v1($pdo,$currentGrant,$review,$r['generation_id'],null,time());
             }
         }
         vp3_call_image_post_v1($pdo,$r,$notice);

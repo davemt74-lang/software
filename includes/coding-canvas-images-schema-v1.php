@@ -71,6 +71,6 @@ function vp3_coding_canvas_images_ready_v1(PDO $pdo): bool
         $pdo->query('SELECT canvas_id,revision,generation_id,owner_user_id,agent_id,conversation_id,source_hash,output_asset_id,output_hash,grant_id,created_at FROM vp3_coding_canvas_image_reuse_v1 WHERE 1=0');
         $pdo->query('SELECT canvas_id,revision,owner_user_id,agent_id,conversation_id,source_hash,selection_version,selections_json FROM vp3_coding_canvas_image_selections_v1 WHERE 1=0');
         $pdo->query('SELECT operation_key,canvas_id,revision,plan_hash,committed_version,created_at FROM vp3_coding_canvas_image_selection_ops_v1 WHERE 1=0');
-        return vp3_conversation_images_ready_v1($pdo);
+        return vp3_conversation_images_ready_v1($pdo)&&vp3_call_image_review_ready_v1($pdo);
     }catch(PDOException){return false;}
 }
