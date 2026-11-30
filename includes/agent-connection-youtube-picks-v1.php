@@ -60,9 +60,9 @@ function vp3_youtube_picks_save_v1(PDO $pdo, int $owner, string $taste, ?bool $p
 function vp3_youtube_search_topic_v1(string $message): ?string
 {
     $message = trim($message);
-    $message = preg_replace('/\A(?:please[,\s]+|(?:can|could|would) you\s+)+/iu', '', $message) ?? $message;
-    if (preg_match('/\A(?:\/youtube\b|youtube\s*[:\-]|youtube\s+search\b|(?:search(?:\s+for)?|find|show|look\s+up)(?:\s+me)?\s+(?:an?\s+)?(?:(?:videos?\s+)?on\s+)?you\s*tube(?:\s+videos?)?\b)(?:\s*:\s*|\s+(?:for|about|of)\s+|\s*)(.*)\z/isu', $message, $match)
-        || preg_match('/\A(?:search(?:\s+for)?|find|show|look\s+up)(?:\s+me)?\s+(.+?)\s+(?:on|from)\s+you\s*tube(?:[,\s]+please)?[.?!]*\z/isu', $message, $match)) {
+    $message = preg_replace('/\A(?:please[,\s]+|(?:can|could|would|will) you\s+)+/iu', '', $message) ?? $message;
+    if (preg_match('/\A(?:\/youtube\b|youtube\s*[:\-]|youtube\s+search\b|(?:(?:search|seach)(?:\s+for)?|find|show|look\s+up)(?:\s+me)?\s+(?:an?\s+)?(?:(?:videos?\s+)?on\s+)?you\s*tube(?:\s+videos?)?\b)(?:\s*:\s*|\s+(?:for|about|of)\s+|\s*)(.*)\z/isu', $message, $match)
+        || preg_match('/\A(?:(?:search|seach)(?:\s+for)?|find|show|look\s+up)(?:\s+me)?\s+(.+?)\s+(?:on|from)\s+you\s*tube(?:[,\s]+please)?[.?!]*\z/isu', $message, $match)) {
         $query = preg_replace('/[.?!]+\z/u', '', trim($match[1])) ?? trim($match[1]);
         return trim(preg_replace('/\s+/u', ' ', $query) ?? $query);
     }

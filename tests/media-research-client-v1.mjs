@@ -11,6 +11,7 @@ class Element {
   get textContent() { return this.ownText+this.children.map(child=>child.textContent).join(''); }
   set textContent(value) { this.ownText=String(value);this.replaceChildren(); }
   append(...children) { for(let child of children){if(typeof child==='string'){const text=new Element('#text');text.ownText=child;child=text;}child.remove();child.parentNode=this;this.children.push(child);} }
+  insertBefore(child,before) { child.remove();const index=this.children.indexOf(before);assert.ok(index>=0);child.parentNode=this;this.children.splice(index,0,child); }
   remove() { if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(child=>child!==this);this.parentNode=null;} }
   replaceChildren(...children) { for(const child of [...this.children])child.remove();this.append(...children); }
   setAttribute(key,value) { this.attributes[key]=String(value); }
@@ -40,6 +41,7 @@ const copy=value=>JSON.parse(JSON.stringify(value));
 const body=new Element('body'),thread=new Element('section'),topbar=new Element('div'),player=new Element('header'),input=new Element('textarea');
 thread.id='chatThread';thread.dataset.view='chat';topbar.className='chat-topbar-actions';player.className='chat-player-page-head';input.id='chatInput';
 body.append(topbar,thread,input);thread.append(player);
+const profile=new Element('div');profile.className='member-profile-menu';topbar.append(profile);
 const document={body,createElement:tag=>new Element(tag),activeElement:null,
   getElementById:id=>body.all(node=>node.id===id)[0]??null,querySelector:selector=>body.querySelector(selector),querySelectorAll:selector=>body.querySelectorAll(selector)};
 const listeners={};
@@ -47,6 +49,7 @@ const dispatch=event=>{for(const fn of listeners[event]??[])fn({type:event});};
 let cid=42,participant=null,ready=true,restoring=false,busy=false,voiceBusy=false;
 const openedChats=[];
 const stagedQuestions=[];
+const notices=[];
 const scope={owner_user_id:11,agent_id:7};
 const source=(kind,id,coverage='page_excerpt',url='https://example.test/'+id)=>({source:kind+'-web:'+id.repeat(64),title:'Source '+id,url,coverage});
 function result(run,overrides={}) {
@@ -128,7 +131,7 @@ async function server(url,options) {
   throw new Error('Unexpected action '+action);
 }
 const continuity={agentId:()=>7,conversationId:()=>cid,isReady:()=>ready,isRestoring:()=>restoring,isBusy:()=>busy,
-  ensureConversation:async()=>{cid=42;return cid;},showTurnNotice:()=>{},
+  ensureConversation:async()=>{cid=42;return cid;},showTurnNotice:(message,options)=>notices.push({message,options}),
   showResearchCanvasView:()=>{thread.dataset.view='research';dispatch('vp3:chat-canvas-view-changed');},
   showChatView:()=>{thread.dataset.view='chat';dispatch('vp3:chat-canvas-view-changed');},
   openConversation:async(id,options)=>{openedChats.push({id,options});cid=id;dispatch('vp3:chat-context-ready');return true;},
@@ -156,6 +159,8 @@ const last=action=>requests.filter(item=>item.input.action===action||action==='r
 check(api,'controller mounts with canonical config');
 equal(requests.length,0,'boot performs no research or reminder action');
 equal(body.querySelectorAll('[data-media-research-open]').length,2,'Chat and Player have library entry points');
+check(topbar.children.at(-1)===profile,'Profile stays the final header item');
+equal(topbar.querySelector('[data-media-research-open]').getAttribute('aria-label'),'Research library','Icon retains an accessible name');
 check(panel.hidden,'library is initially quiet');
 await api.openLibrary();
 equal(thread.dataset.view,'research','library uses one Chat canvas');
@@ -304,7 +309,9 @@ equal(api.attachMessage(otherMessage,marker),false,'mismatched stored message sc
 const before=requests.length;
 busy=true;equal(await api.openLibrary(),false,'busy Chat does not switch library');busy=false;
 participant={id:1};equal(await api.openLibrary(),false,'participant context cannot enter private library');participant=null;
-ready=false;equal(await api.openLibrary(),false,'unready context stays quiet');ready=true;
+ready=false;equal(await api.openLibrary(),false,'unready context cannot read research');
+check(notices.at(-1).message.includes('saved artist and topic reports')&&notices.at(-1).message.includes('when Chat connects'),'A disconnected click explains the library and why it is unavailable');
+equal(notices.at(-1).options,{preserveRecovery:true},'The blocked library notice must keep Chat retry controls');ready=true;
 restoring=true;equal(await api.openLibrary(),false,'restoration cannot open research');restoring=false;
 equal(requests.length,before,'blocked contexts issue no read/write');
 await api.openResult({kind:'initiative',run_id:8});

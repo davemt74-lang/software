@@ -24,6 +24,7 @@ states retain their distinct meanings.
 
 | Request | Required outcome |
 | --- | --- |
+| Search YouTube for an artist, song title or other topic | Existing general YouTube video results, retaining the exact topic without Music Chat's category or single-song filter |
 | Find/show one named song | One verified result, no audio start |
 | Suggest one song with a mood | One result; mood affects selection, not count |
 | Play one song | That exact result and a current playback action |
@@ -43,6 +44,24 @@ General discussion, questions about how playlists work and negated instructions
 must not mutate playlists or start audio. An unavailable exact title is not
 replaced silently with an unrelated recommendation. Ambiguous titles or versions
 are resolved explicitly. A playlist is different from an unsaved queue.
+
+### Explicit YouTube search regression
+
+The recovery candidate in [PR #1002](https://github.com/davemt74-lang/software/pull/1002)
+restores requests such as `Search YouTube for Grateful Dead` and
+`Search YouTube greatful dead eyes of the world` to the existing general
+YouTube search. Previously Music Chat intercepted these as an exact one-song
+request, retained `YouTube for` in the query and applied music-category checks.
+This could return an empty Songs card instead of video results. The explicit
+`seach youtube` typo is accepted without rewriting artist/title spelling.
+
+Stated song counts, Play, saved playlists, both-source discovery and explicit
+VP3-only music retain their existing contract. General video searches keep
+the existing provider, consent, quota, current-video checks and cached-result
+scope; this repair grants no access and starts no playback. Regression evidence
+includes 401 parser/provider/SQLite assertions, 110 typed/voice HTTP assertions,
+405 Music API assertions, and the production YouTube service exercised with a
+simulated Google transport. Hosted API results still require a deployed test.
 
 ## Shared request and result
 

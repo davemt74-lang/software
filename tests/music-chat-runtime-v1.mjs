@@ -205,6 +205,20 @@ try{
   equal(unavailable.data.music_chat_v1.items,[]);equal(unavailable.data.media,[],'Unavailable chosen source never falls back to another catalog');
   equal(unavailable.data.music_chat_v1.autoplay,undefined);
   equal((await state()).fixture_model_calls,[],'All actual music routes remain deterministic');
+  for(const query of ['Search YouTube for Grateful Dead','Search YouTube greatful dead eyes of the world',
+    'Search YouTube for greatful dead eyes of the world','seach youtube for greatful dead eyes of the world',
+    'Search YouTube for hand navigation']){
+    const typed=await chat(query);
+    equal(typed.response.status,200,typed.raw);
+    equal(typed.data.tool_receipt?.capability,'youtube.search','Explicit YouTube search retains its own route: '+query);
+    equal(typed.data.tool_receipt?.reason,'setup_required','Existing account opt-in is still required');
+    equal(typed.data.music_chat_v1,undefined,'An explicit search cannot become an empty Songs result');
+    const spoken=await request('/api/chat-stream-v121.php?agent=7',{
+      conversation_id:14,user_agent_id:7,csrf_token:'fixture',message:query,idempotency_key:'youtube-search-'+(++sequence)});
+    const answer=replayEvents(spoken.raw).find(event=>event.type==='done')?.data;
+    ok(answer,spoken.raw);equal(answer.tool_receipt?.capability,'youtube.search');
+    equal(answer.tool_receipt?.reason,'setup_required');equal(answer.music_chat_v1,undefined);
+  }
   console.log(`MUSIC_CHAT_RUNTIME_V1=PASS ${checks} actual typed/voice HTTP, persistence, source and history checks`);
 }catch(error){throw new Error(error.message+'\nPHP fixture log:\n'+logs,{cause:error});}
 finally{server.kill('SIGTERM');await new Promise(resolve=>{server.once('exit',resolve);setTimeout(resolve,1000).unref();});rmSync(temp,{recursive:true,force:true});}

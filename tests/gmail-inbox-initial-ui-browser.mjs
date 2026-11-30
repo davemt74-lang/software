@@ -1180,6 +1180,16 @@ try {
   assert.equal(count('advance'),advancesBeforeCheck);
   console.log('PASS open Chat resumes recurring inbox scans after a legacy delivery conflict and while a first review awaits retry');
 
+  review=completed();let continuationPages=0;
+  inboxBackground={state:'overdue',...backgroundTimes,check_ref:'4'.repeat(64)};
+  checkOverdue=()=>{
+    continuationPages++;
+    inboxBackground=continuationPages===1?{state:'overdue',...backgroundTimes,check_ref:'5'.repeat(64)}:{state:'checked',...backgroundTimes};
+    return {json:{ok:true,review:project(false,undefined,true)}};
+  };
+  const secondPage=page.waitForResponse(reply=>reply.url().endsWith(endpoint)&&reply.request().postDataJSON()?.action==='check_overdue'&&continuationPages===2);
+  await refreshInbox('check_overdue');await secondPage;
+  assert.equal(continuationPages,2,'A fresh saved inbox page continues without the failed-check cooldown from an earlier checkpoint.');
   assert.deepEqual(errors,[]);
   console.log('GMAIL_INBOX_INITIAL_UI_BROWSER=PASS (actual Connections, private report, progress and stale settings)');
 } finally {

@@ -136,9 +136,20 @@ function vp3_phone_workspace_selected_v1(PDO $pdo,array $scope,array $numbers): 
     $q=$pdo->prepare('SELECT selected_number_id FROM phone_browser_preferences_v1 WHERE owner_user_id=? AND agent_id=?');$q->execute([$scope['owner_user_id'],$scope['agent_id']]);$selected=(int)$q->fetchColumn();
     return in_array($selected,array_column($numbers,'id'),true)?$selected:(int)($numbers[0]['id']??0);
 }
+/** A legacy CRM can exist before its owner-private contact upgrade. Never query it unscoped. */
+function vp3_phone_workspace_contacts_ready_v1(PDO $pdo): bool
+{
+    try{$pdo->query('SELECT id,owner_user_id,name,phone,status FROM crm_contacts WHERE 1=0');return true;}
+    catch(PDOException $error){
+        if(in_array((string)$error->getCode(),['42S02','42S22'],true)
+            ||($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+                &&preg_match('/no such (?:table|column):/',$error->getMessage())))return false;
+        throw $error;
+    }
+}
 function vp3_phone_workspace_contacts_v1(PDO $pdo,int $owner): array
 {
-    if(!vp3_phone_caller_contacts_table_v1($pdo,'crm_contacts'))return [];
+    if(!vp3_phone_workspace_contacts_ready_v1($pdo))return [];
     $relationship=vp3_phone_contact_details_schema_ready_v1($pdo)?'c.relationship':"'' AS relationship";
     $q=$pdo->prepare("SELECT c.id,c.name,c.phone,$relationship,CASE WHEN f.contact_id IS NULL THEN 0 ELSE 1 END AS favorite FROM crm_contacts c LEFT JOIN phone_browser_favorites_v1 f ON f.contact_id=c.id AND f.owner_user_id=c.owner_user_id WHERE c.owner_user_id=? AND c.status<>'archived' AND c.phone<>'' ORDER BY c.name,c.id LIMIT 250");$q->execute([$owner]);$out=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $c){$phone=vp3_phone_caller_contacts_e164_v1((string)$c['phone']);if($phone==='')continue;$out[]=['id'=>(int)$c['id'],'name'=>(string)$c['name'],'phone_e164'=>$phone,'relationship'=>(string)$c['relationship'],'favorite'=>(bool)$c['favorite']];}return $out;
@@ -204,8 +215,11 @@ function vp3_phone_workspace_legacy_calls_v1(PDO $pdo,array $scope,bool $termina
 function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): array
 {
     require_once __DIR__.'/phone-browser-v1.php';
-    $scope=vp3_phone_workspace_scope_v1($pdo,$user,$input);$numbers=vp3_phone_workspace_numbers_v1($pdo,$scope);$contacts=vp3_phone_workspace_contacts_v1($pdo,$scope['owner_user_id']);
-    vp3_profile_browser_phone_reconcile_owner_v1($pdo,(int)$scope['owner_user_id']);
+    $scope=vp3_phone_workspace_scope_v1($pdo,$user,$input);$numbers=vp3_phone_workspace_numbers_v1($pdo,$scope);
+    $contactsReady=vp3_phone_workspace_contacts_ready_v1($pdo);$contacts=vp3_phone_workspace_contacts_v1($pdo,$scope['owner_user_id']);
+    // Saved tabs are a local projection. Carrier reconciliation (up to 15s)
+    // remains on the existing call preparation/credentials and visitor poll
+    // paths, so it cannot consume the entire Phone state read deadline.
     $parentState=table_exists('phone_voice_calls_v130')?
         "(SELECT v.state FROM phone_voice_calls_v130 v WHERE v.id=b.voice_call_id AND v.owner_user_id=b.owner_user_id AND v.provider_call_sid=b.provider_call_sid)":'NULL';
     $sql="SELECT b.*, $parentState AS parent_voice_state FROM phone_browser_calls_v1 b WHERE b.owner_user_id=?";$args=[$scope['owner_user_id']];if($scope['agent_id']>0){$sql.=' AND b.agent_id=?';$args[]=$scope['agent_id'];}
@@ -275,7 +289,8 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
             $trace[]=['call_id'=>$phone['call_id'],'message_id'=>(int)$delivery['chat_message_id'],'browser_route'=>$phone['browser_route']??''];
         }
     }
-    return ['numbers'=>$numbers,'contacts'=>$contacts,'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
+    return ['numbers'=>$numbers,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
+        'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
         'companion_cards'=>vp3_phone_companion_cards_v1($pdo,$scope,$calls),'operator_trace'=>$trace,'operator_live'=>$liveCaption,'voicemail_settings'=>$selected>0?vp3_phone_voicemail_settings_v1($pdo,$scope,$selected):['available'=>false],
         'operator_admission_available'=>$scope['conversation_id']>0&&vp3_operator_admission_schema_ready_v1($pdo)&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),
         'auto_call'=>vp3_operator_auto_call_book_v1($pdo,$scope,$selected,$contacts),

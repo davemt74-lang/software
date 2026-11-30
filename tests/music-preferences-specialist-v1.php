@@ -11,6 +11,9 @@ require_once dirname(__DIR__).'/includes/agent-media-entertainment-youtube-v1.ph
 require_once dirname(__DIR__).'/includes/agent-media-youtube-play-analysis-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-opportunity-sources-v1.php';
 require_once dirname(__DIR__).'/includes/agent-casual-checkin-v1.php';
+require_once dirname(__DIR__).'/includes/agent-initiative-scope-v1.php';
+require_once dirname(__DIR__).'/includes/agent-memory-scope-v410.php';
+require_once dirname(__DIR__).'/includes/agent-coordination-work-v1.php';
 
 function music_preference_specialist_check_v1(bool $ok,string $message): void
 {
@@ -62,7 +65,25 @@ $baseline=$choose();
 music_preference_specialist_check_v1($ids($baseline)[0]===71,'real measured history ranks ahead of starts and neutral catalog order');
 music_preference_specialist_check_v1(!in_array(43,$ids($baseline),true)&&!in_array(44,$ids($baseline),true),'private foreign and unpublished songs never enter playable suggestions');
 
+vp3_media_offers_save_v1($pdo,11,true);
+$discovered=vp3_media_sources_v1($pdo,$scope,$binding,null,new DateTimeImmutable(),true)['items'];
+$catalog=array_filter($discovered,static fn(array $item):bool=>($item['kind']??null)==='track');
+music_preference_specialist_check_v1(count($catalog)>1,'the specialist discovery fixture contains multiple eligible catalog recommendations');
+foreach($catalog as $ref=>$candidate){
+    $exact=vp3_media_sources_v1($pdo,$scope,$binding,[$ref],new DateTimeImmutable(),true)['items'][$ref]??null;
+    music_preference_specialist_check_v1($exact!==null&&$candidate['music_preference']===$exact['music_preference']
+        &&$candidate['playback_revision']===$exact['playback_revision'],'discovery and exact verification have identical saved facts and playback identity');
+    music_preference_specialist_check_v1($candidate['revision']===$exact['revision'],
+        'an unchanged music recommendation keeps its evidence revision when verified outside the discovery batch');
+    $verified=vp3_coordination_read_v1($pdo,$user,$binding,[$ref=>$candidate['revision']]);
+    music_preference_specialist_check_v1(($verified[$ref]['revision']??null)===$candidate['revision'],
+        'the actual coordinator accepts unchanged discovery evidence for a single assigned recommendation');
+}
+
 $like=vp3_music_preferences_set_v1($pdo,$user,7,42,$selection(0),'like',0,'specialist-like-42');
+if(isset($catalog['media:track:42']))music_preference_specialist_error_v1(
+    fn()=>vp3_coordination_read_v1($pdo,$user,$binding,['media:track:42'=>$catalog['media:track:42']['revision']]),409,
+    'the actual coordinator still rejects a real preference change after discovery');
 music_preference_specialist_check_v1($ids($choose())[0]===42,'an explicit Like outranks measured listening for another recording');
 music_preference_specialist_check_v1($ids($choose('Rock'))[0]!==42,'the owner query keeps matching catalog relevance before personal ranking');
 vp3_media_offers_save_v1($pdo,11,true);
