@@ -290,7 +290,7 @@ function vp3_call_image_phone_allowed_v1(PDO $pdo,array $user,string $kind,strin
         $context=is_string($json)?json_decode($json,true):null;$source=$context['call_image_generation_id']??'';
         if(is_string($source)&&$source!=='')return false; // The phone gets its canonical delivered card.
         $run=(int)($context['coding_canvas_run_id']??$context['call_app_run_id']??0);
-        if($run>0&&vp3_call_visuals_ready_v1($pdo)&&vp3_call_image_sql_v1($pdo,'SELECT 1 FROM vp3_call_app_requests_v1 WHERE run_id=? AND owner_user_id=?',[$run,(int)$user['id']])->fetchColumn())return false;
+        if($run>0){$goal=vp3_call_image_sql_v1($pdo,"SELECT goal FROM agent_workflow_runs WHERE id=? AND owner_user_id=? AND source_kind='coding_canvas'",[$run,(int)$user['id']])->fetchColumn();if(is_string($goal)&&isset(json_decode($goal,true,16,JSON_THROW_ON_ERROR)['call_origin']))return false;}
         return true;
     }elseif($kind==='canvas')return vp3_call_app_phone_allowed_v1($pdo,$user,$source,$device,$enrollment,$now);
     elseif($kind!=='image')return true;

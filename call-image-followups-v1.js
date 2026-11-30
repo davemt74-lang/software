@@ -1,15 +1,17 @@
 (() => {
   'use strict';
+  const mounted=new WeakMap();
   function mount({host,generationId,request,current}){
     if(!host||typeof request!=='function')return;
+    const retained=mounted.get(host);if(retained?.generationId===generationId&&retained.current()){host.append(retained.root);return;}
     const node=(tag,text='')=>{const el=document.createElement(tag);el.textContent=text;return el;};
-    const root=node('section');root.className='vp3-call-image-followups';host.append(root);
+    const root=node('section');root.className='vp3-call-image-followups';host.append(root);mounted.set(host,{generationId,root,current});
     let summary=null,options=null,busy=false,open=false,message='';const drafts=new Map(),preparations=new Map();
     const alive=()=>root.isConnected&&current();
     const action=async(kind,fields={})=>{
       if(!alive()||busy)return;busy=true;message='Checking the saved call images…';paint();
-      try{const result=await request(kind,{generation_id:generationId,...fields});if(!alive())return;if(result.summary)summary=result.summary;if(result.options)options=result.options;message='';}
-      catch(error){if(alive())message=error.message;}
+      try{const result=await request(kind,{generation_id:generationId,...fields});if(!alive())return;if(result.summary)summary=result.summary;if(result.options)options=result.options;message='';return true;}
+      catch(error){if(alive())message=error.transportFailure?'The reply was interrupted. Retry this same image action to check its result.':error.message;return false;}
       finally{busy=false;if(alive())paint();}
     };
     function field(parent,label,value,key,save,type='text'){
@@ -22,11 +24,12 @@
     }
     async function save(proposal,draft,cancel=false){
       if(!alive()||busy)return;
+      const retrying=Boolean(draft.pending);
       const payload=draft.pending||{proposal_id:proposal.id,source_hash:proposal.source_hash,confirmed:true,
         ...(!cancel&&proposal.kind==='knowledge'?{title:draft.title,folder_id:Number(draft.folder),project_id:draft.project}:{}),
         ...(!cancel&&proposal.kind==='reminder'?{schedule:{title:draft.title,timezone:draft.zone,start_local:draft.date.length===16?draft.date+':00':draft.date,recurrence:'none',delivery:'chat'}}:{})};
-      draft.pending=payload;draft.cancel=cancel;busy=true;message='Saving your reviewed follow-up…';paint();
-      try{const result=await request(draft.cancel?'call_followup_cancel':'call_followup_save',{generation_id:proposal.generation_id,...payload});if(!alive())return;summary=result.summary;draft.pending=null;message=cancel?'Follow-up cancelled.':'Follow-up saved.';}
+      draft.pending=payload;if(!retrying)draft.cancel=cancel;busy=true;message='Saving your reviewed follow-up…';paint();
+      try{const result=await request(draft.cancel?'call_followup_cancel':'call_followup_save',{generation_id:proposal.generation_id,...payload});if(!alive())return;summary=result.summary;draft.pending=null;message=draft.cancel?'Follow-up cancelled.':'Follow-up saved.';}
       catch(error){if(alive())message=error.message;if(!error.transportFailure)draft.pending=null;}
       finally{busy=false;if(alive())paint();}
     }
@@ -44,7 +47,7 @@
           if(image.asset?.available&&image.asset.url){const url=new URL(image.asset.url,location.href);if(url.origin===location.origin&&!url.username&&!url.password){const preview=node('img');preview.src=url.href;preview.alt=image.label;preview.loading='lazy';const link=node('a','Open '+image.label.toLowerCase());link.href=url.href;item.append(preview,link);}}
           if(image.parent_id)item.append(node('p','Revision of an earlier call image.'));
           if(image.status==='completed')for(const [kind,label]of [['knowledge','Save to Knowledge'],['reminder','Set review reminder']]){
-            const button=node('button',label);button.type='button';button.disabled=busy;button.addEventListener('click',event=>{if(!event.isTrusted)return;const key=image.id+':'+kind;if(!preparations.has(key))preparations.set(key,crypto.randomUUID());void action('call_followup_prepare',{generation_id:image.id,kind,request_id:preparations.get(key)}).then(()=>{if(summary?.followups.some(p=>p.generation_id===image.id&&p.kind===kind))preparations.delete(key);if(alive()&&!options)void action('call_followup_options');});});item.append(button);
+            const button=node('button',label);button.type='button';button.disabled=busy;button.addEventListener('click',event=>{if(!event.isTrusted)return;const key=image.id+':'+kind;if(!preparations.has(key))preparations.set(key,crypto.randomUUID());void action('call_followup_prepare',{generation_id:image.id,kind,request_id:preparations.get(key)}).then(success=>{if(success){preparations.delete(key);if(alive()&&!options)void action('call_followup_options');}});});item.append(button);
           }
           root.append(item);
         }

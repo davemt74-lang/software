@@ -38,6 +38,9 @@ try{
     call_image_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_call_image_followups_v1')->fetchColumn()===1,'The phone and its response retry record one owner-reviewed proposal');
     $bad=$phoneProposal;$bad['expected_revision']++;call_image_deny(409,fn()=>vp3_phone_agent_native_image_v1($pdo,$context,$bad),'A stale phone selection cannot prepare a new owner follow-up');
     $bad=$input;$bad['action']='call_followup_save';call_image_deny(403,fn()=>vp3_phone_agent_native_image_v1($pdo,$context,$bad),'The narrow phone route cannot save an owner Knowledge note or reminder');
+    $recordingCall=vp3_call_image_sql_v1($pdo,'SELECT * FROM phone_browser_calls_v1 WHERE id=?',[$ctx['id']])->fetch();$recordingJob=['origin_kind'=>'browser','owner_user_id'=>1,'conversation_id'=>11];
+    call_image_check(vp3_phone_recording_has_call_images_v1($pdo,$recordingJob,$recordingCall),'Recorded call reports recognize images from their exact original Chat and Agent');
+    call_image_check(!vp3_phone_recording_has_call_images_v1($pdo,array_replace($recordingJob,['owner_user_id'=>2]),$recordingCall)&&!vp3_phone_recording_has_call_images_v1($pdo,array_replace($recordingJob,['conversation_id'=>12]),$recordingCall),'A report cannot attach a call image summary from another owner or Chat');
     $spoken=call_image_request_test_v1($ctx,'Agent, remind me to review this image tomorrow',2);
     call_image_check($spoken['state']==='speak'&&str_contains($spoken['text'],'for review')&&$calls===1,'A spoken follow-up records a reviewed proposal without another image provider call');
     call_image_check((int)$pdo->query('SELECT COUNT(*) FROM agent_reminders_v1')->fetchColumn()===0,'Unverified call speech does not silently create an owner reminder');
@@ -75,7 +78,7 @@ try{
     call_image_check(count($ended['followups'])===3&&$ended['state']==='completed','Historical call summaries retain the saved Knowledge and reminder results after the call ends');
     $api['request_id']=agent_event_uuid_v1920();$prepared=vp3_call_image_followup_request_v1($pdo,$owner,7,11,$api);$pending=array_values(array_filter($prepared['summary']['followups'],static fn(array $p):bool=>$p['state']==='pending'&&$p['id']!==$knowledge['id']))[0];
     $cancel=['action'=>'cancel','proposal_id'=>$pending['id'],'source_hash'=>$pending['source_hash'],'confirmed'=>true];
-    call_image_check(vp3_call_image_followup_apply_v1($pdo,$owner,7,11,$cancel)['state']==='cancelled','Cancelling an owner proposal preserves the original image and existing results');
+    call_image_check(vp3_call_image_followup_apply_v1($pdo,$owner,7,11,$cancel)===vp3_call_image_followup_apply_v1($pdo,$owner,7,11,$cancel)&&followup_row_v1($pending['id'])['state']==='cancelled','Cancelling an owner proposal preserves the original image and existing results');
     $api['request_id']=agent_event_uuid_v1920();$prepared=vp3_call_image_followup_request_v1($pdo,$owner,7,11,$api);$pendingId=vp3_canvas_image_chat_uuid_v1(hash('sha256','owner-image-followup:1:'.$api['request_id']));$pending=array_values(array_filter($prepared['summary']['followups'],static fn(array $p):bool=>$p['id']===$pendingId))[0];
     $saveNote['proposal_id']=$pending['id'];$saveNote['source_hash']=$pending['source_hash'];$saveNote['title']='A newly saved note';
     $sql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'CREATE TRIGGER revoke_during_call_note AFTER INSERT ON knowledge_items FOR EACH ROW UPDATE users SET is_active=0 WHERE id=1':'CREATE TRIGGER revoke_during_call_note AFTER INSERT ON knowledge_items BEGIN UPDATE users SET is_active=0 WHERE id=1; END';$pdo->exec($sql);
