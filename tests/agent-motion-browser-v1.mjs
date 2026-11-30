@@ -71,6 +71,10 @@ try{
  });
  assert.equal(frozen.first.inferred,frozen.second.inferred);assert.ok(frozen.second.repeated>frozen.first.repeated);assert.equal(frozen.enabled,true);
  pass('repeated decoded frames skip inference without pretending the hand disappeared');
+ // Runner delays can extend the pause past the ownership reset threshold.
+ // Establish fresh open-hand evidence before starting a new known pinch.
+ const resumed=await page.evaluate(()=>{handRatio=.8;return VP3AgentMotion.diagnostics().metrics.inferred;});
+ await page.waitForFunction(min=>VP3AgentMotion.diagnostics().metrics.inferred>=min,resumed+5);
  await page.evaluate(()=>handRatio=.05);await page.waitForFunction(()=>VP3LiveContext.snapshot()?.eyes?.motion?.kind==='hold');
  const observation=await page.evaluate(()=>VP3LiveContext.snapshot().eyes.motion);assert.deepEqual(Object.keys(observation).sort(),['kind','observed_at']);
  await page.evaluate(()=>handRatio=.8);await page.waitForTimeout(250);pass('real recognition supplies a bounded gesture to the canonical Chat context without hand frames or identity claims');
