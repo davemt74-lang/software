@@ -258,7 +258,7 @@ try{
  const revoked=await post('chat-stream-v121.php',fresh.data.meeting_action.confirmation_text,staleArgs);
  check((revoked.response.status>=400||revoked.data?.type==='error'||revoked.data?.meeting_action?.status==='stale')
   &&(await state()).tasks.length===beforeRevoke.tasks.length,'revoked meeting data permission prevents approval in spoken Chat: '+revoked.body);
- const cancelledRevoked=await post('chat-v236.php?agent=7','',{...cancellationArgs,action:'load'});
+ const cancelledRevoked=await post('chat-v236.php?agent=7','',{...cancellationArgs,action:'load',source_message_id:crossChatReview.data.assistant_message_id});
  const cancelledRow=cancelledRevoked.data?.messages?.find(m=>Number(m.id)===crossChatReview.data.assistant_message_id);
  const cancelledContext=cancelledRow?JSON.parse(cancelledRow.context_json||'{}'):{};
  check(cancelledRow&&!JSON.stringify(cancelledRow).includes('Assign an owner for the revised delivery plan')

@@ -126,7 +126,7 @@
         if(!this.alive()||this.phase!=='listening'||this.pending||version!==this.activityVersion)return;
         if(decision.call_id!==this.options.callId||!['wait','speak'].includes(decision.state))throw Error('The image notice could not be verified.');
         if(decision.state==='wait')return;
-        if(![-1,-2].includes(decision.based_on_seq)||typeof decision.text!=='string'||!decision.text.trim()
+        if(![-1,-2,-100].includes(decision.based_on_seq)||typeof decision.text!=='string'||!decision.text.trim()
           ||Array.from(decision.text).length>180||/[\p{Cc}\p{Cf}<>]/u.test(decision.text)||!hash(decision.proof))throw Error('The image notice could not be verified.');
         this.pending++;this.nextAt=this.now()+8000;this.imagePending=false;this.options.imageUpdated?.();this.options.capture('watch');
         try{await this.prepare({seq:decision.based_on_seq,text:decision.text,proof:decision.proof,version,notice:true,finishing:false,pcm:null,token:''});}

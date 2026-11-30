@@ -1568,7 +1568,7 @@
       const label=node('label','vp3-phone-check');label.append(enabled,document.createTextNode('Allow image requests for this call'));panel.append(label);
       const phone=node('input');phone.type='checkbox';phone.checked=settings.send_to_phone===true;
       phone.disabled=!settings.enabled||!settings.phone_available||session.imageSettingsBusy;phone.setAttribute('aria-label','Send completed images to the caller’s phone Inbox');
-      phone.addEventListener('change',()=>{settings.send_to_phone=phone.checked;});
+      phone.addEventListener('change',()=>{settings.send_to_phone=phone.checked;render();});
       const phoneLabel=node('label','vp3-phone-check');phoneLabel.append(phone,document.createTextNode('Send completed images to the caller’s phone Inbox'));panel.append(phoneLabel);
       if(settings.collaboration_available){
         const reference=node('input');reference.type='checkbox';reference.checked=settings.reference_enabled===true;
@@ -1577,12 +1577,18 @@
         const referenceLabel=node('label','vp3-phone-check');referenceLabel.append(reference,document.createTextNode('Allow caller reference photos during this call'));panel.append(referenceLabel);
         panel.append(node('p','vp3-phone-meta','The caller can select versions, request a revision, or upload a reference photo from a delivered image. The two-image call limit includes revisions.'));
       }
+      if(settings.visuals_available){
+        for(const [key,label]of [['visual_suggestions','Offer one relevant visual idea during this call'],['apps_enabled','Allow one private app draft during this call'],['app_phone_enabled','Send the app draft preview to the caller’s approved phone']]){
+          const input=node('input');input.type='checkbox';input.checked=settings[key]===true;input.disabled=session.imageSettingsBusy||!settings.enabled||key==='app_phone_enabled'&&(!settings.apps_enabled||!settings.send_to_phone);input.setAttribute('aria-label',label);input.addEventListener('change',()=>{settings[key]=input.checked;render();});const option=node('label','vp3-phone-check');option.append(input,document.createTextNode(label));panel.append(option);
+        }
+        panel.append(node('p','vp3-phone-meta','Visual suggestions ask before creating an image. App requests use your Coding Agent budget. Say: Agent, build an app for… Draft previews are untested, private and unpublished; review and test them before applying.'));
+      }
       panel.append(node('p','vp3-phone-meta',settings.phone_available?'Uses the caller’s assigned approved phone. The Agent confirms delivery in the conversation.':'Assign an approved connected phone with Agent access to this caller’s contact to enable delivery.'));
       const save=button('Save call image settings',async event=>{
         if(!event.isTrusted||!captionCurrent(entry,session)||session.imageSettingsBusy)return;
         session.imageSettingsBusy=true;render();
         try{const result=await liveCaptionRequest(entry,session,'images_save',{token:session.token,participation_token:controller.token,
-          enabled:settings.enabled===true,send_to_phone:settings.send_to_phone===true,reference_enabled:settings.enabled===true&&settings.send_to_phone===true&&settings.reference_enabled===true,expected_revision:settings.revision});
+          enabled:settings.enabled===true,send_to_phone:settings.send_to_phone===true,reference_enabled:settings.enabled===true&&settings.send_to_phone===true&&settings.reference_enabled===true,visual_suggestions:settings.enabled===true&&settings.visual_suggestions===true,apps_enabled:settings.enabled===true&&settings.apps_enabled===true,app_phone_enabled:settings.enabled===true&&settings.apps_enabled===true&&settings.send_to_phone===true&&settings.app_phone_enabled===true,expected_revision:settings.revision});
           if(captionCurrent(entry,session)&&result.call_id===entry.info.public_id){session.imageSettings={...result};session.imageSettingsMessage='Saved. Say: Agent, create an image of…';}
         }catch(error){session.imageSettingsMessage=error.message;session.imageSettings=null;}
         finally{session.imageSettingsBusy=false;if(captionCurrent(entry,session))render();}

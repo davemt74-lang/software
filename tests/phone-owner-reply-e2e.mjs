@@ -21,7 +21,7 @@ const prompt='Can you meet me by the Studio entrance?';
 const secondPrompt='Which door should the crew use?';
 const responseText='Yes, meet me at the north entrance.';
 const normalMessage='Phone camera status';
-let server,browser;
+let server,browser,logs='';
 
 async function post(api,endpoint,data,user) {
   const headers=user?{'X-VP3-Working-Attention':user.binding,'X-CSRF-Token':user.csrf}:{'X-VP3-Phone':'1'};
@@ -37,6 +37,8 @@ function chatData(action,extra={}) {
 
 async function pair(origin,ownerApi,owner,name) {
   const context=browser && await browser.newContext({baseURL:origin,isMobile:true,viewport:{width:390,height:740}});
+  // This local pairing/reply fixture does not depend on third-party CDN scripts.
+  if(context)await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   const api=context?.request || await request.newContext({baseURL:origin});
   const invite=await post(ownerApi,tracking,{action:'invite',request_id:randomUUID(),csrf_token:owner.csrf},owner);
   const token=new URL(invite.phone_url,origin).hash.slice('#invite='.length);
@@ -54,7 +56,7 @@ async function sendFromFooter(phone,message) {
     return {request_id,data};
   }
   phone.page=await phone.context.newPage();
-  await phone.page.goto('/phone-location.php');
+  await phone.page.goto('/phone-location.php',{waitUntil:'domcontentloaded'});
   const home=phone.page.getByRole('tab',{name:'Chat',exact:true});
   await home.waitFor();
   assert.equal(await home.getAttribute('aria-selected'),'true');
@@ -85,7 +87,7 @@ async function history(api,owner,cid=scope.conversation_id) {
 
 async function ownerUI(context,first,turn,action,second) {
   const page=await context.newPage();
-  await page.goto('/chat.php?agent=system&conversation_id='+scope.conversation_id);
+  await page.goto('/chat.php?agent=system&conversation_id='+scope.conversation_id,{waitUntil:'domcontentloaded'});
   assert.equal(await page.evaluate(()=>typeof window.VP3PhoneOwnerReply?.mount),'function',
     'the active Chat wrapper loads owner-reply controls before phone messages are polled');
   const entry=page.locator('#chatThread .message[data-chat-message-id="'+action.message_id+'"]');
@@ -100,10 +102,11 @@ async function ownerUI(context,first,turn,action,second) {
   assert.ok((await incoming.innerText()).includes(second.name),'the open owner conversation receives the other phone’s actionable post');
   await page.locator('#chatInput').fill(normalMessage);
   await entry.getByRole('button',{name:'Reply',exact:true}).click();
-  const form=entry.locator('form[data-phone-owner-reply]');
-  await form.getByRole('textbox',{name:'Reply to '+first.name,exact:true}).fill(responseText);
+  const form=page.getByRole('region',{name:'Reply to connected phone'});
+  await form.getByText('Reply to '+first.name,{exact:true}).waitFor();
+  await page.locator('#chatInput').fill(responseText);
   const delivered=page.waitForResponse(r=>new URL(r.url()).pathname===reply && r.request().method()==='POST');
-  await form.getByRole('button',{name:'Send reply',exact:true}).click();
+  await page.locator('#sendChatButton').click();
   const result=await delivered;
   assert.equal(result.status(),200);
   const body=result.request().postDataJSON();
@@ -118,7 +121,8 @@ async function ownerUI(context,first,turn,action,second) {
     r.request().postDataJSON()?.action==='send' && r.request().postDataJSON()?.message===normalMessage);
   await page.locator('#sendChatButton').click();
   assert.ok((await (await normal).json()).ok,'the ordinary owner Chat composer still sends to its agent');
-  await page.reload();
+  // Assert the exact persisted Chat row, rather than unrelated optional page modules.
+  await page.reload({waitUntil:'commit'});
   const saved=page.locator('#chatThread .message[data-chat-message-id="'+receipt.reply_message_id+'"]');
   await saved.waitFor();
   assert.ok((await saved.innerText()).includes(responseText),'the owner can read their saved reply after reload');
@@ -126,7 +130,7 @@ async function ownerUI(context,first,turn,action,second) {
   const ownerBubble=turnEl.locator('.phone-bubble').filter({hasText:responseText});
   await ownerBubble.waitFor({timeout:20000});
   assert.equal(await ownerBubble.locator('small').innerText(),'Owner','the holder sees the human author');
-  await first.page.reload();
+  await first.page.reload({waitUntil:'commit'});
   await first.page.getByRole('tab',{name:'Chat',exact:true}).click();
   await ownerBubble.waitFor({timeout:20000});
   assert.equal(await ownerBubble.count(),1);
@@ -139,7 +143,8 @@ try {
   execFileSync(php,['-r',"(new PDO('sqlite:'.$argv[1]))->exec(file_get_contents($argv[2]));",path.join(root,'data.sqlite'),
     path.join(repo,'tests/fixtures/phone-camera-chat-shell.sql')]);
   const port=await localPort(), origin='http://127.0.0.1:'+port;
-  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:'ignore'});
+  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe']});
+  server.stderr.on('data',chunk=>logs+=chunk);
   for (let tries=0;tries<50;tries++) {
     if (await fetch(origin+'/health.txt').then(r=>r.ok).catch(()=>false)) break;
     if (tries===49) throw Error('Phone fixture failed to start');
@@ -149,6 +154,7 @@ try {
     executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
   const ownerCookies=[{name:'PHPSESSID',value:owner.session,url:origin,httpOnly:true,sameSite:'Lax'}];
   const ownerContext=browser && await browser.newContext({baseURL:origin});
+  if(ownerContext)await ownerContext.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   if (ownerContext) await ownerContext.addCookies(ownerCookies);
   const ownerApi=ownerContext?.request || await request.newContext({baseURL:origin,extraHTTPHeaders:{Cookie:'PHPSESSID='+owner.session}});
   const first=await pair(origin,ownerApi,owner,'Studio iPhone');
@@ -212,12 +218,15 @@ try {
   assert.ok(saved.some(item=>item.role==='user' && item.message===normalMessage));
   assert.ok(!JSON.stringify(await history(ownerApi,owner,9)).includes(responseText));
   console.log('PASS two paired phones in one owner conversation: manual delivery, scoped Reply, human attribution, restored history, and independent owner Chat.');
+} catch(error){console.error(error);console.error(logs.slice(-2400));throw error;
 } finally {
   if (browser) await browser.close();
   if (server && server.exitCode===null) {
     const closed=new Promise(resolve=>server.once('close',resolve));
     server.kill();
+    const force=setTimeout(()=>server.kill('SIGKILL'),1000);
     await closed;
+    clearTimeout(force);
   }
   rmSync(root,{force:true,recursive:true});
 }

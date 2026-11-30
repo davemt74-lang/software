@@ -268,6 +268,7 @@
     if(!result.review||!window.VP3CallImageReviewV1)content.append(images);report('');
     if(result.review&&window.VP3CallImageReviewV1){
       imageReview=window.VP3CallImageReviewV1.mount({host:content,review:result.review,signal:life.signal,
+        displayed:viewed_id=>api(cfg.imageEndpoint,'call_displayed',{generation_id:target.generation_id,viewed_id}),
         request:(action,fields={})=>api(cfg.imageEndpoint,action,{generation_id:target.generation_id,...fields}),
         upload:async file=>{
           const upload=async(action,fields={})=>{

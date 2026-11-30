@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-transactions-v1.php';
+require_once __DIR__.'/schema-metadata.php';
 
 require_once __DIR__.'/phone-voicemail-v1.php';
 require_once __DIR__.'/agent-operator-objectives-v1.php';
@@ -433,6 +434,14 @@ function vp3_phone_recording_assert_source_v1(PDO $pdo,array $job): void
     $map=artist_listening_transcript_page_map(artist_listening_v172_segments($pdo,(int)$job['session_id']));
     if(!hash_equals((string)$job['transcript_hash'],(string)$map['source_hash']))throw new RuntimeException('The phone transcript changed; the saved copy was preserved.',409);
 }
+function vp3_phone_recording_has_call_images_v1(PDO $pdo,array $job,array $call): bool
+{
+    if(($job['origin_kind']??'')!=='browser'||vp3_phone_voicemail_job_v1($job)||!schema_metadata_table_exists($pdo,'vp3_call_image_requests_v1'))return false;
+    $chat=(int)($call['conversation_id']??0);
+    if($chat<1||((int)($job['conversation_id']??0)>0&&(int)$job['conversation_id']!==$chat))return false;
+    $q=$pdo->prepare('SELECT COUNT(*) FROM vp3_call_image_requests_v1 WHERE call_id=? AND owner_user_id=? AND conversation_id=? AND agent_id=?');
+    $q->execute([(int)$call['id'],(int)$job['owner_user_id'],$chat,(int)$call['chat_agent_id']]);return (int)$q->fetchColumn()>0;
+}
 function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $analysis,bool $transcribed): array
 {
     if(!function_exists('vp3_phone_workspace_delivery_v1'))throw new RuntimeException('Phone Chat delivery is unavailable.');
@@ -445,6 +454,7 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
             if($questions)$text.="\n\nCall agenda\n".count($questions).' saved questions. Open Phone → Recent calls → Review call agenda for source-linked progress. An answer is not proof a real-world objective is complete.';
         }
     }
+    if(vp3_phone_recording_has_call_images_v1($pdo,$job,$call))$text.="\n\nCall images\nOpen an image in this original Chat → Call image summary to review its versions, phone display receipts and saved follow-ups.";
     if((int)$job['session_id']>0)$text.="\n\nTranscript: ".url('/artist-listening.php?session='.(int)$job['session_id']);
     if($job['origin_kind']==='browser'&&($call['transport_kind']??'')!=='managed_callback'&&!vp3_phone_voicemail_job_v1($job)&&$transcribed&&!empty(vp3_phone_recording_decode_v1($job['policy_json'])['analyze']))
         $text.="\n\nFor a task or reminder from this call, ask “show call follow-ups” in this Chat. You can review the exact proposal before saving.";

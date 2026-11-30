@@ -60,7 +60,7 @@ const server=http.createServer((req,res)=>{
    const input=JSON.parse(body);res.setHeader('Content-Type','application/json');
    assert.equal(req.method,'POST');assert.equal(input.csrf_token,'fixture-csrf');assert.equal(input.call_id,outgoingId);
    assert.equal(input.agent_id,2);assert.equal(input.conversation_id,10);
-   captionCalls.push({action:input.action,agent_id:input.agent_id,conversation_id:input.conversation_id,seq:input.seq,consent_attested:input.consent_attested,capture_mode:input.capture_mode,suggestions_attested:input.suggestions_attested,bytes:input.pcm?Buffer.from(input.pcm,'base64').length:0,localBytes:input.local_pcm?Buffer.from(input.local_pcm,'base64').length:0,receiptCount:input.receipts?.length||0,voice_consent_attested:input.voice_consent_attested,source_seq:input.source_seq,session_seconds:input.session_seconds,max_decisions:input.max_decisions,max_responses:input.max_responses,enabled:input.enabled,send_to_phone:input.send_to_phone});
+   captionCalls.push({action:input.action,agent_id:input.agent_id,conversation_id:input.conversation_id,seq:input.seq,consent_attested:input.consent_attested,capture_mode:input.capture_mode,suggestions_attested:input.suggestions_attested,bytes:input.pcm?Buffer.from(input.pcm,'base64').length:0,localBytes:input.local_pcm?Buffer.from(input.local_pcm,'base64').length:0,receiptCount:input.receipts?.length||0,voice_consent_attested:input.voice_consent_attested,source_seq:input.source_seq,session_seconds:input.session_seconds,max_decisions:input.max_decisions,max_responses:input.max_responses,enabled:input.enabled,send_to_phone:input.send_to_phone,visual_suggestions:input.visual_suggestions,apps_enabled:input.apps_enabled,app_phone_enabled:input.app_phone_enabled});
    const token='f'.repeat(64);let result={};
    if(input.action==='start'){
     if(captionStartGate){captionStartGate.seen=true;await captionStartGate.promise;}
@@ -101,9 +101,9 @@ const server=http.createServer((req,res)=>{
    else if(input.action==='image_notice'){result={call_id:outgoingId,state:'wait'};}
    else if(['images_status','images_save'].includes(input.action)){
     assert.equal(input.token,token);assert.equal(input.participation_token,'1'.repeat(64));
-    state.operator_live.fixtureImages??={revision:0,enabled:false,send_to_phone:false,phone_available:true};
+    state.operator_live.fixtureImages??={revision:0,enabled:false,send_to_phone:false,phone_available:true,visuals_available:true,visual_suggestions:false,apps_enabled:false,app_phone_enabled:false};
     const images=state.operator_live.fixtureImages;
-    if(input.action==='images_save'){assert.equal(input.expected_revision,images.revision);assert.equal(typeof input.enabled,'boolean');assert.equal(typeof input.send_to_phone,'boolean');images.revision++;images.enabled=input.enabled;images.send_to_phone=input.send_to_phone;}
+    if(input.action==='images_save'){assert.equal(input.expected_revision,images.revision);assert.equal(typeof input.enabled,'boolean');assert.equal(typeof input.send_to_phone,'boolean');images.revision++;images.enabled=input.enabled;images.send_to_phone=input.send_to_phone;for(const key of ['visual_suggestions','apps_enabled','app_phone_enabled']){assert.equal(typeof input[key],'boolean');images[key]=input[key];}}
     result={call_id:outgoingId,...images};
    }
    else if(input.action==='participation_decide'){
@@ -913,11 +913,16 @@ try{
   await caption.getByText('Agent paused for you and is listening.',{exact:true}).waitFor();
   await page.evaluate(()=>phoneFixture.voiceFixture.interruptionTone.stop());
   await caption.getByRole('button',{name:'Images during this call',exact:true}).click();
+  assert.equal(await caption.getByLabel('Offer one relevant visual idea during this call',{exact:true}).isChecked(),false);
+  assert.equal(await caption.getByLabel('Allow one private app draft during this call',{exact:true}).isChecked(),false);
   await caption.getByLabel('Allow image requests for this call',{exact:true}).check();
   await caption.getByLabel('Send completed images to the caller’s phone Inbox',{exact:true}).check();
+  await caption.getByLabel('Offer one relevant visual idea during this call',{exact:true}).check();
+  await caption.getByLabel('Allow one private app draft during this call',{exact:true}).check();
+  await caption.getByLabel('Send the app draft preview to the caller’s approved phone',{exact:true}).check();
   await caption.getByRole('button',{name:'Save call image settings',exact:true}).click();
   await caption.getByText('Saved. Say: Agent, create an image of…',{exact:true}).waitFor();
-  const imageSave=captionCalls.filter(c=>c.action==='images_save').at(-1);assert.equal(imageSave.enabled,true);assert.equal(imageSave.send_to_phone,true);
+  const imageSave=captionCalls.filter(c=>c.action==='images_save').at(-1);assert.equal(imageSave.enabled,true);assert.equal(imageSave.send_to_phone,true);assert.equal(imageSave.visual_suggestions,true);assert.equal(imageSave.apps_enabled,true);assert.equal(imageSave.app_phone_enabled,true);
   assert.equal(await page.evaluate(()=>VP3PhoneContinuityV1.isOwner()),true,'PR1000 call-image grants work with the actual inline calling coordinator');
   await page.evaluate(()=>VP3PhoneWorkspaceV1.contextChanged({conversation_id:77,agent_id:2,ready:true}));
   assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.continuitySnapshot().scope.conversation_id),10,'An active image-capable call retains its original Chat');
@@ -929,6 +934,7 @@ try{
   await page.locator('.vp3-phone-callbar').getByRole('button',{name:'Open Phone',exact:true}).click();
   assert.equal(captionCalls.filter(c=>c.action==='participation_stop'||c.action==='stop').length,stopsBeforeClose,'Closing Phone preserves the consented Agent session and call-image grant');
   assert.equal(await caption.getByLabel('Allow image requests for this call',{exact:true}).isChecked(),true);
+  for(const label of ['Offer one relevant visual idea during this call','Allow one private app draft during this call','Send the app draft preview to the caller’s approved phone'])assert.equal(await caption.getByLabel(label,{exact:true}).isChecked(),true,'The exact call retains its saved '+label);
   assert.equal(captionCalls.filter(c=>c.action==='voice_prepare').length,1,'Image settings cannot create another speech reservation');
 
   assert.equal(await page.evaluate(()=>phoneFixture.calls.at(-1).status()),'open');

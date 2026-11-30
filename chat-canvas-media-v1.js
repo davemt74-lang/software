@@ -264,7 +264,12 @@ function renderJob(s,card,g){
     };s.details.appendChild(control);
    }
   }
-  s.details.appendChild(imageGallery(images,s));return;
+  s.details.appendChild(imageGallery(images,s));
+  if(g.call_image&&window.VP3CallImageFollowupsV1){
+   if(g.call_image.displayed_at)s.details.append(make('p','Displayed on the caller’s phone · '+new Date(g.call_image.displayed_at).toLocaleString()));
+   window.VP3CallImageFollowupsV1.mount({host:s.details,generationId:g.id,current:()=>active(s),request:(action,fields)=>api(action,fields,s)});
+  }
+  return;
  }
  if(Object.hasOwn(inProgress,g.status)){
   const progress=progressPanel(s,card,g,count,expiresAt);s.details.append(progress);refreshClocks();

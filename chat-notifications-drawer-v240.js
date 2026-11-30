@@ -143,6 +143,8 @@
 
   function updateUnread() {
     const count = Number(state?.notifications?.unread || 0) + missionUnread;
+    const tabCount=drawer?.querySelector('[data-notification-tab-count]');
+    if(tabCount){tabCount.hidden=count<1;tabCount.textContent=count>99?'99+':String(count);}
     if (!button) return;
     let badge = button.querySelector(':scope > span');
     if (count > 0) {
@@ -1672,7 +1674,14 @@
     return;
   }
 
-  window.addEventListener('vp3:mission-notifications',event=>{missionUnread=Math.max(0,Number(event.detail?.unread)||0);updateUnread();if(drawer?.classList.contains('open'))render();});
+  window.addEventListener('vp3:mission-notifications',event=>{
+    missionUnread=Math.max(0,Number(event.detail?.unread)||0);updateUnread();
+    // Preserve the open details node: replacing it emits another toggle and
+    // can restart the Mission fetch while the user is clicking its controls.
+    if(drawer?.classList.contains('open')&&activeTab==='notifications'){
+      const host=drawer.querySelector('[data-mission-notices]');if(host)window.VP3_AGENT_MISSION_NOTIFICATIONS?.(host);
+    }
+  });
   if (!ownNotificationButton()) return;
   window.VP3_ACTIVITY_CENTER_INITIALIZED=true;
   ensureDrawer();
