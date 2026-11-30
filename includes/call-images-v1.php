@@ -212,15 +212,19 @@ function vp3_call_image_reconcile_v1(PDO $pdo,array $user,array $generation): vo
 /** Native Inbox/open/push paths all enforce the exact original phone grant. */
 function vp3_call_image_phone_allowed_v1(PDO $pdo,array $user,string $kind,string $source,array $device,array $enrollment,int $now): bool
 {
-    if(!vp3_conversation_images_ready_v1($pdo))return true;
     if($kind==='agent_result'){
         $json=vp3_call_image_sql_v1($pdo,'SELECT context_json FROM chat_messages WHERE id=?',[$source])->fetchColumn();
         $context=is_string($json)?json_decode($json,true):null;$source=$context['call_image_generation_id']??'';
         if(!is_string($source)||$source==='')return true;
         return false; // The phone gets its single canonical image card, not copies of the owner’s Chat notices.
     }elseif($kind!=='image')return true;
-    $r=vp3_call_image_sql_v1($pdo,'SELECT * FROM vp3_call_image_requests_v1 WHERE generation_id=? AND owner_user_id=?',[$source,(int)$user['id']])->fetch(PDO::FETCH_ASSOC);
-    if(!$r)return true;
+    $r=vp3_conversation_images_ready_v1($pdo)?vp3_call_image_sql_v1($pdo,'SELECT * FROM vp3_call_image_requests_v1 WHERE generation_id=? AND owner_user_id=?',[$source,(int)$user['id']])->fetch(PDO::FETCH_ASSOC):false;
+    if(!$r){
+        // Older ordinary images remain available before upgrade. Call images always need their exact delivery metadata.
+        $json=vp3_call_image_sql_v1($pdo,'SELECT config_json FROM agent_image_generations_v1 WHERE generation_id=? AND owner_user_id=?',[$source,(int)$user['id']])->fetchColumn();
+        $config=is_string($json)?json_decode($json,true,16):null;
+        return is_array($config)&&($config['mode']??null)!=='call_image';
+    }
     $g=vp3_call_image_grant_v1($pdo,(int)$r['call_id']);
     if(!$g||$r['delivery_state']!=='inbox'||!hash_equals($r['grant_id'],$g['grant_id']))return false;
     $recipient=vp3_call_image_recipient_current_v1($pdo,$user,$r,$g,$now);

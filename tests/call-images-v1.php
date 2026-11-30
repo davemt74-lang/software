@@ -99,6 +99,14 @@ try{
     $opened=vp3_phone_agent_workspace_item_v1($pdo,$paired,$request['item_ref'],null,true);
     call_image_check(!isset($_SESSION['user_id'])&&!empty($paired['paired_access'])&&$opened['item']['source_kind']==='image','The real native phone Inbox opens without an owner login');
     session_write_close();
+    $pdo->exec('ALTER TABLE vp3_call_image_requests_v1 RENAME COLUMN notice_claimed TO notice_claimed_missing');
+    try{
+        call_image_deny(404,fn()=>vp3_phone_agent_workspace_item_v1($pdo,$paired,$request['item_ref'],null,true),'An incomplete image metadata upgrade blocks native phone image access');
+        call_image_check(!vp3_call_image_phone_allowed_v1($pdo,$owner,'agent_result',(string)$request['posted_message_id'],$d,vp3_phone_agent_workspace_enrollment_v1($pdo,1,$device),time()),'An incomplete upgrade cannot expose private call notices through the general phone feed');
+    }finally{$pdo->exec('ALTER TABLE vp3_call_image_requests_v1 RENAME COLUMN notice_claimed_missing TO notice_claimed');}
+    $pdo->prepare('UPDATE vp3_call_image_requests_v1 SET generation_id=? WHERE request_key=?')->execute([agent_event_uuid_v1920(),$request['request_key']]);
+    try{call_image_deny(404,fn()=>vp3_phone_agent_workspace_item_v1($pdo,$paired,$request['item_ref'],null,true),'A missing delivery binding cannot turn a call image into a general phone image');}
+    finally{$pdo->prepare('UPDATE vp3_call_image_requests_v1 SET generation_id=? WHERE request_key=?')->execute([$row['generation_id'],$request['request_key']]);}
     $e=vp3_phone_agent_workspace_enrollment_v1($pdo,1,$device);
     call_image_check(vp3_call_image_phone_allowed_v1($pdo,$owner,'image',$row['generation_id'],$d,$e,time()),'Only the frozen approved phone grant can open the delivered image');
     call_image_check(!vp3_call_image_phone_allowed_v1($pdo,$owner,'image',$row['generation_id'],['id'=>str_repeat('b',32)],$e,time()),'Another approved phone cannot substitute itself');
