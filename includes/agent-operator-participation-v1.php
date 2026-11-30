@@ -107,6 +107,8 @@ function vp3_operator_participation_history_v1(PDO $pdo,array $assist,array $gra
 }
 function vp3_operator_participation_decide_v1(PDO $pdo,array $scope,string $public,string $token,string $grantToken,mixed $receipts,mixed $previous,int $now,?callable $model=null,?callable $clock=null):array
 {
+    $image=vp3_call_image_decide_v1($pdo,$scope,$public,$token,$grantToken,$receipts,$now);
+    if($image!==null)return $image;
     $read=static function(int $at,bool $pending,?int $revision=null)use($pdo,$scope,$public,$token,$grantToken):array{
         $fresh=vp3_operator_live_lock_owner_v1($pdo,$scope);$call=vp3_operator_live_call_v1($pdo,$fresh,$public,$at,true);
         $id=(int)$call['id'];$session=vp3_operator_live_row_v1($pdo,$id,true);$assist=vp3_operator_live_assist_row_v1($pdo,$id,true);

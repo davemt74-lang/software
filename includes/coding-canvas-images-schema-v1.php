@@ -2,10 +2,12 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/conversation-images-schema-v1.php';
 
 /** Permission and provenance records only; Image Specialist remains the execution queue. */
 function vp3_coding_canvas_images_schema_v1(PDO $pdo): void
 {
+    vp3_conversation_images_install_v1($pdo);
     $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     $options=$mysql?' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci':'';
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_coding_canvas_image_permissions_v1 (
@@ -69,6 +71,6 @@ function vp3_coding_canvas_images_ready_v1(PDO $pdo): bool
         $pdo->query('SELECT canvas_id,revision,generation_id,owner_user_id,agent_id,conversation_id,source_hash,output_asset_id,output_hash,grant_id,created_at FROM vp3_coding_canvas_image_reuse_v1 WHERE 1=0');
         $pdo->query('SELECT canvas_id,revision,owner_user_id,agent_id,conversation_id,source_hash,selection_version,selections_json FROM vp3_coding_canvas_image_selections_v1 WHERE 1=0');
         $pdo->query('SELECT operation_key,canvas_id,revision,plan_hash,committed_version,created_at FROM vp3_coding_canvas_image_selection_ops_v1 WHERE 1=0');
-        return true;
+        return vp3_conversation_images_ready_v1($pdo);
     }catch(PDOException){return false;}
 }

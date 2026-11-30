@@ -23,7 +23,7 @@ function fixture(overrides={}){
   throw Error('Unexpected '+action);
  };
  const c=window.VP3OperatorParticipationV1.create({callId:'a'.repeat(32),deadline,now:()=>now,setTimeout:set,clearTimeout:clear,
-  current:()=>alive,request,revoke:async token=>revoked.push(token),decode:()=>new Int16Array(32000),
+  current:()=>alive,imageNotices:overrides.imageNotices===true,request,revoke:async token=>revoked.push(token),decode:()=>new Int16Array(32000),
   capture:mode=>captures.push(mode),play:(pcm,end)=>{plays.push(pcm.length);ended=end;},stopVoice:()=>stops.push(now)});
  const advance=async ms=>{const target=now+ms;for(;;){const next=[...timers].filter(([,t])=>t.at<=target).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;timers.delete(next[0]);now=next[1].at;next[1].fn();await flush();}now=target;await flush();};
  const receipts=(seq,text='Agent, which day works?')=>[{seq,speaker:'remote_audio',text,proof:'b'.repeat(64)}];
@@ -166,5 +166,37 @@ await test('uncertain pause or an enlarged resume allowance closes permission wi
 });
 await test('participant removal remains immediate while the Agent is paused',async()=>{
  const f=fixture();await f.c.start();await f.c.pause();f.c.observe(f.receipts(1,'Agent, stop.'));assert.equal(f.c.snapshot.phase,'closed');assert.equal(f.calls.filter(c=>c.action==='participation_decide').length,0);
+});
+const imageNotice=()=>({call_id:'a'.repeat(32),state:'speak',based_on_seq:-1,text:'Your image is ready in Canvas. I sent it to your phone’s Inbox.',proof:'d'.repeat(64)});
+await test('an image delivery is announced without another caller caption',async()=>{
+ let sent=false;const f=fixture({imageNotices:true,request:action=>{if(action==='image_notice'){if(sent)return {call_id:'a'.repeat(32),state:'wait'};sent=true;return imageNotice();}}});
+ await f.c.start();await f.advance(2000);assert.equal(f.plays.length,1);assert.equal(f.calls.filter(c=>c.action==='participation_decide').length,0);
+ assert.equal(f.calls.find(c=>c.action==='voice_prepare').fields.source_seq,-1);assert.equal(f.c.previous.length,0);
+ f.end();await f.flush();await f.advance(12000);assert.equal(f.plays.length,1);
+});
+await test('a human interrupts the completion announcement immediately',async()=>{
+ let sent=false;const f=fixture({imageNotices:true,request:action=>action==='image_notice'?(sent?{call_id:'a'.repeat(32),state:'wait'}:(sent=true,imageNotice())):undefined});
+ await f.c.start();await f.advance(2000);const before=f.stops.length;f.c.activity();assert.ok(f.stops.length>before);await f.flush();
+ assert.equal(f.c.snapshot.phase,'listening');assert.equal(f.c.previous.length,0);await f.advance(12000);assert.equal(f.plays.length,1);
+});
+await test('pausing during announcement synthesis fences its late audio',async()=>{
+ const gate=deferred(),notice=imageNotice();const f=fixture({imageNotices:true,request:action=>action==='image_notice'?notice:action==='voice_prepare'?gate.promise:undefined});
+ await f.c.start();await f.advance(2000);assert.equal(f.c.snapshot.phase,'preparing');await f.c.pause();
+ gate.resolve({call_id:'a'.repeat(32),source_seq:-1,script:'This is the VP3 AI assistant. '+notice.text,state:'ready',sample_rate:16000,turn_token:'e'.repeat(64),expires_epoch:1800000017,pcm:'fixture',samples:32000});
+ await f.flush();assert.equal(f.plays.length,0);assert.equal(f.c.snapshot.phase,'paused');
+});
+await test('unverified completion metadata never starts speech',async()=>{
+ const f=fixture({imageNotices:true,request:action=>action==='image_notice'?{...imageNotice(),based_on_seq:1}:undefined});await f.c.start();await f.advance(6000);
+ assert.equal(f.plays.length,0);assert.equal(f.calls.filter(c=>c.action==='voice_prepare').length,0);assert.equal(f.c.snapshot.phase,'listening');
+});
+await test('a lost announcement synthesis response keeps human conversation listening',async()=>{
+ let sent=false;const f=fixture({imageNotices:true,request:action=>{if(action==='image_notice'){if(sent)return {call_id:'a'.repeat(32),state:'wait'};sent=true;return imageNotice();}if(action==='voice_prepare')throw Error('Speech response lost.');}});
+ await f.c.start();await f.advance(2000);assert.equal(f.c.snapshot.phase,'listening');assert.equal(f.plays.length,0);await f.advance(12000);
+ assert.equal(f.calls.filter(c=>c.action==='voice_prepare').length,1);
+});
+await test('the final AI check can wait for its pending image announcement',async()=>{
+ const f=fixture({imageNotices:true,request:action=>action==='participation_decide'?{call_id:'a'.repeat(32),based_on_seq:1,state:'wait',image_update:true}:action==='image_notice'?imageNotice():undefined});
+ await f.c.start('addressed',{max_decisions:1,max_responses:2});f.c.observe(f.receipts(1,'Agent, create an image of a cactus'));await f.advance(1000);
+ assert.equal(f.c.snapshot.checks_remaining,0);assert.equal(f.c.snapshot.phase,'listening');await f.advance(10000);assert.equal(f.plays.length,1);
 });
 console.log('PHONE_OPERATOR_SESSION_CONTROLS_JS=PASS ('+count+' total cases)');

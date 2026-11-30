@@ -1466,7 +1466,8 @@
     const controller=window.VP3OperatorParticipationV1.create({callId:entry.info.public_id,deadline:session.deadline,
       current:()=>captionCurrent(entry,session)&&captionTracksCurrent(entry,session)&&voiceMixerCurrent(entry)&&!stateError&&state?.operator_live?.eligible===true,
       request:(action,fields)=>liveCaptionRequest(entry,session,action,{token:session.token,...fields}),
-      canResume:()=>!session.busy,
+      canResume:()=>!session.busy,imageNotices:true,
+      imageUpdated:()=>window.dispatchEvent(new CustomEvent('vp3:personal-phone-activity',{detail:{owner_id:Number(config.owner_id),agent_id:session.scope.agent_id,conversation_id:session.scope.conversation_id}})),
       revoke:token=>revokeParticipationReceipt(entry,session,token),decode:decodeVoicePcm,
       play:(pcm,ended)=>entry.session.voiceMixer.play(pcm,entry.call.getLocalStream(),ended,true),
       stopVoice:()=>entry.session.voiceMixer?.stop(),refresh:()=>void refresh(),
@@ -1483,6 +1484,43 @@
     const label=node('label','vp3-phone-field',labelText),select=node('select');select.setAttribute('aria-label',labelText);select.dataset.phoneFocusKey=key;
     for(const [amount,title] of choices){const option=node('option',null,title);option.value=String(amount);select.append(option);}
     select.value=String(value);select.addEventListener('change',()=>changed(Number(select.value)));label.append(select);parent.append(label);
+  }
+  function renderCallImages(box,entry,session,controller,status){
+    if(!['listening','paused'].includes(status.phase))return;
+    const open=button(session.imageSettingsOpen?'Close image settings':'Images during this call',async event=>{
+      if(!event.isTrusted||!captionCurrent(entry,session)||session.imageSettingsBusy||status.phase!=='listening')return;
+      session.imageSettingsOpen=!session.imageSettingsOpen;
+      if(!session.imageSettingsOpen){render();return;}
+      session.imageSettingsBusy=true;session.imageSettingsMessage='';render();
+      try{const result=await liveCaptionRequest(entry,session,'images_status',{token:session.token,participation_token:controller.token});
+        if(captionCurrent(entry,session)&&result.call_id===entry.info.public_id)session.imageSettings={...result};
+      }catch(error){session.imageSettingsMessage=error.message;}
+      finally{session.imageSettingsBusy=false;if(captionCurrent(entry,session))render();}
+    });open.disabled=status.phase!=='listening'||session.imageSettingsBusy;box.append(open);
+    if(!session.imageSettingsOpen)return;
+    const panel=node('fieldset'),legend=node('legend',null,'Images during this call');panel.append(legend);
+    const settings=session.imageSettings;
+    if(settings){
+      const enabled=node('input');enabled.type='checkbox';enabled.checked=settings.enabled===true;enabled.disabled=session.imageSettingsBusy;
+      enabled.setAttribute('aria-label','Allow image requests for this call');
+      enabled.addEventListener('change',()=>{settings.enabled=enabled.checked;if(!enabled.checked)settings.send_to_phone=false;render();});
+      const label=node('label','vp3-phone-check');label.append(enabled,document.createTextNode('Allow image requests for this call'));panel.append(label);
+      const phone=node('input');phone.type='checkbox';phone.checked=settings.send_to_phone===true;
+      phone.disabled=!settings.enabled||!settings.phone_available||session.imageSettingsBusy;phone.setAttribute('aria-label','Send completed images to the caller’s phone Inbox');
+      phone.addEventListener('change',()=>{settings.send_to_phone=phone.checked;});
+      const phoneLabel=node('label','vp3-phone-check');phoneLabel.append(phone,document.createTextNode('Send completed images to the caller’s phone Inbox'));panel.append(phoneLabel);
+      panel.append(node('p','vp3-phone-meta',settings.phone_available?'Uses the caller’s assigned approved phone. The Agent confirms delivery in the conversation.':'Assign an approved connected phone with Agent access to this caller’s contact to enable delivery.'));
+      const save=button('Save call image settings',async event=>{
+        if(!event.isTrusted||!captionCurrent(entry,session)||session.imageSettingsBusy)return;
+        session.imageSettingsBusy=true;render();
+        try{const result=await liveCaptionRequest(entry,session,'images_save',{token:session.token,participation_token:controller.token,
+          enabled:settings.enabled===true,send_to_phone:settings.send_to_phone===true,expected_revision:settings.revision});
+          if(captionCurrent(entry,session)&&result.call_id===entry.info.public_id){session.imageSettings={...result};session.imageSettingsMessage='Saved. Say: Agent, create an image of…';}
+        }catch(error){session.imageSettingsMessage=error.message;session.imageSettings=null;}
+        finally{session.imageSettingsBusy=false;if(captionCurrent(entry,session))render();}
+      });save.disabled=session.imageSettingsBusy||status.phase!=='listening';panel.append(save);
+    }
+    const message=node('p',null,session.imageSettingsBusy?'Checking image permissions…':session.imageSettingsMessage||'');message.setAttribute('role','status');panel.append(message);box.append(panel);
   }
   function renderParticipation(panel,entry,session){
     const controller=session.participation;
@@ -1501,7 +1539,7 @@
         const remove=button('Remove Agent from conversation',event=>{if(event.isTrusted&&captionCurrent(entry,session))controller.stop();},'vp3-phone-button vp3-phone-danger');
         remove.dataset.phoneFocusKey='operator-conversation-remove';box.append(remove);
       }
-      panel.append(box);return status.phase!=='closed';
+      renderCallImages(box,entry,session,controller,status);panel.append(box);return status.phase!=='closed';
     }
     if(session.phase!=='listening'||state?.operator_live?.participation_available!==true||session.mode!=='both'||!session.assist||!session.rawLocal||
       !voiceMixerCurrent(entry)||typeof window.VP3OperatorParticipationV1?.create!=='function')return false;

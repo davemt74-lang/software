@@ -504,7 +504,7 @@ if($imageReferenceId>0||array_key_exists('initiative_reply',$input)||$initiative
     chat_v121_emit(['type'=>'done','data'=>$done]);exit;
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];$rawAgentContext['conversation_id']=$conversationId;$rawAgentContext['user_agent_id']=$agentScopeId;
-unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference']);
+unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
 $historyStmt->execute([$conversationId]);$history=array_reverse($historyStmt->fetchAll());$historyStmt->closeCursor();

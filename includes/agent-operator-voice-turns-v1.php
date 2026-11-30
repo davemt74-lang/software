@@ -95,8 +95,9 @@ function vp3_operator_voice_prepare_v1(PDO $pdo,array $scope,string $public,stri
         $id=(int)$call['id'];
         $grant=$participationToken!==null?vp3_operator_participation_check_v1($pdo,$id,$participationToken,$now):null;
         $expectedProof=$grant?vp3_operator_participation_proof_v1($assist,$public,$seq,$suggestion,$grant['token_hash']):vp3_operator_voice_proof_v1($assist,$public,$seq,$suggestion);
-        if(($grant&&$seq<=(int)$grant['resume_seq'])||$seq!==(int)$assist['last_suggestion_seq']||(int)$assist['last_suggestion_epoch']<$now-45
-            ||!hash_equals($expectedProof,$proof))
+        if($seq<0){if(!$grant)throw new RuntimeException('Image notices require a current conversation grant.',403);vp3_call_image_notice_check_v1($pdo,$fresh['user'],$id,$seq,$suggestion,$now);}
+        if(($seq>0&&(($grant&&$seq<=(int)$grant['resume_seq'])||$seq!==(int)$assist['last_suggestion_seq']||(int)$assist['last_suggestion_epoch']<$now-45
+             ))||!hash_equals($expectedProof,$proof))
             vp3_phone_workspace_error_v1('operator_voice_evidence_changed',409,'The approved suggestion is not current.');
         if((int)$session['expires_epoch']<$now+15||vp3_operator_voice_busy_v1($pdo,$id,$now)||vp3_operator_voice_row_v1($pdo,$id,$seq,true))
             vp3_phone_workspace_error_v1('operator_voice_changed',409,'A voice turn is already reserved or the call permission is ending.');
@@ -107,11 +108,12 @@ function vp3_operator_voice_prepare_v1(PDO $pdo,array $scope,string $public,stri
         $q->execute([$id,$seq,$fresh['owner_user_id'],$turnHash,$now,min((int)$session['expires_epoch'],$now+20)]);
         return [$id,$grant?(int)$grant['control_revision']:null];
     });
-    $read=static function(int $at)use($pdo,$scope,$public,$token,$id,$seq,$turnHash,$participationToken,$revision):array{
-        [,,$session,$assist]=vp3_operator_voice_authority_v1($pdo,$scope,$public,$token,$at,$participationToken,$revision);
+    $read=static function(int $at)use($pdo,$scope,$public,$token,$id,$seq,$turnHash,$participationToken,$revision,$suggestion):array{
+        [$fresh,,$session,$assist]=vp3_operator_voice_authority_v1($pdo,$scope,$public,$token,$at,$participationToken,$revision);
+        if($seq<0)vp3_call_image_notice_check_v1($pdo,$fresh['user'],$id,$seq,$suggestion,$at);
         $row=vp3_operator_voice_row_v1($pdo,$id,$seq,true);
         if(!$row||$row['state']!=='rendering'||(int)$row['expires_epoch']<=$at||!hash_equals($row['token_hash'],$turnHash)
-            ||(int)$assist['last_suggestion_seq']!==$seq)
+            ||($seq>0&&(int)$assist['last_suggestion_seq']!==$seq))
             vp3_phone_workspace_error_v1('operator_voice_changed',409,'Voice turn authorization changed.');
         return $session;
     };
@@ -139,11 +141,12 @@ function vp3_operator_voice_prepare_v1(PDO $pdo,array $scope,string $public,stri
 function vp3_operator_voice_claim_v1(PDO $pdo,array $scope,string $public,string $token,int $seq,string $turn,int $now,?string $participationToken=null): array
 {
     return vp3_phone_workspace_atomic_v1($pdo,static function()use($pdo,$scope,$public,$token,$seq,$turn,$now,$participationToken):array{
-        [, $call,$session,$assist]=vp3_operator_voice_authority_v1($pdo,$scope,$public,$token,$now,$participationToken);
+        [$fresh,$call,$session,$assist]=vp3_operator_voice_authority_v1($pdo,$scope,$public,$token,$now,$participationToken);
         $id=(int)$call['id'];$row=vp3_operator_voice_row_v1($pdo,$id,$seq,true);
         if(!$row||$row['state']!=='ready'||(int)$row['expires_epoch']<=$now||!hash_equals($row['token_hash'],hash('sha256',$turn))
-            ||(int)$assist['last_suggestion_seq']!==$seq)
+            ||($seq>0&&(int)$assist['last_suggestion_seq']!==$seq))
             vp3_phone_workspace_error_v1('operator_voice_changed',409,'The approved voice turn cannot be played.');
+        if($seq<0){$notice=vp3_call_image_sql_v1($pdo,'SELECT notice FROM vp3_call_image_requests_v1 WHERE call_id=? AND notice_seq=?',[$id,$seq])->fetchColumn();vp3_call_image_notice_check_v1($pdo,$fresh['user'],$id,$seq,(string)$notice,$now,true);}
         $samples=(int)$row['samples'];$end=$now+(int)ceil($samples/16000)+3;
         if($samples<1600||$samples>VP3_OPERATOR_VOICE_MAX_SAMPLES_V1||$end>(int)$session['expires_epoch'])
             vp3_phone_workspace_error_v1('operator_voice_changed',409,'The voice turn would exceed the call authorization.');
