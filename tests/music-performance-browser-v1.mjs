@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {startMusicPerformanceFixture,startMusicPerformanceDestinationFixture,performanceRoute} from './music-performance-fixture-v1.mjs';
+import {installPerformanceNativeObserver,completedPerformanceAttentionCycle,classifyPerformanceBrowserErrors} from './helpers/music-performance-browser-diagnostics-v1.mjs';
 
 const playwright=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const browserName=process.env.MUSIC_PERFORMANCE_BROWSER||'chromium';
@@ -9,7 +10,266 @@ assert.ok(['chromium','webkit'].includes(browserName));
 const artifacts=resolve(process.env.MUSIC_PERFORMANCE_ARTIFACT_DIR||`artifacts/music-performance-v1/${browserName}`);
 mkdirSync(artifacts,{recursive:true});
 const f=await startMusicPerformanceFixture(),native=await startMusicPerformanceDestinationFixture();
-let browser,checks=0;const evidence=[],screenshots=[],errors=[];
+let browser,checks=0,browserFailure=null;const evidence=[],screenshots=[],errors=[];
+const nativeJournals={},rawDriverErrors=[],reloadWindows=[],applicationPages=[],observedPages=new Map();
+const nativeControls={label:'native-error-controls',message:'Fetch API cannot load http://127.0.0.1/native-observer-control due to access control checks.'};
+let controlWindowId=null,runtimeErrorGate=null;
+// Retain bounded original driver evidence. The separate native journal and
+// explicit reload controls below make the error gate precise and fail closed.
+const diagnosticLimits={events:600,bytes:262144,text:4096,stack:16384};
+const diagnosticStarted=Date.now(),diagnosticEvents=[];
+let diagnosticBytes=0,diagnosticDropped=0,diagnosticSequence=0,diagnosticRequestSequence=0;
+const diagnosticRequests=new WeakMap();
+const diagnosticQueryKeys=new Set(['action','agent','agent_id','after_id','scope','conversation_id','first_chat','workspace','music_report','period','timezone','channel','traffic','recording_id','album_id','site_id','limit','offset','tab']);
+function diagnosticClip(value,limit){
+  const text=String(value??''),marker='…[truncated]';
+  return text.length>limit?text.slice(0,Math.max(0,limit-marker.length))+marker.slice(0,limit):text;
+}
+function diagnosticUrl(value){
+  try{
+    const url=new URL(String(value));
+    if(!['http:','https:'].includes(url.protocol))return '[non-HTTP URL]';
+    url.username='';url.password='';url.hash='';
+    for(const [key,item] of [...url.searchParams]){
+      if(!diagnosticQueryKeys.has(key)||!/^[A-Za-z0-9_./:-]{0,120}$/.test(item))url.searchParams.set(key,'[redacted]');
+    }
+    return diagnosticClip(url.toString(),diagnosticLimits.text);
+  }catch{return '[unavailable URL]';}
+}
+function diagnosticText(value,limit=diagnosticLimits.text){
+  const text=String(value??'')
+    .replace(/https?:\/\/[^\s<>"'`]+/g,value=>diagnosticUrl(value))
+    .replace(/\b(authorization|cookie)\s*:[^\r\n]*/gi,'$1: [redacted]')
+    .replace(/\b((?:password|secret|signature|api[_-]?key|(?:csrf|access|refresh|session)[_-]?(?:token|id)?|token)\s*[:=]\s*)(?:Bearer\s+)?[^\s,;&]+/gi,'$1[redacted]');
+  return diagnosticClip(text,limit);
+}
+function diagnosticError(error){
+  return {name:diagnosticText(error?.name||'Error',120),message:diagnosticText(error?.message??error),stack:diagnosticText(error?.stack||'',diagnosticLimits.stack)};
+}
+function recordDiagnostic(page,kind,data={}){
+  const event={sequence:++diagnosticSequence,elapsed_ms:Date.now()-diagnosticStarted,page,kind,...data};
+  const bytes=Buffer.byteLength(JSON.stringify(event));
+  if(bytes>diagnosticLimits.bytes){diagnosticDropped++;return;}
+  while(diagnosticEvents.length&&(diagnosticEvents.length>=diagnosticLimits.events||diagnosticBytes+bytes>diagnosticLimits.bytes)){
+    diagnosticBytes-=Buffer.byteLength(JSON.stringify(diagnosticEvents.shift()));diagnosticDropped++;
+  }
+  diagnosticEvents.push(event);diagnosticBytes+=bytes;
+}
+function diagnosticSnapshot(){
+  return {version:1,started_at:new Date(diagnosticStarted).toISOString(),limits:diagnosticLimits,
+    retained_events:diagnosticEvents.length,retained_event_bytes:diagnosticBytes,dropped_events:diagnosticDropped,events:diagnosticEvents};
+}
+async function boundedDiagnostic(stage,operation,timeout=30000){
+  let timer;
+  try{
+    return await Promise.race([Promise.resolve().then(operation),new Promise((_resolve,reject)=>{
+      timer=setTimeout(()=>reject(new Error('Browser diagnostic timed out: '+stage)),timeout);
+    })]);
+  }finally{clearTimeout(timer);}
+}
+// Install before navigation. All held-document work runs in native tasks;
+// reporting never awaits the driver's evaluate-based binding return delivery.
+function armPerformanceReloadProbe(expected,completedCycle){
+  const capturedDocument=document,observer=window.__vp3PerformanceNative,lifecycle=window.__vp3AttentionLifecycle;
+  let finished=false,completed=false,started=false,deadlineTimer,inputWitness=null;
+  function currentDocument(){
+    if(!observer||!lifecycle||typeof lifecycle.tick!=='function'||document!==capturedDocument
+      ||window.__vp3PerformanceNative!==observer||window.__vp3AttentionLifecycle!==lifecycle
+      ||observer.documentId!==expected.document_id||document.hidden
+      ||observer.snapshot().records.some(row=>row.document_id===expected.document_id&&row.kind==='pagehide'))
+      throw new Error('The retained Performance probe document is no longer current');
+    return observer;
+  }
+  function current(){
+    if(finished)throw new Error('The retained Performance probe document is no longer current');
+    return currentDocument();
+  }
+  const send=(stage,data={})=>{
+    const sequence=observer.record('marker',{name:'reload-probe-'+stage,window_id:expected.id,mode:expected.mode,
+      ...(stage==='causal-input'?data.input:{})});
+    if(stage==='result'||stage==='failure')data.journal=observer.snapshot();
+    const delivery=window.__vp3PerformanceReloadProbeReport({stage,sequence,window_id:expected.id,mode:expected.mode,
+      document_id:expected.document_id,...data});
+    // This catch belongs only to the test's transport. Its durable failure is
+    // fatal at the original final error gate; application promises are untouched.
+    void Promise.resolve(delivery).catch(error=>observer.record('marker',{name:'reload-probe-transport-failed',
+      window_id:expected.id,message:String(error?.message||error).slice(0,2048)}));
+    return sequence;
+  };
+  const dispose=()=>{
+    clearTimeout(deadlineTimer);window.removeEventListener('beforeunload',beforeUnload);
+    window.removeEventListener('keydown',causalInput,true);
+  };
+  const fail=error=>{
+    if(finished)return;
+    finished=true;dispose();
+    send('failure',{error:{name:String(error?.name||'Error'),message:String(error?.message||error)}});
+  };
+  function waitFor(predicate){
+    const deadline=Date.now()+30000;
+    return new Promise((resolve,reject)=>{
+      const poll=()=>{try{
+        current();const value=predicate();
+        if(value){resolve(value);return;}
+        if(Date.now()>=deadline)throw new Error('The retained Performance probe condition timed out');
+        setTimeout(poll,100);
+      }catch(error){reject(error);}};
+      poll();
+    });
+  }
+  async function run(){
+    // The driver's native F8 input is sent only after it owns the exact
+    // document request. It does not depend on a fetch surviving reload or on
+    // an evaluate-based binding return reaching this outgoing document.
+    current();const before=lifecycle.reads;
+    const pending={api:Boolean(window.navigation),navigations:lifecycle.navigations,navigationType:lifecycle.navigationType||null,
+      trusted:lifecycle.trusted===true,sameDocument:lifecycle.sameDocument??null,hasSignal:lifecycle.hasSignal===true,hidden:document.hidden};
+    // Match native interval invocation; do not handle or await its promise.
+    const cycleAfter=observer.record('marker',{name:'reload-probe-cycle-start',window_id:expected.id});
+    void lifecycle.tick();pending.reads=lifecycle.reads-before;
+    send('held',{pending});
+    const fulfilled_cycle=await waitFor(()=>completedCycle(cycleAfter));
+    send('cycle',{fulfilled_cycle});
+    send('before-stop');
+    // Publish the one-way cutoff before the task that calls Stop. No binding
+    // return/acknowledgment is required to let the surviving document run.
+    await new Promise(resolve=>setTimeout(resolve,0));
+    current();window.stop();current();
+    const stop_sequence=observer.record('marker',{name:'stop-complete',window_id:expected.id});
+    send('stopped',{stop_sequence});
+    void lifecycle.tick();
+    await waitFor(()=>{
+      const rows=observer.snapshot().records;
+      return rows.some(start=>start.kind==='fetch-start'&&start.sequence>stop_sequence&&start.document_id===observer.documentId
+        &&start.method==='GET'&&start.action==='attention'&&rows.some(end=>end.kind==='fetch-resolved'&&end.id===start.id&&end.document_id===start.document_id&&end.status===200));
+    });
+    current();
+    const close_sequence=observer.record('marker',{name:'reload-window-close',window_id:expected.id});
+    completed=true;
+    send('result',{pending,fulfilled_cycle,input:inputWitness,stop_sequence,same_document:observer.documentId===expected.document_id&&!document.hidden,
+      close_sequence});
+    finished=true;dispose();
+  }
+  function beforeUnload(event){
+    if(started||finished)return;
+    started=true;
+    try{
+      current();
+      if(event.isTrusted!==true)throw new Error('The Performance probe requires a native beforeunload event');
+      send('beforeunload',{trusted:true});
+    }catch(error){fail(error);}
+  }
+  function causalInput(event){
+    if(event.key!=='F8'&&event.code!=='F8')return;
+    try{
+      current();
+      if(!started||inputWitness||event.isTrusted!==true||event.key!=='F8'||event.code!=='F8'
+        ||event.repeat||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)
+        throw new Error('The Performance probe requires one trusted unmodified F8 after native beforeunload');
+      window.removeEventListener('keydown',causalInput,true);
+      const input={key:event.key,code:event.code,trusted:event.isTrusted,repeat:false,modifiers:false};
+      const native_sequence=send('causal-input',{input});
+      inputWitness={...input,native_sequence};
+      setTimeout(()=>{void run().catch(fail);},0);
+    }catch(error){fail(error);}
+  }
+  current();
+  if(typeof window.__vp3PerformanceReloadProbeReport!=='function')throw new Error('The Performance probe bridge is unavailable');
+  window.addEventListener('beforeunload',beforeUnload,{once:true});
+  // F8 has no application handler in this isolated Chat page. Observe the
+  // native event without preventing its default or stopping propagation.
+  window.addEventListener('keydown',causalInput,true);
+  deadlineTimer=setTimeout(()=>fail(new Error('The in-document Performance reload probe timed out')),30000);
+  const probe={
+    verifySurvived(documentId){
+      if(!completed||documentId!==expected.document_id||window.__vp3PerformanceReloadProbe!==probe)
+        throw new Error('The completed Performance probe is unavailable');
+      currentDocument();
+      return {document_id:observer.documentId,same_document:true};
+    },
+    cancel(){finished=true;dispose();return {window_id:expected.id};}
+  };
+  window.__vp3PerformanceReloadProbe=probe;
+  return {document_id:expected.document_id,armed:true};
+}
+function writeFailureDiagnostic(error){
+  try{
+    writeFileSync(join(artifacts,'failure.json'),JSON.stringify({browser:browserName,checks,screenshots,error:diagnosticError(error),
+      page_error_count:rawDriverErrors.length,page_errors:rawDriverErrors,native_journals:nativeJournals,reload_windows:reloadWindows,runtime_error_gate:runtimeErrorGate,diagnostics:diagnosticSnapshot()},null,2)+'\n');
+  }catch(diagnosticFailure){console.error('Unable to save browser failure diagnostics: '+diagnosticText(diagnosticFailure?.message));}
+}
+async function observePage(page,label,application=true){
+  const observed={label,activeWindow:null,childAttached:false};observedPages.set(page,observed);
+  if(application)applicationPages.push(label);
+  page.on('frameattached',frame=>{if(frame!==page.mainFrame()){observed.childAttached=true;recordDiagnostic(label,'unexpected-child-frame');}});
+  const requestId=request=>{
+    if(!diagnosticRequests.has(request))diagnosticRequests.set(request,++diagnosticRequestSequence);
+    return diagnosticRequests.get(request);
+  };
+  page.on('pageerror',error=>{
+    const raw={label,window_id:observed.activeWindow?.id||null,reload_request_observed:observed.activeWindow?.request_observed===true,url:diagnosticUrl(page.url()),error:diagnosticError(error)};
+    rawDriverErrors.push(raw);recordDiagnostic(label,'pageerror',raw);
+  });
+  page.on('console',message=>{
+    if(['error','warning'].includes(message.type()))recordDiagnostic(label,'console',{level:message.type(),url:diagnosticUrl(page.url()),text:diagnosticText(message.text())});
+  });
+  page.on('request',request=>{
+    if(observed.activeWindow&&request.isNavigationRequest()&&request.frame()===page.mainFrame()&&request.method()==='GET'&&diagnosticUrl(request.url())===observed.activeWindow.reload_url){
+      observed.activeWindow.request_observed=true;observed.activeWindow.request_url=diagnosticUrl(request.url());
+    }
+    recordDiagnostic(label,'request',{request_id:requestId(request),url:diagnosticUrl(request.url()),method:request.method(),resource_type:request.resourceType(),navigation:request.isNavigationRequest()});
+  });
+  page.on('response',response=>recordDiagnostic(label,'response',{request_id:requestId(response.request()),url:diagnosticUrl(response.url()),status:response.status()}));
+  page.on('requestfinished',request=>recordDiagnostic(label,'requestfinished',{request_id:requestId(request),url:diagnosticUrl(request.url())}));
+  page.on('requestfailed',request=>recordDiagnostic(label,'requestfailed',{request_id:requestId(request),url:diagnosticUrl(request.url()),error:diagnosticText(request.failure()?.errorText)}));
+  page.on('framenavigated',frame=>{if(frame===page.mainFrame()){
+    if(observed.activeWindow){observed.activeWindow.committed=true;observed.activeWindow=null;}
+    recordDiagnostic(label,'navigation',{url:diagnosticUrl(frame.url())});
+  }});
+  page.on('close',()=>recordDiagnostic(label,'close'));
+  page.on('crash',()=>recordDiagnostic(label,'crash'));
+  await page.exposeBinding('__vp3PerformanceDiagnostic',(_source,event)=>{
+    recordDiagnostic(label,'document',{event:diagnosticText(event?.event,40),url:diagnosticUrl(event?.url),
+      browser_time_ms:Number(event?.time)||0,document_origin_ms:Number(event?.origin)||0,
+      hidden:event?.hidden===true,ready_state:diagnosticText(event?.readyState,40),persisted:event?.persisted===true});
+  });
+  await page.addInitScript(()=>{
+    const observe=event=>{
+      // A closing document can discard the diagnostic binding. Observing it
+      // must not create a rejection or interfere with the actual page event.
+      try{
+        const report=window.__vp3PerformanceDiagnostic;
+        if(typeof report!=='function')return;
+        void Promise.resolve(report({event:event.type,url:location.href,time:Date.now(),origin:performance.timeOrigin,
+          hidden:document.hidden,readyState:document.readyState,persisted:event.persisted===true})).catch(()=>{});
+      }catch{}
+    };
+    window.addEventListener('pagehide',observe,{capture:true});
+    window.addEventListener('pageshow',observe,{capture:true});
+    document.addEventListener('visibilitychange',observe,{capture:true});
+    document.addEventListener('DOMContentLoaded',observe,{once:true});
+  });
+  await page.addInitScript(installPerformanceNativeObserver,{key:'__vp3_performance_native_v1:'+label,label});
+}
+async function flushNative(page){
+  const observed=observedPages.get(page);
+  nativeJournals[observed.label]=await page.evaluate(()=>window.__vp3PerformanceNative?.snapshot()||null);
+  if(nativeJournals[observed.label])nativeJournals[observed.label].frame_free=!observed.childAttached&&page.frames().length===1;
+  return nativeJournals[observed.label];
+}
+async function openReloadWindow(page,mode){
+  const observed=observedPages.get(page),id='reload-'+(reloadWindows.length+1);
+  const captured=await page.evaluate(({id,mode})=>{
+    const observer=window.__vp3PerformanceNative;
+    return {document_id:observer.documentId,reload_url:location.href,open_sequence:observer.record('marker',{name:'reload-window-open',window_id:id,mode,reload_url:location.href})};
+  },{id,mode});
+  const window={id,label:observed.label,mode,...captured,close_sequence:null,request_observed:false};
+  reloadWindows.push(window);observed.activeWindow=window;return window;
+}
+async function closeReloadWindow(page,window){
+  window.close_sequence=await page.evaluate(id=>window.__vp3PerformanceNative.record('marker',{name:'reload-window-close',window_id:id}),window.id);
+  await flushNative(page);observedPages.get(page).activeWindow=null;
+}
 const equal=(a,b,label)=>{assert.deepEqual(a,b,label);checks++;evidence.push(label);};
 const ok=(a,label)=>{assert.ok(a,label);checks++;evidence.push(label);};
 const launch={headless:true};
@@ -35,7 +295,24 @@ try{
   await f.plan(query,plan);
   browser=await playwright[browserName].launch(launch);
   const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'America/Phoenix'}),page=await context.newPage();
-  page.on('pageerror',e=>errors.push(e.message));
+  await observePage(page,'original-chat');
+  // Positive controls run in a separate same-origin document. They remain in
+  // the evidence; application errors are never cleared to make controls pass.
+  const controls=await context.newPage();await observePage(controls,nativeControls.label,false);
+  await controls.goto(f.base+'/health');
+  await controls.evaluate(message=>{setTimeout(()=>{throw new Error(message);},0);},nativeControls.message);
+  await controls.waitForFunction(()=>window.__vp3PerformanceNative.snapshot().records.some(record=>record.kind==='native-error'));
+  await controls.evaluate(message=>{void Promise.reject(new Error(message));},nativeControls.message);
+  await controls.waitForFunction(()=>window.__vp3PerformanceNative.snapshot().records.some(record=>record.kind==='native-unhandled-rejection'));
+  const failedControlRead=f.base+'/api/_fixture-notifications.php?native-control=1';
+  await controls.route(failedControlRead,route=>route.abort('failed'));
+  await controls.evaluate(url=>{void fetch(url);},failedControlRead);
+  await controls.waitForFunction(()=>window.__vp3PerformanceNative.snapshot().records.filter(record=>record.kind==='native-unhandled-rejection').length===2);
+  const controlRecords=(await flushNative(controls)).records;
+  ok(controlRecords.some(record=>record.kind==='native-error'&&record.message.includes(nativeControls.message)),'Native ErrorEvent observer detects a real thrown error even when its text resembles a network diagnostic');
+  ok(controlRecords.some(record=>record.kind==='native-unhandled-rejection'&&record.message===nativeControls.message),'Native rejection observer detects a real uncaught rejection with network-looking text');
+  ok(controlRecords.some(record=>record.kind==='fetch-rejected')&&controlRecords.filter(record=>record.kind==='native-unhandled-rejection').length===2,'Fetch observation preserves an unhandled native rejection through its returned chain');
+  await controls.close();
   const requests=[],turns=[];
   page.on('request',r=>{if(new URL(r.url()).pathname===performanceRoute&&r.method()==='POST')requests.push(r.postDataJSON());});
   page.on('response',async r=>{if(r.url().includes('/api/chat-v236.php')&&r.request().postDataJSON()?.action==='send'){try{turns.push(await r.json());}catch{}}});
@@ -65,9 +342,43 @@ try{
     const button=document.createElement('button');button.id='chatNotificationButton';button.type='button';button.className='chat-icon-button';button.textContent='○';button.setAttribute('aria-label','Activity Center');menu.append(button);
     const actions=document.createElement('div');actions.className='chat-topbar-actions';
     const profile=document.createElement('div');profile.id='chatProfileMenu';actions.append(menu,profile);document.querySelector('.chat-topbar').append(actions);
+    // Retain the actual scheduled callback and count attempted reads; every
+    // timer and fetch still delegates to its native implementation unchanged.
+    const nativeInterval=window.setInterval,nativeFetch=window.fetch;
+    const lifecycle=window.__vp3AttentionLifecycle={tick:null,reads:0,navigations:0,aborted:false};
+    window.setInterval=function(callback,delay,...args){
+      if(delay!==5000)return nativeInterval.call(this,callback,delay,...args);
+      const observed=()=>{
+        const tickId=window.__vp3PerformanceNative.record('attention-tick-start');
+        return Promise.resolve(callback(...args)).then(value=>{
+          window.__vp3PerformanceNative.record('attention-tick-finished',{tick_id:tickId});return value;
+        },error=>{window.__vp3PerformanceNative.record('attention-tick-rejected',{tick_id:tickId});throw error;});
+      };
+      lifecycle.tick=observed;return nativeInterval.call(this,observed,delay);
+    };
+    window.fetch=function(input,...args){
+      const url=new URL(input instanceof Request?input.url:input,location.href);
+      if(url.pathname==='/api/_fixture-notifications.php'&&url.searchParams.get('action')==='attention')lifecycle.reads++;
+      return nativeFetch.call(this,input,...args);
+    };
+    const navigate=event=>{
+      if(event.destination?.sameDocument!==false)return;
+      lifecycle.navigations++;lifecycle.aborted=false;
+      lifecycle.navigationType=event.navigationType;
+      lifecycle.trusted=event.isTrusted;
+      lifecycle.sameDocument=event.destination.sameDocument;
+      lifecycle.hasSignal=typeof event.signal?.addEventListener==='function';
+      event.signal?.addEventListener('abort',()=>{lifecycle.aborted=true;},{once:true});
+    };
+    window.navigation?.addEventListener('navigate',navigate);
+    lifecycle.restoreInterval=()=>{window.setInterval=nativeInterval;};
+    lifecycle.restore=()=>{window.fetch=nativeFetch;window.navigation?.removeEventListener('navigate',navigate);};
   });
   for(const file of ['agent-top-of-mind-v1.css','chat-notifications-drawer-v240.css'])await page.addStyleTag({url:f.base+'/'+file});
-  for(const file of ['chat-notifications-drawer-v240.js','agent-top-of-mind-v1.js'])await page.addScriptTag({url:f.base+'/'+file});
+  await page.addScriptTag({url:f.base+'/chat-notifications-drawer-v240.js'});
+  await page.waitForFunction(()=>typeof window.__vp3AttentionLifecycle?.tick==='function');
+  await page.evaluate(()=>window.__vp3AttentionLifecycle.restoreInterval());
+  await page.addScriptTag({url:f.base+'/agent-top-of-mind-v1.js'});
 
   for(const [width,height,label] of [[1440,1000,'desktop'],[390,844,'phone390'],[320,700,'phone320']]){
     await page.setViewportSize({width,height});await card.evaluate(n=>n.scrollIntoView({block:'start'}));await geometry(page,card,label);
@@ -117,12 +428,191 @@ try{
   equal(refreshRequests[0],refreshRequests[1],'Recovery resends exact original UUID, current scope and selectors');
   equal(await count('music_performance_snapshots_v1'),snapshots+1,'Recovery does not duplicate the committed snapshot');
   await page.unroute('**'+performanceRoute);
+
+  // Both reload paths leave the existing document active until pagehide. A
+  // provisional reload may reject its fetches, which the real polling code
+  // must handle, and Stop must leave polling usable without an abort event.
+  // After proving native Stop and recovery, teardown aborts the fixture-owned
+  // withheld request instead of continuing it into a replacement document.
+  // The original history page.reload remains below.
+  async function heldReloadProbe(mode){
+    const heldDocument=url=>url.origin===f.base&&url.pathname==='/chat.php';
+    let releaseDocument,documentHandled=null,heldNavigationError=null,reloadWindow=null,navigation=null,bridge=null;
+    let enterDocument,documentRequest=null,inputTask=null,inputError=null,inputDispatched=false,inputWitness=null;
+    let probeSucceeded=false;
+    let completeProbe,bridgeError=null,bridgeSequence=0,bridgePhase=0;
+    const probeCompletion=new Promise(resolve=>{completeProbe=resolve;});
+    const phases=['beforeunload','causal-input','held','cycle','before-stop','stopped','result'];
+    const stage=name=>recordDiagnostic('original-chat','navigation-stage',{mode,window_id:reloadWindow?.id||null,stage:name});
+    const bounded=(name,operation,timeout=30000)=>{stage(name);return boundedDiagnostic(mode+': '+name,operation,timeout);};
+    const documentReleased=new Promise(resolve=>{releaseDocument=resolve;});
+    const documentEntered=new Promise(resolve=>{enterDocument=resolve;});
+    const ownedRequestId=request=>{
+      if(!diagnosticRequests.has(request))diagnosticRequests.set(request,++diagnosticRequestSequence);
+      return diagnosticRequests.get(request);
+    };
+    const holdDocument=route=>{
+      if(documentHandled){
+        const error=new Error('The Performance probe intercepted more than one document request');
+        bridgeError??=error;completeProbe({error});
+        documentHandled=Promise.all([documentHandled,route.abort('aborted').then(()=>error,abortError=>abortError)])
+          .then(results=>results.find(Boolean)||error);
+        return documentHandled.then(()=>{});
+      }
+      documentRequest=route.request();
+      documentHandled=(async()=>{
+        assert.equal(documentRequest.isNavigationRequest(),true);assert.equal(documentRequest.frame(),page.mainFrame());
+        assert.equal(documentRequest.method(),'GET');assert.equal(documentRequest.url(),reloadWindow.reload_url);
+        await documentReleased;
+        recordDiagnostic('original-chat','fixture-document-teardown',{mode,window_id:reloadWindow?.id||null,
+          operation:'abort',native_stop_and_recovery_proved:probeSucceeded});
+        await route.abort('aborted');
+      })().then(()=>null,error=>error);
+      recordDiagnostic('original-chat','owned-document-intercepted',{mode,window_id:reloadWindow?.id||null,request_id:ownedRequestId(documentRequest)});
+      enterDocument({request:documentRequest});
+      return documentHandled.then(()=>{});
+    };
+    try{
+      await bounded('install-document-route',()=>page.route(heldDocument,holdDocument));
+      reloadWindow=await bounded('open-reload-window',()=>openReloadWindow(page,mode));
+      // Verify this original page's scope before arming. The native observer
+      // independently matches each read against its current page binding;
+      // never copy the credential into a journal or diagnostic assertion.
+      const pageScope=await bounded('capture-current-page-binding',()=>page.evaluate(documentId=>{
+        const observer=window.__vp3PerformanceNative,cfg=window.STONEFELLOW_CHAT||{};
+        if(document.hidden||observer?.documentId!==documentId)throw new Error('The original Performance page is no longer current');
+        return {document_id:observer.documentId,user_id:cfg.userId,agent_id:cfg.agentId,binding:cfg.workingAttentionBinding};
+      },reloadWindow.document_id));
+      assert.equal(pageScope.document_id,reloadWindow.document_id);assert.equal(pageScope.user_id,1);assert.equal(pageScope.agent_id,7);
+      assert.equal(typeof pageScope.binding==='string'&&/^[a-f0-9]{64}$/.test(pageScope.binding),true,'The original page has a current binding');
+      bridge=await bounded('install-probe-bridge',()=>page.exposeBinding('__vp3PerformanceReloadProbeReport',(source,message)=>{
+        try{
+          assert.equal(source.page,page);assert.equal(source.frame,page.mainFrame());
+          assert.equal(message?.window_id,reloadWindow.id);assert.equal(message.document_id,reloadWindow.document_id);assert.equal(message.mode,mode);
+          assert.ok(Number.isSafeInteger(message.sequence)&&message.sequence>bridgeSequence);
+          bridgeSequence=message.sequence;
+          assert.equal(observedPages.get(page).childAttached,false);assert.equal(page.frames().length,1);
+          if(message.stage==='failure')throw new Error(message.error?.message||'The in-document Performance probe failed');
+          assert.equal(message.stage,phases[bridgePhase++],'The one-way probe phases arrive in native order');
+          if(message.stage==='beforeunload')assert.equal(message.trusted,true);
+          else{
+            assert.equal(reloadWindow.request_observed,true,'The exact main-frame reload request precedes the held probe report');
+            assert.equal(reloadWindow.request_url,reloadWindow.reload_url);assert.notEqual(reloadWindow.committed,true);
+            assert.ok(documentHandled&&documentRequest&&inputDispatched,'The native input follows exact owned document interception');
+          }
+          stage('in-document-'+message.stage);
+          if(message.stage==='causal-input'){
+            assert.deepEqual(message.input,{key:'F8',code:'F8',trusted:true,repeat:false,modifiers:false});
+            inputWitness={...message.input,native_sequence:message.sequence};
+            recordDiagnostic('original-chat','causal-input-observed',{mode,window_id:reloadWindow.id,
+              document_id:reloadWindow.document_id,document_request_id:ownedRequestId(documentRequest),...inputWitness});
+          }
+          if(message.stage==='held')recordDiagnostic('original-chat','navigation-held',{mode,window_id:reloadWindow.id,pending:message.pending});
+          // The binding callback handles this report before its return value
+          // is delivered by Playwright. The page never awaits that delivery.
+          if(message.stage==='before-stop')observedPages.get(page).activeWindow=null;
+          if(message.stage==='stopped')reloadWindow.stop_sequence=message.stop_sequence;
+          if(message.stage==='result'){
+            assert.deepEqual(message.input,inputWitness);
+            assert.equal(message.stop_sequence,reloadWindow.stop_sequence);
+            reloadWindow.close_sequence=message.close_sequence;
+            message.journal.frame_free=!observedPages.get(page).childAttached&&page.frames().length===1;
+            nativeJournals[reloadWindow.label]=message.journal;completeProbe({result:message});
+          }
+        }catch(error){
+          bridgeError??=error;recordDiagnostic('original-chat','navigation-bridge-failed',{mode,error:diagnosticError(error)});
+          completeProbe({error});
+        }
+      }));
+      // The predicate is serialized unchanged. Arm while the current document
+      // is available; no driver evaluation is made during the held navigation.
+      const armProbe=new Function('expected',`return (${armPerformanceReloadProbe})(expected,${completedPerformanceAttentionCycle});`);
+      const armed=await bounded('arm-outgoing-document',()=>page.evaluate(armProbe,reloadWindow));
+      assert.equal(armed.armed,true);assert.equal(armed.document_id,reloadWindow.document_id);
+      if(mode==='protocol-control')controlWindowId=reloadWindow.id;
+      const requestedDocument=page.waitForRequest(request=>request.isNavigationRequest()&&request.frame()===page.mainFrame()&&heldDocument(new URL(request.url())),{timeout:30000});
+      stage('start-navigation');
+      navigation=(mode==='protocol-control'?page.reload():page.evaluate(()=>location.reload()))
+        .then(()=>({completed:true}),error=>({completed:false,message:diagnosticText(error.message)}));
+      const requested=await bounded('await-document-request',()=>requestedDocument);
+      const intercepted=await bounded('await-owned-document-interceptor',()=>documentEntered);
+      assert.equal(intercepted.request,requested);assert.equal(documentRequest,requested);
+      assert.equal(requested.method(),'GET');assert.equal(requested.url(),reloadWindow.reload_url);
+      assert.equal(reloadWindow.request_observed,true);assert.equal(reloadWindow.request_url,reloadWindow.reload_url);
+      if(bridgeError)throw bridgeError;
+      inputDispatched=true;
+      recordDiagnostic('original-chat','causal-input-dispatch',{mode,window_id:reloadWindow.id,document_id:reloadWindow.document_id,
+        document_request_id:ownedRequestId(requested),request_observed:true,document_intercepted:true,key:'F8'});
+      // The public keyboard API sends native input directly. Do not wait for
+      // its transport acknowledgment before the page can prove Stop/recovery.
+      inputTask=page.keyboard.press('F8').then(()=>({completed:true}),error=>{
+        inputError=error;completeProbe({error});
+        recordDiagnostic('original-chat','navigation-input-failed',{mode,error:diagnosticError(error)});
+        return {error};
+      });
+      const completion=await bounded('await-in-document-probe',()=>probeCompletion);
+      if(completion.error)throw completion.error;
+      const {pending:held,fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence}=completion.result;
+      if(mode==='script-control')ok(held.api&&held.navigations===1&&held.navigationType==='reload'&&held.trusted
+        &&held.sameDocument===false&&held.hasSignal&&!held.hidden&&fulfilledCycle.read_ids.length>0,
+        'A native script reload keeps real attention reads active until actual pagehide');
+      else ok(held.api&&held.navigations===0&&!held.hidden&&fulfilledCycle.read_ids.length>0,
+        'A held protocol reload records a fulfilled real attention cycle without assuming a Navigation API event');
+      equal(completion.result.same_document,true,
+        'Stopping '+mode+' proves a new real attention GET200 in the surviving document');
+      probeSucceeded=true;
+      recordDiagnostic('original-chat','navigation-regression',{mode,window_id:reloadWindow.id,pending:held,input:inputWitness,
+        fulfilled_cycle:fulfilledCycle,stop_sequence:stopSequence,canceled:true});
+    }catch(error){heldNavigationError=error;recordDiagnostic('original-chat','navigation-probe-failed',{mode,error:diagnosticError(error)});}
+    finally{
+      stage('release-document');
+      releaseDocument();
+      // Join the actual owned handler before unroute, even after early failure.
+      // One finite deadline covers the route, navigation and keyboard task;
+      // cleanup cannot replace the primary assertion or strand a held key.
+      const cleanupErrors=[],deadline=Date.now()+30000;
+      const cleanup=(name,operation)=>bounded(name,operation,Math.max(1,deadline-Date.now()));
+      let documentJoined=!navigation,probeDisposed=false;
+      if(!navigation)try{
+        await cleanup('dispose-unstarted-probe',()=>page.evaluate(()=>window.__vp3PerformanceReloadProbe?.cancel()));
+        probeDisposed=true;
+      }catch(error){cleanupErrors.push(error);}
+      if(navigation)try{
+        await cleanup('join-document-entry',()=>documentEntered);
+        const error=await cleanup('join-document-handler',()=>documentHandled);if(error)cleanupErrors.push(error);else documentJoined=true;
+      }catch(error){cleanupErrors.push(error);}
+      if(documentJoined)try{await cleanup('remove-document-route',()=>page.unroute(heldDocument,holdDocument));}catch(error){cleanupErrors.push(error);}
+      if(navigation)try{const outcome=await cleanup('join-navigation-task',()=>navigation);recordDiagnostic('original-chat','navigation-task',{mode,...outcome});}catch(error){cleanupErrors.push(error);}
+      if(inputTask)try{
+        const outcome=await cleanup('join-native-input',()=>inputTask);if(outcome.error)throw outcome.error;
+        assert.equal(outcome.completed,true);
+        recordDiagnostic('original-chat','causal-input-joined',{mode,window_id:reloadWindow.id,completed:true});
+      }catch(error){cleanupErrors.push(error);}
+      if(probeSucceeded&&!heldNavigationError&&!bridgeError&&!inputError&&!cleanupErrors.length)try{
+        const survived=await cleanup('verify-surviving-document',()=>page.evaluate(documentId=>
+          window.__vp3PerformanceReloadProbe?.verifySurvived(documentId),reloadWindow.document_id));
+        assert.equal(survived?.document_id,reloadWindow.document_id);assert.equal(survived.same_document,true);
+        recordDiagnostic('original-chat','navigation-cleanup-survived',{mode,window_id:reloadWindow.id,...survived});
+      }catch(error){cleanupErrors.push(error);}
+      if(!probeDisposed&&documentJoined)try{await cleanup('dispose-in-document-probe',()=>page.evaluate(()=>window.__vp3PerformanceReloadProbe?.cancel()));}catch(error){cleanupErrors.push(error);}
+      if(bridge)try{await cleanup('dispose-probe-bridge',()=>bridge.dispose());}catch(error){cleanupErrors.push(error);}
+      observedPages.get(page).activeWindow=null;
+      for(const error of cleanupErrors)recordDiagnostic('original-chat','navigation-cleanup',{error:diagnosticError(error)});
+      heldNavigationError??=bridgeError||inputError||cleanupErrors[0]||null;
+    }
+    if(heldNavigationError)throw heldNavigationError;
+  }
+  await heldReloadProbe('protocol-control');
+  await heldReloadProbe('script-control');
+  await page.evaluate(()=>window.__vp3AttentionLifecycle.restore());
   const reviewsBeforeHistory=requests.filter(x=>x.action==='review').length;
+  const historyReloadWindow=await openReloadWindow(page,'original-history');
   await page.reload();await ready(page);await cardReady(page);
+  await closeReloadWindow(page,historyReloadWindow);
   equal(await page.locator('.vp3-performance-metrics strong').allTextContents(),['3','45 s','50%','3'],'History restores the exact original Chat snapshot, not a later transient refresh');
   equal(requests.filter(x=>x.action==='review').length,reviewsBeforeHistory,'History restore does not mint or acknowledge a display proof');
 
-  const other=await context.newPage();other.on('pageerror',e=>errors.push(e.message));
+  const other=await context.newPage();await observePage(other,'rediscovered-chat');
   await other.goto(f.base+'/chat.php?conversation_id=15');await ready(other);
   const projected=(await f.performance('read',{conversation_id:15,reference:report.reference,result_hash:report.result_hash})).data.performance;
   const previousReviewed=(await f.latest(15)).reference;
@@ -137,12 +627,12 @@ try{
   await geometry(other,other.locator('.vp3-music-performance'),'Unavailable rediscovered report');
   await other.locator('.vp3-music-performance').evaluate(n=>n.scrollIntoView({block:'start'}));
   equal(await f.latest(15),null,'Revocation also clears Last report on the server');
-  await capture(other,'revoked-desktop.png');await other.close();
+  await capture(other,'revoked-desktop.png');await flushNative(other);await other.close();
   await f.rows('UPDATE artist_workspaces_v181 SET artist_user_id=1 WHERE id=330');
   await f.rows('UPDATE music_listening_sessions_v1 SET accepted_played_ms=20000 WHERE session_id=3301');
 
   const firstContext=await browser.newContext({viewport:{width:390,height:844}}),first=await firstContext.newPage();
-  first.on('pageerror',e=>errors.push(e.message));
+  await observePage(first,'first-chat-recovery');
   await first.goto(f.base+'/chat.php?first_chat=1');await ready(first);
   equal(await first.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0,'First-ever Chat starts with literal zero');
   const firstCounts={chats:await count('chat_conversations'),messages:await count('chat_messages'),models:await count('fixture_model_calls')};
@@ -159,11 +649,11 @@ try{
   equal(sends.length,2,'Reload retries the original turn once');equal(sends[0].music_performance_request_id,sends[1].music_performance_request_id,'Reload preserves the performance request UUID');
   equal(sends.map(x=>x.conversation_id),[0,0],'Both transports retain original Chat zero');
   equal(await count('chat_conversations'),firstCounts.chats+1);equal(await count('chat_messages'),firstCounts.messages+2);equal(await count('fixture_model_calls'),firstCounts.models+1);
-  await capture(first,'chat-zero-recovered-phone390.png');await firstContext.close();
+  await capture(first,'chat-zero-recovered-phone390.png');await flushNative(first);await firstContext.close();
 
   // Open the exact action emitted by a report against the actual native page.
   const nativeContext=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'UTC',extraHTTPHeaders:{'X-User':'11'}});
-  const destination=await nativeContext.newPage();destination.on('pageerror',e=>errors.push(e.message));const nativeRequests=[];
+  const destination=await nativeContext.newPage();await observePage(destination,'native-destination');const nativeRequests=[];
   destination.on('request',r=>{if(/\/api\/music-(analytics|listening-totals)-v1\.php$/.test(r.url())&&r.method()==='POST')nativeRequests.push({url:r.url(),body:r.postDataJSON()});});
   const dated=native.report('dated',{workspace_id:1,period:'7d',timezone:'America/Phoenix',channel:'provider',traffic:'audience',site_id:native.seed.production.site_id,recording_id:native.seed.recordings[10]});
   equal((await destination.goto(native.base+dated.performance.actions[0].url)).status(),200,'Exact dated action opens actual Music Workspace');
@@ -194,10 +684,32 @@ try{
   nativeRequests.length=0;
   const malformed=await destination.goto(native.base+'/music-workspace.php?workspace=1&music_report=totals&scope=platform');
   equal(malformed.status(),422,'Malformed report destination fails before fallback workspace selection');equal(nativeRequests.length,0,'Rejected destination makes no broad report request');
-  await nativeContext.close();
-  equal(errors,[],'Actual browser runtimes complete without page errors');
+  await flushNative(destination);await nativeContext.close();await flushNative(page);
+  runtimeErrorGate=classifyPerformanceBrowserErrors({browser:browserName,journals:nativeJournals,applications:applicationPages,
+    driverErrors:rawDriverErrors,windows:reloadWindows,controls:nativeControls,controlWindowId});
+  errors.push(...runtimeErrorGate.errors);
+  for(const [label,journal] of Object.entries(nativeJournals))for(const record of journal.records||[])
+    if(record.name==='reload-probe-transport-failed')errors.push({kind:'reload-probe-transport-failed',label,...record});
+  equal(errors,[],'Actual browser runtimes complete without native JavaScript errors or unexplained driver diagnostics');
   ok(!/Fatal error|PHP Warning|Parse error/.test(f.logs+'\n'+native.logs),'Actual controllers and destination page emit no PHP failures');
-  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:browserName,checks,skips:0,screenshots,evidence},null,2)+'\n');
+  writeFileSync(join(artifacts,'evidence.json'),JSON.stringify({browser:browserName,checks,skips:0,screenshots,evidence,runtime_error_gate:runtimeErrorGate,diagnostics:diagnosticSnapshot()},null,2)+'\n');
   console.log('MUSIC_PERFORMANCE_BROWSER_V1=PASS '+browserName+' ('+checks+' checks; '+screenshots.length+' screenshots; zero skips)');
-}catch(error){console.error(f.logs.slice(-2000)+'\n'+native.logs.slice(-2000));throw error;}
-finally{await browser?.close();f.close();native.close();}
+}catch(error){
+  browserFailure=error;
+  const deadline=Date.now()+30000;
+  for(const [page,observed] of observedPages){if(page.isClosed())continue;try{
+    recordDiagnostic(observed.label,'failure-journal-capture');
+    await boundedDiagnostic('failure journal: '+observed.label,()=>flushNative(page),Math.max(1,deadline-Date.now()));
+  }catch(captureError){recordDiagnostic(observed.label,'native-journal-read-failed',{error:diagnosticError(captureError)});}}
+  writeFailureDiagnostic(error);
+  console.error(f.logs.slice(-2000)+'\n'+native.logs.slice(-2000));throw error;
+}
+finally{
+  const primaryFailure=browserFailure;
+  try{await boundedDiagnostic('browser close',()=>browser?.close());}
+  catch(error){
+    recordDiagnostic('runner','browser-close-failed',{error:diagnosticError(error)});
+    writeFailureDiagnostic(primaryFailure||error);
+    if(!primaryFailure)throw error;
+  }finally{f.close();native.close();}
+}

@@ -15,7 +15,56 @@ function readMedia($cap,$extra=[]){$p=['operation'=>'media_read','ids'=>[$cap]]+
 $before=$pdo->query('SELECT GROUP_CONCAT(body_json) FROM tv_watching_records_v1')->fetchColumn();$r=readMedia('tv.history.read');check(str_contains($r['answer'],'Fixture Cheers')&&!str_contains($r['answer'],'SECRET')&&str_contains($r['answer'],'personal viewing unconfirmed')&&$r['tool_receipt']['count']===1,'camera-off TV recall uses actual owner records without claiming personal viewing');
 check($before===$pdo->query('SELECT GROUP_CONCAT(body_json) FROM tv_watching_records_v1')->fetchColumn()&&!tv_settings_v1($pdo,1)['enabled']&&count($media_calls)===0,'TV reads leave capture/settings/history unchanged and call no remote service');
 $r=readMedia('tv.history.read',['query'=>'notfound']);check($r['tool_receipt']['status']==='no_matches','successful TV no-match read has an empty receipt');
-$r=readMedia('tv.history.read',['period'=>'yesterday']);check($r['tool_receipt']['status']==='no_matches'&&str_contains($r['answer'],'America/Phoenix'),'TV date filtering uses the saved account timezone');
+// A recent observation can overlap yesterday during the first local minute.
+// Keep the actual Chat read, but give its no-match assertion a known old record.
+$tvSnapshot=static fn(PDO $db):array=>[
+    $db->query('SELECT * FROM tv_watching_records_v1 ORDER BY owner_user_id,record_key')->fetchAll(PDO::FETCH_ASSOC),
+    $db->query('SELECT * FROM tv_watching_state_v1 ORDER BY owner_user_id')->fetchAll(PDO::FETCH_ASSOC),
+];
+$pdo->beginTransaction();
+try{
+    $historical=tv_row_v1($pdo,1,'session:fixture')['data'];
+    tv_put_v1($pdo,1,'session:date-control','session',[...$historical,'title'=>'Fixture historical date control',
+        'first_seen'=>'2000-01-01T12:00:00Z','last_seen'=>'2000-01-01T12:01:00Z']);
+    $dateBefore=$tvSnapshot($pdo);$dateRemoteCalls=count($media_calls);
+    $r=readMedia('tv.history.read',['query'=>'Fixture historical date control']);
+    check($r['tool_receipt']['status']==='read_complete'&&$r['tool_receipt']['count']===1,'the dated TV control is a real readable owner record');
+    $r=readMedia('tv.history.read',['period'=>'yesterday','query'=>'Fixture historical date control']);
+    check($r['tool_receipt']['status']==='no_matches'&&str_contains($r['answer'],'America/Phoenix'),'TV date filtering uses the saved account timezone');
+    check($dateBefore===$tvSnapshot($pdo)&&count($media_calls)===$dateRemoteCalls,'date-filtered Chat reads leave records/settings unchanged and call no remote service');
+}finally{$pdo->rollBack();}
+
+// The real saved timezone, filter and SQL overlap reader at fixed instants.
+// The crossing case reproduces the original 07:00:10 UTC failure condition.
+foreach([
+    ['before midnight','2026-11-29T06:59:50Z','2026-11-28T07:00:00Z','2026-11-27T07:00:00Z','2026-11-28T06:59:59Z',false],
+    ['at midnight','2026-11-29T07:00:00Z','2026-11-29T07:00:00Z','2026-11-28T07:00:00Z','2026-11-29T06:59:59Z',true],
+    ['crossing midnight','2026-11-29T07:00:10Z','2026-11-29T07:00:00Z','2026-11-28T07:00:00Z','2026-11-29T06:59:59Z',true],
+    ['wholly after midnight','2026-11-29T07:01:00Z','2026-11-29T07:00:00Z','2026-11-28T07:00:00Z','2026-11-29T06:59:59Z',false],
+] as [$label,$instant,$todayAfter,$yesterdayAfter,$yesterdayBefore,$overlapsYesterday]){
+    $boundaryPdo=new PDO('sqlite::memory:');$boundaryPdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
+    $boundaryPdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);media_agent_fixture_v1($boundaryPdo);
+    $boundaryNow=new DateTimeImmutable($instant);
+    foreach([1=>'session:fixture',2=>'session:foreign'] as $owner=>$key){
+        $record=tv_row_v1($boundaryPdo,$owner,$key);
+        tv_put_v1($boundaryPdo,$owner,$key,'session',[...$record['data'],
+            'first_seen'=>$boundaryNow->modify('-60 seconds')->format('Y-m-d\TH:i:s\Z'),
+            'last_seen'=>$instant],$record['revision']);
+    }
+    $boundaryBefore=$tvSnapshot($boundaryPdo);$zone=tv_settings_v1($boundaryPdo,1)['timezone'];
+    $today=tv_time_filters_v1('today',$zone,$boundaryNow);$yesterday=tv_time_filters_v1('yesterday',$zone,$boundaryNow);
+    check($zone==='America/Phoenix'&&$today===['after'=>$todayAfter,'before'=>$instant]
+        &&$yesterday===['after'=>$yesterdayAfter,'before'=>$yesterdayBefore],$label.': saved local dates resolve to exact UTC windows');
+    $todayRows=tv_history_v1($boundaryPdo,1,$today)['items'];$yesterdayRows=tv_history_v1($boundaryPdo,1,$yesterday)['items'];
+    check(array_column($todayRows,'id')===['session:fixture']
+        &&array_column($yesterdayRows,'id')===($overlapsYesterday?['session:fixture']:[]),$label.': interval overlap retains exactly the appropriate owner observation');
+    check(!str_contains(json_encode([$todayRows,$yesterdayRows],JSON_THROW_ON_ERROR),'SECRET')
+        &&$todayRows[0]['personal_viewing_confirmed']===false,$label.': date reads preserve owner scope and unconfirmed-viewing evidence');
+    $utcYesterday=tv_time_filters_v1('yesterday','UTC',$boundaryNow);
+    check($utcYesterday!==$yesterday&&tv_history_v1($boundaryPdo,1,$utcYesterday)['items']===[],
+        $label.': the wrong UTC zone has a distinct window and excludes this observation');
+    check($boundaryBefore===$tvSnapshot($boundaryPdo),$label.': fixed-clock filters and history reads have no database effects');
+}
 $r=readMedia('tv.preferences.read');check(str_contains($r['answer'],'you confirmed this preference')&&!str_contains($r['answer'],'confirmed viewing sessions'),'explicit preference is not inferred from an unconfirmed screen observation');
 $wrongPlan=fn()=>['ok'=>true,'answer'=>'{"operation":"media_read","ids":["tv.history.read"],"query":"Willow"}'];
 foreach(["I'm watching the movie Willow","I’m watching Willow. Have you seen it?","What movie am I watching?"] as $message){

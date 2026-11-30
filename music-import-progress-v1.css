@@ -11,6 +11,9 @@
 .vp3-music-import-overlay[data-state=complete] .vp3-music-import-spinner{border-color:#237c64;animation:none;position:relative}
 .vp3-music-import-overlay[data-state=complete] .vp3-music-import-spinner:after{content:'✓';position:absolute;inset:0;display:grid;place-items:center;color:#237c64;font-size:20px;font-weight:700}
 .vp3-music-import-overlay[data-state=failed] .vp3-music-import-spinner,.vp3-music-import-overlay[data-state=cancelled] .vp3-music-import-spinner{animation:none;border-color:#bf5555}
+.vp3-music-import-overlay[data-state=paused] .vp3-music-import-spinner{animation:none;border-color:#6a86a1}
+.vp3-music-import-overlay[data-state=paused] .vp3-music-import-error{background:#edf3f8;color:#385871}
+.vp3-music-import-overlay[data-state=paused] .vp3-music-import-track span{animation:none}
 .vp3-music-import-phase{margin:0 0 8px;line-height:1.45;overflow-wrap:anywhere}
 .vp3-music-import-track{height:12px;overflow:hidden;border-radius:999px;background:#e7ecef}
 .vp3-music-import-track span{display:block;height:100%;width:0;background:repeating-linear-gradient(115deg,#237c64 0,#237c64 16px,#379c80 16px,#379c80 32px);background-size:200% 100%;transition:width .2s;animation:vp3-music-stripes 2s linear infinite}
@@ -28,7 +31,7 @@
 .vp3-music-import-item[data-state=failed] .vp3-music-import-item-track span{background:#b22b36}
 .vp3-music-import-error{color:#a1252d;background:#fff1f2;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere;white-space:pre-wrap;font-size:.87rem}
 .vp3-music-import-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:15px}
-.vp3-music-import-actions>*{appearance:none;border:1px solid #bec8d1;background:white;color:#172739;border-radius:9px;padding:10px 15px;text-decoration:none;cursor:pointer;font:inherit}
+.vp3-music-import-actions>*{appearance:none;min-height:44px;border:1px solid #bec8d1;background:white;color:#172739;border-radius:9px;padding:10px 15px;text-decoration:none;cursor:pointer;font:inherit}
 .vp3-music-import-actions .primary{background:#237c64;color:#fff;border-color:#237c64}
 .vp3-music-import-actions [hidden]{display:none!important}
 .vp3-music-import-intro{font-size:.8rem;color:#6b7480;margin:0 0 12px}

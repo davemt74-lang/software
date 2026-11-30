@@ -10,7 +10,7 @@ export async function recoveryFixture(){
 const f=await fixture();
 let success=false;
 try {
-  for(const p of ['api/stem-direct-v79.php','includes/music-import-upload-limits-v1.php'])fs.copyFileSync(p,path.join(f.root,p));
+  for(const p of ['api/stem-direct-v79.php','includes/music-import-upload-limits-v1.php','includes/music-stem-recovery-v1.php'])fs.copyFileSync(p,path.join(f.root,p));
   const extra={
     tracks:{tempo_bpm:'INTEGER',duration:'TEXT',mood:'TEXT',energy:'TEXT',keywords:'TEXT'},
     track_projects:{source_zip_name:'TEXT',rpp_file_name:'TEXT',project_sample_rate:'INTEGER',media_sample_rate:'INTEGER',project_start_seconds:'REAL',master_plugin_chain_json:'TEXT',imported_by_user_id:'INTEGER'},

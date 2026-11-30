@@ -75,7 +75,9 @@
   let profileOrderCursor = 0;
   let connectionActivationCursor = 0;
   let attentionTimer = 0;
-  let attentionBusy = false;
+  let attentionRun = null;
+  let attentionGeneration = 0;
+  let attentionPageHidden = false;
   let speechQueue = Promise.resolve();
   let speechGeneration = 0;
   let activeSpeechCancel = null;
@@ -111,7 +113,7 @@
     }
   }
 
-  async function request(action = 'state', payload = null, query = {}) {
+  async function request(action = 'state', payload = null, query = {}, signal = null) {
     validateActivityScope();
     const post = payload !== null;
     let url = cfg.endpoint;
@@ -130,6 +132,7 @@
       headers:{...headers,'Content-Type':'application/json'},
       body:JSON.stringify({action, csrf_token:cfg.csrf, agent_id:Number(cfg.agentId || 0), ...payload})
     } : {credentials:'same-origin', cache:'no-store',headers};
+    if (!post && signal) options.signal = signal;
     const response = await fetch(url, options);
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok || data.complete === false) throw Object.assign(new Error(data?.error || 'Unable to load notifications.'), {status:response.status});
@@ -1182,7 +1185,7 @@
   }
 
   async function refresh(showError = false) {
-    if (busy || mainFeedOutcomeBusy || attentionBusy || pendingStateWrites) return;
+    if (busy || mainFeedOutcomeBusy || attentionRun || pendingStateWrites) return;
     try {
       if (!await requestState('state', null, youtubeHistoryOpen() ? {youtube_history:1} : {})) return;
       if (!youtubeHistoryOpen()) clearYoutubeHistory();
@@ -1327,13 +1330,13 @@
     return Math.max(0, Number(continuity().agentId?.() || 0));
   }
 
-  async function showAttentionConversation(conversationId, messageId) {
+  async function showAttentionConversation(conversationId, messageId, isCurrent = () => true) {
     const id = Math.max(0, Number(conversationId || 0));
     const chat = continuity();
     const agent = activeAgentId(), stored = Number(messageId);
-    if (id < 1 || id !== activeConversationId() || !Number.isSafeInteger(stored) || stored < 1 || typeof chat.syncConversation !== 'function' || String(document.getElementById('chatInput')?.value || '').trim()) return false;
+    if (!isCurrent() || id < 1 || id !== activeConversationId() || !Number.isSafeInteger(stored) || stored < 1 || typeof chat.syncConversation !== 'function' || String(document.getElementById('chatInput')?.value || '').trim()) return false;
     await chat.syncConversation(id);
-    if (id !== activeConversationId() || agent !== activeAgentId() || String(document.getElementById('chatInput')?.value || '').trim()) return false;
+    if (!isCurrent() || id !== activeConversationId() || agent !== activeAgentId() || String(document.getElementById('chatInput')?.value || '').trim()) return false;
     return Boolean(document.querySelector(`#chatThread [data-chat-message-id="${stored}"][data-chat-conversation-id="${id}"]`));
   }
 
@@ -1499,15 +1502,48 @@
     return started;
   }
 
-  async function presentAttention(item, speak = true) {
+  function attentionIsCurrent(generation = attentionGeneration) {
+    return generation === attentionGeneration && !attentionPageHidden;
+  }
+
+  function stopAttentionPolling() {
+    attentionGeneration += 1;
+    if (attentionTimer) window.clearInterval(attentionTimer);
+    attentionTimer = 0;
+    const previous = attentionRun;
+    attentionRun = null;
+    previous?.controller.abort();
+  }
+
+  function createProfileAttention() {
+    return window.VP3ProfileAttentionPa4b?.create({mode:'chat',onChange:()=>{if(activeTab==='notifications')render();},onMutation:()=>void refresh(),onOpen:conversationId=>window.STONEFELLOW_PROFILE_ACTIVITY?.open?.({tab:'conversations',conversationId})}) || null;
+  }
+
+  function hideAttentionPage() {
+    attentionPageHidden = true;
+    stopAttentionPolling();
+    profileAttention?.dispose();
+    profileAttention = null;
+  }
+
+  function restoreAttentionPage() {
+    if (!attentionPageHidden) return;
+    attentionPageHidden = false;
+    profileAttention = createProfileAttention();
+    if (!window.VP3_COGNITIVE_PRESENTATION_V510?.ownsBrainPresentation) observeMainFeedBrainPriorities();
+    startAttentionPolling();
+  }
+
+  async function presentAttention(item, speak = true, generation = attentionGeneration) {
+    if (!attentionIsCurrent(generation)) return false;
     const notificationId = Number(item?.id || 0);
     if (notificationId < 1) return true;
-    if (item?.source_type === 'profile_event') { await profileAttention?.refresh(); return true; }
+    if (item?.source_type === 'profile_event') { await profileAttention?.refresh(); return attentionIsCurrent(generation); }
     const connectionNotice = item?.source_type === 'agent_connection_activation';
     if (connectionNotice) {
-      if (!canPresentConnectionNotice()) return false;
+      if (!attentionIsCurrent(generation) || !canPresentConnectionNotice()) return false;
       if (activeConversationId() < 1) await continuity().ensureConversation?.();
-      if (!canPresentConnectionNotice()) return false;
+      if (!attentionIsCurrent(generation) || !canPresentConnectionNotice()) return false;
     }
     const capturedConversation = activeConversationId(), capturedAgent = activeAgentId();
     if (capturedConversation < 1 || String(document.getElementById('chatInput')?.value || '').trim()) return false;
@@ -1516,34 +1552,38 @@
       conversation_id:capturedConversation,
       agent_id:capturedAgent
     });
+    if (!attentionIsCurrent(generation)) return false;
     if (capturedConversation !== activeConversationId() || capturedAgent !== activeAgentId() || String(document.getElementById('chatInput')?.value || '').trim()) throw new Error('Chat context changed before notification presentation.');
     if(data.presentation_owner==='profile_handoff_pa3'){
       window.dispatchEvent(new Event('vp3:profile-handoff-refresh'));
       return true;
     }
     if(data.presentation_owner==='profile_speech_pa4a'){window.VP3ProfileSpeechPa4a?.refresh?.();return true;}
-    if(data.presentation_owner==='profile_attention_pa4b'){await profileAttention?.refresh();return true;}
+    if(data.presentation_owner==='profile_attention_pa4b'){await profileAttention?.refresh();return attentionIsCurrent(generation);}
     if (!data.handled) return true;
 
     const surfaced = await showAttentionConversation(
       Number(data.conversation_id || 0),
-      Number(data.message_id || 0)
+      Number(data.message_id || 0),
+      () => attentionIsCurrent(generation)
     );
+    if (!attentionIsCurrent(generation)) return false;
     if (!surfaced) {
       throw new Error('Actionable notification could not be surfaced in Agent Chat.');
     }
 
     if (speak && !data.duplicate && data.voice_allowed !== false) {
       if (connectionNotice) {
-        queueSpeech(String(data.speech || ''), () => connectionNoticeContextReady()
+        queueSpeech(String(data.speech || ''), () => attentionIsCurrent(generation) && connectionNoticeContextReady()
           && capturedConversation === activeConversationId() && capturedAgent === activeAgentId(),
         {readyToSpeak:canPresentConnectionNotice,autoReply:false});
-      } else queueSpeech(String(data.message || ''));
+      } else queueSpeech(String(data.message || ''), () => attentionIsCurrent(generation));
     }
     if (data.preserve_unread === true) return true;
     // Legacy non-Profile integrations (including Radar) retain their delivery
     // acknowledgement. Profile lifecycle reads use the explicit PA4B action.
     if (!await requestState('mark_read', {notification_id:notificationId})) return true;
+    if (!attentionIsCurrent(generation)) return false;
     render();
     syncMainFeedBrainOutcomeControls();
     return true;
@@ -1561,10 +1601,12 @@
       && !['processing','speaking','recording','listening'].includes(mode);
   }
 
-  async function pollAttention(bootstrap = false, scope = '') {
+  async function pollAttention(bootstrap = false, scope = '', generation = attentionGeneration) {
+    if (!attentionIsCurrent(generation)) return;
     const orderScope = scope === 'profile_orders';
     const connectionScope = scope === 'connection_activations';
     if (scope === 'profile' && !document.hidden) await profileAttention?.refresh();
+    if (!attentionIsCurrent(generation)) return;
     if (window.VP3_COGNITIVE_PRESENTATION_V510?.ownsAttention && scope !== 'profile' && !orderScope && !connectionScope) return;
     if (!chatCanvasAvailable()) return;
     if (connectionScope && !canPresentConnectionNotice()) return;
@@ -1573,19 +1615,23 @@
       if (chat.isRestoring?.() || chat.isReady?.() === false || String(document.getElementById?.('chatInput')?.value || '').trim()) return;
       if (['processing','speaking','recording'].includes(String(document.body?.dataset.stonefellowAgentState || ''))) return;
     }
-    if (attentionBusy || (document.hidden && !bootstrap)) return;
-    attentionBusy = true;
+    if (attentionRun || (document.hidden && !bootstrap)) return;
+    const run = {controller:new AbortController()};
+    attentionRun = run;
     let noticeActivity = false;
     try {
       const cursor = connectionScope ? connectionActivationCursor
         : orderScope ? profileOrderCursor : scope === 'profile' ? profileAttentionCursor : attentionCursor;
       if (scope === 'profile') bootstrap = cursor === 0;
-      const data = await request('attention', null, {after_id:bootstrap ? 0 : cursor, ...(scope ? {scope} : {})});
+      const data = await request('attention', null, {after_id:bootstrap ? 0 : cursor, ...(scope ? {scope} : {})}, run.controller.signal);
+      if (!attentionIsCurrent(generation)) return;
       const items = Array.isArray(data.items) ? data.items : [];
       noticeActivity = (orderScope || connectionScope) && items.length > 0;
       for (let index = 0; index < items.length; index += 1) {
         const speak = !bootstrap || index === items.length - 1;
-        if (await presentAttention(items[index], speak) === false) throw new Error('Notification presentation was deferred.');
+        if (!attentionIsCurrent(generation)) return;
+        if (await presentAttention(items[index], speak, generation) === false) throw new Error('Notification presentation was deferred.');
+        if (!attentionIsCurrent(generation)) return;
       }
       if (connectionScope) connectionActivationCursor = Math.max(connectionActivationCursor, Number(data.latest_id || 0));
       else if (orderScope) profileOrderCursor = Math.max(profileOrderCursor, Number(data.latest_id || 0));
@@ -1595,23 +1641,23 @@
       // Keep the cursor unchanged so a failed canvas presentation is retried
       // instead of silently consuming an actionable notification.
     } finally {
-      attentionBusy = false;
-      if (noticeActivity) void refresh(false);
+      if (attentionRun === run) attentionRun = null;
+      if (noticeActivity && attentionIsCurrent(generation)) void refresh(false);
     }
   }
 
   function startAttentionPolling() {
-    if (!chatCanvasAvailable()) return;
+    if (!attentionIsCurrent() || attentionTimer || !chatCanvasAvailable()) return;
+    const generation = attentionGeneration;
     const cognitiveOwnsAttention = window.VP3_COGNITIVE_PRESENTATION_V510?.ownsAttention;
-    void pollAttention(false, 'profile').then(() => pollAttention(false, 'connection_activations')).then(() => pollAttention(false, 'profile_orders'));
-    if (!cognitiveOwnsAttention) void pollAttention(true);
-    if (attentionTimer) window.clearInterval(attentionTimer);
+    void pollAttention(false, 'profile', generation).then(() => pollAttention(false, 'connection_activations', generation)).then(() => pollAttention(false, 'profile_orders', generation));
+    if (!cognitiveOwnsAttention) void pollAttention(true, '', generation);
     attentionTimer = window.setInterval(async () => {
-      await pollAttention(false, 'connection_activations');
-      await pollAttention(false, 'profile_orders');
+      await pollAttention(false, 'connection_activations', generation);
+      await pollAttention(false, 'profile_orders', generation);
       if (!cognitiveOwnsAttention) {
-        await pollAttention(false);
-        await pollAttention(false, 'profile');
+        await pollAttention(false, '', generation);
+        await pollAttention(false, 'profile', generation);
       }
     }, 5000);
   }
@@ -1631,7 +1677,7 @@
   if (!ownNotificationButton()) return;
   window.VP3_ACTIVITY_CENTER_INITIALIZED=true;
   ensureDrawer();
-  profileAttention = window.VP3ProfileAttentionPa4b?.create({mode:'chat',onChange:()=>{if(activeTab==='notifications')render();},onMutation:()=>void refresh(),onOpen:conversationId=>window.STONEFELLOW_PROFILE_ACTIVITY?.open?.({tab:'conversations',conversationId})}) || null;
+  profileAttention = createProfileAttention();
   keepBellNextToProfile();
   if (!window.VP3_COGNITIVE_PRESENTATION_V510?.ownsBrainPresentation) observeMainFeedBrainPriorities();
   const actions = document.querySelector('.chat-topbar-actions');
@@ -1646,11 +1692,13 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) queueHistoryRefresh();
     if (!document.hidden && chatCanvasAvailable()) {
-      void pollAttention(false,'connection_activations').then(() => pollAttention(false)).then(() => pollAttention(false,'profile'));
+      const generation = attentionGeneration;
+      void pollAttention(false,'connection_activations',generation).then(() => pollAttention(false,'',generation)).then(() => pollAttention(false,'profile',generation));
     }
   });
   window.addEventListener('vp3:chat-context-ready',()=>{
-    if(!document.hidden)void pollAttention(false,'connection_activations').then(() => pollAttention(false,'profile'));
+    const generation = attentionGeneration;
+    if(!document.hidden)void pollAttention(false,'connection_activations',generation).then(() => pollAttention(false,'profile',generation));
   });
   window.addEventListener('vp3:participant-selection-changed', () => {
     clearYoutubeHistory();
@@ -1667,16 +1715,15 @@
   window.addEventListener('vp3:chat-message-persisted', queueHistoryRefresh);
   window.addEventListener('vp3:chat-history-updated', queueHistoryRefresh);
   window.addEventListener('pagehide', () => {
-    if (attentionTimer) window.clearInterval(attentionTimer);
-    attentionTimer = 0;
+    hideAttentionPage();
     if (mainFeedRefreshTimer) window.clearTimeout(mainFeedRefreshTimer);
     mainFeedRefreshTimer = 0;
     mainFeedObserver?.disconnect();
     mainFeedObserver = null;
     clearHistoryRead();
     cancelSpeech();
-    profileAttention?.dispose();
-  }, {once:true});
+  });
+  window.addEventListener('pageshow', restoreAttentionPage);
 
   window.STONEFELLOW_NOTIFICATION_CENTER = {
     open:openDrawer,

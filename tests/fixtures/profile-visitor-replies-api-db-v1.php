@@ -23,8 +23,33 @@ if($action==='reply'){
     echo json_encode($result,JSON_THROW_ON_ERROR);exit;
 }
 if($action==='snapshot'){
-    $out=[];foreach(['profile_agent_messages','profile_visitor_reply_subscriptions_v1','profile_visitor_reply_events_v1','profile_visitor_reply_tokens_v1','profile_visitor_reply_grants_v1','crm_contacts','crm_contact_emails','crm_contact_events_v1','profile_visitor_reply_crm_links_v1','browser_notifications_v2080'] as $table)$out[$table]=$pdo->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);
+    $out=[];foreach(['profile_agent_messages','profile_agent_handoff_turns_pa3','profile_agent_handoff_operations_pa3','profile_visitor_reply_subscriptions_v1','profile_visitor_reply_events_v1','profile_visitor_reply_tokens_v1','profile_visitor_reply_grants_v1','crm_contacts','crm_contact_emails','crm_contact_events_v1','profile_visitor_reply_crm_links_v1','browser_notifications_v2080'] as $table)$out[$table]=$pdo->query('SELECT * FROM '.$table)->fetchAll(PDO::FETCH_ASSOC);
     echo json_encode($out,JSON_THROW_ON_ERROR);exit;
+}
+if($action==='age_initial_visitor'){
+    // The email-return journey represents a later visit. A fast fixture run
+    // must not accidentally send its continuation inside the real cooldown.
+    // Date only the original visitor seed; never rewrite an owner reply or an
+    // immutable admission/credential proof to make the continuation pass.
+    $case=$cases['guest'];$pdo->beginTransaction();
+    try{
+        $turn=vp3_profile_handoff_row_pa3($pdo,(int)$case['turn_id']);
+        if(!$turn||(int)$turn['owner_user_id']!==1||(int)$turn['conversation_id']!==(int)$case['cid']
+            ||(int)$turn['visitor_message_id']!==(int)$case['visitor_message_id']||(int)$turn['visitor_user_id']!==0)throw new RuntimeException('The exact guest seed admission is unavailable.');
+        vp3_profile_agent_accepted_context_pa3($pdo,$turn,false,true);
+        $read=$pdo->prepare('SELECT * FROM profile_agent_messages WHERE id=? AND conversation_id=?');
+        $read->execute([(int)$case['visitor_message_id'],(int)$case['cid']]);$before=$read->fetch(PDO::FETCH_ASSOC);
+        if(!$before||$before['sender_type']!=='visitor'||(int)($before['sender_user_id']??0)!==0)throw new RuntimeException('The exact guest seed message is unavailable.');
+        $pdo->prepare("UPDATE profile_agent_messages SET created_at='2001-01-01 00:00:00' WHERE id=? AND conversation_id=? AND sender_type='visitor'")
+            ->execute([(int)$case['visitor_message_id'],(int)$case['cid']]);
+        $read->execute([(int)$case['visitor_message_id'],(int)$case['cid']]);$after=$read->fetch(PDO::FETCH_ASSOC);
+        $expected=$before;$expected['created_at']='2001-01-01 00:00:00';
+        if($after!==$expected||vp3_profile_handoff_row_pa3($pdo,(int)$case['turn_id'])!==$turn)throw new RuntimeException('Dating the seed changed a canonical binding.');
+        vp3_profile_agent_accepted_context_pa3($pdo,$turn,false,true);
+        $pdo->commit();
+        echo json_encode(['conversation_id'=>(int)$case['cid'],'visitor_message_id'=>(int)$case['visitor_message_id'],
+            'created_at_before'=>$before['created_at'],'created_at_after'=>$after['created_at'],'accepted_proof_valid'=>true,'turn_unchanged'=>true],JSON_THROW_ON_ERROR);exit;
+    }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
 }
 if($action==='age_history'){
     $cid=(int)$cases['guest']['cid'];$q=$pdo->prepare("INSERT INTO profile_agent_messages(conversation_id,sender_type,sender_user_id,message,created_at) VALUES(?,'agent',NULL,?,?)");

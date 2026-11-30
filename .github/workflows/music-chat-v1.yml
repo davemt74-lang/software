@@ -18,6 +18,7 @@ on:
       - 'agent-top-of-mind-v1.js'
       - 'includes/agent-capability-*.php'
       - 'tests/music-performance-*'
+      - 'tests/helpers/music-performance-browser-diagnostics-v1.mjs'
       - 'tests/fixtures/music-performance-*'
       - 'includes/music-session-*.php'
       - 'api/music-session-*.php'
@@ -85,6 +86,7 @@ on:
       - 'agent-top-of-mind-v1.js'
       - 'includes/agent-capability-*.php'
       - 'tests/music-performance-*'
+      - 'tests/helpers/music-performance-browser-diagnostics-v1.mjs'
       - 'tests/fixtures/music-performance-*'
       - 'includes/music-session-*.php'
       - 'api/music-session-*.php'
@@ -249,6 +251,7 @@ jobs:
           php tests/music-performance-v1.php
           php tests/music-performance-chat-v1.php
           node tests/music-performance-client-v1.mjs
+          node tests/music-performance-browser-diagnostics-v1.mjs
       - name: Actual performance HTTP, typed Chat and NDJSON recovery
         env:
           VP3_PHP_BINARY: php

@@ -124,17 +124,18 @@
     }
     totals();
   }
-  function begin({name,files,onCancel,onRetry}) {
+  function begin({name,files,onCancel,onRetry,onPause}) {
     if (mode === 'uploading' || mode === 'reviewing') return false;
     previousFocus=document.activeElement;
     committed=false;
     sessionVoiced=new Set();
-    callbacks={onCancel,onRetry};
+    callbacks={onCancel,onRetry,onPause};
     mode='uploading';
     setFiles(files);
     title.textContent = `Importing ${String(name || 'REAPER project').slice(0,140)}`;
     errorBox.hidden=true;errorBox.textContent='';
     cancelBtn.hidden=false;cancelBtn.disabled=false;
+    cancelBtn.textContent=onPause?'Pause upload':'Cancel upload';retryBtn.textContent='Retry upload';
     retryBtn.hidden=true;closeBtn.hidden=true;viewLink.hidden=true;
     overlay.dataset.state='uploading';
     setPhase('Preparing REAPER files…',1);
@@ -167,7 +168,7 @@
       if(row.node){row.node.li.dataset.state='complete';row.node.state.textContent='Imported';row.node.fill.style.width='100%';}
     }
     totals();
-    setPhase(`Import complete · ${Number(stemCount)||0} stems saved`,100);
+    setPhase(`Import complete · ${Number(stemCount)||0} ${Number(stemCount)===1?'stem':'stems'} saved`,100);
     cancelBtn.hidden=true;retryBtn.hidden=true;closeBtn.hidden=false;
     viewLink.hidden=!url;
     if(url) viewLink.href=url;
@@ -198,17 +199,26 @@
     cancelBtn.hidden=true;retryBtn.hidden=false;closeBtn.hidden=false;
     show();
   }
+  function paused(message='Upload paused. Its saved files remain available until the displayed expiry.') {
+    if(committed||mode==='idle')return;
+    if(mode==='reviewing')resume();
+    mode='paused';overlay.dataset.state='paused';
+    errorBox.hidden=false;errorBox.textContent=String(message).slice(0,700);
+    setPhase('Upload paused',Number(track.getAttribute('aria-valuenow'))||0);
+    cancelBtn.hidden=true;retryBtn.hidden=false;retryBtn.textContent='Resume upload';closeBtn.hidden=false;viewLink.hidden=true;
+    show();
+  }
   function close() {
     if(mode==='uploading'||mode==='reviewing')return;
     overlay.hidden=true;document.body.classList.remove('vp3-music-import-open');
     mode='idle';
     if(previousFocus?.isConnected) previousFocus.focus();
   }
-  cancelBtn.addEventListener('click',()=>{if(mode==='uploading'&&typeof callbacks.onCancel==='function')callbacks.onCancel();});
-  retryBtn.addEventListener('click',()=>{if(mode!=='failed'&&mode!=='cancelled')return;close();if(typeof callbacks.onRetry==='function')callbacks.onRetry();});
+  cancelBtn.addEventListener('click',()=>{if(mode==='uploading'){if(typeof callbacks.onPause==='function')callbacks.onPause();else if(typeof callbacks.onCancel==='function')callbacks.onCancel();}});
+  retryBtn.addEventListener('click',()=>{if(!['failed','cancelled','paused'].includes(mode))return;close();if(typeof callbacks.onRetry==='function')callbacks.onRetry();});
   closeBtn.addEventListener('click',close);
   overlay.addEventListener('keydown',event=>{
     if(event.key==='Escape' && mode!=='uploading' && mode!=='reviewing'){event.preventDefault();close();}
   });
-  window.VP3MusicImportProgress={begin,setFiles,phase,file,pause,resume,rppUploaded,importing,finish,failed,cancelled,close};
+  window.VP3MusicImportProgress={begin,setFiles,phase,file,pause,resume,rppUploaded,importing,finish,failed,cancelled,paused,close};
 })();

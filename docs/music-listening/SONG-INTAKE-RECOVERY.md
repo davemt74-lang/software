@@ -1,0 +1,115 @@
+# Several-song intake and recoverable project imports
+
+Section 4 of the [approved sequence](NEXT-SECTIONS.md) adds **Add several songs**
+to Music Library and durable recovery to the active REAPER importer. The section's
+PR owns exact candidate, merge, CI, visual and complete Cloud archive qualification.
+Local fixtures alone do not establish a released score.
+
+## One explicit row per song
+
+A batch contains up to 30 intended songs. Each row has a title, an optional existing
+workspace album, one required listening master, optional artwork and an optional
+REAPER ZIP. The association is explicit: a filename never chooses another song's
+master or project. The existing audio/image validators decide accepted content.
+The current host's upload and post limits determine safe chunk sizes.
+
+Each successful row creates one unpublished canonical catalog recording and its
+existing Player/production identity. It uses the same catalog writer, immutable
+metadata/assets and request receipts as Add Track. The new internal staged-asset
+object is constructed only from the current locked session and verified bytes;
+ordinary multipart APIs still require genuine HTTP uploads. No request can supply
+a trusted filesystem path or bypass the upload provenance checks.
+
+The completed draft has exact Open song, Studio and project-import destinations.
+An optional project failure preserves that draft, its listening master and artwork.
+No upload publishes a song, grants external streaming access, changes rights, or
+activates earnings.
+
+## Recovery has an explicit next action
+
+The browser stores only bounded identifiers, file descriptors and stable operation
+keys. It stores no file bytes, CSRF token, credential or playback URL. Reopening
+reads current server status without uploading, committing or starting a player.
+Select the original files again and choose Resume. Content fingerprints must match
+the immutable manifest before any resumed byte is sent.
+
+Pause retains uncommitted staging until the displayed seven-day absolute expiry.
+Reads, duplicate requests, pause and resume do not renew that expiry. Cancel
+discards only uncommitted staging; completed songs and projects remain. Expired
+and cancelled identities remain tombstones, while completed identities retain
+their original receipt. A temporary network error leaves useful progress available.
+
+The shared fingerprint is SHA-256 over a versioned file size, fixed chunk size and
+the ordered SHA-256 hashes of every chunk. Browsers hash bounded chunks. Servers
+hash actual received multipart bytes and verify the completed physical file again
+before committing. Names and byte counts alone are never proof of content.
+
+Each chunk advances a durable acknowledged offset. A repeated exact chunk returns
+the original acknowledgement; changed bytes reject. If a process stops after
+writing bytes but before committing progress, retry truncates the unacknowledged
+tail and writes the exact expected chunk. Missing or inconsistent saved bytes are
+reported as unavailable staging, not as completed work.
+
+## Existing REAPER pipeline, durable state
+
+The active v79 browser parser, metadata review and staged project writer remain
+in use. Their shared engine supports both the one-project page and the intake
+queue. Legacy callers retain their existing protocol.
+
+New project imports bind the exact signed-in account, workspace, production track,
+ZIP and extracted-file fingerprints. Probe returns the current target revision
+and whether a project exists. Starting a replacement requires explicit confirmation
+and that same revision inside the workspace lock. A project created or edited
+while the prompt is open requires a new review. An already initialized upload
+resumes its immutable baseline without asking for an unrelated replacement.
+
+Parsing prepares metadata; it does not approve a save. Save Import follows explicit
+review. Project-only review leaves song title, mood, credits, listening master,
+artwork and publication unchanged. Those fields remain separate native edits.
+
+Every stage records its operation receipt with its database effects. Project and
+stem rows receive the exact workspace ID. Competing tabs cannot create duplicate
+rows or activate a partial replacement. The final project activation and original
+completion receipt commit together. Current user, workspace membership, recording
+mapping, target revision and active project media are rechecked under lock.
+
+Final file copies use deterministic session-owned paths. Original staging remains
+until completion is durable. Completion, cancellation and expiry retain a pending
+cleanup marker, so a worker stopped just after commit cannot strand untracked
+staging. Bounded retries acquire the same workspace/session locks. Referenced
+current and historical listening assets, current projects and active stems are
+preserved. Pending cleanup continues to reserve its byte/session quota until it
+actually succeeds.
+
+## Limits and installation
+
+Intake permits at most 60 uncleaned sessions and 2 GiB of declared staging per
+account/workspace, subject to configured per-file maxima. Project recovery permits
+20 uncleaned sessions per account and a declared-byte reservation bounded by the
+larger of the configured package maximum and 2 GiB. A project has at most 96 stems.
+Current host upload/post and free-disk checks still apply; a smaller host limit
+requires starting new staging with safe chunk geometry.
+
+Only setup and the existing explicit Database Upgrade install the additive intake,
+recovery and operation-receipt tables and indexes. Readers perform no DDL. The
+existing Music Workspace and Music Metadata upgrades remain prerequisites. No new
+cron is required; bounded cleanup accompanies explicit work and retries. See the
+[deployment note](../MUSIC-INTAKE-DEPLOY.txt).
+
+## Ten acceptance criteria
+
+| # | Criterion | Required evidence |
+| --- | --- | --- |
+| 1 | Multiple intended songs have distinct canonical identities | Actual multi-row upload; one catalog/recording/Player identity per explicit row |
+| 2 | File associations survive reload | Master/artwork/ZIP descriptors, exact content reselection, no filename-only association |
+| 3 | Current scope and actual upload content are enforced | Owner/workspace/role/CSRF, host/body/size/content/path validation and revoked access |
+| 4 | Recovery uses durable server progress | Reload without writes, acknowledged offsets, missing staging, real process interruption |
+| 5 | Retries and concurrent tabs cannot duplicate effects | Lost init/chunk/row/placement replies, byte-before-state interruption and independent connection locks |
+| 6 | Pause, cancel and expiry are distinct | Absolute lease, retained tombstones, completed-resource preservation and bounded durable cleanup |
+| 7 | Completion survives a lost reply | Original canonical song/project receipts after commit, including process death before response |
+| 8 | Failed or stale projects preserve current work | Revision races, exact replacement review, atomic rollback, historical asset and metadata preservation |
+| 9 | The full queue and native project workflow are usable | Desktop/390px/320px Chromium and WebKit, keyboard, useful states and destinations, one page scroller, final image review |
+| 10 | The released source is fully qualified | PHP compatibility, actual HTTP, native database/process cases, retained importer/writer regressions, final CI, exact merge and original full Cloud ZIP |
+
+Controlled fixture evidence does not certify physical devices or a live deployed
+host. This implementation does not perform a production migration or deployment.

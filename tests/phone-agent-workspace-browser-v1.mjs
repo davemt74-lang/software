@@ -82,6 +82,7 @@ function nativeHtml(url,item){
   const csp=hostSource.match(/header\("Content-Security-Policy: ([^"]+)"\)/)?.[1]?.replaceAll('$nonce',nonce);
   return {body,csp};
 }
+const initialDeviceStatus=hold();let firstDeviceStatus=true;
 await page.route('https://phone-agent.test/**',async route=>{
   const url=new URL(route.request().url()),pathname=url.pathname;
   const ok=result=>route.fulfill({json:{ok:true,...result}}).catch(()=>{});
@@ -229,7 +230,9 @@ await page.route('https://phone-agent.test/**',async route=>{
         js:'CanvasUI.on("#spark","click",()=>CanvasUI.text("#result","A fresh idea is taking shape."));'}}});
   }
   switch(input.action){
-    case 'status':return ok({device,owner_name:'Owner'});
+    case 'status':
+      if(firstDeviceStatus){firstDeviceStatus=false;initialDeviceStatus.start();await initialDeviceStatus.promise;}
+      return ok({device,owner_name:'Owner'});
     case 'camera_status':return ok({camera:null});
     case 'chat_status':return ok({turns:[]});
     case 'push_resolve':return ok({device,owner_name:'Owner',event_ref:input.event_ref,device_id:device.id,subscription_revision:1,state:'accepted',
@@ -252,7 +255,18 @@ async function bounds(native=false){
 async function wake(){await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));}
 try{
   await page.goto('https://phone-agent.test/phone-location.php');
+  let initialStatusTimeout;
+  try{
+    await Promise.race([initialDeviceStatus.started,new Promise((resolve,reject)=>{
+      initialStatusTimeout=setTimeout(()=>reject(new Error('The initial paired-device status request did not start.')),10000);
+    })]);
+  }finally{clearTimeout(initialStatusTimeout);}
+  assert.equal(await page.evaluate(()=>document.readyState),'complete','Page load can finish before paired-device readiness.');
+  assert.equal(await page.locator('#phone-chat').isVisible(),false,'Chat stays hidden while the initial device status is held.');
+  initialDeviceStatus.release();
+  await page.locator('#phone-chat').waitFor({state:'visible',timeout:10000});
   assert.equal(await page.locator('#phone-chat').isVisible(),true,'Chat is the paired phone landing view.');
+  assert.equal(await page.locator('#phone-tab-chat').getAttribute('aria-selected'),'true','The ready paired phone selects Chat.');
   assert.equal(await page.getByRole('tab',{name:'Home',exact:true}).count(),0);
   assert.equal(await page.getByRole('tab',{name:'Phone',exact:true}).count(),0);
   await page.locator('#phone-tab-connection').click();
@@ -520,7 +534,7 @@ try{
   assert.equal(await page.locator('#phone-tab-agent').isVisible(),true);assert.equal(await page.locator('.phone-agent-native-frame').count(),0);assert.equal(await agent().locator('article').count(),0);
   assert.equal(await page.getByRole('tab',{name:'Chat',exact:true}).isVisible(),true,'Revoking owner workspace authority preserves the holder Chat surface.');
   assert.ok(emailRequests.filter(input=>input.action.startsWith('preference')).every(input=>[id(101),id(102)].includes(input.draft_id)),'Every native writing preference action remains bound to its exact draft.');
-  assert.deepEqual(errors,[]);console.log('Phone Agent browser: enrollment, privacy, explicit email-call settings, stable dirty forms, exact call review, explicit writing preference/management with dirty Back and unchanged voice review, filters, receipts, actual native bridge, dirty Gmail save/send, image, sandboxed canvas, push, scope races and phone/desktop layouts passed.');
+  assert.deepEqual(errors,[]);console.log('Phone Agent browser: delayed paired landing, enrollment, privacy, explicit email-call settings, stable dirty forms, exact call review, explicit writing preference/management with dirty Back and unchanged voice review, filters, receipts, actual native bridge, dirty Gmail save/send, image, sandboxed canvas, push, scope races and phone/desktop layouts passed.');
 }catch(error){
   try{
     await screenshot('agent-failure.png');
@@ -531,4 +545,4 @@ try{
     console.error('Phone Agent fixture diagnostics:',JSON.stringify({view,pageErrors:errors,emailActions:emailRequests.map(input=>input.action),nativeActions:nativeRequests.map(input=>input.action),workspaceActions:requests.slice(-20).map(input=>input.action)}));
   }catch{}
   throw error;
-}finally{await browser.close();}
+}finally{initialDeviceStatus.release();await browser.close();}

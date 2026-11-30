@@ -9,8 +9,8 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 
 /** Extend the current MC1 player fixture; do not replace its media, receipts or isolated queue tracks. */
 export async function startMusicHistoryFixture() {
-  const fixture = await startMusicChatFixture();
-  try {
+  let seeded;
+  const fixture = await startMusicChatFixture({prepare(fixture) {
     for (const file of ['api/music-history-v1.php', 'tests/fixtures/music-history-v1.php',
       'tests/fixtures/stem-mp3-metadata-v1.json']) {
       fs.copyFileSync(path.join(repository, file), path.join(fixture.root, file));
@@ -19,7 +19,7 @@ export async function startMusicHistoryFixture() {
 require_once STONEFELLOW_ROOT.'/tests/fixtures/music-history-v1.php';
 require_once STONEFELLOW_ROOT.'/includes/music-history-chat-v1.php';
 `);
-    const seeded = JSON.parse(fixture.run(`music_history_fixture_schema_v1(db());
+    seeded = JSON.parse(fixture.run(`music_history_fixture_schema_v1(db());
 $seed=music_history_fixture_seed_v1(db(),time()-600,8);
 $seed['older']=music_history_fixture_native_v1(db(),41,$seed['clock']-86400,11,6);
 echo json_encode($seed,JSON_THROW_ON_ERROR);`));
@@ -62,11 +62,11 @@ $html=str_replace('<div id="chatWelcome" hidden></div>','<div id="chatWelcome" h
 $html=str_replace('<header class="fixture-top">','<header class="fixture-top"><button type="button" class="vp3-music-history-launch" data-chat-view-target="player">Player</button> ',$html);
 echo $html;
 `);
-    return {...fixture, seeded,
-      historyRequest:(action, fields = {}, options = {}) => fixture.postJson('/api/music-history-v1.php',
-        {action, agent_id:7, conversation_id:43, ...fields}, options),
-      get logs() { return fixture.logs; }};
-  } catch (error) { fixture.close(); throw error; }
+  }});
+  return {...fixture, seeded,
+    historyRequest:(action, fields = {}, options = {}) => fixture.postJson('/api/music-history-v1.php',
+      {action, agent_id:7, conversation_id:43, ...fields}, options),
+    get logs() { return fixture.logs; }};
 }
 
 /** Same browser renderer with the actual typed and NDJSON Chat controllers. */
