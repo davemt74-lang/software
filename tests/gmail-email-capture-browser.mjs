@@ -147,8 +147,15 @@ async function selectNativeText(page,selector,{plain=false}={}){
   await target.evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);const selected=el.ownerDocument.getSelection();selected.removeAllRanges();selected.addRange(range);});
 }
 async function waitForSavedHighlights(page){
-  await page.locator('.vp3-email-saved-highlight').first().waitFor({state:'visible'});
-  const paint=await page.locator('.vp3-email-saved-highlight').first().evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {width:r.width,height:r.height,visibility:s.visibility,events:s.pointerEvents};});
+  // Resize and display changes replace these nodes. Read the current highlight's
+  // visibility and paint in one browser turn, without retaining a detached node.
+  const observed=await page.waitForFunction(()=>{
+    const el=document.querySelector('.vp3-email-saved-highlight');if(!el?.isConnected)return false;
+    const s=getComputedStyle(el),r=el.getBoundingClientRect();
+    if(r.width<=0||r.height<=0||s.visibility!=='visible'||s.display==='none')return false;
+    return {width:r.width,height:r.height,visibility:s.visibility,events:s.pointerEvents};
+  });
+  const paint=await observed.jsonValue();await observed.dispose();
   assert.ok(paint.width>0&&paint.height>0);assert.equal(paint.visibility,'visible');assert.equal(paint.events,'none');
 }
 async function annotationAllowed(page,allowed){
