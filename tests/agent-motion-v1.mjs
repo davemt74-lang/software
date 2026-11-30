@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { humanHandInput, PinchConnection, MotionSampleRecorder } from '../modules/agent-motion-v1.mjs';
+import { humanHandInput, PinchConnection, MotionSampleRecorder } from '../modules/agent-motion-v1.js';
 const manifest=JSON.parse(fs.readFileSync('modules/pinch/v1.7.0/SOURCE.json'));
 for(const [name,hash] of Object.entries(manifest.sha256))assert.equal(crypto.createHash('sha256').update(fs.readFileSync('modules/pinch/v1.7.0/'+name)).digest('hex'),hash);
 console.log('PASS imported Pinch recognizers match the verified v1.7 source bytes');

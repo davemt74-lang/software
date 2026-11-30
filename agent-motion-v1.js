@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const scriptUrl=document.currentScript?.src||location.href;
-  const moduleUrl=new URL(window.VP3_ORB_CONFIG?.motionModuleUrl||'./modules/agent-motion-v1.mjs?v=1',scriptUrl).href;
+  const moduleUrl=new URL(window.VP3_ORB_CONFIG?.motionModuleUrl||'./modules/agent-motion-v1.js?v=1',scriptUrl).href;
   const context=()=>window.VP3_ORB_ADAPTER?.liveSensoryContext?.()||null;
   const key=value=>value?JSON.stringify([value.owner_user_id,value.agent_id,value.conversation_id]):'';
   const safe=()=>!document.hidden&&document.hasFocus()&&window.VP3AgentEyes?.motionSource?.();
@@ -15,7 +15,7 @@
     host.append(section);
     const q=selector=>section.querySelector(selector),enabled=q('[data-motion-enabled]'),status=q('[data-motion-status]'),review=q('[data-motion-review]');
     const pointer=document.createElement('div');pointer.className='vp3-motion-pointer';pointer.hidden=true;pointer.setAttribute('aria-hidden','true');document.body.append(pointer);
-    let connection=null,recorder=null,loading=null,epoch=0,loopTimer=0,replayTimer=0,recordTimer=0,activeKey='',captureId='',saving=false,latest=null,requestGeneration=0;
+    let connection=null,recorder=null,loading=null,epoch=0,loopTimer=0,replayTimer=0,recordTimer=0,activeKey='',captureId='',saving=false,latest=null,requestGeneration=0,inboxGeneration=0;
     const endpoint=()=>window.VP3_ORB_CONFIG?.motionTrainingEndpoint;
     const say=text=>{status.textContent=String(text);};
     function buttons(){
@@ -33,6 +33,7 @@
     function publish(){window.dispatchEvent(new Event('vp3:motion-observed'));}
     function suspend(message='Pinch is off.'){
       epoch++;clearTimeout(loopTimer);loopTimer=0;enabled.checked=false;pointer.hidden=true;connection?.reset();latest=null;publish();
+      q('[data-motion-consent]').checked=false;
       discard('No recording. Camera video is never saved.');say(message);buttons();
     }
     async function loadModule(){
@@ -126,31 +127,37 @@
     async function request(action,extra={}){
       const current=context(),url=endpoint();if(!current||!url)throw Error('Open a ready, saved Chat to use your personal training inbox.');
       const binding=key(current),generation=requestGeneration;
-      const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({action,agent_id:current.agent_id,conversation_id:current.conversation_id,csrf_token:window.VP3_ORB_CONFIG.csrf,...extra})});
-      const data=await response.json().catch(()=>null);
-      if(binding!==key(context())||generation!==requestGeneration)throw Error('The Chat changed. Reopen the personal training inbox.');
-      if(!response.ok||data?.ok!==true)throw Error(data?.error||'The motion inbox could not confirm this request.');return data;
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
+      try{
+        const response=await fetch(url,{method:'POST',credentials:'same-origin',signal:controller.signal,headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({action,agent_id:current.agent_id,conversation_id:current.conversation_id,csrf_token:window.VP3_ORB_CONFIG.csrf,...extra})});
+        const data=await response.json().catch(()=>null);
+        if(binding!==key(context())||generation!==requestGeneration)throw Error('The Chat changed. Reopen the personal training inbox.');
+        if(!response.ok||data?.ok!==true)throw Error(data?.error||'The motion inbox could not confirm this request.');return data;
+      }catch(error){if(controller.signal.aborted)throw Error('The motion inbox timed out. Retry to confirm the same example.');throw error;}
+      finally{clearTimeout(timeout);}
     }
     async function inbox(){
-      const list=q('[data-motion-inbox]');list.replaceChildren();
+      const generation=++inboxGeneration,list=q('[data-motion-inbox]');list.replaceChildren();
       try{
         const data=await request('list');
+        if(generation!==inboxGeneration)return;
+        if(!Array.isArray(data.samples))throw Error('The personal inbox could not be read. Retry shortly.');
         if(!data.samples.length){const li=document.createElement('li');li.textContent='No saved examples for this Agent.';list.append(li);}
         for(const sample of data.samples){
           const li=document.createElement('li'),label=document.createElement('span'),view=document.createElement('button'),remove=document.createElement('button');
           label.textContent=sample.label;view.type=remove.type='button';view.textContent='Review';remove.textContent='Delete';
-          view.addEventListener('click',async()=>{if(recorder?.state==='recording')return;view.disabled=true;try{await loadModule();const data=await request('get',{sample_id:sample.sample_id});discard('Saved example loaded for review.');recorder.sample=data.sample;recorder.state='review';drawFrame(data.sample.frames[0]);q('[data-motion-consent]').checked=false;buttons();}catch(error){review.textContent=error.message;}finally{view.disabled=false;}});
-          remove.addEventListener('click',async()=>{remove.disabled=true;try{await request('delete',{sample_id:sample.sample_id});if(recorder?.sample?.sample_id===sample.sample_id)discard('Saved example deleted.');await inbox();}catch(error){review.textContent=error.message;remove.disabled=false;}});
+          view.addEventListener('click',async()=>{if(saving||recorder?.state==='recording')return;view.disabled=true;try{await loadModule();const data=await request('get',{sample_id:sample.sample_id});discard('Saved example loaded for review.');recorder.sample=data.sample;recorder.state='review';drawFrame(data.sample.frames[0]);q('[data-motion-consent]').checked=false;buttons();}catch(error){review.textContent=error.message;}finally{view.disabled=false;}});
+          remove.addEventListener('click',async()=>{if(saving)return;remove.disabled=true;try{await request('delete',{sample_id:sample.sample_id});if(recorder?.sample?.sample_id===sample.sample_id)discard('Saved example deleted.');await inbox();}catch(error){review.textContent=error.message;remove.disabled=false;}});
           li.append(label,view,remove);list.append(li);
         }
-      }catch(error){review.textContent=error.message;}
+      }catch(error){if(generation===inboxGeneration){const li=document.createElement('li');li.textContent=error.message;list.replaceChildren(li);}}
     }
     q('[data-motion-save]').addEventListener('click',async()=>{
       if(saving||!q('[data-motion-consent]').checked||recorder?.state!=='review')return;
       const sample=recorder.packet();saving=true;buttons();
       try{const data=await request('save',{sample});if(data.saved!==true||data.sample_id!==sample.sample_id)throw Error('The saved example could not be confirmed. Retry this recording.');discard('Example saved privately. It has not trained a model or earned tokens.');await inbox();}
-      catch(error){review.textContent=`${error.message} Your reviewed example remains available to retry.`;}
+      catch(error){review.textContent=error.message+(recorder?.state==='review'&&recorder.sample?.sample_id===sample.sample_id?' Your reviewed example remains available to retry.':' Open the original Agent’s inbox to check whether the example was saved.');}
       finally{saving=false;buttons();}
     });
     enabled.addEventListener('change',()=>void enable());

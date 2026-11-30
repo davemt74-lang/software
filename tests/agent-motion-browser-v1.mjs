@@ -5,7 +5,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 const samples=new Map(),requests=[];let loseSave=true;
 const allowed=new Set(['agent-eyes-core.js','agent-orb-adapter.js','agent-eyes.js','agent-live-context-v1.js','agent-motion-v1.js','agent-orb.css','agent-motion-v1.css',
- 'modules/agent-motion-v1.mjs','modules/pinch/v1.7.0/gesture-engine.js','modules/pinch/v1.7.0/hand-actions.js','modules/pinch/v1.7.0/hand-poses.js','modules/pinch/v1.7.0/hand-swipes.js']);
+ 'modules/agent-motion-v1.js','modules/pinch/v1.7.0/gesture-engine.js','modules/pinch/v1.7.0/hand-actions.js','modules/pinch/v1.7.0/hand-poses.js','modules/pinch/v1.7.0/hand-swipes.js']);
 const server=http.createServer((req,res)=>{
  const name=new URL(req.url,'http://fixture').pathname.slice(1);
  if(allowed.has(name)){res.setHeader('Content-Type',name.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(name));return;}
@@ -69,6 +69,9 @@ try{
  const saved=requests.find(r=>r.action==='save');assert.equal(saved.conversation_id,42);assert.equal(saved.agent_id,7);assert.equal(saved.csrf_token,'fixture');assert.equal(saved.sample.topology,'hand21');assert.equal(saved.sample.frames[0].points.length,21);
  assert.deepEqual(Object.keys(saved.sample).sort(),['contract','sample_id','label','source','topology','coordinates','image_aspect','extractor','consent','frames'].sort());
  pass('an interrupted save keeps review data and retries one scoped sample id');
+ await page.locator('[data-motion-refresh]').dblclick({delay:0});await page.waitForTimeout(150);
+ assert.equal(await page.getByRole('button',{name:'Review',exact:true}).count(),1);
+ pass('rapid inbox refreshes render one current set of examples');
  await page.getByRole('button',{name:'Review',exact:true}).click();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().state==='review');
  assert.equal(await page.locator('[data-motion-save]').isDisabled(),true);await page.locator('[data-motion-replay]').click();await page.waitForTimeout(200);
  await page.getByRole('button',{name:'Delete',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-motion-inbox]').textContent.includes('No saved'));assert.equal(samples.size,0);
@@ -76,8 +79,10 @@ try{
  await page.locator('[data-motion-consent]').check();await page.locator('[data-motion-record]').click();await page.waitForTimeout(400);
  await page.evaluate(()=>{focused=false;window.dispatchEvent(new Event('blur'));});
  assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().state),'idle');assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);assert.equal(await page.locator('[data-motion-save]').isDisabled(),true);
+ assert.equal(await page.locator('[data-motion-consent]').isChecked(),false);
  pass('losing focus discards unfinished capture and releases gesture ownership');
  await page.evaluate(()=>{focused=true;});await page.locator('[data-motion-enabled]').check();await page.waitForTimeout(250);
+ await page.locator('[data-motion-consent]').check();
  await page.locator('[data-motion-record]').click();await page.waitForTimeout(500);await page.evaluate(()=>{cid=43;window.dispatchEvent(new Event('stonefellow:chat-context-changing'));});
  assert.equal(await page.evaluate(()=>VP3AgentMotion.diagnostics().enabled),false);assert.equal(await page.evaluate(()=>VP3AgentEyes.isActive()),false);
  assert.equal(await page.evaluate(()=>camera.getTracks().every(t=>t.readyState==='ended')),true);
