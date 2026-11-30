@@ -35,6 +35,7 @@ function vp3_canvas_image_chat_prepare_v1(PDO $pdo,array $user,int $agent,int $c
 function vp3_canvas_image_chat_queue_v1(PDO $pdo,array $user,array $principal,int $chat,int $turn,array $target,array $plan): array
 {
     if(!vp3_conversation_images_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade for app image edits in Chat.',503);
+    if(vp3_image_count_v1($plan)!==1)throw new InvalidArgumentException('Edit one selected app image at a time.',422);
     $agent=(int)$principal['agent_id'];[$ctx,,$area]=vp3_canvas_image_chat_context_v1($pdo,$user,$agent,$chat,$target);
     $request=vp3_canvas_image_chat_uuid_v1('request:'.$user['id'].':'.$agent.':'.$chat.':'.$turn);
     $job=vp3_coding_canvas_images_edit_v1($pdo,$user,$agent,$chat,$target['canvas_id'],$target['revision'],$target['permission_token'],$request,
@@ -83,7 +84,7 @@ function vp3_canvas_image_chat_projection_v1(PDO $pdo,array $user,array $generat
         [$ctx,$view,$area]=vp3_canvas_image_chat_context_v1($pdo,$user,(int)$row['agent_id'],(int)$row['conversation_id'],vp3_canvas_image_chat_target_v1($row),false);
         $receipt=vp3_canvas_image_chat_receipt_v1($pdo,$ctx,$row,'apply');$current=vp3_coding_canvas_image_selection_row_v1($pdo,$ctx);
         $out['label']=$area['label'];$out['title']=$ctx['canvas']['title'];
-        $out['can_apply']=$receipt===null&&hash_equals($view['revision_token'],$row['selection_token']);
+        $out['can_apply']=$receipt===null&&$area['available']&&$area['image_id']===$row['source_id']&&hash_equals($view['revision_token'],$row['selection_token']);
         $out['is_applied']=$receipt!==null&&(int)$receipt['committed_version']===(int)($current['selection_version']??0)&&$area['image_id']===$row['generation_id'];
         $out['can_undo']=$out['is_applied']&&$area['can_undo'];
     }catch(PDOException $e){throw $e;}catch(RuntimeException|InvalidArgumentException){}
@@ -96,6 +97,11 @@ function vp3_canvas_image_chat_apply_v1(PDO $pdo,array $user,int $agent,int $cha
     $generation=vp3_image_row_v1($pdo,$user,$id);$view=vp3_image_view_v1($pdo,$user,$generation);
     if($view['status']!=='completed')throw new RuntimeException('Wait for the completed image before applying it.',409);
     $expected=$target['selection_token'];
+    if(!$undo&&vp3_canvas_image_chat_receipt_v1($pdo,$ctx,$row,'apply')===null){
+        [,,$area]=vp3_canvas_image_chat_context_v1($pdo,$user,$agent,$chat,$target);
+        if($area['image_id']!==$row['source_id'])throw new RuntimeException('The app base image changed.',409);
+        vp3_coding_canvas_image_selection_source_v1($pdo,$ctx,$row['source_id']);
+    }
     if($undo){
         $receipt=vp3_canvas_image_chat_receipt_v1($pdo,$ctx,$row,'apply');if(!$receipt)throw new RuntimeException('Apply the proposed image first.',409);
         $expected=vp3_coding_canvas_image_selection_token_v1($ctx,['selection_version'=>$receipt['committed_version']]);

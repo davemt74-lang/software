@@ -249,6 +249,7 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
         'marketing_source_changed'=>'The reviewed marketing variant or product photo changed. No image was saved.',
         'canvas_icon_source_changed'=>'The private Canvas or its icon changed before this image finished.',
         'canvas_app_source_changed'=>'The app version, image permission or connected-phone access changed. No app image was published.',
+        'call_image_permission_changed'=>'The call, Agent conversation permission or image settings changed. No call image was published.',
     ];
     $error=$row['error_code'];$message=$error!==''?($messages[$error]??'The image result could not be confirmed. The provider may already have processed the request; it was not automatically retried.'):($status==='failed'?'The image job stopped without a confirmed result. It was not automatically retried.':'');
     if($error===''&&$status==='failed'&&($run['last_error_class']??'')==='lease_expired'){
@@ -572,7 +573,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         ],true)?$e->getMessage():($sent?'provider_outcome_unconfirmed':'quota_preflight_failed');
         if($edit&&$e instanceof DomainException)$code=$e->getCode()===503?'provider_unavailable':($marketing?'marketing_source_changed':($reference?'image_reference_changed':'image_source_changed'));
         $providerRejected=in_array($code,['provider_access_denied','provider_rate_limited','provider_request_rejected'],true);
-        $knownFailure=$providerRejected||in_array($code,['image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed'],true);
+        $knownFailure=$providerRejected||in_array($code,['image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed','call_image_permission_changed'],true);
         try{$settleUsage(!$sent?'aborted':($reportedUsage!==[]||$knownFailure?'failed':'unknown'),$sent&&$providerRejected&&$reportedUsage===[]);}
         catch(Throwable $ignored){$code='service_usage_unavailable';}
         $pdo->prepare('UPDATE agent_image_generations_v1 SET error_code=? WHERE generation_id=? AND owner_user_id=?')->execute([$code,$row['generation_id'],(int)$user['id']]);

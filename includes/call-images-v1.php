@@ -80,7 +80,7 @@ function vp3_call_image_plan_v1(string $text): ?array
 {
     require_once __DIR__.'/chat-image-composer-v1.php';
     $text=trim($text);if(mb_strlen($text)>1200||!vp3_chat_image_reference_intent_allowed_v1($text))return null;
-    if(!preg_match('/\A(?:hey[, ]+)?(?:agent|assistant|vp3)[,.:]?\s+(?:please\s+)?(?:create|generate|draw|make|render)\s+(?:me\s+)?(?:(?:an?|one)\s+)?(?:image|picture|illustration)\s+(?:of|showing|for)\s+(.{3,})\z/isu',$text,$m))return null;
+    if(!preg_match('/\A(?:hey[, ]+)?(?:agent|assistant|vp3)[,.:]?\s+(?:(?:please\s+)|(?:(?:can|could|would)\s+you\s+)(?:please\s+)?)?(?:create|generate|draw|make|render)\s+(?:me\s+)?(?:(?:an?|one)\s+)?(?:image|picture|illustration)\s+(?:of|showing|for)\s+(.{3,})\z/isu',$text,$m))return null;
     return vp3_image_text_plan_v1(['prompt'=>$m[1],'count'=>1]);
 }
 function vp3_call_image_decide_v1(PDO $pdo,array $scope,string $public,string $token,string $participation,mixed $receipts,int $now): ?array

@@ -153,6 +153,7 @@ function vp3_agent_chat_image_turn_result_v2160(PDO $pdo,array $user,array $prin
         'answer'=>'Describe the change you want to make to the selected app image. A completed result will need your review before it replaces the current image.',
         'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','clarification_required','invalid_plan')];
     if(isset($imageTurn['canvas_image_target'])){
+        require_once __DIR__.'/canvas-image-chat-v1.php';
         $live=vp3_capability_live_user_v1($pdo,$user,$principal,$scope,$authority);
         $job=vp3_canvas_image_chat_queue_v1($pdo,$live,$principal,$cid,$mid,$imageTurn['canvas_image_target'],$imageTurn['plan']);
         return ['handled'=>true,'actions'=>[],'sources'=>[],

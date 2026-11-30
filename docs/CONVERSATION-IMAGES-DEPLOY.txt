@@ -1,0 +1,65 @@
+CONVERSATION IMAGES
+
+Deploy the full Cloud ZIP, preserve config.php, .env, private/ and uploads/, and
+run Database Upgrade. This build reuses the installed image provider, billing,
+private media storage, Cloud worker, phone Inbox and consented Agent voice path.
+
+EDIT A SAVED APP IMAGE IN CHAT
+
+Open the app in its original private Chat. In app settings > Images, choose a
+named image area and select Edit this image in Chat. The composer shows the app
+and image-area names and keeps your typed draft. Describe one edit, for example:
+Make this image look like a watercolor painting.
+
+The proposed image appears in Chat. Review it, then choose Apply to app. Undo
+app image restores the previous choice. Apply, Undo and recovery use native
+selection receipts and make no image-provider request. Image creation/editing
+uses the account's existing AI credits. The app version must be tested/applied,
+declare named image areas, and have image editing enabled. A changed app version,
+selection or permission requires a fresh attachment. The target does not persist
+as a generic base-image attachment after a page reload.
+
+CREATE AN IMAGE DURING A CALL
+
+Start an existing browser phone call and the two-sided live caption session.
+With everyone consenting, add the Agent to the conversation. Open Images during
+this call, enable Allow image requests for this call, and save. Optionally enable
+Send completed images to the caller's phone Inbox. This requires one unambiguous
+saved caller contact with an assigned, approved connected phone that already
+has owner-approved Agent access. Caller ID or spoken instructions cannot grant
+phone access. These settings never enroll another phone or widen its permissions.
+
+Say: Agent, create an image of a watercolor mountain landscape.
+
+A direct addressed request in the newest verified captions queues one image
+through the existing Image Specialist. The original Chat gets the progress card
+and the completed image in Canvas. Two requests per call share normal funding,
+active-job and Agent package rules. The existing foreground call session,
+caption, speech and time allowances still apply.
+
+When the exact original phone permission remains current, the native phone
+Inbox receives the image. Optional push follows the phone's existing notification
+settings. The Agent records the actual outcome in the original conversation and
+offers a spoken announcement without waiting for another question. It says
+"I sent it to your phone's Inbox" only after the durable Inbox item and delivery
+receipt commit. Push acceptance does not mean the handset opened the image.
+
+If sharing is off, generation fails, or phone permission changes, the message
+describes that outcome. Human speech interrupts an announcement immediately.
+Pause, Remove, expiry and changed grants fence late audio; an interrupted or
+uncertain announcement is not automatically replayed. A changed phone grant
+cannot revive access to an earlier call image. If phone permission is revoked
+during generation, the owner can retain the completed Canvas image without
+sending it to that phone.
+
+SCOPE AND INSTALLATION CHECKS
+
+This images phase uses the existing foreground browser-call Agent conversation.
+It does not extend the separate scheduled-carrier or HomeServer Media Streams
+transports. Call-created Canvas apps remain a later phase.
+
+After upgrading, verify the owner page and the actual caller phone: app-image
+edit, preview, Apply, Undo, call-image progress, phone Inbox and the spoken
+confirmation. Also check sharing off, revoked phone access and human interruption.
+Repository checks use controlled image/speech providers and simulated browsers;
+they do not certify physical iPhone background delivery or live carrier timing.

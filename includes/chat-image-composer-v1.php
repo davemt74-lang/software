@@ -17,6 +17,7 @@ function vp3_chat_image_reference_context_v1(PDO $pdo,array $user,array $princip
     $reference=null;
     unset($context['image_reference_asset_id'],$context['image_reference'],$context['canvas_image_target']);
     if(array_key_exists('canvas_image_target',$input)){
+        if(isset($input['working_context_ref'])||!empty($input['project_knowledge_r6']['attachments']))throw new RuntimeException('Remove other working context before editing this selected app image.',403);
         require_once __DIR__.'/canvas-image-chat-v1.php';
         $prepared=vp3_canvas_image_chat_prepare_v1($pdo,$user,(int)$principal['agent_id'],(int)($context['conversation_id']??0),vp3_canvas_image_chat_input_v1($input['canvas_image_target']));
         if(vp3_chat_image_reference_input_v1($input)!==(int)$prepared['asset']['id'])throw new RuntimeException('The selected app base image changed.',409);

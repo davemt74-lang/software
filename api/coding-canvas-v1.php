@@ -47,6 +47,7 @@ try {
         && (!is_int($revision) || $revision < 1)) throw new InvalidArgumentException('Choose an exact Canvas revision.');
 
     if($action==='image_chat_target'){
+        if(array_diff(array_keys(get_object_vars($input)),['action','csrf_token','agent_id','conversation_id','canvas_id','revision','area','expected_selection','expected_permission']))throw new InvalidArgumentException('Unsupported app image target input.',422);
         if(defined('VP3_PHONE_AGENT_NATIVE_V1'))throw new RuntimeException('Use the private owner Chat.',403);
         require_once dirname(__DIR__).'/includes/canvas-image-chat-v1.php';
         $target=vp3_canvas_image_chat_input_v1(['canvas_id'=>$canvasId,'revision'=>$revision,'area'=>$input->area??null,
