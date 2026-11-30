@@ -2,7 +2,7 @@
   'use strict';
   const cfg=window.VP3_AGENT_PHONE_SHELL_V1;if(!cfg||window.VP3AgentPhoneShellV1)return;
   const endpoint=new URL(cfg.endpoint,location.href);if(endpoint.origin!==location.origin||endpoint.username||endpoint.password)return;
-  let disposed=false,inFlight=null,lastCall='',update=null;const seen=new Set();
+  let disposed=false,inFlight=null,lastCall='',update=null,failures=0,nextAttempt=0;const seen=new Set();
   const card=document.createElement('section');card.className='vp3-agent-phone-card';card.hidden=true;card.setAttribute('role','region');card.setAttribute('aria-label','Personal phone activity');card.setAttribute('aria-live','polite');document.body.append(card);
   const parentOwnsActivity=()=>{try{return parent!==window&&parent.location.origin===location.origin&&parent.VP3AgentPhoneShellV1?.ownerId===Number(cfg.owner_id)&&parent.VP3AgentPhoneShellV1?.activityEnabled===true;}catch{return false;}};
   const ownerCurrent=()=>!disposed&&!parentOwnsActivity()&&Number(cfg.owner_id)>0&&(!window.VP3_ORB_CONFIG||Number(window.VP3_ORB_CONFIG.ownerKey)===Number(cfg.owner_id))&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -52,14 +52,17 @@
     void voiceReady.then(()=>window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen?.(row.speech,()=>foreground()&&!window.VP3PhoneWorkspaceV1?.attention?.(),{autoReply:false}));
   }
   async function poll(){
-    if(cfg.enabled!==true||!foreground()||inFlight)return;
+    if(cfg.enabled!==true||!foreground()||inFlight||Date.now()<nextAttempt)return;
     const controller=new AbortController();inFlight=controller;const timer=setTimeout(()=>controller.abort(),15000);
     try{const response=await fetch(endpoint.href,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-VP3-Working-Attention':cfg.binding},body:JSON.stringify({action:'activity',csrf_token:cfg.csrf})});
-      if(response.status===401||response.status===403){window.VP3PhoneWorkspaceV1?.dispose?.();dispose();return;}const data=await response.json();
-      if(!response.ok||data.ok!==true||data.owner_user_id!==Number(cfg.owner_id)||!foreground()||!Array.isArray(data.updates))return;
+      if([401,403,419].includes(response.status)){window.VP3PhoneWorkspaceV1?.dispose?.();dispose();return;}const data=await response.json();
+      if(!response.ok||data.ok!==true||data.owner_user_id!==Number(cfg.owner_id)||!Array.isArray(data.updates))throw Error('Phone activity unavailable');
+      failures=0;nextAttempt=0;
+      if(!foreground())return;
       for(const row of data.updates.slice(0,20))present(row);
-    }catch(_){}finally{clearTimeout(timer);if(inFlight===controller)inFlight=null;}
+    }catch(_){if(!disposed){failures=Math.min(failures+1,5);nextAttempt=Date.now()+Math.min(300000,10000*2**failures);}}
+    finally{clearTimeout(timer);if(inFlight===controller)inFlight=null;window.dispatchEvent(new Event('vp3:chat-connection-diagnostics-changed'));}
   }
   function addPhoneButtons(){if(!window.VP3_PHONE_WORKSPACE_V1)return;
     const hosts=[...document.querySelectorAll('.admin-page-actions,.admin-mobile-bar,.site-header .header-right')];
@@ -75,5 +78,7 @@
   window.addEventListener('vp3:phone-attention-changed',render);window.addEventListener('vp3:participant-selection-changed',wake);
   window.addEventListener('focus',wake);window.addEventListener('online',wake);window.addEventListener('pageshow',wake);document.addEventListener('visibilitychange',wake);
   window.addEventListener('resize',position);window.addEventListener('pagehide',dispose,{once:true});window.addEventListener('stonefellow:session-expired',dispose);window.addEventListener('stonefellow:logout',dispose);
-  window.VP3AgentPhoneShellV1=Object.freeze({ownerId:Number(cfg.owner_id),activityEnabled:cfg.enabled===true,refresh:poll,dispose});wake();
+  window.VP3AgentPhoneShellV1=Object.freeze({ownerId:Number(cfg.owner_id),activityEnabled:cfg.enabled===true,refresh:poll,dispose,
+    activityStatus:()=>({enabled:cfg.enabled===true,stopped:disposed,delegated:parentOwnsActivity(),checking:Boolean(inFlight),
+      failures,retryAt:nextAttempt?new Date(nextAttempt).toISOString():null})});wake();
 })();

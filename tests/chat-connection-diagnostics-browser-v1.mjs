@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const files=['chat-connection-diagnostics-v1.js','chat.js','chat-cognitive-presentation-v510.js'];
+const sources=Object.fromEntries(await Promise.all(files.map(async name=>[name,await fs.readFile(new URL('../'+name,import.meta.url),'utf8')])));
+const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+const origin='https://chat-connection-diagnostics.test';let checks=0;
+const html=`<!doctype html><meta charset="utf-8"><body><button id="newChatButton">New Chat</button><div id="chatHistory"></div>
+<button id="chatAgentBriefButton">Agent Brief</button><aside id="chatAgentBriefPopover" hidden><div data-agent-brief-content></div><footer></footer></aside>
+<section id="chatThread" data-view="chat"><div id="chatWelcome"></div><section id="chatLiveContext" hidden></section></section><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button></form>
+<script>window.STONEFELLOW_CHAT={userId:1,agentId:0,initialConversationId:42,initialView:'chat',endpoint:'/api/chat.php',csrf:'PRIVATE_CSRF_CANARY',workingAttentionBinding:'PRIVATE_BINDING_CANARY'};
+window.VP3_COGNITIVE_PRESENTATION_V510={agentId:0,workingAttentionBinding:'PRIVATE_BINDING_CANARY',initiativeRuntime:true,liveContext:true};</script>
+<script src="/chat-connection-diagnostics-v1.js"></script><script src="/chat.js"></script><script src="/chat-cognitive-presentation-v510.js"></script>`;
+try{
+ for(const missingCore of [false,true]){
+  const context=await browser.newContext({acceptDownloads:true});let stage='failed',release;const sends=[],errors=[];
+  try{
+   await context.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedDebug=text;}}}));
+   await context.route(origin+'/**',async route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
+    if(missingCore&&url.pathname==='/chat.js')return route.fulfill({status:404,body:'missing asset'});
+    if(sources[url.pathname.slice(1)])return route.fulfill({contentType:'text/javascript',body:sources[url.pathname.slice(1)]});
+    if(url.pathname==='/broken-source.js')return route.fulfill({contentType:'text/javascript',body:"throw new ReferenceError('PRIVATE_EXCEPTION_CANARY')"});
+    if(url.pathname==='/missing.js')return route.fulfill({status:404,body:'missing asset'});
+    if(url.pathname==='/api/player-library-v76.php')return route.abort('failed');
+    if(url.pathname==='/api/agent-phone-shell-v1.php')return route.fulfill({status:503,json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
+    if(url.pathname==='/api/cognitive-presentation-v510.php')return route.fulfill({status:503,json:{ok:false,error:'temporarily unavailable'}});
+    if(url.pathname==='/api/chat.php'){
+     const body=route.request().postDataJSON();
+     if(body.action==='send')sends.push(body);
+     if(body.action==='load'){
+      if(stage==='pending'){await new Promise(r=>release=r);return route.fulfill({json:{ok:true,messages:[]}}).catch(()=>{});}
+      if(stage==='failed')return route.fulfill({status:503,json:{ok:false,error:'PRIVATE_RESPONSE_CANARY'}});
+      return route.fulfill({json:{ok:true,messages:[{id:1,role:'assistant',message:'Recovered history'}]}});
+     }
+     return route.fulfill({json:{ok:true,conversations:[],updates:[]}});
+    }
+    return route.fulfill({status:404});
+   });
+   const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.name));
+   await page.goto(origin,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.VP3_COGNITIVE_PRESENTATION);
+   if(!missingCore)await page.locator('[data-chat-history-retry]').waitFor();
+   const open=async()=>{await page.locator('#chatAgentBriefButton').focus();for(let n=0;n<3;n++)await page.keyboard.press('d');await page.locator('.chat-initiative-debug').waitFor();};
+   await open();const panel=page.locator('.chat-initiative-debug'),connection=panel.locator('[data-initiative-debug-connection]');
+   assert.match(await connection.innerText(),missingCore?/Chat script has not initialized/:/Latest history load: Failed.*Conversation 42.*HTTP 503.*Server error/);
+   assert.match(await connection.innerText(),/Voice and Canvas: Waiting for Chat/);
+   await page.evaluate(async()=>{
+    window.VP3AgentPhoneShellV1={ownerId:1,activityStatus:()=>({enabled:true,stopped:false,delegated:false,checking:false,failures:3,retryAt:new Date(Date.now()+80000).toISOString()})};
+    await fetch('/api/agent-phone-shell-v1.php?token=PRIVATE_QUERY_CANARY',{method:'POST',headers:{Authorization:'PRIVATE_HEADER_CANARY'},body:JSON.stringify({action:'activity',csrf_token:'PRIVATE_BODY_CANARY'})});
+    await fetch('/api/player-library-v76.php?private=PRIVATE_QUERY_CANARY',{method:'POST',body:JSON.stringify({action:'recent_history',draft:'PRIVATE_DRAFT_CANARY'})}).catch(()=>{});
+    for(const file of ['missing.js','broken-source.js']){const s=document.createElement('script');s.src='/'+file+'?token=PRIVATE_QUERY_CANARY';document.body.append(s);}
+   });
+   await page.waitForFunction(()=>window.VP3ChatConnectionDiagnosticsV1.snapshot().assets.length>=(document.querySelector('[src="/chat.js"]')&&!window.STONEFELLOW_CHAT_CONTINUITY_V87?3:2));
+   const text=await connection.innerText();
+   assert.match(text,/Phone activity polling: Backing off/);assert.match(text,/Phone consecutive failures: 3/);
+   assert.match(text,/agent-phone-shell-v1.php.*HTTP 503/);assert.match(text,/player-library-v76.php.*No HTTP response/);
+   assert.match(text,/missing.js.*asset_load_failed/);assert.match(text,/broken-source.js.*ReferenceError/);
+   await panel.getByRole('button',{name:'Copy report',exact:true}).click();
+   const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
+   assert.doesNotMatch(JSON.stringify(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot())),/PRIVATE_/);
+   const downloading=page.waitForEvent('download');await panel.getByRole('button',{name:'Download report',exact:true}).click();const download=await downloading;
+   assert.match(download.suggestedFilename(),/^VP3-Chat-Diagnostics-.*\.txt$/);
+   const report=await fs.readFile(await download.path(),'utf8');assert.match(report,/Chat connection:/);assert.doesNotMatch(report,/PRIVATE_/);checks++;
+   await panel.getByRole('button',{name:'Close',exact:true}).click();
+   if(!missingCore){
+    await page.clock.install();await page.clock.pauseAt(new Date(Date.now()+1000));stage='pending';await page.locator('[data-chat-history-retry]').click();await open();
+    assert.match(await connection.innerText(),/Chat connection: Loading the conversation/);
+    await page.clock.runFor(10020);
+    await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().history.reason==='timeout');
+    assert.match(await connection.innerText(),/Latest history load: Failed.*Timed out/);
+    release?.();await panel.getByRole('button',{name:'Close',exact:true}).click();stage='ready';await page.locator('[data-chat-history-retry]').click();
+    await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
+    await open();assert.match(await connection.innerText(),/Chat connection: Ready/);assert.match(await connection.innerText(),/Latest history load: Loaded.*Conversation 42/);
+    await panel.getByRole('button',{name:'Close',exact:true}).click();stage='pending';
+    await page.evaluate(()=>{void STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(43);});
+    await page.waitForFunction(()=>VP3ChatConnectionDiagnosticsV1.snapshot().history.conversationId===43);
+    assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot().ready),false,'A conversation switch must not report the previous Chat as ready');
+    await open();assert.match(await connection.innerText(),/Voice and Canvas: Waiting for Chat/);release?.();
+    await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()===43&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
+    await open();assert.match(await connection.innerText(),/Chat connection: Ready/);
+    assert.deepEqual(sends,[],'Diagnostics and retry must not create an AI turn');checks++;
+   }
+   await page.evaluate(()=>{window.STONEFELLOW_CHAT.userId=2;window.dispatchEvent(new Event('vp3:chat-connection-diagnostics-changed'));});
+   assert.equal(await panel.count(),0);assert.equal(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot()),null);checks++;
+   console.log('ok - ddd connection report, copy/download and owner fence with '+(missingCore?'missing Chat script':'failed and recovered history'));
+  }finally{release?.();await context.close();}
+ }
+ console.log('CHAT_CONNECTION_DIAGNOSTICS=PASS ('+checks+' journeys)');
+}finally{await browser.close();}

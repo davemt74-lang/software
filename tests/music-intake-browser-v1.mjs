@@ -244,6 +244,104 @@ try{
     }
     await context.close();
   }
+  // Keep the original mouse journeys intact and qualify keyboard use on a
+  // separate real queue. A disabled upload trigger is not a focus-return target.
+  {
+    const context=await contextFor(320,740);context.setDefaultTimeout(30000);context.setDefaultNavigationTimeout(30000);
+    const page=await context.newPage();activePage=page;page.on('pageerror',error=>errors.push(error.message));
+    const requests=[];liveRequests=requests;
+    page.on('request',request=>{
+      const url=new URL(request.url());if(url.origin!==f.base)return;
+      const endpoint=url.pathname==='/api/music-intake-v1.php'?'intake':url.pathname==='/api/stem-direct-v79.php'?'stem':null;
+      if(endpoint)requests.push({endpoint,action:requestFields(request).action});
+    });
+    try{
+      await page.goto(f.base+'/music-intake.php?workspace=1');await ready(page);await settleNavigation(page);
+      const beforeIds=new Set(await page.locator('[data-intake-item]').evaluateAll(nodes=>nodes.map(n=>n.dataset.intakeItem)));
+      await page.locator('[data-intake-masters]').setInputFiles(file('Keyboard evening.wav',f.files.master,'audio/wav'));
+      const ids=(await page.locator('[data-intake-item]').evaluateAll(nodes=>nodes.map(n=>n.dataset.intakeItem))).filter(id=>!beforeIds.has(id));
+      equal(ids.length,1,'Keyboard320 prepares one distinct intended song');
+      const id=ids[0];await choose(page,id,'project',f.project,'Keyboard evening REAPER.zip');
+      const catalogBefore=count('artist_catalog_tracks_v181');
+      await page.evaluate(()=>{
+        const identify=node=>{
+          if(node?.matches('[data-intake-resume]'))return 'start-song';
+          if(node?.matches('[data-review-project="project_name"]'))return 'project-name';
+          if(node?.matches('[data-review-project="tempo_bpm"]'))return 'tempo-bpm';
+          if(node?.matches('[data-review-track="title"]'))return 'track-title';
+          if(node?.matches('[data-review-autofill]'))return 'restore';
+          if(node?.matches('[data-review-save]'))return 'save';
+          if(node?.matches('[data-intake-masters]'))return 'masters';
+          if(node?.matches('button')&&node.textContent==='Start another batch')return 'new-batch';
+          return 'other';
+        };
+        const keys=[];
+        document.addEventListener('keydown',event=>{
+          if(['Enter','Tab','Escape'].includes(event.key))keys.push({key:event.key,shift:event.shiftKey,trusted:event.isTrusted,
+            repeat:event.repeat,alt:event.altKey,ctrl:event.ctrlKey,meta:event.metaKey,target:identify(event.target)});
+        },true);
+        window.__intakeKeyboardProbe={keys,focus:()=>identify(document.activeElement),
+          background:()=>[...document.body.children].filter(node=>!node.matches('.stem-import-review-shell')).map((node,index)=>({index,tag:node.tagName,id:node.id,inert:node.inert}))};
+      });
+      const focus=()=>page.evaluate(()=>window.__intakeKeyboardProbe.focus()),focusStates=[];
+      const backgroundBefore=await page.evaluate(()=>window.__intakeKeyboardProbe.background());
+      await page.waitForFunction(id=>{const action=document.querySelector(`[data-intake-item="${id}"] [data-intake-resume]`);return action&&!action.disabled&&!action.hidden;},id);
+      await page.locator(row(id)+' [data-intake-resume]').focus();focusStates.push(await focus());
+      equal(focusStates.at(-1),'start-song','Keyboard320 can focus the native Start song action');
+      await page.keyboard.press('Enter');
+      const review=page.locator('[role="dialog"]').filter({has:page.locator('[data-review-save]')});await review.waitFor();
+      equal(saved(id).status,'committed','Keyboard320 Enter saves the master before project review');
+      const originalReceiptJson=saved(id).receipt_json,target=receipt(id);
+      await page.waitForFunction(()=>document.activeElement?.matches('[data-review-project="project_name"]'));
+      focusStates.push(await focus());equal(focusStates.at(-1),'project-name','Keyboard320 review initially focuses editable Project name');
+      const backgroundDuring=await page.evaluate(()=>window.__intakeKeyboardProbe.background());
+      equal(backgroundDuring,backgroundBefore.map(node=>({...node,inert:true})),'Keyboard320 review makes the existing background inert');
+      await page.keyboard.press('Tab');focusStates.push(await focus());
+      equal(focusStates.at(-1),'tempo-bpm','Keyboard320 native Tab reaches the next editable project field');
+      await page.keyboard.press('Shift+Tab');focusStates.push(await focus());
+      equal(focusStates.at(-1),'project-name','Keyboard320 native Shift+Tab returns to Project name');
+      await page.keyboard.press('Shift+Tab');await page.keyboard.press('Shift+Tab');focusStates.push(await focus());
+      equal(focusStates.at(-1),'restore','Keyboard320 native Shift+Tab reaches the first dialog action');
+      await page.keyboard.press('Shift+Tab');focusStates.push(await focus());
+      equal(focusStates.at(-1),'save','Keyboard320 native Shift+Tab wraps inside the dialog to Save Import');
+      await page.keyboard.press('Tab');focusStates.push(await focus());
+      equal(focusStates.at(-1),'restore','Keyboard320 native Tab wraps inside the dialog to Restore Parsed Suggestions');
+      await page.keyboard.press('Escape');await review.waitFor({state:'detached'});
+      equal(await review.count(),0,'Keyboard320 native Escape closes the project review');
+      await page.waitForFunction(id=>{
+        const item=document.querySelector(`[data-intake-item="${id}"]`),batch=[...document.querySelectorAll('#musicIntake button')].find(node=>node.textContent==='Start another batch');
+        return /optional.*cancelled/i.test(item?.textContent||'')&&batch&&!batch.disabled;
+      },id);
+      const retained={catalogsAdded:count('artist_catalog_tracks_v181')-catalogBefore,status:saved(id).status,receiptJson:saved(id).receipt_json};
+      equal(retained,{catalogsAdded:1,status:'committed',receiptJson:originalReceiptJson},'Keyboard320 Escape retains exactly one committed song and its original receipt');
+      const catalog=f.query('SELECT * FROM artist_catalog_tracks_v181 WHERE id=?',[target.catalog_track_id])[0];
+      const masterSha256=hash(readFileSync(join(f.root,catalog.audio_path))),expectedMasterSha256=hash(f.files.master);
+      equal(masterSha256,expectedMasterSha256,'Keyboard320 Escape preserves the exact saved listening master bytes');
+      const projects=f.query('SELECT status,state_json FROM music_stem_recovery_v1 WHERE owner_user_id=? AND workspace_id=? AND track_id=?',[11,1,target.production_track_id]);
+      const cancellation={projects:projects.length,status:projects[0]?.status,reviewApproved:projects.length===1?JSON.parse(projects[0].state_json).review_approved:null,
+        stems:Number(f.query('SELECT COUNT(*) AS n FROM track_stems WHERE track_id=?',[target.production_track_id])[0].n),
+        aborts:requests.filter(request=>request.endpoint==='stem'&&request.action==='abort').length,
+        activationActions:requests.filter(request=>request.endpoint==='stem'&&['review','save_open','save_rpp','save_db','row_add','file_place','save_finish'].includes(request.action)).map(request=>request.action)};
+      equal(cancellation,{projects:1,status:'cancelled',reviewApproved:false,stems:0,aborts:1,activationActions:[]},'Keyboard320 Escape performs one real project abort without approving or activating stems');
+      const backgroundAfter=await page.evaluate(()=>window.__intakeKeyboardProbe.background());
+      equal(backgroundAfter,backgroundBefore,'Keyboard320 Escape restores every prior background inert state');
+      const coreBefore=hash(JSON.stringify(f.coreSnapshot())),newBatch=page.getByRole('button',{name:'Start another batch',exact:true});
+      await newBatch.focus();focusStates.push(await focus());
+      equal(focusStates.at(-1),'new-batch','Keyboard320 can focus a current enabled action after cancellation');
+      await page.keyboard.press('Enter');await page.waitForFunction(()=>document.activeElement?.matches('[data-intake-masters]'));
+      focusStates.push(await focus());
+      const continued={focus:focusStates.at(-1),announcement:await page.locator('#musicIntake > [role="status"]').textContent(),coreSha256:hash(JSON.stringify(f.coreSnapshot()))};
+      equal(continued,{focus:'masters',announcement:'New batch ready. Choose up to 30 listening masters.',coreSha256:coreBefore},'Keyboard320 native Enter starts another batch and focuses Listening masters without a server write');
+      const keys=await page.evaluate(()=>window.__intakeKeyboardProbe.keys);
+      const expectedKeys=[['Enter',false,'start-song'],['Tab',false,'project-name'],['Tab',true,'tempo-bpm'],['Tab',true,'project-name'],
+        ['Tab',true,'track-title'],['Tab',true,'restore'],['Tab',false,'save'],['Escape',false,'restore'],['Enter',false,'new-batch']]
+        .map(([key,shift,target])=>({key,shift,trusted:true,repeat:false,alt:false,ctrl:false,meta:false,target}));
+      equal(keys,expectedKeys,'Keyboard320 records the exact trusted native Enter Tab Shift+Tab Escape sequence');
+      evidence.push({label:'keyboard phone320',keyboardJourney:{version:1,viewport:[320,740],keys,focusStates,backgroundBefore,backgroundDuring,backgroundAfter,
+        retained:{catalogsAdded:retained.catalogsAdded,status:retained.status,originalReceiptRetained:retained.receiptJson===originalReceiptJson},
+        masterSha256,expectedMasterSha256,cancellation,dialogClosed:await review.count()===0,continued,coreBefore}});
+    }finally{await context.close();}
+  }
   equal(errors,[],'Native queue, parser, review and destination runtime emit no uncaught browser errors');
   ok(!/Fatal error|graph sync failed/.test(f.logs),'Actual host routes have all required production schema fields');
   equal(hashes(f.root,fixtureSources),fixtureSourceHashes,'Actual copied production source remains unchanged throughout the browser journey');
