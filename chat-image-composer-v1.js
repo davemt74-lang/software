@@ -57,6 +57,7 @@
   function forget(cid){try{sessionStorage.removeItem(storageKey(cid));}catch{}}
   function remember(){
     if(!selection)return;
+    if(selection.canvasTarget){forget(selection.conversationId);return;}
     try{sessionStorage.setItem(storageKey(selection.conversationId),JSON.stringify({assetId:selection.asset.id,binding}));}catch{}
   }
   function message(text){toolStatus.textContent=text||'';}
@@ -108,7 +109,7 @@
     if(chip.hidden)return;
     if(selection){
       const preview=make('img');preview.src=selection.asset.url;preview.alt='Selected base image';preview.width=48;preview.height=48;
-      const text=make('div');text.append(make('strong','Base image'),make('span',selection.asset.title||'Uploaded image'));
+      const text=make('div');text.append(make('strong',selection.canvasLabel||'Base image'),make('span',selection.asset.title||'Uploaded image'));
       chip.append(preview,text);
     }else if(operation){
       const shimmer=make('span',null,'vp3-image-upload-indicator');shimmer.setAttribute('aria-hidden','true');
@@ -268,6 +269,17 @@
   window.addEventListener('pagehide',()=>operation?.controller.abort(),{once:true});
   window.VP3ImageComposer=Object.freeze({
     attachAsset:attachLibraryImage,
+    async attachCanvasImage(value){
+      if(!available()||operation||!value?.target||typeof value.label!=='string'||typeof value.title!=='string')return false;
+      const asset=safeAsset(value.asset);if(!asset)return false;
+      const op={kind:'selection',conversationId:currentId(),controller:new AbortController()};operation=op;render();
+      try{
+        const checked=await validate(asset.id,op);if(!owned(op)||!available())return false;
+        selection={asset:checked,conversationId:op.conversationId,selectionId:++revision,canvasTarget:{...value.target},canvasLabel:value.title+' · '+value.label};
+        operation=null;remember();render();referenceMessage('App image attached. Describe the edit in Chat. Your draft is kept.');input.focus({preventScroll:true});return true;
+      }catch(error){if(operation===op)referenceMessage(error.message);return false;}
+      finally{if(operation===op){operation=null;render();}}
+    },
     offerImage(asset,{conversationId,agentId,ownerKey,viewToken,index=0,count=1,isCurrent}={}){
       if(!viewToken||typeof isCurrent!=='function'||!identity()||conversationId!==currentId()||agentId!==agent
         ||String(ownerKey)!==owner||!Number.isInteger(index)||!Number.isInteger(count)||count<1||count>12||index<0||index>=count)return false;
@@ -289,7 +301,7 @@
         clear(true);throw new Error('Use your private owner Chat for this base image.');
       }
       if(!identity()||selection.conversationId!==cid){clear();throw new Error('The image attachment belongs to a different Chat. Choose it again.');}
-      return {assetId:selection.asset.id,conversationId:cid,selectionId:selection.selectionId};
+      return {assetId:selection.asset.id,conversationId:cid,selectionId:selection.selectionId,...(selection.canvasTarget?{canvasTarget:{...selection.canvasTarget}}:{})};
     },
     consume(result,reference){
       if(!reference||!selection||reference.selectionId!==selection.selectionId||reference.assetId!==selection.asset.id

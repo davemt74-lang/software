@@ -242,6 +242,8 @@ function vp3_phone_agent_workspace_item_v1(PDO $pdo,array $scope,string $itemRef
     $ref=vp3_phone_agent_workspace_id_v1($itemRef);$owner=(int)$scope['user']['id'];$agent=$scope['agent']['id'];
     $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',[$owner,$agent,$ref])->fetch(PDO::FETCH_ASSOC);
     vp3_phone_agent_workspace_need_v1($row!==false,404);
+    require_once __DIR__.'/call-images-v1.php';
+    vp3_phone_agent_workspace_need_v1(vp3_call_image_phone_allowed_v1($pdo,$scope['user'],$row['source_kind'],$row['source_id'],$scope['device'],$scope['enrollment'],$scope['now']),404);
     $source=vp3_phone_agent_workspace_source_v1($pdo,$scope['user'],$agent,$row['source_kind'],$row['source_id'],$scope['now']);
     vp3_phone_agent_workspace_need_v1($source!==null&&$source['conversation_id']===(int)$row['conversation_id'],404);
     $row=vp3_phone_agent_workspace_store_v1($pdo,$owner,$agent,$source,$scope['now']);
@@ -542,6 +544,8 @@ function vp3_phone_agent_workspace_push_current_v1(PDO $pdo,array $device,array 
         vp3_phone_agent_workspace_chat_v1($pdo,$owner,$agent['id'],(int)$e['conversation_id']);
         $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_agent_items_v1 WHERE owner_user_id=? AND agent_id=? AND item_ref=?',[$owner,$agent['id'],$source['id']])->fetch(PDO::FETCH_ASSOC);
         if (!$row||(int)$row['revision']!==$source['revision']) return false;
+        require_once __DIR__.'/call-images-v1.php';
+        if(!vp3_call_image_phone_allowed_v1($pdo,$user,$row['source_kind'],$row['source_id'],$live,$e,$now))return false;
         $native=vp3_phone_agent_workspace_source_v1($pdo,$user,$agent['id'],$row['source_kind'],$row['source_id'],$now);
         if (!$native||!hash_equals($row['source_revision'],$native['source_revision'])||$native['conversation_id']!==(int)$row['conversation_id']
             ||!in_array($native['state'],['ready','needs_review'],true)||($native['notification_eligible']??true)===false) return false;

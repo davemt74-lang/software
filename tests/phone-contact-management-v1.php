@@ -131,6 +131,19 @@ $dstDate=(new DateTimeImmutable('second Sunday of March '.(gmdate('Y')+1),new Da
 denies(fn()=>schedule_save(schedule_input($id,['date'=>$dstDate,'time'=>'02:30','timezone'=>'America/New_York'])),422,'nonexistent DST wall-clock time is rejected clearly');
 $foldDate=(new DateTimeImmutable('first Sunday of November '.(gmdate('Y')+1),new DateTimeZone('UTC')))->format('Y-m-d');
 denies(fn()=>schedule_save(schedule_input($id,['date'=>$foldDate,'time'=>'01:30','timezone'=>'America/New_York','duration_minutes'=>60])),422,'fold-spanning interval is rejected before creating an uneditable Calendar event');
+// The selected local day, not the UTC calendar date, governs the form; the
+// server validates elapsed seconds. Fixed clocks exercise exact 60/59s edges.
+$sameDayScope=vp3_phone_workspace_scope_v1($pdo,user(),['conversation_id'=>11,'agent_id'=>0]);
+$sameDayNow=strtotime('2026-11-30 17:00:00 UTC');
+$sameDay=schedule_input($id,['mutation_id'=>'fixture-same-day-one-minute','date'=>'2026-11-30','time'=>'10:01','timezone'=>'America/Phoenix','recurrence'=>'none','duration_minutes'=>1]);
+$soon=vp3_phone_contact_schedule_save_v1($pdo,$sameDayScope,$sameDay,$sameDayNow);
+c(event($soon['schedule']['event_id'])['start_at_utc']==='2026-11-30 17:01:00','same-day call at exactly sixty seconds is saved in the selected timezone');
+$pdo->prepare('DELETE FROM user_calendar_events WHERE id=?')->execute([$soon['schedule']['event_id']]);
+denies(fn()=>vp3_phone_contact_schedule_save_v1($pdo,$sameDayScope,$sameDay,$sameDayNow+1),422,'a new call fifty-nine seconds away is rejected');
+denies(fn()=>vp3_phone_contact_schedule_save_v1($pdo,$sameDayScope,array_replace($sameDay,['time'=>'10:00']),$sameDayNow),422,'a new call in the current or past minute is rejected');
+$midnight=vp3_phone_contact_schedule_save_v1($pdo,$sameDayScope,array_replace($sameDay,['mutation_id'=>'fixture-next-local-midnight','date'=>'2026-12-01','time'=>'00:00']),strtotime('2026-12-01 06:59:00 UTC'));
+c(event($midnight['schedule']['event_id'])['start_at_utc']==='2026-12-01 07:00:00','one-minute notice works across local midnight');
+$pdo->prepare('DELETE FROM user_calendar_events WHERE id=?')->execute([$midnight['schedule']['event_id']]);
 $request=schedule_input($id);$created=schedule_save($request);$schedule=$created['schedule'];$eventId=$schedule['event_id'];
 c($created['created']&&$created['execution_enabled']===false&&$schedule['recurrence']==='daily'&&$schedule['duration_minutes']===3&&$schedule['objectives']===$request['objectives'],'daily schedule stores reviewed duration and ongoing objectives without execution authority');
 $event=event($eventId);

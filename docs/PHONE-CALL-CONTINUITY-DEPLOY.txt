@@ -10,34 +10,54 @@ message rollout during Database Upgrade.
 
 CALLING WHILE BROWSING
 
-Open Phone from any authorized member or Admin header, choose Open calling
-window, then click Enable calls in this browser in that window. Allow the
-browser's popup for VP3 when requested. Keep the Phone window open while talking.
-It owns one native calling device, microphone lease, live call and optional
-consented captions while the other VP3 pages navigate or reload.
+Open Phone from any authorized member or Admin header, select a number and
+click Enable calls in this browser. Calls use that page by default. Closing the
+slide-out keeps the call connected and shows compact Answer/Decline, Mute,
+Keypad and Hang up controls. Open Phone restores the full controls. Changing
+Chat during a call keeps captions, Agent participation and call images attached
+to the original conversation; the next calling context applies after hangup.
+
+Open calling window is an optional choice before a call. Use it when you want
+to navigate or reload VP3 pages while talking. If an idle page already owns
+calling, a successful popup releases that device before the window can register.
+A blocked popup preserves the existing page device. Enable calls explicitly in
+the separate window. Active calls are not transferred between documents.
+
+An in-page call needs its page to stay open. Reloading or leaving it displays
+the browser's active-call warning; continuing disconnects that call. With the
+optional calling window, keep that window open while browsing other VP3 pages.
+Only one tab/window may own the native device for this installation and session.
+Other tabs show controls for its exact current call rather than registering a
+second device. Modern secure-context BroadcastChannel and Web Locks are required.
 
 The saved enable choice remains scoped to this signed-in user and installation.
-Opening a window or loading a page does not register, dial or take a microphone.
-Enable explicitly in a newly opened Phone window, including after an upgrade.
-Reviewing a destination from another page only stages the native call form; the
-actual Call click remains in Phone, using the existing native carrier intent,
-exact-call binding, permissions, subscription and recording checks.
+Opening a page or window does not place a call or take a microphone. A fresh
+window requires explicit enable. Reviewing a destination from another tab only
+stages the native form; Call remains an explicit action in the calling tab or
+window using the existing intent, exact-call, subscription and recording checks.
+Incoming saved Chat cards and compact controls address that same call.
 
-Incoming calls offer Answer and Decline in the current page's personal Phone
-card. The slideout and saved Chat call cards operate the same exact call. End
-call and mute controls cannot apply to a different or newer call. The full Phone
-window retains native Contacts, Recent calls, Voicemail, call review and live
-caption controls. Consented caller captions continue there during navigation.
-Opening a page without its own calling context does not end a personal call.
+Close/reload of the calling document, logout, revocation, account/session changes
+or an expired permission ends its runtime. Unconfirmed controls never retry a
+mutation or redial. A fresh owner requires current authorization; stale control
+messages cannot operate its calls. No missing asset silently registers a device.
 
-Close/reload of the Phone window, logout, revocation, account/session changes or
-an expired permission ends its own runtime. Controls show unconfirmed state if
-the window stops responding. A lost acknowledgement never retries a mutation
-or redials. A new window requires fresh authorization; stale window messages
-cannot control it. Only one owner window may register for this installation and
-session. Modern secure-context BroadcastChannel and Web Locks are required;
-missing assets or unavailable primitives give recovery guidance and do not
-silently create another device on the browsing page.
+SAME-DAY CALL SCHEDULING
+
+Contact schedules may start today, at least 60 seconds after the server receives
+the save. The form defaults to the earliest whole minute at least one minute
+from now in its selected timezone. In one minute refreshes that choice without
+saving or dialing. If the form was left open too long, use that button again.
+Calendar conflicts, recipient calling hours, permissions and cadence still apply.
+An existing recurring series may retain its historical anchor when edited.
+
+CONVERSATION IMAGES AND MUSIC DISCOVERY
+
+This combined build includes merged PR #1000 and its app/call image features,
+plus Music Discovery. Run Database Upgrade for the combined build before testing
+these features. Follow docs/CONVERSATION-IMAGES-DEPLOY.txt for the per-call image
+consent and approved phone Inbox destination. The Agent's spoken delivery result
+uses the saved outcome; generating an image does not claim it reached a phone.
 
 No provider token, microphone audio or private message body is placed in browser
 storage or inter-window messages. Inter-window status includes the current call
@@ -108,8 +128,9 @@ Existing native call, carrier intent, attachment, Gmail and review checks run to
 
 Local browser checks do not prove real carrier/RTP audio or a physical iPhone's
 background lifecycle. Perform one controlled live call after deployment: answer
-from an authorized page, navigate member/Admin pages with Phone left open,
-confirm both people hear each other, check captions if consented, and end once.
+inside the current page, close/reopen Phone and confirm both people still hear
+each other. Check consented captions/images, then hang up once. Test the optional
+window separately with member/Admin navigation while that window stays open.
 Check paired-phone message/request delivery while editing and after returning
 to Chat. A phone/device OS may suspend a background browser window.
 

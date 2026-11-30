@@ -252,7 +252,20 @@ function renderJob(s,card,g){
  if(s.status.textContent!==statusText)s.status.textContent=statusText;
  s.details.replaceChildren();
  if(g.message){const message=make('p',g.message);message.className='vp3-image-generation-message';s.details.appendChild(message);}
- if(hasImage){s.details.appendChild(imageGallery(images,s));return;}
+ if(hasImage){
+  if(g.app_target&&typeof g.app_target.label==='string'){
+   s.details.appendChild(make('p',(g.app_target.title||'App')+' · '+g.app_target.label));
+   for(const [action,label,allowed] of [['app_apply','Apply to app',g.app_target.can_apply],['app_undo','Undo app image',g.app_target.can_undo]]){
+    const control=make('button',label);control.type='button';control.disabled=allowed!==true;
+    control.onclick=async()=>{
+     if(!active(s)||control.disabled)return;control.disabled=true;
+     try{const data=await api(action,{generation_id:g.id,confirmed:true},s);if(active(s))renderJob(s,card,data.generation);}
+     catch(error){if(active(s)){s.details.appendChild(make('p',error.message));void poll(s,card,g.id,true);}}
+    };s.details.appendChild(control);
+   }
+  }
+  s.details.appendChild(imageGallery(images,s));return;
+ }
  if(Object.hasOwn(inProgress,g.status)){
   const progress=progressPanel(s,card,g,count,expiresAt);s.details.append(progress);refreshClocks();
   const cancel=make('button','×');cancel.type='button';cancel.className='vp3-image-cancel';cancel.title='Cancel image';cancel.setAttribute('aria-label','Cancel image');cancel.onclick=async()=>{

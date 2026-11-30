@@ -5373,7 +5373,7 @@
         input_mode:inputMode === 'voice' ? 'voice' : 'text'
       };
       if(workingContextRef)payload.working_context_ref=workingContextRef;
-      if(imageReference)payload.image_reference_asset_id=imageReference.assetId;
+      if(imageReference){payload.image_reference_asset_id=imageReference.assetId;if(imageReference.canvasTarget)payload.canvas_image_target=imageReference.canvasTarget;}
       if(initiativeReply)payload.initiative_reply=initiativeReply;
       if(automaticVoiceReply){
         payload.initiative_reply_auto_voice=true;

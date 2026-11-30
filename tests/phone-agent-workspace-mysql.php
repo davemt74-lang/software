@@ -67,6 +67,8 @@ $pdo->exec("CREATE TABLE users(id INT UNSIGNED PRIMARY KEY,is_active INT,workspa
     INSERT INTO user_agents VALUES(7,1,1,'Longfellow'),(8,1,1,'Second'),(9,2,1,'Foreign secret Agent'),(10,1,0,'Disabled');
     CREATE TABLE chat_conversations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id INT UNSIGNED,user_agent_id BIGINT UNSIGNED NULL,artist_workspace_id BIGINT NULL,title VARCHAR(190));
     INSERT INTO chat_conversations VALUES(101,1,NULL,NULL,'Main'),(102,1,7,NULL,'Selected'),(103,1,8,NULL,'Other'),(104,1,NULL,NULL,'Another Main'),(201,2,NULL,NULL,'Foreign');
+    CREATE TABLE chat_messages(id BIGINT UNSIGNED PRIMARY KEY,context_json TEXT);
+    CREATE TABLE agent_image_generations_v1(generation_id CHAR(36) PRIMARY KEY,owner_user_id INT UNSIGNED,config_json TEXT);
     CREATE TABLE vp3_phone_devices_v1(id CHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,token_hash CHAR(64) NOT NULL UNIQUE,
         device_name VARCHAR(48),device_role VARCHAR(12),device_status VARCHAR(12),expires_at BIGINT,generation BIGINT,UNIQUE(owner_user_id,id),FOREIGN KEY(owner_user_id) REFERENCES users(id));
     CREATE TABLE workspace_native_sources(source_id VARCHAR(190) PRIMARY KEY,owner_user_id INT UNSIGNED,agent_id BIGINT UNSIGNED,conversation_id BIGINT UNSIGNED,
@@ -221,6 +223,8 @@ workspace_reject(404,fn()=>vp3_phone_agent_workspace_request_v1($pdo,$other,$tok
 // Actual enrolled native host contexts; no native provider/dispatch action is executed by these delegation checks.
 $nativeDraft=str_repeat('d',32);$nativeCanvas='10000000-0000-4000-8000-000000000002';$nativeAttention=str_repeat('e',64);
 $nativeImage='20000000-0000-4000-8000-000000000002';
+// Preserve ordinary pre-upgrade images while the call-image guard requires native purpose metadata.
+$pdo->prepare('INSERT INTO agent_image_generations_v1(generation_id,owner_user_id,config_json) VALUES(?,2,?)')->execute([$nativeImage,'{"mode":"generate"}']);
 $nativeSeed=$pdo->prepare("INSERT INTO workspace_native_sources(source_id,owner_user_id,agent_id,conversation_id,source_kind,version,state,needs_action,occurred_epoch,updated_epoch,body) VALUES(?,2,0,?,?,1,?,1,?,?,'Native fixture only')");
 foreach([[$nativeDraft,'gmail_draft','needs_review'],[$nativeCanvas,'canvas','ready'],[$nativeAttention,'gmail_attention','needs_review'],[$nativeImage,'image','ready']] as [$nativeId,$nativeKind,$nativeState])
     $nativeSeed->execute([$nativeId,$otherStatus['conversation_id'],$nativeKind,$nativeState,$now-1,$now-1]);

@@ -42,6 +42,8 @@ jobs:
           php tests/coding-canvas-image-gallery-v1.php
           php tests/coding-canvas-image-selections-v1.php
           php tests/phone-canvas-images-v1.php
+          php tests/canvas-image-chat-v1.php
+          php tests/call-images-v1.php
           node tests/coding-canvas-images-http-v1.mjs
       - name: Canvas images native MySQL limits and concurrent canonical admission
         env:
@@ -54,6 +56,8 @@ jobs:
           php tests/coding-canvas-image-gallery-v1.php
           php tests/coding-canvas-image-selections-v1.php
           php tests/phone-canvas-images-v1.php
+          php tests/canvas-image-chat-v1.php
+          php tests/call-images-v1.php
       - name: Current principal and authorization fallback regressions
         run: |
           php -l includes/permissions.php

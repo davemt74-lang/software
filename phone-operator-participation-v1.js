@@ -63,13 +63,13 @@
     heartbeat(){
       this.later(()=>{
         if(!this.alive()){this.stop('Agent conversation permission ended. The human call continues.');return;}
-        this.options.refresh?.();this.heartbeat();
+        this.options.refresh?.();if(this.options.imageNotices===true)void this.imageNotice();this.heartbeat();
         this.options.changed?.(this.snapshot);
       },2000);
     }
     listen(message='Agent is listening. Say Agent or VP3 to ask a question.'){
       if(!this.alive()){this.stop('Agent conversation permission ended.');return;}
-      if(!this.snapshot.checks_remaining||!this.snapshot.responses_remaining){this.stop('Agent conversation allowance ended. The human call continues.');return;}
+      if((!this.snapshot.checks_remaining&&!this.imagePending)||!this.snapshot.responses_remaining){this.stop('Agent conversation allowance ended. The human call continues.');return;}
       this.change('listening',message);this.options.capture('listen');this.pump();
     }
     observe(receipts){
@@ -109,12 +109,32 @@
         if(decision.call_id!==this.options.callId||decision.based_on_seq!==seq||!['wait','speak','stopped'].includes(decision.state))
           throw Error('The Agent response decision could not be verified.');
         if(decision.state==='stopped'){this.stop('Agent removed at a participant’s request. The human call and captions continue.');return;}
+        if(decision.image_update===true){this.imagePending=true;this.options.imageUpdated?.();}
         if(decision.state==='wait'||version!==this.activityVersion){this.listen();return;}
         if(typeof decision.text!=='string'||!decision.text.trim()||Array.from(decision.text).length>180||/[\p{Cc}\p{Cf}<>]/u.test(decision.text)||!hash(decision.proof))
           throw Error('The Agent response could not be verified.');
         await this.prepare({seq,text:decision.text,proof:decision.proof,version,finishing:false,pcm:null,token:''});
       }catch(error){if(!this.suspended())this.stop(error.message||'The Agent conversation stopped.');}
       finally{this.settled();}
+    }
+    async imageNotice(){
+      if(!this.alive()||this.phase!=='listening'||!this.token||this.pending||this.noticeChecking||!this.snapshot.responses_remaining
+        ||this.now()<this.nextAt||this.now()-this.lastActivity<900)return;
+      this.noticeChecking=true;const version=this.activityVersion;
+      try{
+        const decision=await this.options.request('image_notice',{participation_token:this.token});
+        if(!this.alive()||this.phase!=='listening'||this.pending||version!==this.activityVersion)return;
+        if(decision.call_id!==this.options.callId||!['wait','speak'].includes(decision.state))throw Error('The image notice could not be verified.');
+        if(decision.state==='wait')return;
+        if(![-1,-2].includes(decision.based_on_seq)||typeof decision.text!=='string'||!decision.text.trim()
+          ||Array.from(decision.text).length>180||/[\p{Cc}\p{Cf}<>]/u.test(decision.text)||!hash(decision.proof))throw Error('The image notice could not be verified.');
+        this.pending++;this.nextAt=this.now()+8000;this.imagePending=false;this.options.imageUpdated?.();this.options.capture('watch');
+        try{await this.prepare({seq:decision.based_on_seq,text:decision.text,proof:decision.proof,version,notice:true,finishing:false,pcm:null,token:''});}
+        catch(error){
+          if(this.alive()&&!this.suspended()){this.turn?.pcm?.fill(0);this.turn=null;this.listen('The image update remains in Chat. Agent is listening.');}
+        }finally{this.settled();}
+      }catch{/* A caption in flight or an expired/revoked notice has no speech authority. */}
+      finally{this.noticeChecking=false;}
     }
     async prepare(turn){
       this.turn=turn;this.responses++;this.hourResponses--;this.change('preparing','Preparing Agent speech…');
@@ -134,7 +154,7 @@
         ||this.now()>claim.start_by_epoch*1000||this.now()+turn.samples/16>claim.expires_epoch*1000)
         throw Error('The Agent playback permission expired.');
       if(turn.version!==this.activityVersion||this.now()-this.lastActivity<900){await this.finish(turn,true);return;}
-      this.previous.push({seq:turn.seq,text:turn.text,proof:turn.proof});
+      if(!turn.notice)this.previous.push({seq:turn.seq,text:turn.text,proof:turn.proof});
       this.change('speaking','Agent is speaking. Either person can interrupt.');
       this.options.play(turn.pcm,()=>void this.finish(turn,false));turn.pcm.fill(0);turn.pcm=null;
       turn.timer=this.later(()=>{if(this.turn===turn){this.options.stopVoice();void this.finish(turn,true);}},claim.expires_epoch*1000-this.now());
