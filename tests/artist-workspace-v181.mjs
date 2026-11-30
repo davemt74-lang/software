@@ -14,6 +14,8 @@ const chatLegacy = read('chat-legacy-v108.php');
 const contentImage = read('content-image.php');
 const legacyArtistProfile = read('artist-profile.php');
 const canonicalProfile = read('profile.php');
+const discoveryProfile = read('includes/music-discovery-profile-v1.php');
+const artistMusic = read('admin/artist-music.php');
 const profileDomain = read('includes/profile-agent.php');
 const sql = read('upgrade-stonefellow-v181-artist-workspace.sql');
 for (const table of ['artist_workspaces_v181','artist_catalog_tracks_v181','artist_catalog_photos_v181','artist_catalog_merch_v181','artist_catalog_shows_v181','artist_catalog_albums_v181','artist_posts_v181','artist_release_plans_v181']) {
@@ -81,8 +83,17 @@ assert.match(profileDomain,/artist_workspace_v181_lookup_public/);
 assert.match(profileDomain,/function profile_public_catalog/);
 assert.match(profileDomain,/artist_workspace_v181_public_records\(\$kind,\$viewer,\$limit,\$wid\)/);
 for (const kind of ['tracks','albums','shows','photos','merch','posts']) assert.match(profileDomain,new RegExp(`'${kind}'`));
-assert.match(canonicalProfile,/artist-track-audio\.php\?track=/);
-assert.match(canonicalProfile,/artist-music-image\.php\?type=album&id=/);
+// Profile consumes the canonical projection; Artist Admin retains its legacy audio route.
+assert.match(canonicalProfile,/require_once __DIR__\.'\/includes\/music-discovery-profile-v1\.php'/);
+assert.match(canonicalProfile,/vp3_music_discovery_profile_page_v1\(\$pdo,\$profile,\$viewer,\$musicInput\)/);
+assert.match(canonicalProfile,/\$tracks=\$musicPage\['recordings'\]\['items'\];\$albums=\$musicPage\['albums'\]\['items'\]/);
+assert.match(artistMusic,/artist-track-audio\.php\?track=/);
+assert.match(discoveryProfile,/artist-music-image\.php\?type=album&id=/);
+assert.match(canonicalProfile,/src="<\?= e\(\(string\)\$album\['cover_url'\]\) \?>"/);
+assert.match(discoveryProfile,/'audio_url'=>\$reason===null\?url\('\/media\.php\?track='\.\$player\.'&type=audio'\):null/);
+assert.match(canonicalProfile,/\$track\['audio_url'\]&&\$track\['available'\]/);
+assert.match(canonicalProfile,/src="<\?= e\(\(string\)\$track\['audio_url'\]\) \?>"/);
+assert.match(canonicalProfile,/<audio controls preload="none"/);
 assert.match(canonicalProfile,/content-image\.php\?type=artist_photo&id=/);
 assert.match(canonicalProfile,/artist-post-image\.php\?post=/);
 assert.match(canonicalProfile,/profile-show-actions/);
