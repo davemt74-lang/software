@@ -74,6 +74,32 @@ function gmail_email_capture_expire_v1(PDO $pdo,array $row): array
     return $row;
 }
 
+/** Read notes only through the exact owned native reminder creation receipt. */
+function gmail_email_capture_reminder_notes_v1(PDO $pdo,array $user,array $principal,array $row,array $native): string
+{
+    $owner=(int)$user['id'];$chat=(int)($row['conversation_id']??0);$effect=$row['effect_key']??null;
+    if (($row['kind']??null)!=='reminder'||(int)($row['owner_user_id']??0)!==$owner
+        ||(int)($row['agent_id']??-1)!==(int)($principal['agent_id']??0)||$chat<1
+        ||(int)($native['owner_user_id']??0)!==$owner||(int)($native['conversation_id']??0)!==$chat
+        ||(int)($native['id']??0)!==(int)($row['record_id']??0)
+        ||!is_string($effect)||!preg_match('/\A[a-f0-9]{64}\z/D',$effect)) return '';
+    $q=$pdo->prepare('SELECT result_json FROM agent_reminder_turns_v1 WHERE owner_user_id=? AND thread_key=? AND request_key=?');
+    $q->execute([$owner,'cloud:'.$chat,'gmail-capture:'.$effect]);$raw=$q->fetchColumn();
+    if ($raw===false) return '';
+    try {
+        $saved=json_decode($raw,true,32,JSON_THROW_ON_ERROR);if (!is_array($saved)) return '';
+        $receipt=$saved['tool_receipt']??null;
+        if (!is_array($receipt)||($receipt['contract']??null)!=='vp3.tool-receipt.v1'
+            ||($receipt['capability']??null)!=='reminders.manage'||($receipt['operation']??null)!=='create'
+            ||($receipt['status']??null)!=='completed'||($receipt['record_id']??null)!==(int)$native['id']
+            ||!is_string($saved['email_capture_source_enc']??null)) return '';
+        $origin=json_decode(ai_decrypt_secret($saved['email_capture_source_enc']),true,16,JSON_THROW_ON_ERROR);
+        if (!is_array($origin)||!is_string($origin['source_hash']??null)||!is_string($row['source_hash']??null)
+            ||!hash_equals($row['source_hash'],$origin['source_hash'])) return '';
+        return gmail_email_capture_text_v1($origin['notes']??'',4000);
+    } catch (RuntimeException|DomainException|JsonException|ValueError) {return '';}
+}
+
 /** Receipt links contain native IDs only. Never copy a second calendar/task payload. */
 function gmail_email_capture_action_receipt_v1(PDO $pdo,array $user,array $principal,array $row): array
 {
@@ -83,7 +109,11 @@ function gmail_email_capture_action_receipt_v1(PDO $pdo,array $user,array $princ
         if ($native) {$detail=$native['start_at_utc'].' UTC · '.$native['timezone'];$href=url('/calendar-event.php?id='.$id);}
     } elseif ($kind==='reminder') {
         $q=$pdo->prepare('SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=? AND conversation_id=?');$q->execute([$id,$owner,(int)$row['conversation_id']]);$native=$q->fetch(PDO::FETCH_ASSOC)?:null;
-        if ($native) $detail=$native['start_local'].' · '.$native['timezone'];
+        if ($native) {
+            $detail=$native['start_local'].' · '.$native['timezone'];
+            $notes=gmail_email_capture_reminder_notes_v1($pdo,$user,$principal,$row,$native);
+            if ($notes!=='') $detail.="\n\nNotes:\n".$notes;
+        }
     } elseif ($kind==='task') {
         require_once __DIR__.'/agent-task-lists-v1.php';
         try {vp3_task_list_authorize_v1($pdo,$user,$principal,(int)$row['conversation_id']);$native=vp3_task_list_existing_task_v1($pdo,$user,$principal,$id);}

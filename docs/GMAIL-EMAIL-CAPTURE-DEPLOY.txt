@@ -45,9 +45,32 @@ inference. A changed selection clears the old analysis and recomputes suggestion
 Ranking runs locally from the exact selected text and its current saved analysis.
 It does not request a model, fetch a link/image, inspect another email, or save
 anything. URL and email-address text is ignored when detecting context. These are
-best-effort suggestions, not verified dates or instructions: date fields remain
-blank until the user supplies them or explicitly runs an analysis and reviews it.
+best-effort suggestions, not verified dates or instructions. Choosing an action
+opens its editable form and prepares missing details as described below.
 Unrecognized excerpts fall back to Analyze text. No action is removed by ranking.
+
+Automatic action preparation
+Selecting an action transfers the selected text, current or saved annotation
+note, and any existing readable result into its form. The form moves into view.
+Calendar/reminder actions use Annotation to prepare missing dates and location;
+long research selections can use it to suggest a short public query. Literal
+text handoffs to tasks, findings, or the Agent do not need a model request.
+Ready results and in-flight readings are shared across destinations for the same
+capture. Recovery checks the same saved attempt without another paid dispatch.
+
+Image-only actions continue through the explicit tab-sharing picker, crop the
+chosen area, stop sharing, and read its text into the same action form. Annotation
+policy and compute/privacy routing still apply. Capture alone does not analyze.
+Disabled Annotation, picker cancellation, unreadable content, and failed readings
+leave the form editable. Missing dates/times stay blank; no midnight, current year,
+duration, or end date is invented. Relative dates use the received email date.
+
+You can edit while details load. Preparation preserves your edits. Use current
+details skips waiting; an already dispatched reading can still finish in Recent
+analyses. Closing the form stops its automatic fill. Selection or Chat changes
+fence late results. Native saves use frozen reviewed details for exact retries.
+No event, reminder, task, finding, search, or Agent turn runs just from capturing
+an area or opening a form; its reviewed final action remains explicit.
 
 Actions
 - Save annotation: save the selected passage or area with an optional owner note.
@@ -57,14 +80,20 @@ Actions
 - Snap photo: explicitly choose this VP3 tab in the browser picker. Native Region
   Capture crops the track to the marked area before a video sink or JPEG exists.
   Sharing stops after one bounded JPEG. No microphone or audio is requested.
-- Analyze photo: explicitly send the captured JPEG for analysis. The snapshot is
-  not analyzed automatically. Other source images and email links are not fetched.
-- Add to calendar / Set reminder: review/edit title, date, time and time zone,
-  then Save. These use the existing calendar/reminder kernels without inference.
+- Analyze photo: explicitly send the captured JPEG for analysis. Choosing an
+  action can also read the current photo to fill that form. Other source images
+  and email links are not fetched.
+- Add to calendar / Set reminder: review/edit prepared title, date, time, time
+  zone, venue and optional notes, then Save. Saving uses the existing kernels.
   Identical save retries create one native record. Source email and excerpt stay
   in the event notes or canonical reminder request receipt.
 - Research product in Chat: review the phrase and prepare it in the original Chat.
-  Existing typed drafts are preserved; the user sends the research request.
+  Only the reviewed public phrase enters Research, without notes or private source
+  headers. Existing typed drafts are preserved; the user sends the request.
+- Ask Agent in Chat: review an editable request containing the selected passage,
+  readable image text, annotation note and source subject/sender, then Prepare in
+  Chat. It stages the request in the original composer and waits for Send. A
+  different typed Chat draft is preserved. No source token or raw image is added.
 - Search Amazon: review the phrase and explicitly open an Amazon search.
 - Recent analyses: reopen saved results for this exact email, Agent and Chat,
   including after a page reload. Listing, reopening and resuming status checks
@@ -103,7 +132,8 @@ Photo capture requires getDisplayMedia plus native CropTarget/track.cropTo suppo
 actions. The whole marked photo area must fit in the viewport. Layout changes
 cancel pending photo capture while text anchors are rematched. Owner, Agent, Chat
 or source changes clear the pending capture. Browser sharing
-permission is requested only on Snap. There is no full-screen snapshot fallback.
+permission is requested only on Snap or an explicit image-only action requiring
+its pixels. There is no full-screen snapshot fallback.
 
 Analysis honors the Agent's compute/privacy route. Its current Cloud model must
 be available; HomeServer-only preferences are not overridden. Metering retains
@@ -197,7 +227,10 @@ processing, with deterministic sharing/provider doubles. They do not certify liv
 OCR quality or a real operating-system sharing picker on every device.
 Browser recovery includes full page reloads, text/photo/failed/pending analyses,
 native action links, reviewed task/Chat handoff, lost-save replies, pagination,
-phone layout and late history delivery after a Chat change.
+phone layout and late history delivery after a Chat change. Automatic handoff
+coverage includes shared readings, edited-field preservation, date-only and venue
+mapping, source-aware Agent prompts, public-only search phrases, manual fallback,
+closed-form recovery, and identical retries while a late reading completes.
 
 Browser API reference:
 https://developer.chrome.com/docs/web-platform/region-capture

@@ -103,6 +103,65 @@ $receipt=json_decode($pdo->query("SELECT result_json FROM agent_reminder_turns_v
 $provenance=json_decode(ai_decrypt_secret($receipt['email_capture_source_enc']),true,16,JSON_THROW_ON_ERROR);
 gc_check($provenance['message']==='capture_one'&&$provenance['selected_text']===$GLOBALS['gcText']&&!isset($provenance['grant']),
     'the canonical reminder receipt retains encrypted email provenance without an authorization grant');
+foreach ([''," \n "] as $emptyNote) {
+    gc_check($save($fields+['notes'=>$emptyNote])['id']===$event['id'],
+        'An empty calendar note preserves the original native idempotency key');
+    $empty=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',
+        ['text'=>$GLOBALS['gcText'],'fields'=>$reminder+['notes'=>$emptyNote]],gc_current(),'gc_http');
+    gc_check($empty['id']===$r['id'],'An empty reminder note replays the pre-notes canonical receipt');
+}
+$ownerNotes="Bring the sample lens.\n".str_repeat('Reviewed detail. ',80);
+$notedFields=$fields+['notes'=>$ownerNotes];$notedEvent=$save($notedFields);
+$notedReplay=$save(array_replace($notedFields,['notes'=>" \n".$ownerNotes."\n "]));
+$notedNative=user_calendar_event_v1300($pdo,1,$notedEvent['id']);
+gc_check($notedEvent['id']!==$event['id']&&$notedReplay['id']===$notedEvent['id']
+    &&str_ends_with($notedNative['description'],"\n\nOwner notes:\n".trim($ownerNotes))
+    &&str_contains($notedNative['description'],"Selected email text:\n".$GLOBALS['gcText']),
+    'Reviewed calendar notes stay separate from the source excerpt and replay exactly once after trimming');
+$changedEvent=$save(array_replace($notedFields,['notes'=>'Bring a different sample lens.']));
+gc_check($changedEvent['id']!==$notedEvent['id']&&user_calendar_event_v1300($pdo,1,$notedEvent['id'])['description']===$notedNative['description'],
+    'Changing reviewed notes produces a distinct calendar effect without rewriting the earlier review');
+gc_reject(static fn()=>$save($fields+['notes'=>str_repeat('x',4001)]),'Calendar notes are bounded before a native write',[422]);
+gc_reject(static fn()=>$save($fields+['notes'=>null]),'Calendar notes must be plain text rather than null or structured data',[422]);
+$beforeOverflow=(int)$pdo->query('SELECT COUNT(*) FROM user_calendar_events')->fetchColumn();$overflowRejected=false;
+try {
+    gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'calendar',
+        ['text'=>str_repeat('x',6000),'fields'=>$fields+['notes'=>str_repeat('y',4000)]],gc_current(),'gc_http');
+} catch (DomainException $error) {$overflowRejected=$error->getCode()===422&&str_contains($error->getMessage(),'10,000');}
+gc_check($overflowRejected&&(int)$pdo->query('SELECT COUNT(*) FROM user_calendar_events')->fetchColumn()===$beforeOverflow,
+    'Combined calendar provenance over 10000 characters is rejected with a reviewable error and no truncation or native event');
+$notedReminderInput=['text'=>$GLOBALS['gcText'],'fields'=>$reminder+['notes'=>$ownerNotes]];
+$notedReminder=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',$notedReminderInput,gc_current(),'gc_http');
+$notedReminderAgain=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',$notedReminderInput,gc_current(),'gc_http');
+gc_check($notedReminder===$notedReminderAgain&&$notedReminder['id']!==$r['id']&&str_contains($notedReminder['action']['detail'],trim($ownerNotes)),
+    'Long reviewed reminder notes replay one native reminder and remain readable in its action detail');
+$q=$pdo->prepare('SELECT * FROM agent_gmail_capture_actions_v1 WHERE id=?');$q->execute([$notedReminder['action']['id']]);$notedAction=$q->fetch(PDO::FETCH_ASSOC);
+$q=$pdo->prepare('SELECT result_json FROM agent_reminder_turns_v1 WHERE owner_user_id=? AND thread_key=? AND request_key=?');
+$q->execute([1,'cloud:11','gmail-capture:'.$notedAction['effect_key']]);$notedReceiptRaw=$q->fetchColumn();$notedReceipt=json_decode($notedReceiptRaw,true,32,JSON_THROW_ON_ERROR);
+$notedOrigin=json_decode(ai_decrypt_secret($notedReceipt['email_capture_source_enc']),true,16,JSON_THROW_ON_ERROR);
+gc_check($notedOrigin['notes']===trim($ownerNotes)&&$notedOrigin['selected_text']===$GLOBALS['gcText']
+    &&$notedOrigin['source_hash']===$notedAction['source_hash']&&!str_contains($notedReceiptRaw,'Bring the sample lens.')&&!isset($notedOrigin['grant']),
+    'Reminder notes and original selection are separate encrypted provenance in the canonical receipt');
+$changedReminder=gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',
+    ['text'=>$GLOBALS['gcText'],'fields'=>$reminder+['notes'=>'Use the alternate sample.']],gc_current(),'gc_http');
+gc_check($changedReminder['id']!==$notedReminder['id'],'Changed reminder notes are included in the native effect identity');
+gc_reject(static fn()=>gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],'reminder',
+    ['text'=>$GLOBALS['gcText'],'fields'=>$reminder+['notes'=>str_repeat('x',4001)]],gc_current(),'gc_http'),
+    'Reminder notes share the explicit 4000-character bound',[422]);
+foreach (['calendar'=>['user_calendar_events',$fields],'reminder'=>['agent_reminders_v1',$reminder]] as $action=>[$table,$actionFields]) {
+    $count=(int)$pdo->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
+    $actionCount=(int)$pdo->query('SELECT COUNT(*) FROM agent_gmail_capture_actions_v1')->fetchColumn();
+    $turnCount=(int)$pdo->query('SELECT COUNT(*) FROM agent_reminder_turns_v1')->fetchColumn();
+    $guard=static fn():bool=>(int)$pdo->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===$count;
+    gc_reject(static fn()=>gmail_email_capture_save_v1($pdo,pec_user_v1(),$GLOBALS['gcPrincipal'],11,$GLOBALS['gcSource'],$action,
+        ['text'=>$GLOBALS['gcText'],'fields'=>array_replace($actionFields,['title'=>'Revoked after native write','notes'=>'These notes must roll back.'])],$guard,'gc_http'),
+        'A changed final authority guard rejects the complete noted '.$action.' save',[403]);
+    gc_check((int)$pdo->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===$count
+        &&(int)$pdo->query('SELECT COUNT(*) FROM agent_gmail_capture_actions_v1')->fetchColumn()===$actionCount
+        &&(int)$pdo->query('SELECT COUNT(*) FROM agent_reminder_turns_v1')->fetchColumn()===$turnCount,
+        'A rejected noted '.$action.' leaves no partial native record, action link or reminder receipt');
+}
+gc_check($GLOBALS['gcCalls']===1,'Prefilled notes and native action saves never invoke another model');
 gc_check(vp3_public_research_plan_v1('/research Example Camera X2')===['mode'=>'direct','topic'=>'Example Camera X2'],
     'the prepared product phrase enters the actual native public research command');
 gc_check((int)$pdo->query('SELECT COUNT(*) FROM agent_connection_sends_v1')->fetchColumn()===0,'capture and actions never send an email');
