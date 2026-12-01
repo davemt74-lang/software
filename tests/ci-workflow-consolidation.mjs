@@ -149,6 +149,19 @@ for(const command of ['php tests/agent-specialist-usage-v1.php mysql','php tests
 assert.doesNotMatch(specialists,/continue-on-error:\s*true/,'Specialist management failures must not become advisory checks');
 assert.match(specialists,/VP3_SM2B_SCREENSHOT_DIR:\s*artifacts\/specialist-pricing/,'Package pricing must retain reviewable browser evidence');
 
+const hardware=fs.readFileSync(path.join(workflowDir,'section15-hardware-automation.yml'),'utf8');
+assert.match(hardware,/pull_request:\s*\n\s+paths:/,'Hardware acceptance remains path-filtered');
+assert.match(hardware,/push:\s*\n\s+branches:\s*\[main\]/,'Hardware acceptance must verify relevant merged main changes');
+assert.match(hardware,/image:\s*mysql:8\.0/,'Hardware Builds retains a native MySQL service');
+assert.match(hardware,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Hardware Builds MySQL acceptance receives an explicit DSN');
+for(const command of ['php tests/hardware-builds-v1.php','node tests/hardware-builds-browser-v1.mjs',
+  'tests/hardware_automation_section15.php','tests/homeserver-v233-governed-actions-unit.php',
+  'node tests/homeserver-v233-governed-actions-contract.mjs','bash tools/install-ci-chromium.sh']){
+  assert.ok(hardware.includes(command),`Hardware gate must retain ${command}`);
+}
+assert.match(hardware,/if-no-files-found:\s*error/,'Hardware browser evidence must remain required');
+assert.doesNotMatch(hardware,/continue-on-error:\s*true/,'Hardware failures remain blocking');
+
 for(const name of archived){
   assert.ok(!active.includes(name),`historical workflow ${name} must not be both active and archived`);
 }

@@ -351,7 +351,14 @@ foreach(['capture_revision','message_revision','newer_message','grant','read','s
             gcr_check($recovered['draft']['id']===$guardId&&$GLOBALS['gcrModelCalls']===$beforeModels&&$GLOBALS['gcrSendPosts']===$beforePosts,
                 $fence.' still permits read-only recovery of the same draft without inference or sending');
         }else gcr_reject(static fn()=>gcr_prepare(gcr_input($guardSeed)),$fence.' blocks preparation through the capture endpoint');
-        try{gcr_act(['action'=>'advance_write','draft_id'=>$guardId],'gcr_model');}catch(DomainException|AgentConnectionExceptionV1 $expected){}
+        try{gcr_act(['action'=>'advance_write','draft_id'=>$guardId],'gcr_model');}
+        catch(Throwable $expected){
+            $code=(int)$expected->getCode();
+            $nativeRejection=($expected instanceof DomainException||$expected instanceof AgentConnectionExceptionV1)
+                &&in_array($code,[401,403,404,409],true);
+            $inactiveOwner=$fence==='owner'&&get_class($expected)===RuntimeException::class&&$code===403;
+            if($expected instanceof PDOException||(!$nativeRejection&&!$inactiveOwner))throw $expected;
+        }
         gcr_check($GLOBALS['gcrModelCalls']===$beforeModels&&$GLOBALS['gcrSendPosts']===$beforePosts,$fence.' also fences the native worker before model or send dispatch');
         $row=gcr_row($guardId);$body=agent_connection_email_chat_payload_v1($row)['body'];
         gcr_check($body==='', $fence.' never publishes an unverified generated reply body');
