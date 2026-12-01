@@ -40,8 +40,19 @@ Member pages use the main Chat composer's shared styling and controls: tools,
 multiline message, voice and Send. The proxy submits through canonical Chat and
 keeps its existing draft-conflict checks and same-origin message boundaries.
 
-Admin retains its own Agent interface. It does not receive the public user
-chatbar, public Orb or Transcriptions controls. Personal Phone remains available
+Admin has a separate private VP3 Admin Agent and one footer composer. Explicit
+first use provisions its reserved named-Agent identity in existing user_agents;
+page reads create no Agent, conversation or schema. Each administrator has an
+independent principal and recent-conversation list, with an explicit New chat
+control. Existing personal defaults, Profile Agents and personal Chat history
+remain in their own namespaces. Generic personal Agent pickers exclude the
+reserved identity; its instructions/default cannot be changed by personal Agent
+settings. Current Admin/Chat/account access gates its page, API and principal.
+The existing canonical Chat page, typed/voice endpoints, model routing, usage
+accounting, media rendering and governed tools are reused with its exact Agent ID.
+Admin receives no member Orb or Transcriptions control. Usage-only reporting
+keeps its runtime opt-out. The composer reserves its actual height, sits beside
+desktop navigation and hides while the navigation drawer is open. Personal Phone remains available
 according to the signed-in user's current calling access. All Admin pages,
 including fullscreen Studio and Runtime Status, use the shared header with
 Phone, notifications and a grouped, permission-aware account menu. Mobile uses

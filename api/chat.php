@@ -51,16 +51,18 @@ function chat_conversation_owned(PDO $pdo, int $conversationId, int $userId): ?a
     $stmt = $pdo->prepare('SELECT * FROM chat_conversations WHERE id=? AND user_id=? LIMIT 1');
     $stmt->execute([$conversationId, $userId]);
     $row = $stmt->fetch();
+    if($row&&(int)($row['user_agent_id']??0)>0&&!user_agent_get_v236($pdo,$userId,(int)$row['user_agent_id']))return null;
     return $row ?: null;
 }
 
 try {
     if ($action === 'list') {
+        $adminExclusion=user_agent_system_schema_ready_v236($pdo)?" AND NOT EXISTS (SELECT 1 FROM user_agents admin_a WHERE admin_a.id=c.user_agent_id AND admin_a.agent_role='platform_admin')":'';
         $stmt = $pdo->prepare(
             'SELECT c.id,c.title,c.created_at,c.updated_at,COALESCE(MAX(m.id),0) AS latest_message_id
              FROM chat_conversations c
              LEFT JOIN chat_messages m ON m.conversation_id=c.id
-             WHERE c.user_id=?
+             WHERE c.user_id=?'.$adminExclusion.'
              GROUP BY c.id
              ORDER BY latest_message_id DESC,c.updated_at DESC,c.id DESC LIMIT 50'
         );
@@ -211,6 +213,7 @@ try {
     $captureError=array_key_exists('gmail_capture_v1',$input??[]);
     $followthroughError=$e instanceof VP3InitiativeReplyExceptionV2160||array_key_exists('initiative_reply',$input??[])||($action==='activity'&&array_key_exists('initiative_message_ids',$input??[]));
     $status=$followthroughError&&(in_array((int)$e->getCode(),[403,404,409,422,503],true))?(int)$e->getCode():($followthroughError?503:400);
+    if($e instanceof Vp3AdminReportExceptionV1)$status=(int)$e->getCode();
     if($captureError)$status=in_array((int)$e->getCode(),[403,404,409,422,429,502,503],true)?(int)$e->getCode():503;
     http_response_code($status);
     $error=$followthroughError?($status===409?'initiative_reply_stale':($status===403?'initiative_reply_forbidden':'initiative_reply_unavailable')):$e->getMessage();

@@ -85,7 +85,7 @@ function vp3_user_agent_retire_v390(PDO $pdo,array $user,int $agentId): void
         $pdo->prepare('UPDATE user_agents SET is_active=0,is_default=0,is_profile_agent=0,voice_enabled=0,retired_at=NOW(),updated_at=NOW() WHERE id=? AND owner_user_id=? AND retired_at IS NULL')->execute([$agentId,$ownerUserId]);
 
         if(!empty($current['is_default'])){
-            $next=$pdo->prepare('SELECT id FROM user_agents WHERE owner_user_id=? AND retired_at IS NULL AND is_active=1 ORDER BY id ASC LIMIT 1 FOR UPDATE');
+            $next=$pdo->prepare("SELECT id FROM user_agents WHERE owner_user_id=? AND retired_at IS NULL AND is_active=1 AND agent_role<>'platform_admin' ORDER BY id ASC LIMIT 1 FOR UPDATE");
             $next->execute([$ownerUserId]);
             $nextId=(int)$next->fetchColumn();
             if($nextId>0)$pdo->prepare('UPDATE user_agents SET is_default=1 WHERE id=? AND owner_user_id=?')->execute([$nextId,$ownerUserId]);

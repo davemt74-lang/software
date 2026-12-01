@@ -248,6 +248,10 @@ $phoneRecordingWorker=vp3_phone_recording_worker_health_v1();
 $managedPilot=vp3_managed_pilot_admin_status_v1(time());
 $phonePush=vp3_phone_push_admin_status_v1($pdo);
 $phonePushDelivery=vp3_phone_push_delivery_status_v1($pdo,time());
+$phonePushDeliveryAttempt=($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&($_POST['action']??'')==='phone_push_delivery';
+$phonePushDeliveryContact=$phonePushDeliveryAttempt?(string)($_POST['delivery_subject']??'')
+    :($phonePushDelivery['subject']!==''?$phonePushDelivery['subject']:(string)(current_user()['email']??''));
+$phonePushDeliveryChecked=$phonePushDeliveryAttempt?($_POST['delivery_enabled']??'')==='1':$phonePushDelivery['enabled'];
 $adminTitle='Phone & Messaging';$adminActive='phone';require __DIR__.'/_header.php';
 ?>
 <style>
@@ -400,9 +404,9 @@ $adminTitle='Phone & Messaging';$adminActive='phone';require __DIR__.'/_header.p
     <?php if(($phonePushDelivery['capacity_skipped_count']??0)>0): ?><p>Alerts skipped because the queue was full: <?= (int)$phonePushDelivery['capacity_skipped_count'] ?>. The original messages and requests were saved. Check that the cron worker is running.</p><?php endif; ?>
     <form method="post">
       <?= csrf_field() ?><input type="hidden" name="action" value="phone_push_delivery"><input type="hidden" name="delivery_revision" value="<?= (int)$phonePushDelivery['revision'] ?>">
-      <label class="phone-field">Push service contact<input name="delivery_subject" maxlength="254" value="<?= e($phonePushDelivery['subject']) ?>" placeholder="mailto:admin@example.com" autocomplete="off"></label>
-      <p>Enter an administrator contact as a mailto: address or HTTPS URL. This is shared with the push service for support, never displayed in notifications.</p>
-      <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input style="width:20px;min-height:20px" type="checkbox" name="delivery_enabled" value="1" <?= $phonePushDelivery['enabled']?'checked':'' ?>> Enable delivery for phones with an active notification subscription</label>
+      <label class="phone-field">Notification support contact<input name="delivery_subject" maxlength="254" value="<?= e($phonePushDeliveryContact) ?>" placeholder="admin@example.com or https://your-site.com/support" autocomplete="email" aria-describedby="phone-push-contact-help"></label>
+      <p id="phone-push-contact-help">Use an administrator email address or a public HTTPS support URL. An email is saved with the required mailto: prefix automatically. The push service receives this contact for support.</p>
+      <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input style="width:20px;min-height:20px" type="checkbox" name="delivery_enabled" value="1" <?= $phonePushDeliveryChecked?'checked':'' ?>> Enable delivery for phones with an active notification subscription</label>
       <button <?= $phonePushDelivery['state']==='upgrade_required'?'disabled':'' ?>>Save notification delivery</button>
     </form>
     <p>Add a once-per-minute cron command using your hosting account's PHP 8.2 or newer CLI with curl, json, mbstring and openssl enabled:</p>

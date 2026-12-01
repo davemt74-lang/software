@@ -11,6 +11,10 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions.php'
       - 'admin/listening.php'
+      - 'admin/index.php'
+      - 'admin/_music-summary-v1.php'
+      - 'includes/admin-music-summary-v1.php'
+      - 'tests/admin-music-summary-v1.php'
       - 'assets/css/music-*.css'
       - 'assets/js/music-*.js'
       - 'tests/music-*'
@@ -27,6 +31,10 @@ on:
       - 'includes/bootstrap.php'
       - 'includes/permissions.php'
       - 'admin/listening.php'
+      - 'admin/index.php'
+      - 'admin/_music-summary-v1.php'
+      - 'includes/admin-music-summary-v1.php'
+      - 'tests/admin-music-summary-v1.php'
       - 'assets/css/music-*.css'
       - 'assets/js/music-*.js'
       - 'tests/music-*'
@@ -74,6 +82,8 @@ jobs:
         run: node tests/music-analytics-api-v1.mjs
       - name: All retained listening totals, large history and stable pagination
         run: php tests/music-listening-totals-v1.php
+      - name: Admin music overview uses authorized audience measurements
+        run: php tests/admin-music-summary-v1.php
       - name: Actual platform permission grants and account revocation
         run: php tests/music-listening-totals-authority-v1.php
       - name: Actual lifetime totals HTTP authority and safe errors
