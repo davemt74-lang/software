@@ -58,7 +58,8 @@
   const connectionSpecialists = {gmail:'gmail',research:'research',youtube:'youtube',music:'music',media:'music',
     transcripts:'transcripts',transcription:'transcripts'};
   const specialistExamples = {
-    gmail:{actions:[['Check urgent email','Any urgent emails today?']]},
+    gmail:{actions:[['Set up Gmail','Help me connect Gmail Inbox Review and choose which email updates reach Chat.'],
+      ['Check urgent email','Any urgent emails today?']]},
     tasks:{actions:[['Review saved tasks','List saved Brain tasks']]},
     planning:{actions:[['Review my calendar','Do I have any events on my calendar?']]},
     location:{actions:[
@@ -74,7 +75,17 @@
     mission:{actions:[['Try a Mission plan','Compare three podcast microphones under $150 using public specifications. Summarize cost, connection type, and the trade-offs for recording interviews.']]},
     development:{question:'Outline a proposed app change for review.',settings:'Agent Development settings',
       actions:[['Draft an example request','/develop Outline a clearer empty state for the Missions panel.']]},
-    brainstorm:{actions:[['Explore an idea','Brainstorm three ways to make my weekly planning easier.']]}
+    brainstorm:{actions:[['Explore an idea','Brainstorm three ways to make my weekly planning easier.']]},
+    curiosity:{actions:[['Personalize my Agent','Help me choose one interest or goal for my Agent to explore.']]},
+    profile:{actions:[['Prepare my introduction','Help me prepare my public Profile introduction and choose approved Knowledge.']]},
+    github:{actions:[['Set up GitHub','Help me connect GitHub and choose which repositories my Agent can follow.']]},
+    'app-suggestions':{actions:[['Explore a useful app','Help me identify one repeated workflow that could benefit from a small app.']]},
+    transcripts:{actions:[['Explore transcript notes','Explain how to turn an approved recording into notes and follow-ups.']]},
+    annotation:{actions:[['Try an annotation','Help me save a useful passage or approved page as an annotation.']]},
+    marketing:{actions:[['Describe my audience','Help me define the audience and goal for a marketing idea.']]},
+    commerce:{actions:[['Set business priorities','Help me choose the first product or store priority to review.']]},
+    eyes:{actions:[['Learn about Agent Eyes','Explain Agent Eyes sharing and camera controls before I enable capture.']]},
+    operator:{actions:[['Prepare a call agenda','Help me prepare a call agenda and explain phone connection permissions.']]}
   };
   const starterWorkspaces = new Set(['media','canvas','connected-sites']);
   let host = null;
@@ -1597,8 +1608,9 @@
     const section = node('section','','vp3-agent-activity-specialist');
     section.dataset.activitySpecialist = 'gmail';
     if (work && ['working','queued','checked','ready_to_report','waiting_reply','waiting_retry','interrupted','completed'].includes(work.state)) {
-      section.insertAdjacentHTML('beforeend',presentation.specialistHeading('Gmail',work.state,work.progress));
+      section.insertAdjacentHTML('beforeend',presentation.specialistHeading('Gmail',work.state,work.progress,work.work_phase));
       if (work.detail) section.append(node('p',work.detail,'vp3-agent-activity-detail'));
+      appendSpecialistWorkTracking(section,'gmail',work,presentation);
       const result = specialistResult(work,current);
       if (result) section.append(button(result.label,event => void act(result,current,event)));
     }
@@ -1652,13 +1664,24 @@
       appendSpecialistExample(section,'gmail',work,current);
     }
     specialistsHost.append(section);
+    presentation.startTaskClocks?.();
+  }
+  function appendSpecialistWorkTracking(section,id,row,presentation) {
+    if (!presentation.specialistTasksMarkup) return;
+    section.insertAdjacentHTML('beforeend',(presentation.specialistCycleMarkup?.(row) || '')+presentation.specialistTasksMarkup(row));
+    const details = section.querySelector('[data-specialist-tasks]');
+    if (!details) return;
+    const key = 'tasks:'+id;
+    details.open = detailOpen.get(key) ?? false;
+    details.addEventListener('toggle',() => { if (details.isConnected) detailOpen.set(key,details.open); });
   }
   function specialistRows(inbox,{specialistNames,specialistLabels}) {
     const rows = new Map();
     for (const row of Array.isArray(snapshot?.specialists) ? snapshot.specialists.slice(0,24) : []) {
       if (!Object.hasOwn(specialistNames,row?.id) || !Object.hasOwn(specialistLabels,row?.state)) continue;
       const expired = activeSpecialist(row.state) && row.lease_expires_at && !leaseCurrent(row.lease_expires_at);
-      rows.set(row.id,{...row,state:expired ? 'interrupted' : row.state,progress:expired ? null : row.progress,entries:[]});
+      rows.set(row.id,{...row,state:expired ? 'interrupted' : row.state,progress:expired ? null : row.progress,
+        ...(expired?{work_phase:null,detail:'Worker lease expired. Waiting for a verified work update.'}:{}),entries:[]});
     }
     const monitor = inbox.find(item => item.id === 'gmail:inbox-monitor')?.monitor;
     const review = inbox.find(item => item.id === 'gmail:first-review');
@@ -1717,6 +1740,7 @@
     const reveal = () => {
       if (selectedControl && document.activeElement === document.body) {
         const [attribute,value] = selectedControl.specialistFocus ? ['specialist-focus',selectedControl.specialistFocus]
+          : selectedControl.specialistTaskSummary ? ['specialist-task-summary',selectedControl.specialistTaskSummary]
           : ['specialist-example',selectedControl.specialistExample];
         if (value) specialistsHost.querySelector(`[data-${attribute}="${CSS.escape(value)}"]`)?.focus({preventScroll:true});
       }
@@ -1744,7 +1768,7 @@
       section.dataset.activitySpecialist = id;
       section.classList.toggle('selected',!specialistMode && id === selected);
       section.setAttribute('aria-label',name);
-      section.insertAdjacentHTML('afterbegin',specialistHeading(name,row.state,row.progress));
+      section.insertAdjacentHTML('afterbegin',specialistHeading(name,row.state,row.progress,row.work_phase));
       const reportLabels = {profile:'Open Profile report',curiosity:'Open Curiosity report',media:'Open Media report',
         'connected-sites':'Open Connected Sites report',marketing:'Open Marketing report'};
       if (Object.hasOwn(reportLabels,id) && !specialistMode && current.hasChat) {
@@ -1779,6 +1803,7 @@
           appendSpecialistItem(section,copy,actions);
         }
       }
+      appendSpecialistWorkTracking(section,id,row,presentation);
       if (id === 'transcripts') {
         for (const report of presentation.transcriptReportRows(row)) {
           const copy = itemCopy(report.title,report.summary,'transcript:'+report.id,true);
@@ -1845,6 +1870,7 @@
       appendSpecialistExample(section,id,row,current);
       specialistsHost.append(section);
     }
+    presentation.startTaskClocks?.();
     reveal();
   }
   function renderCoordination() {

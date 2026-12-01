@@ -33,7 +33,7 @@ function vp3_specialist_catalog_v1(): array
     foreach ($rows as $id=>[$label, $kind, $default, $description]) {
         $group = $kind === 'extra' ? ($id === 'app-suggestions' ? 'coding' : $id) : null;
         $catalog[$id] = ['id'=>$id, 'label'=>$label, 'kind'=>$kind, 'category'=>$kind,
-            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id, ['tasks','planning','curiosity'], true) ? 'proactive' : 'on_request',
+            'default_enabled'=>$default, 'default_activity_mode'=>'proactive',
             'soul_role'=>$id === 'gmail' ? 'email' : $id,
             'slot_group'=>$group, 'uses_slot'=>$kind === 'extra', 'description'=>$description,
             'admin_only'=>$id === 'development',

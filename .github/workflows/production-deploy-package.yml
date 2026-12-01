@@ -909,6 +909,8 @@ jobs:
                       includes/agent-specialist-management-schema-v1.php includes/agent-specialist-management-http-v1.php \
                       includes/agent-specialist-package-v1.php includes/agent-specialist-installer-v1.php \
                       includes/agent-specialist-souls-v1.php includes/agent-specialist-runtime-v1.php \
+                      includes/agent-specialist-operating-outline-v1.php includes/agent-specialist-work-cycle-v1.php \
+                      includes/agent-specialist-task-history-v1.php docs/SPECIALIST-WORK-CYCLE-DEPLOY.txt \
                       includes/agent-specialist-native-v1.php docs/SPECIALIST-MANAGEMENT-DEPLOY.txt; do
             test -s "_deploy/$path"
           done

@@ -50,6 +50,16 @@
   column-gap:10px;
 }
 .agent-top-of-mind-specialist-heading span,.agent-top-of-mind-coordination span{font-size:11px;font-weight:600}
+.vp3-specialist-cycle{font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.vp3-specialist-recent-tasks{margin:10px 0;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:8px;padding:8px 10px;min-width:0}
+.vp3-specialist-recent-tasks>summary{cursor:pointer;font-weight:600;min-height:28px;line-height:28px}
+.vp3-specialist-recent-tasks>summary:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:3px}
+.vp3-specialist-recent-tasks ol{margin:8px 0 0;padding-left:20px;display:grid;gap:10px}
+.vp3-specialist-recent-tasks li{padding:5px 0;overflow-wrap:anywhere;min-width:0}
+.vp3-specialist-recent-tasks li>strong,.vp3-specialist-recent-tasks li>span,.vp3-specialist-recent-tasks li>small{display:block;line-height:1.5}
+.vp3-specialist-recent-tasks li>span,.vp3-specialist-recent-tasks li>small{font-size:12px}
+.vp3-specialist-recent-tasks time{font-variant-numeric:tabular-nums}
+.vp3-specialist-recent-tasks a{display:inline-block;padding:5px 0}
 .agent-top-of-mind-coordination small{flex:0 0 100%}
 .agent-top-of-mind-specialist-heading[data-specialist-state=thinking]{--vp3-specialist-color:#9175dc}
 .agent-top-of-mind-specialist-heading[data-specialist-state=working]{--vp3-specialist-color:#4f99d2}

@@ -83,7 +83,7 @@ try{
   await page.locator('#chatSettingsButton').click();await page.getByRole('tab',{name:'Specialists',exact:true}).click();
   await check('Production chat runtime loads real roster, package allowance and measured usage',async()=>{
     assert.equal(await page.locator('[data-specialist-id]').count(),23);
-    const roster=(await api()).state;const github=item(roster,'github');assert.equal(github.kind,'extra');assert.equal(github.enabled,false);assert.equal(github.activity_mode,'on_request');
+    const roster=(await api()).state;const github=item(roster,'github');assert.equal(github.kind,'extra');assert.equal(github.enabled,false);assert.equal(github.activity_mode,'proactive');
     const annotation=item((await api()).state,'annotation');
     assert.equal(annotation.kind,'extra');assert.equal(annotation.slot_group,'annotation');
     assert.equal(annotation.enabled,false);assert.equal(annotation.activity_mode,'on_request');

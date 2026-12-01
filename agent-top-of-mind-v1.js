@@ -12,7 +12,7 @@
   const labels={working:'Working',queued:'Queued',interrupted:'Interrupted — worker lease expired',failed:'Failed',superseded:'Sources changed. Waiting for the next review.',cancelled:'Cancelled',paused:'Paused',unknown:'Status unknown',unverified:'Completion not verified',withheld:'Withheld — source or conversation changed',waiting_owner:'Waiting for your review',ready_to_report:'Prepared — waiting to report',completed:'Completed private preparation',assessed:'Assessment complete'};
   const specialistNames={annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
     media:'Media & Entertainment',curiosity:'Curiosity',transcripts:'Transcriptions',canvas:'Canvas Apps',casual:'Casual check-ins',research:'Research',ob1:'OB1',brainstorm:'Brainstorming','image-generator':'Image Generator',
-    coding:'Coding Agent',development:'Agent Development',mission:'Missions','connected-sites':'Connected Sites',
+    coding:'Coding Agent',development:'Agent Development',github:'GitHub',eyes:'Agent Eyes',mission:'Missions','connected-sites':'Connected Sites',
     marketing:'Marketing',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist'};
   const handoffNames={...specialistNames,ob1:'OB1',transcripts:'Transcripts',commerce:'Commerce'};
   function handoffLabel(handoff){
@@ -93,18 +93,108 @@
     return `<a${source} href="${esc(url)}">${esc(label)}</a>`;
   }
   function progressMeter(label,state,value){
+    if(!activeSpecialist(state)&&!(['ready','ready_to_report','completed','assessed'].includes(state)&&value===100))return '';
     if(typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=100){
       return `<progress class="agent-top-of-mind-meter" aria-label="${esc(label)}" max="100" value="${value}"></progress>`;
     }
     const attributes=activeSpecialist(state)?` role="progressbar" aria-label="${esc(label)}" data-indeterminate`:' aria-hidden="true"';
     return `<div class="agent-top-of-mind-meter agent-top-of-mind-track"${attributes}></div>`;
   }
-  function specialistHeading(name,state,value){
+  const workPhases={preparing:'Preparing',thinking:'Thinking',researching:'Researching',brainstorming:'Brainstorming',
+    analyzing:'Analyzing',drawing:'Drawing',generating:'Generating',coding:'Coding',reviewing:'Reviewing',
+    coordinating:'Coordinating',presenting:'Presenting'};
+  function specialistHeading(name,state,value,phase){
     if(!Object.hasOwn(specialistLabels,state))return '';
     return `<div class="agent-top-of-mind-specialist-heading" data-specialist-state="${state}">
-      <div><strong>${esc(name)}</strong><span>${specialistLabels[state]}</span></div>
+      <div><strong>${esc(name)}</strong><span>${activeSpecialist(state)&&Object.hasOwn(workPhases,phase)?workPhases[phase]:specialistLabels[state]}</span></div>
       ${progressMeter(name+' progress',state,value)}</div>`;
   }
+  let taskClockTimer=0;
+  const validEpoch=(value,observed)=>Number.isSafeInteger(value)&&value>0&&value<=observed;
+  function elapsedLabel(seconds){
+    seconds=Math.max(0,Math.floor(seconds));
+    if(seconds<60)return seconds+'s';
+    const minutes=Math.floor(seconds/60);
+    if(minutes<60)return minutes+'m';
+    const hours=Math.floor(minutes/60);
+    if(hours<24)return hours+'h '+minutes%60+'m';
+    return Math.floor(hours/24)+'d '+hours%24+'h';
+  }
+  function taskTime(epoch,observed,kind){
+    if(!validEpoch(epoch,observed))return '';
+    const initial=elapsedLabel(observed-epoch);
+    return `<time datetime="${new Date(epoch*1000).toISOString()}" title="${esc(new Date(epoch*1000).toLocaleString())}"
+      data-specialist-clock="${epoch}" data-specialist-observed="${observed}" data-specialist-rendered="${performance.now()}"
+      data-specialist-clock-kind="${kind}">${initial}</time>`;
+  }
+  function specialistCycleMarkup(row){
+    const cycle=row?.work_cycle;
+    if(!cycle||!Number.isSafeInteger(cycle.observed_epoch))return '';
+    if(!cycle.enabled)return `<p class="vp3-specialist-cycle">${cycle.outcome==='on_request'?'On request · automatic work reviews are off.':'Automatic work reviews are paused.'}</p>`;
+    const resting=['idle','checked','completed','assessed','scheduled'].includes(row.state);
+    const idle=resting&&validEpoch(cycle.idle_since_epoch,cycle.observed_epoch)
+      ?'Idle for '+taskTime(cycle.idle_since_epoch,cycle.observed_epoch,'elapsed')+'. ':'';
+    const checked=validEpoch(cycle.checked_epoch,cycle.observed_epoch)
+      ?'Last work check '+taskTime(cycle.checked_epoch,cycle.observed_epoch,'elapsed')+' ago. '
+      :'No specialist review check-in recorded. ';
+    const outcomes={no_work:'No new task was assigned. ',work_found:'Useful work was assigned. ',review_queued:'Work review is queued. ',
+      work_checked:'Existing work and availability checked. ',assigned:'An existing task is still assigned. ',
+      review_failed:'The last work review stopped; check the worker, route or permissions. ',
+      review_interrupted:'The work review was interrupted. '};
+    const next=Number.isSafeInteger(cycle.next_review_epoch)&&cycle.next_review_epoch>0
+      ?`<span data-specialist-next-review="${cycle.next_review_epoch}" data-specialist-observed="${cycle.observed_epoch}"
+          data-specialist-rendered="${performance.now()}">${cycle.next_review_epoch>cycle.observed_epoch?'Next work check in '+elapsedLabel(cycle.next_review_epoch-cycle.observed_epoch)+'.':'Work check due · waiting for the server worker.'}</span>`:'';
+    return `<p class="vp3-specialist-cycle">${idle}${checked}${outcomes[cycle.outcome]||''}${next}</p>`;
+  }
+  function specialistTasksMarkup(row){
+    if(!Object.hasOwn(specialistNames,row?.id))return '';
+    const loaded=Array.isArray(row.recent_tasks);
+    const taskLabels={...labels,completed:'Complete',assessed:'Review complete',step_completed:'Analysis step complete'};
+    const tasks=Array.isArray(row.recent_tasks)?row.recent_tasks.slice(0,5).filter(task=>
+      typeof task?.id==='string'&&/^(workflow|execution):[1-9][0-9]*$/.test(task.id)&&typeof task.title==='string'
+      &&Object.hasOwn(taskLabels,task.state)&&Number.isSafeInteger(task.observed_epoch)):[];
+    const rows=tasks.map(task=>{
+      const engagement=validEpoch(task.last_engagement_epoch,task.observed_epoch)
+        ?'Last engagement '+taskTime(task.last_engagement_epoch,task.observed_epoch,'elapsed')+' ago'
+        :'No linked engagement yet'+(validEpoch(task.created_epoch,task.observed_epoch)
+          ?' · created '+taskTime(task.created_epoch,task.observed_epoch,'elapsed')+' ago':'');
+      const taskState=task.state==='working'&&(!Number.isSafeInteger(task.lease_expires_epoch)
+        ||task.lease_expires_epoch<=task.observed_epoch)?'interrupted':task.state;
+      const state=taskState==='working'&&Object.hasOwn(workPhases,task.phase)?workPhases[task.phase]
+        :taskLabels[taskState];
+      const href=safeUrl(task.result_url);
+      return `<li data-specialist-task="${task.id}"><strong>${esc(task.title)}</strong><span>${esc(state)}</span>
+        <small>${engagement}</small>${href?`<a href="${esc(href)}">View task in Chat</a>`:''}</li>`;
+    }).join('');
+    return `<details class="vp3-specialist-recent-tasks" data-specialist-tasks="${esc(row.id)}">
+      <summary data-specialist-task-summary="${esc(row.id)}">Recent tasks${loaded?' ('+tasks.length+'/5)':''}</summary>
+      ${row.task_history_unavailable?'<p>Task history could not be read. Refresh to try again.</p>':
+        !loaded?'<p>No verified task history loaded. Refresh to try again.</p>':
+        rows?`<ol>${rows}</ol>`:'<p>No recorded tasks in this Chat yet.</p>'}</details>`;
+  }
+  function startTaskClocks(){
+    window.clearTimeout(taskClockTimer);taskClockTimer=0;
+    if(document.hidden)return;
+    const clocks=Array.from(document.querySelectorAll('[data-specialist-clock],[data-specialist-next-review]'))
+      .filter(clock=>clock.getClientRects().length>0);
+    for(const clock of clocks){
+      const observed=Number(clock.dataset.specialistObserved),rendered=Number(clock.dataset.specialistRendered);
+      if(!Number.isSafeInteger(observed)||!Number.isFinite(rendered))continue;
+      // Advance from the observed server time; an incorrectly set browser clock cannot invent task age.
+      const now=observed+Math.max(0,Math.floor((performance.now()-rendered)/1000));
+      if(clock.dataset.specialistClock){
+        const epoch=Number(clock.dataset.specialistClock);
+        if(validEpoch(epoch,observed))clock.textContent=elapsedLabel(now-epoch);
+      }else{
+        const due=Number(clock.dataset.specialistNextReview);
+        if(Number.isSafeInteger(due))clock.textContent=due>now?'Next work check in '+elapsedLabel(due-now)+'.'
+          :'Work check due · waiting for the server worker.';
+      }
+    }
+    if(clocks.length)taskClockTimer=window.setTimeout(startTaskClocks,10000);
+  }
+  document.addEventListener('visibilitychange',startTaskClocks);
+  document.addEventListener('toggle',event=>{if(event.target.matches?.('[data-specialist-tasks]'))startTaskClocks();},true);
   function specialistRows(current){
     const rows=new Map();
     if(Array.isArray(snapshot.specialists)){
@@ -173,8 +263,9 @@
       ? `${Object.hasOwn(profileCoverage,row.source_coverage)?`<small>${profileCoverage[row.source_coverage]}</small>`:''}
         ${current.hasChat?'<button type="button" data-top-of-mind-profile-report>Open Profile report</button>':''}`:'';
     return `<section class="agent-top-of-mind-context agent-top-of-mind-specialist" aria-label="${esc(name)}" data-top-of-mind-specialist="${row.id}">
-      ${specialistHeading(name,row.state,row.progress)}
+      ${specialistHeading(name,row.state,row.progress,row.work_phase)}
       ${typeof row.detail==='string'&&row.detail?`<p>${esc(row.detail)}</p>`:''}
+      ${specialistCycleMarkup(row)}${specialistTasksMarkup(row)}
       ${profile}${result}${entries?`<ul aria-label="${esc(name)} work">${entries}</ul>`:''}${renderOpenEngagements(current,row)}${contents}</section>`;
   }
   function transcriptReportRows(row){
@@ -730,12 +821,13 @@
           const run=items.find(item=>item.run_id===row.run_id);
           if(activeSpecialist(row.state)&&(expiredLease(row.lease_expires_at)
             ||run?.state==='working'&&expiredLease(run.lease_expires_at))){
-            row={...row,state:'interrupted',progress:null};
+            row={...row,state:'interrupted',progress:null,work_phase:null,detail:'Worker lease expired. Waiting for a verified work update.'};
           }
           const work=items.length?`<ol>${items.map(item=>renderWorkItem(current,item,true,false,false)).join('')}</ol>`:'';
           const extra=id==='planning'?calendar:id==='research'?research:id==='media'?mediaActivity
             :id==='transcripts'?transcriptReportsMarkup(row):'';
-          const gmail=id==='gmail'?renderGmail(current,snapshot.gmail_inbox,openGmailDetails,row,renderOpenEngagements(current,row)+work):'';
+          const gmail=id==='gmail'?renderGmail(current,snapshot.gmail_inbox,openGmailDetails,row,
+            specialistCycleMarkup(row)+specialistTasksMarkup(row)+renderOpenEngagements(current,row)+work):'';
           markup+=gmail||renderSpecialist(current,row,extra+work);
         }
         const recording=snapshot.recording, recordingUrl=safeUrl(recording?.url);
@@ -764,15 +856,23 @@
     }
     // Expansion belongs to the live controls. A poll with the same displayed
     // content only refreshes the verification time.
-    const content=markup.replace(/(<details\b[^>]*) open(?=>)/g,'$1');
+    const content=markup.replace(/(<details\b[^>]*) open(?=>)/g,'$1')
+      .replace(/ data-specialist-(?:observed|rendered)="[^"]*"/g,'')
+      .replace(/(<time\b[^>]*data-specialist-clock="[^"]*"[^>]*>)[\s\S]*?(<\/time>)/g,'$1elapsed$2');
     if(renderedHost!==host||content!==renderedMarkup){
+      const openTasks=new Set(Array.from(host.querySelectorAll('[data-specialist-tasks][open]'),entry=>entry.dataset.specialistTasks));
+      const taskFocus=host.contains(document.activeElement)?document.activeElement.dataset.specialistTaskSummary:null;
       host.innerHTML=markup;
+      for(const details of host.querySelectorAll('[data-specialist-tasks]'))details.open=openTasks.has(details.dataset.specialistTasks);
+      if(taskFocus)Array.from(host.querySelectorAll('[data-specialist-task-summary]'))
+        .find(summary=>summary.dataset.specialistTaskSummary===taskFocus)?.focus({preventScroll:true});
       renderedHost=host;
       renderedMarkup=content;
       if(triageFocus)focusTriage(triageFocus);
       if(specialistFocus)Array.from(host.querySelectorAll('[data-top-of-mind-specialist-view]'))
         .find(button=>button.dataset.topOfMindSpecialistView===specialistFocus)?.focus({preventScroll:true});
     }
+    startTaskClocks();
     const footer=host.querySelector('[data-top-of-mind-verified]');
     const verification=checked?'Verified at '+checked+' · Verified Agent work':'';
     if(footer&&footer.textContent!==verification)footer.textContent=verification;
@@ -1147,7 +1247,7 @@
     }
   });
   new MutationObserver(()=>{if(visible())render();}).observe(document.body,{attributes:true,attributeFilter:['data-stonefellow-agent-state']});
-  window.VP3TopOfMindFeedV1=Object.freeze({mount,specialistHeading,emailReport,emailHandoffs,openEmailReportItem,openExactGmailMessage,youtubePlaylistEntries,youtubePlaylistEmptyText,handoffLabel,transcriptReportRows,specialistNames:Object.freeze(specialistNames),
+  window.VP3TopOfMindFeedV1=Object.freeze({mount,specialistHeading,specialistCycleMarkup,specialistTasksMarkup,startTaskClocks,emailReport,emailHandoffs,openEmailReportItem,openExactGmailMessage,youtubePlaylistEntries,youtubePlaylistEmptyText,handoffLabel,transcriptReportRows,specialistNames:Object.freeze(specialistNames),
     specialistLabels:Object.freeze(specialistLabels),coordinationLabels:Object.freeze(coordinationLabels)});
   const existing=document.querySelector('#chatNotificationDrawer [data-agent-top-of-mind]');
   if(existing)mount(existing,document.body.classList.contains('chat-notification-drawer-open'));

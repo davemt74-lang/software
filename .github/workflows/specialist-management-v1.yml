@@ -50,6 +50,7 @@ jobs:
           php tests/agent-specialist-direct-v1.php
           php tests/agent-specialist-email-canvas-v1.php
           php tests/agent-specialist-initiative-recovery-v1.php
+          php tests/agent-specialist-work-cycle-v1.php
       - name: Read-only usage, balances and retained accounting contracts
         run: |
           php tests/agent-specialist-usage-v1.php
@@ -100,6 +101,7 @@ jobs:
       - name: Final-slot race and revocation under existing database snapshots
         run: |
           php tests/agent-specialist-management-mysql-v1.php
+          php tests/agent-specialist-work-cycle-mysql-v1.php
           php tests/specialist-permissions-current-mysql-v1.php
           node tests/annotation-http-v1.mjs
           php tests/annotation-gmail-native-v1.php
@@ -157,6 +159,7 @@ jobs:
           node tests/annotation-workspace-browser.mjs
           node tests/specialist-management-browser-v1.mjs
           node tests/specialist-management-http-browser-v1.mjs
+          node tests/agent-specialist-work-cycle-browser-v1.mjs
           node tests/specialist-usage-browser-v1.mjs
           node tests/specialist-usage-http-browser-v1.mjs
           node tests/ai-usage-report-browser-v1.mjs
@@ -170,6 +173,7 @@ jobs:
           path: |
             artifacts/annotation-specialist/
             artifacts/specialist-management/
+            artifacts/specialist-work-cycle/
             artifacts/specialist-usage/
             artifacts/specialist-pricing/
           if-no-files-found: error

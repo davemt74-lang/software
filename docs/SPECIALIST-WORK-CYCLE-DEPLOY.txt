@@ -1,0 +1,46 @@
+VP3 Cloud - Specialist work discovery and task engagement
+
+INSTALLATION
+Use the complete merged-main Cloud archive. Preserve config.php, private/ and
+uploads/. Run the normal Database Upgrade after uploading the archive, then
+refresh VP3 workspace tabs. This feature uses the existing scoped Agent memory,
+workflow/action/event/receipt tables; it installs no additional worker or cron.
+
+RUNTIME
+The existing Cloud Agent CLI worker performs five-minute per-specialist work
+reviews while the owner's Initiative policy and specialist proactive mode are on.
+The Phone TEST MODE-only runner is not the ordinary Initiative worker. A missing
+ordinary worker check-in, model route, grant or budget still needs its native setup.
+The interval is the earliest work review, not a guarantee of a spoken interruption
+or a model request every five minutes. Busy queues can run later.
+
+New enabled specialist selections default to bounded proactive discovery. Existing
+saved on-request, disabled and native opt-out choices stay intact. No connection,
+camera/microphone start, external send, image generation, repository write or call
+is authorized by a resting timer or a Soul. All actions use their existing guards.
+
+SOULS
+The first rewrite gives every packaged specialist a fuller purpose, onboarding,
+work sequence, source/tool boundaries, cooperation, budget and follow-through.
+Existing owner-edited Soul versions and history remain untouched. Preview the
+packaged default in specialist settings; Reset explicitly publishes that default
+as a new version and preserves prior edits.
+
+TOP OF MIND
+Recent tasks shows the five newest recorded assignments per specialist in this
+private Chat, including native Coding and Image work. Last engagement means an
+actual linked owner reply or explicit task action. Reading Top of Mind, a page
+refresh, general Chat activity and automatic worker/scheduler events do not reset
+it. If no linked engagement is recorded, the UI states that and shows creation age.
+Generic task labels remain when private source details cannot be freshly verified.
+
+Idle is truthful resting. Check the resting age, last work check, next check and
+existing task state. Thinking/Researching/Coding/Generating and other active phases
+require actual native work evidence. Expired leases appear Interrupted. Missing
+history or a missing worker check-in is not presented as a completed check.
+
+ACCEPTANCE
+Local/native/hosted qualification uses disposable databases and controlled provider
+responses. No live calls, customer messages, provider configuration or cron changes
+are performed by these tests. Verify the installed ordinary worker check-in and
+permitted model route separately after deployment.
