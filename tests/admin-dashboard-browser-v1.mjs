@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('..',import.meta.url).pathname),temp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-dashboard-'));
 fs.mkdirSync(path.join(temp,'admin'));fs.mkdirSync(path.join(temp,'includes'));
-for(const file of ['index.php','_header.php','_footer.php','_dashboard-v1.php','platform-records.php','dashboard-v1.css','admin-header-standard-v1.css','admin-agent-v1.css'])fs.copyFileSync(path.join(root,'admin',file),path.join(temp,'admin',file));
+for(const file of ['index.php','_header.php','_footer.php','_dashboard-v1.php','_agent-development-prs-summary-v1.php','agent-development-prs-v1.css','agent-development-prs-summary-v1.js','platform-records.php','dashboard-v1.css','admin-header-standard-v1.css','admin-agent-v1.css'])fs.copyFileSync(path.join(root,'admin',file),path.join(temp,'admin',file));
 fs.writeFileSync(path.join(temp,'includes/bootstrap.php'),`<?php
 require ${JSON.stringify(root+'/tests/fixtures/admin-dashboard-v1.php')};
 dashboard_fixture_seed(dashboard_fixture_connect());

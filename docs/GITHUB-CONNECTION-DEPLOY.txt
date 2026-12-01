@@ -1,0 +1,14 @@
+VP3 GitHub connection setup
+
+1. Upload the complete merged Cloud deployment, preserving config.php, private/ and uploads/. Run Database Upgrade for the combined release.
+2. Open Admin -> Connections -> GitHub App registration & setup. Confirm VP3's configured public HTTPS base URL is correct.
+3. Choose Register GitHub App, then Continue registration on GitHub. GitHub asks you to approve a public App owned by your account. The manifest requests repository Metadata, Pull requests, Checks, Actions, Commit statuses and Contents, all read-only. VP3 does not enable webhooks in this milestone. You can also enter an existing App's client ID, secret and slug there; the page shows the exact callback URL.
+4. Each member opens Connections -> GitHub, installs the App on their chosen repositories, then selects Connect GitHub. Each account has its own encrypted GitHub App user grant.
+5. Choose up to 20 installed repositories and save. Metadata updates, Agent reading and source-file previews have separate controls. Reconnecting resets those selections and permissions.
+6. Admin -> Agent Development -> Pull requests accepts an enabled owner/repository and up to 20 watched PR numbers. Dashboard progress and frontend admin milestone cards use that same native connection. Draft investigation stages a reviewed request; it does not merge or deploy.
+7. Optional AI: make the GitHub specialist available through the existing package/extra-slot controls. The member must enable it and choose Proactive before private Chat notices or proactive specialist source reading. Admin notices need an existing separate Admin Agent conversation; no personal Admin fallback is created.
+8. In a saved Code / App Canvas version, open GitHub repository, choose a repository and branch and select Attach repository. The link saves a pinned commit. Source preview requires the separate Connections permission. Detach keeps app code and data.
+
+Operational limits: metadata refresh happens while a relevant VP3 page is open. No GitHub webhook/background scan is claimed. Browser progress counts completed discovered checks and is not an ETA or a merge approval. The first observation is a quiet baseline; later meaningful state changes produce updates. Disconnected/revoked repositories require renewed access. A rotating-token response that cannot be confirmed requires reconnecting.
+
+This release was qualified with isolated GitHub responses and native database/browser tests. Registering and accepting the real GitHub App remains an installed acceptance step. This build does not place phone calls or deploy itself.

@@ -24,4 +24,5 @@ require __DIR__.'/_header.php';
 <div class="vp3-admin-dashboard">
 <?php if($dashboard===null): ?><section class="vd-section"><h2>Platform overview</h2><p role="alert"><?= e($dashboardError) ?></p><a class="btn" href="<?= e(url('/admin/index.php')) ?>">Reset filters and retry</a></section><?php else: require __DIR__.'/_dashboard-v1.php';endif; ?>
 </div>
+<?php if(user_has_role('admin',current_user())&&has_permission('admin.access',current_user())&&has_permission('account.access',current_user()))require __DIR__.'/_agent-development-prs-summary-v1.php'; ?>
 <?php require __DIR__.'/_footer.php'; ?>

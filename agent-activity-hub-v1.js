@@ -1176,6 +1176,12 @@
 
   function openSpecialist(key,trigger,options = {}) {
     if (!scope(true)?.hasChat || typeof key !== 'string' || !specialistKey.test(key)) return false;
+    if (key === 'github') {
+      const url = new URL(cfg.activityEndpoint,location.href);
+      if (url.origin !== location.origin) return false;
+      url.pathname = url.pathname.replace(/\/api\/[^/]+$/, '/github-workspace.php');url.search='';url.hash='';
+      window.open(url.href,'_blank','noopener,noreferrer');return true;
+    }
     if (specialistSettings?.writingPreferences || specialistSettings?.emailCalls) {
       void requestSpecialistSettingsExit().then(allowed => {
         if (allowed) openSpecialistNow(key,trigger,options);

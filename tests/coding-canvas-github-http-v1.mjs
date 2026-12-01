@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';import {execFileSync,spawn} from 'node:child_process';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {fileURLToPath} from 'node:url';import {createRequire} from 'node:module';import {localPort} from './fixtures/phone-site-v1.mjs';
+const source=fileURLToPath(new URL('..',import.meta.url)),root=await fs.mkdtemp(path.join(os.tmpdir(),'vp3-canvas-github-http-')),php=process.env.VP3_PHP_BINARY||'php';
+const env={...process.env,VP3_CANVAS_GITHUB_SOURCE:source,VP3_CANVAS_GITHUB_ROOT:path.join(root,'private-runtime'),VP3_IMAGE_TEST_DSN:'sqlite:'+path.join(root,'data.sqlite')};for(const name of ['VP3_TEST_MYSQL_DSN','VP3_CLOUD_SCHEDULE_DSN','VP3_SECTION7_MYSQL_DSN'])delete env[name];let server,logs='',checks=0;
+try{
+ const saved=JSON.parse(execFileSync(php,[path.join(source,'tests/fixtures/coding-canvas-github-http-v1.php')],{env,encoding:'utf8'})),id=saved.canvas.id,hash=saved.revision.source_hash;
+ await fs.mkdir(path.join(root,'api'));await fs.mkdir(path.join(root,'includes'));
+ await fs.copyFile(path.join(source,'api/coding-canvas-v1.php'),path.join(root,'api/coding-canvas-v1.php'));
+ await fs.copyFile(path.join(source,'tests/fixtures/coding-canvas-github-http-v1.php'),path.join(root,'includes/bootstrap.php'));
+ for(const name of await fs.readdir(path.join(source,'includes')))if(name!=='bootstrap.php')await fs.symlink(path.join(source,'includes',name),path.join(root,'includes',name));
+ for(const file of ['chat-coding-canvas-v1.js','coding-canvas-runtime-v1.js','coding-canvas-diff-v1.js','coding-canvas-source-editor-v1.js','chat-coding-canvas-v1.css','chat.css'])await fs.copyFile(path.join(source,file),path.join(root,file));
+ await fs.writeFile(path.join(root,'ready.txt'),'ready');const port=await localPort(),base='http://127.0.0.1:'+port;
+ server=spawn(php,['-d','display_errors=0','-S','127.0.0.1:'+port,'-t',root],{env,stdio:['ignore','ignore','pipe']});server.stderr.on('data',b=>logs+=b);
+ for(let n=0;;n++){try{if((await fetch(base+'/ready.txt')).ok)break;}catch{}if(n>80)throw Error('Canvas fixture did not start');await new Promise(r=>setTimeout(r,50));}
+ const request={action:'github_context',csrf_token:'fixture',agent_id:7,conversation_id:11,canvas_id:id,revision:1,source_hash:hash};
+ async function call(expected,extra={},headers={}){const response=await fetch(base+'/api/coding-canvas-v1.php',{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify({...request,...extra})});const text=await response.text();assert.equal(response.status,expected,text);const d=JSON.parse(text);assert.equal(d.ok,expected===200,text);assert.ok(!text.includes('ghu_'));checks++;return d.github;}
+ const initial=await call(200);assert.equal(initial.binding,null);
+ await call(419,{csrf_token:'wrong'});await call(401,{}, {'X-Fixture-Anonymous':'1'});await call(403,{}, {'X-Fixture-Denied':'1'});await call(403,{}, {'X-Fixture-User':'2'});
+ await call(403,{conversation_id:12});await call(404,{agent_id:8,conversation_id:12});await call(409,{source_hash:'f'.repeat(64)});await call(422,{action:'github_save',repository_id:'1357596172',branch:'main',expected:initial.expected});
+ const linked=await call(200,{action:'github_save',repository_id:1357596172,branch:'main',expected:initial.expected});assert.equal(linked.binding.commit,'e'.repeat(40));
+ await call(409,{action:'github_save',repository_id:1357596172,branch:'main',expected:initial.expected});
+ await call(422,{action:'github_preview',expected:linked.expected,path:'../secret'});
+ const preview=await call(200,{action:'github_preview',expected:linked.expected,path:'app.js'});assert.match(preview.content,/untrustedRepositoryExecuted/);
+ await call(200,{action:'github_save',repository_id:null,branch:'',expected:linked.expected});
+ const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright'),browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+ try{const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base+'/ready.txt');await page.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div class="chat-app"><aside class="chat-sidebar"></aside><main class="chat-main"><header class="chat-topbar"></header><section class="chat-thread" id="chatThread" data-view="chat"></section><div class="chat-composer-shell" id="chatComposerShell"><form id="chatForm"><textarea id="chatInput"></textarea></form></div><div id="chatStatus"></div></main></div></body></html>');
+  await page.evaluate(()=>{window.STONEFELLOW_CHAT={userId:1,agentId:7,workingAttentionBinding:'fixture'};window.VP3_CODING_CANVAS_V1={endpoint:'/api/coding-canvas-v1.php',csrf:'fixture',agentId:7};window.STONEFELLOW_CHAT_CONTINUITY={conversationId:()=>11,agentId:()=>7,isReady:()=>true,isRestoring:()=>false,showCodingCanvasView:()=>{document.getElementById('chatThread').dataset.view='coding';dispatchEvent(new Event('vp3:chat-canvas-view-changed'));},showChatView:()=>{document.getElementById('chatThread').dataset.view='chat';}};});
+  for(const f of ['chat.css','chat-coding-canvas-v1.css'])await page.addStyleTag({path:path.join(source,f)});
+  for(const f of ['coding-canvas-runtime-v1.js','coding-canvas-diff-v1.js','assets/vendor/acorn-8.19.0.js','coding-canvas-source-editor-v1.js','chat-coding-canvas-v1.js'])await page.addScriptTag({path:path.join(source,f)});
+  await page.getByRole('button',{name:'Code / App Canvas',exact:true}).click();const panel=page.locator('#chatCodingCanvasV1');
+  await panel.getByLabel('Saved canvases').selectOption(id);await page.waitForFunction(()=>document.querySelector('.vp3-coding-canvas-workspace-title')?.textContent.includes('Canvas image lab'));
+  await panel.getByText('App settings & publishing',{exact:true}).click();await panel.getByText('GitHub repository',{exact:true}).click();await panel.getByRole('button',{name:'Attach repository',exact:true}).waitFor({state:'visible'});
+  await panel.getByLabel('GitHub repository',{exact:true}).selectOption('1357596172');await panel.getByLabel('GitHub branch',{exact:true}).fill('main');await panel.getByRole('button',{name:'Attach repository',exact:true}).click();await panel.getByText('pinned eeeeeeeeeeee',{exact:false}).waitFor();checks++;
+  await panel.getByLabel('Source file path',{exact:true}).fill('app.js');await panel.getByRole('button',{name:'Preview source file',exact:true}).click();await panel.getByText('<script>window.untrustedRepositoryExecuted=true;</script>',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.untrustedRepositoryExecuted),undefined);checks++;
+  const prompt=page.locator('#chatInput');await prompt.fill('Keep this draft');await panel.getByRole('button',{name:'Stage coding request'}).click();assert.equal(await prompt.inputValue(),'Keep this draft');checks++;
+  await prompt.fill('');await panel.getByRole('button',{name:'Stage coding request'}).click();assert.match(await prompt.inputValue(),/pinned commit: e{40}/);checks++;
+  await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.querySelector('.chat-sidebar').getBoundingClientRect().right<=0);await panel.locator('.vp3-coding-canvas-github').scrollIntoViewIfNeeded();assert.equal(await panel.locator('.vp3-coding-canvas-github').evaluate(e=>e.scrollWidth>e.clientWidth+1),false,'Repository controls and source text fit the mobile panel');await page.screenshot({path:path.join(root,'canvas-github-mobile.png')});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);checks++;
+  await panel.getByRole('button',{name:'Detach',exact:true}).click();await panel.getByText('Choose an enabled repository and branch.',{exact:true}).waitFor();checks++;assert.deepEqual(errors,[]);checks++;
+ }finally{await browser.close();}
+ console.log('CODING_CANVAS_GITHUB_HTTP_BROWSER_V1=PASS ('+checks+' cases)');console.log('Screenshots: '+root);
+}catch(e){console.error(logs.slice(-5000));throw e;}finally{server?.kill();}

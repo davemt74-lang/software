@@ -25,7 +25,7 @@ try {
   fs.mkdirSync(path.join(temp, 'includes'));
   // The real shared shell hashes these assets while rendering its cache keys.
   // Keep its physical fixture complete even though unrelated browser APIs are mocked.
-  for (const file of ['media-library.php', 'media-library-v1.css', 'media-library-v1.js', 'includes/main-sidebar.php', 'includes/member-header.php',
+  for (const file of ['media-library.php', 'media-library-v1.css', 'media-library-v1.js', 'includes/main-sidebar.php', 'includes/member-header.php', 'includes/github-admin-updates-v1.php',
     'coding-canvas-sidebar-v1.css', 'coding-canvas-sidebar-v1.js',
     'member-agent-voice-menu.css', 'member-agent-voice-menu.js',
     'chat-notifications-drawer-v240.css', 'chat-notifications-drawer-v240.js']) {
@@ -40,6 +40,7 @@ function e($s){return htmlspecialchars($s, ENT_QUOTES);}
 function url($s){return $s;}
 function csrf_token(){return 'media-fixture';}
 function user_role_labels($u){return ['Member'];}
+function user_has_role($role,$user,$fresh=false){return false;}
 function member_navigation_section_label($key){return 'Workspace';}
 function member_navigation_menu_links($u){return [
  ['key'=>'knowledge','label'=>'My Knowledge','url'=>'/knowledge.php','group'=>'identity'],

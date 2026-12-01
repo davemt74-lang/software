@@ -13,6 +13,7 @@ function vp3_specialist_catalog_v1(): array
         'profile'=>['Profile', 'basic', false, 'Review your public Profile Agent and its visitor conversations.'],
         'media'=>['Media & Entertainment', 'basic', false, 'Discover music and video and follow up on your listening interests.'],
         'gmail'=>['Gmail', 'extra', false, 'Review connected email, prepare replies and track follow-through.'],
+        'github'=>['GitHub', 'extra', false, 'Review permitted repository and pull-request evidence; hand coding work to Coding or Agent Development.'],
         'coding'=>['Coding', 'extra', false, 'Prepare and build approved code and interactive projects.'],
         'app-suggestions'=>['App Suggestions', 'extra', false, 'Suggest useful apps from your workflows; shares the Coding slot.'],
         'transcripts'=>['Transcriptions', 'extra', false, 'Review authorized recordings and their transcripts.'],

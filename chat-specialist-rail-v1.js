@@ -28,6 +28,7 @@
     location:'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0z M14.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z',
     'gmail-inbox-review':'M3 6h18v12H3z M3 7l9 6 9-6',
     'development':'M8 7l-5 5 5 5 M16 7l5 5-5 5 M14 4l-4 16',
+    'github':'M7 8v8 M17 8a9 9 0 0 1-10 8 M4 2h6v6H4z M14 2h6v6h-6z M4 16h6v6H4z',
     'coding':'M8 7l-5 5 5 5 M16 7l5 5-5 5 M14 4l-4 16',
     'research':'M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l5 5',
     'planning':'M4 6h16v14H4z M4 10h16 M8 4v4 M16 4v4 M8 14h3 M8 17h6',

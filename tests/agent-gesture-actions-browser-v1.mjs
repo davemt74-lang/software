@@ -52,7 +52,9 @@ try{
  // ownership, and three 30 fps observations can span less than its 80 ms debounce.
  // Wait for the real recognizer's rendered pose before advancing the fake hand.
  const fresh=async()=>{const n=await page.evaluate(()=>{handCenter={x:.15,y:.2};handRatio=.8;return VP3AgentMotion.diagnostics().metrics.inferred;});await page.waitForFunction(n=>VP3AgentMotion.diagnostics().metrics.inferred>=n+5&&document.querySelector('[data-motion-status]').textContent.endsWith(' open.'),n);};
- const pose=async ratio=>{const before=await page.evaluate(ratio=>{handRatio=ratio;return {inferred:VP3AgentMotion.diagnostics().metrics.inferred,at:performance.now(),pose:ratio<.28?'pinch':'open'};},ratio);await page.waitForFunction(before=>VP3AgentMotion.diagnostics().metrics.inferred>=before.inferred+3&&performance.now()-before.at>=120&&document.querySelector('[data-motion-status]').textContent.endsWith(` ${before.pose}.`),before);};
+ // Use the actual debounced pointer after an accepted inference. Holding three
+ // more 70 ms frames can exceed the unchanged 400 ms tap limit on CI.
+ const pose=async ratio=>{const before=await page.evaluate(ratio=>{handRatio=ratio;return {inferred:VP3AgentMotion.diagnostics().metrics.inferred,pinched:ratio<.28};},ratio);await page.waitForFunction(before=>VP3AgentMotion.diagnostics().metrics.inferred>before.inferred&&document.querySelector('.vp3-motion-pointer')?.dataset.pinched===String(before.pinched),before);};
  const double=async()=>{await fresh();await pose(.05);await pose(.8);await pose(.05);await pose(.8);};
  await open();assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-gesture-mode]').inputValue(),'off');assert.equal(await page.locator('[data-gesture-trigger=doublepinch]').inputValue(),'focus_chat');
  await page.locator('[data-gesture-mode]').selectOption('active');await page.waitForFunction(()=>document.querySelector('[data-gesture-mode]').value==='off');assert.equal(await page.evaluate(()=>acquisitions),0);

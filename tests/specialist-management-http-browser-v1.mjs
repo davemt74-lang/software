@@ -82,7 +82,8 @@ try{
   await page.waitForFunction(()=>window.VP3ChatSpecialists?.snapshot({includeResults:true}).length===5);
   await page.locator('#chatSettingsButton').click();await page.getByRole('tab',{name:'Specialists',exact:true}).click();
   await check('Production chat runtime loads real roster, package allowance and measured usage',async()=>{
-    assert.equal(await page.locator('[data-specialist-id]').count(),22);
+    assert.equal(await page.locator('[data-specialist-id]').count(),23);
+    const roster=(await api()).state;const github=item(roster,'github');assert.equal(github.kind,'extra');assert.equal(github.enabled,false);assert.equal(github.activity_mode,'on_request');
     const annotation=item((await api()).state,'annotation');
     assert.equal(annotation.kind,'extra');assert.equal(annotation.slot_group,'annotation');
     assert.equal(annotation.enabled,false);assert.equal(annotation.activity_mode,'on_request');
@@ -158,7 +159,7 @@ try{
     await adminPage.getByRole('button',{name:'Allow Gmail',exact:true}).click();await adminPage.getByText('Specialist availability saved.',{exact:true}).waitFor();
     await page.evaluate(()=>VP3SpecialistManagement.refresh());assert.equal(item((await api()).state,'gmail').active,true);await admin.close();
   });
-  await check('Real 22-specialist catalog stays within desktop and phone viewports; mobile roster matches',async()=>{
+  await check('Real 23-specialist catalog stays within desktop and phone viewports; mobile roster matches',async()=>{
     const screenshots=process.env.VP3_SM1_SCREENSHOT_DIR;if(screenshots)await fs.mkdir(screenshots,{recursive:true});
     for(const width of [1280,390,320]){
       await page.setViewportSize({width,height:900});

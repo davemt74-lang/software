@@ -105,3 +105,5 @@ if (!$memberHeaderRuntimeRendered):
 <?php endif;
 
 if ($memberHeaderShowAgentOrb ?? true) require __DIR__.'/agent-orb.php';
+
+require __DIR__.'/github-admin-updates-v1.php';
