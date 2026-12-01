@@ -39,7 +39,7 @@ try{
         assert.equal(route.request().headers()['x-vp3-working-attention'],'fixture-binding');
         assert.equal(url.searchParams.get('conversation_id'),'42');
         await route.fulfill({json:{ok:true,state:{contract:'vp3.agent.activity.v1',owner_user_id:1,agent_id:7,
-          conversation_id:42,current_chat:{title:'Specialist work'},working_attention_binding:'fixture-binding',
+          conversation_id:42,current_chat:{title:'Specialist work '+requests},working_attention_binding:'fixture-binding',
           observed_at:new Date().toISOString(),coverage:{},sections:[],specialists:rows(),coordination:{phase:'idle'}}}});
         return;
       }
@@ -62,6 +62,11 @@ try{
     assert.equal(requests,0,'closed Top of Mind performs no private history reads');checks++;
     await page.evaluate(()=>window.VP3AgentActivityHub.open());
     const hub=page.locator('#vp3AgentActivityHub');
+    const refresh=async()=>{
+      const next=requests+1;
+      await hub.getByRole('button',{name:'Refresh',exact:true}).click();
+      await hub.getByText('Specialist work '+next,{exact:true}).waitFor();
+    };
     const tasks=hub.locator('[data-activity-specialist="tasks"]');
     await tasks.getByText('Ready to look for useful work.',{exact:true}).waitFor();
     assert.match(await tasks.locator('.vp3-specialist-cycle').textContent(),/Idle for 6m.*Last work check 20s ago.*Next work check in 4m/);checks++;
@@ -95,18 +100,17 @@ try{
     await page.locator('#chatInput').fill('Unrelated draft');
     assert.match(await tasks.locator('[data-specialist-task="workflow:9"]').textContent(),/Last engagement 3m ago/);checks++;
     await page.evaluate(()=>Object.defineProperty(performance,'now',{configurable:true,value:window.__cycleOriginalNow}));
-    await hub.getByRole('button',{name:'Refresh',exact:true}).click();
-    await page.waitForFunction(before=>window.__unused===undefined&&document.querySelector('[data-specialist-tasks="tasks"]')?.open,requests);
+    await refresh();
     assert.equal(await tasks.locator('details').getAttribute('open'),'','poll/refresh retains the accordion selection');checks++;
     await summary.focus();
-    await page.evaluate(()=>window.dispatchEvent(new Event('vp3:agent-work-state')));
+    await page.evaluate(()=>window.dispatchEvent(new Event('vp3:chat-specialists-changed')));
     assert.equal(await summary.evaluate(element=>element===document.activeElement),true,'status events preserve keyboard focus');checks++;
     expired=true;
-    await hub.getByRole('button',{name:'Refresh',exact:true}).click();
+    await refresh();
     await hub.locator('[data-activity-specialist="research"] [data-specialist-state="interrupted"]').waitFor();
     assert.equal(await hub.locator('[data-activity-specialist="research"]').getByRole('progressbar').count(),0);checks++;
     unavailable=true;
-    await hub.getByRole('button',{name:'Refresh',exact:true}).click();
+    await refresh();
     const curiosity=hub.locator('[data-activity-specialist="curiosity"]');
     await curiosity.locator('summary').click();
     await curiosity.getByText('Task history could not be read. Refresh to try again.',{exact:true}).waitFor();checks++;

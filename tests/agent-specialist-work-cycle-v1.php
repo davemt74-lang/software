@@ -208,6 +208,16 @@ vp3_initiative_in_scope_v1($newUser,0,static function()use($pdo,$newUser,$newChe
 });
 cycle_check(vp3_casual_starter_may_offer_v1($pdo,$newUser,43,[]),
     'the server-owned five-minute interval can begin new-account onboarding without a prior Chat command');
+$introScope=vp3_agent_activity_scope_v1($pdo,$newUser,0,43);
+$gmailIntro=static fn()=>vp3_casual_checkin_sources_v1($pdo,$introScope,$newPolicy,['casual:starter-gmail'],
+    new DateTimeImmutable('now',new DateTimeZone('UTC')),usePosted:false,allowStartersWithPrivateWork:true);
+cycle_check(isset($gmailIntro()['items']['casual:starter-gmail']),
+    'Gmail setup is available before mailbox or draft storage exists');
+$pdo->exec("CREATE TABLE agent_connections_v1(id INTEGER PRIMARY KEY,owner_user_id INTEGER,provider TEXT,status TEXT,send_enabled INTEGER);
+    CREATE TABLE agent_connection_email_drafts_v1(id INTEGER PRIMARY KEY);
+    INSERT INTO agent_connections_v1 VALUES(1,1,'gmail','connected',1)");
+cycle_check(isset($gmailIntro()['items']['casual:starter-gmail']),
+    'installed global Gmail tables and another owner’s mailbox cannot block private new-account setup');
 
 $pdo->prepare("UPDATE agent_memory_items SET metadata_json='{}' WHERE memory_type='specialist_cycle'")->execute();
 try{cycle_tick($pdo,$user,$policy,$now+900);throw new LogicException('Expected a corrupt checkpoint rejection.');}

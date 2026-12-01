@@ -275,8 +275,18 @@ function vp3_casual_checkin_sources_v1(PDO $pdo,array $scope,array $binding,?arr
             if(!$available)continue;
             // Existing work takes precedence over a one-time generic capability demonstration.
             if($kind==='starter-gmail'){
-                $drafts=vp3_specialist_invitation_email_v1($pdo,$scope,$binding);
-                if($drafts['state']!=='empty')continue;
+                // Setup introductions precede a connection. Do not require the
+                // draft composer or its send authority just to offer setup.
+                $mailbox=false;
+                if(table_exists('agent_connections_v1')&&table_exists('agent_connection_email_drafts_v1')){
+                    $read=$pdo->prepare("SELECT 1 FROM agent_connections_v1 WHERE owner_user_id=? AND provider='gmail'
+                        AND status='connected' AND send_enabled=1 LIMIT 1");
+                    $read->execute([$owner]);$mailbox=$read->fetchColumn()!==false;
+                }
+                if($mailbox){
+                    $drafts=vp3_specialist_invitation_email_v1($pdo,$scope,$binding);
+                    if($drafts['state']!=='empty')continue;
+                }
             }
             if($kind==='starter-media'&&vp3_casual_checkin_music_v1($pdo,$scope,null)!==null)continue;
             $result['items'][$ref]=vp3_coordination_source_item_v1($ref,'casual',$example['title'],$example['title'],'',$example['question'],
