@@ -385,7 +385,9 @@ try {
   release();
   await listResponse;
   assert.equal(await panel.getByLabel('Saved canvases').locator('option').count(),0,'Late owner Canvas data stays hidden in participant context');
-  assert.equal(await panel.locator('pre').textContent(),'');
+  const privateSourcePreviews=await panel.locator('pre').allTextContents();
+  assert.ok(privateSourcePreviews.length>0&&privateSourcePreviews.every(text=>text===''),
+    'Participant mode clears every private source surface, including the GitHub preview');
   await page.evaluate(() => {
     window.VP3ParticipantContinuity = {selectedContext:() => null};
     window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:14}}));
