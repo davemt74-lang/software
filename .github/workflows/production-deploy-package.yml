@@ -108,6 +108,9 @@ jobs:
             "chat_sidebar_unread": "native-receipts-v1",
             "specialist_invitations": "grounded-current-sources-v1",
             "specialist_management": "SM1-owner-package-policy-v1",
+          "specialist_work_cycle": "resting-review-v1",
+          "specialist_task_history": "scoped-native-engagement-v1",
+          "specialist_soul_outlines": "specialist-outline-v1",
             "specialist_management_upgrade_note": "docs/SPECIALIST-MANAGEMENT-DEPLOY.txt",
             "specialist_usage": "SM2A-readonly-ledger-visibility-v1",
             "specialist_usage_upgrade_note": "docs/SPECIALIST-USAGE-DEPLOY.txt",
@@ -909,6 +912,8 @@ jobs:
                       includes/agent-specialist-management-schema-v1.php includes/agent-specialist-management-http-v1.php \
                       includes/agent-specialist-package-v1.php includes/agent-specialist-installer-v1.php \
                       includes/agent-specialist-souls-v1.php includes/agent-specialist-runtime-v1.php \
+                      includes/agent-specialist-operating-outline-v1.php includes/agent-specialist-work-cycle-v1.php \
+                      includes/agent-specialist-task-history-v1.php docs/SPECIALIST-WORK-CYCLE-DEPLOY.txt \
                       includes/agent-specialist-native-v1.php docs/SPECIALIST-MANAGEMENT-DEPLOY.txt; do
             test -s "_deploy/$path"
           done

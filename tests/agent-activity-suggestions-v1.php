@@ -23,7 +23,11 @@ class ActivitySuggestionsReadPDO extends InitiativeScopePDO
 
     private function assertRead(string $sql): void
     {
-        if ($this->guard && !preg_match('/\A\s*(SELECT|PRAGMA|SHOW)\b/i', $sql)) {
+        // Native task history uses read-only CTE/window queries. Accept only
+        // those two fixed readers; query_only still rejects any physical write.
+        $taskRead=preg_match('/\A\s*WITH scoped_(?:tasks|analyses) AS \(/i',$sql)
+            &&!preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i',$sql);
+        if ($this->guard && !$taskRead && !preg_match('/\A\s*(SELECT|PRAGMA|SHOW)\b/i', $sql)) {
             ++$this->writeAttempts;
             throw new RuntimeException('Activity suggestions attempted a database write.');
         }

@@ -234,7 +234,7 @@ try{
     page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(isBrainRead(request.url()))reads.push(request);});
     await page.goto(base+(outside?'/outside':'/'),{waitUntil:'domcontentloaded'});
     await openBrain(page);
-    const feed=page.locator('[data-agent-top-of-mind]');await feed.getByText('Prepare the saved launch details',{exact:true}).waitFor();
+    const feed=page.locator('[data-agent-top-of-mind]');await feed.locator('[data-top-of-mind-run]').getByText('Prepare the saved launch details',{exact:true}).waitFor();
     const coordination=feed.getByRole('region',{name:'Agent coordination'});
     await coordination.getByText('Planning',{exact:true}).waitFor();
     await coordination.getByText('Research found a supplier option <img src=bad>.',{exact:true}).waitFor();
@@ -259,7 +259,8 @@ try{
     assert.equal(await feed.locator('[data-top-of-mind-specialist="fake"]').count(),0);
     if(!outside){
       const image=feed.getByRole('region',{name:'Image Generator',exact:true});
-      assert.equal(await image.count(),0,'an unobserved specialist is not shown as active');
+      assert.equal(await image.locator('[data-specialist-state="working"],[data-specialist-state="thinking"]').count(),0,
+        'an enabled specialist with no work observation is never shown as active');
       await page.evaluate(()=>{
         window.VP3ChatSpecialists={snapshot:()=>[{key:'image-generator:fixture',state:'running',
           label:'Image Generator',title:'Design rendering',status:'Generating image'}]};
@@ -454,9 +455,9 @@ try{
   await timeoutPage.route('**/api/chat-notifications-brain-v240.php**',async route=>{await brainRelease;await route.continue();});
   await timeoutPage.goto(base,{waitUntil:'domcontentloaded'});await openBrain(timeoutPage);
   const deadlineFeed=timeoutPage.locator('[data-agent-top-of-mind]');
-  await deadlineFeed.getByText('Prepare the saved launch details',{exact:true}).waitFor();
+  await deadlineFeed.locator('[data-top-of-mind-run]').getByText('Prepare the saved launch details',{exact:true}).waitFor();
   releaseBrain();await timeoutPage.getByText('Saved Brain memory is unavailable for this account.',{exact:true}).waitFor();
-  await deadlineFeed.getByText('Prepare the saved launch details',{exact:true}).waitFor();
+  await deadlineFeed.locator('[data-top-of-mind-run]').getByText('Prepare the saved launch details',{exact:true}).waitFor();
   const currentHost=await deadlineFeed.elementHandle();
   let releaseHeld,arriveHeld;const heldArrived=new Promise(r=>{arriveHeld=r;}),heldRelease=new Promise(r=>{releaseHeld=r;});let intercepted=0,heldSequence=0;
   await timeoutPage.route('**/api/agent-top-of-mind-v1.php**',async route=>{
@@ -479,7 +480,7 @@ try{
   await deadlineFeed.getByText('The latest work status is unavailable.',{exact:false}).waitFor();
   assert.equal(intercepted,1,'a replacement read must not satisfy this deadline proof');
   assert.equal(await currentHost.evaluate(element=>element.isConnected),true,'the current host must report its own deadline');
-  await deadlineFeed.getByRole('button',{name:'Retry',exact:true}).evaluate(button=>button.click());await deadlineFeed.getByText('Prepare the saved launch details',{exact:true}).waitFor();
+  await deadlineFeed.getByRole('button',{name:'Retry',exact:true}).evaluate(button=>button.click());await deadlineFeed.locator('[data-top-of-mind-run]').getByText('Prepare the saved launch details',{exact:true}).waitFor();
   releaseHeld();await timeoutPage.waitForTimeout(200);assert.equal(await deadlineFeed.getByText('LATE STALE OBJECTIVE',{exact:true}).count(),0);
   await timeoutPage.unroute('**/api/agent-top-of-mind-v1.php**');
   const pageBinding=await timeoutPage.evaluate(()=>STONEFELLOW_CHAT.workingAttentionBinding);

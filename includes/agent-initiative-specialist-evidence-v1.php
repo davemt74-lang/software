@@ -127,7 +127,7 @@ function vp3_initiative_source_specialist_v1(array $source): ?string
 }
 
 /** Supply the planner with current source references and exact, already assigned work. */
-function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $binding,array $tools,array $evidence): array
+function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $binding,array $tools,array $evidence,array $idleReviews=[]): array
 {
     require_once __DIR__.'/agent-initiative-specialist-registry-v1.php';
     require_once __DIR__.'/agent-initiative-runtime-v1.php';
@@ -171,6 +171,25 @@ function vp3_initiative_specialist_plan_context_v1(PDO $pdo,array $user,array $b
             if(function_exists('agent_runtime_v125_trace')){
                 agent_runtime_v125_trace('initiative.specialist_result_read_failed',['error_class'=>get_class($error)]);
             }
+        }
+    }
+    require_once __DIR__.'/agent-specialist-operating-outline-v1.php';
+    require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+    $permissions=vp3_specialist_cycle_access_v1($pdo,$user);
+    foreach(vp3_specialist_catalog_v1() as $id=>$definition){
+        $access=$permissions[$id];
+        if(!$access['allowed']){unset($catalog[$id]);continue;}
+        $catalog[$id]??=['label'=>$definition['label'],'state'=>'no_ready_tool','ready_tools'=>[],'report_sources'=>[]];
+        $outline=vp3_specialist_operating_outline_v1($id);
+        $catalog[$id]['operating_outline']=array_intersect_key($outline,array_flip(['objective','onboarding','sequence','budget']));
+        $catalog[$id]['idle_review_due']=in_array($id,$idleReviews,true);
+        $catalog[$id]['cooperation']=$outline['cooperation'];
+        if($access['ready']){
+            require_once __DIR__.'/agent-brain-soul-v1.php';
+            $soul=agent_brain_soul_profile_v1($user,$definition['soul_role']);
+            // Packaged instructions are represented above. Preserve and supply an owner's actual edited preferences.
+            if($soul['version']>0)$catalog[$id]['owner_soul_preferences']=['version'=>$soul['version'],
+                'revision'=>$soul['revision'],'text'=>mb_substr($soul['content'],0,1600)];
         }
     }
     return $catalog;

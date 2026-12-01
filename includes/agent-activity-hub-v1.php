@@ -1035,7 +1035,13 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
     }
     if ($curiosityOnly || $view === '') {
         require_once __DIR__.'/agent-top-of-mind-specialists-v1.php';
-        $attention['specialists'][] = vp3_top_of_mind_curiosity_status_v1($pdo,$fresh['user'],$agentId,$conversationId);
+        $curiosityStatus=vp3_top_of_mind_curiosity_status_v1($pdo,$fresh['user'],$agentId,$conversationId);
+        $curiosityFound=false;
+        foreach($attention['specialists']??[] as $index=>$status){
+            if(($status['id']??null)!=='curiosity')continue;
+            $attention['specialists'][$index]=array_replace($status,$curiosityStatus);$curiosityFound=true;break;
+        }
+        if(!$curiosityFound)$attention['specialists'][]=$curiosityStatus;
     }
     if ($curiosityOnly) {
         try {

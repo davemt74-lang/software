@@ -12,8 +12,8 @@ const VP3_SPECIALIST_STARTERS_V1 = [
         'question'=>'Want to try planning a Mission to compare three podcast microphones?'],
     'starter-tasks'=>['specialist'=>'tasks','title'=>'Tasks example','label'=>'Review saved tasks',
         'question'=>'Want to review your saved tasks together?'],
-    'starter-gmail'=>['specialist'=>'gmail','title'=>'Gmail example','label'=>'Check urgent email',
-        'question'=>'Want me to check your inbox for anything that needs attention today?'],
+    'starter-gmail'=>['specialist'=>'gmail','title'=>'Gmail introduction','label'=>'Set up Gmail',
+        'question'=>'Would you like help setting up Gmail Inbox Review and choosing which email updates reach Chat?'],
     'starter-media'=>['specialist'=>'media','title'=>'Media example','label'=>'See media options',
         'question'=>'Want to see what you can listen to or watch in Chat?'],
     'starter-canvas'=>['specialist'=>'canvas','title'=>'Canvas Apps example','label'=>'Open Canvas Apps',
@@ -24,6 +24,30 @@ const VP3_SPECIALIST_STARTERS_V1 = [
         'question'=>'Want to brainstorm a few ways to make your weekly planning easier?'],
     'starter-development'=>['specialist'=>'development','title'=>'Agent Development example','label'=>'Draft an example request',
         'question'=>'Want to try outlining a small change for review in Agent Development?'],
+    'starter-planning'=>['specialist'=>'planning','title'=>'Planning introduction','label'=>'Plan one commitment',
+        'question'=>'What is one upcoming commitment you would like help planning around?'],
+    'starter-curiosity'=>['specialist'=>'curiosity','title'=>'Curiosity introduction','label'=>'Personalize my Agent',
+        'question'=>'What is one interest or goal you would like your Agent to understand better?'],
+    'starter-profile'=>['specialist'=>'profile','title'=>'Profile introduction','label'=>'Prepare my introduction',
+        'question'=>'Would you like help preparing your public introduction and choosing what visitors can learn?'],
+    'starter-github'=>['specialist'=>'github','title'=>'GitHub introduction','label'=>'Set up GitHub',
+        'question'=>'Would you like help connecting GitHub and choosing repositories your Agent can follow?'],
+    'starter-app-suggestions'=>['specialist'=>'app-suggestions','title'=>'App Suggestions introduction','label'=>'Explore a useful app',
+        'question'=>'Is there a repeated task you would like to turn into a small app?'],
+    'starter-transcripts'=>['specialist'=>'transcripts','title'=>'Transcriptions introduction','label'=>'Explore transcript notes',
+        'question'=>'Would you like to see how an approved recording can become notes, questions and follow-ups?'],
+    'starter-annotation'=>['specialist'=>'annotation','title'=>'Annotation introduction','label'=>'Try an annotation',
+        'question'=>'Would you like to save a useful passage or approved page as an annotation?'],
+    'starter-marketing'=>['specialist'=>'marketing','title'=>'Marketing introduction','label'=>'Describe my audience',
+        'question'=>'Who would you like to reach, and what would you like them to discover?'],
+    'starter-commerce'=>['specialist'=>'commerce','title'=>'Commerce introduction','label'=>'Set business priorities',
+        'question'=>'Would you like help choosing the first product or store priority for your Agent?'],
+    'starter-eyes'=>['specialist'=>'eyes','title'=>'Agent Eyes introduction','label'=>'Learn about Agent Eyes',
+        'question'=>'Would you like an introduction to sharing screen or camera context with Agent Eyes?'],
+    'starter-location'=>['specialist'=>'location','title'=>'Location introduction','label'=>'Learn about check-ins',
+        'question'=>'Would you like to learn how approved phone check-ins and saved places can help your Agent?'],
+    'starter-operator'=>['specialist'=>'operator','title'=>'Operator introduction','label'=>'Prepare a call agenda',
+        'question'=>'Would you like help preparing a call agenda or setting up your phone connection?'],
 ];
 
 function vp3_casual_starter_specialist_v1(string $ref): ?string
@@ -36,6 +60,8 @@ function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bo
     $user=$scope['user'];
     $specialist=VP3_SPECIALIST_STARTERS_V1[$kind]['specialist']??null;
     if($specialist===null||!has_permission('chat.access',$user))return false;
+    require_once __DIR__.'/agent-specialist-runtime-v1.php';
+    if(!vp3_specialist_runtime_access_v1($pdo,$user,$specialist,true)['allowed'])return false;
     require_once __DIR__.'/agent-coordination-rules-v1.php';
     if(isset(vp3_coordination_rule_definitions_v1()[$specialist])){
         if(!agent_brain_schema_ready())return false;
@@ -43,6 +69,10 @@ function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bo
         if(!in_array('ask',$choices,true))return false;
     }
     $owner=(int)$user['id'];
+    // These are introductions, not permission to read records, start capture, generate or call.
+    if(in_array($kind,['starter-planning','starter-curiosity','starter-profile','starter-github','starter-app-suggestions',
+        'starter-transcripts','starter-annotation','starter-marketing','starter-commerce','starter-eyes','starter-location','starter-operator'],true))
+        return agent_brain_schema_ready()&&personal_capability_has_v242('agent_brain.access',$user);
     switch($kind){
         case 'starter-image':
             require_once __DIR__.'/agent-image-generation-v1.php';
@@ -63,28 +93,18 @@ function vp3_casual_starter_available_v1(PDO $pdo,array $scope,string $kind): bo
         case 'starter-brainstorm':
             return agent_brain_schema_ready()&&personal_capability_has_v242('agent_brain.access',$user);
         case 'starter-gmail':
-            if(!table_exists('agent_connections_v1'))return false;
-            require_once __DIR__.'/agent-connections-v1.php';
-            $gmail=agent_connections_summary_v1($owner);
-            return !empty($gmail['provider_ready'])&&($gmail['connection']['status']??null)==='connected'
-                &&!empty($gmail['connection']['permissions']['read']);
+            // A setup invitation is useful before a mailbox is connected. Native Inbox actions still require grants.
+            return agent_brain_schema_ready()&&personal_capability_has_v242('agent_brain.access',$user);
         case 'starter-media':
             require_once __DIR__.'/agent-idle-media-preferences-v1.php';
             if(vp3_casual_checkin_preference_v1($pdo,$owner)===false)return false;
             $media=vp3_idle_media_preferences_v1($pdo,$user,$scope['agent_id']);
-            return (!empty($media['allow_music'])&&vp3_casual_checkin_music_v1($pdo,$scope,null)!==null)
-                ||(!empty($media['allow_youtube'])&&vp3_casual_checkin_youtube_v1($pdo,$owner)!==null);
+            return (!empty($media['allow_music'])||!empty($media['allow_youtube']))&&agent_brain_schema_ready();
         case 'starter-canvas':
             require_once __DIR__.'/coding-canvas-store-v1.php';
             return vp3_coding_canvas_authority_v1($pdo,$user,$scope['agent_id'])!==null;
         case 'starter-connected-sites':
-            if(table_exists('vp3_gelato_connections_v1')){
-                require_once __DIR__.'/connected-gelato-v1.php';
-                if(vp3_gelato_connections_v1($pdo,$owner)!==[])return true;
-            }
-            if(!table_exists('vp3_stoneward_connections_v1'))return false;
-            require_once __DIR__.'/connected-stoneward-v1.php';
-            return vp3_stoneward_connections_v1($pdo,$owner)!==[];
+            return agent_brain_schema_ready()&&personal_capability_has_v242('agent_brain.access',$user);
         case 'starter-development':
             require_once __DIR__.'/agent-development-v1.php';
             return vp3_dev_is_admin_v1($user)&&vp3_dev_schema_ready_v1($pdo)
@@ -109,5 +129,17 @@ function vp3_casual_starter_may_offer_v1(PDO $pdo,array $user,int $cid,array $de
         AND JSON_EXTRACT($json,'$.casual_checkin_reply_v1') IS NULL
         AND JSON_EXTRACT($json,'$.initiative_reply_anchor_v1') IS NULL LIMIT 1");
     $turn->execute([$cid,(int)$user['id']]);
-    return $turn->fetchColumn()!==false;
+    if($turn->fetchColumn()!==false)return true;
+    // A new opted-in account can begin onboarding after its worker-owned resting interval,
+    // without first knowing which Chat command to type. Status GETs cannot create this checkpoint.
+    require_once __DIR__.'/agent-specialist-work-cycle-v1.php';
+    $agentId=vp3_agent_memory_scope_current_v410($user);
+    $policy=vp3_initiative_policy_v1($user,$agentId);
+    if(($policy['enabled']??false)!==true||($policy['conversation_id']??null)!==$cid)return false;
+    $cycle=vp3_specialist_cycle_read_v1($pdo,(int)$user['id'],$agentId);
+    foreach($cycle['specialists']??[] as $row){
+        if(($row['idle_since_epoch']??PHP_INT_MAX)<=time()-300
+            &&!in_array($row['outcome']??null,['paused','on_request'],true))return true;
+    }
+    return false;
 }

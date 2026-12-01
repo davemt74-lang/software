@@ -11,7 +11,7 @@ async function render(item,agent=7){
   const window={STONEFELLOW_CHAT:{userId:1,agentId:agent,initialConversationId:11,workingAttentionBinding:'private-session',csrf:'fixture',chatUrl:'/vp3/chat.php'},
     STONEFELLOW_NOTIFICATION_DRAWER:{topOfMindEndpoint:'/vp3/api/agent-top-of-mind-v1.php'},
     setTimeout:()=>1,clearTimeout:()=>{},addEventListener:()=>{}};
-  const document={hidden:false,activeElement:null,body:{dataset:{},classList:{contains:()=>false}},querySelector:()=>null,addEventListener:()=>{}};
+  const document={hidden:false,activeElement:null,body:{dataset:{},classList:{contains:()=>false}},querySelector:()=>null,querySelectorAll:()=>[],addEventListener:()=>{}};
   const calls=[];
   const sandbox={window,document,location:{origin:'https://vp3.example.test',href:'https://vp3.example.test/vp3/chat.php'},URL,AbortController,console,
     MutationObserver:class{observe(){}},fetch:async(url,options)=>{

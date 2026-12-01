@@ -18,7 +18,7 @@
   const workingStates = new Set(['running','thinking','working']);
   const assignmentStates = new Set([...activeStates,'ready','completed','failed','stopped']);
   const presenceStates = new Set([...assignmentStates,'thinking','working','waiting_specialist','waiting_owner','waiting_reply',
-    'ready_to_report','checked','idle','blocked','unavailable','armed','awaiting_consent']);
+    'ready_to_report','checked','idle','unknown','blocked','unavailable','armed','awaiting_consent']);
   const icons = {
     annotation:'M4 4h16v16H4z M7 15l8-8 2 2-8 8H7z',
     'image-generator':'M4 4h16v16H4z M4 16l5-5 4 4 2-2 5 5 M15 8h.01',
@@ -148,9 +148,9 @@
       const needsConnection = ['needs_connection','connection_required'].includes(item.reason);
       update(id + ':managed',{
         type:id,label:item.label,managedLauncher:true,presence:true,keepLauncher:true,inline:false,
-        fallbackFor:related,state:needsConnection ? 'unavailable' : 'idle',
-        status:needsConnection ? 'Connection needed' : 'Enabled',
-        detail:item.activity_mode === 'proactive' ? 'Enabled for proactive assistance.' : 'This specialist works when you ask.',
+        fallbackFor:related,state:needsConnection ? 'unavailable' : 'unknown',
+        status:needsConnection ? 'Connection needed' : 'Status not observed',
+        detail:item.activity_mode === 'proactive' ? 'Enabled for work discovery. Waiting for a verified specialist status.' : 'This specialist works when you ask.',
         viewLabel:'Specialist settings',onView:() => window.VP3SpecialistManagement?.open?.(id) ?? false
       });
     }

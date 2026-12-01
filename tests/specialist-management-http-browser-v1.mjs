@@ -83,10 +83,10 @@ try{
   await page.locator('#chatSettingsButton').click();await page.getByRole('tab',{name:'Specialists',exact:true}).click();
   await check('Production chat runtime loads real roster, package allowance and measured usage',async()=>{
     assert.equal(await page.locator('[data-specialist-id]').count(),23);
-    const roster=(await api()).state;const github=item(roster,'github');assert.equal(github.kind,'extra');assert.equal(github.enabled,false);assert.equal(github.activity_mode,'on_request');
+    const roster=(await api()).state;const github=item(roster,'github');assert.equal(github.kind,'extra');assert.equal(github.enabled,false);assert.equal(github.activity_mode,'proactive');
     const annotation=item((await api()).state,'annotation');
     assert.equal(annotation.kind,'extra');assert.equal(annotation.slot_group,'annotation');
-    assert.equal(annotation.enabled,false);assert.equal(annotation.activity_mode,'on_request');
+    assert.equal(annotation.enabled,false);assert.equal(annotation.activity_mode,'proactive');
     assert.deepEqual(await page.evaluate(()=>VP3ChatSpecialists.snapshot({includeResults:true}).map(row=>row.key.split(':')[0]).sort()),['brainstorm','curiosity','planning','research','tasks']);
     assert.equal(await page.evaluate(()=>STONEFELLOW_SPECIALIST_MANAGEMENT.ownerBinding),binding(1));
     assert.match(await page.locator('.sm1-plan').innerText(),/0 of 5 extra specialist slots selected/);
@@ -106,7 +106,7 @@ try{
     const other=await api({specialist:'gmail',view:'soul'},false,2);assert.equal(other.soul.content,original);assert.equal(other.soul.version,0);
     await page.locator('.sm1-history summary').click();await page.locator('[data-sm1-history]').selectOption('0');
     await page.getByRole('button',{name:'Preview selected version',exact:true}).click();
-    await page.locator('.sm1-history-preview:not([hidden])').waitFor();assert.equal(await page.locator('.sm1-history-preview').innerText(),original.trimEnd());
+    await page.locator('.sm1-history-preview:not([hidden])').waitFor();assert.equal(await page.locator('.sm1-history-preview').textContent(),original);
     await page.locator('[data-sm1-restore-soul]').click();await idle();assert.equal((await api({specialist:'gmail',view:'soul'})).soul.version,2);
     await page.locator('.sm1-history summary').click();await page.locator('[data-sm1-reset-soul]').click();await idle();
     soul=await api({specialist:'gmail',view:'soul'});assert.equal(soul.soul.version,3);assert.equal(soul.soul.content,original);

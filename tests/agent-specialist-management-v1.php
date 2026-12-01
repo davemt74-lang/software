@@ -93,7 +93,7 @@ sm_check(vp3_specialist_management_rollout_v1($pdo)['legacy_max_user_id'] === 3,
 $new = vp3_specialist_management_state_v1($pdo,sm_user(4));
 sm_check(sm_active($new) === ['tasks','planning','research','brainstorm','curiosity'], 'new account starts with exactly five basic specialists');
 sm_check(!sm_item($new,'profile')['enabled'] && !sm_item($new,'media')['enabled'], 'included Profile and Media require new-user selection');
-sm_check(sm_item($new,'tasks')['activity_mode'] === 'proactive' && sm_item($new,'research')['activity_mode'] === 'on_request', 'default activity policy matches operating roles');
+sm_check(sm_item($new,'tasks')['activity_mode'] === 'proactive' && sm_item($new,'research')['activity_mode'] === 'proactive', 'new enabled specialists default to bounded proactive work discovery');
 sm_check($new['slots']['limit'] === 1 && $new['slots']['used'] === 0, 'package has a configurable finite slot allowance');
 sm_check(vp3_specialist_management_state_v1($pdo,sm_user(5))['slots']['limit'] === 0, 'new accounts never inherit legacy extra access from an unconfigured package');
 sm_check(sm_active(vp3_specialist_management_state_v1($pdo,sm_user(6))) === [], 'base specialist defaults do not manufacture Main AI entitlement');
@@ -112,7 +112,8 @@ $renamed = sm_save(4,'coding',['display_name'=>'Builder']);
 sm_reject(fn()=>vp3_specialist_management_update_v1($pdo,sm_user(4),'coding',$oldRevision,['enabled'=>false]),409,'stale tabs cannot overwrite an account-wide change');
 sm_check(sm_item($renamed,'coding')['generation'] === sm_item($bundled,'coding')['generation'], 'nickname edits do not invalidate admitted work');
 sm_check(sm_item($renamed,'coding')['policy_revision'] === sm_item($bundled,'coding')['policy_revision'], 'nickname edits preserve the complete execution policy fence');
-sm_check(!vp3_specialist_management_access_v1($pdo,sm_user(4),'coding',true)['allowed'], 'on-request mode blocks background use');
+sm_save(4,'coding',['activity_mode'=>'on_request']);
+sm_check(!vp3_specialist_management_access_v1($pdo,sm_user(4),'coding',true)['allowed'], 'an explicitly chosen on-request mode blocks background use');
 sm_save(4,'coding',['activity_mode'=>'proactive']);
 sm_check(vp3_specialist_management_access_v1($pdo,sm_user(4),'coding',true)['allowed'], 'proactive mode permits only the additional management gate');
 sm_save(4,'coding',['enabled'=>false]);
