@@ -59,9 +59,12 @@ function vp3_operator_occurrences_tick_v1(PDO $pdo,int $now,int $limit=40): arra
                 elseif($route){
                     $destination=vp3_phone_caller_contacts_e164_v1((string)$route['phone']);
                     if(hash_equals($assignment['line_binding'],hash('sha256',$route['provider_sid'].'|'.$route['phone_e164']))&&hash_equals($assignment['destination_hash'],hash('sha256',$destination))){
-                        $modes=vp3_operator_holder_modes_v1($pdo,$owner,(int)$assignment['contact_id'],$destination,$now);
-                        $allowed=$modes['scheduled']&&!vp3_operator_recipient_opted_out_v1($pdo,$owner,$assignment['destination_hash']);
-                        $reason=$allowed?vp3_operator_occurrence_calendar_reason_v1($pdo,$assignment,$due,$end,$now):'recipient_permission';
+                        // This is an owner-assigned Calendar call to a contact's
+                        // telephone number, not a Phone Tracking device request.
+                        // Pairing, holder preferences and device expiry confer no
+                        // authority here; dispatch rechecks the owner's call policy.
+                        $withdrawn=vp3_operator_recipient_opted_out_v1($pdo,$owner,$assignment['destination_hash']);
+                        $reason=$withdrawn?'recipient_opted_out':vp3_operator_occurrence_calendar_reason_v1($pdo,$assignment,$due,$end,$now);
                         $state=$reason==='awaiting_dispatch_checks'?'prepared':'blocked';
                     }
                 }

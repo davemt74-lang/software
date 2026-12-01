@@ -137,7 +137,7 @@ function vp3_operator_outreach_reason_v1(PDO $pdo,array $agenda,string $purpose,
             AND a.destination_hash=? AND a.number_id=? AND o.start_epoch BETWEEN ? AND ? AND e.source='user' ORDER BY o.start_epoch DESC,o.event_id DESC LIMIT 1");
         $q->execute([...vp3_operator_agenda_key_v1($agenda,(int)$agenda['contact_id']),$agenda['destination_hash'],$agenda['number_id'],$now-7*86400,$now]);
         $miss=$q->fetch(PDO::FETCH_ASSOC);
-        if($miss&&$miss['state']==='missed'&&in_array($miss['reason'],['window_ended','dispatch_window_expired'],true)
+        if($miss&&$miss['state']==='missed'&&in_array($miss['reason'],['window_ended','dispatch_window_expired',...array_keys(vp3_operator_dispatch_block_labels_v1())],true)
             &&$miss['enabled']&&$miss['status']==='active'&&$miss['recurrence']==='none'){
             $event=user_calendar_event_v1300($pdo,(int)$agenda['owner_user_id'],(int)$miss['event_id']);
             $person=vp3_phone_contact_row_v1($pdo,$agenda,(int)$agenda['contact_id']);
@@ -171,10 +171,10 @@ function vp3_operator_outreach_admission_v1(PDO $pdo,array $agenda,int $now):arr
     if(!hash_equals($agenda['destination_hash'],$bound['destination_hash']))return ['state'=>'contact_changed'];
     $review=vp3_operator_consent_row_v1($pdo,$scope,$bound);
     $withdrawn=vp3_operator_recipient_opted_out_v1($pdo,$owner,$bound['destination_hash']);
-    if(vp3_operator_consent_state_v1($review,$bound,$withdrawn,$now)!=='owner_attested'
-        ||!vp3_operator_holder_modes_v1($pdo,$owner,$contact,$bound['contact']['destination_e164'],$now)['spontaneous'])return ['state'=>'recipient_permission'];
+    if($withdrawn)return ['state'=>'recipient_opted_out'];
     if(vp3_operator_admission_policy_block_v1($pdo,$scope,$bound)!=='')return ['state'=>'route_or_recording_changed'];
-    return ['state'=>'ready','scope'=>$scope,'number'=>$number,'policy'=>$policy,'bound'=>$bound,'review'=>$review];
+    $purpose=vp3_operator_consent_state_v1($review,$bound,false,$now)==='owner_attested'?$review['purpose']:'follow_up';
+    return ['state'=>'ready','scope'=>$scope,'number'=>$number,'policy'=>$policy,'bound'=>$bound,'purpose'=>$purpose];
 }
 
 function vp3_operator_outreach_prepare_v1(PDO $pdo,array $agenda,int $now,?array $brainstormReason=null):string
@@ -183,8 +183,8 @@ function vp3_operator_outreach_prepare_v1(PDO $pdo,array $agenda,int $now,?array
     require_once __DIR__.'/agent-specialist-native-v1.php';
     vp3_specialist_runtime_assert_v1($pdo,['id'=>$owner],'operator',true);
     $admission=vp3_operator_outreach_admission_v1($pdo,$agenda,$now);if($admission['state']!=='ready')return $admission['state'];
-    $scope=$admission['scope'];$number=$admission['number'];$policy=$admission['policy'];$bound=$admission['bound'];$review=$admission['review'];
-    $reason=vp3_operator_outreach_reason_v1($pdo,$agenda,$review['purpose'],$now);
+    $scope=$admission['scope'];$number=$admission['number'];$policy=$admission['policy'];$bound=$admission['bound'];$purpose=$admission['purpose'];
+    $reason=vp3_operator_outreach_reason_v1($pdo,$agenda,$purpose,$now);
     if(!$reason&&!empty($brainstormReason['unavailable']))return 'brainstorm_unavailable';
     if(!$reason&&$brainstormReason){
         if(!empty($brainstormReason['deferred']))return 'no_reason';
@@ -206,7 +206,7 @@ function vp3_operator_outreach_prepare_v1(PDO $pdo,array $agenda,int $now,?array
     $pdo->prepare('INSERT INTO phone_operator_scheduled_assignments_v1(owner_user_id,event_id,contact_id,agent_id,number_id,conversation_id,chat_agent_id,event_revision,destination_hash,line_binding,enabled,revision)
         VALUES(?,?,?,?,?,?,?,?,?,?,1,1)')->execute([$owner,$id,$contact,$line['agent_id'],$line['id'],$scope['conversation_id'],$scope['agent_id'],section12_revision($event),$bound['destination_hash'],hash('sha256',$line['provider_sid'].'|'.$line['phone_e164'])]);
     $pdo->prepare('INSERT INTO phone_operator_outreach_uses_v1(owner_user_id,contact_id,reason_hash,event_id,agenda_revision,purpose,missed_event_id)
-        VALUES(?,?,?,?,?,?,?)')->execute([$owner,$contact,$hash,$id,$agenda['revision'],$review['purpose'],$reason['missed_event_id']]);
+        VALUES(?,?,?,?,?,?,?)')->execute([$owner,$contact,$hash,$id,$agenda['revision'],$purpose,$reason['missed_event_id']]);
     $occurrence=['owner_user_id'=>$owner,'event_id'=>$id,'start_epoch'=>$now,'end_epoch'=>$end,'assignment_revision'=>1];
     $plan=vp3_operator_current_request_v1($pdo,$occurrence,$now);
     if($plan['reason']!=='eligible')throw new VP3OperatorOutreachDeferred($plan['reason']);
@@ -237,8 +237,8 @@ function vp3_operator_outreach_tick_v1(PDO $pdo,int $now,?callable $brainstorm=n
             $agenda=vp3_operator_agenda_row_v1($pdo,$key);$modelReason=null;
             if($agenda&&$agenda['enabled']&&(int)$agenda['revision']===(int)$candidate['revision']&&!empty($agenda['review_account'])){
                 $admission=vp3_operator_outreach_admission_v1($pdo,$agenda,$now);
-                if($admission['state']==='ready'&&!vp3_operator_outreach_reason_v1($pdo,$agenda,$admission['review']['purpose'],$now)){
-                    $agenda['purpose']=$admission['review']['purpose'];
+                if($admission['state']==='ready'&&!vp3_operator_outreach_reason_v1($pdo,$agenda,$admission['purpose'],$now)){
+                    $agenda['purpose']=$admission['purpose'];
                     try{$modelReason=vp3_operator_outreach_brainstorm_v1($pdo,$agenda,$admission['scope'],$now,$brainstorm);}
                     catch(Throwable){$modelReason=['unavailable'=>true];}
                 }

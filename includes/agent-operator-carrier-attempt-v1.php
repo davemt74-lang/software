@@ -20,7 +20,15 @@ function vp3_operator_carrier_attempt_v1(PDO $pdo,int $owner,int $series,int $st
         if(!$row)return ['existing'=>'unavailable'];
         $now=$clock??time();
         $plan=vp3_operator_preview_request_v1($pdo,$row,$now);
-        if($plan['reason']!=='eligible')return ['existing'=>$plan['reason']];
+        if($plan['reason']!=='eligible'){
+            if($row['state']==='prepared'&&isset(vp3_operator_dispatch_block_labels_v1()[$plan['reason']])){
+                // Keep the last actual dialing check while leaving the occurrence
+                // retryable until its original window closes. No carrier claim.
+                $pdo->prepare('UPDATE phone_operator_occurrences_v1 SET reason=?,observed_epoch=? WHERE '.$where." AND state='prepared'")
+                    ->execute([$plan['reason'],$now,...$key]);
+            }
+            return ['existing'=>$plan['reason']];
+        }
         require_once __DIR__.'/agent-specialist-native-v1.php';
         $specialist = vp3_specialist_native_job_v1($pdo,['id'=>$key[0]],'operator',true,'operator-occurrence',$key[1].':'.$key[2]);
         $pdo->prepare("INSERT INTO phone_operator_carrier_attempts_v1(owner_user_id,event_id,start_epoch,started_epoch,state,destination_hash)

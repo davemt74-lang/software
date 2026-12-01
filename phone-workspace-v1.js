@@ -590,7 +590,7 @@
     return panel;
   }
   const admissionPurposes={follow_up:'Agreed follow-up conversation',appointment:'Confirm an existing appointment',requested_check_in:'Recipient-requested check-in'};
-  const admissionLabels={owner_policy:'Owner permission',recipient_review:'Recipient agreement review',calling_window:'Calling hours',daily_limit:'Known daily attempts',minimum_gap:'Time between calls',phone_idle:'Existing phone sessions',cloud_calendar:'Cloud Calendar',recipient_verification:'Independent consent verification',spend_and_dispatch:'Autonomous execution'};
+  const admissionLabels={owner_policy:'Owner permission',recipient_review:'Recorded do-not-call request',calling_window:'Calling hours',daily_limit:'Known daily attempts',minimum_gap:'Time between calls',phone_idle:'Existing phone sessions',cloud_calendar:'Cloud Calendar',recipient_verification:'Agreement on the call',spend_and_dispatch:'Autonomous execution'};
   const admissionStates={not_recorded:'Not recorded',owner_attested:'Owner attested',cleared:'Review cleared',expired:'Expired',review_required:'Review required',withdrawn:'Recipient opted out'};
   function admissionModel(raw,policy){
     if(!raw||raw.contact_id!==policy.contact_id||raw.number_id!==policy.number_id||raw.policy_revision!==policy.revision||
@@ -652,16 +652,12 @@
     }
     if(model){
       panel.append(node('p','vp3-phone-meta','From '+model.line_e164+' · To '+model.destination_e164));
-      panel.append(node('p',null,'Recipient review: '+admissionStates[model.consent_state]));
+      panel.append(node('p',null,'Optional agreement note: '+admissionStates[model.consent_state]));
       if(model.expires_at&&model.consent_state==='owner_attested')panel.append(node('p','vp3-phone-meta','Expires '+displayTime(model.expires_at)));
       panel.append(node('p','vp3-phone-meta','Snapshot checked '+displayTime(model.checked_at)+'. Refresh to re-evaluate.'));
       const checks=node('dl','vp3-phone-call-details');
       for(const gate of model.gates){const row=node('div');row.append(node('dt',null,admissionLabels[gate.id]),node('dd',null,({pass:'Local check passed',blocked:'Blocked',unverified:'Not verified',off:'Disabled'}[gate.status])+'. '+gate.detail));checks.append(row);}
-      if(model.holder_modes){
-        for(const [key,label] of [['scheduled','Scheduled AI calls'],['spontaneous','Unscheduled AI calls']]){
-          const row=node('div');row.append(node('dt',null,label),node('dd',null,model.holder_modes[key]===true?'Allowed by the connected phone holder, including recording and transcription.':'No matching phone holder permission.'));checks.append(row);
-        }
-      }
+      panel.append(node('p','vp3-phone-meta','Outgoing contact calls use your assigned schedule or enabled call agenda and Auto Call settings. A connected phone is not required. Phone Tracking calls use that phone’s separate permissions.'));
       panel.append(checks);
       if(model.can_attest){
         const label=node('label','vp3-phone-field','Agreed purpose'),select=node('select');select.setAttribute('aria-label','Agreed purpose');select.dataset.phoneFocusKey='admission-purpose-'+key;
@@ -808,7 +804,7 @@
     for(const [key,title] of [
       ['review_missed','Look for a missed one-time call with this contact to follow up on'],
       ['review_account','Privately review this contact’s relationship, notes and recent call outcomes for a useful reason'],
-      ['enabled','Let Operator initiate calls when a reason and both parties’ permissions are current']]){
+      ['enabled','Let Operator initiate calls when a reason and my Auto Call permissions are current']]){
       const label=node('label','vp3-phone-check'),input=node('input');input.type='checkbox';input.checked=fields[key];input.disabled=draft.saving;
       input.dataset.phoneFocusKey='agenda-'+key;input.addEventListener('change',()=>{fields[key]=input.checked;render();});
       label.append(input,node('span',null,title));form.append(label);
@@ -924,7 +920,7 @@
       const cancel=button('Cancel schedule',()=>{if(current(g)&&phoneContactDraft===draft&&!draft.saving&&!draft.dirty&&!stateError){draft.cancelId=schedule.event_id;render();}});edit.disabled=blocked||!schedule.editable;cancel.disabled=blocked;actions.append(edit,cancel);
       if(Number.isSafeInteger(schedule.assignment_revision)&&['off','review','assigned'].includes(schedule.operator_assignment)){
         const assigned=schedule.operator_assignment==='assigned',line=selectedNumber();
-        card.append(node('p','vp3-phone-meta',assigned?'Assigned to Operator. Dialing requires current call permissions.':schedule.operator_assignment==='review'?'Schedule changed. Review the Operator assignment.':'Calendar reminder'));
+        card.append(node('p','vp3-phone-meta',assigned?'Assigned to Operator. Uses your Auto Call settings; no connected phone is required.':schedule.operator_assignment==='review'?'Schedule changed. Review the Operator assignment.':'Calendar reminder'));
         if(schedule.operator_assignment==='review'){
           const remove=button('Remove previous assignment',async event=>{
             if(!event.isTrusted||!current(g)||phoneContactDraft!==draft||draft.saving||draft.dirty)return;
@@ -968,14 +964,16 @@
     const add=button('+ Scheduled call',()=>{if(current(g)&&phoneContactDraft===draft&&!draft.saving&&!draft.dirty&&!stateError){draft.schedule=newContactSchedule();render();}});add.disabled=blocked||draft.schedules.items.length>=20;section.append(add);
     const reasons={conversation_active:'Conversation in progress',conversation_completed:'Recipient ended the conversation by voice',
       conversation_silent:'Call ended while waiting for a spoken response',conversation_turn_limit:'Conversation reached its eight-turn limit',
-      conversation_reply_withheld:'Call authorization ended before the agent could reply',conversation_model_failed:'Agent could not generate a reply',conversation_ended:'Call ended during the conversation',ended_before_consent:'Call ended before the recipient confirmed',carrier_busy:'Recipient line was busy',carrier_no_answer:'Call went unanswered',carrier_failed:'Carrier could not complete the call',carrier_canceled:'Call canceled',answer_prompted:'Waiting for the recipient’s keypad response',answer_declined:'Recipient declined the conversation',answer_no_input:'No keypad response',answer_consented:'Recipient agreed to a recorded and transcribed conversation',answer_permission_changed:'Call ended because permission or availability changed',carrier_submitting:'Carrier submission pending confirmation',carrier_uncertain:'Carrier response uncertain. Check call history before retrying.',carrier_submitted:'Carrier accepted the call request',calendar_conflict:'Another Calendar event or booking overlaps the call',chat_unavailable:'Assigned Chat is unavailable',awaiting_dispatch_checks:'Prepared for dispatch checks',recipient_permission:'Blocked by recipient preferences',dispatch_window_expired:'Call window ended before dialing',window_ended:'Missed call window',contact_or_line_changed:'Contact or line changed'};
+      conversation_reply_withheld:'Call authorization ended before the agent could reply',conversation_model_failed:'Agent could not generate a reply',conversation_ended:'Call ended during the conversation',ended_before_consent:'Call ended before the recipient confirmed',carrier_busy:'Recipient line was busy',carrier_no_answer:'Call went unanswered',carrier_failed:'Carrier could not complete the call',carrier_canceled:'Call canceled',answer_prompted:'Waiting for the recipient’s keypad response',answer_declined:'Recipient declined the conversation',answer_no_input:'No keypad response',answer_consented:'Recipient agreed to a recorded and transcribed conversation',answer_permission_changed:'Call ended because permission or availability changed',carrier_submitting:'Carrier submission pending confirmation',carrier_uncertain:'Carrier response uncertain. Check call history before retrying.',carrier_submitted:'Carrier accepted the call request',calendar_conflict:'Another Calendar event or booking overlaps the call',chat_unavailable:'Assigned Chat is unavailable',awaiting_dispatch_checks:'Prepared for dispatch checks',recipient_permission:'Blocked by the earlier recipient-permission check',recipient_opted_out:'A recorded do-not-call request blocks this number',specialist_unavailable:'Operator is unavailable',dispatch_window_expired:'Call window ended before dialing',window_ended:'Missed call window',contact_or_line_changed:'Contact or line changed'};
+    Object.assign(reasons,{owner_permission:'Owner Auto Call permission is off',calling_window:'Outside the owner’s saved calling hours',call_frequency:'Owner daily call limit or minimum time between calls reached',phone_busy:'Another call or unsettled attempt occupies the phone',route_or_recording_changed:'Assigned line or recording/transcription permission changed',assignment_changed:'Schedule or Operator assignment changed',agenda_changed:'Enabled call agenda changed',access_changed:'Calling access changed',carrier_unavailable:'Carrier configuration or callback route unavailable',question_preparation_changed:'Reviewed call questions changed',questions_reviewed:'Agenda questions already reviewed; no new call reason'});
     if(Array.isArray(draft.schedules.history)&&draft.schedules.history.length){
       const history=node('details','vp3-phone-scheduled-history');
       history.append(node('summary',null,'Scheduled call history'));
       for(const entry of draft.schedules.history.slice(0,20)){
         const start=Number(entry?.start_epoch);
         if(!Number.isSafeInteger(start)||start<=0||!Object.hasOwn(reasons,entry.reason))continue;
-        const row=node('p','vp3-phone-meta',[new Date(start*1000).toLocaleString(),'Schedule #'+entry.event_id,reasons[entry.reason]].join(' · '));
+        const outcome=entry.state==='missed'&&!['dispatch_window_expired','window_ended'].includes(entry.reason)?'Call window ended. Last dialing check: '+reasons[entry.reason]:reasons[entry.reason];
+        const row=node('p','vp3-phone-meta',[new Date(start*1000).toLocaleString(),'Schedule #'+entry.event_id,outcome].join(' · '));
         history.append(row);
       }
       section.append(history);
@@ -2367,7 +2365,7 @@
     const pairs=[['Browser',deviceSession?.phase==='registered'?'Registered in this tab':'Unregistered in this tab'],
       ['Voicemail timeout',state.voicemail_settings?.ring_seconds?state.voicemail_settings.ring_seconds+' seconds':'Unavailable'],
       ['Recording worker',displayState(state.processing_worker?.state||'unknown')]];
-    const why={prepared:'Call prepared for dispatch',owner_permission:'Owner permission is off',recipient_permission:'Recipient permission is unavailable',
+    const why={prepared:'Call prepared for dispatch',owner_permission:'Owner permission is off',recipient_permission:'Earlier recipient-permission check blocked the call',recipient_opted_out:'A recorded do-not-call request blocks this number',
       no_reason:'No current reason to call',questions_reviewed:'All saved questions already have reviewed answers',question_preparation_changed:'Question evidence or memory permission changed',brainstorm_unavailable:'Private reason review unavailable',already_planned:'Agenda already used',contact_changed:'Contact number changed',route_or_recording_changed:'Line or recording settings changed',
       calling_window:'Outside allowed calling hours',call_frequency:'Call frequency limit reached',phone_busy:'Phone already in use',calendar_conflict:'Calendar is busy',
       chat_unavailable:'Private Chat unavailable',carrier_unavailable:'Carrier route unavailable',access_changed:'Access changed',changed:'Agenda changed',error:'Worker could not verify the decision'};

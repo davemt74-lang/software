@@ -6,8 +6,9 @@ require_once __DIR__.'/agent-operator-auto-call-schema-v1.php';
 /**
  * This release stores owner authorization preferences only. No job admission,
  * dialing, carrier transport, or claim of called-party consent exists here.
- * A future executor must independently enforce the policy and called-party
- * consent before dispatch, recording, or transcription.
+ * The executor independently enforces the owner policy and assigned schedule
+ * or enabled agenda. Recording/transcription agreement is requested on answer;
+ * ordinary contact calls do not inherit Phone Tracking holder preferences.
  */
 function vp3_operator_auto_call_defaults_v1(): array
 {
