@@ -13,7 +13,8 @@ function vp3_operator_expire_prepared_v1(PDO $pdo,int $now,int $limit=40):int
         ORDER BY end_epoch,owner_user_id,event_id,start_epoch LIMIT ".max(1,min(100,$limit)));
     $scan->execute([$now]);
     $candidates=$scan->fetchAll(PDO::FETCH_ASSOC);
-    $update=$pdo->prepare("UPDATE phone_operator_occurrences_v1 SET state='missed',reason='dispatch_window_expired',observed_epoch=?
+    $blocked=implode(',',array_map([$pdo,'quote'],array_keys(vp3_operator_dispatch_block_labels_v1())));
+    $update=$pdo->prepare("UPDATE phone_operator_occurrences_v1 SET state='missed',reason=CASE WHEN reason IN ({$blocked}) THEN reason ELSE 'dispatch_window_expired' END,observed_epoch=?
         WHERE owner_user_id=? AND event_id=? AND start_epoch=? AND ".$where);
     $missed=0;
     foreach($candidates as $row){
@@ -38,7 +39,8 @@ function vp3_operator_expire_prepared_v1(PDO $pdo,int $now,int $limit=40):int
 function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):array
 {
     $counts=['delivered'=>0,'deferred'=>0,'errors'=>0];
-    $terminal="(state='ended' OR (state='missed' AND reason='dispatch_window_expired'))";
+    $missedReasons=implode(',',array_map([$pdo,'quote'],['dispatch_window_expired',...array_keys(vp3_operator_dispatch_block_labels_v1())]));
+    $terminal="(state='ended' OR (state='missed' AND reason IN ({$missedReasons})))";
     $query=$pdo->prepare("SELECT owner_user_id,event_id,start_epoch FROM phone_operator_occurrences_v1
         WHERE {$terminal} AND conversation_id>0 AND chat_notice_after BETWEEN 0 AND ?
         ORDER BY chat_notice_after,start_epoch,owner_user_id,event_id LIMIT ".max(1,min(100,$limit)));
@@ -69,6 +71,8 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                     'carrier_no_answer'=>'The call went unanswered.','carrier_canceled'=>'The call was canceled.',
                     'ended_before_consent'=>'The call ended before the recipient confirmed.'];
                 $label=$labels[$row['reason']]??'The call ended.';
+                if($row['state']==='missed'&&isset(vp3_operator_dispatch_block_labels_v1()[$row['reason']]))
+                    $label='The call window ended before dialing. Last dialing check: '.vp3_operator_dispatch_block_labels_v1()[$row['reason']];
                 $event=user_calendar_event_v1300($pdo,$owner,$key[1]);
                 $ownerEmail=(int)$row['contact_id']===0&&$event&&$event['source']==='agent'
                     &&str_starts_with((string)$event['source_reference'],'operator-owner-email:');

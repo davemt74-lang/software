@@ -160,7 +160,7 @@ function vp3_operator_admission_projection_v1(PDO $pdo,array $scope,array $bound
     $gates=[];
     $add=static function(string $id,string $status,string $detail)use(&$gates):void{$gates[]=['id'=>$id,'status'=>$status,'detail'=>$detail];};
     $add('owner_policy',$block===''?'pass':'blocked',$block===''?'Current owner authorization and recording/transcription prerequisites.':$block);
-    $add('recipient_review',$consent==='owner_attested'?'pass':'blocked',$consent==='owner_attested'?'Owner attestation is current; independent recipient consent is not verified.':'Current agreement has not been attested, or permission was withdrawn.');
+    $add('recipient_review',$withdrawn?'blocked':'pass',$withdrawn?'A recorded request not to receive automated calls blocks this destination.':'No recorded do-not-call request. Ordinary contact calls use the owner’s assigned schedule or enabled agenda; a paired phone and advance agreement note are not required.');
     $history=['today'=>0,'last_attempt_epoch'=>0];$valid=false;
     try{$settings=vp3_operator_auto_call_settings_v1($settings);$valid=true;}catch(VP3PhoneWorkspaceException){}
     $add('calling_window',$valid&&vp3_operator_admission_window_v1($settings,$now)?'pass':'blocked','Check the full permitted call duration in the saved local time zone.');
@@ -181,14 +181,13 @@ function vp3_operator_admission_projection_v1(PDO $pdo,array $scope,array $bound
         $add('cloud_calendar',$free?'pass':'blocked','Owner Cloud Calendar, recurring events and available booking projection only.');
     }catch(Throwable){$add('cloud_calendar','unverified','Cloud Calendar availability could not be confirmed.');}
     $localPass=!array_filter($gates,static fn(array $gate):bool=>$gate['status']!=='pass');
-    $add('recipient_verification','unverified','At execution the worker checks the linked recipient’s permission for the selected call mode.');
+    $add('recipient_verification','unverified','Recording and transcription agreement is requested after the call is answered. Phone Tracking holder preferences apply only to its paired-device calling route.');
     $add('spend_and_dispatch','off','This preview places no call. The Cloud dispatch worker checks the call agenda or assigned schedule, phone route, calling hours and current permissions.');
     return ['contact_id'=>(int)$bound['contact']['id'],'number_id'=>(int)$bound['line']['id'],'policy_revision'=>(int)$bound['policy']['revision'],
         'consent_revision'=>(int)($row['revision']??0),'consent_state'=>$consent,'purpose'=>$row['purpose']??'',
         'attested_at'=>$row?gmdate(DATE_ATOM,(int)$row['attested_epoch']):null,'expires_at'=>$row?gmdate(DATE_ATOM,(int)$row['expires_epoch']):null,
         'destination_e164'=>$bound['contact']['destination_e164'],'line_e164'=>$bound['line']['phone_e164'],
         'can_attest'=>$block===''&&!$withdrawn,'can_clear'=>$row!==null&&(bool)$row['enabled'],'can_withdraw'=>$bound['destination_valid']&&!$withdrawn,
-        'holder_modes'=>vp3_operator_holder_modes_v1($pdo,$scope['owner_user_id'],(int)$bound['contact']['id'],$bound['contact']['destination_e164'],$now),
         'known_attempts_today'=>$history['today'],'local_checks_pass'=>$localPass,'checked_at'=>gmdate(DATE_ATOM,$now),
         'execution_enabled'=>vp3_operator_admission_execution_enabled_v1(),'gates'=>$gates];
 }

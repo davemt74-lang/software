@@ -130,7 +130,10 @@ $pdo->prepare('UPDATE phone_operator_contact_policies_v1 SET enabled=1 WHERE con
 $localNow=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($preparationWindow['timezone']));
 $outside=$localNow->format('G')==='0'?'12:00':'00:00';$outsideEnd=$outside==='12:00'?'12:01':'00:01';
 $pdo->prepare('UPDATE vp3_phone_communication_profiles_v1 SET window_start=?,window_end=? WHERE device_id=?')->execute([$outside,$outsideEnd,$device]);
-c(vp3_operator_current_request_v1($pdo,$row,$now)['reason']==='calling_window','real admission applies calling hours before question preparation');
+c(vp3_operator_current_request_v1($pdo,$row,$now)['reason']==='eligible','holder calling hours do not veto an owner-assigned contact call');
+$pdo->prepare('UPDATE phone_operator_contact_policies_v1 SET window_start=?,window_end=? WHERE contact_id=?')->execute([$outside,$outsideEnd,$ctx['contact']]);
+c(vp3_operator_current_request_v1($pdo,$row,$now)['reason']==='calling_window','real admission applies owner calling hours before question preparation');
+$pdo->prepare('UPDATE phone_operator_contact_policies_v1 SET window_start=?,window_end=? WHERE contact_id=?')->execute([$preparationWindow['window_start'],$preparationWindow['window_end'],$ctx['contact']]);
 $pdo->prepare('UPDATE vp3_phone_communication_profiles_v1 SET window_start=?,window_end=? WHERE device_id=?')->execute([$preparationWindow['window_start'],$preparationWindow['window_end'],$device]);
 
 // A questions-only spontaneous agenda with every answer reviewed cannot reserve a carrier call.

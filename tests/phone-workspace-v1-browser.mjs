@@ -40,7 +40,7 @@ const actualIntegrity='sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/
 assert.equal('sha384-'+createHash('sha384').update(actualSdk).digest('base64'),actualIntegrity,'The actual shipped SDK bytes match their pinned integrity');
 const emptyOwnerPhone=()=>({phone_e164:'',phone_revision:0,revision:0,updates_requested:false,hello_requested:false,last_test:null,execution_enabled:false});
 let ownerPhone=emptyOwnerPhone();
-let contactDetail=null,contactSchedules=[];
+let contactDetail=null,contactSchedules=[],contactHistory=[];
 let state=fixture(),authorized=true,apiCalls=[],apiMethods=[],stateFailure=null,tokenGate=null,tokenStarted=false,contactGate=null,contactStarted=false,scriptLoads=0,captionCalls=[],captionStartGate=null;
 const wav=Buffer.alloc(44+16000*2*4);wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
 const server=http.createServer((req,res)=>{
@@ -194,11 +194,11 @@ const server=http.createServer((req,res)=>{
       else if(values.decision==='clear')consent.state='cleared';
       consent.revision++;
     }
-    const gates=['owner_policy','recipient_review','calling_window','daily_limit','minimum_gap','phone_idle','cloud_calendar','recipient_verification','spend_and_dispatch'].map(id=>({id,status:id==='spend_and_dispatch'?'off':id==='recipient_verification'?'unverified':id==='recipient_review'&&consent.state!=='owner_attested'?'blocked':'pass',detail:'Fixture readiness check.'}));
+    const gates=['owner_policy','recipient_review','calling_window','daily_limit','minimum_gap','phone_idle','cloud_calendar','recipient_verification','spend_and_dispatch'].map(id=>({id,status:id==='spend_and_dispatch'?'off':id==='recipient_verification'?'unverified':id==='recipient_review'&&consent.state==='withdrawn'?'blocked':'pass',detail:'Fixture readiness check.'}));
     result={readiness:{contact_id:p.contact_id,number_id:p.number_id,policy_revision:p.revision,consent_revision:consent.revision,
       consent_state:consent.state,purpose:consent.purpose,expires_at:consent.state==='owner_attested'?new Date(Date.now()+604800000).toISOString():null,
       destination_e164:p.destination_e164,line_e164:p.line_e164,can_attest:consent.state!=='withdrawn',can_clear:consent.state==='owner_attested',
-      can_withdraw:consent.state!=='withdrawn',local_checks_pass:consent.state==='owner_attested',checked_at:new Date().toISOString(),execution_enabled:false,gates}};
+      can_withdraw:consent.state!=='withdrawn',local_checks_pass:consent.state!=='withdrawn',checked_at:new Date().toISOString(),execution_enabled:false,gates}};
    }
    if(values.action==='operator_calendar_preview'){
     const p=state.auto_call?.policies.find(item=>item.contact_id===Number(values.contact_id)&&item.number_id===Number(values.number_id));
@@ -232,7 +232,7 @@ const server=http.createServer((req,res)=>{
    }
    if(values.action==='phone_contact_detail'){
     assert.equal(req.method,'GET');assert.equal(Number(values.contact_id),contactDetail.id);
-    result={contact:structuredClone(contactDetail),editable:true,schedules:{available:true,items:structuredClone(contactSchedules),execution_enabled:false}};
+    result={contact:structuredClone(contactDetail),editable:true,schedules:{available:true,items:structuredClone(contactSchedules),history:structuredClone(contactHistory),execution_enabled:false}};
    }
    if(values.action==='save_phone_contact'){
     contactDetail={id:values.contact_id||18,name:values.name,phone_e164:values.phone,relationship:values.relationship,notes:values.notes,revision:'b'.repeat(64)};
@@ -259,7 +259,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
 let checks=0;const errors=[];let page,succeeded=false;
 async function fresh(suffix='',options={}){
- state=fixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
+ state=fixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];contactHistory=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
  if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/'+suffix);await page.waitForFunction(()=>window.VP3PhoneWorkspaceV1);await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole(options.stateFailure?'button':'combobox',{name:options.stateFailure?'Retry':'Selected phone number',exact:true}).waitFor();if(options.stateFailure)await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Retry'&&!button.disabled&&!button.closest('[hidden]')));return page;
 }
 async function check(name,run){
@@ -386,7 +386,9 @@ try{
   state.operator_admission_available=true;await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
   await page.getByRole('button',{name:/^Auto Call readiness for Fixture contact/}).click();
   const readiness=page.getByRole('region',{name:'Autonomous call readiness',exact:true});
-  await readiness.getByText('Recipient review: Not recorded',{exact:true}).waitFor();
+  await readiness.getByText('Optional agreement note: Not recorded',{exact:true}).waitFor();
+  assert.match(await readiness.innerText(),/A connected phone is not required/);
+  assert.doesNotMatch(await readiness.innerText(),/No matching phone holder permission/);
   assert.equal(await readiness.getByRole('button',{name:'Save recipient agreement review',exact:true}).isDisabled(),true);
   assert.equal(apiCalls.filter(c=>c.action==='save_operator_consent').length,0,'Readiness preview never writes consent');
   await readiness.getByLabel('Agreed purpose',{exact:true}).selectOption('appointment');
@@ -395,14 +397,14 @@ try{
   assert.equal(await readiness.getByLabel('Agreed purpose',{exact:true}).inputValue(),'appointment');
   assert.equal(await readiness.getByLabel(/The recipient affirmatively agreed/).isChecked(),true);
   await readiness.getByRole('button',{name:'Save recipient agreement review',exact:true}).click();
-  await readiness.getByText('Recipient review: Owner attested',{exact:true}).waitFor();
+  await readiness.getByText('Optional agreement note: Owner attested',{exact:true}).waitFor();
   assert.equal(await readiness.getByText('Autonomous execution',{exact:true}).count(),1);
   const agreement=apiCalls.find(c=>c.action==='save_operator_consent');
   assert.equal(agreement.expected_revision,1);assert.equal(agreement.expected_consent_revision,0);assert.equal(agreement.purpose,'appointment');assert.equal(agreement.csrf_token,'fixture-csrf');
   assert.equal(await readiness.getByRole('button',{name:'Save recipient opt-out',exact:true}).isDisabled(),true);
   await readiness.getByLabel(/The recipient withdrew permission/).check();
   await readiness.getByRole('button',{name:'Save recipient opt-out',exact:true}).click();
-  await readiness.getByText('Recipient review: Recipient opted out',{exact:true}).waitFor();
+  await readiness.getByText('Optional agreement note: Recipient opted out',{exact:true}).waitFor();
   assert.equal(await readiness.getByRole('button',{name:'Save recipient agreement review',exact:true}).count(),0);
   assert.equal(apiCalls.filter(c=>c.action==='save_operator_consent').at(-1).decision,'withdraw');
   assert.equal(await readiness.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true,'Readiness fits compact drawer');
@@ -713,6 +715,15 @@ try{
    await schedule.getByLabel('Repeat',{exact:true}).scrollIntoViewIfNeeded();await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-contact-schedule-'+viewport.width+'.png')});
    assert.equal(await page.locator('.vp3-phone-panel').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
    await schedule.getByRole('button',{name:'Save scheduled call',exact:true}).click();await page.getByText('Every day',{exact:true}).waitFor();
+   contactHistory=[{event_id:91,start_epoch:1796155920,state:'missed',reason:'calling_window'}];
+   await page.getByRole('button',{name:'Reload saved contact',exact:true}).click();
+   await page.locator('.vp3-phone-scheduled-history summary').waitFor();
+   await page.locator('.vp3-phone-scheduled-history summary').click();
+   assert.match(await page.locator('.vp3-phone-scheduled-history').innerText(),/Call window ended\. Last dialing check: Outside the owner’s saved calling hours/);
+   for(let poll=0;poll<10;poll++)await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+   assert.equal(await page.locator('.vp3-phone-contact-schedules').count(),1,'Repeated refreshes retain one Scheduled calls section');
+   assert.equal(await page.locator('.vp3-phone-scheduled-call').count(),1,'Repeated refreshes retain one copy of the saved schedule');
+   assert.equal(await page.getByRole('button',{name:'+ Scheduled call',exact:true}).count(),1,'The contact drawer has one schedule launcher');
    const saved=apiCalls.find(call=>call.action==='save_phone_contact_schedule');assert.equal(saved.time,'17:15');assert.equal(saved.recurrence,'daily');assert.equal(saved.confirmed,true);assert.equal(saved.contact_revision,'b'.repeat(64));
    assert.equal(await page.locator('.vp3-phone-panel img,.vp3-phone-panel script').count(),0);assert.equal(await page.locator('#chatThread').innerText(),'');
    await page.getByRole('button',{name:'Cancel schedule',exact:true}).click();assert.equal(apiCalls.some(call=>call.action==='cancel_phone_contact_schedule'),false);await page.getByRole('button',{name:'Confirm cancellation',exact:true}).click();await page.getByText('No scheduled calls.',{exact:true}).waitFor();

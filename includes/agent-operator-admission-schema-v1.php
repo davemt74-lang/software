@@ -2,6 +2,28 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-operator-scheduled-assignment-v1.php';
 
+/** Fixed public reasons only; never persist provider errors or private call text. */
+function vp3_operator_dispatch_block_labels_v1():array
+{
+    return [
+        'owner_permission'=>'Owner Auto Call permission is off.',
+        'recipient_opted_out'=>'A recorded do-not-call request blocks this number.',
+        'calling_window'=>'The call is outside the owner’s saved calling hours.',
+        'call_frequency'=>'The owner’s daily call limit or minimum time between calls blocks this attempt.',
+        'phone_busy'=>'Another call or unsettled carrier attempt occupies the phone.',
+        'route_or_recording_changed'=>'The assigned line or recording/transcription permission changed.',
+        'assignment_changed'=>'The schedule or its Operator assignment changed.',
+        'agenda_changed'=>'The enabled call agenda changed.',
+        'calendar_conflict'=>'Another Calendar event or booking overlaps the call.',
+        'chat_unavailable'=>'The assigned private Chat is unavailable.',
+        'access_changed'=>'Calling access changed.',
+        'carrier_unavailable'=>'The carrier configuration or callback route is unavailable.',
+        'specialist_unavailable'=>'Operator is unavailable.',
+        'question_preparation_changed'=>'The reviewed call questions changed.',
+        'questions_reviewed'=>'The agenda’s questions are already reviewed and there is no new call reason.',
+    ];
+}
+
 function vp3_operator_outreach_diagnostics_ready_v1(PDO $pdo):bool
 {
     try{$pdo->query('SELECT decision,decision_epoch FROM phone_operator_agendas_v1 WHERE 1=0');return true;}
@@ -23,7 +45,7 @@ function vp3_operator_outreach_last_review_v1(PDO $pdo,array $scope):?array
 /** Only fixed decision codes may enter app diagnostics. */
 function vp3_operator_outreach_decision_v1(string $state,int $now):array
 {
-    $reasons=['prepared','owner_permission','recipient_permission','no_reason','brainstorm_unavailable','already_planned','contact_changed','route_or_recording_changed','questions_reviewed','question_preparation_changed',
+    $reasons=['prepared','owner_permission','recipient_permission','recipient_opted_out','no_reason','brainstorm_unavailable','already_planned','contact_changed','route_or_recording_changed','questions_reviewed','question_preparation_changed',
         'calling_window','call_frequency','phone_busy','calendar_conflict','chat_unavailable','carrier_unavailable','access_changed','changed','error'];
     return ['reason'=>in_array($state,$reasons,true)?$state:'error','at'=>gmdate(DATE_ATOM,$now)];
 }

@@ -157,17 +157,17 @@ Operator scheduled call occurrences
   To check up to 100 currently due, prepared calls without dialing or consuming
   an occurrence, run: php phone-operator-schedule-worker.php --preview-dispatch
   The output contains counts by reason. An eligible result means the current
-  route, consent, known browser call history, Calendar and calling hours passed
+  owner authorization, route, known call history, Calendar and calling hours passed
   rehearsal. It does not reserve a call or submit anything to Twilio.
   After running upgrade.php, configure the Cloud scheduler to run the CLI worker each minute:
       * * * * * php /full/path/to/vp3/phone-operator-schedule-worker.php
   The default command considers explicitly assigned Calendar call series. Open Phone > Contacts >
   Scheduled calls to see the last occurrence and its preparation status. Prepared means
-  the scheduled time arrived and the preliminary line and recipient checks passed.
+  the scheduled time arrived and the preliminary line and Calendar checks passed.
   The default command prepares calls and delivers outcomes to the original Agent Chat.
   To place scheduled or agent-initiated calls with the browser closed, add --dispatch to that cron
   command after configuring the assigned Twilio line, public HTTPS callbacks, recording
-  worker and the owner and recipient permissions. Remove --dispatch to stop new submissions.
+  worker and the owner's current Auto Call permission. Remove --dispatch to stop new submissions.
   In Agent Chat, open ddd and inspect Operator > Scheduled call worker. Check the last
   run time, outcome and whether that run allowed dialing. A preparation-only run leaves
   calls undialed. A preview leaves this status untouched. Older runs can show mode unknown.
@@ -176,7 +176,20 @@ Operator scheduled call occurrences
   In a saved private Chat, open Phone > Contacts > Edit > Call agenda. Save the topics
   and exact questions for this contact. Select the missed-call option if Operator
   should look for a missed one-time call in this Chat. Enable initiation to let the
-  worker consider the agenda. The linked phone holder must allow spontaneous calls.
+  worker consider the agenda. Ordinary outgoing contact calls do not require a
+  connected phone, an active companion session, holder calling preferences or an
+  advance recipient agreement note. An assigned schedule or explicitly enabled
+  agenda and the owner's current Auto Call policy are still required. Calling
+  hours, limits, route/Chat ownership and recorded do-not-call requests still apply.
+  Phone Tracking calls keep their separate paired-phone permission checks. This
+  change does not grant companion information, sensor or call-memory access.
+  Historical recipient-permission failures remain historical receipts; they are
+  not retried automatically. After updating, create or review a future schedule.
+  A real dispatch check now records a fixed, private-data-free blocking reason.
+  If the call window ends, history and the original Chat keep that last reason
+  (for example owner calling hours or call limits). A read-only preview does not
+  write this observation or consume a call. Old generic expiry receipts cannot
+  recover a reason that was never recorded.
   The worker defers during quiet hours or when Calendar, the phone line or call limits
   block the call. A repeated worker run cannot dial again for the same saved agenda.
   When the connected-phone holder has enabled call memory, the Agent may receive up to

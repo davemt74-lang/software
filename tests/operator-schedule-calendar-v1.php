@@ -55,6 +55,7 @@ $callingPolicy=array_replace(vp3_operator_auto_call_defaults_v1(),['window_start
 $permission=['agent_id'=>0,'conversation_id'=>11,'contact_id'=>$id,'number_id'=>1,'expected_revision'=>0,
     'expected_destination'=>$choice['expected_destination'],'expected_line'=>$choice['expected_line'],'settings'=>$callingPolicy,'enabled'=>true];
 vp3_operator_auto_call_save_v1($pdo,$scope,$permission);
+c($preview()===['eligible'=>1],'an owner-assigned contact call does not require an advance recipient agreement note');
 $attest=array_intersect_key($permission,array_flip(['agent_id','conversation_id','contact_id','number_id','expected_destination','expected_line']));
 $attest+=['decision'=>'attest','expected_revision'=>1,'expected_consent_revision'=>0,'purpose'=>'follow_up','recipient_agreement_attested'=>true];
 vp3_operator_consent_save_v1($pdo,$scope,$attest,$callTime);
@@ -73,9 +74,16 @@ foreach(['phone_voice_webhook_url_v130'=>'http://cloud.example/api/phone-voice-i
 }
 c($preview()===['eligible'=>1],'restoring carrier settings makes the same prepared occurrence eligible');
 $pdo->exec("UPDATE vp3_phone_communication_profiles_v1 SET window_start='10:00',window_end='11:00'");
-c($preview()===['calling_window'=>1],'recipient local calling hours apply immediately');
+c($preview()===['eligible'=>1],'connected-phone local calling hours do not govern an ordinary contact call');
 $pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET agent_call_consent=0');
-c($preview()===['recipient_permission'=>1],'recipient withdrawal after preparation prevents a carrier plan');
+c($preview()===['eligible'=>1],'connected-phone calling preferences do not veto an owner-assigned scheduled call');
+$pdo->beginTransaction();
+try{
+    $pdo->exec('DELETE FROM phone_operator_consent_reviews_v1');
+    $pdo->prepare('UPDATE crm_contacts SET connected_phone_id=NULL WHERE id=?')->execute([$id]);
+    $pdo->exec('DELETE FROM vp3_phone_communication_profiles_v1');
+    c($preview()===['eligible'=>1],'an ordinary contact without a companion profile or recipient-review row can be called');
+}finally{$pdo->rollBack();}
 echo "PASS scheduled outbound request preview, current consent and privacy\n";
 
 require_once dirname(__DIR__).'/includes/agent-operator-dispatch-worker-v1.php';
@@ -83,10 +91,12 @@ $attempt=fn(callable $send)=>vp3_operator_carrier_attempt_v1($pdo,1,$eventId,$ca
 $unexpected=static function(){throw new LogicException('Unexpected adapter invocation');};
 $noCalls=static function(){throw new LogicException('Unexpected provider call');};
 ddl("CREATE TABLE IF NOT EXISTS phone_voice_turns_v140(id INTEGER PRIMARY KEY AUTOINCREMENT,call_sid VARCHAR(40),step_number INTEGER,owner_user_id INTEGER,agent_id INTEGER,speech_hash TEXT,speech_text TEXT,response_text TEXT,state TEXT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,UNIQUE(call_sid,step_number))");
+$pdo->prepare('INSERT INTO phone_operator_recipient_optouts_v1(owner_user_id,destination_hash,withdrawn_epoch) VALUES(1,?,?)')->execute([hash('sha256',$choice['expected_destination']),$callTime]);
 c(vp3_operator_dispatch_tick_v1($pdo,$noCalls,$callTime)===['submitted'=>0,'uncertain'=>0,'skipped'=>1,'errors'=>0],
-    'worker skips a due occurrence after the recipient withdraws');
-c($attempt($unexpected)==='recipient_permission','withdrawal blocks reservation before simulated transport');
-$pdo->exec("UPDATE vp3_phone_communication_profiles_v1 SET agent_call_consent=1,window_start='00:00',window_end='23:59'");
+    'worker skips a due occurrence after an explicit do-not-call request');
+c($attempt($unexpected)==='recipient_opted_out','a recorded opt-out blocks reservation before simulated transport');
+$pdo->exec('DELETE FROM phone_operator_recipient_optouts_v1');
+$pdo->exec("UPDATE vp3_phone_communication_profiles_v1 SET owner_calls=1,holder_calls=1,agent_call_consent=1,window_start='00:00',window_end='23:59'");
 $pdo->exec('ALTER TABLE phone_voice_turns_v140 RENAME TO phone_voice_turns_upgrade_fixture');
 try{
     $sentBeforeUpgrade=0;
@@ -186,7 +196,7 @@ foreach(['decline','spoken refusal','ambiguous','negated','mixed','silence','wit
             &&str_contains($prompt,'say I agree or press 1')&&str_contains($prompt,'event=confirm')
             &&!str_contains($prompt,'<Record')&&!str_contains($prompt,$plan['objectives']),'disclosure finishes before verbal or keypad consent');
         c($answer('answer')===$prompt,'answer retry can replay the pending prompt');
-        if($case==='withdrawn')$pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET agent_call_consent=0');
+        if($case==='withdrawn')$pdo->exec('UPDATE phone_operator_contact_policies_v1 SET enabled=0');
         $input=match($case){
             'decline'=>['Digits'=>'2'], 'spoken refusal'=>['SpeechResult'=>'No.'],
             'ambiguous'=>['SpeechResult'=>'Hello?'], 'negated'=>['SpeechResult'=>'I agree, actually no.'],
@@ -293,7 +303,7 @@ foreach(['window_elapsed','consent_withdrawn'] as $change){
         $clock=static function()use(&$at){return $at;};
         $generator=static function()use($pdo,$change,&$at,$row){
             if($change==='window_elapsed')$at=(int)$row['end_epoch'];
-            else $pdo->exec('UPDATE vp3_phone_communication_profiles_v1 SET agent_call_consent=0');
+            else $pdo->exec('UPDATE phone_operator_contact_policies_v1 SET enabled=0');
             return ['ok'=>true,'answer'=>'Late model reply'];
         };
         $response=$answer('turn1',['SpeechResult'=>'Status update'],null,$generator,null,$clock);
