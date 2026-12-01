@@ -1382,7 +1382,8 @@ try{
   const beforeChoice=repeatedMedia.state;
   const combinedPosts=beforeChoice.messages.filter(row=>row.conversation_id===17&&row.role==='assistant'&&row.message.includes(mediaQuestion));
   assert.equal(combinedPosts.length,2);
-  await page.reload({waitUntil:'domcontentloaded'});
+  // An exact invitation is a source link; unread startup deliberately opens an earlier window.
+  await page.goto(base+'/?conversation_id=17&message_id='+combinedPosts.at(-1).id,{waitUntil:'domcontentloaded'});
   await page.locator(`[data-chat-message-id="${combinedPosts.at(-1).id}"]`).filter({hasText:mediaQuestion}).waitFor({timeout:45000});
   const playsBeforeChoice=beforeChoice.plays.filter(row=>row.user_id===1).length;
   assert.equal(await page.locator('audio').evaluateAll(elements=>elements.some(audio=>!audio.paused)),false);

@@ -12,6 +12,7 @@ require_once __DIR__.'/includes/music-intake-v1.php';
 require_once __DIR__.'/includes/music-stem-recovery-v1.php';
 require_once __DIR__.'/includes/agent-operator-owner-phone-v1.php';
 require_once __DIR__.'/includes/agent-phone-shell-v1.php';
+require_once __DIR__.'/includes/phone-test-mode-v1.php';
 require_once __DIR__ . '/includes/phone-tracking-v1.php';
 require_once __DIR__ . '/includes/phone-agent-workspace-schema-v1.php';
 require_once __DIR__ . '/includes/phone-tracking-chat-v1.php';
@@ -343,6 +344,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && music_stem_recovery_ready_v1($schemaConnection)
         && vp3_phone_sms_assignment_schema_ready_v111($schemaConnection)
         && vp3_phone_workspace_schema_ready_v1($schemaConnection)
+        && vp3_phone_test_ready_v1($schemaConnection)
         && vp3_profile_phone_ready_v1($schemaConnection)
         && vp3_profile_responses_ready_v1($schemaConnection)
         && vp3_profile_knowledge_ready_v1($schemaConnection)

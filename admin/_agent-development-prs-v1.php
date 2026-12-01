@@ -9,11 +9,10 @@ $trackerConfig=['owner_key'=>(string)$owner,'csrf'=>csrf_token(),'endpoint'=>url
   <details class="admin-card pr-connection" data-pr-connection><summary>GitHub connection</summary>
     <form data-pr-settings autocomplete="off">
       <label>Repository<input name="repository" placeholder="owner/repository" value="davemt74-lang/software" maxlength="140" required></label>
-      <label>Read-only GitHub token<input name="token" type="password" autocomplete="new-password" maxlength="500" placeholder="Leave blank to keep the saved connection"></label>
-      <p>For this repository, enable read access to Metadata, Pull requests, Checks, Actions and Commit statuses. The token stays encrypted on the server and is never returned to this page.</p>
+      <p><a href="<?= e(url('/connection-github.php')) ?>">Connect GitHub and choose repositories</a>. Enter one of your enabled repositories above.</p>
       <label>Watched PR numbers<input name="watched" placeholder="1008, 1011, 1012" maxlength="220" inputmode="numeric"></label>
       <p>Watched pull requests stay available after they merge.</p>
-      <div class="pr-actions"><button class="button primary" type="submit">Save connection</button><button class="button" type="button" data-pr-disconnect>Disconnect</button><span data-pr-login></span></div>
+      <div class="pr-actions"><button class="button primary" type="submit">Save tracked repository</button><button class="button" type="button" data-pr-disconnect>Clear tracker</button><span data-pr-login></span></div>
     </form>
   </details>
   <div class="pr-controls"><label>View<select data-pr-scope><option value="open">Open pull requests</option><option value="watched">Watched pull requests</option></select></label><label class="pr-checkbox"><input type="checkbox" data-pr-mine checked>Created by my GitHub account</label><button type="button" class="button" data-pr-pause>Pause updates</button><span data-pr-updated></span></div>

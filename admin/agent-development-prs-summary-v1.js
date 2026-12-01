@@ -11,13 +11,13 @@
     try{const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action,owner_key:cfg.owner_key,csrf_token:cfg.csrf,...fields})});const data=await response.json();
       if(gen!==generation||disposed)throw new DOMException('View changed.','AbortError');
       if(!response.ok||data.ok!==true||data.owner_key!==cfg.owner_key){if([401,403,419].includes(response.status)||data.owner_key&&data.owner_key!==cfg.owner_key){host.replaceChildren();disposed=true;}
-        if(data.retry_after)blockedUntil=Date.now()+Math.min(86400,Number(data.retry_after))*1000;throw Error(data.error||'Current GitHub progress could not be verified.');}return data;
+        if(data.retry_after)blockedUntil=Date.now()+Math.min(86400,Number(data.retry_after))*1000;throw Object.assign(Error(data.error||'Current GitHub progress could not be verified.'),{clear:data.clear===true});}return data;
     }finally{clearTimeout(timeout);controller=null;}
   }
   function render(rows,records){
     host.replaceChildren(...rows.map(base=>{
       const r=records.get(base.number),row=node('article',undefined,'pr-summary-row'),title=node('a','#'+base.number+' · '+(r?.title||base.title||'Pull request'));
-      title.href='/admin/agent-development.php?view=prs';
+      const target=new URL(cfg.tracker_url,location.href);if(target.origin===location.origin)title.href=target.href;
       const copy=node('div');copy.append(title);const stale=r&&(r.stale||Date.now()/1000-(r.observed_epoch||0)>180);
       const state=stale?'stale':(r?.state||'unverified'),badge=node('span',stale?'Refresh needed':labels[state]||'Not verified','pr-badge');badge.dataset.state=state;copy.append(badge);
       const progress=node('div',undefined,'pr-progress'),fill=node('span');fill.style.width=Math.max(0,Math.min(100,Number(r?.progress)||0))+'%';progress.append(fill);
@@ -35,7 +35,7 @@
       render(rows,records);let errors=0;
       for(const row of rows){if(gen!==generation||disposed||document.hidden)return;
         try{const fresh=await api('refresh',{revision:config.revision,number:row.number});records.set(row.number,fresh.record);}
-        catch(error){errors++;const old=records.get(row.number);if(old)old.stale=true;if(disposed)return;}
+        catch(error){errors++;if(error.clear){records.delete(row.number);row.title='Current access unavailable';}else{const old=records.get(row.number);if(old)old.stale=true;}if(disposed)return;}
         if(gen!==generation)return;render(rows,records);
       }
       status.textContent=config.repository+' · '+rows.length+(total>rows.length?' of '+total:'')+' '+(config.watched?.length?'watched':'recent open')+' PRs · '+(errors?'Some current checks need refresh.':'Last sync '+new Date().toLocaleTimeString())+(data.development?.revisions?.some(r=>['queued','building','outlining'].includes(r.status))?' · Development work is active.':'');

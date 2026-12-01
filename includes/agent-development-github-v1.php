@@ -50,7 +50,7 @@ function vp3_dev_pr_text_v1(mixed $value,int $limit=160):string
 }
 function vp3_dev_pr_config_public_v1(array $config):array
 {
-    return ['configured'=>!empty($config['secret']),'revision'=>(string)($config['revision']??''),
+    return ['configured'=>!empty($config['repository_id']),'revision'=>(string)($config['revision']??''),
         'repository'=>(string)($config['repository']??'davemt74-lang/software'),'login'=>(string)($config['login']??''),
         'watched'=>array_values($config['watched']??[]),'refresh_seconds'=>90];
 }
@@ -103,37 +103,32 @@ final class Vp3DevelopmentGitHubClientV1
     }
 }
 
-function vp3_dev_pr_token_v1(array $config):string
+function vp3_dev_pr_client_v1(PDO $pdo,array $actor,array $config,?callable $http=null):Vp3DevelopmentGitHubClientV1
 {
-    $token=ai_decrypt_secret((string)($config['secret']??''));
-    if($token==='')throw new Vp3DevelopmentGitHubErrorV1('Connect GitHub to read current pull requests.',409);return $token;
+    require_once __DIR__.'/agent-connection-github-v1.php';
+    $ctx=vp3_github_repo_access_v1($pdo,$actor,(int)$config['repository_id'],false,$http);
+    if(!hash_equals($ctx['stamp'],$config['grant_stamp']))throw new Vp3DevelopmentGitHubErrorV1('GitHub permissions changed. Choose the repository again.',409);
+    return $ctx['client'];
 }
 function vp3_dev_pr_save_v1(PDO $pdo,array $actor,array $input,?callable $http=null):array
 {
-    $live=vp3_dev_pr_authorize_v1($pdo,$actor);$owner=(int)$live['id'];$old=vp3_dev_pr_stored_v1($pdo,$owner);
-    vp3_dev_pr_revision_v1($old,(string)($input['revision']??''));
-    $next=[];
+    require_once __DIR__.'/agent-connection-github-v1.php';
+    $live=vp3_dev_pr_authorize_v1($pdo,$actor);$owner=(int)$live['id'];$old=vp3_dev_pr_stored_v1($pdo,$owner);vp3_dev_pr_revision_v1($old,(string)($input['revision']??''));$next=[];
     if(($input['action']??'')==='save'){
-        $repo=vp3_dev_pr_repository_v1($input['repository']??null);$raw=$input['token']??'';
-        if(!is_string($raw)||strlen($raw)>500||$raw!==''&&!preg_match('/\A[A-Za-z0-9_]{20,500}\z/D',$raw))throw new Vp3DevelopmentGitHubErrorV1('Enter a valid GitHub read token.',422);
-        $token=$raw!==''?$raw:vp3_dev_pr_token_v1($old);$client=new Vp3DevelopmentGitHubClientV1($token,$http);
-        $identity=$client->get('/user');$repository=$client->get('/repos/'.$repo);
-        if(!is_string($identity['login']??null)||!preg_match('/\A[A-Za-z0-9-]{1,39}\z/D',$identity['login'])||strcasecmp($repository['full_name']??'',$repo)!==0)
-            throw new Vp3DevelopmentGitHubErrorV1('The GitHub identity or repository could not be verified.',422);
-        $watch=$input['watched']??[];
-        if(!is_array($watch)||!array_is_list($watch)||count($watch)>20)throw new Vp3DevelopmentGitHubErrorV1('Watch up to 20 pull request numbers.',422);
+        $repo=vp3_dev_pr_repository_v1($input['repository']??null);$ctx=vp3_github_grant_v1($pdo,$actor);$selected=null;
+        foreach($ctx['policy']['repositories'] as $candidate)if(strcasecmp($candidate['full_name'],$repo)===0)$selected=$candidate;
+        if(!$selected)throw new Vp3DevelopmentGitHubErrorV1('Enable this repository in Connections → GitHub first.',403);
+        vp3_github_repo_access_v1($pdo,$actor,$selected['id'],false,$http);
+        $watch=$input['watched']??[];if(!is_array($watch)||!array_is_list($watch)||count($watch)>20)throw new Vp3DevelopmentGitHubErrorV1('Watch up to 20 pull request numbers.',422);
         foreach($watch as $n)if(!is_int($n)||$n<1||$n>2147483647)throw new Vp3DevelopmentGitHubErrorV1('Choose valid pull request numbers.',422);
-        $next=['repository'=>$repo,'login'=>$identity['login'],'watched'=>array_values(array_unique($watch)),
-            'secret'=>$raw!==''?ai_encrypt_secret($token):$old['secret'],'revision'=>bin2hex(random_bytes(16))];
+        $next=['repository'=>$selected['full_name'],'repository_id'=>$selected['id'],'grant_stamp'=>$ctx['stamp'],'login'=>$ctx['row']['account_email'],'watched'=>array_values(array_unique($watch)),'revision'=>bin2hex(random_bytes(16))];
     }
     section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$owner,$old,$next):void{
         vp3_dev_pr_authorize_v1($pdo,$actor);vp3_dev_pr_revision_v1(vp3_dev_pr_stored_v1($pdo,$owner),(string)($old['revision']??''));
-        $pdo->prepare("DELETE FROM settings WHERE setting_key LIKE ? ESCAPE '!'")->execute([vp3_dev_pr_prefix_v1($owner,'cache.')]);
-        $pdo->prepare("DELETE FROM settings WHERE setting_key LIKE ? ESCAPE '!'")->execute([vp3_dev_pr_prefix_v1($owner,'list.')]);
-        $pdo->prepare('DELETE FROM settings WHERE setting_key=?')->execute([vp3_dev_pr_key_v1($owner,'backoff')]);
-        vp3_dev_pr_store_v1($pdo,$owner,'connection',$next);
-    });
-    return vp3_dev_pr_config_public_v1($next);
+        if($next){$ctx=vp3_github_grant_v1($pdo,$actor);if(!hash_equals($next['grant_stamp'],$ctx['stamp']))throw new Vp3DevelopmentGitHubErrorV1('GitHub permissions changed.',409);}
+        foreach(['cache.','list.'] as $suffix)$pdo->prepare("DELETE FROM settings WHERE setting_key LIKE ? ESCAPE '!' ")->execute([vp3_dev_pr_prefix_v1($owner,$suffix)]);
+        $pdo->prepare('DELETE FROM settings WHERE setting_key=?')->execute([vp3_dev_pr_key_v1($owner,'backoff')]);vp3_dev_pr_store_v1($pdo,$owner,'connection',$next);
+    });return vp3_dev_pr_config_public_v1($next);
 }
 
 function vp3_dev_pr_summary_v1(array $pr,string $repo):array
@@ -196,7 +191,9 @@ function vp3_dev_pr_rows_v1(array $pr,array $checks,array $runs,array $reviews,a
 function vp3_dev_pr_current_v1(PDO $pdo,array $actor,string $revision):array
 {
     $live=vp3_dev_pr_authorize_v1($pdo,$actor);$owner=(int)$live['id'];$config=vp3_dev_pr_stored_v1($pdo,$owner);vp3_dev_pr_revision_v1($config,$revision);
-    if(empty($config['secret']))throw new Vp3DevelopmentGitHubErrorV1('Connect GitHub to read current pull requests.',409);
+    require_once __DIR__.'/agent-connection-github-v1.php';
+    $ctx=vp3_github_grant_v1($pdo,$actor);if(empty($config['repository_id'])||!hash_equals($config['grant_stamp']??'',$ctx['stamp']))throw new Vp3DevelopmentGitHubErrorV1('Choose your connected repository in the tracker.',409);
+    if(!in_array($config['repository_id'],array_column($ctx['policy']['repositories'],'id'),true))throw new Vp3DevelopmentGitHubErrorV1('This repository is no longer enabled.',403);
     return [$owner,$config];
 }
 function vp3_dev_pr_refresh_v1(PDO $pdo,array $actor,string $revision,int $number,?callable $http=null):array
@@ -211,7 +208,7 @@ function vp3_dev_pr_refresh_v1(PDO $pdo,array $actor,string $revision,int $numbe
     });
     if($cache){if(!empty($cache['record']))return $cache['record']+['cached'=>true,'stale'=>isset($cache['error']),'refreshing'=>($cache['until']??0)>time()];throw new Vp3DevelopmentGitHubErrorV1('This pull request is already being refreshed.',409,5);}
     try{
-        $client=new Vp3DevelopmentGitHubClientV1(vp3_dev_pr_token_v1($config),$http);$repo=$config['repository'];$prefix='/repos/'.$repo;
+        $client=vp3_dev_pr_client_v1($pdo,$actor,$config,$http);$repo=$config['repository'];$prefix='/repos/'.$repo;
         $before=$client->get($prefix.'/pulls/'.$number);$pr=vp3_dev_pr_summary_v1($before,$repo)+['repository'=>$repo];$head=$pr['head'];
         $checks=$client->pages($prefix.'/commits/'.$head.'/check-runs?filter=latest','check_runs');
         $runs=$client->pages($prefix.'/actions/runs?head_sha='.$head,'workflow_runs');$reviews=$client->pages($prefix.'/pulls/'.$number.'/reviews');
@@ -226,7 +223,12 @@ function vp3_dev_pr_refresh_v1(PDO $pdo,array $actor,string $revision,int $numbe
             vp3_dev_pr_current_v1($pdo,$actor,$revision);$saved=vp3_dev_pr_stored_v1($pdo,$owner,$suffix);
             if(($saved['claim']??'')!==$claim)throw new Vp3DevelopmentGitHubErrorV1('A newer refresh replaced this read.',409);
             vp3_dev_pr_store_v1($pdo,$owner,$suffix,['record'=>$record]);
-        });return $record;
+        });
+        require_once __DIR__.'/agent-github-specialist-v1.php';
+        $ctx=vp3_github_grant_v1($pdo,$actor);
+        vp3_github_save_setting_v1($pdo,vp3_github_cache_key_v1($owner,(int)$config['repository_id'],$number),['stamp'=>$ctx['stamp'],'record'=>$record]);
+        vp3_github_milestone_v1($pdo,$actor,(int)$config['repository_id'],$record);
+        return $record;
     }catch(Throwable $error){
         section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$revision,$owner,$suffix,$claim,$error):void{
             vp3_dev_pr_current_v1($pdo,$actor,$revision);$saved=vp3_dev_pr_stored_v1($pdo,$owner,$suffix);if(($saved['claim']??'')!==$claim)return;
@@ -240,6 +242,7 @@ function vp3_dev_pr_refresh_v1(PDO $pdo,array $actor,string $revision,int $numbe
 function vp3_dev_pr_state_v1(PDO $pdo,array $actor):array
 {
     $live=vp3_dev_pr_authorize_v1($pdo,$actor);$owner=(int)$live['id'];$config=vp3_dev_pr_stored_v1($pdo,$owner);$rows=[];
+    if($config)vp3_dev_pr_current_v1($pdo,$actor,(string)$config['revision']);
     $q=$pdo->prepare("SELECT setting_value FROM settings WHERE setting_key LIKE ? ESCAPE '!' ORDER BY setting_key LIMIT 40");$q->execute([vp3_dev_pr_prefix_v1($owner,'cache.')]);
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){$cache=json_decode($raw,true);if(is_array($cache['record']??null))$rows[]=$cache['record']+['stale'=>isset($cache['error'])];}
     $development=['available'=>false,'mode'=>'off','epoch'=>0,'revisions'=>[]];
@@ -253,7 +256,7 @@ function vp3_dev_pr_discover_v1(PDO $pdo,array $actor,string $revision,int $page
     [$owner,$config]=vp3_dev_pr_current_v1($pdo,$actor,$revision);$suffix='list.'.(int)$mine.'.'.$page;$saved=vp3_dev_pr_stored_v1($pdo,$owner,$suffix);
     if(($saved['at']??0)>time()-60)return $saved['result'];
     $backoff=vp3_dev_pr_stored_v1($pdo,$owner,'backoff');if(($backoff['until']??0)>time())throw new Vp3DevelopmentGitHubErrorV1('GitHub updates are paused until the rate limit resets.',429,$backoff['until']-time());
-    $client=new Vp3DevelopmentGitHubClientV1(vp3_dev_pr_token_v1($config),$http);
+    $client=vp3_dev_pr_client_v1($pdo,$actor,$config,$http);
     $list=$client->get('/repos/'.$config['repository'].'/pulls?state=open&sort=updated&direction=desc&per_page=10&page='.$page);
     if(!array_is_list($list))throw new Vp3DevelopmentGitHubErrorV1('The open pull request list is unavailable.',503);
     $rows=[];foreach($list as $pr){if($mine&&strcasecmp($pr['user']['login']??'',$config['login'])!==0)continue;$rows[]=vp3_dev_pr_summary_v1($pr,$config['repository']);}
@@ -265,7 +268,7 @@ function vp3_dev_pr_draft_v1(PDO $pdo,array $actor,string $revision,int $number,
     [$owner,$config]=vp3_dev_pr_current_v1($pdo,$actor,$revision);$record=vp3_dev_pr_stored_v1($pdo,$owner,'cache.'.$number)['record']??null;
     if($config['repository']!=='davemt74-lang/software')throw new Vp3DevelopmentGitHubErrorV1('The native Development worker currently targets the VP3 software repository.',409);
     if(!$record||$record['head']!==$head||$record['observed_epoch']<time()-300)throw new Vp3DevelopmentGitHubErrorV1('Refresh this pull request before preparing an investigation.',409);
-    $client=new Vp3DevelopmentGitHubClientV1(vp3_dev_pr_token_v1($config),$http);$current=vp3_dev_pr_summary_v1($client->get('/repos/'.$config['repository'].'/pulls/'.$number),$config['repository']);
+    $client=vp3_dev_pr_client_v1($pdo,$actor,$config,$http);$current=vp3_dev_pr_summary_v1($client->get('/repos/'.$config['repository'].'/pulls/'.$number),$config['repository']);
     if($current['head']!==$head||$current['merged']||$current['closed'])throw new Vp3DevelopmentGitHubErrorV1('The pull request changed. Refresh before preparing an investigation.',409);
     require_once __DIR__.'/agent-development-v1.php';
     if(!vp3_dev_schema_ready_v1($pdo))throw new Vp3DevelopmentGitHubErrorV1('Run Database Upgrade to use the Development specialist.',503);

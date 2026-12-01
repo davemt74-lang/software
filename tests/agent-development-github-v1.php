@@ -4,8 +4,8 @@ require __DIR__.'/fixtures/agent-development-github-v1.php';
 $pdo=pr_fixture_connect();pr_fixture_seed($pdo);$actor=current_user();$checks=0;
 function pr_check(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);$GLOBALS['checks']++;}
 function pr_reject(callable $work,int $status,string $why):void{try{$work();}catch(DomainException $e){pr_check((int)$e->getCode()===$status,$why.' status '.$e->getCode());return;}throw new RuntimeException($why.' was accepted');}
-$http='vp3_dev_pr_http_v1';$token='github_pat_fixtureReadOnlyToken1234567890';
-$config=vp3_dev_pr_save_v1($pdo,$actor,['action'=>'save','revision'=>'','repository'=>'davemt74-lang/software','token'=>$token,'watched'=>[1008,1011]],$http);$revision=$config['revision'];
+$http='vp3_dev_pr_http_v1';$token='ghu_'.str_repeat('T',36);$github=pr_fixture_github_grant($pdo,$actor);
+$config=vp3_dev_pr_save_v1($pdo,$actor,['action'=>'save','revision'=>'','repository'=>'davemt74-lang/software','watched'=>[1008,1011]],$http);$revision=$config['revision'];
 pr_check($config['configured']&&$config['login']==='fixture-admin','Authenticated GitHub account and repository are verified');
 $raw=$pdo->query('SELECT setting_value FROM settings')->fetchAll(PDO::FETCH_COLUMN);
 pr_check(!str_contains(implode('',$raw),$token),'Saved connection uses actual native encryption');
@@ -17,7 +17,7 @@ pr_reject(fn()=>vp3_dev_pr_authorize_v1($pdo,['id'=>3,'role'=>'admin']),403,'Per
 $_SERVER['HTTP_X_TEST_PARTICIPANT']='1';pr_reject(fn()=>vp3_dev_pr_authorize_v1($pdo,$actor),403,'Participant view cannot read private development');unset($_SERVER['HTTP_X_TEST_PARTICIPANT']);
 $pdo->exec('UPDATE users SET is_active=0 WHERE id=1');pr_reject(fn()=>vp3_dev_pr_authorize_v1($pdo,$actor),403,'Inactive administrator is rejected');$pdo->exec('UPDATE users SET is_active=1 WHERE id=1');
 foreach(['https://github.com/a/b','a/../b','a/.','a/..','a/b?token=x','a/b%2fsecret','a/b#x','a/b\n'] as $bad)pr_reject(fn()=>vp3_dev_pr_repository_v1($bad),422,'Repository cannot control an outbound URL');
-$before=count($GLOBALS['pr_fixture_reads']);pr_reject(fn()=>vp3_dev_pr_save_v1($pdo,$actor,['action'=>'save','revision'=>'stale','repository'=>'davemt74-lang/software','token'=>$token]),409,'Moved connection refuses a stale save');pr_check(count($GLOBALS['pr_fixture_reads'])===$before,'Stale settings do not send credentials upstream');
+$before=count($GLOBALS['pr_fixture_reads']);pr_reject(fn()=>vp3_dev_pr_save_v1($pdo,$actor,['action'=>'save','revision'=>'stale','repository'=>'davemt74-lang/software',]),409,'Moved connection refuses a stale save');pr_check(count($GLOBALS['pr_fixture_reads'])===$before,'Stale settings do not send credentials upstream');
 
 $r=vp3_dev_pr_refresh_v1($pdo,$actor,$revision,1008,$http);
 pr_check($r['counts']['success']===4&&$r['counts']['running']===1&&$r['progress']===80&&$r['state']==='running','Actual job completion is distinct from readiness');
@@ -91,5 +91,6 @@ vp3_dev_pr_store_v1($pdo,2,'cache.77',['record'=>['number'=>77,'head'=>str_repea
 $disconnected=vp3_dev_pr_save_v1($pdo,$actor,['action'=>'disconnect','revision'=>$revision],$http);
 pr_check(!$disconnected['configured']&&vp3_dev_pr_state_v1($pdo,$actor)['records']===[],'Disconnect purges this administrator’s private observations');
 pr_check(count(vp3_dev_pr_state_v1($pdo,['id'=>2])['records'])===1,'Disconnect preserves another administrator’s data');
-pr_check(!ai_saved_encrypted_credentials_exist(),'Removing the last connection does not leave a false encrypted-key dependency');
+pr_check(ai_saved_encrypted_credentials_exist(),'Clearing the tracker preserves the native encrypted GitHub connection');
+vp3_github_disconnect_v1($pdo,$actor,$github['revision']);pr_check(!vp3_github_state_v1($pdo,$actor)['connected'],'Native disconnect withdraws repository authority');
 echo 'AGENT_DEVELOPMENT_GITHUB_V1=PASS ('.$checks.' cases; '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).")\n";

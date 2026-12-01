@@ -63,6 +63,7 @@ jobs:
         run: |
           node tests/agent-motion-v1.mjs
           node tests/agent-motion-runtime-v1.mjs
+          node tests/agent-gesture-actions-v1.mjs
           php tests/agent-motion-training-v1.php
           php -l api/agent-motion-training-v1.php
           node --check agent-motion-v1.js

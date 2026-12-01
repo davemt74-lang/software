@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const VP3_CONNECTION_SETTINGS_APPS_V1 = ['gmail', 'youtube', 'research', 'transcripts', 'music'];
+const VP3_CONNECTION_SETTINGS_APPS_V1 = ['gmail', 'youtube', 'research', 'transcripts', 'music', 'github'];
 
 function vp3_connection_settings_app_v1(mixed $app, array $allowed = VP3_CONNECTION_SETTINGS_APPS_V1): string
 {

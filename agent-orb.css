@@ -224,3 +224,21 @@ html[data-vp3-orb-embed] .sidebar,html[data-vp3-orb-embed] .topbar,html[data-vp3
     white-space:nowrap;
   }
 }
+
+/* Saved Chat progress stays inside the Agent and does not estimate server work. */
+.vp3-orb-ball{position:relative}
+.vp3-orb-chat-progress{position:absolute;inset:-3px;z-index:10;display:grid;place-items:center;pointer-events:none;border-radius:50%;color:#123b48}
+.vp3-orb-chat-progress[hidden],.vp3-orb-chat-progress-label[hidden]{display:none!important}
+.vp3-orb-chat-progress svg{position:absolute;width:100%;height:100%;overflow:visible;transform:rotate(-90deg)}
+.vp3-orb-chat-progress circle{fill:none;stroke-width:3}
+.vp3-chat-progress-track{stroke:#dce8eb}
+.vp3-chat-progress-ring{stroke:#087a83;stroke-dasharray:195;stroke-dashoffset:0;stroke-linecap:round}
+.vp3-orb-chat-progress[data-mode=waiting] .vp3-chat-progress-ring{stroke-dasharray:52 143;transform-origin:36px 36px;animation:vp3-chat-loading-spin 1.8s linear infinite}
+.vp3-orb-chat-progress[data-mode=failed] .vp3-chat-progress-ring{stroke:#a92f36}
+.vp3-orb-chat-progress [data-chat-load-seconds]{position:relative;z-index:1;min-width:2.1em;padding:2px 3px;border-radius:10px;background:rgba(255,255,255,.94);font:600 11px/1.3 system-ui}
+.vp3-orb-root[data-chat-connection=loading] [data-orb-voice-state],.vp3-orb-root[data-chat-connection=failed] [data-orb-voice-state]{display:none}
+.vp3-orb-chat-progress-label{font-size:11px;color:inherit;white-space:nowrap}
+.vp3-orb-root[data-chat-connection=failed] .vp3-orb-chat-progress-label{color:#ffd0d6}
+@keyframes vp3-chat-loading-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.vp3-orb-chat-progress[data-mode=waiting] .vp3-chat-progress-ring{animation:none}}
+.vp3-orb-chat-progress-accessible:not([hidden]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

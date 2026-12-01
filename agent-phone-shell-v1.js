@@ -36,14 +36,17 @@
       action(actions,'Open Phone',()=>window.VP3PhoneWorkspaceV1?.open());
       if(call.call_id!==lastCall){lastCall=call.call_id;window.VP3AgentOrb?.bubble?.('Incoming phone activity from '+String(call.caller||'a caller').slice(0,150));}
     }else if(update){
-      card.append(make('h3','Connected phone update'),make('p',update.speech));const link=make('a','Open Chat');link.href=update.url;actions.append(link);
+      card.append(make('h3',update.sender_name?'Message from '+update.sender_name:'Connected phone update'),make('p',update.message||update.speech));
+      if(update.reply&&window.VP3PhoneReplyComposer?.available?.())action(actions,'Reply',()=>window.VP3PhoneReplyComposer.begin(update.reply,update.sender_name,update.message));
+      if(update.replySent)card.append(make('p','Reply sent to '+update.sender_name+'.'));
+      const link=make('a','Open Chat');link.href=update.url;actions.append(link);
       action(actions,'Dismiss',()=>{update=null;render();});
     }else{card.hidden=true;return;}
     card.append(actions);position();
   }
   function restoreSeen(){try{const rows=JSON.parse(localStorage.getItem('vp3:phone-activity:'+cfg.owner_id)||'[]');if(Array.isArray(rows))for(const id of rows)if(Number.isSafeInteger(id)&&id>0)seen.add(id);}catch(_){}}
   function present(row){
-    if(!foreground()||!Number.isSafeInteger(row?.id)||row.id<1||!Number.isSafeInteger(row.message_id)||row.message_id<1||typeof row.speech!=='string'||row.speech.length>1000)return;
+    if(!foreground()||!Number.isSafeInteger(row?.id)||row.id<1||!Number.isSafeInteger(row.message_id)||row.message_id<1||typeof row.speech!=='string'||row.speech.length>4300)return;
     const url=new URL(row.url,location.href),expected=new URL('notifications.php',new URL(endpoint.href.replace(/api\/agent-phone-shell-v1\.php(?:\?.*)?$/,'')));
     if(url.origin!==location.origin||url.username||url.password||url.pathname!==expected.pathname||url.searchParams.get('open')!==String(row.id))return;
     restoreSeen();if(seen.has(row.id))return;seen.add(row.id);try{localStorage.setItem('vp3:phone-activity:'+cfg.owner_id,JSON.stringify([...seen].slice(-150)));}catch(_){}
@@ -78,6 +81,7 @@
   window.addEventListener('vp3:phone-attention-changed',render);window.addEventListener('vp3:participant-selection-changed',wake);
   window.addEventListener('focus',wake);window.addEventListener('online',wake);window.addEventListener('pageshow',wake);document.addEventListener('visibilitychange',wake);
   window.addEventListener('resize',position);window.addEventListener('pagehide',dispose,{once:true});window.addEventListener('stonefellow:session-expired',dispose);window.addEventListener('stonefellow:logout',dispose);
+  window.addEventListener('vp3:phone-reply-sent',event=>{if(update?.message_id===event.detail?.message_id){update.reply=null;update.replySent=true;render();}});
   window.VP3AgentPhoneShellV1=Object.freeze({ownerId:Number(cfg.owner_id),activityEnabled:cfg.enabled===true,refresh:poll,dispose,
     activityStatus:()=>({enabled:cfg.enabled===true,stopped:disposed,delegated:parentOwnsActivity(),checking:Boolean(inFlight),
       failures,retryAt:nextAttempt?new Date(nextAttempt).toISOString():null})});wake();

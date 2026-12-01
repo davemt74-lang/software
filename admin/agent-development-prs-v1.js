@@ -10,7 +10,7 @@
   const active=()=>!disposed&&window.VP3_DEV_PR_TRACKER_V1===cfg;
   const say=(text,error=false)=>{status.textContent=text;status.dataset.error=String(error);};
   function stop(){generation++;busy=false;$('[data-pr-refresh]').disabled=false;clearTimeout(timer);controllers.forEach(c=>c.abort());controllers.clear();}
-  function deny(){stop();paused=true;records.clear();rows=[];cards.replaceChildren();$('[data-pr-stats]').replaceChildren();settings.elements.token.value='';$('[data-pr-native]').replaceChildren();$('[data-pr-investigation]').hidden=true;$('[data-pr-native-form]').elements.request.value='';}
+  function deny(){stop();paused=true;records.clear();rows=[];cards.replaceChildren();$('[data-pr-stats]').replaceChildren();$('[data-pr-native]').replaceChildren();$('[data-pr-investigation]').hidden=true;$('[data-pr-native-form]').elements.request.value='';}
   async function request(action,fields={}){
     const controller=new AbortController(),started=generation;controllers.add(controller);const timeout=setTimeout(()=>controller.abort(),21000);
     try{
@@ -26,7 +26,7 @@
     if(config&&value.revision!==config.revision){records.clear();rows=[];cards.replaceChildren();}
     config=value;
     if(force||!dirty){settings.elements.repository.value=value.repository;settings.elements.watched.value=(value.watched||[]).join(', ');}
-    if(force){settings.elements.token.value='';dirty=false;}
+    if(force){dirty=false;}
     $('[data-pr-login]').textContent=value.configured?'Connected as '+value.login:'No live GitHub connection';
     $('[data-pr-disconnect]').disabled=!value.configured;
     if(!value.configured)$('[data-pr-connection]').open=true;
@@ -104,7 +104,7 @@
         if(gen!==generation||paused||document.hidden)break;
         say('Reading '+config.repository+' · PR #'+rows[i].number+' · '+(i+1)+' of '+rows.length);
         try{const data=await request('refresh',{revision:config.revision,number:rows[i].number});if(gen!==generation)return;const r=data.record;if(r.number!==rows[i].number)throw Error('The PR response did not match this card.');records.set(r.number,r);}
-        catch(error){if(gen!==generation)return;if(error.clear)records.delete(rows[i].number);else if(records.has(rows[i].number))records.get(rows[i].number).stale=true;errors++;say(error.message,true);if([401,403,419,429].includes(error.status))break;}
+        catch(error){if(gen!==generation)return;if(error.clear){records.delete(rows[i].number);rows[i]={number:rows[i].number,title:'Current access unavailable'};}else if(records.has(rows[i].number))records.get(rows[i].number).stale=true;errors++;say(error.message,true);if([401,403,419,429].includes(error.status))break;}
         render();
       }
       if(gen!==generation)return;
@@ -119,11 +119,11 @@
     try{
       const raw=settings.elements.watched.value.trim();if(raw&&!/^\d+(?:\s*,\s*\d+)*$/.test(raw))throw Error('Separate PR numbers with commas.');
       const watched=raw?raw.split(',').map(s=>Number(s.trim())):[];
-      const data=await request('save',{revision:config?.revision||'',repository:settings.elements.repository.value.trim(),token:settings.elements.token.value.trim(),watched});
+      const data=await request('save',{revision:config?.revision||'',repository:settings.elements.repository.value.trim(),watched});
       applyConfig(data.config,true);records.clear();rows=[];page=1;render();say('GitHub connection saved. Reading pull requests…');
     }catch(error){say(error.message,true);}finally{mutating=false;submit.disabled=false;void cycle();}
   });
-  $('[data-pr-disconnect]').addEventListener('click',async()=>{stop();mutating=true;try{const data=await request('disconnect',{revision:config.revision});applyConfig(data.config,true);records.clear();rows=[];render();say('GitHub disconnected. Saved PR observations were removed.');}catch(error){say(error.message,true);}finally{mutating=false;}});
+  $('[data-pr-disconnect]').addEventListener('click',async()=>{stop();mutating=true;try{const data=await request('disconnect',{revision:config.revision});applyConfig(data.config,true);records.clear();rows=[];render();say('Tracker cleared. Your GitHub connection stays available in Connections.');}catch(error){say(error.message,true);}finally{mutating=false;}});
   $('[data-pr-refresh]').addEventListener('click',()=>void cycle());
   $('[data-pr-pause]').addEventListener('click',()=>{paused=!paused;$('[data-pr-pause]').textContent=paused?'Resume updates':'Pause updates';if(paused){stop();say('Updates paused. Observation times remain visible.');}else void cycle();});
   for(const selector of ['[data-pr-scope]','[data-pr-mine]'])$(selector).addEventListener('change',()=>{stop();page=1;nextPage=null;rows=[];render();setTimeout(()=>void cycle(),0);});

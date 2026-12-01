@@ -854,6 +854,12 @@ header('Cache-Control: private, no-store');
             </form>
           </section>
         <?php endif; ?>
+<?php if (!$embedded || $embeddedApp === 'github'): ?>
+<section class="connections-section" id="connections-app-github" aria-labelledby="github-connection-title">
+<h2 id="github-connection-title">GitHub</h2><p>Connect your GitHub account to follow pull requests, review checks and link repositories to private Coding Canvases.</p>
+<a class="connections-button" href="<?= e(url('/connection-github.php')) ?>"<?= $appLinkTarget ?>>Connect or manage GitHub</a>
+<a href="<?= e(url('/github-workspace.php')) ?>"<?= $appLinkTarget ?>>Open GitHub specialist</a></section>
+<?php endif; ?>
 <?php if ($embedded): ?>
   </main>
 <?php else: ?>

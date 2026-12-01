@@ -46,8 +46,10 @@ assert.match(attentionJs, /if \(!chatCanvasAvailable\(\)\) return/, 'non-Chat pa
 
 assert.match(attentionApi, /\$notification\['created_at'\]/, 'attention persistence uses notification event time');
 assert.match(attentionApi, /context_json,created_at\) VALUES/, 'attention messages persist their event timestamp');
-assert.match(chatApi, /ORDER BY created_at DESC,id DESC LIMIT 300/, 'conversation loads are timestamp ordered');
-assert.match(chatApi, /array_reverse\(\$stmt->fetchAll\(\)\)/, 'loaded messages remain oldest-to-newest in the canvas');
+const historyPage=read('includes/agent-chat-history-page-v1.php');
+assert.match(chatApi, /vp3_chat_history_window_v1\(/, 'conversation loading uses the shared bounded history window');
+assert.match(historyPage, /ORDER BY id /, 'stable saved-message IDs own paging despite backdated notification timestamps');
+assert.match(historyPage, /array_reverse\(\$rows\)/, 'each saved window remains oldest-to-newest in the canvas');
 
 assert.match(profileAgent, /require __DIR__ \. '\/includes\/member-header\.php'/, 'Profile Agent uses the universal member header');
 assert.doesNotMatch(profileAgent, /<header class="chat-topbar profile-agent-topbar">/, 'Profile Agent must not keep a second hand-built member topbar');

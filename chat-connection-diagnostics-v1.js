@@ -9,8 +9,8 @@
     'phone-workspace-v1.php','gmail-inbox-initial-v1.php']);
   const actions=new Set(['load','list','activity','messages_after','new','send','state','history','attention','recent_history',
     'progress.feed','sidebar','acknowledge','phone_context','initiative_diagnostics','status','advance','check_overdue','analyze_recent']);
-  const requests=[],assets=[];let history=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0;
-  const clear=()=>{requests.length=0;assets.length=0;history=null;phoneWorkspace=null;};
+  const requests=[],assets=[];let history=null,historyRequest=null,phoneWorkspace=null,sequence=0,disposed=false,participant=0;
+  const clear=()=>{requests.length=0;assets.length=0;history=null;historyRequest=null;phoneWorkspace=null;};
   const current=()=>!disposed&&Number(window.STONEFELLOW_CHAT?.userId)===owner
     &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&String(window.STONEFELLOW_CHAT?.workingAttentionBinding||'')===binding
     &&!participant&&!window.VP3ParticipantContinuity?.selectedContext?.();
@@ -23,7 +23,7 @@
   const duration=start=>Math.max(0,Math.round(performance.now()-start));
   const copyRequest=row=>({...row,...(row.diagnostic?{diagnostic:{...row.diagnostic}}:{})});
   function finish(row,start,status,reason){
-    if(!current()||!requests.includes(row)&&row!==phoneWorkspace)return;
+    if(!current()||!requests.includes(row)&&row!==phoneWorkspace&&row!==historyRequest)return;
     row.status=Number.isInteger(status)&&status>=100&&status<=599?status:null;
     row.reason=reason;row.durationMs=duration(start);row.finishedAt=new Date().toISOString();changed();
   }
@@ -41,6 +41,7 @@
     const row={id:++sequence,endpoint:name,action,method:String(init?.method||input?.method||'GET').toUpperCase()==='POST'?'POST':'GET',
       at:new Date().toISOString(),status:null,reason:'pending',durationMs:null};
     if(name==='phone-workspace-v1.php'&&action==='state')phoneWorkspace=row;
+    if(['chat.php','chat-v236.php'].includes(name)&&action==='load')historyRequest=row;
     requests.push(row);if(requests.length>40)requests.shift();changed();
     try{return previousFetch.apply(this,arguments).then(response=>{
       if(row===phoneWorkspace&&current()&&!response.ok){
@@ -72,9 +73,14 @@
     if(!current()||!['loading','ready','failed','cancelled'].includes(value?.state)
       ||!Number.isSafeInteger(value.conversationId)||value.conversationId<1)return;
     const reason=['server','session','network','timeout','aborted','response','unavailable'].includes(value.reason)?value.reason:null;
+    const same=history?.conversationId===value.conversationId&&!(value.state==='loading'&&history.state!=='loading');
     history={state:value.state,conversationId:value.conversationId,reason,
-      status:Number.isInteger(value.status)&&value.status>=100&&value.status<=599?value.status:null,
-      durationMs:Number.isSafeInteger(value.durationMs)&&value.durationMs>=0?value.durationMs:null,at:new Date().toISOString()};changed();
+      phase:['request','response','rendering'].includes(value.phase)?value.phase:same?history.phase:'request',
+      startedAt:same?history.startedAt:Date.now(),
+      loaded:Number.isSafeInteger(value.loaded)&&value.loaded>=0?value.loaded:same?history.loaded:0,
+      total:Number.isSafeInteger(value.total)&&value.total>=0?value.total:same?history.total:0,
+      status:Number.isInteger(value.status)&&value.status>=100&&value.status<=599?value.status:same?history.status:null,
+      durationMs:Number.isSafeInteger(value.durationMs)&&value.durationMs>=0?value.durationMs:same?history.durationMs:null,at:new Date().toISOString()};changed();
   }
   function snapshot(){
     if(!current()){clear();return null;}
@@ -84,7 +90,7 @@
     const phone=shell?.ownerId===owner?shell.activityStatus?.()||null:null;
     return {build:'chat-connection-diagnostics-v1',state:!runtime?'runtime_missing':restoring?'loading':ready?'ready':'unavailable',
       online:navigator.onLine!==false,ready,restoring,conversationId:ready?Number(runtime.conversationId?.()||0):0,
-      history:history?{...history}:null,phone,phoneWorkspace:phoneWorkspace?copyRequest(phoneWorkspace):null,
+      history:history?{...history}:null,historyRequest:historyRequest?copyRequest(historyRequest):null,phone,phoneWorkspace:phoneWorkspace?copyRequest(phoneWorkspace):null,
       requests:requests.slice(-25).map(copyRequest),assets:assets.map(row=>({...row}))};
   }
   window.addEventListener('stonefellow:chat-context-changing',()=>{

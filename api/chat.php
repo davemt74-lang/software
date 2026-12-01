@@ -166,12 +166,12 @@ try {
             echo json_encode(['ok'=>false,'code'=>'conversation_not_found','error'=>'Conversation not found.']);
             exit;
         }
-        $stmt = $pdo->prepare('SELECT id,role,message,context_json,created_at FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 300');
-        $stmt->execute([$conversationId]);
+        require_once dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
         $agentId=(int)($conversation['user_agent_id']??0);
-        $rows=vp3_agent_chat_include_source_v380($pdo,$user,$agentId>0?['id'=>$agentId]:null,$conversationId,array_reverse($stmt->fetchAll()),$input['source_message_id']??null);
+        $window=vp3_chat_history_window_v1($pdo,$conversationId,$input,$userId,$agentId);
+        $rows=vp3_agent_chat_include_source_v380($pdo,$user,$agentId>0?['id'=>$agentId]:null,$conversationId,$window['rows'],$input['source_message_id']??null);
         $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input);
-        echo json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages]);
+        echo json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page']]);
         exit;
     }
 

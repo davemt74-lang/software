@@ -249,6 +249,7 @@ if ($schemaReady) {
 $adminTitle = 'Connections';
 $adminActive = 'connections';
 require __DIR__.'/_header.php';
+?><p><a class="button" href="<?= e(url('/admin/github-app.php')) ?>">GitHub App registration &amp; setup</a></p><?php
 ?>
 <style>
 .admin-connections { display:grid; gap:14px; }

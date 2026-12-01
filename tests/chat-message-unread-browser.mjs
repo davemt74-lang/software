@@ -269,6 +269,9 @@ try {
 
   await overlay(true);
   const longId = addAssistant('Long verified reply. ' + 'This is a grounded detail in the current result. '.repeat(150));
+  // Opening now lands at the oldest NEW post. This scenario deliberately
+  // tests a reader already at the end, where a long new reply exposes its body.
+  await page.locator('#chatThread').evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await sync();
   await refresh();
   await badge(longId).waitFor();
@@ -358,6 +361,9 @@ try {
     ack:calls.filter(call => call.method === 'POST' && call.ids.includes(mobileId))}));
   await sibling.evaluate(() => window.STONEFELLOW_CHAT_CONTINUITY.syncConversation(42));
   await sibling.locator(`[data-chat-message-id="${mobileId}"] [data-chat-message-new]`).waitFor();
+  // The new tab opens at its oldest unread post. Position this particular
+  // update explicitly before testing whether a real touch acknowledges it.
+  await sibling.locator('#chatThread').evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await sibling.evaluate(() => { document.getElementById('readingOverlay').hidden = true; });
   await sibling.bringToFront();
   await touchScrollChat(sibling);

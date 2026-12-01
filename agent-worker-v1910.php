@@ -104,6 +104,11 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
     }
     $counts=['owners'=>0,'cloud_completed'=>0,'homeserver_completed'=>0,'no_work'=>0,'failed'=>0];
     if($executor==='all'||$executor==='cloud'){
+        if(table_exists('vp3_phone_test_runs_v1')){
+            require_once __DIR__.'/includes/phone-test-mode-v1.php';
+            try{$counts['test_mode']=vp3_phone_test_tick_v1($pdo);}
+            catch(Throwable $error){$counts['failed']++;agent_runtime_v125_trace('worker.test_mode.failed',['error_class'=>get_class($error)]);}
+        }
         require_once __DIR__.'/includes/profile-calls-pa3c.php';
         try{$counts['profile_calls']=vp3_profile_call_runner_pa3c($pdo,$ownerLimit);}
         catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.profile_calls.failed',['error_class'=>get_class($e)]);}

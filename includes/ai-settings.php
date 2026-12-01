@@ -66,7 +66,7 @@ function ai_saved_encrypted_credentials_exist(): bool
     if (!function_exists('setting')) {
         return false;
     }
-    foreach (['ai_openai_api_key','ai_anthropic_api_key','ai_elevenlabs_api_key','hosting_cpanel_api_token','profile_calls_livekit_config_pa3c','connections_gmail_client_secret','connections_youtube_api_key'] as $settingKey) {
+    foreach (['ai_openai_api_key','ai_anthropic_api_key','ai_elevenlabs_api_key','hosting_cpanel_api_token','profile_calls_livekit_config_pa3c','connections_gmail_client_secret','connections_youtube_api_key','connections_github_app_v1'] as $settingKey) {
         if (trim((string)setting($settingKey, '')) !== '') {
             return true;
         }
@@ -82,10 +82,6 @@ function ai_saved_encrypted_credentials_exist(): bool
             $settings=$pdo->prepare("SELECT 1 FROM settings WHERE setting_key=? AND setting_value<>'' LIMIT 1");
             $settings->execute(['profile_calls_livekit_config_pa3c']);
             if($settings->fetchColumn())return true;
-            $github=$pdo->query("SELECT setting_value FROM settings WHERE setting_key LIKE 'agent!_development!_github!_v1.%.connection' ESCAPE '!' LIMIT 101");
-            $githubRows=$github->fetchAll(PDO::FETCH_COLUMN);
-            if(count($githubRows)>100)return true;
-            foreach($githubRows as $raw){$connection=json_decode((string)$raw,true);if(!is_array($connection)||!empty($connection['secret']))return true;}
             foreach(['user_llm_credentials','profile_calls_pa3c','vp3_gelato_connections_v1','vp3_stoneward_connections_v1','agent_connections_v1','agent_connection_email_drafts_v1','vp3_phone_push_config_v1','vp3_phone_push_subscriptions_v1'] as $table){
                 $stmt=$pdo->prepare($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
                     ?"SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"

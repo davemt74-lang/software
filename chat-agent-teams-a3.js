@@ -176,7 +176,11 @@ async function followupOperation(decision,mid){
   if(!response.followup)throw new Error('Command status was not returned. Retry the same decision.');
   followupRetry=null;renderFollowup(response.followup,context);
   const m=response.followup.mission;
-  if(m){selected=m.id;const index=items.findIndex(x=>x.id===m.id);if(index>=0)items[index]=m;else items.unshift(m);if(m.chat_task&&m.status==='planned'){const contract=await api('tools.get',{mission_id:m.id});if(context!==JSON.stringify(taskContext()))return;toolsByMission.set(m.id,contract.tools);toolDrafts.set(m.id,m.chat_task.draft);root.open=true;}showList();showMission(m);publishProgress();}
+  if(m){selected=m.id;const index=items.findIndex(x=>x.id===m.id);if(index>=0)items[index]=m;else items.unshift(m);if(m.chat_task&&m.status==='planned'){const contract=await api('tools.get',{mission_id:m.id});if(context!==JSON.stringify(taskContext()))return;toolsByMission.set(m.id,contract.tools);toolDrafts.set(m.id,m.chat_task.draft);
+   // This response already loaded the exact revised Mission. The deferred
+   // opening event must not replace its confirmation with an inventory reload.
+   lastRefresh=Date.now();root.open=true;
+  }showList();showMission(m);publishProgress();}
   say(response.followup.status==='applied'?(review.operation==='scope'?'Revised plan prepared. Review assignments before starting specialists.':'Mission command applied.'):response.followup.status==='dismissed'?'Mission command dismissed.':'Review the exact mission command.');
  }catch(e){if([401,403,419].includes(e.status)){followupReview=null;followupHost.hidden=true;storeFollowup();}if(e.status&&e.status<500)followupRetry=null;say((e.message||'Command response interrupted.')+' No automatic retry will run.');}
  finally{setBusy(false);followupHost.querySelectorAll('button,input').forEach(b=>b.disabled=false);}
@@ -307,7 +311,7 @@ function renderScheduleForm(m){
  const isCloud=m.execution_target==='cloud';if(m.recurrence)return;
  const contract=toolsByMission.get(m.id);if(!(m.status==='planned'||(isCloud&&m.status==='completed'))||!m.chat_task||!contract?.configured||!contract.active||m.private||m.authority_current===false)return;
  if((contract.browser_requirements||[]).length)return;
- const panel=el('section','vp3-schedule-create');panel.setAttribute('aria-label','Schedule reviewed task');panel.appendChild(el('h4','','Schedule this reviewed task'));
+ const panel=el('section','vp3-schedule-create');panel.dataset.scheduleMissionId=m.id;panel.setAttribute('aria-label','Schedule reviewed task');panel.appendChild(el('h4','','Schedule this reviewed task'));
  const frequency=el('select');frequency.dataset.scheduleField='frequency';frequency.setAttribute('aria-label','Schedule frequency');
  for(const [value,label] of [['weekly','Weekly'],['daily','Daily']]){const option=el('option','',label);option.value=value;frequency.appendChild(option);}panel.appendChild(frequency);
  const weekday=el('select');weekday.dataset.scheduleField='weekday';weekday.setAttribute('aria-label','Schedule weekday');
@@ -329,7 +333,10 @@ async function scheduleOperation(action,id,onStatus){
   const panel=detail.querySelector('.vp3-schedule-create'),contract=toolsByMission.get(id);if(!panel||!contract?.active)return;
   const field=k=>panel.querySelector('[data-schedule-field="'+k+'"]').value;const time=field('time').split(':');
   payload={mission_id:id,expected_revision:contract.revision,confirmed:true,timing:{frequency:field('frequency'),weekday:Number(field('weekday')),hour:Number(time[0]),minute:Number(time[1]),timezone:field('timezone').trim()}};
-  if(panel.querySelector('[data-schedule-field="folder_id"]')){payload.folder_id=Number(field('folder_id'));payload.save_reports=true;}
+  if(panel.querySelector('[data-schedule-field="folder_id"]')){
+   if(field('folder_id')===''){report('Choose an available Mission report folder before scheduling.');return;}
+   payload.folder_id=Number(field('folder_id'));payload.save_reports=true;
+  }
   if(!window.confirm('Run this exact reviewed specialist plan on this schedule? Each run may use the configured model and tools within the reviewed budgets. Cloud runs also save private reports to the selected My Knowledge folder. Every proposed edit still requires separate approval.'))return;
  }else{
   const schedule=schedules.find(s=>s.id===id);if(!schedule)return;
@@ -355,8 +362,9 @@ const missionSpecialistKeys=new Set();
 const noticeHost=el('section','vp3-mission-notifications');noticeHost.setAttribute('aria-label','Mission notifications');
 root.querySelector('.vp3-teams-body').insertBefore(noticeHost,list);
 const liveSummary=el('section','vp3-mission-live-summary');liveSummary.setAttribute('aria-label','Live mission progress');liveSummary.setAttribute('aria-live','polite');
-if(chatThread)chatThread.insertBefore(liveSummary,chatThread.querySelector('.chat-listening-continuation'));
-else shell.insertBefore(liveSummary,root);
+// Inventory belongs to the explicitly opened Mission workspace. Polling must
+// never put the account backlog ahead of this Chat's saved/unread messages.
+root.querySelector('.vp3-teams-body').insertBefore(liveSummary,list);
 const dismissedLiveMissions=new Map();
 function missionDisplayKey(){
  const {agent_id,thread_id}=taskContext();
@@ -442,7 +450,7 @@ function renderLiveSummary(){
  liveSummary.replaceChildren();
  const viewKey=missionDisplayKey(),dismissed=missionDisplayDismissals(viewKey);
  const active=items.filter(m=>!dismissed.has(m.id)&&(['running','waiting_review','planned'].includes(m.status)||['awaiting_approval','awaiting_delivery','attention'].includes(m.progress?.state)));
- liveSummary.hidden=!active.length;
+ liveSummary.hidden=!root.open||!active.length;
  for(const m of active.slice(0,4)){
   const card=el('article','vp3-mission-live-card');card.dataset.missionId=m.id;card.dataset.progressState=progressState(m);
   card.appendChild(el('strong','',missionProgress(m)+' · '+missionObjective(m.objective)));
@@ -512,7 +520,9 @@ async function markMissionNotice(id){
  finally{setBusy(false);}
 }
 async function pollProgress(){
- if(progressInflight||busy||document.hidden)return;
+ const noticesOpen=document.body.classList.contains('chat-notification-drawer-open')
+  &&document.querySelector('#chatNotificationDrawer [data-activity-details="missions"][open]');
+ if(progressInflight||busy||document.hidden||!root.open&&!noticesOpen)return;
  progressInflight=true;const generation=viewGeneration,context=JSON.stringify(taskContext()),orbGeneration=missionOrbGeneration;
  const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),26000);
  try{
@@ -558,6 +568,9 @@ runtimeSelect.addEventListener('change',clearMissionOrbJobs);
 window.addEventListener('pagehide',()=>{missionOrbPageActive=false;clearMissionOrbJobs();});
 window.addEventListener('pageshow',()=>{missionOrbPageActive=true;});
 window.addEventListener('online',()=>void pollProgress());
+document.addEventListener('toggle',event=>{
+ if(event.target?.matches?.('#chatNotificationDrawer [data-activity-details="missions"][open]'))void pollProgress();
+},true);
 if(!linkedMission)void pollProgress();
 
 function showList(){
@@ -570,9 +583,13 @@ function showList(){
   row.appendChild(main);row.appendChild(btn(selected===item.id?'Viewing':'View','get',item.id));list.appendChild(row);
  }
 }
-function draftKey(node){return ['ownerValueTask','ownerControlTask','ownerSearchTask','domApprovalTask','browserTask'].map(k=>node.dataset[k]?k+'|'+node.dataset[k]:'').join('');}
+function draftKey(node){
+ if(node.dataset.scheduleField)return 'schedule|'+node.closest('.vp3-schedule-create')?.dataset.scheduleMissionId+'|'+node.dataset.scheduleField;
+ return ['ownerValueTask','ownerControlTask','ownerSearchTask','domApprovalTask','browserTask'].map(k=>node.dataset[k]?k+'|'+node.dataset[k]:'').join('');
+}
+const missionDraftFields='input[data-owner-value-task],select[data-owner-control-task],select[data-owner-search-task],input[data-dom-approval-task],select[data-dom-approval-task],input[data-browser-task],[data-schedule-field]';
 function showMission(m){
- const draftValues=new Map(Array.from(detail.querySelectorAll('input[data-owner-value-task],select[data-owner-control-task],select[data-owner-search-task],input[data-dom-approval-task],select[data-dom-approval-task],input[data-browser-task]')).map(node=>[draftKey(node),node.value]));
+ const draftValues=new Map(Array.from(detail.querySelectorAll(missionDraftFields)).map(node=>[draftKey(node),node.value]));
  const openBrowsers=new Set(Array.from(detail.querySelectorAll('.vp3-worker-browser[open]'))
    .map(pane=>pane.dataset.browserWorker));
  selected=String(m.id||'');detail.hidden=false;detail.replaceChildren();
@@ -806,7 +823,7 @@ function showMission(m){
  if(events.length){detail.appendChild(el('h4','','Recent activity'));const history=el('ol','vp3-teams-events');
   events.forEach(e=>history.appendChild(el('li','',fmt(e.created_at)+' · '+(e.kind||'event'))));
   detail.appendChild(history);}
- detail.querySelectorAll('input[data-owner-value-task],select[data-owner-control-task],select[data-owner-search-task],input[data-dom-approval-task],select[data-dom-approval-task],input[data-browser-task]').forEach(node=>{const value=draftValues.get(draftKey(node));if(value!==undefined)node.value=value;});
+ detail.querySelectorAll(missionDraftFields).forEach(node=>{const value=draftValues.get(draftKey(node));if(value!==undefined)node.value=value;});
  showList();
 }
 function renderBrain(body){
@@ -1243,7 +1260,9 @@ async function operation(action,id,taskId,decision){
  }catch(e){say(e.message||'Mission action failed.');}finally{setBusy(false);}
 }
 root.addEventListener('toggle',()=>{
- if(root.open&&!busy&&Date.now()-lastRefresh>5000){setBusy(true);load().catch(e=>say(e.message||'HomeServer is unavailable.')).finally(()=>setBusy(false));}
+ renderLiveSummary();
+ if(root.open&&!busy&&Date.now()-lastRefresh>5000){setBusy(true);load().catch(e=>say(e.message||'HomeServer is unavailable.')).finally(()=>{setBusy(false);void pollProgress();});}
+ else if(root.open)void pollProgress();
 });
 root.addEventListener('click',ev=>{
  const target=ev.target.closest('button[data-action]');if(!target||!root.contains(target))return;

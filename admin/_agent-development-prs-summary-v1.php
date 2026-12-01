@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-$prSummaryConfig=['owner_key'=>(string)current_user()['id'],'csrf'=>csrf_token(),'endpoint'=>url('/api/agent-development-github-v1.php')];
+$prSummaryConfig=['owner_key'=>(string)current_user()['id'],'csrf'=>csrf_token(),'endpoint'=>url('/api/agent-development-github-v1.php'),'tracker_url'=>url('/admin/agent-development.php?view=prs')];
 ?>
 <link rel="stylesheet" href="<?= e(url('/admin/agent-development-prs-v1.css?v='.substr(hash_file('sha256',__DIR__.'/agent-development-prs-v1.css'),0,12))) ?>">
 <section class="admin-card pr-dashboard-summary" aria-labelledby="pr-dashboard-heading" data-pr-dashboard-summary>

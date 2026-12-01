@@ -408,12 +408,12 @@ function vp3_agent_activity_planning_cards_v1(PDO $pdo, array $scope, DateTimeIm
     return $sections;
 }
 
-function vp3_agent_activity_missions_v1(PDO $pdo, array $scope, DateTimeImmutable $now): array
+function vp3_agent_activity_missions_v1(PDO $pdo, array $scope, DateTimeImmutable $now, int $limit = 3): array
 {
     [$coverage, $rows] = vp3_catch_up_missions_v1($pdo, $scope['user'], $scope['principal'], $now, true);
     if (!in_array($coverage, ['ready','limited'], true)) throw new RuntimeException('Mission storage is unavailable.', $coverage === 'forbidden' ? 403 : 503);
     $items = [];
-    foreach (array_slice($rows, 0, 3) as $row) {
+    foreach (array_slice($rows, 0, $limit) as $row) {
         $id = substr($row['id'], strlen('mission:'));
         $items[] = vp3_agent_activity_card_v1($row['id'], 'mission', $row['title'], $row['reason'], [
             ['kind'=>'mission', 'label'=>'Open Mission', 'mission_id'=>$id, 'href'=>$row['url']],
@@ -845,6 +845,8 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
     ];
     if($annotationOnly){require_once __DIR__.'/agent-annotation-workspace-v1.php';$readers=['annotations'=>['Saved annotations',static fn()=>$scope['conversation_id']<1?['items'=>[],'coverage'=>'ready','next_cursor'=>null]:vp3_annotation_page_v1($pdo,$scope,is_string($cursor)?$cursor:null)]];}
     if ($gmailOnly) $readers = ['gmail_inbox'=>$readers['gmail_inbox']];
+    if ($view === 'research') $readers = ['missions'=>['Open research Missions',
+        static fn() => vp3_agent_activity_missions_v1($pdo, $scope, $now, 20)]];
     if ($mediaOnly || $curiosityOnly || $transcriptsOnly || $profileOnly || in_array($view, ['location','operator'], true)) $readers = [];
     if ($codingOnly) $readers = array_intersect_key($readers, array_flip(['canvases','canvas_suggestions']));
     if ($marketingOnly) $readers = ['marketing'=>['Campaign recommendations', static fn() => vp3_agent_activity_marketing_v1($pdo,$scope,$now)]];
@@ -896,7 +898,7 @@ function vp3_agent_activity_hub_v1(PDO $pdo, array $user, int $agentId, int $con
             $coverage[$id] = $error->getCode() === 403 ? 'forbidden' : 'unavailable';
         }
         if($id==='recording'&&!$items){unset($coverage[$id]);continue;}
-        $limit = $id === 'canvas_suggestions' ? 7 : (in_array($view,['planning','marketing','annotation'],true) ? 8 : 3);
+        $limit = $view === 'research' ? 20 : ($id === 'canvas_suggestions' ? 7 : (in_array($view,['planning','marketing','annotation'],true) ? 8 : 3));
         $sections[] = ['id'=>$id, 'label'=>$label, 'items'=>$paged ? $items : array_slice($items, 0, $limit)];
     }
     if($annotationOnly){
@@ -1104,7 +1106,7 @@ function vp3_agent_activity_hub_request_v1(PDO $pdo, array $user, string $method
     if ((int)($user['id'] ?? 0) < 1 || $binding === '' || !hash_equals(vp3_catch_up_page_binding_v1($user), $binding)) {
         throw new RuntimeException('Your Agent session changed.', 403);
     }
-    if (!in_array($view, ['', 'gmail', 'tasks', 'planning', 'media', 'curiosity', 'transcripts', 'coding', 'marketing', 'profile', 'location', 'operator', 'annotation'], true)) throw new RuntimeException('Choose a valid activity view.', 422);
+    if (!in_array($view, ['', 'gmail', 'tasks', 'planning', 'media', 'curiosity', 'transcripts', 'coding', 'marketing', 'profile', 'location', 'operator', 'annotation', 'research'], true)) throw new RuntimeException('Choose a valid activity view.', 422);
     if ($view!=='annotation'&&(!in_array($collection, ['', 'reviews', 'all', 'tasks', 'lists', 'reminders', 'list_items'], true)
         || ($view !== 'tasks' && $collection !== '')
         || ($cursor !== '' && (in_array($collection, ['', 'reviews', 'all'], true) || !vp3_agent_activity_inventory_id_v1($cursor)))

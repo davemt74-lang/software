@@ -14,7 +14,7 @@ try{
     if(($input['owner_key']??null)!==(string)$actor['id'])throw new Vp3DevelopmentGitHubErrorV1('The administrator account changed. Reload this view.',403);
     if(!is_string($input['csrf_token']??null)||!hash_equals(csrf_token(),$input['csrf_token']))throw new Vp3DevelopmentGitHubErrorV1('Your session changed. Reload this view.',419);
     $action=$input['action']??'';$fields=['action','owner_key','csrf_token'];
-    $extra=match($action){'state'=>[],'save'=>['revision','repository','token','watched'],'disconnect'=>['revision'],
+    $extra=match($action){'state'=>[],'save'=>['revision','repository','watched'],'disconnect'=>['revision'],
         'discover'=>['revision','page','mine'],'refresh'=>['revision','number'],'draft'=>['revision','number','head'],default=>null};
     if($extra===null||array_diff(array_keys($input),array_merge($fields,$extra)))throw new Vp3DevelopmentGitHubErrorV1('Choose a supported tracker action.',422);
     if($action!=='state'&&(!is_string($input['revision']??null)||!preg_match('/\A(?:[a-f0-9]{32})?\z/D',$input['revision'])))throw new Vp3DevelopmentGitHubErrorV1('Reload the current GitHub connection.',409);

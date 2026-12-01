@@ -76,7 +76,10 @@ try{
  await submit('Only missing email');assert.match(await page.locator('.vp3-mission-followup').textContent(),/fresh assignment review|fresh|linked plan needs/s);
  await page.setViewportSize({width:390,height:800});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
  assert.equal(await page.locator('.vp3-mission-followup img').count(),0);
+ const listReads=calls.filter(c=>c.action==='list').length;
  await page.locator('[data-followup-action=apply]').click();await page.waitForFunction(()=>document.querySelector('.vp3-teams-status').textContent.includes('Revised plan prepared'));
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(calls.filter(c=>c.action==='list').length,listReads,'Opening the exact revised Mission must preserve its confirmation without reloading the account inventory');
  assert.equal(calls.filter(c=>['tools.configure','tools.start','actions.review'].includes(c.action)).length,0);
  assert.match(await page.locator('.vp3-teams-detail').textContent(),/Continues a prior mission/);
  // Context changes fence an in-flight response and hide old review content.

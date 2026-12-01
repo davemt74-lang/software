@@ -1,0 +1,51 @@
+Member-page Agent engagement and Research Mission inventory
+
+This release includes the current main build and the pending Chat feed paging /
+Orb loading-progress changes. Use the complete Cloud archive. Run the existing
+Database Upgrade for the combined build, then refresh cached member pages.
+This change adds no tables, columns, telephony/email actions or new action grants.
+
+Mission inventory
+- Chat startup no longer fetches the global progress feed or injects its open
+  Mission cards into the saved-message thread.
+- Top of Mind > Research > Review open Missions reads the native exact-Agent
+  inventory (up to 20 currently eligible Missions, with limited coverage explicit).
+- Open Mission preserves the existing review, approvals, workers and sources.
+- The explicit Mission workspace retains its live status, notifications and
+  controls. The ordinary Brain view no longer auto-mounts every worker.
+- Canonical opportunity, decision and spaced reminder rules still own Chat
+  delivery. A page visit never posts an inventory or approves an assignment.
+
+Other member pages
+- An authenticated, visible/focused owner page uses the selected default
+  Agent's existing opted-in Initiative destination. It creates no Chat and
+  enables no setting automatically.
+- Native, ordered activity observations identify an agent_page surface; they
+  do not pretend that Chat loaded, acknowledge messages or export page content.
+- The same canonical scheduler/worker/receipt/delivery path can prepare work
+  and post selective verified findings to its existing Chat.
+- A small card links to the exact new verified post. It coalesces simultaneous
+  results, spaces cards by at least 60 seconds and never replays old unread posts
+  at page entry. Native voice claims prevent duplicate spoken delivery.
+- Routine Gmail digests remain silent Chat posts. Explicit text-only check-ins
+  are silent. Voice settings and the native live-post gate still apply.
+- Typing, input focus, open Agent Chat, active calls, recording, hidden tabs,
+  participant mode and changed account/Agent/session defer or stop engagement.
+- The existing voice queue is used with autoReply:false. A proactive page
+  announcement never activates a microphone, places a call or opens hidden Chat.
+- Public Profile, Admin Agent, embedded/participant and signed-out pages keep
+  their existing separate paths; this personal-Agent runtime is not injected.
+
+Scope of verification
+Native MySQL HTTP tests exercise the actual production bootstrap, ownership,
+CSRF/session/revision/typed observations and presence release, alongside saved
+Chat paging and Phone mixed-collation regressions. Canonical domain tests cover
+real preparation receipts, member-page delivery, stale/busy/foreign presence,
+silent Gmail, expiry, native voice claim/deduplication and completion. Desktop
+and mobile browser tests cover visible delivery, editing/call holds, speech
+without capture, no hidden iframe, spacing/replay and revoked sessions.
+
+An open member page now provides a foreground worker path. Work while every
+browser is closed still depends on the existing server worker and provider
+route being configured and healthy; this release does not manufacture a
+worker heartbeat or assert live-site health from local test results.

@@ -10,7 +10,7 @@
     {title:'Continue',ids:['recording','history','youtube','songs']},
     {title:'Agent work',ids:['missions','canvases','suggestions','gmail_outcomes']}
   ];
-  const workspaceSources = {annotation:['annotations'],planning:['calendar','appointments'],coding:['canvas_suggestions','canvases'],mission:['missions'],ob1:['suggestions'],brainstorm:['suggestions'],marketing:['marketing']};
+  const workspaceSources = {annotation:['annotations'],research:['missions'],planning:['calendar','appointments'],coding:['canvas_suggestions','canvases'],mission:['missions'],ob1:['suggestions'],brainstorm:['suggestions'],marketing:['marketing']};
   const canvasSuggestionStates = {considered:'Idea',queued:'Proposal queued',working:'Preparing a proposal',pending:'Ready to post in Chat',
     proposal_ready:'Awaiting your review',discussed:'Discussed in Chat',draft_queued:'Private draft requested',
     draft_ready:'Private draft ready',draft_failed:'Draft generation failed'};
@@ -3733,7 +3733,7 @@
     controller = request;
     const timeout = setTimeout(() => request.abort(),10000);
     const selected = family(selectedSpecialist);
-    const view = specialistMode && (['annotation','gmail','tasks','media','curiosity','transcripts','coding','marketing','profile','location','operator'].includes(selected) || selected === 'planning' && workspace) ? selected : '';
+    const view = specialistMode && (['annotation','research','gmail','tasks','media','curiosity','transcripts','coding','marketing','profile','location','operator'].includes(selected) || selected === 'planning' && workspace) ? selected : '';
     const list = officeWorkspace() ? officeList : null;
     const fullInventory = officeWorkspace() && !list;
     try {

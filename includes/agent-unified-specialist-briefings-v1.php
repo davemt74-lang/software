@@ -13,7 +13,7 @@ function vp3_unified_specialist_briefings_v1(array $snapshot): array
     foreach($items as $source){
         if(!is_array($source))continue;
         $id=$source['specialist']??null;
-        if(!in_array($id,['profile','media','marketing'],true)
+        if(!in_array($id,['profile','media','marketing','github'],true)
             ||!in_array($coverage[$id]??null,['ready','limited'],true))continue;
         $ref=$source['ref']??null;$revision=$source['revision']??null;
         if(!is_string($ref)||strlen($ref)>196||preg_match('/\A'.preg_quote($id,'/').':[A-Za-z0-9:@_-]{1,180}\z/D',$ref)!==1
@@ -55,7 +55,7 @@ function vp3_unified_specialist_briefings_v1(array $snapshot): array
         if(!isset($selected[$id])||$score<$selected[$id]['score'])$selected[$id]=['score'=>$score,'report'=>$candidate];
     }
     $out=[];
-    foreach(['profile','media','marketing'] as $id){
+    foreach(['profile','media','marketing','github'] as $id){
         if(isset($selected[$id]))$out[]=$selected[$id]['report'];
     }
     return $out;
