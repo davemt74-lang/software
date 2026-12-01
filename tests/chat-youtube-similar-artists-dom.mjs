@@ -46,7 +46,7 @@ const makeFixture = payload => {
       destroy(){} pauseVideo(){this.change(2);} playVideo(){this.change(1);}
     }}};
   const context=vm.createContext({window,document,location:new URL(document.baseURI),URL,URLSearchParams,
-    Event,AbortSignal,performance,setTimeout,clearTimeout,
+    Event,AbortSignal,performance,setTimeout,clearTimeout,setInterval:window.setInterval,clearInterval:window.clearInterval,
     fetch:async(url,options)=>{requests.push(Object.fromEntries(options.body));return {ok:true,json:async()=>({ok:true,recorded:true})};}});
   vm.runInContext(source,context);
   window.VP3_CHAT_YOUTUBE_V1.attach(message,payload);
