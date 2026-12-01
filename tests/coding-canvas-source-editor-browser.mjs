@@ -175,6 +175,8 @@ try{
   await open(4);assert.equal(await editor().inputValue(),editBeforeRace,'Returning to the exact original scope restores unsaved work');
   await source.getByRole('button',{name:'Discard source edits',exact:true}).click();await open(remote);
   holdJob=true;await prompt.fill('Update this app while I prepare another source change.');
+  assert.equal(await panel.locator('.vp3-coding-canvas-editor-controls').getAttribute('open'),null,'Existing-app recovery controls start collapsed');
+  await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
   await panel.getByRole('button',{name:'Repair',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#chatCodingCanvasV1>.vp3-coding-canvas-status').textContent.includes('Working on the canvas'));
   await code((await editor().inputValue())+'<p>My next unsaved change</p>');
