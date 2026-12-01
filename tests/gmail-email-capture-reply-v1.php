@@ -13,6 +13,7 @@ require_once dirname(__DIR__).'/includes/agent-annotation-workspace-v1.php';
 require_once dirname(__DIR__).'/includes/agent-email-followthrough-draft-v1.php';
 require_once dirname(__DIR__).'/includes/agent-brain-v122.php';
 require_once dirname(__DIR__).'/includes/agent-memory-scope-v410.php';
+require_once dirname(__DIR__).'/includes/agent-initiative-scope-v1.php';
 require_once dirname(__DIR__).'/includes/notifications.php';
 
 function gcr_check(bool $ok,string $label): void
