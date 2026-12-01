@@ -22,10 +22,10 @@ function vp3_github_public_origin_v2(?string $value=null):string
 {
     $value??=(string)setting('connections_github_public_origin_v2','');
     $base=rtrim(trim($value!==''?$value:(string)site_config('base_url','')),'/');$parts=parse_url($base);
-    if(strlen($base)>500||!filter_var($base,FILTER_VALIDATE_URL)||!$parts||($parts['scheme']??'')!=='https'||empty($parts['host'])
+    if(strlen($base)>500||!filter_var($base,FILTER_VALIDATE_URL)||!$parts||strtolower($parts['scheme']??'')!=='https'||empty($parts['host'])
         ||isset($parts['user'])||isset($parts['pass'])||isset($parts['query'])||isset($parts['fragment'])||!empty($parts['path'])||preg_match('/[\\\\\s]/',$base))
         throw new Vp3DevelopmentGitHubErrorV1('Set the public HTTPS site address in Admin → Connections → GitHub App before connecting GitHub.',503);
-    return $base;
+    return 'https://'.strtolower($parts['host']).(isset($parts['port'])&&$parts['port']!==443?':'.$parts['port']:'');
 }
 function vp3_github_callback_v1(string $path='/connection-github-callback.php'):string
 {

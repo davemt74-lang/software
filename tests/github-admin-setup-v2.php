@@ -6,6 +6,8 @@ $pdo=pr_fixture_connect();pr_fixture_seed($pdo);$actor=['id'=>1];$checks=0;
 function setup_check(bool $value,string $message):void{global $checks;if(!$value)throw new RuntimeException($message);$checks++;}
 function setup_reject(callable $run,int $status,string $message):void{try{$run();}catch(Vp3DevelopmentGitHubErrorV1 $e){setup_check($e->getCode()===$status,$message);return;}throw new RuntimeException($message.' was accepted.');}
 $empty=hash('sha256','');$GLOBALS['pr_fixture_base_url']='';
+setup_check(vp3_github_public_origin_v2('HTTPS://VP3.EXAMPLE.TEST:443/')==='https://vp3.example.test','Default HTTPS port and host casing normalize to the browser origin');
+setup_check(vp3_github_public_origin_v2('https://vp3.example.test:8443')==='https://vp3.example.test:8443','Explicit non-default HTTPS port is preserved');
 setup_reject(fn()=>vp3_github_callback_v1(),503,'Missing origin has an actionable setup error');
 foreach(['http://example.test','https://user:pass@example.test','https://example.test/path','https://example.test?x=y','https://example.test/#hash','https://example.test\\evil','https://example.test/\ninvalid'] as $bad)
     setup_reject(fn()=>vp3_github_public_origin_save_v2($pdo,$actor,$bad,$empty),422,'Invalid origin refused');
