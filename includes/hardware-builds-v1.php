@@ -64,8 +64,8 @@ function vp3_hardware_builds_install_v1(PDO $pdo): void
 function vp3_hardware_builds_ready_v1(PDO $pdo): bool
 {
     try {
-        $pdo->query('SELECT id,owner_user_id,title,data_json,data_sha256,revision,archived,reported_sdk_version,created_at,updated_at FROM vp3_hardware_builds_v1 WHERE 1=0');
-        $pdo->query('SELECT id,build_id,owner_user_id,build_revision,event_json,event_sha256,created_at FROM vp3_hardware_sdk_events_v1 WHERE 1=0');
+        if ($pdo->query('SELECT id,owner_user_id,title,data_json,data_sha256,revision,archived,reported_sdk_version,created_at,updated_at FROM vp3_hardware_builds_v1 WHERE 1=0')===false) return false;
+        if ($pdo->query('SELECT id,build_id,owner_user_id,build_revision,event_json,event_sha256,created_at FROM vp3_hardware_sdk_events_v1 WHERE 1=0')===false) return false;
         return true;
     } catch (PDOException) { return false; }
 }

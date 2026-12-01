@@ -17,6 +17,9 @@ function draft():array{return ['name'=>'VP3 private audio build','configuration'
 $pdo->exec('CREATE TABLE users(id INT UNSIGNED PRIMARY KEY,is_active SMALLINT NOT NULL)');$pdo->exec('INSERT INTO users VALUES(1,1),(2,1)');
 $a=['id'=>1,'is_active'=>1];$b=['id'=>2,'is_active'=>1];$id=uuid(1);
 check(!vp3_hardware_builds_ready_v1($pdo),'Uninstalled schema is reported unavailable');
+$pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_SILENT);
+check(!vp3_hardware_builds_ready_v1($pdo),'Missing storage stays unavailable with silent PDO errors');
+$pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
 denied(503,fn()=>vp3_hardware_request_v1($pdo,$a,['action'=>'list']),'Normal reads never install schema');
 vp3_hardware_builds_install_v1($pdo);vp3_hardware_builds_install_v1($pdo);
 check(vp3_hardware_builds_ready_v1($pdo),'Schema installation is repeatable');
