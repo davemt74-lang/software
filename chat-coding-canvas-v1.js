@@ -81,6 +81,8 @@
   const catalogLink=node('a','← My canvases','vp3-canvas-catalog-link');
   catalogLink.href=sourceBasePath+'/canvases.php?agent='+encodeURIComponent(agent||'system');
   const titleGroup=node('div','','vp3-canvas-title-group');titleGroup.append(catalogLink,heading);
+  const revisionBadges=node('div','','vp3-canvas-revision-badges');revisionBadges.setAttribute('aria-label','Canvas revision status');
+  titleGroup.append(revisionBadges);
   header.append(titleGroup,headerActions);
   // Canvas instructions use the one existing main-chat input.
   const prompt = input;
@@ -103,7 +105,9 @@
   progress.setAttribute('aria-label','Build progress');
   const stages = node('ol','','vp3-coding-canvas-stages');
   stages.setAttribute('aria-label','Canvas build stages');
-  const stageItems = ['Build','Test','Use'].map(label => node('li',label));
+  const stageItems = ['Build','Test','Use'].map(label => {
+    const item=node('li');item.append(node('strong',label),node('span','Pending'));return item;
+  });
   stages.append(...stageItems);
   const recoveryDetail = node('p','','vp3-coding-canvas-description');
   const attemptDetail = node('p','','vp3-coding-canvas-description');
@@ -121,7 +125,7 @@
   const retryBuild = button('Retry saved request',() => void retrySavedRequest());
   const editRequest = button('Edit saved request',() => void editSavedRequest());
   recoveryActions.append(checkStatus,viewBuild,retryBuild,editRequest);
-  progress.append(node('p','Latest build in this Chat','vp3-coding-canvas-description'),stages,attemptDetail,usageLink,recoveryDetail,recoveryActions);
+  progress.append(node('p','Latest build in this Chat','vp3-coding-canvas-description'),attemptDetail,usageLink,recoveryDetail,recoveryActions);
   const appFeedback = node('div','','vp3-coding-canvas-app-feedback');
   const appNotice = node('p');
   appNotice.setAttribute('role','status');
@@ -196,7 +200,7 @@
   sourceLanguage.size=3;
   sourceLanguage.setAttribute('aria-label','Source language');
   for (const [value,label] of [['html','index.html · HTML'],['css','styles.css · CSS'],['js','app.js · JavaScript']]) sourceLanguage.append(option(label,value));
-  const sourceDescription = node('p','','vp3-coding-canvas-description');
+  const sourceDescription = node('p','','vp3-coding-canvas-description vp3-canvas-source-caption');
   const code = node('pre');
   source.append(sourceLanguage,sourceDescription,code);
   const sourceEditor = window.VP3CanvasSourceEditorV1?.mount({root:source,code,language:sourceLanguage,
@@ -206,7 +210,20 @@
       if (!editing() || !matches() || locked || (activeJob(job)&&job.canvas_id===current?.canvas.id)) return;
       setEditorTab('preview');startPreview(false,artifact);updateControls();
     },onAsk:selectSourceContext,onOpenRevision:revision=>{if(matches()&&current?.revision)void openSaved(current.canvas.id,revision);}});
+  const sourceActionLabels={'Save source draft':'Save draft','Preview edits':'Preview edits','Use selection in Agent request':'Ask Agent','Discard source edits':'Discard'};
+  for(const action of source.querySelectorAll('.vp3-coding-source-controls > button')){
+    const label=action.textContent;if(!sourceActionLabels[label])continue;
+    action.setAttribute('aria-label',label);action.title=label;action.textContent=sourceActionLabels[label];
+  }
   sourceLanguage.addEventListener('change',() => { if (matches()) renderSource(); });
+  const fileTabs=node('nav','','vp3-canvas-file-tabs');fileTabs.setAttribute('aria-label','Source files');
+  const fileButtons=['html','css','js'].map((language,index)=>{
+    const tab=button(['index.html','styles.css','app.js'][index],()=>{
+      sourceLanguage.value=language;sourceLanguage.dispatchEvent(new Event('change',{bubbles:true}));
+      if(editorTab!=='split')setEditorTab('source');
+    });tab.dataset.language=language;fileTabs.append(tab);return tab;
+  });
+  source.prepend(fileTabs);
   const changes = node('section','','vp3-coding-canvas-changes');
   const compareVersion = node('select');
   compareVersion.setAttribute('aria-label','Compare with version');
@@ -484,13 +501,13 @@
   deletion.hidden = true;
   const appSettings = node('div','','vp3-coding-canvas-app-settings');
   appSettings.append(imageGalleryHost,libraryImagePanel,permissions,publishing);
-  const stage=node('div','','vp3-canvas-editor-stage');stage.append(frameHost,source);
+  const stage=node('div','','vp3-canvas-editor-stage');stage.append(source,frameHost);
   workspace.append(workspaceTitle,versionStatus,previewDescription,viewTabs,stage,changes);
   const appTools=node('details','','vp3-canvas-app-tools');
   const maintenance=node('div','','vp3-coding-canvas-controls');maintenance.append(hideApp,remove);
   appTools.append(node('summary','App settings & publishing'),githubPanel,appSettings,maintenance,deletion);
   for(const control of [test,testAndRepair,apply,viewWorking,openInApp,hideApp,remove])control.dataset.canvasEditorControl='';
-  actions.classList.add('vp3-canvas-primary-actions');
+  actions.classList.add('vp3-canvas-primary-actions');headerActions.prepend(actions);
   workspace.hidden = true;
   const editorControls = node('details','','vp3-coding-canvas-editor-controls');
   editorControls.open = false;
@@ -500,7 +517,9 @@
   const sourceContextLabel = node('p','','vp3-coding-canvas-description');
   const sourceMakeChange = button('Make requested change',()=>void run('repair',prompt.value));
   sourceContext.append(sourceContextLabel,sourceMakeChange,button('Clear code selection',()=>{clearSourceContext();updateControls();}));
-  editorControlBody.append(sourceContext,commandLibrary,controls,progress,previewCheck);
+  const secondaryActions=node('div','','vp3-coding-canvas-controls');secondaryActions.append(testAndRepair);
+  sendPhone.textContent='Send to phone';sendPhone.setAttribute('aria-label','Send Canvas to Connected Phone');
+  editorControlBody.append(sourceContext,secondaryActions,commandLibrary,controls,progress,previewCheck);
   prompt.addEventListener('input',()=>updateControls());
   editorControls.append(requestSummary,editorControlBody);
   const editorEmpty = node('section','','vp3-coding-canvas-empty');
@@ -526,8 +545,9 @@
       renderCanvas(data);report('Received code saved as version '+data.revision.id+'. Test the preview before using it.');
     },onError:message=>report(message)});
   const editorContent=node('div','','vp3-coding-canvas-editor-content');
+  const editorOptions=node('div','','vp3-canvas-editor-options');editorOptions.append(editorControls,appTools);
   editorControlBody.append(liveSourceHost);
-  editorContent.append(editorEmpty,workspace,editorControls,appTools);
+  editorContent.append(editorEmpty,workspace,editorOptions);
   editorLayout.append(fileRail,editorContent);
   const composerControls=node('div','','vp3-canvas-composer-controls');
   const composerLabel=node('label','Send to');
@@ -538,16 +558,26 @@
   const chatPopup=button('Open Agent Chat',()=>window.VP3AgentOrb?.open?.());
   chatPopup.textContent='Chat';chatPopup.setAttribute('aria-label','Open Agent Chat');
   composerControls.append(composerLabel,composerHint,chatPopup);
-  panel.append(header,actions,editorAppIcons,appFeedback,composerControls,notice,phoneNotice,editorLayout);
+  const lifecycle=node('section','','vp3-canvas-lifecycle');lifecycle.setAttribute('aria-label','Canvas build and review status');lifecycle.append(stages);
+  const editorToolbar=node('div','','vp3-canvas-editor-toolbar');editorToolbar.append(viewTabs,composerControls);
+  panel.append(header,lifecycle,editorAppIcons,appFeedback,notice,phoneNotice,editorToolbar,editorLayout);
   thread.before(panel);
   function reserveExistingFooter(){
     const footer=shell.getBoundingClientRect(),bounds=workspaceParent.getBoundingClientRect();
-    panel.style.setProperty('--vp3-canvas-footer-height',Math.max(0,Math.ceil(bounds.bottom-footer.top))+'px');
+    const floating=['absolute','fixed'].includes(getComputedStyle(shell).position);
+    const overlap=floating&&footer.height>0?Math.max(0,Math.ceil(bounds.bottom-footer.top)):0;
+    panel.style.setProperty('--vp3-canvas-footer-height',overlap+'px');
+    const rail=document.getElementById('sfOnlineRailV109'),railBounds=rail?.getBoundingClientRect();
+    const railOverlap=railBounds&&railBounds.width>0&&railBounds.height>0&&railBounds.left>bounds.left&&railBounds.left<bounds.right&&railBounds.right>=bounds.right-1&&railBounds.top<bounds.bottom&&railBounds.bottom>bounds.top?Math.max(0,bounds.right-railBounds.left):0;
+    panel.style.setProperty('--vp3-canvas-rail-width',Math.ceil(railOverlap)+'px');
   }
   const workspaceObserver='ResizeObserver'in window?new ResizeObserver(reserveExistingFooter):null;
   workspaceObserver?.observe(shell);workspaceObserver?.observe(workspaceParent);
+  let railObserver=null;
+  const trackRail=()=>{const rail=document.getElementById('sfOnlineRailV109');if(rail&&workspaceObserver){workspaceObserver.observe(rail);reserveExistingFooter();}};
+  if(!document.getElementById('sfOnlineRailV109')&&'MutationObserver'in window){railObserver=new MutationObserver(()=>{if(document.getElementById('sfOnlineRailV109')){trackRail();railObserver.disconnect();}});railObserver.observe(document.body,{childList:true});}else trackRail();
   window.addEventListener('resize',reserveExistingFooter);
-  window.addEventListener('pagehide',()=>{workspaceObserver?.disconnect();window.removeEventListener('resize',reserveExistingFooter);},{once:true});
+  window.addEventListener('pagehide',()=>{workspaceObserver?.disconnect();railObserver?.disconnect();window.removeEventListener('resize',reserveExistingFooter);},{once:true});
 
   const dock = node('div','','vp3-coding-canvas-dock');
   const shortcuts = node('div','','vp3-coding-canvas-shortcuts');
@@ -1392,6 +1422,8 @@
       tab.tabIndex = selected ? 0 : -1;
     }
     workspace.dataset.editorView=editorTab;
+    editorToolbar.dataset.mode=inEditor?'editor':'app';
+    for(const tab of fileButtons)tab.setAttribute('aria-pressed',String(tab.dataset.language===sourceLanguage.value));
     frameHost.hidden = inEditor && !['preview','split'].includes(editorTab);
     source.hidden = !inEditor || !['source','split'].includes(editorTab);
     for(const name of ['preview','source'])viewPanels[name].setAttribute('aria-labelledby','canvas-view-'+(editorTab==='split'?'split':name)+'-v1');
@@ -1400,12 +1432,13 @@
     else if (read && current?.revision && editing() && matches()) void loadComparison();
   }
   function renderSource() {
+    for(const tab of fileButtons)tab.setAttribute('aria-pressed',String(tab.dataset.language===sourceLanguage.value));
     const language = ['html','css','js'].includes(sourceLanguage.value) ? sourceLanguage.value : 'html';
     const text = current?.revision?.artifact?.[language];
     if (sourceEditor) sourceEditor.show();
     else code.textContent = typeof text === 'string' ? text : '';
     sourceDescription.textContent = current?.revision ?
-      'Saved '+({html:'HTML',css:'CSS',js:'JavaScript'}[language])+' source · Version '+current.revision.id+'. Request changes in the chat footer.' : '';
+      ({html:'HTML',css:'CSS',js:'JavaScript'}[language])+' · Version '+current.revision.id : '';
   }
   function sourceEdited() {
     if(sourceEditor?.dirty())workflowEditor?.cancel();
@@ -1606,10 +1639,14 @@
     const phase = activeJob(job) || ['failed','stopped'].includes(job?.state) || lastIntent?.pending ? 0 : !current?.revision ? (job?.state === 'ready' ? 1 : 0) :
       current.revision.id === current.canvas.active_revision ? 3 : tested() ? 2 : 1;
     for (const [index,item] of stageItems.entries()) {
-      item.dataset.state = index < phase ? 'complete' : index === phase ? 'current' : 'waiting';
+      item.dataset.state = index===1&&previewFailed()||index===0&&job?.state==='failed'?'failed':index < phase ? 'complete' : index === phase ? 'current' : 'waiting';
       if (index === phase) item.setAttribute('aria-current','step');
       else item.removeAttribute('aria-current');
     }
+    const stageCopy=[activeJob(job)||['failed','stopped'].includes(job?.state)?jobLabels[job.state]:current?.revision?'Saved'+(current.revision.status==='draft'?' draft':' version'):jobLabels[job?.state]||'Ready',
+      previewFailed()?'Failed':current?.revision?(tested()?'Passed':'Not tested'):'Pending',
+      current?.revision?.id===current?.canvas?.active_revision&&current?.revision?'Active':'Not active'];
+    stageItems.forEach((item,index)=>{item.querySelector('span').textContent=stageCopy[index];});
     checkStatus.hidden = !job && !lastIntent?.pending;
     checkStatus.disabled = locked || checkingBuild;
     viewBuild.hidden = job?.state !== 'ready';
@@ -2024,7 +2061,7 @@
     const comparisonTarget = sameCanvas ? Number(compareVersion.value) : null;
     closeComparison();
     if (!sameCanvas) {
-      editorTab = 'preview'; sourceLanguage.value = 'html';
+      editorTab = data?.revision&&editing()&&window.innerWidth>1100?'split':'preview'; sourceLanguage.value = 'html';
       editorControls.open = !data?.revision || Boolean(job);
     }
     closePhoneDelivery();phoneNotice.textContent='';
@@ -2051,6 +2088,12 @@
     githubReset();
     if(data?.revision&&editing()&&composerMode==='build'&&!prompt.value.trim())setComposerMode('repair');
     heading.textContent=data?.canvas?.title||(panel.dataset.mode==='app'?'Canvas app':'Canvas editor');
+    revisionBadges.replaceChildren();
+    if(data?.revision){
+      const reviewed=node('span',(data.revision.status==='draft'?'Draft':'Version')+' v'+data.revision.id,'vp3-canvas-badge');reviewed.dataset.status=data.revision.status;
+      revisionBadges.append(reviewed);
+      if(data.canvas.active_revision)revisionBadges.append(node('span','v'+data.canvas.active_revision+' Active','vp3-canvas-badge active'));
+    }
     imagePermissions?.bind(imagePermissionContext());
     imageGallery?.bind(imageGalleryContext());
     clearSourceContext();
@@ -2233,6 +2276,7 @@
     const wasShown = shown();
     const wasEditing = editing();
     if (!enterPanel('editor')) return;
+    if(!wasEditing&&current?.revision&&window.innerWidth>1100)setEditorTab('split');
     editorControls.open=Boolean(job||lastIntent?.pending||!current?.revision);
     if(!prompt.value.trim()&&composerMode==='chat')setComposerMode(current?.revision?'repair':'build');
     const version = epoch;
