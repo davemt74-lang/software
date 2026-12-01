@@ -39,6 +39,21 @@ function vp3_agent_phone_shell_context_v1(PDO $pdo,array $user,int $aid,bool $cr
     return $create?vp3_phone_transaction_v1($pdo,$resolve):$resolve();
 }
 
+/** Rehydrate a paired message from its current native source, never the generic
+ * notification body. Revoked devices do not expose old message previews. */
+function vp3_agent_phone_shell_message_v1(PDO $pdo,int $uid,int $aid,int $cid,int $mid): ?array
+{
+    $rows=vp3_paired_phone_owner_rows_v1($pdo,$uid,$aid,$cid,'t.user_message_id=?',[$mid],1);
+    $row=$rows[0]??null;
+    if(!$row||$row['device_status']!=='approved'||(int)$row['expires_at']<=time())return null;
+    $context=vp3_paired_phone_prompt_context_v1($row);
+    $name=trim((string)($row['device_name']??''));
+    if($name==='')$name='Connected phone #'.substr($row['device_id'],0,8);
+    return ['sender_name'=>mb_substr($name,0,120),'device_id'=>$row['device_id'],
+        'message'=>(string)$row['message'],'speech'=>'Message from '.$name.': '.$row['message'],
+        'reply'=>$context['actions'][0]??null];
+}
+
 /** Consume native phone receipts and save their Chat cards + generic owner notice
  * together. Unread notices survive a lost HTTP response or a page navigation. */
 function vp3_agent_phone_shell_activity_v1(PDO $pdo,array $user): array
@@ -78,8 +93,13 @@ function vp3_agent_phone_shell_activity_v1(PDO $pdo,array $user): array
             $aid=(int)$row['agent_id'];$cid=(int)$row['conversation_id'];
             try{vp3_phone_chat_authorize_v1($pdo,$live,['kind'=>$aid>0?'user_agent':'system','owner_user_id'=>$uid,'agent_id'=>$aid],['agent_context'=>['user_agent_id'=>$aid]],$cid);}
             catch(RuntimeException $error){if($error instanceof PDOException||$error->getCode()!==403)throw $error;continue;}
-            $out[]=['id'=>(int)$row['id'],'message_id'=>(int)$row['source_id'],'agent_id'=>$aid,'conversation_id'=>$cid,
-                'speech'=>(string)$row['body'],'url'=>url('/notifications.php?open='.(int)$row['id'])];
+            $mid=(int)$row['source_id'];
+            $preview=vp3_agent_phone_shell_message_v1($pdo,$uid,$aid,$cid,$mid);
+            // A paired-phone marker must never fall back to stale generic text
+            // once its exact approved device is no longer readable.
+            if(!$preview&&vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND user_message_id=?',[$uid,$mid])->fetchColumn())continue;
+            $out[]=array_replace(['id'=>(int)$row['id'],'message_id'=>$mid,'agent_id'=>$aid,'conversation_id'=>$cid,
+                'speech'=>(string)$row['body'],'url'=>url('/notifications.php?open='.(int)$row['id'])],$preview??[]);
         }return $out;
     });
 }

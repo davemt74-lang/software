@@ -2,6 +2,15 @@
 
 ## Current state
 
+The Admin dashboard now has an audience music/listening summary using the
+existing authorized ML3A platform reader. It shows retained qualified listens,
+accepted playback duration, starts/completions, source totals and five leading
+workspaces, with a direct link to the complete platform report. Known test and
+preview traffic is excluded; unavailable sources/permissions do not become zero
+counts. The focused 22-check service suite covers both sources, read-only reads,
+revocation, private-field exclusion and partial/unavailable coverage. Release
+and live-host verification belong to the implementation PR.
+
 **An explicit YouTube search routing repair is implemented in the recovery
 candidate [PR #1002](https://github.com/davemt74-lang/software/pull/1002).** General
 YouTube searches bypass MC1's exact song selection and music-category filter;

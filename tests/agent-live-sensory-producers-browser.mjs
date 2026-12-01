@@ -1,3 +1,4 @@
+import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -35,7 +36,7 @@ let checks=0;
 const pass=label=>{checks++;console.log('PASS '+label);};
 try{
  const page=await browser.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
- await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:'export class Human {async load(){} async detect(){if(window.waitDetect)await new Promise(resolve=>window.releaseDetect=resolve);return {face:structuredClone(window.faces),object:structuredClone(window.objects)}}}'}));
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture('export class Human {async load(){} async detect(){if(window.waitDetect)await new Promise(resolve=>window.releaseDetect=resolve);return {face:structuredClone(window.faces),object:structuredClone(window.objects)}}}')}));
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3ConversationControls);
  assert.deepEqual(await page.evaluate(()=>acquisitions),[]);assert.deepEqual(await page.evaluate(()=>micEvents),[]);pass('loading Chat never opens a sensor');
  assert.deepEqual(await page.evaluate(()=>VP3_ORB_ADAPTER.liveSensoryContext()),{owner_user_id:1,agent_id:7,conversation_id:42});pass('the actual Chat Agent is canonical even when the global orb default is another Agent');

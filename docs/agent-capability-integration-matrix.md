@@ -1,6 +1,6 @@
 # VP3 Agent capability integration matrix
 
-The [foreground inventory] is the source for the 70 capability IDs and their declared modes. The [shared contract] maps those IDs to exact executors. One app can expose several IDs, and a native app can have operations outside ordinary Chat. The original baseline records implementation and controlled evidence from `754ab38d`; later additions name their own controlled checks. Every installed-account check is pending here.
+The [foreground inventory] is the source for the current capability IDs and their declared modes. The [shared contract] maps those IDs to exact executors. One app can expose several IDs, and a native app can have operations outside ordinary Chat. The original baseline records implementation and controlled evidence from `754ab38d`; later additions name their own controlled checks. Every installed-account check is pending here.
 
 ## How to read and maintain the matrix
 
@@ -30,6 +30,12 @@ The [foreground inventory] is the source for the 70 capability IDs and their dec
 | `team_scheduling.manage` | write | Confirm changes to the exact Team pool booking and verify the canonical participant record. | [Scheduling] service and approval, [Office audit] | Foreground or native Team review. | Pending |
 | `workflows.read` | read | Inspect an exact owned workflow run. | [Workflow] service, [Office audit] | Related Initiative workflow state and completed Mission evidence. | Pending |
 | `workflows.manage` | write | Approve, pause, resume, retry, cancel, schedule, or prioritize supported workflows. A control receipt is separate from the job outcome. | [Workflow] service, [Office audit] | Initiative manages its own work. General workflow controls use the owner action. | Pending |
+
+## Administration
+
+| Capability | Mode | Scope and expected result | Controlled checks | Initiative | Installed |
+| --- | --- | --- | --- | --- | --- |
+| `admin.dashboard.read` | read | Read verified dashboard measures and comparisons only through the current private Admin Agent and exact owned Chat, with current Admin and section grants. Preserve the report's dates, timezone, ranking and activity cutoff; keep estimates and unavailable sources explicit. | [Admin reports] service and privacy boundaries, [Admin report HTTP] typed, fallback, streaming and responsive Explain journeys | Explicit foreground read only. Ambient protocols cannot execute it; reports are excluded from personal Brain and Knowledge archival. | Pending |
 
 ## Knowledge, recordings, and participants
 
@@ -185,6 +191,8 @@ Run `python3 tools/check_agent_capability_inventory.py` to check that every fore
 [Radar]: ../tests/agent-radar-read-v1.php
 [Radar audit]: agent-integration-audit-s10.md
 [Analytics]: ../tests/agent-analytics-read-v1.php
+[Admin reports]: ../tests/admin-agent-report-v1.php
+[Admin report HTTP]: ../tests/admin-agent-report-http-v1.mjs
 [Screen API]: ../tests/agent-screen-share-api.mjs
 [Screen browser]: ../tests/agent-screen-share-browser.mjs
 [Live context]: ../tests/agent-live-context-v1.php

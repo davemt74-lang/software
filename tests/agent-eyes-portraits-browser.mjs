@@ -1,3 +1,4 @@
+import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -16,7 +17,7 @@ const server=http.createServer((req,res)=>{
  window.VP3_ORB_CONFIG={ownerKey:'${url.searchParams.get('owner')||'1'}',participantsEndpoint:'/participants',eyesEndpoint:'/eyes',chatUrl:'/chat.php',csrf:'test'};
  window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,conversationId:()=>42};
  window.STONEFELLOW_CHAT_CONTINUITY={isReady:()=>false};
- window.StonefellowPremiumVoiceV122={};window.STONEFELLOW_NOTIFICATION_CENTER={announceWhen:async(text,current)=>{if(current()){greetings.push(text);return true;}return false;}};
+ window.StonefellowPremiumVoiceV122={};window.STONEFELLOW_NOTIFICATION_CENTER={cancelSpeech:()=>{},announceWhen:async(text,current)=>{if(current()){greetings.push(text);return true;}return false;}};
  window.photoStates=[];window.addEventListener('vp3:participant-photo-state',e=>photoStates.push(e.detail));window.greetings=[];window.submissions=[];window.faces=[];window.blockCamera=false;
  document.getElementById('chatForm').addEventListener('submit',e=>{e.preventDefault();submissions.push(document.getElementById('chatInput').value);});
  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{const canvas=document.createElement('canvas');canvas.width=640;canvas.height=480;const c=canvas.getContext('2d');c.fillStyle='#a86';c.fillRect(0,0,640,480);const stream=canvas.captureStream(2);window.cameraStream=stream;return stream;}}});
@@ -28,7 +29,7 @@ const test=async(name,fn)=>{await fn();console.log('PASS '+name);checks++;};
 const v=Array.from({length:32},(_,i)=>i===0?1:0),face={box:[128,144,128,144],embedding:v};
 try{
  const context=await browser.newContext(),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await context.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:'export class Human {async load(){} async detect(input){window.detectorInputs=(window.detectorInputs||[]).concat(input.tagName);if(window.waitDetect)await new Promise(r=>window.releaseDetect=r);return {face:structuredClone(window.faces)}}}'}));
+ await context.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture('export class Human {async load(){} async detect(input){window.detectorInputs=(window.detectorInputs||[]).concat(input.tagName);if(window.waitDetect)await new Promise(r=>window.releaseDetect=r);return {face:structuredClone(window.faces)}}}')}));
  const open=async(p=page)=>{await p.goto(base);await p.waitForFunction(()=>window.VP3AgentEyes&&window.VP3VoiceGuard);await p.evaluate(face=>{faces=[face];return VP3AgentEyes.start();},face);};
  const age=async(p=page)=>p.evaluate(async()=>{const old=Date.now()-8*24*60*60*1000;await localRecord({portraitUpdatedAt:old,portraits:(await localRecord()).portraits.map(p=>({...p,captured_at:new Date(old).toISOString()}))});});
  await open();await page.waitForFunction(()=>greetings.some(t=>t.includes('What’s your name')));

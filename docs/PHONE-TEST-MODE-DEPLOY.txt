@@ -1,0 +1,89 @@
+VP3 PHONE TEST MODE AND FOOTER REPLIES — 2026-11-30
+
+Install the complete Cloud build and run Database Upgrade. Refresh all signed-in
+VP3 workspace tabs, including any optional calling window. Existing paired phone
+credentials and ordinary call permissions are retained. TEST MODE is admin-only.
+
+WHAT THIS TEST PROVES
+One explicit grant lets the server attempt one short call to the saved admin
+number, independently check the governed Agent model route, and optionally send
+a confirmation request and one generated image to a selected companion app.
+The call plays a fixed TEST MODE greeting and hangs up; it is not a live Agent
+conversation, a verification of the number, or a production outreach policy.
+No recording, microphone capture, phone sensor request or approval is fabricated.
+
+RUN THE CLOSED-BROWSER TEST
+1. Open Phone -> TEST MODE. Review/save your own admin telephone number and choose
+   a voice-enabled assigned VP3 caller line. Use international +country format.
+2. For the optional companion confirmation request, enable requests on both the
+   owner and companion. For the image, enable that Agent's Inbox on the approved
+   companion. Select the intended device by name and its short phone ID.
+3. Run a real PHP CLI worker on the hosting server. The panel copies the exact
+   installation path. An isolated test runner is:
+       php /absolute/path/to/vp3/phone-test-mode-worker.php --loop
+   It runs for up to ten minutes, polls once per second, and claims only armed
+   TEST MODE work and that test's exact native image job. It does not run normal
+   scheduled calls or unrelated jobs. The ordinary Cloud Agent worker also
+   maintains armed tests through its existing loop.
+4. Select the optional request/image steps, approve the one-shot test and press
+   Arm TEST MODE. Carrier and model/image usage follow existing account charges.
+   Wait for a worker check-in. Close every refreshed VP3 owner workspace tab.
+   Keep the credential-only companion app open if testing request/image delivery.
+5. The server starts the call attempt 30 seconds after the last observed close.
+   Answer the test call. Open the companion Requests and Agent Inbox as selected.
+   The fixed image is a blue orb over the Phoenix desert at sunset.
+6. Reopen VP3 -> Phone -> TEST MODE. Read/copy the report. A request must show an
+   actual native response state; a sent image is not called opened until the
+   selected device's exact Inbox item has a native read receipt.
+
+TIMING AND HONEST FAILURE STATES
+Reopening a workspace tab during the countdown resets it. Hidden tabs remain
+open through their heartbeats. Ordered observations prevent a delayed heartbeat
+from reversing a later close signal. An abruptly killed/frozen browser may send
+no close; the server then waits for its 95-second lease to expire before starting
+the 30-second delay. Previously unrefreshed tabs cannot be counted reliably.
+Worker contention, host process restrictions and carrier latency can delay a
+call. Minute-only cron cannot promise a precise 30-second start; use the loop.
+There is no call if no server worker runs. A browser timer cannot run this test.
+
+The call, model, request and image retain independent results. A blocked model
+route does not invent Agent readiness or stop an otherwise authorized fixed test
+call. A submitted call is not an answered/completed call; signed carrier events
+bind the current account, exact call SID, destination and assigned caller line.
+Generated/saved/sent/opened image facts come from the native image and Inbox
+records. Push is a best-effort wake-up; it is not background receipt proof.
+The app must be opened to obtain an opened receipt. Physical handset reception,
+OS delivery with the companion closed, carrier audio and actual model quality
+still require this installed acceptance test.
+
+ONE-SHOT BOUNDARIES
+The grant expires after 15 minutes. A pending run can be cancelled. At most one
+active/recent run, three arm operations per rolling 24 hours, one carrier attempt
+and one native image job per grant are allowed. A lost carrier acknowledgement
+is uncertain and never causes an automatic redial. Reuse of an arm ID must match
+its exact config. Changed owner access/password, saved destination revision,
+assigned line, Agent/Chat, companion pairing or delivery grant blocks its step.
+Grant revocation cannot undo a carrier request that was already submitted.
+TEST MODE does not change the normal scheduled-call lead time or general Agent
+calling permissions. It never turns on production autonomous calling.
+
+CONNECTED PHONE FOOTER REPLIES
+An authenticated owner alert rehydrates the actual native phone message and
+current approved name (or short phone ID). Notification storage stays generic.
+Reply opens an explicit recipient banner above the ordinary member-page or
+Agent Chat footer. Enter sends a human reply through the existing exact-device,
+original-message API, without an Agent inference. Cancel/success restores the
+ordinary Agent draft. Failed/unconfirmed replies retain their text for retry.
+The native one-reply-per-original rule remains authoritative. A sent receipt
+retires the old Reply control. Participant/session/context changes end reply
+mode. Public Profile, anonymous phones and Admin's separate Agent UI do not gain
+the personal member footer or access to another account's phone messages.
+
+DATABASE AND WORKER
+The explicit Phone workspace upgrade adds vp3_phone_test_tabs_v1 and
+vp3_phone_test_runs_v1. GET/state, tab observations and worker ticks never install
+storage. Keep the generated image in native private media; Test Mode stores only
+its native ID and receipt references. The dedicated worker writes a separate
+phone-test-mode-health-v1.json under the existing private workers directory;
+browser traffic cannot manufacture a worker check-in. Keep the image, carrier,
+governed model route and current Image Specialist settings configured normally.

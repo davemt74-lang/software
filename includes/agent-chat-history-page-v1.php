@@ -1,0 +1,51 @@
+<?php
+declare(strict_types=1);
+
+/** Caller must first authorize the live account, Agent and conversation. */
+function vp3_chat_history_window_v1(PDO $pdo,int $conversation,array $input,int $owner=0,int $agent=0): array
+{
+    $position=static function(mixed $value): int {
+        if(is_string($value)&&preg_match('/^[1-9][0-9]{0,15}$/D',$value))$value=(int)$value;
+        if(!is_int($value)||$value<0||$value>9007199254740991)throw new RuntimeException('Invalid history position.',422);
+        return $value;
+    };
+    $before=$position($input['before_message_id']??0);$after=$position($input['after_message_id']??0);
+    if($before&&$after)throw new RuntimeException('Choose one history direction.',422);
+    $latestQuery=$pdo->prepare('SELECT COALESCE(MAX(id),0) FROM chat_messages WHERE conversation_id=?');
+    $latestQuery->execute([$conversation]);$latest=(int)$latestQuery->fetchColumn();
+    $through=$position($input['through_message_id']??0);if($through)$latest=min($latest,$through);
+    $unread=0;$limit=15;
+    if(!$before&&!$after&&empty($input['source_message_id'])&&$owner>0){
+        require_once __DIR__.'/agent-chat-read-v1.php';
+        if(vp3_chat_read_schema_ready_v1($pdo)){
+            $eligible=vp3_chat_read_eligible_sql_v1($pdo);
+            $q=$pdo->prepare("SELECT m.id FROM chat_messages m LEFT JOIN agent_chat_read_receipts_v1 r
+                ON r.owner_user_id=? AND r.agent_id=? AND r.conversation_id=m.conversation_id AND r.message_id=m.id
+                WHERE m.conversation_id=? AND m.id<=? AND ($eligible) AND r.message_id IS NULL ORDER BY m.id ASC LIMIT 1");
+            $q->execute([$owner,$agent,$conversation,$latest]);$unread=(int)$q->fetchColumn();
+        }
+    }
+    // IDs match live delivery. Capture the high-water mark before the window so
+    // arriving posts cannot disappear into an unloaded historical gap.
+    $forward=$after>0||$unread>0;
+    $where='conversation_id=? AND id<=?';$params=[$conversation,$latest];
+    if($before){$where.=' AND id<?';$params[]=$before;}
+    elseif($after){$where.=' AND id>?';$params[]=$after;}
+    elseif($unread){$where.=' AND id>=?';$params[]=$unread;}
+    $q=$pdo->prepare('SELECT id,role,message,context_json,created_at FROM chat_messages WHERE '.$where
+        .' ORDER BY id '.($forward?'ASC':'DESC').' LIMIT '.($limit+1));
+    $q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$extra=count($rows)>$limit;
+    if($extra)array_pop($rows);if(!$forward)$rows=array_reverse($rows);
+    $first=$rows?(int)$rows[0]['id']:0;$last=$rows?(int)$rows[count($rows)-1]['id']:0;
+    $older=$extra;
+    if($forward){$q=$pdo->prepare('SELECT 1 FROM chat_messages WHERE conversation_id=? AND id<? LIMIT 1');$q->execute([$conversation,$first]);$older=(bool)$q->fetchColumn();}
+    $pending=[];
+    if(!$before&&!$after){
+        $q=$pdo->prepare("SELECT id FROM chat_messages WHERE conversation_id=? AND id<=? AND role='assistant'
+            AND TRIM(message)='' AND (context_json IS NULL OR context_json='' OR context_json='{}') ORDER BY id DESC LIMIT 40");
+        $q->execute([$conversation,$latest]);$pending=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+    }
+    return ['rows'=>$rows,'page'=>['version'=>1,'has_more'=>$older,'before_message_id'=>$first,'limit'=>$limit,
+        'has_newer'=>$forward?$extra:$last<$latest,'after_message_id'=>$last,'latest_message_id'=>$latest,
+        'oldest_unread_message_id'=>$unread,'pending_message_ids'=>$pending]];
+}

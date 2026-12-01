@@ -49,9 +49,11 @@ try{
   window.confirm=()=>false;
  });
  await page.addStyleTag({content:css});await page.addScriptTag({content:script});
+ assert.equal(calls.filter(c=>c.action==='progress.feed').length,0,'Chat startup does not fetch every open Mission');
+ await page.locator('[data-agent-teams-a3] > summary').click();
  await page.waitForFunction(()=>document.querySelector('.vp3-mission-live-card')?.dataset.progressState==='awaiting_delivery');
  assert.match(await page.locator('.vp3-mission-live-summary').textContent(),/Awaiting saved-change delivery/);
- assert.equal(await page.locator('[data-agent-teams-a3]').getAttribute('open'),null);
+ assert.notEqual(await page.locator('[data-agent-teams-a3]').getAttribute('open'),null);
  await poll('attention');assert.match(await page.locator('.vp3-mission-live-summary').textContent(),/Results need attention/);
  await page.locator('.vp3-mission-live-card').getByRole('button',{name:'Open mission'}).click();
  await page.waitForFunction(()=>document.querySelector('.vp3-completion-next-action')?.textContent.includes('Review changes'));

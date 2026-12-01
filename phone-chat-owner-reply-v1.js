@@ -41,6 +41,7 @@
   }
 
   function open(button, post, action, name) {
+    if(matches(post,action)&&window.VP3PhoneReplyComposer?.begin?.(action,name,post.querySelector('.message-text')?.textContent||'')===true)return;
     const existing = drafts.get(button);
     if (existing) { existing.input.focus(); return; }
     if (!matches(post,action)) return;
@@ -146,5 +147,11 @@
     window.addEventListener(name,checkDrafts);
   }
   new MutationObserver(checkDrafts).observe(thread,{childList:true,subtree:true});
+  window.addEventListener('vp3:phone-reply-sent',event=>{
+    const {message_id:mid,conversation_id:cid}=event.detail||{};
+    if(!Number.isSafeInteger(mid)||!Number.isSafeInteger(cid))return;
+    const post=thread.querySelector('[data-chat-conversation-id="'+cid+'"][data-chat-message-id="'+mid+'"]');
+    const button=post?.querySelector('[data-phone-reply-button]');if(button)retire(button,'Reply sent');
+  });
   window.VP3PhoneOwnerReply = {mount,received};
 })();

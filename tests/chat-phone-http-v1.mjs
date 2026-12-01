@@ -29,10 +29,42 @@ if(in_array($argv[1]??'',['break-phone-read','restore-phone-read'],true)){
         ?'ALTER TABLE phone_cloud_numbers_v100 CHANGE phone_e164 hidden_phone_e164 VARCHAR(20) NOT NULL'
         :'ALTER TABLE phone_cloud_numbers_v100 CHANGE hidden_phone_e164 phone_e164 VARCHAR(20) NOT NULL');exit;
 }
+if(($argv[1]??'')==='history-pages'){
+    $pdo->exec('USE '.$database);
+    require_once $root.'/includes/agent-chat-read-v1.php';vp3_chat_read_ensure_schema_v1($pdo);
+    $q=$pdo->prepare('INSERT INTO chat_messages(conversation_id,role,message,context_json,created_at) VALUES(1,?,?,?,?)');
+    for($i=0;$i<326;$i++)$q->execute(['assistant','History page '.$i,'{}',$i%2?'2020-01-01 00:00:00':'2099-01-01 00:00:00']);
+    echo (int)$pdo->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id=1')->fetchColumn();exit;
+}
+if(in_array($argv[1]??'',['member-page-on','member-page-off','member-page-presence'],true)){
+    define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';$pdo=db();
+    require_once $root.'/includes/agent-page-engagement-v1.php';
+    if($argv[1]==='member-page-presence'){
+        $q=$pdo->query('SELECT surface,context_key,details_json FROM agent_activity_state WHERE user_id=1');echo json_encode($q->fetch(PDO::FETCH_ASSOC));exit;
+    }
+    agent_job_engine_ensure_schema_v1900($pdo);
+    vp3_agent_memory_scope_ensure_schema_v410($pdo);
+    $owner=$pdo->query('SELECT * FROM users WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+    $agent=vp3_agent_chat_resolve_agent_v380($pdo,$owner,7);$principal=vp3_agent_chat_principal_v380($owner,$agent);
+    $result=vp3_initiative_chat_v1($pdo,$owner,$principal,['conversation_id'=>2],$argv[1]==='member-page-on'?'on':'off',null);
+    echo json_encode($result);exit;
+}
 if(($argv[1]??'')==='upgrade-contacts'){
     define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';
     campaigns_rewards_core_crm_ensure_v100(db());vp3_profile_visitor_replies_crm_install_v1(db());vp3_phone_caller_contacts_ensure_schema_v1(db());
     db()->exec("INSERT INTO crm_contacts(public_id,owner_user_id,name,email,email_normalized,phone,status) VALUES('11111111-1111-4111-8111-111111111111',1,'Known caller','',NULL,'+16025550999','active'),('22222222-2222-4222-8222-222222222222',2,'Foreign contact','',NULL,'+16025550777','active')");exit;
+}
+if(($argv[1]??'')==='test-mode-fixture'){
+    define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';
+    require_once $root.'/includes/phone-test-mode-native-v1.php';
+    subscription_grant_entitlement_v340(1,'phone.voice',1);
+    $_SESSION=['user_id'=>1,'auth_password_fingerprint'=>hash('sha256','1:fixture-hash')];
+    $owner=db()->query('SELECT * FROM users WHERE id=1')->fetch(PDO::FETCH_ASSOC);$owner['id']=1;
+    VP3OperatorOwnerPhoneV1::saveNumber(db(),$owner,['phone_e164'=>'+16025550999','expected_revision'=>'0'],time());exit;
+}
+if(in_array($argv[1]??'',['test-mode-drop','test-mode-upgrade'],true)){
+    define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';require_once $root.'/includes/phone-test-mode-v1.php';
+    if($argv[1]==='test-mode-drop')db()->exec('DROP TABLE vp3_phone_test_tabs_v1');else vp3_phone_test_install_v1(db());exit;
 }
 if(($argv[1]??'')==='companion-fixture'){
     define('VP3_SPECIALIST_USAGE_READ_ONLY',true);require $root.'/includes/bootstrap.php';$pdo=db();
@@ -78,7 +110,7 @@ if(in_array($argv[1]??'',['lock-launch','lock-history','lock-phone','phone-waiti
     $pdo->exec('USE '.$database);
     if($argv[1]==='queries'){echo json_encode($pdo->query("SELECT STATE,INFO FROM information_schema.PROCESSLIST WHERE DB='".$database."'")->fetchAll(PDO::FETCH_ASSOC));exit;}
     if($argv[1]==='history-waiting'){
-        echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT id,role,message,context_json,created_at FROM chat_messages%' AND STATE LIKE '%lock%'")->fetchColumn();exit;
+        echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE (INFO LIKE 'SELECT id,role,message,context_json,created_at FROM chat_messages%' OR INFO LIKE 'SELECT COALESCE(MAX(id),0) FROM chat_messages%') AND STATE LIKE '%lock%'")->fetchColumn();exit;
     }
     if($argv[1]==='phone-waiting'){
         echo (int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT %phone_browser_calls_v1%' AND STATE LIKE '%lock%'")->fetchColumn();exit;
@@ -99,6 +131,8 @@ file_put_contents($root.'/config.php','<?php return '.var_export($config,true).'
 define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 require $root.'/includes/bootstrap.php';
 ensure_access_schema();user_agent_system_ensure_schema_v236(db());
+// Match the additive Artist Workspace column used by the canonical Chat creator.
+if(!column_exists('chat_conversations','artist_workspace_id'))db()->exec('ALTER TABLE chat_conversations ADD COLUMN artist_workspace_id BIGINT UNSIGNED NULL');
 require_once $root.'/includes/agent-phone-shell-v1.php';
 require_once $root.'/includes/agent-chat-runtime-v2160.php';
 require_once $root.'/includes/phone-tracking-chat-v1.php';
@@ -153,7 +187,7 @@ try{
  await fs.cp(path.join(source,'includes'),path.join(root,'includes'),{recursive:true});
  await fs.copyFile(path.join(source,'schema.sql'),path.join(root,'schema.sql'));
  await fs.mkdir(path.join(root,'api'));await fs.mkdir(path.join(root,'sessions'));
- for(const name of ['chat.php','chat-v236.php','agent-phone-shell-v1.php','phone-workspace-v1.php'])await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
+ for(const name of ['chat.php','chat-v236.php','agent-phone-shell-v1.php','phone-workspace-v1.php','agent-page-engagement-v1.php','phone-test-mode-v1.php','phone-test-mode-callback-v1.php'])await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
  await fs.writeFile(path.join(root,'api','session-probe.php'),`<?php
  require dirname(__DIR__).'/includes/bootstrap.php';header('Content-Type: application/json');header('Cache-Control: no-store');
  $user=current_user();$input=json_decode(file_get_contents('php://input'),true);
@@ -176,6 +210,46 @@ try{
    const data=JSON.parse(text);assert.equal(data.ok,status===200);checks++;return data;
  };
  const dueLaunch=run('launch-state');
+ const testModeState=async({identity='owner',binding=sessions[identity].binding,status=200}={})=>{
+   const response=await fetch(base+'/api/phone-test-mode-v1.php?action=state&agent_id=7',{headers:{Cookie:sessions[identity].cookie,'X-VP3-Working-Attention':binding}});
+   const text=await response.text();assert.equal(response.status,status,text+'\n'+logs.slice(-1200));assert.doesNotMatch(text,/SQLSTATE|Fatal error|fixture-hash|Call to undefined/);checks++;return JSON.parse(text);
+ };
+ run('test-mode-fixture');
+ const preflight=(await testModeState()).state;assert.equal(preflight.mode,'TEST MODE');assert.equal(preflight.phone_e164,'+16025550999');assert.equal(preflight.numbers.length,1);assert.equal(preflight.run,null);assert.match(preflight.worker_command,/phone-test-mode-worker.php.*--loop/);
+ await testModeState({binding:sessions.other.binding,status:403});await testModeState({identity:'other',status:403});
+ const tab={action:'tab',tab_id:'f'.repeat(32),sequence:1,closed:false,agent_id:7};
+ await call('phone-test-mode-v1.php',tab);await call('phone-test-mode-v1.php',{...tab,sequence:2},{csrf:'expired',status:419});
+ await call('phone-test-mode-v1.php',{...tab,sequence:2,closed:'false'},{status:422});
+ const arm={action:'arm',mode:'TEST MODE',confirmed:true,request_id:'e'.repeat(32),agent_id:7,number_id:1,phone_revision:preflight.phone_revision,device_id:'',request:false,image:false};
+ await call('phone-test-mode-v1.php',{...arm,confirmed:false},{status:422});
+ const armed=await call('phone-test-mode-v1.php',arm);assert.equal(armed.state.run.state,'waiting_tabs');assert.equal(armed.state.run.tabs.open_tabs,1);
+ assert.equal((await call('phone-test-mode-v1.php',arm)).state.run.test_id,arm.request_id,'native HTTP arm retry is idempotent');
+ await call('phone-test-mode-v1.php',{...arm,destination:'+16025550000'},{status:422});
+ await call('phone-test-mode-v1.php',{action:'cancel',test_id:arm.request_id,agent_id:7});assert.equal((await testModeState()).state.run.state,'cancelled');
+ run('test-mode-drop');await testModeState({status:503});await testModeState({status:503});run('test-mode-upgrade');await testModeState();
+ const badCarrier=await fetch(base+'/api/phone-test-mode-callback-v1.php?test='+arm.request_id+'&event=answer',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'CallSid=CA'+'a'.repeat(32)});assert.notEqual(badCarrier.status,200);checks++;
+ console.log('ok - production TEST MODE preflight, current session, saved admin number, exact arm retry, tab types, cancel, explicit upgrade and rejected carrier callback');
+ const pageState=async(agent=7,identity='owner',binding=sessions[identity].binding,status=200)=>{
+   const response=await fetch(base+'/api/agent-page-engagement-v1.php?agent_id='+agent,{headers:{Cookie:sessions[identity].cookie,'X-VP3-Working-Attention':binding}});
+   const text=await response.text();assert.equal(response.status,status,text+'\n'+logs.slice(-1500));checks++;return JSON.parse(text);
+ };
+ assert.equal((await pageState()).state.enabled,false,'member pages do not opt an Agent into Initiative');
+ const enabled=run('member-page-on');const member=(await pageState()).state;assert.equal(member.conversation_id,2,enabled);assert.equal(member.enabled,true);
+ const pulse={action:'pulse',agent_id:7,conversation_id:2,policy_revision:member.policy_revision,after_id:member.latest_id,
+   visible:true,focused:true,page_busy:false,activity_tab:'d'.repeat(32),activity_observed_at:Date.now(),activity_sequence:1};
+ await call('agent-page-engagement-v1.php',pulse);
+ const observation=JSON.parse(run('member-page-presence'));assert.equal(observation.surface,'agent_page');
+ const observed=JSON.parse(observation.details_json);assert.equal(observed.member_page.agent_id,7);assert.equal(observed.chat_focused,undefined);
+ await call('agent-page-engagement-v1.php',{...pulse,conversation_id:3},{status:409});
+ await call('agent-page-engagement-v1.php',{...pulse,policy_revision:'f'.repeat(32)},{status:409});
+ await call('agent-page-engagement-v1.php',{...pulse,page_busy:'false'},{status:422});
+ await call('agent-page-engagement-v1.php',pulse,{csrf:'expired',status:419});
+ await call('agent-page-engagement-v1.php',pulse,{binding:sessions.other.binding,status:403});
+ await pageState(7,'other',sessions.other.binding,403);
+ await call('agent-page-engagement-v1.php',{...pulse,activity_sequence:2,activity_observed_at:Date.now(),visible:false,focused:false});
+ assert.equal(JSON.parse(JSON.parse(run('member-page-presence')).details_json).focused,false);
+ run('member-page-off');await call('agent-page-engagement-v1.php',pulse,{status:409});
+ console.log('ok - authenticated member-page destination, heartbeat, focus release, Agent/owner/session/CSRF/revision and typed-observation fences');
  const readPhone=async({identity='owner',binding=sessions[identity].binding,agent=0,conversation=1,status=200,failure}={})=>{
    const response=await fetch(base+'/api/phone-workspace-v1.php?action=state&agent_id='+agent+'&conversation_id='+conversation,{signal:AbortSignal.timeout(3000),headers:{Cookie:sessions[identity].cookie,'X-VP3-Working-Attention':binding}});
    const text=await response.text();assert.equal(response.status,status,text+'\n'+logs.slice(-1500));
@@ -256,7 +330,9 @@ try{
  console.log('ok - saved Phone tabs preserve live authorization and leave same-session Chat/Gmail responsive');
  const phone=await call('agent-phone-shell-v1.php',{action:'activity'});
  assert.equal(phone.updates.length,1);assert.equal(phone.updates[0].agent_id,7);assert.equal(phone.updates[0].conversation_id,2);
- assert.doesNotMatch(JSON.stringify(phone),/Private phone words/,'Global alerts remain content-free');
+ assert.equal(phone.updates[0].message,'Private phone words','approved owner alert includes exact native message');
+ assert.equal(phone.updates[0].sender_name,'Field phone');assert.equal(phone.updates[0].speech,'Message from Field phone: Private phone words');
+ assert.equal(phone.updates[0].reply.type,'phone_owner_reply');assert.equal(phone.updates[0].reply.message_id,phone.updates[0].message_id);
  assert.deepEqual(await call('agent-phone-shell-v1.php',{action:'activity'}),phone,'Polling replays one durable receipt without duplicates');
  const named=await call('chat-v236.php?agent=7',{action:'load',conversation_id:2});assert.equal(named.messages[0].message,'Saved named conversation');assert.ok(named.messages.some(m=>m.message==='Private phone words'),'The actual history endpoint hydrates the original private phone Chat');
  const activity=await call('chat-v236.php?agent=7',{action:'activity',conversation_id:2});assert.equal(activity.conversation_id,2);
@@ -269,6 +345,33 @@ try{
   await call(api,{action:'load',conversation_id:1},{csrf:'expired',status:419});
   await call(api,{action:'load',conversation_id:1},{identity:'other',status:404});
  }
+ const expectedHistory=Number(run('history-pages'));
+ for(const endpoint of ['chat.php','chat-v236.php']){
+  const landing=await call(endpoint,{action:'load',conversation_id:1});
+  assert.ok(landing.history_page.oldest_unread_message_id>0);assert.equal(Number(landing.messages[0].id),landing.history_page.oldest_unread_message_id);
+  assert.equal(landing.history_page.has_newer,true);
+  let newer=landing.history_page.after_message_id,forwardIds=landing.messages.map(row=>Number(row.id));
+  while(newer){
+   const page=await call(endpoint,{action:'load',conversation_id:1,after_message_id:newer,through_message_id:landing.history_page.latest_message_id});
+   const ids=page.messages.map(row=>Number(row.id));assert.ok(ids.every(id=>id>newer));forwardIds.push(...ids);
+   newer=page.history_page.has_newer?page.history_page.after_message_id:0;
+  }
+  assert.equal(new Set(forwardIds).size,forwardIds.length);assert.ok(forwardIds.length>=326);
+  let before=Number.MAX_SAFE_INTEGER,all=[];
+  do{
+   const response=await call(endpoint,{action:'load',conversation_id:1,...(before?{before_message_id:before}:{})});
+   assert.equal(response.history_page.limit,15);assert.ok(response.messages.length<=15);
+   const ids=response.messages.map(m=>Number(m.id));assert.deepEqual(ids,[...ids].sort((a,b)=>a-b));
+   if(before)assert.ok(ids.every(id=>id<before));
+   all.push(...ids);before=response.history_page.has_more?response.history_page.before_message_id:0;
+  }while(before);
+  assert.equal(all.length,expectedHistory);assert.equal(new Set(all).size,all.length);
+  const pinned=await call(endpoint,{action:'load',conversation_id:1,source_message_id:1});
+  assert.ok(pinned.messages.some(row=>Number(row.id)===1),'An exact old source remains reachable outside the first page');
+  assert.ok(pinned.history_page.before_message_id>1,'A pinned source cannot skip intervening history pages');
+  await call(endpoint,{action:'load',conversation_id:1,before_message_id:all[0]},{identity:'other',status:404});
+ }
+ console.log('ok - both authorized history controllers page all saved rows without gaps, body sorting or lost source links');
  assert.doesNotMatch(logs,/Fatal error|SQLSTATE|Call to undefined function|phone_shell_unavailable/);
  console.log('CHAT_PHONE_HTTP=PASS ('+checks+' actual authenticated requests; native MySQL, production bootstrap, private history and durable phone receipts)');
 }catch(error){

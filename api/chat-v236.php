@@ -61,12 +61,12 @@ if($action==='load'){
     $conversationId=(int)($input['conversation_id']??0);
     $conversation=chat_v236_conversation($pdo,$conversationId,$userId,$activeAgent);
     if(!$conversation){http_response_code(404);echo json_encode(['ok'=>false,'code'=>'conversation_not_found','error'=>'Conversation not found for this agent.']);exit;}
-    $stmt=$pdo->prepare('SELECT id,role,message,context_json,created_at FROM chat_messages WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 300');
-    $stmt->execute([$conversationId]);
+    require_once dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
     $agentId=(int)$principal['agent_id'];
-    $rows=vp3_agent_chat_include_source_v380($pdo,$user,$activeAgent,$conversationId,array_reverse($stmt->fetchAll()),$input['source_message_id']??null);
+    $window=vp3_chat_history_window_v1($pdo,$conversationId,$input,$userId,$agentId);
+    $rows=vp3_agent_chat_include_source_v380($pdo,$user,$activeAgent,$conversationId,$window['rows'],$input['source_message_id']??null);
     $messages=vp3_agent_chat_history_content_v2160($pdo,$user,$agentId,$conversationId,$rows,$input);
-    echo json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'agent_name'=>(string)$principal['display_name']]);
+    echo json_encode(['ok'=>true,'conversation'=>$conversation,'messages'=>$messages,'history_page'=>$window['page'],'agent_name'=>(string)$principal['display_name']]);
     exit;
 }
 if($action==='messages_after'){
@@ -101,6 +101,7 @@ throw new RuntimeException('Unknown chat action.');
     $captureError=array_key_exists('gmail_capture_v1',$input??[]);
     $followthroughError=$e instanceof VP3InitiativeReplyExceptionV2160||array_key_exists('initiative_reply',$input??[])||($action==='activity'&&array_key_exists('initiative_message_ids',$input??[]));
     $status=$followthroughError&&in_array((int)$e->getCode(),[403,404,409,422,503],true)?(int)$e->getCode():($followthroughError?503:400);
+    if($e instanceof Vp3AdminReportExceptionV1)$status=(int)$e->getCode();
     if($captureError)$status=in_array((int)$e->getCode(),[403,404,409,422,429,502,503],true)?(int)$e->getCode():503;
     http_response_code($status);
     $error=$followthroughError?($status===409?'initiative_reply_stale':($status===403?'initiative_reply_forbidden':'initiative_reply_unavailable')):$e->getMessage();

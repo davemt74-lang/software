@@ -19,6 +19,7 @@
   let acknowledgeRetryAt = 0;
   let touchStart = null;
   let scrollbar = null;
+  let initialLandingPending = true;
   const requests = new Set();
   const unread = new Set();
   const pendingReadIds = new Set();
@@ -50,6 +51,7 @@
     clearScrollInput();
     acknowledgeRetryAt = 0;
     messages.clear();
+    initialLandingPending = true;
     thread.querySelectorAll('[data-chat-message-new]').forEach(badge => badge.remove());
   }
 
@@ -88,6 +90,15 @@
       next.setAttribute('aria-label', 'New message');
       host.append(next);
     }
+  }
+
+  function landOnOldestNew() {
+    const landing=continuity()?.historyLanding?.();
+    if(!initialLandingPending||!landing?.focus_unread||landing.conversation_id!==conversationId
+      ||document.hidden||!document.hasFocus()||thread.dataset.view!=='chat')return;
+    initialLandingPending=false;
+    const first=[...unread].filter(id=>messages.has(id)).sort((a,b)=>a-b)[0];
+    if(first)thread.scrollTop+=messages.get(first).getBoundingClientRect().top-thread.getBoundingClientRect().top-64;
   }
 
   async function request(method, ids, token, id) {
@@ -135,7 +146,7 @@
     if (!configurationMatches()) { reset(true); return; }
     if (loading || acknowledging) { queued = true; return; }
     const id = currentConversation();
-    if (id !== conversationId) { reset(); conversationId = id; }
+    if (id !== conversationId) { const pending=initialLandingPending;reset();initialLandingPending=pending;conversationId = id; }
     if (!id) return;
     collectMessages();
     const token = epoch;
@@ -153,6 +164,7 @@
           else unread.delete(messageId);
         }
         paint();
+        landOnOldestNew();
       }
     } finally {
       loading = false;
@@ -237,6 +249,9 @@
   }
 
   if (!thread.hasAttribute('tabindex')) thread.tabIndex = 0;
+  for(const event of ['pointerdown','keydown','input','touchstart','wheel'])document.addEventListener(event,input=>{
+    if(input.isTrusted)initialLandingPending=false;
+  },{capture:true,passive:true});
   thread.addEventListener('wheel',event => {
     if (event.isTrusted && !event.defaultPrevented && !event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) recordScrollInput();
   },{passive:true});

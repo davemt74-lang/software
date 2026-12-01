@@ -75,21 +75,36 @@ try{
    assert.match(await connection.innerText(),/Phone workspace: HTTP error.*HTTP 503/,'The latest Phone result survives unrelated polling and still finishes after eviction');
    assert.match(text,/missing.js.*asset_load_failed/);assert.match(text,/broken-source.js.*ReferenceError/);
    await page.evaluate(()=>{
-    window.VP3AgentEyes={diagnostics:()=>({owner_user_id:1,agent_id:0,conversation_id:0,state:'off',motion_model:'ready'})};
+    window.eyesDiagnostic={owner_user_id:1,agent_id:0,conversation_id:0,state:'off',motion_model:'ready',
+      startup:{version:'eyes-startup-v1',state:'failed',stage:'participant_models',attempt:2,runtime_version:'3.3.6',
+        participant_models:'unavailable',hand_models:'unloaded',cache_mode:'fresh_network',recovery_result:'failed',
+        failure:{code:'model_unavailable',asset:'facemesh.json',status:404,message:'PRIVATE_PROVIDER_CANARY',url:'https://private.test/PRIVATE_URL_CANARY'}}};
+    window.VP3AgentEyes={diagnostics:()=>eyesDiagnostic};
     window.VP3AgentMotion={diagnostics:()=>({enabled:false,tracking:'off',pause_reason:'window_unfocused',runtime_version:'pacing-metrics-v1',
       pinch_version:'1.7.0',extractor:'human-3.3.6',target_fps:30,metrics:{effective_fps:24.5,inference_p95_ms:22,queue_p95_ms:8,model_load_ms:140,inferred:120,repeated:4,stale:1},
+      gesture_actions:{version:'gesture-actions-v1',mode:'preview',last:{gesture:'doublepinch',action:'focus_chat',result:'preview',detail:'PRIVATE_ACTION_CANARY'},label:'PRIVATE_MAPPING_CANARY'},
       sample:'PRIVATE_MOTION_CANARY',landmarks:'PRIVATE_LANDMARK_CANARY'})};
     window.dispatchEvent(new Event('vp3:motion-diagnostics-changed'));
    });
    await page.waitForFunction(()=>document.querySelector('.chat-initiative-debug').textContent.includes('Motion frame rate: 24.5 FPS'));
    assert.match(await panel.innerText(),/Motion p95: inference 22 ms.*queue 8 ms.*model load 140 ms/);
    assert.match(await panel.innerText(),/Motion pause reason: Window lost focus/);
+   assert.match(await panel.innerText(),/Gesture actions: Preview only/);
+   assert.match(await panel.innerText(),/Last gesture action: Double pinch → Focus Chat · Preview only/);
+   assert.match(await panel.innerText(),/Camera readiness: Failed.*Participant models/);
+   assert.match(await panel.innerText(),/Camera last failure: Model could not load.*facemesh.json.*HTTP 404/);
+   assert.match(await panel.innerText(),/Camera model cache: Fresh network recovery/);
+   assert.match(await panel.innerText(),/Camera recovery: Retry failed/);
    if(!missingCore){
     await fs.mkdir('/tmp/vp3-motion-qa',{recursive:true});
     for(const [name,width,height] of [['desktop',1366,768],['mobile',360,800]]){
      await page.setViewportSize({width,height});const motion=panel.locator('[data-initiative-debug-motion-runtime]');await motion.scrollIntoViewIfNeeded();
      const layout=await motion.evaluate(el=>({scroll:el.scrollWidth,client:el.clientWidth}));
      assert.ok(layout.scroll<=layout.client+1,'Motion diagnostics fit '+name);
+     const startup=panel.locator('[data-initiative-debug-eyes-startup]');await startup.scrollIntoViewIfNeeded();
+     const startupLayout=await startup.evaluate(el=>({scroll:el.scrollWidth,client:el.clientWidth}));
+     assert.ok(startupLayout.scroll<=startupLayout.client+1,'Camera readiness diagnostics fit '+name);
+     await startup.evaluate(el=>{const dialog=el.closest('dialog'),header=dialog.querySelector(':scope > header');dialog.scrollTop+=el.getBoundingClientRect().top-header.getBoundingClientRect().bottom-12;});
      await page.screenshot({path:'/tmp/vp3-motion-qa/runtime-ddd-'+name+'.png'});
     }
     await page.setViewportSize({width:1280,height:720});
@@ -97,11 +112,27 @@ try{
    await panel.getByRole('button',{name:'Copy report',exact:true}).click();
    const copied=await page.evaluate(()=>window.copiedDebug);assert.match(copied,/Chat connection:/);assert.match(copied,/Phone failure: connections.*missing_column/);assert.doesNotMatch(copied,/PRIVATE_|Authorization|csrf_token|\?token/);
    assert.match(copied,/Motion versions: pacing-metrics-v1.*Pinch 1.7.0.*human-3.3.6/);
+   assert.match(copied,/Camera runtime: Human 3.3.6.*eyes-startup-v1/);
+   assert.match(copied,/Last gesture action: Double pinch → Focus Chat · Preview only/);
    assert.doesNotMatch(JSON.stringify(await page.evaluate(()=>VP3ChatConnectionDiagnosticsV1.snapshot())),/PRIVATE_/);
    const downloading=page.waitForEvent('download');await panel.getByRole('button',{name:'Download report',exact:true}).click();const download=await downloading;
    assert.match(download.suggestedFilename(),/^VP3-Chat-Diagnostics-.*\.txt$/);
    const report=await fs.readFile(await download.path(),'utf8');assert.match(report,/Chat connection:/);assert.doesNotMatch(report,/PRIVATE_/);checks++;
    assert.match(report,/Motion frames: 120 inferred.*4 repeated.*1 stale/);
+   assert.match(report,/Camera startup attempt: 2.*manual retry/);
+   assert.match(report,/Gesture actions: Preview only/);
+   assert.match(report,/Camera recovery: Retry failed/);
+   await page.evaluate(()=>{const startup=eyesDiagnostic.startup;startup.last_failure={...startup.failure,stage:'participant_models'};startup.failure=null;startup.state='ready';startup.stage='ready';startup.recovery_result='recovered';window.dispatchEvent(new Event('vp3:eyes-diagnostics-changed'));});
+   await page.waitForFunction(()=>document.querySelector('.chat-initiative-debug').textContent.includes('Camera recovery: Recovered'));
+   assert.match(await panel.innerText(),/Camera last failure: Model could not load.*Participant models.*facemesh.json.*HTTP 404/);
+   await panel.getByRole('button',{name:'Copy report',exact:true}).click();
+   const recoveredReport=await page.evaluate(()=>copiedDebug);assert.match(recoveredReport,/Camera recovery: Recovered/);assert.match(recoveredReport,/facemesh.json.*HTTP 404/);assert.doesNotMatch(recoveredReport,/PRIVATE_/);
+   await page.evaluate(()=>{eyesDiagnostic.startup.failure={code:'PRIVATE_CODE_CANARY',asset:'PRIVATE_ASSET_CANARY',status:'PRIVATE_STATUS_CANARY'};window.dispatchEvent(new Event('vp3:eyes-diagnostics-changed'));});
+   assert.doesNotMatch(await panel.innerText(),/PRIVATE_/,'Readiness fields are individually allowlisted');
+   for(const mismatch of [{owner_user_id:2},{agent_id:2},{conversation_id:999}]){
+    await page.evaluate(patch=>{window.eyesDiagnostic={...eyesDiagnostic,owner_user_id:1,agent_id:0,conversation_id:0,...patch};window.dispatchEvent(new Event('vp3:eyes-diagnostics-changed'));},mismatch);
+    assert.equal(await panel.locator('[data-initiative-debug-eyes-startup]').isVisible(),false,'Readiness belongs to the current owner, Agent and Chat');
+   }
    await page.evaluate(()=>{VP3AgentEyes.diagnostics=()=>({owner_user_id:2,agent_id:0,conversation_id:0,state:'off'});window.dispatchEvent(new Event('vp3:motion-diagnostics-changed'));});
    assert.doesNotMatch(await panel.innerText(),/Motion frame rate:/,'A foreign owner cannot contribute motion diagnostics');
    await panel.getByRole('button',{name:'Close',exact:true}).click();

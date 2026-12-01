@@ -13,8 +13,11 @@ $send=static fn(string $r)=>vp3_paired_phone_chat_v1($pdo,$phone['token'],'chat_
 $_SERVER['SCRIPT_NAME']='/vp3/admin/phone.php';
 $updates=vp3_agent_phone_shell_activity_v1($pdo,$user);
 phone_chat_test(count($updates)===1&&$updates[0]['conversation_id']===2,'signed-in owner receives connected phone activity while in Admin');
-phone_chat_test(!str_contains(json_encode($updates),'Private words'),'generic announcement does not copy private message text into Admin Agent');
+phone_chat_test($updates[0]['message']==='Private words stay in the personal Chat.'&&$updates[0]['sender_name']==='Field phone'
+    &&$updates[0]['reply']['device_id']===$id,'the owner receives the exact authorized phone message and native Reply target');
 $notice=$pdo->query('SELECT * FROM notifications')->fetch();
+phone_chat_test(!str_contains(json_encode($notice),'Private words'),'durable generic notification storage does not copy private message text');
+phone_chat_test((int)$pdo->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id<>2')->fetchColumn()===1,'personal phone activity does not create a post in another Chat or the Admin Agent');
 phone_chat_test(str_contains($notice['target_url'],'conversation_id=2')&&str_contains($notice['target_url'],'message_id='),'notice opens the exact native private Chat message');
 $messages=$pdo->query('SELECT * FROM chat_messages WHERE conversation_id=2')->fetchAll();
 $history=vp3_paired_phone_owner_history_v1($pdo,1,7,2,$messages,array_fill_keys(array_column($messages,'id'),true));

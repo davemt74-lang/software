@@ -1,3 +1,4 @@
+import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -22,7 +23,7 @@ const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executa
 async function check(name,fn){await fn();checks++;console.log('PASS '+name);}
 try{
   const context=await browser.newContext({viewport:{width:1280,height:850}});const page=await context.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:'export class Human {async load(){if(window.deferModel)await new Promise(r=>window.releaseModel=r)} async detect(){return {face:window.mockFaces}}}'}));
+  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture('export class Human {async load(){if(window.deferModel)await new Promise(r=>window.releaseModel=r)} async detect(){return {face:window.mockFaces}}}')}));
   await page.goto(url);await page.waitForSelector('.vp3-orb-ball');
   await check('page load does not open camera or popup',async()=>{assert.equal(await page.evaluate(()=>captureRequests),0);assert.equal(await page.locator('#vp3AgentChatPopup').isVisible(),false);});
   await check('public Stoneward orb animates its particles and three rings and suspends painting when hidden',async()=>{

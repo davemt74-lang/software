@@ -161,7 +161,7 @@ function user_agent_slug_v236(string $value): string
 
 function user_agents_list_v236(PDO $pdo,int $userId,bool $activeOnly=false): array
 {
-    $sql='SELECT id,owner_user_id,agent_key,display_name,agent_role,engine_key,instructions,is_default,is_profile_agent,is_active,voice_enabled,created_at,updated_at FROM user_agents WHERE owner_user_id=?';
+    $sql="SELECT id,owner_user_id,agent_key,display_name,agent_role,engine_key,instructions,is_default,is_profile_agent,is_active,voice_enabled,created_at,updated_at FROM user_agents WHERE owner_user_id=? AND agent_role<>'platform_admin'";
     if($activeOnly)$sql.=' AND is_active=1';
     $sql.=' ORDER BY is_default DESC,is_profile_agent DESC,display_name ASC,id ASC';
     $stmt=$pdo->prepare($sql);$stmt->execute([$userId]);return $stmt->fetchAll()?:[];
@@ -169,7 +169,13 @@ function user_agents_list_v236(PDO $pdo,int $userId,bool $activeOnly=false): arr
 
 function user_agent_get_v236(PDO $pdo,int $userId,int $agentId): ?array
 {
-    $stmt=$pdo->prepare('SELECT * FROM user_agents WHERE id=? AND owner_user_id=? LIMIT 1');$stmt->execute([$agentId,$userId]);return $stmt->fetch()?:null;
+    $stmt=$pdo->prepare('SELECT * FROM user_agents WHERE id=? AND owner_user_id=? LIMIT 1');$stmt->execute([$agentId,$userId]);$agent=$stmt->fetch();
+    if($agent&&($agent['agent_role']??'')==='platform_admin'){
+        $q=$pdo->prepare('SELECT * FROM users WHERE id=? AND is_active=1');$q->execute([$userId]);$live=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$live||!has_permission('admin.access',$live)||!has_permission('chat.access',$live)||!has_permission('account.access',$live)
+            ||function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)return null;
+    }
+    return $agent?:null;
 }
 
 function user_agent_create_v236(PDO $pdo,array $user,array $input): array
@@ -184,7 +190,7 @@ function user_agent_create_v236(PDO $pdo,array $user,array $input): array
     while(true){$s=$pdo->prepare('SELECT 1 FROM user_agents WHERE owner_user_id=? AND agent_key=? LIMIT 1');$s->execute([$uid,$candidate]);if(!$s->fetchColumn())break;$n++;$candidate=substr($key,0,52).'-'.$n;}
     $key=$candidate;
     $hasAny=(int)$pdo->prepare('SELECT COUNT(*) FROM user_agents WHERE owner_user_id=?')->execute([$uid]);
-    $countStmt=$pdo->prepare('SELECT COUNT(*) FROM user_agents WHERE owner_user_id=?');$countStmt->execute([$uid]);$isFirst=(int)$countStmt->fetchColumn()===0;
+    $countStmt=$pdo->prepare("SELECT COUNT(*) FROM user_agents WHERE owner_user_id=? AND agent_role<>'platform_admin'");$countStmt->execute([$uid]);$isFirst=(int)$countStmt->fetchColumn()===0;
     $isDefault=$isFirst||!empty($input['is_default']);
     $isProfile=!empty($input['is_profile_agent']);
     if($isDefault)$pdo->prepare('UPDATE user_agents SET is_default=0 WHERE owner_user_id=?')->execute([$uid]);
@@ -200,6 +206,7 @@ function user_agent_create_v236(PDO $pdo,array $user,array $input): array
 function user_agent_update_v236(PDO $pdo,array $user,array $input): array
 {
     $uid=(int)($user['id']??0);$id=(int)($input['id']??0);$before=user_agent_get_v236($pdo,$uid,$id);if(!$before)throw new RuntimeException('Agent not found.');
+    if(($before['agent_role']??'')==='platform_admin')throw new RuntimeException('The Admin Agent identity is managed by the Admin workspace.',403);
     $name=trim(preg_replace('/\s+/u',' ',(string)($input['display_name']??$before['display_name']))??'');if($name==='')throw new RuntimeException('Enter a name for your agent.');
     $role=(string)($input['agent_role']??$before['agent_role']);if(!isset(user_agent_roles_v236()[$role]))$role='custom';
     $isDefault=!empty($input['is_default']);$isProfile=array_key_exists('is_profile_agent',$input)?!empty($input['is_profile_agent']):!empty($before['is_profile_agent']);
@@ -213,8 +220,9 @@ function user_agent_update_v236(PDO $pdo,array $user,array $input): array
 function user_agent_delete_v236(PDO $pdo,array $user,int $id): void
 {
     $uid=(int)($user['id']??0);$agent=user_agent_get_v236($pdo,$uid,$id);if(!$agent)throw new RuntimeException('Agent not found.');
+    if(($agent['agent_role']??'')==='platform_admin')throw new RuntimeException('The Admin Agent identity is managed by the Admin workspace.',403);
     $pdo->prepare('DELETE FROM user_agents WHERE id=? AND owner_user_id=?')->execute([$id,$uid]);
-    if(!empty($agent['is_default'])){$s=$pdo->prepare('SELECT id FROM user_agents WHERE owner_user_id=? AND is_active=1 ORDER BY id ASC LIMIT 1');$s->execute([$uid]);$next=(int)$s->fetchColumn();if($next>0)$pdo->prepare('UPDATE user_agents SET is_default=1 WHERE id=? AND owner_user_id=?')->execute([$next,$uid]);}
+    if(!empty($agent['is_default'])){$s=$pdo->prepare("SELECT id FROM user_agents WHERE owner_user_id=? AND is_active=1 AND agent_role<>'platform_admin' ORDER BY id ASC LIMIT 1");$s->execute([$uid]);$next=(int)$s->fetchColumn();if($next>0)$pdo->prepare('UPDATE user_agents SET is_default=1 WHERE id=? AND owner_user_id=?')->execute([$next,$uid]);}
 }
 
 function user_agent_onboarding_dismissed_v236(PDO $pdo,int $uid): bool

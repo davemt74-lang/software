@@ -192,12 +192,15 @@ window.STONEFELLOW_ARTIST_CMS_V186=<?= json_encode([
 <script src="<?= e(url('/admin/artist-cms-nav-v186.js')) ?>"></script>
 <?php endif; ?>
 <?php
-// Keep Admin's existing Agent controls. A calling user's personal Phone is a
-// separate account capability and remains available while visiting Admin.
+// Admin has its own Agent identity/history; personal Phone keeps its narrow bridge.
 // Usage reporting deliberately avoids starting automatic phone/Agent polling.
 $adminPersonalPhoneUser=current_user();
 $adminUsageReadOnly=defined('VP3_SPECIALIST_USAGE_READ_ONLY')&&VP3_SPECIALIST_USAGE_READ_ONLY===true;
 if(!$adminUsageReadOnly&&$adminPersonalPhoneUser&&has_permission('chat.access',$adminPersonalPhoneUser)&&has_permission('account.access',$adminPersonalPhoneUser)){
+    if(has_permission('admin.access',$adminPersonalPhoneUser)){
+        require_once dirname(__DIR__).'/includes/admin-agent-v1.php';
+        echo vp3_admin_agent_assets_v1($adminPersonalPhoneUser);
+    }
     echo vp3_phone_workspace_runtime_v1($adminPersonalPhoneUser);
     echo vp3_agent_phone_shell_assets_v1($adminPersonalPhoneUser);
 }
