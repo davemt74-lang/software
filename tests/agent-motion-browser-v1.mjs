@@ -1,3 +1,4 @@
+import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -42,7 +43,7 @@ const mock=`export class Human{
 let checks=0;const pass=name=>{checks++;console.log('PASS '+name);};
 try{
  const page=await browser.newPage({viewport:{width:1100,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:mock}));
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture(mock)}));
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3AgentMotion);
  await page.evaluate(()=>VP3AgentEyes.toggle());assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);
  await page.locator('[data-motion-enabled]').click();await page.waitForFunction(()=>!document.querySelector('[data-motion-enabled]').checked);assert.equal(await page.evaluate(()=>acquisitions),0);
@@ -70,6 +71,10 @@ try{
  });
  assert.equal(frozen.first.inferred,frozen.second.inferred);assert.ok(frozen.second.repeated>frozen.first.repeated);assert.equal(frozen.enabled,true);
  pass('repeated decoded frames skip inference without pretending the hand disappeared');
+ // Runner delays can extend the pause past the ownership reset threshold.
+ // Establish fresh open-hand evidence before starting a new known pinch.
+ const resumed=await page.evaluate(()=>{handRatio=.8;return VP3AgentMotion.diagnostics().metrics.inferred;});
+ await page.waitForFunction(min=>VP3AgentMotion.diagnostics().metrics.inferred>=min,resumed+5);
  await page.evaluate(()=>handRatio=.05);await page.waitForFunction(()=>VP3LiveContext.snapshot()?.eyes?.motion?.kind==='hold');
  const observation=await page.evaluate(()=>VP3LiveContext.snapshot().eyes.motion);assert.deepEqual(Object.keys(observation).sort(),['kind','observed_at']);
  await page.evaluate(()=>handRatio=.8);await page.waitForTimeout(250);pass('real recognition supplies a bounded gesture to the canonical Chat context without hand frames or identity claims');

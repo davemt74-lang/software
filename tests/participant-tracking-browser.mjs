@@ -1,3 +1,4 @@
+import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +19,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromiu
 const test=async(name,fn)=>{await fn();checks++;console.log('PASS '+name);};
 try{
  const page=await browser.newPage({viewport:{width:1280,height:850}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:'export class Human {async load(){} async detect(){return {face:window.faces}}}'}));
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture('export class Human {async load(){} async detect(){return {face:window.faces}}}')}));
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3VoiceGuard);
  const a=Array.from({length:32},(_,i)=>i===0?1:0),b=Array.from({length:32},(_,i)=>i===1?1:0);
  await page.evaluate(({a,b})=>{people=[{id:'7',name:'David',embeddings:[a,a,a],recognitionEnabled:true},{id:'8',name:'Alex',embeddings:[b,b,b],recognitionEnabled:true}];faces=[{box:[100,140,110,140],embedding:a},{box:[380,140,110,140],embedding:b}];},{a,b});

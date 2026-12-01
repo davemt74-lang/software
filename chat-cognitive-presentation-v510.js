@@ -1039,6 +1039,30 @@
     }
   }
 
+  function eyesStartupDebugLines(startup) {
+    if(!startup||startup.version!=='eyes-startup-v1')return [];
+    const states={idle:'Off',loading:'Loading',ready:'Ready',failed:'Failed',cancelled:'Stopped'};
+    const stages={off:'Off',runtime:'Camera software',backend:'Processing backend',participant_models:'Participant models',
+      camera:'Camera permission',video:'Camera preview',inference:'First camera check',hand_models:'Hand models',ready:'Ready'};
+    const reasons={runtime_unavailable:'Camera software unavailable',runtime_version_mismatch:'Unexpected camera software version',
+      backend_unavailable:'Processing backend unavailable',model_unavailable:'Model could not load',stage_timeout:'Stage timed out',
+      camera_denied:'Camera permission denied',camera_not_found:'No camera found',camera_busy:'Camera busy',
+      camera_unavailable:'Camera unavailable',inference_failed:'Camera processing failed',cancelled:'Stopped'};
+    const models={unavailable:'Unavailable',unloaded:'Not loaded',loading:'Loading',ready:'Ready',failed:'Failed'};
+    const lines=['Camera readiness: '+(states[startup.state]||'Unavailable')+' · '+(stages[startup.stage]||'Unavailable'),
+      'Camera runtime: Human '+(startup.runtime_version==='3.3.6'?'3.3.6':'unavailable')+' · eyes-startup-v1',
+      'Camera startup attempt: '+(Number.isSafeInteger(startup.attempt)&&startup.attempt>=0?startup.attempt:0)+' · manual retry',
+      'Camera models: participants '+(models[startup.participant_models]||'Unavailable')+' · hands '+(models[startup.hand_models]||'Unavailable'),
+      'Camera model cache: '+(startup.cache_mode==='fresh_network'?'Fresh network recovery':'Browser cache')];
+    if(startup.failure){
+      const failure=startup.failure,detail=[reasons[failure.code]||'Unavailable'];
+      if(['human.esm.js','blazeface.json','facemesh.json','faceres.json','handtrack.json','handlandmark-lite.json'].includes(failure.asset))detail.push(failure.asset);
+      if(Number.isInteger(failure.status)&&failure.status>=400&&failure.status<=599)detail.push('HTTP '+failure.status);
+      lines.push('Camera last failure: '+detail.join(' · '));
+    }
+    return lines;
+  }
+
   function eyesDebugLines(capture, status, voice) {
     if (!capture && !status) return [];
     const captureLabels = {
@@ -1060,6 +1084,7 @@
       if (capture.state !== 'off') lines.push(`Camera to Chat: ${capture.chat_linked === true && id(capture.conversation_id)
         ? 'Linked to this Chat' : capture.waiting_for_chat === true ? 'Waiting for saved Chat' : 'Local to this browser'}`);
     }
+    lines.push(...eyesStartupDebugLines(capture?.startup));
     const motion=capture?.motion;
     if(motion){
       const tracking={off:'Off',loading:'Loading',tracking:'Tracking one hand',no_hand:'No clear hand',multiple_participants:'Multiple participants',waiting_frame:'Waiting for fresh frames'};
@@ -1812,6 +1837,9 @@
     current.connectionState=connection?.state||null;
     const connectionLines=browserConnectionLines(connection);
     current.connection.textContent=connectionLines.join('\n');
+    const startupLines=eyesStartupDebugLines(browserEyes?.startup);
+    current.eyesStartup.hidden=!startupLines.length;
+    current.eyesStartupReport.textContent=startupLines.join('\n');
     const motionLines=eyesDebugLines(browserEyes,null,null).filter(line=>/^(?:Pinch:|Motion )/.test(line));
     current.motionRuntime.hidden=!motionLines.length;
     current.motionReport.textContent=motionLines.join('\n');
@@ -1925,6 +1953,7 @@
       '<p role="status" data-initiative-debug-copy-status></p></div></div></header>' +
       '<div class="initiative-debug-content"><p role="status" data-initiative-debug-read></p>' +
       '<section aria-label="Chat connection diagnostics"><h3>Chat connection</h3><pre data-initiative-debug-connection></pre></section>' +
+      '<section data-initiative-debug-eyes-startup hidden aria-label="Camera readiness diagnostics"><h3>Camera readiness</h3><pre data-initiative-debug-eyes-startup-report></pre></section>' +
       '<section data-initiative-debug-motion-runtime hidden aria-label="Motion runtime diagnostics"><h3>Motion runtime</h3><pre data-initiative-debug-motion-report></pre></section>' +
       '<section class="initiative-debug-activity" aria-labelledby="initiativeDebugActivityTitle">' +
       '<div class="initiative-debug-activity-heading"><h3 id="initiativeDebugActivityTitle">Specialist activity</h3>' +
@@ -1946,6 +1975,7 @@
     refresh.disabled = conversationId === 0;
     const current = {panel,conversationId,refresh,report:panel.querySelector('[data-initiative-debug-report]'),connection:panel.querySelector('[data-initiative-debug-connection]'),
       motionRuntime:panel.querySelector('[data-initiative-debug-motion-runtime]'),motionReport:panel.querySelector('[data-initiative-debug-motion-report]'),
+      eyesStartup:panel.querySelector('[data-initiative-debug-eyes-startup]'),eyesStartupReport:panel.querySelector('[data-initiative-debug-eyes-startup-report]'),
       history:panel.querySelector('[data-initiative-debug-history]'),historyReport:panel.querySelector('[data-initiative-debug-history-report]'),
       returnFocus:document.activeElement,meta:panel.querySelector('[data-initiative-debug-meta]'),
       readNotice:panel.querySelector('[data-initiative-debug-read]'),

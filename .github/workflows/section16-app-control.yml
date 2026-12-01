@@ -39,6 +39,7 @@ jobs:
       - name: Camera ownership, Pinch and training UI
         if: matrix.php == '8.3'
         run: |
+          node tests/agent-eyes-startup-browser-v1.mjs
           node tests/agent-motion-browser-v1.mjs
           node tests/agent-live-sensory-producers-browser.mjs
           node tests/chat-connection-diagnostics-browser-v1.mjs
