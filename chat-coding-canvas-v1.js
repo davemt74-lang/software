@@ -1711,7 +1711,7 @@
   }
   function updateFooterStatus() {
     const pending=lastIntent?.pending===true;
-    let status=pending?'Submitting your Canvas request…':jobLabels[job?.state]||'';
+    let status=pending?'Submitting request · Awaiting confirmation':jobLabels[job?.state]||'';
     const received=liveProgress?.runId===job?.run_id?liveProgress:null;
     if(!pending&&job?.state==='running'){
       status=pollingError?'Connection interrupted · Checking the saved run':received?.receivedBytes>0
@@ -2329,7 +2329,7 @@
     const wasEditing = editing();
     if (!enterPanel('editor')) return;
     if(!wasEditing&&current?.revision&&window.innerWidth>1100)setEditorTab('split');
-    editorControls.open=Boolean(job||lastIntent?.pending||!current?.revision);
+    editorControls.open=Boolean(lastIntent?.pending||!current?.revision);
     if(!prompt.value.trim()&&composerMode==='chat')setComposerMode(current?.revision?'repair':'build');
     const version = epoch;
     if (!wasShown && restoreSelection) {

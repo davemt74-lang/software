@@ -86,5 +86,5 @@ $compactDetail=vp3_coding_canvas_response_view_v1($pdo,$owner,7,11,$compactJob['
 check($compactDetail['stop_reason']==='max_tokens'&&$compactDetail['can_recover'],'Complete compact source can be reviewed for explicit recovery with the real stop reason');
 $compactSaved=vp3_coding_canvas_response_recover_v1($pdo,$owner,7,11,$compactJob['run_id'],agent_event_uuid_v1920());
 check($compactSaved['revision']['artifact']===$compact&&$compactSaved['canvas']['active_revision']===$next['canvas']['active_revision'],'Manual compact recovery uses the pinned original without replacing the active app');
-check($compactSaved['state']['value']==$next['state']['value']&&!$compactSaved['revision']['test_passed']&&$compactCalls===1,'Compact recovery preserves app data, requires testing and makes no additional provider request');
+check(json_encode($compactSaved['state']['value'],JSON_THROW_ON_ERROR)===json_encode($next['state']['value'],JSON_THROW_ON_ERROR)&&!$compactSaved['revision']['test_passed']&&$compactCalls===1,'Compact recovery preserves app data, requires testing and makes no additional provider request');
 echo 'CODING_CANVAS_RESPONSE=PASS ('.$checks." assertions)\n";
