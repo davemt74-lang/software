@@ -8,7 +8,7 @@ function setup_reject(callable $run,int $status,string $message):void{try{$run()
 $empty=hash('sha256','');$GLOBALS['pr_fixture_base_url']='';
 setup_reject(fn()=>vp3_github_callback_v1(),503,'Missing origin has an actionable setup error');
 foreach(['http://example.test','https://user:pass@example.test','https://example.test/path','https://example.test?x=y','https://example.test/#hash','https://example.test\\evil','https://example.test/\ninvalid'] as $bad)
-    setup_reject(fn()=>vp3_github_public_origin_save_v2($pdo,$actor,$bad,$empty),503,'Invalid origin refused');
+    setup_reject(fn()=>vp3_github_public_origin_save_v2($pdo,$actor,$bad,$empty),422,'Invalid origin refused');
 setup_reject(fn()=>vp3_github_public_origin_save_v2($pdo,['id'=>3],'https://example.test',$empty),403,'Members cannot change platform callbacks');
 $_SERVER['HTTP_X_TEST_PARTICIPANT']='1';setup_reject(fn()=>vp3_github_public_origin_save_v2($pdo,$actor,'https://example.test',$empty),403,'Participant cannot change callbacks');unset($_SERVER['HTTP_X_TEST_PARTICIPANT']);
 vp3_github_public_origin_save_v2($pdo,$actor,' https://vp3.example.test/ ',$empty);

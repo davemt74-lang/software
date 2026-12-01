@@ -56,7 +56,7 @@ try{$callback=vp3_github_callback_v1();}catch(Throwable $e){if($error==='')$erro
 <label><input type="checkbox" name="agent_read" <?= $state['agent_read']?'checked':'' ?>> Allow the GitHub specialist to read saved PR findings for my private Agent</label>
 <label><input type="checkbox" name="code_read" <?= $state['code_read']?'checked':'' ?>> Allow explicit source-file previews in linked Coding Canvases</label>
 <p>Tracking reads repository metadata, checks and reviews. Source previews require the separate permission above. No repository changes or merges are granted.</p><button class="connections-button" type="submit">Save repository access</button></form>
-<p><a href="<?= e(url('/github-workspace.php')) ?>">Open GitHub specialist &amp; PR tracking</a><?php if(user_has_role('admin',$actor,true)): ?> · <a href="<?= e(url('/admin/agent-development.php?view=prs')) ?>">Admin Development tracker</a><?php endif; ?></p>
+<p><a href="<?= e(url('/github-workspace.php')) ?>"<?= $embedded?' target="_blank" rel="noopener noreferrer"':'' ?>>Open GitHub specialist &amp; PR tracking</a><?php if(user_has_role('admin',$actor,true)): ?> · <a href="<?= e(url('/admin/agent-development.php?view=prs')) ?>"<?= $embedded?' target="_blank" rel="noopener noreferrer"':'' ?>>Admin Development tracker</a><?php endif; ?></p>
 <?php endif; ?>
 <?php if($state['disconnect_revision']!==''): ?>
 <form method="post"><?= csrf_field() ?><input type="hidden" name="owner_key" value="<?= (int)$actor['id'] ?>"><input type="hidden" name="revision" value="<?= e($state['disconnect_revision']) ?>"><input type="hidden" name="action" value="disconnect"><button class="connections-button connections-secondary" type="submit">Disconnect GitHub</button></form>

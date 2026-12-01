@@ -30,7 +30,7 @@ The GitHub Admin page uses the shared Admin shell and native Admin Agent footer.
 ## Evidence
 
 - `tests/github-admin-setup-v2.php`: 17 cases covering callback setup, current administrator authority, stale changes and subfolder installs.
-- `tests/github-admin-connect-browser-v2.mjs`: 46 journeys through the actual Admin shell, registration/callback controllers, authorization popup, repository save/disconnect, retries, session changes and desktop/mobile sizing. Provider responses use an isolated fixture; this does not claim a live GitHub App was registered.
+- `tests/github-admin-connect-browser-v2.mjs`: 48 journeys through the actual Admin shell, registration/callback controllers, authorization popup, repository save/disconnect, retries, session changes, secondary workspace links and desktop/mobile sizing. Provider responses use an isolated fixture; this does not claim a live GitHub App was registered.
 - `tests/agent-development-github-v1.php`: 72 cases, SQLite and native MariaDB.
 - `tests/agent-connection-github-v1.php`: 55 cases, SQLite and native MariaDB.
 - `tests/coding-canvas-github-v1.php`: 25 cases, SQLite and native MariaDB.

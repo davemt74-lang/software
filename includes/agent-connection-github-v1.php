@@ -35,7 +35,11 @@ function vp3_github_public_origin_save_v2(PDO $pdo,array $actor,mixed $value,str
 {
     vp3_dev_pr_authorize_v1($pdo,$actor);
     if(!is_string($value))throw new Vp3DevelopmentGitHubErrorV1('Enter the public HTTPS site address.',422);
-    $value=trim($value);if($value!=='')$value=vp3_github_public_origin_v2($value);
+    $value=trim($value);
+    if($value!==''){
+        try{$value=vp3_github_public_origin_v2($value);}
+        catch(Vp3DevelopmentGitHubErrorV1){throw new Vp3DevelopmentGitHubErrorV1('Enter an HTTPS address such as https://example.com, without a path, sign-in details or query.',422);}
+    }
     section12_owner_transaction($pdo,(int)$actor['id'],static function()use($pdo,$actor,$value,$expected):void{
         vp3_dev_pr_authorize_v1($pdo,$actor);
         $q=$pdo->prepare('SELECT setting_value FROM settings WHERE setting_key=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));

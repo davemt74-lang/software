@@ -121,6 +121,8 @@ try {
   await settings.getByText('Connected as fixture-admin',{exact:true}).waitFor();
   check(page.url()===adminAddress&&await dialog.isVisible(),'Successful authorization returns to the same open modal');
   check(await settings.locator('input[name="repositories[]"]').count()===1,'Connected modal lists installed repositories');
+  check(await settings.getByRole('link',{name:'Open GitHub specialist & PR tracking',exact:true}).getAttribute('target')==='_blank','Workspace link opens outside the account modal');
+  check(await settings.getByRole('link',{name:'Admin Development tracker',exact:true}).getAttribute('target')==='_blank','Admin tracker link opens outside the account modal');
   await settings.locator('input[name="repositories[]"]').check();
   await settings.getByRole('button',{name:'Save repository access',exact:true}).click();
   await settings.getByText('GitHub permissions saved.',{exact:true}).waitFor();
