@@ -83,6 +83,17 @@ function agent_email_composer_validate_v1(array $draft, array &$payload): void
         $settings = agent_email_followthrough_settings_v1(array_diff_key($saved,array_flip(['version','user_message_id'])),false);
         $payload['followthrough'] = $settings + ['version'=>1,'user_message_id'=>$saved['user_message_id']];
     }
+    if (array_key_exists('gmail_capture_reply_v1',$payload)) {
+        require_once __DIR__.'/gmail-email-capture-reply-v1.php';
+        $payload['gmail_capture_reply_v1']=gmail_email_capture_reply_binding_v1($payload['gmail_capture_reply_v1']);
+        if (!isset($payload['reply'],$payload['composer']) || isset($payload['auto_revision']) || isset($payload['outbound_followup'])) {
+            throw new DomainException('The saved capture reply source is unavailable.',503);
+        }
+    }
+    if (array_key_exists('gmail_capture_reply_manual_v1',$payload)
+        && (!isset($payload['gmail_capture_reply_v1']) || $payload['gmail_capture_reply_manual_v1']!==true)) {
+        throw new DomainException('The saved capture reply writing state is unavailable.',503);
+    }
 }
 
 function agent_email_composer_public_v1(array $draft, array $payload, array $public): array
@@ -127,6 +138,10 @@ function agent_email_composer_public_v1(array $draft, array $payload, array $pub
     }
     $public['can_open_source'] = $readable;
     $public['source'] = agent_email_review_queue_source_public_v1($draft,$payload,$readable);
+    if (isset($payload['gmail_capture_reply_v1'])) {
+        require_once __DIR__.'/gmail-email-capture-reply-v1.php';
+        $public=gmail_email_capture_reply_public_v1($draft,$payload,$public);
+    }
     return $public;
 }
 
@@ -174,13 +189,17 @@ function agent_email_composer_create_v1(PDO $pdo, array $user, array $principal,
     $owner = (int)$user['id'];
     $agent = (int)($principal['agent_id'] ?? 0);
     $id = substr(hash('sha256',json_encode(['vp3-email-composer-v1',$owner,$agent,$conversation,$request],JSON_THROW_ON_ERROR)),0,32);
-    $draft = agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$user,$principal,$conversation,$userMessage,$owner,$agent,$id,$to,$subject,$body,$instruction,$nativeReply): array {
+    $create=static function () use ($pdo,$user,$principal,$conversation,$userMessage,$owner,$agent,$id,$to,$subject,$body,$instruction,$nativeReply): array {
         agent_connection_email_chat_authority_v1($pdo,$user,$principal,$conversation);
         $connection = agent_email_composer_connection_v1($pdo,$user);
         if ($nativeReply!==null) {
-            if ($instruction!=='' || (int)$connection['id']!==$nativeReply['connection_id'] || $connection['account_email']!==$nativeReply['account']) throw new DomainException('The reply connection changed.',409);
+            if (($instruction!=='' && !isset($nativeReply['gmail_capture_reply_v1'])) || (int)$connection['id']!==$nativeReply['connection_id'] || $connection['account_email']!==$nativeReply['account']) throw new DomainException('The reply connection changed.',409);
             $connection=agent_connections_require_grant_v1($pdo,$owner,$nativeReply['connection_id'],'reply',$nativeReply['grant']);
             $nativeReply['reply']=agent_connection_gmail_reply_binding_v1($nativeReply['reply']);
+            if (isset($nativeReply['gmail_capture_reply_v1'])) {
+                require_once __DIR__.'/gmail-email-capture-reply-v1.php';
+                $nativeReply['gmail_capture_reply_v1']=gmail_email_capture_reply_binding_v1($nativeReply['gmail_capture_reply_v1']);
+            }
         }
         if (!vp3_agent_chat_conversation_v380($pdo,$conversation,$owner,$agent > 0 ? ['id'=>$agent] : null,$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')) {
             throw new DomainException('Open the original private Chat to compose an email.',403);
@@ -191,7 +210,8 @@ function agent_email_composer_create_v1(PDO $pdo, array $user, array $principal,
             if ($nativeReply!==null) {
                 $existingPayload=agent_connection_email_chat_payload_v1($saved);
                 if (($existingPayload['reply']??null)!==$nativeReply['reply']||(int)$saved['connection_id']!==$nativeReply['connection_id']
-                    ||$saved['authorization_key']!==$nativeReply['grant']||$saved['recipient']!==$to) throw new DomainException('This reply request belongs to another saved email.',409);
+                    ||$saved['authorization_key']!==$nativeReply['grant']||$saved['recipient']!==$to
+                    ||($existingPayload['gmail_capture_reply_v1']??null)!==($nativeReply['gmail_capture_reply_v1']??null)) throw new DomainException('This reply request belongs to another saved email.',409);
             }
             return $saved;
         }
@@ -206,11 +226,25 @@ function agent_email_composer_create_v1(PDO $pdo, array $user, array $principal,
         }
         if ($userMessage < 1) throw new DomainException('Use a saved Agent Chat to prepare an email.',422);
         $payload = ['subject'=>$subject,'body'=>$body,'attachments'=>[], 'composer'=>['version'=>1,'saved_at'=>$now]];
-        if ($nativeReply!==null) $payload += ['reply'=>$nativeReply['reply'],'soul_version'=>$nativeReply['soul_version'],'soul_revision'=>$nativeReply['soul_revision']];
+        if ($nativeReply!==null) {
+            $payload['reply']=$nativeReply['reply'];
+            if (isset($nativeReply['gmail_capture_reply_v1'])) $payload['gmail_capture_reply_v1']=$nativeReply['gmail_capture_reply_v1'];
+            else $payload+=['soul_version'=>$nativeReply['soul_version'],'soul_revision'=>$nativeReply['soul_revision']];
+        }
         $status = 'prepared';
         if ($instruction !== '') {
-            $payload['write'] = agent_connection_email_chat_write_request_v1('compose_new',$instruction,$pdo,$user);
-            $status = 'write_queued';
+            try {
+                $payload['write'] = agent_connection_email_chat_write_request_v1(isset($payload['gmail_capture_reply_v1'])?'compose':'compose_new',$instruction,$pdo,$user);
+                $status = 'write_queued';
+            } catch (Vp3SpecialistUnavailableV1 $error) {
+                if (!isset($payload['gmail_capture_reply_v1'])) throw $error;
+                $payload['gmail_capture_reply_manual_v1']=true;
+            }
+        }
+        if (isset($payload['gmail_capture_reply_v1'])) {
+            gmail_email_capture_reply_current_v1($pdo,['id'=>$id,'owner_user_id'=>$owner,'agent_id'=>$agent,'conversation_id'=>$conversation,
+                'user_message_id'=>$userMessage,'connection_id'=>(int)$connection['id'],'authorization_key'=>$connection['authorization_key'],
+                'account_email'=>$connection['account_email'],'recipient'=>$to,'status'=>$status],$payload);
         }
         $encoded = ai_encrypt_secret(json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
         $pdo->prepare('INSERT INTO agent_connection_email_drafts_v1
@@ -218,12 +252,15 @@ function agent_email_composer_create_v1(PDO $pdo, array $user, array $principal,
             VALUES (?,?,?,?,?,?,?,?,?,?,?,0)')->execute([$id,$owner,$agent,$conversation,$userMessage,
                 (int)$connection['id'],$connection['authorization_key'],$connection['account_email'],$to,$encoded,$status]);
         $saved=agent_connection_email_chat_draft_v1($pdo,$owner,$agent,$conversation,$id);
-        if ($nativeReply!==null) {
+        if ($nativeReply!==null && !isset($payload['gmail_capture_reply_v1'])) {
             require_once __DIR__.'/agent-email-preferences-v1.php';
             agent_email_preferences_capture_generated_v1($pdo,$saved,$nativeReply['generation_key']);
         }
         return $saved;
-    });
+    };
+    $draft=isset($nativeReply['gmail_capture_reply_v1'])
+        ?gmail_email_capture_reply_atomic_v1($pdo,$owner,$nativeReply['connection_id'],$nativeReply['grant'],$create)
+        :agent_commerce_atomic_pa2($pdo,$create);
     return agent_connection_email_chat_public_draft_v1($draft,$key,time());
 }
 
@@ -233,7 +270,7 @@ function agent_email_composer_list_v1(PDO $pdo, array $user, array $principal, i
 }
 
 /** Save/requeue one exact revision; source-derived reply addresses and subjects cannot be redirected. */
-function agent_email_composer_change_v1(PDO $pdo, array $user, array $principal, int $conversation, array $input, string $key): array
+function agent_email_composer_change_v1(PDO $pdo, array $user, array $principal, int $conversation, array $input, string $key, ?callable $http=null): array
 {
     $user = agent_connection_email_chat_authority_v1($pdo,$user,$principal,$conversation);
     $id = $input['draft_id'] ?? null;
@@ -242,6 +279,7 @@ function agent_email_composer_change_v1(PDO $pdo, array $user, array $principal,
     $agent = (int)($principal['agent_id'] ?? 0);
     $draft = agent_connection_email_chat_draft_v1($pdo,$owner,$agent,$conversation,$id);
     $payload = agent_connection_email_chat_payload_v1($draft);
+    if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_current_v1($pdo,$draft,$payload,null,$input['action']==='compose_generate',$http);
     $status = agent_connection_email_chat_draft_status_v1($draft,$payload,time());
     if (isset($payload['auto_revision']) || !in_array($status,['prepared','write_failed'],true)) {
         throw new DomainException('This email draft can no longer be edited.',409);
@@ -284,17 +322,23 @@ function agent_email_composer_change_v1(PDO $pdo, array $user, array $principal,
         $kind = isset($payload['outbound_followup']) ? 'revise'
             : (isset($payload['reply']) ? (trim($payload['body']) === '' ? 'compose' : 'revise') : 'compose_new');
         $payload['write'] = agent_connection_email_chat_write_request_v1($kind,$instruction,$pdo,$user);
+        unset($payload['gmail_capture_reply_manual_v1']);
         $next = 'write_queued';
     } else throw new DomainException('Choose a valid email composer action.',422);
     // Keep the proposal's original source and creation time when the owner edits it.
     $payload['composer'] = array_replace($payload['composer'] ?? ['version'=>1],['saved_at'=>time()]);
-    $row = agent_commerce_atomic_pa2($pdo,static function () use ($pdo,$user,$principal,$conversation,$draft,$payload,$recipient,$next,$input,$owner,$agent,$followthrough,$followthroughChanged): array {
+    $save=static function () use ($pdo,$user,$principal,$conversation,$draft,$payload,$recipient,$next,$input,$owner,$agent,$followthrough,$followthroughChanged): array {
+        if (isset($payload['gmail_capture_reply_v1'])) {
+            gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
+            $pdo->prepare('SELECT id FROM users WHERE id=?'.agent_commerce_lock_pa2($pdo))->execute([$owner]);
+        }
         agent_connection_email_chat_authority_v1($pdo,$user,$principal,$conversation);
         $connection = agent_connections_require_grant_v1($pdo,$owner,(int)$draft['connection_id'],
             isset($payload['reply']) || isset($payload['outbound_followup']) ? 'reply' : 'send',$draft['authorization_key']);
         if ($connection['account_email'] !== $draft['account_email'] || !agent_connection_gmail_ready_v1()) {
             throw new DomainException('Gmail access changed. Reopen the saved draft.',409);
         }
+        if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
         if ($input['action'] === 'compose_save') $payload['attachments'] = agent_email_attachments_freeze_v1($pdo,$owner,$input['attachment_ids']);
         if ($followthrough !== null) {
             if (!$followthrough['enabled']) unset($payload['followthrough']);
@@ -326,7 +370,10 @@ function agent_email_composer_change_v1(PDO $pdo, array $user, array $principal,
             agent_email_preferences_capture_edit_v1($pdo,$draft,$saved);
         }
         return $saved;
-    });
+    };
+    $row=isset($payload['gmail_capture_reply_v1'])
+        ?gmail_email_capture_reply_atomic_v1($pdo,$owner,(int)$draft['connection_id'],$draft['authorization_key'],$save)
+        :agent_commerce_atomic_pa2($pdo,$save);
     return agent_connection_email_chat_public_draft_v1($row,$key,time());
 }
 

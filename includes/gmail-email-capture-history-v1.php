@@ -103,6 +103,7 @@ function gmail_email_capture_reminder_notes_v1(PDO $pdo,array $user,array $princ
 /** Receipt links contain native IDs only. Never copy a second calendar/task payload. */
 function gmail_email_capture_action_receipt_v1(PDO $pdo,array $user,array $principal,array $row): array
 {
+    if(($row['kind']??null)==='reply')return gmail_email_capture_reply_receipt_v1($pdo,$user,$principal,$row);
     if(in_array($row['kind']??null,['agent','research','amazon','issue'],true))return gmail_email_capture_chat_action_receipt_v1($pdo,$user,$principal,$row);
     $owner=(int)$user['id'];$id=(int)$row['record_id'];$kind=$row['kind'];$native=null;$detail='';$href=null;
     if ($kind==='calendar'&&has_permission('account.access',$user)) {
@@ -143,7 +144,7 @@ function gmail_email_capture_actions_v1(PDO $pdo,array $user,array $principal,in
 {
     $args=[(int)$user['id'],(int)($principal['agent_id']??0),$chat,gmail_email_capture_source_hash_v1($source,(int)($principal['agent_id']??0),$chat)];
     if ($capture!==null) $args[]=$capture;
-    $q=$pdo->prepare("SELECT * FROM agent_gmail_capture_actions_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND source_hash=? AND kind NOT IN ('card','attempt')".($capture!==null?' AND capture_id=?':'').' ORDER BY created_epoch DESC,id DESC LIMIT 40');
+    $q=$pdo->prepare("SELECT * FROM agent_gmail_capture_actions_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND source_hash=? AND kind NOT IN ('card','attempt','reply_req')".($capture!==null?' AND capture_id=?':'').' ORDER BY created_epoch DESC,id DESC LIMIT 40');
     $q->execute($args);return array_values(array_filter(array_map(static fn(array $r):array=>gmail_email_capture_action_receipt_v1($pdo,$user,$principal,$r),$q->fetchAll(PDO::FETCH_ASSOC)),static fn(array $r):bool=>$r['status']!=='resolved'));
 }
 

@@ -755,13 +755,13 @@ try{
   await check('date selection prioritizes calendar and reminder without dispatching analysis or saves',async()=>{
     await dragRegion(cp);const menu=cp.getByRole('menu');
     assert.deepEqual(await menu.locator('[data-suggested]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction)),['calendar','reminder']);
-    assert.equal(await menu.getByRole('menuitem').count(),12);assert.equal(contextual.requests.length,0);assert.equal(await cp.evaluate(()=>pickers.length+popups.length),0);
+    assert.equal(await menu.getByRole('menuitem').count(),13);assert.equal(contextual.requests.length,0);assert.equal(await cp.evaluate(()=>pickers.length+popups.length),0);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-desktop.png',fullPage:true});
     await menu.getByRole('menuitem',{name:'Add to calendar',exact:true}).click();assert.equal(contextual.saves.size,0);assert.equal(await cp.getByLabel('Date',{exact:true}).inputValue(),'');
   });
   await check('typed product selection immediately promotes research and Amazon while preserving every action once',async()=>{
     await selectText('Example Camera X2');assert.deepEqual(await suggestionIds(),['research','amazon']);
-    const all=await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));assert.equal(all.length,12);assert.equal(new Set(all).size,12);
+    const all=await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').evaluateAll(items=>items.map(el=>el.dataset.emailCaptureAction));assert.equal(all.length,13);assert.equal(new Set(all).size,13);
     assert.equal(contextual.requests.length,0);assert.equal(await cp.getByRole('button',{name:'Search Amazon',exact:true}).count(),1);
   });
   await check('a requested follow-up prioritizes an editable task and reminder without saving',async()=>{
@@ -794,7 +794,7 @@ try{
     await cp.setViewportSize({width:390,height:844});await cp.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await selectText('Please review the camera offer by December 12.');assert.deepEqual(await suggestionIds(),['task','calendar','research']);assert.ok(await cp.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.equal(await cp.locator('.vp3-email-capture-notice').innerText(),'Selected text updated. Choose an action.');
-    assert.equal(await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').count(),12);
+    assert.equal(await cp.locator('.vp3-email-capture-actions [data-email-capture-action]').count(),13);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-phone.png',fullPage:true});
     await cp.getByRole('button',{name:'Close',exact:true}).click();await dragRegion(cp,'#product');const box=await cp.getByRole('menu').boundingBox();assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=391&&box.y+box.height<=845);
     if(process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS)await cp.screenshot({path:process.env.VP3_GMAIL_CAPTURE_SCREENSHOTS+'/capture-context-menu-phone.png',fullPage:true});

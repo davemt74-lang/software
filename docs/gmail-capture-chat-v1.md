@@ -1,5 +1,7 @@
 # Gmail capture cards in Chat
 
+The capture-to-reply extension is documented in [Replies from selected Gmail content](gmail-capture-replies-v1.md).
+
 ## Purpose
 
 Keep a selected part of an email, the owner's annotation, and the actions taken

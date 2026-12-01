@@ -665,7 +665,8 @@ function agent_connection_email_chat_reply_body_v1(PDO $pdo, array $user, int $a
         $soulUsed = ['soul_version'=>$soul['version'],'soul_revision'=>$soul['revision']];
         $data = json_encode([
             'owner_instruction'=>$plan['instruction'], 'mode'=>$plan['mode'], 'email_soul'=>$soul['content'],
-        ] + ($plan['mode'] === 'revise' ? ['current_draft'=>['subject'=>$source['subject'],'body'=>$source['body']]]
+        ] + (isset($source['capture_context']) ? ['capture_context'=>$source['capture_context']] : [])
+          + ($plan['mode'] === 'revise' ? ['current_draft'=>['subject'=>$source['subject'],'body'=>$source['body']]]
             : ['original_message'=>['subject'=>$source['subject'],'excerpt'=>$source['body']]]), JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $dispatched = false;
         $beforeDispatch = static function () use ($current,&$dispatched,$specialistRuntime): bool {
@@ -730,6 +731,7 @@ function agent_connection_email_chat_advance_write_v1(PDO $pdo, array $user, arr
         if ($connection['account_email'] !== $draft['account_email'] || !agent_connection_gmail_ready_v1()) {
             throw new DomainException('Gmail access changed. Open the draft again.',409);
         }
+        if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
         return $live;
     };
     $live = $authorize();
@@ -744,17 +746,25 @@ function agent_connection_email_chat_advance_write_v1(PDO $pdo, array $user, arr
     $claimed = agent_connection_email_chat_write_replace_v1($pdo,$draft,$payload,'writing');
     if ($claimed === null) return $read();
     $active = array_replace($draft,['status'=>'writing','message_enc'=>$claimed]);
-    $current = static function () use ($read,$authorize,$claimed,$payload,$specialistRuntime): bool {
+    $current = static function () use ($pdo,$draft,$http,$read,$authorize,$claimed,$payload,$specialistRuntime): bool {
         $specialistRuntime->assertCurrent();
         $row = $read();
         if ($row['status'] !== 'writing' || $payload['write']['lease_until'] <= time()
             || !hash_equals($claimed,$row['message_enc'])) return false;
         $authorize();
+        if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_current_v1($pdo,$draft,$payload,null,true,$http);
         return true;
     };
     try {
         if (!$current()) throw new DomainException('The Gmail writing request is no longer current.',409);
-        if ($kind === 'compose') {
+        if (isset($payload['gmail_capture_reply_v1'])) {
+            $packet=gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
+            $card=$packet['card'];
+            $source=['subject'=>$payload['subject'],'body'=>$kind==='revise'?$payload['body']:'',
+                'capture_context'=>['mode'=>$card['mode'],'coverage'=>$card['coverage'],'source_headers'=>['subject'=>$card['subject'],'from'=>$card['from']],
+                    'selected_text'=>$card['selected_text'],'saved_ocr'=>$card['extracted_text'],'saved_interpretation'=>$card['summary'],
+                    'private_owner_guidance'=>$card['note']]];
+        } elseif ($kind === 'compose') {
             $access = agent_connections_access_v1($owner,$connectionId,'read',$http,$grant);
             $source = agent_connection_gmail_reply_source_v1($access['access_token'],$payload['reply']['message_id'],$draft['account_email'],true,$http);
             if ($source['reply'] !== $payload['reply'] || $source['to'] !== $draft['recipient'] || $source['subject'] !== $payload['subject']) {
@@ -779,13 +789,20 @@ function agent_connection_email_chat_advance_write_v1(PDO $pdo, array $user, arr
         $finished = $soulUsed + $finished;
         if (isset($finished['composer'])) $finished['composer']['saved_at'] = time();
         unset($finished['write']);
-        agent_commerce_atomic_pa2($pdo,static function() use($pdo,$active,$finished,$payload,$read,$specialistRuntime): void {
+        $publish=static function() use($pdo,$active,$finished,$payload,$read,$specialistRuntime,$authorize): void {
             $specialistRuntime->assertCurrent();
+            if (isset($payload['gmail_capture_reply_v1'])) {
+                $authorize();
+                $pdo->prepare('SELECT id FROM users WHERE id=?'.agent_commerce_lock_pa2($pdo))->execute([(int)$active['owner_user_id']]);
+                gmail_email_capture_reply_current_v1($pdo,$active,$payload);
+            }
             if (agent_connection_email_chat_write_replace_v1($pdo,$active,$finished,'prepared')!==null) {
                 require_once __DIR__.'/agent-email-preferences-v1.php';
                 agent_email_preferences_capture_generated_v1($pdo,$read(),$payload['write']['attempt']);
             }
-        });
+        };
+        if(isset($payload['gmail_capture_reply_v1']))gmail_email_capture_reply_atomic_v1($pdo,(int)$active['owner_user_id'],(int)$active['connection_id'],$active['authorization_key'],$publish);
+        else agent_commerce_atomic_pa2($pdo,$publish);
     } catch (Throwable $error) {
         $payload['write']['lease_until'] = 0;
         agent_connection_email_chat_write_replace_v1($pdo,$active,$payload,'write_failed');
@@ -804,6 +821,7 @@ function agent_connection_email_chat_writing_status_v1(PDO $pdo, array $user, ar
     foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $draft) {
         try {
             $payload = agent_connection_email_chat_payload_v1($draft);
+            if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
             $write = $payload['write']??null;
             if ($write === null || $write['lease_until'] <= time()) continue;
             $connection = agent_connections_require_grant_v1($pdo,$owner,(int)$draft['connection_id'],
@@ -931,7 +949,7 @@ function agent_connection_email_chat_review_hash_v1(array $draft, bool $watch): 
 
 function agent_connection_email_chat_payload_v1(array $draft): array
 {
-    if ($draft['status'] === 'discarded') return ['subject'=>'','body'=>''];
+    if ($draft['status'] === 'discarded' && $draft['message_enc']==='') return ['subject'=>'','body'=>''];
     $decoded = json_decode(ai_decrypt_secret($draft['message_enc']), true);
     if (!is_array($decoded) || !is_string($decoded['subject']??null) || !is_string($decoded['body']??null)) {
         throw new DomainException('The saved email text is unavailable. Prepare a new draft.',503);
@@ -1078,6 +1096,7 @@ function agent_connection_email_chat_dispatch_v1(PDO $pdo, array $draft, array $
         throw new DomainException('The approved email changed. Review the draft again.',409);
     }
     $payload = agent_connection_email_chat_payload_v1($current);
+    if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_current_v1($pdo,$current,$payload);
     if (isset($payload['outbound_followup'])) {
         require_once __DIR__.'/agent-email-followthrough-v1.php';
         $bound=agent_email_followthrough_binding_current_v1($pdo,$owner,$agent,$conversation,$payload['outbound_followup'],true);
@@ -1194,6 +1213,9 @@ function agent_connection_email_chat_finish_v1(PDO $pdo, array $draft, array $re
 function agent_connection_email_chat_review_latest_v1(PDO $pdo,array $user,array $principal,int $conversationId,array $draft,array $payload,
     string $key,?callable $http): array
 {
+    if (isset($payload['gmail_capture_reply_v1'])) {
+        throw new DomainException('This reply belongs to one captured email. Open the latest message and review a new capture instead of changing its reply thread.',409);
+    }
     if (isset($payload['outbound_followup']) && $draft['status']==='source_check') {
         require_once __DIR__.'/agent-email-followthrough-v1.php';
         $bound=agent_email_followthrough_binding_current_v1($pdo,(int)$draft['owner_user_id'],(int)$draft['agent_id'],
@@ -1249,7 +1271,7 @@ function agent_connection_email_chat_action_v1(PDO $pdo, array $user, array $pri
     if (!table_exists('agent_connection_email_drafts_v1')) throw new DomainException('Run Database Upgrade to review Gmail drafts.', 503);
     if (($input['action'] ?? null) === 'compose_create') return agent_email_composer_create_v1($pdo,$user,$principal,$conversationId,$input,$key);
     if (in_array($input['action'] ?? null,['compose_save','compose_generate'],true)) {
-        return agent_email_composer_change_v1($pdo,$user,$principal,$conversationId,$input,$key);
+        return agent_email_composer_change_v1($pdo,$user,$principal,$conversationId,$input,$key,$http);
     }
     $owner = (int)$user['id'];
     $agent = (int)($principal['agent_id']??0);
@@ -1260,6 +1282,7 @@ function agent_connection_email_chat_action_v1(PDO $pdo, array $user, array $pri
     }
     $draft = agent_connection_email_chat_draft_v1($pdo,$owner,$agent,$conversationId,$id);
     $payload = agent_connection_email_chat_payload_v1($draft);
+    if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_owner_surface_v1();
     if (isset($payload['auto_revision']) && ($action !== 'review' || $draft['status'] !== 'sent')) {
         throw new DomainException('This email draft is unavailable for manual review.', 404);
     }
@@ -1267,6 +1290,9 @@ function agent_connection_email_chat_action_v1(PDO $pdo, array $user, array $pri
     $status = agent_connection_email_chat_draft_status_v1($draft,$payload,$now);
     if ($action === 'review') return agent_connection_email_chat_public_draft_v1($draft,$key,$now);
     if ($action === 'review_latest') return agent_connection_email_chat_review_latest_v1($pdo,$user,$principal,$conversationId,$draft,$payload,$key,$http);
+    if (isset($payload['gmail_capture_reply_v1']) && $action!=='discard') {
+        gmail_email_capture_reply_current_v1($pdo,$draft,$payload,null,in_array($action,['revise_ai','retry_write'],true),$http);
+    }
     if (in_array($action,['advance_write','revise','revise_ai','retry_write'],true) && isset($payload['reply'])
         && agent_connection_email_chat_answered_v1($pdo,$user,(int)$draft['connection_id'],$draft['authorization_key'],$payload['reply']['message_id'])) {
         return agent_connection_email_chat_public_draft_v1(array_replace($draft,['status'=>'answered']),$key,$now);
@@ -1284,10 +1310,17 @@ function agent_connection_email_chat_action_v1(PDO $pdo, array $user, array $pri
             throw new DomainException('This email draft changed. Review the latest version before discarding it.',409);
         }
         if (in_array($status,['prepared','write_failed','write_queued','stale','source_check','answered','failed','expired'],true)) {
-            $discard = $pdo->prepare("UPDATE agent_connection_email_drafts_v1 SET status='discarded',message_enc=''
+            // Keep only the source fence after erasing a capture reply's body, so
+            // general Drafts reads cannot lose its capture authority requirement.
+            $empty='';
+            if (isset($payload['gmail_capture_reply_v1'])) {
+                $empty=ai_encrypt_secret(json_encode(['subject'=>'','body'=>'','reply'=>$payload['reply'],
+                    'composer'=>$payload['composer'],'gmail_capture_reply_v1'=>$payload['gmail_capture_reply_v1']],JSON_THROW_ON_ERROR));
+            }
+            $discard = $pdo->prepare("UPDATE agent_connection_email_drafts_v1 SET status='discarded',message_enc=?
                 WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=? AND status=? AND message_enc=?
                     AND recipient=? AND authorization_key=? AND expires_at=?");
-            $discard->execute([$id,$owner,$agent,$conversationId,$draft['status'],$draft['message_enc'],
+            $discard->execute([$empty,$id,$owner,$agent,$conversationId,$draft['status'],$draft['message_enc'],
                 $draft['recipient'],$draft['authorization_key'],$draft['expires_at']]);
             if ($hasRevision && $discard->rowCount() !== 1) {
                 throw new DomainException('This email draft changed. Review the latest version before discarding it.',409);
@@ -1327,9 +1360,19 @@ function agent_connection_email_chat_action_v1(PDO $pdo, array $user, array $pri
                 }
             }
             $payload['write'] = agent_connection_email_chat_write_request_v1($kind,trim($instruction),$pdo,$user);
+            unset($payload['gmail_capture_reply_manual_v1']);
             $next = 'write_queued';
         }
-        if (agent_connection_email_chat_write_replace_v1($pdo,$draft,$payload,$next) === null) {
+        $replace=static function()use($pdo,$draft,$payload,$next):?string{
+            if (isset($payload['gmail_capture_reply_v1'])) {
+                gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
+                $pdo->prepare('SELECT id FROM users WHERE id=?'.agent_commerce_lock_pa2($pdo))->execute([(int)$draft['owner_user_id']]);
+                gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
+            }
+            return agent_connection_email_chat_write_replace_v1($pdo,$draft,$payload,$next);
+        };
+        if ((isset($payload['gmail_capture_reply_v1'])
+            ?gmail_email_capture_reply_atomic_v1($pdo,(int)$draft['owner_user_id'],(int)$draft['connection_id'],$draft['authorization_key'],$replace):$replace()) === null) {
             throw new DomainException('This email draft changed. Review the latest version.',409);
         }
         return agent_connection_email_chat_public_draft_v1(agent_connection_email_chat_draft_v1($pdo,$owner,$agent,$conversationId,$id),$key,$now);
@@ -1380,6 +1423,14 @@ function agent_connection_email_chat_send_saved_v1(PDO $pdo, array $draft, ?call
     $id = $draft['id'];
     $row = null;
     try {
+        // A prior claim can only reconcile its exact receipt. It never sends a
+        // second message or requires an already-answered thread to remain newest.
+        if (isset($payload['gmail_capture_reply_v1'])) {
+            gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
+            $sent=$pdo->prepare('SELECT id FROM agent_connection_sends_v1 WHERE owner_user_id=? AND connection_id=? AND operation_key=?');
+            $sent->execute([$owner,(int)$draft['connection_id'],agent_connection_email_chat_operation_key_v1($id)]);
+            if (!$sent->fetchColumn() && !$reconcileOnly) gmail_email_capture_reply_current_v1($pdo,$draft,$payload,null,true,$http);
+        }
         if (defined('VP3_PHONE_AGENT_NATIVE_V1')) vp3_phone_agent_native_execution_current_v1($pdo);
         agent_connections_send_v1($owner,(int)$draft['connection_id'],$draft['recipient'],$payload['subject'],$payload['body'],
             agent_connection_email_chat_operation_key_v1($id),$draft['authorization_key'],

@@ -25,16 +25,21 @@
     const section = node('div', '', 'vp3-gmail-capture-passage');
     section.append(node('strong', label), node('p', value)); parent.append(section);
   }
-  const labels = {calendar:'Calendar',reminder:'Reminder',task:'Task',chat:'Finding',agent:'Agent',research:'Research',amazon:'Amazon search'};
+  const labels = {calendar:'Calendar',reminder:'Reminder',task:'Task',chat:'Finding',agent:'Agent',reply:'Reply email',research:'Research',amazon:'Amazon search'};
   const states = {completed:'Completed',created:'Created',saved:'Saved',open:'Open',active:'Active',scheduled:'Scheduled',
     cancelled:'Cancelled',canceled:'Cancelled',done:'Completed',deleted:'Deleted',failed:'Failed',pending:'Waiting',processing:'Processing',
     prepared:'Prepared',opened:'Search opened',unavailable:'Unavailable',answered:'Answered',unconfirmed:'Unconfirmed',not_verified:'Not verified'};
+  const replyStates={write_queued:'Preparing reply',writing:'Writing reply',prepared:'Reply draft ready',write_failed:'Reply writing needs review',
+    sending:'Reply send not yet confirmed',sent:'Reply sent',discarded:'Reply discarded',answered:'Already answered',stale:'New email needs review',
+    source_check:'Email thread needs checking',drafting:'Preparing reply',failed:'Reply send needs review',expired:'Reply review expired',unavailable:'Reply unavailable'};
   function actionNode(action, options) {
     const row = node('li', '', 'vp3-gmail-capture-action');
     row.dataset.gmailCaptureAction = text(action.kind, 24);
     const head = node('div', '', 'vp3-gmail-capture-action-heading'), status = node('span'), title = node('p');
     const showHeading = value => {
-      status.textContent = value.available === false ? 'Unavailable' : states[value.status] || text(value.status, 60) || 'Saved';
+      status.textContent = value.available === false ? 'Unavailable' : action.kind==='reply'
+        ? value.manual_only&&value.status==='prepared'?'Manual reply draft':replyStates[value.status]||text(value.status,60)||'Reply needs review'
+        : states[value.status] || text(value.status, 60) || 'Saved';
       title.textContent = text(value.title, 250); title.hidden = !title.textContent;
     };
     head.append(node('strong', labels[action.kind] || 'Action'), status); row.append(head, title); showHeading(action);
@@ -67,8 +72,12 @@
     } else if (action.detail) {
       const details = node('details'); details.append(node('summary', action.kind === 'chat' ? 'View finding' : 'View details'), node('p', text(action.detail,10000))); row.append(details);
     }
-    if (['failed','unconfirmed'].includes(action.status) && options.onOpen) {
+    if (action.kind!=='reply' && ['failed','unconfirmed'].includes(action.status) && options.onOpen) {
       row.append(button('Review and retry', event => options.onOpen(options.captureId,event)));
+    }
+    if (action.kind==='reply'&&action.available!==false&&id(action.draft_id)&&options.onReplyDraft) {
+      row.append(button(action.status==='sent'?'View sent reply':'Open reply',event=>options.onReplyDraft(action,options.card,event)));
+      return row;
     }
     if (action.available !== false) {
       const targetId = Number(action.assistant_message_id || action.message_id || (['agent','research','chat'].includes(action.kind) && !(action.kind === 'chat' && action.record_id === options.cardMessageId) ? action.record_id : 0));
@@ -119,11 +128,12 @@
     const controls = node('div', '', 'vp3-gmail-capture-controls');
     if (options.onOpen) controls.append(button('Open email', event => options.onOpen(card.capture_id, event)));
     if (!options.draft && options.onAsk) controls.append(button('Ask about this capture', event => options.onAsk(card, event)));
+    if (!options.draft && options.onReply) controls.append(button('Draft reply about this capture', event => options.onReply(card,event)));
     if (!options.draft && options.onRefresh) controls.append(button('Refresh results', (_, trigger) => options.onRefresh(card.capture_id, trigger)));
     root.append(controls);
     if (!options.draft && Array.isArray(card.actions) && card.actions.length) {
       const list = node('ul', '', 'vp3-gmail-capture-actions');
-      for (const action of card.actions.slice(0, 40)) if (action && typeof action === 'object') list.append(actionNode(action, {...options,captureId:card.capture_id,cardMessageId:card.chat_message_id}));
+      for (const action of card.actions.slice(0, 40)) if (action && typeof action === 'object') list.append(actionNode(action, {...options,card,captureId:card.capture_id,cardMessageId:card.chat_message_id}));
       root.append(list);
     }
     host.replaceChildren(root); return true;

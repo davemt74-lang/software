@@ -144,8 +144,21 @@ try {
   await audio.evaluate(element => { element.playbackRate = 2; });
   await until(() => lastRequest('ratechange')?.playback_rate === 2, 'The paused rate change was not reported');
   const acceptedBefore = Number(nativeSessions()[0].accepted_played_ms);
+  const rateSequence = lastRequest('ratechange').seq;
   await toggle.click();
-  await page.waitForFunction(() => document.querySelector('#firstSong audio').currentTime >= 17);
+  // Queued/lost acknowledgements can outlast a fixed media-position boundary.
+  // Establish this play's accepted resume, then observe two seconds of actual
+  // playback at 2x; pre-acknowledgement progress may be conservatively clipped.
+  await until(() => responses.some(({input, data}) => input.action === 'resume'
+    && input.play_id === initial.play_id && input.seq > rateSequence && input.playback_rate === 2
+    && data.ok === true && data.session_id === Number(initial.session_id)
+    && data.play_id === input.play_id && data.accepted_seq === input.seq && data.state === 'playing'),
+    'The current resumed play did not receive its exact native acknowledgement');
+  const resumedPosition = await audio.evaluate(element => element.currentTime);
+  await page.waitForFunction(position => {
+    const current = document.querySelector('#firstSong audio');
+    return !current.paused && !current.seeking && current.currentTime >= position + 4;
+  }, resumedPosition);
   await toggle.click();
   await until(() => nativeSessions()[0].state === 'paused' && Number(nativeSessions()[0].accepted_played_ms) > acceptedBefore,
     'Acknowledged playing after resume did not record positive accepted time');

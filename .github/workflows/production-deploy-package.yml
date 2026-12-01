@@ -182,6 +182,7 @@ jobs:
             "gmail_email_capture": "owner-selected-regions-v1",
             "gmail_capture_history": "source-bound-recovery-v1",
             "gmail_capture_action_menu": "context-aware-local-v1",
+            "gmail_capture_replies": "capture-bound-native-drafts-v1",
             "gmail_capture_specialists": "existing-loop-v1",
             "profile_webmcp_owner_health": "private-owner-v201",
             "profile_webmcp_public_discovery": "links-media-state-agent-v110",
@@ -217,6 +218,7 @@ jobs:
           test -f _deploy/chat-gmail-capture-v1.js
           test -f _deploy/chat-gmail-capture-v1.css
           test -f _deploy/includes/gmail-email-capture-chat-v1.php
+          test -f _deploy/includes/gmail-email-capture-reply-v1.php
           test -f _deploy/includes/agent-gmail-capture-chat-v1.php
           test -f _deploy/api/gmail-email-capture-v1.php
           test -f _deploy/includes/gmail-email-capture-v1.php
