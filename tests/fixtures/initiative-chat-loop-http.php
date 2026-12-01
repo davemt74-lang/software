@@ -218,7 +218,7 @@ if(!table_exists('fixture_model_calls')){
 // Keep independent preparation checkpoints current in the isolated Media
 // journey now that their default mode is proactive; GET health remains untouched and
 // the production scheduler, policy, leases and source readers stay in use.
-if(($_SERVER['REQUEST_METHOD']??'')==='POST'&&(getenv('VP3_INITIATIVE_HTTP_MEDIA')==='1'
+if(($_SERVER['REQUEST_METHOD']??'')==='POST'&&is_array(current_user())&&(getenv('VP3_INITIATIVE_HTTP_MEDIA')==='1'
     ||getenv('VP3_INITIATIVE_HTTP_BROWSER')==='1'
         &&parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)==='/api/cognitive-presentation-v510.php'
         &&(json_decode((string)file_get_contents('php://input'),true)['action']??null)==='initiative_tick')){
