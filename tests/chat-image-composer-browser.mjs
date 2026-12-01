@@ -385,8 +385,13 @@ try {
     }
     async function send(text){
       await input.fill(text);const before=sends().length;
+      // A blocked reply keeps the prompt and can finish before click() returns.
+      // Observe the exact request before clicking instead of sampling a busy
+      // state that may already have ended by the time the browser is polled.
+      const delivered=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/chat-v236.php'
+        &&response.request().method()==='POST'&&response.request().postDataJSON()?.action==='send');
       await page.getByRole('button',{name:'Send message',exact:true}).click();
-      await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy()||!document.getElementById('chatInput').value);
+      await (await delivered).finished();
       await page.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy());
       assert.equal(sends().length,before+1);return sends().at(-1);
     }
