@@ -345,7 +345,7 @@ runtime_check(!$providerFailure['ok']&&$providerFailure['reason']==='model_unava
 $GLOBALS['runtimeCalendarTitle']='Legacy assessment with no stored provider reason';
 $pdo->exec("UPDATE agent_memory_items SET last_seen_at='2000-01-01 00:00:00' WHERE memory_type='initiative_sweep'");
 $legacyFailure=vp3_initiative_pump_v1($pdo,$user,0,42,$policy['revision'],
-    static fn():never=>throw new RuntimeException('model_unavailable',503));
+    static function():never{throw new RuntimeException('model_unavailable',503);});
 $legacyDetail=$legacyFailure['health']['failure_detail'];
 $legacyRun=$legacyDetail['run_id'];
 runtime_check($legacyDetail['stage']==='Assessment'&&!isset($legacyDetail['model_usage_state'])
@@ -759,7 +759,7 @@ vp3_initiative_in_scope_v1($user,0,static fn()=>vp3_initiative_schedule_scoped_v
 $genericRun=(int)$pdo->query("SELECT MAX(id) FROM agent_workflow_runs WHERE owner_user_id=1
     AND agent_id IS NULL AND capability_key='initiative.plan'")->fetchColumn();
 $genericFailure=vp3_initiative_execute_v1($pdo,$user,$sourceClaim($genericRun),
-    static fn(): never=>throw new RuntimeException('PRIVATE_UNTYPED_INTERNAL_FAILURE',503));
+    static function():never{throw new RuntimeException('PRIVATE_UNTYPED_INTERNAL_FAILURE',503);});
 runtime_check(!$genericFailure['ok']&&$genericFailure['reason']==='initiative_unconfirmed'
     &&$readSourceState($genericRun)===['status'=>'failed','attempt_count'=>1],
     'an arbitrary 503 is terminal and does not impersonate the verified source retry');

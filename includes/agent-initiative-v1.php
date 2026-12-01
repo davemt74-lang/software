@@ -825,6 +825,8 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit): void
     vp3_initiative_delivery_sweep_v1($pdo,$limit);
     $databaseNow=vp3_initiative_sql_timestamp_v1($pdo->query('SELECT CURRENT_TIMESTAMP')->fetchColumn());
     $changedBefore=gmdate('Y-m-d H:i:s',$databaseNow-30);
+    $cycleNext="JSON_EXTRACT(CASE WHEN JSON_VALID(c.metadata_json) THEN c.metadata_json ELSE '{}' END,'$.next_review_epoch')";
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite')$cycleNext="JSON_UNQUOTE($cycleNext)";
     $stmt=$pdo->prepare("SELECT p.user_id,COALESCE(p.user_agent_id,0) AS agent_id FROM agent_memory_items p
         JOIN users u ON u.id=p.user_id AND u.is_active=1
         LEFT JOIN agent_memory_items s ON s.user_id=p.user_id AND COALESCE(s.user_agent_id,0)=COALESCE(p.user_agent_id,0)
@@ -835,7 +837,7 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit): void
             AND p.is_active=1 AND JSON_VALID(p.metadata_json)
             AND JSON_UNQUOTE(JSON_EXTRACT(p.metadata_json,'$.enabled'))='true'
             AND (s.id IS NULL OR c.id IS NULL OR (JSON_VALID(c.metadata_json)
-                    AND CAST(JSON_UNQUOTE(JSON_EXTRACT(c.metadata_json,'$.next_review_epoch')) AS UNSIGNED)<=?)
+                    AND CAST($cycleNext AS UNSIGNED)<=?)
                 OR s.last_seen_at<DATE_SUB(NOW(),INTERVAL 5 MINUTE)
                 OR (s.last_seen_at<? AND JSON_EXTRACT(CASE WHEN JSON_VALID(s.metadata_json)
                     THEN s.metadata_json ELSE '{}' END,'$.specialist_source_changed')=1))

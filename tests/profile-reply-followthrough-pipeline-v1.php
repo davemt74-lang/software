@@ -108,7 +108,10 @@ function rpp_runs(?string $ref=null):array
 {
     $out=[];$q=db()->query("SELECT * FROM agent_workflow_runs WHERE owner_user_id=1 AND capability_key='initiative.prepare' ORDER BY id");
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){$goal=json_decode($row['goal'],true,32,JSON_THROW_ON_ERROR);
-        if(($goal['tool']??null)!=='coordination.review'||($ref!==null&&($goal['primary']??null)!==$ref))continue;
+        // Other enabled specialists may offer onboarding during this same native scan.
+        // Scope this pipeline's counts to actual Profile work, without suppressing that independent work.
+        if(($goal['tool']??null)!=='coordination.review'||vp3_initiative_goal_specialist_v1($goal)!=='profile'
+            ||($ref!==null&&($goal['primary']??null)!==$ref))continue;
         $out[]=['id'=>(int)$row['id'],'goal'=>$goal,'status'=>$row['status']];}
     return $out;
 }
