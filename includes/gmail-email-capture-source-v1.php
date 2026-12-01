@@ -75,7 +75,7 @@ function gmail_email_capture_source_hash_v1(array $source,int $agent,int $chat):
 {unset($source['expires']);return gmail_email_capture_hash_v1([$agent,$chat,$source]);}
 
 /** Stored provenance is historical context, not a durable grant or proof of current message content. */
-function gmail_email_capture_origin_v1(PDO $pdo,array $user,array $principal,int $chat,array $row): ?array
+function gmail_email_capture_origin_v1(PDO $pdo,array $user,array $principal,int $chat,array $row,bool $lockGrant=true): ?array
 {
     if(!in_array($row['state']??null,['ready','saved'],true)||(int)($row['owner_user_id']??0)!==(int)$user['id']
         ||(int)($row['agent_id']??-1)!==(int)($principal['agent_id']??0)||(int)($row['conversation_id']??0)!==$chat)return null;
@@ -88,6 +88,6 @@ function gmail_email_capture_origin_v1(PDO $pdo,array $user,array $principal,int
     // Reuse strict source validation only for the authenticated stored row. Live grant checks remain mandatory.
     $source=gmail_email_capture_source_open_v1($user,bin2hex(ai_encrypt_secret(json_encode($source,JSON_THROW_ON_ERROR))));
     if(!hash_equals((string)$row['source_hash'],gmail_email_capture_source_hash_v1($source,(int)($principal['agent_id']??0),$chat)))return null;
-    gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,static fn():bool=>true);
+    gmail_email_capture_current_v1($pdo,$user,$principal,$chat,$source,static fn():bool=>true,$lockGrant);
     return ['source'=>$source,'mode'=>$saved['mode'],'kind'=>$kind,'subject'=>is_string($saved['subject']??null)?$saved['subject']:''];
 }

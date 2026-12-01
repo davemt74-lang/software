@@ -121,6 +121,8 @@
   let gmailView = null;
   let gmailNavigationEpoch = 0;
   let annotationCursor='';
+  const annotationGmailCards = new Map();
+  let annotationGeometry = null;
   let specialistMode = false;
   let workspace = false;
   let officeAllLoaded = false;
@@ -222,6 +224,9 @@
   }
   function clear() {
     stop();
+    annotationGeometry?.disconnect();annotationGeometry = null;
+    for (const value of annotationGmailCards.values()) window.VP3GmailCaptureChatV1?.dispose?.(value.host);
+    annotationGmailCards.clear();
     gmailNavigationEpoch++;
     if (gmailView) {
       gmailView.request?.abort();
@@ -585,7 +590,22 @@
     }};
   }
   function positionSpecialist() {
-    if (!opened || !specialistMode || workspace || specialistSettings || innerWidth <= 820) return;
+    if (!opened || !specialistMode) return;
+    if (workspace && !specialistSettings && family(selectedSpecialist) === 'annotation') {
+      const bounds = document.getElementById('chatThread')?.getBoundingClientRect();
+      const footer = document.getElementById('chatComposerShell')?.getBoundingClientRect();
+      if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+      const left = Math.max(12,bounds.left+12),right = Math.min(innerWidth-12,bounds.right-12);
+      const top = Math.max(12,bounds.top+12),bottom = Math.min(innerHeight-12,bounds.bottom-12,
+        footer?.height > 0 ? footer.top-12 : innerHeight-12);
+      host.dataset.annotationFrame = 'true';
+      host.style.setProperty('--annotation-top',top+'px');
+      host.style.setProperty('--annotation-right',Math.max(12,innerWidth-right)+'px');
+      host.style.setProperty('--annotation-width',Math.max(0,Math.min(680,right-left))+'px');
+      host.style.setProperty('--annotation-height',Math.max(0,bottom-top)+'px');
+      return;
+    }
+    if (workspace || specialistSettings || innerWidth <= 820) return;
     const anchor = specialistTrigger?.getBoundingClientRect();
     if (!anchor?.width || !anchor.height) return;
     const right = anchor.left > 385 ? innerWidth - anchor.left + 10 : 12;
@@ -1261,6 +1281,11 @@
     specialistTrigger?.setAttribute('aria-haspopup','dialog');
     specialistTrigger?.setAttribute('aria-expanded','true');
     opened = true;
+    if (id === 'annotation' && typeof ResizeObserver === 'function') {
+      annotationGeometry = new ResizeObserver(positionSpecialist);
+      for (const element of [document.getElementById('chatThread'),document.getElementById('chatComposerShell')])
+        if (element) annotationGeometry.observe(element);
+    }
     if (gmailView) refreshGmailDraftButton(gmailView);
     if (profileWorkspace) {
       workspace = true;
@@ -1987,9 +2012,31 @@
     summaryBody.replaceChildren(...content);
   }
   function validAnnotation(a){return a&&['browser','email','note'].includes(a.source_kind)&&['prepared','preparing','dispatching','dispatched','cancelled','failed','ready','saved'].includes(a.state)&&a.historical===true&&typeof a.captured_at==='string'&&Number.isFinite(Date.parse(a.captured_at))&&typeof a.selected_text==='string'&&a.selected_text.length<=12000&&typeof a.note==='string'&&a.note.length<=8192&&typeof a.received_answer==='string'&&a.received_answer.length<=4000&&typeof a.source_url==='string'&&a.source_url.length<=2048&&Array.isArray(a.quotes)&&a.quotes.length<=4&&a.quotes.every(q=>typeof q==='string'&&q.length<=600&&a.selected_text.includes(q));}
+  function validAnnotationGmailCard(item,current) {
+    const annotation = item?.annotation,card = annotation?.gmail_capture_card_v1;
+    return annotation?.source_kind === 'email' && ['saved','ready'].includes(annotation.state)
+      && card && /^[a-f0-9]{32}$/.test(card.capture_id || '') && item.id === 'email:'+card.capture_id
+      && card.owner_user_id === current.owner && card.agent_id === current.agent && card.conversation_id === current.cid
+      && Number.isSafeInteger(card.chat_message_id) && card.chat_message_id >= 0 && typeof card.available === 'boolean'
+      && /^[a-f0-9]{64}$/.test(card.source_revision || '');
+  }
   function appendAnnotation(copy,item,current){
     const a=item.annotation;if(!validAnnotation(a))return;
     copy.append(node('small','Historical capture · '+a.source_kind+' · '+a.state+' · '+new Date(a.captured_at).toLocaleString(),'vp3-agent-activity-detail'));
+    if (validAnnotationGmailCard(item,current)) {
+      const card = a.gmail_capture_card_v1,key = signature(current)+':'+card.capture_id;
+      let saved = annotationGmailCards.get(key);
+      if (!saved) {
+        const host = node('div','','vp3-agent-annotation-email-capture');host.dataset.annotationGmailCapture = card.capture_id;
+        saved = {host};annotationGmailCards.set(key,saved);
+      }
+      const mounted = continuity()?.mountGmailCaptureCard?.(saved.host,card,{history:true,
+        isCurrent:() => visible() && signature(current) === signature(scope()) && family(selectedSpecialist) === 'annotation'});
+      if (mounted !== true) saved.host.replaceChildren(node('p','This saved email capture could not be displayed. Refresh Chat to review it.'));
+      copy.append(saved.host);
+      if (a.manual === true) copy.append(node('small','Saved owner annotation.','vp3-agent-activity-detail'));
+      else copy.append(node('small','Saved Annotation interpretation · Review against the original email.','vp3-agent-activity-detail'));
+    } else {
     const details=node('details'),summary=node('summary','Captured source and evidence');details.append(summary);
     const text=node('p',a.selected_text||'Selected image region; screenshot pixels are not retained.');text.style.whiteSpace='pre-wrap';text.style.overflowWrap='anywhere';details.append(text);
     for(const quote of a.quotes)details.append(node('blockquote',quote));
@@ -1997,7 +2044,8 @@
     if(a.received_answer)details.append(node('p','Received response from the original attempt: '+a.received_answer));
     if(a.source_url){try{const u=new URL(a.source_url);if(['https:','http:'].includes(u.protocol)&&!u.username&&!u.password){const link=node('a','Open captured page');link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';details.append(link);}}catch{}}
     copy.append(details);
-    if(a.state==='ready'||a.state==='saved'){
+    }
+    if((a.state==='ready'||a.state==='saved')&&a.gmail_capture_card_v1?.available!==false){
       const row=node('div','','vp3-agent-activity-actions');
       for(const [key,label] of [['curiosity','Prepare Curiosity question'],['research','Prepare Research request'],['calendar','Prepare calendar review'],['knowledge','Prepare Knowledge note']]){
         if(snapshot?.annotation_targets?.[key]===true)row.append(button(label,event=>void prepareAnnotation(item,key,current,event)));
@@ -2029,7 +2077,8 @@
           (!['office_reviews','marketing'].includes(section.id) || ['next_step','followup_question'].every(field => item[field] === undefined ||
             typeof item[field] === 'string' && item[field].length <= 1000)) &&
           (item.monitor === undefined || section.id === 'gmail_inbox' && item.id === 'gmail:inbox-monitor' && Object.hasOwn(gmailMonitorLabels,item.monitor?.state)) &&
-          (item.kind!=='annotation_capture'||validAnnotation(item.annotation))&&
+          (item.kind!=='annotation_capture'||validAnnotation(item.annotation)
+            && (item.annotation.gmail_capture_card_v1===undefined || validAnnotationGmailCard(item,current)))&&
           Array.isArray(item.actions) && item.actions.length <= 4 && item.actions.every(action => kinds.has(action?.kind) &&
             typeof action.label === 'string' && action.label.length <= 120 && (action.kind !== 'list_inventory' || positive(action.list_id)))));
   }
@@ -2169,8 +2218,15 @@
     const media = source.id === 'media_report' || source.id === 'media_offers';
     const canvasSuggestions = source.id === 'canvas_suggestions';
     const states = media ? mediaEngagementStates : findingEngagementStates;
+    if (source.id === 'annotations') {
+      const kept = new Set(source.items.filter(item => validAnnotationGmailCard(item,current)).map(item => signature(current)+':'+item.annotation.gmail_capture_card_v1.capture_id));
+      for (const [key,value] of annotationGmailCards) if (!kept.has(key)) {
+        window.VP3GmailCaptureChatV1?.dispose?.(value.host);annotationGmailCards.delete(key);
+      }
+    }
     for (const item of source.items) {
-      const copy = itemCopy(item.title,item.detail,source.id + ':' + item.id,expanded);
+      const richEmail = source.id === 'annotations' && validAnnotationGmailCard(item,current);
+      const copy = richEmail ? node('div','','vp3-agent-activity-copy') : itemCopy(item.title,item.detail,source.id + ':' + item.id,expanded);
       if(source.id==='annotations')appendAnnotation(copy,item,current);
       const handoff = window.VP3TopOfMindFeedV1?.handoffLabel?.(item.handoff);
       if (handoff) copy.append(node('small',handoff,'vp3-agent-activity-detail'));
@@ -2202,6 +2258,7 @@
       for (const action of item.actions) actions.append(button(action.label,event => void act(action,current,event)));
       if (engagement?.action) actions.append(button(media ? 'View offer in Chat' : 'View question in Chat',event => void act(engagement.action,current,event)));
       const row = appendSpecialistItem(subsection,copy,actions);
+      if (richEmail) row.classList.add('vp3-agent-annotation-email');
       if (inventory) row.dataset.officeItemId = item.id;
     }
     if(source.id==='annotations'){
@@ -3622,9 +3679,11 @@
       (source.items.length || specialist === 'annotation' || specialist === 'planning' || ['canvas_suggestions','marketing'].includes(id)))).filter(Boolean);
     if (specialist === 'tasks') workspaceButton.textContent = officeReviewItems().length ? 'Full report' : 'Open workspace';
     const reviews = specialist === 'marketing' && workspace ? [renderProductMarketingReview(current),renderMarketingReview(current)] : [];
+    const focused = specialist === 'annotation' && document.activeElement?.closest?.('[data-annotation-gmail-capture]') ? document.activeElement : null;
     sections.replaceChildren(...reviews,...sources.map(source => source.id === 'office_reviews'
       ? renderSource(current,{...source,items:officeReviewItems()},workspace)
       : renderSource(current,source,specialist === 'planning' || workspace && ['coding','marketing'].includes(specialist))));
+    if (focused?.isConnected) focused.focus({preventScroll:true});
   }
   function render() {
     if (!snapshot || !scope() || !sections) return;

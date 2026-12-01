@@ -108,7 +108,7 @@ function agent_email_followthrough_for_watch_v1(PDO $pdo,array $watch,bool $lock
 
 /** Exact current authority, usable by both worker commits and the reviewed-send boundary. */
 function agent_email_followthrough_binding_current_v1(PDO $pdo,int $owner,int $agent,int $conversation,array $binding,
-    bool $lock=false,bool $requireActive=true): array
+    bool $lock=false,bool $requireActive=true,bool $readOnly=false): array
 {
     if (!is_string($binding['followthrough_id']??null) || !preg_match('/\A[a-f0-9]{32}\z/D',$binding['followthrough_id'])
         || !agent_email_followthrough_ready_v1($pdo)) throw new DomainException('This Gmail follow-up is unavailable.',404);
@@ -116,7 +116,7 @@ function agent_email_followthrough_binding_current_v1(PDO $pdo,int $owner,int $a
     $q->execute([$binding['followthrough_id'],$owner,$agent,$conversation]);$first=$q->fetch(PDO::FETCH_ASSOC);
     if (!$first) throw new DomainException('Open the original private Chat for this Gmail follow-up.',404);
     // Connection -> owner/Agent/Chat -> native watch -> deadline is the shared lock order.
-    $connection=agent_connections_require_grant_v1($pdo,$owner,(int)$first['connection_id'],'followups',$first['authorization_key']);
+    $connection=agent_connections_require_grant_v1($pdo,$owner,(int)$first['connection_id'],'followups',$first['authorization_key'],$lock||!$readOnly);
     $user=initiative_work_product_scope_v1($pdo,$owner,['agent_id'=>$agent,'conversation_id'=>$conversation],$lock?agent_commerce_lock_pa2($pdo):'');
     if ($connection['account_email']!==$first['account_email'] || $connection['client_fingerprint']!==$first['client_fingerprint']
         || !agent_connection_gmail_ready_v1()) throw new DomainException('Gmail access changed. Refresh this follow-up.',409);
@@ -300,10 +300,10 @@ function agent_email_followthrough_observe_v1(PDO $pdo,array $watch,string $clai
     return $row;
 }
 
-function agent_email_followthrough_public_v1(PDO $pdo,array $row): array
+function agent_email_followthrough_public_v1(PDO $pdo,array $row,bool $readOnly=false): array
 {
     $current=agent_email_followthrough_binding_current_v1($pdo,(int)$row['owner_user_id'],(int)$row['agent_id'],(int)$row['conversation_id'],
-        ['followthrough_id'=>$row['id']],false,false);$row=$current['record'];$watch=$current['watch'];$connection=$current['connection'];
+        ['followthrough_id'=>$row['id']],false,false,$readOnly);$row=$current['record'];$watch=$current['watch'];$connection=$current['connection'];
     $subject='';
     $draft=agent_connection_email_chat_draft_v1($pdo,(int)$row['owner_user_id'],(int)$row['agent_id'],(int)$row['conversation_id'],$row['origin_draft_id']);
     try {$subject=mb_substr(agent_connection_email_chat_payload_v1($draft)['subject'],0,200);} catch (DomainException) {}
@@ -338,10 +338,10 @@ function agent_email_followthrough_public_v1(PDO $pdo,array $row): array
     $status=__DIR__.'/agent-email-followthrough-status-v1.php';
     if (is_file($status)) {
         require_once $status;
-        $result['preparation']=agent_email_followthrough_preparation_v1($pdo,$row);
+        $result['preparation']=agent_email_followthrough_preparation_v1($pdo,$row,null,$readOnly);
     }
     $last=agent_email_followthrough_binding_current_v1($pdo,(int)$row['owner_user_id'],(int)$row['agent_id'],(int)$row['conversation_id'],
-        ['followthrough_id'=>$row['id']],false,false);
+        ['followthrough_id'=>$row['id']],false,false,$readOnly);
     if ((int)$last['record']['state_version']!==(int)$row['state_version']
         || $last['connection']['authorization_key']!==$connection['authorization_key']
         || $last['connection']['account_email']!==$connection['account_email'] || $last['connection']['client_fingerprint']!==$connection['client_fingerprint']) {

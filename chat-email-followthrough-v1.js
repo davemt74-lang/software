@@ -170,6 +170,22 @@
   const olderItem = (next,current) => Boolean(current && (next.followthrough_ref !== current.followthrough_ref
     || next.revision < current.revision || current.state_version !== undefined
       && (next.state_version === undefined || next.state_version < current.state_version)));
+  function summary(value,context,{checkFailed = false} = {}) {
+    const item = checkedItem(value,context);
+    const overdueVerified = item.check.state === 'verified' && item.check.result === 'no_reply'
+      && validTime(item.check.checked_at) && Date.parse(item.check.checked_at) >= Date.parse(item.deadline_at);
+    const uncertain = checkFailed || item.outcome === 'overdue' && !overdueVerified
+      || item.outcome === 'replied' && !(item.check.state === 'verified' && item.check.result === 'reply');
+    const label = uncertain ? 'Needs checking' : item.awaiting_new_deadline === true && item.outcome === 'waiting'
+      ? 'Follow-up sent · waiting for reply' : ({waiting:'Waiting for reply',overdue:'Overdue',replied:'Reply received',resolved:'Resolved'})[item.outcome];
+    return {label:(item.paused ? 'Paused · ' : '')+label,outcome:uncertain ? 'unverified' : item.outcome,uncertain,
+      deadline:item.awaiting_new_deadline === true ? 'Choose a new response deadline to schedule another follow-up.'
+        : 'Reply expected '+formatTime(item.deadline_at,item.time_zone)+' · '+item.time_zone,
+      checked:validTime(item.check.checked_at) ? 'Last checked '+formatTime(item.check.checked_at,item.time_zone)+' · '+item.time_zone : 'Not checked yet',
+      checkNotice:uncertain || item.check.state === 'unavailable' || item.check.state === 'ambiguous'
+        ? item.check.state === 'ambiguous' ? 'Gmail could not establish a reply outcome. Review the thread before continuing.'
+          : 'The current reply outcome could not be verified. Check Gmail again before following up.' : ''};
+  }
   function mount(parent,value,options = {}) {
     const life = lifetime(parent,options);let item,editing = false,busy = false,stale = null,checkFailed = false;
     const expected = () => typeof options.mailboxRevision === 'function' ? options.mailboxRevision() : options.mailboxRevision || null;
@@ -198,17 +214,10 @@
     };
     const render = () => {
       body.replaceChildren();root.dataset.followthrough = item.followthrough_ref;
-      const overdueVerified = item.check.state === 'verified' && item.check.result === 'no_reply'
-        && validTime(item.check.checked_at) && Date.parse(item.check.checked_at) >= Date.parse(item.deadline_at);
-      const uncertain = checkFailed || item.outcome === 'overdue' && !overdueVerified || item.outcome === 'replied' && !(item.check.state === 'verified' && item.check.result === 'reply');
-      const label = uncertain ? 'Needs checking' : item.awaiting_new_deadline === true && item.outcome === 'waiting'
-        ? 'Follow-up sent · waiting for reply' : ({waiting:'Waiting for reply',overdue:'Overdue',replied:'Reply received',resolved:'Resolved'})[item.outcome];
-      root.dataset.outcome = uncertain ? 'unverified' : item.outcome;
-      body.append(node('strong',(item.paused ? 'Paused · ' : '')+label),node('h4',item.subject || '(No subject)'),node('p','To '+item.recipient),
-        node('p',item.awaiting_new_deadline === true ? 'Choose a new response deadline to schedule another follow-up.'
-          : 'Reply expected '+formatTime(item.deadline_at,item.time_zone)+' · '+item.time_zone));
-      if (uncertain || item.check.state === 'unavailable' || item.check.state === 'ambiguous')
-        body.append(node('p',item.check.state === 'ambiguous' ? 'Gmail could not establish a reply outcome. Review the thread before continuing.' : 'The current reply outcome could not be verified. Check Gmail again before following up.'));
+      const presentation = summary(item,life.context,{checkFailed}),uncertain = presentation.uncertain;
+      root.dataset.outcome = presentation.outcome;
+      body.append(node('strong',presentation.label),node('h4',item.subject || '(No subject)'),node('p','To '+item.recipient),node('p',presentation.deadline));
+      if (presentation.checkNotice) body.append(node('p',presentation.checkNotice));
       else if (validTime(item.check.checked_at)) body.append(node('small','Checked '+formatTime(item.check.checked_at,item.time_zone)));
       if (item.outcome === 'resolved') body.append(node('small','Marked resolved by you.'));
       if (item.priority !== 'normal') body.append(node('small',item.priority === 'high' ? 'High follow-up priority' : 'Low follow-up priority'));
@@ -240,10 +249,10 @@
       }
       const actions = node('div','','vp3-email-followthrough-actions');
       if (item.draft_target && !item.awaiting_new_deadline && (!preparation || preparation.state === 'ready') && typeof options.openDraft === 'function') actions.append(button('Review follow-up draft',event => {
-        if (event.isTrusted && life.current() && !busy) options.openDraft({...item.draft_target},event.currentTarget);
+        if (event.isTrusted && life.current() && !busy) options.openDraft({...item.draft_target},event.currentTarget,event);
       }));
       if (item.reply_target && typeof options.openReply === 'function') actions.append(button('Read reply',event => {
-        if (event.isTrusted && life.current() && !busy) options.openReply({...item.reply_target},event.currentTarget);
+        if (event.isTrusted && life.current() && !busy) options.openReply({...item.reply_target},event.currentTarget,event);
       }));
       const manage = node('details','','vp3-email-followthrough-manage');manage.append(node('summary','Manage follow-up'));
       const tools = node('div','','vp3-email-followthrough-actions');
@@ -426,6 +435,6 @@
   window.addEventListener('pagehide',() => { cancelNotice();clearAll(); });
   for (const name of ['vp3:chat-context-ready','vp3:agent-activity-ready']) window.addEventListener(name,() => void openNotice());
   document.addEventListener('visibilitychange',() => { if (document.hidden) for (const instance of instances) instance.stop(); });
-  window.VP3EmailFollowthroughV1 = Object.freeze({policy,settings,mount,mountList});
+  window.VP3EmailFollowthroughV1 = Object.freeze({policy,settings,summary,isOlder:olderItem,mount,mountList});
   queueMicrotask(() => void openNotice());
 })();
