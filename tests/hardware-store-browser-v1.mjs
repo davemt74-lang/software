@@ -33,7 +33,9 @@ try{
   browser=await chromium.launch({headless:true,args:['--no-sandbox',...(process.env.VP3_BROWSER_SINGLE_PROCESS==='1'?['--no-zygote','--single-process']:[])],
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
   let ready=false;
-  for(let i=0;i<80;i++){try{if((await fetch(storeUrl(2))).ok){ready=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,50));}
+  // Readiness probes must drain their bodies too: abandoning a large response
+  // can leave Node's HTTP parser paused when the PHP connection closes.
+  for(let i=0;i<80;i++){try{const response=await fetch(storeUrl(2));await response.arrayBuffer();if(response.ok){ready=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,50));}
   assert.ok(ready,'The real PHP store fixture must start. '+logs.slice(-3000));
   // A separate ordinary PHP document-root server has no fixture router, cookies,
   // or application bootstrap. These requests therefore exercise real file
@@ -44,7 +46,7 @@ try{
   privacyServer=spawn(process.env.PHP_BINARY||'php',['-S','127.0.0.1:'+privacyPort,'-t',root],{stdio:['ignore','pipe','pipe']});
   privacyServer.stdout.on('data',c=>logs+=c);privacyServer.stderr.on('data',c=>logs+=c);
   let privacyReady=false;
-  for(let i=0;i<80;i++){try{if((await fetch(privacyOrigin+'/hardware-store-v1.js')).ok){privacyReady=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,50));}
+  for(let i=0;i<80;i++){try{const response=await fetch(privacyOrigin+'/hardware-store-v1.js');await response.arrayBuffer();if(response.ok){privacyReady=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,50));}
   assert.ok(privacyReady,'The ordinary PHP file server must start. '+logs.slice(-3000));
   for(const [resource,label]of [
     ['/assets/hardware-store/catalog-v1.json','The removed public JSON URL returns no supplier research through ordinary anonymous file serving'],
