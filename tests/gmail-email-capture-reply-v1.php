@@ -136,7 +136,7 @@ function gcr_start_worker(array $fixture,array $seed,array $input): array
     $process=proc_open([PHP_BINARY,__FILE__,'--reply-worker'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
     if(!is_resource($process))throw new RuntimeException('Unable to start native capture reply worker.');
     stream_set_timeout($pipes[1],20);stream_set_blocking($pipes[2],false);
-    $data=['root'=>$fixture['root'],'database'=>$fixture['database'],'config'=>$GLOBALS['config'],'settings'=>$GLOBALS['pecSettings'],
+    $data=['root'=>$fixture['root'],'database'=>$fixture['database'],'config'=>$GLOBALS['config'],'settings'=>$GLOBALS['pecSettings'],'relative_urls'=>$GLOBALS['pecRelativeUrls'],
         'key'=>$GLOBALS['gcrKey'],'raw'=>$seed['raw'],'input'=>$input];
     fwrite($pipes[0],json_encode($data,JSON_THROW_ON_ERROR)."\n");fflush($pipes[0]);
     return ['process'=>$process,'pipes'=>$pipes];
@@ -169,7 +169,7 @@ if(($argv[1]??'')==='--reply-worker'){
     $GLOBALS['pecPdo']=$pdo=pec_peer_v1(['database'=>$worker['database']]);
     $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->exec('SET SESSION innodb_lock_wait_timeout=15');
     $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS,[GcrBarrierStatement::class,[]]);
-    $GLOBALS['config']=$worker['config'];$GLOBALS['pecSettings']=$worker['settings'];$GLOBALS['gcrKey']=$worker['key'];
+    $GLOBALS['config']=$worker['config'];$GLOBALS['pecSettings']=$worker['settings'];$GLOBALS['gcrKey']=$worker['key'];$GLOBALS['pecRelativeUrls']=$worker['relative_urls'];
     $GLOBALS['pecMessages']=[$worker['raw']['id']=>$worker['raw']];$GLOBALS['pecThreads']=[$worker['raw']['threadId']=>[$worker['raw']]];
     $GLOBALS['gcrSent']=[];$GLOBALS['pecHttpCalls']=0;$GLOBALS['gcrModelCalls']=0;$GLOBALS['gcrSendPosts']=0;$GLOBALS['gcrChecks']=0;$GLOBALS['gcrWorker']=true;
     session_id('capture-reply-worker-'.$worker['input']['request_id']);pec_session_v1();$_SESSION['agent_connection_email_review_v1']=$GLOBALS['gcrKey'];
@@ -437,11 +437,24 @@ try{
     foreach($workers as $worker){fwrite($worker['pipes'][0],"GO\n");fflush($worker['pipes'][0]);}
     foreach($workers as $worker)if(gcr_worker_line($worker)!=='LOCK_WAIT')throw new RuntimeException('Concurrent request did not wait on the real connection row.');
     $pdo->commit();$results=array_map('gcr_worker_result',$workers);
-    gcr_check($results[0]['ok']&&$results[1]['ok']&&$results[0]['id']===$results[1]['id']&&$results[0]['card']===$results[1]['card']
-        &&gcr_count('agent_connection_email_drafts_v1')===$beforeDrafts+1&&gcr_count('chat_messages')===$beforeMessages+1,
+    $draftDelta=gcr_count('agent_connection_email_drafts_v1')-$beforeDrafts;$messageDelta=gcr_count('chat_messages')-$beforeMessages;
+    $converged=$results[0]['ok']&&$results[1]['ok']&&$results[0]['id']===$results[1]['id']&&$results[0]['card']===$results[1]['card']
+        &&$draftDelta===1&&$messageDelta===1;
+    $oneAttempt=is_string($results[0]['attempt']??null)&&preg_match('/^[a-f0-9]{32}$/D',$results[0]['attempt'])===1
+        &&$results[0]['attempt']===($results[1]['attempt']??null)&&($results[0]['models']??null)===0&&($results[1]['models']??null)===0
+        &&($results[0]['sends']??null)===0&&($results[1]['sends']??null)===0;
+    if(!$converged||!$oneAttempt){
+        $diagnostics=array_map(static function(array $result):array{
+            $safe=array_intersect_key($result,array_flip(['ok','code','type','message','id','card','attempt','models','sends']));
+            if(isset($safe['message']))$safe['message']=substr((string)$safe['message'],0,500);
+            return $safe;
+        },$results);
+        fwrite(STDERR,'Capture reply concurrency diagnostics: '.json_encode(['workers'=>$diagnostics,'draft_delta'=>$draftDelta,
+            'chat_message_delta'=>$messageDelta,'converged'=>$converged,'one_attempt_no_effects'=>$oneAttempt],JSON_THROW_ON_ERROR)."\n");
+    }
+    gcr_check($converged,
         'two concurrent native MySQL preparations converge on one reply draft and one canonical source card');
-    gcr_check(is_string($results[0]['attempt'])&&preg_match('/^[a-f0-9]{32}$/D',$results[0]['attempt'])===1
-        &&$results[0]['attempt']===$results[1]['attempt']&&$results[0]['models']===0&&$results[1]['models']===0&&$results[0]['sends']===0&&$results[1]['sends']===0,
+    gcr_check($oneAttempt,
         'concurrent preparation retains one native writing attempt and performs no inference or send');
 }finally{if($pdo->inTransaction())$pdo->rollBack();gcr_stop_workers($workers);}
 
