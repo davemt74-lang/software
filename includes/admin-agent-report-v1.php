@@ -280,7 +280,8 @@ function vp3_admin_report_send_inner_v1(PDO $pdo,array $user,array $principal,ar
                 $data=json_encode(['skip_brain_archive'=>true,'admin_report_v1'=>$saved],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
                 $pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=? AND conversation_id=?')->execute([$data,$assistantMid,$cid]);
                 $row=['id'=>$assistantMid,'role'=>'assistant','context_json'=>$data,'conversation_id'=>$cid];
-                $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$o['as_of'],$cid,(int)$user['id']]);
+                $sentAt=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d H:i:s');
+                $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$sentAt,$cid,(int)$user['id']]);
             }else $replayed=true;
             $pdo->commit();
         }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}

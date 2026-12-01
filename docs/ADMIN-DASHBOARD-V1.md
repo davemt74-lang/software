@@ -69,4 +69,4 @@ The following ten implementation criteria are independently exercised. They desc
 | Safe failures and retries | No source-table writes, no provider calls/debits, bound idempotency and sanitized typed/streaming errors | 1/1 |
 | Automated integration | `tests/admin-agent-report-v1.php` exercises actual canonical execution; `tests/admin-agent-report-http-v1.mjs` exercises actual HTTP endpoints and controls; existing regression gates retained | 1/1 |
 
-**Implementation acceptance: 10/10 on the listed build checks**, supported by 91 service checks and 40 checks through actual HTTP endpoints and responsive controls. The PHP report suite runs in the existing PHP 8.1/8.3 and native MySQL jobs; the HTTP/browser suite runs in the existing browser job. No additional workflow or server migration is required.
+**Implementation acceptance: 10/10 on the listed build checks**, supported by 92 service checks and 40 checks through actual HTTP endpoints and responsive controls. The PHP report suite runs in the existing PHP 8.1/8.3 and native MySQL jobs; the HTTP/browser suite runs in the existing browser job. No additional workflow or server migration is required.
