@@ -981,11 +981,11 @@ jobs:
           done
 
           for path in connection-github.php connection-github-callback.php github-workspace.php \
-                      github-workspace-v1.js github-workspace-v1.css github-admin-updates-v1.js \
+                      github-workspace-v1.js github-workspace-v1.css github-admin-updates-v1.js github-connect-v2.js github-connect-v2.css \
                       admin/github-app.php admin/agent-development-prs-v1.js admin/agent-development-prs-v1.css \
                       admin/agent-development-prs-summary-v1.js admin/_agent-development-prs-v1.php \
                       admin/_agent-development-prs-summary-v1.php api/agent-github-v1.php api/agent-development-github-v1.php \
-                      includes/agent-connection-github-v1.php includes/agent-development-github-v1.php \
+                      includes/agent-connection-github-v1.php includes/agent-connection-github-popup-view-v2.php includes/agent-development-github-v1.php \
                       includes/agent-github-specialist-v1.php includes/coding-canvas-github-v1.php \
                       includes/github-admin-updates-v1.php docs/GITHUB-CONNECTION-DEPLOY.txt; do
             test -s "_deploy/$path"

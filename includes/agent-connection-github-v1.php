@@ -18,12 +18,32 @@ function vp3_github_app_v1():array
     return is_array($app)&&is_string($app['client_id']??null)&&is_string($app['client_secret']??null)?$app:[];
 }
 function vp3_github_fingerprint_v1(array $app):string{return hash('sha256',($app['client_id']??'')."\0".($app['client_secret']??''));}
+function vp3_github_public_origin_v2(?string $value=null):string
+{
+    $value??=(string)setting('connections_github_public_origin_v2','');
+    $base=rtrim(trim($value!==''?$value:(string)site_config('base_url','')),'/');$parts=parse_url($base);
+    if(strlen($base)>500||!filter_var($base,FILTER_VALIDATE_URL)||!$parts||($parts['scheme']??'')!=='https'||empty($parts['host'])
+        ||isset($parts['user'])||isset($parts['pass'])||isset($parts['query'])||isset($parts['fragment'])||!empty($parts['path'])||preg_match('/[\\\\\s]/',$base))
+        throw new Vp3DevelopmentGitHubErrorV1('Set the public HTTPS site address in Admin → Connections → GitHub App before connecting GitHub.',503);
+    return $base;
+}
 function vp3_github_callback_v1(string $path='/connection-github-callback.php'):string
 {
-    $base=rtrim((string)site_config('base_url',''),'/');$parts=parse_url($base);
-    if(!$parts||($parts['scheme']??'')!=='https'||empty($parts['host'])||isset($parts['user'])||isset($parts['pass'])||isset($parts['query'])||isset($parts['fragment']))
-        throw new Vp3DevelopmentGitHubErrorV1('Set the site’s public HTTPS URL before connecting GitHub.',503);
-    return $base.$path;
+    return vp3_github_public_origin_v2().url($path);
+}
+function vp3_github_public_origin_save_v2(PDO $pdo,array $actor,mixed $value,string $expected):void
+{
+    vp3_dev_pr_authorize_v1($pdo,$actor);
+    if(!is_string($value))throw new Vp3DevelopmentGitHubErrorV1('Enter the public HTTPS site address.',422);
+    $value=trim($value);if($value!=='')$value=vp3_github_public_origin_v2($value);
+    section12_owner_transaction($pdo,(int)$actor['id'],static function()use($pdo,$actor,$value,$expected):void{
+        vp3_dev_pr_authorize_v1($pdo,$actor);
+        $q=$pdo->prepare('SELECT setting_value FROM settings WHERE setting_key=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+        $q->execute(['connections_github_public_origin_v2']);$old=$q->fetchColumn();
+        if(!hash_equals(hash('sha256',$old===false?'':(string)$old),$expected))throw new Vp3DevelopmentGitHubErrorV1('The GitHub site address changed. Reload before saving.',409);
+        $sql='INSERT INTO settings(setting_key,setting_value) VALUES (?,?) '.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value':'ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
+        $pdo->prepare($sql)->execute(['connections_github_public_origin_v2',$value]);
+    });
 }
 function vp3_github_app_state_v1():array
 {

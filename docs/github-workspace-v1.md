@@ -25,8 +25,12 @@ A saved Coding Canvas version can attach one enabled repository, branch and veri
 
 See [the deploy note](GITHUB-CONNECTION-DEPLOY.txt). A real GitHub App has not been registered by this change. Live GitHub consent, installation grants and provider rotation must be accepted after deployment with that App. No live deployment or phone call is part of qualification.
 
+The GitHub Admin page uses the shared Admin shell and native Admin Agent footer. It separates platform App registration from the administrator's own GitHub account. Connect GitHub opens a same-owner settings modal; user authorization runs in a separate GitHub popup. A session-bound attempt and exact-origin/source checks signal completion without exposing provider credentials. The browser rereads owner-bound server state before displaying success; saving repository access or disconnecting refreshes the Admin summary. The existing connection page remains a direct-link and no-JavaScript fallback. A GitHub-specific public-origin setting lets administrators repair missing site.base_url without changing other providers or writing config.php. Callback paths include the configured application subfolder. Invalid setup cannot publish a registration manifest or interrupt rendering of the rest of Admin.
+
 ## Evidence
 
+- `tests/github-admin-setup-v2.php`: 17 cases covering callback setup, current administrator authority, stale changes and subfolder installs.
+- `tests/github-admin-connect-browser-v2.mjs`: 46 journeys through the actual Admin shell, registration/callback controllers, authorization popup, repository save/disconnect, retries, session changes and desktop/mobile sizing. Provider responses use an isolated fixture; this does not claim a live GitHub App was registered.
 - `tests/agent-development-github-v1.php`: 72 cases, SQLite and native MariaDB.
 - `tests/agent-connection-github-v1.php`: 55 cases, SQLite and native MariaDB.
 - `tests/coding-canvas-github-v1.php`: 25 cases, SQLite and native MariaDB.
