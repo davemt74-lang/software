@@ -80,6 +80,14 @@ try{
   check(await videoDock.getByRole('button',{name:'Play video',exact:true}).isVisible(),'an Agent pause command updates the same compact control');
   await videoDock.getByRole('button',{name:'Play video',exact:true}).focus();await page.keyboard.press('Enter');
   check(await page.evaluate(()=>yt.state===1),'compact playback is keyboard operable');
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));
+    yt.state=2; // A browser can pause a frozen iframe without delivering a native state event.
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));
+  });
+  check(await videoDock.getByRole('button',{name:'Play video',exact:true}).isVisible(),'returning from a browser pause refreshes compact playback from observed native state');
+  check(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube.paused),'a browser-observed pause is retained for the next page');
+  await videoDock.getByRole('button',{name:'Play video',exact:true}).click();
   check(records.size===1&&requests.filter(x=>x.action==='record').length===1,'minimize and compact pause/resume do not create another listen');
   await fs.mkdir(new URL('../artifacts/footer-media/',import.meta.url),{recursive:true});
   for(const size of [{width:1440,height:1000},{width:768,height:900},{width:390,height:844},{width:320,height:740}]){

@@ -223,7 +223,8 @@
   function syncDockPlayback(active) {
     if(active!==activePlayer||!active.compactPlayback)return;
     const unavailable=active.interruption==='unavailable';
-    const playing=[1,3].includes(active.lastState);
+    let state=active.lastState;try{if(active.ready)state=active.player.getPlayerState();}catch{}
+    const playing=[1,3].includes(state);
     active.compactPlayback.textContent=unavailable?'Unavailable':!active.ready?'Loading…':playing?'Pause':'Play';
     active.compactPlayback.setAttribute('aria-label',unavailable?'Video unavailable':!active.ready?'Video loading':playing?'Pause video':'Play video');
     active.compactPlayback.disabled=!active.ready||unavailable;
@@ -816,10 +817,13 @@
     if (active.ready) {
       try {
         const state = active.player.getPlayerState();
+        active.lastState = state;
         if (state === window.YT.PlayerState.PLAYING) startWatching(active);
         if (state === window.YT.PlayerState.PAUSED && active.wasPlayingWhileLeaving && !active.interruption) {
           setInterruption(active,'away');
         }
+        navigationSnapshot(active);
+        syncDockPlayback(active);
       } catch {} // Playback stays available without a readable player state.
     }
     active.wasPlayingWhileLeaving = false;

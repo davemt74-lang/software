@@ -38,6 +38,8 @@ Explicit pause stays paused when minimizing or expanding. Compact Play resumes
 at the existing playhead, retains the same playback receipt and also supplies
 the explicit browser gesture when autoplay is blocked. The next page continues
 to restore the observed playing/paused state through the existing source checks.
+Returning from a background tab rereads native state, including a browser pause
+whose player event was not delivered while the page was frozen.
 
 Live streams reconnect only to the originally approved source and private
 conversation through the existing camera_map viewer API, with fresh session
