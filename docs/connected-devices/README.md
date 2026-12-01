@@ -2,3 +2,13 @@
 Canonical planning entry point. Status: CD0 architectural discovery complete; CD1 not implemented. Read [status](DEVELOPMENT-STATUS.md), [handoff](CD1-ENGINEERING-HANDOFF.md), [security](SECURITY-AND-AUTHORITY.md) and [acceptance](ACCEPTANCE-CRITERIA.md) before coding. [Master](MASTER-SPECIFICATION.md), [audit](CD0-INFRASTRUCTURE-AUDIT.md), [intelligence](DEVICE-INTELLIGENCE.md), [runtime](DEVICE-OS.md), [VPS](VPS-ARCHITECTURE.md), [roadmap](DEVELOPMENT-ROADMAP.md), [decisions](ARCHITECTURE-DECISIONS.md), [agent instructions](AGENT-HANDOFF.md). Proposed contracts are not shipped features. Current source and verified tests supersede historical observations; record conflicts before changing decisions.
 
 [Hardware Builds HB1](HARDWARE-BUILDS-V1.md) adds the owner 3D kit/build canvas, private storage, SDK service requirements and manual install/update history. It preserves Agent Chat and does not implement CD1 device pairing or firmware execution.
+
+[VP3 Store v1](HARDWARE-STORE-V1.md) is the main VP3 product catalog, cart,
+configured physical checkout and order/fulfillment module. Kits appear alongside
+manufactured VP3 products and accessories. Each Hardware Builder kit's **Buy this
+kit** action opens its listing in the same store; saved custom builds can request
+a quote. Sale configuration remains separate from device pairing and SDK execution.
+
+The [component catalog and sourcing review](HARDWARE-KIT-CATALOG-2026-12-01.md)
+documents 13 canonical component products, both itemized kits, current supplier
+observations, technical specifications and the remaining fulfillment conditions.

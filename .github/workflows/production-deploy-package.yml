@@ -991,9 +991,17 @@ jobs:
           for path in hardware-builds-v1.js hardware-builds-explorer-v1.js hardware-builds-v1.css \
                       assets/hardware-builds/catalog-v1.json api/hardware-builds-v1.php \
                       includes/hardware-builds-v1.php includes/hardware-builds-config-v1.php \
-                      includes/hardware-builds-chat-v1.php includes/hardware-builds-view-v1.php; do
+                      includes/hardware-builds-chat-v1.php includes/hardware-builds-view-v1.php \
+                      hardware-store-v1.js hardware-store-v1.css hardware-store-webhook.php \
+                      api/hardware-store-v1.php includes/hardware-store-v1.php \
+                      includes/hardware-store-catalog-v2.php includes/hardware-store-catalog-data-v1.php \
+                      includes/hardware-store-payments-v1.php includes/hardware-store-chat-v1.php \
+                      includes/hardware-store-view-v1.php; do
             test -s "_deploy/$path"
           done
+          # Procurement research must not ship as a public static asset.
+          test ! -e _deploy/assets/hardware-store/catalog-v1.json
+          test ! -e _deploy/tools/research/hardware-store
 
           for path in connection-github.php connection-github-callback.php github-workspace.php \
                       github-workspace-v1.js github-workspace-v1.css github-admin-updates-v1.js github-connect-v2.js github-connect-v2.css \

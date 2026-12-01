@@ -21,7 +21,11 @@ try{
    await context.route(origin+'/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:markup});
-    if(sources[url.pathname.slice(1)])return route.fulfill({contentType:'text/javascript',body:sources[url.pathname.slice(1)]});
+    if(sources[url.pathname.slice(1)]){
+     // A refreshed 419 session has a new document before Chat's runtime loads.
+     if(failure===419&&working&&url.pathname==='/chat.js')await new Promise(resolve=>setTimeout(resolve,150));
+     return route.fulfill({contentType:'text/javascript',body:sources[url.pathname.slice(1)]});
+    }
     const input=route.request().postDataJSON();requests.push(input);
     if(input.action==='load'){
      loads++;
@@ -50,7 +54,10 @@ try{
    assert.equal(await page.evaluate(()=>nativeStarts),0,'Unready Chat must not capture or dispatch speech');
    working=true;release?.();
    await retry.click();
-   await page.waitForFunction(()=>STONEFELLOW_CHAT_CONTINUITY_V87.isReady()&&!STONEFELLOW_CHAT_CONTINUITY_V87.isRestoring());
+   await page.waitForFunction(()=>{
+    const continuity=window.STONEFELLOW_CHAT_CONTINUITY_V87;
+    return continuity?.isReady()&&!continuity.isRestoring();
+   });
    assert.equal(await page.locator('[data-chat-message-id="1"]').textContent().then(t=>t.includes('Recovered saved conversation')),true);
    if(failure===419){
     assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('vp3:chat:drafts:1:0'))[0].text),'Keep my unsent draft','A refreshed session preserves the disconnected draft in New Chat');

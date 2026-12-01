@@ -11,6 +11,15 @@ on:
       - 'assets/hardware-builds/**'
       - 'tests/hardware-builds*'
       - 'tests/fixtures/hardware-builds*'
+      - '*hardware-store*'
+      - 'includes/hardware-store*'
+      - 'api/hardware-store*'
+      - 'assets/hardware-store/**'
+      - 'tools/research/hardware-store/**'
+      - 'tests/hardware-store*'
+      - 'tests/fixtures/hardware-store*'
+      - 'includes/billing-stripe.php'
+      - 'config-example.php'
       - 'tests/upgrade-database-connection.php'
       - 'chat.js'
       - 'chat.php'
@@ -33,6 +42,15 @@ on:
       - 'assets/hardware-builds/**'
       - 'tests/hardware-builds*'
       - 'tests/fixtures/hardware-builds*'
+      - '*hardware-store*'
+      - 'includes/hardware-store*'
+      - 'api/hardware-store*'
+      - 'assets/hardware-store/**'
+      - 'tools/research/hardware-store/**'
+      - 'tests/hardware-store*'
+      - 'tests/fixtures/hardware-store*'
+      - 'includes/billing-stripe.php'
+      - 'config-example.php'
       - 'tests/upgrade-database-connection.php'
       - 'chat.js'
       - 'chat.php'
@@ -94,10 +112,15 @@ jobs:
           coverage: none
       - name: Lint and verify SQLite owner boundaries
         run: |
-          for path in includes/hardware-builds*.php api/hardware-builds-v1.php tests/hardware-builds-v1.php tests/fixtures/hardware-builds-router-v1.php chat.php canvases.php setup.php upgrade.php; do php -l "$path"; done
+          for path in includes/hardware-builds*.php includes/hardware-store*.php api/hardware-builds-v1.php api/hardware-store-v1.php hardware-store-webhook.php tests/hardware-builds-v1.php tests/hardware-store*.php tests/fixtures/hardware-builds-router-v1.php tests/fixtures/hardware-store-router-v1.php chat.php canvases.php setup.php upgrade.php; do php -l "$path"; done
           php tests/hardware-builds-v1.php
+          php tests/hardware-store-v1.php
+          php tests/hardware-store-payments-v1.php
           php tests/upgrade-database-connection.php missing-vp3_hardware_builds_v1
           php tests/upgrade-database-connection.php missing-vp3_hardware_sdk_events_v1
+          for table in settings products carts orders events payments webhooks; do php tests/upgrade-database-connection.php "missing-vp3_hardware_store_${table}_v1"; done
+          php tests/upgrade-database-connection.php partial-hardware-store-details
+          php tests/upgrade-database-connection.php partial-hardware-store-kit-items
           php tests/upgrade-database-connection.php complete-get
           php tests/upgrade-database-connection.php post
       - name: Verify MySQL populated upgrade, revisions and SDK reports
@@ -105,7 +128,11 @@ jobs:
           VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;charset=utf8mb4
           VP3_TEST_MYSQL_USER: root
           VP3_TEST_MYSQL_PASS: test-only
-        run: php tests/hardware-builds-v1.php
+        run: |
+          php tests/hardware-builds-v1.php
+          php tests/hardware-store-v1.php
+          php tests/hardware-store-payments-v1.php
+          php tests/hardware-store-concurrency-v1.php
   build-browser:
     name: Hardware Builds Chat canvas browser
     runs-on: ubuntu-latest
@@ -128,7 +155,9 @@ jobs:
         run: |
           node --check hardware-builds-explorer-v1.js
           node --check hardware-builds-v1.js
+          node --check hardware-store-v1.js
           node tests/hardware-builds-browser-v1.mjs
+          node tests/hardware-store-browser-v1.mjs
           node tests/member-navigation-contract.mjs
           node tests/member-sidebar-shell-contract.mjs
           node tests/member-header-contract.mjs
@@ -136,5 +165,7 @@ jobs:
         if: always()
         with:
           name: hardware-builds-browser-evidence
-          path: artifacts/hardware-builds/
+          path: |
+            artifacts/hardware-builds/
+            artifacts/hardware-store/
           if-no-files-found: error

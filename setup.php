@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__.'/includes/hardware-builds-v1.php';
+require_once __DIR__.'/includes/hardware-store-payments-v1.php';
 require_once __DIR__.'/includes/music-chat-library-v1.php';
 require_once __DIR__.'/includes/music-preferences-v1.php';
 require_once __DIR__.'/includes/music-session-v1.php';
@@ -150,6 +151,8 @@ try {
     vp3_profile_image_catalog_install_v1($pdo);
     vp3_profile_image_edit_install_v1($pdo);
     vp3_hardware_builds_install_v1($pdo);
+    vp3_hardware_store_install_v1($pdo);
+    vp3_hardware_store_payment_install_v1($pdo);
     vp3_profile_owner_drafts_ensure_schema_v1($pdo);
     vp3_phone_schema_v1($pdo);
     vp3_phone_chat_schema_v1($pdo);

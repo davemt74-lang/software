@@ -1,9 +1,10 @@
 <div id="vp3-hardware-studio">
   <div class="studio-head"><h2>Configure your build</h2></div>
-  <div class="studio-row studio-block" role="group" aria-label="Starter builds">
-    <button class="hw-btn" type="button" data-preset="audio" aria-pressed="true">Audio starter</button>
-    <button class="hw-btn" type="button" data-preset="screen" aria-pressed="false">Screen + camera starter</button>
+  <div class="studio-kit-choices studio-block" role="group" aria-label="Starter builds">
+    <div class="studio-kit-choice" role="group" aria-label="Audio starter kit"><button class="hw-btn" type="button" data-preset="audio" aria-pressed="true">Audio starter</button><button class="hw-btn hw-kit-buy" type="button" data-hardware-kit-buy="audio-starter-v1">Buy this kit</button></div>
+    <div class="studio-kit-choice" role="group" aria-label="Screen and camera starter kit"><button class="hw-btn" type="button" data-preset="screen" aria-pressed="false">Screen + camera starter</button><button class="hw-btn hw-kit-buy" type="button" data-hardware-kit-buy="screen-camera-starter-v1">Buy this kit</button></div>
   </div>
+  <p class="hw-small hw-muted">Buy this kit opens the standard kit in the VP3 Store. For your changes, save the build and choose Review saved build.</p>
   <div class="studio-config">
     <label class="hw-label board-field">Board
       <select class="hw-select" id="vhs-board"><option value="lyrat">ESP32-LyraT-Mini V1.2</option><option value="s31">ESP32-S31-Korvo-1 V1.1</option><option value="custom">Other board · specs needed</option></select>
@@ -102,6 +103,7 @@
     <label class="hw-label">Build name<input class="hw-input" id="vhs-build-name" maxlength="80" value="VP3 audio test"></label>
     <button class="hw-btn" type="button" id="vhs-save">Save to VP3</button>
     <button class="hw-btn" type="button" id="vhs-export">Export build record</button>
+    <button class="hw-btn" type="button" id="vhs-order" disabled>Review saved build</button>
   </div>
   <div class="record-note hw-small hw-muted" id="vhs-save-note" aria-live="polite">New private build · save it to your VP3 account</div>
   <div class="storage-row studio-block"><label class="hw-label" for="vhs-saved">Your builds</label><label class="hw-check"><input id="vhs-show-archived" class="hw-check-input" type="checkbox"><span>Include archived</span></label><select class="hw-select" id="vhs-saved"><option value="">Choose a saved build…</option></select><button class="hw-btn" id="vhs-load" type="button">Load</button><button class="hw-btn" id="vhs-archive" type="button" disabled>Archive build</button><button class="hw-btn" id="vhs-discuss" type="button">Discuss with Agent</button></div>

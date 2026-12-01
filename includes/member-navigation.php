@@ -181,6 +181,9 @@ function member_navigation_menu_links(?array $user = null): array
     if($accountAllowed&&$chatAllowed&&vp3_hardware_builds_enabled_v1()){
         $add($links,'hardware_builds','Hardware Builds',url('/chat.php?hardware_builds=1'),'identity');
     }
+    if($accountAllowed&&$chatAllowed&&(!function_exists('setting')||(string)setting('vp3_hardware_store_enabled_v1','1')==='1')){
+        $add($links,'hardware_store','VP3 Store',url('/chat.php?hardware_store=1'),'identity');
+    }
     if($accountAllowed&&member_navigation_entitled($user,'knowledge.access',personal_capability_has_v242('personal_knowledge.access',$user)))$add($links,'local_knowledge','Local Knowledge',url('/local-knowledge.php'),'identity');
     if(member_navigation_package_permission($user,'chat.access',has_permission('chat.access',$user)))$add($links,'memory','My Memory',url('/memory.php'),'identity');
     if(member_navigation_entitled($user,'profile_agent.access',personal_capability_has_v242('profile_agent.access',$user)))$add($links,'profile_agent','Profile Agent',url('/profile-agent.php'),'identity');
