@@ -25,6 +25,8 @@ the shell's normal desktop rules. Earlier simplified fixtures missed both cases.
   File tabs choose the existing HTML/CSS/JS buffers; source stays left of preview
   in Split. Compact source actions and secondary guidance leave code visible in
   smaller desktop windows. Build recovery and app settings share the bottom row.
+  An empty/new editor scrolls as one Canvas surface when its build controls need
+  more room, keeping recovery actions reachable above the existing footer.
 - Agent chat, Build new app and Edit this canvas use the same main input and send
   button. An ordinary Chat draft is parked while a coding mode is selected.
   Unsent coding instructions are kept separately for each conversation/app/version

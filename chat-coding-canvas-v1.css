@@ -535,6 +535,9 @@
 .vp3-canvas-app-tools .vp3-coding-canvas-app-settings > details { flex:none; width:100%; }
 .vp3-canvas-workspace-v2 > :is(.vp3-coding-canvas-status,.vp3-coding-canvas-phone-status):empty { display:none; }
 .vp3-canvas-workspace-v2 > .vp3-coding-canvas-status { flex:0 0 auto; font-size:12px; line-height:1.5; color:#6b5130; }
+.vp3-canvas-workspace-v2:has(.vp3-coding-canvas-workspace[hidden]) { overflow:auto; }
+.vp3-canvas-workspace-v2:has(.vp3-coding-canvas-workspace[hidden]) > .vp3-coding-canvas-editor-layout { flex:0 0 auto; }
+.vp3-canvas-workspace-v2:has(.vp3-coding-canvas-workspace[hidden]) :is(.vp3-coding-canvas-editor-controls,.vp3-canvas-app-tools) { max-height:none; overflow:visible; }
 .vp3-canvas-workspace-v2[data-mode=editor] :is(.vp3-coding-canvas-edit-app,.vp3-coding-canvas-app-feedback) { display:none; }
 .vp3-canvas-workspace-v2[data-mode=app] :is(.vp3-canvas-files,.vp3-canvas-editor-options,.vp3-coding-canvas-editor-apps,.vp3-coding-canvas-empty,.vp3-canvas-lifecycle,[data-canvas-editor-control]) { display:none; }
 .vp3-canvas-editor-toolbar[data-mode=app] > .vp3-coding-canvas-tabs { display:none; }

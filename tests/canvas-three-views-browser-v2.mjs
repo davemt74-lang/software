@@ -160,6 +160,11 @@ try{
  await panel.getByText('Fixture rejection before provider admission.',{exact:true}).waitFor();
  check(chatRequests.filter(r=>r.action==='new').length===1&&requests.filter(r=>r.action==='build').length===1&&requests.find(r=>r.action==='build').conversation_id===42&&await input.inputValue()==='Create a fresh checklist.','The first build creates one native conversation and keeps its instruction on rejected admission');
  await panel.getByLabel('Canvas input mode').selectOption('chat');check(await input.inputValue()==='Fresh ordinary Chat draft','First-conversation creation preserves the ordinary Chat draft separately');
+ await page.setViewportSize({width:1280,height:800});
+ const emptyLayout=await panel.evaluate(el=>{const pane=el.getBoundingClientRect(),empty=el.querySelector('.vp3-coding-canvas-empty').getBoundingClientRect(),options=el.querySelector('.vp3-canvas-editor-options').getBoundingClientRect();return {pane:pane.toJSON(),empty:empty.toJSON(),options:options.toJSON(),scrollable:getComputedStyle(el).overflowY==='auto',innerScrollable:getComputedStyle(el.querySelector('.vp3-coding-canvas-editor-content')).overflowY==='auto'};});
+ check((emptyLayout.options.bottom<=emptyLayout.pane.bottom||emptyLayout.scrollable||emptyLayout.innerScrollable)&&emptyLayout.empty.height>=160,'A new Canvas keeps build/recovery controls reachable in a smaller desktop window: '+JSON.stringify(emptyLayout));
+ await panel.getByRole('button',{name:'Build new',exact:true}).scrollIntoViewIfNeeded();
+ check(await panel.getByRole('button',{name:'Build new',exact:true}).evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('#chatComposerShell').getBoundingClientRect().top)&&await input.isVisible(),'New-build controls can scroll into view above the existing footer');
  await page.setViewportSize({width:1440,height:1000});await page.goto(origin+'/chat.php?demo=invaders');
  await page.waitForFunction(()=>window.VP3CodingCanvasV1&&STONEFELLOW_CHAT_CONTINUITY?.isReady());
  await page.evaluate(({id})=>VP3CodingCanvasV1.open(id,1),{id});
