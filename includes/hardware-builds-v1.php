@@ -240,7 +240,12 @@ function vp3_hardware_save_v1(PDO $pdo,array $user,string $id,int $expected,arra
             $q->execute([$draft['name'],$json,$hash,$reported,time(),$id,$owner,$expected]);
             if ($q->rowCount()!==1) throw new RuntimeException('This build changed. Reload it before saving your edits.',409);
         }
-        return vp3_hardware_view_v1($pdo,vp3_hardware_row_v1($pdo,$owner,$id));
+        $view=vp3_hardware_view_v1($pdo,vp3_hardware_row_v1($pdo,$owner,$id));
+        // Preserve the configuration history of a purchased unit when its
+        // existing Builder is edited. Unlinked planning builds stay independent.
+        require_once __DIR__.'/hardware-owned-v1.php';
+        vp3_hardware_owned_build_updated_v1($pdo,$live,$view);
+        return $view;
     });
 }
 

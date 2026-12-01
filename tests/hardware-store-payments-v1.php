@@ -113,6 +113,7 @@ if($dsn){$database='hardware_payments_'.bin2hex(random_bytes(6));$pdo->exec('CRE
 $pdo->exec('CREATE TABLE users(id INT UNSIGNED PRIMARY KEY,is_active SMALLINT NOT NULL,role VARCHAR(20))');$pdo->exec("INSERT INTO users VALUES(1,1,'admin'),(2,1,'user'),(3,1,'user')");
 $admin=['id'=>1,'role'=>'admin','is_active'=>1];$buyer=['id'=>2,'role'=>'user','is_active'=>1];$other=['id'=>3,'role'=>'user','is_active'=>1];
 vp3_hardware_builds_install_v1($pdo);vp3_hardware_store_install_v1($pdo);vp3_hardware_store_payment_install_v1($pdo);vp3_hardware_store_payment_install_v1($pdo);
+vp3_hardware_owned_install_v1($pdo);
 hsp_check(vp3_hardware_store_payment_ready_schema_v1($pdo),'Hardware payment schema installs repeatedly without erasing data');
 $settings=['checkout_enabled'=>true,'currency'=>'usd','allowed_countries'=>['US'],'shipping_cents'=>700,'tax_mode'=>'stripe_automatic','terms'=>'Fixture purchase terms.'];
 hsp_request($pdo,$admin,'settings_save',['expected_revision'=>vp3_hardware_store_settings_v1($pdo)['revision'],'settings'=>$settings]);
@@ -145,6 +146,7 @@ hsp_reject(fn()=>vp3_hardware_store_webhook_v1($pdo,$unpaid,hsp_signature($unpai
 hsp_check(count($provider->calls)===$calls,'Unauthenticated webhook payloads cause no provider requests');
 hsp_deliver($pdo,$unpaid,$provider);
 hsp_check(vp3_hardware_store_order_row_v1($pdo,$id)['payment_status']==='pending'&&hsp_stock($pdo,$product['id'])===$before,'Unpaid completion never ships or consumes reserved inventory');
+hsp_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_hardware_owned_units_v1')->fetchColumn()===0,'An unpaid provider completion creates no owned hardware');
 $provider->paid($sessionId,855);
 $valid=$provider->sessions[$sessionId];
 foreach(['total','currency','quantity','country','tax_status'] as $change){
@@ -198,6 +200,8 @@ $beforeRefund=hsp_stock($pdo,$product['id']);$provider->sessions[$sessionId]['_r
 $charge=$provider->payment($sessionId)['latest_charge'];hsp_deliver($pdo,hsp_event($charge,'refund_full','charge.refunded'),$provider);
 $refunded=vp3_hardware_store_order_row_v1($pdo,$id);
 hsp_check($refunded['payment_status']==='refunded'&&hsp_stock($pdo,$product['id'])===$beforeRefund,'A verified full refund blocks future fulfillment without automatically restocking shipped hardware');
+$refundedUnits=$pdo->prepare('SELECT * FROM vp3_hardware_owned_units_v1 WHERE order_id=?');$refundedUnits->execute([$id]);$refundedUnits=$refundedUnits->fetchAll(PDO::FETCH_ASSOC);
+hsp_check(count($refundedUnits)>0&&vp3_hardware_owned_view_v1($pdo,$buyer,$refundedUnits[0])['commercial']['payment_status']==='refunded','A provider refund remains visible without erasing purchased hardware history');
 hsp_reject(fn()=>hsp_request($pdo,$admin,'order_update',['id'=>$id,'expected_revision'=>(int)$refunded['revision'],'fulfillment_status'=>'completed','note'=>'','tracking_number'=>'TRACK-1','tracking_url'=>'']),'Refunded orders cannot continue fulfillment',409);
 hsp_deliver($pdo,hsp_event($valid,'paid_after_refund'),$provider);
 hsp_check(vp3_hardware_store_order_row_v1($pdo,$id)['payment_status']==='refunded','An old paid event cannot restore fulfillment after a current refund');
@@ -290,4 +294,9 @@ hsp_check(hsp_stock($pdo,$kitId)===['on_hand'=>3,'reserved'=>0]&&hsp_stock($pdo,
 $kitDuplicate=hsp_deliver($pdo,$kitPaidEvent,$provider);
 hsp_check(($kitDuplicate['duplicate']??false)&&hsp_stock($pdo,$kitId)===['on_hand'=>3,'reserved'=>0],
     'Duplicate signed kit payment delivery cannot consume the kit or its components again');
+$ownedKits=$pdo->prepare('SELECT * FROM vp3_hardware_owned_units_v1 WHERE order_id=? ORDER BY unit_ordinal');$ownedKits->execute([$kitOrder['id']]);$ownedKits=$ownedKits->fetchAll(PDO::FETCH_ASSOC);
+hsp_check(count($ownedKits)===2&&$ownedKits[0]['id']!==$ownedKits[1]['id']&&(int)$ownedKits[0]['unit_ordinal']===1&&(int)$ownedKits[1]['unit_ordinal']===2,'The actual verified-payment hook registers two independent kits exactly once');
+hsp_check(json_decode($ownedKits[0]['snapshot_json'],true,40,JSON_THROW_ON_ERROR)===$kitLine&&json_decode($ownedKits[1]['snapshot_json'],true,40,JSON_THROW_ON_ERROR)===$kitLine,'Both paid kit instances retain the exact frozen component and Builder purchase snapshot');
+$lateUnits=$pdo->prepare('SELECT COUNT(*) FROM vp3_hardware_owned_units_v1 WHERE order_id=?');$lateUnits->execute([$expired['id']]);
+hsp_check((int)$lateUnits->fetchColumn()===0,'A late payment awaiting commercial review cannot create purchase-backed installed hardware');
 echo 'Hardware Store Payments: '.$checks.' checks passed ('.($dsn?'MySQL':'SQLite').").\n";

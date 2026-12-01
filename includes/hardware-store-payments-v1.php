@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/hardware-store-v1.php';
+require_once __DIR__.'/hardware-owned-v1.php';
 if (!function_exists('billing_stripe_request')) require_once __DIR__.'/billing-stripe.php';
 
 /** Hardware purchases share the platform Stripe transport, never subscription records. */
@@ -374,6 +375,10 @@ function vp3_hardware_store_reconcile_session_v1(PDO $pdo,array $order,array $at
             }
             $refunded=max((int)$stored['refunded_cents'],$proof['refunded_cents']);
             $pdo->prepare('UPDATE vp3_hardware_store_payments_v1 SET refunded_cents=?,updated_at=? WHERE order_id=?')->execute([$refunded,time(),$live['id']]);
+            // The register consumes only the server-verified purchase snapshot.
+            // Deploys awaiting Upgrade keep checkout working; owner reads backfill
+            // these same verified orders after the additive storage is installed.
+            if (vp3_hardware_owned_ready_v1($pdo)) vp3_hardware_owned_register_order_v1($pdo,$live['id']);
         } elseif ((($session['status']??'')==='expired'||(($event['type']??'')==='checkout.session.async_payment_failed'
             &&($session['status']??'')==='complete'&&($session['payment_status']??'')==='unpaid'))
             &&!in_array($live['payment_status'],['paid','refunded','review_required'],true)) {

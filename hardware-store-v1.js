@@ -277,6 +277,7 @@
   function quoteSummary(order){return order.fulfillment_status==='cancelled'?'Request cancelled':order.fulfillment_status==='quoted'?'Quote details available':'Quote pending';}
   function renderOrders(s,admin=false){
     const root=content(s);root.append(node('h3',admin?'Manage orders':'My orders'),node('p','Most recent 100 orders','vps-muted'));
+    if(!admin&&window.VP3HardwareOwnedV1)root.append(button('Manage purchased hardware',()=>openOwned(s)));
     if(!s.orders?.length){root.append(empty('No orders yet','Orders and quote requests will appear here with payment and fulfillment updates.',button('Browse products',()=>void navigate(s,'shop'))));return;}
     const list=node('div',undefined,'vps-order-list');for(const order of s.orders){const card=node('article',undefined,'vps-card'),head=node('div',undefined,'vps-order-head'),left=node('div');left.append(node('h4',orderLabel(order)),node('p',timestamp(order.created_at),'vps-muted'));
       const right=node('div',undefined,'vps-actions');right.append(node('span',labelize(order.kind),'vps-badge'),node('span',labelize(order.fulfillment_status),'vps-badge muted'),node('span','Payment: '+labelize(order.payment_status),'vps-badge'+(order.payment_status==='paid'?'':' warning')));head.append(left,right);card.append(head);
@@ -294,6 +295,7 @@
     if(order.email)card.append(node('p',order.email,'vps-muted'));
     if(order.tracking_number){const tracking=node('p','Tracking: '+order.tracking_number);if(order.tracking_url){try{const u=new URL(order.tracking_url);if(u.protocol==='https:'){const a=node('a','Open tracking');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}}catch{}}card.append(tracking);}
     const actions=node('div',undefined,'vps-actions');actions.append(button('Refresh status',()=>void operation(s,async()=>{const result=await request(s,'order_get',{id:order.id});s.detail=result.order;renderOrder(s,result.order,admin);notify(s,'Order status refreshed.');})));
+    if(!admin&&order.kind==='purchase'&&order.payment_status==='paid'&&window.VP3HardwareOwnedV1)actions.append(button('View purchased hardware',()=>openOwned(s)));
     if(!admin&&order.kind!=='quote'&&['unpaid','pending'].includes(order.payment_status)&&order.fulfillment_status==='awaiting_payment'){
       actions.append(button('Refresh payment status',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.payment_status==='paid'?'Payment confirmed. Your order is ready for fulfillment.':'The current payment status is '+labelize(result.order.payment_status)+'.');})),button('Continue payment',()=>void operation(s,async()=>{const result=await request(s,'resume_checkout',{order_id:order.id,expected_revision:order.revision});redirectToCheckout(s,result);}),true));
       const cancel=button('Cancel unpaid order',()=>void operation(s,async()=>{const result=await request(s,'cancel_checkout',{order_id:order.id,expected_revision:order.revision});s.detail=result.order;renderOrder(s,result.order,false);notify(s,result.order.fulfillment_status==='cancelled'?'Unpaid order cancelled. The server confirmed the order status.':'The order status changed. Review the current payment and fulfillment status above.');}));cancel.classList.add('danger');actions.append(cancel);
@@ -385,6 +387,7 @@
   }
   function render(s){if(!active(s))return;if(s.productView){const {id,back,build}=s.productView,p=(s.catalog||[]).find(item=>item.id===id&&item.status==='published');if(p){renderProductDetail(s,p,back,build);return;}s.productView=null;}switch(s.tab){case 'cart':renderCart(s);break;case 'orders':renderOrders(s);break;case 'catalog':renderCatalog(s);break;case 'admin-orders':renderOrders(s,true);break;case 'settings':renderSettings(s);break;default:renderShop(s);}}
   function openBuilder(s){if(s.busy||!active(s))return;close(false);window.VP3HardwareBuildsV1?.open?.();}
+  function openOwned(s){if(s.busy||!active(s)||!window.VP3HardwareOwnedV1)return;close(false);void window.VP3HardwareOwnedV1.open();}
   function close(restoreFocus=true){
     const s=current;current=null;if(!s)return;
     if(!ownerCurrent())window.VP3HardwareBuildsV1?.close?.(false);
@@ -406,7 +409,7 @@
   async function open(opener=null,options={}){
     if(!ownerCurrent())return false;
     if(current){const s=current;s.heading.focus();if(options.kitId||options.buildId||options.orderId||options.tab)await operation(s,()=>loadDestination(s,options));return true;}
-    window.VP3HardwareBuildsV1?.close?.(false,true);window.STONEFELLOW_CHAT_CONTINUITY_V87?.showChatView?.();if(thread.dataset.view&&thread.dataset.view!=='chat')return false;
+    window.VP3HardwareOwnedV1?.close?.(false);window.VP3HardwareBuildsV1?.close?.(false,true);window.STONEFELLOW_CHAT_CONTINUITY_V87?.showChatView?.();if(thread.dataset.view&&thread.dataset.view!=='chat')return false;
     const panel=node('section',undefined,'vp3-hardware-store-canvas');panel.id='vp3HardwareStoreCanvas';panel.setAttribute('aria-labelledby','vp3HardwareStoreTitle');
     const header=node('header',undefined,'vp3-hardware-store-head'),heading=node('h1','VP3 Store');heading.id='vp3HardwareStoreTitle';heading.tabIndex=-1;const dismiss=button('Close',()=>close());dismiss.setAttribute('aria-label','Close VP3 Store');header.append(heading,dismiss);panel.append(header,template.content.cloneNode(true));main.insertBefore(panel,thread);main.classList.add('vp3-hardware-store-open');
     const s={panel,heading,root:panel.querySelector('#vp3-hardware-store'),opener,controller:new AbortController(),busy:false,admin:false,tab:'shop',kitId:null,catalog:[],cart:{revision:0,items:[]},orders:[],settings:{},review:null,shipping:{},email:'',quoteNote:'',pendingQuote:null,pendingCheckout:null};current=s;document.body.classList.add('vp3-hardware-store-view');
@@ -414,6 +417,7 @@
     s.showChat=()=>{if(active(s)){s.positionPopup();window.VP3AgentOrb?.open?.();}};s.form=document.getElementById('chatForm');s.form?.addEventListener('submit',s.showChat,true);
     if('ResizeObserver'in window){s.footerObserver=new ResizeObserver(s.positionPopup);const footer=document.getElementById('chatComposerShell');if(footer)s.footerObserver.observe(footer);}window.addEventListener('resize',s.positionPopup);s.positionPopup();
     for(const b of s.root.querySelectorAll('[data-store-tab]'))b.addEventListener('click',()=>void navigate(s,b.dataset.storeTab));field(s,'builder').addEventListener('click',()=>openBuilder(s));
+    if(window.VP3_HARDWARE_OWNED_V1){const owned=button('My hardware',()=>openOwned(s));owned.id='vps-owned';field(s,'builder').parentElement.append(owned);}
     field(s,'refresh').addEventListener('click',()=>void operation(s,async()=>{await refresh(s);if(s.admin&&['catalog','admin-orders','settings'].includes(s.tab))apply(s,await request(s,'admin_bootstrap'));s.detail=null;render(s);notify(s,'Store refreshed. Check My orders for any request whose result was uncertain.');}));
     s.scopeTimer=setInterval(()=>{if(!ownerCurrent())close(false);},800);heading.focus();
     await operation(s,()=>loadDestination(s,options));return true;

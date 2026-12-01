@@ -1,4 +1,33 @@
 # Living development status
+2026-12-01: My hardware and Tracky integration implemented on
+`feature/vp3-owned-hardware-tracky`, based on main
+`c0cc14896556fa341564cdc1256351ebed257431`. David requested the purchase-to-installation
+build and integration with the existing Cloud/HomeServer Tracky system.
+Verified Store purchases register distinct kit/manufactured units and grouped
+loose components. Owner receipt/setup/substitution records, frozen purchased
+contents, independent saved builds, configuration history, and explicit existing
+Tracky source associations share the current Chat/orb workspace. The new
+`/tracky.php` entry opens My hardware. Automatic build creation checks the actual
+component profile; changed compositions require reviewed linking.
+
+Local acceptance: My hardware 99 and Tracky bridge 57 on SQLite/native MariaDB;
+Store 155 and payment 153 on both engines; retained Builder 55; concurrent
+registration/save retries and retained last-unit inventory race pass; 208 Upgrade
+cases pass; My hardware browser 46, retained Store 90 and Builder 29 pass with
+zero JavaScript errors and desktop/tablet/mobile evidence. The reviewed 26-workflow
+inventory remains intact. Review repaired a backfill/cursor interaction and
+prevented kit-ID-only configuration inference. Owner/plugin/session revocation
+and native diagnostic withdrawal during reads suppress pending observations.
+
+HomeServer Otro main `ed3249d111f36ea1d7a7b4a4a57535930b4f0983` was rechecked;
+existing authenticated physical-context sync and local fleet diagnostics are
+reused without a native runtime or installer change. These are HomeServer/site
+observations, not authenticated embedded-kit telemetry. CD1 pairing, released
+embedded SDK artifacts and physical kit acceptance remain unimplemented.
+See [scope, authority and release boundaries](HARDWARE-OWNED-TRACKY-V1.md).
+Hosted checks, PR/merge state and production deployment are separate from this
+local evidence; the published PR is the authority for hosted results.
+
 2026-12-01 merge approval: David approved publishing the completed VP3 Store and
 merging after the hosted checks pass. [PR #1027](https://github.com/davemt74-lang/software/pull/1027)
 integrates main `3493acaa0b46c82ecf69ef0dbb3e617675994ccf`, including the Canvas

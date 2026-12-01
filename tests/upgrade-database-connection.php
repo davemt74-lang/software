@@ -5,6 +5,7 @@ declare(strict_types=1);
 // Real PDO/SQLite and the production TV schema exercise the connection and readiness path.
 $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1','agent_motion_samples_v1','agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1','profile_chat_attachments_v1',
     'vp3_hardware_store_settings_v1','vp3_hardware_store_products_v1','vp3_hardware_store_carts_v1','vp3_hardware_store_orders_v1','vp3_hardware_store_events_v1','vp3_hardware_store_payments_v1','vp3_hardware_store_webhooks_v1',
+    'vp3_hardware_owned_orders_v1','vp3_hardware_owned_units_v1','vp3_hardware_owned_events_v1',
     'profile_agent_handoff_owners_pa3','profile_agent_handoff_presence_pa3','profile_agent_handoff_conversations_pa3','profile_agent_handoff_turns_pa3','profile_agent_handoff_deliveries_pa3','profile_agent_handoff_operations_pa3',
     'profile_agent_response_settings_v1','profile_agent_owner_requests_v1',
     'profile_browser_voice_turns_v1','profile_browser_phone_events_v1',
@@ -191,6 +192,7 @@ require dirname(__DIR__).'/includes/tv-watching-v1.php';
 require dirname(__DIR__).'/includes/agent-motion-training-v1.php';
 require_once dirname(__DIR__).'/includes/hardware-builds-v1.php';
 require_once dirname(__DIR__).'/includes/hardware-store-payments-v1.php';
+require_once dirname(__DIR__).'/includes/hardware-owned-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-checks-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-response-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-images-schema-v1.php';
@@ -329,6 +331,7 @@ if($modern){
     vp3_hardware_builds_install_v1($fixture);
     vp3_hardware_store_install_v1($fixture);
     vp3_hardware_store_payment_install_v1($fixture);
+    vp3_hardware_owned_install_v1($fixture);
     $fixture->exec("INSERT INTO vp3_profile_canvases_v1(canvas_id,owner_user_id,listed,generation) VALUES('00000000-0000-4000-8000-000000000001',1,1,3)");
     initiative_product_launch_schema_v1($fixture);
     profile_promotion_attribution_schema_v1($fixture);
@@ -511,6 +514,7 @@ if($music){
     check(vp3_profile_canvases_ready_v1($fixture), 'Upgrade skipped public Profile Canvas listing storage');
     check(vp3_hardware_builds_ready_v1($fixture), 'Upgrade skipped Hardware Builds storage');
     check(vp3_hardware_store_ready_v1($fixture) && vp3_hardware_store_payment_ready_schema_v1($fixture), 'Upgrade skipped Hardware Store ordering and payment storage');
+    check(vp3_hardware_owned_ready_v1($fixture), 'Upgrade skipped purchased hardware and installation storage');
     $hardwareSeed=json_decode(file_get_contents(dirname(__DIR__).'/tools/research/hardware-store/catalog-v1.json'),true,32,JSON_THROW_ON_ERROR);
     $hardwareSeedCount=count($hardwareSeed['components'])+count($hardwareSeed['kits']);
     check((int)$fixture->query("SELECT COUNT(*) FROM vp3_hardware_store_products_v1 WHERE status='draft' AND price_cents IS NULL AND stock_on_hand IS NULL AND ready=0")->fetchColumn()===$hardwareSeedCount, 'Upgrade must seed only unpriced, unstocked, unapproved hardware drafts');
@@ -520,7 +524,7 @@ if($music){
         if($hardwareProduct['kind']==='kit')check(count(vp3_hardware_store_kit_items_v2($hardwareProduct))>0,'Upgrade must seed canonical component references');
     }
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_hardware_store_orders_v1')->fetchColumn()===0, 'Upgrade must not create an order');
-    foreach (['vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1'] as $table)
+    foreach (['vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1','vp3_hardware_owned_orders_v1','vp3_hardware_owned_units_v1','vp3_hardware_owned_events_v1'] as $table)
         check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0, 'Upgrade invented a hardware build or SDK report');
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_profile_canvases_v1')->fetchColumn() === ($mode === 'post' ? 0 : 1), 'Upgrade opted an app in or discarded a saved Profile Canvas choice');
     if ($mode === 'already-ready') check((int)$fixture->query('SELECT generation FROM vp3_profile_canvases_v1')->fetchColumn() === 3, 'Upgrade changed a saved Profile Canvas revision');
