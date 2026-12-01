@@ -58,9 +58,9 @@
     const create=(tag,text='',className='')=>{const el=document.createElement(tag);el.textContent=text;el.className=className;return el;};
     const button=(text,callback)=>{const el=create('button',text);el.type='button';el.addEventListener('click',callback);return el;};
     const controls=create('div','','vp3-coding-canvas-controls vp3-coding-source-controls');
-    const status=create('p','','vp3-coding-canvas-description');status.setAttribute('role','status');
+    const status=create('p','','vp3-coding-canvas-description vp3-coding-source-status');status.setAttribute('role','status');
     const diagnostic=create('p','','vp3-coding-source-diagnostic');diagnostic.id='coding-source-diagnostic-v1';diagnostic.setAttribute('role','status');
-    const position=create('p','','vp3-coding-canvas-description');
+    const position=create('p','','vp3-coding-canvas-description vp3-coding-source-position');
     const field=create('div','','vp3-coding-source-field');
     const input=create('textarea','','vp3-coding-source-input');input.spellcheck=false;input.autocomplete='off';input.autocapitalize='off';input.setAttribute('autocorrect','off');input.maxLength=120000;
     input.setAttribute('aria-describedby',diagnostic.id);code.setAttribute('aria-hidden','true');field.append(code,input);
@@ -109,6 +109,7 @@
       const editable=state.doc.editable&&hasRoom();
       input.readOnly=!editable;input.setAttribute('aria-label',names[language.value]+' source');
       const isDirty=dirty(),found=recoverable();
+      status.dataset.hint=String(state.doc.ready&&editable&&!state.busy&&!state.message&&!isDirty);
       status.textContent=!state.doc.ready?'Run Database Upgrade to enable source editing.':!state.doc.editable?'This account can inspect saved source.':!hasRoom()?'Save or discard one of the eight unsaved source buffers before editing another app.':
         state.busy?'Saving the source draft…':state.message||(isDirty?'Unsaved source edits. Preview uses a disposable copy of app data.':'Edit the source, or select saved code to include in an Agent request.');
       const issue=state.issue;
