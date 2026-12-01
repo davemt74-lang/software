@@ -33,6 +33,7 @@ $mainSidebarPrimaryLabels = [
     'phone_tracking'=>'Phone Tracking',
     'canvases'=>'Canvases',
     'hardware_builds'=>'Hardware Builds',
+    'hardware_store'=>'VP3 Store',
     'transcriptions'=>'Transcriptions',
     'calendar'=>'Calendar',
     'scheduling'=>'Scheduling',
@@ -56,6 +57,7 @@ $mainSidebarPrimaryIcons = [
     'phone_tracking'=>'⌖',
     'canvases'=>'▣',
     'hardware_builds'=>'◈',
+    'hardware_store'=>'▦',
     'transcriptions'=>'▤',
     'calendar'=>'▣',
     'scheduling'=>'◷',
@@ -79,6 +81,7 @@ $mainSidebarPrimarySections = [
     'phone_tracking'=>'Workspace',
     'canvases'=>'Workspace',
     'hardware_builds'=>'Workspace',
+    'hardware_store'=>'Workspace',
     'transcriptions'=>'Workspace',
     'calendar'=>'Plan & Sell',
     'scheduling'=>'Plan & Sell',
@@ -105,6 +108,11 @@ if(isset($mainSidebarLinkIndex['hardware_builds'])){
     array_splice($mainSidebarPrimaryOrder,$afterCanvases,0,['hardware_builds']);
     $mainSidebarPrimaryKeys['hardware_builds']=true;
 }
+if(isset($mainSidebarLinkIndex['hardware_store'])){
+    $afterHardware=array_search(isset($mainSidebarLinkIndex['hardware_builds'])?'hardware_builds':'canvases',$mainSidebarPrimaryOrder,true)+1;
+    array_splice($mainSidebarPrimaryOrder,$afterHardware,0,['hardware_store']);
+    $mainSidebarPrimaryKeys['hardware_store']=true;
+}
 if ($mainSidebarActive === 'phone_tracking' && isset($phoneChatUrl, $mainSidebarLinkIndex['chat'])) {
     $mainSidebarLinkIndex['chat']['url'] = $phoneChatUrl;
 }
@@ -118,6 +126,12 @@ if ($mainSidebarIsChat && isset($mainSidebarLinkIndex['hardware_builds'])) {
     $hardwareAgent=$_GET['agent']??null;
     if(is_string($hardwareAgent)&&preg_match('/\A(?:system|[1-9][0-9]{0,18})\z/iD',$hardwareAgent)===1){
         $mainSidebarLinkIndex['hardware_builds']['url']=url('/chat.php?hardware_builds=1&agent='.rawurlencode(strtolower($hardwareAgent)));
+    }
+}
+if ($mainSidebarIsChat && isset($mainSidebarLinkIndex['hardware_store'])) {
+    $hardwareStoreAgent=$_GET['agent']??null;
+    if(is_string($hardwareStoreAgent)&&preg_match('/\A(?:system|[1-9][0-9]{0,18})\z/iD',$hardwareStoreAgent)===1){
+        $mainSidebarLinkIndex['hardware_store']['url']=url('/chat.php?hardware_store=1&agent='.rawurlencode(strtolower($hardwareStoreAgent)));
     }
 }
 if(isset($mainSidebarLinkIndex['music_workspace'])){

@@ -1,4 +1,58 @@
 # Living development status
+2026-12-01 merge approval: David approved publishing the completed VP3 Store and
+merging after the hosted checks pass. The local branch integrates current main
+`47aa2cd485697e930541776d6d9db1668a7cac69`, including specialist work reviews and
+the GitHub connection modal. The pull request and its final-revision checks are
+the authority for current publication/merge status. This approval supersedes
+the earlier publishing rejection; commercial and physical launch conditions
+below remain unchanged, with production starter listings kept as drafts.
+
+2026-12-01 catalog expansion: VP3 Store now has 13 researched canonical component
+products and two itemized kit drafts, with quantities and manufacturer-included
+relationships. The component editor supports structured specifications,
+manufacturer/MPN, technical references and private dated supplier offers. Buyer
+details expose canonical contents; checkout reviews bind component revisions and
+order lines freeze identities, technical facts and quantities. Kits use explicit
+prepacked-kit stock, independent of loose component stock. Preferred source
+estimates are $53.41 audio and $129.92 screen/camera, excluding delivery/tax/tariff,
+packaging and margin. DigiKey supplies eight of nine chargeable standard part
+numbers; V25 is sourced directly from Voltaic. See [full product records and the
+8.0/10 readiness rubric](HARDWARE-KIT-CATALOG-2026-12-01.md).
+Local evidence: core 146 and payments 148 on SQLite/native MariaDB; native
+last-unit concurrency passes; VP3 Store browser 90; retained Hardware Builds PHP
+55/browser 29; seven missing store tables, two missing catalog columns and
+fresh/completed Upgrade checks pass; navigation and 26-workflow consolidation
+pass. Runtime research uses a guarded PHP seed; development JSON is excluded
+from deployment, and anonymous HTTP probes confirm the seed does not disclose
+procurement data. Supplier source prices never set retail prices or VP3 stock. Exact S31
+supply, V25 revision/portable-power acceptance, retail prices/received stock,
+hosted CI/deployment and the deployed payment acceptance remain open. All new
+production seeds remain private drafts. Publication and merge are now approved
+subject to passing hosted checks, as recorded above. Deployment remains separate.
+
+2026-12-01: VP3 Store v1 implemented locally on `feature/vp3-hardware-store-v1`,
+starting from main `4939477067c7e8ca84b9d9951643d4c90e19aacc` (initial store commit
+`3f69018e9e39782d37d6038f421a42dcf7b3eff9`). The main VP3 ecommerce module includes
+kits, manufactured products and accessories. Each Hardware Builder kit's **Buy
+this kit** entry resolves the same published catalog listings and shared cart;
+saved custom builds use quote review. Inventory, immutable commercial/build
+snapshots, verified Stripe checkout, order administration and tracking are
+implemented. See [scope and local acceptance evidence](HARDWARE-STORE-V1.md).
+Scope score: local application acceptance is verified by the listed behavioral,
+database and browser checks; hosted CI, deployment, real provider configuration
+and physical acceptance remain unverified. The initial publishing request was
+blocked; the later approval above authorizes a checked PR and merge. Launch still
+requires actual prices/stock, shipping/tax/terms, Stripe configuration and a
+deployed test-mode purchase. Starter listings remain drafts; firmware/SDK release,
+installation and CD1 pairing remain separate work.
+David's same-day big-picture clarification is recorded in the store document:
+individual component products compose itemized kits, purchased hardware becomes
+an owner hardware register, installation binds a real device, and the builder
+then presents that installation's live log. Product-ID-based kit composition is
+now implemented by the same-day catalog expansion above. The next lifecycle work
+is the owner hardware register and installation/device binding; no owner
+installation register or live device log is claimed in this change.
+
 2026-11-30 integration: reconciled HB1 with merged main `56a14eb05da0e5cb5a4b33dd718418d8f7a4bf85` (Chat/Phone, Admin reporting and Agent Eyes recovery/gestures). The shared production Upgrade fixture retains both Hardware Builds and Phone TEST MODE readiness checks. Local combined evidence: 196 Upgrade cases, 55 Hardware Builds SQLite checks, 23 real-Chat browser cases and 27 Phone TEST MODE cases; the reviewed 26-workflow inventory passes. The integrated head still requires fresh hosted checks before merge.
 
 2026-11-30: HB1 Hardware Builds implemented on `codex/vp3-hardware-builds-v1` from software `857fc4eb3d89f001739e0102867b4c58c1801239`, integrated with `849af882a465eb29e15df34cd250b18325221d5c`: private account-backed 3D kit canvas preserving Chat/orb, SDK service and custom/HomeServer requirements, configuration-bound manual install/update reports, additive schema and archive/restore. Local SQLite: 55 checks; real-Chat browser: 23 checks, including desktop/tablet/mobile. The existing Section 15 hardware gate includes MySQL and browser evidence; see the branch/PR checks for current results. HomeServer source reviewed at `ed3249d111f36ea1d7a7b4a4a57535930b4f0983`; no native execution changes needed for HB1. [Scope/evidence](HARDWARE-BUILDS-V1.md). Firmware and physical acceptance remain unverified; CD1 is still planned.

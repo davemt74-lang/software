@@ -35,6 +35,10 @@ body.vp3-hardware-view .vp3-orb-panel{inset:auto auto var(--vp3-hardware-popup-b
 #vp3-hardware-studio .custom-parts{padding-left:18px;font-size:13px}
 #vp3-hardware-studio .custom-parts li{margin:8px 0}
 #vp3-hardware-studio .storage-row .hw-select{flex:1 1 160px;width:auto;max-width:100%}
+#vp3-hardware-studio .studio-kit-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#vp3-hardware-studio .studio-kit-choice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid #d4dfe3;border-radius:9px;background:#fff}
+#vp3-hardware-studio .hw-kit-buy{color:#155e53;background:#edf6f1;border-color:#b4d1c4}
+@media(max-width:600px){#vp3-hardware-studio .studio-kit-choices{grid-template-columns:1fr}}
 
     #vp3-hardware-studio { --hw-edge: color-mix(in srgb,var(--hw-text) 37%,var(--hw-bg)); --hw-rule: color-mix(in srgb,var(--hw-text) 14%,var(--hw-bg)); --hw-metal: color-mix(in srgb,var(--hw-text) 12%,var(--hw-bg)); --hw-plastic: color-mix(in srgb,var(--hw-text) 78%,var(--hw-bg)); color:var(--hw-text); }
     #vp3-hardware-studio * { box-sizing:border-box; }

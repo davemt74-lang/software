@@ -99,8 +99,21 @@ not publish production deployment packages.
 receipts and also verifies Hardware Builds private storage, populated upgrades,
 SDK reports and the real Chat canvas. Hardware Builds uses SQLite and an
 explicit MySQL 8 service, plus browser acceptance with required screenshots.
+The same gate verifies VP3 Store ordering/payments, canonical component-backed
+kits, supplier-metadata privacy, frozen component snapshots and the additive
+catalog upgrade. Changes to the catalog PHP files or
+`tools/research/hardware-store/**` trigger this gate. The production package
+requires the guarded PHP seed and its helper, excludes development research,
+and rejects the old public JSON location.
 Relevant hardware, catalog, Chat, schema and navigation paths trigger this
 existing gate on PRs and main. No extra permanent workflow is introduced.
+
+VP3 Store extends the same gate with the main product catalog, direct kit shopping,
+shared cart/order behavior, immutable
+build and commercial snapshots, Stripe transport fixtures, signed webhook and
+refund reconciliation, exact-once stock updates, native concurrent inventory
+checks, upgrade readiness, and desktop/tablet/phone shopping and administration.
+The payment tests use offline provider fixtures and do not charge any account.
 
 ## Historical phases
 

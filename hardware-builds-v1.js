@@ -5,7 +5,7 @@
   const main=thread?.closest('.chat-main');
   const template=document.getElementById('vp3HardwareBuildsTemplate');
   if(!cfg||!main||!template||!window.VP3HardwareExplorerV1)return;
-  let current=null,participantActor=0;
+  let current=null,participantActor=0,suspended=null,suspendedScopeTimer=null;
   const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
   const stable=v=>JSON.stringify(v,(_,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):value);
   const ownerCurrent=()=>String(window.STONEFELLOW_CHAT?.userId||'')===String(cfg.ownerId)
@@ -25,6 +25,7 @@
     field(s,'sdk-help').textContent=s.dirty?'Save the current build before recording an SDK result.':'User reports are stored separately from device verification.';
     field(s,'archive').disabled=s.busy||s.dirty||!s.build||s.savedId!==s.explorer.getId();
     field(s,'save').disabled=s.busy||Boolean(s.build?.archived&&s.savedId===s.explorer.getId());
+    const order=field(s,'order');if(order)order.disabled=s.busy||s.dirty||!s.build||s.savedId!==s.explorer.getId()||s.build.archived||!window.VP3HardwareStoreV1;
   }
   async function request(s,action,data={}){
     if(!active(s))throw new Error('Your workspace changed. Reopen Hardware Builds.');
@@ -86,8 +87,18 @@
     if([...select.options].some(o=>o.value===selected))select.value=selected;
     return result;
   }
-  function close(restoreFocus=true){
-    const s=current;current=null;if(!s)return;
+  function forgetSuspended(){suspended=null;clearInterval(suspendedScopeTimer);suspendedScopeTimer=null;}
+  function rememberForStore(s){
+    const fields={};for(const id of['sdk-operation','sdk-version','sdk-outcome','sdk-note','show-archived']){const element=field(s,id);fields[id]={value:element.value,checked:element.checked};}
+    const partFields=[...field(s,'part-form').querySelectorAll('[name]')].map(element=>({name:element.name,value:element.value,checked:element.checked}));
+    suspended=JSON.parse(JSON.stringify({ownerId:cfg.ownerId,pageBinding:cfg.pageBinding,id:s.explorer.getId(),draft:collect(s),build:s.build,
+      savedId:s.savedId,baseline:s.baseline,pendingReport:s.pendingReport,lastExportedDraft:s.lastExportedDraft||null,fields,partFields}));
+    clearInterval(suspendedScopeTimer);suspendedScopeTimer=setInterval(()=>{if(!ownerCurrent())forgetSuspended();},800);
+  }
+  function close(restoreFocus=true,preserveForStore=false){
+    const s=current;
+    if(preserveForStore&&s&&active(s))rememberForStore(s);else if(!preserveForStore||!ownerCurrent())forgetSuspended();
+    current=null;if(!s)return;
     if(thread.closest('.vp3-orb-chat-host')){const view=thread.dataset.view,views=[...thread.querySelectorAll('[data-chat-view]')].map(node=>({node,hidden:node.hidden}));window.VP3AgentOrb?.close?.();
       if(view&&view!=='chat'){thread.dataset.view=view;for(const item of views)item.node.hidden=item.hidden;}}
     s.footerObserver?.disconnect();window.removeEventListener('resize',s.positionPopup);s.form?.removeEventListener('submit',s.showChat,true);document.body.classList.remove('vp3-hardware-view');
@@ -96,10 +107,13 @@
     if(restoreFocus&&s.opener?.isConnected)s.opener.focus();
   }
   async function open(opener=null,buildId=null){
-    if(!ownerCurrent())return false;
+    if(!ownerCurrent()){forgetSuspended();return false;}
     if(current){current.heading.focus();return true;}
+    window.VP3HardwareStoreV1?.close?.(false);
     window.STONEFELLOW_CHAT_CONTINUITY_V87?.showChatView?.();
     if(thread.dataset.view&&thread.dataset.view!=='chat')return false;
+    const checkpoint=!buildId&&suspended&&String(suspended.ownerId)===String(cfg.ownerId)&&suspended.pageBinding===cfg.pageBinding?suspended:null;
+    forgetSuspended();
     const panel=node('section');panel.id='vp3HardwareBuildsCanvas';panel.className='vp3-hardware-canvas';panel.setAttribute('aria-labelledby','vp3HardwareBuildsTitle');
     const header=node('header');header.className='vp3-hardware-canvas-head';const heading=node('h1','Hardware Builds');heading.id='vp3HardwareBuildsTitle';heading.tabIndex=-1;
     const dismiss=node('button','Close');dismiss.type='button';dismiss.setAttribute('aria-label','Close Hardware Builds');dismiss.addEventListener('click',()=>close());
@@ -117,6 +131,15 @@
     s.explorer=window.VP3HardwareExplorerV1.mount(s.root,{catalog:cfg.catalog,onChange:()=>{
       if(!s.loading&&s.explorer){if(s.draftId!==s.explorer.getId()){s.draftId=s.explorer.getId();s.savedId=null;s.build=null;s.baseline=null;s.pendingReport=null;savedServiceDefaults(s);sdkSummary(s);}changed(s);}
     }});s.draftId=s.explorer.getId();s.loading=false;
+    if(checkpoint){
+      s.loading=true;s.build=checkpoint.build;s.savedId=checkpoint.savedId;s.draftId=checkpoint.id;s.baseline=checkpoint.baseline;s.pendingReport=checkpoint.pendingReport;s.lastExportedDraft=checkpoint.lastExportedDraft;
+      field(s,'service').value=checkpoint.draft.service_mode;field(s,'sdk-request').value=checkpoint.draft.custom_sdk_request;
+      field(s,'homeserver-required').checked=checkpoint.draft.homeserver_required;field(s,'homeserver-notes').value=checkpoint.draft.homeserver_notes;
+      s.explorer.setDraft(checkpoint.draft,checkpoint.id);
+      for(const[id,value]of Object.entries(checkpoint.fields)){const element=field(s,id);element.value=value.value;if(typeof value.checked==='boolean')element.checked=value.checked;}
+      for(const entry of checkpoint.partFields){const element=field(s,'part-form').elements.namedItem(entry.name);if(element){element.value=entry.value;if(typeof entry.checked==='boolean')element.checked=entry.checked;}}
+      field(s,'archive').textContent=s.build?.archived?'Restore build':'Archive build';s.loading=false;
+    }
     function savedServiceDefaults(state){field(state,'service').value='self_install';field(state,'sdk-request').value='';field(state,'homeserver-required').checked=false;field(state,'homeserver-notes').value='';}
     for(const id of['service','sdk-request','homeserver-required','homeserver-notes'])field(s,id).addEventListener('input',()=>changed(s));
     field(s,'save').addEventListener('click',()=>void operation(s,async()=>{
@@ -133,6 +156,16 @@
       if(!s.build||s.dirty)throw new Error('Save or reload the current build first.');
       const result=await request(s,'archive',{id:s.build.id,expected_revision:s.build.revision,archived:!s.build.archived});loadInto(s,result.build);await list(s);notify(s,result.build.archived?'Build archived. Include archived builds to restore it.':'Build restored.');
     }));
+    field(s,'order')?.addEventListener('click',()=>{
+      if(!active(s)||s.busy||s.dirty||!s.build||s.build.archived||s.savedId!==s.explorer.getId())return;
+      if(!window.VP3HardwareStoreV1){notify(s,'Refresh the page to open the VP3 Store.');return;}
+      void window.VP3HardwareStoreV1.open(null,{buildId:s.build.id,buildRevision:s.build.revision});
+    });
+    for(const buy of s.root.querySelectorAll('[data-hardware-kit-buy]'))buy.addEventListener('click',()=>{
+      if(!active(s)||s.busy)return;
+      if(!window.VP3HardwareStoreV1){notify(s,'The VP3 Store is unavailable. Your build stays open.');return;}
+      void window.VP3HardwareStoreV1.open(null,{kitId:buy.dataset.hardwareKitBuy});
+    });
     field(s,'sdk-record').addEventListener('click',()=>void operation(s,async()=>{
       if(!s.build||s.dirty||s.savedId!==s.explorer.getId())throw new Error('Save the current build before recording an SDK result.');
       const report={operation:field(s,'sdk-operation').value,version:field(s,'sdk-version').value.trim(),outcome:field(s,'sdk-outcome').value,note:field(s,'sdk-note').value.trim()};
@@ -166,7 +199,8 @@
     });
     s.scopeTimer=setInterval(()=>{if(!ownerCurrent())close(false);},800);
     sdkSummary(s);parts(s);changed(s);heading.focus();
-    try{await list(s);if(buildId){const result=await request(s,'get',{id:buildId});loadInto(s,result.build);field(s,'saved').value=result.build.id;notify(s,'Loaded your private build.');}}
+    try{await list(s);if(buildId){const result=await request(s,'get',{id:buildId});loadInto(s,result.build);field(s,'saved').value=result.build.id;notify(s,'Loaded your private build.');}
+      else if(checkpoint){if(s.savedId)field(s,'saved').value=s.savedId;notify(s,'Restored your build from the VP3 Store'+(s.dirty?' · unsaved changes are still here.':'.'));}}
     catch(error){if(error.name!=='AbortError')notify(s,error.message);}
     return true;
   }
