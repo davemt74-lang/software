@@ -944,6 +944,7 @@ jobs:
                       includes/phone-agent-alerts-v1.php includes/notification-read-transactions-v1.php docs/NOTIFICATIONS-RELIABILITY-V1.txt \
                       includes/agent-phone-shell-v1.php api/agent-phone-shell-v1.php agent-phone-shell-v1.js agent-composer-v1.css includes/phone-call-continuity-v1.php phone-call-window-v1.php phone-call-window-v1.css phone-call-continuity-v1.js docs/PHONE-CALL-CONTINUITY-DEPLOY.txt includes/member-transcriptions-v1.php admin/admin-header-standard-v1.css docs/AGENT-PHONE-CROSS-PAGE-DEPLOY.txt \
                       includes/agent-chat-history-page-v1.php chat-loading-progress-v1.js docs/CHAT-HISTORY-PROGRESS-DEPLOY.txt \
+                      footer-media-v1.js footer-media-v1.css includes/footer-media-v1.php includes/footer-media-youtube-v1.php docs/FOOTER-MEDIA-DEPLOY.txt \
                       phone-reply-composer-v1.js phone-test-mode-v1.js phone-test-mode-v1.css phone-test-mode-worker.php \
                       api/phone-test-mode-v1.php api/phone-test-mode-callback-v1.php includes/phone-test-mode-v1.php includes/phone-test-mode-native-v1.php includes/phone-test-mode-conversation-v1.php includes/phone-test-mode-notifications-v1.php includes/phone-test-mode-chat-v1.php includes/phone-information-chat-v1.php docs/PHONE-TEST-MODE-DEPLOY.txt \
                       agent-page-engagement-v1.js agent-page-engagement-v1.css api/agent-page-engagement-v1.php includes/agent-page-engagement-v1.php docs/AGENT-PAGE-ENGAGEMENT-DEPLOY.txt \

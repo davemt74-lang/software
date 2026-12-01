@@ -1,0 +1,57 @@
+VP3 shared footer media dock
+
+Install the complete qualified Cloud archive over the existing installation,
+preserving config.php, private data and uploads. Run Database Upgrade for the
+combined release. This dock adds no tables or scheduled jobs. It reuses the
+installed YouTube history, approved phone camera viewers and native calling
+runtime. No live call, provider registration or camera permission is created
+by deploying or opening a page.
+
+Active YouTube videos, browser-call controls and approved connected-phone
+streams attach above the upper right edge of the existing universal Chat
+footer. Header, sidebar, composer and the optional calling window are retained.
+Member pages and the private Admin footer load one account-scoped runtime.
+Embedded Orb Chat delegates media to the same owner's parent footer.
+
+An active video saves its actual playhead and paused/playing state in temporary
+per-tab navigation storage, for up to 30 minutes. The next page reauthorizes
+the exact saved result or private playlist, restores the native player at that
+position and continues the same canonical playback receipt. Watch time counts
+only the native observed advancing playback; page loads and time away do not
+add listens or watched seconds. Removed history is not recreated. Storage
+contains source IDs and position, never capture keys, provider tokens, titles,
+URLs, scripts or callback bodies. Connection revocation and participant/logout
+events stop private restoration.
+
+Paused videos stay paused. Close clears continuation. A blocked autoplay
+offers Resume at the retained position. A second tab cannot automatically take
+the owner's existing playback lock; close that player, then use Resume here.
+On browsers without Web Locks, page restoration waits for an explicit Resume.
+Saved listening-session/Chat cards continue to restore quietly; navigation
+continuation applies only to the video the owner had already opened.
+
+Live streams reconnect only to the originally approved source and private
+conversation through the existing camera_map viewer API, with fresh session
+credentials and viewer identity. Closing or minimizing a viewer never starts
+or stops the phone's capture permission. A lost unload receipt can delay the
+next preview up to the existing 20-second viewer lease. Retry is available.
+Recording remains an explicit existing consent flow.
+
+Inline WebRTC audio belongs to its current document and ends when that document
+unloads. A dock cannot transfer or keep that audio alive through a full page
+load. For uninterrupted browser calls across pages, choose the existing
+optional persistent calling window before starting the call. New pages show
+the native remote-call controls when that owner window is still connected.
+The dock never redials, answers or opens a calling window automatically.
+
+Local acceptance: native SQLite and MariaDB source/receipt/privacy tests;
+actual authenticated PHP source endpoint and CSRF cases; responsive Chromium
+journeys for timeline continuation, paused/blocked playback, same iframe on
+tool changes, duplicate-tab ownership, parent Orb delegation, original call
+controls, stream scope reconnect and revocation. Retained native YouTube and
+phone signaling/browser suites remain required, as do current-head hosted CI,
+review and final merged-main package verification.
+
+Installed acceptance remains separate: real YouTube playback/autoplay behavior
+on the target browser, handset video/recording and actual Twilio calls. The
+automated player/stream transport fixtures do not establish those live results.

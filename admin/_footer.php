@@ -201,6 +201,9 @@ if(!$adminUsageReadOnly&&$adminPersonalPhoneUser&&has_permission('chat.access',$
         require_once dirname(__DIR__).'/includes/admin-agent-v1.php';
         echo vp3_admin_agent_assets_v1($adminPersonalPhoneUser);
     }
+    if(is_readable(dirname(__DIR__).'/includes/footer-media-v1.php')){
+        require_once dirname(__DIR__).'/includes/footer-media-v1.php';echo vp3_footer_media_assets_v1($adminPersonalPhoneUser);
+    }
     echo vp3_phone_workspace_runtime_v1($adminPersonalPhoneUser);
     echo vp3_agent_phone_shell_assets_v1($adminPersonalPhoneUser);
 }

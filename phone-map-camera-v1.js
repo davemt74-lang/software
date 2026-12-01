@@ -66,6 +66,8 @@
     function open(device, fromMarker) {
       const camera = liveCamera(device);
       if (!camera || document.hidden || dialog.open) return;
+      const owner=Number(root.dataset.ownerId||window.VP3_FOOTER_MEDIA_V1?.owner_id);
+      if(window.VP3FooterMediaV1?.openStream({owner_user_id:owner,agent_id:camera.agent_id,conversation_id:camera.conversation_id,device_id:device.id,session_id:camera.session_id}))return;
       const scope = {session_id:camera.session_id, agent_id:camera.agent_id, conversation_id:camera.conversation_id,
         device_id:device.id, viewer_id:crypto.randomUUID().replaceAll('-','')};
       const view = {device, deviceId:device.id, sessionId:camera.session_id, fromMarker, sent:false, receiver:null, release:null};

@@ -1,6 +1,7 @@
 (() => {
   'use strict';
 
+  if(window.VP3_CHAT_YOUTUBE_V1)return;
   const videoIdPattern = /^[A-Za-z0-9_-]{11}$/;
   const playlistIdPattern = /^[a-f0-9]{32}$/;
   const brandLogo = new URL('assets/youtube-logo-v1.png', document.currentScript?.src || document.baseURI).href;
@@ -17,7 +18,7 @@
   let lastRecordedPlayback = 0;
 
   function musicState(active, state) {
-    if (typeof active?.onMusicState === 'function') active.onMusicState(state);
+    if (typeof active?.onMusicState === 'function') {try{active.onMusicState(state);}catch{}} // An old iframe observer cannot interrupt the owning player.
   }
 
   async function historyRequest(action, fields = {}, keepalive = false) {
@@ -213,10 +214,20 @@
     return node;
   }
 
-  function stopPlayer(restoreFocus = false) {
+  function navigationSnapshot(active) {
+    if(active!==activePlayer||active.video.made_for_kids!==false||active.ended||!active.dockHandle)return;
+    let position=active.navigationPosition||0;try{if(expectedVideo(active)){const n=Math.round(active.player.getCurrentTime()*1000);if(validPosition(n))position=n;}}catch{}
+    window.VP3FooterMediaV1?.saveYouTube({message_id:Number(active.messageId),video_id:active.video.video_id,playlist_id:active.playlistId,play_id:active.play.fields.play_id,position_ms:position,paused:active.lastState===2||active.navigationPaused===true});
+  }
+
+  function stopPlayer(restoreFocus = false, {preserveNavigation=false,keepLock=false}={}) {
     if (!activePlayer) return;
+    if(preserveNavigation)navigationSnapshot(activePlayer);
     stopWatching(activePlayer);
     const active = activePlayer;
+    clearInterval(active.navigationTimer);
+    if(!preserveNavigation)window.VP3FooterMediaV1?.clearYouTube(!keepLock);
+    active.dockHandle?.remove();
     const { panel, button, player } = active;
     activePlayer = null;
     musicState({onMusicState:active.onMusicState}, 'stopped');
@@ -251,7 +262,7 @@
   function setInterruption(active, reason) {
     active.interruption = reason;
     const {status, resume, watch} = active.interruptionControls;
-    const position = currentPosition(active) ?? active.leavingPosition ?? active.play.lastPosition ?? 0;
+    const position = currentPosition(active) ?? active.leavingPosition ?? active.play.lastPosition ?? active.navigationPosition ?? 0;
     const seconds = Math.floor(position / 1000);
     const labels = {
       away:'Playback paused while you were away.',
@@ -270,10 +281,14 @@
     watch.hidden = !reason || reason === 'next';
   }
 
-  function playVideo(row, button, video, title, messageId, suggestion, {playlistId='',queue=[],index=-1,musicToken='',onMusicState=null,resumeFromHistory=true,resumeAtMs=null}={}) {
+  function playVideo(row, button, video, title, messageId, suggestion, {playlistId='',queue=[],index=-1,musicToken='',onMusicState=null,resumeFromHistory=true,resumeAtMs=null,dockAuthorized=false,navigation=null,continuation=null}={}) {
     const videoId = video.video_id;
     if (document.hidden || window.VP3ParticipantContinuity?.selectedContext() || activePlayer?.button === button) return;
-    stopPlayer();
+    if(window.VP3FooterMediaV1&&!dockAuthorized){
+      const handle=window.VP3FooterMediaV1.playYouTube({message_id:Number(messageId),video_id:videoId,playlist_id:playlistId,position_ms:resumeAtMs||0},{queue,index,musicToken,onMusicState,resumeFromHistory,resumeAtMs});
+      return handle?{...handle,isDockProxy:true}:null;
+    }
+    stopPlayer(false,{keepLock:dockAuthorized});
     const panel = element('div', 'vp3-youtube-player');
     const frame = element('iframe', 'vp3-youtube-frame');
     frame.title = 'YouTube video · ' + title;
@@ -305,17 +320,24 @@
     watch.hidden = true;
     controls.append(resumePlayback,watch,close);
     panel.append(frame,status,controls);
-    row.append(panel);
+    const dockHandle=window.VP3FooterMediaV1?.mount('youtube',panel,{title:'YouTube · '+title,onMinimize:()=>{const a=activePlayer;if(!a)return;if(a.ready)pauseForMusic();else{a.navigationPaused=true;a.pauseOnReady=true;navigationSnapshot(a);}},onExpand:()=>{if(activePlayer)activePlayer.pauseOnReady=false;}});
+    if(!dockHandle)row.append(panel);
     button.setAttribute('aria-expanded', 'true');
-    const active = {panel, button, video, messageId, suggestion, playlistId, queue, index, musicToken, onMusicState,
+    const active = {panel, button, video, messageId, suggestion, playlistId, queue, index, musicToken, onMusicState,dockHandle,navigationPosition:navigation?.position_ms||0,navigationPaused:navigation?.paused===true,
       interruptionControls:{status,resume:resumePlayback,watch}};
     active.play = newPlay(active);
+    if(continuation?.play_id&&/^[a-f0-9-]{36}$/.test(continuation.play_id)){
+      active.play.fields.play_id=continuation.play_id;active.play.recorded=continuation.recorded===true;
+      active.play.watchedMs=Math.min(maxWatchSeconds,Number(continuation.watch_seconds)||0)*1000;active.play.sentSeconds=active.play.watchedMs/1000;active.play.positionSeq=Number(continuation.position_seq)||0;
+    }
     activePlayer = active;
+    if(dockHandle)active.navigationTimer=setInterval(()=>navigationSnapshot(active),1000);
     window.VP3_MUSIC_CHAT_V1?.claimSource('youtube',active);
     musicState(active,'starting');
     resumePlayback.addEventListener('click',() => {
       if (activePlayer !== active || document.hidden || window.VP3ParticipantContinuity?.selectedContext()) return;
       if (active.interruption === 'next') { queue[index+1]?.(); return; }
+      active.navigationPaused=false;active.pauseOnReady=false;
       try { active.player.playVideo(); } catch {} // The native Play control is still available.
     });
     const mount = resume => {
@@ -325,7 +347,7 @@
         return;
       }
       active.pendingMount = null;
-      const params = new URLSearchParams({autoplay:'1',playsinline:'1',enablejsapi:'1',origin:location.origin});
+      const params = new URLSearchParams({autoplay:navigation?.paused?'0':'1',playsinline:'1',enablejsapi:'1',origin:location.origin});
       if (validPosition(resume) && resume > 0) params.set('start',String(Math.floor(resume/1000)));
       frame.src = 'https://www.youtube.com/embed/' + videoId + '?' + params;
       loadPlayerApi().then(api => {
@@ -336,8 +358,10 @@
             active.player = event.target;
             active.ready = true;
             try {
-              if (validPosition(resume) && resume % 1000 !== 0) event.target.seekTo?.(resume/1000,true);
+              if (validPosition(resume) && (resume % 1000 !== 0||navigation)) event.target.seekTo?.(resume/1000,true);
               active.lastState = event.target.getPlayerState();
+              if(navigation?.paused||active.pauseOnReady){event.target.pauseVideo();active.lastState=api.PlayerState.PAUSED;setInterruption(active,'away');}
+              navigationSnapshot(active);
               if (active.lastState === api.PlayerState.PLAYING) {
                 window.VP3_MUSIC_CHAT_V1?.claimSource('youtube',active);
                 startWatching(active);
@@ -356,7 +380,9 @@
             const previous = active.lastState;
             active.lastState = event.data;
             if (event.data === api.PlayerState.PLAYING) {
+              if(active.dockHandle?.collapsed||active.pauseOnReady){active.player.pauseVideo();return;}
               window.VP3_MUSIC_CHAT_V1?.claimSource('youtube',active);
+              active.navigationPaused=false;
               musicState(active,'playing');
               if (active.interruption) setInterruption(active,null);
               active.offer?.remove();
@@ -372,7 +398,7 @@
               if(ended)musicState(active,'ended');
               else if(event.data === api.PlayerState.PAUSED)musicState(active,'paused');
               if (ended) {
-                active.ended = true;
+                active.ended = true;window.VP3FooterMediaV1?.clearYouTube(false);
                 if (queue[index+1]) {
                   if (document.hidden) setInterruption(active,'next');
                   else queue[index+1]();
@@ -383,10 +409,12 @@
                 setInterruption(active,'away');
               }
             }
+            navigationSnapshot(active);
           }
         }});
       }).catch(() => { if(activePlayer===active)musicState(active,'blocked'); }); // The native iframe controls remain available.
     };
+    if(navigation){mount(validPosition(navigation.position_ms)?navigation.position_ms:0);return active;}
     // A selected historical listen supplies its own freshly authorized position.
     // It must never be replaced by the latest cached position for the same video.
     if (resumeAtMs !== null) {
@@ -749,12 +777,12 @@
     if (playSelected) setTimeout(() => { if (section.isConnected) playSelected(); },0);
   }
 
-  window.addEventListener('stonefellow:chat-context-changing', () => stopPlayer());
+  window.addEventListener('stonefellow:chat-context-changing', () => {if(!activePlayer?.dockHandle)stopPlayer();});
   window.addEventListener('vp3:participant-selection-changed', () => stopPlayer());
   window.addEventListener('vp3:chat-canvas-view-changed', () => {
-    if (document.getElementById('chatThread')?.dataset.view !== 'chat') stopPlayer();
+    if (!activePlayer?.dockHandle&&document.getElementById('chatThread')?.dataset.view !== 'chat') stopPlayer();
   });
-  window.addEventListener('pagehide', () => stopPlayer());
+  window.addEventListener('pagehide', () => stopPlayer(false,{preserveNavigation:true}));
   document.addEventListener('visibilitychange', () => {
     const active = activePlayer;
     if (!active) return;
@@ -789,7 +817,7 @@
       .replace(/^(?:please |(?:can|could|would) you )+/, '').replace(/,? please$/, '');
     if (/^(?:stop|close)(?: playing)? (?:the )?you ?tube(?: (?:video|player))?$/.test(phrase)) return 'stop';
     if (/^pause(?: playing)? (?:the )?you ?tube(?: (?:video|player))?$/.test(phrase)) return 'pause';
-    if (activePlayer && /^(?:stop|pause)(?: (?:the )?video)?$/.test(phrase)) return phrase.startsWith('stop') ? 'stop' : 'pause';
+    if ((activePlayer||window.VP3FooterMediaV1?.external()?.isYouTubeOpen?.()) && /^(?:stop|pause)(?: (?:the )?video)?$/.test(phrase)) return phrase.startsWith('stop') ? 'stop' : 'pause';
     if (activePlayer?.queue.length > 1 && /^(?:play )?(?:the )?next(?: you ?tube)?(?: video)?$/.test(phrase)) return 'next';
     if (config.playlistReady && /^(?:\/youtube playlists|(?:(?:show|open|list)(?: me)? )?(?:my )?saved you ?tube playlists)$/.test(phrase)) return 'playlists';
     if (config.endpoint) {
@@ -801,6 +829,7 @@
   }
 
   async function runCommand(action) {
+    const parent=window.VP3FooterMediaV1?.external();if(parent&&['stop','pause','next'].includes(action))return parent.youtubeCommand(action);
     if (action === 'playlists') {
       try {
         const data = await historyRequest('playlists');
@@ -844,6 +873,7 @@
   }
 
   function isPlaying() {
+    const parent=window.VP3FooterMediaV1?.external();if(parent)return parent.isYouTubePlaying();
     if (!activePlayer?.panel.isConnected) return false;
     try {
       const state = activePlayer.player?.getPlayerState();
@@ -852,6 +882,7 @@
   }
 
   function pauseForMusic() {
+    const parent=window.VP3FooterMediaV1?.external();if(parent){parent.youtubePause();return;}
     const active = activePlayer;
     if (!active) return;
     if (!active.ready || !active.player?.pauseVideo) { stopPlayer(); return; }
@@ -878,6 +909,7 @@
       messageId, false, {playlistId, musicToken:String(observer.token || ''),
         onMusicState:observer.onState, resumeFromHistory:false, resumeAtMs});
     if (!active) return null;
+    if(active.isDockProxy)return active;
     return {
       receipt() {
         const play = active.play;
@@ -894,5 +926,13 @@
     };
   }
 
-  window.VP3_CHAT_YOUTUBE_V1 = Object.freeze({attach, command, runCommand, isPlaying, playMusic, pauseForMusic, settingsUrl:config.connections});
+  function playDockSource(source,options={}) {
+    if(source?.owner_user_id!==Number(config.ownerId)||!videoIdPattern.test(source.video?.video_id||'')||source.expires_at*1000<=Date.now())return null;
+    const fresh=source.playback||{};captureKey=typeof fresh.captureKey==='string'?fresh.captureKey:'';config.captureKey=captureKey;config.watchCapture=fresh.watchCapture===true;config.resumeCapture=fresh.resumeCapture===true;config.playlistReady=fresh.playlistReady===true;
+    const host=document.createElement('div'),button=document.createElement('button');
+    const active=playVideo(host,button,source.video,source.video.title||'YouTube video',source.source_message_id,false,{...options,playlistId:source.playlist_id,dockAuthorized:true,navigation:options.restore?{position_ms:options.position_ms,paused:options.paused}:null,continuation:source.continuation});
+    if(!active)return null;return {receipt:()=>activePlayer===active&&active.play.recorded&&canCapture(active,active.play)?{kind:active.playlistId?'p':'y',id:active.play.fields.play_id}:null,pause:()=>{if(activePlayer===active)pauseForMusic();},resume:()=>{if(activePlayer===active)active.player?.playVideo();},stop:()=>{if(activePlayer===active)stopPlayer();}};
+  }
+
+  window.VP3_CHAT_YOUTUBE_V1 = Object.freeze({playDockSource,stopDock:()=>stopPlayer(),isOpen:()=>!!activePlayer,attach, command, runCommand, isPlaying, playMusic, pauseForMusic, settingsUrl:config.connections});
 })();

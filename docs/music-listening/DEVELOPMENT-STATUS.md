@@ -2,6 +2,12 @@
 
 ## Current state
 
+Shared footer media navigation is implemented in the active candidate. An
+already opened YouTube video retains its native playback identity, actual
+playhead and paused state through page loads, with fresh source authorization.
+MC4A saved-session cards remain quiet. See [footer media](../footer-media-continuity-v1.md)
+for named acceptance criteria, source boundaries and release qualification.
+
 The Admin dashboard now has an audience music/listening summary using the
 existing authorized ML3A platform reader. It shows retained qualified listens,
 accepted playback duration, starts/completions, source totals and five leading
