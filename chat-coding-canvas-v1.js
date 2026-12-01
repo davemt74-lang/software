@@ -8,7 +8,7 @@
   const owner = Number(window.STONEFELLOW_CHAT?.userId);
   const agent = Number(cfg?.agentId ?? window.STONEFELLOW_CHAT?.agentId ?? 0);
   const pageBinding = String(window.STONEFELLOW_CHAT?.workingAttentionBinding || '');
-  if (!cfg?.endpoint || !cfg?.csrf || !owner || !Number.isSafeInteger(agent) || agent < 0 || !thread || !shell) return;
+  if (!cfg?.endpoint || !cfg?.csrf || !owner || !Number.isSafeInteger(agent) || agent < 0 || !thread || !shell || !chatForm || !input) return;
 
   const runtime = window.VP3CanvasRuntimeV1;
   if (!runtime) return;
@@ -45,7 +45,9 @@
   const matches = () => Number(chat()?.agentId()) === agent && Number(window.STONEFELLOW_CHAT?.agentId || 0) === agent
     && Number(window.STONEFELLOW_CHAT?.userId) === owner
     && String(window.STONEFELLOW_CHAT?.workingAttentionBinding || '') === pageBinding && !participantContext();
-  const shown = () => thread.dataset.view === 'coding';
+  let surfaceOpen = false;
+  const workspaceParent = thread.parentElement;
+  const shown = () => surfaceOpen;
   const editing = () => shown() && panel.dataset.mode === 'editor';
   function node(tag,text = '',className = '') {
     const el = document.createElement(tag);
@@ -64,24 +66,25 @@
   panel.id = 'chatCodingCanvasV1';
   panel.dataset.chatView = 'coding';
   panel.dataset.mode = 'editor';
+  panel.classList.add('vp3-canvas-workspace-v2');
   panel.hidden = true;
   const heading = node('h2','Code / App Canvas');
   heading.tabIndex = -1;
   panel.setAttribute('aria-labelledby','chatCodingCanvasTitleV1');
   heading.id = 'chatCodingCanvasTitleV1';
   const header = node('header','','vp3-coding-canvas-header');
-  const editor = button('Edit app',() => void openPanel());
+  const editor = button('Edit app',() => {openPanel();if(current?.revision)setComposerMode('repair');});
   editor.className = 'vp3-coding-canvas-edit-app';
   const close = button('Back to Chat',() => closePanel());
   const headerActions = node('div','','vp3-coding-canvas-controls');
   headerActions.append(editor,close);
-  header.append(heading,headerActions);
-  const promptLabel = node('label','Describe an app to build or a change to make');
-  const prompt = node('textarea');
-  prompt.maxLength = 8000;
-  prompt.rows = 2;
-  prompt.placeholder = 'Build a workshop checklist with reusable tasks…';
-  promptLabel.append(prompt);
+  const catalogLink=node('a','← My canvases','vp3-canvas-catalog-link');
+  catalogLink.href=sourceBasePath+'/canvases.php?agent='+encodeURIComponent(agent||'system');
+  const titleGroup=node('div','','vp3-canvas-title-group');titleGroup.append(catalogLink,heading);
+  header.append(titleGroup,headerActions);
+  // Canvas instructions use the one existing main-chat input.
+  const prompt = input;
+  const originalComposer = {placeholder:input.placeholder,label:input.getAttribute('aria-label'),maxLength:input.maxLength};
   const commandLibrary = node('details','','vp3-coding-canvas-commands');
   const commandEntries = node('div');
   const commandLibraryStatus = node('p','Loading Canvas commands…','vp3-coding-canvas-status');
@@ -118,7 +121,7 @@
   const retryBuild = button('Retry saved request',() => void retrySavedRequest());
   const editRequest = button('Edit saved request',() => void editSavedRequest());
   recoveryActions.append(checkStatus,viewBuild,retryBuild,editRequest);
-  progress.append(node('p','Latest build in this Chat','vp3-coding-canvas-description'),stages,notice,attemptDetail,usageLink,recoveryDetail,recoveryActions);
+  progress.append(node('p','Latest build in this Chat','vp3-coding-canvas-description'),stages,attemptDetail,usageLink,recoveryDetail,recoveryActions);
   const appFeedback = node('div','','vp3-coding-canvas-app-feedback');
   const appNotice = node('p');
   appNotice.setAttribute('role','status');
@@ -190,8 +193,9 @@
   const frameHost = node('div','','vp3-coding-canvas-preview');
   const source = node('section','','vp3-coding-canvas-source');
   const sourceLanguage = node('select');
+  sourceLanguage.size=3;
   sourceLanguage.setAttribute('aria-label','Source language');
-  for (const [value,label] of [['html','HTML'],['css','CSS'],['js','JavaScript']]) sourceLanguage.append(option(label,value));
+  for (const [value,label] of [['html','index.html · HTML'],['css','styles.css · CSS'],['js','app.js · JavaScript']]) sourceLanguage.append(option(label,value));
   const sourceDescription = node('p','','vp3-coding-canvas-description');
   const code = node('pre');
   source.append(sourceLanguage,sourceDescription,code);
@@ -221,13 +225,14 @@
   viewTabs.setAttribute('role','tablist');
   viewTabs.setAttribute('aria-label','Canvas views');
   const viewPanels = {preview:frameHost,changes,source};
-  const viewButtons = Object.entries({preview:'Preview',changes:'Changes',source:'Source'}).map(([name,label]) => {
+  const viewButtons = Object.entries({preview:'Preview',split:'Split',source:'Source',changes:'Changes'}).map(([name,label]) => {
     const tab = button(label,() => setEditorTab(name));
     tab.setAttribute('role','tab');
     tab.id = 'canvas-view-'+name+'-v1';
     tab.dataset.canvasView = name;
     tab.setAttribute('aria-controls','canvas-view-panel-'+name+'-v1');
     const body = viewPanels[name];
+    if(name==='split'){tab.setAttribute('aria-controls','canvas-view-panel-preview-v1 canvas-view-panel-source-v1');viewTabs.append(tab);return tab;}
     body.id = 'canvas-view-panel-'+name+'-v1';
     body.setAttribute('role','tabpanel');
     body.setAttribute('aria-labelledby',tab.id);
@@ -238,7 +243,7 @@
     const index = viewButtons.indexOf(document.activeElement);
     if (index < 0 || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
     event.preventDefault();
-    const target = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (index+(event.key === 'ArrowRight' ? 1 : 2))%3;
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? viewButtons.length-1 : (index+(event.key === 'ArrowRight' ? 1 : viewButtons.length-1))%viewButtons.length;
     setEditorTab(viewButtons[target].dataset.canvasView);
     viewButtons[target].focus();
   });
@@ -479,22 +484,31 @@
   deletion.hidden = true;
   const appSettings = node('div','','vp3-coding-canvas-app-settings');
   appSettings.append(imageGalleryHost,libraryImagePanel,permissions,publishing);
-  workspace.append(workspaceTitle,versionStatus,previewDescription,githubPanel,actions,phoneNotice,deletion,appSettings,viewTabs,frameHost,changes,source);
+  const stage=node('div','','vp3-canvas-editor-stage');stage.append(frameHost,source);
+  workspace.append(workspaceTitle,versionStatus,previewDescription,viewTabs,stage,changes);
+  const appTools=node('details','','vp3-canvas-app-tools');
+  const maintenance=node('div','','vp3-coding-canvas-controls');maintenance.append(hideApp,remove);
+  appTools.append(node('summary','App settings & publishing'),githubPanel,appSettings,maintenance,deletion);
+  for(const control of [test,testAndRepair,apply,viewWorking,openInApp,hideApp,remove])control.dataset.canvasEditorControl='';
+  actions.classList.add('vp3-canvas-primary-actions');
   workspace.hidden = true;
   const editorControls = node('details','','vp3-coding-canvas-editor-controls');
-  editorControls.open = true;
-  const requestSummary = node('summary','Instructions & checks');
+  editorControls.open = false;
+  const requestSummary = node('summary','Build status & checks');
   const editorControlBody = node('div','','vp3-coding-canvas-editor-body');
   const sourceContext = node('div','','vp3-coding-source-context');sourceContext.hidden=true;
   const sourceContextLabel = node('p','','vp3-coding-canvas-description');
   const sourceMakeChange = button('Make requested change',()=>void run('repair',prompt.value));
   sourceContext.append(sourceContextLabel,sourceMakeChange,button('Clear code selection',()=>{clearSourceContext();updateControls();}));
-  editorControlBody.append(promptLabel,sourceContext,commandLibrary,controls,progress,previewCheck);
+  editorControlBody.append(sourceContext,commandLibrary,controls,progress,previewCheck);
   prompt.addEventListener('input',()=>updateControls());
   editorControls.append(requestSummary,editorControlBody);
   const editorEmpty = node('section','','vp3-coding-canvas-empty');
-  editorEmpty.append(node('h3','Build your next Canvas'),node('p','Describe an app or workflow, then choose Build new. Your draft will appear here for testing and review.'));
+  editorEmpty.append(node('h3','Build your next Canvas'),node('p','Choose Build new app above, then describe your app or paste code in the existing chat footer. Your private draft will appear here for testing.'));
+  const startFromFooter=button('Start in chat footer',()=>{setComposerMode('build');prompt.focus();});editorEmpty.append(startFromFooter);
   const editorLayout = node('div','','vp3-coding-canvas-editor-layout');
+  const fileRail=node('aside','','vp3-canvas-files');fileRail.setAttribute('aria-label','Canvas files and versions');
+  fileRail.append(savedControls,node('h3','Files'),sourceLanguage,versionsLabel);
   const liveSourceHost=node('section');liveSourceHost.hidden=true;
   const liveSource=window.VP3CanvasLiveSourceV1?.mount({root:liveSourceHost,
     fetchSource:(runId,signal)=>api('received_source',{run_id:runId},scope(),signal),
@@ -512,10 +526,28 @@
       renderCanvas(data);report('Received code saved as version '+data.revision.id+'. Test the preview before using it.');
     },onError:message=>report(message)});
   const editorContent=node('div','','vp3-coding-canvas-editor-content');
-  editorContent.append(liveSourceHost,editorEmpty,workspace);
-  editorLayout.append(editorControls,editorContent);
-  panel.append(header,savedControls,editorAppIcons,appFeedback,editorLayout);
-  thread.append(panel);
+  editorControlBody.append(liveSourceHost);
+  editorContent.append(editorEmpty,workspace,editorControls,appTools);
+  editorLayout.append(fileRail,editorContent);
+  const composerControls=node('div','','vp3-canvas-composer-controls');
+  const composerLabel=node('label','Send to');
+  const composerModeSelect=node('select');composerModeSelect.setAttribute('aria-label','Canvas input mode');
+  for(const [value,label] of [['chat','Agent chat'],['build','Build new app'],['repair','Edit this canvas']])composerModeSelect.append(option(label,value));
+  composerLabel.append(composerModeSelect);
+  const composerHint=node('p','','vp3-coding-canvas-description');composerHint.setAttribute('role','status');
+  const chatPopup=button('Open Agent Chat',()=>window.VP3AgentOrb?.open?.());
+  chatPopup.textContent='Chat';chatPopup.setAttribute('aria-label','Open Agent Chat');
+  composerControls.append(composerLabel,composerHint,chatPopup);
+  panel.append(header,actions,editorAppIcons,appFeedback,composerControls,notice,phoneNotice,editorLayout);
+  thread.before(panel);
+  function reserveExistingFooter(){
+    const footer=shell.getBoundingClientRect(),bounds=workspaceParent.getBoundingClientRect();
+    panel.style.setProperty('--vp3-canvas-footer-height',Math.max(0,Math.ceil(bounds.bottom-footer.top))+'px');
+  }
+  const workspaceObserver='ResizeObserver'in window?new ResizeObserver(reserveExistingFooter):null;
+  workspaceObserver?.observe(shell);workspaceObserver?.observe(workspaceParent);
+  window.addEventListener('resize',reserveExistingFooter);
+  window.addEventListener('pagehide',()=>{workspaceObserver?.disconnect();window.removeEventListener('resize',reserveExistingFooter);},{once:true});
 
   const dock = node('div','','vp3-coding-canvas-dock');
   const shortcuts = node('div','','vp3-coding-canvas-shortcuts');
@@ -555,6 +587,51 @@
   let commandCatalogRequest = 0;
   let footerTimer = 0;
   let current = null;
+  let composerMode='chat',composerKey='chat',parkedChat='',parkedConversation=0;
+  const instructionDrafts=new Map();
+  const externalReply=()=>Boolean(window.VP3PhoneReplyComposer?.target?.()||chat()?.hasInitiativeReply?.());
+  function instructionKey(mode=composerMode){return mode==='repair'?[scope(),current?.canvas.id||'',current?.revision?.id||0].join(':'):'build:'+scope();}
+  function signalComposer(){input.dispatchEvent(new Event('input',{bubbles:true}));}
+  function stashInstruction(){if(composerMode!=='chat'&&!externalReply())instructionDrafts.set(composerKey,input.value);}
+  function setComposerMode(mode){
+    if(!['chat','build','repair'].includes(mode)||!matches()||externalReply())return;
+    if(mode==='repair'&&!current?.revision)return;
+    if(composerMode==='chat'&&mode!=='chat'){parkedChat=input.value;parkedConversation=scope();}
+    else stashInstruction();
+    const previous=composerMode;composerMode=mode;composerKey=mode==='chat'?'chat':instructionKey(mode);
+    if(mode==='chat'&&previous!=='chat')input.value=parkedConversation===scope()?parkedChat:'';
+    else if(mode!=='chat')input.value=instructionDrafts.get(composerKey)||'';
+    syncComposer();signalComposer();
+  }
+  function syncComposer(){
+    if(composerMode!=='chat'&&!externalReply()){
+      const next=instructionKey();if(next!==composerKey){stashInstruction();composerKey=next;input.value=instructionDrafts.get(next)||'';signalComposer();}
+    }
+    const targeted=shown()&&composerMode!=='chat'&&!externalReply();
+    if(!externalReply()){
+      input.placeholder=targeted?(composerMode==='build'?'Describe an app or paste code to build…':'Describe a change to this version…'):originalComposer.placeholder;
+      if(targeted||originalComposer.label!==null)input.setAttribute('aria-label',targeted?'Canvas instruction':originalComposer.label);
+      else input.removeAttribute('aria-label');
+      if(targeted)input.maxLength=8000;
+      else if(originalComposer.maxLength<0)input.removeAttribute('maxlength');
+      else input.maxLength=originalComposer.maxLength;
+    }
+    composerModeSelect.value=composerMode;composerModeSelect.disabled=Boolean(externalReply());
+    composerModeSelect.querySelector('[value=repair]').disabled=!current?.revision;
+    composerHint.textContent=externalReply()?'Finish the current reply in your existing chat footer.':composerMode==='build'?'Send in the chat footer to build a new private app.':composerMode==='repair'?((current?.canvas.title||'Canvas')+' · Version '+(current?.revision?.id||'')+' · Send in the chat footer to request a new draft.'):'Your chat footer sends an ordinary Agent message. Choose a coding mode to build or edit.';
+  }
+  prompt.addEventListener('input',()=>{if(composerMode!=='chat'&&!externalReply())instructionDrafts.set(composerKey,prompt.value);updateControls();});
+  composerModeSelect.addEventListener('change',()=>setComposerMode(composerModeSelect.value));
+  document.getElementById('chatVoiceButton')?.addEventListener('click',()=>{if(composerMode!=='chat')setComposerMode('chat');},true);
+  window.VP3CanvasComposerV1=Object.freeze({
+    capturesDraft:()=>shown()&&composerMode!=='chat'&&!externalReply(),
+    chatDraftValue:cid=>Number(cid)===parkedConversation?parkedChat:'',
+    canInitializeConversation:()=>shown()&&matches()&&composerMode!=='chat'&&!externalReply(),
+    conversationCreated:(previous,next)=>{
+      if(!shown()||!matches()||composerMode==='chat'||parkedConversation!==previous)return;
+      stashInstruction();parkedConversation=next;composerKey=instructionKey();instructionDrafts.set(composerKey,input.value);
+    }
+  });
   let selectedSourceContext = null;
   let editorTab = 'preview';
   let comparisonRead = null;
@@ -762,6 +839,7 @@
   function openCommandLibrary() {
     if (!matches() || !chat()?.isReady() || chat()?.isRestoring()) return;
     openPanel();
+    editorControls.open=true;
     commandLibrary.open = true;
     commandLibrary.querySelector('summary')?.focus();
   }
@@ -1220,13 +1298,15 @@
   function setMode(mode) {
     panel.dataset.mode = mode;
     thread.dataset.codingMode = mode;
-    heading.textContent = mode === 'app' ? current?.canvas?.title || 'Canvas app' : 'Code / App Canvas';
+    heading.textContent = current?.canvas?.title || (mode==='app'?'Canvas app':'Canvas editor');
     syncEditorViews();
   }
   function enterPanel(mode) {
     const runtime = chat();
     if (!matches() || !runtime?.isReady() || runtime.isRestoring()) return false;
     const wasShown = shown();
+    surfaceOpen=true;panel.hidden=false;workspaceParent.classList.add('vp3-canvas-workspace-open');
+    reserveExistingFooter();
     const modeChanged = panel.dataset.mode !== mode;
     if (!wasShown) chatPosition = {conversation:scope(),top:thread.scrollTop,focus:document.activeElement};
     setMode(mode);
@@ -1244,6 +1324,8 @@
   function closePanel() {
     closePhoneDelivery();
     const position = chatPosition;
+    if(composerMode!=='chat')setComposerMode('chat');
+    surfaceOpen=false;panel.hidden=true;workspaceParent.classList.remove('vp3-canvas-workspace-open');
     chatPosition = null;
     chat()?.showChatView();
     if (!position || position.conversation !== scope() || !matches()) return;
@@ -1259,7 +1341,7 @@
   function showDelete(show) {
     deleteFolder.checked = false;
     deletion.hidden = !show;
-    if (show) deleteConfirm.focus();
+    if (show) {appTools.open=true;deleteConfirm.focus();}
     else if (shown() && !workspace.hidden) remove.focus();
   }
   function closePreview() {
@@ -1298,7 +1380,7 @@
     }
   }
   function setEditorTab(name) {
-    if (!Object.hasOwn(viewPanels,name) || !editing() || !matches()) return;
+    if ((!Object.hasOwn(viewPanels,name)&&name!=='split') || !editing() || !matches()) return;
     editorTab = name;
     syncEditorViews(true);
   }
@@ -1309,8 +1391,10 @@
       tab.setAttribute('aria-selected',String(selected));
       tab.tabIndex = selected ? 0 : -1;
     }
-    frameHost.hidden = inEditor && editorTab !== 'preview';
-    source.hidden = !inEditor || editorTab !== 'source';
+    workspace.dataset.editorView=editorTab;
+    frameHost.hidden = inEditor && !['preview','split'].includes(editorTab);
+    source.hidden = !inEditor || !['source','split'].includes(editorTab);
+    for(const name of ['preview','source'])viewPanels[name].setAttribute('aria-labelledby','canvas-view-'+(editorTab==='split'?'split':name)+'-v1');
     changes.hidden = !inEditor || editorTab !== 'changes';
     if (!inEditor || editorTab !== 'changes') closeComparison();
     else if (read && current?.revision && editing() && matches()) void loadComparison();
@@ -1321,7 +1405,7 @@
     if (sourceEditor) sourceEditor.show();
     else code.textContent = typeof text === 'string' ? text : '';
     sourceDescription.textContent = current?.revision ?
-      'Saved '+({html:'HTML',css:'CSS',js:'JavaScript'}[language])+' source · Version '+current.revision.id+'. Describe edits in the instructions.' : '';
+      'Saved '+({html:'HTML',css:'CSS',js:'JavaScript'}[language])+' source · Version '+current.revision.id+'. Request changes in the chat footer.' : '';
   }
   function sourceEdited() {
     if(sourceEditor?.dirty())workflowEditor?.cancel();
@@ -1343,7 +1427,7 @@
     if (!current?.revision || !editing() || !matches() || sourceEditor?.dirty()) return;
     selectedSourceContext={canvas:current.canvas.id,revision:current.revision.id,context};
     sourceContextLabel.textContent=summary;sourceContext.hidden=false;editorControls.open=true;
-    prompt.focus();report('Saved code selected. Describe the change, then choose Make requested change.');updateControls();
+    setComposerMode('repair');prompt.focus();report('Saved code selected. Describe the change, then choose Make requested change.');updateControls();
   }
   async function saveSourceDraft(pending) {
     const selected=current,version=epoch,selection=load,conversation=scope();
@@ -1496,6 +1580,8 @@
     testAndRepair.disabled=!workflowEditor||test.disabled||workflowBusy||!current?.workflow_testing?.ready||!current?.revision?.workflow_checks?.length;
     if(workflowBusy)for(const control of [build,emailStart,repair,test,apply,remove,hideApp,sourceMakeChange])control.disabled=true;
     workflowEditor?.update();
+    if(externalReply())for(const control of [build,repair,sourceMakeChange])control.disabled=true;
+    syncComposer();
   }
 
   function workflowContext(){
@@ -1514,8 +1600,8 @@
   }
 
   function updateBuildProgress() {
-    requestSummary.textContent = activeJob(job) ? 'Instructions & checks · '+(jobLabels[job.state] || '') :
-      previewFailed() ? 'Instructions & checks · Preview failed' : 'Instructions & checks';
+    requestSummary.textContent = activeJob(job) ? 'Build status & checks · '+(jobLabels[job.state] || '') :
+      previewFailed() ? 'Build status & checks · Preview failed' : 'Build status & checks';
     progress.hidden = !job && !current?.revision && !lastIntent?.pending && !notice.textContent;
     const phase = activeJob(job) || ['failed','stopped'].includes(job?.state) || lastIntent?.pending ? 0 : !current?.revision ? (job?.state === 'ready' ? 1 : 0) :
       current.revision.id === current.canvas.active_revision ? 3 : tested() ? 2 : 1;
@@ -1939,9 +2025,7 @@
     closeComparison();
     if (!sameCanvas) {
       editorTab = 'preview'; sourceLanguage.value = 'html';
-      // Put the saved app within reach on a phone. Keep an unsent instruction
-      // visible, and keep the build form open when there is no selected app.
-      editorControls.open = !data?.revision || window.innerWidth > 1100 || Boolean(prompt.value.trim());
+      editorControls.open = !data?.revision || Boolean(job);
     }
     closePhoneDelivery();phoneNotice.textContent='';
     const keepPublishingOpen = publishing.open && Boolean(data) && current?.canvas.id === data?.canvas?.id;
@@ -1965,6 +2049,8 @@
     resetLibraryImagePicker();
     current = data;
     githubReset();
+    if(data?.revision&&editing()&&composerMode==='build'&&!prompt.value.trim())setComposerMode('repair');
+    heading.textContent=data?.canvas?.title||(panel.dataset.mode==='app'?'Canvas app':'Canvas editor');
     imagePermissions?.bind(imagePermissionContext());
     imageGallery?.bind(imageGalleryContext());
     clearSourceContext();
@@ -1984,6 +2070,7 @@
     deletion.hidden = true;
     picker.value = data ? String(data.canvas.id) : '';
     if (!data?.revision) {
+      if(composerMode==='repair')setComposerMode('build');
       workspaceTitle.textContent = '';
       versionStatus.textContent = '';
       previewDescription.textContent = '';
@@ -2146,6 +2233,8 @@
     const wasShown = shown();
     const wasEditing = editing();
     if (!enterPanel('editor')) return;
+    editorControls.open=Boolean(job||lastIntent?.pending||!current?.revision);
+    if(!prompt.value.trim()&&composerMode==='chat')setComposerMode(current?.revision?'repair':'build');
     const version = epoch;
     if (!wasShown && restoreSelection) {
       if (current?.revision) void openSaved(current.canvas.id,current.revision.id,false);
@@ -2162,6 +2251,7 @@
     if (typeof id !== 'string' || !canvasIdPattern.test(id) ||
       (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))) return false;
     if (!enterPanel('app')) return false;
+    if(composerMode!=='chat')setComposerMode('chat');
     appTarget = {id,revision};
     if (current?.canvas.id === id && current.revision?.id === revision && frame?.ready && !frame.testing && !frame.localSource && !frame.workflowMode && !openController) {
       reportApp('');
@@ -2288,7 +2378,7 @@
     verifyJob(next,conversation);
     lastIntent = null;
     if(attempt.sourceContext&&attempt.sourceContext===selectedSourceContext)clearSourceContext();
-    if (attempt.text && prompt.value.trim() === attempt.text) prompt.value = '';
+    if (attempt.text && prompt.value.trim() === attempt.text && (!attempt.composerKey||attempt.composerKey===composerKey)) {prompt.value='';instructionDrafts.delete(composerKey);signalComposer();}
     if (attempt.command && input?.value === attempt.command) {
       input.value = '';
       input.dispatchEvent(new Event('input'));
@@ -2375,7 +2465,7 @@
       if (request.operation === 'repair' && current?.canvas.id !== request.canvas_id
           && !await openSaved(request.canvas_id,undefined,false)) return;
       if (version !== epoch || conversation !== scope() || !matches() || !editing() || prompt.value.trim()) return;
-      prompt.value = request.prompt;
+      setComposerMode(request.operation);prompt.value = request.prompt;signalComposer();
       if (request.edit_context && current?.canvas.id===request.canvas_id && current?.revision.id===request.revision
           && request.edit_context.source_hash===current.revision.source_hash) {
         selectSourceContext(request.edit_context,({html:'HTML',css:'CSS',js:'JavaScript'}[request.edit_context.language]||'Source')+' selection · saved version '+request.revision);
@@ -2422,6 +2512,7 @@
     text = text.trim();
     if (/^\/commands$/i.test(text)) { openCommandLibrary();return; }
     if (!text && action === 'repair' && previewFailed()) text = 'Fix this app so it opens and works in Canvas.';
+    if(externalReply()){report('Finish the current reply before starting a Coding Agent request.');return;}
     if (sourceEditor?.dirty()||sourceEditor?.pending()) {report('Save or discard the source edits before starting a Coding Agent request.');return;}
     if(workflowEditor?.busy()){report('Finish or stop the workflow check before starting another Coding Agent request.');return;}
     if (!text || text.length > 8000 || locked || activeJob(job) || lastIntent?.pending || !matches() || !chat()?.isReady()) {
@@ -2444,7 +2535,7 @@
     updateControls();
     try {
       if (!conversation) {
-        if (shown()) chat().showChatView();
+        if (shown()&&composerMode==='chat') chat().showChatView();
         conversation = await chat().ensureConversation();
         if (version !== epoch || !matches()) return;
       }
@@ -2461,7 +2552,7 @@
       const intent = JSON.stringify([conversation,action,fields]);
       if (lastIntent?.intent !== intent) lastIntent = {intent,id:crypto.randomUUID()};
       attempt = lastIntent;
-      Object.assign(attempt,{pending:true,text,command,sourceContext:fields.edit_context?selectedSourceContext:null});
+      Object.assign(attempt,{pending:true,text,command,composerKey,sourceContext:fields.edit_context?selectedSourceContext:null});
       fields.request_id = lastIntent.id;
       const data = await api(action,fields,conversation);
       await acceptAdmission(attempt,data.job,version,conversation);
@@ -2502,6 +2593,7 @@
 
   async function testPreview() {
     if (!current?.revision || test.disabled || !matches()) return;
+    editorControls.open=true;
     if(current.revision.workflow_checks?.length&&workflowEditor){await workflowEditor.start(false);return;}
     setEditorTab('preview');
     locked = true;
@@ -2656,6 +2748,7 @@
   picker.addEventListener('change',() => void openSaved(picker.value));
   versions.addEventListener('change',() => void openSaved(current?.canvas.id,Number(versions.value)));
   chatForm?.addEventListener('submit',event => {
+    if(externalReply())return;
     if (/^\s*\/commands\s*$/i.test(input?.value ?? '')) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -2666,14 +2759,22 @@
       return;
     }
     const command = input?.value.match(/^\s*\/build\s+([\s\S]+)$/i);
-    if (!command) return;
+    if (!command && shown() && composerMode!=='chat' && !externalReply()) {
+      event.preventDefault();event.stopImmediatePropagation();
+      if(matches()&&chat()?.isReady())void run(composerMode,prompt.value);
+      return;
+    }
+    if (!command) {if(shown()&&composerMode==='chat')window.VP3AgentOrb?.open?.();return;}
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!matches() || !chat()?.isReady()) return;
     void run('build',command[1],input.value);
   },true);
   window.addEventListener('vp3:chat-canvas-view-changed',() => {
-    panel.hidden = !shown();
+    if(surfaceOpen&&matches()&&thread.dataset.view==='chat'&&thread.closest('.vp3-orb-chat-host')){updateControls();return;}
+    surfaceOpen=thread.dataset.view==='coding';
+    panel.hidden=!surfaceOpen;workspaceParent.classList.toggle('vp3-canvas-workspace-open',surfaceOpen);
+    if(!surfaceOpen&&composerMode!=='chat')setComposerMode('chat');
     launch.setAttribute('aria-expanded',String(shown()));
     if (!shown()) {
       closeComparison();
@@ -2719,7 +2820,10 @@
     ticked = null;
     observedJob = null;
     browserTest = null;
-    prompt.value = '';
+    stashInstruction();
+    if(composerMode!=='chat'){input.value=matches()&&parkedConversation===scope()?parkedChat:'';composerMode='chat';composerKey='chat';}
+    if(!matches()){instructionDrafts.clear();parkedChat='';}
+    surfaceOpen=false;panel.hidden=true;workspaceParent.classList.remove('vp3-canvas-workspace-open');
     renderCanvas(null);
     renderJob(null);
     picker.replaceChildren();
@@ -2826,9 +2930,11 @@
     activityCanvasOpened = true;
     if (newCanvas) {
       void openPanel(false);
+      setComposerMode('build');
       return;
     }
-    void openApp(activityCanvas, activityRevision);
+    if(activityParams.get('canvas_edit')==='1'){openPanel(false);void openSaved(activityCanvas,activityRevision).then(opened=>{if(opened&&editing())setComposerMode('repair');});}
+    else void openApp(activityCanvas, activityRevision);
   }
   window.addEventListener('vp3:chat-context-ready', openActivityCanvas);
   dock.hidden = participantContext();

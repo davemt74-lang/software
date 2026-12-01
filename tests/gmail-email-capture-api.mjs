@@ -82,6 +82,21 @@ function gmail_email_capture_chat_handoff_v1($pdo,$user,$principal,$chat,$source
 function gmail_email_capture_chat_issue_v1($pdo,$user,$principal,$chat,$source,$input,$current):array{
  $current();header('X-Fixture-Capture: action_issue');return ['card'=>['capture_id'=>$input['capture_id'],'chat_message_id'=>91],'chat_message_id'=>91];
 }
+function fixture_reply_binding(array $input):array{
+ foreach(['capture_id'=>32,'source_revision'=>64] as $field=>$length)if(!is_string($input[$field]??null)||!preg_match('/^[a-f0-9]{'.$length.'}$/D',$input[$field]))throw new DomainException('Choose the current saved capture.',422);
+ return ['capture_id'=>$input['capture_id'],'source_revision'=>$input['source_revision']];
+}
+function gmail_email_capture_reply_get_v1($pdo,$user,$agent,$chat,$input,$key,$current):array{
+ $current();$binding=fixture_reply_binding($input);header('X-Fixture-Capture: reply_get');
+ return ['draft'=>null,'card'=>$binding+['owner_user_id'=>$user['id'],'agent_id'=>$agent,'conversation_id'=>$chat,'chat_message_id'=>91,'available'=>true],'chat_message_id'=>91];
+}
+function gmail_email_capture_reply_prepare_v1($pdo,$user,$agent,$chat,$input,$key,$current):array{
+ $current();$binding=fixture_reply_binding($input);
+ if(!is_string($input['request_id']??null)||!preg_match('/^[a-f0-9]{32}$/D',$input['request_id']))throw new DomainException('Choose a valid reply request.',422);
+ gmail_email_capture_text_v1($input['instruction']??'',600);header('X-Fixture-Capture: reply_prepare');
+ return ['draft'=>['id'=>str_repeat('f',32),'status'=>'write_queued','gmail_capture_reply_v1'=>$binding+['owner_user_id'=>$user['id'],'agent_id'=>$agent,'conversation_id'=>$chat,'chat_message_id'=>91]],
+ 'card'=>$binding+['owner_user_id'=>$user['id'],'agent_id'=>$agent,'conversation_id'=>$chat,'chat_message_id'=>91,'available'=>true],'chat_message_id'=>91];
+}
 `);
   const port=await new Promise(resolve=>{const s=createServer().listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
   server=spawn(process.env.PHP_BINARY||'php',['-S',`127.0.0.1:${port}`,'-t',root],{stdio:['ignore','pipe','pipe']});
@@ -183,7 +198,22 @@ function gmail_email_capture_chat_issue_v1($pdo,$user,$principal,$chat,$source,$
   await expect({...prepare,capture_id:[]},{},422,'preparing rejects malformed saved capture identity');
   await expect({...prepare,reading_id:'foreign'},{},422,'preparing rejects malformed saved reading identity');
   await expect({...base,action:'calendar',capture_id:id,request_id:[],text:'Capture',fields:{title:'Reviewed'}},{},422,'native action request identity is bounded and typed');
-  for(const body of [prepare,cardRead,handoff,issue]){
+  const replyGet={owner_key:'1',agent_id:7,conversation_id:11,csrf_token:input.csrf_token,action:'reply_get',capture_id:id,source_revision:'b'.repeat(64)};
+  const replyPrepare={...replyGet,action:'reply_prepare',request_id:'a'.repeat(32),instruction:'Confirm the date and ask which images are needed.'};
+  ({r,data}=await post(replyGet));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'reply_get');assert.equal(r.headers.get('x-fixture-read-only-bootstrap'),'1');assert.equal(data.draft,null);assert.equal(data.card.capture_id,id);n++;
+  ({r,data}=await post(replyPrepare));assert.equal(r.status,200);assert.equal(r.headers.get('x-fixture-capture'),'reply_prepare');assert.equal(data.draft.status,'write_queued');assert.equal(data.draft.gmail_capture_reply_v1.source_revision,replyGet.source_revision);assert.equal(r.headers.get('cache-control'),'private, no-store');n++;
+  const optionalDirection={...replyPrepare};delete optionalDirection.instruction;await expect(optionalDirection,{},200,'reply direction is optional for a readable saved capture');
+  for(const body of [replyGet,replyPrepare]){
+    await expect({...body,source_ref:token},{},422,body.action+' rejects browser-provided source authority');
+    await expect({...body,capture_id:[]},{},422,body.action+' requires a string canonical capture ID');
+    await expect({...body,source_revision:'changed'},{},422,body.action+' requires a full source revision');
+    for(const field of ['to','thread_id','body','sent','image','draft_id'])await expect({...body,[field]:'forged'},{},422,body.action+' rejects browser-provided '+field);
+  }
+  await expect({...replyPrepare,request_id:[]},{},422,'reply preparation requires a stable typed attempt identity');
+  await expect({...replyPrepare,instruction:'x'.repeat(601)},{},422,'reply direction is bounded');
+  await expect({...replyPrepare,instruction:{body:'forged'}},{},422,'reply direction must be owner text');
+  await expect({...replyGet,request_id:'c'.repeat(32)},{},422,'reading a saved reply cannot introduce another writing request');
+  for(const body of [prepare,cardRead,handoff,issue,replyGet,replyPrepare]){
     await expect(body,{'X-Fixture-Anonymous':'1'},401,body.action+' requires owner login');
     await expect({...body,owner_key:'2'},{},409,body.action+' rejects changed owner');
     await expect({...body,csrf_token:'bad'},{},419,body.action+' requires CSRF');

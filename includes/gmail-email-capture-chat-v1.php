@@ -12,34 +12,34 @@ function gmail_email_capture_chat_identity_v1(array $user,int $agent,int $chat,s
     return ['capture_id'=>$capture,'chat_message_id'=>$message,'owner_user_id'=>(int)$user['id'],'agent_id'=>$agent,'conversation_id'=>$chat];
 }
 
-function gmail_email_capture_chat_card_row_v1(PDO $pdo,array $user,int $agent,int $chat,string $capture): ?array
+function gmail_email_capture_chat_card_row_v1(PDO $pdo,array $user,int $agent,int $chat,string $capture,bool $lock=false): ?array
 {
-    $q=$pdo->prepare("SELECT * FROM agent_gmail_capture_actions_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND capture_id=? AND kind='card' LIMIT 1");
+    $q=$pdo->prepare("SELECT * FROM agent_gmail_capture_actions_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND capture_id=? AND kind='card' LIMIT 1".($lock&&$pdo->inTransaction()?agent_commerce_lock_pa2($pdo):''));
     $q->execute([(int)$user['id'],$agent,$chat,$capture]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
 /** IDs are useful only after scope, source-hash and current native grant checks. */
 function gmail_email_capture_chat_resolve_v1(PDO $pdo,array $user,int $agent,int $chat,string $capture,
-    ?Closure $current=null,bool $verifyMail=false,?callable $http=null): array
+    ?Closure $current=null,bool $verifyMail=false,?callable $http=null,bool $withActions=true,bool $lock=false): array
 {
     if(!preg_match('/\A[a-f0-9]{32}\z/D',$capture))throw new DomainException('Choose a saved email capture.',422);
     $principal=gmail_email_capture_chat_principal_v1($pdo,$user,$agent);$current??=static fn():bool=>true;
     if($current()===false)throw new DomainException('Private email access changed.',403);
     agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
     if(!gmail_email_capture_ready_v1($pdo))throw new DomainException('Run Database Upgrade to use email capture cards.',503);
-    $row=gmail_email_capture_row_v1($pdo,(int)$user['id'],$agent,$chat,$capture);
+    $row=gmail_email_capture_row_v1($pdo,(int)$user['id'],$agent,$chat,$capture,$lock);
     $origin=$row===null?null:gmail_email_capture_origin_v1($pdo,$user,$principal,$chat,$row);
     if($origin===null)throw new DomainException('This email capture is unavailable in this Chat.',404);
     if($verifyMail)gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$origin['source'],$current,$http);
     $saved=json_decode(ai_decrypt_secret($row['capture_enc']),true,24,JSON_THROW_ON_ERROR);
     $reading=$row;
     if(isset($saved['chat_reading_id'])){
-        $reading=gmail_email_capture_chat_reading_v1($pdo,$user,$principal,$chat,$row,$saved['chat_reading_id']);
+        $reading=gmail_email_capture_chat_reading_v1($pdo,$user,$principal,$chat,$row,$saved['chat_reading_id'],$lock);
     }
     $value=gmail_email_capture_public_v1($row);$result=($reading['state']??null)==='ready'
         ?gmail_email_capture_result_v1(ai_decrypt_secret((string)$reading['result_enc'])):null;
     $readable=is_array($result)&&$result['coverage']!=='unreadable';
-    $mapping=gmail_email_capture_chat_card_row_v1($pdo,$user,$agent,$chat,$capture);$message=(int)($mapping['record_id']??0);
+    $mapping=gmail_email_capture_chat_card_row_v1($pdo,$user,$agent,$chat,$capture,$lock);$message=(int)($mapping['record_id']??0);
     $card=gmail_email_capture_chat_identity_v1($user,$agent,$chat,$capture,$message)+[
         'id'=>$capture,'available'=>true,'historical'=>true,'subject'=>gmail_email_capture_text_v1($saved['subject']??'',1000),
         'from'=>gmail_email_capture_text_v1($saved['from']??'',1000),'selected_text'=>$value['selected_text'],
@@ -47,8 +47,8 @@ function gmail_email_capture_chat_resolve_v1(PDO $pdo,array $user,int $agent,int
         'mode'=>$result===null?$value['mode']:json_decode(ai_decrypt_secret($reading['capture_enc']),true,24,JSON_THROW_ON_ERROR)['mode'],
         'summary'=>$readable?$result['summary']:'','extracted_text'=>$readable?$result['extracted_text']:'',
         'coverage'=>$result['coverage']??null,'created_at'=>$value['created_at'],
-        'actions'=>gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$origin['source'],$capture)];
-    $card['source_revision']=gmail_email_capture_hash_v1(array_intersect_key($card,array_flip(['subject','from','selected_text','note','mode','summary','extracted_text'])));
+        'actions'=>$withActions?gmail_email_capture_actions_v1($pdo,$user,$principal,$chat,$origin['source'],$capture):[]];
+    $card['source_revision']=gmail_email_capture_hash_v1(array_intersect_key($card,array_flip(['subject','from','selected_text','note','mode','summary','extracted_text','coverage'])));
     $parts=['Source email: '.$card['subject'],'From: '.$card['from']];
     foreach(['selected_text'=>'Selected email text','note'=>'Owner annotation','summary'=>'Saved interpretation','extracted_text'=>'Text read from the captured area'] as $key=>$label)
         if($card[$key]!=='')$parts[]=$label.":\n".$card[$key];
@@ -57,10 +57,10 @@ function gmail_email_capture_chat_resolve_v1(PDO $pdo,array $user,int $agent,int
 }
 
 /** A later paid reading can enrich one existing selection, never another area or source. */
-function gmail_email_capture_chat_reading_v1(PDO $pdo,array $user,array $principal,int $chat,array $base,mixed $id): array
+function gmail_email_capture_chat_reading_v1(PDO $pdo,array $user,array $principal,int $chat,array $base,mixed $id,bool $lock=false): array
 {
     if(!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Choose the saved reading for this selection.',422);
-    $reading=gmail_email_capture_row_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],$chat,$id);
+    $reading=gmail_email_capture_row_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],$chat,$id,$lock);
     if(!$reading||$reading['state']!=='ready'||!hash_equals($base['source_hash'],$reading['source_hash']))
         throw new DomainException('This reading belongs to another email selection.',409);
     $a=json_decode(ai_decrypt_secret($base['capture_enc']),true,24,JSON_THROW_ON_ERROR);
@@ -154,10 +154,10 @@ function gmail_email_capture_chat_event_v1(PDO $pdo,array $user,int $agent,int $
         ->execute([ai_encrypt_secret($encoded),time(),$capture,(int)$user['id'],$agent,$chat]);
 }
 
-function gmail_email_capture_chat_event_read_v1(PDO $pdo,array $user,array $principal,array $action): ?array
+function gmail_email_capture_chat_event_read_v1(PDO $pdo,array $user,array $principal,array $action,bool $lock=false): ?array
 {
     if((int)($action['owner_user_id']??0)!==(int)$user['id']||(int)($action['agent_id']??-1)!==(int)$principal['agent_id'])return null;
-    $row=gmail_email_capture_row_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],(int)$action['conversation_id'],(string)$action['capture_id']);
+    $row=gmail_email_capture_row_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],(int)$action['conversation_id'],(string)$action['capture_id'],$lock);
     if(!$row||!hash_equals($row['source_hash'],$action['source_hash']))return null;
     $saved=json_decode(ai_decrypt_secret($row['capture_enc']),true,24,JSON_THROW_ON_ERROR);
     $event=$saved['chat_events'][$action['id']]??null;

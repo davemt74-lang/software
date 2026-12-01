@@ -29,7 +29,11 @@ function agent_email_review_queue_source_allowed_v1(array $draft, array $payload
     if ((!isset($payload['reply']) && !isset($payload['outbound_followup'])) || isset($payload['auto_revision']) || $draft['status'] === 'discarded') return false;
     try {
         $connection = agent_connections_require_grant_v1(db(),(int)$draft['owner_user_id'],(int)$draft['connection_id'],'read',$draft['authorization_key']);
-    } catch (AgentConnectionExceptionV1 $error) {
+        if (isset($payload['gmail_capture_reply_v1'])) {
+            require_once __DIR__.'/gmail-email-capture-reply-v1.php';
+            gmail_email_capture_reply_current_v1(db(),$draft,$payload);
+        }
+    } catch (AgentConnectionExceptionV1|DomainException $error) {
         return false;
     }
     return $connection['account_email'] === $draft['account_email'] && agent_connection_gmail_ready_v1();
@@ -247,6 +251,8 @@ function agent_email_review_queue_source_current_v1(PDO $pdo, array $user, array
     $request = $pdo->prepare("SELECT id FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'");
     $request->execute([(int)$draft['user_message_id'],$conversation,$owner]);
     if (!$request->fetchColumn()) throw new DomainException('The original draft request is unavailable.',404);
+    $payload=agent_connection_email_chat_payload_v1($current);
+    if (isset($payload['gmail_capture_reply_v1'])) gmail_email_capture_reply_current_v1($pdo,$current,$payload);
 }
 
 /** Read one immutable original email without refreshing a thread, changing a draft, or approving a send. */
@@ -294,6 +300,12 @@ function agent_email_review_queue_source_v1(PDO $pdo, array $user, array $princi
         throw new DomainException('The original email no longer matches this saved draft.',409);
     }
     $display = agent_connection_gmail_read_message_v1($message,true);
+    if (isset($payload['gmail_capture_reply_v1'])) {
+        $capture=gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
+        if (!hash_equals($capture['source']['revision'],gmail_email_capture_mail_hash_v1($display))) {
+            throw new DomainException('The captured email changed. Open the current message and review a new capture.',409);
+        }
+    }
     require_once __DIR__.'/agent-gmail-documents-v1.php';
     $documents=agent_gmail_document_source_v1($pdo,$user,(int)$draft['connection_id'],$draft['authorization_key'],$message);
     agent_email_review_queue_source_current_v1($pdo,$user,$principal,$draft,$revision);

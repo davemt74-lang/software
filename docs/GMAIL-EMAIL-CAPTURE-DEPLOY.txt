@@ -234,6 +234,28 @@ After deployment, verify a text capture, an image reading, two actions on one
 capture, Ask Agent with a typed draft, a page reload, and source reopening on a
 phone. Existing sharing-picker and model/OCR requirements remain unchanged.
 
+Replies from a capture
+The selection menu and saved Chat card can prepare a reply in the existing email
+composer. Review the selected material, enter optional writing directions, and
+prepare or reopen the same native reply. The original Gmail recipient and thread
+come from the verified email source. Your annotation is private drafting guidance.
+The model receives the selected content and saved reading, not an automatic copy
+of the whole email body. Existing email-writing preferences still apply.
+
+The owner reviews the editable reply and uses the composer's normal Send action.
+The same capture card reads the native draft and send state. Reopening, retries,
+and lost-response checks recover the saved draft without silently rewriting it.
+Other email edits and typed Chat drafts are preserved. Source revisions and
+current Gmail authority are checked through normal Drafts and worker paths too.
+If the writing policy does not permit AI drafting, the native composer remains
+available for a manual reply with a clear explanation.
+
+Install includes/gmail-email-capture-reply-v1.php with the complete release and
+refresh the capture, Chat-card, Chat, and email-composer scripts together. This
+feature reuses existing capture/action and native email-draft storage.
+After deployment, test the menu and card entry points, a text and saved-image
+capture, a preserved email edit, a reload, and the reply outcome on the same card.
+
 Validation
 Native MySQL acceptance covers encrypted results, single-use dispatch, replay,
 source/owner/Agent/Chat fences, revocation and real calendar/reminder kernels.

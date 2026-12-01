@@ -250,6 +250,8 @@
     } catch (_) { return {}; }
   }
   function keepDraft(text = composerDraftValue(), id = conversationId, replyTarget = initiativeReplyTarget) {
+    const canvasComposer=window.VP3CanvasComposerV1;
+    if(canvasComposer?.capturesDraft?.()&&Number(id)===Number(conversationId)&&text===input.value)text=canvasComposer.chatDraftValue(id);
     if (gmailReviewActionLabel(text)) return;
     const value = recoveryDrafts();
     const target=replyTarget && replyTarget.conversation_id===Number(id) && initiativeIdentityMatchesV1() ? replyTarget : null;
@@ -262,6 +264,7 @@
       Object.entries(value).sort((a,b) => b[1].at-a[1].at).slice(0,8)))); } catch (_) {}
   }
   function composerDraftValue() {
+    if(window.VP3CanvasComposerV1?.capturesDraft?.())return window.VP3CanvasComposerV1.chatDraftValue(conversationId);
     return window.STONEFELLOW_CHAT_CONTINUITY?.composerDraftValue?.() ?? input.value;
   }
   function restoreDraft() {
@@ -403,6 +406,7 @@
   // The displayed conversation owns edits until a history load commits its new
   // selection. Persist them even while loading; Send remains gated separately.
   input.addEventListener('input', event => { composerDraftRevision++;
+    if(window.VP3CanvasComposerV1?.capturesDraft?.()){autoSize();return;}
     if (!busy && initialRestorePending && event.isTrusted) keepDraft(input.value,0,null);
     if (!busy && !initialRestorePending) {
     const draft=event.isTrusted ? input.value : composerDraftValue();
@@ -3509,17 +3513,18 @@
   async function ensureConversationPa3() {
     if(conversationId>0)return conversationId;
     if(initializingConversationPa3)return initializingConversationPa3;
-    if(!contextReady || initialRestorePending || restoringConversation || busy || thread.dataset.view!=='chat')return 0;
+    const canInitialize=()=>thread.dataset.view==='chat'||window.VP3CanvasComposerV1?.canInitializeConversation?.()===true;
+    if(!contextReady || initialRestorePending || restoringConversation || busy || !canInitialize())return 0;
     const revision=chatRevision;
     const controller=new AbortController();let timer=0;
     initializingConversationPa3=(async()=>{
       const deadline=new Promise((_,reject)=>{timer=window.setTimeout(()=>{controller.abort();reject(new Error('Chat initialization timed out. Your draft is kept.'));},10000);});
       const data=await Promise.race([api({action:'new'},controller.signal),deadline]);
       const id=Number(data.conversation_id);
-      if(revision!==chatRevision || conversationId!==0 || busy || thread.dataset.view!=='chat')return 0;
+      if(revision!==chatRevision || conversationId!==0 || busy || !canInitialize())return 0;
       if(!Number.isSafeInteger(id)||id<1)throw new Error('Chat could not be initialized.');
       const draft=composerDraftValue();
-      conversationId=id;keepDraft(draft,id);keepDraft('',0);rememberConversation();
+      conversationId=id;window.VP3CanvasComposerV1?.conversationCreated?.(0,id);keepDraft(draft,id);keepDraft('',0);rememberConversation();
       window.dispatchEvent(new Event('vp3:chat-context-ready'));
       void refreshHistory().catch(()=>{});
       return id;
@@ -6204,6 +6209,22 @@
       window.VP3GmailCaptureChatV1?.mount(host,card,{
         onRead:async id => (await readGmailCaptureCardV1(id,card.conversation_id)).card,
         onOpen:(id,event) => { if (gmailCaptureScopeV1(card)) void window.VP3GmailEmailCaptureV1?.openSavedCapture(id,event); },
+        onReply:async (value,event) => {
+          if (!gmailCaptureScopeV1(card) || card.available !== true) return;
+          const revision=chatRevision;
+          try {
+            if (typeof window.VP3GmailEmailCaptureV1?.openReply !== 'function') throw new Error('Reload Chat to open the email reply tools.');
+            await window.VP3GmailEmailCaptureV1.openReply(card,event);
+          } catch(error) { if (revision===chatRevision && gmailCaptureScopeV1(card)) showChatTurnNotice(error.message || 'The capture reply could not be opened.'); }
+        },
+        onReplyDraft:async (action,value,event) => {
+          if (!gmailCaptureScopeV1(card) || card.available !== true) return;
+          const revision=chatRevision;
+          try {
+            if (typeof window.VP3GmailEmailCaptureV1?.openReplyDraft !== 'function') throw new Error('Reload Chat to open the email reply tools.');
+            await window.VP3GmailEmailCaptureV1.openReplyDraft(action,card,event);
+          } catch(error) { if (revision===chatRevision && gmailCaptureScopeV1(card)) showChatTurnNotice(error.message || 'The saved reply could not be opened.'); }
+        },
         onAsk:() => { if (!stageGmailCapturePrompt('Help me with this email capture.',conversationId,card)) showChatTurnNotice('Finish the current Chat turn or save your typed draft, then try again.'); },
         onRefresh:async (_,trigger) => { trigger.disabled=true; try { const data=await readGmailCaptureCardV1(card.capture_id,card.conversation_id);refreshGmailCaptureCard(data.card,card.conversation_id,data.chat_message_id || data.card.chat_message_id); } catch(error) { showChatTurnNotice(error.message); } finally { if(trigger.isConnected)trigger.disabled=false; } },
         onMessage:async id => {
@@ -6230,6 +6251,55 @@
     if(gmailCaptureDraft?.card.capture_id===card.capture_id){gmailCaptureDraft.card=card;renderGmailCaptureDraftV1();}
     return true;
   }
+  // Composer events carry identities only. Read the native outcome through the
+  // capture projection, without changing the active canvas or either draft.
+  const gmailCaptureReplyUpdatesV1 = new Map();
+  function queueGmailCaptureReplyRefreshV1(ref) {
+    if (!gmailCaptureScopeV1(ref)) return;
+    const key = ref.capture_id, previous = gmailCaptureReplyUpdatesV1.get(key);
+    if (previous) { previous.again = true; return; }
+    if (gmailCaptureReplyUpdatesV1.size >= 16) return;
+    const revision = chatRevision, entry = {again:false,timer:null};
+    const current = () => gmailCaptureReplyUpdatesV1.get(key) === entry && revision === chatRevision && gmailCaptureScopeV1(ref);
+    gmailCaptureReplyUpdatesV1.set(key,entry);
+    entry.timer = setTimeout(async () => {
+      try {
+        if (!current()) return;
+        const data = await readGmailCaptureCardV1(key,ref.conversation_id);
+        if (current() && thread.querySelector('[data-gmail-capture-card="'+key+'"]'))
+          refreshGmailCaptureCard(data.card,ref.conversation_id,data.chat_message_id || data.card.chat_message_id);
+      } catch {
+        if (current()) {
+          const card = thread.querySelector('[data-gmail-capture-card="'+key+'"]');
+          if (card && card.closest('[data-chat-message-id]')?._vp3GmailCaptureContext?.gmail_capture_card_v1?.available === true) {
+            let notice = card.querySelector('[data-gmail-capture-refresh-notice]');
+            if (!notice) { notice = document.createElement('p');notice.dataset.gmailCaptureRefreshNotice='';notice.className='vp3-gmail-capture-hint';notice.setAttribute('role','status');card.append(notice); }
+            notice.textContent = 'Reply status could not be refreshed. Choose Refresh results to check it.';
+          }
+        }
+      } finally {
+        const again = current() && entry.again;
+        if (gmailCaptureReplyUpdatesV1.get(key) === entry) gmailCaptureReplyUpdatesV1.delete(key);
+        if (again) queueGmailCaptureReplyRefreshV1(ref);
+      }
+    },150);
+  }
+  window.addEventListener('vp3:chat-email-draft-outcome',event => {
+    const detail = event.detail;
+    if (!detail || detail.owner_key !== String(initiativePage.owner) || detail.agent_id !== initiativePage.agent
+      || detail.conversation_id !== conversationId || typeof detail.draft_id !== 'string' || !/^[a-f0-9]{32}$/.test(detail.draft_id)) return;
+    for (const element of thread.querySelectorAll('[data-chat-message-id]')) {
+      const card = element._vp3GmailCaptureContext?.gmail_capture_card_v1;
+      if (!gmailCaptureScopeV1(card) || card.available !== true || !Array.isArray(card.actions)
+        || !card.actions.some(action => action?.kind === 'reply' && action.draft_id === detail.draft_id)) continue;
+      queueGmailCaptureReplyRefreshV1({capture_id:card.capture_id,owner_user_id:card.owner_user_id,
+        agent_id:card.agent_id,conversation_id:card.conversation_id});
+    }
+  });
+  for (const name of ['stonefellow:chat-context-changing','vp3:participant-selection-changed']) window.addEventListener(name,() => {
+    for (const entry of gmailCaptureReplyUpdatesV1.values()) clearTimeout(entry.timer);
+    gmailCaptureReplyUpdatesV1.clear();
+  });
   window.addEventListener('stonefellow:chat-context-changing',()=>clearGmailCaptureDraftV1(false));
   window.addEventListener('vp3:participant-selection-changed',()=>clearGmailCaptureDraftV1());
   window.addEventListener('vp3:chat-context-ready',()=>{ void restoreGmailCaptureDraftV1(); });

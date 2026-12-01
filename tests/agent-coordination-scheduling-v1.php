@@ -59,6 +59,7 @@ $completed = 'planning:scheduling:booking:812';
 $discovered = vp3_coordination_sources_v1($pdo,$owner,$binding,null,$now);
 canvas_pipeline_check(array_keys($discovered['items']) === [$pending,$completed],
     'Planning discovers upcoming and recently closed appointments in its own schedule only');
+canvas_pipeline_check(($discovered['coverage']['github']??null)==='unconfigured', 'an unconnected GitHub account does not degrade the other specialists or require unrelated subscription storage');
 $row = $discovered['items'][$pending];
 canvas_pipeline_check($row['specialist'] === 'planning' && $row['status'] === 'pending' && $row['priority'] === 'high'
     && $row['start_at'] === $start->format(DATE_ATOM)

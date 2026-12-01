@@ -37,14 +37,11 @@ async function checkPopupLayout(page, viewport) {
   await work.waitFor();
   const [box, ball, tracks] = await Promise.all([popup.boundingBox(), orb.boundingBox(), work.boundingBox()]);
   assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height);
-  assert.ok(Math.abs(box.x + box.width / 2 - viewport.width / 2) < 1, 'popup is horizontally centered');
-  assert.ok(Math.abs(box.y + box.height / 2 - viewport.height / 2) < 1, 'popup is vertically centered');
+  const footer=await page.locator('#chatComposerShell').boundingBox();
+  assert.ok(Math.abs(box.x+box.width/2-footer.x-footer.width/2)<1,'Popup is centered on the existing footer');
+  assert.ok(box.y+box.height<=footer.y-7,'Popup stays above the existing footer');
   assert.ok(tracks.x >= 0 && tracks.y >= 0 && tracks.x + tracks.width <= viewport.width && tracks.y + tracks.height <= viewport.height);
-  if (viewport.width > 740) {
-    assert.ok(ball.x >= box.x + box.width && tracks.x >= box.x + box.width, 'orb and work tracks stay to the right');
-  } else {
-    assert.ok(ball.y + ball.height <= box.y && tracks.y + tracks.height <= box.y, 'orb and work tracks stay above');
-  }
+  assert.ok(tracks.x>=box.x+box.width||tracks.x+tracks.width<=box.x||tracks.y+tracks.height<=box.y,'The orb and its work tracks stay outside the popup');
   assert.equal(await orb.evaluate(node => node.closest('.vp3-orb-root').nextElementSibling?.id), 'vp3AgentChatPopup');
   assert.equal(await orb.getAttribute('aria-expanded'), 'true');
 }
@@ -53,7 +50,7 @@ try{
   await check('admin page reuses existing voice path without adding a header bell or opening chat',async()=>{assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.locator('.chat-notification-drawer').count(),0);});
   await check('automatic greeting uses configured voice and subdirectory-aware endpoint',async()=>{assert.equal(await page.evaluate(()=>window.VP3_ORB_ADAPTER.greet('Welcome.',()=>true)),true);assert.equal(new URL(await page.evaluate(()=>voiceConfig.agentEndpoint),url).pathname,'/sub/api/chat.php');await page.waitForFunction(()=>document.querySelector('.vp3-orb-root').dataset.state==='speaking');assert.equal(await page.evaluate(()=>spoken),'Welcome.');});
   await check('actual speech end clears the pulse without opening popup',async()=>{await page.evaluate(()=>window.finishSpeech());await page.waitForFunction(()=>document.querySelector('.vp3-orb-root').dataset.state==='idle');assert.equal(await page.locator('#vp3AgentChatPopup').isVisible(),false);});
-  await check('orb Stop cancels existing premium output',async()=>{await page.evaluate(()=>window.VP3_ORB_ADAPTER.greet('Again.',()=>true));await page.locator('.vp3-orb-root').hover();await page.locator('[data-orb-stop]').click();assert.equal(await page.evaluate(()=>cancelled),true);});
+  await check('orb Stop cancels existing premium output',async()=>{await page.evaluate(()=>window.VP3_ORB_ADAPTER.greet('Again.',()=>true));await page.locator('.vp3-orb-ball').hover();await page.locator('[data-orb-stop]').click();assert.equal(await page.evaluate(()=>cancelled),true);});
   await check('Agent Voice off suppresses automatic audio',async()=>{await page.evaluate(()=>window.dispatchEvent(new CustomEvent('stonefellow:agent-voice',{detail:{enabled:false}})));assert.equal(await page.evaluate(()=>window.VP3_ORB_ADAPTER.greet('Muted.',()=>true)),false);});
   const v=Array(32).fill(0).map((_,i)=>i===0?1:0);
   await check('local enrollment uses the existing participant and leaves cloning preferences untouched',async()=>{await page.evaluate(v=>window.VP3_ORB_ADAPTER.enrollEyes({id:'7',embeddings:[v,v,v],portraits:Array.from({length:3},()=>({image:'data:image/jpeg;base64,/9j/2Q==',captured_at:new Date().toISOString()})),isCurrent:()=>true}),v);assert.equal(writes.length,1);assert.equal(writes[0].action,'allow_local_visual_recognition');assert.equal(writes[0].consent_confirmed,true);assert.equal('cloning_consent' in writes[0],false);assert.equal('embeddings' in writes[0],false);const rows=await page.evaluate(()=>window.VP3_ORB_ADAPTER.loadEyesProfiles());assert.equal(rows[0].embeddings.length,3);assert.equal(rows[0].portraits.length,3);assert.equal('portraits' in writes[0],false);});

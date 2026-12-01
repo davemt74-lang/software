@@ -144,6 +144,9 @@
     const thread=$('chatThread'),marker=document.createElement('div');
     marker.className='vp3-cloud-chat-placeholder';marker.setAttribute('aria-hidden','true');
     const view=thread.dataset.view,scroll=thread.scrollTop;
+    let changed=false;const invalidate=()=>{changed=true;};
+    const contextEvents=['stonefellow:chat-context-changing','vp3:participant-selection-changed','vp3:participant-task-context'];
+    for(const name of contextEvents)window.addEventListener(name,invalidate);
     const canvases=Array.from(thread.querySelectorAll('[data-chat-view]'),node=>({node,hidden:node.hidden}));
     thread.before(marker);thread.dataset.view='chat';canvases.forEach(({node})=>{node.hidden=true;});host.append(thread);
     // Keep the one live composer and conversation runtime in place; move the canvas only.
@@ -151,9 +154,10 @@
     document.addEventListener('click',navigate,true);
     return ()=>{
       document.removeEventListener('click',navigate,true);marker.replaceWith(thread);
-      if(view===undefined)delete thread.dataset.view;else thread.dataset.view=view;
-      canvases.forEach(({node,hidden})=>{node.hidden=hidden;});
-      if(view&&view!=='chat')thread.scrollTop=scroll;
+      for(const name of contextEvents)window.removeEventListener(name,invalidate);
+      if(changed)thread.dataset.view='chat';else if(view===undefined)delete thread.dataset.view;else thread.dataset.view=view;
+      canvases.forEach(({node,hidden})=>{node.hidden=changed?true:hidden;});
+      if(!changed&&view&&view!=='chat')thread.scrollTop=scroll;
     };
   };
   // The Studio surface retains the same verified tool/runtime and one composer.

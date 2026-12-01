@@ -54,6 +54,9 @@ let cases=0;
 try{
  for(const width of [1280,390,320]){
   const page=await browser.newPage({viewport:{width,height:850}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  // A click can return after navigation commits but before the new table parses.
+  // Confirm the actual link destination is ready before inspecting its records.
+  const follow=async link=>{const destination=await link.evaluate(node=>node.href);await Promise.all([page.waitForURL(destination,{waitUntil:'domcontentloaded'}),link.click()]);};
   const response=await page.goto(base+'/admin/index.php?period=today&timezone=America%2FPhoenix');assert.equal(response.status(),200);
   await page.locator('.vp3-orb-bar').waitFor();
   for(const title of ['Business growth','Commerce & sales','Campaigns','Rewards','AI usage & high-usage accounts','Subscriptions','Operating health','Music & listening'])assert.equal(await page.getByRole('heading',{name:title,exact:true}).count(),1,title);
@@ -64,16 +67,16 @@ try{
   assert.deepEqual(await page.locator('.vp3-admin-dashboard').evaluate(el=>[...el.querySelectorAll('*')].filter(n=>n.scrollHeight>n.clientHeight+2&&['auto','scroll'].includes(getComputedStyle(n).overflowY)).map(n=>n.className)),[],'No nested scrolling inside metrics');
   if(process.env.VP3_SHELL_SCREENSHOT_DIR){fs.mkdirSync(process.env.VP3_SHELL_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.VP3_SHELL_SCREENSHOT_DIR,`admin-dashboard-top-${width}.png`)});}
   const draft=page.getByRole('textbox',{name:'Message the Admin Agent',exact:true});await draft.fill('Review today’s campaign failures');
-  await page.getByRole('link',{name:'Heavy User',exact:true}).click();await page.getByRole('heading',{name:'AI execution and historical debit records',level:2,exact:true}).waitFor();
+  await follow(page.getByRole('link',{name:'Heavy User',exact:true}));await page.getByRole('heading',{name:'AI execution and historical debit records',level:2,exact:true}).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('account'),'2');assert.equal(new URL(page.url()).searchParams.get('period'),'today');assert.equal(new URL(page.url()).searchParams.get('timezone'),'America/Phoenix');
   assert.equal(await page.locator('.vd-data tbody tr').count(),7);assert.ok(!(await page.locator('.vd-data').innerText()).includes('PRIVATE-'));
   assert.equal(await draft.inputValue(),'Review today’s campaign failures','Admin draft survives a drilldown');
-  await page.locator('.vd-data tbody tr').first().getByRole('link',{name:'Exact record'}).click();assert.ok(new URL(page.url()).searchParams.get('origin'));assert.equal(await page.locator('.vd-data tbody tr').count(),1);
-  await page.goto(base+'/admin/platform-records.php?kind=users&period=today&timezone=America%2FPhoenix');assert.equal(await page.locator('.vd-data tbody tr').count(),25);await page.getByRole('link',{name:'Next 25 →',exact:true}).click();assert.equal(await page.locator('.vd-data tbody tr').count(),7);
+  await follow(page.locator('.vd-data tbody tr').first().getByRole('link',{name:'Exact record'}));assert.ok(new URL(page.url()).searchParams.get('origin'));assert.equal(await page.locator('.vd-data tbody tr').count(),1);
+  await page.goto(base+'/admin/platform-records.php?kind=users&period=today&timezone=America%2FPhoenix');assert.equal(await page.locator('.vd-data tbody tr').count(),25);await follow(page.getByRole('link',{name:'Next 25 →',exact:true}));assert.equal(await page.locator('.vd-data tbody tr').count(),7);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Record cards fit viewport');
   if(process.env.VP3_SHELL_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.VP3_SHELL_SCREENSHOT_DIR,`admin-records-${width}.png`)});
-  await page.goto(base+'/admin/index.php?period=7d&timezone=America%2FPhoenix');await page.getByRole('combobox',{name:'Activity period',exact:true}).selectOption('30d');await page.getByRole('button',{name:'Update dashboard',exact:true}).click();assert.equal(new URL(page.url()).searchParams.get('period'),'30d');
-  await page.getByRole('link',{name:'Model tokens',exact:true}).click();assert.equal(new URL(page.url()).searchParams.get('rank'),'tokens');assert.equal(await page.locator('section[aria-labelledby=vdAI] > .vd-data tbody tr').first().getByRole('link').textContent(),'Heavy User');
+  await page.goto(base+'/admin/index.php?period=7d&timezone=America%2FPhoenix');await page.getByRole('combobox',{name:'Activity period',exact:true}).selectOption('30d');await Promise.all([page.waitForURL(url=>url.pathname==='/admin/index.php'&&url.searchParams.get('period')==='30d',{waitUntil:'domcontentloaded'}),page.getByRole('button',{name:'Update dashboard',exact:true}).click()]);assert.equal(new URL(page.url()).searchParams.get('period'),'30d');
+  await follow(page.getByRole('link',{name:'Model tokens',exact:true}));assert.equal(new URL(page.url()).searchParams.get('rank'),'tokens');assert.equal(await page.locator('section[aria-labelledby=vdAI] > .vd-data tbody tr').first().getByRole('link').textContent(),'Heavy User');
   await page.locator('#vdMusic').scrollIntoViewIfNeeded();
   if(process.env.VP3_SHELL_SCREENSHOT_DIR){fs.mkdirSync(process.env.VP3_SHELL_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.VP3_SHELL_SCREENSHOT_DIR,`admin-dashboard-${width}.png`),fullPage:true});}
   const last=page.locator('section[aria-labelledby=vdMusic]');await last.scrollIntoViewIfNeeded();await page.keyboard.press('End');

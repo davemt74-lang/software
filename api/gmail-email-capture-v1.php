@@ -3,7 +3,7 @@ declare(strict_types=1);
 // Restoring highlights must not run incidental bootstrap maintenance or background work.
 $gmailCaptureRaw=file_get_contents('php://input',false,null,0,460001);
 $gmailCaptureProbe=is_string($gmailCaptureRaw)&&strlen($gmailCaptureRaw)<=460000?json_decode($gmailCaptureRaw,true,12):null;
-if (is_array($gmailCaptureProbe)&&in_array($gmailCaptureProbe['action']??null,['highlights','chat_card'],true)) define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
+if (is_array($gmailCaptureProbe)&&in_array($gmailCaptureProbe['action']??null,['highlights','chat_card','reply_get'],true)) define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 unset($gmailCaptureProbe);
 require_once dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/agent-chat-runtime-v2160.php';
@@ -19,11 +19,12 @@ try {
     if (!is_string($raw)||strlen($raw)>460000) throw new DomainException('The email selection is too large.',413);
     $input=json_decode($raw,true,12,JSON_THROW_ON_ERROR);
     if (!is_array($input)||array_is_list($input)) throw new DomainException('Choose a valid email selection action.',422);
-    $reopen=in_array($input['action']??null,['reopen','chat_card'],true);
+    $reopen=in_array($input['action']??null,['reopen','chat_card','reply_prepare','reply_get'],true);
     $base=['action','owner_key','agent_id','conversation_id','csrf_token',...($reopen?[]:['source_ref'])];
     $fields=match($input['action']??null){'analyze'=>['request_id','mode','text','image','timezone','anchor'],'annotate'=>['request_id','text','note','anchor'],
         'prepare_chat'=>['request_id','text','note','anchor','capture_id','reading_id'],'handoff'=>['request_id','capture_id','route','query','status'],
         'action_issue'=>['request_id','capture_id','kind','status'],
+        'reply_prepare'=>['capture_id','source_revision','request_id','instruction'],'reply_get'=>['capture_id','source_revision'],
         'get'=>['capture_id','request_id'],'reopen','chat_card'=>['capture_id'],'history','highlights'=>['cursor'],'calendar','reminder','task','chat'=>['text','fields','capture_id','request_id'],default=>throw new DomainException('Choose an email selection action.',422)};
     if (!is_array($input)||array_is_list($input)||array_diff(array_keys($input),[...$base,...$fields])||(!$reopen&&!is_string($input['source_ref']??null))) throw new DomainException('Choose a valid email selection action.',422);
     if (defined('VP3_PHONE_AGENT_NATIVE_V1')||vp3_participant_scope_v1()!==null) throw new DomainException('Open your private owner Chat to use email selections.',403);
@@ -34,7 +35,7 @@ try {
     if (!is_int($input['agent_id']??null)||$input['agent_id']<0||!is_int($input['conversation_id']??null)||$input['conversation_id']<1) throw new DomainException('Open a saved private Chat.',422);
     $pdo=db();if (!$pdo instanceof PDO) throw new DomainException('Email selection storage is unavailable.',503);
     $agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$input['agent_id']);$principal=vp3_agent_chat_principal_v380($user,$agent);
-    $_SESSION['agent_connection_email_review_v1']??=bin2hex(random_bytes(32));
+    $draftKey=$_SESSION['agent_connection_email_review_v1']??=bin2hex(random_bytes(32));
     $current=agent_email_preferences_http_current_v1($pdo,$user,$principal,$input['conversation_id']);
     $source=$reopen?null:gmail_email_capture_source_open_v1($user,$input['source_ref']);session_write_close();
     if ($input['action']==='get'&&isset($input['request_id'])) {
@@ -52,6 +53,8 @@ try {
         'prepare_chat'=>gmail_email_capture_chat_prepare_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input,$current),
         'handoff'=>gmail_email_capture_chat_handoff_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input,$current),
         'action_issue'=>gmail_email_capture_chat_issue_v1($pdo,$user,$principal,$input['conversation_id'],$source,$input,$current),
+        'reply_prepare'=>gmail_email_capture_reply_prepare_v1($pdo,$user,$input['agent_id'],$input['conversation_id'],$input,$draftKey,$current),
+        'reply_get'=>gmail_email_capture_reply_get_v1($pdo,$user,$input['agent_id'],$input['conversation_id'],$input,$draftKey,$current),
         'chat_card'=>(static function()use($pdo,$user,$input,$current):array{
             $card=gmail_email_capture_chat_resolve_v1($pdo,$user,$input['agent_id'],$input['conversation_id'],$input['capture_id'],$current)['card'];
             return ['card'=>$card,'chat_message_id'=>$card['chat_message_id']];

@@ -36,7 +36,7 @@ const detail = revision => ({canvas,state,revisions,email_source:true,revision:{
   artifact:{html,css:'',js:revision===1 ? workingCode : brokenCode}}});
 
 await page.route('https://canvas-email.test/',route => route.fulfill({contentType:'text/html',body:`<!doctype html>
-  <div id="chatThread" data-view="chat"></div><div id="chatComposerShell"></div>`}));
+  <div id="chatThread" data-view="chat"></div><div id="chatComposerShell"><form id="chatForm"><textarea id="chatInput"></textarea></form></div>`}));
 await page.route('https://canvas-email.test/api/coding',route => {
   const request = route.request().postDataJSON();
   requests.push(request);

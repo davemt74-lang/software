@@ -90,13 +90,13 @@ async function layout(width){
     tabs:[...el.querySelectorAll('[role="tab"]')].map(tab=>tab.getBoundingClientRect().height),
     pickers:[...el.querySelectorAll('.vp3-coding-canvas-pickers select')].map(select=>select.getBoundingClientRect().height),
     instructionTarget:el.querySelector('.vp3-coding-canvas-editor-controls > summary').getBoundingClientRect().height,
-    editorColumns:getComputedStyle(el.querySelector('.vp3-coding-canvas-editor-layout')).gridTemplateColumns.split(' ').length,
+    editorColumns:(()=>{const style=getComputedStyle(el.querySelector('.vp3-coding-canvas-editor-layout'));return style.display==='flex'?1:style.gridTemplateColumns.split(' ').length;})(),
   }));
   assert.ok(measurements.width<=width&&measurements.scroll<=measurements.client+1&&measurements.document<=width+1,'No horizontal overflow: '+JSON.stringify(measurements));
-  assert.equal(measurements.sourceOverflow,'visible','Source uses the Chat thread scroll rather than a nested scroller');
+  assert.equal(measurements.sourceOverflow,'visible','Source text wraps within its one source pane');
   assert.ok(measurements.tabs.every(height=>height>=44),'Tabs retain touch-sized targets');
   if(width<=1100)assert.ok(measurements.pickers.every(height=>height>=44)&&measurements.instructionTarget>=44,'Phone selectors and instructions retain touch-sized targets: '+JSON.stringify(measurements));
-  assert.equal(measurements.editorColumns,width>1100?2:1);
+  assert.equal(measurements.editorColumns,width>760?2:1);
   assert.equal(await page.locator('#chatComposerShell').isVisible(),true,'The native Chat footer stays available in the Canvas editor');
 }
 
@@ -123,6 +123,7 @@ try{
   await open();
   assert.equal(await tab('Preview').getAttribute('aria-selected'),'true');
   assert.equal(await panel.getByRole('button',{name:'Use this version',exact:true}).isDisabled(),true,'A new draft cannot be used before the native preview test');
+  await panel.getByText('Build status & checks',{exact:true}).click();
   await check.getByText('Run Test preview',{exact:false}).waitFor();
   await panel.frameLocator('iframe').getByLabel('Ready',{exact:true}).check();
   await panel.frameLocator('iframe').getByText('Draft change kept',{exact:true}).waitFor();
@@ -144,11 +145,17 @@ try{
   assert.ok(requests.slice(beforeReview).every(item=>['open','list','resume'].includes(item.action)),'Review is read-only and cannot test, apply, generate or save app records');
   assert.deepEqual(state.value,{done:false,records:['Kept personal record']});
   await tab('Preview').press('ArrowRight');
+  assert.equal(await tab('Split').getAttribute('aria-selected'),'true');
+  await tab('Split').press('ArrowRight');
+  assert.equal(await tab('Source').getAttribute('aria-selected'),'true');
+  await tab('Source').press('ArrowRight');
   await comparison.getByText('Version 1 → 3',{exact:false}).waitFor();
   await compare.selectOption('2');
   await comparison.getByText('Version 2 → 3',{exact:false}).waitFor();
-  await tab('Changes').press('End');
-  assert.equal(await tab('Source').getAttribute('aria-selected'),'true');
+  await tab('Changes').press('Home');
+  assert.equal(await tab('Preview').getAttribute('aria-selected'),'true');
+  await tab('Preview').press('End');
+  assert.equal(await tab('Changes').getAttribute('aria-selected'),'true');
 
   const hostile='<img src="https://leak.test/private" onerror="window.leaked=true">';
   revisions[0].artifact.html+='\n'+hostile;
@@ -170,9 +177,10 @@ try{
   const instructions=panel.locator('.vp3-coding-canvas-editor-controls');
   await instructions.evaluate(el=>el.open=true);
   await instructions.locator(':scope > summary').click();
-  assert.equal(await panel.getByLabel('Describe an app to build or a change to make').isVisible(),false);
+  assert.equal(await page.locator('#chatInput').isVisible(),true,'Collapsing checks keeps the existing footer available');
   await instructions.locator(':scope > summary').click();
-  const prompt=panel.getByLabel('Describe an app to build or a change to make');
+  const prompt=page.locator('#chatInput');
+  await panel.getByLabel('Canvas input mode').selectOption('repair');
   await prompt.fill('Keep this unfinished instruction');await open(other,1);await open();
   assert.equal(await prompt.isVisible(),true,'Opening a saved app on a phone keeps unfinished instructions visible');
   assert.equal(await prompt.inputValue(),'Keep this unfinished instruction');await prompt.fill('');

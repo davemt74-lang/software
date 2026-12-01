@@ -142,7 +142,7 @@ try{
   assert.ok(await source.locator('.vp3-coding-source-comment').count(),'Saved source is highlighted');
   const selectStart=js.indexOf('CanvasUI.on'),selectEnd=js.length;
   await editor().evaluate((el,{selectStart,selectEnd})=>{el.setSelectionRange(selectStart,selectEnd);el.dispatchEvent(new Event('select'));},{selectStart,selectEnd});
-  const prompt=panel.getByLabel('Describe an app to build or a change to make');
+  const prompt=page.locator('#chatInput');
   await prompt.fill('Keep the counter and make the heading clearer.');
   await source.getByRole('button',{name:'Use selection in Agent request',exact:true}).click();
   assert.equal(await prompt.inputValue(),'Keep the counter and make the heading clearer.','Attaching code never overwrites an unsent instruction');
@@ -176,7 +176,7 @@ try{
   await source.getByRole('button',{name:'Discard source edits',exact:true}).click();await open(remote);
   holdJob=true;await prompt.fill('Update this app while I prepare another source change.');
   await panel.getByRole('button',{name:'Repair',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('.vp3-coding-canvas-progress').textContent.includes('Working on the canvas'));
+  await page.waitForFunction(()=>document.querySelector('#chatCodingCanvasV1>.vp3-coding-canvas-status').textContent.includes('Working on the canvas'));
   await code((await editor().inputValue())+'<p>My next unsaved change</p>');
   holdJob=false;await panel.getByText('Draft ready to test · fixture-coder',{exact:true}).waitFor();
   assert.ok((await editor().inputValue()).includes('My next unsaved change'),'A background result cannot replace source being edited');

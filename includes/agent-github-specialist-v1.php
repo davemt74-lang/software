@@ -82,7 +82,7 @@ function vp3_github_discover_v1(PDO $pdo,array $actor,int $repository,int $page=
 function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,DateTimeImmutable $now):array
 {
     require_once __DIR__.'/agent-specialist-management-v1.php';$actor=$scope['user'];
-    try{$access=vp3_specialist_management_access_v1($pdo,$actor,'github',true);if(($access['allowed']??false)!==true)return ['items'=>[],'coverage'=>'unconfigured'];$ctx=vp3_github_grant_v1($pdo,$actor);}catch(Vp3DevelopmentGitHubErrorV1){return ['items'=>[],'coverage'=>'unconfigured'];}
+    try{$ctx=vp3_github_grant_v1($pdo,$actor);$access=vp3_specialist_management_access_v1($pdo,$actor,'github',true);if(($access['allowed']??false)!==true)return ['items'=>[],'coverage'=>'unconfigured'];}catch(Vp3DevelopmentGitHubErrorV1){return ['items'=>[],'coverage'=>'unconfigured'];}
     if(!$ctx['policy']['agent_read'])return ['items'=>[],'coverage'=>'unconfigured'];$owner=(int)$actor['id'];$prefix='agent_github_cache_v1.'.$owner.'.';
     $q=$pdo->prepare("SELECT setting_value FROM settings WHERE setting_key LIKE ? ESCAPE '!' LIMIT 100");$q->execute([str_replace(['!','_','%'],['!!','!_','!%'],$prefix).'%']);$items=[];
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){$saved=json_decode($raw,true);$r=$saved['record']??null;if(!$r||!hash_equals($saved['stamp']??'',$ctx['stamp'])||($r['observed_epoch']??0)<$now->getTimestamp()-300)continue;
