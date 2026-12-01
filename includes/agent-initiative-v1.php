@@ -832,7 +832,7 @@ function vp3_initiative_sweep_v1(PDO $pdo,int $limit): void
         LEFT JOIN agent_memory_items s ON s.user_id=p.user_id AND COALESCE(s.user_agent_id,0)=COALESCE(p.user_agent_id,0)
             AND s.memory_type='initiative_sweep' AND s.subject='last-review' AND s.is_active=1
         LEFT JOIN agent_memory_items c ON c.user_id=p.user_id AND COALESCE(c.user_agent_id,0)=COALESCE(p.user_agent_id,0)
-            AND c.memory_type='specialist_cycle' AND c.subject='work-cycle' AND c.is_active=1
+            AND c.memory_type='initiative_sweep' AND c.subject='specialist-work-cycle' AND c.is_active=1
         WHERE p.memory_type='initiative_policy' AND p.subject='owner-opt-in'
             AND p.is_active=1 AND JSON_VALID(p.metadata_json)
             AND JSON_UNQUOTE(JSON_EXTRACT(p.metadata_json,'$.enabled'))='true'

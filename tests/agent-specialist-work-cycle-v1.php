@@ -6,6 +6,7 @@ require __DIR__.'/agent-initiative-runtime-v1.php';
 require_once dirname(__DIR__).'/includes/agent-top-of-mind-v1.php';
 require_once dirname(__DIR__).'/includes/agent-brain-soul-v1.php';
 require_once dirname(__DIR__).'/includes/agent-specialist-task-history-v1.php';
+require_once dirname(__DIR__).'/includes/agent-brain-owner-context-v1.php';
 $cycleChecks=0;
 function cycle_check(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);++$GLOBALS['cycleChecks'];echo 'PASS '.$label.PHP_EOL;}
 function cycle_tick(PDO $pdo,array $user,array $policy,int $now):array{
@@ -19,8 +20,14 @@ $principal=vp3_agent_chat_principal_v380($user,null);
 vp3_initiative_chat_v1($pdo,$user,$principal,['conversation_id'=>42],'on',null);
 $policy=vp3_initiative_policy_v1($user,0);$now=time();
 $pdo->exec("DELETE FROM agent_workflow_events; DELETE FROM agent_workflow_receipts; DELETE FROM agent_workflow_actions; DELETE FROM agent_workflow_runs;
-    DELETE FROM agent_memory_items WHERE memory_type='specialist_cycle'");
+    DELETE FROM agent_memory_items WHERE memory_type='initiative_sweep' AND subject='specialist-work-cycle'");
+$runtimeTypes=['job_execution','initiative_policy','initiative_sweep','cognitive_state'];
+$fallbackBefore=agent_brain_context($user,'unmatched-specialist-regression',1,false,$runtimeTypes);
+$strictBefore=agent_brain_context($user,'Specialist work discovery checkpoint',1,true,$runtimeTypes);
 $initial=cycle_tick($pdo,$user,$policy,$now);
+cycle_check(agent_brain_context($user,'unmatched-specialist-regression',1,false,$runtimeTypes)===$fallbackBefore
+    &&agent_brain_context($user,'Specialist work discovery checkpoint',1,true,$runtimeTypes)===$strictBefore,
+    'operational specialist checkpoints cannot become their own evidence or crowd native strict/fallback Brain recall limits');
 cycle_check(count($initial['specialists'])===count(vp3_specialist_catalog_v1())&&$initial['due']===[],
     'the server initializes every admitted specialist without inventing work or an elapsed idle period');
 cycle_check($initial['next_review_epoch']===$now+300,'first work discovery is due after five minutes of specialist rest');
@@ -219,7 +226,7 @@ $pdo->exec("CREATE TABLE agent_connections_v1(id INTEGER PRIMARY KEY,owner_user_
 cycle_check(isset($gmailIntro()['items']['casual:starter-gmail']),
     'installed global Gmail tables and another owner’s mailbox cannot block private new-account setup');
 
-$pdo->prepare("UPDATE agent_memory_items SET metadata_json='{}' WHERE memory_type='specialist_cycle'")->execute();
+$pdo->prepare("UPDATE agent_memory_items SET metadata_json='{}' WHERE memory_type='initiative_sweep' AND subject='specialist-work-cycle'")->execute();
 try{cycle_tick($pdo,$user,$policy,$now+900);throw new LogicException('Expected a corrupt checkpoint rejection.');}
 catch(RuntimeException $error){cycle_check($error->getCode()===503,'damaged saved cycle state fails closed instead of silently reactivating work');}
 echo "SPECIALIST_WORK_CYCLE_V1=PASS ($cycleChecks cases)\n";

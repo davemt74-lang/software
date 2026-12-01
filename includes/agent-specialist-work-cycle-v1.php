@@ -12,7 +12,7 @@ function vp3_specialist_cycle_read_v1(PDO $pdo,int $owner,int $agentId): array
 {
     if($owner<1||$agentId<0)throw new InvalidArgumentException('Invalid specialist cycle scope.');
     $q=$pdo->prepare("SELECT metadata_json FROM agent_memory_items WHERE user_id=? AND CAST(COALESCE(user_agent_id,0) AS CHAR)=?
-        AND memory_type='specialist_cycle' AND subject='work-cycle' AND is_active=1 ORDER BY id DESC LIMIT 1");
+        AND memory_type='initiative_sweep' AND subject='specialist-work-cycle' AND is_active=1 ORDER BY id DESC LIMIT 1");
     $q->execute([$owner,(string)$agentId]);$raw=$q->fetchColumn();
     if($raw===false)return [];
     $state=json_decode((string)$raw,true,16);
@@ -108,7 +108,9 @@ function vp3_specialist_cycle_write_v1(PDO $pdo,array $user,int $agentId,array $
         throw new LogicException('Specialist checkpoints require the native locked owner/Agent scope.');
     $record=['contract'=>'vp3.specialist-cycle.v1','owner_user_id'=>(int)$user['id'],'agent_id'=>$agentId,
         'specialists'=>$state['specialists'],'next_review_epoch'=>$state['next_review_epoch']];
-    if(agent_brain_v122_upsert_system_memory($user,'specialist_cycle','work-cycle','Specialist work discovery checkpoint.',$record)<1)
+    // Reuse the operational namespace excluded by native background Brain recall.
+    // A review timestamp must never become fresh evidence for its own next job.
+    if(agent_brain_v122_upsert_system_memory($user,'initiative_sweep','specialist-work-cycle','Specialist work discovery checkpoint.',$record)<1)
         throw new RuntimeException('Specialist review checkpoint could not be saved.',503);
 }
 
