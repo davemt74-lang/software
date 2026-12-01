@@ -23,12 +23,13 @@ if($raceChild){
     if(!is_string($dsn)||!str_starts_with($dsn,'mysql:')||!preg_match('/;dbname=vp3_pr_tracker_[a-f0-9]{10}\z/D',$dsn))throw new RuntimeException('Disposable native database required.');
     $pdo=new PDO($dsn,$raceInput['user'],$raceInput['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     $GLOBALS['pr_fixture_pdo']=$pdo;
+    $connection=(int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn();
     $hold=($argv[3]??'')==='hold';
     if($hold)$pdo->beginTransaction();
-    else{echo json_encode(['phase'=>'ready','connection'=>(int)$pdo->query('SELECT CONNECTION_ID()')->fetchColumn()])."\n";flush();}
+    else{echo json_encode(['phase'=>'ready','connection'=>$connection])."\n";flush();}
     $claim=vp3_github_watch_claim_v1($pdo,$raceInput['candidate'],(int)$raceInput['now']);
     if($hold){
-        echo json_encode(['phase'=>'locked','claimed'=>$claim!==null])."\n";flush();
+        echo json_encode(['phase'=>'locked','connection'=>$connection,'claimed'=>$claim!==null])."\n";flush();
         if(trim((string)fgets(STDIN))!=='commit')throw new RuntimeException('Missing native race commit signal.');
         $pdo->commit();
     }
@@ -190,29 +191,57 @@ try{
     // An actual second PHP process competes on the native owner row lock.
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
         [$pdo,$owner,$policy,$now]=gwr_fixture();$watch=gwr_create($pdo,$owner,$policy,$now);
-        $dsn=preg_replace('/;dbname=[^;]*/','',(string)getenv('VP3_TEST_MYSQL_DSN')).';dbname='.$pdo->query('SELECT DATABASE()')->fetchColumn();
+        $database=(string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+        $dsn=preg_replace('/;dbname=[^;]*/','',(string)getenv('VP3_TEST_MYSQL_DSN')).';dbname='.$database;
         $input=$raceDirectory.'/native.json';
         file_put_contents($input,json_encode(['dsn'=>$dsn,'user'=>getenv('VP3_TEST_MYSQL_USER')?:'root','password'=>getenv('VP3_TEST_MYSQL_PASS')?:'',
             'root'=>$raceDirectory,'candidate'=>['id'=>$watch['id'],'owner_user_id'=>1],'now'=>$now],JSON_THROW_ON_ERROR));chmod($input,0600);
-        $children=[];
+        $children=[];$connections=[];
         try{
             foreach(['hold','run'] as $mode){
                 $process=proc_open([PHP_BINARY,__FILE__,'child',$input,$mode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
                 if(!is_resource($process))throw new RuntimeException('Cannot start native watch race.');
                 stream_set_timeout($pipes[1],15);$children[]=[$process,$pipes];
                 $ready=json_decode((string)fgets($pipes[1]),true);
-                gwr_check(($ready['phase']??'')===($mode==='hold'?'locked':'ready'),'Native contender reaches '.$mode.' boundary');
+                $connections[$mode]=(int)($ready['connection']??0);
+                gwr_check(($ready['phase']??'')===($mode==='hold'?'locked':'ready')&&$connections[$mode]>0,'Native contender reaches '.$mode.' boundary');
                 if($mode==='hold')gwr_check(($ready['claimed']??false)===true,'First native contender holds its durable claim transaction');
             }
-            $waiting=false;$wait=$pdo->prepare('SELECT trx_state FROM information_schema.innodb_trx WHERE trx_mysql_thread_id=?');
-            for($attempt=0;$attempt<500;$attempt++){
-                $wait->execute([(int)($ready['connection']??0)]);
-                $waitState=$wait->fetchColumn();$wait->closeCursor();
-                if($waitState==='LOCK WAIT'){$waiting=true;break;}
-                usleep(10000);
+            // Prove the contender's users(1) primary record request is blocked by
+            // this holder. MySQL 8 exposes this live edge in performance_schema.
+            // INNODB_TRX has a 100ms idle cache: 10ms polling can indefinitely
+            // preserve the snapshot taken just before the contender starts waiting.
+            $mariaDb=str_contains((string)$pdo->getAttribute(PDO::ATTR_SERVER_VERSION),'MariaDB');
+            $wait=$pdo->prepare($mariaDb?"SELECT 1 FROM information_schema.innodb_lock_waits w
+                JOIN information_schema.innodb_trx requester ON requester.trx_id=w.requesting_trx_id
+                JOIN information_schema.innodb_trx blocker ON blocker.trx_id=w.blocking_trx_id
+                JOIN information_schema.innodb_locks requested ON requested.lock_id=w.requested_lock_id
+                WHERE requester.trx_mysql_thread_id=? AND blocker.trx_mysql_thread_id=?
+                    AND requester.trx_state='LOCK WAIT' AND requested.lock_table=?
+                    AND requested.lock_index='PRIMARY' AND requested.lock_type='RECORD'
+                    AND requested.lock_data='1' LIMIT 1"
+                :"SELECT 1 FROM performance_schema.data_lock_waits w
+                JOIN performance_schema.threads requester ON requester.THREAD_ID=w.REQUESTING_THREAD_ID
+                JOIN performance_schema.threads blocker ON blocker.THREAD_ID=w.BLOCKING_THREAD_ID
+                JOIN performance_schema.data_locks requested ON requested.ENGINE=w.ENGINE
+                    AND requested.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+                WHERE requester.PROCESSLIST_ID=? AND blocker.PROCESSLIST_ID=?
+                    AND requested.OBJECT_SCHEMA=? AND requested.OBJECT_NAME='users'
+                    AND requested.INDEX_NAME='PRIMARY' AND requested.LOCK_TYPE='RECORD'
+                    AND requested.LOCK_STATUS='WAITING' AND requested.LOCK_DATA='1' LIMIT 1");
+            $waitParameters=[$connections['run'],$connections['hold'],$mariaDb?'`'.$database.'`.`users`':$database];
+            // MariaDB uses the transaction/lock snapshot tables; allow their
+            // 100ms cache to refresh between observations, within the same 5s bound.
+            $waitIntervalMicros=$mariaDb?150000:10000;$waitDeadline=hrtime(true)+5_000_000_000;$waiting=false;
+            while(hrtime(true)<$waitDeadline){
+                $wait->execute($waitParameters);$waiting=$wait->fetchColumn()!==false;$wait->closeCursor();
+                if($waiting)break;
+                $remainingMicros=intdiv($waitDeadline-hrtime(true),1000);
+                if($remainingMicros>0)usleep(min($waitIntervalMicros,$remainingMicros));
             }
             if(!$waiting){
-                $diagnostic=['connection'=>$ready['connection']??null,'transactions'=>$pdo->query('SELECT trx_mysql_thread_id,trx_state,trx_query FROM information_schema.innodb_trx')->fetchAll(PDO::FETCH_ASSOC)];
+                $diagnostic=['connections'=>$connections,'observer'=>$mariaDb?'innodb_lock_waits':'data_lock_waits',
+                    'transactions'=>$pdo->query('SELECT trx_mysql_thread_id,trx_state,trx_query FROM information_schema.innodb_trx')->fetchAll(PDO::FETCH_ASSOC)];
                 foreach($children as $index=>[$process,$pipes]){
                     stream_set_blocking($pipes[1],false);stream_set_blocking($pipes[2],false);
                     $diagnostic['child_'.$index]=['status'=>proc_get_status($process),'stdout'=>stream_get_contents($pipes[1]),'stderr'=>stream_get_contents($pipes[2])];
