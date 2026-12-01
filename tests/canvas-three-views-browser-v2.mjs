@@ -180,6 +180,15 @@ try{
   check(!layout.overflow&&!layout.clipped&&layout.rail>0&&layout.source.height>=240&&layout.preview.height>=240&&layout.codeHeight>=100&&layout.source.right<=layout.preview.left,'Code, preview, header controls and retained specialist rail fit '+viewport.width+' × '+viewport.height+': '+JSON.stringify(layout));
   await page.screenshot({path:out+'/editor-invaders-'+viewport.width+'.png',fullPage:true});
  }
+ await page.setViewportSize({width:1280,height:800});await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
+ const expandedLayout=await panel.evaluate(el=>({source:el.querySelector('.vp3-coding-canvas-source').getBoundingClientRect().height,preview:el.querySelector('.vp3-coding-canvas-preview').getBoundingClientRect().height,footer:document.querySelector('#chatComposerShell').getBoundingClientRect().bottom}));
+ check(expandedLayout.source>=240&&expandedLayout.preview>=240&&expandedLayout.footer<=801,'Expanded recovery keeps code and preview usable above the native footer: '+JSON.stringify(expandedLayout));
+ await panel.locator('.vp3-canvas-app-tools > summary').click();
+ check(await panel.locator('.vp3-coding-canvas-source').evaluate(el=>el.getBoundingClientRect().height>=240)&&await input.isVisible(),'Expanded app settings and recovery can coexist without collapsing the editor');
+ await page.screenshot({path:out+'/editor-expanded-tools-1280.png',fullPage:true});
+ await panel.getByRole('button',{name:'Open app',exact:true}).click();await panel.frameLocator('iframe').getByRole('heading',{name:'Inbox Invaders'}).waitFor();
+ check(await panel.locator('.vp3-coding-canvas-preview').evaluate(el=>el.getBoundingClientRect().height>=350)&&!await panel.locator('.vp3-canvas-editor-options').isVisible()&&await input.isVisible(),'Leaving expanded tools for the running app restores its full native content row');
+ await page.setViewportSize({width:1440,height:1000});
  const beforeFailureRequests=requests.filter(r=>['build','repair'].includes(r.action)).length;
  await page.goto(origin+'/chat.php?demo=failed');await page.waitForFunction(()=>window.VP3CodingCanvasV1&&STONEFELLOW_CHAT_CONTINUITY?.isReady());
  await page.evaluate(({id})=>VP3CodingCanvasV1.open(id,1),{id});await panel.locator('.vp3-coding-canvas-preview-error').waitFor();

@@ -538,6 +538,13 @@
 .vp3-canvas-workspace-v2:has(.vp3-coding-canvas-workspace[hidden]) { overflow:auto; }
 .vp3-canvas-workspace-v2:has(.vp3-coding-canvas-workspace[hidden]) > .vp3-coding-canvas-editor-layout { flex:0 0 auto; }
 .vp3-canvas-workspace-v2:has(.vp3-coding-canvas-workspace[hidden]) :is(.vp3-coding-canvas-editor-controls,.vp3-canvas-app-tools) { max-height:none; overflow:visible; }
+@media(min-width:761px) {
+ .vp3-canvas-workspace-v2[data-mode=editor]:has(.vp3-canvas-editor-options > details[open]) { overflow:auto; }
+ .vp3-canvas-workspace-v2[data-mode=editor]:has(.vp3-canvas-editor-options > details[open]) > .vp3-coding-canvas-editor-layout { flex:0 0 auto; }
+ .vp3-canvas-workspace-v2[data-mode=editor]:has(.vp3-canvas-editor-options > details[open]) .vp3-coding-canvas-workspace { flex:0 0 auto; height:clamp(400px,58dvh,720px); min-height:400px; }
+ .vp3-canvas-workspace-v2[data-mode=editor]:has(.vp3-canvas-editor-options > details[open]) .vp3-canvas-files { align-self:start; height:clamp(400px,58dvh,720px); }
+ .vp3-canvas-workspace-v2[data-mode=editor]:has(.vp3-canvas-editor-options > details[open]) :is(.vp3-coding-canvas-editor-controls,.vp3-canvas-app-tools) { max-height:none; overflow:visible; }
+}
 .vp3-canvas-workspace-v2[data-mode=editor] :is(.vp3-coding-canvas-edit-app,.vp3-coding-canvas-app-feedback) { display:none; }
 .vp3-canvas-workspace-v2[data-mode=app] :is(.vp3-canvas-files,.vp3-canvas-editor-options,.vp3-coding-canvas-editor-apps,.vp3-coding-canvas-empty,.vp3-canvas-lifecycle,[data-canvas-editor-control]) { display:none; }
 .vp3-canvas-editor-toolbar[data-mode=app] > .vp3-coding-canvas-tabs { display:none; }

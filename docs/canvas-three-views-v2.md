@@ -27,6 +27,8 @@ the shell's normal desktop rules. Earlier simplified fixtures missed both cases.
   smaller desktop windows. Build recovery and app settings share the bottom row.
   An empty/new editor scrolls as one Canvas surface when its build controls need
   more room, keeping recovery actions reachable above the existing footer.
+  Expanded recovery/settings keep a useful source/preview height and use the
+  same primary Canvas scroll surface instead of squeezing the editor to a strip.
 - Agent chat, Build new app and Edit this canvas use the same main input and send
   button. An ordinary Chat draft is parked while a coding mode is selected.
   Unsent coding instructions are kept separately for each conversation/app/version
