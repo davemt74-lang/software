@@ -102,7 +102,7 @@ The existing single-capture workflow remains separate and compatible; its sender
 
 ## Verification
 
-The focused release workflow runs the following backend coverage separately so native storage behavior is not confused with endpoint fixture coverage:
+The source jobs in the existing Gmail gate run the following backend coverage separately so native storage behavior is not confused with endpoint fixture coverage:
 
 - `tests/chat-sources-v1.php`: native MySQL schemas, encryption, owner/Agent/Chat fences, Gmail pagination, explicit thread counts, original capture scopes, body limits, mixed ordering, annotation overlap, source revisions, real session checks, source attachment proof and current revocation, exact request recovery, private history, long Browser Companion captures and merged capture pagination. Gmail and model transports are deterministic doubles; unexpected attachment-byte reads or mail mutations fail the fixture.
 - `tests/chat-sources-provider-v1.php`: the production governed broker, physical provider transport and native usage accounting, with simulated cURL. It checks complete bounded input, no ambient context, one reservation-backed dispatch, exact ledger attribution, and no retry/fallback after unknown, rejected or empty responses.

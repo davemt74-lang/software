@@ -92,8 +92,8 @@ controlled failures and do not trigger automatic paid retries.
   The additive `chat_source_sets_v1` table stores encrypted reviewed source sets.
 
 Implementation details and operating contracts are in `chat-sources-v1.md`,
-`chat-image-generation-v1.md` and `CHAT-SOURCE-COMMANDS-DEPLOY.txt`. The focused
-workflow runs PHP 8.1/8.4 with MySQL, HTTP tests and desktop/phone browser journeys.
+`chat-image-generation-v1.md` and `CHAT-SOURCE-COMMANDS-DEPLOY.txt`. The source jobs in the existing Gmail
+gate run PHP 8.1/8.4 with MySQL, HTTP tests and desktop/phone browser journeys.
 
 Production deployment is separate from repository merge and package delivery.
 Tests use fixtures and controlled provider transports, never real email sends or

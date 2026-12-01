@@ -29,6 +29,13 @@ The original cumulative gates retain the responsibilities below. The test allowl
 
 Future Gmail regressions should extend this gate rather than introduce another permanent workflow. Keep its reviewed filename in the consolidation allowlist. This gate supplements existing cumulative coverage and does not publish production deployment packages.
 
+Reviewed Chat source commands and multi-photo image references extend this same
+gate with focused PHP 8.1/8.4 MySQL jobs and production browser journeys. They
+cover exact email/capture groups, private provider and HomeServer boundaries,
+saved attachment reviews, ordered photo inputs, uncertain-request recovery,
+Automatic/Chrome routing coexistence, and phone layouts. The source jobs retain
+their screenshots and remain blocking. No additional workflow is introduced.
+
 ## Music catalog and listening gate
 
 `music-song-metadata-v1.yml` is an intentional, path-filtered feature gate for the shared Music catalog, song metadata and listening integration. Its initial ML1 coverage runs real MySQL migration and transaction acceptance in an empty disposable database, actual HTTP audio/art uploads and repair, and the shared editor in desktop and phone-sized browser viewports. The MySQL DSN is configured explicitly so an absent-DSN `SKIP` cannot stand in for database verification.
