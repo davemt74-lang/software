@@ -147,12 +147,58 @@ function vp3_hardware_store_order_line_id_v2(string $orderId,int $index): string
     $hex=bin2hex($bytes);return substr($hex,0,8).'-'.substr($hex,8,4).'-'.substr($hex,12,4).'-'.substr($hex,16,4).'-'.substr($hex,20);
 }
 
+/** Freeze the purchased planning profile now; later catalog edits cannot change it. */
+function vp3_hardware_store_purchased_builder_draft_v2(array $row,?array $build,array $contents=[]): ?array
+{
+    if (($row['kind']??'')!=='kit') return null;
+    // A kit identifier can survive an administrator changing its composition.
+    // Automatic Builder creation is valid only for the complete reviewed parts
+    // profile, including quantities and manufacturer-included relationships.
+    static $profiles;
+    if ($profiles===null) {
+        $seed=vp3_hardware_store_seed_data_v2();$parts=[];$profiles=[];
+        foreach ($seed['components'] as $part) $parts[$part['id']]=$part['details']['hardware_catalog_ref']??'';
+        foreach ($seed['kits'] as $kit) {
+            $profile=[];
+            foreach ($kit['kit_items'] as $ref) $profile[]=[$parts[$ref['product_id']]??'',(int)$ref['quantity'],
+                $ref['included_with_product_id']===null?null:($parts[$ref['included_with_product_id']]??'')];
+            sort($profile);$profiles[$kit['kit_id']]=$profile;
+        }
+    }
+    $refs=[];$actual=[];
+    foreach ($contents as $part) $refs[$part['product_id']]=$part['hardware_catalog_ref']??'';
+    foreach ($contents as $part) {
+        $ref=$part['hardware_catalog_ref']??'';
+        if ($ref==='') return null;
+        $parent=$part['included_with_product_id']??null;
+        $actual[]=[$ref,(int)($part['quantity_per_kit']??0),$parent===null?null:($refs[$parent]??'')];
+    }
+    sort($actual);
+    if (!$actual||!isset($profiles[$row['kit_id']??''])||$actual!==$profiles[$row['kit_id']]) return null;
+    if (is_array($build['draft']??null)) return vp3_hardware_draft_v1($build['draft']);
+    foreach (vp3_hardware_catalog_v1()['kits'] as $kit) {
+        if ($kit['id']!==($row['kit_id']??'')) continue;
+        return vp3_hardware_draft_v1([
+            'name'=>$kit['title'],
+            'configuration'=>[
+                'board'=>$kit['board'],'battery'=>$kit['battery'],'speaker'=>$kit['speaker'],
+                'lcd'=>$kit['lcd'],'camera'=>$kit['camera'],'custom_name'=>'My device',
+                'custom_width_mm'=>null,'custom_depth_mm'=>null,'component_records'=>[],'custom_components'=>[],
+            ],
+            'service_mode'=>'self_install','custom_sdk_request'=>'','homeserver_required'=>false,'homeserver_notes'=>'',
+        ]);
+    }
+    return null;
+}
+
 /** Public technical facts only; procurement offers never enter buyer records. */
 function vp3_hardware_store_line_snapshot_v2(PDO $pdo,array $row,int $quantity,?array $build,?array $components=null,bool $quote=false): array
 {
     $price=$row['price_cents']===null?null:(int)$row['price_cents'];
     $contents=vp3_hardware_store_kit_contents_v2($pdo,$row,$quantity,false,$components);
     return ['product_id'=>$row['id'],'product_revision'=>(int)$row['revision'],'sku'=>$row['sku'],'title'=>$row['title'],'kind'=>$row['kind'],
+        'kit_id'=>$row['kit_id'],'purchased_builder_draft'=>vp3_hardware_store_purchased_builder_draft_v2($row,$build,$contents['items']),
+        'builder_catalog_version'=>vp3_hardware_catalog_v1()['version'],
         'hardware_revision'=>$row['hardware_revision'],'image_url'=>$row['image_url'],'quantity'=>$quantity,
         'unit_price_cents'=>$price,'line_total_cents'=>$quote||$price===null?null:$price*$quantity,
         'bom'=>json_decode($row['bom_json'],true,16,JSON_THROW_ON_ERROR),'build'=>$build,

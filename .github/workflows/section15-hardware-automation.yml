@@ -18,6 +18,21 @@ on:
       - 'tools/research/hardware-store/**'
       - 'tests/hardware-store*'
       - 'tests/fixtures/hardware-store*'
+      - '*hardware-owned*'
+      - 'includes/hardware-owned*'
+      - 'includes/hardware-tracky*'
+      - 'api/hardware-owned*'
+      - 'tests/hardware-owned*'
+      - 'tests/hardware-tracky*'
+      - 'tests/fixtures/hardware-owned*'
+      - 'tests/fixtures/hardware-tracky*'
+      - 'includes/tracky-cloud-v270.php'
+      - 'includes/tracky-federation-fleet-health-v280.php'
+      - 'includes/agent-tracky-read-v1.php'
+      - 'includes/homeserver-https-relay-v1300.php'
+      - 'includes/homeserver-reconciliation-v246.php'
+      - 'includes/tracky-agent-scene-v1g3d.php'
+      - 'tracky.php'
       - 'includes/billing-stripe.php'
       - 'config-example.php'
       - 'tests/upgrade-database-connection.php'
@@ -49,6 +64,21 @@ on:
       - 'tools/research/hardware-store/**'
       - 'tests/hardware-store*'
       - 'tests/fixtures/hardware-store*'
+      - '*hardware-owned*'
+      - 'includes/hardware-owned*'
+      - 'includes/hardware-tracky*'
+      - 'api/hardware-owned*'
+      - 'tests/hardware-owned*'
+      - 'tests/hardware-tracky*'
+      - 'tests/fixtures/hardware-owned*'
+      - 'tests/fixtures/hardware-tracky*'
+      - 'includes/tracky-cloud-v270.php'
+      - 'includes/tracky-federation-fleet-health-v280.php'
+      - 'includes/agent-tracky-read-v1.php'
+      - 'includes/homeserver-https-relay-v1300.php'
+      - 'includes/homeserver-reconciliation-v246.php'
+      - 'includes/tracky-agent-scene-v1g3d.php'
+      - 'tracky.php'
       - 'includes/billing-stripe.php'
       - 'config-example.php'
       - 'tests/upgrade-database-connection.php'
@@ -112,13 +142,16 @@ jobs:
           coverage: none
       - name: Lint and verify SQLite owner boundaries
         run: |
-          for path in includes/hardware-builds*.php includes/hardware-store*.php api/hardware-builds-v1.php api/hardware-store-v1.php hardware-store-webhook.php tests/hardware-builds-v1.php tests/hardware-store*.php tests/fixtures/hardware-builds-router-v1.php tests/fixtures/hardware-store-router-v1.php chat.php canvases.php setup.php upgrade.php; do php -l "$path"; done
+          for path in includes/hardware-builds*.php includes/hardware-store*.php includes/hardware-owned*.php includes/hardware-tracky*.php api/hardware-builds-v1.php api/hardware-store-v1.php api/hardware-owned-v1.php hardware-store-webhook.php tests/hardware-builds-v1.php tests/hardware-store*.php tests/hardware-owned*.php tests/hardware-tracky*.php tests/fixtures/hardware-builds-router-v1.php tests/fixtures/hardware-store-router-v1.php tests/fixtures/hardware-owned-router-v1.php chat.php canvases.php tracky.php setup.php upgrade.php; do php -l "$path"; done
           php tests/hardware-builds-v1.php
           php tests/hardware-store-v1.php
           php tests/hardware-store-payments-v1.php
+          php tests/hardware-owned-v1.php
+          php tests/hardware-tracky-v1.php
           php tests/upgrade-database-connection.php missing-vp3_hardware_builds_v1
           php tests/upgrade-database-connection.php missing-vp3_hardware_sdk_events_v1
           for table in settings products carts orders events payments webhooks; do php tests/upgrade-database-connection.php "missing-vp3_hardware_store_${table}_v1"; done
+          for table in orders units events; do php tests/upgrade-database-connection.php "missing-vp3_hardware_owned_${table}_v1"; done
           php tests/upgrade-database-connection.php partial-hardware-store-details
           php tests/upgrade-database-connection.php partial-hardware-store-kit-items
           php tests/upgrade-database-connection.php complete-get
@@ -133,6 +166,9 @@ jobs:
           php tests/hardware-store-v1.php
           php tests/hardware-store-payments-v1.php
           php tests/hardware-store-concurrency-v1.php
+          php tests/hardware-owned-concurrency-v1.php
+          php tests/hardware-owned-v1.php
+          php tests/hardware-tracky-v1.php
   build-browser:
     name: Hardware Builds Chat canvas browser
     runs-on: ubuntu-latest
@@ -156,8 +192,10 @@ jobs:
           node --check hardware-builds-explorer-v1.js
           node --check hardware-builds-v1.js
           node --check hardware-store-v1.js
+          node --check hardware-owned-v1.js
           node tests/hardware-builds-browser-v1.mjs
           node tests/hardware-store-browser-v1.mjs
+          node tests/hardware-owned-browser-v1.mjs
           node tests/member-navigation-contract.mjs
           node tests/member-sidebar-shell-contract.mjs
           node tests/member-header-contract.mjs
@@ -168,4 +206,5 @@ jobs:
           path: |
             artifacts/hardware-builds/
             artifacts/hardware-store/
+            artifacts/hardware-owned/
           if-no-files-found: error

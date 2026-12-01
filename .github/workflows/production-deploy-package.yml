@@ -60,6 +60,9 @@ jobs:
             "motion_runtime": "pacing-metrics-v1",
             "eyes_startup": "recovery-v1",
             "gesture_actions": "local-controls-v1",
+            "hardware_owned": "purchase-installation-records-v1",
+            "hardware_tracky": "existing-homeserver-observations-v1",
+            "hardware_owned_upgrade_note": "docs/HARDWARE-OWNED-DEPLOY.txt",
             "github_workspace": "app-connection-canvas-v1",
             "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
             "browser_page_reading": "quoted-source-suggestions-v1",
@@ -996,7 +999,11 @@ jobs:
                       api/hardware-store-v1.php includes/hardware-store-v1.php \
                       includes/hardware-store-catalog-v2.php includes/hardware-store-catalog-data-v1.php \
                       includes/hardware-store-payments-v1.php includes/hardware-store-chat-v1.php \
-                      includes/hardware-store-view-v1.php; do
+                      includes/hardware-store-view-v1.php \
+                      hardware-owned-v1.js hardware-owned-v1.css api/hardware-owned-v1.php \
+                      includes/hardware-owned-v1.php includes/hardware-owned-chat-v1.php \
+                      includes/hardware-owned-view-v1.php includes/hardware-tracky-v1.php \
+                      docs/HARDWARE-OWNED-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
           # Procurement research must not ship as a public static asset.

@@ -61,6 +61,11 @@ require_once $root.'/includes/hardware-builds-chat-v1.php';
 require_once $root.'/includes/hardware-store-v1.php';
 require_once $root.'/includes/hardware-store-payments-v1.php';
 require_once $root.'/includes/hardware-store-chat-v1.php';
+if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')){
+    require_once $root.'/includes/hardware-owned-v1.php';
+    require_once $root.'/includes/hardware-owned-chat-v1.php';
+    require_once __DIR__.'/hardware-owned-data-v1.php';
+}
 $pdo=new PDO('sqlite:'.$dbPath,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $pdo->exec('PRAGMA foreign_keys=ON');
 function db():PDO{return $GLOBALS['pdo'];}
@@ -110,12 +115,16 @@ if(!vp3_hardware_store_ready_v1($pdo)){
     }
 }
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
-if($path==='/api/hardware-store-v1.php'||$path==='/api/hardware-builds-v1.php'){
+if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')){
+    fixture_owned_initialize($pdo);
+    if($path==='/fixture/hardware-owned-control'){fixture_owned_control($pdo);return;}
+}
+if($path==='/api/hardware-store-v1.php'||$path==='/api/hardware-builds-v1.php'||(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')&&$path==='/api/hardware-owned-v1.php')){
     header('Content-Type: application/json');header('Cache-Control: no-store');
     try{
         $owner=(int)($_COOKIE['hardware_store_owner']??2);$user=fixture_store_user($owner);
         $bound=!isset($_SERVER['HTTP_X_VP3_WORKING_ATTENTION'])||$_SERVER['HTTP_X_VP3_WORKING_ATTENTION']==='fixture-store-binding-'.$owner;
-        $handler=$path==='/api/hardware-store-v1.php'?'vp3_hardware_store_http_request_v1':'vp3_hardware_http_request_v1';
+        $handler=match($path){'/api/hardware-store-v1.php'=>'vp3_hardware_store_http_request_v1','/api/hardware-owned-v1.php'=>'vp3_hardware_owned_http_request_v1',default=>'vp3_hardware_http_request_v1'};
         $result=$handler($pdo,$user,$_SERVER['REQUEST_METHOD'],(string)file_get_contents('php://input'),'fixture-store-token-'.$owner,$bound);
         echo json_encode(['ok'=>true]+$result,JSON_THROW_ON_ERROR);
     }catch(Throwable $error){$status=$error instanceof InvalidArgumentException||$error instanceof JsonException?422:($error->getCode()?:503);http_response_code($status);echo json_encode(['ok'=>false,'error'=>$error->getMessage()]);}
@@ -124,7 +133,7 @@ if($path==='/api/hardware-store-v1.php'||$path==='/api/hardware-builds-v1.php'){
 if($path==='/fixture/chat-api'){
     header('Content-Type: application/json');echo json_encode(['ok'=>true,'conversation_id'=>42,'agent_id'=>0,'conversations'=>[],'updates'=>[],'messages'=>[],'settings'=>[],'answer'=>'Hardware conversation is ready.']);return;
 }
-if($path!=='/fixture/hardware-store')return false;
+if($path!=='/fixture/hardware-store'&&!(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')&&$path==='/fixture/hardware-owned'))return false;
 $owner=isset($_GET['owner'])?(int)$_GET['owner']:(int)($_COOKIE['hardware_store_owner']??2);
 setcookie('hardware_store_owner',(string)$owner,['path'=>'/']);$_COOKIE['hardware_store_owner']=(string)$owner;
 $disabled=($_GET['disabled']??'')==='1';setcookie('hardware_store_disabled',$disabled?'1':'0',['path'=>'/']);$_COOKIE['hardware_store_disabled']=$disabled?'1':'0';
@@ -138,6 +147,7 @@ $user=fixture_store_user($owner)??['id'=>0,'role'=>'user','is_active'=>0];
 <script>window.STONEFELLOW_CHAT={userId:<?= $owner ?>,agentId:0,endpoint:'/fixture/chat-api',csrf:'fixture-store-token-<?= $owner ?>',initialView:'chat',initialConversationId:42,workingAttentionBinding:'fixture-store-binding-<?= $owner ?>'};</script>
 <?= vp3_hardware_chat_runtime_v1($user,0,'fixture-store-binding-'.$owner) ?>
 <?= vp3_hardware_store_chat_runtime_v1($user,0,'fixture-store-binding-'.$owner) ?>
+<?php if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE'))echo vp3_hardware_owned_chat_runtime_v1($user,0,'fixture-store-binding-'.$owner); ?>
 <script>window.VP3_ORB_CONFIG={ownerKey:'<?= $owner ?>',agentId:0,chatUrl:'/chat.php',chatEndpoint:'/fixture/chat-api',csrf:'fixture-store-token-<?= $owner ?>'};window.STONEFELLOW_NOTIFICATION_CENTER={open(){},refresh(){}};window.StonefellowPremiumVoiceV122={};</script>
 <script src="/chat.js"></script><script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script src="/agent-orb-particles.js"></script>
 </body></html>
