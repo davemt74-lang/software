@@ -41,7 +41,7 @@ jobs:
           development = r'^(?:(?:admin|api|includes|tests|workers)/agent-development[^/]*\.(?:php|mjs|py)|(?:tests/)?chat-agent-development[^/]*\.(?:mjs|js|css))$'
           ai_service = r'^(?:(?:includes|tests)/(?:ai-service-[^/]+|ai-usage-[^/]+|ai-direct-[^/]+|ai-legacy-[^/]+|ai-settings|subscription-quota)\.php|ai-usage(?:-export-v032)?\.php|ai-usage-v1\.css|tests/ai-usage-report-browser-v1\.mjs|tests/fixtures/ai-usage-page-v1\.php)$'
           research = r'^(?:(?:api|includes)/(?:agent-)?media-research[^/]*\.php|tests/media-research[^/]*\.(?:php|mjs)|tests/fixtures/media-research[^/]*\.(?:php|mjs)|chat-(?:media-research-v1|research-specialist-v1|specialist-rail-v1|mobile-specialists-v1)\.(?:js|css)|api/initiative-research-status-v1\.php|tests/chat-research-(?:canvas|specialist)-browser\.mjs)$'
-          coding = r'^(?:chat-coding-canvas-v1\.(?:js|css)|coding-canvas-sidebar-v1\.(?:js|css)|coding-canvas-(?:runtime|diff|source-editor|live-source|workflow-runtime|workflow-editor)-v1\.js|assets/vendor/acorn[^/]*\.(?:js|txt)|(?:api|includes|tests)/(?:chat-)?coding-canvas[^/]*\.(?:php|mjs))$'
+          coding = r'^(?:chat-coding-canvas-v1\.(?:js|css)|coding-canvas-sidebar-v1\.(?:js|css)|canvases\.php|tests/canvas-three-views-browser-v2\.mjs|tests/fixtures/canvas-catalog-views-v2\.php|coding-canvas-(?:runtime|diff|source-editor|live-source|workflow-runtime|workflow-editor|catalog)-v1\.(?:js|css)|assets/vendor/acorn[^/]*\.(?:js|txt)|(?:api|includes|tests)/(?:chat-)?coding-canvas[^/]*\.(?:php|mjs))$'
           activity_hub = r'^(?:agent-activity-hub-v1\.(?:js|css)|(?:api|includes|tests)/agent-activity-(?:hub|media)[^/]*\.(?:php|mjs)|scheduling\.(?:php|css)|tests/planning-specialist-settings-http\.mjs)$'
           coordination = r'^(?:api|includes|tests)/agent-coordination-[^/]+\.(?:php|mjs)$'
           coding_controls = r'^(?:includes/main-sidebar\.php|(?:api|includes|tests)/initiative-canvas-[^/]*\.(?:php|mjs)|tests/coding-sidebar-[^/]*\.mjs)$'
@@ -331,6 +331,17 @@ jobs:
           node tests/coding-canvas-workflow-runtime-browser.mjs
           node tests/coding-canvas-workflow-editor-browser.mjs
           node tests/coding-canvas-workflow-http-v1.mjs
+      - name: Three Canvas views with the native footer and anchored chat popup
+        env:
+          VP3_CANVAS_VIEWS_SCREENSHOT_DIR: artifacts/canvas-views
+        run: node tests/canvas-three-views-browser-v2.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: canvas-three-views-evidence
+          path: artifacts/canvas-views/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Shared Agent capability adapters and actual work results
         run: |
           php tests/agent-capability-contract-v1.php

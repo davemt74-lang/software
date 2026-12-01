@@ -211,7 +211,10 @@
     cancel.addEventListener('click',()=>dialog.close());
     dialog.addEventListener('keydown',event=>{if(event.key==='Escape')event.stopPropagation();});
     dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
-    dialog.addEventListener('close',()=>{(edit.hidden?root.querySelector('.vp3-orb-ball'):edit).focus();});
+    dialog.addEventListener('close',()=>{
+      if(edit.hidden)root.querySelector('.vp3-orb-ball').focus();
+      else {root.dataset.controlsOpen='true';edit.focus();}
+    });
     form.addEventListener('submit',async event=>{
       event.preventDefault();
       const shape=choices.value;
@@ -682,11 +685,36 @@
     }
     const popupFooter=bar||composer?.closest('.chat-composer-shell,#chatComposerShell')||composer;
     function reservePopupFooter(){
-      const style=document.documentElement.style,property='--vp3-chat-popup-footer';
-      const top=panel.hidden?undefined:popupFooter?.getBoundingClientRect().top;
-      if(top>innerHeight/2&&top<innerHeight)style.setProperty(property,`${Math.ceil(innerHeight-top+8)}px`);
-      else style.removeProperty(property);
+      const style=document.documentElement.style;
+      const properties=['--vp3-chat-popup-footer','--vp3-chat-popup-left','--vp3-chat-popup-bottom','--vp3-chat-popup-width','--vp3-chat-popup-height','--vp3-orb-popup-left','--vp3-orb-popup-top'];
+      if(panel.hidden){for(const property of properties)style.removeProperty(property);return;}
+      const viewport=window.visualViewport;
+      const left=viewport?.offsetLeft||0,top=viewport?.offsetTop||0;
+      const width=viewport?.width||innerWidth,height=viewport?.height||innerHeight;
+      const footer=popupFooter?.getBoundingClientRect();
+      const footerTop=footer&&footer.width>0?Math.min(top+height-8,Math.max(top+64,footer.top)):top+height-88;
+      const footerCenter=footer&&footer.width>0?footer.left+footer.width/2:left+width/2;
+      const popupWidth=Math.max(200,Math.min(760,footer?.width||width-24,width-24));
+      const popupLeft=Math.max(left+12,Math.min(left+width-popupWidth-12,footerCenter-popupWidth/2));
+      const headerBottom=document.querySelector('.chat-main>.chat-topbar')?.getBoundingClientRect().bottom||top;
+      const topFloor=Math.max(top+12,Math.min(headerBottom+12,top+height/3));
+      const orb=root.getBoundingClientRect(),orbHeight=Math.max(72,orb.height+24);
+      const rightRoom=left+width-popupLeft-popupWidth-12,leftRoom=popupLeft-left-12;
+      const beside=width>740&&(rightRoom>=orb.width+12||leftRoom>=orb.width+12);
+      const available=Math.max(80,footerTop-topFloor-8-(beside?0:orbHeight+12));
+      const popupHeight=Math.floor(Math.min(720,available)),popupTop=footerTop-popupHeight-8;
+      style.setProperty('--vp3-chat-popup-left',Math.round(popupLeft)+'px');
+      style.setProperty('--vp3-chat-popup-width',Math.round(popupWidth)+'px');
+      style.setProperty('--vp3-chat-popup-height',popupHeight+'px');
+      style.setProperty('--vp3-chat-popup-bottom',Math.ceil(innerHeight-footerTop+8)+'px');
+      style.setProperty('--vp3-chat-popup-footer',Math.ceil(innerHeight-footerTop+8)+'px');
+      const orbLeft=beside?(rightRoom>=orb.width+12?popupLeft+popupWidth+12:popupLeft-orb.width-12):Math.max(left+12,Math.min(left+width-orb.width-12,footerCenter-orb.width/2));
+      style.setProperty('--vp3-orb-popup-left',Math.round(orbLeft)+'px');
+      style.setProperty('--vp3-orb-popup-top',Math.round(beside?Math.max(topFloor,popupTop+24):Math.max(topFloor,popupTop-orbHeight))+'px');
     }
+    window.visualViewport?.addEventListener('resize',reservePopupFooter);
+    window.visualViewport?.addEventListener('scroll',reservePopupFooter);
+    window.addEventListener('scroll',reservePopupFooter,{passive:true,capture:true});
     const footerObserver=popupFooter&&'ResizeObserver' in window?new ResizeObserver(()=>{
       reservePopupFooter();
       positionInitiative();
@@ -854,7 +882,7 @@
       showActivityDetails:()=>{if(!frame)return false;open();frame.contentWindow?.postMessage({channel:'vp3-orb',kind:'activity-details'},origin);return true;},
       listenForResponse:()=>{const voice=window.VP3ConversationControls||(document.getElementById('chatForm')&&window.HomeServerConversationVoice);if(voice)return voice.responseWindow?.();open();if(ready)command('response-window');else pendingReplyWindow=true;return true;},cancelResponseWindow:()=>{pendingReplyWindow=false;if(frame)command('response-window-cancel');else window.VP3ConversationControls?.cancelResponseWindow?.();},participantSignal:(kind,value)=>{if(['presence','reject','invalidate','selection'].includes(kind))frame?.contentWindow?.postMessage({channel:'vp3-orb',kind:'participant-'+kind,value},origin);},setIntroductionMode:mode=>{introductionMode=mode;window.VP3VoiceGuard?.inviteIntroduction(mode);frame?.contentWindow?.postMessage({channel:'vp3-orb',kind:'introduction-window',mode},origin);},startVoiceEnrollment:id=>{if(adapter.attachChat||adapter.isMainChat?.())return false;open();if(ready)frame.contentWindow.postMessage({channel:'vp3-orb',kind:'voice-enroll',id},origin);else pendingVoiceEnrollment=id;return true;},cancelVoiceEnrollment:()=>{pendingVoiceEnrollment='';frame?.contentWindow?.postMessage({channel:'vp3-orb',kind:'voice-enroll-cancel'},origin);},stop:()=>command('stop')};
     window.dispatchEvent(new Event('vp3:agent-orb-ready'));
-    window.addEventListener('pagehide',()=>{cancelOrbClick();cancelActivity();disposed=true;stopWorkPoll();jobSnapshots.clear();refreshJobs();clearInterval(timer);clearTimeout(bubbleTimer);cancelAnimationFrame(motionFrame);footerObserver?.disconnect();document.removeEventListener('visibilitychange',manageWorkPoll);document.removeEventListener('pointerdown',touchControls);window.removeEventListener('message',message);window.removeEventListener('resize',resize);window.removeEventListener('vp3:agent-activity-view',syncOrbExpanded);document.removeEventListener('keydown',escape);adapter.stop?.();},{once:true});
+    window.addEventListener('pagehide',()=>{cancelOrbClick();cancelActivity();disposed=true;stopWorkPoll();jobSnapshots.clear();refreshJobs();clearInterval(timer);clearTimeout(bubbleTimer);cancelAnimationFrame(motionFrame);footerObserver?.disconnect();window.visualViewport?.removeEventListener('resize',reservePopupFooter);window.visualViewport?.removeEventListener('scroll',reservePopupFooter);window.removeEventListener('scroll',reservePopupFooter,true);document.removeEventListener('visibilitychange',manageWorkPoll);document.removeEventListener('pointerdown',touchControls);window.removeEventListener('message',message);window.removeEventListener('resize',resize);window.removeEventListener('vp3:agent-activity-view',syncOrbExpanded);document.removeEventListener('keydown',escape);adapter.stop?.();},{once:true});
   };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })();

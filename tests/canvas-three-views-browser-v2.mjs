@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import {execFileSync} from 'node:child_process';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const root=path.resolve(new URL('..',import.meta.url).pathname),php=process.env.PHP_BINARY||'php';
+const id='10000000-0000-4000-8000-000000000001',other='20000000-0000-4000-8000-000000000002';
+const canvas={id,title:'Workshop checklist',agent_id:0,conversation_id:42,active_revision:1,draft_revision:2,hidden:false};
+const artifact={html:'<h1>Workshop checklist</h1><label><input id="ready" type="checkbox"> Ready</label><p id="result"></p>',css:'h1{color:#187561}',js:"CanvasUI.checked('#ready',Boolean(CanvasData.get().ready));CanvasUI.on('#ready','change',async ({checked})=>{await CanvasData.save({ready:checked});CanvasUI.text('#result','Saved in app');});"};
+let state={revision:'b'.repeat(64),value:{ready:false}},requests=[],chatRequests=[],phoneRequests=[];
+const revisions=[{id:2,status:'draft',test_passed:false,can_rollback:false,artifact,source_hash:'a'.repeat(64)},{id:1,status:'active',test_passed:true,can_rollback:false,artifact,source_hash:'a'.repeat(64)}];
+const detail=(canvasId,revision)=>({canvas:canvasId===id?canvas:{...canvas,id:other,title:'Research notes',active_revision:null,draft_revision:1},revision:revisions.find(r=>r.id===(revision||1)),revisions,state,source_editor:{ready:true,can_edit:true}});
+const nativeForm=fs.readFileSync(root+'/chat-legacy-v108.php','utf8').match(/<form class="chat-composer" id="chatForm">[\s\S]*?<\/form>/)[0];
+const assets=['chat.css','agent-composer-v1.css','agent-orb.css','agent-orb-particles.css','chat-coding-canvas-v1.css'];
+const scripts=['chat.js','coding-canvas-runtime-v1.js','coding-canvas-diff-v1.js','assets/vendor/acorn-8.19.0.js','coding-canvas-source-editor-v1.js','chat-coding-canvas-v1.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb-particles.js','phone-reply-composer-v1.js'];
+function chatPage(fresh=false){return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${assets.map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')}<style>.chat-app{grid-template-columns:320px minmax(0,1fr)}.chat-sidebar a{display:block;margin:20px 0}@media(max-width:820px){.chat-sidebar{display:none}}</style></head><body><div class="chat-app"><aside class="chat-sidebar workspace-main-sidebar" id="fixtureSidebar"><strong>VP3</strong><a href="/chat.php">Agent Chat</a><a href="/canvases.php">Canvases</a><button id="newChatButton">New Chat</button><div id="chatHistory"></div></aside><main class="chat-main"><header class="chat-topbar" id="fixtureHeader"><strong>INBOX · SENT · CLAIMED</strong><span class="chat-topbar-actions">Existing member header</span></header><section class="chat-thread" id="chatThread"><div id="chatWelcome" hidden></div></section><div class="chat-composer-shell" id="chatComposerShell">${nativeForm}</div></main></div><script>window.STONEFELLOW_CHAT={userId:1,agentId:0,endpoint:'/fixture/chat-api',csrf:'fixture',initialView:'chat',initialConversationId:${fresh?0:42},workingAttentionBinding:'fixture-owner'};window.VP3_AGENT_PHONE_SHELL_V1={reply_endpoint:'/fixture/phone-reply',owner_id:1,binding:'fixture-owner',csrf:'fixture'};window.VP3_CODING_CANVAS_V1={endpoint:'/fixture/coding-api',csrf:'fixture',agentId:0};window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};window.VP3_ORB_CONFIG={ownerKey:'1',agentId:0,chatUrl:'/chat.php',csrf:'fixture',workingAttentionBinding:'fixture-owner'};</script>${scripts.map(f=>'<script src="/'+f+'" defer></script>').join('')}</body></html>`;}
+const server=http.createServer(async(req,res)=>{
+ const u=new URL(req.url,'http://fixture');
+ if(u.pathname==='/canvases.php'){
+  res.setHeader('Content-Type','text/html');try{res.end(execFileSync(php,[root+'/tests/fixtures/canvas-catalog-views-v2.php',u.searchParams.get('owner')||'1',u.searchParams.get('state')||''],{encoding:'utf8'}));}catch(error){res.statusCode=500;res.end(error.stdout||String(error));}return;
+ }
+ if(u.pathname==='/chat.php'){res.setHeader('Content-Type','text/html');res.end(chatPage(u.searchParams.has('fresh')));return;}
+ if(u.pathname==='/fixture/phone-reply'){let raw='';for await(const chunk of req)raw+=chunk;phoneRequests.push(JSON.parse(raw));res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,reply_message_id:303}));return;}
+ if(u.pathname==='/fixture/chat-api'||u.pathname==='/fixture/coding-api'){
+  let raw='';for await(const chunk of req)raw+=chunk;const body=raw?JSON.parse(raw):{};
+  res.setHeader('Content-Type','application/json');const send=data=>res.end(JSON.stringify({ok:true,...data}));
+  if(u.pathname==='/fixture/chat-api'){
+   chatRequests.push(body);
+   if(body.action==='send'){send({conversation_id:42,agent_id:0,answer:'Actual main footer reply.',reply_message_id:202,actions:[],sources:[]});return;}
+   send({conversation_id:42,agent_id:0,conversations:[],updates:[],messages:[],settings:{}});return;
+  }
+  requests.push(body);
+  if(body.action==='list'){send({canvases:[canvas,{...canvas,id:other,title:'Research notes',active_revision:null,draft_revision:1}],command_catalog:[]});return;}
+  if(body.action==='resume'){send({job:null});return;}
+  if(body.action==='open'){
+   send(detail(body.canvas_id,body.revision));return;
+  }
+  if(body.action==='save_state'){state={revision:'c'.repeat(64),value:body.value};send({state});return;}
+  if(['build','repair'].includes(body.action)){res.statusCode=422;res.end(JSON.stringify({ok:false,error:'Fixture rejection before provider admission.'}));return;}
+  if(body.action==='recover'){send({job:null});return;}
+  res.statusCode=422;res.end(JSON.stringify({ok:false,error:'Unexpected fixture action '+body.action}));return;
+ }
+ const f=path.resolve(root,'.'+u.pathname);if(f.startsWith(root+'/')&&fs.existsSync(f)&&fs.statSync(f).isFile()&&/\.(js|css)$/.test(f)){res.setHeader('Content-Type',f.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(f));return;}
+ res.statusCode=404;res.end('Fixture resource not found');
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(12000);const errors=[],checks=[];
+page.on('pageerror',e=>errors.push(e.message));const check=(value,name)=>{assert.ok(value,name);checks.push(name);console.log('PASS '+name);};
+const out=process.env.VP3_CANVAS_VIEWS_SCREENSHOT_DIR||root+'/artifacts/canvas-views';fs.mkdirSync(out,{recursive:true});
+const panel=page.locator('#chatCodingCanvasV1'),input=page.locator('#chatInput');
+async function app(){await page.evaluate(({id})=>VP3CodingCanvasV1.open(id,1),{id});await panel.frameLocator('iframe').getByRole('heading',{name:'Workshop checklist'}).waitFor();}
+async function popupPosition(){if(await page.locator('#vp3AgentChatPopup').isVisible())await page.waitForFunction(()=>{const f=document.querySelector('#chatComposerShell')||document.querySelector('.vp3-orb-bar'),p=document.querySelector('#vp3AgentChatPopup'),a=f.getBoundingClientRect(),b=p.getBoundingClientRect();return Math.abs(a.left+a.width/2-b.left-b.width/2)<2&&b.bottom<=a.top-7;});return await page.evaluate(()=>{const f=document.querySelector('#chatForm')?.closest('#chatComposerShell')||document.querySelector('.vp3-orb-bar'),p=document.querySelector('#vp3AgentChatPopup'),a=f.getBoundingClientRect(),b=p.getBoundingClientRect();return {footer:a.toJSON(),popup:b.toJSON(),center:Math.abs((a.left+a.width/2)-(b.left+b.width/2)),overflow:document.documentElement.scrollWidth>innerWidth};});}
+try{
+ await page.goto(origin+'/canvases.php');await page.locator('.vp3-orb-bar').waitFor();
+ const catalog=page.locator('[data-canvas-catalog]'),header=await page.locator('#fixtureHeader').innerHTML(),sidebar=await page.locator('#fixtureSidebar').innerHTML();
+ check(await catalog.getByRole('heading',{name:'My canvases'}).isVisible(),'The real catalog template renders the new view');
+ check(await catalog.locator('[data-catalog-card]:visible').count()===4,'All view includes available apps and the built-in hardware workspace');
+ await catalog.getByRole('button',{name:'Drafts',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===2,'Draft filtering uses real active/draft pointers');
+ await catalog.getByRole('button',{name:'Hidden',exact:true}).click();check(await catalog.getByRole('heading',{name:'Hidden app'}).isVisible(),'Hidden apps remain discoverable without inventing an archive state');
+ await catalog.getByRole('button',{name:'All',exact:true}).click();await catalog.getByRole('button',{name:'Favorite Workshop checklist',exact:true}).click();await catalog.getByRole('button',{name:'Favorites',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===1,'Favorite filtering works');
+ await catalog.getByRole('button',{name:'List',exact:true}).click();await page.reload();await page.locator('.vp3-orb-bar').waitFor();await catalog.getByRole('button',{name:'Favorites',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===1&&await catalog.locator('[data-catalog-list]').getAttribute('data-layout')==='list','Catalog preferences survive reload for the same owner and Agent');
+ await page.goto(origin+'/canvases.php?owner=2');await page.locator('.vp3-orb-bar').waitFor();await catalog.getByRole('button',{name:'Favorites',exact:true}).click();check(await catalog.locator('[data-catalog-card]:visible').count()===0,'Other owners do not inherit favorite choices');
+ await page.goto(origin+'/canvases.php');await page.locator('.vp3-orb-bar').waitFor();await catalog.getByRole('button',{name:'Grid',exact:true}).click();await catalog.getByRole('searchbox',{name:'Search canvases'}).fill('no match');check(await catalog.getByRole('heading',{name:'No matching canvases'}).isVisible(),'Catalog search has an actionable empty state');
+ await catalog.getByRole('searchbox',{name:'Search canvases'}).fill('');check(await catalog.locator('img[onerror],script').count()===0,'Catalog titles remain escaped text');
+ check(await page.locator('#fixtureHeader').innerHTML()===header&&await page.locator('#fixtureSidebar').innerHTML()===sidebar,'Catalog enhancement preserves the existing header and sidebar');
+ check(await page.locator('.vp3-orb-bar').count()===1&&await page.locator('.vp3-orb-bar textarea').count()===1,'The catalog uses the existing Orb footer without another composer');
+ await page.screenshot({path:out+'/catalog-desktop.png',fullPage:true});
+ for(const width of [390,320]){await page.setViewportSize({width,height:900});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Catalog and existing footer fit '+width+'px');await page.screenshot({path:out+'/catalog-'+width+'.png',fullPage:true});}
+ await page.setViewportSize({width:1440,height:1000});
+ await page.goto(origin+'/chat.php');await page.waitForFunction(()=>window.VP3CodingCanvasV1&&window.VP3AgentOrb&&STONEFELLOW_CHAT_CONTINUITY?.isReady());
+ const mainHeader=await page.locator('#fixtureHeader').innerHTML(),mainSidebar=await page.locator('#fixtureSidebar').evaluate(el=>el.querySelector('strong').outerHTML),footerForm=await page.locator('#chatForm').evaluate(el=>({className:el.className,children:[...el.children].filter(c=>c.id!=='chatStopButton').map(c=>[c.tagName,c.id,c.className])}));
+ await input.fill('Keep my normal chat draft.');await app();
+ check(await input.isVisible()&&await input.inputValue()==='Keep my normal chat draft.','Open apps preserve the actual chat footer and its draft');
+ check(await panel.getAttribute('data-mode')==='app'&&await panel.locator('.vp3-canvas-files').isVisible()===false,'The open app view has no editor file rail or prompt');
+ await panel.locator('iframe').evaluate(el=>el.dataset.retained='active-frame');await page.evaluate(()=>VP3AgentOrb.open());await page.locator('#vp3AgentChatPopup').waitFor({state:'visible'});
+ check(await panel.isVisible()&&await panel.locator('iframe').getAttribute('data-retained')==='active-frame','Opening the existing chat popup keeps the active app mounted');
+ let pos=await popupPosition();check(pos.center<2&&pos.popup.bottom<=pos.footer.top-7,'The chat popup is centered above the actual existing footer: '+JSON.stringify(pos));
+ check(await page.locator('#vp3AgentChatPopup #chatThread').count()===1&&await page.locator('#vp3AgentChatPopup #chatForm').count()===0,'The popup reuses the current transcript while the only composer stays in the footer');
+ await page.locator('#sendChatButton').click();await page.getByText('Actual main footer reply.',{exact:true}).waitFor();
+ check(chatRequests.some(r=>r.action==='send')&&await panel.isVisible(),'Ordinary Chat sends and receives through the real runtime while the app stays open');
+ await page.getByRole('button',{name:'Close Agent Chat',exact:true}).click();await input.fill('Chat from the running app');await page.locator('#sendChatButton').click();await page.locator('#vp3AgentChatPopup').waitFor({state:'visible'});check(await panel.isVisible(),'Sending ordinary Chat from an app opens the existing popup without closing the app');
+ await page.waitForFunction(()=>!document.querySelector('#sendChatButton').disabled);
+ await page.getByRole('button',{name:'Close Agent Chat',exact:true}).click();await input.fill('Unsent normal draft');await panel.getByRole('button',{name:'Edit app',exact:true}).click();
+ const mode=panel.getByLabel('Canvas input mode');await mode.selectOption('repair');check(await input.inputValue()==='','Selecting edit mode parks the ordinary Chat draft');
+ await input.fill('Make headings teal.');await mode.selectOption('chat');check(await input.inputValue()==='Unsent normal draft','Returning to Agent chat restores the ordinary draft');
+ await mode.selectOption('repair');check(await input.inputValue()==='Make headings teal.','Canvas instructions are kept separately in the same input');
+ await page.locator('#sendChatButton').click();await panel.getByRole('status').filter({hasText:'Fixture rejection before provider admission.'}).first().waitFor({state:'attached'});
+ check(requests.filter(r=>r.action==='repair').length===1&&requests.find(r=>r.action==='repair').canvas_id===id&&requests.find(r=>r.action==='repair').revision===1,'Edit sends once to the exact reviewed Canvas/version, not ordinary Chat');
+ check(await input.inputValue()==='Make headings teal.','Rejected requests preserve the instruction');
+ await page.evaluate(()=>VP3PhoneReplyComposer.begin({type:'phone_owner_reply',device_id:'f'.repeat(32),request_id:'30000000-0000-4000-8000-000000000003',agent_id:0,conversation_id:42,message_id:99},'Connected iPhone','Test message'));
+ await input.fill('Reply to the connected phone.');await panel.getByRole('tab',{name:'Split',exact:true}).click();
+ check(await input.getAttribute('aria-label')==='Message to Connected iPhone'&&await input.getAttribute('maxlength')==='1000','Canvas controls respect an existing phone reply target and its input limits');
+ await page.locator('#sendChatButton').click();await page.waitForFunction(()=>!VP3PhoneReplyComposer.target());
+ check(phoneRequests.length===1&&requests.filter(r=>r.action==='repair').length===1&&await input.inputValue()==='Make headings teal.','A phone reply sends through its native endpoint and restores the Canvas instruction');
+ await panel.getByLabel('Version',{exact:true}).selectOption('2');await page.waitForFunction(()=>document.querySelector('.vp3-coding-canvas-version-status').textContent.includes('Reviewing version 2'));check(await input.inputValue()==='','Changing versions does not retarget an unsent instruction');
+ await panel.getByLabel('Version',{exact:true}).selectOption('1');await page.waitForFunction(()=>document.querySelector('.vp3-coding-canvas-version-status').textContent.includes('Reviewing version 1'));check(await input.inputValue()==='Make headings teal.','Returning to a version restores its own unsent instruction');
+ await panel.getByRole('tab',{name:'Split',exact:true}).click();check(await panel.locator('.vp3-coding-canvas-source').isVisible()&&await panel.locator('.vp3-coding-canvas-preview').isVisible(),'Split view keeps both source and the existing sandboxed preview available');
+ check(await page.locator('#chatForm').evaluate(el=>JSON.stringify({className:el.className,children:[...el.children].filter(c=>c.id!=='chatStopButton').map(c=>[c.tagName,c.id,c.className])}))===JSON.stringify(footerForm),'The existing footer markup, controls and layout classes are retained');
+ check(await panel.locator('.vp3-coding-source-input').count()===1&&await panel.getByLabel('Canvas instruction').count()===0&&await page.locator('#chatForm').count()===1,'Canvas instructions use only the existing footer field; source and permission fields retain their own purposes');
+ await page.screenshot({path:out+'/editor-desktop.png',fullPage:true});
+ await panel.getByRole('button',{name:'Open app',exact:true}).click();await panel.frameLocator('iframe').getByRole('heading',{name:'Workshop checklist'}).waitFor();
+ for(const width of [1440,768,390,320]){
+  await page.setViewportSize({width,height:900});await page.evaluate(()=>VP3AgentOrb.open());await page.waitForTimeout(80);pos=await popupPosition();
+  check(!pos.overflow&&pos.popup.left>=-1&&pos.popup.right<=width+1&&pos.popup.bottom<=pos.footer.top-6&&pos.footer.bottom<=900+1,'Existing footer and anchored popup fit at '+width+'px');
+  await page.getByRole('button',{name:'Close Agent Chat',exact:true}).click();check(await panel.isVisible()&&await input.isVisible(),'App and existing footer stay usable at '+width+'px');
+  await page.screenshot({path:out+'/app-'+width+'.png',fullPage:true});
+ }
+ await panel.getByRole('button',{name:'Edit app',exact:true}).click();await panel.getByRole('tab',{name:'Split',exact:true}).click();
+ check(await page.evaluate(()=>{const a=document.querySelector('.vp3-canvas-files').getBoundingClientRect(),b=document.querySelector('.vp3-coding-canvas-editor-content').getBoundingClientRect();return document.documentElement.scrollWidth<=innerWidth&&a.bottom<=b.top;})&&await input.isVisible(),'Mobile Split editor stacks files above the preview without overlap and keeps the existing footer available');await page.screenshot({path:out+'/editor-320.png',fullPage:true});
+ check(await page.locator('#fixtureHeader').innerHTML()===mainHeader&&await page.locator('#fixtureSidebar strong').evaluate(el=>el.outerHTML)===mainSidebar,'Editor/app changes preserve the existing member header and left navigation');
+ await page.evaluate(()=>VP3AgentOrb.open());await page.evaluate(()=>{window.VP3ParticipantContinuity={selectedContext:()=>({participant_id:8})};window.dispatchEvent(new Event('vp3:participant-selection-changed'));});await page.getByRole('button',{name:'Close Agent Chat',exact:true}).click();
+ check(await panel.isVisible()===false&&await page.locator('#chatThread').getAttribute('data-view')==='chat','Closing a popup after participant/context changes cannot revive a private Canvas');
+ await page.evaluate(()=>{localStorage.clear();sessionStorage.clear();});await page.goto(origin+'/chat.php?fresh=1');
+ await page.waitForFunction(()=>window.VP3CodingCanvasV1&&STONEFELLOW_CHAT_CONTINUITY?.isReady());
+ await input.fill('Fresh ordinary Chat draft');await page.getByRole('button',{name:'Code / App Canvas',exact:true}).click();
+ await panel.getByLabel('Canvas input mode').selectOption('build');await input.fill('Create a fresh checklist.');await page.locator('#sendChatButton').click();
+ await panel.getByText('Fixture rejection before provider admission.',{exact:true}).waitFor();
+ check(chatRequests.filter(r=>r.action==='new').length===1&&requests.filter(r=>r.action==='build').length===1&&requests.find(r=>r.action==='build').conversation_id===42&&await input.inputValue()==='Create a fresh checklist.','The first build creates one native conversation and keeps its instruction on rejected admission');
+ await panel.getByLabel('Canvas input mode').selectOption('chat');check(await input.inputValue()==='Fresh ordinary Chat draft','First-conversation creation preserves the ordinary Chat draft separately');
+ check(errors.length===0,'No browser runtime errors: '+errors.join('; '));
+ console.log('CANVAS_THREE_VIEWS_V2=PASS ('+checks.length+' checks)');
+}catch(error){await page.screenshot({path:out+'/failure.png',fullPage:true}).catch(()=>{});console.log('UI geometry',await popupPosition().catch(()=>null));throw error;}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

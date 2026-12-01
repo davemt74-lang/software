@@ -59,7 +59,7 @@ try{
   await panel.getByText('Provider status: unknown',{exact:false}).waitFor();
   await panel.getByRole('link',{name:'AI usage',exact:true}).waitFor();
   assert.match(await panel.locator('.vp3-coding-canvas-progress').textContent(),/81\.0 s.*Token usage not confirmed/);
-  const prompt=panel.getByLabel('Describe an app to build or a change to make');
+  const prompt=page.locator('#chatInput');
   const save=live.getByRole('button',{name:'Save received code as draft',exact:true});
   await save.waitFor();await prompt.fill('Keep my next instruction');assert.equal(await save.isDisabled(),true,'A received import cannot replace an unsent instruction');
   await prompt.fill('');await save.click();

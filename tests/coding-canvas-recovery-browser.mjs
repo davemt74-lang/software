@@ -45,8 +45,8 @@ await page.route('https://recovery.test/api/coding',route=>{
 
 const panel=page.locator('#chatCodingCanvasV1');
 const launch=page.getByRole('button',{name:'Code / App Canvas',exact:true});
-const prompt=panel.getByLabel('Describe an app to build or a change to make');
-const status=panel.locator('.vp3-coding-canvas-progress [role="status"]');
+const prompt=page.locator('#chatInput');
+const status=panel.locator('.vp3-coding-canvas-status[role="status"]');
 async function load(){
   await page.goto('https://recovery.test/');
   await page.evaluate(()=>{
@@ -126,7 +126,7 @@ try{
   await panel.getByRole('button',{name:'Edit app',exact:true}).click();
   assert.equal(await prompt.inputValue(),'','A late saved brief cannot change an app the owner navigated away from');
   await panel.getByRole('button',{name:'Edit saved request',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('#chatCodingCanvasV1 textarea').value==='Build a saved checklist');
+  await page.waitForFunction(()=>document.querySelector('#chatInput').value==='Build a saved checklist');
   assert.equal(records('build').length,1,'Editing a saved brief cannot start generation');
 
   const beforeReload=records('build').length+records('tick').length;
