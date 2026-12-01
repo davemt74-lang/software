@@ -1161,6 +1161,13 @@ function agent_connection_email_chat_finish_v1(PDO $pdo, array $draft, array $re
             if (function_exists('agent_runtime_v125_trace')) agent_runtime_v125_trace('gmail_watch.receipt_unavailable',['error_class'=>get_class($error)]);
         } finally {$pdo->exec('RELEASE SAVEPOINT vp3_email_watch_receipt');}
     }
+    // Canonical follow-up admission requires these sent fields and the verified receipt.
+    // Keep both within this transaction, before the optional registration savepoint.
+    $pdo->prepare("UPDATE agent_connection_email_drafts_v1 SET status='sent',sent_message_id=?,watch_registered=? WHERE id=?")
+        ->execute([$receipt['message_id'], (int)$watch, $id]);
+    $row['status'] = 'sent';
+    $row['sent_message_id'] = $receipt['message_id'];
+    $row['watch_registered'] = (int)$watch;
     $deadlineRegistered = false;
     if (isset($payload['followthrough']) || isset($payload['outbound_followup'])) {
         require_once __DIR__.'/agent-email-followthrough-v1.php';
@@ -1201,11 +1208,6 @@ function agent_connection_email_chat_finish_v1(PDO $pdo, array $draft, array $re
         VALUES (?,NULL,'assistant',?,?,?)")->execute([$conversation,$message,$context,$now]);
     $messageId = (int)$pdo->lastInsertId();
     $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$conversation,$owner]);
-    $pdo->prepare("UPDATE agent_connection_email_drafts_v1 SET status='sent',sent_message_id=?,watch_registered=? WHERE id=?")
-        ->execute([$receipt['message_id'], (int)$watch, $id]);
-    $row['status'] = 'sent';
-    $row['sent_message_id'] = $receipt['message_id'];
-    $row['watch_registered'] = (int)$watch;
     $row['outcome_chat_message_id'] = $messageId;
     return $row;
 }

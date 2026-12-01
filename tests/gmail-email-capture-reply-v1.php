@@ -617,8 +617,19 @@ $gcfDeadline=['enabled'=>true,'deadline_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600
 $gcfWritten=gcf_act(['action'=>'compose_save','draft_id'=>$gcfWritten['id'],'review_token'=>$gcfWritten['review_token'],'to'=>$gcfWritten['to'],
     'subject'=>$gcfWritten['subject'],'body'=>'The exact owner-reviewed capture reply.','attachment_ids'=>[],'followthrough'=>$gcfDeadline]);
 $gcfSent=gcf_act(['action'=>'confirm','draft_id'=>$gcfWritten['id'],'review_token'=>$gcfWritten['watch_review_token'],'confirmed'=>true,'watch_replies'=>true]);
-gcr_check($gcfSent['status']==='sent'&&!empty($gcfSent['watch_registered'])&&is_array($gcfSent['followthrough_record']),
-    'the capture reply registers its response deadline through native reviewed Send and the real send receipt');
+gcr_check($gcfSent['status']==='sent','native Gmail confirms the capture reply was sent');
+gcr_check($gcfSent['watch_registered']===true,'the confirmed capture reply registers its exact native reply watch');
+gcr_check(is_array($gcfSent['followthrough_record'])&&($gcfSent['followthrough_record']['prepare_if_overdue']??null)===true
+    &&preg_match('/\A[a-f0-9]{32}\z/D',$gcfSent['followthrough_record']['followthrough_ref']??'')===1,
+    'the confirmed capture reply exposes its registered native response deadline with preparation enabled');
+$gcfStored=gcr_row($gcfSent['id']);
+$gcfReceipt=$pdo->prepare('SELECT status,provider_message_id,provider_thread_id FROM agent_connection_sends_v1 WHERE owner_user_id=? AND connection_id=? AND authorization_key=? AND operation_key=?');
+$gcfReceipt->execute([$gcfStored['owner_user_id'],$gcfStored['connection_id'],$gcfStored['authorization_key'],agent_connection_email_chat_operation_key_v1($gcfSent['id'])]);
+$gcfReceipt=$gcfReceipt->fetch(PDO::FETCH_ASSOC);
+gcr_check($gcfStored['status']==='sent'&&(int)$gcfStored['watch_registered']===1&&$gcfStored['sent_message_id']===$gcfSent['message_id']
+    &&($gcfReceipt['status']??null)==='sent'&&$gcfReceipt['provider_message_id']===$gcfSent['message_id']
+    &&$gcfReceipt['provider_thread_id']===$gcfSeed['raw']['threadId'],
+    'the stored native draft and immutable Gmail receipt agree with the public confirmed send');
 $gcfNative=$gcfSent['followthrough_record'];$gcfRef=$gcfNative['followthrough_ref'];$gcfCardMessage=$gcfBound['card']['chat_message_id']?:$gcfPrepared['gmail_capture_reply_v1']['chat_message_id'];
 $gcfRead=gcf_history_read($gcfSeed['id'],'Waiting reply');$gcfAction=gcf_reply_action($gcfRead['card']);
 gcr_check($gcfAction['draft_id']===$gcfSent['id']&&$gcfAction['status']==='sent'&&$gcfAction['followthrough']['available']===true
