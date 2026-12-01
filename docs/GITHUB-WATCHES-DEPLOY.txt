@@ -1,0 +1,23 @@
+VP3 persistent GitHub watches
+
+1. Upload the complete merged Cloud package. Preserve config.php, private/ and uploads/. Run Database Upgrade. It installs agent_github_watches_v1, agent_github_watch_worker_v1 and agent_github_webhook_deliveries_v1. Request handlers and workers never install these tables.
+
+2. Open Admin -> Connections -> GitHub. Existing Apps keep their selected read-only permissions. To receive prompt webhook wake hints, set the displayed webhook address in the GitHub App, enable webhooks and subscribe to Pull request, Pull request review, Check run, Check suite, Workflow run and Status. Set the same random webhook secret (32 to 500 characters without spaces) in GitHub and VP3. New manifest registrations configure these events and save the generated webhook secret automatically. The secret is encrypted and never returned by the public receiver or member API. Rotating it does not replace members' OAuth grants.
+
+3. Add a hosting cron that runs every minute:
+   php /absolute/path/to/vp3/github-watch-worker.php --once
+   Replace both the PHP command and installation path with the actual hosting account values. Use the PHP CLI version/configuration that supports this VP3 installation. Do not use an HTTP URL or browser timer. The worker is separate from phone-operator-schedule-worker.php; keep existing scheduled-call and push workers configured.
+
+4. First run a read-only diagnostic using the same hosting PHP binary:
+   php /absolute/path/to/vp3/github-watch-worker.php --preview
+   Preview reports due work and monitoring health, performs no GitHub read, and does not certify that cron is running. Then run --once and confirm that the GitHub workspace shows an observed worker. A missing or stopped worker is explicitly reported; an old successful PR snapshot is not current health.
+
+5. Each owner connects GitHub, selects repositories and enables metadata updates in Connections. Open the GitHub workspace and choose Watch PR. Watches are explicit, owner-specific and persistent; browsing a PR alone does not create one. Pause, resume and stop affect server monitoring. Pause page refresh only pauses the visible view. Stopped watches can be removed to free the saved-watch capacity. Removing a watch does not change GitHub or existing Chat history.
+
+6. The server checks due watches at a target two-minute interval, subject to cron scheduling, bounded batches and GitHub rate limits. Signed webhooks make authorized watches due sooner; they never supply trusted readiness or trigger provider work in the HTTP receiver. Periodic reconciliation recovers missed webhooks. Concurrent workers use expiring leases and current owner/grant/watch revisions. Pausing, disconnecting, reconnecting or changing repository policy fences late results. Rate limits apply across the owner's watches and cannot be bypassed by repeated webhooks.
+
+7. The first observation establishes a quiet baseline. Later verified milestones use the existing private owner feed. Chat notices additionally require permitted Agent reading, the active proactive GitHub specialist, and an existing permitted private Agent conversation. Admin notices use the separate Admin Agent. Notification presence is not proof that push delivery was received. The workspace always reports watch state and the last confirmed source read. This section does not schedule owner calls.
+
+8. Installed acceptance: with every VP3 tab closed, change a watched test PR, wait for the configured worker, and reopen the workspace. Confirm the exact head, milestone and last server check. Pause it and repeat: no new watch publication should occur. Stop cron briefly and verify overdue health. Confirm a GitHub test delivery receives HTTP202 and redelivery does not duplicate the wake receipt. These operational facts must be checked on the deployed host; fixture qualification does not claim a live App or cron is configured.
+
+Current-head success means discovered checks passed. It is not branch-rule certification, merge authorization, or a deployment-ready claim. Source outages remain unverified/stale. No repository write permission, model invocation, deployment or live phone call is introduced by this section.

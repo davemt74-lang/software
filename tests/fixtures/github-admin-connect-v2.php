@@ -14,7 +14,7 @@ function require_permission(string $permission):void{
 function vp3_github_post_http_v1(string $url,array $body):array{
     $key='fixture_github_exchange_count';
     if(preg_match('~/app-manifests/[A-Za-z0-9_-]+/conversions$~',$url)){
-        return ['status'=>201,'body'=>['client_id'=>'Iv1.fixture123456789','client_secret'=>str_repeat('s',40),'slug'=>'vp3-fixture','name'=>'VP3 Test App']];
+        return ['status'=>201,'body'=>['client_id'=>'Iv1.fixture123456789','client_secret'=>str_repeat('s',40),'slug'=>'vp3-fixture','name'=>'VP3 Test App','webhook_secret'=>str_repeat('w',40)]];
     }
     if($url!=='https://github.com/login/oauth/access_token'||!isset($body['code_verifier'])||strlen($body['code_verifier'])!==64)throw new RuntimeException('Unexpected OAuth exchange.');
     db()->prepare('INSERT INTO settings(setting_key,setting_value) VALUES(?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=CAST(setting_value AS INTEGER)+1')->execute([$key,'1']);
