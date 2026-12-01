@@ -62,4 +62,29 @@ $next=vp3_coding_canvas_source_save_v1($pdo,$owner,7,11,$canvasId,$saved['revisi
 check(!vp3_coding_canvas_response_view_v1($pdo,$owner,7,11,$stale['run_id'])['received_source']['can_recover'],'A newer owner draft disables the old response import');
 rejects(fn()=>vp3_coding_canvas_response_recover_v1($pdo,$owner,7,11,$stale['run_id'],agent_event_uuid_v1920()),409,'A stale response cannot replace a newer draft');
 check(vp3_coding_canvas_response_artifact_v1(['text'=>'{"title":"Partial","html":"<h1>'])===null,'Incomplete source remains inspectable without an import action');
+
+// A small edit can preserve unchanged files from the exact original revision.
+$compactBase=$next['revision']['artifact'];
+$compactRaw=json_encode(['title'=>'Compact edit','html'=>null,'css'=>null,'js'=>'CanvasUI.text("h1","Compact edit");'],JSON_THROW_ON_ERROR);
+$compactDecoded=['stop_reason'=>'end_turn','content'=>[['type'=>'text','text'=>$compactRaw]]];
+$compact=vp3_coding_canvas_provider_output_v1('anthropic',$compactDecoded,$compactBase)['artifact'];
+check($compact['html']===$compactBase['html']&&$compact['css']===$compactBase['css']&&$compact['js']==='CanvasUI.text("h1","Compact edit");','Compact repairs change one complete file while preserving the exact HTML and CSS');
+check(vp3_coding_canvas_provider_output_v1('openai',['status'=>'completed','output_text'=>$compactRaw],$compactBase)['artifact']===$compact,'OpenAI and Anthropic normalize the same compact edit contract');
+check(vp3_coding_canvas_response_artifact_v1(['text'=>$compactRaw])===null,'Null source cannot create a new app without a bound original revision');
+check(vp3_coding_canvas_response_artifact_v1(['text'=>json_encode(['title'=>'Clear CSS','html'=>null,'css'=>'','js'=>null])],$compactBase)['css']==='','An explicit empty string still clears a changed optional file');
+check(vp3_coding_canvas_response_artifact_v1(['text'=>'{"title":"Missing file","html":null,"css":null}'],$compactBase)===null,'Missing source fields are rejected instead of inferred');
+$compactJob=vp3_coding_canvas_queue_v1($pdo,$owner,7,11,agent_event_uuid_v1920(),'Change the heading only',$canvasId,$next['revision']['id']);
+$compactLease=$claim($compactJob['run_id']);$compactCalls=0;
+vp3_coding_canvas_execute_v1($pdo,$owner,$compactLease,static function($db,$u,$pin,$id,$key,$prompt,$previous,$diagnostic,$context)use($compactRaw,&$compactCalls):never{
+    $compactCalls++;
+    check($context['provider_checkpoint'](['provider'=>'anthropic','text'=>$compactRaw,'terminal'=>true,'stop_reason'=>'max_tokens','duration_ms'=>12000]),'The exact compact response is checkpointed before handling a cutoff');
+    throw new Vp3CodingCanvasFailureV1('coding_output_limit');
+});
+$compactView=vp3_coding_canvas_job_v1($pdo,$owner,7,11,$compactJob['run_id'],'job');
+check($compactView['state']==='failed'&&str_contains($compactView['reason'],'output limit'),'The footer receives an explicit output-limit failure rather than a generic model error');
+$compactDetail=vp3_coding_canvas_response_view_v1($pdo,$owner,7,11,$compactJob['run_id'])['received_source'];
+check($compactDetail['stop_reason']==='max_tokens'&&$compactDetail['can_recover'],'Complete compact source can be reviewed for explicit recovery with the real stop reason');
+$compactSaved=vp3_coding_canvas_response_recover_v1($pdo,$owner,7,11,$compactJob['run_id'],agent_event_uuid_v1920());
+check($compactSaved['revision']['artifact']===$compact&&$compactSaved['canvas']['active_revision']===$next['canvas']['active_revision'],'Manual compact recovery uses the pinned original without replacing the active app');
+check(json_encode($compactSaved['state']['value'],JSON_THROW_ON_ERROR)===json_encode($next['state']['value'],JSON_THROW_ON_ERROR)&&!$compactSaved['revision']['test_passed']&&$compactCalls===1,'Compact recovery preserves app data, requires testing and makes no additional provider request');
 echo 'CODING_CANVAS_RESPONSE=PASS ('.$checks." assertions)\n";
