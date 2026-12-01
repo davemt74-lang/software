@@ -1,0 +1,57 @@
+SAVED CHAT LOADING AND ORB PROGRESS
+
+Upload the complete Cloud candidate, retain config.php, private/ and uploads/,
+run Database Upgrade for the included conversation-image features and refresh
+the page. Paging and Orb progress themselves add no database tables.
+
+The Agent orb shows an animated ring and elapsed seconds while waiting for saved
+Chat. It does not estimate server completion. Once the saved page arrives, the
+ring reflects actual message rendering. Successful loading restores the normal
+Agent state; failure shows Chat timed out / Chat unavailable. Use the existing
+Retry control in the message area. No microphone or Agent turn starts from the
+progress indicator. Reduced-motion and changed-account/participant states apply.
+
+Initial saved history now loads 15 posts from the oldest unread message rather than
+hydrating 300 messages and their specialist cards before showing Chat. Load
+earlier messages reads another 15-post, authorized page. It preserves the current
+conversation, draft and existing media DOM. An exact saved source link can still
+open an older message without skipping the intervening page cursor. Old pending
+pages cannot appear after New Chat, an account/actor change or a Chat switch.
+
+ddd retains the last history request after the general request list rotates.
+The report includes waiting for saved messages / reading response / rendering
+and retains an actual HTTP status if one was received. It records no request or
+response bodies, message text, credentials or SQL.
+
+The owner's report shows a 30-second history timeout while other requests work.
+It does not identify the exact production SQL query or lock. The removed startup
+cost is independently verified: both controllers previously selected 300 rich
+messages, the named controller ordered by created_at while the live cursor uses
+id, and the browser scrolled the entire thread after each inserted history row.
+The new path caps each page at 15, uses the canonical ID window and scrolls
+once after rendering. Existing per-source current-access checks remain intact.
+
+Validation: 325 saved records across 22 exact pages without gaps/duplicates;
+139 authenticated HTTP requests through production bootstrap on native MariaDB;
+three full desktop/390/320 browser journeys covering paging, retained HTTP
+metadata, retry, current media DOM, drafts, stale pages and truthful Orb states;
+the existing 11 startup, seven slow-history and five diagnostics journeys.
+These qualify the implementation. Recovery on the live installation still
+requires deployment verification; a timeout alone cannot prove its server cause.
+
+FEED POSITION AND PAGE CONTROLS
+
+Opening a saved Chat starts at its oldest unread eligible post, using the
+existing owner/Agent read receipts. If none are unread, it opens the newest 15.
+An explicit source link retains its selected post as the destination. LOAD
+OLDER POSTS stays at the top; LOAD MORE appears below when another page remains.
+Each LOAD MORE click adds the next 15 posts; LOAD OLDER POSTS adds 15 earlier
+posts. Both preserve existing media elements and
+clearing a draft. Unread markers stay intact until the existing trusted viewing
+and scroll acknowledgement. Programmatic opening/paging does not mark posts read.
+
+The opening captures a message high-water mark, keeping historical pages from
+being mistaken for new live announcements. Unfinished blank assistant turns
+remain in the existing pending-message poll. Older saved parked replies offer
+Open original post when their source is outside the visible window; fetching
+all parked sources no longer blocks initial history.

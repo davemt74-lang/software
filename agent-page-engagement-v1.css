@@ -1,0 +1,4 @@
+.vp3-agent-page-engagement{position:fixed;z-index:1100;width:min(360px,calc(100vw - 24px));box-sizing:border-box;padding:16px;background:var(--panel,#fff);color:var(--text,#17202f);border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 8px 32px #0002}
+.vp3-agent-page-engagement[hidden]{display:none}
+.vp3-agent-page-engagement p{margin:8px 0 12px;overflow-wrap:anywhere;font-size:14px;line-height:1.45}
+.vp3-agent-page-engagement a,.vp3-agent-page-engagement button{display:inline-block;margin:0 12px 0 0;min-height:36px;box-sizing:border-box;padding:7px 10px;border:1px solid #cbd5e1;border-radius:7px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}

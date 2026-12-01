@@ -712,7 +712,8 @@
             <ul class="vp3-email-handoffs" aria-label="Gmail findings">${items}</ul></section>`;
         }
         const calendar=renderCalendar(snapshot.calendar?.[0],openAgenda);
-        const research=renderYoutube(current,null,snapshot.artist_research,snapshot.topic_research);
+        const research=renderYoutube(current,null,snapshot.artist_research,snapshot.topic_research)
+          +'<section class="agent-top-of-mind-context"><strong>Research Missions</strong><p>Open assignments stay here. The Agent brings a useful opportunity, decision or due reminder to Chat.</p><button type="button" data-top-of-mind-research-missions>Review open Missions</button></section>';
         for(const id of Object.keys(specialistNames)){
           let row=specialists.get(id);
           if(!row){
@@ -1062,6 +1063,12 @@
       return;
     }
     if(!current)return;
+    const missions=event.target.closest('[data-top-of-mind-research-missions]');
+    if(missions){
+      if(event.isTrusted&&window.VP3AgentActivityHub?.openSpecialist?.('research',missions,{label:'Research',fullReport:true})===true)
+        window.STONEFELLOW_NOTIFICATION_CENTER?.close?.();
+      return;
+    }
     const performance=event.target.closest('[data-top-of-mind-performance]');
     if(performance){
       const report=musicPerformanceReport(current);

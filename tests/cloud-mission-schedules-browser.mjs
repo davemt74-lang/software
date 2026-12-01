@@ -26,7 +26,19 @@ try{
  await page.goto('https://recurring.test/');await page.addStyleTag({content:await fs.readFile('chat-agent-teams-a3.css','utf8')});await page.evaluate(()=>{window.VP3_AGENT_TEAMS_A3={endpoint:'/api/agent-missions-cloud-v1.php',csrf:'fixture'};window.confirm=()=>false;});await page.clock.install();await page.addScriptTag({content:await fs.readFile('chat-agent-teams-a3.js','utf8')});
  await page.locator('[data-agent-teams-a3]>summary').click();await page.getByRole('button',{name:'View',exact:true}).click();await page.locator('[data-cloud-scheduler-state=browser_assisted]').waitFor();await page.getByLabel('Mission report folder',{exact:true}).locator('option[value="32"]').waitFor({state:'attached'});
  await check('Cloud schedule uses existing Knowledge folders and shows honest worker readiness',async()=>{assert.equal(await page.locator('[data-cloud-scheduler-state=browser_assisted]').count(),1);assert.equal(await page.getByLabel('Mission report folder',{exact:true}).locator('option').count(),2);assert.equal(await page.locator('.vp3-schedule-create img').count(),0);assert.equal(calls.some(c=>c.action==='cloud.schedule.tick'),false);});
- await page.getByLabel('Mission report folder',{exact:true}).selectOption('32');await page.getByRole('button',{name:'Create schedule',exact:true}).click();
+ await page.getByLabel('Mission report folder',{exact:true}).selectOption('32');
+ await page.getByLabel('Schedule local time',{exact:true}).fill('13:42');
+ const previousFolder=await page.getByLabel('Mission report folder',{exact:true}).elementHandle();
+ const polls=calls.filter(c=>c.action==='progress.feed').length;
+ await page.evaluate(()=>{document.activeElement.blur();window.dispatchEvent(new Event('online'));});
+ await page.waitForFunction(node=>!node.isConnected,previousFolder);
+ await page.waitForFunction(()=>document.querySelector('[data-schedule-field="folder_id"]')?.value==='32');
+ await check('progress refresh preserves this Mission’s chosen folder and time',async()=>{
+  await page.waitForFunction(()=>document.querySelector('[data-schedule-field="time"]')?.value==='13:42');
+  assert.ok(calls.filter(c=>c.action==='progress.feed').length>polls);
+  assert.equal(await page.getByLabel('Mission report folder',{exact:true}).inputValue(),'32');
+ });
+ await page.getByRole('button',{name:'Create schedule',exact:true}).click();
  await check('declining recurrence creates no jobs or writes',async()=>{assert.equal(calls.some(c=>c.action==='schedule.create'||c.action==='cloud.tick'),false);});
  await page.evaluate(()=>window.confirm=()=>true);await page.getByRole('button',{name:'Create schedule',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.vp3-teams-status')?.textContent.includes('Lost schedule response'));await page.getByRole('button',{name:'Create schedule',exact:true}).click();await page.getByRole('button',{name:'Pause schedule',exact:true}).waitFor();
  await check('lost response retry keeps the same operation and shows saved reports',async()=>{const c=calls.filter(c=>c.action==='schedule.create');assert.equal(c.length,2);assert.equal(c[0].request_id,c[1].request_id);assert.match(await page.locator('.vp3-specialist-schedules').innerText(),/Report saved in My Knowledge/);assert.match(await page.locator('.vp3-specialist-schedules a').getAttribute('href'),/folder=32/);assert.equal(calls.some(c=>c.action==='tools.start'||c.action==='start'),false);});

@@ -1258,6 +1258,21 @@ function vp3_initiative_presence_v1(PDO $pdo,array $user,int $cid,bool $requireQ
     $stmt->execute([(int)$user['id']]);
     $activity=$stmt->fetch(PDO::FETCH_ASSOC);
     if(!$activity)return 'no_heartbeat';
+    if(($activity['surface']??null)==='agent_page'){
+        $details=json_decode((string)$activity['details_json'],true);
+        $page=is_array($details)?($details['member_page']??null):null;
+        $agent=vp3_agent_memory_scope_current_v410($user);
+        $policy=vp3_initiative_policy_v1($user,$agent);
+        if(!is_array($page)||($page['owner_user_id']??null)!==(int)$user['id']
+            ||($page['agent_id']??null)!==$agent||($page['conversation_id']??null)!==$cid
+            ||($policy['conversation_id']??null)!==$cid||($policy['enabled']??null)!==true
+            ||($page['policy_revision']??null)!==($policy['revision']??null)
+            ||($activity['context_key']??null)!=='agent_page:'.$cid)return 'other_chat';
+        if(!vp3_initiative_heartbeat_current_v1($activity))return 'stale';
+        if(($details['visible']??null)!==true||($details['focused']??null)!==true)return 'not_focused';
+        if(!in_array($activity['activity_state']??null,['working','paused','idle'],true))return 'not_focused';
+        return ($details['page_busy']??null)===false?'quiet':'busy';
+    }
     if(($activity['surface']??null)!=='chat'||($activity['context_key']??null)!=='chat:'.$cid)return 'other_chat';
     if(!vp3_initiative_heartbeat_current_v1($activity))return 'stale';
     if(!in_array($activity['activity_state']??null,['working','paused','idle'],true))return 'not_focused';

@@ -42,6 +42,8 @@ try{
  mission.tasks[0].active_lease_expires_at=leaseExpiresAt;
  await page.addStyleTag({content:await fs.readFile(new URL('../chat-agent-teams-a3.css',import.meta.url),'utf8')});
  await page.addScriptTag({content:script});
+ assert.equal(calls.filter(c=>c.action==='progress.feed').length,0,'Opening Chat does not load the global Mission backlog');
+ await page.locator('[data-agent-teams-a3] > summary').click();
  await page.waitForFunction(()=>document.querySelector('.vp3-mission-live-card')?.dataset.progressState==='running');
  assert.deepEqual(await page.evaluate(()=>window.missionJobs),[{id:'mission:'+mid+':'+tid,expiresAt:leaseExpiresAt}]);
  const specialist=await page.evaluate(key=>{const {onView,...assignment}=window.missionSpecialists.get(key);return {...assignment,canView:typeof onView==='function'};},'mission:'+tid);
@@ -67,7 +69,7 @@ try{
  await page.evaluate(()=>{window.participant=null;});
  assert.match(await page.locator('.vp3-mission-live-summary').textContent(),/Working.*Last activity/s);
  assert.equal(await page.locator('.vp3-mission-live-summary img').count(),0);
- assert.equal(await page.locator('[data-agent-teams-a3]').getAttribute('open'),null,'Updates work with missions collapsed');
+ assert.notEqual(await page.locator('[data-agent-teams-a3]').getAttribute('open'),null,'Mission inventory is visible only in its explicitly opened workspace');
  const drawer=await fs.readFile(new URL(native?'../ui/agent-brain-drawer.js':'../chat-notifications-drawer-v240.js',import.meta.url),'utf8');await page.addScriptTag({content:drawer});
  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
  if(!native){

@@ -208,6 +208,7 @@ if(cloud){
  await test('Conversation history timeout releases restoration and rejects late history',async()=>{
   const b=browser(),timer=clock(b),waiting=deferred();let signal,commits=0;b.document.dispatchEvent=()=>true;
   Object.assign(b.context,{chatRevision:0,restoringConversation:0,conversationHistoryRead:null,conversationId:1,contextReady:false,lastLoadedMessageId:0,historyAuthority:0,historyParticipant:0,
+   historyPaging:null,historyPager:null,historyNewerPager:null,historyFocusUnread:false,pendingAssistantMessages:new Map(),
    leaveChat(){b.context.chatRevision++;},api:(_payload,ownedSignal)=>{signal=ownedSignal;return waiting.promise;},
    rememberConversation(){commits++;},restoreDraft(){},recoveryStatus(){},showChatTurnNotice(){},thread:b.element('chatThread'),welcome:null,closeNav(){},setChatCanvasView(){}});
   const ui=source('chat.js');
@@ -226,7 +227,7 @@ if(cloud){
   b.window.STONEFELLOW_CHAT={userId:1,agentId:0,endpoint:'/api/chat.php',csrf:'fixture',workingAttentionBinding:'fixture-session'};
   vm.runInNewContext(ui.slice(bindingFrom,bindingTo)+ui.slice(stateFrom,stateTo)
    +['readChat','initiativeIdentityMatchesV1','validInitiativeReplyV1','recoveryDrafts','privateParkedReplies',
-     'restoreInitiativeReplyV1','renderParkedInitiativeRepliesV1','loadConversation'].map(chatFunction).join('')
+     'restoreInitiativeReplyV1','renderParkedInitiativeRepliesV1','historyPage','renderHistoryPager','renderNewerHistoryPager','loadConversation'].map(chatFunction).join('')
    +'\nwindow.loadHistoryForTest=loadConversation;',b.context);
   const turn=b.window.loadHistoryForTest(7).catch(error=>error);await timer.advance(10000);
   assert.equal(signal.aborted,false,'A slow read must survive the former ten-second cutoff');

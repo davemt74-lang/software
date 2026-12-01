@@ -1,0 +1,38 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/includes/agent-chat-history-page-v1.php';
+function check(bool $value): void {if(!$value)throw new RuntimeException('History page assertion failed');}
+$pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$pdo->exec('CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,role TEXT,message TEXT,context_json TEXT,created_at TEXT)');
+$q=$pdo->prepare('INSERT INTO chat_messages VALUES(?,?,?,?,?,?)');
+for($i=1;$i<=325;$i++)$q->execute([$i,35,'assistant','Saved '.$i,'{}',sprintf('2026-11-%02d 12:00:00',30-($i%29))]);
+$q->execute([900,99,'assistant','Foreign conversation','{}','2099-01-01']);
+$seen=[];$input=[];$pages=0;
+do{
+ $view=vp3_chat_history_window_v1($pdo,35,$input);$rows=$view['rows'];$page=$view['page'];$pages++;
+ check(count($rows)<=15);check($page['limit']===15);
+ $ids=array_column($rows,'id');$sorted=$ids;sort($sorted);check($ids===$sorted);
+ foreach($rows as $row){check(!isset($seen[$row['id']]));check($row['id']!==900);$seen[$row['id']]=true;}
+ $input=['before_message_id'=>$page['before_message_id']];
+}while($page['has_more']);
+check(count($seen)===325&&$pages===22);
+$first=vp3_chat_history_window_v1($pdo,35,[]);check(array_column($first['rows'],'id')===range(311,325));
+foreach([-1,1.5,true,[],9007199254740992,'35 OR 1=1'] as $invalid){
+ try{vp3_chat_history_window_v1($pdo,35,['before_message_id'=>$invalid]);throw new LogicException('Accepted invalid cursor');}
+ catch(RuntimeException $e){check($e->getCode()===422);}
+}
+check(vp3_chat_history_window_v1($pdo,99,[])['rows'][0]['id']===900);
+check(vp3_chat_history_window_v1($pdo,100,[])['rows']===[]);
+$pdo->exec('CREATE TABLE agent_chat_read_rollout_v1(singleton_id INTEGER PRIMARY KEY)');
+$pdo->exec('INSERT INTO agent_chat_read_rollout_v1 VALUES(1)');
+$pdo->exec('CREATE TABLE agent_chat_read_receipts_v1(owner_user_id INTEGER,agent_id INTEGER,conversation_id INTEGER,message_id INTEGER,read_at TEXT)');
+$r=$pdo->prepare("INSERT INTO agent_chat_read_receipts_v1 VALUES(1,0,35,?,'2026-11-30')");for($i=1;$i<200;$i++)$r->execute([$i]);
+$landing=vp3_chat_history_window_v1($pdo,35,[],1,0);check($landing['page']['oldest_unread_message_id']===200);
+check(array_column($landing['rows'],'id')===range(200,214));check($landing['page']['has_more']&&$landing['page']['has_newer']);
+$next=vp3_chat_history_window_v1($pdo,35,['after_message_id'=>214,'through_message_id'=>325],1,0);check(array_column($next['rows'],'id')===range(215,229));
+$older=vp3_chat_history_window_v1($pdo,35,['before_message_id'=>200],1,0);check(array_column($older['rows'],'id')===range(185,199));
+$explicit=vp3_chat_history_window_v1($pdo,35,['source_message_id'=>10],1,0);check($explicit['page']['oldest_unread_message_id']===0);
+$q->execute([901,35,'assistant','','{}','2026-11-30']);
+$pending=vp3_chat_history_window_v1($pdo,35,[],1,0);check($pending['page']['pending_message_ids']===[901]);
+check($pdo->query('SELECT COUNT(*) FROM agent_chat_read_receipts_v1')->fetchColumn()===199);
+echo "CHAT_HISTORY_PAGE_V1=PASS (325 saved messages across 22 bounded pages; canonical order, no gaps or duplicates, cursor validation and exact conversation filter)\n";

@@ -143,6 +143,8 @@
 
   function updateUnread() {
     const count = Number(state?.notifications?.unread || 0) + missionUnread;
+    const tabCount=drawer?.querySelector('[data-notification-tab-count]');
+    if(tabCount){tabCount.hidden=count<1;tabCount.textContent=count>99?'99+':String(count);}
     if (!button) return;
     let badge = button.querySelector(':scope > span');
     if (count > 0) {
@@ -1174,9 +1176,8 @@
     updateBody(activeTab === 'brain' ? brainView() : activeTab === 'history' ? historyView() : activeTab === 'eyes' ? eyesHistoryView() : notificationView());
     if (activityReadError) body.insertAdjacentHTML('afterbegin', `<div class="chat-activity-inline-error" role="status">${esc(activityReadError)} <button type="button" data-notification-retry>Retry</button></div>`);
     if(activeTab==='brain'){window.VP3ChatDiagnostics?.renderBrain(body);window.VP3ProjectKnowledgeR6?.renderBrain(body);window.VP3ProjectKnowledgeR7?.renderBrain(body);window.VP3KnowledgeActionsR8?.renderBrain(body);}
-    if (activeTab === 'brain' && typeof window.VP3_AGENT_TEAMS_A3_BRAIN === 'function') {
-      window.VP3_AGENT_TEAMS_A3_BRAIN(body);
-    }
+    // Research owns Mission inventory. Opening Top of Mind does not mount the
+    // global worker backlog or start the Mission/schedule pollers.
     if (activeTab === 'notifications' && typeof window.VP3_AGENT_MISSION_NOTIFICATIONS === 'function') {
       const missions=body.querySelector('[data-mission-notices]');if(missions)window.VP3_AGENT_MISSION_NOTIFICATIONS(missions);
     }
@@ -1673,7 +1674,14 @@
     return;
   }
 
-  window.addEventListener('vp3:mission-notifications',event=>{missionUnread=Math.max(0,Number(event.detail?.unread)||0);updateUnread();if(drawer?.classList.contains('open'))render();});
+  window.addEventListener('vp3:mission-notifications',event=>{
+    missionUnread=Math.max(0,Number(event.detail?.unread)||0);updateUnread();
+    // Preserve the open details node: replacing it emits another toggle and
+    // can restart the Mission fetch while the user is clicking its controls.
+    if(drawer?.classList.contains('open')&&activeTab==='notifications'){
+      const host=drawer.querySelector('[data-mission-notices]');if(host)window.VP3_AGENT_MISSION_NOTIFICATIONS?.(host);
+    }
+  });
   if (!ownNotificationButton()) return;
   window.VP3_ACTIVITY_CENTER_INITIALIZED=true;
   ensureDrawer();
