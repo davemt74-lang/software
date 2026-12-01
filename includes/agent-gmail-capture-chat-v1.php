@@ -67,6 +67,8 @@ function vp3_agent_gmail_capture_send_v1(PDO $pdo,array $user,?array $activeAgen
     ?callable $currentAuthority=null,bool $allowConnectedSites=false,?callable $dispatch=null,?callable $http=null): array
 {
     require_once __DIR__.'/gmail-email-capture-v1.php';
+    foreach(['image_reference_asset_id','image_reference_asset_ids','image_reference_revisions','canvas_image_target','chat_sources_v1'] as $field)
+        if(array_key_exists($field,$input))throw new DomainException('Use one reviewed source attachment for this request.',422);
     $request=vp3_agent_gmail_capture_request_v1($input);
     if($request===null)throw new LogicException('An email capture request is required.');
     $cid=$input['conversation_id']??null;$agent=vp3_agent_chat_agent_id_v380($activeAgent);

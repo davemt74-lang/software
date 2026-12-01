@@ -96,3 +96,6 @@
   [data-media-command] .vp3-media-command-intro { font-size: .8rem; }
   [data-media-command] .vp3-media-command-plan { grid-template-columns: 4.5rem minmax(0, 1fr); gap: .65rem; padding: .7rem; }
 }
+#vp3MediaCommands[data-media-command="images"] [data-media-picker-multiple] .vp3-media-picker-grid{max-height:none;overflow:visible}
+#vp3MediaCommands[data-media-command="images"] [data-media-picker-multiple] .vp3-media-picker-footer{position:sticky;top:-1px;z-index:2;margin:0 0 .85rem;padding:.65rem 0;border-top:0;border-bottom:1px solid #dce3ee;background:#f8faff}
+#vp3MediaCommands[data-media-command="images"] [data-media-picker-multiple] .vp3-media-picker-limit{flex-basis:100%;margin:0}

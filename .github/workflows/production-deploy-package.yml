@@ -66,6 +66,9 @@ jobs:
             "browser_extension_version": "22.25.0",
             "annotation_specialist": "package-managed-v1",
             "annotation_workspace": "saved-source-review-v1",
+            "chat_source_commands": "reviewed-email-capture-groups-v1",
+            "chat_image_references": "ordered-private-photo-sets-v1",
+            "chat_source_commands_upgrade_note": "docs/CHAT-SOURCE-COMMANDS-DEPLOY.txt",
             "browser_page_auto_reading": "vp3.browser-page-auto-reading.v1",
             "project_knowledge_section": "R11",
             "minimum_mission_schema": 79,
@@ -485,6 +488,13 @@ jobs:
           test -f _deploy/media-library-picker-v1.css
           test -f _deploy/chat-media-commands-v1.js
           test -f _deploy/chat-media-commands-v1.css
+          test -f _deploy/chat-source-commands-v1.js
+          test -f _deploy/chat-source-commands-v1.css
+          test -f _deploy/api/chat-sources-v1.php
+          test -f _deploy/includes/chat-sources-v1.php
+          test -f _deploy/includes/chat-sources-schema-v1.php
+          test -f _deploy/includes/chat-sources-chat-v1.php
+          test -f _deploy/docs/CHAT-SOURCE-COMMANDS-DEPLOY.txt
           test -f _deploy/includes/initiative-marketing-plans-v1.php
           test -f _deploy/includes/initiative-marketing-brief-campaign-v1.php
           test -f _deploy/api/chat-canvas-media-v1.php

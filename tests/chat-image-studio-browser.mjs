@@ -23,7 +23,11 @@ const asset = number => ({id:number,title:['','Vacation Brain','Coastal study','
   url:'/media-library-file-v86.php?id='+number});
 const generation = () => ({id,job_id:63,conversation_id:14,chat_label:'Chat 14',title:'Vacation Brain',prompt,
   count:2,completed_count:2,status:'completed',created_at:'2026-11-17 10:00:00',asset:asset(1),assets:[asset(1),asset(2)],
-  reference_asset_id:3,reference_asset:asset(3),request_revision:'d'.repeat(64)});
+  reference_asset_id:3,reference_asset:asset(3),request_revision:'d'.repeat(64),
+  ...(['references','missing-reference'].includes(mode)?{reference_asset_id:0,reference_asset:null,
+    reference_asset_ids:[3,1,2],reference_revisions:['3'.repeat(64),'1'.repeat(64),'2'.repeat(64)],
+    reference_assets:[asset(3),asset(1),mode==='missing-reference'?{id:2,available:false}:asset(2)]}:{}),
+});
 const ideas = [{title:'Amber coast',prompt:'Create a vintage cover with an amber sun above a quiet coastline and subtle print texture.',
   rationale:'The warm album-cover palette connects with the music report’s coastal mood.',source_refs:sourceRows.map(row => row.ref),sources:sourceRows}];
 function state(cid) {
@@ -141,6 +145,20 @@ try {
     await panel.waitFor({state:'detached'});
     assert.deepEqual(await page.evaluate(() => window.staged.at(-1)),{prompt,count:2,referenceAssetId:3,conversationId:11});
     assert.equal(brainRequests(),0);
+  });
+  await check('saved multi-photo prompts show every reference and reuse the exact order and reviewed revisions',async()=>{
+    mode='references';await page.locator('#chatInput').fill('');await open();await panel.getByRole('tab',{name:'Prompt History'}).click();
+    assert.equal(await panel.locator('.vp3-image-studio-reference a').count(),3);
+    assert.deepEqual(await panel.locator('.vp3-image-studio-reference a').evaluateAll(links=>links.map(link=>new URL(link.href).searchParams.get('id'))),['3','1','2']);
+    await panel.getByRole('button',{name:'Use prompt',exact:true}).click();await panel.waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(()=>window.staged.at(-1)),{prompt,count:2,referenceAssetId:0,referenceAssetIds:[3,1,2],referenceRevisions:['3'.repeat(64),'1'.repeat(64),'2'.repeat(64)],conversationId:11});
+    assert.equal(brainRequests(),0);mode='';
+  });
+  await check('a missing original prevents reusing a saved multi-photo prompt as a partial request',async()=>{
+    mode='missing-reference';await page.locator('#chatInput').fill('');await open();await panel.getByRole('tab',{name:'Prompt History'}).click();
+    assert.equal(await panel.getByRole('button',{name:'Use prompt',exact:true}).isDisabled(),true);
+    assert.match(await panel.locator('.vp3-image-studio-reference').last().innerText(),/Reference 3: Unavailable/);
+    await panel.getByRole('button',{name:'Close',exact:true}).click();mode='';
   });
   await page.locator('#chatInput').fill('');await open();await panel.getByRole('tab',{name:'Brainstorming'}).click();
   await check('viewing Brainstorming only reads saved sources and the explicit button performs one text request',async () => {

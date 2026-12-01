@@ -32,6 +32,25 @@ try{
  await page.addStyleTag({content:css});await page.addScriptTag({content:script});
  await page.locator('#vp3ChatTaskMode').selectOption('chrome');
  await page.locator('select[aria-label="Approved Chrome research runtime"]').selectOption('runtime');
+ if(!native){
+  const before=calls.length;
+  for(const command of ['/capture warranty','/emails vendor quotes','/images garden','/marketing','/product outdoor chair']){
+   await page.locator('#chatInput').fill(command);await page.locator('#chatForm button').click();
+  }
+  assert.equal(calls.length,before,'known local commands must reach Chat without any Chrome request');
+  for(const kind of ['sources','images','capture']){
+   await page.evaluate(kind=>{
+    if(kind==='sources')window.VP3ChatSources={hasSelection:()=>true};
+    if(kind==='images')window.VP3ImageComposer={hasSelection:()=>true};
+    if(kind==='capture')window.STONEFELLOW_CHAT_CONTINUITY.hasGmailCaptureDraft=()=>true;
+   },kind);
+   await page.locator('#chatInput').fill('Analyze my reviewed private '+kind);await page.locator('#chatForm button').click();
+   assert.equal(calls.length,before,kind+' cannot be interpreted as external research');
+   await page.evaluate(()=>{delete window.VP3ChatSources;delete window.VP3ImageComposer;delete window.STONEFELLOW_CHAT_CONTINUITY.hasGmailCaptureDraft;});
+  }
+  assert.equal(await page.evaluate(()=>window.ordinary||0),8,'every explicit private or local request reaches the normal sender');
+ }
+ const ordinaryBeforeResearch=await page.evaluate(()=>window.ordinary||0);
  await page.locator('#chatInput').fill('Compare available services and missing evidence');await page.locator('#chatForm button').click();
  await page.getByRole('button',{name:'Approve search and propose sources'}).waitFor();
  assert.equal(calls.filter(x=>x.action==='prepare').length,0,'no search before canvas consent');
@@ -44,7 +63,7 @@ try{
  await page.getByText('Search candidates are suggestions, not evidence.',{exact:false}).waitFor();assert.equal(await page.locator('img[src=x]').count(),0);
  await page.locator('#chatInput').fill(r.question);await page.locator('#chatForm button').click();
  await page.getByRole('button',{name:'Approve plan and start Chrome research'}).waitFor();
- assert.equal(calls.filter(x=>x.action==='start').length,0);assert.equal(await page.evaluate(()=>window.ordinary||0),0);
+ assert.equal(calls.filter(x=>x.action==='start').length,0);assert.equal(await page.evaluate(()=>window.ordinary||0),ordinaryBeforeResearch);
  await page.evaluate(()=>window.researchConfirm=false);await page.getByRole('button',{name:'Approve plan and start Chrome research'}).click();assert.equal(calls.filter(x=>x.action==='start').length,0);
  await page.evaluate(()=>window.researchConfirm=true);await page.getByRole('button',{name:'Approve plan and start Chrome research'}).click();await page.getByText('Waiting for the connected Chrome extension.',{exact:false}).waitFor();
  r={...r,status:'complete',mission:{progress:{pages:2,corroborated:1,conflicted:1},memo_preview:'Supported brief <img src=x>',claims:[{state:'conflicted',statement:'Sources disagree <script>',evidence:[{domain:'one.example',excerpt:'Primary evidence'}]}],pages:[{domain:'one.example',fingerprint:'a'.repeat(64),source_version_id:'version'}],gaps:['A missing date']}};
@@ -72,5 +91,5 @@ try{
   assert.equal(await page.evaluate(()=>window.findings.length),1,'A stale call target cannot receive a result');
  }
  blocked=true;await page.getByRole('button',{name:'Refresh research'}).click();await page.waitForFunction(()=>!document.querySelector('.vp3-chat-research pre'));
- assert.deepEqual(errors,[]);console.log('PASS: '+(native?'HomeServer':'Cloud')+' R2 canvas consent reviews exact external query, separates unverified candidates from evidence, prepares gap follow-ups without execution, intercepts ordinary Chat, requires exact approval, restores cited/conflicting findings, renders safe text/mobile and clears revoked results.');
+ assert.deepEqual(errors,[]);console.log('PASS: '+(native?'HomeServer':'Cloud')+' R2 canvas consent reviews exact external query, separates unverified candidates from evidence, prepares gap follow-ups without execution, intercepts ordinary Chat, '+(native?'':'preserves local commands and explicit private source/image/capture turns, ')+'requires exact approval, restores cited/conflicting findings, renders safe text/mobile and clears revoked results.');
 }finally{await browser.close();}

@@ -34,6 +34,20 @@ Source ownership, private path, type, dimensions, size and actual pixels are val
 
 Failed sends, ordinary answers and unverified queue replies retain the attachment. A verified image-queue receipt for the current Chat and Agent consumes it. Per-Chat restoration reauthorizes the source; participant changes clear it. Late uploads cannot attach to another Chat. Streaming and automatic-voice replay bind the exact source revision, prompt, Chat and Agent.
 
+### Several reference photos with `/images`
+
+`/images` (optionally followed by a search phrase) opens the existing private Media Library picker. Select up to four photos, then choose **Use N photos as references**. Selections persist across filters and pages; the visible count and selection chips allow removal even when a photo is outside the current search. Single-photo **Edit in Chat** and **Use in Marketing** remain available when one photo is selected.
+
+The Chat composer shows numbered reference thumbnails, previews, removal and **Add photos**. Describe the new image using the labels, for example: “Create a new image using Reference 1 for the subject, Reference 2 for the setting, and Reference 3 for the colors.” Adding, reviewing or restoring photos makes no model call. Removing or changing a set while a draft exists visibly asks the owner to review the changed reference numbers. Normal Chat submission starts generation. Email/capture analysis sources and image-reference requests use separate reviewed submissions.
+
+The local commands and explicitly attached private sources go through the normal Chat sender in Automatic, Specialist plan and Chrome research modes. They cannot be diverted into a mission or external research request, and the Chrome consent panel stays closed for those submissions. Ordinary requests retain their selected work mode. The existing **+** tools and new **/** launcher coexist on mobile; composer spacing follows the actual footer overlap so an in-flow footer does not reserve its height twice.
+
+Reference photos accept JPEG, PNG and WebP up to **4 MiB each, 8 MiB combined**, and 4096 pixels per side. The larger allowance for a verified generated PNG remains available through the existing one-photo editing action. Reference count is independent of output count: three photos produce one new image by default, while the owner can explicitly request up to four outputs.
+
+The request carries `image_reference_asset_ids` and a parallel `image_reference_revisions` array in reviewed order. It cannot also contain the legacy scalar base or an app image target. The server resolves and validates the entire set and binds every hash/revision, the prompt, Chat and Agent to retry recovery. `chat_references` uses the canonical image queue and provider attempt; all original photos are checked again before dispatch and before atomic output publication. The provider receives every original in the same order, with neutral reference roles determined by the owner's prompt. No first-photo subject is assumed, and originals are unchanged.
+
+The saved Chat generation and Image Specialist prompt history retain the full ordered source set, source previews and prompt. Missing or changed originals are marked unavailable in their original positions. Reusing the prompt revalidates the complete source set; a failed draft restore blocks submission until the owner reviews or removes those references. A timed-out or uncertain provider outcome never automatically starts a second paid generation. No new schema migration is needed; plural source bindings live in the existing generation configuration and private output metadata.
+
 ## Image specialist
 
 The existing Image Generator panel contains:
@@ -73,6 +87,7 @@ Focused suites:
 - tests/agent-image-generation-v1.php
 - tests/agent-image-transport-v1.php
 - tests/chat-image-composer-v1.php
+- tests/chat-image-references-v1.php
 - tests/chat-canvas-media-api.mjs
 - tests/chat-canvas-media-browser.mjs
 - tests/chat-image-composer-browser.mjs

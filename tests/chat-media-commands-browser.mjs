@@ -259,6 +259,8 @@ try {
     await page.waitForFunction(() => typeof fixtureState.releaseAttach === 'function');
     await page.locator('[data-media-picker-search]').fill('Beta'); await card(page,102).waitFor();
     await page.evaluate(() => { fixtureState.holdAttach = false; });
+    assert.match(await page.locator('[data-media-picker-selection]').innerText(),/1 of 4 selected/);
+    await page.getByRole('button',{name:'Remove Alpha <img src=x onerror=alert(1)> photo from selected photos',exact:true}).click();
     await card(page,102).click(); await action(page,'edit').click(); await modal(page).waitFor({state:'detached'});
     await page.evaluate(async () => { fixtureState.releaseAttach(); await Promise.resolve(); });
     assert.deepEqual((await state(page)).attached,[102]); assert.equal((await state(page)).base,102);

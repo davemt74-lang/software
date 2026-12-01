@@ -429,7 +429,7 @@ function vp3_capability_chat_v1(PDO $pdo,array $user,array $principal,string $qu
             if($marketingCanvas&&$candidate['operation']==='image_generate'){
                 throw new InvalidArgumentException('Existing product photos require marketing Canvas review.');
             }
-            if($candidate['operation']==='image_generate'&&!empty($context['image_reference_asset_id'])
+            if($candidate['operation']==='image_generate'&&(!empty($context['image_reference_asset_id'])||!empty($context['image_reference_asset_ids']))
                 &&!vp3_chat_image_reference_generation_requested_v1($query)){
                 throw new InvalidArgumentException('A base image requires an explicit current generation or editing instruction.');
             }

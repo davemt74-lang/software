@@ -8,7 +8,7 @@
   const csrf=String(cfg.csrf||''),limit=4*1024*1024;
   const runtime=()=>window.STONEFELLOW_CHAT_CONTINUITY_V87;
   const currentId=()=>Number(runtime()?.conversationId?.()||0);
-  let selection=null,operation=null,offeredImage=null,revision=0,restoreKey='';
+  let selection=null,operation=null,offeredImage=null,revision=0,restoreKey='',restoreFailure='';
   const make=(tag,text,cls)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
   const section=make('section',null,'vp3-image-upload-tool');
   const upload=make('button','Upload base image','vp3-image-upload-button');upload.type='button';
@@ -27,11 +27,14 @@
     spaceFrame=requestAnimationFrame(()=>{
       spaceFrame=0;
       const thread=document.getElementById('chatThread');if(!thread)return;
-      // The footer floats over Chat. Reserve its measured height so a base,
-      // replacement choice and growing draft cannot cover the final image.
+      // Some layouts float the footer; the tools layout keeps it in the grid.
+      // Reserve only an actual overlap, so a tall in-flow composer cannot
+      // create a second footer-sized gap and hide the last image above Chat.
       const active=!chip.hidden||!choice.hidden||Boolean(referenceStatus.textContent);
-      if(active&&shell.isConnected&&shell.getClientRects().length){
-        thread.style.setProperty('--vp3-image-composer-space',Math.ceil(shell.getBoundingClientRect().height+16)+'px');
+      const overlap=active&&shell.isConnected&&shell.getClientRects().length
+        ?Math.max(0,thread.getBoundingClientRect().bottom-shell.getBoundingClientRect().top):0;
+      if(overlap>0){
+        thread.style.setProperty('--vp3-image-composer-space',Math.ceil(overlap+16)+'px');
         thread.setAttribute('data-vp3-image-composer-space','');
       }else{
         thread.style.removeProperty('--vp3-image-composer-space');
@@ -50,15 +53,19 @@
   }
   function available(){
     const chat=runtime();
-    return identity()&&chat?.isReady?.()&&!chat.isRestoring?.()&&!chat.isBusy?.()
+    return identity()&&!input.disabled&&chat?.isReady?.()&&!chat.isRestoring?.()&&!chat.isBusy?.()
       &&!chat.hasInitiativeReply?.()&&!window.VP3ParticipantContinuity?.selectedContext?.();
   }
+  function sourceSelection(){return window.VP3ChatSources?.hasSelection?.()===true||runtime()?.hasGmailCaptureDraft?.()===true;}
+  function selectedPhotos(){return selection?.references?.map(item=>item.asset)||[];}
   function storageKey(cid){return 'vp3:image-base:'+owner+':'+agent+':'+cid;}
   function forget(cid){try{sessionStorage.removeItem(storageKey(cid));}catch{}}
   function remember(){
     if(!selection)return;
     if(selection.canvasTarget){forget(selection.conversationId);return;}
-    try{sessionStorage.setItem(storageKey(selection.conversationId),JSON.stringify({assetId:selection.asset.id,binding}));}catch{}
+    try{sessionStorage.setItem(storageKey(selection.conversationId),JSON.stringify(selection.references
+      ?{assetIds:selection.references.map(item=>item.asset.id),referenceRevisions:selection.references.map(item=>item.revision),binding}
+      :{assetId:selection.asset.id,binding}));}catch{}
   }
   function message(text){toolStatus.textContent=text||'';}
   function referenceMessage(text){referenceStatus.textContent=text||'';reserveComposerSpace();}
@@ -91,7 +98,7 @@
     if(choice.hidden)return;
     const preview=make('img');preview.src=offer.asset.url;preview.alt='Viewed image available as an editing base';preview.width=48;preview.height=48;
     const text=make('div');text.append(make('strong',pending?'Checking selected image…':offer.count>1?'Image '+(offer.index+1)+' of '+offer.count:'Viewed image'),make('span',offer.asset.title||'Saved image'));
-    const use=make('button',pending?'Cancel':selection?'Replace base image':'Use this image');use.type='button';
+    const use=make('button',pending?'Cancel':selection?.references?'Use as single editing base':selection?'Replace base image':'Use this image');use.type='button';
     if(pending)use.setAttribute('aria-label','Cancel image selection');
     use.disabled=Boolean(operation&&!pending);
     use.addEventListener('click',event=>{
@@ -105,9 +112,41 @@
   function render(){
     reserveComposerSpace();
     renderChoice();
-    chip.replaceChildren();chip.hidden=!selection&&(!operation||operation.kind==='selection');
+    chip.replaceChildren();chip.hidden=!restoreFailure&&!selection&&(!operation||operation.kind==='selection');
     if(chip.hidden)return;
+    if(restoreFailure){
+      chip.append(make('p',restoreFailure));
+      const remove=make('button','Remove unavailable references');remove.type='button';
+      remove.addEventListener('click',()=>{clear(true);input.focus();});chip.append(remove);return;
+    }
     if(selection){
+      if(selection.references){
+        chip.classList.add('vp3-image-reference-group');chip.setAttribute('aria-label','Reference photos for your next image');
+        const header=make('div',null,'vp3-image-reference-group-header');header.append(make('strong',selection.references.length+' reference photo'+(selection.references.length===1?'':'s')));
+        const add=make('button','Add photos');add.type='button';add.disabled=Boolean(operation);
+        add.addEventListener('click',()=>{
+          const bound=runtime()?.mediaCommandContext?.();
+          if(bound&&!operation)window.VP3MediaCommands?.open?.('images',bound);
+        });header.append(add);chip.append(header);
+        const photos=make('div',null,'vp3-image-reference-photos');
+        selection.references.forEach((item,index)=>{
+          const photo=make('div',null,'vp3-image-reference-photo');photo.dataset.imageReferenceId=String(item.asset.id);
+          const preview=make('a');preview.href=item.asset.url;preview.target='_blank';preview.rel='noopener';preview.setAttribute('aria-label','Preview Reference '+(index+1)+': '+item.asset.title);
+          const image=make('img');image.src=item.asset.url;image.alt=item.asset.title;image.width=48;image.height=48;preview.append(image);
+          const label=make('span','Reference '+(index+1));
+          const remove=make('button','×');remove.type='button';remove.disabled=Boolean(operation);remove.setAttribute('aria-label','Remove Reference '+(index+1));
+          remove.addEventListener('click',()=>{
+            if(!available()||operation)return;
+            const remaining=selection.references.filter(row=>row.asset.id!==item.asset.id);
+            if(!remaining.length){clear(true);input.focus();return;}
+            selection={...selection,references:remaining,asset:remaining[0].asset,selectionId:++revision};remember();render();
+            if(input.value.trim())referenceMessage('Reference numbers changed. Review the photo numbers in your prompt before sending.');
+          });photo.append(preview,label,remove);photos.append(photo);
+        });chip.append(photos);
+        chip.append(make('p','Describe the new image and how to use each reference.','vp3-image-reference-group-hint'));
+        return;
+      }
+      chip.classList.remove('vp3-image-reference-group');chip.setAttribute('aria-label','Base image for your next prompt');
       const preview=make('img');preview.src=selection.asset.url;preview.alt='Selected base image';preview.width=48;preview.height=48;
       const text=make('div');text.append(make('strong',selection.canvasLabel||'Base image'),make('span',selection.asset.title||'Uploaded image'));
       chip.append(preview,text);
@@ -122,7 +161,7 @@
   }
   function clear(removeSaved=false){
     const cid=selection?.conversationId||operation?.conversationId||currentId();
-    revision++;operation?.controller.abort();operation=null;selection=null;
+    revision++;operation?.controller.abort();operation=null;selection=null;restoreFailure='';
     if(removeSaved&&cid>0)forget(cid);
     file.value='';referenceMessage('');render();
   }
@@ -145,8 +184,48 @@
     if(!asset||asset.id!==assetId||data.reference?.asset_id!==asset.id)throw new Error('The base image could not be verified.');
     return asset;
   }
+  async function validateReferences(ids,op,expected=null){
+    if(!Array.isArray(ids)||ids.length<1||ids.length>4||new Set(ids).size!==ids.length
+      ||ids.some(id=>!Number.isSafeInteger(id)||id<1))throw new Error('Choose up to four different reference photos.');
+    const data=await jsonRequest(cfg.endpoint,{action:'references',csrf_token:csrf,agent_id:agent,
+      conversation_id:op.conversationId,asset_ids:ids},op);
+    if(!Array.isArray(data.assets)||!Array.isArray(data.references)||data.assets.length!==ids.length||data.references.length!==ids.length)throw new Error('The reference photos could not be verified.');
+    return ids.map((id,index)=>{
+      const asset=safeAsset(data.assets[index]),source=data.references[index];
+      if(!asset||asset.id!==id||source?.asset_id!==id||!/^[a-f0-9]{64}$/.test(source?.revision||'')
+        ||expected&&expected[index]!==source.revision)throw new Error('A reference photo changed. Review your selected photos again.');
+      return {asset,revision:source.revision};
+    });
+  }
+  async function attachReferences(candidates,{conversationId,agentId,ownerKey,isCurrent,signal}={}){
+    if(!Array.isArray(candidates)||candidates.length<1||candidates.length>4||candidates.some(item=>!safeAsset(item)))throw new Error('Choose up to four available reference photos.');
+    if(sourceSelection())throw new Error('Finish or remove the selected email and capture sources before attaching photo references.');
+    const current=()=>{
+      try{return typeof isCurrent==='function'&&!signal?.aborted&&isCurrent()===true&&available()&&!sourceSelection()
+        &&conversationId===currentId()&&agentId===agent&&String(ownerKey)===owner;}catch{return false;}
+    };
+    if(!current())return false;
+    if(operation)throw new Error('Finish the current image attachment before choosing photos.');
+    const op={kind:'selection',conversationId,controller:new AbortController()};operation=op;referenceMessage('');render();
+    const abort=()=>op.controller.abort();signal?.addEventListener('abort',abort,{once:true});
+    const timer=setTimeout(()=>{op.timedOut=true;op.controller.abort();},30000);
+    try{
+      const references=await validateReferences(candidates.map(item=>item.id),op);
+      if(!owned(op)||!current())return false;
+      const changedNumbers=Boolean(selection?.references&&JSON.stringify(selection.references.map(item=>item.asset.id))!==JSON.stringify(references.map(item=>item.asset.id)));
+      selection={references,asset:references[0].asset,conversationId,selectionId:++revision};operation=null;restoreFailure='';
+      if(offeredImage)retireOffer(offeredImage.viewToken);
+      remember();render();referenceMessage(changedNumbers&&input.value.trim()
+        ?'Reference numbers changed. Review the photo numbers in your prompt before sending.'
+        :references.length+' reference photos attached. Describe your new image in Chat.');return true;
+    }catch(error){
+      if(!current()||signal?.aborted||error.name==='AbortError'&&!op.timedOut)return false;
+      throw new Error(op.timedOut?'The reference check timed out. Your draft and previous photos are kept.':error.message);
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);if(operation===op){operation=null;render();}}
+  }
   async function attachOfferedImage(offer){
     if(!currentOffer(offer))return false;
+    if(sourceSelection()){referenceMessage('Finish or remove the selected email and capture sources before attaching an image.');return false;}
     if(!available()||operation){referenceMessage('Finish the current Chat action before attaching this image.');return false;}
     const op={kind:'selection',offer,conversationId:offer.conversationId,controller:new AbortController()};
     operation=op;referenceMessage('');render();
@@ -167,6 +246,7 @@
     }finally{clearTimeout(timer);}
   }
   async function attachLibraryImage(candidate,{conversationId,agentId,ownerKey,isCurrent,signal}={}){
+    if(sourceSelection())throw new Error('Finish or remove the selected email and capture sources before attaching an image.');
     const photo=safeAsset(candidate);
     if(!photo||!['image/jpeg','image/png','image/webp'].includes(photo.mime_type))throw new Error('Choose an available JPEG, PNG or WebP image.');
     if(typeof isCurrent!=='function'||conversationId!==currentId()||agentId!==agent||String(ownerKey)!==owner)return false;
@@ -201,6 +281,7 @@
   }
   async function uploadFile(chosen){
     if(!chosen)return;
+    if(sourceSelection()){message('Finish or remove the selected email and capture sources before attaching an image.');return;}
     if(!available()||operation){message('Finish the current Chat action before attaching an image.');return;}
     if(!['image/png','image/jpeg','image/webp'].includes(chosen.type)||chosen.size<1||chosen.size>limit){
       message('Choose a PNG, JPG or WebP image up to 4 MB.');file.value='';return;
@@ -248,15 +329,23 @@
     restoreKey=key;
     let saved;try{saved=JSON.parse(sessionStorage.getItem(key)||'null');}catch{}
     if(!saved)return;
-    if(saved.binding!==binding||!Number.isSafeInteger(saved.assetId)||saved.assetId<1){forget(cid);return;}
+    const multiple=Array.isArray(saved.assetIds);
+    if(saved.binding!==binding||(!multiple&&(!Number.isSafeInteger(saved.assetId)||saved.assetId<1))
+      ||multiple&&(!Array.isArray(saved.referenceRevisions)||saved.referenceRevisions.length!==saved.assetIds.length)) {forget(cid);return;}
     const op={conversationId:cid,controller:new AbortController(),label:'Restoring base image…',name:'',progress:100};
     operation=op;render();
     try{
-      const asset=await validate(saved.assetId,op);
+      const references=multiple?await validateReferences(saved.assetIds,op,saved.referenceRevisions):null;
+      const asset=references?references[0].asset:await validate(saved.assetId,op);
       if(!owned(op))return;
-      selection={asset,conversationId:cid,selectionId:++revision};operation=null;render();
+      selection={asset,...(references?{references}:{}),conversationId:cid,selectionId:++revision};operation=null;render();
     }catch(error){
-      if(operation===op){operation=null;forget(cid);render();message('The previous base image is unavailable. Choose it again to continue.');}
+      if(operation===op){
+        operation=null;
+        if(multiple)restoreFailure='Your previous reference photos could not be restored. Review them again or remove the unavailable references before sending.';
+        else forget(cid);
+        render();message(multiple?restoreFailure:'The previous base image is unavailable. Choose it again to continue.');
+      }
     }
   }
   upload.addEventListener('click',()=>{if(available()&&!operation)file.click();else message('Finish the current Chat action before attaching an image.');});
@@ -269,7 +358,11 @@
   window.addEventListener('pagehide',()=>operation?.controller.abort(),{once:true});
   window.VP3ImageComposer=Object.freeze({
     attachAsset:attachLibraryImage,
+    attachReferences,
+    hasSelection:()=>Boolean(selection||operation||restoreFailure),
+    selectedReferences:()=>selectedPhotos().map(asset=>({...asset})),
     async attachCanvasImage(value){
+      if(sourceSelection())return false;
       if(!available()||operation||!value?.target||typeof value.label!=='string'||typeof value.title!=='string')return false;
       const asset=safeAsset(value.asset);if(!asset)return false;
       const op={kind:'selection',conversationId:currentId(),controller:new AbortController()};operation=op;render();
@@ -295,16 +388,21 @@
     },
     clearImageOffer(viewToken){if(retireOffer(viewToken))render();},
     requestContext(cid){
+      if(restoreFailure)throw new Error(restoreFailure);
       if(operation)throw new Error('Wait for the base image to finish attaching before sending your prompt.');
       if(!selection)return null;
+      if(sourceSelection())throw new Error('Use photo references and email sources in separate reviewed requests.');
       if(window.VP3ParticipantContinuity?.selectedContext?.()){
         clear(true);throw new Error('Use your private owner Chat for this base image.');
       }
       if(!identity()||selection.conversationId!==cid){clear();throw new Error('The image attachment belongs to a different Chat. Choose it again.');}
+      if(selection.references)return {assetIds:selection.references.map(item=>item.asset.id),referenceRevisions:selection.references.map(item=>item.revision),conversationId:cid,selectionId:selection.selectionId};
       return {assetId:selection.asset.id,conversationId:cid,selectionId:selection.selectionId,...(selection.canvasTarget?{canvasTarget:{...selection.canvasTarget}}:{})};
     },
     consume(result,reference){
-      if(!reference||!selection||reference.selectionId!==selection.selectionId||reference.assetId!==selection.asset.id
+      if(!reference||!selection||reference.selectionId!==selection.selectionId
+        ||(selection.references?JSON.stringify(reference.assetIds)!==JSON.stringify(selection.references.map(item=>item.asset.id))
+          ||JSON.stringify(reference.referenceRevisions)!==JSON.stringify(selection.references.map(item=>item.revision)):reference.assetId!==selection.asset.id)
         ||Number(result?.conversation_id)!==reference.conversationId||Number(result?.agent_id)!==agent||!identity())return;
       const receipt=result.tool_receipt;
       if(receipt?.contract==='vp3.tool-receipt.v1'&&receipt.capability==='images.generate'
@@ -315,23 +413,27 @@
         clear(true);message('');
       }
     },
-    async stagePrompt(prompt,{count=1,referenceAssetId=0,conversationId=currentId()}={}){
+    async stagePrompt(prompt,{count=1,referenceAssetId=0,referenceAssetIds=[],referenceRevisions=null,conversationId=currentId()}={}){
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>4000||!Number.isInteger(count)||count<1||count>4
         ||!Number.isSafeInteger(referenceAssetId)||referenceAssetId<0||conversationId!==currentId()
-        ||!available()||operation||selection)return false;
+        ||!available()||operation||selection||sourceSelection()||!Array.isArray(referenceAssetIds)||referenceAssetIds.length>4
+        ||referenceAssetIds.length&&referenceAssetId>0)return false;
       const text='Generate '+count+' '+(count===1?'image':'images')+': '+prompt.trim();
       if(input.value.trim()&&input.value!==text)return false;
-      let asset=null;
-      if(referenceAssetId){
+      let asset=null,references=null;
+      if(referenceAssetId||referenceAssetIds.length){
         const op={conversationId,controller:new AbortController(),label:'Attaching base image…',name:'',progress:100};
         operation=op;render();
-        try{asset=await validate(referenceAssetId,op);}
+        try{
+          if(referenceAssetIds.length){references=await validateReferences(referenceAssetIds,op,referenceRevisions);asset=references[0].asset;}
+          else asset=await validate(referenceAssetId,op);
+        }
         catch(error){if(operation===op){operation=null;render();message(error.message);}return false;}
         if(!owned(op))return false;
         operation=null;render();
       }
       if(!available()||currentId()!==conversationId||!runtime()?.stageSpecialistPrompt?.(text,conversationId))return false;
-      if(asset){selection={asset,conversationId,selectionId:++revision};remember();referenceMessage('');render();}
+      if(asset){selection={asset,...(references?{references}:{}),conversationId,selectionId:++revision};remember();referenceMessage('');render();}
       return true;
     }
   });

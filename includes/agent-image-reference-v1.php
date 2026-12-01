@@ -107,6 +107,61 @@ function vp3_image_reference_validate_v1(PDO $pdo,array $user,array $principal,a
     unset($source['bytes']);return $source;
 }
 
+/** Resolve the complete reviewed set atomically: no partial reference requests. */
+function vp3_image_references_validate_v1(PDO $pdo,array $user,array $principal,array $context,array $ids,?array $revisions=null): array
+{
+    $user=vp3_image_scope_v1($pdo,$user,$principal,$context);
+    if(!array_is_list($ids)||count($ids)<1||count($ids)>4||count(array_unique($ids,SORT_REGULAR))!==count($ids)
+        ||($revisions!==null&&(!array_is_list($revisions)||count($revisions)!==count($ids)))){
+        throw new InvalidArgumentException('Choose between one and four different reference photos.',422);
+    }
+    $sources=[];$total=0;
+    foreach($ids as $index=>$id){
+        if(!is_int($id)||$id<1||$id>9007199254740991)throw new InvalidArgumentException('Choose valid reference photos.',422);
+        $source=vp3_image_reference_source_v1($pdo,$user,$id,$pdo->inTransaction());
+        $size=strlen($source['bytes']);unset($source['bytes']);
+        if($size>4*1024*1024||($total+=$size)>vp3_image_chat_reference_bytes_limit_v1()){
+            throw new DomainException('Use reference photos up to 4 MiB each and 8 MiB in total.',422);
+        }
+        if($revisions!==null&&(!is_string($revisions[$index])||!hash_equals($source['revision'],$revisions[$index]))){
+            throw new DomainException('A reference photo changed. Review the selected photos again.',409);
+        }
+        $sources[]=$source+['byte_size'=>$size];
+    }
+    return $sources;
+}
+
+/** Reauthorize and hash every original before dispatch and before publishing any output. */
+function vp3_image_references_job_sources_v1(PDO $pdo,array $user,array $row,array $config,bool $lock=false,bool $pixels=false): array
+{
+    $references=$config['references']??null;
+    if(($config['mode']??null)!=='chat_references'||(int)($row['user_message_id']??0)<1
+        ||!is_array($references)||!array_is_list($references)||count($references)<1||count($references)>4){
+        throw new RuntimeException('image_reference_changed');
+    }
+    $user=vp3_image_authority_v1($pdo,$user,$row);
+    vp3_image_reference_cloud_v1($pdo,$user,(int)$row['agent_id']);
+    $out=[];$seen=[];$total=0;
+    foreach($references as $reference){
+        if(!is_array($reference)||!is_int($reference['asset_id']??null)||$reference['asset_id']<1
+            ||isset($seen[$reference['asset_id']])||!is_string($reference['sha256']??null)
+            ||!is_string($reference['revision']??null)||!is_int($reference['byte_size']??null)){
+            throw new RuntimeException('image_reference_changed');
+        }
+        $seen[$reference['asset_id']]=true;
+        try{$source=vp3_image_reference_source_v1($pdo,$user,$reference['asset_id'],$lock);}
+        catch(DomainException $error){throw new RuntimeException('image_reference_changed',0,$error);}
+        $size=strlen($source['bytes']);
+        if($size>4*1024*1024||($total+=$size)>vp3_image_chat_reference_bytes_limit_v1()
+            ||$size!==$reference['byte_size']||!hash_equals($reference['sha256'],$source['sha256'])
+            ||!hash_equals($reference['revision'],$source['revision'])||$reference['mime_type']!==$source['mime_type']){
+            throw new RuntimeException('image_reference_changed');
+        }
+        if($pixels)$out[]='data:'.$source['mime_type'].';base64,'.base64_encode($source['bytes']);
+    }
+    return $out;
+}
+
 function vp3_image_reference_cloud_v1(PDO $pdo,array $user,int $agentId): void
 {
     if(!function_exists('vp3_agent_runtime_plan_v420'))require_once __DIR__.'/agent-runtime-routing-v420.php';
