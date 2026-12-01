@@ -104,7 +104,43 @@ failure code, known asset basename and HTTP status when available. No model
 response body, provider exception text, camera content or URL is exported.
 Diagnostics belong to the current owner, Agent and Chat.
 
+The latest sanitized failure survives a successful retry in this Chat. The
+report identifies its stage/asset alongside an explicit recovery result:
+No retry attempted, Retry in progress, Retry failed, Retry stopped or Recovered.
+Chat/account changes clear the previous scope's failure and recovery receipt.
+
 Run `node tests/agent-eyes-startup-browser-v1.mjs` and
 `node tests/chat-connection-diagnostics-browser-v1.mjs`. See
 [startup acceptance](STARTUP-ACCEPTANCE.md) for the scored completion criteria
 and the separate physical-device trial.
+
+## VP3 gesture actions
+
+Open **VP3 gesture actions** in the Eyes panel. With the camera and Pinch
+enabled, choose **Preview only** to inspect recognitions, then **Active
+controls** to use the selected mappings. Double pinch, a three-second hold
+and four directional swipes can map to Focus Chat, Open motion examples,
+Stop Agent, Pause Pinch, Stop camera or No action. The same fixed controls
+also support point/pinch/release and normal mouse, touch and keyboard input.
+
+Settings are saved per owner and Agent in this browser. Activation starts
+Off and resets on camera stop, focus loss, page hiding and Chat navigation.
+Changing a mapping resets recognition, requiring a fresh open hand. Global
+mappings pause during recording/saving; the recording controls retain their
+existing point-and-select behavior. Gestures captured by a marked button do
+not also run an empty-space mapping. Actions have a one-second cooldown.
+
+The router consumes the private camera recognizer callback, never the public
+motion observation event or an Agent command. It checks the current saved
+Chat and exact camera session again immediately before activation. It cannot
+send a message, alter the Chat draft, save/delete samples, start sensors or
+dispatch arbitrary selectors/commands. The existing Stop Agent control keeps
+its normal behavior, including stopping ongoing voice and screen sharing.
+
+`ddd` shows the activation mode and last allowlisted action/result, including
+Preview only and Control unavailable. Copy/Download use the same bounded
+fields without landmarks, mapping labels or provider exception text.
+The optional Pinch module has a 15-second import deadline. Reopen the controls
+or enable Pinch to retry after a blocked download. Retry refreshes both the
+adapter and its unchanged pinned dependency URLs; late imports start no sensor.
+See [gesture acceptance](GESTURE-ACTIONS.md) for verification and device trials.

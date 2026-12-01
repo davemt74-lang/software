@@ -33,7 +33,21 @@ models recover using pinned settings and fresh network loading for this page.
 If optional hand models fail, enable Pinch again to retry on the same stream.
 The visible Camera readiness section in ddd and Copy/Download reports includes
 safe stage, version, asset and HTTP metadata. Raw provider errors are omitted.
+The last safe failure survives successful Retry; the report explicitly shows
+retrying, failed, stopped or recovered, scoped to the same owner/Agent/Chat.
 On the target PC, test cold and warm startup, denied camera permission, an
 interrupted model download followed by Retry, Stop during startup and Pinch
 alongside participant tracking. Automated browser fixtures do not establish
 physical camera or GPU performance.
+
+VP3 gesture actions: gesture-actions-v1
+Open VP3 gesture actions in Eyes, enable Pinch, then choose Preview only.
+Inspect the gesture/action result before selecting Active controls. Configure
+double pinch, hold and four swipes, or use the fixed point-and-select buttons.
+Mappings are saved for this owner/Agent in the browser; activation is not.
+Stop, lost focus and Chat changes turn gesture actions Off. Global mappings
+are blocked during example recording/saving. Chat drafts remain intact.
+ddd and Copy/Download show activation and the last verified local control.
+No new database upgrade beyond the existing private examples inbox is needed.
+Physical recognition of holds, double pinches and swipes still requires the
+target-device trial; deterministic keypoint fixtures do not establish accuracy.

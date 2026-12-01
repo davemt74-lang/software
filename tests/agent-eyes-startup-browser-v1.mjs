@@ -39,7 +39,7 @@ const mock=`export class Human{
   if(!hand&&fault==='face_delay')await new Promise(r=>window.releaseFace=r);
   const names=hand?['handtrack','handskeleton']:['blazeface','facemesh','faceres'];
   for(const name of names){const asset=name==='handskeleton'?'handlandmark-lite':name;
-   const response=await fetch('${models}'+asset+'.json');
+   const response=await fetch('${models}'+asset+(fault==='binary_models'?'.bin':'.json'));
    this.graphs[name]={dispose(){}};this.ready[name]=response.ok&&!(fault==='face_silent'&&name==='facemesh')&&!(fault==='hand_silent'&&hand);
   }
  }finally{activeLoads--;}}
@@ -50,11 +50,12 @@ const browser=await chromium.launch({headless:true,args:['--no-sandbox'],executa
 let checks=0;const pass=name=>{checks++;console.log('PASS '+name);};
 const base='http://127.0.0.1:'+server.address().port;
 try{
- const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));let blockRuntime=false,blockModel=false,holdModel=false,releaseModel;
+ const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));let blockRuntime=false,blockModel=false,holdModel=false,releaseModel,networkAsset='';
  await page.route('https://cdn.jsdelivr.net/**',async route=>{
   const url=route.request().url();
   if(url.includes('/dist/human.esm.js'))return blockRuntime?route.abort('failed'):route.fulfill({contentType:'text/javascript',body:mock});
   if(url.startsWith(models)){
+   if(networkAsset&&url.endsWith('/'+networkAsset))return route.abort('failed');
    if(holdModel&&url.endsWith('/facemesh.json'))await new Promise(resolve=>releaseModel=resolve);
    return route.fulfill({status:blockModel&&url.endsWith('/facemesh.json')?404:200,contentType:'application/json',body:'{}'}).catch(()=>{});
   }
@@ -68,6 +69,18 @@ try{
  await page.evaluate(()=>fault='');await start();
  assert.equal(await page.evaluate(()=>loads.filter(x=>x==='participants').length),2,'Retry must explicitly reload participants after the first load failed');
  assert.equal(await off(),false);assert.equal(await page.evaluate(()=>acquisitions),1);pass('a rejected first model load retries successfully before acquiring one camera');
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'recovered');
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.last_failure.stage),'participant_models');
+
+ await fresh('face_throw');await start();await start();
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'failed');
+ await page.evaluate(()=>{fault='face_delay';void VP3AgentEyes.start();});await page.waitForFunction(()=>typeof releaseFace==='function');
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'retrying');
+ await page.evaluate(()=>VP3AgentEyes.stop());
+ assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'cancelled');
+ await page.evaluate(()=>{fault='';releaseFace();});await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>acquisitions),0);
+ await start();assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.recovery_result),'recovered');
+ pass('recovery diagnostics retain failure and distinguish retrying, failed, stopped and recovered results');
 
  await fresh('face_silent');await start();
  assert.equal(await page.evaluate(()=>acquisitions),0,'Resolved model loads with failed graph stats cannot open a camera');
@@ -88,7 +101,17 @@ try{
 
  blockModel=true;await fresh('');await start();assert.equal(await page.evaluate(()=>acquisitions),0);
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.failure.asset),'facemesh.json');
- blockModel=false;await start();assert.equal(await off(),false);pass('an HTTP model failure reports its safe asset and retries successfully');
+ blockModel=false;await start();assert.equal(await off(),false);
+ const recovered=await page.evaluate(()=>VP3AgentEyes.diagnostics().startup);
+ assert.equal(recovered.last_failure.asset,'facemesh.json');assert.equal(recovered.last_failure.status,404);assert.equal(recovered.recovery_result,'recovered');
+ pass('an HTTP model failure retains its safe asset/status and reports successful recovery');
+
+ for(const asset of ['facemesh.json','facemesh.bin']){
+  networkAsset=asset;await fresh(asset.endsWith('.bin')?'binary_models':'');await start();
+  assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.failure.asset),asset);
+  networkAsset='';await page.evaluate(()=>fault='');await start();assert.equal(await off(),false);
+  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.last_failure.asset),asset);
+ }pass('blocked graph and binary downloads preserve the actual failed asset through recovery');
 
  for(const fault of ['backend_fail','wrong_backend']){
   await fresh(fault);await start();assert.equal(await page.evaluate(()=>acquisitions),0);

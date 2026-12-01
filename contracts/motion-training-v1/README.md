@@ -15,8 +15,11 @@ submitted to the same-origin training endpoint.
 `vp3:motion-gesture` carries `vp3.motion.gesture.v1`, an observed time,
 `source: camera`, the current owner/Agent/conversation binding, and one of
 `pinchclick`, `hold`, or `swipe`. A swipe can include left/right/up/down.
-It has no authentication or instruction authority. Recognition drives only
-the explicitly marked local motion buttons. The Agent receives an expiring
+It has no authentication or instruction authority. The public event cannot
+dispatch actions. The private recognizer callback drives marked motion buttons
+and, after explicit Preview/Active selection, fixed local VP3 controls through
+the gesture-action router. Mappings never submit Chat, save examples or start
+a camera/microphone. The Agent receives an expiring
 ten-second observation through the existing live context system, never raw
 landmarks or a user-supplied motion label. It does not speak independently.
 

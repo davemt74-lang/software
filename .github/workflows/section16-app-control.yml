@@ -25,6 +25,7 @@ jobs:
         run: |
           node tests/agent-motion-v1.mjs
           node tests/agent-motion-runtime-v1.mjs
+          node tests/agent-gesture-actions-v1.mjs
           node tools/benchmark-agent-motion-runtime-v1.mjs --output /tmp/vp3-motion-qa/runtime-benchmark.json
           php tests/agent-motion-training-v1.php
           php tests/upgrade-database-connection.php missing-agent_motion_samples_v1
@@ -41,6 +42,7 @@ jobs:
         run: |
           node tests/agent-eyes-startup-browser-v1.mjs
           node tests/agent-motion-browser-v1.mjs
+          node tests/agent-gesture-actions-browser-v1.mjs
           node tests/agent-live-sensory-producers-browser.mjs
           node tests/chat-connection-diagnostics-browser-v1.mjs
       - name: Save motion connection previews

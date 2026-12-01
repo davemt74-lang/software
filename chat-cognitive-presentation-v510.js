@@ -1054,9 +1054,12 @@
       'Camera startup attempt: '+(Number.isSafeInteger(startup.attempt)&&startup.attempt>=0?startup.attempt:0)+' · manual retry',
       'Camera models: participants '+(models[startup.participant_models]||'Unavailable')+' · hands '+(models[startup.hand_models]||'Unavailable'),
       'Camera model cache: '+(startup.cache_mode==='fresh_network'?'Fresh network recovery':'Browser cache')];
-    if(startup.failure){
-      const failure=startup.failure,detail=[reasons[failure.code]||'Unavailable'];
-      if(['human.esm.js','blazeface.json','facemesh.json','faceres.json','handtrack.json','handlandmark-lite.json'].includes(failure.asset))detail.push(failure.asset);
+    const recovery={not_attempted:'No retry attempted',retrying:'Retry in progress',recovered:'Recovered',failed:'Retry failed',cancelled:'Retry stopped'};
+    if(Object.hasOwn(recovery,startup.recovery_result))lines.push('Camera recovery: '+recovery[startup.recovery_result]);
+    if(startup.failure||startup.last_failure){
+      const failure=startup.failure||startup.last_failure,detail=[reasons[failure.code]||'Unavailable'];
+      if(Object.hasOwn(stages,failure.stage))detail.push(stages[failure.stage]);
+      if(typeof failure.asset==='string'&&(failure.asset==='human.esm.js'||/^(?:blazeface|facemesh|faceres|handtrack|handlandmark-lite)(?:\.json|(?:-part[1-9][0-9]?of[1-9][0-9]?)?\.bin)$/.test(failure.asset)))detail.push(failure.asset);
       if(Number.isInteger(failure.status)&&failure.status>=400&&failure.status<=599)detail.push('HTTP '+failure.status);
       lines.push('Camera last failure: '+detail.join(' · '));
     }
@@ -1092,7 +1095,7 @@
         camera_stopped:'Camera stopped',context_changed:'Camera or Chat changed',tracking_unavailable:'Detector unavailable',
         slow_inference:'Detection exceeded 600 ms',camera_stalled:'No fresh camera frame for 600 ms',
         model_load_failed:'Hand model failed to load',module_load_failed:'Pinch module failed to load',tracking_failed:'Tracking failed',
-        window_unfocused:'Window lost focus',page_hidden:'Page hidden',page_closed:'Page closed'};
+        window_unfocused:'Window lost focus',page_hidden:'Page hidden',page_closed:'Page closed',gesture_paused:'Paused by gesture'};
       const version=value=>typeof value==='string'&&/^[a-zA-Z0-9._-]{1,40}$/.test(value)?value:'unavailable';
       const number=value=>Number.isFinite(value)&&value>=0&&value<=1000000000?Math.round(value*10)/10:null;
       const ms=value=>number(value)===null?'not measured':number(value)+' ms';
@@ -1105,6 +1108,14 @@
       const model={unloaded:'Not loaded',loading:'Loading',ready:'Ready',failed:'Load failed'};
       lines.push('Motion hand model: '+(model[capture.motion_model]||'Unavailable'));
       if(Object.hasOwn(pauses,motion.pause_reason))lines.push('Motion pause reason: '+pauses[motion.pause_reason]);
+      const actions=motion.gesture_actions;
+      if(actions?.version==='gesture-actions-v1'){
+        const modes={off:'Off',preview:'Preview only',active:'Active controls'},names={focus_chat:'Focus Chat',open_examples:'Open motion examples',stop_agent:'Stop Agent',pause_pinch:'Pause Pinch',stop_camera:'Stop camera'};
+        const gestures={button:'Button',pinchclick:'Point and select',doublepinch:'Double pinch',hold:'Hold',swipe_left:'Swipe left',swipe_right:'Swipe right',swipe_up:'Swipe up',swipe_down:'Swipe down'},results={preview:'Preview only',executed:'Activated',unavailable:'Control unavailable'};
+        lines.push('Gesture actions: '+(modes[actions.mode]||'Unavailable'));
+        const last=actions.last;
+        if(last&&Object.hasOwn(gestures,last.gesture)&&Object.hasOwn(names,last.action)&&Object.hasOwn(results,last.result))lines.push('Last gesture action: '+gestures[last.gesture]+' → '+names[last.action]+' · '+results[last.result]);
+      }
     }
     if (Object.hasOwn(visitLabels,status?.visit_state)) {
       lines.push(`Current visit: ${visitLabels[status.visit_state]}`);
@@ -1840,7 +1851,7 @@
     const startupLines=eyesStartupDebugLines(browserEyes?.startup);
     current.eyesStartup.hidden=!startupLines.length;
     current.eyesStartupReport.textContent=startupLines.join('\n');
-    const motionLines=eyesDebugLines(browserEyes,null,null).filter(line=>/^(?:Pinch:|Motion )/.test(line));
+    const motionLines=eyesDebugLines(browserEyes,null,null).filter(line=>/^(?:Pinch:|Motion |Gesture actions:|Last gesture action:)/.test(line));
     current.motionRuntime.hidden=!motionLines.length;
     current.motionReport.textContent=motionLines.join('\n');
     const signals = debugActivitySignals(current);

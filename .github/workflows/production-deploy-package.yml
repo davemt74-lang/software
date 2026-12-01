@@ -59,6 +59,7 @@ jobs:
             "pinch_source": "1.7.0",
             "motion_runtime": "pacing-metrics-v1",
             "eyes_startup": "recovery-v1",
+            "gesture_actions": "local-controls-v1",
             "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
             "browser_page_reading": "quoted-source-suggestions-v1",
             "browser_extension_version": "22.25.0",

@@ -7,14 +7,14 @@ is **10/10 for this scoped startup/recovery implementation**, not a claim of
 | Point | Completion criterion | Evidence |
 | --- | --- | --- |
 | 1 | Initial and retried loads explicitly validate every required participant model before requesting a camera. | Rejected and silently failed model cases. |
-| 2 | Blocked imports and unexpected runtime versions recover by explicit Retry on the pinned release. | Runtime failure and version mismatch cases. |
+| 2 | Blocked imports and unexpected runtime versions recover by explicit Retry on the pinned release. | Human runtime/version cases plus optional Pinch root/dependency/timeout browser journeys. |
 | 3 | Backend failures and unexpected backends prevent camera acquisition and can recover. | Initialization and wrong-backend cases. |
 | 4 | Deadlines restore usable controls and serialize outstanding work before reset/retry. | Model timeout with immediate Retry; max concurrent loads is one. |
 | 5 | Stalled owned model requests abort, and recovery preserves pinned configuration while bypassing the failed model cache. | Fetch timeout and fresh-network constructor assertions. |
 | 6 | Stop and Chat changes prevent late model completion from opening a camera; an initial Chat restore consumes a fresh detection after binding. | Stop, navigation event, changed saved Chat without an event, and restoration during first inference. |
 | 7 | Permission errors, late grants and playback timeouts release stale tracks; Retry leaves one active stream. | Camera denial, delayed permission, permission timeout and preview timeout. |
 | 8 | Optional hand-model failures recover on the existing Eyes camera; detector error results cannot count as working inference. | Hand failure/retry and error-result cases; retained Pinch browser suite. |
-| 9 | Readiness is visible in the panel and ddd; Copy/Download expose only bounded public metadata under owner/Agent/Chat fences. | Startup fixture plus ddd allowlist, identity and export assertions. |
+| 9 | Readiness is visible in the panel and ddd; safe last-failure metadata survives recovery, with explicit retrying/failed/stopped/recovered results. Copy/Download respect owner/Agent/Chat fences. | Startup recovery-result fixture plus ddd allowlist, identity and export assertions. |
 | 10 | Existing participant, shared-camera and Pinch behavior stays functional; desktop/mobile diagnostics fit. | Retained camera/sensory/motion browser suites and ddd responsive assertions. |
 
 Primary command: `node tests/agent-eyes-startup-browser-v1.mjs`.
