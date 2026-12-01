@@ -21,7 +21,8 @@ only the native observed advancing playback; page loads and time away do not
 add listens or watched seconds. Removed history is not recreated. Storage
 contains source IDs and position, never capture keys, provider tokens, titles,
 URLs, scripts or callback bodies. Connection revocation and participant/logout
-events stop private restoration.
+events stop private restoration. Native Sign out links also clear both active
+and previously detached viewer hints before navigation.
 
 Paused videos stay paused. Close clears continuation. A blocked autoplay
 offers Resume at the retained position. A second tab cannot automatically take

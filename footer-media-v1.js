@@ -200,7 +200,7 @@
     if(!findFooter())return;bar.dataset.footerMedia='1';const handle=mount('call',bar,{title:'Phone call'});if(!handle)return;
     let wasHidden=true;const sync=()=>{handle.card.hidden=bar.hidden;if(wasHidden&&!bar.hidden)handle.expand();wasHidden=bar.hidden;scheduleLayout();};new MutationObserver(sync).observe(bar,{attributes:true,attributeFilter:['hidden']});sync();
   }
-  function clear(){latestRequest=0;requestGeneration++;window.VP3_CHAT_YOUTUBE_V1?.stopDock?.();clearYouTube();closeStream();for(const c of cards.values())if(c.type!=='call')c.remove();}
+  function clear(){latestRequest=0;requestGeneration++;window.VP3_CHAT_YOUTUBE_V1?.stopDock?.();clearYouTube();closeStream();hint('stream',null);for(const c of cards.values())if(c.type!=='call')c.remove();}
   window.VP3FooterMediaV1=Object.freeze({ownerId:owner,mount,playYouTube,external,saveYouTube,clearYouTube,openStream,clear,ready,isYouTubeOpen:()=>!!window.VP3_CHAT_YOUTUBE_V1?.isOpen?.(),isYouTubePlaying:()=>window.VP3_CHAT_YOUTUBE_V1?.isPlaying?.()||false,youtubeCommand:action=>window.VP3_CHAT_YOUTUBE_V1?.runCommand?.(action),youtubePause:()=>window.VP3_CHAT_YOUTUBE_V1?.pauseForMusic?.()});
   new MutationObserver(()=>{attachCall();scheduleLayout();}).observe(document.body,{childList:true,subtree:true});
   for(const event of ['resize','scroll'])window.addEventListener(event,scheduleLayout,{passive:true});
@@ -208,6 +208,10 @@
   window.addEventListener('vp3:participant-selection-changed',clear);
   window.addEventListener('vp3:runtime-dispose',clear);
   window.addEventListener('stonefellow:session-expired',clear);window.addEventListener('stonefellow:logout',clear);
+  // Native member/Admin Sign out links navigate directly; no custom logout event is required.
+  function signingOut(value){try{const u=new URL(value,location.href);return u.origin===location.origin&&u.pathname.endsWith('/logout.php');}catch{return false;}}
+  document.addEventListener('click',event=>{const link=event.target.closest?.('a[href]');if(link&&signingOut(link.href))clear();},true);
+  document.addEventListener('submit',event=>{if(signingOut(event.submitter?.formAction||event.target.action))clear();},true);
   window.addEventListener('pagehide',()=>{closeStream(true);releaseLock();});
   window.addEventListener('offline',()=>{closeStream(true);});
   async function restore(){
