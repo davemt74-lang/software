@@ -26,6 +26,10 @@
       space();const key=string();if(!key?.done)break;
       space();if(raw[i++]!==':')break;space();
       if(raw[i]!=='"'){
+        if(raw.slice(i,i+4)==='null'){
+          if(Object.hasOwn(out,key.value))out[key.value]=null;
+          i+=4;space();if(raw[i++]!==',')break;continue;
+        }
         // Optional workflow definitions may precede a source field in the same object.
         if(!['[','{'].includes(raw[i]))break;
         let depth=0,complete=false;
@@ -42,12 +46,12 @@
     }
     return out;
   }
-  function mount({root,fetchSource,recoverSource,onRecovered,onError}) {
+  function mount({root,fetchSource,recoverSource,onRecovered,onError,embedded=false,onProgress=()=>{}}) {
     const make=(tag,text='')=>{const el=document.createElement(tag);el.textContent=text;return el;};
-    const details=make('details');details.open=true;details.className='vp3-coding-live-source';
-    const heading=make('summary','Live generated code');
+    const details=make(embedded?'section':'details');if(!embedded)details.open=true;details.className='vp3-coding-live-source';
+    const heading=make(embedded?'h4':'summary',embedded?'Incoming code':'Live generated code');heading.hidden=embedded;
     const status=make('p');status.setAttribute('role','status');
-    const explanation=make('p','Received code appears here as it is written. It is untested. Your working version stays available below.');
+    const explanation=make('p','Incoming code is untested. Use Saved version to review your existing source.');
     const language=make('select');language.setAttribute('aria-label','Live code language');
     for(const [value,label] of [['html','HTML'],['css','CSS'],['js','JavaScript'],['raw','Received response']]){
       const option=make('option',label);option.value=value;language.append(option);
@@ -62,14 +66,16 @@
     const same=(key,number)=>context?.key===key&&serial===number;
     function draw(){
       const text=snapshot?.text||'',parts=sourcePrefix(text);
-      code.textContent=language.value==='raw'?text:parts[language.value];
+      code.textContent=language.value==='raw'?text:parts[language.value]===null?'Unchanged file · kept from the saved version.':parts[language.value];
       if(!code.textContent)code.textContent=active()?'Waiting for '+(language.value==='raw'?'the response':language.options[language.selectedIndex].text)+'…':'No received code is available for this section.';
       save.hidden=!snapshot?.can_recover&&!saveAttempt?.uncertain;
       save.disabled=saving||context?.blocked===true;
       save.textContent=saveAttempt?.uncertain?'Recover saved draft':'Save received code as draft';
       refresh.disabled=Boolean(request)||saving;
-      if(!blocked)status.textContent=(active()?'Receiving code':'Received code')+' · '+new TextEncoder().encode(text).length.toLocaleString()+' bytes'+
-        (snapshot?.terminal?' · Provider finished':text?' · Completion not yet confirmed':' · Waiting for the provider');
+      const receivedBytes=new TextEncoder().encode(text).length,limited=snapshot?.stop_reason==='max_tokens';
+      if(!blocked)status.textContent=(limited?'Output limit reached':active()?'Receiving code':'Received code')+' · '+receivedBytes.toLocaleString()+' bytes'+
+        (snapshot?.terminal?(limited?' · Response stopped early':' · Provider finished'):text?' · Completion not yet confirmed':' · Waiting for the provider');
+      onProgress(context?{runId:context.runId,receivedBytes,durationMs:snapshot?.duration_ms||0,terminal:snapshot?.terminal===true,stopReason:snapshot?.stop_reason||'',blocked}:null);
     }
     function cancel(){clearTimeout(timer);timer=null;request?.abort();request=null;serial++;}
     async function load(){
@@ -85,6 +91,7 @@
         if(!same(selected.key,number)||error.name==='AbortError')return;
         blocked=true;status.textContent=error.message||'Received code could not be loaded. Refresh to check the existing run.';
         if([401,403,404,419].includes(error.status)){snapshot=null;code.textContent='';save.hidden=true;}
+        onProgress({runId:selected.runId,receivedBytes:0,durationMs:0,terminal:false,blocked:true});
       }finally{
         if(same(selected.key,number)){
           request=null;refresh.disabled=saving;
@@ -108,12 +115,12 @@
       }finally{if(same(selected.key,number)){saving=false;draw();}}
     });
     return {update(next){
-      if(!next){cancel();context=null;snapshot=null;saveAttempt=null;blocked=false;saving=false;code.textContent='';root.hidden=true;return;}
+      if(!next){cancel();context=null;snapshot=null;saveAttempt=null;blocked=false;saving=false;code.textContent='';root.hidden=true;onProgress(null);return;}
       const changed=context?.key!==next.key,stateChanged=context?.state!==next.state;
       if(changed){cancel();snapshot=null;saveAttempt=null;blocked=false;saving=false;}
       context=next;root.hidden=false;draw();
       if(changed||(stateChanged&&!request)){clearTimeout(timer);void load();}
-    },clear(){this.update(null);},busy:()=>saving};
+    },selectLanguage(value){if(['html','css','js','raw'].includes(value)){language.value=value;draw();}},clear(){this.update(null);},busy:()=>saving};
   }
   window.VP3CanvasLiveSourceV1=Object.freeze({mount,sourcePrefix});
 })();

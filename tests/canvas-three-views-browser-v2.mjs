@@ -34,11 +34,12 @@ CanvasUI.on('#fire', 'click', () => {
   CanvasUI.text('#score', String(score));
 });`};
 let artifact=checklist;
-let state={revision:'b'.repeat(64),value:{ready:false}},requests=[],chatRequests=[],phoneRequests=[];
+let state={revision:'b'.repeat(64),value:{ready:false}},requests=[],chatRequests=[],phoneRequests=[],incomingDemo=false,incomingState='running';
 let revisions=[];
 function configureFixture(mode){
- artifact=mode==='invaders'?invaders:checklist;
- canvas.title=mode==='invaders'?'Inbox Invaders':mode==='failed'?'Private Launch Checklist':'Workshop checklist';
+ incomingDemo=mode==='incoming';incomingState='running';
+ artifact=mode==='invaders'||incomingDemo?invaders:checklist;
+ canvas.title=mode==='invaders'||incomingDemo?'Inbox Invaders':mode==='failed'?'Private Launch Checklist':'Workshop checklist';
  canvas.active_revision=mode==='failed'?2:1;canvas.draft_revision=mode==='failed'?null:2;
  revisions=[{id:2,status:mode==='failed'?'active':'draft',test_passed:mode==='failed',can_rollback:false,artifact,source_hash:'a'.repeat(64)},
   {id:1,status:mode==='failed'?'saved':'active',test_passed:mode!=='failed',can_rollback:false,artifact:mode==='failed'?{...artifact,js:'throw new Error("Fixture startup failure");'}:artifact,source_hash:'a'.repeat(64)}];
@@ -50,7 +51,7 @@ const inertScripts=html=>html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
 const nativeForm=fs.readFileSync(root+'/chat-legacy-v108.php','utf8').match(/<form class="chat-composer" id="chatForm">[\s\S]*?<\/form>/)[0];
 const assets=['chat.css','chat-media-v86.css','chat-media-v91.css','chat-media-v93.css','agent-proactive-v93.css','chat-v97.css','agent-composer-v1.css','agent-orb.css','agent-orb-particles.css','chat-coding-canvas-v1.css'];
 const shellStyles=['chat-v100.css','chat-header-ui.css','member-page-scroll.css','agent-ui-v034.css','team-chat-v109.css','chat-rail-controls-v132.css','chat-specialist-rail-v1.css','chat-cognitive-presentation-v510.css','chat-tools.css'];
-const scripts=['chat.js','chat-tools.js','coding-canvas-runtime-v1.js','coding-canvas-diff-v1.js','assets/vendor/acorn-8.19.0.js','coding-canvas-source-editor-v1.js','chat-coding-canvas-v1.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb-particles.js','phone-reply-composer-v1.js'];
+const scripts=['chat.js','chat-tools.js','coding-canvas-runtime-v1.js','coding-canvas-diff-v1.js','assets/vendor/acorn-8.19.0.js','coding-canvas-source-editor-v1.js','coding-canvas-live-source-v1.js','chat-coding-canvas-v1.js','agent-eyes-core.js','agent-orb-adapter.js','agent-orb.js','agent-orb-particles.js','phone-reply-composer-v1.js'];
 function chatPage(fresh=false){return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${assets.map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')}</head><body class="sf-team-rail-active"><div class="chat-app">${inertScripts(shellMarkup.sidebar)}<div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div><main class="chat-main">${inertScripts(shellMarkup.header)}<section class="chat-thread" id="chatThread"><div id="chatWelcome" hidden></div></section><div class="chat-composer-shell" id="chatComposerShell">${nativeForm}</div></main></div><aside id="sfOnlineRailV109" class="sf-online-rail-v109" data-agent-chat-rail><nav class="vp3-chat-specialist-rail" aria-label="VP3 specialists"><button aria-label="Messages">✉</button><button aria-label="Media">♫</button></nav></aside>${shellStyles.map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')}<style>body.sf-team-rail-active .chat-main{padding-right:0!important}body.sf-team-rail-active .chat-thread,body.sf-team-rail-active .chat-composer-shell{padding-right:68px!important}@media(max-width:820px){.sf-online-rail-v109{display:none!important}body.sf-team-rail-active .chat-thread,body.sf-team-rail-active .chat-composer-shell{padding-right:0!important}}</style><script>window.STONEFELLOW_CHAT={userId:1,agentId:0,endpoint:'/fixture/chat-api',csrf:'fixture',initialView:'chat',initialConversationId:${fresh?0:42},workingAttentionBinding:'fixture-owner'};window.VP3_AGENT_PHONE_SHELL_V1={reply_endpoint:'/fixture/phone-reply',owner_id:1,binding:'fixture-owner',csrf:'fixture'};window.VP3_CODING_CANVAS_V1={endpoint:'/fixture/coding-api',csrf:'fixture',agentId:0};window.STONEFELLOW_NOTIFICATION_CENTER={};window.StonefellowPremiumVoiceV122={};window.VP3_ORB_CONFIG={ownerKey:'1',agentId:0,chatUrl:'/chat.php',csrf:'fixture',workingAttentionBinding:'fixture-owner'};</script>${scripts.map(f=>'<script src="/'+f+'" defer></script>').join('')}</body></html>`;}
 const server=http.createServer(async(req,res)=>{
  const u=new URL(req.url,'http://fixture');
@@ -69,7 +70,8 @@ const server=http.createServer(async(req,res)=>{
   }
   requests.push(body);
   if(body.action==='list'){send({canvases:[canvas,{...canvas,id:other,title:'Research notes',active_revision:null,draft_revision:1}],command_catalog:[]});return;}
-  if(body.action==='resume'){send({job:null});return;}
+  if(body.action==='resume'||body.action==='job'){send({job:incomingDemo?{run_id:77,conversation_id:42,canvas_id:id,state:incomingState,revision:null,operation:'repair',can_retry:incomingState==='failed',reason:incomingState==='failed'?'The model stopped before finishing the app because it reached its output limit.':'',model:{model:'fixture-coder'},live_source_available:true}:null});return;}
+  if(body.action==='received_source'){send({received_source:{run_id:77,text:JSON.stringify({title:'Inbox Invaders',html:null,css:null,js:'CanvasUI.text("#score","20");'}),terminal:incomingState==='failed',stop_reason:incomingState==='failed'?'max_tokens':'',duration_ms:18000,can_recover:false}});return;}
   if(body.action==='open'){
    send(detail(body.canvas_id,body.revision));return;
   }
@@ -193,12 +195,31 @@ try{
  await page.goto(origin+'/chat.php?demo=failed');await page.waitForFunction(()=>window.VP3CodingCanvasV1&&STONEFELLOW_CHAT_CONTINUITY?.isReady());
  await page.evaluate(({id})=>VP3CodingCanvasV1.open(id,1),{id});await panel.locator('.vp3-coding-canvas-preview-error').waitFor();
  await panel.getByRole('button',{name:'Edit app',exact:true}).click();await panel.getByRole('tab',{name:'Split',exact:true}).click();await panel.locator('.vp3-coding-canvas-preview-error').waitFor();
- const failedLayout=await panel.evaluate(el=>({source:el.querySelector('.vp3-coding-canvas-source').getBoundingClientRect().height,preview:el.querySelector('.vp3-coding-canvas-preview').getBoundingClientRect().height,badges:el.querySelector('.vp3-canvas-revision-badges').textContent,test:el.querySelector('.vp3-coding-canvas-stages li:nth-child(2)').textContent}));
- check(failedLayout.source>=300&&failedLayout.preview>=300&&failedLayout.badges.includes('v2 Active')&&failedLayout.test.includes('Failed')&&await panel.getByLabel('Version',{exact:true}).inputValue()==='1','A saved-version startup error keeps full editor height, actual active revision and failed Test status visible');
+ const failedLayout=await panel.evaluate(el=>({source:el.querySelector('.vp3-coding-canvas-source').getBoundingClientRect().height,preview:el.querySelector('.vp3-coding-canvas-preview').getBoundingClientRect().height,badges:el.querySelector('.vp3-canvas-revision-badges').textContent,error:el.querySelector('.vp3-coding-canvas-preview-error').textContent,stages:el.querySelectorAll('.vp3-coding-canvas-stages').length}));
+ check(failedLayout.source>=300&&failedLayout.preview>=300&&failedLayout.badges.includes('v2 Active')&&failedLayout.error.length>0&&failedLayout.stages===0&&await panel.getByLabel('Version',{exact:true}).inputValue()==='1','A saved-version startup error keeps full editor height, actual active revision and its error visible without a Build/Test/Use row');
  check(requests.filter(r=>['build','repair'].includes(r.action)).length===beforeFailureRequests,'Opening a broken saved app does not silently start a metered build or repair');
  await page.screenshot({path:out+'/editor-failed-saved-version.png',fullPage:true});
  await panel.getByRole('button',{name:'View working version',exact:true}).click();await panel.frameLocator('iframe').getByRole('heading',{name:'Workshop checklist'}).waitFor();
  check(await panel.getByLabel('Version',{exact:true}).inputValue()==='2'&&await input.isVisible(),'The real working-version control recovers the active app while retaining the native footer');
+ await page.goto(origin+'/chat.php?demo=incoming');await page.waitForFunction(()=>window.VP3CodingCanvasV1&&STONEFELLOW_CHAT_CONTINUITY?.isReady());
+ await page.evaluate(({id})=>VP3CodingCanvasV1.open(id,1),{id});await panel.frameLocator('iframe').getByRole('heading',{name:'Inbox Invaders'}).waitFor();
+ await panel.getByRole('button',{name:'Edit app',exact:true}).click();await panel.getByRole('tab',{name:'Split',exact:true}).click();
+ const incoming=panel.locator('.vp3-coding-live-source');await incoming.getByLabel('Live code language').selectOption('js');
+ await incoming.getByLabel('Live generated source').getByText('CanvasUI.text("#score","20");',{exact:true}).waitFor();
+ check(await panel.getByRole('tab',{name:'Incoming code',exact:true}).getAttribute('aria-selected')==='true'&&await panel.locator('.vp3-coding-canvas-editor-body .vp3-coding-live-source').count()===0,'An existing app receives new code in one tabbed source area without a lower duplicate');
+ check((await page.locator('.vp3-coding-canvas-dock-status').textContent()).includes('Receiving code'),'The full native footer visibly reports a running edit');
+ await panel.getByRole('tab',{name:'Saved v1',exact:true}).click();await panel.getByRole('button',{name:'app.js',exact:true}).click();
+ check(await panel.getByLabel('JavaScript source',{exact:true}).inputValue()===invaders.js,'Saved source remains unchanged while incoming code is being written');
+ await panel.getByRole('tab',{name:'Incoming code',exact:true}).click();
+ const incomingLayout=await panel.evaluate(el=>({source:el.querySelector('.vp3-coding-canvas-source').getBoundingClientRect().height,preview:el.querySelector('.vp3-coding-canvas-preview').getBoundingClientRect().height,stages:el.querySelectorAll('.vp3-coding-canvas-stages').length}));
+ check(incomingLayout.source>=300&&incomingLayout.preview>=300&&incomingLayout.stages===0,'Incoming code and the running app retain the main workspace height without the stage row');
+ await page.screenshot({path:out+'/editor-incoming-canvas-v3.png',fullPage:true});
+ incomingState='failed';await page.locator('.vp3-coding-canvas-dock-status').getByText('Coding Agent · Output limit reached · Review Incoming code',{exact:true}).waitFor();
+ check(await panel.frameLocator('iframe').locator('#score').textContent()==='0','An interrupted response does not execute its incoming code or replace the active app');
+ check(await incoming.getByLabel('Live generated source').textContent()==='CanvasUI.text("#score","20");','Failed runs retain the received code in its source tab');
+ await page.setViewportSize({width:390,height:844});
+ check(await page.locator('.vp3-coding-canvas-dock-status').isVisible()&&await input.isVisible()&&await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'The actual mobile footer keeps edit failures visible without horizontal overflow');
+ await page.screenshot({path:out+'/editor-incoming-failed-mobile-v3.png',fullPage:true});
  check(errors.length===0,'No browser runtime errors: '+errors.join('; '));
  console.log('CANVAS_THREE_VIEWS_V2=PASS ('+checks.length+' checks)');
 }catch(error){await page.screenshot({path:out+'/failure.png',fullPage:true}).catch(()=>{});console.log('UI geometry',await popupPosition(false).catch(()=>null));throw error;}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

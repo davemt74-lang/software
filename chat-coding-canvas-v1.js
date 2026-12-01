@@ -103,12 +103,6 @@
   notice.setAttribute('role','status');
   const progress = node('section','','vp3-coding-canvas-progress');
   progress.setAttribute('aria-label','Build progress');
-  const stages = node('ol','','vp3-coding-canvas-stages');
-  stages.setAttribute('aria-label','Canvas build stages');
-  const stageItems = ['Build','Test','Use'].map(label => {
-    const item=node('li');item.append(node('strong',label),node('span','Pending'));return item;
-  });
-  stages.append(...stageItems);
   const recoveryDetail = node('p','','vp3-coding-canvas-description');
   const attemptDetail = node('p','','vp3-coding-canvas-description');
   const usageLink = node('a','AI usage');
@@ -215,7 +209,7 @@
     const label=action.textContent;if(!sourceActionLabels[label])continue;
     action.setAttribute('aria-label',label);action.title=label;action.textContent=sourceActionLabels[label];
   }
-  sourceLanguage.addEventListener('change',() => { if (matches()) renderSource(); });
+  sourceLanguage.addEventListener('change',() => { if (matches()){renderSource();liveSource?.selectLanguage(sourceLanguage.value);} });
   const fileTabs=node('nav','','vp3-canvas-file-tabs');fileTabs.setAttribute('aria-label','Source files');
   const fileButtons=['html','css','js'].map((language,index)=>{
     const tab=button(['index.html','styles.css','app.js'][index],()=>{
@@ -224,6 +218,24 @@
     });tab.dataset.language=language;fileTabs.append(tab);return tab;
   });
   source.prepend(fileTabs);
+  const savedSourcePanel=node('section','','vp3-canvas-saved-source');
+  for(const child of [...source.children])savedSourcePanel.append(child);
+  savedSourcePanel.id='canvas-saved-source-v3';savedSourcePanel.setAttribute('role','tabpanel');savedSourcePanel.setAttribute('aria-labelledby','canvas-saved-source-tab-v3');
+  const sourceVersions=node('div','','vp3-canvas-source-versions');sourceVersions.setAttribute('role','tablist');sourceVersions.setAttribute('aria-label','Code versions');
+  const savedSourceTab=button('Saved version',()=>selectCodeView('saved'));
+  const incomingSourceTab=button('Incoming code',()=>selectCodeView('incoming'));
+  for(const [tab,id,target] of [[savedSourceTab,'canvas-saved-source-tab-v3','canvas-saved-source-v3'],[incomingSourceTab,'canvas-incoming-source-tab-v3','canvas-incoming-source-v3']]){
+    tab.id=id;tab.setAttribute('role','tab');tab.setAttribute('aria-controls',target);
+  }
+  sourceVersions.append(savedSourceTab,incomingSourceTab);source.append(sourceVersions,savedSourcePanel);
+  let codeView='saved',incomingRun=null,liveProgress=null;
+  sourceVersions.addEventListener('keydown',event=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    const next=event.key==='Home'?'saved':event.key==='End'?'incoming':codeView==='saved'?'incoming':'saved';
+    if(next==='incoming'&&incomingSourceTab.disabled)return;
+    selectCodeView(next);(next==='saved'?savedSourceTab:incomingSourceTab).focus();
+  });
   const changes = node('section','','vp3-coding-canvas-changes');
   const compareVersion = node('select');
   compareVersion.setAttribute('aria-label','Compare with version');
@@ -529,7 +541,9 @@
   const fileRail=node('aside','','vp3-canvas-files');fileRail.setAttribute('aria-label','Canvas files and versions');
   fileRail.append(savedControls,node('h3','Files'),sourceLanguage,versionsLabel);
   const liveSourceHost=node('section');liveSourceHost.hidden=true;
+  liveSourceHost.id='canvas-incoming-source-v3';liveSourceHost.setAttribute('role','tabpanel');liveSourceHost.setAttribute('aria-labelledby',incomingSourceTab.id);
   const liveSource=window.VP3CanvasLiveSourceV1?.mount({root:liveSourceHost,
+    embedded:true,onProgress:value=>{liveProgress=value;updateFooterStatus();},
     fetchSource:(runId,signal)=>api('received_source',{run_id:runId},scope(),signal),
     recoverSource:async(runId,requestId)=>{
       if(locked||sourceEditor?.dirty()||sourceEditor?.pending()||prompt.value.trim())throw Error('Save your source edits and keep or clear your unsent instruction before importing received code.');
@@ -542,11 +556,11 @@
     },onRecovered:data=>{
       if(!matches()||!editing())return;
       if(data.adoptReceived===false){report('Received code was saved as a draft. Open Saved canvases to review it.');return;}
-      renderCanvas(data);report('Received code saved as version '+data.revision.id+'. Test the preview before using it.');
+      codeView='saved';renderCanvas(data);report('Received code saved as version '+data.revision.id+'. Test the preview before using it.');
     },onError:message=>report(message)});
   const editorContent=node('div','','vp3-coding-canvas-editor-content');
   const editorOptions=node('div','','vp3-canvas-editor-options');editorOptions.append(editorControls,appTools);
-  editorControlBody.append(liveSourceHost);
+  source.append(liveSourceHost);
   editorContent.append(editorEmpty,workspace,editorOptions);
   editorLayout.append(fileRail,editorContent);
   const composerControls=node('div','','vp3-canvas-composer-controls');
@@ -558,9 +572,8 @@
   const chatPopup=button('Open Agent Chat',()=>window.VP3AgentOrb?.open?.());
   chatPopup.textContent='Chat';chatPopup.setAttribute('aria-label','Open Agent Chat');
   composerControls.append(composerLabel,composerHint,chatPopup);
-  const lifecycle=node('section','','vp3-canvas-lifecycle');lifecycle.setAttribute('aria-label','Canvas build and review status');lifecycle.append(stages);
   const editorToolbar=node('div','','vp3-canvas-editor-toolbar');editorToolbar.append(viewTabs,composerControls);
-  panel.append(header,lifecycle,editorAppIcons,appFeedback,notice,phoneNotice,editorToolbar,editorLayout);
+  panel.append(header,editorAppIcons,appFeedback,notice,phoneNotice,editorToolbar,editorLayout);
   thread.before(panel);
   function reserveExistingFooter(){
     const footer=shell.getBoundingClientRect(),bounds=workspaceParent.getBoundingClientRect();
@@ -596,6 +609,7 @@
   worker.hidden = true;
   const dockStatus = node('span','','vp3-coding-canvas-dock-status');
   dockStatus.setAttribute('aria-live','polite');
+  dockStatus.setAttribute('role','status');
   dock.append(shortcuts,worker,dockStatus);
   shell.append(dock);
   window.addEventListener('vp3:chat-specialists-changed',() => {
@@ -1414,6 +1428,29 @@
     editorTab = name;
     syncEditorViews(true);
   }
+  function hasIncomingCode() {
+    return editing()&&matches()&&!suspended&&job?.live_source_available===true&&(!current?.canvas||job.canvas_id===current.canvas.id);
+  }
+  function selectCodeView(next) {
+    if(next==='incoming'&&!hasIncomingCode())return;
+    codeView=next;syncCodeViews();
+  }
+  function syncCodeViews() {
+    const incoming=hasIncomingCode();
+    if(!incoming&&codeView==='incoming')codeView='saved';
+    incomingSourceTab.disabled=!incoming;
+    savedSourceTab.textContent=current?.revision?'Saved v'+current.revision.id:'Saved version';
+    for(const [tab,selected] of [[savedSourceTab,codeView==='saved'],[incomingSourceTab,codeView==='incoming']]){
+      tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+    }
+    savedSourcePanel.hidden=codeView!=='saved';
+    liveSourceHost.hidden=!incoming||codeView!=='incoming';
+    source.dataset.codeView=codeView;
+    if(editing()){
+      workspace.hidden=!current?.revision&&!incoming;
+      editorEmpty.hidden=Boolean(current?.revision||incoming);
+    }
+  }
   function syncEditorViews(read = false) {
     const inEditor = panel.dataset.mode === 'editor';
     for (const tab of viewButtons) {
@@ -1428,6 +1465,7 @@
     source.hidden = !inEditor || !['source','split'].includes(editorTab);
     for(const name of ['preview','source'])viewPanels[name].setAttribute('aria-labelledby','canvas-view-'+(editorTab==='split'?'split':name)+'-v1');
     changes.hidden = !inEditor || editorTab !== 'changes';
+    syncCodeViews();
     if (!inEditor || editorTab !== 'changes') closeComparison();
     else if (read && current?.revision && editing() && matches()) void loadComparison();
   }
@@ -1638,15 +1676,6 @@
     progress.hidden = !job && !current?.revision && !lastIntent?.pending && !notice.textContent;
     const phase = activeJob(job) || ['failed','stopped'].includes(job?.state) || lastIntent?.pending ? 0 : !current?.revision ? (job?.state === 'ready' ? 1 : 0) :
       current.revision.id === current.canvas.active_revision ? 3 : tested() ? 2 : 1;
-    for (const [index,item] of stageItems.entries()) {
-      item.dataset.state = index===1&&previewFailed()||index===0&&job?.state==='failed'?'failed':index < phase ? 'complete' : index === phase ? 'current' : 'waiting';
-      if (index === phase) item.setAttribute('aria-current','step');
-      else item.removeAttribute('aria-current');
-    }
-    const stageCopy=[activeJob(job)||['failed','stopped'].includes(job?.state)?jobLabels[job.state]:current?.revision?'Saved'+(current.revision.status==='draft'?' draft':' version'):jobLabels[job?.state]||'Ready',
-      previewFailed()?'Failed':current?.revision?(tested()?'Passed':'Not tested'):'Pending',
-      current?.revision?.id===current?.canvas?.active_revision&&current?.revision?'Active':'Not active'];
-    stageItems.forEach((item,index)=>{item.querySelector('span').textContent=stageCopy[index];});
     checkStatus.hidden = !job && !lastIntent?.pending;
     checkStatus.disabled = locked || checkingBuild;
     viewBuild.hidden = job?.state !== 'ready';
@@ -1661,9 +1690,17 @@
       (attempt.duration_ms>0?(attempt.duration_ms/1000).toFixed(1)+' s':'Elapsed time not yet confirmed')+' · '+
       (attempt.usage_known===true?Number(attempt.tokens).toLocaleString()+' tokens confirmed':'Token usage not confirmed; the provider may have charged') :
       ['failed','stopped'].includes(job.state)?'Provider status and token usage are unavailable for this run. Check AI usage or the provider account.':'Waiting for provider usage details.';
-    liveSource?.update(editing()&&matches()&&!suspended&&!document.hidden&&job?.live_source_available===true ?
+    if(hasIncomingCode()&&incomingRun!==job.run_id){
+      incomingRun=job.run_id;
+      if(!sourceEditor?.dirty()&&['queued','running','failed'].includes(job.state)){
+        codeView='incoming';
+        if(!['source','split'].includes(editorTab)){editorTab=current?.revision&&innerWidth>1100?'split':'source';syncEditorViews();}
+      }
+    }
+    liveSource?.update(hasIncomingCode()&&!document.hidden ?
       {key:[owner,agent,scope(),epoch,job.run_id].join(':'),runId:job.run_id,state:job.state,
         blocked:locked||Boolean(sourceEditor?.dirty()||sourceEditor?.pending())||Boolean(prompt.value.trim())} : null);
+    syncCodeViews();updateFooterStatus();
     recoveryDetail.textContent = lastIntent?.pending ? 'The request has not been confirmed. Check its saved status before starting another build.' :
       pollingBlocked ? 'Automatic status checks stopped. Restore access, then check build status.' :
       pollingError ? 'Connection interrupted. Checking the existing run; a new build has not been started.' :
@@ -1671,6 +1708,21 @@
       job?.can_retry ? 'Retry starts a new provider attempt and can use more API tokens. Review received code first, or edit the saved request to change the brief.' :
       activeJob(job) && lastBuildCheck ? 'Saved run '+job.run_id+' · Status checked '+new Date(lastBuildCheck).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) :
       current?.revision ? (phase === 3 ? 'This version is active.' : phase === 2 ? 'Preview tested. Use this version when you are ready.' : 'Draft saved. Test the preview, then use this version.') : '';
+  }
+  function updateFooterStatus() {
+    const pending=lastIntent?.pending===true;
+    let status=pending?'Submitting your Canvas request…':jobLabels[job?.state]||'';
+    const received=liveProgress?.runId===job?.run_id?liveProgress:null;
+    if(!pending&&job?.state==='running'){
+      status=pollingError?'Connection interrupted · Checking the saved run':received?.receivedBytes>0
+        ?(received.terminal?'Response received · Checking draft':'Receiving code')+' · '+(received.receivedBytes/1024).toFixed(1)+' KB'+(received.durationMs>0?' · '+Math.floor(received.durationMs/1000)+'s':'')
+        :'Working on your Canvas · Waiting for code';
+    }else if(!pending&&job?.state==='failed')status=received?.stopReason==='max_tokens'||/output limit/i.test(job.reason||'')?'Output limit reached · Review Incoming code':'Run incomplete · Review Incoming code or build details';
+    if(received?.blocked&&activeJob(job))status='Code updates interrupted · Checking the saved run';
+    dockStatus.textContent=status?'Coding Agent · '+status:'';
+    dockStatus.title=job?.reason||status;
+    dockStatus.dataset.state=pending?'queued':job?.state||'idle';
+    dockStatus.hidden=!status;
   }
 
   function libraryImageSettings() {
@@ -2062,7 +2114,7 @@
     closeComparison();
     if (!sameCanvas) {
       editorTab = data?.revision&&editing()&&window.innerWidth>1100?'split':'preview'; sourceLanguage.value = 'html';
-      editorControls.open = !data?.revision || Boolean(job);
+      editorControls.open = !data?.revision;
     }
     closePhoneDelivery();phoneNotice.textContent='';
     const keepPublishingOpen = publishing.open && Boolean(data) && current?.canvas.id === data?.canvas?.id;
@@ -2347,7 +2399,6 @@
     publishSpecialist(next,status,model);
     updateBuildProgress();
     if (!changed) return;
-    dockStatus.textContent = next?.state === 'running' ? '' : status;
     if (next) {
       report(status + (model ? ' · ' + model : '') + (next.reason && next.state === 'failed' ? '. ' + next.reason : ''));
     }

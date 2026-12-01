@@ -87,7 +87,7 @@ async function layout(width){
   const measurements=await panel.evaluate(el=>({
     width:el.getBoundingClientRect().width,scroll:el.scrollWidth,client:el.clientWidth,document:document.documentElement.scrollWidth,
     sourceOverflow:getComputedStyle(el.querySelector('.vp3-coding-canvas-source pre')).overflowY,
-    tabs:[...el.querySelectorAll('[role="tab"]')].map(tab=>tab.getBoundingClientRect().height),
+    tabs:[...el.querySelectorAll('[role="tab"]')].filter(tab=>tab.getClientRects().length).map(tab=>tab.getBoundingClientRect().height),
     pickers:[...el.querySelectorAll('.vp3-coding-canvas-pickers select')].map(select=>select.getBoundingClientRect().height),
     instructionTarget:el.querySelector('.vp3-coding-canvas-editor-controls > summary').getBoundingClientRect().height,
     editorColumns:(()=>{const style=getComputedStyle(el.querySelector('.vp3-coding-canvas-editor-layout'));return style.display==='flex'?1:style.gridTemplateColumns.split(' ').length;})(),

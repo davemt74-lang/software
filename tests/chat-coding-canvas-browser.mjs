@@ -241,7 +241,7 @@ try {
   job = {...job,state:'ready',revision:1};
   await workerPanel.waitFor({state:'detached'});
   await mobileWorker.waitFor({state:'hidden'});
-  await page.locator('.vp3-coding-canvas-dock').getByText('Draft ready to test',{exact:true}).waitFor();
+  await page.locator('.vp3-coding-canvas-dock').getByText('Coding Agent · Draft ready to test',{exact:true}).waitFor();
   assert.equal(await panel.isHidden(),true,'Background completion keeps the conversation visible');
   await page.setViewportSize({width:1280,height:900});
 

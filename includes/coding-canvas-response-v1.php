@@ -37,11 +37,11 @@ function vp3_coding_canvas_response_decode_v1(array $run): ?array
     return $report;
 }
 
-function vp3_coding_canvas_response_artifact_v1(array $report): ?array
+function vp3_coding_canvas_response_artifact_v1(array $report,?array $previous=null): ?array
 {
     try{
         // Manual recovery checks the received source shape; it never invents a provider success receipt.
-        return vp3_coding_canvas_provider_output_v1('anthropic',['stop_reason'=>'end_turn','content'=>[['type'=>'text','text'=>$report['text']]]])['artifact'];
+        return vp3_coding_canvas_provider_output_v1('anthropic',['stop_reason'=>'end_turn','content'=>[['type'=>'text','text'=>$report['text']]]],$previous)['artifact'];
     }catch(Vp3CodingCanvasFailureV1|InvalidArgumentException|JsonException){return null;}
 }
 
@@ -53,15 +53,16 @@ function vp3_coding_canvas_response_view_v1(PDO $pdo,array $user,int $aid,int $c
     vp3_coding_canvas_sources_current_v1($pdo,$user,$aid,$goal,$runId);
     $report=vp3_coding_canvas_response_decode_v1($run);
     if(!$report)return ['received_source'=>null];
-    $artifact=vp3_coding_canvas_response_artifact_v1($report);$canRecover=false;
+    $source=$run['capability_key']==='coding.repair'?vp3_coding_canvas_read_v1($pdo,$user,$aid,$goal['canvas_id'],$goal['source_revision']):null;
+    $base=$source!==null&&hash_equals($source['revision']['source_hash'],(string)$report['source_hash'])?$source['revision']['artifact']:null;
+    $artifact=vp3_coding_canvas_response_artifact_v1($report,$base);$canRecover=false;
     if($artifact!==null&&$run['capability_key']==='coding.repair'&&in_array($run['status'],['failed','cancelled'],true)
         &&personal_capability_has_v242('personal_knowledge.manage',$user)){
-        $source=vp3_coding_canvas_read_v1($pdo,$user,$aid,$goal['canvas_id'],$goal['source_revision']);
         $canRecover=hash_equals($source['revision']['source_hash'],(string)$report['source_hash'])
             &&$source['canvas']['draft_revision']===$goal['expected_draft']&&$source['canvas']['active_revision']===$goal['expected_active'];
     }
     return ['received_source'=>['run_id'=>$runId,'text'=>$report['text'],'received_bytes'=>$report['received_bytes'],
-        'terminal'=>$report['terminal'],'request_id'=>$report['request_id'],'duration_ms'=>$report['duration_ms'],
+        'terminal'=>$report['terminal'],'stop_reason'=>$report['stop_reason'],'request_id'=>$report['request_id'],'duration_ms'=>$report['duration_ms'],
         'source_valid'=>$artifact!==null,'can_recover'=>$canRecover,'provider_attempt'=>vp3_coding_canvas_provider_attempt_v1($pdo,$run)]];
 }
 
@@ -73,7 +74,10 @@ function vp3_coding_canvas_response_recover_v1(PDO $pdo,array $user,int $aid,int
     $run=vp3_coding_canvas_job_row_v1($pdo,$user,$runId);$goal=json_decode($run['goal'],true,16,JSON_THROW_ON_ERROR);
     if((int)$run['agent_id']!==$aid||$goal['conversation_id']!==$cid||$run['capability_key']!=='coding.repair'||!in_array($run['status'],['failed','cancelled'],true))throw new RuntimeException('Open a failed rebuild in its original Chat to recover received code.',409);
     vp3_coding_canvas_sources_current_v1($pdo,$user,$aid,$goal,$runId);
-    $report=vp3_coding_canvas_response_decode_v1($run);$artifact=$report===null?null:vp3_coding_canvas_response_artifact_v1($report);
+    $report=vp3_coding_canvas_response_decode_v1($run);
+    $source=vp3_coding_canvas_read_v1($pdo,$user,$aid,$goal['canvas_id'],$goal['source_revision']);
+    if($report!==null&&!hash_equals($source['revision']['source_hash'],(string)$report['source_hash']))throw new RuntimeException('The source for this received edit changed.',409);
+    $artifact=$report===null?null:vp3_coding_canvas_response_artifact_v1($report,$source['revision']['artifact']);
     if($artifact===null)throw new RuntimeException('The received code is incomplete or outside the Canvas source contract. Inspect it before editing manually.',422);
     // A second click or a reload recovers the same import even if its first HTTP body was lost.
     $key=substr(hash('sha256','coding-received:'.$run['source_key'].':'.$report['text_hash']),0,32);

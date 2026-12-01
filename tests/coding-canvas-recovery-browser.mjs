@@ -87,6 +87,7 @@ async function load(){
   await page.addScriptTag({content:await fs.readFile(new URL('../chat-coding-canvas-v1.js',import.meta.url),'utf8')});
   await resumed;
   await launch.click();
+  if(!await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(element=>element.open))await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
 }
 
 try{
@@ -113,7 +114,9 @@ try{
   job={...job,state:'ready',revision:2};
   await status.getByText('Draft ready to test · fixture-coder',{exact:true}).waitFor();
   await panel.frameLocator('iframe').getByRole('heading',{name:'Saved checklist'}).waitFor();
-  assert.equal(await panel.getByRole('listitem').filter({hasText:'Test'}).getAttribute('aria-current'),'step');
+  assert.equal(await panel.locator('.vp3-coding-canvas-stages').count(),0,'Recovery does not restore the removed Build/Test/Use row');
+  assert.equal(await panel.getByRole('button',{name:'Use this version',exact:true}).isDisabled(),true,'A recovered draft still requires testing before activation');
+  if(!await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(element=>element.open))await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
   assert.deepEqual(state.value.tasks,[{id:'kept',title:'Existing task',status:'open'}]);
   await panel.getByRole('button',{name:'Edit saved request',exact:true}).click();
   assert.equal(records('saved_request').length,0,'Loading a saved brief cannot overwrite personal text');

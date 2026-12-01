@@ -23,7 +23,7 @@ await page.route('https://live.test/api/coding',async route=>{
     case 'resume':case 'job':return respond({job:job()});
     case 'received_source':
       if(holdSource){held=()=>respond({received_source:{run_id:19,text,terminal:false,can_recover:true}});return;}
-      return respond({received_source:{run_id:19,text,terminal:false,can_recover:state==='failed'}});
+      return respond({received_source:{run_id:19,text,terminal:false,duration_ms:12500,can_recover:state==='failed'}});
     case 'recover_source':
       if(loseSave){loseSave=false;return route.abort('connectionreset');}
       return respond({canvas,revision:{id:2,status:'draft',test_passed:false,artifact,source_hash:'c'.repeat(64)},
@@ -48,6 +48,10 @@ try{
   await page.getByRole('button',{name:'Code / App Canvas',exact:true}).click();
   await code.getByText('<h1>Writing',{exact:true}).waitFor();
   assert.equal(requests.filter(x=>x.action==='received_source').length>0,true,'Live source starts automatically when the owner opens the editor');
+  assert.match(await page.locator('.vp3-coding-canvas-dock-status').textContent(),/Receiving code.*KB.*12s/,'The existing footer reports real received bytes and provider duration');
+  assert.equal(await panel.locator('.vp3-coding-canvas-stages').count(),0,'Build/Test/Use row is removed');
+  assert.equal(await panel.locator('.vp3-coding-canvas-source .vp3-coding-live-source').count(),1,'Incoming code shares the saved-source section');
+  assert.equal(await panel.locator('.vp3-coding-canvas-editor-body .vp3-coding-live-source').count(),0,'Received source is not duplicated below the editor');
   text=JSON.stringify({title:'Partial',html:'<img src=x onerror="window.LIVE_CODE_EXECUTED=true">'}).slice(0,-1);
   await page.waitForFunction(()=>document.querySelector('[aria-label="Live generated source"]')?.textContent.includes('onerror'));
   assert.equal(await page.evaluate(()=>window.LIVE_CODE_EXECUTED),undefined,'Live code is rendered as text, never executed');
@@ -65,10 +69,18 @@ try{
   await prompt.fill('');await save.click();
   await live.getByRole('button',{name:'Recover saved draft',exact:true}).click();
   await panel.frameLocator('iframe').getByRole('heading',{name:'New received app'}).waitFor();
+  await panel.getByRole('tab',{name:'Saved v2',exact:true}).click();
+  const sourceInput=panel.locator('.vp3-coding-source-input');await sourceInput.fill('<h1>Unsent local source edit</h1>');
+  await panel.getByRole('tab',{name:'Incoming code',exact:true}).click();
+  await panel.getByRole('tab',{name:'Saved v2',exact:true}).click();
+  assert.equal(await sourceInput.inputValue(),'<h1>Unsent local source edit</h1>','Switching source-version tabs preserves local edits');
+  await panel.getByRole('button',{name:'Discard source edits',exact:true}).click();
+  await panel.getByRole('tab',{name:'Incoming code',exact:true}).click();
   const recover=requests.filter(x=>x.action==='recover_source');
   assert.equal(recover.length,2);assert.equal(recover[0].request_id,recover[1].request_id,'A lost import response reuses the exact save request');
   assert.equal(requests.some(x=>['build','repair','retry','test','apply','save_state'].includes(x.action)),false,'Viewing and importing code never triggers inference, activation or a live data write');
   await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.locator('.vp3-coding-canvas-dock-status').isVisible(),true,'Canvas status remains visible beside the existing footer on phones');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'Live source wraps on phone widths');
   holdSource=true;await live.getByRole('button',{name:'Refresh received code'}).click();
   for(let i=0;!held;i++){if(i>100)throw Error('Missing held source response');await new Promise(resolve=>setTimeout(resolve,20));}
