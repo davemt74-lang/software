@@ -84,6 +84,7 @@ try{
   await page.getByRole('button',{name:'Mute',exact:true}).click();check(await page.evaluate(()=>window.callMuted&&originalCall===document.querySelector('[data-media-type="call"] #vp3PhoneCallBar')),'active call uses its original native controls and event handlers');
   await page.locator('[data-media-type="call"]').getByRole('button',{name:'Minimize',exact:true}).click();check(!await page.evaluate(()=>window.callEnded),'minimizing a call never hangs up');
   const scope={owner_user_id:1,agent_id:7,conversation_id:41,device_id:'a'.repeat(32),session_id:'b'.repeat(32)};
+  check(!await page.evaluate(scope=>VP3FooterMediaV1.openStream({...scope,viewer_surface:'other'}),scope),'an unknown viewer surface cannot dispatch private signaling');
   await page.evaluate(scope=>{
     window.STONEFELLOW_CHAT={csrf:'fixture-csrf',workingAttentionBinding:'fixture-binding'};
     window.STONEFELLOW_CHAT_CONTINUITY={phoneCameraScope:()=>({owner:1,agent:7,conversation:41})};
@@ -92,13 +93,15 @@ try{
     const script=document.createElement('script');script.src='/phone-camera-chat-preview-v1.js';script.dataset.cameraEndpoint='/camera';document.body.append(script);
   },scope);await page.waitForLoadState('networkidle');await page.getByRole('button',{name:'Show live stream',exact:true}).click();await page.getByText('Live video',{exact:true}).waitFor();
   check(await page.locator('.phone-chat-live-preview').count()===0,'the actual Chat live-stream control opens the shared footer viewer');
+  check(await page.evaluate(()=>cameraRequests.some(r=>r.payload.action==='camera_chat_open')),'the actual Chat control retains its native viewer slot independently of Phone Tracking');
   await page.evaluate(scope=>{
     const host=document.createElement('div');host.id='nativeMap';host.dataset.ownerId='1';host.dataset.csrf='fixture-csrf';host.dataset.binding='fixture-binding';document.body.append(host);
     const d=document.createElement('dialog');d.id='phone-stream-dialog';d.dataset.endpoint='/camera';d.innerHTML='<h2 id="phone-stream-name"></h2><section id="phone-stream-preview"><video id="phone-stream-video"></video><p id="phone-stream-status"></p><button id="phone-stream-retry">Retry</button><button id="phone-stream-close">Close</button></section>';document.body.append(d);
   },scope);await page.addScriptTag({url:base+'/phone-map-camera-v1.js'});
   await page.evaluate(scope=>{vp3PhoneMapCameraV1(document.getElementById('nativeMap'),()=>Math.floor(Date.now()/1000),()=>{}).open({id:scope.device_id,status:'approved',name:'Approved phone',live_camera:{session_id:scope.session_id,agent_id:7,conversation_id:41,expires_at:Math.floor(Date.now()/1000)+600}},false);},scope);
   await page.getByText('Live video',{exact:true}).waitFor();check(!await page.locator('#phone-stream-dialog').evaluate(d=>d.open),'the actual Phone Tracking control uses the dock instead of a second modal');
-  check(await page.evaluate(()=>cameraRequests.every(r=>r.payload.action.startsWith('camera_map_')&&r.headers['X-CSRF-Token']==='fixture-csrf')),'live preview reuses native approved map signaling without starting the phone camera');
+  check(await page.evaluate(()=>cameraRequests.every(r=>/^camera_(chat|map)_(open|status|answer|close)$/.test(r.payload.action)&&r.headers['X-CSRF-Token']==='fixture-csrf')&&cameraRequests.some(r=>r.payload.action==='camera_map_open')),'live preview reuses its native approved viewer signaling without starting the phone camera');
+  check(await page.evaluate(()=>{const first=cameraRequests.find(r=>r.payload.action==='camera_chat_open').payload;return cameraRequests.some(r=>r.payload.action==='camera_chat_close'&&r.payload.viewer_id===first.viewer_id)&&cameraRequests.find(r=>r.payload.action==='camera_map_open').payload.viewer_id!==first.viewer_id;}),'switching native surfaces releases only the original viewer before opening an independent peer');
   check(await page.evaluate(()=>yt.state===2),'opening another docked video pauses and minimizes the previous video');
   await load('/stream-page');await page.getByText('Live video',{exact:true}).waitFor();
   check(await page.evaluate(()=>cameraRequests.some(r=>r.payload.action==='camera_map_open'&&r.payload.conversation_id===41)),'live stream reattaches its original approved scope on a new page');

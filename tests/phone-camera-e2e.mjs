@@ -174,14 +174,14 @@ async function shareMapPosition(phone, point) {
 async function openMapPreview(map, trigger, keyboard=false) {
   if (keyboard) await trigger.press('Enter');
   else await trigger.click();
-  await map.locator('#phone-stream-dialog[open]').waitFor();
-  await map.locator('#phone-stream-preview[data-state="live"]').waitFor({timeout:30000});
-  await decodedVideo(map.locator('#phone-stream-video'));
+  await map.locator('.vp3-footer-stream[data-state="live"]').waitFor({timeout:30000});
+  assert.equal(await map.locator('#phone-stream-dialog').isVisible(),false,'the actual map control opens the shared footer instead of a second modal');
+  await decodedVideo(map.locator('.vp3-footer-stream video'));
 }
 
 async function mapPreviewCleared(map) {
-  await eventually('a stopped or revoked map stream clears its video',()=>map.locator('#phone-stream-video')
-    .evaluate(video=>!video.srcObject));
+  await eventually('a stopped or revoked map stream clears its video',()=>map.locator('.vp3-footer-stream video')
+    .evaluateAll(videos=>videos.every(video=>!video.srcObject)));
 }
 
 async function screenshot(page, name) {
@@ -195,13 +195,14 @@ async function openChatStream(chat, announcement) {
   const originalURL=chat.url();
   const pages=chat.context().pages().length;
   await announcement.getByRole('button',{name:'Show live stream',exact:true}).click();
-  const live=chat.locator('#chatThread .phone-chat-live-preview[data-state="live"]');
+  const live=chat.locator('.vp3-footer-stream[data-state="live"]');
   await live.waitFor({timeout:30000});
   assert.equal(chat.url(),originalURL,'opening a stream keeps the owner in the same conversation');
   assert.equal(chat.context().pages().length,pages,'the stream stays in the same tab');
   assert.equal(await live.evaluate(panel=>Boolean(panel.closest('dialog,[role="dialog"]'))),false,
-    'the player renders in the Chat canvas');
-  await decodedVideo(live.getByLabel('Private phone camera',{exact:true}));
+    'the player renders at the shared footer without a second modal');
+  assert.equal(await chat.locator('#chatThread .phone-chat-live-preview').count(),0,'the announcement does not start a second inline player');
+  await decodedVideo(live.getByLabel('Private connected phone camera',{exact:true}));
 }
 
 async function reviewedTake(phone) {
@@ -226,7 +227,7 @@ async function reviewedTake(phone) {
 }
 
 async function verifyRecording(chat, selected, second, foreign) {
-  const panel=chat.locator('#chatThread [data-phone-recording-owner]');
+  const panel=chat.locator('.vp3-footer-stream [data-phone-recording-owner]');
   const phone=selected.phone;
   await phone.setViewportSize({width:375,height:620});
   const uploads=[];
@@ -331,8 +332,10 @@ async function verifyMapMarker(origin, desktop, owner, idle) {
   await map.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await livePin.evaluate(marker=>getComputedStyle(marker,'::before').animationName),'none');
   await openMapPreview(map,livePin);
-  const streamIdentity=await map.locator('#phone-stream-dialog').innerText();
-  assert.match(streamIdentity,/Map camera/i);
+  const streamIdentity=await map.evaluate(()=>JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:'+window.VP3_FOOTER_MEDIA_V1.owner_id)).stream);
+  assert.equal(streamIdentity.device_id,paired.device.id,'the dock is bound to the selected streaming phone');
+  assert.equal(streamIdentity.session_id,camera.session_id,'the dock uses the holder-authorized camera session');
+  assert.match(await map.locator('[data-media-type="stream"] .vp3-footer-media-title').innerText(),/Map camera/i);
   const editor=await desktop.newPage();
   const editorURL=new URL('/video-editor.php',origin);
   editorURL.searchParams.set('agent',camera.agent_id || 'system');
@@ -340,9 +343,9 @@ async function verifyMapMarker(origin, desktop, owner, idle) {
   editorURL.searchParams.set('camera_session',camera.session_id);
   await editor.goto(editorURL.href);
   await movingPreview(editor);
-  await decodedVideo(map.locator('#phone-stream-video'));
-  await map.locator('#phone-stream-close').click();
-  await map.locator('#phone-stream-dialog').waitFor({state:'hidden'});
+  await decodedVideo(map.locator('.vp3-footer-stream video'));
+  await map.getByRole('button',{name:'Close stream',exact:true}).click();
+  await map.locator('.vp3-footer-stream').waitFor({state:'hidden'});
   await mapPreviewCleared(map);
   await movingPreview(editor);
   await openMapPreview(map,livePin,true);
@@ -536,19 +539,19 @@ try {
   await openChatStream(chat,announcement);
   await screenshot(chat,'owner-chat-live-stream');
   await movingPreview(editor);
-  await decodedVideo(map.locator('#phone-stream-video'));
-  await chat.getByRole('button',{name:'Hide live stream',exact:true}).click();
-  const chatVideoCleared=()=>chat.locator('#chatThread .phone-chat-live-preview video').evaluateAll(videos=>videos.every(video=>!video.srcObject));
-  await eventually('hiding the inline stream releases its receiver',chatVideoCleared);
+  await decodedVideo(map.locator('.vp3-footer-stream video'));
+  await chat.getByRole('button',{name:'Close stream',exact:true}).click();
+  const chatVideoCleared=()=>chat.locator('.vp3-footer-stream video').evaluateAll(videos=>videos.every(video=>!video.srcObject));
+  await eventually('closing the Chat footer stream releases its receiver',chatVideoCleared);
   await movingPreview(editor);
-  await decodedVideo(map.locator('#phone-stream-video'));
+  await decodedVideo(map.locator('.vp3-footer-stream video'));
   await openChatStream(chat,announcement);
   assert.equal(await selected.phone.evaluate(()=>window.cameraReads.length),1,'all three private viewers share the holder’s one authorized camera capture');
   const submittedClip=await verifyRecording(chat,selected,second,foreign);
   await selected.phone.locator('#phone-camera-stop').click();
   await ended(editor,selected.phone);
   await mapPreviewCleared(map);
-  await eventually('holder stop clears the inline Chat video',chatVideoCleared);
+  await eventually('holder stop clears the Chat footer video',chatVideoCleared);
   await chat.reload();
   const receiptLink=chat.locator('#chatThread').getByRole('link',{name:'Open submitted recording',exact:true});
   await receiptLink.waitFor({timeout:20000});
@@ -558,11 +561,21 @@ try {
   await mapContext.close();
   assert.equal(await second.phone.evaluate(()=>window.cameraReads.length),0);
   console.log('PASS private camera: two existing pairings, scoped Chat request, real decoded WebRTC video, stalled media on a connected peer, named stop announcement, fresh consent on reconnect and editor stop.');
-  console.log('PASS owner Chat camera: the holder’s start announcement opens decoded video inside the conversation, hiding and reopening preserves map and editor streams, and holder stop clears all three viewers.');
+  console.log('PASS owner Chat camera: the holder’s start announcement opens decoded video at the shared footer, closing and reopening preserves map and editor streams, and holder stop clears all three viewers.');
   console.log('PASS per-camera recording: holder approval, local playback and download, replacement take, explicit submission, and byte-identical delivery only to the owner.');
   await verifyMapMarker(origin,desktop,owner,second);
   console.log('PASS phone map camera: only the streaming marker opens a private moving preview, concurrent editor video survives closing and reopening the popup, and revocation clears both viewers.');
 } catch (error) {
+  for (const [index,page] of (browser?.contexts().flatMap(context=>context.pages())||[]).entries()) {
+    try {
+      console.error('Camera failure page '+index,await page.evaluate(()=>({path:location.pathname,
+        views:[...document.querySelectorAll('#phoneCameraPreview,#phone-camera-panel,.vp3-footer-stream')].map(node=>({id:node.id,state:node.dataset.state,text:node.innerText})),
+        peers:window.cameraPeers?.map(peer=>({connection:peer.connectionState,ice:peer.iceConnectionState,signaling:peer.signalingState})),
+        tracks:window.cameraReads?.flatMap(read=>read.tracks.map(track=>({kind:track.kind,state:track.readyState})))
+      })));
+      await screenshot(page,'camera-failure-'+index);
+    } catch {}
+  }
   if (serverErrors) console.error(serverErrors.slice(-2500));
   throw error;
 } finally {

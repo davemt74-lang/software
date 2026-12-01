@@ -390,6 +390,9 @@ try {
   equal(resumed.resolved.media_playback.history_ref, fixture.seeded.refs.native, 'Resume is bound to the exact measured historical receipt');
   equal(resumed.resolved.media_playback.position_seconds, 22, 'Native resume position is server-validated historical position');
   await nativeStarted(page, resumed.card);
+  check(await page.evaluate(() => [...document.querySelectorAll('audio.chat-audio-player')].some(audio => audio.dataset.trackId==='71'
+    && !audio.paused && Number.isFinite(audio.duration) && audio.duration>30 && audio.duration<90)),
+    'The real browser decodes a complete seekable stream for the exact 22-second Resume');
   await waitUntil(() => nativeCount() === quietCounts[0]+2, 'Exact historical Resume creates one accepted native session');
   check(await page.evaluate(() => [...document.querySelectorAll('audio.chat-audio-player')].some(audio => audio.dataset.trackId==='71'
     && !audio.paused && audio.currentTime>=21 && audio.currentTime<30)), 'The canonical native player actually resumes near22seconds');

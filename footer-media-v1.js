@@ -147,7 +147,8 @@
   }
   function clearYouTube(release=true){hint('youtube',null);if(release)releaseLock();}
   function validStream(s){return s?.owner_user_id===owner&&Number.isSafeInteger(s.agent_id)&&s.agent_id>=0
-    &&Number.isSafeInteger(s.conversation_id)&&s.conversation_id>0&&/^[a-f0-9]{32}$/.test(s.device_id)&&/^[a-f0-9]{32}$/.test(s.session_id);}
+    &&Number.isSafeInteger(s.conversation_id)&&s.conversation_id>0&&/^[a-f0-9]{32}$/.test(s.device_id)&&/^[a-f0-9]{32}$/.test(s.session_id)
+    &&(s.viewer_surface===undefined||['chat','map'].includes(s.viewer_surface));}
   function closeStream(preserve=false){
     const view=stream;if(!view)return;stream=null;clearTimeout(view.timer);view.recordingCleanup?.();view.receiver?.finish('stopped','Preview closed.');
     streamRelease=(view.opened?Promise.resolve(view.sent&&view.request('close',{},undefined,true)):view.opening.catch(()=>{}).then(()=>view.sent&&view.request('close',{},undefined,true))).catch(()=>{});
@@ -164,15 +165,17 @@
     const view={scope,video,sent:false},display=(state,text)=>{if(stream!==view)return;status.textContent=text;content.dataset.state=state;retry.hidden=state!=='unavailable';if(state==='live')clearTimeout(view.timer);};
     const card=mount('stream',content,{onMinimize:()=>{view.receiver?.finish('stopped','Preview paused.');},onExpand:()=>openStream(scope)});if(!card)return false;
     view.card=card;stream=view;
+    // Retain the native Chat/map slots so private viewers in different tabs do not evict one another.
+    const surface=scope.viewer_surface==='chat'?'chat':'map';
     const viewer=crypto.randomUUID().replaceAll('-',''),headers={'Content-Type':'application/json','X-CSRF-Token':cfg.csrf,'X-VP3-Working-Attention':cfg.binding};
     view.request=async(action,fields={},signal,keepalive)=>{
       if(action!=='close'&&(stream!==view||!privateContext()||navigator.onLine===false))throw Error('Preview closed.');
       const {agent_id,conversation_id,device_id,session_id}=scope;
-      const r=await window.VP3PhoneCameraPreview.post(cfg.camera_endpoint,headers,{agent_id,conversation_id,device_id,session_id,viewer_id:viewer,action:'camera_map_'+action,...fields},signal,keepalive);
+      const r=await window.VP3PhoneCameraPreview.post(cfg.camera_endpoint,headers,{agent_id,conversation_id,device_id,session_id,viewer_id:viewer,action:'camera_'+surface+'_'+action,...fields},signal,keepalive);
       if(r.camera&&(r.camera.viewer_id!==viewer||r.camera.device_id!==device_id||r.camera.session_id!==session_id))throw Error('Camera changed.');return r;
     };
     display('connecting','Reconnecting to the phone’s active stream…');
-    hint('stream',{owner_user_id:owner,agent_id:scope.agent_id,conversation_id:scope.conversation_id,device_id:scope.device_id,session_id:scope.session_id});
+    hint('stream',{owner_user_id:owner,agent_id:scope.agent_id,conversation_id:scope.conversation_id,device_id:scope.device_id,session_id:scope.session_id,viewer_surface:surface});
     view.opening=(async()=>{
       if(!await ready())throw Error('Open a workspace with the Chat footer to view this stream.');
       await script(cfg.camera_ice,()=>!!window.VP3PhoneCameraICE);await script(cfg.camera_receiver,()=>!!window.VP3PhoneCameraPreview);await streamRelease;
@@ -185,6 +188,7 @@
     })();
     view.opening.then(initial=>{
       if(stream!==view)return;view.opened=true;
+      if(initial?.camera?.device_name)card.title(initial.camera.device_name+' · Live stream');
       view.timer=setTimeout(()=>view.receiver?.finish('unavailable','No live video arrived. Retry the preview.'),45000);
       view.receiver=window.VP3PhoneCameraPreview.receive({video,sessionId:scope.session_id,deviceId:scope.device_id,request:view.request,initial,display,
         onEnd:()=>{if(stream===view){hint('stream',null);void view.request('close',{},undefined,true).catch(()=>{});}}});
