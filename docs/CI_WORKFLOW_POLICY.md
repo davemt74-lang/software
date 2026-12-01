@@ -93,6 +93,15 @@ filename and required policy, runtime, database, HTTP and browser commands are
 registered in the consolidation check. Failures remain blocking; the gate does
 not publish production deployment packages.
 
+## Hardware Builds and device automation gate
+
+`section15-hardware-automation.yml` retains PHP 8.1/8.3 device approval
+receipts and also verifies Hardware Builds private storage, populated upgrades,
+SDK reports and the real Chat canvas. Hardware Builds uses SQLite and an
+explicit MySQL 8 service, plus browser acceptance with required screenshots.
+Relevant hardware, catalog, Chat, schema and navigation paths trigger this
+existing gate on PRs and main. No extra permanent workflow is introduced.
+
 ## Historical phases
 
 Historical YAML definitions are stored in `.github/workflow-archive/`. The test files they reference remain in `tests/`; they have not been deleted.

@@ -964,6 +964,13 @@ jobs:
             test -s "_deploy/$path"
           done
 
+          for path in hardware-builds-v1.js hardware-builds-explorer-v1.js hardware-builds-v1.css \
+                      assets/hardware-builds/catalog-v1.json api/hardware-builds-v1.php \
+                      includes/hardware-builds-v1.php includes/hardware-builds-config-v1.php \
+                      includes/hardware-builds-chat-v1.php includes/hardware-builds-view-v1.php; do
+            test -s "_deploy/$path"
+          done
+
           # Production updates must never touch local secrets or user/runtime data.
           test ! -e _deploy/.git
           test ! -e _deploy/config.php
