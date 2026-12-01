@@ -30,13 +30,15 @@ $disabled=($_GET['disabled']??'')==='1';setcookie('hardware_disabled',$disabled?
 $user=['id'=>$owner,'is_active'=>1];
 ?><!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hardware Builds journey</title>
-<link rel="stylesheet" href="/chat.css"><style>body{margin:0}#fixtureOrb{position:fixed;right:16px;bottom:14px;z-index:50;background:#155e53;color:white;padding:8px;border-radius:50%;width:46px;height:46px;display:grid;place-items:center;font-size:10px}.chat-sidebar a{display:block;margin:12px}.chat-app{grid-template-columns:180px minmax(0,1fr)}@media(max-width:820px){.chat-app{grid-template-columns:minmax(0,1fr)}.chat-sidebar{display:none}}</style>
+<link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/agent-orb.css"><style>body{margin:0}#fixtureOrb{position:fixed;right:16px;bottom:14px;z-index:50;background:#155e53;color:white;padding:8px;border-radius:50%;width:46px;height:46px;display:grid;place-items:center;font-size:10px}.chat-sidebar a{display:block;margin:12px}.chat-app{grid-template-columns:180px minmax(0,1fr)}@media(max-width:820px){.chat-app{grid-template-columns:minmax(0,1fr)}.chat-sidebar{display:none}}</style>
 </head><body><div class="chat-app"><aside class="chat-sidebar"><button id="newChatButton">New Chat</button><div id="chatHistory"></div><a href="/chat.php?hardware_builds=1" data-hardware-builds-open>Hardware Builds</a></aside>
 <main class="chat-main"><header class="chat-topbar"><a href="/chat.php?hardware_builds=1" data-hardware-builds-open>Hardware Builds</a></header>
 <section class="chat-thread" id="chatThread"><div id="chatWelcome" hidden></div></section>
 <div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer" id="chatForm"><textarea id="chatInput" aria-label="Chat message"></textarea><button id="sendChatButton" type="submit">Send</button></form></div></main></div>
-<div id="fixtureOrb" aria-label="Agent orb">Agent</div>
+
 <script>window.STONEFELLOW_CHAT={userId:<?= $owner ?>,agentId:0,endpoint:'/fixture/chat-api',csrf:'chat-fixture',initialView:'chat',initialConversationId:42,workingAttentionBinding:'fixture-binding-<?= $owner ?>'};</script>
 <?= vp3_hardware_chat_runtime_v1($user,0,'fixture-binding-'.$owner) ?>
-<script src="/chat.js"></script>
+<script>window.VP3_ORB_CONFIG={ownerKey:'<?= $owner ?>',agentId:0,chatUrl:'/chat.php',chatEndpoint:'/fixture/chat-api',csrf:'chat-fixture'};
+window.STONEFELLOW_NOTIFICATION_CENTER={open(){},refresh(){}};window.StonefellowPremiumVoiceV122={};</script>
+<script src="/chat.js"></script><script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script>
 </body></html>

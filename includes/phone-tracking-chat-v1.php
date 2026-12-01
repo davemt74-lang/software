@@ -709,7 +709,11 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         if (isset($markers[$assistant])) {
             $i=$markers[$assistant];
             $context=['source'=>'private_phone_tracking','actions'=>vp3_phone_chat_actions_v1($record['map_link'],$aid,$cid,$record['map_device_id'],$record['live_device'])];
-            if ($record['map_link']==='localresult') {
+            if($record['map_link']==='information'&&preg_match('/\A[a-f0-9]{32}\z/D',(string)$record['query_hash'])){
+                $reply=vp3_phone_information_chat_reply_v1($pdo,(int)$user['id'],$aid,$cid,(string)$record['map_device_id'],$record['query_hash']);
+                $rows[$i]['message']=$reply?$reply['speech']:'This connected-phone reply is unavailable.';
+                if(!$reply)$context['actions']=[];
+            } elseif ($record['map_link']==='localresult') {
                 [$rows[$i]['message'],$context['sources']]=vp3_phone_local_history_v1($pdo,$record);
             } else {
                 $rows[$i]['message']=vp3_phone_arrival_history_answer_v1($pdo,$user,$aid,$cid,$record);

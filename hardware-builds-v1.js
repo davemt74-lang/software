@@ -88,6 +88,10 @@
   }
   function close(restoreFocus=true){
     const s=current;current=null;if(!s)return;
+    if(thread.closest('.vp3-orb-chat-host')){const view=thread.dataset.view,views=[...thread.querySelectorAll('[data-chat-view]')].map(node=>({node,hidden:node.hidden}));window.VP3AgentOrb?.close?.();
+      if(view&&view!=='chat'){thread.dataset.view=view;for(const item of views)item.node.hidden=item.hidden;}}
+    s.footerObserver?.disconnect();window.removeEventListener('resize',s.positionPopup);s.form?.removeEventListener('submit',s.showChat,true);document.body.classList.remove('vp3-hardware-view');
+    for(const key of ['center','bottom','height','width','footer-space'])document.body.style.removeProperty('--vp3-hardware-popup-'+key);
     clearInterval(s.scopeTimer);s.controller.abort();s.explorer?.destroy();s.panel.remove();main.classList.remove('vp3-hardware-open');
     if(restoreFocus&&s.opener?.isConnected)s.opener.focus();
   }
@@ -101,6 +105,15 @@
     const dismiss=node('button','Close');dismiss.type='button';dismiss.setAttribute('aria-label','Close Hardware Builds');dismiss.addEventListener('click',()=>close());
     header.append(heading,dismiss);panel.append(header,template.content.cloneNode(true));main.insertBefore(panel,thread);main.classList.add('vp3-hardware-open');
     const s={panel,heading,root:panel.querySelector('#vp3-hardware-studio'),opener,controller:new AbortController(),loading:true,busy:false,dirty:true,baseline:null,build:null,savedId:null,draftId:null,pendingReport:null};current=s;
+    document.body.classList.add('vp3-hardware-view');
+    s.positionPopup=()=>{if(!active(s))return;const footer=document.getElementById('chatComposerShell'),r=footer?.getBoundingClientRect();if(!r)return;
+      const style=document.body.style;style.setProperty('--vp3-hardware-popup-footer-space',Math.max(0,innerHeight-r.top)+'px');style.setProperty('--vp3-hardware-popup-center',(r.left+r.width/2)+'px');
+      style.setProperty('--vp3-hardware-popup-bottom',Math.max(8,innerHeight-r.top+8)+'px');
+      style.setProperty('--vp3-hardware-popup-height',Math.max(80,r.top-76)+'px');style.setProperty('--vp3-hardware-popup-width',Math.max(100,r.width-24)+'px');};
+    s.showChat=()=>{if(active(s)){s.positionPopup();window.VP3AgentOrb?.open?.();}};
+    s.form=document.getElementById('chatForm');s.form?.addEventListener('submit',s.showChat,true);
+    if('ResizeObserver' in window){s.footerObserver=new ResizeObserver(s.positionPopup);const footer=document.getElementById('chatComposerShell');if(footer)s.footerObserver.observe(footer);}
+    window.addEventListener('resize',s.positionPopup);s.positionPopup();
     s.explorer=window.VP3HardwareExplorerV1.mount(s.root,{catalog:cfg.catalog,onChange:()=>{
       if(!s.loading&&s.explorer){if(s.draftId!==s.explorer.getId()){s.draftId=s.explorer.getId();s.savedId=null;s.build=null;s.baseline=null;s.pendingReport=null;savedServiceDefaults(s);sdkSummary(s);}changed(s);}
     }});s.draftId=s.explorer.getId();s.loading=false;
@@ -149,7 +162,7 @@
         +(c.custom_components.length?'\nAdditional parts: '+c.custom_components.map(p=>p.name+' ('+p.category+(p.connector?', '+p.connector.slice(0,80):'')+(p.sdk_change_required?', SDK changes requested':'')+')').join('; '):'')
         +(draft.custom_sdk_request?'\nSDK changes requested: '+draft.custom_sdk_request:'')+(draft.homeserver_required?'\nHomeServer integration: '+(draft.homeserver_notes||'Requirements review needed.'):'')
         +'\nThese are planned parts and manual reports; device compatibility and SDK installation need verification.';
-      input.value=[input.value.trim(),summary].filter(Boolean).join('\n\n');input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();notify(s,'Build summary added to your current Agent chat draft.');
+      input.value=[input.value.trim(),summary].filter(Boolean).join('\n\n');input.dispatchEvent(new Event('input',{bubbles:true}));s.showChat();input.focus();notify(s,'Build summary added to your current Agent chat draft.');
     });
     s.scopeTimer=setInterval(()=>{if(!ownerCurrent())close(false);},800);
     sdkSummary(s);parts(s);changed(s);heading.focus();

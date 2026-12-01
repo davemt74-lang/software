@@ -24,9 +24,13 @@
     const w=card.getBoundingClientRect().width,h=card.getBoundingClientRect().height;card.style.left=Math.max(12,Math.min(innerWidth-w-12,r?.left??innerWidth-w-12))+'px';
     card.style.top=Math.max(12,Math.min(innerHeight-h-12,r&&r.top>h+24?r.top-h-12:(r?.bottom??0)+12))+'px';};
   function action(host,label,fn,key){const b=make('button',label);b.type='button';if(key)b.dataset[key]='';b.addEventListener('click',fn);host.append(b);return b;}
+  const inCurrentChat=row=>row&&window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady?.()!==false&&Number(window.STONEFELLOW_CHAT?.userId)===Number(cfg.owner_id)
+    &&Number(window.STONEFELLOW_CHAT?.agentId||0)===row.agent_id
+    &&Number(window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()||0)===row.conversation_id
+    &&document.getElementById('chatThread')?.dataset.view==='chat'&&document.getElementById('chatThread')?.getClientRects().length>0;
   function render(){
     const call=window.VP3PhoneWorkspaceV1?.attention?.();card.replaceChildren();
-    if(!ownerCurrent()||!call&&!update){card.hidden=true;return;}card.hidden=false;
+    if(!ownerCurrent()||!call&&(!update||inCurrentChat(update))){card.hidden=true;return;}card.hidden=false;
     const actions=make('div');actions.className='vp3-agent-phone-actions';
     if(call&&call.owner_id===Number(cfg.owner_id)){
       card.append(make('h3',call.incoming?'Incoming phone call':'Phone call'),make('p',String(call.caller||'Unknown caller').slice(0,250)));
@@ -50,7 +54,7 @@
     const url=new URL(row.url,location.href),expected=new URL('notifications.php',new URL(endpoint.href.replace(/api\/agent-phone-shell-v1\.php(?:\?.*)?$/,'')));
     if(url.origin!==location.origin||url.username||url.password||url.pathname!==expected.pathname||url.searchParams.get('open')!==String(row.id))return;
     restoreSeen();if(seen.has(row.id))return;seen.add(row.id);try{localStorage.setItem('vp3:phone-activity:'+cfg.owner_id,JSON.stringify([...seen].slice(-150)));}catch(_){}
-    update={...row,url:url.href};window.VP3AgentOrb?.bubble?.(row.speech);render();
+    update={...row,url:url.href};if(!inCurrentChat(row))window.VP3AgentOrb?.bubble?.(row.speech);render();
     window.dispatchEvent(new CustomEvent('vp3:personal-phone-activity',{detail:{owner_id:Number(cfg.owner_id),message_id:row.message_id,conversation_id:row.conversation_id,agent_id:row.agent_id,speech:row.speech,url:url.href}}));
     void voiceReady.then(()=>window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen?.(row.speech,()=>foreground()&&!window.VP3PhoneWorkspaceV1?.attention?.(),{autoReply:false}));
   }

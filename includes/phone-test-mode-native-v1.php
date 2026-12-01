@@ -64,13 +64,18 @@ function vp3_phone_test_callback_v1(PDO $pdo,string $id,string $event,array $for
         if(in_array($r['call'],['completed','busy','failed','no-answer','canceled'],true))return [];
         if($event==='answer'){$speak=true;return ['call'=>'answered','provider_sid'=>$sid,'answered_epoch'=>$r['answered_epoch']??$now];}
         $state=$form['CallStatus']??'';
-        return in_array($state,['completed','busy','failed','no-answer','canceled'],true)?['call'=>$state,'provider_sid'=>$sid,'call_finished_epoch'=>$now]:[];
-    });return $speak;
+        if(!in_array($state,['completed','busy','failed','no-answer','canceled'],true))return [];
+        $result=['call'=>$state,'provider_sid'=>$sid,'call_finished_epoch'=>$now];
+        if(!empty($live['config']['conversation'])&&!in_array($r['conversation']??null,['failed','withheld','timed_out'],true))$result['conversation']='ended';
+        return $result;
+    });
+    try{require_once __DIR__.'/phone-test-mode-chat-v1.php';vp3_phone_test_chat_publish_v1($pdo,$owner,$id,$now);}catch(Throwable){/* A Chat retry must not interrupt carrier audio. */}
+    return $speak;
 }
 function vp3_phone_test_call_v1(PDO $pdo,array $row,array $live,int $now): array
 {
     [$account]=vp3_phone_twilio_credentials_v100();
-    $fields=['From'=>$live['line']['phone_e164'],'To'=>$live['phone']['phone_e164'],'Timeout'=>20,'TimeLimit'=>30,
+    $fields=['From'=>$live['line']['phone_e164'],'To'=>$live['phone']['phone_e164'],'Timeout'=>20,'TimeLimit'=>!empty($live['config']['conversation'])?180:60,
         'Url'=>vp3_phone_test_callback_url_v1($row['test_id'],'answer'),'Method'=>'POST',
         'StatusCallback'=>vp3_phone_test_callback_url_v1($row['test_id'],'status'),'StatusCallbackMethod'=>'POST'];
     // TEST MODE never enables recording, a browser SDK, or a production outreach policy.
@@ -94,11 +99,18 @@ function vp3_phone_test_model_v1(PDO $pdo,array $row,array $live,int $now): arra
     $aid=$live['config']['agent_id'];$health=vp3_initiative_inference_health_v1($pdo,$live['user'],$aid);
     if(empty($health['ready']))return ['model'=>'blocked','model_route'=>$health['route']??'none','model_reason'=>$health['reason']??'route_unavailable'];
     $prompt=json_encode(['task'=>'Return one short sentence confirming a VP3 TEST MODE model-route check. Do not claim a call, request or image was delivered. No account records or tools are supplied.'],JSON_THROW_ON_ERROR);
-    $answer=vp3_initiative_model_v1($pdo,$live['user'],$prompt,'vp3.phone-test-mode.v1',$aid,
-        beforeInference:static fn()=>vp3_phone_test_current_v1($pdo,vp3_phone_test_row_v1($pdo,(int)$row['owner_user_id'],$row['test_id']),time()));
+    $answer=vp3_ai_with_budget_v1(20,static fn()=>vp3_initiative_model_v1($pdo,$live['user'],$prompt,'vp3.phone-test-mode.v1',$aid,true,
+        beforeInference:static fn()=>vp3_phone_test_current_v1($pdo,vp3_phone_test_row_v1($pdo,(int)$row['owner_user_id'],$row['test_id']),time()),job:['background'=>true]));
     $value=vp3_tool_json_object_v1($answer,['message'],2000);$text=$value['message']??null;
     vp3_phone_test_need_v1(is_string($text)&&trim($text)!==''&&mb_strlen($text)<=240,'The model did not return a valid test result.');
     return ['model'=>'completed','model_route'=>$health['route'],'model_text'=>trim($text)];
+}
+/** Keep the single dedicated runner available for speech while this test call is active. */
+function vp3_phone_test_image_can_claim_v1(array $row,int $now): bool
+{
+    $c=json_decode($row['config_json'],true);$r=json_decode($row['result_json'],true);
+    return empty($c['conversation'])||!in_array($r['call']??null,['submitted','answered'],true)
+        ||$now-(int)($r['call_submitted_epoch']??$row['created_epoch'])>=210;
 }
 function vp3_phone_test_image_queue_v1(PDO $pdo,array $row,array $live,int $now): array
 {
@@ -139,9 +151,11 @@ function vp3_phone_test_image_reconcile_v1(PDO $pdo,array $row,array $live,int $
         $keys=[(int)$row['owner_user_id'],$g['device_id'],$g['grant_id'],$item['item_ref']];
         $q=$pdo->prepare('SELECT 1 FROM vp3_phone_agent_receipts_v1 WHERE owner_user_id=? AND device_id=? AND grant_id=? AND item_ref=?');$q->execute($keys);
         if(!$q->fetchColumn())$pdo->prepare('INSERT INTO vp3_phone_agent_receipts_v1(owner_user_id,device_id,grant_id,item_ref,source_revision,revision,updated_epoch) VALUES(?,?,?,?,?,1,?)')->execute([...$keys,$item['source_revision'],$now]);
-        // The native Inbox receipt is the delivery proof. Push is a separate best-effort wake-up.
-        try{$device=vp3_phone_row_v1($pdo,(int)$row['owner_user_id'],$g['device_id']);vp3_phone_push_event_enqueue_v1($pdo,$device,['type'=>'agent_item','id'=>$item['item_ref'],'revision'=>(int)$item['revision'],'expires_epoch'=>min($now+3600,(int)$device['expires_at'])],$now);}catch(Throwable){}
-        return ['image'=>'inbox','item_ref'=>$item['item_ref'],'image_saved_epoch'=>$now,'image_sent_epoch'=>$now];
+        // The native Inbox receipt is delivery proof; notification states stay separate.
+        require_once __DIR__.'/phone-test-mode-notifications-v1.php';
+        $device=vp3_phone_row_v1($pdo,(int)$row['owner_user_id'],$g['device_id']);
+        $notification=vp3_phone_test_image_notification_v1($pdo,$row,$device,$item,$now);
+        return ['image'=>'inbox','item_ref'=>$item['item_ref'],'image_saved_epoch'=>$now,'image_sent_epoch'=>$now]+$notification;
     });
 }
 function vp3_phone_test_execute_v1(PDO $pdo,array $row,int $now,array $adapters=[]): void
@@ -167,6 +181,8 @@ function vp3_phone_test_execute_v1(PDO $pdo,array $row,int $now,array $adapters=
         try{$result=($adapters['image_reconcile']??'vp3_phone_test_image_reconcile_v1')($pdo,$fresh,vp3_phone_test_current_v1($pdo,$fresh,$now),$now);if($result)$r=vp3_phone_test_patch_v1($pdo,$owner,$id,$result);}
         catch(Throwable){$r=vp3_phone_test_patch_v1($pdo,$owner,$id,['image'=>'blocked','image_reason'=>'The saved image or companion permission changed.']);}
     }
+    require_once __DIR__.'/phone-test-mode-chat-v1.php';
+    vp3_phone_test_chat_publish_v1($pdo,$owner,$id,$now);
     if(!array_intersect(array_intersect_key($r,array_flip(['call','request','image','model'])),['waiting','attempting','queued']))
         vp3_phone_test_patch_v1($pdo,$owner,$id,[],'finished');
 }

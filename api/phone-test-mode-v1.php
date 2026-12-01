@@ -22,7 +22,7 @@ try{
     $action=$input['action']??'state';$now=time();
     $keys=match($action){'state'=>['action','agent_id'],'tab'=>['action','agent_id','csrf_token','tab_id','sequence','closed'],
         'save_number'=>['action','agent_id','csrf_token','phone_e164','expected_revision'],
-        'arm'=>['action','agent_id','csrf_token','mode','confirmed','request_id','number_id','phone_revision','device_id','request','image'],
+        'arm'=>['action','agent_id','csrf_token','mode','confirmed','request_id','number_id','conversation_id','phone_revision','device_id','request','image','conversation'],
         'cancel'=>['action','agent_id','csrf_token','test_id'],default=>[]};
     vp3_phone_test_need_v1($keys&&!array_diff(array_keys($input),$keys),'Unsupported TEST MODE request.',422);
     if($method==='POST'&&$action==='tab'){
@@ -44,7 +44,9 @@ try{
     }elseif(!($method==='GET'&&$action==='state'))throw new RuntimeException('Unsupported TEST MODE action.',422);
     $phone=VP3OperatorOwnerPhoneV1::read($pdo,$scope['user']);$devices=[];
     if(vp3_phone_schema_ready_v1($pdo))foreach(vp3_phone_sql_v1($pdo,"SELECT id,device_name FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND device_status='approved' AND expires_at>?",[$owner,$now])->fetchAll(PDO::FETCH_ASSOC) as $d)
-        $devices[]=['id'=>$d['id'],'name'=>trim($d['device_name'])?:'Connected phone #'.substr($d['id'],0,8)];
+        {$enrollment=vp3_phone_agent_workspace_ready_v1($pdo)?vp3_phone_agent_workspace_enrollment_v1($pdo,$owner,$d['id']):null;
+        $devices[]=['id'=>$d['id'],'name'=>trim($d['device_name'])?:'Connected phone #'.substr($d['id'],0,8),
+            'inbox_notifications_enabled'=>$enrollment&&(int)$enrollment['enabled']===1&&(int)$enrollment['selected_agent_id']===$aid&&(int)$enrollment['notifications_enabled']===1];}
     $q=$pdo->prepare('SELECT * FROM vp3_phone_test_runs_v1 WHERE owner_user_id=? ORDER BY created_epoch DESC LIMIT 1');$q->execute([$owner]);$last=$q->fetch(PDO::FETCH_ASSOC);
     $healthPath=agent_runtime_v125_root().'/workers/phone-test-mode-health-v1.json';$health=null;
     if(is_file($healthPath)&&!is_link($healthPath)){$raw=@file_get_contents($healthPath,false,null,0,512);$h=is_string($raw)?json_decode($raw,true):null;
@@ -52,7 +54,7 @@ try{
     echo json_encode(['ok'=>true,'owner_user_id'=>$owner,'state'=>['mode'=>'TEST MODE','phone_e164'=>$phone['phone_e164'],
         'phone_revision'=>$phone['phone_revision'],'revision'=>$phone['revision'],'agent_id'=>$aid,
         'numbers'=>vp3_phone_workspace_numbers_v1($pdo,$scope),'devices'=>$devices,'tabs'=>vp3_phone_test_tabs_v1($pdo,$owner,$now),'worker'=>$health,
-        'worker_command'=>'php '.escapeshellarg(STONEFELLOW_ROOT.'/phone-test-mode-worker.php').' --loop',
+        'worker_command'=>'/usr/local/bin/php '.escapeshellarg(STONEFELLOW_ROOT.'/phone-test-mode-worker.php').' --loop',
         'run'=>$run??($last?vp3_phone_test_view_v1($pdo,$last,$now):null)]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 }catch(Throwable $error){$code=$error instanceof VP3PhoneWorkspaceException?$error->httpStatus:(in_array($error->getCode(),[403,404,405,409,413,415,419,422,429,503],true)?$error->getCode():503);
     if($code===503)error_log(json_encode(['event'=>'phone_test_mode_unavailable','class'=>get_class($error),'file'=>basename($error->getFile()),'line'=>$error->getLine()]));
