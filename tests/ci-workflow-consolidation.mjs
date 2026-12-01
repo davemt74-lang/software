@@ -43,6 +43,20 @@ assert.deepEqual(active,[...activeExpected].sort(),'active GitHub workflow set d
 assert.equal(active.length,activeExpected.length,'normal CI should expose the reviewed active workflow definitions');
 assert.ok(archived.length>=138,'historical workflow archive unexpectedly lost phase definitions');
 
+const gmail=fs.readFileSync(path.join(workflowDir,'gmail-composer-v1.yml'),'utf8');
+assert.match(gmail,/php:\s*\['8\.1',\s*'8\.4'\]/,'Reviewed Chat sources retain supported PHP and current runtime coverage in the Gmail gate');
+assert.match(gmail,/image:\s*mysql:8\.0/,'Reviewed Chat sources retain a real MySQL service');
+assert.match(gmail,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Source authority checks require a configured native MySQL DSN');
+for(const test of ['chat-sources-v1.php','chat-sources-provider-v1.php','chat-sources-homeserver-v1.php','chat-image-references-v1.php']){
+  assert.ok(gmail.includes(`php tests/${test}`),`The shared Gmail gate retains native source and image coverage: ${test}`);
+}
+for(const test of ['chat-sources-api.mjs','chat-source-commands-browser.mjs','chat-source-commands-chat-browser.mjs','chat-browser-research-ui.mjs','chat-image-composer-browser.mjs']){
+  assert.ok(gmail.includes(`node tests/${test}`),`The shared Gmail gate retains source HTTP, Chat and routing coverage: ${test}`);
+}
+assert.match(gmail,/chat-source-commands-v1\.\*/,'Source command changes trigger the shared Gmail gate');
+assert.match(gmail,/reviewed-chat-source-command-evidence/,'Source browser screenshots remain available for review');
+assert.doesNotMatch(gmail,/continue-on-error:\s*true/,'Source and Gmail failures remain blocking');
+
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 assert.doesNotMatch(deploy,/\npull_request:/,'Production Deploy must not build artifacts for pull requests');
 assert.match(deploy,/push:\s*\n\s*branches:\s*\[main\]/,'Production Deploy must run on merged main');

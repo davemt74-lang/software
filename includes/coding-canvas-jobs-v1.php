@@ -103,6 +103,7 @@ function vp3_coding_canvas_job_view_v1(PDO $pdo, array $row): array
         'coding_access_changed' => 'The Canvas, model, or account access changed. Start a new request.',
         'lease_expired' => 'The Coding Agent run expired. You can start a new request.',
         'coding_output_incomplete' => 'The model stopped before finishing the app. Edit the request into a smaller change or retry the saved request.',
+        'coding_output_limit' => 'The model stopped before finishing the app because it reached its output limit. Received code was kept. Review Incoming code, then edit or retry the saved request.',
         'coding_invalid_source' => 'The model returned code that Canvas could not use. Edit the request or retry the saved request.',
         'coding_provider_unconfirmed' => 'The provider attempt could not be confirmed. It may have used API tokens. Review received code and usage before starting another run.',
         'coding_provider_timeout' => 'The provider response timed out. It may have used API tokens. Received code was kept when available.',

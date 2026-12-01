@@ -47,6 +47,11 @@ const panel=page.locator('#chatCodingCanvasV1');
 const launch=page.getByRole('button',{name:'Code / App Canvas',exact:true});
 const prompt=page.locator('#chatInput');
 const status=panel.locator('.vp3-coding-canvas-status[role="status"]');
+async function clickRecovery(name){
+  if(!await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(element=>element.open))await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
+  await panel.getByRole('button',{name,exact:true}).click();
+}
+
 async function load(){
   await page.goto('https://recovery.test/');
   await page.evaluate(()=>{
@@ -87,6 +92,7 @@ async function load(){
   await page.addScriptTag({content:await fs.readFile(new URL('../chat-coding-canvas-v1.js',import.meta.url),'utf8')});
   await resumed;
   await launch.click();
+  if(!await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(element=>element.open))await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
 }
 
 try{
@@ -113,19 +119,21 @@ try{
   job={...job,state:'ready',revision:2};
   await status.getByText('Draft ready to test · fixture-coder',{exact:true}).waitFor();
   await panel.frameLocator('iframe').getByRole('heading',{name:'Saved checklist'}).waitFor();
-  assert.equal(await panel.getByRole('listitem').filter({hasText:'Test'}).getAttribute('aria-current'),'step');
+  assert.equal(await panel.locator('.vp3-coding-canvas-stages').count(),0,'Recovery does not restore the removed Build/Test/Use row');
+  assert.equal(await panel.getByRole('button',{name:'Use this version',exact:true}).isDisabled(),true,'A recovered draft still requires testing before activation');
+  if(!await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(element=>element.open))await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
   assert.deepEqual(state.value.tasks,[{id:'kept',title:'Existing task',status:'open'}]);
-  await panel.getByRole('button',{name:'Edit saved request',exact:true}).click();
+  await clickRecovery('Edit saved request');
   assert.equal(records('saved_request').length,0,'Loading a saved brief cannot overwrite personal text');
   await prompt.fill('');
   await page.evaluate(()=>{window.holdActions=['saved_request'];window.heldAction=null;});
-  await panel.getByRole('button',{name:'Edit saved request',exact:true}).click();
+  await clickRecovery('Edit saved request');
   await page.waitForFunction(()=>window.heldAction==='saved_request');
   await page.evaluate(async id=>{await window.VP3CodingCanvasV1.open(id,2);},id);
   await page.evaluate(()=>{window.holdActions=[];window.releaseBodies.splice(0).forEach(resolve=>resolve());});
   await panel.getByRole('button',{name:'Edit app',exact:true}).click();
   assert.equal(await prompt.inputValue(),'','A late saved brief cannot change an app the owner navigated away from');
-  await panel.getByRole('button',{name:'Edit saved request',exact:true}).click();
+  await clickRecovery('Edit saved request');
   await page.waitForFunction(()=>document.querySelector('#chatInput').value==='Build a saved checklist');
   assert.equal(records('build').length,1,'Editing a saved brief cannot start generation');
 
@@ -133,7 +141,7 @@ try{
   await load();
   await status.getByText('Draft ready to test · fixture-coder',{exact:true}).waitFor();
   await panel.frameLocator('iframe').getByRole('heading',{name:'Saved checklist'}).waitFor();
-  await panel.getByRole('button',{name:'Open build result',exact:true}).click();
+  await clickRecovery('Open build result');
   await panel.frameLocator('iframe').getByRole('heading',{name:'Saved checklist'}).waitFor();
   assert.equal(records('build').length+records('tick').length,beforeReload,'Reload finds a completed draft without paid generation');
 
@@ -142,7 +150,7 @@ try{
   await status.getByText('The model stopped before finishing the app.',{exact:false}).waitFor();
   await prompt.fill('My separate new idea');
   await page.evaluate(()=>window.holdActions=['retry']);
-  await panel.getByRole('button',{name:'Retry saved request',exact:true}).click();
+  await clickRecovery('Retry saved request');
   await page.waitForFunction(()=>window.heldAction==='retry');
   await page.evaluate(()=>window.expireCanvasRequests());
   await status.getByText('Waiting to build · fixture-coder',{exact:true}).waitFor();
@@ -156,21 +164,21 @@ try{
   await status.getByText('Checking again…',{exact:false}).waitFor();
   await page.evaluate(()=>{window.holdActions=[];window.releaseBodies.splice(0).forEach(resolve=>resolve());});
   job={...job,state:'failed',can_retry:true,reason:'The Coding Agent run expired. You can start a new request.'};
-  await panel.getByRole('button',{name:'Check build status',exact:true}).click();
+  await clickRecovery('Check build status');
   await status.getByText('The Coding Agent run expired.',{exact:false}).waitFor();
   assert.equal(records('build').length+records('retry').length,buildsBeforeCheck,'An interrupted status check never starts generation');
 
   const screenshots=process.env.VP3_CANVAS_RECOVERY_SCREENSHOT_DIR;
   if(screenshots){await fs.mkdir(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/canvas-recovery-desktop.png',animations:'disabled'});}
   await page.setViewportSize({width:390,height:780});
-  await panel.getByRole('button',{name:'Check build status',exact:true}).click();
+  await clickRecovery('Check build status');
   const layout=await panel.evaluate(el=>({width:el.getBoundingClientRect().width,scroll:el.scrollWidth,client:el.clientWidth,
     buttons:[...el.querySelectorAll('.vp3-coding-canvas-progress button')].filter(b=>!b.hidden).map(b=>b.getBoundingClientRect().height)}));
   assert.ok(layout.width<=390&&layout.scroll<=layout.client+1,'Recovery controls fit a narrow phone without horizontal scrolling');
   assert.ok(layout.buttons.every(height=>height>=44),'Recovery actions remain touch-sized: '+JSON.stringify(layout));
   if(screenshots)await page.screenshot({path:screenshots+'/canvas-recovery-phone.png',animations:'disabled'});
 
-  await panel.getByRole('button',{name:'Retry saved request',exact:true}).click();
+  await clickRecovery('Retry saved request');
   await status.getByText('Waiting to build · fixture-coder',{exact:true}).waitFor();
   failPoll=true;
   await status.getByText('Refresh the page to restore this session.',{exact:false}).waitFor();
@@ -179,10 +187,10 @@ try{
   assert.equal(records('job').length,unauthorizedReads,'A revoked session stops automatic polling instead of looping forever');
   failPoll=false;
   job={...job,state:'failed',can_retry:true,reason:'The Coding Agent run expired.'};
-  await panel.getByRole('button',{name:'Check build status',exact:true}).click();
+  await clickRecovery('Check build status');
   await status.getByText('The Coding Agent run expired.',{exact:false}).waitFor();
   await page.evaluate(()=>{window.holdActions=['retry','recover'];window.heldAction=null;});
-  await panel.getByRole('button',{name:'Retry saved request',exact:true}).click();
+  await clickRecovery('Retry saved request');
   await page.waitForFunction(()=>window.heldAction==='retry');
   await page.evaluate(()=>window.expireCanvasRequests());
   await page.waitForFunction(()=>window.heldAction==='recover');

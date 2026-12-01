@@ -1,9 +1,13 @@
 # Living development status
 2026-12-01 merge approval: David approved publishing the completed VP3 Store and
-merging after the hosted checks pass. The local branch integrates current main
-`47aa2cd485697e930541776d6d9db1668a7cac69`, including specialist work reviews and
-the GitHub connection modal. The pull request and its final-revision checks are
-the authority for current publication/merge status. This approval supersedes
+merging after the hosted checks pass. [PR #1027](https://github.com/davemt74-lang/software/pull/1027)
+integrates main `3493acaa0b46c82ecf69ef0dbb3e617675994ccf`, including the Canvas
+editor and reviewed Chat source commands. Both the Store and source-command
+runtimes survive the shared Chat entry-point reconciliation. The initial hosted
+browser run exposed unread readiness-response bodies in Node 22; the probes now
+drain both responses, with all 90 Store browser assertions retained. The pull
+request and its final-revision checks are the authority for current publication
+and merge status. This approval supersedes
 the earlier publishing rejection; commercial and physical launch conditions
 below remain unchanged, with production starter listings kept as drafts.
 

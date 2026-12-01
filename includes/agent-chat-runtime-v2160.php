@@ -19,6 +19,7 @@ require_once __DIR__.'/agent-capability-chat-v1.php';
 require_once __DIR__.'/connected-sites-chat-v1.php';
 require_once __DIR__.'/agent-connection-email-chat-v1.php';
 require_once __DIR__.'/agent-gmail-capture-chat-v1.php';
+require_once __DIR__.'/chat-sources-chat-v1.php';
 require_once __DIR__.'/agent-connection-youtube-chat-v1.php';
 require_once __DIR__.'/music-chat-v1.php';
 require_once __DIR__.'/music-history-chat-v1.php';
@@ -105,7 +106,7 @@ function vp3_agent_chat_image_turn_v2160(PDO $pdo,array $user,array $principal,a
         if(!vp3_chat_image_reference_intent_allowed_v1($query))return isset($input['canvas_image_target'])?['app_edit_clarification'=>true]:null;
         $plan=vp3_agent_chat_reply_image_plan_v1($query)??vp3_chat_image_reference_plan_v1($query);
         if(isset($input['canvas_image_target']))return $plan!==null?['plan'=>$plan,'canvas_image_target'=>$input['canvas_image_target']]:['app_edit_clarification'=>true];
-        return $plan!==null?['plan'=>$plan,'image_reference_asset_id'=>$referenceId]:null;
+        return $plan!==null?['plan'=>$plan]+(isset($input['image_reference_asset_ids'])?['image_reference_asset_ids'=>$input['image_reference_asset_ids'],'image_reference_revisions'=>$input['image_reference_revisions']]:['image_reference_asset_id'=>$referenceId]):null;
     }
     if(vp3_marketing_canvas_request_v1($query))return null;
     $plan=vp3_agent_chat_reply_image_plan_v1($query);
@@ -164,6 +165,7 @@ function vp3_agent_chat_image_turn_result_v2160(PDO $pdo,array $user,array $prin
             'tool_receipt'=>vp3_tool_receipt_v1('images.generate','queue','completed','',$job['job_id'],1)];
     }
     if(isset($imageTurn['image_reference_asset_id']))$scope['image_reference_asset_id']=$imageTurn['image_reference_asset_id'];
+    if(isset($imageTurn['image_reference_asset_ids'])){$scope['image_reference_asset_ids']=$imageTurn['image_reference_asset_ids'];$scope['image_reference_revisions']=$imageTurn['image_reference_revisions'];}
     if(isset($imageTurn['plan']))return vp3_capability_image_generate_v1($pdo,$user,$principal,$imageTurn['plan'],$scope,$authority);
     $result=['handled'=>true,'actions'=>[],'sources'=>[]];
     if(!empty($imageTurn['needs_scene'])){
@@ -654,6 +656,7 @@ function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,
     $rows=agent_connection_email_followup_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_coordination_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_agent_gmail_capture_history_v1($pdo,$user,$agentId,$conversationId,$rows);
+    $rows=vp3_chat_sources_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     foreach($rows as &$row){
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true);
@@ -776,6 +779,7 @@ function vp3_agent_chat_auto_voice_image_send_v2160(PDO $pdo,array $user,?array 
 
 function vp3_agent_chat_send_v2160(PDO $pdo,array $user,?array $activeAgent,array $principal,array $input,bool $brainAllowed,?callable $currentAuthority=null,bool $allowConnectedSites=false): array
 {
+    if(array_key_exists('chat_sources_v1',$input))return vp3_chat_sources_send_v1($pdo,$user,$activeAgent,$principal,$input,$currentAuthority,$allowConnectedSites);
     if(array_key_exists('gmail_capture_v1',$input))return vp3_agent_gmail_capture_send_v1($pdo,$user,$activeAgent,$principal,$input,$brainAllowed,$currentAuthority,$allowConnectedSites);
     if(vp3_admin_report_route_v1($pdo,$user,$principal,$input)){
         if(!$allowConnectedSites)throw new RuntimeException('Open the private Admin Agent to read platform reports.',403);
@@ -1111,8 +1115,9 @@ if(function_exists('vp3_live_session_note_action_v2370')){
     ]);}catch(Throwable $e){error_log('VP3 live-session Chat user action failed: '.$e->getMessage());}
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];
+unset($rawAgentContext['chat_sources_v1'],$rawAgentContext['chat_sources_group_id'],$rawAgentContext['chat_sources_request_v1']);
 unset($rawAgentContext['gmail_capture_v1'],$rawAgentContext['gmail_capture_id'],$rawAgentContext['gmail_capture_card_v1'],$rawAgentContext['gmail_capture_ref_v1']);
-unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
+unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference_asset_ids'],$rawAgentContext['image_reference_revisions'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 unset($rawAgentContext['working_context_ref'],$rawAgentContext['initiative_reply'],$rawAgentContext['initiative_followthrough'],$rawAgentContext['followthrough'],$rawAgentContext['advisory_context'],$rawAgentContext['verified_followthrough'],$rawAgentContext['initiative_reply_anchor_v1'],$rawAgentContext['initiative_reply_recovery'],$rawAgentContext['initiative_request'],$rawAgentContext['initiative_claim'],$rawAgentContext['initiative_voice_request'],$rawAgentContext['initiative_reply_unassociated_v1']);
 $workingSelection=null;
@@ -1156,6 +1161,7 @@ $history=vp3_music_performance_chat_history_v1($pdo,$user,$activeAgentId,$conver
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
 $history=vp3_agent_gmail_capture_model_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,$gmailCapture);
+$history=vp3_chat_sources_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
 if(!$ephemeralProtocol){
     if($gmailCapture!==null){
         if($currentAuthority)$currentAuthority();

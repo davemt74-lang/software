@@ -1,4 +1,4 @@
-name: Gmail Composer and Styled Email
+name: Gmail, Reviewed Sources and Images
 
 on:
   pull_request:
@@ -63,6 +63,29 @@ on:
       - 'gmail-email-capture-v1.*'
       - 'api/gmail-email-capture-v1.php'
       - 'tests/fixtures/gmail-email-display-v1.php'
+      - 'chat-source-commands-v1.*'
+      - 'chat-agent-teams-a3.js'
+      - 'chat-browser-research-v1.js'
+      - 'chat-tools.js'
+      - 'chat-image-*'
+      - 'chat-media-commands-v1.*'
+      - 'chat-canvas-media-v1.*'
+      - 'media-library-picker-v1.*'
+      - 'api/chat*.php'
+      - 'includes/chat-sources*.php'
+      - 'includes/chat-image-*.php'
+      - 'includes/agent-image-*.php'
+      - 'includes/agent-gmail-capture-chat-v1.php'
+      - 'includes/agent-capability-chat-v1.php'
+      - 'includes/agent-connection-gmail-v1.php'
+      - 'tests/chat-source*'
+      - 'tests/chat-image-reference*'
+      - 'tests/chat-image-*'
+      - 'tests/chat-media-commands-browser.mjs'
+      - 'tests/chat-browser-research-ui.mjs'
+      - 'tests/chat-canvas-media-api.mjs'
+      - 'tests/agent-image-transport-v1.php'
+      - 'tests/fixtures/chat-source*'
       - '.github/workflows/gmail-composer-v1.yml'
   push:
     branches: [main]
@@ -127,6 +150,29 @@ on:
       - 'gmail-email-capture-v1.*'
       - 'api/gmail-email-capture-v1.php'
       - 'tests/fixtures/gmail-email-display-v1.php'
+      - 'chat-source-commands-v1.*'
+      - 'chat-agent-teams-a3.js'
+      - 'chat-browser-research-v1.js'
+      - 'chat-tools.js'
+      - 'chat-image-*'
+      - 'chat-media-commands-v1.*'
+      - 'chat-canvas-media-v1.*'
+      - 'media-library-picker-v1.*'
+      - 'api/chat*.php'
+      - 'includes/chat-sources*.php'
+      - 'includes/chat-image-*.php'
+      - 'includes/agent-image-*.php'
+      - 'includes/agent-gmail-capture-chat-v1.php'
+      - 'includes/agent-capability-chat-v1.php'
+      - 'includes/agent-connection-gmail-v1.php'
+      - 'tests/chat-source*'
+      - 'tests/chat-image-reference*'
+      - 'tests/chat-image-*'
+      - 'tests/chat-media-commands-browser.mjs'
+      - 'tests/chat-browser-research-ui.mjs'
+      - 'tests/chat-canvas-media-api.mjs'
+      - 'tests/agent-image-transport-v1.php'
+      - 'tests/fixtures/chat-source*'
       - '.github/workflows/gmail-composer-v1.yml'
   workflow_dispatch:
 
@@ -315,3 +361,109 @@ jobs:
           path: artifacts/
           if-no-files-found: ignore
           retention-days: 14
+
+  source-domain:
+    name: Source authority and image references (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.4']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: source-fixture
+          MYSQL_DATABASE: source_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -psource-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=source_fixture;charset=utf8mb4
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: source-fixture
+      VP3_SECTION7_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=source_fixture;charset=utf8mb4
+      VP3_SECTION7_MYSQL_PASSWORD: source-fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo
+          coverage: none
+      - name: Reviewed source groups, private provider boundaries and exact image inputs
+        run: |
+          php tests/chat-sources-v1.php
+          php tests/chat-sources-provider-v1.php
+          php tests/chat-sources-homeserver-v1.php
+          php tests/chat-image-references-v1.php
+      - name: Existing capture and image contracts
+        run: |
+          php tests/agent-gmail-capture-chat-v1.php
+          php tests/chat-image-composer-v1.php
+          php tests/agent-image-transport-v1.php
+          php tests/chat-image-studio-v1.php
+      - name: PHP syntax
+        run: |
+          for file in includes/chat-sources*.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
+
+  source-browser:
+    name: Source picker, Chat recovery and reference-photo journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: source-fixture
+          MYSQL_DATABASE: source_fixture
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -psource-fixture"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      VP3_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=source_fixture;charset=utf8mb4
+      VP3_TEST_MYSQL_USER: root
+      VP3_TEST_MYSQL_PASS: source-fixture
+      VP3_SOURCE_COMMAND_SCREENSHOTS: artifacts/chat-source-commands
+      VP3_IMAGE_COMPOSER_SCREENSHOTS: artifacts/chat-source-commands
+      VP3_IMAGE_UI_SCREENSHOTS: artifacts/chat-source-commands
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser dependencies
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          bash tools/install-ci-chromium.sh
+      - name: Native API and source selection on desktop and phone
+        run: |
+          node tests/chat-sources-api.mjs
+          node tests/chat-source-commands-browser.mjs
+          node tests/chat-source-commands-chat-browser.mjs
+          node tests/chat-browser-research-ui.mjs
+          node tests/chat-image-composer-browser.mjs
+          node tests/chat-image-studio-browser.mjs
+          node tests/chat-canvas-media-api.mjs
+      - name: Existing picker, image composer and capture Chat journeys
+        run: |
+          node tests/media-library-picker-browser.mjs
+          node tests/chat-media-commands-browser.mjs
+          node tests/gmail-capture-chat-browser-v1.mjs
+      - name: Save reviewed source screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-chat-source-command-evidence
+          path: artifacts/chat-source-commands/
+          if-no-files-found: ignore

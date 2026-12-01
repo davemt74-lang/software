@@ -14,7 +14,9 @@ Favorites and grid/list preference are stored per owner and Agent in this browse
 New canvas opens the existing Chat editor; Edit draft opens the selected revision.
 
 Editor: Files/versions rail with Preview, Split, Source and Changes tabs.
-Real revision badges, Build/Test/Use status and source file tabs stay visible.
+Real revision badges and source file tabs stay visible. The Build/Test/Use row
+has been removed. Saved version and Incoming code share one tabbed source panel;
+generated code no longer appears below the editor's recovery controls.
 Split places code left of preview. Recovery and app settings share a bottom row.
 Choose Agent chat, Build new app or Edit this canvas within the Canvas workspace.
 All three modes use the existing chat footer. Normal Chat drafts and unsent
@@ -32,6 +34,16 @@ phone delivery and explicit activation/rollback keep their current contracts.
 App settings & publishing contains images, data access, hide/delete and publication.
 Build status & checks contains provider status, recovery and workflow controls.
 Errors and phone delivery receipts remain visible outside collapsed sections.
+The existing chat footer reports queued/running edits, received code bytes and
+provider duration, validation and failures, including on mobile. These are saved
+job/response observations rather than a simulated percentage or ETA.
+
+Small edits ask the model for complete changed files and null for unchanged files.
+The server merges those files with the exact saved source revision and validates
+the full result. Provider limits, metering and explicit retry remain unchanged.
+Output-limit failures keep received code and report the specific cutoff. A valid
+received edit can be reviewed and saved as an untested draft through the existing
+recovery control; the active app and its data remain available.
 
 Acceptance evidence and implementation notes: docs/canvas-three-views-v2.md.
 Browser evidence is attached to the HomeServer Runtime Journey workflow.

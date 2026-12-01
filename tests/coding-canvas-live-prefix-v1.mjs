@@ -11,4 +11,6 @@ assert.equal(parse('{"html":"\\u0041').html,'A');
 assert.equal(parse(JSON.stringify({workflow_checks:[{name:'A ] bracket',steps:[{value:'"js":"not source"'}]}],...value})).js,value.js);
 assert.equal(parse('```json\n'+JSON.stringify(value)+'\n```').html,value.html);
 assert.equal(parse(JSON.stringify({title:'Example',html:'"js":"not source"'})).js,'');
+assert.equal(parse('{"title":"Edit","html":null,"css":null,"js":"CanvasUI.text(').js,'CanvasUI.text(');
+assert.equal(parse('{"title":"Edit","html":null,"css":null,"js":"ok"}').html,null,'Null source explicitly identifies an unchanged file');
 console.log('Canvas live prefix passed: partial strings, escapes, Unicode, fenced source, optional workflow arrays and quoted-key isolation.');

@@ -21,7 +21,8 @@ the shell's normal desktop rules. Earlier simplified fixtures missed both cases.
   the existing HTML/CSS/JS artifact as index.html, styles.css and app.js; these are
   UI labels, not a new filesystem or SDK format. Preview, Split, Source and Changes
   reuse the current source editor, comparison and sandboxed runtime.
-- Real revision badges and Build/Test/Use results remain visible above the editor.
+- Real revision badges remain visible above the editor; build activity is shown
+  beside the existing footer, and testing/activation retain their own controls.
   File tabs choose the existing HTML/CSS/JS buffers; source stays left of preview
   in Split. Compact source actions and secondary guidance leave code visible in
   smaller desktop windows. Build recovery and app settings share the bottom row.
@@ -48,6 +49,28 @@ the shell's normal desktop rules. Earlier simplified fixtures missed both cases.
 
 ## Acceptance scorecard
 
+The editor now puts **Saved version** and **Incoming code** in a single source
+panel. Incoming output stays inert, preserves unsaved source when switching tabs
+and remains available after a failed run. The Build/Test/Use row has been removed;
+testing and activation still use their existing explicit controls. The native
+footer reports the saved request state, received bytes and provider duration,
+including mobile layouts. Opening an existing app leaves recovery details closed
+until requested instead of automatically stretching the editor.
+
+For edits, a source field may be `null` to preserve that exact file from the pinned
+original revision. Changed files are complete strings; an empty CSS/JS string
+still clears a file deliberately. New builds cannot use null source, missing fields
+remain invalid, and the merged artifact passes the original validator. Existing
+workflow checks, source/version fences, app records, quotas and the single-attempt
+meter remain in force. An output-limit stop is distinguished from other interrupted
+responses. Manual recovery can reconstruct a valid compact response against its
+original source without claiming provider success or starting another request.
+
+The full-shell browser journey now has 68 checks, including an existing app receiving
+code, saved/incoming tab switching, a cutoff that preserves the active preview and
+visible mobile footer status. The native response suite has 34 assertions, including
+compact edit normalization and explicit recovery with unchanged app data.
+
 The target is 10/10 for these ten concrete acceptance criteria, not a claim that
 an arbitrary generated app is correct or that vp3.me has been deployed and tested.
 
@@ -60,7 +83,7 @@ an arbitrary generated app is correct or that vp3.me has been deployed and teste
 | 5. Existing shell | No changes to member-header.php, workspace sidebar files, chat-legacy footer markup or chat.css; existing header/sidebar element identities and footer form controls are retained through responsive native controls. |
 | 6. Popup placement | Centered above actual footer at 1440, 768, 390 and 320 pixels; existing Orb and work tracks remain outside the popup; grown footer repositions it. |
 | 7. Correct instruction ownership | Per-version drafts, rejection preserves input, first conversation creates once; native Chat/phone routes and ordinary drafts remain separate. |
-| 8. Lifecycle controls | Failed saved v1 with working v2 keeps full editor height, version controls and failed Test state; no automatic metered repair. Recovery, live source, workflow, image/gallery/selection, email-source and phone regressions retain native authority and explicit admission. |
+| 8. Lifecycle controls | Failed saved v1 with working v2 keeps full editor height, version controls and the startup error; no automatic metered repair. Recovery, live source, workflow, image/gallery/selection, email-source and phone regressions retain native authority and explicit admission. |
 | 9. Context safety | Late source/comparison/API responses, changed owner/Agent/conversation/participant and popup restoration retain their existing fences. |
 | 10. Delivery | Syntax/patch checks, focused browser/native suites, final-head CI and full package asset checks. CI workflow count remains 26. |
 

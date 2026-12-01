@@ -1783,6 +1783,7 @@
       source:typeof raw.source==='string' ? raw.source : '',
       gmail_capture_card_v1:raw.gmail_capture_card_v1 || null,
       gmail_capture_ref_v1:raw.gmail_capture_ref_v1 || null,
+      chat_sources_v1:raw.chat_sources_v1 || null,
       phoneSender:raw.source==='paired_phone_agent' && typeof raw.phone_sender==='string' ? raw.phone_sender : '',
       phoneReplyTo:raw.source==='paired_phone_agent' && raw.phone_owner_reply===true ? raw.phone_reply_to : null,
       connected_site_provider_v1:raw.connected_site_provider_v1==='foodmonster'
@@ -4751,6 +4752,7 @@
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       bindGmailCaptureMessageV1(renderedMessage,context);
+      renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
       if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
@@ -5090,6 +5092,12 @@
       else if(stored){
         if(typeof message.created_at==='string'&&message.created_at)stored.dataset.chatCreatedAt=message.created_at;
         bindGmailCaptureMessageV1(stored,context);
+        if(context.chat_sources_v1||stored._vp3ChatSources){
+          if(context.chat_sources_v1?.available===false&&typeof message.message==='string'){
+            const body=stored.querySelector('.message-text');if(body)body.textContent=message.message;
+          }
+          stored._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(stored,context.chat_sources_v1);
+        }
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
           if((context.source==='agent_screen_insights'||stored._vp3ScreenInsightsV1)&&typeof message.message==='string'){
@@ -5127,6 +5135,7 @@
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       bindGmailCaptureMessageV1(renderedMessage,context);
+      renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
       if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
@@ -5300,7 +5309,9 @@
     let currentReference;
     try{currentReference=window.VP3ImageComposer?.requestContext?.(conversationId)||null;}catch(_){keepDraft('',conversationId,null);return;}
     if(Boolean(reference)!==Boolean(currentReference)||reference&&(reference.selectionId!==currentReference.selectionId
-      ||reference.assetId!==currentReference.assetId||reference.conversationId!==currentReference.conversationId)){
+      ||reference.assetId!==currentReference.assetId||reference.conversationId!==currentReference.conversationId
+      ||JSON.stringify(reference.assetIds||[])!==JSON.stringify(currentReference.assetIds||[])
+      ||JSON.stringify(reference.referenceRevisions||[])!==JSON.stringify(currentReference.referenceRevisions||[]))){
       keepDraft('',conversationId,null);return;
     }
     input.value=request.message;composerDraftOrigin={kind:'restored_draft',text:request.message};autoSize();
@@ -5318,6 +5329,13 @@
     if (busy || emailInstructionTurn || !contextReady || initialRestorePending || restoringConversation || !message.trim()) return;
     let gmailCaptureRequest=null;
     try{gmailCaptureRequest=gmailCaptureRequestV1(message);}catch(error){showChatTurnNotice(error.message);return;}
+    let sourceRequest=null;
+    try{sourceRequest=window.VP3ChatSources?.requestContext?.(conversationId,message)||null;}
+    catch(error){showChatTurnNotice(error.message);return;}
+    if(sourceRequest&&gmailReviewActionLabel(message)){showChatTurnNotice('Clear the selected sources before applying an email action. Your request is kept.');return;}
+    if(sourceRequest&&window.VP3ProjectKnowledgeR6?.value?.()?.attachments?.length){
+      showChatTurnNotice('Choose either the selected email/capture sources or your attached Knowledge sources for this request. Both selections and your draft are kept.');return;
+    }
     const voiceSubmission=inputMode==='voice'||window.STONEFELLOW_CHAT_CONTINUITY?.pendingVoiceSubmit?.()===true;
     let imageReference=null;
     try{imageReference=window.VP3ImageComposer?.requestContext?.(conversationId)||null;}
@@ -5327,7 +5345,7 @@
     }
     const emailComposer = window.VP3EmailComposerV1;
     const emailScope = {owner_key:String(cfg.userId),agent_id:Number(cfg.agentId || 0),conversation_id:Number(conversationId || 0)};
-    const emailInstruction = !gmailCaptureRequest && !imageReference && !historyParticipant
+    const emailInstruction = !sourceRequest && !gmailCaptureRequest && !imageReference && !historyParticipant
       && !window.VP3ParticipantContinuity?.selectedContext?.()
       && typeof emailComposer?.handleChatInstruction === 'function'
       ? emailComposer.matchInstruction?.(message,emailScope) : null;
@@ -5397,7 +5415,7 @@
       }
       return;
     }
-    if(!gmailCaptureRequest&&!imageReference&&!initiativeReplyTarget&&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext()
+    if(!sourceRequest&&!gmailCaptureRequest&&!imageReference&&!initiativeReplyTarget&&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext()
       &&/^(?:please\s+)?(?:call me|test (?:my )?phone(?: number)?|connect my phone|sync my phone|set up my phone)[.!?]*$/i.test(message.trim())
       &&typeof window.VP3PhoneWorkspaceV1?.openOwnerSetup==='function'){
       if(inputMode==='voice')stopVoiceRecognition();
@@ -5405,7 +5423,7 @@
       const opened=await window.VP3PhoneWorkspaceV1.openOwnerSetup();
       if(opened){input.value='';autoSize();keepDraft('',conversationId);return;}
     }
-    const musicAction = !gmailCaptureRequest && !imageReference && !initiativeReplyTarget && !historyParticipant
+    const musicAction = !sourceRequest && !gmailCaptureRequest && !imageReference && !initiativeReplyTarget && !historyParticipant
       && !window.VP3ParticipantContinuity?.selectedContext?.() ? window.VP3_MUSIC_CHAT_V1?.command(message) : null;
     if (musicAction) {
       if (inputMode === 'voice') stopVoiceRecognition();
@@ -5417,7 +5435,7 @@
       return;
     }
     const youtubeAction = window.VP3_CHAT_YOUTUBE_V1?.command(message);
-    if (!gmailCaptureRequest && youtubeAction && !initiativeReplyTarget && !window.VP3ParticipantContinuity?.selectedContext()) {
+    if (!sourceRequest && !gmailCaptureRequest && youtubeAction && !initiativeReplyTarget && !window.VP3ParticipantContinuity?.selectedContext()) {
       if (inputMode === 'voice') stopVoiceRecognition();
       const answer = await runYoutubeLocalTurn(message, youtubeAction);
       if (answer && inputMode === 'voice' && voiceMode) {
@@ -5426,7 +5444,7 @@
       }
       return;
     }
-    const initiativeReply=gmailCaptureRequest?null:initiativeReplyForSendV1(message);
+    const initiativeReply=gmailCaptureRequest||sourceRequest?null:initiativeReplyForSendV1(message);
     if(initiativeReply===false)return;
     const voiceReplyId=initiativeReply && window.VP3ConversationControls?.ownsProactiveReply?.(initiativeReply.message_id)
       ? initiativeReply.message_id : null;
@@ -5451,7 +5469,7 @@
     recoveryStatus();
     showChatTurnNotice();
 
-    const workingContextRef=window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId);
+    const workingContextRef=sourceRequest?null:window.VP3_COGNITIVE_PRESENTATION?.followUpReference?.(conversationId);
     document.dispatchEvent(new CustomEvent('stonefellow:chat-turn',{detail:{state:'pending',conversationId:Number(conversationId||0)}}));
 
     setChatCanvasView(
@@ -5469,7 +5487,7 @@
       {conversationId,message:message.trim(),association:visualAssociation,elements:[]};
     initiativeVisualRetry=null;
     const request={controller:new AbortController(),revision:++chatRevision,conversationId,message:message.trim(),initiativeReply,visualTurn,
-      composerDraftRevision,historyAuthority,voiceSubmission,gmailCaptureRequest};
+      composerDraftRevision,historyAuthority,voiceSubmission,gmailCaptureRequest,sourceRequest};
     // A voice failure or reload must never restore a submitted utterance to
     // the active composer. Persist it at the exact post until delivery is confirmed.
     request.parkedReply=voiceReplyId?rememberParkedInitiativeReplyV1(conversationId,initiativeReply,request.message,true)
@@ -5503,7 +5521,7 @@
 
     try {
       const browserContextRuntime=window.VP3_BROWSER_CONTEXT_V2130_RUNTIME;
-      const browserAgentContext=browserContextRuntime&&typeof browserContextRuntime.agentContext==='function'
+      const browserAgentContext=!sourceRequest&&browserContextRuntime&&typeof browserContextRuntime.agentContext==='function'
         ? browserContextRuntime.agentContext()
         : null;
       const payload={
@@ -5517,8 +5535,13 @@
         input_mode:inputMode === 'voice' ? 'voice' : 'text'
       };
       if(gmailCaptureRequest)payload.gmail_capture_v1=gmailCaptureRequest;
+      if(sourceRequest)payload.chat_sources_v1=sourceRequest;
       if(workingContextRef)payload.working_context_ref=workingContextRef;
-      if(imageReference){payload.image_reference_asset_id=imageReference.assetId;if(imageReference.canvasTarget)payload.canvas_image_target=imageReference.canvasTarget;}
+      if(imageReference){
+        if(Array.isArray(imageReference.assetIds)){payload.image_reference_asset_ids=imageReference.assetIds;payload.image_reference_revisions=imageReference.referenceRevisions;}
+        else payload.image_reference_asset_id=imageReference.assetId;
+        if(imageReference.canvasTarget)payload.canvas_image_target=imageReference.canvasTarget;
+      }
       if(initiativeReply)payload.initiative_reply=initiativeReply;
       if(automaticVoiceReply){
         payload.initiative_reply_auto_voice=true;
@@ -5526,15 +5549,15 @@
       }
       if(Number.isSafeInteger(gmailOfferId)&&gmailOfferId>0)payload.gmail_offer_message_id=gmailOfferId;
       const knowledgeScopeRuntime=window.StonefellowKnowledgeScopeV162;
-      if(knowledgeScopeRuntime&&typeof knowledgeScopeRuntime.value==='function'){
+      if(!sourceRequest&&knowledgeScopeRuntime&&typeof knowledgeScopeRuntime.value==='function'){
         payload.knowledge_scope=knowledgeScopeRuntime.value();
       }
-      if(window.VP3ProjectKnowledgeR6)payload.project_knowledge_r6=window.VP3ProjectKnowledgeR6.value();
-      const revision=window.VP3KnowledgeRevisionsR11?.value(message);if(revision)payload.knowledge_revision=revision;
+      if(!sourceRequest&&window.VP3ProjectKnowledgeR6)payload.project_knowledge_r6=window.VP3ProjectKnowledgeR6.value();
+      const revision=sourceRequest?null:window.VP3KnowledgeRevisionsR11?.value(message);if(revision)payload.knowledge_revision=revision;
       if(browserAgentContext)payload.agent_context=browserAgentContext;
       const transcriptCanvas=window.STONEFELLOW_TRANSCRIPTION_CANVAS;
-      const transcriptSource=transcriptCanvas?.sourceContext?.();
-      const transcriptSelection=transcriptCanvas?.selection?.();
+      const transcriptSource=sourceRequest?null:transcriptCanvas?.sourceContext?.();
+      const transcriptSelection=sourceRequest?null:transcriptCanvas?.selection?.();
       const transcriptSessionId=Number(transcriptSource?.session_id??transcriptSelection?.session_id??0);
       if(transcriptSource?.cleared||transcriptSessionId>0){
         payload.agent_context={...(payload.agent_context||{}),transcript_session_id:transcriptSessionId,
@@ -5542,13 +5565,13 @@
           ...(transcriptSource?.cleared?{transcript_source_cleared:true}:transcriptSource?.session_id?{transcript_source_selected:true}:{})};
       }
       const screenShare=window.VP3AgentScreenShare;
-      const screenContext=screenShare?.contextForPrompt?.(payload.message);
+      const screenContext=sourceRequest?null:screenShare?.contextForPrompt?.(payload.message);
       if(screenContext){
         const context={...payload.agent_context};
         delete context.screen_observation;
         delete context.screen_observations;
         payload.agent_context={...context,...screenContext};
-      }else{
+      }else if(!sourceRequest){
         const screenObservation=screenShare?.context();
         if(screenObservation)payload.agent_context={...(payload.agent_context||{}),screen_observation:screenObservation};
       }
@@ -5597,6 +5620,9 @@
         const invalidReply=new Error('The Agent reply could not be matched to this Chat. Your message is kept.');invalidReply.status=422;throw invalidReply;
       }
       if (!Number(data.conversation_id) || typeof data.answer !== 'string') throw new Error('Invalid chat response.');
+      if(sourceRequest&&window.VP3ChatSources?.validateResponse?.(data,sourceRequest,request.conversationId)!==true){
+        const invalidSources=new Error('Chat could not confirm the selected source group. Your request is kept.');invalidSources.status=422;throw invalidSources;
+      }
       if(gmailCaptureRequest&&(!gmailCaptureScopeV1(data.gmail_capture_card_v1,request.conversationId)
         ||data.conversation_id!==request.conversationId||data.gmail_capture_card_v1.available!==true
         ||data.gmail_capture_card_v1.source_revision!==gmailCaptureRequest.source_revision
@@ -5616,8 +5642,9 @@
       if(initiativeReply)clearInitiativeReplyV1();
       if(!imageConflict||request.voiceSubmission||request.parkedReply)keepDraft('',request.conversationId);
       if(request.parkedReply)removeParkedInitiativeReplyV1(request.parkedReply);
-      window.VP3ProjectKnowledgeR6?.consume(data.project_knowledge_r6);window.VP3KnowledgeRevisionsR11?.consume();
+      if(!sourceRequest){window.VP3ProjectKnowledgeR6?.consume(data.project_knowledge_r6);window.VP3KnowledgeRevisionsR11?.consume();}
       window.VP3ImageComposer?.consume?.(data,imageReference);
+      window.VP3ChatSources?.consume?.(data,sourceRequest);
 
       if(browserAgentContext&&browserContextRuntime&&typeof browserContextRuntime.consume==='function'){
         browserContextRuntime.consume();
@@ -5635,7 +5662,7 @@
         &&receipt.operation==='detach'&&receipt.status==='read_complete')transcriptCanvas?.clearSourceForTurn?.(transcriptSource);
       const storedRow=(id,role)=>Number.isSafeInteger(id)&&id>0?thread.querySelector('[data-chat-message-id="'+id+'"][data-chat-conversation-id="'+conversationId+'"][data-chat-message-role="'+role+'"]'):null;
       const existingUser=storedRow(storedUserId,'user');
-      if(returnedFollowthrough||detachedImageReply||gmailCaptureRequest){
+      if(returnedFollowthrough||detachedImageReply||gmailCaptureRequest||sourceRequest){
         // Retire only optimistic rows belonging to this local failed/retry
         // chain. Identical text in unrelated turns is never a dedupe key.
         for(const element of visualTurn.elements){
@@ -5649,6 +5676,7 @@
         refreshGmailCaptureCard(data.gmail_capture_card_v1,request.conversationId,data.gmail_capture_card_v1.chat_message_id);
         if(gmailCaptureDraft?.requestId===gmailCaptureRequest.request_id)clearGmailCaptureDraftV1();
       }
+      if(sourceRequest){(existingUser||userMessage)._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(existingUser||userMessage,data.chat_sources_v1);}
       typing.remove();
 
       const existingReply=storedRow(storedAssistantId,'assistant');
@@ -5668,6 +5696,7 @@
       );
       if(!existingReply)bindStoredMessagePa3(reply,data.assistant_message_id);
       if(gmailCaptureRequest)bindGmailCaptureMessageV1(reply,{gmail_capture_ref_v1:data.gmail_capture_ref_v1});
+      if(data.chat_sources_v1){reply._vp3ChatSources=data.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(reply,data.chat_sources_v1);}
       bindResearchCanvasV1(reply,data.research_canvas_v1,data.media_research_v1);
       bindMediaResearchV1(reply,data);
       if(!existingReply&&data.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(reply,data.music_chat_v1,{live:data.replayed!==true});
@@ -5736,6 +5765,10 @@
           void readGmailCaptureCardV1(gmailCaptureRequest.capture_id,request.conversationId).then(data=>{
             if(request.revision===chatRevision)refreshGmailCaptureCard(data.card,request.conversationId,data.card.chat_message_id);
           }).catch(()=>{});
+        }
+        if(sourceRequest){
+          for(const element of visualTurn.elements)if(!element.dataset.chatMessageId)element.remove();
+          window.VP3ChatSources?.failed?.(error,sourceRequest);
         }
         if(initiativeIdentityMatchesV1()&&(request.initiativeReply||/^initiative_reply_(?:stale|forbidden|unavailable)$/.test(String(error.message || ''))||!error.status)){
           initiativeVisualRetry=visualTurn;
@@ -5828,7 +5861,7 @@
   });
 
   let openingProductWorkbench = false;
-  async function openProductFromComposer(description) {
+  async function openProductFromComposer(description, {consumeDraft=true} = {}) {
     if (openingProductWorkbench) return;
     const workbench = window.VP3InitiativeWorkbench;
     const priorRevision = chatRevision, priorAuthority = historyAuthority, original = input.value;
@@ -5848,7 +5881,7 @@
       const conversation = conversationId || await ensureConversationPa3();
       if (!current() || input.value !== original) return;
       if (conversation < 1 || conversation !== conversationId || !workbench.openProductRequest(description,conversation,() => {
-        if (!current() || conversation !== conversationId || input.value !== original) return;
+        if (!consumeDraft || !current() || conversation !== conversationId || input.value !== original) return;
         input.value = '';
         input.dispatchEvent(new Event('input'));
       })) {
@@ -5872,7 +5905,7 @@
   }
 
   let openingMediaCommand=false;
-  async function openMediaCommandFromComposer(kind) {
+  async function openMediaCommandFromComposer(kind, {query='',consumeDraft=true} = {}) {
     if(openingMediaCommand)return;
     const original=input.value,revision=chatRevision,authority=historyAuthority;
     const current=()=>initiativeIdentityMatchesV1()&&chatRevision===revision&&historyAuthority===authority
@@ -5886,10 +5919,10 @@
       const cid=conversationId||await ensureConversationPa3();
       if(!current()||input.value!==original||cid!==conversationId)return;
       const bound=mediaCommandContext();
-      if(!bound||window.VP3MediaCommands.open(kind,bound)!==true){
+      if(!bound||window.VP3MediaCommands.open(kind,{...bound,query:String(query).slice(0,500)})!==true){
         showChatTurnNotice('Could not open this tool. Your Chat draft is kept.');return;
       }
-      if((bound.isCurrent() || (kind === 'marketing' && thread.dataset.view === 'marketing'
+      if(consumeDraft&&(bound.isCurrent() || (kind === 'marketing' && thread.dataset.view === 'marketing'
           && conversationId === cid && chatRevision === revision && historyAuthority === authority))
         && input.value===original){
         input.value='';input.dispatchEvent(new Event('input'));
@@ -5900,10 +5933,45 @@
     }finally{openingMediaCommand=false;}
   }
 
+  let openingSourceCommand=false;
+  async function openSourceCommandFromComposer(kind, {query='',consumeDraft=true} = {}) {
+    if(openingSourceCommand)return;
+    const original=input.value,revision=chatRevision,authority=historyAuthority;
+    const current=()=>initiativeIdentityMatchesV1()&&chatRevision===revision&&historyAuthority===authority
+      &&contextReady&&!busy&&!initialRestorePending&&!restoringConversation&&thread.dataset.view==='chat'
+      &&!initiativeReplyTarget&&historyParticipant<=0&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    if(!current()||typeof window.VP3ChatSources?.open!=='function'){
+      showChatTurnNotice('Open a private Agent Chat to select emails or captures.');return;
+    }
+    openingSourceCommand=true;
+    try{
+      const cid=conversationId||await ensureConversationPa3();
+      if(!current()||input.value!==original||cid!==conversationId)return;
+      const bound=mediaCommandContext();
+      if(!bound||window.VP3ChatSources.open(kind,bound,{query:String(query).slice(0,500)})!==true)return;
+      if(consumeDraft&&bound.isCurrent()&&input.value===original){input.value='';input.dispatchEvent(new Event('input'));}
+      showChatTurnNotice();
+    }catch(_){if(current())showChatTurnNotice('Could not open the source picker. Your Chat draft is kept.');}
+    finally{openingSourceCommand=false;}
+  }
+
+  window.addEventListener('vp3:chat-command-open',event=>{
+    const {kind,query='',consumeDraft=false}=event.detail||{};
+    if(!['capture','emails','images','marketing','product'].includes(kind)||gmailCaptureDraft)return;
+    if(['capture','emails'].includes(kind))void openSourceCommandFromComposer(kind,{query,consumeDraft});
+    else if(kind==='product')void openProductFromComposer(String(query).slice(0,600),{consumeDraft});
+    else void openMediaCommandFromComposer(kind,{query,consumeDraft});
+  });
+
   form.addEventListener('submit', event => {
     event.preventDefault();
-    const mediaCommand=/^\s*\/(images|marketing)\s*$/i.exec(input.value);
-    if(mediaCommand&&!gmailCaptureDraft){void openMediaCommandFromComposer(mediaCommand[1].toLowerCase());return;}
+    if(gmailCaptureDraft&&/^\s*\/(?:capture|emails|images|marketing|product)(?:\s|$)/i.test(input.value)){
+      showChatTurnNotice('Finish or remove the attached email capture before opening a Chat command. Your capture and draft are kept.');return;
+    }
+    const sourceCommand=/^\s*\/(capture|emails)(?:\s+([\s\S]*))?$/i.exec(input.value);
+    if(sourceCommand&&!gmailCaptureDraft){void openSourceCommandFromComposer(sourceCommand[1].toLowerCase(),{query:sourceCommand[2]?.trim()||''});return;}
+    const mediaCommand=/^\s*\/(images|marketing)(?:\s+([\s\S]*))?$/i.exec(input.value);
+    if(mediaCommand&&!gmailCaptureDraft){void openMediaCommandFromComposer(mediaCommand[1].toLowerCase(),{query:mediaCommand[2]?.trim()||''});return;}
     const product = /^\s*\/product(?:\s+([\s\S]*))?$/i.exec(input.value);
     if (product&&!gmailCaptureDraft) {
       void openProductFromComposer(product[1]?.trim() || '');
@@ -5916,6 +5984,7 @@
   });
 
   input.addEventListener('keydown', event => {
+    if(event.defaultPrevented)return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       form.requestSubmit();
@@ -6080,7 +6149,7 @@
   }, true);
 
   function requestTopOfMindTurn(message) {
-    if (gmailCaptureDraft || input.value.trim() || busy || !contextReady || initialRestorePending || restoringConversation
+    if (gmailCaptureDraft || window.VP3ChatSources?.hasSelection?.() || input.value.trim() || busy || !contextReady || initialRestorePending || restoringConversation
         || initiativeReplyTarget || window.VP3ParticipantContinuity?.selectedContext()) return false;
     void sendMessage(message);
     return true;
@@ -6090,7 +6159,8 @@
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000
         || !Number.isSafeInteger(expectedConversationId) || expectedConversationId !== conversationId
         || !initiativeIdentityMatchesV1() || !contextReady || initialRestorePending || restoringConversation
-        || busy || input.disabled || initiativeReplyTarget || historyParticipant || window.VP3ParticipantContinuity?.selectedContext?.()) return false;
+        || busy || input.disabled || initiativeReplyTarget || historyParticipant || window.VP3ParticipantContinuity?.selectedContext?.()
+        || window.VP3ChatSources?.hasSelection?.()) return false;
     const voice = window.STONEFELLOW_CHAT_CONTINUITY;
     const voiceState = window.VP3ConversationControls?.state?.()?.state;
     if (voice?.isBusy?.() || voice?.hasVoicePreview?.() || (voiceState
@@ -6582,6 +6652,7 @@
     },
     isVoice:() => Boolean(voiceMode),
     hasInitiativeReply:() => Boolean(initiativeReplyTarget),
+    hasGmailCaptureDraft:() => Boolean(gmailCaptureDraft),
     parkFailedProactiveReply:parkCurrentProactiveReplyV1,
     showTurnNotice:showChatTurnNotice,
     phoneReplyCurrent:data => phoneReplyCurrentV1(data),
@@ -6605,7 +6676,7 @@
     proactiveVoiceStatus,
     composerDraftOrigin:() => composerDraftOrigin?.text===input.value ? composerDraftOrigin.kind : null,
     requestGmailReviewAction: command => {
-      if (!gmailReviewActionLabel(command) || !contextReady || busy || initialRestorePending
+      if (!gmailReviewActionLabel(command) || window.VP3ChatSources?.hasSelection?.() || !contextReady || busy || initialRestorePending
           || restoringConversation > 0 || initiativeReplyTarget || input.value.trim()) return false;
       void sendMessage(command,'text',true);
       return true;

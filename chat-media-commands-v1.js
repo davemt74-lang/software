@@ -151,7 +151,7 @@
     const dismiss = button('Close', 'close');
     header.append(heading, dismiss);
     const intro = node('p', kind === 'images'
-      ? 'Choose an image to edit in Chat or use for product marketing.'
+      ? 'Select photos as references for a new image, or choose one to edit or use in Marketing.'
       : 'Continue a draft, review an image in progress, or return to an active or paused product promotion.', 'vp3-media-command-intro');
     intro.id = 'vp3MediaCommandsIntro';
     const status = node('p', '', 'vp3-media-command-status');
@@ -200,8 +200,14 @@
     host.setAttribute('data-media-command-picker', '');
     session.content.append(host);
     session.picker = window.VP3MediaLibraryPicker.open({host, endpoint: account.mediaEndpoint, ownerKey: account.owner,
-      title: 'Choose an image', isCurrent: () => current(session), maxBytes: generatedLimit, acceptedMimes: formats,
+      title: 'Choose your photos', isCurrent: () => current(session), maxBytes: generatedLimit, acceptedMimes: formats,
+      multiple: true, maxSelected: 4, query: session.bound.query || '',
+      selectionHint: 'References: up to 4 photos · 4 MiB each · 8 MiB total. Describe the new image in Chat.',
+      selectedAssets: window.VP3ImageComposer?.selectedReferences?.() || [],
       actions: [
+        {id: 'references', label: 'Use as references', countLabel: 'Use {count} photos as references', multiple: true,
+          maxBytes: ordinaryLimit, maxTotalBytes: 8 * 1024 * 1024, acceptedMimes: formats,
+          eligibility: () => window.VP3ImageComposer?.attachReferences ? undefined : 'Reference photos are not available in this Chat.'},
         {id: 'edit', label: 'Edit in Chat', maxBytes: generatedLimit, acceptedMimes: formats, eligibility: asset => {
           if (!window.VP3ImageComposer?.attachAsset) return 'Image editing is not available in this Chat.';
           if (asset.file_size > ordinaryLimit && !(asset.source === 'openai_image' && asset.mime_type === 'image/png')) {
@@ -215,6 +221,12 @@
       onSelect: async (asset, selection) => {
         if (!current(session) || !selection.isCurrent()) return false;
         const bound = {...session.bound, isCurrent: () => current(session) && selection.isCurrent(), signal: selection.signal};
+        if (selection.action === 'references') {
+          const attached = await window.VP3ImageComposer.attachReferences(asset, bound);
+          if (!current(session) || !selection.isCurrent()) return false;
+          if (attached === true) session.selectedAction = 'references';
+          return attached === true;
+        }
         if (selection.action === 'edit') {
           const attached = await window.VP3ImageComposer.attachAsset(asset, bound);
           if (!current(session) || !selection.isCurrent()) return false;
@@ -232,7 +244,7 @@
       onClose: reason => {
         session.picker = null;
         if (session.closed) return;
-        close(session, reason === 'selected' ? session.selectedAction === 'edit' ? 'selected' : 'handoff' : reason);
+        close(session, reason === 'selected' ? ['edit','references'].includes(session.selectedAction) ? 'selected' : 'handoff' : reason);
       },
     });
   }

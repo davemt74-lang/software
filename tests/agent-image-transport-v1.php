@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
 $fixture=$argv[1]??'';
-if(!in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture'],true)){
-    foreach([['--fixture',[]],['--memory-fixture',['-d','memory_limit=128M']],['--profile-memory-fixture',['-d','memory_limit=128M']],['--canvas-memory-fixture',['-d','memory_limit=128M']]] as [$mode,$options]){
+if(!in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture','--references-memory-fixture'],true)){
+    foreach([['--fixture',[]],['--memory-fixture',['-d','memory_limit=128M']],['--profile-memory-fixture',['-d','memory_limit=128M']],['--canvas-memory-fixture',['-d','memory_limit=128M']],['--references-memory-fixture',['-d','memory_limit=128M']]] as [$mode,$options]){
         $p=proc_open([PHP_BINARY,'-n',...$options,__FILE__,$mode],[1=>['pipe','w'],2=>['pipe','w']],$pipes);$out=stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$code=proc_close($p);if($code!==0)throw new RuntimeException($out);echo $out;
     }
     exit;
 }
-if(in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture'],true)){
-$memoryFixture=in_array($fixture,['--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture'],true);
+if(in_array($fixture,['--fixture','--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture','--references-memory-fixture'],true)){
+$memoryFixture=in_array($fixture,['--memory-fixture','--profile-memory-fixture','--canvas-memory-fixture','--references-memory-fixture'],true);
 foreach(['CURLOPT_POST','CURLOPT_HTTPHEADER','CURLOPT_POSTFIELDS','CURLOPT_CONNECTTIMEOUT','CURLOPT_TIMEOUT','CURLOPT_FOLLOWLOCATION','CURLOPT_SSL_VERIFYPEER','CURLOPT_SSL_VERIFYHOST','CURLOPT_PROXY','CURLOPT_NETRC','CURL_NETRC_IGNORED','CURLOPT_WRITEFUNCTION','CURLOPT_PROTOCOLS','CURLPROTO_HTTPS','CURLINFO_HTTP_CODE'] as $i=>$name)define($name,$i+1);
 $options=[];$network=0;$status=200;$failed=false;$wire='';$target='';
 function curl_init($url){$GLOBALS['target']=$url;return new stdClass();}
@@ -68,13 +68,23 @@ if($memoryFixture){
         }
         if(array_sum(array_column($config['style_references'],'byte_size'))!==vp3_image_profile_style_bytes_limit_v1())throw new RuntimeException('Profile memory styles did not reach their allowance.');
     }
-    $source='data:image/png;base64,'.base64_encode(file_get_contents($imageFile));
-    $sourceLength=strlen($source);
+    if($fixture==='--references-memory-fixture'){
+        $config['mode']='chat_references';unset($config['reference']);$config['references']=[];
+        for($index=0;$index<4;$index++){
+            $referenceSize=2*1024*1024;
+            $referencePng=substr($png,0,-12).$chunk('tEXt','Photo'.$index."\0".str_repeat("\xff",$referenceSize-strlen($png)-19)).substr($png,-12);
+            $config['references'][]=['mime_type'=>'image/png','sha256'=>hash('sha256',$referencePng),'byte_size'=>strlen($referencePng)];
+            $styles[]='data:image/png;base64,'.base64_encode($referencePng);$styleLength+=strlen($styles[$index]);unset($referencePng);
+        }
+        if(array_sum(array_column($config['references'],'byte_size'))!==vp3_image_chat_reference_bytes_limit_v1())throw new RuntimeException('Chat references did not reach their allowance.');
+    }
+    $source=$fixture==='--references-memory-fixture'?null:'data:image/png;base64,'.base64_encode(file_get_contents($imageFile));
+    $sourceLength=strlen($source??'');
     $result=vp3_image_provider_v1($config,['id'=>1],null,vp3_image_take_source_v1($source),null,null,vp3_image_take_styles_v1($styles));
-    if(filesize($imageFile)!==$size||strlen($result['bytes'])!==$size||$result['sha256']!==$config['reference']['sha256']
+    if(filesize($imageFile)!==$size||strlen($result['bytes'])!==$size||$result['sha256']!==hash_file('sha256',$imageFile)
         ||$source!==null||$styles!==null||$target!=='https://api.openai.com/v1/images/edits'||$network!==1||$memoryRequestBytes<=$sourceLength+$styleLength
         ||memory_get_peak_usage(true)>128*1024*1024)throw new RuntimeException('Bounded generated-image transport failed.');
-    echo ($fixture==='--profile-memory-fixture'?'PROFILE_IMAGE_TRANSPORT_MEMORY=PASS (25 MiB subject, three styles totaling 4 MiB':($fixture==='--canvas-memory-fixture'?'CANVAS_IMAGE_TRANSPORT_MEMORY=PASS (25 MiB source':'IMAGE_TRANSPORT_MEMORY=PASS (25 MiB source'))
+    echo ($fixture==='--references-memory-fixture'?'CHAT_REFERENCES_TRANSPORT_MEMORY=PASS (four photos totaling 8 MiB':($fixture==='--profile-memory-fixture'?'PROFILE_IMAGE_TRANSPORT_MEMORY=PASS (25 MiB subject, three styles totaling 4 MiB':($fixture==='--canvas-memory-fixture'?'CANVAS_IMAGE_TRANSPORT_MEMORY=PASS (25 MiB source':'IMAGE_TRANSPORT_MEMORY=PASS (25 MiB source')))
         .' and exact 25 MiB PNG output; 128 MiB limit; peak '.memory_get_peak_usage(true)." bytes)\n";
     exit;
 }
@@ -153,6 +163,21 @@ $before=$network;$oversizedReference='data:image/png;base64,'.str_repeat('A',4*i
 try{vp3_image_provider_v1($extended,['id'=>1],null,$oversizedReference);throw new LogicException('Over-ceiling generated reference accepted.');}
 catch(RuntimeException $error){if($error->getMessage()!=='image_reference_changed'||$network!==$before)throw $error;}
 unset($largePng,$largeReference,$oversizedReference,$proof,$extended,$body);
+$referencePngs=[$png,substr($png,0,-12).$chunk('tEXt',"Role\0second").substr($png,-12),substr($png,0,-12).$chunk('tEXt',"Role\0third").substr($png,-12)];
+$referencePhotos=array_map(static fn(string $bytes):string=>'data:image/png;base64,'.base64_encode($bytes),$referencePngs);
+$privateReferences=[...$config,'mode'=>'chat_references','references'=>array_map(static fn(string $bytes):array=>[
+    'mime_type'=>'image/png','sha256'=>hash('sha256',$bytes),'byte_size'=>strlen($bytes)],$referencePngs)];
+$before=$network;vp3_image_provider_v1($privateReferences,['id'=>1],null,null,null,null,$referencePhotos);
+$body=json_decode($options[CURLOPT_POSTFIELDS],true);
+if($network!==$before+1||$target!=='https://api.openai.com/v1/images/edits'||$body['n']!==1
+    ||$body['images']!==array_map(static fn(string $photo):array=>['image_url'=>$photo],$referencePhotos)
+    ||!str_contains($body['prompt'],'Reference 1 through Reference 3'))throw new RuntimeException('Private Chat reference transport mismatch.');
+foreach([array_reverse($referencePhotos),array_slice($referencePhotos,0,2),[$referencePhotos[0],'https://example.test/foreign.png',$referencePhotos[2]]] as $invalid){
+    $before=$network;
+    try{vp3_image_provider_v1($privateReferences,['id'=>1],null,null,null,null,$invalid);throw new LogicException('Changed or incomplete private reference set reached transport.');}
+    catch(RuntimeException $error){if($error->getMessage()!=='image_reference_changed'||$network!==$before)throw $error;}
+}
+unset($referencePngs,$referencePhotos,$privateReferences,$body);
 $publicProof=['mime_type'=>'image/png','sha256'=>hash('sha256',$png),'byte_size'=>strlen($png)];
 $publicConfig=[...$config,'prompt'=>"Use warm \"café\" colors.\nPreserve the subject's face / expression.",'count'=>1,'mode'=>'profile_style_reference','reference'=>$publicProof,'style_references'=>[$publicProof]];
 $before=$network;$usageCount=0;

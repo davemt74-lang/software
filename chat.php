@@ -643,6 +643,12 @@ require_once __DIR__.'/includes/hardware-builds-chat-v1.php';
 $cognitiveCardsRuntime .= vp3_hardware_chat_runtime_v1($user,(int)($activeUserAgent['id']??0),(string)$workingAttentionBinding);
 require_once __DIR__.'/includes/hardware-store-chat-v1.php';
 $cognitiveCardsRuntime .= vp3_hardware_store_chat_runtime_v1($user,(int)($activeUserAgent['id']??0),(string)$workingAttentionBinding);
+$cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-source-commands-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-source-commands-v1.css'),0,12))).'">'
+    . '<script>window.VP3_CHAT_SOURCES_V1='.json_encode([
+        'endpoint'=>url('/api/chat-sources-v1.php'),'csrf'=>csrf_token(),'ownerKey'=>(string)$user['id'],
+        'agentId'=>(int)($activeUserAgent['id']??0),'workingAttentionBinding'=>$workingAttentionBinding,
+    ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
+    . '<script src="'.e(url('/chat-source-commands-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-source-commands-v1.js'),0,12))).'" defer></script>';
 $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-image-composer-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-image-composer-v1.css'),0,12))).'">'
     . '<script>window.VP3_IMAGE_COMPOSER_V1='.json_encode([
         'endpoint'=>url('/api/chat-canvas-media-v1.php'),
@@ -804,7 +810,7 @@ $agentTeamsA3Runtime = '<link rel="stylesheet" data-agent-teams-a3 href="' . e(u
     . '<script data-agent-teams-a3 src="' . e(url('/chat-agent-teams-a3.js?v=' . $agentTeamsA3Build)) . '" defer></script>'
     . '<script>window.VP3_CHAT_RESEARCH={endpoint:' . json_encode(url('/api/chat-browser-research-v1.php'),JSON_UNESCAPED_SLASHES) . ',csrf:' . json_encode(csrf_token()) . '};</script>'
     . '<link rel="stylesheet" href="' . e(url('/chat-browser-research-v1.css?v=research-phase2')) . '">'
-    . '<script src="' . e(url('/chat-browser-research-v1.js?v=operator-research-v1')) . '" defer></script>'
+    . '<script src="' . e(url('/chat-browser-research-v1.js?v=' . substr(hash_file('sha256', __DIR__ . '/chat-browser-research-v1.js'), 0, 12))) . '" defer></script>'
     . '<script>window.VP3_PROJECT_KNOWLEDGE={endpoint:' . json_encode(url('/api/project-knowledge-r5.php')) . ',csrf:' . json_encode(csrf_token()) . '};</script>'
     . '<script src="' . e(url('/project-knowledge-r5.js?v=r5')) . '" defer></script>'
     . '<script src="' . e(url('/project-knowledge-r6.js?v=r6-context-ownership-20261017')) . '" defer></script>'
