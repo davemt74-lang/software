@@ -142,9 +142,9 @@
   const githubRepo=node('select');githubRepo.setAttribute('aria-label','GitHub repository');
   const githubBranch=node('input');githubBranch.placeholder='Branch, for example main';githubBranch.maxLength=180;githubBranch.setAttribute('aria-label','GitHub branch');
   const githubPath=node('input');githubPath.placeholder='Source file path, for example src/app.js';githubPath.maxLength=200;githubPath.setAttribute('aria-label','Source file path');
-  const githubCode=node('pre');githubCode.hidden=true;githubCode.style.maxHeight='320px';githubCode.style.overflow='auto';githubCode.style.whiteSpace='pre-wrap';
+  const githubCode=node('pre','','vp3-coding-canvas-github-preview');githubCode.hidden=true;
   const githubLink=node('a','Open pinned commit');githubLink.target='_blank';githubLink.rel='noopener noreferrer';githubLink.hidden=true;
-  const githubSettings=node('a','Connections → GitHub');githubSettings.href=new URL('connection-github.php',new URL(cfg.endpoint,location.href).href.replace(/api\/coding-canvas-v1\.php.*$/,'')).href;
+  const githubSettings=node('a','Connections → GitHub');githubSettings.href=sourceBasePath+'/connection-github.php';
   const githubAttach=button('Attach repository',()=>void githubAction('github_save',{repository_id:Number(githubRepo.value),branch:githubBranch.value.trim()}));
   const githubDetach=button('Detach',()=>void githubAction('github_save',{repository_id:null,branch:''}));
   const githubPreview=button('Preview source file',()=>void githubAction('github_preview',{path:githubPath.value.trim()}));

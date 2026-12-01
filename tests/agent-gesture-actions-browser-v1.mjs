@@ -49,7 +49,9 @@ try{
  const ready=async()=>{await page.evaluate(()=>VP3AgentEyes.start());await page.locator('[data-motion-enabled]').check();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics?.inferred>=5);};
  const mode=async value=>{await page.locator('[data-gesture-mode]').selectOption(value);await page.waitForFunction(v=>VP3AgentMotion.diagnostics().gesture_actions.mode===v,value);};
  const fresh=async()=>{const n=await page.evaluate(()=>{handCenter={x:.15,y:.2};handRatio=.8;return VP3AgentMotion.diagnostics().metrics.inferred;});await page.waitForFunction(n=>VP3AgentMotion.diagnostics().metrics.inferred>=n+5,n);};
- const pose=async ratio=>{const before=await page.evaluate(ratio=>{handRatio=ratio;return {inferred:VP3AgentMotion.diagnostics().metrics.inferred,at:performance.now()};},ratio);await page.waitForFunction(before=>VP3AgentMotion.diagnostics().metrics.inferred>=before.inferred+3&&performance.now()-before.at>=120,before);};
+ // Advance on the actual debounced observation. A fixed count of extra frames
+ // can accidentally hold a synthetic tap past the recognizer's 400 ms limit on CI.
+ const pose=async ratio=>{const before=await page.evaluate(ratio=>{handRatio=ratio;return {inferred:VP3AgentMotion.diagnostics().metrics.inferred,pinched:ratio<.28};},ratio);await page.waitForFunction(before=>VP3AgentMotion.diagnostics().metrics.inferred>before.inferred&&document.querySelector('.vp3-motion-pointer')?.dataset.pinched===String(before.pinched),before);};
  const double=async()=>{await fresh();await pose(.05);await pose(.8);await pose(.05);await pose(.8);};
  await open();assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-gesture-mode]').inputValue(),'off');assert.equal(await page.locator('[data-gesture-trigger=doublepinch]').inputValue(),'focus_chat');
  await page.locator('[data-gesture-mode]').selectOption('active');await page.waitForFunction(()=>document.querySelector('[data-gesture-mode]').value==='off');assert.equal(await page.evaluate(()=>acquisitions),0);
