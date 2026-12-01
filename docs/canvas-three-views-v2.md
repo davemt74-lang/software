@@ -5,6 +5,13 @@ The current member header, left sidebar and chat footer markup are retained.
 The Canvas workspace supplies an input destination selector; it does not create
 another instruction/chat composer or a right-hand conversation panel.
 
+The editor layout recovery is verified with the actual shared sidebar/header PHP,
+production chat form and late-loaded Chat styles. In that shell `chat-tools.css`
+places the footer in its own grid row. The Canvas now fills the native content
+row and reserves footer space only when the footer actually overlaps it. Its
+width stops at the existing specialist icon rail, which remains visible under
+the shell's normal desktop rules. Earlier simplified fixtures missed both cases.
+
 ## Behavior
 
 - Catalog cards use the real active/draft pointers, saved artwork and Hidden flag.
@@ -14,6 +21,10 @@ another instruction/chat composer or a right-hand conversation panel.
   the existing HTML/CSS/JS artifact as index.html, styles.css and app.js; these are
   UI labels, not a new filesystem or SDK format. Preview, Split, Source and Changes
   reuse the current source editor, comparison and sandboxed runtime.
+- Real revision badges and Build/Test/Use results remain visible above the editor.
+  File tabs choose the existing HTML/CSS/JS buffers; source stays left of preview
+  in Split. Compact source actions and secondary guidance leave code visible in
+  smaller desktop windows. Build recovery and app settings share the bottom row.
 - Agent chat, Build new app and Edit this canvas use the same main input and send
   button. An ordinary Chat draft is parked while a coding mode is selected.
   Unsent coding instructions are kept separately for each conversation/app/version
@@ -23,8 +34,9 @@ another instruction/chat composer or a right-hand conversation panel.
   and Initiative reply targets retain ownership of the input and send route.
 - Ordinary Chat sends open the existing popup. Its transcript is still the same
   live thread; the Canvas remains mounted outside that thread, preserving app
-  interaction state. The existing Orb remains visible. Popup geometry follows the
-  footer rectangle and visual viewport, leaving room for the Orb outside it.
+  interaction state. The existing Orb remains visible. Popup geometry centers on
+  the actual input form, clears the whole footer and follows the visual viewport,
+  leaving room for the Orb outside it. Form and footer resizing are observed.
 - Source save, test, repair, activation/rollback, live received source, recovery,
   images, permissions, publishing and phone delivery remain native operations.
   The presentation adds no provider, generated-app network capability or database
@@ -38,13 +50,13 @@ an arbitrary generated app is correct or that vp3.me has been deployed and teste
 | Point | Completion evidence |
 | --- | --- |
 | 1. Catalog discovery | Actual template journey: real states, search, grid/list, favorites, escaped titles, empty state and owner preference separation. |
-| 2. Complete editor | Source/preview split, keyboard tabs, version review, native editable source and immutable save/test/use/restore suites. |
+| 2. Complete editor | Full native shell at 1920×1080, 1536×864, 1440×1000 and 1280×800; bounded header controls, visible specialist rail, source/preview height and visible code area. Keyboard tabs and native immutable save/test/use/restore suites remain. |
 | 3. Running apps | Same restricted iframe/runtime, available footer, retained iframe during popup and tab changes. |
 | 4. One existing footer | Actual production form extracted in the journey; original controls/classes retained, no second instruction field; phone reply destination retained. |
-| 5. Existing shell | No changes to member-header.php, workspace sidebar files, chat-legacy footer markup or chat.css; browser DOM snapshots remain unchanged. |
+| 5. Existing shell | No changes to member-header.php, workspace sidebar files, chat-legacy footer markup or chat.css; existing header/sidebar element identities and footer form controls are retained through responsive native controls. |
 | 6. Popup placement | Centered above actual footer at 1440, 768, 390 and 320 pixels; existing Orb and work tracks remain outside the popup; grown footer repositions it. |
 | 7. Correct instruction ownership | Per-version drafts, rejection preserves input, first conversation creates once; native Chat/phone routes and ordinary drafts remain separate. |
-| 8. Lifecycle controls | Recovery, live source, workflow, image/gallery/selection, email-source and phone regressions retain native authority and explicit metered admission. |
+| 8. Lifecycle controls | Failed saved v1 with working v2 keeps full editor height, version controls and failed Test state; no automatic metered repair. Recovery, live source, workflow, image/gallery/selection, email-source and phone regressions retain native authority and explicit admission. |
 | 9. Context safety | Late source/comparison/API responses, changed owner/Agent/conversation/participant and popup restoration retain their existing fences. |
 | 10. Delivery | Syntax/patch checks, focused browser/native suites, final-head CI and full package asset checks. CI workflow count remains 26. |
 

@@ -624,6 +624,7 @@
       panel.hidden=false;root.dataset.popupOpen='true';syncOrbExpanded();document.querySelectorAll('[data-orb-chat]').forEach(b=>b.setAttribute('aria-expanded','true'));
       reservePopupFooter();
       footerObserver?.observe(popupFooter);
+      if(composer&&composer!==popupFooter)footerObserver?.observe(composer);
       panel.querySelector('button').focus();
       if(frame&&ready)command('initiative-refresh');
       positionInitiative();
@@ -692,9 +693,12 @@
       const left=viewport?.offsetLeft||0,top=viewport?.offsetTop||0;
       const width=viewport?.width||innerWidth,height=viewport?.height||innerHeight;
       const footer=popupFooter?.getBoundingClientRect();
+      const inputBar=(bar||composer)?.getBoundingClientRect();
       const footerTop=footer&&footer.width>0?Math.min(top+height-8,Math.max(top+64,footer.top)):top+height-88;
-      const footerCenter=footer&&footer.width>0?footer.left+footer.width/2:left+width/2;
-      const popupWidth=Math.max(200,Math.min(760,footer?.width||width-24,width-24));
+      const anchor=inputBar?.width>0?inputBar:footer;
+      const footerCenter=anchor&&anchor.width>0?anchor.left+anchor.width/2:left+width/2;
+      const centeredWidth=2*Math.min(footerCenter-left-12,left+width-12-footerCenter);
+      const popupWidth=Math.max(200,Math.min(760,anchor?.width||width-24,width-24,Math.max(200,centeredWidth)));
       const popupLeft=Math.max(left+12,Math.min(left+width-popupWidth-12,footerCenter-popupWidth/2));
       const headerBottom=document.querySelector('.chat-main>.chat-topbar')?.getBoundingClientRect().bottom||top;
       const topFloor=Math.max(top+12,Math.min(headerBottom+12,top+height/3));
