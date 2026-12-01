@@ -122,7 +122,7 @@ jobs:
           node-version: '22'
       - name: Install pinned browser tooling
         run: |
-          npm install --no-save --package-lock=false playwright@1.56.1
+          npm install --no-save --package-lock=false playwright@1.62.1
           bash tools/install-ci-chromium.sh
       - name: Verify hardware canvas, real Chat runtime and responsive layout
         run: |
