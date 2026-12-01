@@ -89,7 +89,9 @@ function gcr_has_value(mixed $input,string $expected): bool
 function gcr_count(string $table): int{return (int)db()->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();}
 function gcr_install_policy(): void
 {
-    require_once dirname(__DIR__).'/includes/subscription-entitlements-v340.php';
+    // The shared host fixture already defines commercial access functions.
+    // Supply its missing lookup contracts while retaining the real managed
+    // policy's current SQL reads, entitlement composition and native fences.
     if(!function_exists('subscription_schema_ready')){
         function subscription_schema_ready(?PDO $pdo=null): bool{return table_exists('subscription_packages');}
     }
@@ -99,6 +101,27 @@ function gcr_install_policy(): void
             $pdo??=db();$q=$pdo->prepare("SELECT s.*,p.name package_name FROM user_subscriptions s JOIN subscription_packages p ON p.id=s.package_id
                 WHERE user_id=? AND status='active' AND starts_at<=CURRENT_TIMESTAMP AND (ends_at IS NULL OR ends_at>CURRENT_TIMESTAMP)
                 ORDER BY s.id DESC LIMIT 1".($lock?' FOR UPDATE':''));$q->execute([$owner]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
+        }
+    }
+    if(!function_exists('subscription_current')){
+        function subscription_current(?array $user=null): ?array
+        {$user??=current_user();return $user?subscription_current_for_user_id((int)($user['id']??0)):null;}
+    }
+    if(!function_exists('subscription_entitlement_key_is_product_v340')){
+        function subscription_entitlement_key_is_product_v340(string $key): bool
+        {
+            $key=trim($key);
+            return $key!==''&&!str_starts_with($key,'permission.')&&$key!=='legacy.permissions'
+                &&preg_match('/^[a-z0-9][a-z0-9._-]{0,119}$/',$key)===1;
+        }
+    }
+    if(!function_exists('subscription_active_entitlement_grants_v340')){
+        function subscription_active_entitlement_grants_v340(int $owner,string $key,?PDO $pdo=null): array
+        {
+            $pdo??=db();if($owner<1||!subscription_entitlement_key_is_product_v340($key)||!table_exists('user_entitlement_grants'))return [];
+            $q=$pdo->prepare("SELECT * FROM user_entitlement_grants WHERE user_id=? AND capability_key=? AND status='active' AND is_enabled=1
+                AND starts_at<=CURRENT_TIMESTAMP AND (ends_at IS NULL OR ends_at>CURRENT_TIMESTAMP) ORDER BY id ASC");
+            $q->execute([$owner,$key]);return $q->fetchAll(PDO::FETCH_ASSOC);
         }
     }
     $pdo=db();$pdo->exec('CREATE TABLE subscription_packages(id INT PRIMARY KEY,name VARCHAR(190));
@@ -489,9 +512,14 @@ try{
 }finally{if($pdo->inTransaction())$pdo->rollBack();gcr_stop_workers($workers);}
 
 gcr_install_policy();
-gcr_check(vp3_specialist_runtime_access_v1($pdo,pec_user_v1(),'gmail')['allowed'],'the native installed policy permits explicitly requested email drafting');
+$managedPolicy=vp3_specialist_runtime_access_v1($pdo,pec_user_v1(),'gmail');
+gcr_check($managedPolicy['ready']===true&&$managedPolicy['management_mode']==='managed'&&$managedPolicy['allowed']===true,
+    'the installed managed native policy permits explicitly requested email drafting');
 $policyQueued=gcr_seed('capture_reply_policy_queued');$policyDraft=gcr_prepare(gcr_input($policyQueued))['draft'];
 gcr_policy(false);$beforeModels=$GLOBALS['gcrModelCalls'];
+$managedPolicy=vp3_specialist_runtime_access_v1($pdo,pec_user_v1(),'gmail');
+gcr_check($managedPolicy['ready']===true&&$managedPolicy['management_mode']==='managed'&&$managedPolicy['allowed']===false,
+    'disabling the Email specialist changes the real managed native policy to denied');
 $policyBlocked=gcr_act(['action'=>'advance_write','draft_id'=>$policyDraft['id']],'gcr_model');
 gcr_check($policyBlocked['status']==='write_failed'&&$GLOBALS['gcrModelCalls']===$beforeModels,
     'disabling the Email specialist after preparation stops the queued native worker before a model call');
