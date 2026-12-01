@@ -477,9 +477,9 @@ async function browserJourney(baseURL, owner, other) {
   const ownState=check(await ownerApi(desktop,owner),'count-only map state');
   assert.ok(!JSON.stringify(ownState).includes('Before noon'),'ordinary map polls do not reveal request body or response');
   const updates=check(await chatApi(desktop,owner,'activity',{phone_updates:true,conversation_id:8}),'information Chat receipt').phone_updates;
-  const receipt=updates.find(u=>u.speech.includes('responded to an information request'));
-  assert.ok(receipt&&!JSON.stringify(updates).includes('Before noon'),'Chat receives only a scoped generic receipt, not the private response');
-  assert.ok(!check(await chatApi(desktop,owner,'activity',{phone_updates:true,conversation_id:8}),'receipt replay').phone_updates.some(u=>u.speech.includes('responded to an information request')));
+  const receipt=updates.find(u=>u.speech.includes('Before noon <private fixture>'));
+  assert.ok(receipt,'the authorized private Phone Chat receives the actual completed response');
+  assert.ok(!check(await chatApi(desktop,owner,'activity',{phone_updates:true,conversation_id:8}),'receipt replay').phone_updates.some(u=>u.speech.includes('Before noon <private fixture>')),'the exact private response is delivered once');
   await screenshot(map,'owner-connected-information');
   const completed=panel.locator('.phone-information-item').filter({hasText:'What time is best for the private fixture review?'});
   await completed.getByRole('button',{name:'Delete request',exact:true}).click();

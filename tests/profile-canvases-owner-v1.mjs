@@ -7,6 +7,17 @@ import {WorkspaceElement,workspaceDocument} from './fixtures/profile-workspace-d
 // Run the complete owner Canvas module. Only its DOM, HTTP and preview runtime
 // are controlled; clicks exercise the production save and stale-response paths.
 class Element extends WorkspaceElement {
+  constructor(tag,document){
+    super(tag,document);this.style={setProperty(){}};
+    const classes=()=>new Set(String(this.className||'').split(/\s+/).filter(Boolean));
+    const toggle=(name,force)=>{const all=classes(),on=force??!all.has(name);on?all.add(name):all.delete(name);this.className=[...all].join(' ');return on;};
+    this.classList={add:(...names)=>names.forEach(name=>toggle(name,true)),remove:(...names)=>names.forEach(name=>toggle(name,false)),toggle};
+  }
+  get parentElement(){return this.parentNode;}
+  getBoundingClientRect(){return {top:0,bottom:900,left:0,right:1280,width:1280,height:900};}
+  before(child){const parent=this.parentNode;if(!parent)return;child.remove();child.parentNode=parent;parent.children.splice(parent.children.indexOf(this),0,child);}
+  matches(selector){const value=/^\[value=(?:"([^"]*)"|([^\]]+))\]$/.exec(selector);return value?this.value===(value[1]??value[2]):super.matches(selector);}
+  dispatchEvent(event){return super.dispatchEvent(event instanceof Event?{type:event.type}:event);}
   prepend(...children){const previous=[...this.children];this.replaceChildren(...children,...previous);}
   removeAttribute(key){this.attributes.delete(key);if(key==='href')delete this.href;}
   scrollTo({top}){this.scrollTop=top;}
@@ -19,6 +30,7 @@ function check(ok,message){assert.ok(ok,message);checks++;console.log('PASS '+me
 async function fixture(){
   const document=workspaceDocument(),window=new EventTarget(),timers=new Map(),requests=[];
   document.createElement=tag=>new Element(tag,document);
+  document.body=new Element('body',document);document.activeElement=document.body;
   document.createTextNode=text=>{const el=document.createElement('#text');el.textContent=text;return el;};
   document.addEventListener=()=>{};document.hidden=false;
   const make=(tag,id)=>{const el=document.createElement(tag);el.id=id;document.body.append(el);return el;};

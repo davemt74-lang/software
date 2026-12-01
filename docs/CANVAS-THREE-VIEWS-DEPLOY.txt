@@ -1,0 +1,31 @@
+VP3 Canvas catalog, editor and open-app views
+
+Deploy the complete release package so the template, runtime and hashed CSS/JS
+advance together. No database migration is required by this UI change.
+
+Preserves the current main header, left sidebar, chat form, microphone/send
+controls, Orb, native conversation runtime and API authorization.
+
+Catalog: /canvases.php. Search, grid/list, Active, Drafts, Hidden and Favorites.
+Favorites and grid/list preference are stored per owner and Agent in this browser.
+New canvas opens the existing Chat editor; Edit draft opens the selected revision.
+
+Editor: Files/versions rail with Preview, Split, Source and Changes tabs.
+Choose Agent chat, Build new app or Edit this canvas within the Canvas workspace.
+All three modes use the existing chat footer. Normal Chat drafts and unsent
+Canvas instructions stay separate; editing instructions are tied to their exact
+conversation, app and version for this page session.
+
+Open app: existing restricted runtime, active data and approved command bridges.
+The existing footer remains available. Sending ordinary Chat opens the existing
+popup while leaving the app mounted. Popup placement follows the real footer,
+including changes in its height. There is no right-side Chat panel.
+
+Build recovery, source editing, images, workflow tests, permissions, publishing,
+phone delivery and explicit activation/rollback keep their current contracts.
+App settings & publishing contains images, data access, hide/delete and publication.
+Build status & checks contains provider status, recovery and workflow controls.
+Errors and phone delivery receipts remain visible outside collapsed sections.
+
+Acceptance evidence and implementation notes: docs/canvas-three-views-v2.md.
+Browser evidence is attached to the HomeServer Runtime Journey workflow.

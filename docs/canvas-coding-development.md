@@ -428,3 +428,10 @@ checks. This establishes the check system's behavior, not that an arbitrary mode
 has written a complete specification or that passing selected examples proves all
 possible app behavior. Live provider quality and installation process limits still
 need the owner's normal deployment test.
+
+## Three Canvas views with the shared footer
+
+See [the current UI acceptance and implementation notes](canvas-three-views-v2.md)
+for the catalog/editor/open-app redesign, existing-footer routing, popup placement
+and ten-point acceptance scorecard. Existing source, recovery and workflow contracts
+in this document continue to apply.
