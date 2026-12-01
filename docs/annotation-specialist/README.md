@@ -26,6 +26,14 @@ The workspace projects existing `browser_page_captures_v1`, `agent_gmail_capture
 
 Deleted manual annotation sources are excluded from both paged history and exact OB1 rereads.
 
+Saved/ready Gmail captures reuse the authorized source card from Chat, including
+the current owner annotation, linked saved reading, extracted text, coverage,
+and native action/follow-through outcomes. The historical capture and interpretation
+labels stay separate. Open email resolves the exact source; Open capture in Chat
+is available only for a proven existing canonical card. Unposted captures are
+read without creating Chat messages. See the
+[capture follow-through contract](../gmail-capture-followthrough-v1.md).
+
 Each bounded page scans at most eight merged records; the cursor advances even across revoked or unavailable sources. Time units and equal-time ties are preserved. Old exact references remain resolvable after leaving the newest page. Saved text, literal source quotes, capture time, historical interpretation, notes and received failed responses are displayed as text. Screenshot pixels are not retained in these receipts. Source URLs are explicit owner links, not OB1 model input.
 
 Annotation history GET suppresses incidental request maintenance using the existing private-report bootstrap mode. It rechecks the session, password identity, working-attention binding and native scope before returning. Gmail source validation reuses its native permission checks without an OAuth refresh, mailbox fetch or locking grant read. History makes no model or external source request and performs no database mutation.

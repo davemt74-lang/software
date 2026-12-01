@@ -20,7 +20,7 @@ function gmail_email_capture_chat_card_row_v1(PDO $pdo,array $user,int $agent,in
 
 /** IDs are useful only after scope, source-hash and current native grant checks. */
 function gmail_email_capture_chat_resolve_v1(PDO $pdo,array $user,int $agent,int $chat,string $capture,
-    ?Closure $current=null,bool $verifyMail=false,?callable $http=null,bool $withActions=true,bool $lock=false): array
+    ?Closure $current=null,bool $verifyMail=false,?callable $http=null,bool $withActions=true,bool $lock=false,bool $readOnly=false): array
 {
     if(!preg_match('/\A[a-f0-9]{32}\z/D',$capture))throw new DomainException('Choose a saved email capture.',422);
     $principal=gmail_email_capture_chat_principal_v1($pdo,$user,$agent);$current??=static fn():bool=>true;
@@ -28,7 +28,7 @@ function gmail_email_capture_chat_resolve_v1(PDO $pdo,array $user,int $agent,int
     agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
     if(!gmail_email_capture_ready_v1($pdo))throw new DomainException('Run Database Upgrade to use email capture cards.',503);
     $row=gmail_email_capture_row_v1($pdo,(int)$user['id'],$agent,$chat,$capture,$lock);
-    $origin=$row===null?null:gmail_email_capture_origin_v1($pdo,$user,$principal,$chat,$row);
+    $origin=$row===null?null:gmail_email_capture_origin_v1($pdo,$user,$principal,$chat,$row,$lock||!$readOnly);
     if($origin===null)throw new DomainException('This email capture is unavailable in this Chat.',404);
     if($verifyMail)gmail_email_capture_read_v1($pdo,$user,$principal,$chat,$origin['source'],$current,$http);
     $saved=json_decode(ai_decrypt_secret($row['capture_enc']),true,24,JSON_THROW_ON_ERROR);
@@ -39,7 +39,14 @@ function gmail_email_capture_chat_resolve_v1(PDO $pdo,array $user,int $agent,int
     $value=gmail_email_capture_public_v1($row);$result=($reading['state']??null)==='ready'
         ?gmail_email_capture_result_v1(ai_decrypt_secret((string)$reading['result_enc'])):null;
     $readable=is_array($result)&&$result['coverage']!=='unreadable';
-    $mapping=gmail_email_capture_chat_card_row_v1($pdo,$user,$agent,$chat,$capture,$lock);$message=(int)($mapping['record_id']??0);
+    $mapping=gmail_email_capture_chat_card_row_v1($pdo,$user,$agent,$chat,$capture,$lock);$message=0;
+    if($mapping&&hash_equals($row['source_hash'],$mapping['source_hash'])){
+        $q=$pdo->prepare("SELECT id,context_json FROM chat_messages WHERE id=? AND conversation_id=? AND user_id=? AND role='user'"
+            .($lock&&$pdo->inTransaction()?agent_commerce_lock_pa2($pdo):''));
+        $q->execute([(int)$mapping['record_id'],$chat,(int)$user['id']]);$native=$q->fetch(PDO::FETCH_ASSOC);
+        $context=$native?json_decode((string)$native['context_json'],true):null;
+        if(is_array($context)&&($context['source']??null)==='gmail_capture_card_v1'&&($context['gmail_capture_id']??null)===$capture)$message=(int)$native['id'];
+    }
     $card=gmail_email_capture_chat_identity_v1($user,$agent,$chat,$capture,$message)+[
         'id'=>$capture,'available'=>true,'historical'=>true,'subject'=>gmail_email_capture_text_v1($saved['subject']??'',1000),
         'from'=>gmail_email_capture_text_v1($saved['from']??'',1000),'selected_text'=>$value['selected_text'],
@@ -349,7 +356,7 @@ function gmail_email_capture_chat_project_message_v1(PDO $pdo,array $user,int $a
     $capture=$context['gmail_capture_id']??null;
     unset($context['gmail_capture_card_v1'],$context['gmail_capture_ref_v1']);
     if(!is_string($capture)||!preg_match('/\A[a-f0-9]{32}\z/D',$capture))return $context;
-    try{$card=gmail_email_capture_chat_resolve_v1($pdo,$user,$agent,$chat,$capture)['card'];}
+    try{$card=gmail_email_capture_chat_resolve_v1($pdo,$user,$agent,$chat,$capture,null,false,null,true,false,true)['card'];}
     catch(DomainException|RuntimeException|JsonException|InvalidArgumentException $e){
         if($e instanceof PDOException)throw $e;
         $card=gmail_email_capture_chat_identity_v1($user,$agent,$chat,$capture)+['id'=>$capture,'available'=>false,'subject'=>'Email capture unavailable','actions'=>[]];

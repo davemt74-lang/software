@@ -27,6 +27,17 @@
 @media(max-width:600px){.vp3-gmail-capture-card{padding:11px}.vp3-gmail-capture-card button,.vp3-gmail-capture-card a,.vp3-gmail-capture-reference button{min-height:40px}.vp3-gmail-capture-heading{gap:7px}.vp3-gmail-capture-controls{gap:6px}}
 
 .vp3-gmail-capture-native-detail{margin:7px 0;padding:9px 11px;border:1px solid #d5e1ee;border-radius:8px;background:#f7faff;overflow-wrap:anywhere}
+.vp3-gmail-capture-followthrough{margin:10px 0;padding:10px 11px;border:1px solid #d5e1ee;border-radius:8px;background:#f7faff;min-width:0;overflow-wrap:anywhere}
+.vp3-gmail-capture-followthrough-status{display:block;font-size:.85rem;color:#274c73}
+.vp3-gmail-capture-followthrough[data-outcome="overdue"]>.vp3-gmail-capture-followthrough-status{color:#885714}
+.vp3-gmail-capture-followthrough[data-outcome="replied"]>.vp3-gmail-capture-followthrough-status,.vp3-gmail-capture-followthrough[data-outcome="resolved"]>.vp3-gmail-capture-followthrough-status{color:#256345}
+.vp3-gmail-capture-followthrough>p,.vp3-gmail-capture-followthrough>small{font-size:.78rem;line-height:1.5;color:#536783}
+.vp3-gmail-capture-followthrough>small{display:block;margin-bottom:8px}
+.vp3-gmail-capture-followthrough>[role="status"]:empty{display:none}
+.vp3-gmail-capture-followthrough-native{min-width:0;margin-top:10px}
+.vp3-gmail-capture-followthrough-native[hidden]{display:none!important}
+.vp3-gmail-capture-followthrough-native .vp3-email-followthrough-card{padding-bottom:0;scroll-margin-top:0}
+.vp3-gmail-capture-followthrough-unavailable{font-size:.8rem;color:#536783}
 .vp3-gmail-capture-selection-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 24px));max-height:85dvh;overflow:auto;padding:18px;border:1px solid #bed2ea;border-radius:12px;background:#fff;color:#172b46;text-align:left}
 .vp3-gmail-capture-selection-dialog::backdrop{background:#0f172a70}
 .vp3-gmail-capture-selection-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;padding:8px 0;background:#fff;border-bottom:1px solid #e1e8f1}

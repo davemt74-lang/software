@@ -16,7 +16,7 @@ function vp3_annotation_cursor_v1(?string $raw): ?array
     if((int)$m[1]>9007199254740991||$m[2]==='note'&&filter_var(ltrim($m[3],'0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])===false)throw new InvalidArgumentException('Choose a saved Annotation history page.',422);
     return ['at'=>(int)$m[1],'kind'=>$m[2],'id'=>$m[3]];
 }
-/** Owner-authenticated workspace reads immutable receipts; no inference, mailbox fetch, or schema write. */
+/** Owner-authenticated history and current saved receipts; no inference, mailbox fetch, or schema write. */
 function vp3_annotation_page_v1(PDO $pdo,array $scope,?string $before=null): array
 {
     $scope=vp3_annotation_scope_v1($pdo,$scope);$cursor=vp3_annotation_cursor_v1($before);$owner=(int)$scope['user']['id'];$agent=$scope['agent_id'];$chat=$scope['conversation_id'];$raw=[];
@@ -47,12 +47,13 @@ function vp3_annotation_page_v1(PDO $pdo,array $scope,?string $before=null): arr
 }
 function vp3_annotation_item_v1(PDO $pdo,array $scope,array $entry): ?array
 {
-    $row=$entry['row'];$kind=$entry['kind'];$result=null;$source=[];$note='';$state=(string)($row['state']??'saved');$received='';$manual=$kind==='note';
+    $row=$entry['row'];$kind=$entry['kind'];$result=null;$source=[];$note='';$state=(string)($row['state']??'saved');$received='';$manual=$kind==='note';$gmailCard=null;
     if($kind==='browser'){
         $source=json_decode(ai_decrypt_secret($row['source_enc']),true,32,JSON_THROW_ON_ERROR);$result=empty($row['result_enc'])?null:json_decode(ai_decrypt_secret($row['result_enc']),true,32,JSON_THROW_ON_ERROR);
         if($state==='failed'&&!empty($row['answer_enc']))$received=mb_substr(ai_decrypt_secret($row['answer_enc']),0,2000);
     }elseif($kind==='email'){
         require_once __DIR__.'/gmail-email-capture-v1.php';
+        gmail_email_capture_reply_owner_surface_v1();
         $saved=json_decode(ai_decrypt_secret($row['capture_enc']),true,16,JSON_THROW_ON_ERROR);
         if(!is_array($saved)||!is_array($saved['source']??null)||!is_string($saved['selected_text']??null)||!is_string($saved['subject']??null)||!in_array($saved['mode']??null,['text','photo'],true))return null;
         $origin=$saved['source']+['expires'=>time()+900];
@@ -65,14 +66,25 @@ function vp3_annotation_item_v1(PDO $pdo,array $scope,array $entry): ?array
         $note=$manual?$saved['note']:'';
         $result=$manual||empty($row['result_enc'])?null:json_decode(ai_decrypt_secret($row['result_enc']),true,32,JSON_THROW_ON_ERROR);
         if($state==='failed'&&!empty($row['answer_enc']))$received=mb_substr(ai_decrypt_secret($row['answer_enc']),0,2000);
+        if(in_array($state,['ready','saved'],true)){
+            // The same projection as Chat supplies the latest private note,
+            // linked saved reading and native outcomes. It never expires a job,
+            // fetches Gmail, creates a Chat card or acquires mutation locks.
+            $gmailCard=gmail_email_capture_chat_resolve_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id'],
+                $row['id'],static fn()=>vp3_annotation_scope_v1($pdo,$scope)!==[],false,null,true,false,true)['card'];
+            $source['title']=$gmailCard['subject'];$source['text']=$gmailCard['selected_text'];$note=$gmailCard['note'];
+        }
     }else{$source=['title'=>$row['source_title'],'url'=>$row['source_url'],'text'=>$row['selected_text'],'mode'=>'text'];$note=$row['user_note'];}
-    $title=vp3_agent_activity_text_v1($source['title']??'',190)?:'Saved Annotation';$summary=vp3_agent_activity_text_v1($result['summary']??$note,1500);
+    $title=vp3_agent_activity_text_v1($source['title']??'',190)?:'Saved Annotation';
+    $summary=vp3_agent_activity_text_v1($gmailCard===null?($result['summary']??$note):($manual?$note:($gmailCard['summary']?:$note)),1500);
     $text=mb_substr((string)($source['text']??''),0,6000);$url=(string)($source['url']??'');$u=parse_url($url);
     if(!$u||!in_array($u['scheme']??'',['http','https'],true)||empty($u['host'])||isset($u['user'])||isset($u['pass']))$url='';
     $quotes=[];foreach($result['highlights']??[] as $highlight)if(is_string($highlight['quote']??null)&&$highlight['quote']!==''&&str_contains($text,$highlight['quote']))$quotes[]=mb_substr($highlight['quote'],0,300);
-    return ['id'=>$kind.':'.$row['id'],'kind'=>'annotation_capture','title'=>$title,'detail'=>$manual?('Owner annotation'.($summary!==''?': '.$summary:'. Saved highlight; no AI analysis.')):($summary?:($state==='failed'?'This attempt failed. Its received response is retained.':'Captured material for review.')),'actions'=>[],
+    $manualDetail='Owner annotation'.($summary!==''?': '.$summary:($gmailCard!==null&&$gmailCard['coverage']!==null?'. Saved highlight with a saved reading.':'. Saved highlight; no AI analysis.'));
+    return ['id'=>$kind.':'.$row['id'],'kind'=>'annotation_capture','title'=>$title,'detail'=>$manual?$manualDetail:($summary?:($state==='failed'?'This attempt failed. Its received response is retained.':'Captured material for review.')),'actions'=>[],
         'annotation'=>['source_kind'=>$kind,'capture_kind'=>$manual?'annotation':'analysis','manual'=>$manual,'state'=>$state,'captured_at'=>gmdate('c',intdiv($entry['at'],1000000)),'source_url'=>$url,'selected_text'=>$text,'note'=>mb_substr($note,0,4096),'quotes'=>array_slice($quotes,0,4),'received_answer'=>$received,
-            'next_step'=>$manual?'Review the owner’s saved note and selected source before preparing an action.':'Review the source and saved interpretation before preparing an action.','historical'=>true]];
+            'next_step'=>$manual?'Review the owner’s saved note and selected source before preparing an action.':'Review the source and saved interpretation before preparing an action.','historical'=>true]
+            +($gmailCard===null?[]:['gmail_capture_card_v1'=>$gmailCard])];
 }
 function vp3_annotation_status_v1(PDO $pdo,array $scope,?array $page=null): array
 {
