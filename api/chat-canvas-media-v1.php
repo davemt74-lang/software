@@ -27,6 +27,19 @@ try{
         $asset=media_studio_asset($id,$user);
         vp3_image_scope_v1($pdo,$user,$principal,$context);
         $result=['reference'=>$reference,'asset'=>media_studio_asset_payload($asset)];
+    }elseif($action==='references'){
+        $ids=$input['asset_ids']??null;
+        if(!is_array($ids))throw new InvalidArgumentException('Choose reference photos.');
+        require_once dirname(__DIR__).'/includes/agent-image-reference-v1.php';
+        $references=vp3_image_references_validate_v1($pdo,$user,$principal,$context,$ids);
+        $assets=[];
+        foreach($references as $reference){
+            $asset=media_studio_asset($reference['asset_id'],$user);
+            if(!$asset)throw new RuntimeException('A selected reference photo is unavailable.',409);
+            $assets[]=media_studio_asset_payload($asset);
+        }
+        vp3_image_scope_v1($pdo,$user,$principal,$context);
+        $result=['references'=>$references,'assets'=>$assets];
     }elseif($action==='assets'){
         $ids=$input['asset_ids']??null;if(!is_array($ids)||!array_is_list($ids)||count($ids)>12)throw new InvalidArgumentException('Choose up to twelve assets.');
         foreach($ids as $id)if(!is_int($id)||$id<1)throw new InvalidArgumentException('Invalid asset reference.');

@@ -252,6 +252,23 @@ function renderJob(s,card,g){
  if(s.status.textContent!==statusText)s.status.textContent=statusText;
  s.details.replaceChildren();
  if(g.message){const message=make('p',g.message);message.className='vp3-image-generation-message';s.details.appendChild(message);}
+ if(Array.isArray(g.reference_asset_ids)&&g.reference_asset_ids.length){
+  const references=make('details');references.className='vp3-image-generation-references';
+  references.append(make('summary',g.reference_asset_ids.length+' reference photos · View request'));
+  const prompt=make('p',typeof g.prompt==='string'?g.prompt:'');references.append(prompt);
+  const list=make('div');list.className='vp3-image-generation-reference-photos';
+  g.reference_asset_ids.slice(0,4).forEach((id,index)=>{
+   const asset=Array.isArray(g.reference_assets)?g.reference_assets[index]:null;
+   const accepted=asset?.id===id?photoAssets([asset])[0]:null;
+   const item=make('div');item.append(make('span','Reference '+(index+1)));
+   if(accepted){
+    const link=make('a');link.href=accepted.url;link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open Reference '+(index+1));
+    const photo=make('img');photo.src=accepted.url;photo.alt=accepted.title||'Reference '+(index+1);link.append(photo);item.append(link);
+   }
+   else item.append(make('span','Unavailable'));
+   list.append(item);
+  });references.append(list);s.details.append(references);
+ }
  if(hasImage){
   if(g.app_target&&typeof g.app_target.label==='string'){
    s.details.appendChild(make('p',(g.app_target.title||'App')+' · '+g.app_target.label));

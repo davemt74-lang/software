@@ -131,6 +131,19 @@ try{
     await p.getByLabel('Chat draft').fill('List the items I need to prepare.');assert.equal(await p.locator(draftSelector).count(),1);
     assert.equal(await p.locator(draftSelector+' script,'+draftSelector+' img').count(),0);assert.equal(await p.evaluate(()=>window.captureInjected),undefined);assert.equal(f.requests.filter(row=>row.action==='send').length,0);
   });
+  await check('local slash commands cannot submit an attached capture as an analysis request',async()=>{
+    const commands=['/capture','/emails vendor quotes','/images reference photos','/marketing','/product procurement report'];
+    const before=f.requests.filter(row=>row.action==='send'||row.action==='analyze').length;
+    for(const command of commands){
+      await p.getByLabel('Chat draft').fill(command);
+      if(command==='/capture')await p.getByLabel('Chat draft').press('Enter');else await p.getByRole('button',{name:'Send',exact:true}).click();
+      await p.getByText('Finish or remove the attached email capture before opening a Chat command. Your capture and draft are kept.',{exact:true}).waitFor();
+      assert.equal(await p.getByLabel('Chat draft').inputValue(),command);assert.equal(await p.locator(draftSelector).count(),1);
+      assert.equal(await p.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.hasGmailCaptureDraft()),true);
+      assert.equal(f.requests.filter(row=>row.action==='send'||row.action==='analyze').length,before);
+    }
+    await p.getByLabel('Chat draft').fill('List the items I need to prepare.');
+  });
   await check('removing a capture preserves the typed instruction and clears the attachment',async()=>{
     await p.locator(draftSelector).getByRole('button',{name:'Remove capture',exact:true}).click();assert.equal(await p.locator(draftSelector).count(),0);assert.equal(await p.getByLabel('Chat draft').inputValue(),'List the items I need to prepare.');
     await p.getByRole('button',{name:'Send',exact:true}).click();await p.getByText('Unattached response.',{exact:true}).waitFor();assert.equal(Object.hasOwn(f.requests.find(row=>row.action==='send'),'gmail_capture_v1'),false);

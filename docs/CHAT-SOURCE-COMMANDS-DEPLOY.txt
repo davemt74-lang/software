@@ -1,0 +1,32 @@
+VP3 reviewed Chat source commands
+
+After extracting the complete Cloud package, run the normal Database Upgrade.
+This release adds chat_source_sets_v1 for encrypted, owner-reviewed source groups.
+The upgrade is additive and preserves existing email captures and image jobs.
+Keep the installation's normal config.php, .env, private/ and uploads/ content.
+
+/capture opens searchable saved annotations. Choose This Chat or explicitly choose
+the owner's other Chats with the same Agent. /emails opens recent Gmail messages
+with search, pagination and multiple selection. Captures and emails can share one
+reviewed source group. Review the included body text and saved attachment reviews,
+then submit the normal Chat prompt. Selecting or searching does not run analysis.
+
+Source groups support up to ten items. Email body coverage is disclosed when only
+a snippet or the first 24,000 characters can be included. The combined selected
+text budget is 60,000 characters. Saved attachment reviews require explicit
+selection and current access; an available attachment is not automatically read.
+Large requests may exceed the configured HomeServer route's smaller input limit;
+reduce the selection or explicitly choose a supported Cloud route in Agent settings.
+
+/images supports up to four reference photos for a new image. References must be
+JPEG, PNG or WebP, no more than 4 MiB per photo and 8 MiB combined. Reference count
+is separate from output count. Existing single-base image editing remains available.
+The normal permitted Cloud image route and canonical generation worker are used.
+
+Selections and generated results retain their reviewed source identities. A source
+that changes or becomes unavailable must be reviewed again. Reloading, polling or
+an uncertain response does not automatically start another paid generation.
+
+Release checks use disposable databases and controlled service/provider responses.
+The package and repository merge do not themselves deploy to the live site or send
+real email.

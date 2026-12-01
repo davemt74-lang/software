@@ -140,7 +140,8 @@
           }
         }
         const accepted = await window.VP3ImageComposer?.stagePrompt?.(prompt,{
-          count:Number(generation?.count || 1),referenceAssetId:Number(generation?.reference_asset_id || 0),conversationId:initial.cid
+          count:Number(generation?.count || 1),referenceAssetId:Number(generation?.reference_asset_id || 0),
+          ...(generation?.reference_asset_ids?{referenceAssetIds:generation.reference_asset_ids,referenceRevisions:generation.reference_revisions || null}:{}),conversationId:initial.cid
         });
         if (!current()) return;
         if (accepted === true) close();
@@ -193,7 +194,10 @@
         const card = node('article','','vp3-image-studio-prompt-card');card.dataset.imageStudioPrompt = generation.id;
         const heading = node('header');heading.append(node('h3',generation.title || 'Image prompt'));
         const use = button('Use prompt',() => void stage(generation.prompt,generation),'vp3-image-studio-use');
-        if (generation.reference_asset_id > 0 && !imageUrl(generation.reference_asset)) {
+        if (generation.reference_asset_id > 0 && !imageUrl(generation.reference_asset)
+          || Array.isArray(generation.reference_asset_ids) && (!Array.isArray(generation.reference_assets)
+            || generation.reference_assets.length !== generation.reference_asset_ids.length
+            || generation.reference_assets.some(asset => !imageUrl(asset)))) {
           use.disabled = true;use.title = 'The original base image is no longer available.';
         }
         heading.append(use);
@@ -207,6 +211,14 @@
           if (address) { const thumb = node('img');thumb.src = address;thumb.alt = '';reference.append(thumb); }
           reference.append(node('span',address ? 'Base image: '+(generation.reference_asset.title || 'Uploaded image') : 'Original base image unavailable'));
           card.append(reference);
+        }
+        if (Array.isArray(generation.reference_assets)) {
+          generation.reference_assets.forEach((asset,index) => {
+            const reference=node('div','','vp3-image-studio-reference');
+            const address=imageUrl(asset);
+            if(address){const link=node('a');link.href=address;link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open Reference '+(index+1));const thumb=node('img');thumb.src=address;thumb.alt='Reference '+(index+1);link.append(thumb);reference.append(link);}
+            reference.append(node('span','Reference '+(index+1)+': '+(address?asset.title || 'Photo':'Unavailable')));card.append(reference);
+          });
         }
         panel.append(card);
       }

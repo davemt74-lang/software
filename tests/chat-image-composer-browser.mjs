@@ -17,6 +17,8 @@ let browser, server, logs = '', checks = 0;
 const errors = [], calls = [], gates = [];
 const assets = [
   'chat.js', 'chat.css', 'chat-tools.js', 'chat-tools.css',
+  'chat-source-commands-v1.js', 'chat-source-commands-v1.css',
+  'chat-agent-teams-a3.js', 'chat-agent-teams-a3.css', 'chat-browser-research-v1.js', 'chat-browser-research-v1.css',
   'chat-image-composer-v1.js', 'chat-image-composer-v1.css',
   'chat-canvas-media-v1.js', 'chat-canvas-media-v1.css', 'chat-image-studio-v1.js', 'chat-image-studio-v1.css',
   'media-library-picker-v1.js', 'media-library-picker-v1.css', 'chat-media-commands-v1.js', 'chat-media-commands-v1.css',
@@ -140,7 +142,9 @@ try {
             $plan=image_fixture_plan_v1();$plan['prompt']=$message;
             $plan['count']=preg_match('/^Generate ([1-4]) images?:/i',$message,$match)?(int)$match[1]:1;
             $ctx=['conversation_id'=>$cid,'chat_user_message_id'=>$userMessage];
-            if(isset($input['image_reference_asset_id']))$ctx['image_reference_asset_id']=$input['image_reference_asset_id'];
+            require_once __DIR__.'/includes/participant-chat-v1.php';
+            require_once __DIR__.'/includes/chat-image-composer-v1.php';
+            $ctx=vp3_chat_image_reference_context_v1(db(),current_user(),['kind'=>'user_agent','owner_user_id'=>1,'agent_id'=>7],$input,$ctx);
             if($mode==='active_request'){
                 $context=vp3_capability_image_generate_v1(db(),current_user(),['kind'=>'user_agent','owner_user_id'=>1,'agent_id'=>7],$plan,$ctx);
                 $answer=$context['answer'];unset($context['answer'],$context['handled']);
@@ -283,6 +287,8 @@ try {
         return route.continue();
       }
       const payload=request.postDataJSON()||{};calls.push({pathname,...payload});
+      if(pathname==='/api/agent-missions-cloud-v1.php')return route.fulfill({json:{ok:true,route:'chat',missions:[],items:[],updates:[],schedules:[]}});
+      if(pathname==='/api/chat-browser-research-v1.php')return route.fulfill({json:{ok:true,contract:'vp3.chat-browser-research.v1',requests:[],runtimes:[],projects:[]}});
       if(pathname==='/api/initiative-workbench-v1.php'&&commandPlan)return route.fulfill({json:{ok:true,
         owner_key:'1',tool:'marketing',agent_id:7,conversation_id:payload.conversation_id,plan:commandPlan}});
       if(pathname==='/api/chat-image-studio-v1.php')return route.fulfill({json:{ok:true,state:{
@@ -331,6 +337,9 @@ try {
         if(clear){sessionStorage.clear();localStorage.clear();}
         const workingAttentionBinding=window.FIXTURE_BINDING;
         window.STONEFELLOW_CHAT={userId:1,agentId:7,endpoint:'/api/chat-v236.php',csrf:'fixture',initialView:'chat',initialConversationId:cid,workingAttentionBinding};
+        window.VP3_CHAT_SOURCES_V1={ownerKey:'1',agentId:7,csrf:'fixture',workingAttentionBinding,endpoint:'/api/chat-sources-v1.php'};
+        window.VP3_AGENT_TEAMS_A3={endpoint:'/api/agent-missions-cloud-v1.php',csrf:'fixture',version:'A3',knowledgeUrl:'/knowledge.php'};
+        window.VP3_CHAT_RESEARCH={endpoint:'/api/chat-browser-research-v1.php',csrf:'fixture'};
         window.VP3_IMAGE_COMPOSER_V1={ownerKey:'1',agentId:7,csrf:'fixture',workingAttentionBinding,
           endpoint:'/api/chat-canvas-media-v1.php',uploadEndpoint:'/api/media-library-v86.php',mediaFileEndpoint:'/media-library-file-v86.php'};
         window.VP3_CANVAS_MEDIA_V1={endpoint:'/api/chat-canvas-media-v1.php',csrf:'fixture',userId:1,agentId:7};
@@ -353,8 +362,8 @@ try {
           window.StonefellowPremiumVoiceV122=()=>({warm:async()=>false,createStream(){return{started:Promise.resolve(),push(){},end(){},stop(){}};},stop(){}});
         }
       },{cid,voice,clear,mediaCommands});
-      for(const file of ['chat.css','chat-tools.css','chat-image-composer-v1.css','chat-canvas-media-v1.css','chat-image-studio-v1.css'])await page.addStyleTag({url:base+'/'+file});
-      for(const file of ['chat-canvas-media-v1.js','chat.js','chat-tools.js','chat-image-composer-v1.js','chat-image-studio-v1.js',...(voice?['voice-lease-v122.js','agent-context-v131.js','chat-voice.js']:[])])await page.addScriptTag({url:base+'/'+file});
+      for(const file of ['chat.css','chat-tools.css','chat-source-commands-v1.css','chat-image-composer-v1.css','chat-canvas-media-v1.css','chat-image-studio-v1.css','chat-agent-teams-a3.css','chat-browser-research-v1.css'])await page.addStyleTag({url:base+'/'+file});
+      for(const file of ['chat-canvas-media-v1.js','chat.js','chat-tools.js','chat-source-commands-v1.js','chat-image-composer-v1.js','chat-image-studio-v1.js','chat-agent-teams-a3.js','chat-browser-research-v1.js',...(voice?['voice-lease-v122.js','agent-context-v131.js','chat-voice.js']:[])])await page.addScriptTag({url:base+'/'+file});
       if(mediaCommands){
         for(const file of ['media-library-picker-v1.css','chat-media-commands-v1.css'])await page.addStyleTag({url:base+'/'+file});
         for(const file of ['media-library-picker-v1.js','chat-media-commands-v1.js'])await page.addScriptTag({url:base+'/'+file});
@@ -376,7 +385,13 @@ try {
     }
     async function send(text){
       await input.fill(text);const before=sends().length;
+      // A blocked reply keeps the prompt and can finish before click() returns.
+      // Observe the exact request before clicking instead of sampling a busy
+      // state that may already have ended by the time the browser is polled.
+      const delivered=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/chat-v236.php'
+        &&response.request().method()==='POST'&&response.request().postDataJSON()?.action==='send');
       await page.getByRole('button',{name:'Send message',exact:true}).click();
+      await (await delivered).finished();
       await page.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy());
       assert.equal(sends().length,before+1);return sends().at(-1);
     }
@@ -674,8 +689,11 @@ try {
       referenceFailure='This saved image cannot be used as an editing base.';
       await choice.getByRole('button',{name:'Replace base image',exact:true}).click();
       await page.getByText(referenceFailure,{exact:true}).waitFor();referenceFailure=null;
-      await page.waitForFunction(()=>parseFloat(getComputedStyle(document.getElementById('chatThread')).paddingBottom)
-        >=document.getElementById('chatComposerShell').getBoundingClientRect().height+15);
+      await page.waitForFunction(()=>{
+        const thread=document.getElementById('chatThread'),shell=document.getElementById('chatComposerShell');
+        const overlap=Math.max(0,thread.getBoundingClientRect().bottom-shell.getBoundingClientRect().top);
+        return parseFloat(getComputedStyle(thread).paddingBottom)>=overlap+15;
+      });
       await page.locator('#chatThread').evaluate(element=>element.scrollTo({top:element.scrollHeight,behavior:'instant'}));
       const bounds=await choice.evaluate(element=>{
         const row=element.getBoundingClientRect(),form=document.getElementById('chatForm').getBoundingClientRect();
@@ -686,9 +704,10 @@ try {
           formTop:form.top,formBottom:form.bottom,thumbTop:thumb.top,thumbBottom:thumb.bottom,thumbClickable:thumbnail===hit||thumbnail.contains(hit),
           width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth};
       });
+      await capture('generated-image-choice-mobile');
       assert.ok(bounds.left>=0&&bounds.right<=bounds.width+1&&bounds.documentWidth<=bounds.width+1);
       assert.ok(bounds.bottom<=bounds.baseTop&&bounds.baseBottom<=bounds.formTop&&bounds.formBottom<=bounds.height);
-      assert.ok(bounds.thumbTop>=0&&bounds.thumbBottom<bounds.top);assert.equal(bounds.thumbClickable,true);
+      assert.ok(bounds.thumbTop>=0&&bounds.thumbBottom<bounds.top);assert.equal(bounds.thumbClickable,true,JSON.stringify(bounds));
       assert.equal(await baseId(),generatedIds[2]);assert.equal(await input.inputValue(),draft);
       assert.equal(await input.isEnabled(),true);await capture('generated-image-choice-mobile');
       await viewer.getByRole('button',{name:'View image 2',exact:true}).click();
@@ -905,6 +924,135 @@ try {
       assert.equal(await input.inputValue(),'A vintage cap, keeping the original person.');
       assert.equal(sends().length,beforeSends);
       const after=await control();assert.equal(after.assets.length,before.assets.length);assert.equal(after.jobs.length,before.jobs.length);
+    });
+    await check('/images retains multiple selections across search and stages numbered reviewed references without inference',async()=>{
+      await boot({clear:true,mediaCommands:true});const before=sends().length;
+      await input.fill('/images');await input.press('Enter');
+      const picker=page.locator('[data-media-picker]');await picker.waitFor();
+      for(const id of [generatedIds[2],generatedIds[0]])await picker.locator('[data-media-picker-asset="'+id+'"]').click();
+      await picker.locator('[data-media-picker-search]').fill('no matching photos');
+      await picker.locator('[data-media-picker-empty]').waitFor();
+      assert.match(await picker.locator('[data-media-picker-selection]').innerText(),/2 of 4 selected/);
+      assert.equal(await picker.locator('[data-media-picker-action="edit"]').isDisabled(),true);
+      await picker.locator('[data-media-picker-search]').fill('');
+      await picker.locator('[data-media-picker-asset="'+generatedIds[1]+'"]').click();
+      assert.equal(await picker.locator('[data-media-picker-action="references"]').innerText(),'Use 3 photos as references');
+      await capture('images-multiple-picker-desktop');
+      await picker.locator('[data-media-picker-action="references"]').click();await picker.waitFor({state:'detached'});
+      const staged=await page.evaluate(()=>window.VP3ImageComposer.requestContext(11));
+      assert.deepEqual(staged.assetIds,[generatedIds[2],generatedIds[0],generatedIds[1]]);
+      assert.equal(staged.referenceRevisions.length,3);assert.equal(staged.assetId,undefined);
+      assert.equal(await page.locator('[data-image-reference-id]').count(),3);assert.equal(sends().length,before);
+      await input.fill('Create a new image using Reference 1 for the subject and Reference 3 for the colors.');
+      await page.getByRole('button',{name:'Remove Reference 2',exact:true}).click();
+      assert.match(await page.locator('.vp3-image-reference-status').innerText(),/Reference numbers changed/);
+      assert.match(await input.inputValue(),/Reference 3/);
+      await page.getByRole('button',{name:'Add photos',exact:true}).click();await picker.waitFor();
+      assert.match(await picker.locator('[data-media-picker-selection]').innerText(),/2 of 4 selected/);
+      await picker.locator('[data-media-picker-asset="'+generatedIds[0]+'"]').click();
+      await picker.locator('[data-media-picker-action="references"]').click();await picker.waitFor({state:'detached'});
+      assert.deepEqual((await page.evaluate(()=>window.VP3ImageComposer.requestContext(11))).assetIds,[generatedIds[2],generatedIds[1],generatedIds[0]]);
+      await capture('images-multiple-staged-desktop');
+    });
+    await check('multi-photo selection restores after reload and normal Chat submits every reviewed reference in order',async()=>{
+      const expected=await page.evaluate(()=>window.VP3ImageComposer.requestContext(11));
+      await boot({mediaCommands:true});
+      await page.waitForFunction(()=>{try{return window.VP3ImageComposer.requestContext(11)?.assetIds?.length===3;}catch{return false;}});
+      const restored=await page.evaluate(()=>window.VP3ImageComposer.requestContext(11));
+      assert.deepEqual(restored.assetIds,expected.assetIds);assert.deepEqual(restored.referenceRevisions,expected.referenceRevisions);
+      await control({mode:'queue'});
+      const payload=await send('Create a new image using Reference 1 for the subject, Reference 2 for the colors and Reference 3 for the setting.');
+      assert.deepEqual(payload.image_reference_asset_ids,expected.assetIds);assert.deepEqual(payload.image_reference_revisions,expected.referenceRevisions);
+      assert.equal(payload.image_reference_asset_id,undefined);
+      await page.waitForFunction(()=>!window.VP3ImageComposer.hasSelection());
+      const job=(await control()).jobs.at(-1);
+      assert.equal(job.config.mode,'chat_references');assert.equal(job.config.count,1);
+      assert.deepEqual(job.config.references.map(reference=>reference.asset_id),expected.assetIds);
+      await page.locator('[data-generation-id="'+job.id+'"] .vp3-image-generation-references').waitFor();
+      await page.locator('[data-generation-id="'+job.id+'"] .vp3-image-generation-references summary').click();
+      assert.equal(await page.locator('[data-generation-id="'+job.id+'"] .vp3-image-generation-references a').count(),3);
+      await cancel(job);await boot({mediaCommands:true});
+      await page.locator('[data-generation-id="'+job.id+'"] .vp3-image-generation-references').waitFor();
+      assert.match(await page.locator('[data-generation-id="'+job.id+'"] .vp3-image-generation-references').innerText(),/3 reference photos/);
+      await input.fill('');
+      assert.equal(await page.evaluate(expected=>window.VP3ImageComposer.stagePrompt('A new garden image using these references.',{
+        referenceAssetIds:expected.assetIds,referenceRevisions:expected.referenceRevisions,count:1,conversationId:11}),expected),true);
+      assert.deepEqual((await page.evaluate(()=>window.VP3ImageComposer.requestContext(11))).assetIds,expected.assetIds);
+      await control({mode:'ordinary'});
+    });
+    await check('real Automatic and Chrome interceptors preserve private reference sends and local commands while ordinary routing still works',async()=>{
+      await boot({clear:true,mediaCommands:true});
+      assert.equal(await page.locator('#vp3ChatTaskMode').inputValue(),'automatic');
+      assert.equal(await page.evaluate(async assets=>{
+        const input=document.getElementById('chatInput');input.disabled=true;
+        try{return await window.VP3ImageComposer.attachReferences(assets,{conversationId:11,agentId:7,ownerKey:'1',isCurrent:()=>true});}
+        finally{input.disabled=false;}
+      },[seeded.assets[0],seeded.assets[1]]),false,'a route-owned disabled composer cannot acquire new private references');
+      const missionRoutes=()=>calls.filter(call=>['task.route','task.prepare'].includes(call.action));
+      const beforeRoutes=missionRoutes().length,beforeSends=sends().length;
+      await input.fill('/images');await page.getByRole('button',{name:'Send message',exact:true}).click();
+      const picker=page.locator('[data-media-picker]');await picker.waitFor();
+      assert.equal(missionRoutes().length,beforeRoutes);assert.equal(sends().length,beforeSends);
+      for(const id of [generatedIds[0],generatedIds[1]])await picker.locator('[data-media-picker-asset="'+id+'"]').click();
+      await picker.locator('[data-media-picker-action="references"]').click();await picker.waitFor({state:'detached'});
+      await page.evaluate(()=>{const mode=document.getElementById('vp3ChatTaskMode');mode.value='chrome';mode.dispatchEvent(new Event('change'));});
+      await page.waitForFunction(()=>!document.getElementById('chatInput').disabled);
+      await control({mode:'queue'});
+      const payload=await send('Create a new image using both reviewed photos.');
+      assert.deepEqual(payload.image_reference_asset_ids,[generatedIds[0],generatedIds[1]]);
+      assert.equal(missionRoutes().length,beforeRoutes);
+      assert.equal(calls.filter(call=>call.pathname==='/api/chat-browser-research-v1.php'&&call.action==='prepare').length,0);
+      assert.equal(await page.locator('#chatToolsPanel').isVisible(),false);
+      await cancel((await control()).jobs.at(-1));await control({mode:'ordinary'});
+      await page.evaluate(()=>{const mode=document.getElementById('vp3ChatTaskMode');mode.value='automatic';mode.dispatchEvent(new Event('change'));});
+      await send('Explain how ordinary automatic Chat routing works.');assert.equal(missionRoutes().length,beforeRoutes+1);
+      await page.evaluate(()=>{const mode=document.getElementById('vp3ChatTaskMode');mode.value='chrome';mode.dispatchEvent(new Event('change'));});
+      await page.waitForFunction(()=>!document.getElementById('chatInput').disabled);
+      const normalSends=sends().length;
+      await input.fill('Review public prices for outdoor furniture.');await page.getByRole('button',{name:'Send message',exact:true}).click();
+      await page.getByText('Choose an approved Chrome research runtime first.',{exact:true}).waitFor();
+      assert.equal(sends().length,normalSends);assert.equal(await page.locator('#chatToolsPanel').isVisible(),true);
+      assert.equal(await input.inputValue(),'Review public prices for outdoor furniture.');
+    });
+    await check('phone reference selection uses one scrolling area and failed restoration cannot silently drop its photos',async()=>{
+      await page.setViewportSize({width:390,height:844});await boot({clear:true,mediaCommands:true});
+      await input.fill('/images');await input.press('Enter');const picker=page.locator('[data-media-picker]');await picker.waitFor();
+      for(const id of [generatedIds[2],generatedIds[3]])await picker.locator('[data-media-picker-asset="'+id+'"]').click();
+      assert.equal(await picker.locator('[data-media-picker-grid]').evaluate(element=>getComputedStyle(element).overflowY),'visible');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await capture('images-multiple-picker-phone');
+      await picker.locator('[data-media-picker-action="references"]').click();await picker.waitFor({state:'detached'});
+      await input.fill('Create one image using both reference photos.');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      const footer=await page.evaluate(()=>['#chatToolsButton','.vp3-command-launcher','#chatInput','#chatVoiceButton','#sendChatButton'].map(selector=>{
+        const element=document.querySelector(selector),rect=element?.getBoundingClientRect();
+        return {selector,visible:Boolean(rect&&rect.width>0&&rect.height>0),left:rect?.left,right:rect?.right,top:rect?.top,bottom:rect?.bottom,width:innerWidth,height:innerHeight};
+      }));
+      for(const control of footer)assert.ok(control.visible&&control.left>=0&&control.right<=control.width&&control.top>=0&&control.bottom<=control.height,
+        'Existing tools, source commands, prompt, voice and Send must all stay visible on phone: '+JSON.stringify(control));
+      for(let index=1;index<footer.length;index++)assert.ok(footer[index-1].right<=footer[index].left+1,
+        'Phone composer controls must not overlap: '+footer[index-1].selector+' / '+footer[index].selector);
+      const beforeCommands=sends().length,expectedReferences=(await page.evaluate(()=>window.VP3ImageComposer.requestContext(11))).assetIds;
+      await page.getByRole('button',{name:'Choose a Chat command',exact:true}).click();await page.locator('#vp3ChatCommand-images').click();
+      await picker.waitFor();assert.match(await picker.locator('[data-media-picker-selection]').innerText(),/2 of 4 selected/);
+      assert.equal(await input.inputValue(),'Create one image using both reference photos.');
+      await picker.locator('[data-media-picker-cancel]').click();await picker.waitFor({state:'detached'});
+      await page.getByRole('button',{name:'Choose a Chat command',exact:true}).click();await page.locator('#vp3ChatCommand-emails').click();
+      assert.equal(await page.locator('[data-source-dialog]').count(),0);
+      assert.deepEqual((await page.evaluate(()=>window.VP3ImageComposer.requestContext(11))).assetIds,expectedReferences);
+      await page.getByRole('button',{name:'Chat tools',exact:true}).click();
+      assert.equal(await page.getByRole('button',{name:'Upload base image',exact:true}).isVisible(),true);
+      await page.getByRole('button',{name:'Close chat tools',exact:true}).click();
+      assert.equal(sends().length,beforeCommands);assert.equal(await input.inputValue(),'Create one image using both reference photos.');
+      await capture('images-multiple-staged-phone');
+      await control({delete_asset:generatedIds[3]});await boot({mediaCommands:true});
+      await page.getByRole('button',{name:'Remove unavailable references',exact:true}).waitFor();
+      const blocked=await page.evaluate(()=>{try{window.VP3ImageComposer.requestContext(11);return false;}catch{return true;}});
+      assert.equal(blocked,true);const before=sends().length;
+      await page.getByRole('button',{name:'Send message',exact:true}).click();assert.equal(sends().length,before);
+      await page.getByRole('button',{name:'Remove unavailable references',exact:true}).click();
+      assert.equal(await page.evaluate(()=>window.VP3ImageComposer.hasSelection()),false);
+      await page.setViewportSize({width:1280,height:800});
     });
     await check('exact /marketing is a local command, and an unsuccessful open or changed private context preserves its text',async()=>{
       await boot({clear:true});

@@ -100,6 +100,9 @@
     const acceptedMimes = [...new Set(requestedMimes.map(mime).filter(value => supportedMimes.includes(value)))];
     if (!acceptedMimes.length) throw new Error('Choose at least one supported image format: JPEG, PNG or WebP.');
     const customActions = options.actions !== undefined;
+    const multiple = options.multiple === true;
+    const maxSelected = multiple ? (options.maxSelected || 4) : 1;
+    if (!Number.isSafeInteger(maxSelected) || maxSelected < 1 || maxSelected > 12) throw new Error('Choose a valid image selection limit.');
     const definitions = customActions ? options.actions : [{id: 'use', label: 'Use image'}];
     if (!Array.isArray(definitions) || !definitions.length || definitions.length > 4) throw new Error('Media Library needs between one and four image actions.');
     const actionIds = new Set();
@@ -115,7 +118,11 @@
       if (!Number.isSafeInteger(limit) || limit <= 0 || !Array.isArray(formats)) throw new Error('Media Library needs valid image action limits.');
       const accepted = [...new Set(formats.map(mime).filter(value => supportedMimes.includes(value)))];
       if (!accepted.length) throw new Error('Media Library needs at least one supported format for each action.');
+      const totalLimit = definition.maxTotalBytes === undefined ? limit * maxSelected : definition.maxTotalBytes;
+      if (!Number.isSafeInteger(totalLimit) || totalLimit < 1) throw new Error('Choose a valid total image size limit.');
       return Object.freeze({id: definition.id, label: definition.label.trim().slice(0, 80), maxBytes: limit,
+        multiple: multiple && definition.multiple === true, maxTotalBytes: totalLimit,
+        countLabel: typeof definition.countLabel === 'string' ? definition.countLabel.slice(0, 90) : '',
         acceptedMimes: accepted, eligibility: definition.eligibility});
     });
 
@@ -124,6 +131,7 @@
     const selectedId = positiveId(options.selectedId);
     const returnFocus = options.returnFocus || document.activeElement;
     const records = new Map();
+    const selected = new Map();
     let closed = false, loading = false, candidate = null, nextBefore = null;
     let viewSerial = 0, requestSerial = 0, operationSerial = 0;
     let request = null, pending = null, searchTimer = 0, scopeTimer = 0, observer = null, retryContext = null;
@@ -131,6 +139,7 @@
 
     const shell = node('section', undefined, 'vp3-media-picker');
     shell.setAttribute('data-media-picker', '');
+    if (multiple) shell.setAttribute('data-media-picker-multiple', '');
     shell.setAttribute('role', 'region');
     shell.setAttribute('aria-labelledby', idPrefix + '-title');
     shell.setAttribute('aria-describedby', idPrefix + '-intro');
@@ -138,7 +147,7 @@
     const header = node('header', undefined, 'vp3-media-picker-header');
     const heading = node('h3', typeof options.title === 'string' && options.title.trim() ? options.title.trim().slice(0, 190) : 'Choose from Media Library');
     heading.id = idPrefix + '-title';
-    const intro = node('p', 'Browse your saved images and choose one to use here.', 'vp3-media-picker-intro');
+    const intro = node('p', multiple ? 'Select up to ' + maxSelected + ' photos. Your selection stays while you search.' : 'Browse your saved images and choose one to use here.', 'vp3-media-picker-intro');
     intro.id = idPrefix + '-intro';
     header.append(heading, intro);
 
@@ -151,6 +160,7 @@
     search.maxLength = 190;
     search.placeholder = 'Search image names';
     search.autocomplete = 'off';
+    search.value = typeof options.query === 'string' ? options.query.slice(0, 190) : '';
     search.setAttribute('data-media-picker-search', '');
     search.setAttribute('aria-controls', idPrefix + '-grid');
     searchLabel.append(search);
@@ -216,7 +226,7 @@
     body.append(results, preview);
 
     const footer = node('footer', undefined, 'vp3-media-picker-footer');
-    const limit = node('p', customActions ? 'Choose where to use the selected image.'
+    const limit = node('p', multiple && typeof options.selectionHint === 'string' ? options.selectionHint.slice(0,250) : customActions ? 'Choose where to use the selected image.'
       : acceptedMimes.map(value => mimeNames[value]).join(', ') + ' · up to ' + bytes(maxBytes), 'vp3-media-picker-limit');
     limit.id = idPrefix + '-limit';
     const actions = node('div', undefined, 'vp3-media-picker-actions');
@@ -236,10 +246,14 @@
       control.disabled = true;
       group.append(control, reason);
       actions.append(group);
-      return {action, control, reason};
+      return {action, control, reason, group};
     });
     footer.append(limit, actions);
-    shell.append(header, controls, status, errorBox, body, footer);
+    const selectedBar = node('div', undefined, 'vp3-media-picker-selection');
+    selectedBar.setAttribute('data-media-picker-selection', '');
+    selectedBar.hidden = !multiple;
+    if(multiple) shell.append(header, controls, status, errorBox, selectedBar, footer, body);
+    else shell.append(header, controls, status, errorBox, selectedBar, body, footer);
 
     function scopeCurrent() {
       if (closed || !host.isConnected || !shell.isConnected) return false;
@@ -260,10 +274,15 @@
     }
 
     function syncActions() {
-      for (const {action, control, reason} of actionControls) {
-        const unavailable = candidate?.actionReasons[action.id] || '';
-        control.disabled = closed || !candidate || Boolean(pending) || loading || Boolean(unavailable);
-        control.textContent = pending?.action === action ? 'Checking image…' : action.label;
+      for (const {action, control, reason, group} of actionControls) {
+        const chosen = multiple ? [...selected.values()] : (candidate ? [candidate] : []);
+        group.hidden = multiple && !action.multiple && chosen.length !== 1;
+        let unavailable = chosen.map(row => row.actionReasons[action.id]).find(Boolean) || '';
+        if (!unavailable && multiple && !action.multiple && chosen.length > 1) unavailable = 'Select one photo for this action.';
+        if (!unavailable && chosen.reduce((sum,row) => sum + (row.asset.file_size || 0),0) > action.maxTotalBytes) unavailable = 'Use photos totaling at most ' + bytes(action.maxTotalBytes) + '.';
+        control.disabled = closed || !chosen.length || Boolean(pending) || loading || Boolean(unavailable);
+        control.textContent = pending?.action === action ? 'Checking images…' : action.multiple && action.countLabel && chosen.length
+          ? action.countLabel.replace('{count}',String(chosen.length)) : action.label;
         control.setAttribute('aria-busy', String(pending?.action === action));
         reason.textContent = unavailable;
         reason.hidden = !unavailable;
@@ -271,6 +290,24 @@
       more.disabled = closed || loading || !nextBefore;
       retry.disabled = closed || loading || Boolean(pending);
       shell.dataset.mediaPickerLoading = String(loading);
+    }
+
+    function renderSelection() {
+      if (!multiple) return;
+      selectedBar.replaceChildren(node('strong',selected.size + ' of ' + maxSelected + ' selected'));
+      let index = 0;
+      for (const record of selected.values()) {
+        const remove = button((++index) + '. ' + record.asset.title + ' ×', 'remove-selection');
+        remove.setAttribute('aria-label','Remove ' + record.asset.title + ' from selected photos');
+        remove.addEventListener('click',() => {
+          if (!ensureCurrent()) return;
+          cancelPending();selected.delete(record.asset.id);
+          if (candidate?.asset.id === record.asset.id) candidate = null;
+          for (const row of records.values()) updateCard(row);
+          renderSelection();renderPreview();syncActions();
+        });
+        selectedBar.append(remove);
+      }
     }
 
     function cancelPending() {
@@ -327,21 +364,29 @@
     }
 
     function updateCard(record) {
-      const selected = candidate === record;
-      record.card.setAttribute('aria-pressed', String(selected));
-      record.card.dataset.mediaPickerSelected = String(selected);
-      record.badge.textContent = selected ? 'Selected' : record.asset.id === selectedId ? 'Current image' : '';
+      const chosen = multiple ? selected.has(record.asset.id) : candidate === record;
+      record.card.setAttribute('aria-pressed', String(chosen));
+      record.card.dataset.mediaPickerSelected = String(chosen);
+      record.badge.textContent = chosen ? 'Selected' : record.asset.id === selectedId ? 'Current image' : '';
       record.badge.hidden = !record.badge.textContent;
     }
 
     function choose(record) {
       if (!ensureCurrent() || records.get(record.asset.id) !== record || record.reason) return;
       cancelPending();
-      candidate = record;
+      if (multiple) {
+        if (selected.has(record.asset.id)) { selected.delete(record.asset.id);candidate = null; }
+        else {
+          if (selected.size >= maxSelected) { status.textContent = 'Choose up to ' + maxSelected + ' photos. Remove one to add another.';return; }
+          selected.set(record.asset.id,record);candidate = record;
+        }
+        renderSelection();
+      } else candidate = record;
       for (const row of records.values()) updateCard(row);
       if (retryContext?.kind === 'selection') clearError();
       renderPreview();
-      status.textContent = record.asset.title.slice(0, 90) + (customActions ? ' selected. Choose an action to confirm.' : ' selected. Choose Use image to confirm.');
+      status.textContent = multiple ? selected.size + ' photos selected. Choose an action when ready.'
+        : record.asset.title.slice(0, 90) + (customActions ? ' selected. Choose an action to confirm.' : ' selected. Choose Use image to confirm.');
       syncActions();
     }
 
@@ -554,14 +599,17 @@
     }
 
     async function useCandidate(action = actionSpecs[0]) {
-      if (!ensureCurrent() || loading || pending || !candidate || candidate.reason || candidate.actionReasons[action.id]) return;
-      const operation = {candidate, action, controller: new AbortController(), serial: ++operationSerial, view: viewSerial};
+      const chosen = multiple ? [...selected.values()] : (candidate ? [candidate] : []);
+      if (!ensureCurrent() || loading || pending || !chosen.length || (!action.multiple && chosen.length !== 1)
+        || chosen.some(record => record.reason || record.actionReasons[action.id])
+        || chosen.reduce((sum,row) => sum + (row.asset.file_size || 0),0) > action.maxTotalBytes) return;
+      const operation = {candidate, chosen, action, controller: new AbortController(), serial: ++operationSerial, view: viewSerial};
       pending = operation;
       clearError();
       status.textContent = 'Checking the selected image…';
       syncActions();
       try {
-        const accepted = await onSelect(operation.candidate.asset, {
+        const accepted = await onSelect(action.multiple ? operation.chosen.map(row => row.asset) : operation.chosen[0].asset, {
           isCurrent: () => operationCurrent(operation), signal: operation.controller.signal, action: action.id,
         });
         if (!operationCurrent(operation)) return;
@@ -603,6 +651,7 @@
       document.removeEventListener('visibilitychange', ensureCurrent);
       shell.remove();
       records.clear();
+      selected.clear();
       candidate = null;
       if (instances.get(host) === handle) instances.delete(host);
       try { if (typeof onClose === 'function') onClose(actual); } catch (error) { console.error('Media Library close handler failed.', error); }
@@ -658,7 +707,14 @@
 
     const handle = Object.freeze({close, destroy: () => close('destroyed')});
     instances.set(host, handle);
+    if (multiple && Array.isArray(options.selectedAssets)) {
+      for (const asset of options.selectedAssets.slice(0,maxSelected)) {
+        const record = makeRecord(asset);
+        if (record && !record.reason) selected.set(record.asset.id,record);
+      }
+    }
     host.append(shell);
+    renderSelection();
     renderPreview();
     if (!ensureCurrent()) return handle;
     observer = new MutationObserver(() => { ensureCurrent(); });

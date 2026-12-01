@@ -94,6 +94,22 @@ try{
   assert.deepEqual(reloaded.data.generation.assets.map(a=>a.id),generatedBatch.assets.map(a=>a.id));
   assert.equal(reloaded.data.generation.count,4);
  });
+ await check('plural reference review resolves every photo in exact order without image quota or a provider call',async()=>{
+  const before=callCount(),ids=[generatedBatch.assets[2].id,generatedBatch.assets[0].id,generatedBatch.assets[1].id];
+  const reviewed=await post({action:'references',asset_ids:ids},{'X-Fixture-No-Quota':'1'});
+  assert.equal(reviewed.r.status,200,reviewed.raw);assert.deepEqual(reviewed.data.assets.map(item=>item.id),ids);
+  assert.deepEqual(reviewed.data.references.map(item=>item.asset_id),ids);
+  for(const source of reviewed.data.references){assert.match(source.revision,/^[a-f0-9]{64}$/);assert.equal(source.bytes,undefined);assert.ok(source.byte_size>0);}
+  assert.equal(callCount(),before);
+ });
+ await check('plural reference review rejects incomplete sets, foreign owners and malformed limits atomically',async()=>{
+  for(const ids of [[],[asset,asset],[asset,'2'],[asset,0],[asset,9007199254740992],[asset,1,2,3,4]]){
+   assert.equal((await post({action:'references',asset_ids:ids})).r.status,422);
+  }
+  const missing=await post({action:'references',asset_ids:[asset,999999]});assert.equal(missing.r.status,404);assert.equal(missing.data.assets,undefined);
+  assert.equal((await post({action:'references',asset_ids:[asset],conversation_id:13,agent_id:9},{'X-Fixture-User':'2'})).r.status,404);
+  assert.equal((await post({action:'references',asset_ids:[asset],agent_id:8})).r.status,403);
+ });
  await check('the existing authenticated file route serves actual saved PNG bytes',async()=>{const own=await fetch(base+'/media-library-file-v86.php?id='+asset);assert.equal(own.status,200);assert.match(own.headers.get('content-type'),/image\/png/);assert.equal(own.headers.get('x-content-type-options'),'nosniff');const bytes=new Uint8Array(await own.arrayBuffer());assert.deepEqual([...bytes.slice(0,8)],[137,80,78,71,13,10,26,10]);assert.equal((await fetch(base+'/media-library-file-v86.php?id='+asset,{headers:{'X-Fixture-User':'2'}})).status,404);});
  await check('malformed references and oversized batches fail before reading media',async()=>{assert.equal((await post({action:'assets',asset_ids:Array.from({length:13},(_,i)=>i+1)})).r.status,422);assert.equal((await post({action:'assets',asset_ids:['1']})).r.status,422);assert.equal((await post({action:'get',generation_id:'../../secret'})).r.status,422);});
  g=await(await fetch(base+'/seed.php')).json();

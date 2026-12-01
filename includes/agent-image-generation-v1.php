@@ -230,6 +230,21 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
     }
     $referenceId=(int)($config['reference']['asset_id']??0);$referenceAsset=null;
     if($referenceId>0){$saved=media_studio_asset($referenceId,$user);if($saved&&$saved['media_type']==='photo')$referenceAsset=media_studio_asset_payload($saved);}
+    $referenceIds=[];$referenceAssets=[];
+    if(($config['mode']??null)==='chat_references'){
+        foreach($config['references']??[] as $source){
+            $id=(int)($source['asset_id']??0);$referenceIds[]=$id;
+            $saved=$id>0?media_studio_asset($id,$user):null;$payload=null;
+            if($saved&&$saved['media_type']==='photo'){
+                try{
+                    require_once __DIR__.'/agent-image-reference-v1.php';
+                    $current=vp3_image_reference_source_v1($pdo,$user,$id);
+                    if(hash_equals((string)($source['revision']??''),$current['revision']))$payload=media_studio_asset_payload($saved);
+                }catch(DomainException){}
+            }
+            $referenceAssets[]=$payload??['id'=>$id,'available'=>false,'title'=>'Reference photo unavailable'];
+        }
+    }
     $messages=[
         'provider_access_denied'=>'OpenAI denied this image request. Check image-model access for the selected API key.',
         'provider_rate_limited'=>'OpenAI rate-limited the image request. It was not automatically retried.',
@@ -245,7 +260,7 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
         'specialist_unavailable'=>'The specialist settings changed, so this image assignment stopped. Enable the specialist and start a fresh request to continue.',
         'image_storage_unavailable'=>'The generated image could not be saved in private storage. The request was not automatically retried.',
         'image_source_changed'=>'The selected screen capture changed or was removed. No edited image was saved.',
-        'image_reference_changed'=>'The attached base image changed or was removed. No edited images were saved.',
+        'image_reference_changed'=>'An attached reference image changed or was removed. No new images were saved.',
         'marketing_source_changed'=>'The reviewed marketing variant or product photo changed. No image was saved.',
         'canvas_icon_source_changed'=>'The private Canvas or its icon changed before this image finished.',
         'canvas_app_source_changed'=>'The app version, image permission or connected-phone access changed. No app image was published.',
@@ -260,6 +275,8 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
     $providerStarted=$row['provider_started_at']!==''?strtotime($row['provider_started_at'].' UTC'):false;
     return ['id'=>$row['generation_id'],'title'=>$config['title'],'prompt'=>$config['prompt'],'model'=>$config['model'],'size'=>$config['size'],'quality'=>$config['quality'],'background'=>$config['background'],'status'=>$status,'message'=>$message,'asset'=>$asset,'assets'=>$assets,'count'=>$count,
         'completed_count'=>count(array_filter($assets,static fn(array $item):bool=>$item['available'])),'reference_asset_id'=>$referenceId,'reference_asset'=>$referenceAsset,
+        ...($referenceIds?['reference_asset_ids'=>$referenceIds,'reference_assets'=>$referenceAssets,
+            'reference_revisions'=>array_column($config['references'],'revision'),'reference_mode'=>'references']:[]),
         'job_id'=>(int)$row['run_id'],'provider_started'=>$row['provider_started_at']!=='','provider_started_at'=>$providerStarted!==false?gmdate('c',$providerStarted):null,'created_at'=>$row['created_at'],'active_lease_expires_at'=>$activeLeaseExpiresAt,
         ...($leaseExpired?['lease_expired'=>true]:[]),...(isset($config['mode'])?['mode'=>$config['mode']]:[])];
 }
@@ -273,10 +290,19 @@ function vp3_image_queue_v1(PDO $pdo,array $user,array $principal,array $plan,ar
     $plan=vp3_image_text_plan_v1($plan);
     $config=['prompt'=>$plan['prompt'],'title'=>mb_substr($plan['title']?:$plan['prompt'],0,190),'size'=>$plan['size'],'quality'=>$plan['quality'],'background'=>$plan['background'],'count'=>vp3_image_count_v1($plan)];
     $referenceId=array_key_exists('image_reference_asset_id',$context)?$context['image_reference_asset_id']:0;
+    $referenceIds=$context['image_reference_asset_ids']??[];
     if(!is_int($referenceId)||$referenceId<0)throw new InvalidArgumentException('Choose a valid private base image.');
-    if($referenceId>0)require_once __DIR__.'/agent-image-reference-v1.php';
+    if(!is_array($referenceIds)||!array_is_list($referenceIds)||($referenceIds&&$referenceId>0))throw new InvalidArgumentException('Choose one image reference mode.');
+    if($referenceId>0||$referenceIds)require_once __DIR__.'/agent-image-reference-v1.php';
     return vp3_image_admit_v1($pdo,$user,$cid,$aid,$turn,hash('sha256','image:'.$uid.':'.$turn),
-        static function(string $model)use($pdo,$user,$principal,$context,$aid,$referenceId,$config):array{
+        static function(string $model)use($pdo,$user,$principal,$context,$aid,$referenceId,$referenceIds,$config):array{
+            if($referenceIds){
+                vp3_image_reference_cloud_v1($pdo,$user,$aid);
+                $revisions=$context['image_reference_revisions']??null;
+                if(!is_array($revisions))throw new InvalidArgumentException('Review the selected reference photos again.');
+                $sources=vp3_image_references_validate_v1($pdo,$user,$principal,$context,$referenceIds,$revisions);
+                return [...$config,'model'=>$model,'mode'=>'chat_references','references'=>$sources];
+            }
             if($referenceId===0)return [...$config,'model'=>$model];
             vp3_image_reference_cloud_v1($pdo,$user,$aid);
             $source=vp3_image_reference_validate_v1($pdo,$user,$principal,$context,$referenceId);
@@ -388,7 +414,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
     require_once __DIR__.'/agent-worker-cloud-v1910.php';
     $run=agent_worker_cloud_active_row_v1910($pdo,$user,$claim);if(!$run||$run['action_capability_key']!=='images.generate'||$run['source_kind']!=='image_generation')throw new RuntimeException('Image execution lease is unavailable.',409);
     $row=vp3_image_row_v1($pdo,$user,$run['source_key']);$bound=vp3_image_run_v1($pdo,$user,$row);if((int)$bound['id']!==(int)$run['id']||$run['action_key']!==$row['generation_id'])throw new RuntimeException('Image action binding changed.',409);$reservation=0;$createdFiles=[];$committed=false;$sent=false;
-    $edit=$row['user_message_id']===null&&!vp3_image_workspace_row_v1($row);$sourceImage=null;$marketing=false;$icon=false;$canvasApp=false;$callImage=false;$reference=false;$count=1;$confirmedImages=0;
+    $edit=$row['user_message_id']===null&&!vp3_image_workspace_row_v1($row);$sourceImage=null;$referenceImages=[];$marketing=false;$icon=false;$canvasApp=false;$callImage=false;$reference=false;$count=1;$confirmedImages=0;
     $ticket=[];$reportedUsage=[];$usageSettled=false;$startedAt=null;$target=[];$funding='';
     $settleUsage=static function(string $status,bool $confirmedNoCharge=false)use($pdo,$row,&$user,&$target,&$funding,&$ticket,&$reservation,&$reportedUsage,&$usageSettled,&$startedAt,&$confirmedImages):void{
         if($usageSettled)return;
@@ -421,7 +447,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $ownerProfileReference=($config['mode']??null)==='profile_owner_reference';
         $canvasReference=($config['mode']??null)==='canvas_app'&&isset($config['reference']);
         $callReference=$callImage&&isset($config['reference']);
-        $reference=($config['mode']??null)==='chat_reference'||$ownerProfileReference||$canvasReference||$callReference;
+        $multipleReferences=($config['mode']??null)==='chat_references';
+        $reference=($config['mode']??null)==='chat_reference'||$multipleReferences||$ownerProfileReference||$canvasReference||$callReference;
         if($reference)$edit=true;
         $icon=($config['mode']??null)==='canvas_icon';
         if($icon){
@@ -448,7 +475,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
                 $resolveSource='vp3_coding_canvas_image_reference_job_source_v1';
             }elseif($reference){
                 require_once __DIR__.'/agent-image-reference-v1.php';
-                $resolveSource='vp3_image_reference_job_source_v1';
+                $resolveSource=$multipleReferences?'vp3_image_references_job_sources_v1':'vp3_image_reference_job_source_v1';
             }elseif($marketing){
                 require_once __DIR__.'/initiative-marketing-creative-v1.php';
                 $resolveSource='initiative_marketing_creative_job_source_v1';
@@ -458,7 +485,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             }
             $resolveSource($pdo,$user,$row,$config);
         }
-        $inputTokens=max(1,(int)ceil(mb_strlen($providerConfig['prompt'])/3.5))+($edit&&($config['mode']??'')!=='marketing_scene'?4096:0);
+        $inputTokens=max(1,(int)ceil(mb_strlen($providerConfig['prompt'])/3.5))+($edit&&($config['mode']??'')!=='marketing_scene'?4096*($multipleReferences?count($config['references']):1):0);
         try{
             $ticket=vp3_ai_service_usage_begin_v1($pdo,$user,'image_generation',$target['provider'],$target['model'],$funding,$inputTokens,$maxOutput,[
                 'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'run_id'=>(int)$row['run_id'],
@@ -485,7 +512,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         if($edit){
             vp3_image_run_v1($pdo,$user,$row,true);
             if(!$ownerProfileReference)vp3_image_lock_conversation_v1($pdo,(int)$user['id'],(int)$row['conversation_id'],(int)$row['agent_id']);
-            $sourceImage=$resolveSource($pdo,$user,$row,$config,true,true);
+            if($multipleReferences)$referenceImages=$resolveSource($pdo,$user,$row,$config,true,true);
+            else $sourceImage=$resolveSource($pdo,$user,$row,$config,true,true);
         }
         if($icon)vp3_coding_canvas_icon_job_source_v1($pdo,$user,$row,$config);
         if($canvasApp)vp3_coding_canvas_image_job_source_v1($pdo,$user,$row,$config);
@@ -497,7 +525,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $pdo->commit();
         $sent=true;$startedAt=microtime(true);
         if($specialistRuntime!==null)$specialistRuntime->assertCurrent();
-        $output=vp3_image_provider_v1($providerConfig,$user,$transport,vp3_image_take_source_v1($sourceImage),$route['api_key'],static function(array $usage)use(&$reportedUsage):void{$reportedUsage=$usage;});
+        $output=vp3_image_provider_v1($providerConfig,$user,$transport,vp3_image_take_source_v1($sourceImage),$route['api_key'],static function(array $usage)use(&$reportedUsage):void{$reportedUsage=$usage;},vp3_image_take_styles_v1($referenceImages));
         $confirmedImages=count($output['images']);
         // Record actual paid usage even if the owner cancels while the provider runs.
         $settleUsage('completed');
@@ -531,7 +559,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             if($icon)$meta['canvas_id']=$config['canvas_icon']['id'];
             if($canvasApp)$meta['canvas_id']=$config['canvas_app']['id'];
             if($marketing)$meta['marketing_variant_id']=$config['marketing']['id'];
-            if($reference)$meta['reference_asset_id']=$config['reference']['asset_id'];
+            if($multipleReferences)$meta['reference_asset_ids']=array_column($config['references'],'asset_id');
+            elseif($reference)$meta['reference_asset_id']=$config['reference']['asset_id'];
             $relative='private/user-media/'.(int)$user['id'].'/'.basename($createdFiles[$index]);
             $title=$count>1?mb_substr($config['title'],0,175).' · '.($index+1).' of '.$count:$config['title'];
             $pdo->prepare("INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,metadata_json,created_at,updated_at) VALUES(?,'photo',?,'image/png',?,?,0,'openai_image',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")->execute([(int)$user['id'],$title,$relative,strlen($image['bytes']),json_encode($meta,JSON_THROW_ON_ERROR)]);
