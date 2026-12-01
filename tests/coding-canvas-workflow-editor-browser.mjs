@@ -57,6 +57,7 @@ async function scenario(repairFails=false){
   await page.evaluate(async id=>window.VP3CodingCanvasV1.open(id,2),id);
   await page.getByRole('button',{name:'Edit app',exact:true}).click();
   const panel=page.locator('#chatCodingCanvasV1'),workflow=panel.locator('.vp3-coding-workflow'),status=workflow.getByRole('status');
+  await panel.locator('.vp3-coding-canvas-editor-controls > summary').click();
   await panel.getByRole('button',{name:'Test & repair',exact:true}).click();
   await status.getByText(repairFails?'A workflow check failed. Review the saved check and source.':'All 1 saved workflow checks passed.',{exact:false}).waitFor();
   assert.equal(requests.filter(x=>x.action==='check_repair').length,1,'One explicit cycle can admit only one repair');

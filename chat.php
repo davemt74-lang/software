@@ -727,10 +727,10 @@ $initiativeWorkbenchRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-emai
     ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
     . '<script src="'.e(url('/gmail-documents-v1.js?v='.substr(hash_file('sha256',__DIR__.'/gmail-documents-v1.js'),0,12))).'" defer></script>'
     . '<script src="'.e(url('/gmail-email-capture-v1.js?v='.substr(hash_file('sha256',__DIR__.'/gmail-email-capture-v1.js'),0,12))).'" defer></script>'
-    . '<script src="'.e(url('/chat-gmail-capture-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-gmail-capture-v1.js'),0,12))).'" defer></script>'
     . '<script src="'.e(url('/gmail-email-display-v1.js?v='.substr(hash_file('sha256',__DIR__.'/gmail-email-display-v1.js'),0,12))).'" defer></script>'
     . '<script src="'.e(url('/chat-email-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-email-v1.js'),0,12))).'" defer></script>'
     . '<script src="'.e(url('/chat-email-followthrough-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-email-followthrough-v1.js'),0,12))).'" defer></script>'
+    . '<script src="'.e(url('/chat-gmail-capture-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-gmail-capture-v1.js'),0,12))).'" defer></script>'
     . '<script src="'.e(url('/email-writing-preferences-v1.js?v='.substr(hash_file('sha256',__DIR__.'/email-writing-preferences-v1.js'),0,12))).'" defer></script>'
     . '<script src="'.e(url('/chat-email-composer-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-email-composer-v1.js'),0,12))).'" defer></script>';
 if (has_permission('account.access',$user)) {

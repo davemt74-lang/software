@@ -1,5 +1,8 @@
 # Replies from selected Gmail content
 
+The next-stage native outcomes and shared history contract is
+[Capture follow-through and saved Annotation history](gmail-capture-followthrough-v1.md).
+
 ## Purpose
 
 The owner can choose **Draft reply about this capture** from an email selection

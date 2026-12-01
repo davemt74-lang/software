@@ -51,10 +51,10 @@ function gmail_email_capture_reply_input_v1(array $input,bool $prepare): array
     return $binding+['request_id'=>$request,'instruction'=>agent_email_composer_text_v1($input['instruction']??'',600,true)];
 }
 
-function gmail_email_capture_reply_packet_v1(PDO $pdo,array $user,int $agent,int $chat,array $binding,?Closure $current=null): array
+function gmail_email_capture_reply_packet_v1(PDO $pdo,array $user,int $agent,int $chat,array $binding,?Closure $current=null,?bool $lockCurrent=null): array
 {
     gmail_email_capture_reply_owner_surface_v1();
-    $packet=gmail_email_capture_chat_resolve_v1($pdo,$user,$agent,$chat,$binding['capture_id'],$current,false,null,false,$pdo->inTransaction());
+    $packet=gmail_email_capture_chat_resolve_v1($pdo,$user,$agent,$chat,$binding['capture_id'],$current,false,null,false,$lockCurrent??$pdo->inTransaction(),$lockCurrent===false);
     if(!hash_equals($binding['source_revision'],$packet['card']['source_revision']))
         throw new DomainException('This capture changed. Review its current text and note before drafting a reply.',409);
     return $packet;
@@ -85,7 +85,7 @@ function gmail_email_capture_reply_target_hash_v1(array $draft,array $payload): 
 
 /** Reused by native Drafts, queued writing and the final send fence, including outside the capture UI. */
 function gmail_email_capture_reply_current_v1(PDO $pdo,array $draft,array $payload,?Closure $current=null,
-    bool $verifyMail=false,?callable $http=null): ?array
+    bool $verifyMail=false,?callable $http=null,?bool $lockCurrent=null): ?array
 {
     if(!array_key_exists('gmail_capture_reply_v1',$payload))return null;
     if($verifyMail&&$pdo->inTransaction())throw new LogicException('Verify the capture email outside database row locks.');
@@ -93,13 +93,14 @@ function gmail_email_capture_reply_current_v1(PDO $pdo,array $draft,array $paylo
     if(!isset($payload['reply'],$payload['composer'])||isset($payload['auto_revision'])||isset($payload['outbound_followup']))
         throw new DomainException('The saved capture reply source is unavailable.',409);
     $owner=(int)$draft['owner_user_id'];$agent=(int)$draft['agent_id'];$chat=(int)$draft['conversation_id'];
-    $lock=$pdo->inTransaction()?agent_commerce_lock_pa2($pdo):'';
-    if($pdo->inTransaction())agent_connections_require_grant_v1($pdo,$owner,(int)$draft['connection_id'],'read',$draft['authorization_key']);
+    $locking=($lockCurrent??$pdo->inTransaction())&&$pdo->inTransaction();
+    $lock=$locking?agent_commerce_lock_pa2($pdo):'';
+    if($locking)agent_connections_require_grant_v1($pdo,$owner,(int)$draft['connection_id'],'read',$draft['authorization_key']);
     $q=$pdo->prepare('SELECT * FROM users WHERE id=?'.$lock);$q->execute([$owner]);$user=$q->fetch(PDO::FETCH_ASSOC);
     if(!$user||empty($user['is_active']))throw new DomainException('The original Chat owner is unavailable.',403);
     if(function_exists('user_account_types_for_user_id'))$user['roles']=user_account_types_for_user_id($owner,(string)($user['role']??''));
     if(!has_permission('chat.access',$user)||!has_permission('account.access',$user))throw new DomainException('The original Chat owner is unavailable.',403);
-    if($pdo->inTransaction()){
+    if($locking){
         if($agent>0){
             $q=$pdo->prepare('SELECT owner_user_id,is_active FROM user_agents WHERE id=?'.$lock);$q->execute([$agent]);$selected=$q->fetch(PDO::FETCH_ASSOC);
             if(!$selected||(int)$selected['owner_user_id']!==$owner||(int)$selected['is_active']!==1)throw new DomainException('The original Agent is unavailable.',403);
@@ -108,7 +109,7 @@ function gmail_email_capture_reply_current_v1(PDO $pdo,array $draft,array $paylo
         if(!$conversation||(int)$conversation['user_id']!==$owner||($agent>0?(int)$conversation['user_agent_id']!==$agent:$conversation['user_agent_id']!==null))
             throw new DomainException('The original private Chat is unavailable.',403);
     }
-    $packet=gmail_email_capture_reply_packet_v1($pdo,$user,$agent,$chat,$binding,$current);
+    $packet=gmail_email_capture_reply_packet_v1($pdo,$user,$agent,$chat,$binding,$current,$lockCurrent);
     $source=$packet['source'];$identity=gmail_email_capture_reply_identity_v1($owner,$agent,$chat,$binding['capture_id'],$binding['source_revision']);
     if($draft['id']!==$identity['draft_id']||(int)$draft['connection_id']!==$source['connection']
         ||$draft['authorization_key']!==$source['grant']||$draft['account_email']!==$source['account']
@@ -118,7 +119,7 @@ function gmail_email_capture_reply_current_v1(PDO $pdo,array $draft,array $paylo
     $q=$pdo->prepare("SELECT * FROM agent_gmail_capture_actions_v1 WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=? AND capture_id=? AND kind='reply'".$lock);
     $q->execute([$identity['action_id'],$owner,$agent,$chat,$binding['capture_id']]);$row=$q->fetch(PDO::FETCH_ASSOC);
     $principal=gmail_email_capture_chat_principal_v1($pdo,$user,$agent);
-    $event=$row?gmail_email_capture_chat_event_read_v1($pdo,$user,$principal,$row,$pdo->inTransaction()):null;
+    $event=$row?gmail_email_capture_chat_event_read_v1($pdo,$user,$principal,$row,$locking):null;
     if(!$row||(int)$row['record_id']!==$packet['card']['chat_message_id']||($event['kind']??null)!=='reply'
         ||($event['draft_id']??null)!==$draft['id']||($event['source_revision']??null)!==$binding['source_revision']
         ||($draft['status']!=='discarded'&&($event['target_hash']??null)!==gmail_email_capture_reply_target_hash_v1($draft,$payload)))
@@ -173,11 +174,55 @@ function gmail_email_capture_reply_public_v1(array $draft,array $payload,array $
     return $public;
 }
 
+/** Project only the native deadline registered for this exact confirmed capture reply. */
+function gmail_email_capture_reply_followthrough_v1(PDO $pdo,array $draft,array $payload): ?array
+{
+    if($draft['status']!=='sent'||!isset($payload['gmail_capture_reply_v1']))return null;
+    try{
+        gmail_email_capture_reply_owner_surface_v1();
+        if(!gmail_email_capture_reply_sent_v1($pdo,$draft,$payload))return null;
+        // Explicit projection mode also works inside the Annotation workspace's
+        // READ ONLY transaction; native send/writer guards keep their lock defaults.
+        $packet=gmail_email_capture_reply_current_v1($pdo,$draft,$payload,null,false,null,false);
+        if($packet===null)return null;
+        require_once __DIR__.'/agent-email-followthrough-v1.php';
+        if(!agent_email_followthrough_ready_v1($pdo))return empty($payload['followthrough']['enabled'])?null:['available'=>false];
+        $owner=(int)$draft['owner_user_id'];$agent=(int)$draft['agent_id'];$chat=(int)$draft['conversation_id'];
+        $q=$pdo->prepare('SELECT * FROM agent_email_followthrough_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND origin_draft_id=? LIMIT 2');
+        $q->execute([$owner,$agent,$chat,$draft['id']]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(!$rows)return null;
+        if(count($rows)!==1)throw new DomainException('The original Gmail follow-through is ambiguous.',409);
+        $row=$rows[0];
+        $verify=static function(array $scope)use($draft,$payload,$packet):void{
+            $record=$scope['row'];$watch=$scope['watch'];
+            if($record['origin_draft_id']!==$draft['id']||$record['operation_key']!==agent_connection_email_chat_operation_key_v1($draft['id'])
+                ||(int)$record['connection_id']!==(int)$draft['connection_id']||$record['authorization_key']!==$draft['authorization_key']
+                ||$record['account_email']!==$draft['account_email']||$record['client_fingerprint']!==$packet['source']['fingerprint']
+                ||$watch['recipient_email']!==$draft['recipient']||$watch['thread_id']!==$payload['reply']['thread_id'])
+                throw new DomainException('This Gmail follow-through belongs to another sent reply.',409);
+        };
+        $scope=agent_email_followthrough_binding_current_v1($pdo,$owner,$agent,$chat,['followthrough_id'=>$row['id']],false,false,true);
+        $verify($scope);
+        $item=agent_email_followthrough_public_v1($pdo,$scope['row'],true);
+        // A historical generated ID alone is not an exact current draft target.
+        $saved=agent_email_followthrough_saved_draft_v1($pdo,$scope['row']);
+        if(($item['preparation']['state']??null)!=='ready'||$saved===null||($item['draft_target']['draft_id']??null)!==$saved['id'])$item['draft_target']=null;
+        $last=agent_email_followthrough_binding_current_v1($pdo,$owner,$agent,$chat,['followthrough_id'=>$row['id']],false,false,true);
+        $verify($last);
+        if((int)$last['row']['state_version']!==$item['state_version'])throw new DomainException('This Gmail follow-through changed. Refresh the saved status.',409);
+        return ['available'=>true,'item'=>$item,'href'=>url('/chat.php?agent='.($agent>0?$agent:'system').'&conversation_id='.$chat.'&gmail_followthrough='.$row['id'])];
+    }catch(Throwable $error){
+        // Optional tracking cannot downgrade the independently proven sent receipt,
+        // and unavailable follow-ups must not retain their old private metadata.
+        return ['available'=>false];
+    }
+}
+
 function gmail_email_capture_reply_receipt_v1(PDO $pdo,array $user,array $principal,array $row): array
 {
     $out=['id'=>$row['id'],'kind'=>'reply','record_id'=>(int)$row['record_id'],'available'=>false,'status'=>'unavailable',
         'title'=>'Capture reply needs review','detail'=>'The captured source or saved reply is unavailable.','href'=>null,
-        'created_at'=>gmdate('Y-m-d\TH:i:s\Z',(int)$row['created_epoch'])];
+        'created_at'=>gmdate('Y-m-d\TH:i:s\Z',(int)$row['created_epoch']),'followthrough'=>null];
     try{
         $event=gmail_email_capture_chat_event_read_v1($pdo,$user,$principal,$row);
         if(($event['kind']??null)!=='reply'||!is_string($event['draft_id']??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$event['draft_id']))return $out;
@@ -185,7 +230,7 @@ function gmail_email_capture_reply_receipt_v1(PDO $pdo,array $user,array $princi
         $draft=agent_connection_email_chat_draft_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],(int)$row['conversation_id'],$event['draft_id']);
         $payload=agent_connection_email_chat_payload_v1($draft);
         if(!isset($payload['gmail_capture_reply_v1']))return $out;
-        gmail_email_capture_reply_current_v1($pdo,$draft,$payload);
+        gmail_email_capture_reply_current_v1($pdo,$draft,$payload,null,false,null,false);
         $status=agent_connection_email_chat_draft_status_v1($draft,$payload,time());
         if($status==='sent'&&!gmail_email_capture_reply_sent_v1($pdo,$draft,$payload))$status='sending';
         if(in_array($status,['prepared','write_queued','writing','write_failed'],true)
@@ -197,7 +242,8 @@ function gmail_email_capture_reply_receipt_v1(PDO $pdo,array $user,array $princi
             'sent'=>'Confirmed by the native Gmail send receipt.','sending'=>'Check the same saved reply for its native send outcome.',
             'discarded'=>'This reply was discarded. It will not be recreated automatically.',default=>'Open the original email and review the source before continuing.'};
         return array_replace($out,['available'=>true,'status'=>$status,'title'=>$title,'detail'=>$detail,
-            'chat_message_id'=>(int)$row['record_id'],'manual_only'=>!empty($payload['gmail_capture_reply_manual_v1'])]);
+            'chat_message_id'=>(int)$row['record_id'],'manual_only'=>!empty($payload['gmail_capture_reply_manual_v1']),
+            'followthrough'=>$status==='sent'?gmail_email_capture_reply_followthrough_v1($pdo,$draft,$payload):null]);
     }catch(Throwable $error){return $out;}
 }
 

@@ -82,7 +82,7 @@ async function fixture(){
     VP3CanvasRuntimeV1:{channel:'fixture',stateLimit:65536,maxText:8000,token:()=>token(++sequence),createDocument:()=>'',sourceKeys:{},publicSourceKeys:[],normalizeSource:()=>{},unavailableSource:()=>{}},location});
   const schedule=(callback,delay)=>{const key=++sequence;timers.set(key,{callback,delay});return key;};
   vm.runInNewContext(source,{window,document,fetch,location,URL,URLSearchParams,Event,AbortController,crypto:webcrypto,
-    setTimeout:schedule,clearTimeout:key=>timers.delete(key),setInterval:schedule,clearInterval:key=>timers.delete(key),
+    getComputedStyle:()=>({position:'relative'}),setTimeout:schedule,clearTimeout:key=>timers.delete(key),setInterval:schedule,clearInterval:key=>timers.delete(key),
     localStorage:{setItem(){},getItem(){return null;}}});
   await flush();
   const panel=document.getElementById('chatCodingCanvasV1');

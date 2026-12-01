@@ -9,6 +9,12 @@ require_once dirname(__DIR__).'/includes/gmail-email-capture-reply-v1.php';
 require_once dirname(__DIR__).'/includes/agent-email-preferences-http-v1.php';
 require_once dirname(__DIR__).'/includes/agent-brain-v82.php';
 require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
+require_once dirname(__DIR__).'/includes/agent-annotation-workspace-v1.php';
+require_once dirname(__DIR__).'/includes/agent-email-followthrough-draft-v1.php';
+require_once dirname(__DIR__).'/includes/agent-brain-v122.php';
+require_once dirname(__DIR__).'/includes/agent-memory-scope-v410.php';
+require_once dirname(__DIR__).'/includes/agent-initiative-scope-v1.php';
+require_once dirname(__DIR__).'/includes/notifications.php';
 
 function gcr_check(bool $ok,string $label): void
 {if(!$ok)throw new RuntimeException($label);++$GLOBALS['gcrChecks'];echo 'PASS '.$label.PHP_EOL;}
@@ -24,6 +30,7 @@ function gcr_current(): Closure
 }
 function gcr_http(string $method,string $url,array $headers,?array $body,bool $form): array
 {
+    $GLOBALS['gcrTransportCalls']=($GLOBALS['gcrTransportCalls']??0)+1;
     if($method==='GET'&&str_contains($url,'/messages?'))return ['status'=>200,'json'=>['messages'=>array_map(static fn($id)=>['id'=>$id],array_keys($GLOBALS['gcrSent']))]];
     if($method==='GET'){
         $response=pec_http_v1($method,$url,$headers,$body,$form);
@@ -87,6 +94,72 @@ function gcr_has_value(mixed $input,string $expected): bool
     return false;
 }
 function gcr_count(string $table): int{return (int)db()->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();}
+
+/** Snapshot actual native tables without exposing their private contents in logs. */
+function gcf_database_hash(): string
+{
+    $tables=[];
+    foreach(db()->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table){
+        $rows=array_map(static fn(array $row):string=>json_encode($row,JSON_THROW_ON_ERROR),db()->query('SELECT * FROM `'.$table.'`')->fetchAll());
+        sort($rows);$tables[$table]=$rows;
+    }
+    ksort($tables);return hash('sha256',json_encode($tables,JSON_THROW_ON_ERROR));
+}
+function gcf_card(string $capture): array
+{return gmail_email_capture_chat_resolve_v1(db(),pec_user_v1(),7,11,$capture,null,false,null,true,false,true)['card'];}
+function gcf_reply_action(array $card): array
+{
+    $actions=array_values(array_filter($card['actions'],static fn(array $action):bool=>$action['kind']==='reply'));
+    if(count($actions)!==1)throw new RuntimeException('Expected exactly one native reply action on this capture.');
+    return $actions[0];
+}
+/** Both views must be SELECT-only, including inside native MySQL READ ONLY. */
+function gcf_history_read(string $capture,string $label,bool $expectInPage=true): array
+{
+    $pdo=db();$before=gcf_database_hash();
+    $calls=[$GLOBALS['gcrTransportCalls']??0,$GLOBALS['pecHttpCalls']??0,$GLOBALS['gcrModelCalls'],$GLOBALS['gcfModelCalls']??0];
+    $pdo->exec('START TRANSACTION READ ONLY');
+    try{
+        $scope=vp3_annotation_scope_v1($pdo,['user'=>pec_user_v1(),'agent_id'=>7,'conversation_id'=>11]);
+        $card=gcf_card($capture);$exact=vp3_annotation_exact_v1($pdo,$scope,'email:'.$capture);$page=vp3_annotation_page_v1($pdo,$scope);
+        $pdo->commit();
+    }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
+    gcr_check($before===gcf_database_hash()&&$calls===[$GLOBALS['gcrTransportCalls']??0,$GLOBALS['pecHttpCalls']??0,$GLOBALS['gcrModelCalls'],$GLOBALS['gcfModelCalls']??0],
+        $label.': source-card and Annotation reads perform no database mutation, Gmail request or inference');
+    gcr_check(($exact['annotation']['gmail_capture_card_v1']??null)===$card,
+        $label.': exact saved Annotation history uses the same current canonical capture card');
+    $matches=array_values(array_filter($page['items'],static fn(array $item):bool=>$item['id']==='email:'.$capture));
+    if($expectInPage)gcr_check(count($matches)===1,$label.': the current capture appears once in the newest Annotation page');
+    foreach($matches as $item)gcr_check(($item['annotation']['gmail_capture_card_v1']??null)===$card,
+        $label.': merged Annotation history agrees with the exact card');
+    return ['card'=>$card,'history'=>$exact,'page'=>$page];
+}
+/** Echo the actual native MIME sent by the fixture so source kernels see its real headers. */
+function gcf_http(string $method,string $url,array $headers,?array $body,bool $form): array
+{
+    if($method==='GET'&&!empty($GLOBALS['gcfMailUnavailable'])){
+        $GLOBALS['gcrTransportCalls']=($GLOBALS['gcrTransportCalls']??0)+1;
+        return ['status'=>503,'json'=>['error'=>['message'=>'Fixture Gmail read unavailable']]];
+    }
+    $response=gcr_http($method,$url,$headers,$body,$form);
+    if($method==='POST'&&$url===VP3_GMAIL_API_V1.'/messages/send'&&$response['status']===200){
+        $id=$response['json']['id'];$raw=$GLOBALS['pecMessages'][$id];$mime=end($GLOBALS['gcrRawSends']);
+        foreach($raw['payload']['headers'] as &$header){
+            if(in_array($header['name'],['From','To','Subject','In-Reply-To','References'],true)
+                &&preg_match('/^'.preg_quote($header['name'],'/').': ([^\r\n]+)/m',$mime,$match))$header['value']=$match[1];
+        }
+        unset($header);
+        $raw['payload']['body']['data']=rtrim(strtr(base64_encode('The exact owner-reviewed capture reply.'),'+/','-_'),'=');
+        $GLOBALS['pecMessages'][$id]=$GLOBALS['gcrSent'][$id]=$raw;$GLOBALS['pecThreads'][$raw['threadId']][]=$raw;
+    }
+    return $response;
+}
+function gcf_act(array $input,?callable $model=null): array
+{return agent_connection_email_chat_action_v1(db(),pec_user_v1(),$GLOBALS['gcrPrincipal'],11,$input,$GLOBALS['gcrKey'],'gcf_http',$model);}
+function gcf_followthrough_row(string $id): array
+{$q=db()->prepare('SELECT * FROM agent_email_followthrough_v1 WHERE id=?');$q->execute([$id]);return $q->fetch(PDO::FETCH_ASSOC)?:throw new RuntimeException('Missing native follow-through record.');}
+function gcf_watch(array $row): array
+{$q=db()->prepare('SELECT * FROM agent_connection_email_followups_v1 WHERE owner_user_id=? AND operation_key=?');$q->execute([$row['owner_user_id'],$row['active_operation_key']??$row['operation_key']]);return $q->fetch(PDO::FETCH_ASSOC)?:throw new RuntimeException('Missing native reply watch.');}
 function gcr_install_policy(): void
 {
     // The shared host fixture already defines commercial access functions.
@@ -510,6 +583,196 @@ try{
     gcr_check(($waitingSaved['chat_note']??null)===$newNote&&($waitingSaved['chat_events'][$eventId]['message']??null)==='NEWER_CAPTURE_EVENT_MUST_SURVIVE',
         'a rejected waiting preparation preserves the newer committed annotation and encrypted action event');
 }finally{if($pdo->inTransaction())$pdo->rollBack();gcr_stop_workers($workers);}
+
+// One real capture reply, native composer deadline, send ledger and follow-up
+// writer supply every history status. Only remote mail/model I/O is doubled.
+$pdo->exec('CREATE TABLE IF NOT EXISTS agent_chat_archive(id BIGINT UNSIGNED PRIMARY KEY,user_agent_id BIGINT NULL,created_at DATETIME,
+    INDEX idx_agent_archive_agent_created_v410(user_agent_id,created_at));
+    CREATE TABLE IF NOT EXISTS agent_memory_items(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id INT UNSIGNED,user_agent_id BIGINT NULL,
+    memory_type VARCHAR(40),subject VARCHAR(190),memory_text TEXT,memory_hash VARCHAR(64),memory_scope_version INT DEFAULT 410,
+    source_archive_id BIGINT NULL,confidence DOUBLE,occurrence_count INT,first_seen_at DATETIME,last_seen_at DATETIME,is_active INT,metadata_json TEXT,
+    UNIQUE(user_id,memory_hash),INDEX idx_agent_memory_agent_type_v410(user_agent_id,memory_type),
+    INDEX idx_agent_memory_agent_occurrence_v410(user_agent_id,occurrence_count));
+    CREATE TABLE IF NOT EXISTS notifications(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id INT UNSIGNED,type VARCHAR(50),title VARCHAR(190),
+    body VARCHAR(500),target_url VARCHAR(500),source_type VARCHAR(80),source_id BIGINT UNSIGNED,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
+agent_email_followthrough_install_v1($pdo);
+$gcfPolicy=['enabled'=>true,'owner_user_id'=>1,'agent_id'=>7,'conversation_id'=>11,'revision'=>bin2hex(random_bytes(16)),
+    'screen_enabled'=>false,'knowledge_scope'=>['mode'=>'off','folder_id'=>0],'allow_auto_drafts'=>false];
+$gcfPolicyId=vp3_initiative_in_scope_v1(pec_user_v1(),7,static fn()=>agent_brain_v122_upsert_system_memory(pec_user_v1(),
+    'initiative_policy','owner-opt-in','Prepare private email follow-ups in this exact Chat.',$gcfPolicy));
+gcr_check($gcfPolicyId>0,'capture follow-through uses the saved native Initiative policy in the same private Chat');
+$gcfSeed=gcr_seed('capture_followthrough_history',['text'=>'Visible product label and requested delivery date.','note'=>'Original note before the saved update.']);
+$gcfReading=gmail_email_capture_analyze_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,$gcfSeed['source'],
+    ['request_id'=>bin2hex(random_bytes(16)),'mode'=>'photo','text'=>$gcfSeed['text'],'image'=>$jpeg,'timezone'=>'UTC'],gcr_current(),'gcr_http',
+    static function($json,$service,$control,$images):array{
+        $control['before_gmail_capture_dispatch']();return ['ok'=>true,'answer'=>json_encode(['coverage'=>'partial','summary'=>'Saved image interpretation for this selection.',
+            'extracted_text'=>'Product V3; delivery date partly obscured.','product_query'=>'','dates'=>[]],JSON_THROW_ON_ERROR)];
+    });
+$gcfSeed['note']='Current owner annotation from the canonical capture. <img src=x onerror=untrusted()>.';
+$gcfBound=gmail_email_capture_chat_prepare_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,$gcfSeed['source'],
+    ['request_id'=>bin2hex(random_bytes(16)),'capture_id'=>$gcfSeed['id'],'reading_id'=>$gcfReading['id'],'text'=>$gcfSeed['text'],'note'=>$gcfSeed['note'],'anchor'=>null],gcr_current(),'gcr_http');
+$gcfSeed['revision']=$gcfBound['card']['source_revision'];$gcfPrepared=gcr_prepare(gcr_input($gcfSeed))['draft'];
+$gcfWritten=gcf_act(['action'=>'advance_write','draft_id'=>$gcfPrepared['id']],'gcr_model');
+$gcfDeadline=['enabled'=>true,'deadline_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600),'time_zone'=>'UTC','prepare_if_overdue'=>true,'priority'=>'high'];
+$gcfWritten=gcf_act(['action'=>'compose_save','draft_id'=>$gcfWritten['id'],'review_token'=>$gcfWritten['review_token'],'to'=>$gcfWritten['to'],
+    'subject'=>$gcfWritten['subject'],'body'=>'The exact owner-reviewed capture reply.','attachment_ids'=>[],'followthrough'=>$gcfDeadline]);
+$gcfSent=gcf_act(['action'=>'confirm','draft_id'=>$gcfWritten['id'],'review_token'=>$gcfWritten['watch_review_token'],'confirmed'=>true,'watch_replies'=>true]);
+gcr_check($gcfSent['status']==='sent','native Gmail confirms the capture reply was sent');
+gcr_check($gcfSent['watch_registered']===true,'the confirmed capture reply registers its exact native reply watch');
+gcr_check(is_array($gcfSent['followthrough_record'])&&($gcfSent['followthrough_record']['prepare_if_overdue']??null)===true
+    &&preg_match('/\A[a-f0-9]{32}\z/D',$gcfSent['followthrough_record']['followthrough_ref']??'')===1,
+    'the confirmed capture reply exposes its registered native response deadline with preparation enabled');
+$gcfStored=gcr_row($gcfSent['id']);
+$gcfReceipt=$pdo->prepare('SELECT status,provider_message_id,provider_thread_id FROM agent_connection_sends_v1 WHERE owner_user_id=? AND connection_id=? AND authorization_key=? AND operation_key=?');
+$gcfReceipt->execute([$gcfStored['owner_user_id'],$gcfStored['connection_id'],$gcfStored['authorization_key'],agent_connection_email_chat_operation_key_v1($gcfSent['id'])]);
+$gcfReceipt=$gcfReceipt->fetch(PDO::FETCH_ASSOC);
+gcr_check($gcfStored['status']==='sent'&&(int)$gcfStored['watch_registered']===1&&$gcfStored['sent_message_id']===$gcfSent['message_id']
+    &&($gcfReceipt['status']??null)==='sent'&&$gcfReceipt['provider_message_id']===$gcfSent['message_id']
+    &&$gcfReceipt['provider_thread_id']===$gcfSeed['raw']['threadId'],
+    'the stored native draft and immutable Gmail receipt agree with the public confirmed send');
+$gcfNative=$gcfSent['followthrough_record'];$gcfRef=$gcfNative['followthrough_ref'];$gcfCardMessage=$gcfBound['card']['chat_message_id']?:$gcfPrepared['gmail_capture_reply_v1']['chat_message_id'];
+$gcfRead=gcf_history_read($gcfSeed['id'],'Waiting reply');$gcfAction=gcf_reply_action($gcfRead['card']);
+gcr_check($gcfAction['draft_id']===$gcfSent['id']&&$gcfAction['status']==='sent'&&$gcfAction['followthrough']['available']===true
+    &&$gcfAction['followthrough']['item']===$gcfNative&&$gcfNative['outcome']==='waiting'&&$gcfNative['check']['state']==='never_checked'
+    &&$gcfRead['card']['chat_message_id']===$gcfCardMessage,
+    'the original source card links only its exact sent reply and native waiting follow-through');
+parse_str((string)parse_url($gcfAction['followthrough']['href'],PHP_URL_QUERY),$gcfLink);
+gcr_check(($gcfLink['agent']??null)==='7'&&($gcfLink['conversation_id']??null)==='11'&&($gcfLink['gmail_followthrough']??null)===$gcfRef,
+    'follow-through fallback navigation names the exact private Agent, Chat and native record');
+gcr_check($gcfRead['history']['annotation']['note']===$gcfSeed['note']&&str_contains($gcfRead['history']['detail'],'Current owner annotation')
+    &&$gcfRead['card']['summary']==='Saved image interpretation for this selection.'&&$gcfRead['card']['extracted_text']==='Product V3; delivery date partly obscured.'
+    &&$gcfRead['card']['coverage']==='partial'&&$gcfRead['card']['source_revision']===$gcfSeed['revision'],
+    'saved Annotation history shows the current owner note and linked saved OCR, coverage and action outcomes');
+$gcfNoTracking=gcf_history_read($seed['id'],'Untracked sent reply',false);
+gcr_check(gcf_reply_action($gcfNoTracking['card'])['followthrough']===null,'an unrelated sent capture without a response deadline cannot inherit another reply’s follow-through');
+
+// Simulate elapsed time by moving fixture timestamps only. Outcomes and proof
+// states below are produced by the actual native check/observe/update services.
+$gcfRow=gcf_followthrough_row($gcfRef);$gcfWatch=gcf_watch($gcfRow);$gcfSentId=$gcfWatch['sent_message_id'];$gcfPast=time()-300;
+$pdo->prepare('UPDATE agent_email_followthrough_v1 SET deadline_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s',time()-60),$gcfRef]);
+$pdo->prepare('UPDATE agent_connection_sends_v1 SET sent_at=? WHERE owner_user_id=1 AND operation_key=?')->execute([$gcfPast,$gcfRow['operation_key']]);
+$gcfRaw=$GLOBALS['pecMessages'][$gcfSentId];$gcfRaw['internalDate']=(string)($gcfPast*1000);$GLOBALS['pecMessages'][$gcfSentId]=$GLOBALS['gcrSent'][$gcfSentId]=$gcfRaw;
+$gcfOriginal=$gcfSeed['raw'];$gcfOriginal['internalDate']=(string)(($gcfPast-120)*1000);
+$GLOBALS['pecThreads'][$gcfRaw['threadId']]=[$gcfOriginal,$gcfRaw];
+$gcfChecked=agent_email_followthrough_check_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfNative['revision']],$GLOBALS['gcrKey'],'gcf_http');
+$gcfRead=gcf_history_read($gcfSeed['id'],'Overdue reply');
+gcr_check(gcf_reply_action($gcfRead['card'])['followthrough']['item']===$gcfChecked&&$gcfChecked['outcome']==='overdue'
+    &&$gcfChecked['check']['state']==='verified'&&$gcfChecked['check']['result']==='no_reply',
+    'overdue appears only after the native exact sent-thread check verifies no reply');
+$GLOBALS['gcfMailUnavailable']=true;
+try{gcr_reject(static fn()=>agent_email_followthrough_check_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfChecked['revision']],$GLOBALS['gcrKey'],'gcf_http'),
+    'a failed explicit provider check retains an honest unavailable check',[502,503]);}finally{$GLOBALS['gcfMailUnavailable']=false;}
+$gcfRead=gcf_history_read($gcfSeed['id'],'Uncertain reply check');$gcfUncertain=gcf_reply_action($gcfRead['card'])['followthrough']['item'];
+gcr_check($gcfUncertain['check']['state']==='unavailable'&&$gcfUncertain['check']['result']===null,
+    'history preserves needs-checking evidence instead of inventing a reply or rechecking Gmail on read');
+$gcfChecked=agent_email_followthrough_check_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfChecked['revision']],$GLOBALS['gcrKey'],'gcf_http');
+$gcfPaused=agent_email_followthrough_update_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfChecked['revision'],'operation'=>'pause'],$GLOBALS['gcrKey']);
+$gcfRead=gcf_history_read($gcfSeed['id'],'Paused reply watch');
+gcr_check(gcf_reply_action($gcfRead['card'])['followthrough']['item']===$gcfPaused&&$gcfPaused['paused']===true,
+    'the source card and saved history expose the actual paused native watch');
+$gcfResumed=agent_email_followthrough_update_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfPaused['revision'],'operation'=>'resume'],$GLOBALS['gcrKey']);
+$gcfResumed=agent_email_followthrough_check_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfResumed['revision']],$GLOBALS['gcrKey'],'gcf_http');
+$gcfRow=gcf_followthrough_row($gcfRef);$gcfWatch=gcf_watch($gcfRow);$gcfClaim=bin2hex(random_bytes(16));
+$pdo->prepare("UPDATE agent_connection_email_followups_v1 SET claim_key=?,next_check_at=? WHERE owner_user_id=1 AND operation_key=?")
+    ->execute([$gcfClaim,gmdate('Y-m-d H:i:s',time()+120),$gcfWatch['operation_key']]);
+$gcfWatch=gcf_watch($gcfRow);$GLOBALS['gcfModelCalls']=0;
+$gcfInfer=static function(string $prompt,string $protocol,callable $before,array $job,bool $transient):string{
+    gcr_check(!db()->inTransaction()&&$protocol==='vp3.initiative-draft.v1'&&$job['conversation_id']===11&&$transient,
+        'the follow-through draft uses the real native writer and physical inference boundary outside row locks');
+    $before();$GLOBALS['gcfModelCalls']++;return '{"draft":"Following up on the delivery request. Could you confirm the date?"}';
+};
+agent_email_followthrough_prepare_v1($pdo,$gcfRow,$gcfWatch,[],$gcfClaim,'gcf_http',$gcfInfer);
+$gcfRead=gcf_history_read($gcfSeed['id'],'Prepared follow-up');$gcfReady=gcf_reply_action($gcfRead['card'])['followthrough']['item'];
+gcr_check($GLOBALS['gcfModelCalls']===1&&$gcfReady['preparation']['state']==='ready'
+    &&$gcfReady['draft_target']===['agent_id'=>7,'conversation_id'=>11,'draft_id'=>agent_email_followthrough_draft_id_v1($gcfRow)],
+    'the source card exposes the exact follow-up draft produced once by the native writer');
+agent_email_followthrough_prepare_v1($pdo,gcf_followthrough_row($gcfRef),gcf_watch(gcf_followthrough_row($gcfRef)),[],$gcfClaim,'gcf_http',$gcfInfer);
+gcr_check($GLOBALS['gcfModelCalls']===1,'reopening saved follow-through cannot schedule a duplicate draft inference');
+$gcfReply=pec_message_v1('capture_followthrough_inbound',$gcfRaw['threadId'],time()-5,'proposal-desk@example.test',['INBOX'],'Re: Capture request');
+$gcfParent=agent_connection_gmail_message_v1($gcfRaw)['rfc_message_id'];
+$gcfReply['payload']['headers'][]=['name'=>'In-Reply-To','value'=>$gcfParent];
+$gcfReply['payload']['headers'][]=['name'=>'References','value'=>$gcfParent];
+$gcfReply['payload']['headers'][]=['name'=>'Authentication-Results','value'=>'mx.google.com; dmarc=pass'];
+$gcfReply['payload']['body']['data']=rtrim(strtr(base64_encode('EXACT_CAPTURE_FOLLOWTHROUGH_REPLY_BODY'),'+/','-_'),'=');
+$GLOBALS['pecMessages'][$gcfReply['id']]=$gcfReply;$GLOBALS['pecThreads'][$gcfRaw['threadId']][]=$gcfReply;
+agent_connection_email_followup_reschedule_v1($pdo,$gcfWatch,$gcfClaim,0);
+$gcfReplied=agent_email_followthrough_check_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfReady['revision']],$GLOBALS['gcrKey'],'gcf_http');
+$gcfRead=gcf_history_read($gcfSeed['id'],'Received reply');$gcfShown=gcf_reply_action($gcfRead['card'])['followthrough']['item'];
+gcr_check($gcfShown===array_replace($gcfReplied,['draft_target'=>null])&&$gcfShown['outcome']==='replied'&&$gcfShown['check']['result']==='reply'
+    &&$gcfShown['reply_target']['conversation_id']===11&&$gcfShown['reply_target']['agent_id']===7&&$gcfShown['reply_target']['message_id']>0,
+    'only the natively delivered exact reply supplies the source card’s Read reply target');
+$gcfOpened=agent_connection_email_followup_open_v1($pdo,1,7,11,$gcfShown['reply_target']['message_id'],'gcf_http');
+gcr_check(agent_connection_email_followup_message_v1($pdo,1,7,11,$gcfShown['reply_target']['message_id'])['message_id']===$gcfReply['id']
+    &&$gcfOpened['body']==='EXACT_CAPTURE_FOLLOWTHROUGH_REPLY_BODY','native reply navigation reopens the exact delivered provider message');
+$gcfResolved=agent_email_followthrough_update_v1($pdo,pec_user_v1(),$GLOBALS['gcrPrincipal'],11,
+    ['followthrough_ref'=>$gcfRef,'expected_revision'=>$gcfShown['revision'],'operation'=>'resolve'],$GLOBALS['gcrKey']);
+$gcfRead=gcf_history_read($gcfSeed['id'],'Resolved follow-through');
+gcr_check(gcf_reply_action($gcfRead['card'])['followthrough']['item']===array_replace($gcfResolved,['draft_target'=>null])&&$gcfResolved['outcome']==='resolved',
+    'resolved remains a real native outcome attached to the same captured source');
+
+$pdo->exec('UPDATE agent_connections_v1 SET followups_enabled=0 WHERE id=7');
+$gcfRead=gcf_history_read($gcfSeed['id'],'Revoked follow-up permission');$gcfHidden=gcf_reply_action($gcfRead['card']);
+gcr_check($gcfRead['card']['available']===true&&$gcfRead['card']['note']===$gcfSeed['note']&&$gcfHidden['available']===true
+    &&$gcfHidden['followthrough']===['available'=>false],
+    'revoking follow-up access hides its status and targets independently of the still-authorized capture');
+$pdo->exec('UPDATE agent_connections_v1 SET followups_enabled=1,send_enabled=0 WHERE id=7');
+$gcfRead=gcf_history_read($gcfSeed['id'],'Revoked send permission');
+gcr_check(gcf_reply_action($gcfRead['card'])['followthrough']['available']===true,
+    'read-only confirmed follow-through does not require permission to send another email');
+$pdo->exec('UPDATE agent_connections_v1 SET send_enabled=1,read_enabled=0 WHERE id=7');
+$gcfBefore=gcf_database_hash();$gcfScope=['user'=>pec_user_v1(),'agent_id'=>7,'conversation_id'=>11];
+gcr_reject(static fn()=>gcf_card($gcfSeed['id']),'revoked Gmail read authority removes the capture and its follow-through',[403]);
+gcr_check(vp3_annotation_exact_v1($pdo,$gcfScope,'email:'.$gcfSeed['id'])===null&&$gcfBefore===gcf_database_hash(),
+    'saved Annotation history cannot expose a revoked Gmail source or mutate records while filtering it');
+$pdo->exec('UPDATE agent_connections_v1 SET read_enabled=1 WHERE id=7');
+foreach([['agent_id'=>7,'conversation_id'=>12],['agent_id'=>8,'conversation_id'=>13]] as $gcfOther){
+    gcr_check(vp3_annotation_exact_v1($pdo,['user'=>pec_user_v1()]+$gcfOther,'email:'.$gcfSeed['id'])===null,
+        'saved Annotation references cannot fall back into another Agent or private Chat');
+}
+$gcfOriginalOrigin=gcf_followthrough_row($gcfRef)['origin_draft_id'];
+$pdo->prepare('UPDATE agent_email_followthrough_v1 SET origin_draft_id=? WHERE id=?')->execute([$draft['id'],$gcfRef]);
+try{
+    $gcfWrong=gcf_history_read($gcfSeed['id'],'Mismatched original draft');
+    gcr_check(in_array(gcf_reply_action($gcfWrong['card'])['followthrough'],[null,['available'=>false]],true),
+        'a follow-through row cannot be attached through a mismatched original native reply identity');
+}finally{$pdo->prepare('UPDATE agent_email_followthrough_v1 SET origin_draft_id=? WHERE id=?')->execute([$gcfOriginalOrigin,$gcfRef]);}
+
+$gcfMarker=$pdo->prepare('SELECT context_json FROM chat_messages WHERE id=? AND conversation_id=11 AND user_id=1');$gcfMarker->execute([$gcfCardMessage]);$gcfMarkerContext=$gcfMarker->fetchColumn();
+$pdo->prepare("UPDATE chat_messages SET context_json='{}' WHERE id=?")->execute([$gcfCardMessage]);
+try{
+    $gcfLostCard=gcf_history_read($gcfSeed['id'],'Missing canonical Chat provenance');$gcfLostAction=gcf_reply_action($gcfLostCard['card']);
+    gcr_check($gcfLostCard['card']['chat_message_id']===0&&$gcfLostAction['available']===false&&($gcfLostAction['followthrough']??null)===null,
+        'a missing exact Chat-card provenance disables navigation and reply results without creating another Chat row');
+}finally{$pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=?')->execute([$gcfMarkerContext,$gcfCardMessage]);}
+
+// Interrupted saved attempts remain historical reads even after their leases
+// expire. The Annotation workspace must not run the mutating expiry helper.
+$gcfHistorical=[];
+foreach(['dispatched','failed'] as $gcfState){
+    $id=bin2hex(random_bytes(16));$gcfHistorical[$gcfState]=$id;
+    $pdo->prepare('INSERT INTO agent_gmail_captures_v1(id,owner_user_id,agent_id,conversation_id,request_key,source_hash,input_hash,state,reason,capture_enc,result_enc,answer_enc,lease_epoch,created_epoch,updated_epoch)
+        SELECT ?,owner_user_id,agent_id,conversation_id,?,source_hash,input_hash,?,?,capture_enc,NULL,?,?,?,? FROM agent_gmail_captures_v1 WHERE id=?')
+        ->execute([$id,bin2hex(random_bytes(16)),$gcfState,$gcfState==='failed'?'interrupted':null,
+            $gcfState==='failed'?ai_encrypt_secret('RETAINED_CAPTURE_FAILURE_RESPONSE'):null,time()-600,(int)(microtime(true)*1000000),time()-600,$gcfReading['id']]);
+}
+$gcfBefore=gcf_database_hash();$gcfBeforeTransport=$GLOBALS['gcrTransportCalls'];$pdo->exec('START TRANSACTION READ ONLY');
+try{
+    $gcfHistoricalItems=[];foreach($gcfHistorical as $state=>$id)$gcfHistoricalItems[$state]=vp3_annotation_exact_v1($pdo,$gcfScope,'email:'.$id);
+    vp3_annotation_page_v1($pdo,$gcfScope);$pdo->commit();
+}catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
+gcr_check($gcfBefore===gcf_database_hash()&&$GLOBALS['gcrTransportCalls']===$gcfBeforeTransport
+    &&$gcfHistoricalItems['dispatched']['annotation']['state']==='dispatched'&&$gcfHistoricalItems['failed']['annotation']['state']==='failed'
+    &&$gcfHistoricalItems['failed']['annotation']['received_answer']==='RETAINED_CAPTURE_FAILURE_RESPONSE'
+    &&!isset($gcfHistoricalItems['dispatched']['annotation']['gmail_capture_card_v1'])
+    &&!isset($gcfHistoricalItems['failed']['annotation']['gmail_capture_card_v1']),
+    'expired pending and failed Annotation history retain their original state and received response without writes, Gmail or invented current cards');
 
 gcr_install_policy();
 $managedPolicy=vp3_specialist_runtime_access_v1($pdo,pec_user_v1(),'gmail');

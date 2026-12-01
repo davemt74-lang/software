@@ -119,6 +119,13 @@
     if (!active || !current(active)) return false;
     return changeSurface(active,'canvas');
   }
+  function canShowChat() {
+    if(opening || active && current(active) && (active.busy || active.uploading || active.imageWorking))
+      return {allowed:false,reason:'Wait for the current email action to finish before opening the capture in Chat.'};
+    if(active && current(active) && (active.writingPreferences?.isDirty() || active.writingPreferences?.isBusy()))
+      return {allowed:false,reason:'Finish the writing-preference changes in your email before opening the capture in Chat.'};
+    return {allowed:true,reason:''};
+  }
   function publishDraftOutcome(state,id) {
     if (!current(state) || !draftId.test(id || '')) return;
     window.dispatchEvent(new CustomEvent('vp3:chat-email-draft-outcome',{
@@ -651,7 +658,7 @@
     },1800);
   }
   function remember(state,{savedOnly = false} = {}) {
-    if (state.draft && (dirty(state) || state.imageJob || state.imageReview)) {
+    if (state.draft && (dirty(state) || pendingInstructions(state) || state.imageJob || state.imageReview)) {
       const values = savedOnly ? valuesFromDraft(state.draft) : state.values;
       retained.set(memoryKey(state),{draft:state.draft,values:structuredClone(values),saved:state.saved,
         instruction:state.instruction.value,imagePrompt:state.imagePrompt.value,imageSize:state.imageSize.value,
@@ -1337,6 +1344,6 @@
   });
   window.addEventListener('resize',() => { if (active) resizeBody(active.body); });
   window.VP3EmailComposerV1 = Object.freeze({openCompose,openDraft,openDrafts,queueSummary,selectedDraft,matchInstruction,handleChatInstruction,
-    requestClose,canOpenDraft,focusCurrentDraft,isDirty:() => Boolean(active && current(active) && (dirty(active) || active.writingPreferences?.isDirty())),
+    requestClose,canOpenDraft,canShowChat,focusCurrentDraft,isDirty:() => Boolean(active && current(active) && (dirty(active) || active.writingPreferences?.isDirty())),
     ...(cfg.fixedDraftId && cfg.callReviewEnabled === true ? {voiceReview:Object.freeze({snapshot:voiceReviewSnapshot,matches:voiceReviewMatches,send:voiceReviewSend})} : {})});
 })();

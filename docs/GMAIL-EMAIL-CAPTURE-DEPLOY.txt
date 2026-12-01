@@ -256,6 +256,30 @@ feature reuses existing capture/action and native email-draft storage.
 After deployment, test the menu and card entry points, a text and saved-image
 capture, a preserved email edit, a reload, and the reply outcome on the same card.
 
+Follow-through and saved Annotation history
+Sent capture replies show their existing native follow-through outcome, response
+deadline/time zone, and last verified check. Open follow-up expands the existing
+Gmail controls in the source card. Review a prepared follow-up draft, read an exact
+verified reply, check Gmail, change the deadline, pause, or resolve through those
+native controls. Merely opening/refreshing a card makes no Gmail or model request.
+Overdue requires a verified no-reply check after the deadline; uncertain outcomes
+remain Needs checking. Reply sent stays a separate confirmed send receipt.
+
+Saved Gmail entries in Annotation history now use the same current capture card,
+with the owner note, linked OCR/interpretation, reading coverage, native actions,
+and exact email/Chat navigation. A saved highlight without a published Chat card
+does not create one while history is read. History remains a database-read-only
+projection; source or independent follow-through permission loss removes private
+data. Browser/manual-page and pending/failed email histories retain their flow.
+
+Refresh preserves open deadline edits and existing Chat/email drafts. A changed
+note/reading cannot silently replace an attached source; remove, review and
+reattach before Send. Install the complete release so Chat, capture-card,
+follow-through and activity assets match. No new schema migration is added.
+After installation, check the same sent reply in Chat and Annotation history,
+an open deadline edit across refresh, exact follow-up draft/reply navigation,
+a linked image reading, and an unposted saved highlight on desktop and phone.
+
 Validation
 Native MySQL acceptance covers encrypted results, single-use dispatch, replay,
 source/owner/Agent/Chat fences, revocation and real calendar/reminder kernels.

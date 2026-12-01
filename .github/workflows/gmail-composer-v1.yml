@@ -53,6 +53,8 @@ on:
       - 'tests/agent-brain-soul-v1.php'
       - 'tests/*gmail*'
       - 'tests/*email*'
+      - 'tests/annotation-workspace*'
+      - 'includes/agent-annotation-workspace-v1.php'
       - 'tests/agent-top-of-mind-session-http.mjs'
       - 'tests/agent-top-of-mind-followthrough-v1.mjs'
       - 'tests/agent-initiative-model-v1.php'
@@ -115,6 +117,8 @@ on:
       - 'tests/agent-brain-soul-v1.php'
       - 'tests/*gmail*'
       - 'tests/*email*'
+      - 'tests/annotation-workspace*'
+      - 'includes/agent-annotation-workspace-v1.php'
       - 'tests/agent-top-of-mind-session-http.mjs'
       - 'tests/agent-top-of-mind-followthrough-v1.mjs'
       - 'tests/agent-initiative-model-v1.php'
@@ -204,6 +208,7 @@ jobs:
           php tests/gmail-email-capture-reply-v1.php
           php tests/agent-gmail-capture-chat-v1.php
           php tests/annotation-gmail-native-v1.php
+          php tests/annotation-workspace-v1.php
           php tests/gmail-email-capture-provider-v1.php
           php tests/agent-curiosity-email-captures-v1.php
           for file in includes/gmail-email-capture*.php api/gmail-email-capture-v1.php; do php -l "$file"; done
@@ -279,6 +284,7 @@ jobs:
           node tests/gmail-email-capture-browser.mjs
           node tests/gmail-capture-chat-browser-v1.mjs
           node tests/gmail-capture-reply-browser-v1.mjs
+          node tests/annotation-workspace-browser.mjs
       - name: Response deadlines, verified outcomes, pause, resolve and follow-up review
         run: node tests/gmail-followthrough-browser.mjs
       - name: Connected Phone Agent native review, dirty navigation, private canvases and push targets

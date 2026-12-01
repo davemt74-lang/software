@@ -5,12 +5,17 @@ advance together. No database migration is required by this UI change.
 
 Preserves the current main header, left sidebar, chat form, microphone/send
 controls, Orb, native conversation runtime and API authorization.
+The existing specialist icon rail remains visible on desktop. Canvas content
+fits to its left and fills the native content row. Footer space is reserved
+only for an overlapping/floating footer, avoiding duplicate height subtraction.
 
 Catalog: /canvases.php. Search, grid/list, Active, Drafts, Hidden and Favorites.
 Favorites and grid/list preference are stored per owner and Agent in this browser.
 New canvas opens the existing Chat editor; Edit draft opens the selected revision.
 
 Editor: Files/versions rail with Preview, Split, Source and Changes tabs.
+Real revision badges, Build/Test/Use status and source file tabs stay visible.
+Split places code left of preview. Recovery and app settings share a bottom row.
 Choose Agent chat, Build new app or Edit this canvas within the Canvas workspace.
 All three modes use the existing chat footer. Normal Chat drafts and unsent
 Canvas instructions stay separate; editing instructions are tied to their exact
@@ -18,8 +23,9 @@ conversation, app and version for this page session.
 
 Open app: existing restricted runtime, active data and approved command bridges.
 The existing footer remains available. Sending ordinary Chat opens the existing
-popup while leaving the app mounted. Popup placement follows the real footer,
-including changes in its height. There is no right-side Chat panel.
+popup while leaving the app mounted. Popup placement centers on the actual input
+form and clears the complete footer, including resizing. There is no right-side
+Chat panel.
 
 Build recovery, source editing, images, workflow tests, permissions, publishing,
 phone delivery and explicit activation/rollback keep their current contracts.

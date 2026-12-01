@@ -1,6 +1,8 @@
 # Gmail capture cards in Chat
 
 The capture-to-reply extension is documented in [Replies from selected Gmail content](gmail-capture-replies-v1.md).
+Native follow-up outcomes and shared Annotation history are documented in
+[Capture follow-through and saved Annotation history](gmail-capture-followthrough-v1.md).
 
 ## Purpose
 
@@ -53,6 +55,8 @@ The continuity API exposes:
 ```js
 stageGmailCapturePrompt(prompt, conversationId, card, route = 'agent')
 refreshGmailCaptureCard(card, conversationId, chatMessageId)
+mountGmailCaptureCard(host, card, options = {})
+openGmailCaptureCard(card)
 ```
 
 Staging must succeed atomically: the instruction and its capture are attached

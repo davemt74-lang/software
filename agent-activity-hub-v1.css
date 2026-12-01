@@ -238,6 +238,12 @@
 .vp3-agent-activity-item p { margin:0; }
 .vp3-agent-activity-item small { margin:0; }
 .vp3-agent-activity-copy { flex:1;min-width:0; }
+.vp3-agent-annotation-email{display:block;width:100%;box-sizing:border-box}
+.vp3-agent-annotation-email-capture{width:100%;min-width:0;margin:8px 0}
+.vp3-agent-annotation-email>.vp3-agent-activity-actions:empty{display:none}
+.vp3-agent-annotation-email .vp3-agent-activity-copy>.vp3-agent-activity-detail{white-space:normal;overflow-wrap:anywhere}
+.vp3-agent-annotation-email .vp3-agent-activity-copy>.vp3-agent-activity-actions{max-width:none;justify-content:flex-start;margin-top:8px}
+.vp3-agent-annotation-email .vp3-gmail-capture-card p{margin:5px 0}
 .vp3-agent-activity-copy > strong,
 .vp3-agent-activity-copy > small,
 .vp3-agent-activity-detail > summary {
@@ -509,6 +515,10 @@
 }
 @media(pointer:coarse) {
   .vp3-chat-specialist-activity .vp3-specialist-settings-button { width:44px;min-height:44px; }
+}
+.vp3-chat-specialist-activity[data-workspace=true][data-annotation-frame=true]:not([data-settings=true]) {
+  top:var(--annotation-top);right:var(--annotation-right);bottom:auto;
+  width:var(--annotation-width);max-height:var(--annotation-height);min-height:0;
 }
 .vp3-email-arrivals time{display:block;color:var(--muted,#46576a);font-size:11px}
 /* Product summaries link the existing Marketing detail; they own no extra scroll region. */

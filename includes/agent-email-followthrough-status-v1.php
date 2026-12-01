@@ -34,11 +34,11 @@ function agent_email_followthrough_saved_draft_v1(PDO $pdo,array $row): ?array
 }
 
 /** Provider-free readiness. Uncertain dispatch is never presented as still working or retried. */
-function agent_email_followthrough_preparation_v1(PDO $pdo,array $row,?int $now=null): array
+function agent_email_followthrough_preparation_v1(PDO $pdo,array $row,?int $now=null,bool $readOnly=false): array
 {
     $now??=time();$none=static fn(string $state,?string $reason=null):array=>['state'=>$state,'reason'=>$reason];
     $scope=agent_email_followthrough_binding_current_v1($pdo,(int)$row['owner_user_id'],(int)$row['agent_id'],(int)$row['conversation_id'],
-        ['followthrough_id'=>$row['id']],false,false);$row=$scope['row'];
+        ['followthrough_id'=>$row['id']],false,false,$readOnly);$row=$scope['row'];
     if(empty($row['prepare_if_overdue']))return $none('not_requested');
     if($row['outcome']==='resolved')return $none('not_due','tracking_resolved');
     if($row['outcome']==='replied')return $none('not_due','reply_observed');
