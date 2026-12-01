@@ -1,0 +1,101 @@
+/* Hardware Builds uses the existing Chat shell, composer and orb. */
+.chat-main.vp3-hardware-open{grid-template-columns:minmax(0,1fr) minmax(300px,.62fr);grid-template-rows:58px minmax(0,1fr) auto}
+.chat-main.vp3-hardware-open>.chat-topbar{grid-column:1/-1;grid-row:1}
+.chat-main.vp3-hardware-open>#chatThread{grid-column:2;grid-row:2;min-width:0;padding:18px 12px 70px}
+.chat-main.vp3-hardware-open>#chatComposerShell{grid-column:2;grid-row:3;min-width:0;padding:8px 10px 12px}
+.vp3-hardware-canvas{grid-column:1;grid-row:2/4;min-width:0;min-height:0;overflow-y:auto;border-right:1px solid var(--line,#d1d5db);padding:0 14px 24px;background:var(--bg,#fff);color:var(--text,#182936)}
+.vp3-hardware-canvas[hidden]{display:none!important}
+.vp3-hardware-canvas-head{position:sticky;top:0;z-index:3;display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--bg,#fff);padding:12px 0;border-bottom:1px solid var(--line,#d1d5db);margin-bottom:12px}
+.vp3-hardware-canvas-head h1{font-size:1rem;margin:0}
+.vp3-hardware-canvas-head button,.vp3-hardware-entry{font:inherit;padding:7px 10px;border:1px solid var(--line,#d1d5db);border-radius:7px;background:#fff;color:#182936;cursor:pointer}
+#vp3-hardware-studio{--hw-base:14px;--hw-bg:var(--bg,#fff);--hw-text:var(--text,#182936);--hw-muted:#526270;--hw-accent:#167c70;--hw-warning:#ad633b;font-size:14px;line-height:1.5}
+#vp3-hardware-studio h2,#vp3-hardware-studio h3{margin:0;font-size:1rem;font-weight:600}
+#vp3-hardware-studio .hw-small{font-size:12px}
+#vp3-hardware-studio .hw-muted{color:var(--hw-muted)}
+#vp3-hardware-studio .hw-tabular{font-variant-numeric:tabular-nums}
+#vp3-hardware-studio .hw-btn{font:inherit;font-size:13px;min-height:36px;padding:7px 10px;border:1px solid #cbd5dc;border-radius:7px;background:#fff;color:var(--hw-text);cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#vp3-hardware-studio .hw-btn[aria-pressed=true]{background:#155e53;border-color:#155e53;color:#fff}
+#vp3-hardware-studio .hw-btn:disabled{opacity:.55;cursor:default}
+#vp3-hardware-studio .hw-btn:focus-visible,#vp3-hardware-studio input:focus-visible,#vp3-hardware-studio select:focus-visible,#vp3-hardware-studio textarea:focus-visible{outline:2px solid #167c70;outline-offset:2px}
+#vp3-hardware-studio .hw-input,#vp3-hardware-studio .hw-select{font:inherit;font-size:14px;width:100%;min-width:0;padding:8px;border:1px solid #cbd5dc;border-radius:6px;color:var(--hw-text);background:#fff;box-sizing:border-box}
+#vp3-hardware-studio .hw-label{display:flex;flex-direction:column;gap:5px;margin:0;font-size:13px;min-width:0}
+#vp3-hardware-studio .hw-check{display:inline-flex;align-items:center;gap:6px;min-height:36px;font-size:13px}
+#vp3-hardware-studio .hw-range{width:100%;accent-color:#167c70}
+#vp3-hardware-studio .hw-card{padding:12px;border:1px solid #d4dfe3;border-radius:8px;background:#fff}
+#vp3-hardware-studio p{margin:8px 0}
+#vp3-hardware-studio a{color:#12665e}
+#vp3-hardware-studio hr{border:0;border-top:1px solid #d4dfe3;margin:16px 0}
+#vp3-hardware-studio details>summary{cursor:pointer;font-weight:600}
+#vp3-hardware-studio .sdk-summary{display:grid;grid-template-columns:minmax(115px,.55fr) minmax(0,1fr);gap:6px 10px;font-size:13px}
+#vp3-hardware-studio .sdk-history{font-size:13px;padding-left:20px}
+#vp3-hardware-studio .sdk-history li{margin-top:8px}
+#vp3-hardware-studio .sdk-options{grid-template-columns:1fr 1.3fr;margin-bottom:10px}
+#vp3-hardware-studio .custom-parts{padding-left:18px;font-size:13px}
+#vp3-hardware-studio .custom-parts li{margin:8px 0}
+#vp3-hardware-studio .storage-row .hw-select{flex:1 1 160px;width:auto;max-width:100%}
+
+    #vp3-hardware-studio { --hw-edge: color-mix(in srgb,var(--hw-text) 37%,var(--hw-bg)); --hw-rule: color-mix(in srgb,var(--hw-text) 14%,var(--hw-bg)); --hw-metal: color-mix(in srgb,var(--hw-text) 12%,var(--hw-bg)); --hw-plastic: color-mix(in srgb,var(--hw-text) 78%,var(--hw-bg)); color:var(--hw-text); }
+    #vp3-hardware-studio * { box-sizing:border-box; }
+    #vp3-hardware-studio .studio-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:calc(var(--hw-base)*.6); padding-right:0; }
+    #vp3-hardware-studio .studio-head h2 { flex:1; }
+    #vp3-hardware-studio .studio-row { display:flex; flex-wrap:wrap; align-items:center; gap:calc(var(--hw-base)*.65); }
+    #vp3-hardware-studio .studio-block { margin-top:calc(var(--hw-base)*.9); }
+    #vp3-hardware-studio .studio-config { display:grid; grid-template-columns:1.25fr 1fr 1fr; gap:calc(var(--hw-base)*.65); margin-top:calc(var(--hw-base)*.8); }
+    #vp3-hardware-studio .studio-config label { min-width:0; }
+    #vp3-hardware-studio .studio-config .hw-select { width:100%; }
+    #vp3-hardware-studio .studio-workspace { display:grid; grid-template-columns:minmax(0,1fr) 244px; gap:calc(var(--hw-base)*1); margin-top:calc(var(--hw-base)*.8); align-items:start; }
+    #vp3-hardware-studio .studio-stage { min-width:0; }
+    #vp3-hardware-studio .scene { display:block; width:100%; height:402px; touch-action:pan-y; user-select:none; cursor:grab; }
+    #vp3-hardware-studio .scene.rotating { cursor:grabbing; touch-action:none; }
+    #vp3-hardware-studio .scene polygon { stroke-width:1; stroke-linejoin:round; }
+    #vp3-hardware-studio .scene .selected-face { stroke:var(--hw-accent); stroke-width:1.6; }
+    #vp3-hardware-studio .scene .scene-label { font:400 12px system-ui,sans-serif; fill:var(--hw-text); }
+    #vp3-hardware-studio .scene .scene-sub { font:400 11px system-ui,sans-serif; fill:var(--hw-muted); }
+    #vp3-hardware-studio .scene .scene-label-bg { fill:var(--hw-bg); stroke:none; }
+    #vp3-hardware-studio .scene .scene-leader { stroke:var(--hw-edge); stroke-width:.8; fill:none; }
+    #vp3-hardware-studio .studio-legend { display:flex; gap:calc(var(--hw-base)*.8); flex-wrap:wrap; align-items:center; }
+    #vp3-hardware-studio .legend-line { display:inline-block; width:22px; height:0; border-top:2px solid var(--hw-edge); margin-right:5px; vertical-align:middle; }
+    #vp3-hardware-studio .legend-line.selected { border-color:var(--hw-accent); }
+    #vp3-hardware-studio .legend-line.wireless { border-top-style:dashed; }
+    #vp3-hardware-studio .studio-view { display:grid; grid-template-columns:1fr 1fr; gap:calc(var(--hw-base)*.7); margin-top:calc(var(--hw-base)*.7); }
+    #vp3-hardware-studio .studio-view label { min-width:0; }
+    #vp3-hardware-studio .inspector { min-width:0; }
+    #vp3-hardware-studio .inspector .detail-body { display:flex; flex-direction:column; gap:calc(var(--hw-base)*.65); }
+    #vp3-hardware-studio .inspector dl { display:grid; grid-template-columns:70px minmax(0,1fr); gap:calc(var(--hw-base)*.45); margin:0; }
+    #vp3-hardware-studio dt { color:var(--hw-muted); font-weight:400; }
+    #vp3-hardware-studio dd { margin:0; overflow-wrap:anywhere; }
+    #vp3-hardware-studio .status-word { font-weight:500; }
+    #vp3-hardware-studio .inspect-form { margin-top:calc(var(--hw-base)*.7); }
+    #vp3-hardware-studio .inspect-form .hw-select { width:100%; }
+    #vp3-hardware-studio .connection-choices { display:flex; flex-wrap:wrap; gap:calc(var(--hw-base)*.35); margin-top:calc(var(--hw-base)*.5); }
+    #vp3-hardware-studio .studio-foot { margin-top:calc(var(--hw-base)*.7); }
+    #vp3-hardware-studio .build-row { display:grid; grid-template-columns:minmax(140px,1fr) auto auto; gap:calc(var(--hw-base)*.6); align-items:end; }
+    #vp3-hardware-studio .record-note { min-height:20px; margin-top:calc(var(--hw-base)*.35); }
+    #vp3-hardware-studio .compatibility { display:flex; gap:calc(var(--hw-base)*.5); flex-wrap:wrap; align-items:baseline; margin-top:calc(var(--hw-base)*.6); }
+    #vp3-hardware-studio .addon-row { margin-top:calc(var(--hw-base)*.5); }
+    #vp3-hardware-studio .custom-fields { display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:calc(var(--hw-base)*.6); margin-top:calc(var(--hw-base)*.5); }
+    #vp3-hardware-studio .custom-fields[hidden] { display:none; }
+    #vp3-hardware-studio .storage-row { display:flex; flex-wrap:wrap; gap:calc(var(--hw-base)*.6); align-items:center; }
+    #vp3-hardware-studio .requirement-list { display:grid; grid-template-columns:1fr 1fr; gap:calc(var(--hw-base)*.7); margin-top:calc(var(--hw-base)*.6); }
+    #vp3-hardware-studio .requirement-list div { display:flex; flex-direction:column; gap:calc(var(--hw-base)*.2); }
+    #vp3-hardware-studio .inspect-label { display:flex; justify-content:space-between; gap:8px; align-items:baseline; margin-bottom:calc(var(--hw-base)*.3); }
+    #vp3-hardware-studio .scene-note { margin-top:calc(var(--hw-base)*.35); }
+    #vp3-hardware-studio [hidden] { display:none!important; }
+    @media(max-width:720px) {
+      #vp3-hardware-studio .studio-workspace { grid-template-columns:1fr; }
+      #vp3-hardware-studio .scene { height:370px; }
+      #vp3-hardware-studio .inspector dl { grid-template-columns:90px minmax(0,1fr); }
+      #vp3-hardware-studio .studio-config { grid-template-columns:1fr 1fr; }
+      #vp3-hardware-studio .board-field { grid-column:1/-1; }
+    }
+    @media(max-width:420px) {
+      #vp3-hardware-studio .studio-config,#vp3-hardware-studio .studio-view,#vp3-hardware-studio .requirement-list { grid-template-columns:1fr; }
+      #vp3-hardware-studio .scene { height:330px; }
+      #vp3-hardware-studio .build-row { grid-template-columns:1fr 1fr; }
+      #vp3-hardware-studio .build-row label { grid-column:1/-1; }
+      #vp3-hardware-studio .custom-fields { grid-template-columns:1fr 1fr; }
+      #vp3-hardware-studio .custom-fields label:first-child { grid-column:1/-1; }
+    }
+  
+@media(max-width:1000px){.chat-main.vp3-hardware-open{grid-template-columns:minmax(0,1fr);grid-template-rows:58px minmax(140px,1fr) minmax(64px,.3fr) auto}.chat-main.vp3-hardware-open>.vp3-hardware-canvas{grid-column:1;grid-row:2;border-right:0;border-bottom:1px solid var(--line,#d1d5db)}.chat-main.vp3-hardware-open>#chatThread{grid-column:1;grid-row:3;padding:10px 12px}.chat-main.vp3-hardware-open>#chatComposerShell{grid-column:1;grid-row:4}}
+@media(max-width:480px){#vp3-hardware-studio .sdk-options{grid-template-columns:1fr}#vp3-hardware-studio input,#vp3-hardware-studio select,#vp3-hardware-studio textarea{font-size:16px}#vp3-hardware-studio .hw-btn{min-height:44px}.vp3-hardware-canvas{padding:0 10px 20px}}

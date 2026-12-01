@@ -1,0 +1,240 @@
+{
+  "boards": {
+    "lyrat": {
+      "id": "espressif.lyrat-mini.1_2",
+      "name": "ESP32-LyraT-Mini V1.2",
+      "short": "LyraT-Mini",
+      "dims": [
+        77,
+        72
+      ],
+      "usb": "Micro-B",
+      "rawBattery": true,
+      "display": false,
+      "camera": false,
+      "ports": [
+        {
+          "id": "power_usb",
+          "connector": "usb_micro_b",
+          "role": "power_input",
+          "nominal_v": 5
+        },
+        {
+          "id": "uart_usb",
+          "connector": "usb_micro_b",
+          "role": "serial_data"
+        },
+        {
+          "id": "battery",
+          "connector": "two_pin_2mm",
+          "role": "single_cell_battery",
+          "nominal_v": 3.7,
+          "polarity": "verify_on_board"
+        },
+        {
+          "id": "speaker",
+          "connector": "jst_ph_2",
+          "role": "amplified_audio",
+          "load_ohms": 4,
+          "rated_watts": 3
+        },
+        {
+          "id": "wifi",
+          "connector": null,
+          "role": "wireless_network"
+        }
+      ],
+      "capabilities": [
+        "audio.capture",
+        "audio.playback"
+      ],
+      "note": "Onboard mic, codec, amplifier and battery charging."
+    },
+    "s31": {
+      "id": "espressif.s31-korvo-1.1_1",
+      "name": "ESP32-S31-Korvo-1 V1.1",
+      "short": "S31-Korvo-1",
+      "dims": [
+        106.5,
+        89.2,
+        22
+      ],
+      "usb": "USB-C",
+      "rawBattery": false,
+      "display": true,
+      "camera": true,
+      "ports": [
+        {
+          "id": "power_usb",
+          "connector": "usb_c",
+          "role": "power_input",
+          "nominal_v": 5
+        },
+        {
+          "id": "uart_usb",
+          "connector": "usb_c",
+          "role": "serial_data_and_power"
+        },
+        {
+          "id": "speaker",
+          "connector": "two_pin_2mm",
+          "housing": "unverified",
+          "role": "amplified_audio",
+          "load_ohms": 4,
+          "rated_watts": 3
+        },
+        {
+          "id": "lcd",
+          "connector": "supplied_lcd_subboard",
+          "role": "display_and_touch"
+        },
+        {
+          "id": "camera",
+          "connector": "fitted_dvp_module",
+          "role": "camera"
+        },
+        {
+          "id": "wifi",
+          "connector": null,
+          "role": "wireless_network"
+        }
+      ],
+      "capabilities": [
+        "audio.capture",
+        "audio.playback",
+        "display.text",
+        "touch.actions",
+        "camera.capture"
+      ],
+      "note": "Main board, 4.3-inch LCD subboard and fitted camera."
+    },
+    "custom": {
+      "id": "custom.unverified-board",
+      "name": "Other board",
+      "short": "Custom board",
+      "dims": null,
+      "usb": null,
+      "rawBattery": null,
+      "display": false,
+      "camera": false,
+      "ports": [],
+      "capabilities": [],
+      "note": "Power, connector and firmware specifications not recorded."
+    }
+  },
+  "batteries": {
+    "lipo": {
+      "id": "adafruit.2011",
+      "name": "Adafruit 2011 · protected LiPo",
+      "short": "2,000 mAh LiPo",
+      "dims": [
+        60,
+        36,
+        7
+      ],
+      "kind": "raw-lipo",
+      "voltage": 3.7,
+      "ports": [
+        {
+          "id": "cell_lead",
+          "connector": "jst_ph_2",
+          "role": "battery_charge_discharge",
+          "nominal_v": 3.7
+        }
+      ],
+      "note": "Attached 2-pin JST-PH lead. Polarity must match the board."
+    },
+    "v25": {
+      "id": "voltaic.v25",
+      "name": "Voltaic V25 · 6,700 mAh / 24 Wh",
+      "short": "Voltaic V25",
+      "dims": [
+        82,
+        80,
+        24
+      ],
+      "kind": "usb-5v",
+      "voltage": 5,
+      "ports": [
+        {
+          "id": "always_on_output",
+          "connector": "usb_a",
+          "role": "power_output",
+          "nominal_v": 5,
+          "max_a": 2
+        },
+        {
+          "id": "side_charge_input",
+          "connector": "usb_c",
+          "role": "charge_input",
+          "nominal_v": 5
+        }
+      ],
+      "note": "Use USB-A for Always On output; side USB-C for charging."
+    }
+  },
+  "speaker": {
+    "id": "adafruit.3351",
+    "name": "Adafruit 3351 enclosed speaker",
+    "short": "4 Ω / 3 W speaker",
+    "dims": [
+      70,
+      30,
+      17
+    ],
+    "connector": "JST-PH · 2-pin · 2.0 mm"
+  },
+  "version": 1,
+  "kits": [
+    {
+      "id": "audio-starter-v1",
+      "title": "Audio starter kit",
+      "board": "lyrat",
+      "battery": "lipo",
+      "speaker": true,
+      "lcd": false,
+      "camera": false,
+      "sdk_profile": "lyrat-mini-v1.2"
+    },
+    {
+      "id": "screen-camera-starter-v1",
+      "title": "Screen + camera starter kit",
+      "board": "s31",
+      "battery": "v25",
+      "speaker": true,
+      "lcd": true,
+      "camera": true,
+      "sdk_profile": "s31-korvo-1-v1.1"
+    }
+  ],
+  "services": [
+    {
+      "id": "self_install",
+      "label": "Kit + SDK · self install"
+    },
+    {
+      "id": "assisted_install",
+      "label": "Kit + SDK install service"
+    },
+    {
+      "id": "custom_sdk",
+      "label": "Custom build + SDK changes"
+    }
+  ],
+  "sdk_profiles": {
+    "lyrat-mini-v1.2": {
+      "board": "lyrat",
+      "name": "VP3 SDK · LyraT-Mini V1.2",
+      "release_status": "development",
+      "version": null,
+      "artifact": null
+    },
+    "s31-korvo-1-v1.1": {
+      "board": "s31",
+      "name": "VP3 SDK · S31-Korvo-1 V1.1",
+      "release_status": "development",
+      "version": null,
+      "artifact": null
+    }
+  }
+}
