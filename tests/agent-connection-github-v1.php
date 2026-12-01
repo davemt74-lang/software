@@ -67,7 +67,7 @@ $events=vp3_github_events_v1($pdo,$actor);gh_check(count($events)===1&&$events[0
 gh_check($events[0]['chat_message']===null,'Metadata-only consent never posts to Chat');
 gh_check(vp3_github_events_v1($pdo,['id'=>3])===[],'Another member cannot read the Admin milestone feed');
 $forged=array_replace($record,['state'=>'failure']);gh_reject(fn()=>vp3_github_milestone_v1($pdo,$actor,55,$forged),403,'Milestone publication requires selected repository identity');
-vp3_github_disconnect_v1($pdo,$actor,$state['revision']);gh_check(!vp3_github_state_v1($pdo,$actor)['connected'],'Disconnect clears the native access grant');
+vp3_github_disconnect_v1($pdo,$actor,vp3_github_state_v1($pdo,$actor)['disconnect_revision']);gh_check(!vp3_github_state_v1($pdo,$actor)['connected'],'Disconnect clears the native access grant');
 gh_reject(fn()=>vp3_github_events_v1($pdo,$actor),409,'Disconnected owner cannot read stale private milestones');
 gh_check(vp3_github_state_v1($pdo,['id'=>3])['connected'],'Disconnect does not disturb another owner');
 $manifest=vp3_github_manifest_v1(str_repeat('a',64));gh_check($manifest['public']&&$manifest['default_events']===[]&&!$manifest['hook_attributes']['active'],'App manifest makes no webhook/background delivery claim');

@@ -2,6 +2,12 @@
 declare(strict_types=1);
 if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',sys_get_temp_dir().'/vp3-canvas-github-'.bin2hex(random_bytes(5)));
 mkdir(STONEFELLOW_ROOT,0700,true);
+if($mysqlDsn=getenv('VP3_TEST_MYSQL_DSN')){
+    $server=new PDO($mysqlDsn,getenv('VP3_TEST_MYSQL_USER')?:'root',getenv('VP3_TEST_MYSQL_PASS')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$database='vp3_canvas_github_'.bin2hex(random_bytes(5));
+    $server->exec('CREATE DATABASE '.$database.' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');register_shutdown_function(static fn()=>$server->exec('DROP DATABASE IF EXISTS '.$database));
+    putenv('VP3_IMAGE_TEST_DSN='.preg_replace('/;dbname=[^;]*/','',$mysqlDsn).';dbname='.$database);putenv('VP3_IMAGE_TEST_USER='.(getenv('VP3_TEST_MYSQL_USER')?:'root'));putenv('VP3_IMAGE_TEST_PASSWORD='.(getenv('VP3_TEST_MYSQL_PASS')?:''));
+    putenv('VP3_CLOUD_SCHEDULE_DSN');
+}
 require_once dirname(__DIR__).'/includes/ai-settings.php';
 require __DIR__.'/fixtures/coding-canvas-images-v1.php';require_once dirname(__DIR__).'/includes/coding-canvas-github-v1.php';
 function user_has_role(string $role,?array $user=null,bool $fresh=false):bool{return $role==='admin'&&(int)($user['id']??1)===1;}

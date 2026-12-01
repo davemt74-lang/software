@@ -92,5 +92,5 @@ $disconnected=vp3_dev_pr_save_v1($pdo,$actor,['action'=>'disconnect','revision'=
 pr_check(!$disconnected['configured']&&vp3_dev_pr_state_v1($pdo,$actor)['records']===[],'Disconnect purges this administrator’s private observations');
 pr_check(count(vp3_dev_pr_state_v1($pdo,['id'=>2])['records'])===1,'Disconnect preserves another administrator’s data');
 pr_check(ai_saved_encrypted_credentials_exist(),'Clearing the tracker preserves the native encrypted GitHub connection');
-vp3_github_disconnect_v1($pdo,$actor,$github['revision']);pr_check(!vp3_github_state_v1($pdo,$actor)['connected'],'Native disconnect withdraws repository authority');
+vp3_github_disconnect_v1($pdo,$actor,vp3_github_state_v1($pdo,$actor)['disconnect_revision']);pr_check(!vp3_github_state_v1($pdo,$actor)['connected'],'Native disconnect withdraws repository authority');
 echo 'AGENT_DEVELOPMENT_GITHUB_V1=PASS ('.$checks.' cases; '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).")\n";

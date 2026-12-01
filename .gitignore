@@ -28,5 +28,6 @@ Thumbs.db
 
 # Local test/build output
 coverage/
+artifacts/hardware-builds/
 recovery-inventory.generated.md
 recovery-inventory.generated.json

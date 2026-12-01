@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/agent-connections-v1.php';
+require_once __DIR__.'/includes/agent-connection-github-v1.php';
 require_once __DIR__ . '/includes/agent-connection-youtube-v1.php';
 require_once __DIR__ . '/includes/agent-connection-health-v1.php';
 require_once __DIR__ . '/includes/agent-connection-youtube-playback-v1.php';
@@ -235,9 +236,12 @@ $noticeProvider = is_string($result) && str_starts_with($result, 'youtube_') ? '
 $selectedApp = $_GET['app'] ?? '';
 $openApp = $notice && !in_array($result, ['disconnected', 'youtube_disabled'], true)
     ? $noticeProvider
-    : (in_array($selectedApp, ['gmail', 'youtube'], true) ? $selectedApp : '');
+    : (in_array($selectedApp, ['gmail', 'youtube', 'github'], true) ? $selectedApp : '');
 $endpoint = url('/connection-oauth.php');
+$githubConnection=['connected'=>false,'app'=>['ready'=>false],'repositories'=>[]];
+try{if($pdo&&(!$embedded||$embeddedApp==='github'))$githubConnection=vp3_github_state_v1($pdo,$user);}catch(Throwable){}
 $health = [
+    'github'=>null,
     'gmail' => $pdo && $gmailLinked ? agent_connection_health_member_v1($pdo, (int)$user['id'], (int)$connection['id']) : null,
     'youtube' => $showYoutube && !$researchOnly && $pdo ? agent_connection_health_platform_v1($pdo, 'youtube') : null,
 ];
@@ -245,6 +249,7 @@ $gmailNeedsAttention = ($health['gmail']['status'] ?? null) === 'needs_attention
 $gmailPopupAvailable = $providerReady && (!$connected || $gmailNeedsAttention);
 $youtubeNeedsAttention = ($health['youtube']['status'] ?? null) === 'needs_attention';
 $apps = [
+    'github'=>['name'=>'GitHub','description'=>'Track pull requests and link repositories to Coding Canvases.','linked'=>$githubConnection['connected'],'status'=>$githubConnection['connected']?'Connected':($githubConnection['app']['ready']?'Ready to connect':'Setup required'),'ready'=>$githubConnection['connected']&&count($githubConnection['repositories'])>0],
     'gmail' => [
         'name' => 'Gmail',
         'description' => $gmailLinked && !empty($connection['account_email'])
@@ -291,7 +296,7 @@ if ($embedded) {
     $sections = isset($apps[$embeddedProvider]) ? ['settings'=>['', [$embeddedProvider=>$apps[$embeddedProvider]]]] : [];
 }
 $settingsTitle = match ($embeddedApp) {
-    'gmail'=>'Gmail settings', 'youtube'=>'YouTube settings', 'research'=>'Research settings',
+    'github'=>'GitHub settings', 'gmail'=>'Gmail settings', 'youtube'=>'YouTube settings', 'research'=>'Research settings',
     'transcripts'=>'Saved Transcripts settings', 'music'=>'Music settings', default=>'Connections',
 };
 $gmailConnectionChanged = !$embedded && ($result === 'connected' || $result === 'updated' || $result === 'disconnected');
@@ -347,6 +352,8 @@ header('Cache-Control: private, no-store');
                         <span class="connections-app-icon connections-icon-<?= e($provider) ?>" aria-hidden="true">
                           <?php if ($provider === 'gmail'): ?>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg>
+                          <?php elseif($provider==='github'): ?>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="5" r="3"/><circle cx="17" cy="5" r="3"/><circle cx="7" cy="19" r="3"/><path d="M7 8v8M17 8a9 9 0 0 1-10 8"/></svg>
                           <?php else: ?>
                             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21.6 7.2A2.9 2.9 0 0 0 19.5 5c-1.9-.5-7.5-.5-7.5-.5s-5.6 0-7.5.5a2.9 2.9 0 0 0-2.1 2.2A30.4 30.4 0 0 0 2 12c0 1.6.1 3.2.4 4.8A2.9 2.9 0 0 0 4.5 19c1.9.5 7.5.5 7.5.5s5.6 0 7.5-.5a2.9 2.9 0 0 0 2.1-2.2A30.4 30.4 0 0 0 22 12c0-1.6-.1-3.2-.4-4.8ZM10 15.4V8.6l5.8 3.4-5.8 3.4Z"/></svg>
                           <?php endif; ?>
@@ -637,6 +644,9 @@ header('Cache-Control: private, no-store');
                               </details>
                             <?php endif; ?>
                           <?php endif; ?>
+                        <?php elseif($provider==='github'): ?>
+                          <p>Connect your own GitHub account, choose repositories and control which findings your Agent may read. PR checks and Canvas repository links use read-only GitHub App access.</p>
+                          <div class="connections-actions"><a class="connections-button" href="<?= e(url('/connection-github.php')) ?>"<?= $appLinkTarget ?>>Connect or manage GitHub</a><a class="connections-button connections-secondary" href="<?= e(url('/github-workspace.php')) ?>"<?= $appLinkTarget ?>>Open GitHub specialist</a></div>
                         <?php else: ?>
                           <?php if ($researchOnly && !$youtubeEnabled): ?>
                             <p class="connections-muted">Enable YouTube to use its search and viewing activity for research. <a href="<?= e(url('/connections.php?app=youtube#connections-app-youtube')) ?>"<?= $appLinkTarget ?>>Open YouTube connection</a>.</p>
@@ -854,12 +864,6 @@ header('Cache-Control: private, no-store');
             </form>
           </section>
         <?php endif; ?>
-<?php if (!$embedded || $embeddedApp === 'github'): ?>
-<section class="connections-section" id="connections-app-github" aria-labelledby="github-connection-title">
-<h2 id="github-connection-title">GitHub</h2><p>Connect your GitHub account to follow pull requests, review checks and link repositories to private Coding Canvases.</p>
-<a class="connections-button" href="<?= e(url('/connection-github.php')) ?>"<?= $appLinkTarget ?>>Connect or manage GitHub</a>
-<a href="<?= e(url('/github-workspace.php')) ?>"<?= $appLinkTarget ?>>Open GitHub specialist</a></section>
-<?php endif; ?>
 <?php if ($embedded): ?>
   </main>
 <?php else: ?>

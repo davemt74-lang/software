@@ -44,14 +44,15 @@ function vp3_github_chat_milestone_v1(PDO $pdo,array $actor,array $event):?int
     if(user_has_role('admin',$actor,true)){
         require_once __DIR__.'/admin-agent-v1.php';$agent=vp3_admin_agent_find_v1($pdo,$actor);
     }else{
-        $q=$pdo->prepare("SELECT * FROM user_agents WHERE owner_user_id=? AND is_default=1 AND is_active=1 AND retired_at IS NULL AND agent_role<>'platform_admin' LIMIT 1");$q->execute([$owner]);$agent=$q->fetch(PDO::FETCH_ASSOC)?:null;
+        $q=$pdo->prepare("SELECT * FROM user_agents WHERE owner_user_id=? AND is_default=1 AND is_active=1 AND retired_at IS NULL AND is_profile_agent=0 AND agent_role<>'platform_admin' LIMIT 1");$q->execute([$owner]);$agent=$q->fetch(PDO::FETCH_ASSOC)?:null;
     }
-    if(!$agent)return null;
-    $q=$pdo->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id=? ORDER BY updated_at DESC,id DESC LIMIT 1');$q->execute([$owner,(int)$agent['id']]);$cid=$q->fetchColumn();if(!$cid)return null;
+    if(user_has_role('admin',$actor,true)&&!$agent)return null;
+    if($agent&&!empty($agent['is_profile_agent']))return null;
+    $q=$pdo->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND '.($agent?'user_agent_id=?':'user_agent_id IS NULL').' ORDER BY updated_at DESC,id DESC LIMIT 1');$q->execute($agent?[$owner,(int)$agent['id']]:[$owner]);$cid=$q->fetchColumn();if(!$cid)return null;
     // No personal Admin fallback, new conversation, model request or inference is created by polling.
     $body='GitHub: '.$event['label'].'. Open your private GitHub workspace to review the current PR details. '.url('/github-workspace.php');
     $context=json_encode(['skip_brain_archive'=>true,'github_milestone_v1'=>['event_id'=>$event['id'],'repository_id'=>$event['repository_id'],'head'=>$event['head']]],JSON_THROW_ON_ERROR);
-    $q=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,NULL,'assistant',?,?)");$q->execute([(int)$cid,$body,$context]);return (int)$pdo->lastInsertId();
+    $q=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,NULL,'assistant',?,?)");$q->execute([(int)$cid,$body,$context]);$mid=(int)$pdo->lastInsertId();$pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([(int)$cid,$owner]);return $mid;
 }
 function vp3_github_read_pr_v1(PDO $pdo,array $actor,int $repository,int $number,?callable $http=null):array
 {
@@ -88,7 +89,7 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
         $ref=hash('sha256',$r['repository'].'|'.$r['number'].'|'.$r['head']);if($refs!==null&&!in_array($ref,$refs,true))continue;
         $summary='PR #'.$r['number'].' in '.$r['repository'].': '.$r['state'].'. '.$r['counts']['success'].' checks passed; '.$r['counts']['failure'].' failed. Observed head '.$r['head'].'.';
         $items['github:'.$ref]=['specialist'=>'github','ref'=>'github:'.$ref,'revision'=>hash('sha256',json_encode([$ctx['stamp'],$r['repository'],$r['number'],$r['head'],$r['state'],$r['counts'],$r['checks'],$r['workflows']],JSON_THROW_ON_ERROR)),'title'=>vp3_dev_pr_text_v1($r['title'],160),'summary'=>$summary,
-            'status'=>$r['state'],'priority'=>in_array($r['state'],['failure','conflict','changes_requested'],true)?'high':'normal','next_step'=>'Review the current GitHub evidence. Coding changes use the existing reviewed coding workflow.','question'=>'','url'=>url('/github-workspace.php'),'presentation_owner'=>'coordination'];
+            'trigger'=>'progress','status'=>$r['state'],'priority'=>in_array($r['state'],['failure','conflict','changes_requested'],true)?'high':'normal','next_step'=>'Review the current GitHub evidence. Coding changes use the existing reviewed coding workflow.','question'=>'','url'=>url('/github-workspace.php'),'presentation_owner'=>'coordination'];
     }
-    return ['items'=>array_slice($items,0,8,true),'coverage'=>count($items)>8?'limited':'ready'];
+    return ['items'=>array_slice($items,0,8,true),'coverage'=>$refs!==null&&count($items)===count($refs)&&count($items)<=8?'ready':'limited'];
 }

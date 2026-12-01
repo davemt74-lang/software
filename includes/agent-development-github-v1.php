@@ -206,7 +206,7 @@ function vp3_dev_pr_refresh_v1(PDO $pdo,array $actor,string $revision,int $numbe
         if(!isset($cache['error'])&&($cache['record']['observed_epoch']??0)>time()-60||($cache['until']??0)>time())return $cache;
         vp3_dev_pr_store_v1($pdo,$owner,$suffix,array_replace($cache,['claim'=>$claim,'until'=>time()+25]));return [];
     });
-    if($cache){if(!empty($cache['record']))return $cache['record']+['cached'=>true,'stale'=>isset($cache['error']),'refreshing'=>($cache['until']??0)>time()];throw new Vp3DevelopmentGitHubErrorV1('This pull request is already being refreshed.',409,5);}
+    if($cache){if(!empty($cache['record']))return $cache['record']+['cached'=>true,'stale'=>isset($cache['error'])||($cache['until']??0)>time(),'refreshing'=>($cache['until']??0)>time()];throw new Vp3DevelopmentGitHubErrorV1('This pull request is already being refreshed.',409,5);}
     try{
         $client=vp3_dev_pr_client_v1($pdo,$actor,$config,$http);$repo=$config['repository'];$prefix='/repos/'.$repo;
         $before=$client->get($prefix.'/pulls/'.$number);$pr=vp3_dev_pr_summary_v1($before,$repo)+['repository'=>$repo];$head=$pr['head'];

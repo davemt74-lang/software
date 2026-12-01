@@ -30,6 +30,9 @@ try{
         'draft'=>vp3_dev_pr_draft_v1($pdo,$actor,$input['revision'],$input['number'],$input['head']),
     };
     vp3_dev_pr_authorize_v1($pdo,$actor);
+    $finalConfig=$result['config']??null;
+    if(is_array($finalConfig)&&!empty($finalConfig['configured']))vp3_dev_pr_current_v1($pdo,$actor,$finalConfig['revision']);
+    elseif(in_array($action,['discover','refresh','draft'],true))vp3_dev_pr_current_v1($pdo,$actor,$input['revision']);
     echo json_encode(['ok'=>true,'owner_key'=>(string)$actor['id']]+$result,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
 }catch(Throwable $error){
     $status=$error instanceof JsonException?422:(int)$error->getCode();

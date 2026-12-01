@@ -18,6 +18,7 @@ const VP3_COORDINATION_PLANNING_START_V1='planning:readiness:start';
 function vp3_coordination_rule_definitions_v1(): array
 {
     return [
+        'github'=>['label'=>'GitHub','triggers'=>['progress'=>['label'=>'Current PR checks and reviews','default'=>'watch','actions'=>['watch']]]],
         'gmail'=>['label'=>'Gmail','triggers'=>[
             'needs_attention'=>['label'=>'Needs your input','default'=>'ask'],
             'opportunity'=>['label'=>'Opportunity to advance','default'=>'prepare'],

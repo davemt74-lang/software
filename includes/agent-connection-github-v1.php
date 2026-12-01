@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/ai-settings.php';
+// The canonical bootstrap supplies the native encryption functions. This adapter does not load unrelated providers.
 require_once __DIR__.'/agent-development-github-v1.php';
 
 /** GitHub App user grants reuse the native encrypted connection store. No repository write operation is exposed. */
@@ -31,11 +31,9 @@ function vp3_github_app_state_v1():array
         'revision'=>hash('sha256',(string)setting('connections_github_app_v1','')),'name'=>vp3_dev_pr_text_v1($app['name']??'GitHub'),
         'slug'=>is_string($app['slug']??null)&&preg_match('/\A[a-z0-9-]{1,100}\z/D',$app['slug'])?$app['slug']:''];
 }
-function vp3_github_post_v1(string $url,array $body,?callable $http=null):array
+if(!function_exists('vp3_github_post_http_v1')){
+function vp3_github_post_http_v1(string $url,array $body):array
 {
-    if($url!=='https://github.com/login/oauth/access_token'&&!preg_match('~\Ahttps://api\.github\.com/app-manifests/[A-Za-z0-9_-]{10,200}/conversions\z~D',$url))throw new LogicException('Unsupported GitHub credential operation.');
-    if($http!==null)$response=$http($url,$body);
-    else{
         if(!function_exists('curl_init'))throw new Vp3DevelopmentGitHubErrorV1('PHP cURL is required for GitHub.',503);
         $curl=curl_init($url);$raw='';
         curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query($body,'','&',PHP_QUERY_RFC3986),CURLOPT_FOLLOWLOCATION=>false,
@@ -44,8 +42,13 @@ function vp3_github_post_v1(string $url,array $body,?callable $http=null):array
             CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw):int{if(strlen($raw)+strlen($chunk)>131072)return 0;$raw.=$chunk;return strlen($chunk);}]);
         try{$ok=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);}finally{curl_close($curl);}
         if($ok===false)throw new Vp3DevelopmentGitHubErrorV1('The GitHub credential response could not be confirmed. Reconnect before retrying.',503);
-        $response=['status'=>$status,'body'=>json_decode($raw,true)];
-    }
+        return ['status'=>$status,'body'=>json_decode($raw,true)];
+}
+}
+function vp3_github_post_v1(string $url,array $body,?callable $http=null):array
+{
+    if($url!=='https://github.com/login/oauth/access_token'&&!preg_match('~\Ahttps://api\.github\.com/app-manifests/[A-Za-z0-9_-]{10,200}/conversions\z~D',$url))throw new LogicException('Unsupported GitHub credential operation.');
+    $response=($http??'vp3_github_post_http_v1')($url,$body);
     if(($response['status']??0)!==200&&($response['status']??0)!==201||!is_array($response['body']??null)||isset($response['body']['error']))
         throw new Vp3DevelopmentGitHubErrorV1('GitHub did not authorize this connection. Reconnect or review the registered App settings.',409);
     return $response['body'];
@@ -150,9 +153,10 @@ function vp3_github_access_v1(PDO $pdo,array $actor,?string $revision=null,?call
 }
 function vp3_github_state_v1(PDO $pdo,array $actor):array
 {
-    $live=vp3_github_user_v1($pdo,$actor);$state=['app'=>vp3_github_app_state_v1(),'connected'=>false,'login'=>'','revision'=>'','repositories'=>[],'updates'=>false,'agent_read'=>false,'code_read'=>false];
+    $live=vp3_github_user_v1($pdo,$actor);$state=['app'=>vp3_github_app_state_v1(),'connected'=>false,'login'=>'','revision'=>'','repositories'=>[],'updates'=>false,'agent_read'=>false,'code_read'=>false,'disconnect_revision'=>''];
     if(!vp3_github_ready_v1($pdo))return $state+['reason'=>'upgrade_required'];
     $row=vp3_github_row_v1($pdo,(int)$live['id']);if(!$row)return $state+['reason'=>'not_connected'];
+    if($row['status']!=='disconnected')$state['disconnect_revision']=hash('sha256',$row['id'].'|'.$live['id'].'|'.$row['authorization_key']);
     try{$ctx=vp3_github_grant_v1($pdo,$actor);return array_replace($state,['connected'=>true,'login'=>$row['account_email'],'revision'=>$ctx['policy']['revision'],
         'repositories'=>$ctx['policy']['repositories'],'updates'=>$ctx['policy']['updates'],'agent_read'=>$ctx['policy']['agent_read'],'code_read'=>$ctx['policy']['code_read'],'reason'=>'ready']);}
     catch(Vp3DevelopmentGitHubErrorV1){return $state+['reason'=>$row['status']==='reauthorize'?'reauthorize':'connection_unavailable'];}
@@ -224,11 +228,12 @@ function vp3_github_complete_v1(PDO $pdo,array $actor,array $pending,array $quer
 }
 function vp3_github_disconnect_v1(PDO $pdo,array $actor,string $revision):void
 {
-    $ctx=vp3_github_grant_v1($pdo,$actor,$revision);$owner=(int)$ctx['user']['id'];
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$revision,$owner,$ctx):void{
-        $now=vp3_github_grant_v1($pdo,$actor,$revision);if(!hash_equals($ctx['stamp'],$now['stamp']))throw new Vp3DevelopmentGitHubErrorV1('GitHub access changed.',409);
-        $pdo->prepare("UPDATE agent_connections_v1 SET status='disconnected',read_enabled=0,send_enabled=0,followups_enabled=0,access_token_enc='',refresh_token_enc='',access_expires_at=0,authorization_key=? WHERE id=? AND owner_user_id=?")->execute([bin2hex(random_bytes(32)),$ctx['row']['id'],$owner]);
-        vp3_github_clear_derived_v1($pdo,$owner);$pdo->prepare('DELETE FROM settings WHERE setting_key=?')->execute([vp3_github_policy_key_v1($owner)]);
+    $live=vp3_github_user_v1($pdo,$actor);$owner=(int)$live['id'];
+    section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$revision,$owner):void{
+        vp3_github_user_v1($pdo,$actor);$row=vp3_github_row_v1($pdo,$owner,true);
+        if(!$row||$row['status']==='disconnected'||!hash_equals(hash('sha256',$row['id'].'|'.$owner.'|'.$row['authorization_key']),$revision))throw new Vp3DevelopmentGitHubErrorV1('GitHub connection changed. Reload before disconnecting.',409);
+        $pdo->prepare("UPDATE agent_connections_v1 SET status='disconnected',read_enabled=0,send_enabled=0,followups_enabled=0,access_token_enc='',refresh_token_enc='',access_expires_at=0,authorization_key=? WHERE id=? AND owner_user_id=?")->execute([bin2hex(random_bytes(32)),$row['id'],$owner]);
+        vp3_github_clear_derived_v1($pdo,$owner);foreach([vp3_github_policy_key_v1($owner),'agent_github_refresh_v1.'.$owner] as $key)$pdo->prepare('DELETE FROM settings WHERE setting_key=?')->execute([$key]);
     });
 }
 function vp3_github_app_save_v1(PDO $pdo,array $actor,array $input,string $expected):void

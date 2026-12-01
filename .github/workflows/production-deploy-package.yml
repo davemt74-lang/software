@@ -60,6 +60,7 @@ jobs:
             "motion_runtime": "pacing-metrics-v1",
             "eyes_startup": "recovery-v1",
             "gesture_actions": "local-controls-v1",
+            "github_workspace": "app-connection-canvas-v1",
             "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
             "browser_page_reading": "quoted-source-suggestions-v1",
             "browser_extension_version": "22.25.0",
@@ -961,6 +962,24 @@ jobs:
                       modules/pinch/v1.7.0/hand-actions.js modules/pinch/v1.7.0/hand-poses.js \
                       modules/pinch/v1.7.0/hand-swipes.js api/agent-motion-training-v1.php \
                       includes/agent-motion-training-v1.php docs/AGENT-MOTION-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
+
+          for path in hardware-builds-v1.js hardware-builds-explorer-v1.js hardware-builds-v1.css \
+                      assets/hardware-builds/catalog-v1.json api/hardware-builds-v1.php \
+                      includes/hardware-builds-v1.php includes/hardware-builds-config-v1.php \
+                      includes/hardware-builds-chat-v1.php includes/hardware-builds-view-v1.php; do
+            test -s "_deploy/$path"
+          done
+
+          for path in connection-github.php connection-github-callback.php github-workspace.php \
+                      github-workspace-v1.js github-workspace-v1.css github-admin-updates-v1.js \
+                      admin/github-app.php admin/agent-development-prs-v1.js admin/agent-development-prs-v1.css \
+                      admin/agent-development-prs-summary-v1.js admin/_agent-development-prs-v1.php \
+                      admin/_agent-development-prs-summary-v1.php api/agent-github-v1.php api/agent-development-github-v1.php \
+                      includes/agent-connection-github-v1.php includes/agent-development-github-v1.php \
+                      includes/agent-github-specialist-v1.php includes/coding-canvas-github-v1.php \
+                      includes/github-admin-updates-v1.php docs/GITHUB-CONNECTION-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 

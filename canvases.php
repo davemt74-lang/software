@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/coding-canvas-jobs-v1.php';
+require_once __DIR__.'/includes/hardware-builds-config-v1.php';
 
 require_login();
 require_permission('account.access');
@@ -86,6 +87,15 @@ $artwork = static fn(mixed $value): string => is_string($value) && str_starts_wi
           <?php endif; ?>
         </div>
       </header>
+      <?php if(vp3_hardware_builds_enabled_v1()): ?>
+        <ul class="vp3-canvas-library-list" aria-label="Built-in canvases">
+          <li class="vp3-canvas-library-item">
+            <div class="vp3-canvas-library-item-heading"><span class="vp3-canvas-library-icon fallback" aria-hidden="true">◈</span><h2>Hardware Builds</h2></div>
+            <p class="vp3-canvas-library-status">3D kits, component requirements and SDK install/update records, with your Agent Chat.</p>
+            <div class="vp3-canvas-library-actions"><a class="vp3-canvas-library-action primary" href="<?= e($chatUrl(['hardware_builds'=>1])) ?>">Open Hardware Builds</a></div>
+          </li>
+        </ul>
+      <?php endif; ?>
       <?php if ($error !== ''): ?>
         <p class="vp3-canvas-library-empty" role="status"><?= e($error) ?></p>
       <?php elseif (!$canvases): ?>
