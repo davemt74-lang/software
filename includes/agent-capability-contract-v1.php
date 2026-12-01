@@ -11,6 +11,7 @@ function vp3_capability_contract_families_v1(): array
 {
     return [
         'agent'=>['id'=>'agent','label'=>'Agent','parent'=>null],
+        'admin'=>['id'=>'admin','label'=>'Administration','parent'=>null],
         'office'=>['id'=>'office','label'=>'Office','parent'=>null],
         'missions'=>['id'=>'missions','label'=>'Missions','parent'=>null],
         'commerce'=>['id'=>'commerce','label'=>'Commerce','parent'=>null],
@@ -25,6 +26,7 @@ function vp3_capability_contract_families_v1(): array
         'agent.capabilities'=>['id'=>'agent.capabilities','label'=>'Capability discovery','parent'=>'agent'],
         'agent.navigation'=>['id'=>'agent.navigation','label'=>'Navigation','parent'=>'agent'],
         'agent.initiative'=>['id'=>'agent.initiative','label'=>'Useful work and check-ins','parent'=>'agent'],
+        'admin.dashboard'=>['id'=>'admin.dashboard','label'=>'Dashboard reporting','parent'=>'admin'],
         'office.transcripts'=>['id'=>'office.transcripts','label'=>'Transcripts','parent'=>'office'],
         'office.tasks'=>['id'=>'office.tasks','label'=>'Tasks and lists','parent'=>'office'],
         'office.reminders'=>['id'=>'office.reminders','label'=>'Reminders','parent'=>'office'],
@@ -100,6 +102,7 @@ function vp3_capability_contract_bindings_v1(): array
         'radar.read'=>['observation.radar','read','vp3_radar_chat_tool'],
         'radar.gateway.manage'=>['observation.radar','write','vp3_radar_chat_tool'],
         'analytics.read'=>['observation.analytics','read','vp3_analytics_chat_tool'],
+        'admin.dashboard.read'=>['admin.dashboard','read','vp3_admin_report_send_v1'],
         'music.releases.read'=>['media.music','read','release_v105_chat_tool'],
         'music.performance.read'=>['media.music','read','vp3_music_performance_chat_execute_v1'],
         'music.releases.create'=>['media.music','write','release_v105_chat_tool'],
