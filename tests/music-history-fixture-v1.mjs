@@ -12,7 +12,7 @@ export async function startMusicHistoryFixture() {
   let seeded;
   const fixture = await startMusicChatFixture({prepare(fixture) {
     for (const file of ['api/music-history-v1.php', 'tests/fixtures/music-history-v1.php',
-      'tests/fixtures/stem-mp3-metadata-v1.json']) {
+      'tests/fixtures/stem-mp3-metadata-v1.json', 'tests/fixtures/music-history-audio-v1.json']) {
       fs.copyFileSync(path.join(repository, file), path.join(fixture.root, file));
     }
     fs.appendFileSync(path.join(fixture.root, 'includes/bootstrap.php'), `

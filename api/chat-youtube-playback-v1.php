@@ -38,6 +38,10 @@ try {
         vp3_youtube_playback_reply_v1(422, ['ok'=>false]);
     }
     switch ($action) {
+        case 'dock_source':
+            require_once dirname(__DIR__).'/includes/footer-media-youtube-v1.php';
+            $source=vp3_footer_media_youtube_source_v1($pdo,$user,$_POST);
+            vp3_youtube_playback_reply_v1($source?200:404,['ok'=>(bool)$source,'source'=>$source]);
         case 'playlists':
         case 'playlist_save':
         case 'playlist_open':

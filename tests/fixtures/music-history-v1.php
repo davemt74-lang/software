@@ -64,17 +64,15 @@ function music_history_fixture_seed_v1(PDO $pdo,?int $clock=null,int $extra=0): 
     // Legitimate retained plays follow an already accepted policy. Tests which
     // advance this epoch exercise reacceptance without reviving older receipts.
     $pdo->prepare('UPDATE agent_connection_youtube_consent_v1 SET accepted_at=? WHERE owner_user_id=?')->execute([$clock-8*86400,$owner]);
-    $fixtures=json_decode((string)file_get_contents(__DIR__.'/stem-mp3-metadata-v1.json'),true,512,JSON_THROW_ON_ERROR);
-    $sample=base64_decode($fixtures['fixtures'][2]['base64'],true);
-    if($sample===false)throw new RuntimeException('History MP3 fixture unavailable.');
-    // Repeat only complete MPEG frames, without an old Xing length or interleaved ID3 tags.
-    if(substr($sample,0,3)==='ID3'){
-        $tag=array_map('ord',str_split(substr($sample,6,4)));$sample=substr($sample,10+($tag[0]<<21)+($tag[1]<<14)+($tag[2]<<7)+$tag[3]);
-    }
-    $offset=0;while(($frame=stem_mp3_frame_v1($sample,$offset))!==null&&$offset+$frame['length']<=strlen($sample))$offset+=$frame['length'];
-    $sample=substr($sample,0,$offset);
-    if($sample==='')throw new RuntimeException('History MP3 frames unavailable.');
-    file_put_contents(STONEFELLOW_ROOT.'/history.mp3',str_repeat($sample,50));
+    // Keep one complete encoded stream with a coherent seek/length header.
+    // Concatenated low-rate MP3 fragments can expose a tiny duration in WebKit,
+    // causing its initial seek to clamp to zero before native receipt validation.
+    $fixture=json_decode((string)file_get_contents(__DIR__.'/music-history-audio-v1.json'),true,512,JSON_THROW_ON_ERROR);
+    $compressed=base64_decode($fixture['gzip_base64'],true);
+    $sample=$compressed===false?false:gzdecode($compressed);
+    if(!is_string($sample)||strlen($sample)!==$fixture['bytes']||!hash_equals($fixture['sha256'],hash('sha256',$sample)))
+        throw new RuntimeException('History audio fixture failed its complete-stream integrity check.');
+    file_put_contents(STONEFELLOW_ROOT.'/history.mp3',$sample);
     $q=$pdo->prepare('INSERT INTO tracks(id,owner_user_id,workspace_id,title,album,genre,mood,audio_path,duration,is_published,visibility) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
     $q->execute([71,11,14,'History Moonlight','Night Drives','Ambient','calm','history.mp3','1:00',1,'public']);
     $pdo->exec("INSERT INTO artist_catalog_tracks_v181(id,workspace_id,source_track_id,audio_path,title) VALUES(171,14,71,'history.mp3','History Moonlight')");

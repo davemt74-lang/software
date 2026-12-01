@@ -37,7 +37,7 @@ jobs:
           initiative = r'^(?:(?:includes|api)/agent-initiative(?:-[a-z0-9-]+)?-v1\.php|(?:includes|api)/agent-top-of-mind(?:-[a-z0-9-]+)?-v1\.php|includes/agent-planning-status-v1\.php|(?:includes|tests)/agent-morning-brief-v1\.php|agent-top-of-mind-v1\.(?:js|css)|includes/(?:agent-artist-research-v1|agent-public-research-plan-v1|agent-screen-insights-v1|agent-tool-json-v1|agent-worker-health-v1|agent-capability-contract-v1|agent-capability-awareness-v1|agent-runtime-routing-v420|video-meetings-homeserver-v1801|agent-workflow-runs-v1400|homeserver-scope-v026|homeserver-capabilities-v024|homeserver-agent-v018|homeserver-vp3)\.php|tests/(?:agent-artist-research-v1|agent-initiative[^/]*|agent-worker-health-v1|agent-top-of-mind[^/]*)\.(?:php|mjs)|tests/initiative-(?:followthrough-(?:browser|e2e)|capabilities-browser)\.mjs|tests/agent-capability-contract-v1\.php|tests/agent-core-(?:(?:adoption|install-parity)-v1\.php|startup-http\.mjs)|api/(?:chat|chat-v236|chat-stream-v121|chat-notifications-brain-v240)\.php|includes/(?:agent-chat-runtime-v2160|member-header)\.php|tests/fixtures/initiative-(?:chat-loop-http|followthrough-chat|capabilities-chat|ai-settings-v1|scope-v1|followthrough-v1)\.php|setup\.php|(?:(?:api|includes)/)?agent-activity-v94\.(?:php|js)|chat-cognitive-presentation-v510\.(?:js|css)|api/cognitive-presentation-v510\.php)$'
           workbench = r'^(?:chat-initiative-workbench-v1\.(?:js|css)|(?:api|includes)/initiative-work[^/]+\.php|tests/(?:chat-initiative-workbench-browser|initiative-workbench-api)\.mjs|tests/initiative-work-[^/]+\.php|(?:includes|tests)/initiative-product-launch(?:-state)?-v1\.php|(?:includes|tests)/(?:initiative-promotion-outcomes|profile-promotion-(?:attribution|click))-v1\.php|profile-promotion-click\.php)$'
           live = r'^(?:(?:agent-live-context-v1|chat-initiative-voice-v1)\.js|agent-worker-v1910\.php|includes/(?:agent-live-context-v1|homeserver-transient-schema-v1|agent-record-tools-v1|agent-capability-chat-v1)\.php|(?:api|includes)/agent-screen-audio-v1\.php|tests/(?:agent-live-[^/]+|agent-screen-audio-events-v1|homeserver-https-transient-inference(?:-mysql)?)\.(?:php|mjs)|tests/initiative-live-context-browser\.mjs|tests/fixtures/initiative-live-context-chat\.php|upgrade-homeserver-transient-inference-v1\.sql)$'
-          connections = r'^(?:api/chat-youtube-playback-v1\.php|(?:admin/)?connections\.php|(?:connection-oauth|connection-test|connection-gmail-popup|connection-gmail-inbox|connection-gmail-github|connection-gmail-autosend|youtube-connection-v1)\.php|connections-v1\.css|connections-settings-v1\.js|(?:api/)?chat-email-v1\.(?:php|js|css)|(?:chat-youtube-v1|gmail-popup-v1)\.(?:css|js)|assets/youtube-logo-v1\.png|(?:api|includes|tests)/agent-connections?[^/]*\.(?:php|mjs))$'
+          connections = r'^(?:footer-media-v1\.(?:js|css)|(?:includes|tests)/footer-media[^/]*\.php|tests/footer-media-(?:http|browser)-v1\.mjs|includes/agent-orb\.php|admin/_footer\.php|chat\.php|api/chat-youtube-playback-v1\.php|(?:admin/)?connections\.php|(?:connection-oauth|connection-test|connection-gmail-popup|connection-gmail-inbox|connection-gmail-github|connection-gmail-autosend|youtube-connection-v1)\.php|connections-v1\.css|connections-settings-v1\.js|(?:api/)?chat-email-v1\.(?:php|js|css)|(?:chat-youtube-v1|gmail-popup-v1)\.(?:css|js)|assets/youtube-logo-v1\.png|(?:api|includes|tests)/agent-connections?[^/]*\.(?:php|mjs))$'
           development = r'^(?:(?:admin|api|includes|tests|workers)/agent-development[^/]*\.(?:php|mjs|py)|(?:tests/)?chat-agent-development[^/]*\.(?:mjs|js|css))$'
           ai_service = r'^(?:(?:includes|tests)/(?:ai-service-[^/]+|ai-usage-[^/]+|ai-direct-[^/]+|ai-legacy-[^/]+|ai-settings|subscription-quota)\.php|ai-usage(?:-export-v032)?\.php|ai-usage-v1\.css|tests/ai-usage-report-browser-v1\.mjs|tests/fixtures/ai-usage-page-v1\.php)$'
           research = r'^(?:(?:api|includes)/(?:agent-)?media-research[^/]*\.php|tests/media-research[^/]*\.(?:php|mjs)|tests/fixtures/media-research[^/]*\.(?:php|mjs)|chat-(?:media-research-v1|research-specialist-v1|specialist-rail-v1|mobile-specialists-v1)\.(?:js|css)|api/initiative-research-status-v1\.php|tests/chat-research-(?:canvas|specialist)-browser\.mjs)$'
@@ -113,7 +113,18 @@ jobs:
           php tests/agent-media-similar-artists-v1.php
           node tests/chat-youtube-similar-artists-dom.mjs
           node tests/chat-youtube-playback-browser.mjs
+          php tests/footer-media-youtube-v1.php
+          php tests/footer-media-assets-v1.php
+          node tests/footer-media-http-v1.mjs
+          node tests/footer-media-browser-v1.mjs
           node tests/chat-youtube-similar-artists-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: footer-media-evidence
+          path: artifacts/footer-media/
+          if-no-files-found: error
+          retention-days: 14
       - name: Floating Agent and Agent Eyes browser acceptance
         run: |
           php tests/agent-reminders-v1.php
@@ -485,6 +496,7 @@ jobs:
           php tests/agent-connection-youtube-quota-v1.php
           php tests/agent-connection-youtube-chat-v1.php
           php tests/agent-connection-youtube-playlists-v1.php
+          php tests/footer-media-youtube-v1.php
           php tests/agent-media-similar-artists-v1.php
       - name: AI service usage, subscription billing and concurrent quota on MySQL
         env:

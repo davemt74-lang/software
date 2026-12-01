@@ -56,6 +56,7 @@
   }
 
   function open(button,post,scope) {
+    if(window.VP3FooterMediaV1?.openStream({...scope,viewer_surface:'chat'})){close();return;}
     close();
     const cfg = window.STONEFELLOW_CHAT;
     const panel = document.createElement('section');

@@ -4,6 +4,7 @@ $orbUser=current_user();
 if(preg_match('~(?:^|/)admin(?:/|$)~',(string)($_SERVER['SCRIPT_NAME']??'')))return;
 if(!$orbUser||!has_permission('chat.access',$orbUser)||!empty($GLOBALS['VP3_AGENT_ORB_RENDERED']))return;
 $GLOBALS['VP3_AGENT_ORB_RENDERED']=true;
+if(is_readable(__DIR__.'/footer-media-v1.php')){require_once __DIR__.'/footer-media-v1.php';echo vp3_footer_media_assets_v1($orbUser);}
 require_once __DIR__.'/phone-workspace-ui-v1.php';
 // Also covers admin/public member pages that do not use member-header.php.
 echo vp3_phone_workspace_runtime_v1($orbUser);

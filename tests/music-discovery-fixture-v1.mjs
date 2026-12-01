@@ -21,7 +21,7 @@ export async function startMusicDiscoveryFixture({research=true}={}){
   try{chat=await startMusicChatFixture({prepare:({root})=>{
     copy=file=>{const target=path.join(root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(repository,file),target);};
     for(const file of ['api/music-discovery-v1.php','api/music-session-v1.php','api/media-research-v1.php','api/media-research-reminder-v1.php',
-      'tests/fixtures/music-discovery-v1.php','tests/fixtures/music-history-v1.php','profile.php','track.php',
+      'tests/fixtures/music-discovery-v1.php','tests/fixtures/music-history-v1.php','tests/fixtures/music-history-audio-v1.json','profile.php','track.php',
       'artist-track-audio.php','artist-album-cover.php','artist-track-cover.php','chat-media-research-v1.js','chat-media-research-v1.css','stonefellow-ui.css']){
       if(fs.existsSync(path.join(repository,file)))copy(file);
     }

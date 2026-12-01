@@ -26,7 +26,7 @@ const historyFixture=readFileSync(join(repo,'tests/fixtures/music-history-v1.php
  .replaceAll('$owner=11','$owner=1').replaceAll(',11,',',1,').replaceAll(',22,',',2,')
  .replaceAll(',7,42,',',7,14,').replaceAll('youtube_watch_research_owner_11','youtube_watch_research_owner_1');
 writeFileSync(join(temp,'tests/fixtures/music-history-v1.php'),historyFixture);
-for(const name of ['initiative-chat-loop-http.php','initiative-media-chat-http.php','image-generation-v1.php','workflow-agent-schema-v1.php','stem-mp3-metadata-v1.json'])
+for(const name of ['initiative-chat-loop-http.php','initiative-media-chat-http.php','image-generation-v1.php','workflow-agent-schema-v1.php','stem-mp3-metadata-v1.json','music-history-audio-v1.json'])
   cpSync(join(repo,'tests','fixtures',name),join(temp,'tests','fixtures',name));
 writeFileSync(join(temp,'includes','cognitive-presentation-v510.php'),'<?php');
 writeFileSync(join(temp,'includes','ai-settings.php'),'<?php function ai_encrypt_secret(string $v):string{return "fixture:".base64_encode($v);}');

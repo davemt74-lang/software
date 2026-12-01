@@ -312,6 +312,7 @@ $connectionDiagnostics = '<script src="' . e(url('/chat-connection-diagnostics-v
 require_once __DIR__.'/includes/agent-connection-youtube-playback-v1.php';
 $youtubePdo = db();
 $youtubeConfig = [
+    'ownerId'=>(int)$user['id'],
     'endpoint'=>url('/api/chat-youtube-playback-v1.php'),
     'connections'=>url('/connections.php?app=youtube#connections-app-youtube'),
     'csrf'=>csrf_token(),
