@@ -46,6 +46,9 @@ function gmail_email_capture_source_open_v1(array $user,string $token): array
 /** Recheck native authority without fetching a message or renewing a stored permission. */
 function gmail_email_capture_current_v1(PDO $pdo,array $user,array $principal,int $chat,array $source,Closure $current,bool $lockGrant=true): void
 {
+    // The HTTP guard locks owner/Agent/Chat rows inside a transaction. Native
+    // Gmail sends lock the connection first, so known-source mutations must too.
+    if($pdo->inTransaction()&&$lockGrant)agent_connections_require_grant_v1($pdo,(int)$user['id'],$source['connection'],'read',$source['grant']);
     if ($current()===false) throw new DomainException('Private email access changed.',403);
     agent_connection_email_chat_authority_v1($pdo,$user,$principal,$chat);
     $c=agent_connections_require_grant_v1($pdo,(int)$user['id'],$source['connection'],'read',$source['grant'],$lockGrant);

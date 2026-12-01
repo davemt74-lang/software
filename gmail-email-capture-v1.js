@@ -7,7 +7,7 @@
   const contextWords=value=>bounded(value,30000)
     .replace(/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)\S+|\b(?:mailto|tel|sms|javascript|data):\S+|\b\S+@\S+\b/gi,' ').toLowerCase();
   const uuid = () => crypto.randomUUID().replaceAll('-','');
-  const formLabels={calendar:'Add to calendar',reminder:'Set reminder',task:'Save as task',chat:'Send finding to Chat',agent:'Ask Agent in Chat',research:'Research product in Chat',amazon:'Search Amazon'};
+  const formLabels={calendar:'Add to calendar',reminder:'Set reminder',task:'Save as task',chat:'Send finding to Chat',agent:'Ask Agent in Chat',reply:'Draft reply about this capture',research:'Research product in Chat',amazon:'Search Amazon'};
   const formText=(value,max,mark=false)=>{
     const text=String(value??'');if(text.length<=max)return text;
     const suffix=mark?'\n[Excerpt shortened to fit.]':'';
@@ -95,7 +95,7 @@
     const life=new AbortController(),key=signature(captured),doc=body.ownerDocument,sourceDialog=root.closest('dialog');
     let disposed=false,drag=null,region=null,selection='',photo='',anchor=null,generation=0,busy=false,stream=null,analysis=null,analysisRequest=null,poll=0,currentActions=[],historyCursor=null;
     let pendingNative=null,skipClickUntil=0,highlightCursor=null,highlightLoad=0,historyView=0,annotationAttempt=null,snapRun=0,snapActive=0;
-    let ownerNote='',activeForm=null,automaticWork=null,chatCapture=null;
+    let ownerNote='',activeForm=null,automaticWork=null,chatCapture=null,replyPreparation=null;
     const pendingSearchWindows=new Set();
     const ownBlank=popup=>{try{return !!popup&&!popup.closed&&popup.location.href==='about:blank';}catch{return false;}};
     const closeSearchBlank=popup=>{pendingSearchWindows.delete(popup);if(ownBlank(popup)){try{popup.close();}catch{}}};
@@ -132,7 +132,7 @@
     const say=text=>{if(current()){status.textContent=text;notice.textContent=text;}};
     const snapshot=()=>({generation,text:selection,photo});
     const matches=s=>current()&&s.generation===generation&&s.text===selection&&s.photo===photo;
-    function clearAttempt() {clearTimeout(poll);poll=0;analysis=analysisRequest=null;automaticWork=null;activeForm=null;chatCapture=null;ownerNote='';currentActions=[];output.replaceChildren();completed.replaceChildren();formHost.replaceChildren();history.hidden=true;history.replaceChildren();historyCursor=null;}
+    function clearAttempt() {clearTimeout(poll);poll=0;analysis=analysisRequest=null;automaticWork=null;activeForm=null;chatCapture=null;replyPreparation=null;ownerNote='';currentActions=[];output.replaceChildren();completed.replaceChildren();formHost.replaceChildren();history.hidden=true;history.replaceChildren();historyCursor=null;}
     function changed() {generation++;historyView++;annotationAttempt=null;clearAttempt();}
     function localRect(rect) {
       const base=content.getBoundingClientRect();return {x:rect.left-base.left,y:rect.top-base.top,width:rect.width,height:rect.height};
@@ -668,8 +668,36 @@
       })().catch(error=>{work.error=error;return null;}).finally(()=>{work.pending=false;if(current())refreshControls();});
       refreshControls();return work;
     }
+    async function prepareReplySelection(event) {
+      if(busy||!current())return;
+      if(region&&!selection.trim()&&!photo&&!readyCapture()&&annotationPolicy()?.allowed!==false){
+        const gate=replyComposerReadiness(captured);
+        if(!gate.allowed){openPreview();say(gate.reason);return;}
+        const before=snapshot(),ok=await snap(event);if(!current()||(!ok&&!matches(before)))return;
+      }
+      const initial=actionContext(),s=snapshot();
+      const preview={subject:message.subject||'(No subject)',from:message.from||'',selected_text:initial.text,note:initial.note,extracted_text:initial.extracted,summary:initial.summary};
+      await openReply(null,event,{preview,prepare:async valid=>{
+        if(!matches(s)||!valid())return null;
+        let context=actionContext();
+        if(needsPreparation('reply',context)&&annotationPolicy()?.allowed!==false){
+          const gate=replyComposerReadiness(captured);if(!gate.allowed)throw Error(gate.reason);
+          const work=readForAction(),value=await work.promise;
+          if(!matches(s)||!valid())return null;
+          if(!value)throw Error(work.error?.message||'The captured area could not be read. Review the email selection before preparing a reply.');
+          context=actionContext(value);keepHighlight(value);
+        }
+        const payload={text:context.text,note:context.note,anchor:context.captureId?context.captureAnchor:anchor,
+          ...(context.captureId?{capture_id:context.captureId}:{}),...(context.readingId&&context.readingId!==context.captureId?{reading_id:context.readingId}:{})};
+        const identity=signature(payload);if(replyPreparation?.identity!==identity)replyPreparation={identity,payload:{...payload,request_id:uuid()}};
+        const data=await request('prepare_chat',replyPreparation.payload);if(!matches(s)||!valid())return null;
+        if(data.capture?.id!==data.card?.capture_id)throw Error('The email capture could not be prepared. Reopen the selection.');
+        chatCapture=data.capture;keepHighlight(data.capture);return data.card;
+      },onPrepared:()=>{lastFocus=null;dialog.close();sourceDialog?.close();}});
+    }
     async function openAction(kind,event) {
       if(busy||!current())return;
+      if(kind==='reply'){await prepareReplySelection(event);return;}
       if(region&&!selection.trim()&&!photo&&!readyCapture()){
         if(annotationPolicy()?.allowed===false){openPreview();showForm(kind,{skipPreparation:true,reason:'Enable Annotation to read image text, or enter the details below.'});return;}
         const before=snapshot(),ok=await snap(event);
@@ -877,6 +905,169 @@
       restoreHighlight(anchor);showAnalysis(value);keepHighlight(value);say(value.kind==='annotation'?'Saved annotation reopened.':'Saved analysis reopened.');openPreview();return true;
     }};views.add(entry);refreshControls();say(window.matchMedia('(pointer: coarse)').matches?'Select text, then choose Email actions.':'Drag to mark an area. Hold Shift to select text, then choose Email actions.');void loadHighlights();return entry;
   }
+  let replyView=null;
+  const captureIdentity=/^[a-f0-9]{32}$/,captureRevision=/^[a-f0-9]{64}$/;
+  function replyCardMatches(card,captured) {
+    return captured&&card&&captureIdentity.test(card.capture_id||'')&&captureRevision.test(card.source_revision||'')
+      &&card.owner_user_id===Number(captured.owner_key)&&card.agent_id===captured.agent_id
+      &&card.conversation_id===captured.conversation_id&&card.available!==false;
+  }
+  function replyComposerReadiness(captured,draftId=null) {
+    const composer=window.VP3EmailComposerV1;
+    if(typeof composer?.canOpenDraft!=='function'||typeof composer.openDraft!=='function')
+      return {allowed:false,reason:'Refresh Chat to open the email composer, then try again.'};
+    return composer.canOpenDraft({owner_key:captured.owner_key,agent_id:captured.agent_id,conversation_id:captured.conversation_id,
+      ...(draftId?{draft_id:draftId}:{})});
+  }
+  async function replyRequest(captured,action,input,signal) {
+    const key=signature(captured);if(signature(scope())!==key)throw Error('The private Chat changed.');
+    const endpoint=new URL(window.VP3_CHAT_EMAIL_V1.captureEndpoint,location.href);
+    if(endpoint.origin!==location.origin||endpoint.username||endpoint.password)throw Error('The email capture service is unavailable.');
+    const controller=new AbortController(),stop=()=>controller.abort();
+    if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',stop,{once:true});
+    const timer=setTimeout(stop,25000);
+    try{
+      const response=await fetch(endpoint.href,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({...captured,action,...input})});
+      const data=await response.json().catch(()=>null);if(signature(scope())!==key)throw Error('The private Chat changed.');
+      if(!response.ok||data?.ok!==true){const error=Error(data?.error||'The reply could not be confirmed.');error.status=response.status;throw error;}
+      return data;
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',stop);}
+  }
+  function checkedReply(data,card,captured) {
+    if(!replyCardMatches(data?.card,captured)||data.card.capture_id!==card.capture_id||data.card.source_revision!==card.source_revision
+      ||!Number.isSafeInteger(data.chat_message_id)||data.chat_message_id<0||data.chat_message_id!==data.card.chat_message_id)
+      throw Error('The selected email capture changed. Review it again before preparing a reply.');
+    if(data.draft!==null){
+      const proof=data.draft?.gmail_capture_reply_v1;
+      if(!captureIdentity.test(data.draft?.id||'')||data.chat_message_id<1||!Array.isArray(data.card.actions)
+        ||!data.card.actions.some(action=>action?.kind==='reply'&&action.draft_id===data.draft.id&&action.available!==false)
+        ||!proof||proof.capture_id!==card.capture_id||proof.source_revision!==card.source_revision
+        ||proof.owner_user_id!==Number(captured.owner_key)||proof.agent_id!==captured.agent_id||proof.conversation_id!==captured.conversation_id
+        ||proof.chat_message_id!==data.chat_message_id)
+        throw Error('The saved reply does not match this email capture. Refresh the capture before continuing.');
+    }
+    return data;
+  }
+  function publishReplyCard(data,captured) {
+    if(signature(scope())!==signature(captured)||!replyCardMatches(data?.card,captured))return;
+    const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
+    chat?.refreshGmailCaptureCard?.(data.card,captured.conversation_id,data.chat_message_id||data.card.chat_message_id||0);
+  }
+  async function openReply(card,event,options={}) {
+    if(event&&!event.isTrusted)return false;
+    const captured=scope();if(!captured||card&&!replyCardMatches(card,captured)||!card&&typeof options.prepare!=='function')return false;
+    if(replyView?.current()){replyView.focus();return false;}
+    const key=signature(captured),controller=new AbortController(),dialog=node('dialog','','vp3-email-capture-dialog vp3-email-capture-reply');
+    dialog.setAttribute('aria-label','Draft reply about this capture');
+    const header=node('header'),close=node('button','Close reply preparation');close.type='button';header.append(node('h2','Draft reply about this capture'),close);
+    const preview=node('section','','vp3-email-capture-context'),form=node('form'),label=node('label','Reply direction (optional)'),instruction=node('textarea');
+    form.setAttribute('aria-label','Draft reply about this capture');instruction.rows=3;instruction.maxLength=600;instruction.name='instruction';
+    instruction.placeholder='For example: confirm I can attend and ask which materials to bring.';label.append(instruction);
+    const fitDirection=()=>{instruction.style.height='auto';instruction.style.height=Math.max(90,instruction.scrollHeight)+'px';};instruction.addEventListener('input',fitDirection);
+    const note=node('p','The Agent uses this capture and your saved email writing preferences. Review the reply in the email composer before sending.');
+    const status=node('p','Checking the saved capture…','vp3-email-capture-notice');status.setAttribute('role','status');
+    const actions=node('div','','vp3-email-capture-reply-actions'),prepare=node('button','Prepare reply draft'),check=node('button','Check saved reply'),review=node('button','Review updated capture'),currentEmail=node('button','Return to current email');
+    prepare.type='submit';for(const value of [check,review,currentEmail])value.type='button';check.hidden=review.hidden=currentEmail.hidden=true;
+    actions.append(prepare,check,review,currentEmail);form.append(label,note,status,actions);dialog.append(header,preview,form);document.body.append(dialog);dialog.showModal();
+    const state={card,reply:null,busy:false,frozen:null,unknown:false,checkNeeded:false,loaded:false};let disposed=false;
+    const current=()=>!disposed&&dialog.isConnected&&dialog.open&&signature(scope())===key;
+    const destroy=()=>{if(disposed)return;disposed=true;controller.abort();dialog.close();dialog.remove();views.delete(entry);if(replyView===entry)replyView=null;};
+    const entry={root:dialog,current,destroy,focus:()=>instruction.focus()};replyView=entry;views.add(entry);
+    const memoryKey=()=>state.card?'vp3:gmail-capture-reply:v1:'+captured.owner_key+':'+captured.agent_id+':'+captured.conversation_id+':'+state.card.capture_id+':'+state.card.source_revision:'';
+    const remember=()=>{try{if(state.frozen)sessionStorage.setItem(memoryKey(),JSON.stringify(state.frozen));}catch{}};
+    const forget=()=>{try{sessionStorage.removeItem(memoryKey());}catch{}};
+    function renderPreview(value){
+      preview.replaceChildren(node('h4',bounded(value?.subject||'(No subject)',500)));
+      if(value?.from)preview.append(node('p','From: '+bounded(value.from,500),'vp3-email-capture-origin'));
+      const section=(title,text,open=false)=>{if(!text)return;const part=node('details');part.open=open;part.append(node('summary',title),node('p',bounded(text,24000)));preview.append(part);};
+      section('Selected email text',value?.selected_text,true);section('Your annotation',value?.note,true);
+      if(value?.extracted_text&&quoteText(value.extracted_text)!==quoteText(value?.selected_text))section('Text read from the captured area',value.extracted_text);
+      section('Saved interpretation',value?.summary);
+      if(!value?.selected_text&&!value?.extracted_text&&!value?.note&&!value?.summary)preview.append(node('p','This selected area has no readable text. Describe what the reply should address, or return to the email to read the captured image.'));
+    }
+    function controls(){
+      const gate=replyComposerReadiness(captured,state.reply?.id);
+      prepare.disabled=state.busy||!state.loaded||!gate.allowed;
+      prepare.textContent=state.reply?'Open saved reply':state.unknown?'Retry preparation':'Prepare reply draft';
+      instruction.disabled=state.busy||!!state.reply||!!state.frozen;
+      check.disabled=state.busy||!state.card;check.hidden=!(state.unknown||state.checkNeeded);
+      review.disabled=state.busy;currentEmail.hidden=gate.allowed||typeof window.VP3EmailComposerV1?.focusCurrentDraft!=='function';
+      if(!gate.allowed&&!state.busy)status.textContent=gate.reason;
+    }
+    function restoreAttempt(){
+      try{
+        const saved=JSON.parse(sessionStorage.getItem(memoryKey())||'null');
+        if(saved&&captureIdentity.test(saved.request_id||'')&&saved.capture_id===state.card.capture_id&&saved.source_revision===state.card.source_revision
+          &&typeof saved.instruction==='string'&&saved.instruction.length<=600){state.frozen=saved;state.unknown=true;instruction.value=saved.instruction;fitDirection();}
+      }catch{}
+    }
+    async function loadReply({refresh=false}={}){
+      if(!current()||state.busy)return false;state.busy=true;controls();status.textContent=refresh?'Reviewing the current capture…':'Checking for a saved reply…';
+      try{
+        if(refresh){
+          const fresh=await replyRequest(captured,'chat_card',{capture_id:state.card.capture_id},controller.signal);if(!current())return false;
+          if(!replyCardMatches(fresh.card,captured)||fresh.card.capture_id!==state.card.capture_id)throw Error('This email capture is no longer available.');
+          const changed=fresh.card.source_revision!==state.card.source_revision;state.card=fresh.card;state.reply=null;
+          if(changed){state.frozen=null;state.unknown=false;}renderPreview(state.card);review.hidden=true;
+        }
+        const data=checkedReply(await replyRequest(captured,'reply_get',{capture_id:state.card.capture_id,source_revision:state.card.source_revision},controller.signal),state.card,captured);
+        if(!current())return false;state.card=data.card;state.reply=data.draft;state.loaded=true;state.checkNeeded=false;publishReplyCard(data,captured);
+        if(state.reply){forget();state.frozen=null;state.unknown=false;status.textContent='A reply is already saved for this capture. Open it to review or revise its wording; no new draft will be generated.';}
+        else {if(!state.frozen)restoreAttempt();status.textContent=state.unknown?'The earlier preparation is not confirmed. Check again or retry the same preparation.':'Add any direction for the reply, then prepare an editable draft.';}
+        return true;
+      }catch(error){if(current()){status.textContent=error.name==='AbortError'?'The reply could not be checked. Try again when ready.':error.message;state.checkNeeded=true;review.hidden=error.status!==409;state.loaded=false;}return false;}
+      finally{if(current()){state.busy=false;controls();}}
+    }
+    async function openNative(){
+      if(!current()||!state.reply)return false;
+      const target={owner_key:captured.owner_key,agent_id:captured.agent_id,conversation_id:captured.conversation_id,draft_id:state.reply.id,
+        gmail_capture_reply_v1:state.reply.gmail_capture_reply_v1};
+      const gate=replyComposerReadiness(captured,state.reply.id);if(!gate.allowed){status.textContent=gate.reason;controls();return false;}
+      destroy();
+      return window.VP3EmailComposerV1.openDraft(target,{surface:'canvas'});
+    }
+    close.addEventListener('click',event=>{if(event.isTrusted)destroy();});dialog.addEventListener('cancel',event=>{event.preventDefault();destroy();});
+    check.addEventListener('click',event=>{if(event.isTrusted)void loadReply();});review.addEventListener('click',event=>{if(event.isTrusted)void loadReply({refresh:true});});
+    currentEmail.addEventListener('click',event=>{if(event.isTrusted&&!state.busy){destroy();window.VP3EmailComposerV1?.focusCurrentDraft?.();}});
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();if(!current()||state.busy||!state.loaded||!form.reportValidity())return;
+      if(state.reply){state.busy=true;controls();try{await openNative();}finally{if(current()){state.busy=false;controls();}}return;}
+      const gate=replyComposerReadiness(captured);if(!gate.allowed){status.textContent=gate.reason;controls();return;}
+      state.frozen??={capture_id:state.card.capture_id,source_revision:state.card.source_revision,request_id:uuid(),instruction:instruction.value.trim()};remember();
+      state.busy=true;controls();status.textContent='Preparing your reply draft…';
+      try{
+        const data=checkedReply(await replyRequest(captured,'reply_prepare',state.frozen,controller.signal),state.card,captured);
+        if(!current())return;if(!data.draft)throw Error('The saved reply could not be confirmed.');
+        state.card=data.card;state.reply=data.draft;state.unknown=false;forget();state.frozen=null;publishReplyCard(data,captured);
+        window.dispatchEvent(new Event('vp3:chat-email-drafts-changed'));await openNative();
+      }catch(error){if(current()){
+        state.unknown=true;status.textContent=error.name==='AbortError'?'The reply outcome is not confirmed. Check the saved reply before trying again.':error.message;
+        if(error.status===422){forget();state.frozen=null;state.unknown=false;}review.hidden=error.status!==409;
+      }}finally{if(current()){state.busy=false;controls();}}
+    });
+    renderPreview(card||options.preview);controls();
+    if(!state.card){
+      state.busy=true;controls();status.textContent='Preparing the selected email capture…';
+      try{
+        const prepared=await options.prepare(current);if(!current())return false;
+        if(!replyCardMatches(prepared,captured))throw Error('The selected capture could not be verified.');
+        state.card=prepared;renderPreview(prepared);options.onPrepared?.();
+      }catch(error){if(current()){status.textContent=error.message;state.busy=false;controls();}return true;}
+      state.busy=false;
+    }
+    await loadReply();if(current()&&!state.reply&&!state.unknown)instruction.focus();return true;
+  }
+  async function openReplyDraft(action,card,event) {
+    if(event&&!event.isTrusted)return false;
+    const captured=scope();if(!replyCardMatches(card,captured)||action?.kind!=='reply'||!captureIdentity.test(action.draft_id||''))return false;
+    const data=checkedReply(await replyRequest(captured,'reply_get',{capture_id:card.capture_id,source_revision:card.source_revision}),card,captured);
+    if(signature(scope())!==signature(captured)||data.draft?.id!==action.draft_id)throw Error('This saved reply changed. Refresh the capture before opening it.');
+    publishReplyCard(data,captured);
+    const gate=replyComposerReadiness(captured,data.draft.id);if(!gate.allowed){await openReply(data.card,event);return false;}
+    return window.VP3EmailComposerV1.openDraft({owner_key:captured.owner_key,agent_id:captured.agent_id,conversation_id:captured.conversation_id,draft_id:data.draft.id,
+      gmail_capture_reply_v1:data.draft.gmail_capture_reply_v1},{surface:'canvas'});
+  }
   async function openSavedCapture(captureId,event) {
     if(event&&!event.isTrusted)return false;
     const captured=scope();if(!captured||!/^[a-f0-9]{32}$/.test(captureId))return false;
@@ -911,7 +1102,7 @@
   }
   new MutationObserver(()=>{for(const view of views)if(!view.current())view.destroy();}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','open','data-view']});
   for(const name of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','pagehide'])window.addEventListener(name,()=>{for(const view of views)view.destroy();});
-  window.VP3GmailEmailCaptureV1=Object.freeze({mount,openSavedCapture});
+  window.VP3GmailEmailCaptureV1=Object.freeze({mount,openSavedCapture,openReply,openReplyDraft});
   const requested=new URL(location.href).searchParams.get('email_capture');
   if(/^[a-f0-9]{32}$/.test(requested||'')){
     let tries=0;const timer=setInterval(()=>{

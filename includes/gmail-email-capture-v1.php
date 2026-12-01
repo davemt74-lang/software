@@ -10,10 +10,11 @@ require_once __DIR__.'/user-calendar-v1300.php';
 require_once __DIR__.'/agent-reminders-v1.php';
 require_once __DIR__.'/gmail-email-capture-history-v1.php';
 require_once __DIR__.'/gmail-email-capture-chat-v1.php';
+require_once __DIR__.'/gmail-email-capture-reply-v1.php';
 
-function gmail_email_capture_row_v1(PDO $pdo,int $owner,int $agent,int $chat,string $id): ?array
+function gmail_email_capture_row_v1(PDO $pdo,int $owner,int $agent,int $chat,string $id,bool $lock=false): ?array
 {
-    $q=$pdo->prepare('SELECT * FROM agent_gmail_captures_v1 WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=?');
+    $q=$pdo->prepare('SELECT * FROM agent_gmail_captures_v1 WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=?'.($lock&&$pdo->inTransaction()?agent_commerce_lock_pa2($pdo):''));
     $q->execute([$id,$owner,$agent,$chat]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
 }
 

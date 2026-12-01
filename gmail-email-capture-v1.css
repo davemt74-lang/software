@@ -50,3 +50,6 @@
 .vp3-email-capture-context{padding:12px 14px;margin:14px 0;border:1px solid #cbd8e8;border-radius:9px;background:#f7faff;min-width:0;overflow-wrap:anywhere}
 .vp3-email-capture-context h4{font-size:.95rem;margin:0 0 8px}.vp3-email-capture-context p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
 .vp3-email-capture-context details+details{margin-top:10px}.vp3-email-capture-context summary{cursor:pointer;font-size:.85rem;font-weight:600;color:#354b69}
+
+.vp3-email-capture-reply{max-height:85dvh}.vp3-email-capture-reply-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.vp3-email-capture-reply textarea[name="instruction"]{resize:none;overflow:hidden;max-height:none}.vp3-email-capture-reply .vp3-email-capture-context{margin-top:0}.vp3-email-capture-reply .vp3-email-capture-context h4{margin:0 0 8px}
+@media(max-width:600px){.vp3-email-capture-reply header{align-items:flex-start}.vp3-email-capture-reply header h2{font-size:1.05rem}.vp3-email-capture-reply header button{font-size:.8rem}.vp3-email-capture-reply-actions button{min-height:42px;flex:1 1 150px}}

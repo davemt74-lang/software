@@ -89,6 +89,42 @@
     const selected = selectedDraft();
     return selected && sameScope(value) && value.draft_id === selected.draft_id && value.edit_revision === selected.edit_revision;
   }
+  const imageInstructionKey = state => JSON.stringify([state.imagePrompt?.value.trim() || '',state.imageSize?.value || '1024x1024']);
+  function pendingInstructions(state) {
+    const instruction = state.instruction?.value.trim() || '';
+    const imageInstruction = state.imagePrompt?.value.trim() || '';
+    return Boolean(instruction && instruction !== state.usedInstruction
+      || imageInstruction && imageInstructionKey(state) !== state.usedImageInstruction);
+  }
+  function canOpenDraft(target = {}) {
+    const currentScope = scope();
+    if (!currentScope || target.owner_key !== undefined && String(target.owner_key) !== owner
+      || target.agent_id !== undefined && target.agent_id !== currentScope.agent_id
+      || target.conversation_id !== undefined && target.conversation_id !== currentScope.conversation_id
+      || target.draft_id !== undefined && !draftId.test(target.draft_id)
+      || cfg.fixedDraftId && target.draft_id !== cfg.fixedDraftId)
+      return {allowed:false,reason:'Open this capture in its original private Chat.'};
+    if (opening) return {allowed:false,reason:'Wait for the current email to finish opening.'};
+    if (active && current(active) && active.draft?.id === target.draft_id) return {allowed:true,reason:''};
+    if (active && current(active) && pendingInstructions(active))
+      return {allowed:false,reason:'Finish or clear the Agent or image instructions in the email you are editing before preparing another reply.'};
+    if (active && current(active) && (active.busy || active.uploading || active.imageWorking
+      || active.imageJob && !['completed','failed','cancelled','file_unavailable'].includes(active.imageJob.status) || active.imageReview
+      || dirty(active) || active.conflicted || active.writingPreferences?.isDirty() || active.writingPreferences?.isBusy()
+      || ['write_queued','writing','sending','drafting'].includes(active.draft?.status)))
+      return {allowed:false,reason:'Finish or save the email you are editing before preparing another reply.'};
+    return {allowed:true,reason:''};
+  }
+  function focusCurrentDraft() {
+    if (!active || !current(active)) return false;
+    return changeSurface(active,'canvas');
+  }
+  function publishDraftOutcome(state,id) {
+    if (!current(state) || !draftId.test(id || '')) return;
+    window.dispatchEvent(new CustomEvent('vp3:chat-email-draft-outcome',{
+      detail:{owner_key:owner,...state.scope,draft_id:id}
+    }));
+  }
   function displayTime(value) {
     const dateOnly = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
     if (dateOnly) {
@@ -126,10 +162,19 @@
     if (value?.available === false || !positive(id) || !imageTypes.includes(mime) || !Number.isSafeInteger(size) || size < 1 || size > attachmentLimit || !url) return null;
     return {asset_id:id,name:String(value.name || value.title || 'Image').slice(0,190),mime,size,url};
   }
+  function checkedCaptureBinding(value,expected = null,currentScope = scope()) {
+    if (!value || !currentScope || !draftId.test(value.capture_id || '') || !revisionId.test(value.source_revision || '')
+      || value.owner_user_id !== Number(owner) || value.agent_id !== currentScope.agent_id
+      || value.conversation_id !== currentScope.conversation_id || !positive(value.chat_message_id)
+      || expected && ['capture_id','source_revision','owner_user_id','agent_id','conversation_id','chat_message_id'].some(key => value[key] !== expected[key]))
+      throw new Error('This reply no longer matches its saved email capture. Refresh the capture before continuing.');
+    return Object.fromEntries(['capture_id','source_revision','owner_user_id','agent_id','conversation_id','chat_message_id'].map(key => [key,value[key]]));
+  }
   function checkedDraft(value, expected = '') {
     if (!draftId.test(value?.id || '') || expected && value.id !== expected
       || !['from','to','subject','body','status'].every(key => typeof value[key] === 'string')
       || value.to.length > 320 || value.subject.length > 1000 || value.body.length > 30000) throw new Error('The saved email could not be verified.');
+    if (value.gmail_capture_reply_v1 !== undefined) checkedCaptureBinding(value.gmail_capture_reply_v1);
     const attachments = (value.attachments || []).map(asset);
     if (attachments.some(value => !value) || attachments.length > 5) throw new Error('The email attachments could not be verified.');
     if (value.followthrough !== undefined) {
@@ -326,7 +371,15 @@
     }
   }
   function adopt(state,value,{message = ''} = {}) {
+    const captureUnavailable = Boolean(state.captureBinding && value?.capture_source_changed === true
+      && value.connection_changed === true && value.can_edit === false && value.can_send === false);
+    if (captureUnavailable) value = {id:value.id,edit_revision:value.edit_revision,status:'unavailable',is_reply:true,
+      from:'',to:'',subject:'',body:'',attachments:[],connection_changed:true,capture_source_changed:true,
+      can_edit:false,can_send:false,can_open_source:false,source:{kind:'reply',reason:null,priority:null,deadline:null}};
     const draft = checkedDraft(value,state.draft?.id || '');
+    if (!captureUnavailable && (state.captureBinding || draft.gmail_capture_reply_v1))
+      state.captureBinding = checkedCaptureBinding(draft.gmail_capture_reply_v1,state.captureBinding,state.scope);
+    if (captureUnavailable) retained.delete(scopeKey(state.scope)+':'+draft.id);
     state.snapshotSeq = (state.snapshotSeq || 0)+1;
     state.conflicted = false;state.conflict.hidden = true;
     state.draft = draft;
@@ -348,9 +401,12 @@
       sent:'Gmail confirmed your email was sent.',failed:'Gmail rejected this email. Your saved draft remains available.',
       discarded:'Draft discarded.',expired:'This proposal expired. You can review its original email or discard it.'
     };
-    state.notice.textContent = draft.connection_changed ? 'Gmail access changed. Check Connections before editing or sending.'
+    state.notice.textContent = draft.capture_source_changed ? 'This capture or its email access changed. Return to the capture before reviewing this reply.'
+      : draft.connection_changed ? 'Gmail access changed. Check Connections before editing or sending.'
       : draft.followthrough_unavailable ? 'This follow-up changed or paused. Check its response deadline and Gmail thread before sending.'
-      : message || messages[draft.status] || '';
+      : draft.manual_only===true&&draft.status==='prepared'&&!draft.body.trim()
+        ? shortText(draft.manual_reason)||'This reply is ready for you to write manually. Review it before sending.'
+        : message || messages[draft.status] || '';
     state.latestMessage.replaceChildren();state.latestMessage.hidden = !draft.latest_reply?.excerpt;
     if (draft.latest_reply?.excerpt) state.latestMessage.append(node('summary','Latest Gmail message'),
       node('strong',draft.latest_reply.subject || ''),node('p',draft.latest_reply.excerpt));
@@ -380,7 +436,7 @@
     const parent = signal || state.controller.signal;
     const controller = new AbortController();
     const abort = () => controller.abort();
-    let timedOut = false;
+    let timedOut = false, outcomePublished = false;
     if (parent.aborted) controller.abort();else parent.addEventListener('abort',abort,{once:true});
     const timer = setTimeout(() => { timedOut = true;controller.abort(); },['advance_write','tick'].includes(action) ? 125000 : 25000);
     try {
@@ -398,8 +454,15 @@
         privateAccessChanged(response);
         error.status = response.status;throw error;
       }
+      if (!media && draftId.test(data.draft?.id || '')) {
+        const key = [data.draft.id,data.draft.status,data.draft.edit_revision].join(':');
+        if (state.outcomeKey !== key) {state.outcomeKey = key;publishDraftOutcome(state,data.draft.id);}
+        outcomePublished = true;
+      }
       return data;
     } catch (error) {
+      if (!media && !outcomePublished && ['compose_save','compose_generate','retry_write','advance_write','confirm','discard','review_latest'].includes(action))
+        publishDraftOutcome(state,input.draft_id || state.draft?.id);
       if (timedOut && !parent.aborted) throw new Error('This request took too long. Your text is kept; check its status before trying again.');
       throw error;
     } finally { clearTimeout(timer);parent.removeEventListener('abort',abort); }
@@ -522,12 +585,15 @@
   }
   async function write(state,retry = false) {
     if (!current(state) || state.busy || state.imageWorking || !state.draft?.review_token || !retry && !state.instruction.value.trim()) return false;
+    const instruction = state.instruction.value.trim();
     invalidateVoiceReview(state);state.busy = true;controls(state);
     try {
       if (!retry) await saveSnapshot(state);
       const result = await api(state,retry ? 'retry_write' : 'compose_generate',{draft_id:state.draft.id,
-        review_token:state.draft.review_token,...(!retry ? {instruction:state.instruction.value.trim()} : {})});
-      adopt(state,result.draft);watchWrite(state);return true;
+        review_token:state.draft.review_token,...(!retry ? {instruction} : {})});
+      adopt(state,result.draft);
+      if (!retry) state.usedInstruction = instruction;
+      watchWrite(state);return true;
     } catch (error) { failure(state,error);return false; }
     finally { state.busy = false;controls(state); }
   }
@@ -589,6 +655,7 @@
       const values = savedOnly ? valuesFromDraft(state.draft) : state.values;
       retained.set(memoryKey(state),{draft:state.draft,values:structuredClone(values),saved:state.saved,
         instruction:state.instruction.value,imagePrompt:state.imagePrompt.value,imageSize:state.imageSize.value,
+        usedInstruction:state.usedInstruction,usedImageInstruction:state.usedImageInstruction,imageReviewInstruction:state.imageReviewInstruction,
         imageJob:state.imageJob,imageReview:state.imageReview});
     }
   }
@@ -754,16 +821,21 @@
   }
   async function generateImage(state) {
     if (!current(state) || state.imageCreate.disabled) return;
+    const instructionKey = imageInstructionKey(state);
     invalidateVoiceReview(state);state.imageWorking = true;controls(state);
     try {
       setNotice(state,'Preparing your image…');
-      if (!state.imageReview) state.imageReview = await api(state,'preview',{prompt:state.imagePrompt.value.trim(),title:'Email image',
-        size:state.imageSize.value,quality:'medium',background:'opaque'},{media:true});
+      if (!state.imageReview) {
+        state.imageReview = await api(state,'preview',{prompt:state.imagePrompt.value.trim(),title:'Email image',
+          size:state.imageSize.value,quality:'medium',background:'opaque'},{media:true});
+        state.imageReviewInstruction = instructionKey;
+      }
       const preview = state.imageReview;
       if (!draftId.test(preview.request_key || '') || typeof preview.review_token !== 'string' || !preview.plan)
         throw new Error('The image request could not be reviewed.');
       const result = await api(state,'submit',{...preview.plan,request_key:preview.request_key,review_token:preview.review_token,confirmed:true},{media:true});
       checkedGeneration(result.generation);
+      state.usedImageInstruction = state.imageReviewInstruction;
       state.imageReview = null;state.imageJob = result.generation;
       processImage(state,result.generation);pollImage(state);
     } catch (error) {
@@ -977,8 +1049,16 @@
     const currentScope = scope();
     if (!currentScope || input.agent_id !== undefined && Number(input.agent_id) !== currentScope.agent_id
       || input.conversation_id !== undefined && Number(input.conversation_id) !== currentScope.conversation_id) return false;
-    if (active?.draft?.id === input.draft_id && current(active)) return changeSurface(active,options.surface || 'canvas');
+    let captureBinding = null;
+    try {if (input.gmail_capture_reply_v1 !== undefined) captureBinding = checkedCaptureBinding(input.gmail_capture_reply_v1,null,currentScope);}
+    catch {return false;}
+    if (active?.draft?.id === input.draft_id && current(active)) {
+      try {if (captureBinding) checkedCaptureBinding(active.draft.gmail_capture_reply_v1,captureBinding,currentScope);}
+      catch {return false;}
+      return changeSurface(active,options.surface || 'canvas');
+    }
     const state = await start({...input,...options,surface:options.surface || 'canvas'});if (!state) return false;
+    state.captureBinding = captureBinding;
     state.busy = true;controls(state);
     try {
       const result = await api(state,'review',{draft_id:input.draft_id});
@@ -991,6 +1071,7 @@
         state.to.value = saved.values.to;state.subject.value = saved.values.subject;state.body.value = saved.values.body;
         state.followSettings?.update(saved.values.followthrough);
         state.instruction.value = saved.instruction;state.imagePrompt.value = saved.imagePrompt;state.imageSize.value = saved.imageSize;
+        state.usedInstruction = saved.usedInstruction;state.usedImageInstruction = saved.usedImageInstruction;state.imageReviewInstruction = saved.imageReviewInstruction;
         state.imageJob = saved.imageJob;state.imageReview = saved.imageReview;
         state.notice.textContent = 'Your unsaved edits are restored. Save draft to keep them.';
         if (!matches) showConflict(state,draft);
@@ -1256,6 +1337,6 @@
   });
   window.addEventListener('resize',() => { if (active) resizeBody(active.body); });
   window.VP3EmailComposerV1 = Object.freeze({openCompose,openDraft,openDrafts,queueSummary,selectedDraft,matchInstruction,handleChatInstruction,
-    requestClose,isDirty:() => Boolean(active && current(active) && (dirty(active) || active.writingPreferences?.isDirty())),
+    requestClose,canOpenDraft,focusCurrentDraft,isDirty:() => Boolean(active && current(active) && (dirty(active) || active.writingPreferences?.isDirty())),
     ...(cfg.fixedDraftId && cfg.callReviewEnabled === true ? {voiceReview:Object.freeze({snapshot:voiceReviewSnapshot,matches:voiceReviewMatches,send:voiceReviewSend})} : {})});
 })();
