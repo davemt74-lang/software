@@ -4,6 +4,8 @@ const env={...process.env,VP3_PR_HTTP_SOURCE:source,VP3_PR_FIXTURE_ROOT:path.joi
 try{
  await fs.mkdir(path.join(root,'api'));await fs.mkdir(path.join(root,'includes'));await fs.mkdir(path.join(root,'admin'));
  for(const name of ['connection-github.php','connection-github-callback.php'])await fs.copyFile(path.join(source,name),path.join(root,name));
+ for(const name of ['github-connect-v2.js','github-connect-v2.css'])await fs.copyFile(path.join(source,name),path.join(root,name));
+ for(const name of ['agent-connection-settings-view-v1.php','agent-connection-github-popup-view-v2.php'])await fs.copyFile(path.join(source,'includes',name),path.join(root,'includes',name));
  await fs.copyFile(path.join(source,'tests/fixtures/agent-github-http-v1.php'),path.join(root,'includes/bootstrap.php'));
  for(const name of ['agent-github-v1.php','agent-development-github-v1.php'])await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
  for(const name of ['agent-github-specialist-v1.php','agent-development-github-v1.php','agent-connection-github-v1.php'])await fs.writeFile(path.join(root,'includes',name),'<?php require_once getenv("VP3_PR_HTTP_SOURCE")."/includes/'+name+'";');
