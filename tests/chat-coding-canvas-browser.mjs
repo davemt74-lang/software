@@ -183,7 +183,7 @@ const launch = page.getByRole('button',{name:'Code / App Canvas',exact:true});
 const codingWorker = page.locator('[data-chat-specialist][data-chat-specialist-type="coding"]');
 const mobileWorker = page.locator('.vp3-coding-canvas-worker');
 const workerPanel = page.getByRole('dialog',{name:'Coding Agent',exact:true});
-const codePrompt = panel.getByRole('textbox');
+const codePrompt = page.locator('#chatInput');
 const records = action => requests.filter(request => request.action === action);
 const codeEvent = await fs.readFile(new URL('../chat-coding-canvas-v1.js',import.meta.url),'utf8');
 
@@ -399,6 +399,7 @@ try {
 
   await page.setViewportSize({width:390,height:780});
   await codePrompt.fill('Rename the checklist');
+  await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(el=>el.open=true);
   await panel.getByRole('button',{name:'Repair',exact:true}).click();
   await nextDraft();
   await preview.getByRole('heading',{name:'Workshop checklist'}).waitFor();
@@ -413,6 +414,7 @@ try {
   assert.ok(await page.evaluate(() => window.usageEvents >= 1));
 
   await codePrompt.fill('Fail after startup');
+  await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(el=>el.open=true);
   await panel.getByRole('button',{name:'Repair',exact:true}).click();
   await nextDraft();
   await panel.getByRole('button',{name:'Test preview'}).click();
@@ -429,12 +431,14 @@ try {
   assert.equal(await panel.getByRole('button',{name:'Use this version'}).isEnabled(),false,'A runtime error invalidates the healthy preview');
 
   await codePrompt.fill('Hang during startup');
+  await panel.locator('.vp3-coding-canvas-editor-controls').evaluate(el=>el.open=true);
   await panel.getByRole('button',{name:'Repair',exact:true}).click();
   await nextDraft();
   await status.getByText('Preview failed.',{exact:false}).waitFor({timeout:10000});
   assert.equal(await panel.locator('iframe').count(),0,'Hung generated worker is removed');
   assert.equal(await panel.getByRole('button',{name:'Use this version'}).isEnabled(),false);
 
+  await panel.getByText('App settings & publishing',{exact:true}).click();
   await panel.getByRole('button',{name:'Delete canvas…'}).click();
   await panel.getByRole('button',{name:'Delete canvas',exact:true}).click();
   await status.getByText('Canvas deleted.',{exact:true}).waitFor();

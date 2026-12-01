@@ -250,6 +250,8 @@
     } catch (_) { return {}; }
   }
   function keepDraft(text = composerDraftValue(), id = conversationId, replyTarget = initiativeReplyTarget) {
+    const canvasComposer=window.VP3CanvasComposerV1;
+    if(canvasComposer?.capturesDraft?.()&&Number(id)===Number(conversationId)&&text===input.value)text=canvasComposer.chatDraftValue(id);
     if (gmailReviewActionLabel(text)) return;
     const value = recoveryDrafts();
     const target=replyTarget && replyTarget.conversation_id===Number(id) && initiativeIdentityMatchesV1() ? replyTarget : null;
@@ -262,6 +264,7 @@
       Object.entries(value).sort((a,b) => b[1].at-a[1].at).slice(0,8)))); } catch (_) {}
   }
   function composerDraftValue() {
+    if(window.VP3CanvasComposerV1?.capturesDraft?.())return window.VP3CanvasComposerV1.chatDraftValue(conversationId);
     return window.STONEFELLOW_CHAT_CONTINUITY?.composerDraftValue?.() ?? input.value;
   }
   function restoreDraft() {
@@ -403,6 +406,7 @@
   // The displayed conversation owns edits until a history load commits its new
   // selection. Persist them even while loading; Send remains gated separately.
   input.addEventListener('input', event => { composerDraftRevision++;
+    if(window.VP3CanvasComposerV1?.capturesDraft?.()){autoSize();return;}
     if (!busy && initialRestorePending && event.isTrusted) keepDraft(input.value,0,null);
     if (!busy && !initialRestorePending) {
     const draft=event.isTrusted ? input.value : composerDraftValue();
@@ -3509,17 +3513,18 @@
   async function ensureConversationPa3() {
     if(conversationId>0)return conversationId;
     if(initializingConversationPa3)return initializingConversationPa3;
-    if(!contextReady || initialRestorePending || restoringConversation || busy || thread.dataset.view!=='chat')return 0;
+    const canInitialize=()=>thread.dataset.view==='chat'||window.VP3CanvasComposerV1?.canInitializeConversation?.()===true;
+    if(!contextReady || initialRestorePending || restoringConversation || busy || !canInitialize())return 0;
     const revision=chatRevision;
     const controller=new AbortController();let timer=0;
     initializingConversationPa3=(async()=>{
       const deadline=new Promise((_,reject)=>{timer=window.setTimeout(()=>{controller.abort();reject(new Error('Chat initialization timed out. Your draft is kept.'));},10000);});
       const data=await Promise.race([api({action:'new'},controller.signal),deadline]);
       const id=Number(data.conversation_id);
-      if(revision!==chatRevision || conversationId!==0 || busy || thread.dataset.view!=='chat')return 0;
+      if(revision!==chatRevision || conversationId!==0 || busy || !canInitialize())return 0;
       if(!Number.isSafeInteger(id)||id<1)throw new Error('Chat could not be initialized.');
       const draft=composerDraftValue();
-      conversationId=id;keepDraft(draft,id);keepDraft('',0);rememberConversation();
+      conversationId=id;window.VP3CanvasComposerV1?.conversationCreated?.(0,id);keepDraft(draft,id);keepDraft('',0);rememberConversation();
       window.dispatchEvent(new Event('vp3:chat-context-ready'));
       void refreshHistory().catch(()=>{});
       return id;
