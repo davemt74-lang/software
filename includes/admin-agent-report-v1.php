@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/admin-agent-v1.php';
-require_once __DIR__.'/agent-tool-receipts-v1.php';
+require_once __DIR__.'/admin-agent-identity-v1.php';
 
 const VP3_ADMIN_REPORT_V1='vp3_admin_report_v1';
 const VP3_ADMIN_REPORT_STORED_V1='A private Admin dashboard report is available in this conversation.';
@@ -11,6 +10,8 @@ class Vp3AdminReportExceptionV1 extends RuntimeException {}
 function vp3_admin_report_dependencies_v1():void
 {
     // Ordinary member Chat only identifies the tool; platform readers load on an explicit Admin read.
+    require_once __DIR__.'/admin-agent-v1.php';
+    require_once __DIR__.'/agent-tool-receipts-v1.php';
     require_once __DIR__.'/admin-dashboard-v1.php';
     require_once __DIR__.'/admin-dashboard-ui-v1.php';
     require_once __DIR__.'/chat-execution-v019.php';

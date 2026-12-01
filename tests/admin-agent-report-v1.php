@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 define('VP3_DASHBOARD_REAL_PARTICIPANT_FIXTURE',true);
+require_once dirname(__DIR__).'/includes/admin-agent-report-v1.php';
+$adminReportBoundaryLazy=!function_exists('vp3_agent_chat_agent_id_v380')&&!function_exists('chat_execution_v019_tool')&&!function_exists('vp3_tool_receipt_v1');
 require_once __DIR__.'/fixtures/admin-agent-report-v1.php';
 require_once dirname(__DIR__).'/includes/cognitive-runtime-v500.php';
 require_once dirname(__DIR__).'/includes/agent-chat-runtime-v2160.php';
@@ -13,6 +15,7 @@ function report_source_digest(PDO $pdo):string{
     $data=[];foreach($tables as $table)if(!in_array($table,['chat_messages','chat_conversations','sqlite_sequence'],true))$data[$table]=$pdo->query('SELECT * FROM '.$table.' ORDER BY 1')->fetchAll(PDO::FETCH_ASSOC);
     return hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
 }
+report_check($adminReportBoundaryLazy,'Discovery-only imports leave canonical Chat helpers unloaded');
 $dsn=getenv('VP3_TEST_MYSQL_DSN')?:'sqlite::memory:';$control=null;$database=null;
 if(str_starts_with($dsn,'mysql:')){$control=dashboard_fixture_connect($dsn);$database='vp3_admin_report_'.bin2hex(random_bytes(5));$control->exec('CREATE DATABASE '.$database.' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');$dsn=preg_replace('/;dbname=[^;]*/','',$dsn).';dbname='.$database;}
 try{

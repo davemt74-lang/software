@@ -1,9 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/admin-agent-identity-v1.php';
 require_once __DIR__.'/user-agent-system-v236.php';
 require_once __DIR__.'/agent-chat-boundary-v380.php';
-
-const VP3_ADMIN_AGENT_KEY_V1='vp3:platform:admin:v1';
 
 function vp3_admin_agent_authorize_v1(PDO $pdo,array $user):array
 {
