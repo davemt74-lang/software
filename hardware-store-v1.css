@@ -1,0 +1,123 @@
+/* The store shares the owner's Agent, conversation and composer. */
+.chat-main.vp3-hardware-store-open{grid-template-columns:minmax(0,1fr);grid-template-rows:58px minmax(0,1fr) auto}
+.chat-main.vp3-hardware-store-open>.chat-topbar{grid-column:1;grid-row:1}
+.chat-main.vp3-hardware-store-open>#chatThread,.chat-main.vp3-hardware-store-open>.vp3-cloud-chat-placeholder{display:none}
+.chat-main.vp3-hardware-store-open>#chatComposerShell{grid-column:1;grid-row:3;min-width:0}
+.vp3-hardware-store-canvas{grid-column:1;grid-row:2;min-width:0;min-height:0;overflow-y:auto;padding:0 22px calc(32px + var(--vp3-store-popup-footer-space,120px));background:var(--bg,#f7faf9);color:var(--text,#182936)}
+body.vp3-hardware-store-view .vp3-orb-panel{inset:auto auto var(--vp3-store-popup-bottom,100px) var(--vp3-store-popup-center,50%);margin:0;transform:translateX(-50%);width:min(760px,var(--vp3-store-popup-width,calc(100% - 24px)));height:min(620px,var(--vp3-store-popup-height,calc(100dvh - 180px)))}
+.vp3-hardware-store-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 0 12px;border-bottom:1px solid var(--line,#d6e1df)}
+.vp3-hardware-store-head h1{font-size:1rem;margin:0;font-weight:650}
+.vp3-hardware-store-head button{font:inherit;padding:8px 12px;border:1px solid #ccd8d5;border-radius:8px;background:#fff;color:#203c35;cursor:pointer}
+#vp3-hardware-store{--vps-text:var(--text,#182936);--vps-muted:#53675f;--vps-line:#d7e2dd;--vps-accent:#176b57;max-width:1220px;margin:0 auto;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+#vp3-hardware-store *{box-sizing:border-box}
+#vp3-hardware-store [hidden]{display:none!important}
+#vp3-hardware-store h2,#vp3-hardware-store h3,#vp3-hardware-store h4{margin:0;line-height:1.25}
+#vp3-hardware-store h2{font-size:1.45rem;letter-spacing:-.025em}
+#vp3-hardware-store h3{font-size:1.08rem}
+#vp3-hardware-store h4{font-size:.95rem}
+#vp3-hardware-store p{margin:8px 0}
+#vp3-hardware-store a{color:#135e4f}
+#vp3-hardware-store input,#vp3-hardware-store select,#vp3-hardware-store textarea{font:inherit;min-width:0;width:100%;padding:9px 10px;line-height:1.4;color:#1e342d;background:#fff;border:1px solid #bccfc6;border-radius:8px}
+#vp3-hardware-store textarea{resize:vertical}
+#vp3-hardware-store input[type=checkbox]{width:18px;height:18px;accent-color:var(--vps-accent)}
+#vp3-hardware-store button:focus-visible,#vp3-hardware-store input:focus-visible,#vp3-hardware-store select:focus-visible,#vp3-hardware-store textarea:focus-visible,#vp3-hardware-store a:focus-visible,.vp3-hardware-store-head button:focus-visible{outline:3px solid #329c80;outline-offset:3px}
+#vp3-hardware-store .vps-intro{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:26px 0 22px}
+#vp3-hardware-store .vps-intro p{color:var(--vps-muted);max-width:620px;margin-bottom:0}
+#vp3-hardware-store .vps-eyebrow{display:block;font-size:11px;font-weight:700;letter-spacing:.13em;color:var(--vps-accent);margin-bottom:8px}
+#vp3-hardware-store .vps-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;max-width:100%;min-height:40px;padding:9px 13px;font:inherit;font-size:13px;font-weight:600;border:1px solid #bdcec6;border-radius:8px;background:#fff;color:#1c5445;text-align:center;white-space:normal;cursor:pointer;text-decoration:none}
+#vp3-hardware-store .vps-button.primary{background:var(--vps-accent);border-color:var(--vps-accent);color:#fff}
+#vp3-hardware-store .vps-button.danger{color:#a13333;border-color:#d4aaaa}
+#vp3-hardware-store .vps-button:disabled{opacity:.5;cursor:default}
+#vp3-hardware-store .vps-tabs{display:flex;flex-wrap:wrap;gap:5px;border-bottom:1px solid var(--vps-line);padding:0 0 10px}
+#vp3-hardware-store .vps-tab{font:inherit;font-size:13px;padding:9px 12px;min-height:40px;border:0;border-radius:8px;background:transparent;color:var(--vps-muted);cursor:pointer}
+#vp3-hardware-store .vps-tab[aria-pressed=true]{background:#e1efe8;color:#16543f;font-weight:650}
+#vp3-hardware-store #vps-cart-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;margin-left:4px;border-radius:50%;font-size:11px;background:#d1e4d9}
+#vp3-hardware-store .vps-status{min-height:34px;padding:9px 0;font-size:13px;color:var(--vps-muted)}
+#vp3-hardware-store .vps-status[data-error=true]{position:sticky;top:0;z-index:4;padding:10px 12px;border-radius:8px;background:#fff0ee;color:#a02b2b;box-shadow:0 2px 8px #1829360a}
+#vp3-hardware-store .vps-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:12px 0 18px}
+#vp3-hardware-store .vps-toolbar .vps-label{flex:1 1 180px;max-width:300px}
+#vp3-hardware-store .vps-product-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:16px}
+#vp3-hardware-store .vps-card{min-width:0;padding:18px;border:1px solid var(--vps-line);border-radius:13px;background:#fff;color:#1e342d}
+#vp3-hardware-store .vps-product-card{display:flex;flex-direction:column;gap:10px}
+#vp3-hardware-store .vps-product-card h3{margin-bottom:2px}
+#vp3-hardware-store .vps-product-card>p{margin:0}
+#vp3-hardware-store .vps-product-card .vps-description{color:var(--vps-muted);margin:0}
+#vp3-hardware-store .vps-product-card .vps-actions{margin-top:auto;padding-top:6px}
+#vp3-hardware-store .vps-product-card[data-product-detail]{max-width:920px;margin:0 auto;gap:12px}
+#vp3-hardware-store .vps-product-card[data-product-detail]>.vps-product-image{max-height:340px;aspect-ratio:auto}
+#vp3-hardware-store .vps-product-mark{display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:9px;padding:15px;background:#eef5f1;border:1px solid #e0eae4}
+#vp3-hardware-store .vps-product-mark>span:first-child{font-size:12px;font-weight:700;letter-spacing:.07em;color:#2c6652}
+#vp3-hardware-store .vps-product-image{display:block;width:100%;max-width:100%;aspect-ratio:4/3;object-fit:contain;padding:10px;border-radius:9px;background:#f2f6f3}
+#vp3-hardware-store .vps-badge{display:inline-block;font-size:11px;line-height:1.35;border-radius:20px;padding:4px 8px;color:#416457;background:#eaf2ed;vertical-align:middle}
+#vp3-hardware-store .vps-badge.warning{color:#89591a;background:#fff2d9}
+#vp3-hardware-store .vps-badge.muted{color:#586d65;background:#eef1ef}
+#vp3-hardware-store .vps-price{font-size:1.3rem;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#vp3-hardware-store .vps-muted{color:var(--vps-muted);font-size:13px}
+#vp3-hardware-store .vps-small{font-size:12px}
+#vp3-hardware-store .vps-sku{font-size:11px;letter-spacing:.03em;color:var(--vps-muted)}
+#vp3-hardware-store .vps-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#vp3-hardware-store .vps-actions .vps-quantity{width:72px}
+#vp3-hardware-store .vps-label{display:flex;flex-direction:column;gap:6px;font-size:13px;min-width:0}
+#vp3-hardware-store .vps-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;margin:10px 0}
+#vp3-hardware-store .vps-check input{flex-shrink:0;margin-top:2px}
+#vp3-hardware-store .vps-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
+#vp3-hardware-store .vps-form-grid .wide{grid-column:1/-1}
+#vp3-hardware-store .vps-stack{display:grid;gap:14px}
+#vp3-hardware-store .vps-split{display:grid;grid-template-columns:minmax(230px,.8fr) minmax(0,1.2fr);gap:18px;align-items:start;margin-top:16px}
+#vp3-hardware-store .vps-line{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;padding:14px 0;border-bottom:1px solid var(--vps-line)}
+#vp3-hardware-store .vps-line:first-child{padding-top:0}
+#vp3-hardware-store .vps-line:last-child{border-bottom:0;padding-bottom:0}
+#vp3-hardware-store .vps-line>div{min-width:0}
+#vp3-hardware-store .vps-totals{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;margin:16px 0;font-variant-numeric:tabular-nums}
+#vp3-hardware-store .vps-totals dt{color:var(--vps-muted)}
+#vp3-hardware-store .vps-totals dd{margin:0;text-align:right;font-weight:600}
+#vp3-hardware-store .vps-note{padding:12px 14px;border-radius:9px;background:#edf5f0;color:#305743;font-size:13px;margin:12px 0}
+#vp3-hardware-store .vps-note.warning{background:#fff6e5;color:#80551b}
+#vp3-hardware-store .vps-note p:first-child{margin-top:0}
+#vp3-hardware-store .vps-note p:last-child{margin-bottom:0}
+#vp3-hardware-store .vps-empty{padding:30px 20px;text-align:center;border:1px dashed #c4d5cc;border-radius:12px;background:#fff}
+#vp3-hardware-store .vps-empty p{color:var(--vps-muted);max-width:530px;margin:10px auto 18px}
+#vp3-hardware-store .vps-details{margin-top:12px;padding-top:12px;border-top:1px solid var(--vps-line)}
+#vp3-hardware-store .vps-details summary{font-weight:600;cursor:pointer;font-size:13px}
+#vp3-hardware-store summary:focus-visible{outline:3px solid #329c80;outline-offset:3px;border-radius:3px}
+#vp3-hardware-store .vps-details dl{display:grid;grid-template-columns:minmax(90px,.4fr) minmax(0,1fr);gap:6px 12px;font-size:13px}
+#vp3-hardware-store .vps-details dt{color:var(--vps-muted)}
+#vp3-hardware-store .vps-details dd{margin:0;white-space:pre-wrap}
+#vp3-hardware-store .vps-product-notes{white-space:pre-wrap;font-size:13px;color:#405c4f}
+#vp3-hardware-store .vps-source-list{margin:9px 0 0;padding-left:20px;font-size:13px}
+#vp3-hardware-store .vps-source-list li{margin:6px 0}
+#vp3-hardware-store .vps-component-list{list-style:none;margin:10px 0 0;padding:0}
+#vp3-hardware-store .vps-component{padding:14px 0;border-bottom:1px solid var(--vps-line);min-width:0}
+#vp3-hardware-store .vps-component:last-child{border-bottom:0;padding-bottom:0}
+#vp3-hardware-store .vps-component p{margin:5px 0}
+#vp3-hardware-store .vps-component-heading{font-size:13px;line-height:1.4}
+#vp3-hardware-store .vps-component>.vps-button{margin-top:10px;min-height:36px;padding:7px 11px;font-size:12px}
+#vp3-hardware-store .vps-component .vps-details{border-top:0;padding-top:0;margin-top:9px}
+#vp3-hardware-store .vps-product-form{max-width:980px;margin:0 auto;padding:22px}
+#vp3-hardware-store .vps-editor-section{min-width:0;margin:0 0 22px;padding:16px 0 0;border:0;border-top:1px solid var(--vps-line)}
+#vp3-hardware-store .vps-editor-section>legend{padding:0 10px 0 0;font-size:15px;font-weight:650;max-width:100%}
+#vp3-hardware-store .vps-editor-section>.vps-muted{margin-top:0;max-width:780px}
+#vp3-hardware-store .vps-editor-section .vps-editor-section{margin-top:20px}
+#vp3-hardware-store .vps-repeat-list{display:grid;gap:14px;margin:16px 0}
+#vp3-hardware-store .vps-repeat-row{min-width:0;margin:0;padding:14px;border:1px solid var(--vps-line);border-radius:10px;background:#f8fbf9}
+#vp3-hardware-store .vps-repeat-row>legend{padding:0 6px;color:#416457;font-size:12px;font-weight:650;max-width:100%}
+#vp3-hardware-store .vps-repeat-row .vps-form-grid{margin:0 0 12px}
+#vp3-hardware-store .vps-repeat-row .vps-remove{padding:6px 9px;min-height:34px;font-size:12px;color:#754545;border-color:#ddcccc;background:#fff}
+#vp3-hardware-store .vps-repeat-row>p{font-size:12px}
+#vp3-hardware-store .vps-selection-summary{white-space:pre-wrap}
+#vp3-hardware-store .vps-supplier-reference{display:inline-block;margin-right:14px;font-size:13px}
+#vp3-hardware-store #vps-supplier-offers{border-top-color:#c9d4df}
+#vp3-hardware-store #vps-supplier-offers>.vps-muted{color:#4d6075}
+#vp3-hardware-store #vps-supplier-offers .vps-repeat-row{background:#f7f9fb;border-color:#d6dfe8}
+#vp3-hardware-store .vps-terms{white-space:pre-wrap}
+#vp3-hardware-store .vps-requirements{padding-left:20px;margin:10px 0;color:#80551b;font-size:13px}
+#vp3-hardware-store .vps-order-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+#vp3-hardware-store .vps-order-head p{margin:5px 0}
+#vp3-hardware-store .vps-order-list{display:grid;gap:12px}
+#vp3-hardware-store .vps-order-list .vps-card{cursor:default}
+#vp3-hardware-store .vps-break{flex-basis:100%;height:0}
+@media(min-width:1200px){#vp3-hardware-store .vps-product-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:841px){#vp3-hardware-store .vps-cart-summary{position:sticky;top:16px}}
+@media(max-width:840px){#vp3-hardware-store .vps-split{grid-template-columns:1fr}}
+@media(max-width:600px){.vp3-hardware-store-canvas{padding:0 12px calc(24px + var(--vp3-store-popup-footer-space,120px))}#vp3-hardware-store .vps-intro{align-items:flex-start;flex-direction:column;gap:14px;padding:20px 0}#vp3-hardware-store h2{font-size:1.35rem}#vp3-hardware-store .vps-form-grid{grid-template-columns:1fr}#vp3-hardware-store .vps-form-grid .wide{grid-column:auto}#vp3-hardware-store .vps-card{padding:15px}#vp3-hardware-store input,#vp3-hardware-store select,#vp3-hardware-store textarea{font-size:16px}#vp3-hardware-store .vps-button,#vp3-hardware-store .vps-tab{min-height:44px}#vp3-hardware-store .vps-tabs{gap:3px}#vp3-hardware-store .vps-tab{padding:9px}#vp3-hardware-store .vps-line{flex-wrap:wrap}#vp3-hardware-store .vps-line .vps-actions{width:100%}}
+@media(max-width:600px){#vp3-hardware-store .vps-repeat-row{padding:12px}#vp3-hardware-store .vps-component>.vps-button,#vp3-hardware-store .vps-repeat-row .vps-remove{min-height:44px}#vp3-hardware-store .vps-specs{grid-template-columns:minmax(0,.75fr) minmax(0,1fr);gap:8px 10px}#vp3-hardware-store .vps-product-form{padding:14px}}

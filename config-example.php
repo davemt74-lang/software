@@ -73,6 +73,16 @@ return [
         'relay_base_url' => 'https://relay.example.com',
     ],
 
+    // VP3-owned physical hardware orders use the platform Stripe API key from
+    // billing.stripe.secret_key (or STRIPE_SECRET_KEY), with a separate webhook.
+    // Register /hardware-store-webhook.php for checkout.session.completed,
+    // checkout.session.expired, checkout.session.async_payment_*, charge.refunded,
+    // charge.dispute.created and charge.dispute.closed snapshot events.
+    // Prices, stock, shipping and tax mode are configured in VP3 Store.
+    'hardware_store' => [
+        'stripe_webhook_secret' => '', // VP3_HARDWARE_STRIPE_WEBHOOK_SECRET
+    ],
+
     // Simulation-only Operator worker registration. Explicit CLI install and per-owner grant required.
     // Keep the dedicated 32-byte random key in private config.php; never commit it.
     'operator_worker_registration' => [

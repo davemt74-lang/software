@@ -43,6 +43,13 @@ function vp3_operator_dispatch_tick_v1(PDO $pdo,callable $carrier,?int $clock=nu
                 ++$counts[in_array($state,['submitted','uncertain'],true)?$state:'skipped'];
             }catch(VP3PhoneWorkspaceException){
                 ++$counts['skipped'];
+                try{
+                    section12_owner_transaction($pdo,$after[1],static function()use($pdo,$after,$clock){
+                        $pdo->prepare("UPDATE phone_operator_occurrences_v1 SET reason='access_changed',observed_epoch=?
+                            WHERE owner_user_id=? AND event_id=? AND start_epoch=? AND state='prepared'")
+                            ->execute([$clock??time(),$after[1],$after[2],$after[0]]);
+                    });
+                }catch(Throwable){++$counts['errors'];}
             }catch(Throwable){
                 ++$counts['errors'];
             }

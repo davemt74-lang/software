@@ -120,6 +120,7 @@ $mainSidebarUser = $user;
 $mainSidebarActive = 'chat';
 require_once __DIR__.'/includes/hardware-builds-config-v1.php';
 if(($_GET['hardware_builds']??null)==='1'&&vp3_hardware_builds_enabled_v1()&&has_permission('account.access',$user))$mainSidebarActive='hardware_builds';
+if(($_GET['hardware_store']??null)==='1'&&(string)setting('vp3_hardware_store_enabled_v1','1')==='1'&&has_permission('account.access',$user))$mainSidebarActive='hardware_store';
 $mainSidebarUseNewChatButton = true;
 $mainSidebarHistoryRows = isset($recent) && is_array($recent) ? $recent : [];
 ob_start();
@@ -640,6 +641,8 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-specialis
     . '<script src="'.e(url('/chat-canvas-media-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-canvas-media-v1.js'),0,12))).'"></script>';
 require_once __DIR__.'/includes/hardware-builds-chat-v1.php';
 $cognitiveCardsRuntime .= vp3_hardware_chat_runtime_v1($user,(int)($activeUserAgent['id']??0),(string)$workingAttentionBinding);
+require_once __DIR__.'/includes/hardware-store-chat-v1.php';
+$cognitiveCardsRuntime .= vp3_hardware_store_chat_runtime_v1($user,(int)($activeUserAgent['id']??0),(string)$workingAttentionBinding);
 $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-source-commands-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-source-commands-v1.css'),0,12))).'">'
     . '<script>window.VP3_CHAT_SOURCES_V1='.json_encode([
         'endpoint'=>url('/api/chat-sources-v1.php'),'csrf'=>csrf_token(),'ownerKey'=>(string)$user['id'],

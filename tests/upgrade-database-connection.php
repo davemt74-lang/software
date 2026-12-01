@@ -4,6 +4,7 @@ declare(strict_types=1);
 // Execute the production upgrade page with isolated migration dependencies.
 // Real PDO/SQLite and the production TV schema exercise the connection and readiness path.
 $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1','agent_motion_samples_v1','agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1','profile_chat_attachments_v1',
+    'vp3_hardware_store_settings_v1','vp3_hardware_store_products_v1','vp3_hardware_store_carts_v1','vp3_hardware_store_orders_v1','vp3_hardware_store_events_v1','vp3_hardware_store_payments_v1','vp3_hardware_store_webhooks_v1',
     'profile_agent_handoff_owners_pa3','profile_agent_handoff_presence_pa3','profile_agent_handoff_conversations_pa3','profile_agent_handoff_turns_pa3','profile_agent_handoff_deliveries_pa3','profile_agent_handoff_operations_pa3',
     'profile_agent_response_settings_v1','profile_agent_owner_requests_v1',
     'profile_browser_voice_turns_v1','profile_browser_phone_events_v1',
@@ -19,6 +20,8 @@ $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_buil
     'vp3_youtube_watch_v1','vp3_youtube_playhead_v1','vp3_youtube_saved_playlists_v1','vp3_youtube_playlist_plays_v1',
     'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1','vp3_coding_canvas_image_selections_v1','vp3_coding_canvas_image_selection_ops_v1','vp3_canvas_image_chat_v1','vp3_call_image_grants_v1','vp3_call_image_requests_v1','vp3_call_image_reviews_v1','vp3_call_image_review_actions_v1','vp3_call_image_followups_v1','vp3_call_visual_proposals_v1','vp3_call_app_requests_v1'];
 $partialSpeech=[
+    'partial-hardware-store-details'=>['vp3_hardware_store_products_v1','details_json'],
+    'partial-hardware-store-kit-items'=>['vp3_hardware_store_products_v1','kit_items_json'],
     'partial-motion-sample-hash'=>['agent_motion_samples_v1','sample_sha256'],
     'partial-app-chat-selection'=>['vp3_canvas_image_chat_v1','selection_token'],
     'partial-app-chat-permission'=>['vp3_canvas_image_chat_v1','permission_token'],
@@ -187,6 +190,7 @@ if($phoneContacts){
 require dirname(__DIR__).'/includes/tv-watching-v1.php';
 require dirname(__DIR__).'/includes/agent-motion-training-v1.php';
 require_once dirname(__DIR__).'/includes/hardware-builds-v1.php';
+require_once dirname(__DIR__).'/includes/hardware-store-payments-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-checks-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-response-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-images-schema-v1.php';
@@ -323,6 +327,8 @@ if($modern){
     if ($mode !== 'missing-coding-canvas') vp3_coding_canvas_schema_v1($fixture);
     vp3_profile_canvases_install_v1($fixture);
     vp3_hardware_builds_install_v1($fixture);
+    vp3_hardware_store_install_v1($fixture);
+    vp3_hardware_store_payment_install_v1($fixture);
     $fixture->exec("INSERT INTO vp3_profile_canvases_v1(canvas_id,owner_user_id,listed,generation) VALUES('00000000-0000-4000-8000-000000000001',1,1,3)");
     initiative_product_launch_schema_v1($fixture);
     profile_promotion_attribution_schema_v1($fixture);
@@ -504,6 +510,16 @@ if($music){
     check(VP3OperatorOwnerPhoneV1::ready($fixture),'Upgrade skipped private owner phone storage');
     check(vp3_profile_canvases_ready_v1($fixture), 'Upgrade skipped public Profile Canvas listing storage');
     check(vp3_hardware_builds_ready_v1($fixture), 'Upgrade skipped Hardware Builds storage');
+    check(vp3_hardware_store_ready_v1($fixture) && vp3_hardware_store_payment_ready_schema_v1($fixture), 'Upgrade skipped Hardware Store ordering and payment storage');
+    $hardwareSeed=json_decode(file_get_contents(dirname(__DIR__).'/tools/research/hardware-store/catalog-v1.json'),true,32,JSON_THROW_ON_ERROR);
+    $hardwareSeedCount=count($hardwareSeed['components'])+count($hardwareSeed['kits']);
+    check((int)$fixture->query("SELECT COUNT(*) FROM vp3_hardware_store_products_v1 WHERE status='draft' AND price_cents IS NULL AND stock_on_hand IS NULL AND ready=0")->fetchColumn()===$hardwareSeedCount, 'Upgrade must seed only unpriced, unstocked, unapproved hardware drafts');
+    check((int)$fixture->query("SELECT COUNT(*) FROM vp3_hardware_store_products_v1 WHERE kind='kit'")->fetchColumn()===count($hardwareSeed['kits']), 'Upgrade must retain the canonical starter kit identities');
+    foreach($fixture->query('SELECT * FROM vp3_hardware_store_products_v1')->fetchAll(PDO::FETCH_ASSOC) as $hardwareProduct){
+        check(vp3_hardware_store_details_view_v2($hardwareProduct,true)['manufacturer']!=='','Upgrade must seed researched technical metadata');
+        if($hardwareProduct['kind']==='kit')check(count(vp3_hardware_store_kit_items_v2($hardwareProduct))>0,'Upgrade must seed canonical component references');
+    }
+    check((int)$fixture->query('SELECT COUNT(*) FROM vp3_hardware_store_orders_v1')->fetchColumn()===0, 'Upgrade must not create an order');
     foreach (['vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1'] as $table)
         check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0, 'Upgrade invented a hardware build or SDK report');
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_profile_canvases_v1')->fetchColumn() === ($mode === 'post' ? 0 : 1), 'Upgrade opted an app in or discarded a saved Profile Canvas choice');

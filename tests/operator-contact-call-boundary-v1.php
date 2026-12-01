@@ -76,6 +76,9 @@ $last=static function()use($pdo,$later):array{
 c(vp3_operator_preview_request_v1($pdo,$last(),$laterDue)['reason']==='owner_permission'&&$last()['reason']==='awaiting_dispatch_checks','read-only preview cannot write a dialing observation');
 c(vp3_operator_dispatch_tick_v1($pdo,$transport,$laterDue)['skipped']===1&&$sent===1,'an owner denial never reaches the carrier');
 c($last()['state']==='prepared'&&$last()['reason']==='owner_permission','a blocked attempt records its real reason without consuming the retryable occurrence');
+$pdo->prepare('UPDATE phone_operator_scheduled_assignments_v1 SET conversation_id=21 WHERE owner_user_id=1 AND event_id=?')->execute([$later['event_id']]);
+c(vp3_operator_dispatch_tick_v1($pdo,$transport,$laterDue+1)['skipped']===1&&$last()['reason']==='access_changed'&&$sent===1,'an access denial records a bounded reason without exposing a foreign Chat or calling the carrier');
+$pdo->prepare('UPDATE phone_operator_scheduled_assignments_v1 SET conversation_id=11 WHERE owner_user_id=1 AND event_id=?')->execute([$later['event_id']]);
 $pdo->exec("UPDATE phone_operator_contact_policies_v1 SET enabled=1,window_start='00:01',window_end='00:02'");
 c(vp3_operator_dispatch_tick_v1($pdo,$transport,$laterDue+1)['skipped']===1&&$last()['reason']==='calling_window','a newer dialing check replaces the previous denial');
 c(vp3_operator_expire_prepared_v1($pdo,$laterDue+600)===1&&$last()['state']==='missed'&&$last()['reason']==='calling_window','expiry preserves the last actual calling-hours blocker');
