@@ -12,6 +12,10 @@ if (!$actor || !vp3_dev_is_admin_v1($actor)) {
     http_response_code(403);
     exit('Admin account required.');
 }
+if(($_GET['view']??'')==='prs'){
+    require_once dirname(__DIR__).'/includes/agent-development-github-v1.php';
+    try{$actor=vp3_dev_pr_authorize_v1(db(),$actor);}catch(Throwable){http_response_code(403);exit('Current platform administrator access is required.');}
+}
 
 $page = url('/admin/agent-development.php');
 $pdo = db();
@@ -98,6 +102,9 @@ $adminTitle = 'Agent Development';
 $adminActive = 'agent-development';
 require __DIR__ . '/_header.php';
 ?>
+<link rel="stylesheet" href="<?= e(url('/admin/agent-development-prs-v1.css?v='.substr(hash_file('sha256',__DIR__.'/agent-development-prs-v1.css'),0,12))) ?>">
+<nav class="vp3-dev-tabs" aria-label="Agent Development views"><a href="<?= e($page) ?>"<?= ($_GET['view']??'')!=='prs'?' aria-current="page"':'' ?>>Revisions &amp; automation</a><a href="<?= e($page.'?view=prs') ?>"<?= ($_GET['view']??'')==='prs'?' aria-current="page"':'' ?>>Pull requests</a></nav>
+<?php if(($_GET['view']??'')==='prs'){require __DIR__.'/_agent-development-prs-v1.php';require __DIR__.'/_footer.php';return;} ?>
 
 <style>
 .dev-admin{display:grid;gap:16px}
