@@ -31,6 +31,14 @@ On browsers without Web Locks, page restoration waits for an explicit Resume.
 Saved listening-session/Chat cards continue to restore quietly; navigation
 continuation applies only to the video the owner had already opened.
 
+Minimize changes the YouTube dock's size without pausing or replacing its
+native player. Its compact header has Play/Pause, driven by actual player
+events, with an unavailable/loading control disabled until it is usable.
+Explicit pause stays paused when minimizing or expanding. Compact Play resumes
+at the existing playhead, retains the same playback receipt and also supplies
+the explicit browser gesture when autoplay is blocked. The next page continues
+to restore the observed playing/paused state through the existing source checks.
+
 Live streams reconnect only to the originally approved source and private
 conversation through the existing camera_map viewer API, with fresh session
 credentials and viewer identity. Closing or minimizing a viewer never starts
