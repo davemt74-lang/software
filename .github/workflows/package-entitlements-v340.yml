@@ -285,6 +285,7 @@ jobs:
           php tests/admin-dashboard-v1.php
           php tests/admin-agent-report-v1.php
           php tests/agent-connection-github-v1.php
+          php tests/github-admin-setup-v2.php
           php tests/agent-development-github-v1.php
           php tests/agent-github-specialist-v1.php
           php tests/coding-canvas-github-v1.php
@@ -400,6 +401,7 @@ jobs:
           php tests/admin-dashboard-v1.php
           php tests/admin-agent-report-v1.php
           php tests/agent-connection-github-v1.php
+          php tests/github-admin-setup-v2.php
           php tests/agent-development-github-v1.php
           php tests/coding-canvas-github-v1.php
           php tests/phone-push-vapid-cache-v1.php
@@ -436,6 +438,7 @@ jobs:
           node tests/admin-dashboard-browser-v1.mjs
           node tests/admin-agent-report-http-v1.mjs
           VP3_PHP_BINARY=php node tests/agent-github-http-v1.mjs
+          node tests/github-admin-connect-browser-v2.mjs
           VP3_PHP_BINARY=php node tests/coding-canvas-github-http-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs
           node tests/canvas-phone-chat-browser-v1.mjs

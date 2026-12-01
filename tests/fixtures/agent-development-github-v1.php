@@ -11,8 +11,8 @@ function has_permission(string $p,?array $u=null,bool $fresh=false):bool{return 
 function vp3_participant_scope_v1():?array{return ($_SERVER['HTTP_X_TEST_PARTICIPANT']??'')==='1'?['id'=>7]:null;}
 function setting(string $key,mixed $default=''):mixed{$q=db()->prepare('SELECT setting_value FROM settings WHERE setting_key=?');$q->execute([$key]);$v=$q->fetchColumn();return $v===false?$default:$v;}
 function csrf_token():string{return 'pr-fixture-csrf-'.(current_user()['id']??0);}
-function site_config(string $key,mixed $default=null):mixed{return $key==='base_url'?'https://fixture.example.test':$default;}
-function url(string $path):string{return $path;}
+function site_config(string $key,mixed $default=null):mixed{return $key==='base_url'?($GLOBALS['pr_fixture_base_url']??'https://fixture.example.test'):$default;}
+function url(string $path):string{return ($GLOBALS['pr_fixture_base_path']??'').$path;}
 function e(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function require_login():void{if(!current_user())throw new RuntimeException('Sign in');}
 function user_role_labels(array $u):array{return ['Platform admin'];}
