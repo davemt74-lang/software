@@ -3,15 +3,21 @@ declare(strict_types=1);
 // Native Image Specialist queue, actual private PNG, native companion Inbox and read receipt.
 // Only image-provider HTTP is replaced. No live carrier, model or push is called.
 define('STONEFELLOW_ROOT',sys_get_temp_dir().'/vp3-phone-test-image-'.bin2hex(random_bytes(5)));
+mkdir(STONEFELLOW_ROOT.'/private',0700,true);
+file_put_contents(STONEFELLOW_ROOT.'/private/ai-key.php','<?php return '.var_export(base64_encode(random_bytes(32)),true).';');
+require_once dirname(__DIR__).'/includes/ai-settings.php';
 require __DIR__.'/fixtures/image-generation-v1.php';
+$GLOBALS['imageSettings']['ai_openai_api_key']=ai_encrypt_secret('fixture-image-secret');
+$GLOBALS['imageSettings']['ai_openai_enabled']='1';
 require_once dirname(__DIR__).'/includes/phone-test-mode-native-v1.php';
 function user_has_role(string $role,?array $u=null):bool{return $role==='admin'&&($u['role']??'')==='admin';}
 function subscription_entitlement_limit(...$args):int{return 5;}
 function image_test_check(bool $ok,string $label):void{if(!$ok)throw new RuntimeException($label);$GLOBALS['checks']=($GLOBALS['checks']??0)+1;echo 'PASS '.$label.PHP_EOL;}
 function image_test_transport(string $url,array $body,string $key):array{$GLOBALS['imageTestProviderCalls']=($GLOBALS['imageTestProviderCalls']??0)+1;return image_fixture_response_v1($body['size'],$body['n']);}
-$pdo->exec("ALTER TABLE users ADD COLUMN password_hash TEXT DEFAULT 'image-owner-password';ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'admin';ALTER TABLE users ADD COLUMN display_name TEXT DEFAULT 'Test admin';ALTER TABLE chat_conversations ADD COLUMN artist_workspace_id INTEGER NULL;ALTER TABLE chat_conversations ADD COLUMN title TEXT DEFAULT 'Phone image test'");
+$pdo->exec("ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) DEFAULT 'image-owner-password';ALTER TABLE users ADD COLUMN role VARCHAR(32) DEFAULT 'admin';ALTER TABLE users ADD COLUMN display_name VARCHAR(190) DEFAULT 'Test admin';ALTER TABLE chat_conversations ADD COLUMN artist_workspace_id INTEGER NULL;ALTER TABLE chat_conversations ADD COLUMN title VARCHAR(190) DEFAULT 'Phone image test';ALTER TABLE chat_conversations ADD COLUMN updated_at DATETIME");
 $pdo->exec("CREATE TABLE phone_cloud_numbers_v100(id INTEGER PRIMARY KEY,provider TEXT,provider_sid TEXT,phone_e164 TEXT,owner_user_id INTEGER,agent_id INTEGER,status TEXT,voice_enabled INTEGER);INSERT INTO phone_cloud_numbers_v100 VALUES(1,'twilio','PNaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','+16025550101',1,7,'ready',1)");
-$pdo->exec('CREATE TABLE phone_sms_assignment_migrations_v111(id INTEGER PRIMARY KEY);INSERT INTO phone_sms_assignment_migrations_v111 VALUES(1);CREATE TABLE phone_sms_threads_v110(phone_number_id INTEGER,owner_user_id INTEGER,agent_id INTEGER,contact_e164 TEXT,UNIQUE(phone_number_id,owner_user_id,agent_id,contact_e164))');
+$pdo->exec('CREATE TABLE phone_sms_assignment_migrations_v111(id INTEGER PRIMARY KEY);INSERT INTO phone_sms_assignment_migrations_v111 VALUES(1);CREATE TABLE phone_sms_threads_v110(phone_number_id INTEGER,owner_user_id INTEGER,agent_id INTEGER,contact_e164 VARCHAR(24),UNIQUE(phone_number_id,owner_user_id,agent_id,contact_e164))');
+if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$pdo->exec('ALTER TABLE chat_conversations MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT');
 vp3_phone_workspace_ensure_schema_v1($pdo);vp3_phone_schema_v1($pdo);VP3OperatorOwnerPhoneV1::install($pdo);
 $_SESSION=['user_id'=>1,'auth_password_fingerprint'=>hash('sha256','1:image-owner-password')];
 $u=$pdo->query('SELECT * FROM users WHERE id=1')->fetch();$u['id']=1;$now=time();
@@ -40,6 +46,7 @@ image_test_check($finish['status']==='completed'&&$finish['asset']['available']&
 vp3_phone_test_tick_v1($pdo,$now+31,$adapters);vp3_phone_test_tick_v1($pdo,$now+32,$adapters);
 $row=vp3_phone_test_row_v1($pdo,1,$id);$view=vp3_phone_test_view_v1($pdo,$row,$now+32);$r=$view['result'];
 image_test_check($row['state']==='finished'&&$r['image']==='inbox'&&$r['image_generated_epoch']&&$r['image_saved_epoch']&&$r['image_sent_epoch'],'generated, saved and sent are backed by actual image and Inbox records');
+image_test_check($r['image_notification']==='off','Inbox delivery preserves the separate disabled notification preference and explains it');
 image_test_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_agent_receipts_v1')->fetchColumn()===1&&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_agent_items_v1')->fetchColumn()===1&&empty($r['image_opened_epoch']),'repeat worker ticks cannot duplicate delivery or claim it was opened');
 $item=$pdo->query('SELECT * FROM vp3_phone_agent_items_v1')->fetch();image_test_check($item['source_id']===$generation['generation_id'],'Inbox points to the exact saved generation');
 $pdo->prepare('UPDATE vp3_phone_agent_receipts_v1 SET seen_epoch=?,read_epoch=? WHERE owner_user_id=1 AND device_id=? AND grant_id=? AND item_ref=?')->execute([$now+33,$now+34,$selected['device_id'],$selected['grant'],$item['item_ref']]);
@@ -51,6 +58,7 @@ $generation=vp3_image_row_v1($pdo,$u,$r['generation_id']);vp3_image_tick_v1($pdo
 $pdo->prepare('UPDATE vp3_phone_agent_enrollments_v1 SET enabled=0,revision=revision+1 WHERE device_id=?')->execute([$selected['device_id']]);
 vp3_phone_test_tick_v1($pdo,$now+211,$adapters);$view=vp3_phone_test_view_v1($pdo,vp3_phone_test_row_v1($pdo,1,$id),$now+212);
 image_test_check($view['result']['image']==='blocked'&&$view['result']['image_saved_epoch']&&!isset($view['result']['image_sent_epoch'])&&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_agent_receipts_v1')->fetchColumn()===1,'withdrawn Inbox permission preserves saved image proof and blocks a new delivery');
+require __DIR__.'/fixtures/phone-test-mode-image-notifications-v1.php';
 echo 'PHONE_TEST_MODE_IMAGE_V1=PASS ('.$GLOBALS['checks'].' checks)'.PHP_EOL;
 // Remove only this fixture's private generated files.
 if(is_dir(STONEFELLOW_ROOT)){foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator(STONEFELLOW_ROOT,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST) as $file){$file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());}rmdir(STONEFELLOW_ROOT);}

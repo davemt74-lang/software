@@ -24,11 +24,11 @@ try{
   await page.route('**/fixture/chat-api',async route=>{
     const body=route.request().postDataJSON();chatRequests.push(body);
     if(body.action==='send')return route.fulfill({json:{ok:true,conversation_id:42,agent_id:0,answer:'Hardware chat still works.',reply_message_id:202,actions:[],sources:[]}});
-    return route.fulfill({json:{ok:true,conversation_id:42,agent_id:0,conversations:[],updates:[],messages:[],settings:{}}});
+    return route.fulfill({json:{ok:true,conversation_id:42,agent_id:0,conversations:[],updates:[],messages:[{id:101,role:'assistant',message:'Outgoing TEST MODE call · completed',context_json:JSON.stringify({source:'phone_test_mode',owner_user_id:1,phone_test_v1:{kind:'call',test_id:'f'.repeat(32),status:'completed',conversation_enabled:true}})}],settings:{}}});
   });
   await page.goto(origin+'/fixture/hardware?hardware_builds=1');
   const panel=page.locator('#vp3HardwareBuildsCanvas');await panel.waitFor();await panel.locator('[data-rendered=true]').waitFor();
-  check(await page.locator('#chatComposerShell').isVisible()&&await page.locator('#chatThread').isVisible()&&await page.locator('#fixtureOrb').isVisible(),'Canvas opens with the original conversation, composer and Agent orb visible');
+  check(await page.locator('#chatComposerShell').isVisible()&&await page.locator('#chatThread').isHidden()&&await page.locator('.vp3-orb-ball').isVisible(),'Hardware opens full width with the existing footer and Agent orb; conversation waits in its pop-up');
   check(await page.locator('#chatThread').getAttribute('data-view')==='chat','Opening a hardware canvas preserves normal Chat view');
   await panel.getByRole('button',{name:'Screen + camera starter',exact:true}).click();
   await panel.locator('#vhs-battery').selectOption('lipo');
@@ -68,18 +68,24 @@ try{
   const downloadPromise=page.waitForEvent('download');await panel.getByRole('button',{name:'Export build record',exact:true}).click();const download=await downloadPromise;const downloadPath=await download.path();const exported=JSON.parse(await fs.readFile(downloadPath,'utf8'));
   check(exported.schema==='vp3.hardware-build.export.v1'&&exported.draft.configuration.custom_components.length===1,'A build export contains configuration and manual tracking without device credentials');
   await page.locator('#chatInput').fill('Keep this draft.');await panel.getByRole('button',{name:'Discuss with Agent',exact:true}).click();
-  check((await page.locator('#chatInput').inputValue()).startsWith('Keep this draft.')&&(await page.locator('#chatInput').inputValue()).includes('My private camera build'),'Discussing a build preserves the existing chat draft');
+  check((await page.locator('#chatInput').inputValue()).startsWith('Keep this draft.')&&(await page.locator('#chatInput').inputValue()).includes('My private camera build'),'Discussing a build opens the universal pop-up and preserves the existing chat draft');
+  check(await page.locator('.vp3-orb-chat-host #chatThread').isVisible()&&await page.locator('#chatForm').count()===1&&await page.locator('iframe').count()===0,'Universal pop-up mounts the original conversation without a second composer or iframe');
+  check(await page.getByRole('region',{name:'Outgoing TEST MODE call'}).count()===1,'Actual Chat history renders the outgoing TEST MODE call card');
   await page.locator('#chatInput').fill('Can you review this hardware?');await page.locator('#chatForm').evaluate(form=>form.requestSubmit());
   await page.getByText('Hardware chat still works.',{exact:true}).waitFor();
   check(await panel.isVisible()&&chatRequests.some(r=>r.action==='send'),'The real Chat runtime can send and receive while Hardware Builds remains open');
   for(const viewport of[{width:1440,height:960},{width:768,height:1024},{width:360,height:800}]){
     await page.setViewportSize(viewport);await page.waitForTimeout(80);
-    const bounds=await page.evaluate(()=>{const p=document.getElementById('vp3HardwareBuildsCanvas'),c=document.getElementById('chatComposerShell'),t=document.getElementById('chatThread');return{pageWidth:document.documentElement.scrollWidth,viewport:innerWidth,panelWidth:p.scrollWidth,panelClient:p.clientWidth,composer:c.getBoundingClientRect().toJSON(),thread:t.getBoundingClientRect().toJSON()};});
+    const bounds=await page.evaluate(()=>{const p=document.getElementById('vp3HardwareBuildsCanvas'),c=document.getElementById('chatComposerShell'),t=document.getElementById('chatThread');return{pageWidth:document.documentElement.scrollWidth,viewport:innerWidth,panelWidth:p.scrollWidth,panelClient:p.clientWidth,composer:c.getBoundingClientRect().toJSON(),thread:t.getBoundingClientRect().toJSON(),popup:document.querySelector('.vp3-orb-panel').getBoundingClientRect().toJSON()};});
     check(bounds.pageWidth<=viewport.width+1&&bounds.panelWidth<=bounds.panelClient+1,'No horizontal overflow at '+viewport.width+' px');
-    check(bounds.composer.bottom<=viewport.height+2&&bounds.thread.height>=50&&await page.locator('#fixtureOrb').isVisible(),'Conversation, composer and orb remain on-screen at '+viewport.width+' px');
+    check(bounds.composer.bottom<=viewport.height+2&&bounds.thread.height>=50&&await page.locator('.vp3-orb-ball').isVisible(),'Conversation, composer and orb remain on-screen at '+viewport.width+' px');
+    check(Math.abs((bounds.popup.left+bounds.popup.width/2)-(bounds.composer.left+bounds.composer.width/2))<2&&bounds.popup.bottom<=bounds.composer.top-6,'Universal chat pop-up is centered above the footer at '+viewport.width+' px');
     await panel.evaluate(e=>e.scrollTop=0);await page.screenshot({path:artifact+'/hardware-'+viewport.width+'.png',fullPage:true});
   }
   await page.setViewportSize({width:1440,height:960});
+  await page.evaluate(()=>STONEFELLOW_CHAT_CONTINUITY_V87.showPlayerView());await panel.waitFor({state:'detached'});
+  check(await page.locator('#chatThread').getAttribute('data-view')==='player'&&await page.locator('#chatForm').count()===1,'Switching tools from the pop-up preserves the requested canvas and one footer');
+  await page.evaluate(()=>VP3HardwareBuildsV1.open());await panel.waitFor();
   await page.evaluate(()=>{window.VP3ParticipantContinuity={selectedContext:()=>({participant_id:8})};window.dispatchEvent(new Event('vp3:participant-selection-changed'));});
   await panel.waitFor({state:'detached'});check(await page.locator('#chatComposerShell').isVisible(),'Switching into a participant context clears private build content and preserves Chat');
   await page.goto(origin+'/fixture/hardware?owner=2');

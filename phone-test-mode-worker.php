@@ -4,6 +4,7 @@ if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/phone-test-mode-native-v1.php';
 require_once __DIR__.'/includes/agent-image-generation-v1.php';
+require_once __DIR__.'/includes/phone-test-mode-notifications-v1.php';
 $loop=in_array('--loop',$argv,true);$until=time()+600;
 $dir=agent_runtime_v125_dir('workers');$lock=fopen($dir.'/phone-test-mode-v1.lock','c');
 if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){fwrite(STDERR,"TEST MODE runner is already active.\n");exit(0);}
@@ -17,6 +18,7 @@ try{
         // Normal scheduled calls, production outreach and unrelated jobs never run here.
         $q=$pdo->query("SELECT * FROM vp3_phone_test_runs_v1 WHERE state='running'");
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $test){
+            if(!vp3_phone_test_image_can_claim_v1($test,time()))continue;
             $r=json_decode($test['result_json'],true);if(($r['image']??null)!=='queued'||!is_string($r['generation_id']??null))continue;
             try{
                 $live=vp3_phone_test_current_v1($pdo,$test,time());$image=vp3_image_row_v1($pdo,$live['user'],$r['generation_id']);
@@ -27,6 +29,7 @@ try{
             }catch(Throwable){/* Native image run and TEST MODE retain their own failure receipts. */}
         }
         vp3_phone_test_tick_v1($pdo);
+        vp3_phone_test_notifications_tick_v1($pdo,time());
         echo json_encode(['mode'=>'TEST MODE','checked'=>$result['checked'],'at'=>gmdate(DATE_ATOM)],JSON_THROW_ON_ERROR).PHP_EOL;
         if($loop&&time()<$until)sleep(1);
     }while($loop&&time()<$until);

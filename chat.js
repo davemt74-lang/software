@@ -1807,6 +1807,7 @@
       music_performance_v1:raw.music_performance_v1 && typeof raw.music_performance_v1==='object' ? raw.music_performance_v1 : null,
       profile_handoff:raw.profile_handoff && typeof raw.profile_handoff==='object' ? raw.profile_handoff : null,
       profile_call:raw.profile_call && typeof raw.profile_call==='object' ? raw.profile_call : null,
+      phone_test_v1:raw.source==='phone_test_mode'&&raw.phone_test_v1&&typeof raw.phone_test_v1==='object'?raw.phone_test_v1:null,
       phone_v1:raw.phone_v1 && typeof raw.phone_v1==='object' ? raw.phone_v1 : null,
       profile_speech:raw.profile_speech && typeof raw.profile_speech==='object' ? raw.profile_speech : null,
       profile_attention:raw.profile_attention && typeof raw.profile_attention==='object' ? raw.profile_attention : null,
@@ -3474,6 +3475,18 @@
     element.dataset.profileCallConversation=String(marker.conversation_id);
     window.dispatchEvent(new CustomEvent('vp3:profile-call-message',{detail:{element}}));
   }
+  function bindPhoneTestV1(element,marker){
+    if(!element||marker?.kind!=='call'||!/^[a-f0-9]{32}$/.test(marker.test_id)||typeof marker.status!=='string')return;
+    const states=['attempting','submitted','answered','completed','busy','failed','no-answer','canceled','uncertain'];
+    if(!states.includes(marker.status))return;
+    const text=element.querySelector('.message-text');if(!text)return;
+    let card=element.querySelector('[data-phone-test-call]');if(!card){card=document.createElement('section');card.dataset.phoneTestCall=marker.test_id;card.className='chat-phone-test-card';card.setAttribute('aria-label','Outgoing TEST MODE call');text.replaceChildren(card);}card.replaceChildren();
+    const title=document.createElement('strong');title.textContent='Outgoing TEST MODE call';
+    const status=document.createElement('p');status.textContent='Status: '+marker.status.replaceAll('_',' ');
+    const mode=document.createElement('p');mode.textContent=marker.conversation_enabled?'Agent conversation · up to 3 minutes':'Greeting-only test';
+    const open=document.createElement('button');open.type='button';open.textContent='View TEST MODE';open.addEventListener('click',()=>window.VP3PhoneTestMode?.open?.());
+    card.append(title,status,mode,open);
+  }
   function bindPhoneWorkspaceV1(element,marker) {
     if(!element||!marker||typeof marker.call_id!=='string')return;
     const validCall=/^[a-f0-9]{32}$/.test(marker.call_id);
@@ -4749,7 +4762,7 @@
       bindFoodMonsterResultIcon(renderedMessage,context.connected_site_provider_v1);
       if(message.role==='assistant')bindGmailResultTime(renderedMessage,context,message.created_at);
       if(message.role==='assistant')bindProfileCallPa3c(renderedMessage,context.profile_call);
-      if(message.role==='assistant')bindPhoneWorkspaceV1(renderedMessage,context.phone_v1);
+      if(message.role==='assistant'){bindPhoneWorkspaceV1(renderedMessage,context.phone_v1);bindPhoneTestV1(renderedMessage,context.phone_test_v1);}
       if(message.role==='assistant')bindProfileSpeechPa4a(renderedMessage,context.profile_speech);
       if(message.role==='assistant')bindProfileAttentionPa4b(renderedMessage,context.profile_attention);
       if(message.role==='assistant')bindInitiativeWorkV1(renderedMessage,context);
@@ -5128,7 +5141,7 @@
         &&Number(element.dataset.chatConversationId)===targetId&&Number(element.dataset.chatMessageId)>Number(message.id));
       if(next)thread.insertBefore(renderedMessage,next);
       if(message.role==='assistant')bindProfileCallPa3c(renderedMessage,context.profile_call);
-      if(message.role==='assistant')bindPhoneWorkspaceV1(renderedMessage,context.phone_v1);
+      if(message.role==='assistant'){bindPhoneWorkspaceV1(renderedMessage,context.phone_v1);bindPhoneTestV1(renderedMessage,context.phone_test_v1);}
       if(message.role==='assistant')bindProfileSpeechPa4a(renderedMessage,context.profile_speech);
       if(message.role==='assistant')bindProfileAttentionPa4b(renderedMessage,context.profile_attention);
       if(message.role==='assistant')bindInitiativeWorkV1(renderedMessage,context);

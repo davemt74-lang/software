@@ -958,6 +958,7 @@ jobs:
           VP3_TEST_MYSQL_PASS: history-fixture
         run: |
           php tests/phone-test-mode-mysql-v1.php
+          php tests/phone-test-mode-image-mysql-v1.php
           node tests/chat-phone-http-v1.mjs
   chat-history-progress-browser:
     needs: transfer-scope

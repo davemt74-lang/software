@@ -45,7 +45,8 @@ function vp3_agent_phone_shell_message_v1(PDO $pdo,int $uid,int $aid,int $cid,in
 {
     $rows=vp3_paired_phone_owner_rows_v1($pdo,$uid,$aid,$cid,'t.user_message_id=?',[$mid],1);
     $row=$rows[0]??null;
-    if(!$row||$row['device_status']!=='approved'||(int)$row['expires_at']<=time())return null;
+    if(!$row)return vp3_phone_information_chat_message_v1($pdo,$uid,$aid,$cid,$mid);
+    if($row['device_status']!=='approved'||(int)$row['expires_at']<=time())return null;
     $context=vp3_paired_phone_prompt_context_v1($row);
     $name=trim((string)($row['device_name']??''));
     if($name==='')$name='Connected phone #'.substr($row['device_id'],0,8);
@@ -68,6 +69,13 @@ function vp3_agent_phone_shell_activity_v1(PDO $pdo,array $user): array
             WHERE t.owner_user_id=? AND d.device_status='approved' AND d.expires_at>?
             AND (t.agent_id=0 OR EXISTS(SELECT 1 FROM user_agents a WHERE a.id=t.agent_id AND a.owner_user_id=t.owner_user_id AND a.is_active=1))
             ORDER BY t.conversation_id LIMIT 100",[$uid,time()])->fetchAll(PDO::FETCH_ASSOC);
+        // Explicit TEST MODE requests follow their originating Chat, even when
+        // the companion's ordinary paired thread is a different conversation.
+        try{$tests=$pdo->prepare('SELECT config_json FROM vp3_phone_test_runs_v1 WHERE owner_user_id=? AND created_epoch>? ORDER BY created_epoch DESC LIMIT 100');$tests->execute([$uid,time()-VP3_PHONE_INFO_RETENTION_V1]);
+            $seenThreads=[];foreach($threads as $t)$seenThreads[$t['agent_id'].':'.$t['conversation_id']]=true;
+            foreach($tests->fetchAll(PDO::FETCH_COLUMN) as $json){$c=json_decode($json,true);$aid=$c['agent_id']??null;$cid=$c['conversation_id']??null;
+                if(($c['request']??false)===true&&is_int($aid)&&$aid>=0&&is_int($cid)&&$cid>0&&!isset($seenThreads[$aid.':'.$cid])){$threads[]=['agent_id'=>$aid,'conversation_id'=>$cid];$seenThreads[$aid.':'.$cid]=true;}}
+        }catch(PDOException $error){if($error->getCode()!=='42S02'&&!str_contains($error->getMessage(),'no such table: vp3_phone_test_runs_v1'))throw $error;}
         foreach($threads as $thread){
             $aid=(int)$thread['agent_id'];$cid=(int)$thread['conversation_id'];
             $principal=['kind'=>$aid>0?'user_agent':'system','owner_user_id'=>$uid,'agent_id'=>$aid];$input=['conversation_id'=>$cid,'agent_context'=>['user_agent_id'=>$aid]];
@@ -98,6 +106,7 @@ function vp3_agent_phone_shell_activity_v1(PDO $pdo,array $user): array
             // A paired-phone marker must never fall back to stale generic text
             // once its exact approved device is no longer readable.
             if(!$preview&&vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND user_message_id=?',[$uid,$mid])->fetchColumn())continue;
+            if(!$preview&&vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_phone_chat_turns_v1 WHERE owner_user_id=? AND assistant_message_id=? AND map_link='information' AND LENGTH(query_hash)=32",[$uid,$mid])->fetchColumn())continue;
             $out[]=array_replace(['id'=>(int)$row['id'],'message_id'=>$mid,'agent_id'=>$aid,'conversation_id'=>$cid,
                 'speech'=>(string)$row['body'],'url'=>url('/notifications.php?open='.(int)$row['id'])],$preview??[]);
         }return $out;

@@ -354,13 +354,15 @@ function vp3_phone_push_delivery_terminal_v1(PDO $pdo,array $e,string $state,str
 /** A candidate read does not take the outbox lock before the owner lock.
  * Parallel workers compete under current locks; a loser gets no claim.
  */
-function vp3_phone_push_delivery_claim_v1(PDO $pdo,int $now,callable $sourceCurrent,?string $testKey=null):?array
+function vp3_phone_push_delivery_claim_v1(PDO $pdo,int $now,callable $sourceCurrent,?string $testKey=null,?string $onlyEvent=null):?array
 {
     vp3_phone_push_delivery_need_v1(!vp3_phone_transaction_active_v1($pdo),409);
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
+    vp3_phone_push_delivery_need_v1($onlyEvent===null||preg_match('/\A[a-f0-9]{32}\z/D',$onlyEvent)===1);
     $q=vp3_phone_sql_v1($pdo,"SELECT event_ref,owner_user_id,device_id FROM vp3_phone_push_outbox_v1
-        WHERE (state IN ('queued','retry') AND (available_epoch<=? OR expires_epoch<=?))
-        OR (state IN ('claimed','sending') AND lease_expires_epoch<=?) ORDER BY available_epoch,created_epoch,event_ref LIMIT 1",[$now,$now,$now]);
+        WHERE ((state IN ('queued','retry') AND (available_epoch<=? OR expires_epoch<=?))
+        OR (state IN ('claimed','sending') AND lease_expires_epoch<=?))".($onlyEvent===null?'':' AND event_ref=?').
+        ' ORDER BY available_epoch,created_epoch,event_ref LIMIT 1',$onlyEvent===null?[$now,$now,$now]:[$now,$now,$now,$onlyEvent]);
     $hint=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();if(!$hint)return null;
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$now,$sourceCurrent,$testKey):array{
         $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$hint['owner_user_id'],$hint['device_id'],$now,$testKey);
@@ -480,14 +482,14 @@ function vp3_phone_push_delivery_finish_v1(PDO $pdo,array $claim,mixed $result,i
  * here, so installation/web APIs continue to work on the existing PHP minimum.
  * clock is solely for deterministic fixtures; transport receives four arguments.
  */
-function vp3_phone_push_delivery_run_v1(PDO $pdo,int $limit,callable $sourceCurrent,callable $transport,int $now,?string $testKey=null,?callable $clock=null):array
+function vp3_phone_push_delivery_run_v1(PDO $pdo,int $limit,callable $sourceCurrent,callable $transport,int $now,?string $testKey=null,?callable $clock=null,?string $onlyEvent=null):array
 {
     vp3_phone_push_delivery_need_v1(!vp3_phone_transaction_active_v1($pdo),409);
     vp3_phone_push_delivery_need_v1($limit>=1&&$limit<=25);
     $start=microtime(true);$clock??=static fn():int=>$now+(int)floor(microtime(true)-$start);
     $out=['processed'=>0,'attempted'=>0,'states'=>[]];
     for($i=0;$i<$limit;$i++){
-        $claim=vp3_phone_push_delivery_claim_v1($pdo,$clock(),$sourceCurrent,$testKey);
+        $claim=vp3_phone_push_delivery_claim_v1($pdo,$clock(),$sourceCurrent,$testKey,$onlyEvent);
         if($claim===null)break;
         $out['processed']++;
         if($claim['state']!=='claimed'){$out['states'][$claim['state']]=($out['states'][$claim['state']]??0)+1;continue;}

@@ -40,10 +40,18 @@ vp3_phone_information_owner_v1($pdo,1,'information_create',$bound+['exchange_id'
 vp3_phone_device_v1($pdo,$phone['token'],'information_accept',$bound+['exchange_id'=>$exchange,'version'=>1]);
 vp3_phone_device_v1($pdo,$phone['token'],'information_reply',$bound+['exchange_id'=>$exchange,'version'=>2,'response'=>'Private request response.']);
 $requestUpdates=vp3_agent_phone_shell_activity_v1($pdo,$user);$last=end($requestUpdates);
-phone_chat_test(count($requestUpdates)===3&&str_contains($last['speech'],'information request'),'a real holder information reply produces its own durable cross-page announcement');
+phone_chat_test(count($requestUpdates)===3&&$last['message']==='Private request response.'&&str_contains($last['speech'],'Reply from Field phone: Private request response.'),'a real holder information reply produces its own durable cross-page announcement');
 phone_chat_test((string)$pdo->query("SELECT response FROM vp3_phone_information_v1 WHERE exchange_id='$exchange'")->fetchColumn()==='Private request response.'
     &&(string)$pdo->query('SELECT map_link FROM vp3_phone_chat_turns_v1 ORDER BY assistant_message_id DESC LIMIT 1')->fetchColumn()==='information','the exact request response and its native information-exchange Chat card remain available for review');
 phone_chat_test(vp3_agent_phone_shell_activity_v1($pdo,$user)===$requestUpdates,'repeated polls do not duplicate information-response cards');
+$replyMarkers=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id=?',[$last['message_id']])->fetchAll(PDO::FETCH_ASSOC);
+$replyHistory=vp3_phone_chat_history_v1($pdo,$user,7,2,$replyMarkers,[]);
+phone_chat_test(str_contains($replyHistory[0]['message'],'Private request response.')&&!str_contains(json_encode($replyMarkers),'Private request response.'),'the real private Chat history hydrates the actual request reply while the shared marker stays empty');
+phone_chat_test(!str_contains(json_encode($pdo->query('SELECT body FROM notifications')->fetchAll()),'Private request response.'),'generic notification storage never copies private request-response text');
+$GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1];
+phone_chat_test(vp3_phone_chat_history_v1($pdo,$user,7,2,$replyMarkers,[])===$replyMarkers,'participant history cannot hydrate the private request response');
+unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
+
 $GLOBALS['phoneTestOwner']=2;$_SERVER['HTTP_X_VP3_WORKING_ATTENTION']=vp3_catch_up_page_binding_v1(current_user());
 phone_chat_test(vp3_agent_phone_shell_activity_v1($pdo,current_user())===[],'another signed-in account cannot read the first owner alerts');
 unset($GLOBALS['phoneTestOwner']);$_SERVER['HTTP_X_VP3_WORKING_ATTENTION']='old-page';

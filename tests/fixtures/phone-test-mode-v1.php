@@ -62,4 +62,5 @@ c($calls===2&&vp3_phone_test_row_v1($pdo,1,$id)['state']==='failed','revoked adm
 $pdo->exec("UPDATE users SET role='admin' WHERE id=1;DELETE FROM vp3_phone_test_runs_v1");
 $id=vp3_phone_test_arm_v1($pdo,$u,$make(),$now)['test_id'];vp3_phone_test_tick_v1($pdo,$now+901,$edges);
 c($calls===2&&vp3_phone_test_row_v1($pdo,1,$id)['state']==='expired','expired one-shot test cannot later dial');
+require __DIR__.'/phone-test-mode-conversation-v1.php';
 echo 'PHONE_TEST_MODE_V1=PASS ('.$checks.' checks)'.PHP_EOL;

@@ -238,3 +238,16 @@ check_model($canvasCall[0]===$canvasPrompt&&$canvasCall[1]===[]&&$canvasCall[2]=
     &&$canvasCall[3]===$user&&$canvasCall[4]==='main_ai'
     &&$canvasCall[5]===['surface'=>'tool_json','protocol'=>'vp3.initiative-canvas.v1'],
     'Canvas inference supplies only its exact source envelope and retains canonical owner, scope and protocol');
+
+// The installed phone test previously failed at the real inference allowlist.
+$GLOBALS['plan']=$cloud;$GLOBALS['cloudResult']=['ok'=>true,'answer'=>'{"message":"The model route is responding."}'];
+foreach(['vp3.phone-test-mode.v1','vp3.phone-test-conversation.v1'] as $protocol){
+    $guardCalls=0;$guard=static function()use(&$guardCalls):void{$guardCalls++;};
+    $answer=vp3_initiative_infer_v1($pdo,$user,17,'{"mode":"TEST MODE"}',$protocol,true,$guard,['background'=>true]);
+    check_model(str_contains($answer,'responding')&&$guardCalls===1,'phone test protocol reaches governed Cloud inference with a current background source');
+    rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}',$protocol),'phone test cannot bypass its current one-shot grant');
+    rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}',$protocol,true,$guard),'phone test cannot claim foreground inference');
+    $before=count($GLOBALS['cloudCalls']);
+    rejects_model(fn()=>vp3_initiative_infer_v1($pdo,$user,17,'{}',$protocol,true,static function(){throw new RuntimeException('Grant revoked');},['background'=>true]),'revoked phone-test source blocks the real provider boundary');
+    check_model(count($GLOBALS['cloudCalls'])===$before,'revoked phone test spends no provider request');
+}

@@ -8,33 +8,44 @@ WHAT THIS TEST PROVES
 One explicit grant lets the server attempt one short call to the saved admin
 number, independently check the governed Agent model route, and optionally send
 a confirmation request and one generated image to a selected companion app.
-The call plays a fixed TEST MODE greeting and hangs up; it is not a live Agent
-conversation, a verification of the number, or a production outreach policy.
-No recording, microphone capture, phone sensor request or approval is fabricated.
+The default call plays a fixed greeting and ends. The optional conversation
+choice enables up to three spoken turns within a three-minute call. Speech is
+transcribed privately for this test; no call recording, account login, account
+record access or production outreach policy is enabled. Conversation inference
+runs in the server worker, while signed Voice callbacks only queue/poll turns.
 
 RUN THE CLOSED-BROWSER TEST
 1. Open Phone -> TEST MODE. Review/save your own admin telephone number and choose
    a voice-enabled assigned VP3 caller line. Use international +country format.
 2. For the optional companion confirmation request, enable requests on both the
    owner and companion. For the image, enable that Agent's Inbox on the approved
-   companion. Select the intended device by name and its short phone ID.
+   companion. For image alerts, separately enable 'Notify this phone about new
+   Agent items' on its Agent tab; request alerts have a separate permission.
+   Select the intended device by name and its short phone ID.
 3. Run a real PHP CLI worker on the hosting server. The panel copies the exact
    installation path. An isolated test runner is:
-       php /absolute/path/to/vp3/phone-test-mode-worker.php --loop
+       /usr/local/bin/php /absolute/path/to/vp3/phone-test-mode-worker.php --loop
    It runs for up to ten minutes, polls once per second, and claims only armed
-   TEST MODE work and that test's exact native image job. It does not run normal
+   TEST MODE work, its exact native image job and its exact notification events. It does not run normal
    scheduled calls or unrelated jobs. The ordinary Cloud Agent worker also
    maintains armed tests through its existing loop.
-4. Select the optional request/image steps, approve the one-shot test and press
+4. Select the optional conversation/request/image steps, approve the one-shot test and press
    Arm TEST MODE. Carrier and model/image usage follow existing account charges.
    Wait for a worker check-in. Close every refreshed VP3 owner workspace tab.
    Keep the credential-only companion app open if testing request/image delivery.
 5. The server starts the call attempt 30 seconds after the last observed close.
-   Answer the test call. Open the companion Requests and Agent Inbox as selected.
+   Answer the test call and follow any Twilio trial prompt. An optional Agent
+   conversation waits for your speech; say goodbye to end it early.
+   Open the companion Requests and Agent Inbox as selected.
    The fixed image is a blue orb over the Phoenix desert at sunset.
 6. Reopen VP3 -> Phone -> TEST MODE. Read/copy the report. A request must show an
    actual native response state; a sent image is not called opened until the
-   selected device's exact Inbox item has a native read receipt.
+   selected device's exact Inbox item has a native read receipt. Outgoing call,
+   sent request and image posts appear in the private Chat that armed the test.
+   The image uses the saved Image Specialist preview; retries update the same
+   posts. Companion replies appear as actual text in their originating Chat
+   and use the normal Agent announcement queue. An already visible matching
+   Chat does not show an additional generic phone-message card.
 
 TIMING AND HONEST FAILURE STATES
 Reopening a workspace tab during the countdown resets it. Hidden tabs remain
@@ -51,7 +62,10 @@ route does not invent Agent readiness or stop an otherwise authorized fixed test
 call. A submitted call is not an answered/completed call; signed carrier events
 bind the current account, exact call SID, destination and assigned caller line.
 Generated/saved/sent/opened image facts come from the native image and Inbox
-records. Push is a best-effort wake-up; it is not background receipt proof.
+records. Push is a best-effort wake-up; it is not background receipt proof. The report
+separates Inbox storage, notification opt-in, queue state, provider acceptance,
+display acknowledgement and opening. Use a PHP 8.2+ CLI for push transport.
+The exact-event test runner does not drain unrelated notifications.
 The app must be opened to obtain an opened receipt. Physical handset reception,
 OS delivery with the companion closed, carrier audio and actual model quality
 still require this installed acceptance test.

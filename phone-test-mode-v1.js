@@ -5,7 +5,7 @@
   const endpoint=new URL(cfg.endpoint,location.href);if(endpoint.origin!==location.origin)return;
   const owner=Number(cfg.owner_id),binding=String(cfg.binding||''),tab=crypto.randomUUID().replaceAll('-','');
   let sequence=0,disposed=false,denied=false,state=null,visible=false,inFlight=false,pulseFlight=false,armId=null,agent=Number(cfg.agent_id||0),error='';
-  const draft={phone:null,line:null,device:null,request:false,image:false,consent:false};let lastFocus=null;
+  const draft={phone:null,line:null,device:null,request:false,image:false,conversation:false,consent:false};let lastFocus=null;
   const panel=document.createElement('section');panel.className='vp3-phone-test-mode';panel.hidden=true;panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label','Background TEST MODE');panel.setAttribute('aria-modal','true');document.body.append(panel);
   const backdrop=document.createElement('div');backdrop.className='vp3-phone-test-backdrop';backdrop.hidden=true;document.body.append(backdrop);backdrop.addEventListener('click',close);
@@ -40,11 +40,17 @@
       if(run.result.failure)report.append(make('p',run.result.failure));
       if(run.state==='expired')report.append(make('p','This one-shot test expired. It will not place a late call.'));
       report.append(make('p',`${run.tabs.open_tabs} workspace tab(s) open · Last worker check ${time(run.worker_epoch)} · Due ${time(run.due_epoch)}`));
-      const labels={call:'Phone call',model:'Agent model route',request:'Companion request',image:'Test image'};
+      if(run.result.call_audio==='greeting_prepared')report.append(make('p','Call audio: greeting prepared for the carrier. Playback is not independently verified.'));
+      const labels={conversation:'Agent conversation',call:'Phone call',model:'Agent model route',request:'Companion request',image:'Test image'};
       for(const [key,label] of Object.entries(labels)){
         const line=make('p',label+': '+String(run.result[key]||'off').replaceAll('_',' '));
         if(run.result[key+'_reason'])line.append(make('small',' · '+run.result[key+'_reason']));report.append(line);
       }
+      for(const step of ['request','image'])if(run.result[step+'_notification']){
+        const label=step==='image'?'Image notification':'Request notification',status=String(run.result[step+'_notification']).replaceAll('_',' ');
+        report.append(make('p',label+': '+status+(run.result[step+'_notification_reason']?' · '+run.result[step+'_notification_reason']:'')));
+      }
+      if(run.result.notification_worker_code)report.append(make('p','Notification sender: '+(run.result.notification_worker_code==='runtime_requires_php82'?'Use a PHP 8.2 or newer CLI for image/request notifications.':String(run.result.notification_worker_code).replaceAll('_',' '))));
       if(run.result.model_route)report.append(make('p','Model route: '+run.result.model_route));
       if(run.result.request_receipt)report.append(make('p','Companion request receipt: '+run.result.request_receipt));
       if(run.result.generation_id)report.append(make('p','Saved image job: '+run.result.generation_id));
@@ -66,11 +72,17 @@
     const deviceLabel=make('label','Companion app'),device=make('select');device.setAttribute('aria-label','Companion app');
     for(const d of state.devices){const opt=make('option',d.name+' · #'+d.id.slice(0,8));opt.value=d.id;device.append(opt);}deviceLabel.append(device);form.append(deviceLabel);
     if([...device.options].some(n=>n.value===draft.device))device.value=draft.device;device.addEventListener('change',()=>{draft.device=device.value;});
+    const conversation=field(form,'Talk with my Agent during this test (up to 3 minutes)','checkbox');
+    conversation.checked=draft.conversation;conversation.addEventListener('change',()=>{draft.conversation=conversation.checked;});
+    form.append(make('p','Conversation is optional. Your spoken replies are transcribed privately for this short test; the call is not recorded. The image finishes after an active test conversation. Otherwise the call plays a fixed greeting and ends.'));
     const request=field(form,'Send a confirmation request to this companion app','checkbox');
     const image=field(form,'Generate one test image and send it to this companion Inbox','checkbox');
     request.checked=draft.request;image.checked=draft.image;
     request.addEventListener('change',()=>{draft.request=request.checked;});image.addEventListener('change',()=>{draft.image=image.checked;});
     request.disabled=image.disabled=!state.devices.length;
+    const alertHint=make('p');function updateAlertHint(){const selected=state.devices.find(d=>d.id===device.value);
+      alertHint.textContent=selected?.inbox_notifications_enabled?'Image alerts are enabled for this companion.':'For an image notification, enable “Notify this phone about new Agent items” on the companion Agent tab. Request alerts are separate.';}
+    device.addEventListener('change',updateAlertHint);updateAlertHint();form.append(alertHint);
     form.append(make('p','Test image: a blue orb over the Phoenix desert at sunset. The Image Specialist saves one private image and sends it to Inbox. No recording or microphone capture.'));
     const consent=field(form,'This is my number. I approve one TEST MODE call and the selected steps; carrier and AI usage may be charged.','checkbox');
     consent.checked=draft.consent;
@@ -79,10 +91,10 @@
     consent.addEventListener('change',()=>{draft.consent=consent.checked;updateArm();});updateArm();
     form.append(arm);form.addEventListener('submit',event=>{event.preventDefault();if(!consent.checked||arm.disabled)return;
       armId||=crypto.randomUUID().replaceAll('-','');void mutate({action:'arm',mode:'TEST MODE',confirmed:true,request_id:armId,number_id:Number(line.value),
-        phone_revision:state.phone_revision,device_id:device.value,request:request.checked,image:image.checked});});setup.append(form);panel.append(setup);
+        conversation_id:Number(window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()||window.VP3_ORB_ADAPTER?.conversationRef?.()?.id||0),phone_revision:state.phone_revision,device_id:device.value,request:request.checked,image:image.checked,conversation:conversation.checked});});setup.append(form);panel.append(setup);
     const worker=make('details');worker.append(make('summary','Server worker setup'));
     worker.append(make('p',state.worker?.fresh?'The dedicated TEST MODE runner was observed recently.':'No recent dedicated TEST MODE runner was observed. The main Cloud Agent worker can also run armed tests.'));
-    worker.append(make('p','For an isolated test, start this PHP CLI command on the server. It runs TEST MODE only for up to ten minutes; it does not run normal scheduled calls.'));
+    worker.append(make('p','For an isolated test, start this PHP CLI command on the server. It runs TEST MODE only for up to ten minutes, including this test’s selected notifications; it does not run normal scheduled calls.'));
     worker.append(make('code',state.worker_command));action(worker,'Copy worker command',()=>void navigator.clipboard.writeText(state.worker_command));panel.append(worker);
     action(panel,'Refresh test status',()=>void refresh());
     [...panel.querySelectorAll('details')].forEach((n,i)=>{if(expanded[i]!==undefined)n.open=expanded[i];});panel.scrollTop=scroll;
