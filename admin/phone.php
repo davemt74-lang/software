@@ -460,10 +460,9 @@ $adminTitle='Phone & Messaging';$adminActive='phone';require __DIR__.'/_header.p
     <?php if((int)$number['voice_enabled']===1): ?><form method="post" onsubmit="return confirm('Disable inbound call handling for this number?')"><?= csrf_field() ?><input type="hidden" name="action" value="disable_incoming_voice"><input type="hidden" name="number_id" value="<?= (int)$number['id'] ?>"><button class="phone-secondary">Disable incoming calls</button></form>
     <?php else: ?><form method="post" onsubmit="return confirm('Activate an automated voicemail greeting with recording for this number?')"><?= csrf_field() ?><input type="hidden" name="action" value="activate_incoming_voice"><input type="hidden" name="number_id" value="<?= (int)$number['id'] ?>"><button <?= $state['configured']&&vp3_phone_voice_schema_ready_v130()&&vp3_phone_voice_callback_url_v130()!==''?'':'disabled' ?>>Enable incoming voicemail</button></form><?php endif; ?>
     <?php if((int)$number['owner_user_id']>0&&(int)$number['agent_id']>0&&vp3_phone_workspace_schema_ready_v1($pdo)):
-      $browserPolicyQuery=$pdo->prepare('SELECT browser_enabled,recording_enabled FROM phone_browser_numbers_v1 WHERE phone_number_id=? AND owner_user_id=? AND agent_id=?');
-      $browserPolicyQuery->execute([(int)$number['id'],(int)$number['owner_user_id'],(int)$number['agent_id']]);$browserPolicy=$browserPolicyQuery->fetch(PDO::FETCH_ASSOC)?:[]; ?>
+      $browserPolicy=vp3_phone_browser_policy_v1($pdo,$number); ?>
       <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="set_browser_phone"><input type="hidden" name="number_id" value="<?= (int)$number['id'] ?>">
-        <label class="phone-field"><span><input type="checkbox" name="browser_enabled" value="1" <?= !empty($browserPolicy['browser_enabled'])?'checked':'' ?>> Enable browser calling</span></label>
+        <label class="phone-field"><span><input type="checkbox" name="browser_enabled" value="1" <?= !empty($browserPolicy['browser_enabled'])?'checked':'' ?>> Enable browser calling for this member’s assigned numbers</span></label>
         <label class="phone-field"><span><input type="checkbox" name="recording_enabled" value="1" <?= !empty($browserPolicy['recording_enabled'])?'checked':'' ?>> Record incoming browser calls and allow outgoing-call recording, with a spoken notice</span></label>
         <button class="phone-secondary">Save browser phone preferences</button>
       </form>

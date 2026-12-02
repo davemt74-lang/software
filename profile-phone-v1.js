@@ -23,7 +23,8 @@
   }
   const callIntro=document.createElement('p');callIntro.textContent='Call '+owner+' using the published phone line.';panes.call.append(callIntro);
   const voicemailIntro=document.createElement('p');voicemailIntro.textContent='Leave a voice message without ringing '+owner+'. Allow microphone access, listen to the greeting, then speak after the beep. Messages can be up to two minutes.';panes.voicemail.append(voicemailIntro);
-  const previewNote=document.createElement('p');previewNote.className='profile-phone-preview';previewNote.hidden=!ownerPreview;previewNote.textContent='Owner preview. Visitors can call or leave voicemail here. Previewing does not start a call or visitor conversation.';
+  const previewNote=document.createElement('p');previewNote.className='profile-phone-preview';previewNote.hidden=!ownerPreview;previewNote.textContent='Owner preview. Visitor calling is disabled while you view your own Profile. Open this public Profile in a private window to test visitor calls and voicemail.';
+  if(ownerPreview&&typeof cfg.phoneSettingsUrl==='string')try{const url=new URL(cfg.phoneSettingsUrl,location.href);if(url.origin===location.origin&&!url.username&&!url.password){const setup=document.createElement('a');setup.href=url.href;setup.textContent='Check Phone setup';previewNote.append(document.createTextNode(' '),setup);}}catch{}
   const mailboxStatus=document.createElement('p');mailboxStatus.dataset.profileVoicemailStatus='';
   const voicemailStart=document.createElement('button');voicemailStart.type='button';voicemailStart.className='profile-phone-browser';voicemailStart.dataset.profileVoicemailStart='';voicemailStart.textContent='Leave voicemail';panes.voicemail.append(mailboxStatus,voicemailStart);
   const host=document.createElement('div');host.className='profile-phone';host.dataset.profilePhone='';host.hidden=true;
@@ -82,7 +83,7 @@
     link.setAttribute('aria-disabled',String(ownerPreview||busy||checking||!approved));
     if(approved&&!ownerPreview&&!busy&&!checking)link.href=approved;else link.removeAttribute('href');
     voicemailStart.disabled=ownerPreview||!voicemailEnabled||start.disabled;
-    mailboxStatus.textContent=voicemailEnabled?'Your message uses this phone line’s voicemail greeting and delivery settings.':'Voicemail is unavailable in this browser. You can call the published number from the Call tab.';
+    mailboxStatus.textContent=ownerPreview?'Owner preview does not start visitor calls or voicemail.':voicemailEnabled?'Your message uses this phone line’s voicemail greeting and delivery settings.':browserEnabled?'Voicemail is not set up for this Profile yet. You can use Call instead.':browserReason||'Browser calling and voicemail are not set up for this Profile. You can call the published number from the Call tab.';
     for(const key of ['call','voicemail']){panes[key].hidden=key!==selected;tabButtons[key].disabled=busy||checking;tabButtons[key].setAttribute('aria-selected',String(key===selected));tabButtons[key].tabIndex=key===selected?0:-1;}
     controls.hidden=!busy;
     mute.hidden=!busy||entry.localStopped;mute.disabled=!entry?.call||!entry?.hasMicrophone;

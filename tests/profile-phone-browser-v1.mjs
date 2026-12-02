@@ -16,7 +16,7 @@ const context=await browser.newContext({viewport:{width:390,height:844}}),page=a
 const errors=[];page.on('pageerror',error=>errors.push(error.message));
 await page.addInitScript(()=>{const original=window.setTimeout;window.setTimeout=(fn,ms,...args)=>original(fn,[10000,12000,15000].includes(ms)?400:ms,...args);});
 let published=false,number='+16025550101',revision=0,hang=false,saveLost=false,publicReads=0;const posts=[];
-const owner=()=>({ok:true,contract:'vp3.profile-phone.v1',owner_user_id:41,ready:true,enabled:published,active:published,number_id:published?11:0,revision,numbers:[{id:11,number,agent_name:'My Agent'}],reason:''});
+const owner=()=>({ok:true,contract:'vp3.profile-phone.v1',owner_user_id:41,ready:true,enabled:published,active:published,number_id:published?11:0,revision,numbers:[{id:11,number,agent_name:'My Agent'}],reason:'',calling_setup:{contract:'vp3.profile-phone-readiness.v1',browser_ready:false,voicemail_ready:false,checks:[{id:'publication',label:'Public Profile phone line',ready:published,message:published?'Your approved line is published.':'Save a current line.',href:'',action:''},{id:'storage',label:'Browser call database',ready:false,message:'Run Database Upgrade after uploading the complete release.',href:'/upgrade.php',action:'Open Database Upgrade'},{id:'configuration',label:'Browser phone connection',ready:true,message:'The browser phone connection is configured.',href:'',action:''},{id:'line',label:'Browser calling for this line',ready:false,message:'Check this line after Database Upgrade.',href:'',action:''},{id:'voicemail',label:'Browser voicemail database',ready:true,message:'Voicemail storage is installed.',href:'',action:''}]}});
 await page.route(origin+'/**',async route=>{
  const request=route.request(),url=new URL(request.url());
  if(url.pathname==='/api/profile-phone-v1.php'){
@@ -52,8 +52,10 @@ try{
  number='javascript:alert(1)';await open();await page.waitForFunction(()=>!document.querySelector('.profile-phone-link').hasAttribute('href'));
  check(!await page.locator('.profile-phone-link').getAttribute('href'),'untrusted phone projection cannot create an executable URL');
  number='+16025550101';published=false;await page.goto(origin+'/owner');await page.getByRole('button',{name:'Save calling settings'}).waitFor();
+ check(await page.getByRole('region',{name:'Profile phone readiness'}).isVisible()&&await page.getByRole('link',{name:'Open Database Upgrade'}).getAttribute('href')===origin+'/upgrade.php','owner settings name the missing setup and link to its exact destination');
+ check(await page.locator('#profilePhoneSettings').evaluate(node=>node.scrollWidth<=node.clientWidth+1),'Phone readiness fits the mobile owner settings');
  await page.getByRole('checkbox').check();await page.getByRole('combobox').selectOption('11');await page.getByRole('button',{name:'Save calling settings'}).click();
- await page.getByText('Calling settings saved.',{exact:true}).waitFor();
+ await page.getByText('Calling settings saved. Browser calls still need the setup shown above.',{exact:true}).waitFor();
  check(posts.length===1&&posts[0].owner==='41'&&posts[0].body.csrf_token==='fixture-token'&&posts[0].body.revision===0,'save binds account, CSRF and exact rendered revision');
  check(Object.keys(posts[0].body).sort().join(',')==='csrf_token,enabled,number_id,revision','owner publishes an assigned line ID without accepting an arbitrary phone destination');
  await page.setViewportSize({width:1200,height:900});await page.screenshot({path:'artifacts/profile-reliability/profile-phone-settings-desktop.png'});

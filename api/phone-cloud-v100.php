@@ -19,6 +19,8 @@ if (!$pdo instanceof PDO || !vp3_phone_workspace_available_v1($pdo,$user))
 if (!$pdo || !vp3_phone_schema_ready_v100($pdo))
     vp3_phone_member_json_v100(false,['error'=>'Phone settings require the Cloud database upgrade.'],503);
 $userId=(int)$user['id'];
+if(isset($_SERVER['HTTP_X_VP3_PHONE_OWNER'])&&(string)$_SERVER['HTTP_X_VP3_PHONE_OWNER']!==(string)$userId)
+    vp3_phone_member_json_v100(false,['error'=>'Your account changed. Reload Phone.'],403);
 
 if (($_SERVER['REQUEST_METHOD']??'GET')==='GET') {
     vp3_phone_member_json_v100(true,['state'=>vp3_phone_member_state_v100($pdo,$userId),
@@ -27,11 +29,16 @@ if (($_SERVER['REQUEST_METHOD']??'GET')==='GET') {
 if (($_SERVER['REQUEST_METHOD']??'')!=='POST')
     vp3_phone_member_json_v100(false,['error'=>'GET or POST required.'],405);
 $input=json_decode((string)file_get_contents('php://input'),true);
-if (!is_array($input) || !hash_equals(csrf_token(),(string)($input['csrf_token']??'')))
+if (!is_array($input) || array_is_list($input) || !is_string($input['csrf_token']??null) || !hash_equals(csrf_token(),$input['csrf_token']))
     vp3_phone_member_json_v100(false,['error'=>'Session expired. Refresh and try again.'],419);
 
 try {
     $action=(string)($input['action']??'');
+    if($action==='set_browser_calling'){
+        if((string)($_SERVER['HTTP_X_VP3_PHONE_OWNER']??'')!==(string)$userId)vp3_phone_member_json_v100(false,['error'=>'Your account changed. Reload Phone.'],403);
+        $calling=vp3_phone_browser_settings_save_v1($pdo,$user,$input);
+        vp3_phone_member_json_v100(true,['browser_calling'=>$calling,'state'=>vp3_phone_member_state_v100($pdo,$userId)]);
+    }
     if ($action==='search') {
         $state=vp3_phone_member_state_v100($pdo,$userId);
         if (empty($state['can_register'])) throw new RuntimeException('Your subscription has no available phone number allowance.');
@@ -50,6 +57,10 @@ try {
         vp3_phone_member_json_v100(true,['state'=>vp3_phone_member_state_v100($pdo,$userId)]);
     }
     vp3_phone_member_json_v100(false,['error'=>'Unknown phone action.'],422);
+} catch (VP3PhoneWorkspaceException $error) {
+    vp3_phone_member_json_v100(false,['error'=>$error->getMessage(),'code'=>$error->publicCode],$error->httpStatus);
+} catch (PDOException) {
+    vp3_phone_member_json_v100(false,['error'=>'Phone settings are temporarily unavailable. Retry later.'],503);
 } catch (InvalidArgumentException|RuntimeException $error) {
     vp3_phone_member_json_v100(false,['error'=>$error->getMessage()],422);
 } catch (Throwable) {

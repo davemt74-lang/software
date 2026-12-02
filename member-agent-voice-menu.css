@@ -60,6 +60,10 @@
 }
 .vp3-agent-voice-body[hidden]{display:none!important}
 .vp3-agent-phone-card[hidden]{display:none!important}
+.vp3-agent-phone-card{flex-wrap:wrap}
+.vp3-agent-phone-calling{display:flex;align-items:center;gap:8px;flex-basis:100%;padding-top:8px;border-top:1px solid #e5e7eb;cursor:pointer}
+.vp3-agent-phone-calling input{width:18px;height:18px;accent-color:#0f172a}
+.vp3-agent-phone-calling span:last-child{margin-left:auto}
 .vp3-agent-voice-field{display:grid;gap:5px}
 .vp3-agent-voice-field>span{
   color:#6b7280!important;

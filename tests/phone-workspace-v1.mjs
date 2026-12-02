@@ -413,4 +413,25 @@ await test('Calling permissions opens inside a schedule and returns without losi
  b.findButton('Calling permissions').click();assert.ok(b.document.querySelector('.vp3-phone-auto-call-form'));b.findButton('Back to scheduled call').click();
  assert.equal(b.field('contact-schedule-objectives').value,'Preserve this scheduled objective');assert.equal(b.field('contact-schedule-operator').checked,true);assert.equal(b.calls.some(row=>row.action==='save_auto_call_policy'),false);assert.equal(b.facts.connects,0);b.window.VP3PhoneWorkspaceV1.dispose();
 });
+await test('account calling automatically registers without microphone capture and saved Off survives Chat changes',async()=>{
+ let setting={owner_user_id:1,available:true,enabled:true,revision:0};
+ const stored=new Map([['vp3-browser-calls-v2.1.1','off']]);
+ const b=setup({localStorage:{getItem:key=>stored.get(key)||null,setItem:(key,value)=>stored.set(key,value)},stateResponder:({state})=>{state.browser_calling=setting;for(const line of state.numbers)line.browser_enabled=setting.enabled;},requestResponder:({body})=>{
+  if(body.action!=='set_browser_calling')return;assert.equal(body.revision,setting.revision);setting={...setting,enabled:body.enabled,revision:setting.revision+1};
+  return {ok:true,status:200,json:async()=>({ok:true,browser_calling:setting})};
+ }});
+ await flush();assert.equal(b.facts.registers,1);assert.equal(b.facts.claims,0);assert.equal(b.facts.microphones,0);assert.equal(b.facts.connects,0);
+ b.window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:12,agent_id:2,ready:true});await flush();assert.equal(b.facts.registers,2);
+ b.toggle.click();b.findButton('Turn off browser calls').click();await flush();assert.equal(setting.enabled,false);assert.equal(b.calls.filter(row=>row.action==='set_browser_calling').length,1);
+ b.window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:13,agent_id:2,ready:true});await flush();assert.equal(b.facts.registers,2);assert.ok(b.findButton('Turn on browser calls'));
+ b.findButton('Turn on browser calls').click();await flush();assert.equal(setting.enabled,true);assert.equal(b.facts.registers,3);assert.equal(b.facts.microphones,0);b.window.VP3PhoneWorkspaceV1.dispose();
+});
+await test('an old in-flight state cannot re-enable registration after a newer cross-tab Off',async()=>{
+ const b=setup({stateResponder:({state})=>{state.browser_calling={owner_user_id:1,available:true,enabled:true,revision:0};}});await flush();assert.equal(b.facts.registers,1);
+ const old=structuredClone(b.state),gate=deferred();b.setStateResponder(()=>gate.promise);const request=b.window.VP3PhoneWorkspaceV1.refresh();await flush();
+ b.state.browser_calling={owner_user_id:1,available:true,enabled:false,revision:1};b.state.numbers[0].browser_enabled=false;
+ b.window.emit('vp3:browser-calling-changed',{detail:{owner_id:1,enabled:false,revision:1}});b.setStateResponder(null);
+ gate.resolve({ok:true,status:200,json:async()=>({ok:true,state:old})});await request;await flush();
+ assert.equal(b.facts.registers,1);assert.ok(b.findButton('Turn on browser calls'));assert.equal(b.facts.microphones,0);b.window.VP3PhoneWorkspaceV1.dispose();
+});
 console.log('PHONE_WORKSPACE_DOM=PASS ('+count+' cases)');
