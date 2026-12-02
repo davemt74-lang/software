@@ -57,9 +57,9 @@ try{
    const row=document.createElement('article');row.className='message assistant';const body=document.createElement('div');body.className='message-body';row.append(body);document.getElementById('chatThread').append(row);
    VP3PhoneWorkspaceV1.bindMessage(row,{kind:'voicemail',call_id:call,voicemail_id:'job-4'});
   },call);
-  await f.page.locator('.vp3-phone-voicemail').waitFor();
-  check(await f.page.locator('.vp3-phone-voicemail audio').count()===1,'native voicemail card reaches Chat at '+width);
-  check(await f.page.locator('.vp3-phone-voicemail').evaluate(el=>el.getBoundingClientRect().right<=innerWidth),'native voicemail Chat card fits '+width);
+  const chatVoicemail=f.page.locator('#chatThread .vp3-phone-voicemail');await chatVoicemail.waitFor();
+  check(await chatVoicemail.locator('audio').count()===1,'native voicemail card reaches Chat at '+width);
+  check(await chatVoicemail.evaluate(el=>el.getBoundingClientRect().right<=innerWidth),'native voicemail Chat card fits '+width);
   const read={conversation_id:10,user_message_id:61,assistant_message_id:62,answer:'Here is the voicemail transcript: Call me tomorrow.',phone_tracking_context:{owner_user_id:1,agent_id:2,conversation_id:10},operator_voicemail_readout:{voicemail_id:'job-4',source_message_id:42,read_aloud:true,audio_url:''}};
   await f.page.evaluate(data=>VP3PhoneWorkspaceV1.presentVoicemailReadout(data),read);
   check(await f.page.evaluate(()=>operatorEvidence.speech.length===2&&operatorEvidence.speech[1].text.includes('Call me tomorrow')),'explicit native YES readout uses the exact transcript at '+width);

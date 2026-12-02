@@ -110,7 +110,9 @@ function vp3_operator_phone_reply_plan_v1(PDO $pdo,array $user,array $principal,
     $query=trim($input['message']);$cid=(int)($input['conversation_id']??0);$aid=(int)($principal['agent_id']??0);
     if($cid<1||!preg_match('/\A(?:yes|yes[,. ]+(?:please|read it|play it)|read (?:it|the voicemail)|play (?:it|the voicemail))[.!?]*\z/iu',$query)
         ||isset($input['initiative_reply'])||!vp3_phone_workspace_schema_ready_v1($pdo))return null;
-    $q=$pdo->prepare('SELECT m.id,m.role,m.context_json FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=? AND COALESCE(c.user_agent_id,0)=? WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 1');$q->execute([(int)$user['id'],$aid,$cid]);$last=$q->fetch(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare('SELECT m.id,m.role,m.context_json FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=? AND COALESCE(c.user_agent_id,0)=? WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 1');
+    // SQLite gives COALESCE no column affinity; keep native IDs integer-bound on both drivers.
+    $q->bindValue(1,(int)$user['id'],PDO::PARAM_INT);$q->bindValue(2,$aid,PDO::PARAM_INT);$q->bindValue(3,$cid,PDO::PARAM_INT);$q->execute();$last=$q->fetch(PDO::FETCH_ASSOC);
     if(!$last||$last['role']!=='assistant')return null;
     $phone=vp3_phone_recording_decode_v1($last['context_json'])['phone_v1']??[];
     if((($phone['operator_signal']['version']??null)!==1||($phone['operator_signal']['kind']??null)!=='voicemail')&&($phone['voicemail_offer']??false)!==true)return null;

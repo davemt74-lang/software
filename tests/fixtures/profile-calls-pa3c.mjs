@@ -57,6 +57,7 @@ export class Element extends EventTarget{
   get isConnected(){return this===this.ownerDocument.body||this===this.ownerDocument.head||Boolean(this.parentElement?.isConnected);}
   setAttribute(key,value){this.attrs[key]=String(value);if(key.startsWith('data-'))this.dataset[key.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=String(value);}
   getAttribute(key){return this.attrs[key]??null;}
+  hasAttribute(key){return this.getAttribute(key)!==null;}
   append(...children){for(let child of children){if(typeof child==='string')child=this.ownerDocument.createTextNode(child);child.remove();child.parentElement=this;this.children.push(child);}}
   appendChild(child){this.append(child);return child;}
   insertBefore(child,before){child.remove();child.parentElement=this;const at=this.children.indexOf(before);this.children.splice(at<0?this.children.length:at,0,child);return child;}
