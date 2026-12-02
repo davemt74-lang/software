@@ -204,9 +204,10 @@ function vp3_phone_chat_authorize_v1(PDO $pdo,array $user,array $principal,array
 function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null): array
 {
     if ($mapLink==='' || $mapLink==='localresult' || $mapLink==='voicemail') return [];
-    if ($mapLink==='camera_clip') {
+    if (in_array($mapLink,['camera_clip','phone_media'],true)) {
         $asset=filter_var($deviceId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        return $asset===false?[]:[['type'=>'open_url','label'=>'Open submitted recording','url'=>media_studio_asset_url($asset)]];
+        return $asset===false?[]:[['type'=>'open_url','label'=>$mapLink==='phone_media'?'Open submitted media':'Open submitted recording','url'=>media_studio_asset_url($asset)],
+            ['type'=>'open_url','label'=>'Open in video editor','url'=>url('/video-editor.php?asset='.$asset)]];
     }
     if ($mapLink==='camera_live') {
         if ($cid<1 || !preg_match('/^[a-f0-9]{32}$/D',$deviceId??'') || !preg_match('/^[a-f0-9]{32}$/D',$sourceDevice??'')) return [];
@@ -630,8 +631,9 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
     $cameraPending=vp3_phone_camera_pending_v1($pdo,$uid,$aid,$cid);
     $pairedPending=vp3_paired_phone_pending_v1($pdo,$uid,$aid,$cid);
     $recordPending=vp3_phone_record_pending_v1($pdo,$uid,$aid,$cid);
+    $mediaPending=(bool)vp3_phone_media_announcements_v1($pdo,$uid,$aid,$cid,false);
     $informationPending=(bool)vp3_phone_information_announcements_v1($pdo,$uid,$aid,$cid,false);
-    if (!$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
+    if (!$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
     vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
     $eligible=static function(int $offerId) use($pdo,$user,$principal,$input,$cid): bool {
         try {
@@ -667,6 +669,7 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
         if ($pairedPending) $updates=array_merge($updates,vp3_paired_phone_owner_updates_v1($pdo,$uid,$aid,$cid));
         if ($cameraPending) $updates=array_merge($updates,vp3_phone_camera_chat_updates_v1($pdo,$uid,$aid,$cid));
         if ($recordPending) $updates=array_merge($updates,vp3_phone_record_announcements_v1($pdo,$uid,$aid,$cid));
+        if ($mediaPending) $updates=array_merge($updates,vp3_phone_media_announcements_v1($pdo,$uid,$aid,$cid,true));
         $updates=array_merge($updates,vp3_phone_arrival_deliver_v1($pdo,$user,$principal,$input,$cid));
         if ($localPending) $updates=array_merge($updates,vp3_phone_local_emit_v1($pdo,$user,$principal,$cid,$eligible));
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);

@@ -157,6 +157,7 @@
     } finally { clearTimeout(timer); }
   }
   const camera = window.VP3PhoneCameraHolder?.(request);
+  const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({beforeCapture:()=>camera?.prepareCapture?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
   let agentWorkspace = null;
   const chat = window.VP3PhoneAgentChat?.(request, {
@@ -376,6 +377,7 @@
     const queued = Boolean(pending && pending.id === device?.id);
     const paired = connected && pending?.action !== 'disconnect' ? device : null;
     camera?.bind(paired?.id || null, owner);
+    mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     savedPlace?.bind(paired, owner, available && !queued && navigator.onLine !== false);
     chat?.bind(paired?.id || null, available && navigator.onLine !== false);
     agentWorkspace?.bind(paired,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!queued&&!claim);

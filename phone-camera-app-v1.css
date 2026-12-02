@@ -26,3 +26,13 @@ dialog.phone-camera-app:modal { inset:0; margin:0; width:100%; max-width:none; h
 .phone-camera-app:modal .camera-toolbar button { background:#242c3d; color:#f4f4f9; border:1px solid #ffffff35; border-radius:14px; padding:.45rem .65rem; font-size:.83rem; line-height:1.2; min-height:48px; }
 .phone-camera-app:modal #phone-camera-start { background:#274b49; border-color:#69b9a6; }
 .phone-camera-app:modal #phone-camera-stop { background:#144d41; border-color:#83ddc0; }
+.phone-camera-app .phone-media-submit { padding:12px 16px; border-top:1px solid #526071; }
+.phone-camera-app .phone-media-submit h3 { margin:0 0 6px; font-size:1rem; }
+.phone-camera-app .phone-media-submit p { margin:6px 0; font-size:.875rem; }
+.phone-camera-app .phone-media-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.phone-camera-app .phone-media-actions button { width:auto; min-height:44px; margin:0; font-size:.875rem; }
+.phone-camera-app #phone-media-review img, .phone-camera-app #phone-media-review video { display:block; width:100%; max-height:180px; object-fit:contain; background:#080b10; }
+.phone-camera-app #phone-media-progress { width:100%; }
+.phone-camera-app:modal .phone-media-submit { flex:0 0 auto; max-height:48dvh; overflow:auto; background:#131927; }
+.phone-camera-app:modal .camera-stage { min-height:100px; }
+.phone-camera-app .phone-media-submit [hidden] { display:none!important; }
