@@ -66,6 +66,15 @@ live test repair has been performed during this recovery.
 
 ## Later sequence
 
+Section 6 reviewed workflow retries is implemented on
+`feature/github-workflow-retries-v1`. It adds separate source-pinned consent,
+durable single-dispatch receipts, read-only uncertain recovery, existing-worker
+follow-through and original Chat controls. SQLite/MariaDB service and concurrent
+HTTP acceptance pass locally. Browser and final current-head hosted qualification
+remain release gates; the local browser is blocked by the environment's socket
+restrictions. See [github-workflow-retries-v1.md](github-workflow-retries-v1.md)
+and [GITHUB-WORKFLOW-RETRIES-DEPLOY.txt](GITHUB-WORKFLOW-RETRIES-DEPLOY.txt).
+
 After verified Section 5 merge: Section 6 reviewed workflow retries; Section 7 PR
 dependencies/conflicts; Section 8 project dashboard; Section 9 CI optimization;
 Section 10 reviewed release/deployment management. These sections are separate

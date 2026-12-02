@@ -27,7 +27,7 @@ try{
         if($action==='save'){
             $ids=$_POST['repositories']??[];if(!is_array($ids))throw new Vp3DevelopmentGitHubErrorV1('Choose repositories.',422);
             foreach($ids as &$id){if(!is_string($id)||!preg_match('/\A[1-9][0-9]{0,15}\z/D',$id))throw new Vp3DevelopmentGitHubErrorV1('Choose an installed repository.',422);$id=(int)$id;}unset($id);
-            vp3_github_policy_save_v1($pdo,$actor,['revision'=>$_POST['revision']??null,'repositories'=>$ids,'updates'=>isset($_POST['updates']),'agent_read'=>isset($_POST['agent_read']),'code_read'=>isset($_POST['code_read']),'investigation_read'=>isset($_POST['investigation_read'])]);$notice='GitHub permissions saved.';$changed=true;
+            vp3_github_policy_save_v1($pdo,$actor,['revision'=>$_POST['revision']??null,'repositories'=>$ids,'updates'=>isset($_POST['updates']),'agent_read'=>isset($_POST['agent_read']),'code_read'=>isset($_POST['code_read']),'investigation_read'=>isset($_POST['investigation_read']),'workflow_retry'=>isset($_POST['workflow_retry'])]);$notice='GitHub permissions saved.';$changed=true;
         }elseif($action==='disconnect'){vp3_github_disconnect_v1($pdo,$actor,(string)($_POST['revision']??''));$notice='GitHub disconnected from VP3.';$changed=true;}
         else throw new Vp3DevelopmentGitHubErrorV1('Choose a supported GitHub action.',422);
     }else{if(session_status()===PHP_SESSION_ACTIVE)session_write_close();}
@@ -56,6 +56,8 @@ try{$callback=vp3_github_callback_v1();}catch(Throwable $e){if($error==='')$erro
 <label><input type="checkbox" name="agent_read" <?= $state['agent_read']?'checked':'' ?>> Allow the GitHub specialist to read saved PR findings for my private Agent</label>
 <label><input type="checkbox" name="code_read" <?= $state['code_read']?'checked':'' ?>> Allow explicit source-file previews in linked Coding Canvases</label>
 <label><input type="checkbox" name="investigation_read" <?= !empty($state['investigation_read'])?'checked':'' ?>> Investigate failed watched PRs using bounded job logs, annotations, changed file names and previous runs</label>
+<label><input type="checkbox" name="workflow_retry" <?= !empty($state['workflow_retry'])?'checked':'' ?>> Allow separately reviewed retries of failed PR workflow jobs</label>
+<p class="muted">Each retry needs approval in its original Chat. The installed GitHub App must have Actions write permission, and your GitHub account must have repository write access. The default App registration remains read-only.</p>
 <p>Failure investigation requires updates, Agent reading and proactive specialist access. Raw logs and annotation messages are not retained. Only provisional findings are saved. No retries, code edits or merges are authorized.</p>
 <p>Tracking reads repository metadata, checks and reviews. Source previews require the separate permission above. No repository changes or merges are granted.</p><button class="connections-button" type="submit">Save repository access</button></form>
 <p><a href="<?= e(url('/github-workspace.php')) ?>"<?= $embedded?' target="_blank" rel="noopener noreferrer"':'' ?>>Open GitHub specialist &amp; PR tracking</a><?php if(user_has_role('admin',$actor,true)): ?> · <a href="<?= e(url('/admin/agent-development.php?view=prs')) ?>"<?= $embedded?' target="_blank" rel="noopener noreferrer"':'' ?>>Admin Development tracker</a><?php endif; ?></p>
