@@ -95,7 +95,7 @@
     const scope=()=>({unitId:cfg.unitId,deviceId:selected,profiles:cfg.profiles,agentId:cfg.agentId,conversationId:cfg.conversationId(),now:cfg.now(),testIntent:intents.get(intentKey(selected,cfg.conversationId()))});
     function updateReaderCommand(){
       const url=new URL(cfg.deviceEndpoint,location.href),https=url.protocol==='https:';
-      command.value=view.unit?readerCommand(url.href,view.unit.profile,port.value)||'':'';
+      const value=view.unit?readerCommand(url.href,view.unit.profile,port.value)||'':'';if(command.value!==value)command.value=value;
       command.placeholder=https?'Enter your actual serial port to prepare the command.':'Open your production VP3 site over HTTPS to prepare the reader command.';copy.disabled=!command.value;
     }
     function render(){
@@ -103,7 +103,7 @@
       let next=project(snapshot,scope());
       if(!selected&&next.devices.length===1){selected=next.devices[0].id;next=project(snapshot,scope());}
       if(selected&&!next.devices.some(row=>row.id===selected)&&next.available){selected='';next=project(snapshot,scope());}
-      view=next;heading.textContent=view.summary;box.dataset.guideState=!view.available?'unavailable':!view.row?'unpaired':view.passed&&view.board&&view.steps.find(s=>s.id==='parts').state==='complete'?'checked':'in_progress';
+      view=next;if(heading.textContent!==view.summary)heading.textContent=view.summary;box.dataset.guideState=!view.available?'unavailable':!view.row?'unpaired':view.passed&&view.board&&view.steps.find(s=>s.id==='parts').state==='complete'?'checked':'in_progress';
       const reported=stamp(view.row?.last_report);reportAge.textContent=reported?'Last component report: '+reported+' · '+Math.max(0,Math.floor((cfg.now()-Date.parse(reported))/1000))+' s ago'+(view.report?'':' · last known, not current'):'No component report received for this installation.';
       const options=JSON.stringify(view.devices.map(row=>[row.id,row.name,row.kind,row.installation_id]));
       if(options!==choicesSignature){choicesSignature=options;choice.replaceChildren(new Option('Choose an installation…',''),...view.devices.map(row=>new Option(row.name+' · '+(row.kind==='simulated'?'SIMULATION':'Kit gateway')+' · '+row.installation_id.slice(-8),row.id)));}
@@ -111,11 +111,13 @@
       test.disabled=busy||!view.canTest;download.disabled=busy||!view.available||!view.row;
       pair.disabled=simulate.disabled=busy||!view.available||!view.unit;refresh.disabled=busy;
       setup.hidden=!view.unit;updateReaderCommand();
-      const nextSignature=JSON.stringify([view.simulated,view.steps,view.parts]);if(nextSignature===signature)return;signature=nextSignature;
+      const nextSignature=JSON.stringify([view.simulated,view.steps,view.parts.map(({id,state,fresh,error_code})=>({id,state,fresh,error_code}))]);if(nextSignature===signature)return;signature=nextSignature;
+      const focusedPart=parts.contains(document.activeElement)?document.activeElement.dataset.guideComponent:null;
       progress.replaceChildren();for(const step of view.steps){const li=n('li');li.dataset.guideStep=step.id;li.dataset.stepState=step.state;li.append(n('strong',step.label),n('span',step.state==='complete'?'Checked':step.state==='attention'?'Needs attention':step.state==='action'?'Ready to check':'Waiting','vho-badge muted'),n('p',step.detail,'vho-muted'));progress.append(li);}
       parts.replaceChildren();if(view.simulated)parts.append(n('p','SIMULATION · every readiness value below is simulated.','vho-badge simulated'));
       for(const part of view.parts){const text=part.state==='ready'?(view.simulated?'Simulated ready':'Reported ready'):part.id==='power'&&part.state==='unknown'?'Unmeasured':part.state==='unknown'?'Unknown / stale':part.state;
         const item=button(names[part.id]+': '+text,()=>cfg.onComponent(selected,part.id));item.dataset.guideComponent=part.id;item.dataset.componentState=part.state;if(part.error_code)item.append(n('span',' · '+part.error_code));parts.append(item);}
+      if(focusedPart)[...parts.querySelectorAll('[data-guide-component]')].find(e=>e.dataset.guideComponent===focusedPart)?.focus({preventScroll:true});
     }
     choice.addEventListener('change',()=>{selected=choice.value;render();});port.addEventListener('input',()=>{copy.textContent='Copy reader command';updateReaderCommand();});
     return {update(value){snapshot=value;render();},tick:render,setBusy(value){busy=value;render();},testIntent(id,value){intents.set(intentKey(id,value.conversationId),value);render();},select(id){selected=id;render();},selected:()=>selected,exportScope:scope,

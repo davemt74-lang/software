@@ -5,7 +5,7 @@ actual backend. Exact installation binding, independent freshness, fault/revoke
 recovery, retained manual edits and a bounded private diagnostics download are
 covered. Review also repaired ambiguous test retries so a lost response cannot
 enqueue a second test behind an older acknowledgement. Local evidence: 53 focused
-checks, 39 new browser checks plus retained connection25/ownership46, 105 device
+checks, 40 new browser checks plus retained connection25/ownership46, 105 device
 and 99 ownership SQLite checks; zero browser errors and three responsive layouts.
 The existing 26-workflow inventory is preserved. Per-section software target10/10
 still requires the candidate's exact-head hosted qualification and reviewed merge.

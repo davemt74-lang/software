@@ -80,7 +80,7 @@ merge/source proof; pending CI is not a passing result.
 | Progress and recovery | Independent gateway/component freshness; typed permissions; faults, USB loss, stale reports and revoke withdraw readiness | 53 focused model/export/command checks; simulator and physical-gateway-report browser cases |
 | Durable round trip | Correct private Agent/conversation/session; real saved acknowledgement; uncertain response retries one intent | Actual service commits a response that the browser deliberately loses; retry produces no duplicate message |
 | Private support export | Fresh checks before/after history; whitelist, redaction and bounds; blocked after failed read or context withdrawal | Focused export regressions and actual browser download/failure/race scenarios |
-| Existing UI and compatibility | Original form/Chat preserved; clickable components; no media/physical dispatch; responsive layout | 39 new browser checks; retained connection25 and ownership46; desktop/tablet/mobile screenshots; zero JS errors |
+| Existing UI and compatibility | Original form/Chat preserved; clickable components; no media/physical dispatch; responsive layout | 40 new browser checks; retained connection25 and ownership46; desktop/tablet/mobile screenshots; zero JS errors |
 | Release integrity | Existing Section 15 gates, database behavior, current-head CI and source-qualified merge | 105 SQLite device checks, 99 ownership checks; workflow inventory remains26; hosted SQLite/MySQL/browser and broader checks required |
 
 Useful commands:
@@ -95,7 +95,8 @@ php tests/hardware-owned-v1.php
 node tests/ci-workflow-consolidation.mjs
 ```
 
-The source extends Cloud #1053 on `codex/kit-guided-connect-check-20261202`.
+The source is tracked in [Cloud #1056](https://github.com/davemt74-lang/software/pull/1056),
+stacked on Cloud #1053.
 Parent release qualification and this candidate's own hosted CI govern merge.
 No live deployment is included. Physical sound, microphone quality, screen,
 touch, camera, wiring and electrical acceptance remain **pending the kits**.

@@ -64,11 +64,11 @@
       guide?.testIntent(row.id,{state:'sending',commandId:request.commandId,conversationId});
       try{
       const result=await owner('test',{id:row.id,request_id:request.id,agent_id:Number(cfg.agentId),conversation_id:conversationId});
-      if(result.device?.id!==row.id)throw new Error('The test response did not match this installation. Refresh before retrying.');
+      if(result.device?.id!==row.id||result.device.installation_id!==row.installation_id||typeof result.device.connection_test?.id!=='string')throw new Error('The test response did not match this installation. Refresh before retrying.');
       request.commandId=result.device.connection_test?.id||null;request.confirmed=true;
       guide?.testIntent(row.id,{state:'waiting',commandId:request.commandId,conversationId});
       status('Test message sent. Waiting for this device to acknowledge it.');await refresh();
-      }catch(error){guide?.testIntent(row.id,{state:'unknown',commandId:null,conversationId});throw error;}
+      }catch(error){guide?.testIntent(row.id,{state:request.confirmed?'waiting':'unknown',commandId:request.confirmed?request.commandId:null,conversationId});throw error;}
     }
     async function downloadDiagnostics(id){
       try{

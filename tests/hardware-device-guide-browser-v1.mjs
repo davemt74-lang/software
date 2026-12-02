@@ -50,7 +50,8 @@ try{
  await guide.locator('[data-guide-component=speaker]').click();check(await cardA.locator('[data-component-id=speaker]').evaluate(e=>e===document.activeElement),'Component check opens its existing diagnostic detail');
  await guide.getByRole('button',{name:'Check VP3 round trip',exact:true}).click();await guide.locator('[data-guide-step=test][data-step-state=complete]').waitFor();
  check(await guide.getAttribute('data-guide-state')==='checked'&&(await messages()).length===1,'Round trip is checked only after the real saved private Chat acknowledgement');
- await cardA.getByRole('button',{name:'Simulate speaker error',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=attention]').waitFor();
+ await guide.locator('[data-guide-component=speaker]').focus();await cardA.getByRole('button',{name:'Simulate speaker error',exact:true}).evaluate(button=>button.click());await guide.locator('[data-guide-step=parts][data-step-state=attention]').waitFor();
+ check(await guide.locator('[data-guide-component=speaker]').evaluate(e=>e===document.activeElement),'Asynchronous component updates preserve keyboard focus in the guide');
  check(await guide.getAttribute('data-guide-state')!=='checked','A component error withdraws overall qualification while preserving the distinct gateway receipt');
  await cardA.getByRole('button',{name:'Restore simulated speaker',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=complete]').waitFor();
  check(true,'Fresh simulator reports recover a component failure in the guide');
