@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {createServer} from 'node:net';
+import {createRequire} from 'node:module';
+
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const root=path.resolve(new URL('..',import.meta.url).pathname),tmp=await fs.mkdtemp(path.join(os.tmpdir(),'vp3-kit-guide-'));
+const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
+const origin='http://127.0.0.1:'+port;
+const server=spawn(process.env.PHP_BINARY||'php',['-S','127.0.0.1:'+port,'-t',root,root+'/tests/fixtures/hardware-device-router-v1.php'],{env:{...process.env,STRIPE_SECRET_KEY:'',VP3_HARDWARE_STRIPE_WEBHOOK_SECRET:'',VP3_HARDWARE_STORE_TEST_DB:tmp+'/guide.sqlite'},stdio:['ignore','pipe','pipe']});
+let logs='',browser,page;server.stdout.on('data',v=>logs+=v);server.stderr.on('data',v=>logs+=v);
+const checks=[],errors=[],wire=[],ownerRequests=[],downloads=[];const check=(value,label)=>{assert.ok(value,label);checks.push(label);};
+const artifacts=root+'/artifacts/hardware-device-guide';await fs.mkdir(artifacts,{recursive:true});
+const post=async(endpoint,action,data={},grant=null)=>{
+ const own=endpoint!=='device-link-v1',response=await page.request.post(origin+'/api/'+endpoint+'.php',{headers:{...(own?{'X-VP3-Working-Attention':'fixture-store-binding-2'}:{}),...(grant?{Authorization:'Bearer '+grant.credential,...(grant.session_token?{'X-VP3-Device-Session':grant.session_token}:{})}:{})},data:{...(own?{owner_id:2,csrf_token:'fixture-store-token-2'}:{protocol:'vp3.device.v1'}),action,...data}});
+ const result=await response.json();assert.equal(response.status(),200,JSON.stringify(result));return result;
+};
+const owner=(action,data={})=>post('hardware-owned-devices-v1',action,data);
+const owned=(action,data={})=>post('hardware-owned-v1',action,data);
+const device=(action,data={},grant=null)=>post('device-link-v1',action,data,grant);
+const messages=async()=>{const r=await page.request.post(origin+'/fixture/device-control',{data:{action:'messages'}});return (await r.json()).messages;};
+async function until(work,label){for(let i=0;i<100;i++){if(await work())return;await page.waitForTimeout(100);}throw new Error(label);}
+async function send(grant,payload){await device('event',{message:{protocol:'vp3.device.v1',message_id:randomUUID(),device_id:grant.device_id,installation_id:grant.installation_id,session_id:grant.session_id,message_type:'device.state.report',sequence:grant.sequence++,timestamp:new Date().toISOString(),policy_revision:grant.policy_revision,payload}},grant);}
+try{
+ let ready=false;for(let i=0;i<150;i++){try{const r=await fetch(origin+'/fixture/hardware-owned?hardware_owned=1&owner=2');const body=await r.text();if(r.ok&&body.includes('vp3HardwareOwnedTemplate')){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,50));}
+ assert.ok(ready,logs.slice(-2000));
+ browser=await chromium.launch({headless:true,args:['--no-sandbox',...(process.env.VP3_BROWSER_SINGLE_PROCESS==='1'?['--no-zygote','--single-process']:[])],...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
+ page=await browser.newPage({viewport:{width:1440,height:1050}});page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));page.on('download',d=>downloads.push(d));
+ page.on('request',request=>{if(request.url().endsWith('/api/device-link-v1.php')){const body=request.postDataJSON();wire.push({action:body.action,type:body.message?.message_type});}if(request.url().endsWith('/api/hardware-owned-devices-v1.php'))ownerRequests.push(request.postDataJSON());});
+ await page.goto(origin+'/fixture/hardware-owned?hardware_owned=1&owner=2');
+ const panel=page.locator('#vp3HardwareOwnedCanvas');await panel.locator('[data-hardware-unit-id]').first().waitFor();
+ const purchased=(await owned('list')).items,kits=purchased.filter(r=>r.purchase.kind==='kit'),audio=kits.filter(r=>r.purchase.kit_id==='audio-starter-v1'),screen=kits.find(r=>r.purchase.kit_id==='screen-camera-starter-v1');
+ check(await panel.getByRole('button',{name:'Connect & Check Kit',exact:true}).count()===3,'Each supported purchased kit gets a guided entry; loose parts keep the existing UI');
+ await panel.locator('[data-hardware-unit-id="'+audio[0].id+'"]').getByRole('button',{name:'Connect & Check Kit',exact:true}).click();
+ const guide=panel.locator('[data-kit-guide]');await guide.locator('[data-guide-step=kit][data-step-state=complete]').waitFor();
+ check((await guide.innerText()).includes(audio[0].id.slice(-8))&&await guide.getAttribute('data-guide-state')==='unpaired','Guide starts from the exact purchased unit without borrowing another installation');
+ check(await page.locator('#chatInput').isVisible()&&await page.locator('#chatForm').count()===1,'Guided setup preserves the existing Agent composer');
+ await panel.getByLabel('Location',{exact:true}).fill('Keep this unsaved setup note');
+ await guide.getByRole('button',{name:'Try with simulator',exact:true}).click();
+ await guide.locator('[data-guide-step=parts][data-step-state=complete]').waitFor();
+ const rowA=(await owner('list',{unit_id:audio[0].id})).devices[0],cardA=panel.locator('[data-device-id="'+rowA.id+'"]');
+ check(rowA.kind==='simulated'&&rowA.owned_unit_id===audio[0].id,'Guide simulator enrolls through the real API and binds only the selected purchase');
+ check(await guide.locator('[data-guide-component]').count()===4&&(await guide.innerText()).includes('SIMULATION'),'Audio checks expose all four stable parts and explicit simulation labels');
+ check(await guide.locator('[data-physical-acceptance=pending]').count()===1,'No software step marks physical acceptance complete');
+ check(await panel.getByLabel('Location',{exact:true}).inputValue()==='Keep this unsaved setup note','Setup refresh does not overwrite unsaved installation notes');
+ await guide.locator('[data-guide-component=speaker]').click();check(await cardA.locator('[data-component-id=speaker]').evaluate(e=>e===document.activeElement),'Component check opens its existing diagnostic detail');
+ await guide.getByRole('button',{name:'Check VP3 round trip',exact:true}).click();await guide.locator('[data-guide-step=test][data-step-state=complete]').waitFor();
+ check(await guide.getAttribute('data-guide-state')==='checked'&&(await messages()).length===1,'Round trip is checked only after the real saved private Chat acknowledgement');
+ await cardA.getByRole('button',{name:'Simulate speaker error',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=attention]').waitFor();
+ check(await guide.getAttribute('data-guide-state')!=='checked','A component error withdraws overall qualification while preserving the distinct gateway receipt');
+ await cardA.getByRole('button',{name:'Restore simulated speaker',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=complete]').waitFor();
+ check(true,'Fresh simulator reports recover a component failure in the guide');
+ let discarded=false,uncertainCommand=null;
+ await page.route('**/api/hardware-owned-devices-v1.php',async route=>{
+  if(route.request().postDataJSON().action==='test'&&!discarded){discarded=true;const r=await route.fetch();const body=await r.json();uncertainCommand=body.device.connection_test.id;return route.fulfill({status:200,body:'{invalid-json'});}return route.continue();
+ });
+ const beforeTests=ownerRequests.filter(r=>r.action==='test').length;
+ await guide.getByRole('button',{name:'Check VP3 round trip',exact:true}).click();await guide.getByText('Connection test outcome unconfirmed · retry safely',{exact:true}).waitFor();
+ check(await guide.getAttribute('data-guide-state')!=='checked','An uncertain new test response cannot inherit the previous passing receipt');
+ await until(async()=>{const row=(await owner('list',{unit_id:audio[0].id})).devices.find(r=>r.id===rowA.id);return row.connection_test?.id===uncertainCommand&&row.connection_test.state==='acknowledged';},'Simulator did not acknowledge the committed uncertain test');
+ await guide.getByRole('button',{name:'Check VP3 round trip',exact:true}).click();await guide.locator('[data-guide-step=test][data-step-state=complete]').waitFor();
+ const intents=ownerRequests.filter(r=>r.action==='test').slice(beforeTests);
+ check(intents.length===2&&intents[0].request_id===intents[1].request_id&&(await messages()).length===2,'Retry after a lost committed response reuses one request ID and creates no duplicate message');
+ await page.unroute('**/api/hardware-owned-devices-v1.php');
+ const downloadPromise=page.waitForEvent('download');await guide.getByRole('button',{name:'Download kit diagnostics',exact:true}).click();const download=await downloadPromise;
+ const support=JSON.parse(await fs.readFile(await download.path(),'utf8'));
+ check(support.schema==='vp3.kit.check.report.v1'&&support.kit.id===audio[0].id&&support.connection.installation_id===rowA.installation_id,'Diagnostics download identifies the exact unit and installation');
+ check(support.physical_acceptance==='pending'&&!/vp3kit_|vp3sess_|pairing_id|verifier|context_json|message_text/.test(JSON.stringify(support)),'Downloaded report excludes credentials, pairing proofs and private Chat text');
+ const lastActions=ownerRequests.slice(-3).map(r=>r.action);check(JSON.stringify(lastActions)===JSON.stringify(['list','events','list']),'Export rechecks owner/device authority after reading diagnostic history');
+ let exportLists=0;
+ await page.route('**/api/hardware-owned-devices-v1.php',async route=>{if(route.request().postDataJSON().action==='list'&&++exportLists===2)return route.fulfill({status:503,json:{ok:false,error:'Current diagnostics unavailable'}});return route.continue();});
+ const beforeDownloads=downloads.length;await guide.getByRole('button',{name:'Download kit diagnostics',exact:true}).click();await guide.locator('[data-guide-step]').first().waitFor({state:'detached'});
+ check(downloads.length===beforeDownloads&&await guide.getAttribute('data-guide-state')==='unavailable','A failed final authority read prevents download and clears cached progress');
+ await page.unroute('**/api/hardware-owned-devices-v1.php');await guide.getByRole('button',{name:'Refresh kit status',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=complete]').waitFor();
+ check(true,'A successful fresh read recovers the unavailable guide without changing setup notes');
+ await panel.getByLabel('Location',{exact:true}).fill(audio[0].location||'');await panel.getByRole('button',{name:'All my hardware',exact:true}).click();await panel.locator('[data-hardware-unit-id="'+screen.id+'"]').waitFor();
+ await panel.locator('[data-hardware-unit-id="'+screen.id+'"]').getByRole('button',{name:'Connect & Check Kit',exact:true}).click();await guide.locator('[data-guide-step=kit]').waitFor();
+ check(await guide.getAttribute('data-guide-state')==='unpaired','The screen kit cannot inherit the audio kit’s receipt or connection');
+ await guide.getByRole('button',{name:'Try with simulator',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=complete]').waitFor();
+ check(await guide.locator('[data-guide-component]').count()===7,'Screen guide adds distinct display, touch and camera checks');
+ await guide.getByRole('button',{name:'Check VP3 round trip',exact:true}).click();await guide.locator('[data-guide-step=test][data-step-state=complete]').waitFor();
+ check(await guide.getAttribute('data-guide-state')==='checked','The screen profile completes its own actual private Chat round trip');
+ for(const [name,width]of[['desktop',1440],['tablet',768],['mobile',390]]){
+  await page.setViewportSize({width,height:1050});await guide.scrollIntoViewIfNeeded();await panel.evaluate(e=>e.scrollTop=Math.max(0,e.scrollTop-40));await page.screenshot({path:artifacts+'/'+name+'.png',fullPage:true});
+  const layout=await panel.evaluate(e=>({horizontal:e.scrollWidth>e.clientWidth+1||document.documentElement.scrollWidth>innerWidth+1,nested:[...e.querySelectorAll('*')].filter(n=>!['TEXTAREA','SELECT'].includes(n.tagName)&&['auto','scroll'].includes(getComputedStyle(n).overflowY)&&n.scrollHeight>n.clientHeight+1).length}));
+  check(!layout.horizontal&&layout.nested===0,name+' guided flow fits without horizontal overflow or nested scrolling');check(await page.locator('#chatInput').isVisible(),name+' keeps the original Chat composer visible');
+ }
+ const screenRow=(await owner('list',{unit_id:screen.id})).devices[0];await panel.locator('[data-device-id="'+screenRow.id+'"]').getByRole('button',{name:'Revoke connection',exact:true}).click();
+ await guide.locator('[data-guide-step=pair][data-step-state=attention]').waitFor();
+ check(await guide.getAttribute('data-guide-state')!=='checked'&&await guide.locator('[data-guide-component][data-component-state=ready]').count()===0,'Revocation withdraws guide progress and all component readiness');
+ await panel.getByRole('button',{name:'All my hardware',exact:true}).click();await panel.locator('[data-hardware-unit-id="'+audio[1].id+'"]').getByRole('button',{name:'Connect & Check Kit',exact:true}).click();await guide.locator('[data-guide-step=kit]').waitFor();
+ const wrong=await device('pair_start',{profile:'screen-camera-starter-v1',kind:'physical',verifier:randomBytes(32).toString('hex')});
+ await guide.getByRole('button',{name:'Enter pairing code',exact:true}).click();await panel.getByLabel('Device pairing code',{exact:true}).fill(wrong.code);await panel.getByRole('button',{name:'Review pairing code',exact:true}).click();
+ await panel.getByText('does not match the selected purchased kit',{exact:false}).waitFor();
+ check(await panel.getByRole('button',{name:'Approve pairing',exact:true}).isDisabled()&&(await panel.innerText()).includes('does not match the selected purchased kit'),'Pairing review rejects a code for the wrong kit profile');
+ const verifier=randomBytes(32).toString('hex'),pair=await device('pair_start',{profile:'audio-starter-v1',kind:'physical',verifier});
+ await panel.getByLabel('Device pairing code',{exact:true}).fill(pair.code);await panel.getByRole('button',{name:'Review pairing code',exact:true}).click();
+ await until(()=>panel.getByRole('button',{name:'Approve pairing',exact:true}).isEnabled(),'Matching pairing review did not complete');
+ await panel.getByLabel('Connection name',{exact:true}).fill('USB <img src=x onerror=alert(1)>');
+ const chosen=panel.getByLabel('Purchased kit',{exact:true});check(await chosen.isDisabled()&&await chosen.inputValue()===audio[1].id,'Guided approval locks to the selected purchased unit even when two kits are identical');
+ await panel.getByRole('button',{name:'Approve pairing',exact:true}).click();await guide.locator('[data-guide-step=pair][data-step-state=complete]').waitFor();
+ check(await guide.locator('[data-guide-step=link]').getAttribute('data-step-state')==='waiting','Approved pairing alone does not claim the gateway or USB board is connected');
+ const grant=await device('pair_exchange',{pairing_id:pair.pairing_id,verifier,request_id:randomUUID()});Object.assign(grant,await device('open',{device_id:grant.device_id,installation_id:grant.installation_id,policy_revision:grant.policy_revision,boot_id:randomUUID(),request_id:randomUUID()},grant));grant.sequence=1;
+ const report={firmware_version:'0.1.0',sdk_version:'vp3-homeserver-usb-diagnostics-1',source:'usb_driver',board_link:'disconnected',components:{controller:{state:'unavailable'},microphone:{state:'unknown'},speaker:{state:'unknown'},power:{state:'unknown'}}};
+ await send(grant,report);await guide.getByRole('button',{name:'Refresh kit status',exact:true}).click();await guide.getByText('Gateway connected · USB board unavailable',{exact:true}).waitFor();
+ check(await guide.locator('img').count()===0&&await panel.locator('.vkd-device img').count()===0,'Connection labels remain text in the guided view and retained cards');
+ check(await guide.getAttribute('data-guide-state')!=='checked','Gateway delivery and an absent USB board remain visibly separate');
+ report.board_link='connected';for(const [id,part]of Object.entries(report.components))part.state=id==='power'?'unknown':'ready';await send(grant,report);await guide.getByRole('button',{name:'Refresh kit status',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=complete]').waitFor();
+ check((await guide.innerText()).includes('Reported ready')&&!(await guide.innerText()).includes('Simulated ready'),'Physical gateway driver claims remain distinct from simulator values');
+ await page.request.post(origin+'/fixture/device-control',{data:{action:'report_stale',id:grant.device_id}});await guide.getByRole('button',{name:'Refresh kit status',exact:true}).click();await guide.getByText('Waiting for fresh component reports',{exact:true}).waitFor();
+ check(await guide.locator('[data-guide-component][data-component-state=ready]').count()===0,'Stale component reports withdraw every ready check despite fresh gateway contact');
+ await send(grant,report);await guide.getByRole('button',{name:'Refresh kit status',exact:true}).click();await guide.locator('[data-guide-step=parts][data-step-state=complete]').waitFor();
+ let releaseEvents,eventsStarted;const started=new Promise(r=>eventsStarted=r),released=new Promise(r=>releaseEvents=r);
+ await page.route('**/api/hardware-owned-devices-v1.php',async route=>{if(route.request().postDataJSON().action==='events'){eventsStarted();await released;}return route.continue();});
+ const countBeforeContext=downloads.length;await guide.getByRole('button',{name:'Download kit diagnostics',exact:true}).click();await started;
+ await page.evaluate(()=>{window.STONEFELLOW_CHAT.userId=3;});await page.waitForTimeout(1000);releaseEvents();await page.waitForTimeout(350);
+ check(downloads.length===countBeforeContext&&await panel.count()===0,'Owner context withdrawal blocks a delayed export and disposes private guide data');
+ await page.unroute('**/api/hardware-owned-devices-v1.php');await page.goto(origin+'/fixture/hardware-owned?hardware_owned=1&owner=3');await panel.getByText('Your hardware starts with a purchase',{exact:true}).waitFor();
+ check(await panel.locator('[data-kit-guide]').count()===0&&!(await panel.innerText()).includes('Office kit'),'Another account inherits neither guide selection nor previous kit diagnostics');
+ check(!wire.some(r=>/record|capture|camera|play|tone|cancel|flash/i.test(r.action)||/command|media|capture/.test(r.type||'')),'The complete guided flow dispatches no media or physical operation');
+ check(errors.length===0,'No uncaught browser errors: '+errors.join('; '));
+ console.log('HARDWARE_DEVICE_GUIDE_BROWSER_V1=PASS checks='+checks.length+'\n'+checks.map(v=>'  '+v).join('\n'));
+}catch(error){console.error(logs.slice(-2200));throw error;}
+finally{await browser?.close();server.kill('SIGTERM');await fs.rm(tmp,{recursive:true,force:true});}

@@ -223,11 +223,14 @@ jobs:
           node --check hardware-store-v1.js
           node --check hardware-owned-v1.js
           node --check hardware-device-v1.js
+          node --check hardware-device-guide-v1.js
+          node tests/hardware-device-guide-v1.mjs
           node tests/hardware-builds-browser-v1.mjs
           node tests/hardware-store-browser-v1.mjs
           node tests/hardware-owned-browser-v1.mjs
           node tests/hardware-device-browser-v1.mjs
           node tests/hardware-builds-live-browser-v1.mjs
+          node tests/hardware-device-guide-browser-v1.mjs
           node tests/tracky-fleet-health-read-ui-v1.mjs
           node tests/member-navigation-contract.mjs
           node tests/member-sidebar-shell-contract.mjs
@@ -242,4 +245,5 @@ jobs:
             artifacts/hardware-owned/
             artifacts/hardware-device/
             artifacts/hardware-builds-live/
+            artifacts/hardware-device-guide/
           if-no-files-found: error

@@ -78,7 +78,9 @@
       if(item.location)card.append(node('p',item.location));
       card.append(node('p',commercialStatus(item),'vho-reference'),node('p','Setup: '+labelize(item.setup?.installation_status||'not_started')+' · your report','vho-reference'));
       if(item.tracky?.binding?.site_id)card.append(node('p','Tracky source linked · '+labelize(item.tracky.state),'vho-reference'));
-      const actions=node('div',undefined,'vho-actions');actions.append(button('Manage installation',()=>void operation(s,()=>loadItem(s,item.id)),true));card.append(actions);grid.append(card);
+      const actions=node('div',undefined,'vho-actions');actions.append(button('Manage installation',()=>void operation(s,()=>loadItem(s,item.id)),true));
+      if(item.purchase?.kind==='kit'&&cfg.deviceProfiles?.[item.purchase.kit_id])actions.append(button('Connect & Check Kit',()=>void operation(s,async()=>{await loadItem(s,item.id);s.kitConnections?.openGuide();})));
+      card.append(actions);grid.append(card);
     }root.append(grid);
     if(s.nextCursor){const page=node('div',undefined,'vho-pagination');page.append(button('More purchased hardware',()=>void operation(s,()=>loadList(s,true))));root.append(page);}
     if(s.reconciliationPending)root.append(note('Older verified purchases are still being registered. Refresh hardware to continue.'));

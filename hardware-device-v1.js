@@ -23,6 +23,13 @@
     const serverNow=()=>serverEpoch+performance.now()-serverMono,simButtons=new Map();
     const controller=new AbortController(),simulators=new Map(),testRequests=new Map();
     const active=()=>!disposed&&section.isConnected&&cfg.isActive();
+    const guide=cfg.unitId?window.VP3KitGuideV1?.mount(section,{unitId:cfg.unitId,agentId:cfg.agentId,deviceEndpoint,
+      profiles:Object.fromEntries(Object.entries(profiles).map(([id,p])=>[id,{components:p.parts}])),now:serverNow,conversationId:chat,isActive:active,
+      onRefresh:()=>void work(()=>refresh()),onPair:()=>{pairBox.scrollIntoView({block:'start'});code.focus();},
+      onSimulate:profile=>void work(()=>startSimulator(profile)),onTest:id=>void work(async()=>{const row=devices.find(r=>r.id===id);if(!row)throw new Error('Refresh and select this installation again.');await runTest(row);}),
+      onDownload:id=>void work(()=>downloadDiagnostics(id)),onComponent:(id,part)=>{const card=[...cards.querySelectorAll('[data-device-id]')].find(e=>e.dataset.deviceId===id),target=card?.querySelector('[data-component-id="'+part+'"]');if(target){target.tabIndex=-1;target.scrollIntoView({block:'center'});target.focus({preventScroll:true});}}
+    }):null;
+    if(guide)section.insertBefore(section.lastElementChild,controls);
     function status(text,error=false){if(active()){message.textContent=text;message.dataset.error=String(error);}}
     async function http(url,body,{grant=null,keepalive=false,signal=controller.signal}={}){
       const own=url===ownerEndpoint;
@@ -43,9 +50,43 @@
     const owner=(action,data={})=>{if(!active())return Promise.reject(new Error('Your workspace changed. Reopen My hardware.'));return http(ownerEndpoint,{action,...data});};
     const device=(action,data={},grant=null,signal=controller.signal)=>http(deviceEndpoint,{action,...data},{grant,signal});
     async function work(run){
-      if(!active()||busy)return;busy=true;controls.inert=true;
+      if(!active()||busy)return;busy=true;controls.inert=true;guide?.setBusy(true);
       try{await run();}catch(error){if(error.name!=='AbortError')status(error.message,true);}
-      finally{busy=false;controls.inert=false;}
+      finally{busy=false;controls.inert=false;guide?.setBusy(false);}
+    }
+    async function runTest(row){
+      const conversationId=chat();if(conversationId<1)throw new Error('Open a private Agent conversation before running the connection test.');
+      const key=row.id+':'+cfg.agentId+':'+conversationId;
+      let request=testRequests.get(key);
+      if(!request||(request.confirmed&&request.commandId===row.connection_test?.id&&['acknowledged','expired','cancelled'].includes(row.connection_test?.state))){request={id:uuid(),commandId:null,confirmed:false};testRequests.set(key,request);}
+      // Preserve uncertain intent even when the cached row still shows an
+      // older acknowledgement. Retrying must never enqueue a second test.
+      guide?.testIntent(row.id,{state:'sending',commandId:request.commandId,conversationId});
+      try{
+      const result=await owner('test',{id:row.id,request_id:request.id,agent_id:Number(cfg.agentId),conversation_id:conversationId});
+      if(result.device?.id!==row.id)throw new Error('The test response did not match this installation. Refresh before retrying.');
+      request.commandId=result.device.connection_test?.id||null;request.confirmed=true;
+      guide?.testIntent(row.id,{state:'waiting',commandId:request.commandId,conversationId});
+      status('Test message sent. Waiting for this device to acknowledge it.');await refresh();
+      }catch(error){guide?.testIntent(row.id,{state:'unknown',commandId:null,conversationId});throw error;}
+    }
+    async function downloadDiagnostics(id){
+      try{
+      const selected=guide?.selected();if(!id||id!==selected)throw new Error('Select this installation again.');
+      const first=await owner('list',{unit_id:cfg.unitId});
+      const row=first.devices?.find(row=>row.id===id&&row.owned_unit_id===cfg.unitId);
+      if(first.available!==true||!row)throw new Error('Current diagnostics are unavailable. Refresh this kit.');
+      const log=await owner('events',{id});
+      const latest=await owner('list',{unit_id:cfg.unitId});
+      if(!active()||guide.selected()!==selected)throw new Error('The selected installation changed. Download again after reviewing it.');
+      const final=latest.devices?.find(candidate=>candidate.id===id&&candidate.installation_id===row.installation_id&&candidate.owned_unit_id===cfg.unitId);
+      if(latest.available!==true||!final||!Number.isFinite(Date.parse(latest.server_time)))throw new Error('Current diagnostics are unavailable. Refresh this kit.');
+      const report=window.VP3KitGuideV1.supportReport(latest,{...guide.exportScope(),now:Date.parse(latest.server_time)},log.events);
+      if(!active()||guide.selected()!==selected)return;
+      const href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)+'\n'],{type:'application/json'})),a=n('a');
+      a.href=href;a.download='VP3-kit-diagnostics-'+cfg.unitId+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(href),0);
+      status('Kit diagnostics downloaded. Credentials, pairing codes, local ports and private Chat text are excluded.');
+      }catch(error){guide?.update({available:false});throw error;}
     }
     function fresh(row){const at=Date.parse(row.last_contact||'');return row.state==='connected'&&Number.isFinite(at)&&serverNow()-at<=91000;}
     function renderCards(){
@@ -79,13 +120,7 @@
           ['queued','delivered'].includes(test.state)?'Waiting for the device acknowledgement…':'Connection test: '+words(test.state);}
         const receipt=n('p',testText,'vkd-test');receipt.dataset.connectionTest=test?.state==='acknowledged'&&(!online||!test.current_session)?'previous':test?.state||'not_run';card.append(receipt);
         const actions=n('div',undefined,'vho-actions');
-        const testButton=b('Test connection',()=>void work(async()=>{
-          const conversationId=chat();if(conversationId<1)throw new Error('Open a private Agent conversation before running the connection test.');
-          const key=row.id+':'+cfg.agentId+':'+conversationId;
-          if(!testRequests.has(key)||row.connection_test?.state==='acknowledged'||['expired','cancelled'].includes(row.connection_test?.state))testRequests.set(key,uuid());
-          await owner('test',{id:row.id,request_id:testRequests.get(key),agent_id:Number(cfg.agentId),conversation_id:conversationId});
-          status('Test message sent. Waiting for this device to acknowledge it.');await refresh();
-        }),true);
+        const testButton=b('Test connection',()=>void work(()=>runTest(row)),true);
         testButton.disabled=!online||['queued','delivered'].includes(test?.state);actions.append(testButton);
         const sim=simulators.get(row.id);
         if(sim?.running){
@@ -112,7 +147,9 @@
       if(!active()||refreshing)return;refreshing=true;const revision=++epoch;
       try{
         const result=await owner('list',cfg.unitId?{unit_id:cfg.unitId}:{});
+        if(result.available!==true||!Array.isArray(result.devices)||!Array.isArray(result.units)||!Number.isFinite(Date.parse(result.server_time)))throw new Error('Current device status is unavailable.');
         if(!active()||revision!==epoch)return;devices=result.devices||[];units=result.units||[];lastRefresh=performance.now();serverEpoch=Date.parse(result.server_time);serverMono=performance.now();renderCards();
+        guide?.update(result);
         // Refresh only the already active, exact conversation through canonical Chat.
         // The saved receipt is the authority; never synthesize a local success bubble.
         const continuity=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
@@ -123,7 +160,7 @@
         for(const sim of simulators.values()){const row=devices.find(d=>d.id===sim.id);if(sim.running&&row&&['revoked','suspended','disabled'].includes(row.state))stopLocal(sim);}
         if(!review)status('Connection status comes from this device’s authenticated contact. Component readiness is reported separately.');
       }catch(error){
-        if(active()&&revision===epoch){devices=[];cards.replaceChildren(n('p',error.message,'vho-note warning'));status('Current device status is unavailable. Refresh to verify the connection.',true);pairBox.inert=true;for(const button of simButtons.values())button.disabled=true;for(const sim of simulators.values())stopLocal(sim);}
+        if(active()&&revision===epoch){devices=[];guide?.update({available:false});cards.replaceChildren(n('p',error.message,'vho-note warning'));status('Current device status is unavailable. Refresh to verify the connection.',true);pairBox.inert=true;for(const button of simButtons.values())button.disabled=true;for(const sim of simulators.values())stopLocal(sim);}
         throw error;
       }finally{refreshing=false;}
     }
@@ -151,8 +188,9 @@
         sim.grant=await call('pair_exchange',{pairing_id:pairing.pairing_id,verifier:secret,request_id:uuid()});
         const session=await call('open',{device_id:sim.grant.device_id,installation_id:sim.grant.installation_id,boot_id:uuid(),request_id:uuid(),policy_revision:sim.grant.policy_revision},sim.grant);
         sim.grant={...sim.grant,...session};sim.sequence=session.next_sequence;sim.serverEpoch=Date.parse(session.server_time);sim.serverMono=performance.now();
-        const report=()=>({firmware_version:'simulated',sdk_version:'vp3-device-simulator-1',components:Object.fromEntries(profiles[profile].parts.map(id=>[id,{state:id==='power'?'unknown':id==='speaker'&&sim.fault?'error':'ready',...(id==='controller'?{measurements:{uptime_seconds:Math.floor((performance.now()-sim.started)/1000)}}:{}),...(id==='speaker'&&sim.fault?{error_code:'simulated_codec_error'}:{})}]))});
+        const report=()=>({firmware_version:'simulated',sdk_version:'vp3-device-simulator-1',source:'simulation',board_link:'unverified',components:Object.fromEntries(profiles[profile].parts.map(id=>[id,{state:id==='power'?'unknown':id==='speaker'&&sim.fault?'error':'ready',...(id==='controller'?{measurements:{uptime_seconds:Math.floor((performance.now()-sim.started)/1000)}}:{}),...(id==='speaker'&&sim.fault?{error_code:'simulated_codec_error'}:{})}]))});
         await send('device.state.report',report());await refresh();
+        guide?.select(sim.id);
         status('Simulated device connected. Choose Test connection to send a real message and receive its acknowledgement in Chat.');
         const pump=async()=>{
           if(!active()||!sim.running)return;
@@ -179,26 +217,29 @@
     const reviewText=n('p','Enter the code shown by the device or its HomeServer gateway.','vho-muted');
     const approve=b('Approve pairing',()=>void work(async()=>{
       if(!review)throw new Error('Review the pairing code first.');
-      await owner('pair_approve',{code:code.value,pairing_id:review.id,profile:review.profile,kind:review.kind,name:name.value.trim(),unit_id:unit.value||null});review=null;approve.disabled=true;code.value='';reviewText.textContent='Pairing approved. Waiting for this device to prove its verifier and connect.';await refresh();
+      const result=await owner('pair_approve',{code:code.value,pairing_id:review.id,profile:review.profile,kind:review.kind,name:name.value.trim(),unit_id:unit.value||null});review=null;approve.disabled=true;code.value='';reviewText.textContent='Pairing approved. Waiting for this device to prove its verifier and connect.';await refresh();guide?.select(result.device.id);
     }),true);approve.disabled=true;
     code.addEventListener('input',()=>{review=null;approve.disabled=true;});
     pairBox.append(label('Device pairing code',code),b('Review pairing code',()=>void work(async()=>{
-      review=(await owner('pair_review',{code:code.value.trim()})).pairing;reviewText.textContent=(review.kind==='simulated'?'Simulated device':'Physical device')+' · '+(profiles[review.profile]?.label||review.profile)+' · expires '+stamp(review.expires_at);
-      unit.replaceChildren();if(review.kind==='simulated')unit.add(new Option('Standalone simulator · no purchase record',''));
-      for(const item of units.filter(u=>u.profile===review.profile))unit.add(new Option(item.name,item.id));
-      if(cfg.unitId)unit.value=cfg.unitId;approve.disabled=review.kind==='physical'&&!unit.value;
+      const requestedCode=code.value.trim(),result=await owner('pair_review',{code:requestedCode});
+      if(code.value.trim()!==requestedCode)throw new Error('The pairing code changed. Review it again.');
+      review=result.pairing;reviewText.textContent=(review.kind==='simulated'?'Simulated device':'Physical device')+' · '+(profiles[review.profile]?.label||review.profile)+' · expires '+stamp(review.expires_at);
+      unit.replaceChildren();if(review.kind==='simulated'&&!cfg.unitId)unit.add(new Option('Standalone simulator · no purchase record',''));
+      for(const item of units.filter(u=>u.profile===review.profile&&(!cfg.unitId||u.id===cfg.unitId)))unit.add(new Option(item.name+' · '+item.id.slice(-8),item.id));
+      if(cfg.unitId){unit.value=cfg.unitId;unit.disabled=true;}approve.disabled=(review.kind==='physical'||Boolean(cfg.unitId))&&!unit.value;
+      if(cfg.unitId&&!unit.value)reviewText.textContent+=' · This code does not match the selected purchased kit.';
     })),reviewText,label('Connection name',name),label('Purchased kit',unit),approve);
-    unit.addEventListener('change',()=>{approve.disabled=!review||review.kind==='physical'&&!unit.value;});
+    unit.addEventListener('change',()=>{approve.disabled=!review||(review.kind==='physical'||Boolean(cfg.unitId))&&!unit.value;});
     pairBox.append(n('p','A connected controller confirms the connection. Speaker sound, microphone quality, camera images and electrical behavior need their own tests.','vho-reference'));
-    const timer=setInterval(()=>{if(!active())return;if(performance.now()-lastRefresh>=12000&&!busy&&!refreshing)void refresh().catch(()=>{});else if(devices.some(r=>r.state==='connected'&&!fresh(r)&&cards.querySelector('[data-device-id="'+r.id+'"][data-connection-state="connected"]')))renderCards();},4000);
+    const timer=setInterval(()=>{if(!active())return;guide?.tick();if(performance.now()-lastRefresh>=12000&&!busy&&!refreshing)void refresh().catch(()=>{});else if(devices.some(r=>r.state==='connected'&&!fresh(r)&&cards.querySelector('[data-device-id="'+r.id+'"][data-connection-state="connected"]')))renderCards();},1000);
     void refresh().catch(()=>{});
-    return {dispose(){
+    return {openGuide(){guide?.open();},dispose(){
       if(disposed)return;
       for(const sim of simulators.values()){
         stopLocal(sim);const row=devices.find(d=>d.id===sim.id);
         if(row&&!['revoked','suspended'].includes(row.state)&&cfg.isActive())void http(ownerEndpoint,{action:'suspend',id:row.id,expected_revision:row.revision},{keepalive:true,signal:null}).catch(()=>{});
       }
-      simulators.clear();disposed=true;epoch++;clearInterval(timer);controller.abort();
+      simulators.clear();disposed=true;guide?.dispose();testRequests.clear();epoch++;clearInterval(timer);controller.abort();
     }};
   }
   window.VP3KitConnectionsV1=Object.freeze({mount});
