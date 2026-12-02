@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Saved call reminders reuse native Calendar series. They never authorize dialing. */
+/** Native Calendar call schedules; a reminder alone never authorizes dialing. */
 require_once __DIR__.'/phone-contact-management-v1.php';
 require_once __DIR__.'/agent-operator-calendar-v1.php';
 
@@ -93,6 +93,11 @@ function vp3_phone_contact_schedule_book_v1(PDO $pdo,array $scope,int $contact,i
         }
         $items[]=$item;
     }
+    if($assignable){
+        require_once __DIR__.'/phone-schedule-recovery-v1.php';
+        foreach($history as &$receipt)$receipt['recovery']=vp3_phone_schedule_recovery_info_v1($pdo,$scope,$contact,(int)$receipt['event_id'],(int)$receipt['start_epoch'],$now);
+        unset($receipt);
+    }
     usort($items,static fn(array $a,array $b):int=>strcmp($a['next_at'],$b['next_at'])?:($a['event_id']<=>$b['event_id']));
     return ['available'=>true,'execution_enabled'=>false,'items'=>array_slice($items,0,20),'limited'=>count($items)>20]+($assignable?['history'=>$history]:[]);
 }
@@ -156,6 +161,28 @@ function vp3_phone_contact_schedule_operator_v1(PDO $pdo,array $scope,array $inp
     }
     return $public+['operator_assignment'=>$enabled?'assigned':'off','assignment_revision'=>(int)($prior['revision']??0)];
 }
+/** Parse exactly the same wall time for preview and Save, including missing DST times. */
+function vp3_phone_contact_schedule_range_v1(array $input): array
+{
+    $date=$input['date']??null;$time=$input['time']??null;$timezone=$input['timezone']??null;$recurrence=$input['recurrence']??null;$duration=$input['duration_minutes']??null;
+    if(!is_string($date)||!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D',$date)||!is_string($time)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$time)
+        ||!is_string($timezone)||!in_array($timezone,DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC),true)
+        ||!in_array($recurrence,['none','daily','weekly'],true)||!is_int($duration)||$duration<1||$duration>60)
+        vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Choose a date, time, time zone, repeat option and call length from 1 to 60 minutes.');
+    try{$range=user_calendar_local_range_v1300(['date'=>$date,'start_time'=>$time,'timezone'=>$timezone,'duration_minutes'=>$duration]);}
+    catch(RuntimeException){vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Choose a valid date and time in this time zone. That local time may not exist.');}
+    // The Calendar helper defaults short events to five minutes; preserve the explicitly reviewed call length.
+    $start=user_calendar_validate_utc_v1300($range['start_at_utc'])->getTimestamp();
+    $range['end_at_utc']=gmdate('Y-m-d H:i:s',$start+$duration*60);
+    $endLocal=(new DateTimeImmutable('@'.($start+$duration*60)))->setTimezone(new DateTimeZone($timezone));
+    $local=['date'=>$date,'start_time'=>$time,'end_date'=>$endLocal->format('Y-m-d'),'end_time'=>$endLocal->format('H:i'),'timezone'=>$timezone,'expected_revision'=>$input['expected_revision']??''];
+    try{$roundTrip=user_calendar_local_range_v1300($local);}
+    catch(RuntimeException){vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'This call crosses a daylight-saving time change. Choose a time outside that change.');}
+    if($roundTrip['start_at_utc']!==$range['start_at_utc']||$roundTrip['end_at_utc']!==$range['end_at_utc'])
+        vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'This call crosses a daylight-saving time change. Choose a time outside that change.');
+    return ['range'=>$range,'local'=>$local];
+}
+
 function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,int $now): array
 {
     $allowed=['action','csrf_token','agent_id','conversation_id','contact_id','contact_revision','number_id','event_id','expected_revision','mutation_id','date','time','timezone','recurrence','duration_minutes','objectives','confirmed','operator_call','assignment_revision'];
@@ -173,25 +200,13 @@ function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,i
     $mutation=$input['mutation_id']??null;
     if(!is_string($mutation)||!preg_match('/^[A-Za-z0-9_-]{16,80}$/D',$mutation))
         vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Open a fresh schedule form.');
-    $date=$input['date']??null;$time=$input['time']??null;$timezone=$input['timezone']??null;$recurrence=$input['recurrence']??null;$duration=$input['duration_minutes']??null;
-    if(!is_string($date)||!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D',$date)||!is_string($time)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$time)
-        ||!is_string($timezone)||!in_array($timezone,DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC),true)
-        ||!in_array($recurrence,['none','daily','weekly'],true)||!is_int($duration)||$duration<1||$duration>60)
-        vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Choose a date, time, time zone, repeat option and call length from 1 to 60 minutes.');
+    $recurrence=$input['recurrence']??null;$duration=$input['duration_minutes']??null;
+    $expected=$input['expected_revision']??'';
+    ['range'=>$range,'local'=>$local]=vp3_phone_contact_schedule_range_v1($input);
+    $start=user_calendar_validate_utc_v1300($range['start_at_utc'])->getTimestamp();
     $objectives=vp3_phone_contact_text_v1($input['objectives']??'','call notes and objectives',2000,false,true);
     if(($input['operator_call']??false)&&$objectives==='')$objectives='Check in and ask how things are going.';
     if(!vp3_phone_contact_schedule_ready_v1($pdo))vp3_phone_workspace_error_v1('phone_contact_schedule_upgrade',503,'Run the Cloud Calendar upgrade to save scheduled calls.');
-    try{$range=user_calendar_local_range_v1300(['date'=>$date,'start_time'=>$time,'timezone'=>$timezone,'duration_minutes'=>$duration]);}
-    catch(RuntimeException){vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Choose a valid date and time in this time zone. That local time may not exist.');}
-    // The Calendar helper defaults short events to five minutes; preserve the explicitly reviewed call length.
-    $start=user_calendar_validate_utc_v1300($range['start_at_utc'])->getTimestamp();
-    $range['end_at_utc']=gmdate('Y-m-d H:i:s',$start+$duration*60);
-    $endLocal=(new DateTimeImmutable('@'.($start+$duration*60)))->setTimezone(new DateTimeZone($timezone));
-    $local=['date'=>$date,'start_time'=>$time,'end_date'=>$endLocal->format('Y-m-d'),'end_time'=>$endLocal->format('H:i'),'timezone'=>$timezone,'expected_revision'=>$expected];
-    try{$roundTrip=user_calendar_local_range_v1300($local);}
-    catch(RuntimeException){vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'This call crosses a daylight-saving time change. Choose a time outside that change.');}
-    if($roundTrip['start_at_utc']!==$range['start_at_utc']||$roundTrip['end_at_utc']!==$range['end_at_utc'])
-        vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'This call crosses a daylight-saving time change. Choose a time outside that change.');
     return section12_owner_transaction($pdo,$scope['owner_user_id'],function()use($pdo,$scope,$input,$contact,$id,$number,$revision,$expected,$mutation,$range,$recurrence,$duration,$objectives,$now,$start,$local):array{
         $scope=vp3_phone_contact_private_v1($pdo,$scope,$input);$person=vp3_phone_contact_row_v1($pdo,$scope,$contact);
         if(!hash_equals(section12_revision($person),$revision))vp3_phone_workspace_error_v1('phone_contact_changed',409,'This contact changed. Reload it before saving a schedule.');
