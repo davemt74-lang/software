@@ -83,6 +83,13 @@ function user_calendar_default_timezone_v1300(PDO $pdo, array $user): string
     return 'UTC';
 }
 
+/** A display choice never rewrites stored UTC event times or the scheduling service's settings. */
+function user_calendar_display_timezone_v1300(mixed $requested,string $fallback): string
+{
+    return is_string($requested)&&in_array($requested,DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC),true)
+        ?$requested:user_calendar_timezone_v1300($fallback);
+}
+
 function user_calendar_event_v1300(PDO $pdo, int $ownerUserId, int $eventId): ?array
 {
     if ($ownerUserId < 1 || $eventId < 1 || !user_calendar_schema_ready_v1300($pdo)) return null;

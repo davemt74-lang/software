@@ -7,7 +7,10 @@ $pdo=db();$user=current_user();if(!$pdo||!$user)redirect(url('/login.php'));
 if(!user_calendar_schema_ready_v1300($pdo))redirect(url('/upgrade.php'));
 if(function_exists('video_meeting_schema_ready_v1800')&&video_meeting_schema_ready_v1800($pdo)){try{video_meeting_reconcile_recent_bookings_v1800($pdo,40);}catch(Throwable $ignored){}}
 
-$timezone=user_calendar_default_timezone_v1300($pdo,$user);$tz=new DateTimeZone($timezone);
+$calendarDefaultTimezone=user_calendar_default_timezone_v1300($pdo,$user);
+$calendarRequestedTimezone=$_GET['timezone']??null;
+$timezone=user_calendar_display_timezone_v1300($calendarRequestedTimezone,$calendarDefaultTimezone);$tz=new DateTimeZone($timezone);
+$calendarTimezoneExplicit=is_string($calendarRequestedTimezone)&&$calendarRequestedTimezone===$timezone;
 $monthInput=trim((string)($_GET['month']??''));
 if(!preg_match('/^20\d{2}-(?:0[1-9]|1[0-2])$/',$monthInput))$monthInput=(new DateTimeImmutable('now',$tz))->format('Y-m');
 $month=DateTimeImmutable::createFromFormat('!Y-m',$monthInput,$tz)?:new DateTimeImmutable('first day of this month',$tz);
@@ -36,7 +39,7 @@ function calendar_v1300_time(array $event,DateTimeZone $tz): string{if(!empty($e
 function calendar_v1300_agenda_time(array $event,DateTimeZone $tz): string{$start=(new DateTimeImmutable((string)$event['start_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);$end=(new DateTimeImmutable((string)$event['end_at_utc'],new DateTimeZone('UTC')))->setTimezone($tz);return !empty($event['all_day'])?$start->format('D, M j').' · All day':$start->format('D, M j · g:i A').'–'.$end->format('g:i A');}
 function calendar_v1300_event_url(array $event): string{$meeting=calendar_v1300_meeting($event);if($meeting)return url('/meeting.php?meeting='.(string)$meeting['public_id']);return (string)$event['kind']==='booking'?url('/scheduling.php?schedule='.(int)($event['schedule_id']??0).'&tab=bookings'):url('/calendar-event.php?id='.(int)$event['id']);}
 ?>
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f7f5"><title><?= e(system_agent_name()) ?> | Calendar</title><link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e(url('/calendar-v1300.css?v=1321')) ?>"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f7f5"><title><?= e(system_agent_name()) ?> | Calendar</title><link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e(url('/calendar-v1300.css?v=1323')) ?>"><script>window.VP3_CALENDAR_TIMEZONE_V1=<?= json_encode(['owner_id'=>(int)$user['id'],'timezone'=>$timezone,'explicit'=>$calendarTimezoneExplicit],JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>;</script><script src="<?= e(url('/calendar-timezone-v1.js?v='.substr(hash_file('sha256',__DIR__.'/calendar-timezone-v1.js'),0,12))) ?>" defer></script></head>
 <body class="calendar-page"><div class="chat-app">
 <?php $workspaceSidebarUser=$user;$workspaceSidebarActive='calendar';require __DIR__.'/includes/workspace-sidebar-v82.php'; ?><div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>
 <main class="chat-main calendar-main">
@@ -44,11 +47,17 @@ function calendar_v1300_event_url(array $event): string{$meeting=calendar_v1300_
 <section class="calendar-canvas"><div class="calendar-inner">
 <?php if($saved!==''): ?><div class="calendar-notice success" role="status"><?= e($saved) ?></div><?php endif; ?>
 <section class="calendar-toolbar"><div class="calendar-title"><h1>User Calendar</h1></div><div class="calendar-actions"><?php if(function_exists('video_meeting_schema_ready_v1800')&&video_meeting_schema_ready_v1800($pdo)): ?><a class="calendar-button" href="<?= e(url('/meetings.php')) ?>">Meetings</a><?php endif; ?><a class="calendar-button" href="<?= e(url('/scheduling.php')) ?>">Scheduling</a><a class="calendar-button" href="<?= e(url('/agent-workflows.php')) ?>">Workflows</a><a class="calendar-button" href="<?= e(url('/chat.php')) ?>">Ask Agent</a><a class="calendar-button primary" href="<?= e(url('/calendar-event.php')) ?>">+ New event</a></div></section>
-<div class="calendar-monthbar"><div class="calendar-nav"><a class="calendar-button" href="<?= e(url('/calendar.php?month='.$prev)) ?>" aria-label="Previous month">←</a><a class="calendar-button" href="<?= e(url('/calendar.php')) ?>">Today</a><a class="calendar-button" href="<?= e(url('/calendar.php?month='.$next)) ?>" aria-label="Next month">→</a><h2><?= e($month->format('F Y')) ?></h2></div><div class="calendar-legend"><span><i class="calendar-dot booking"></i>Booking</span><span><i class="calendar-dot"></i>Personal</span><span><i class="calendar-dot agent"></i>Agent</span><span><i class="calendar-dot automation"></i>Automated</span></div></div>
+<form class="calendar-timezone" method="get" action="<?= e(url('/calendar.php')) ?>">
+<input type="hidden" name="month" value="<?= e($monthInput) ?>">
+<label for="calendarDisplayTimezone">Display time zone</label>
+<select id="calendarDisplayTimezone" name="timezone"><?php foreach(DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC) as $zone): ?><option value="<?= e($zone) ?>"<?= $zone===$timezone?' selected':'' ?>><?= e($zone) ?></option><?php endforeach; ?></select>
+<button class="calendar-button" type="submit">Apply</button><span>Event times are shown in <?= e($timezone) ?>.</span>
+</form>
+<div class="calendar-monthbar"><div class="calendar-nav"><a class="calendar-button" href="<?= e(url('/calendar.php?month='.$prev.'&timezone='.rawurlencode($timezone))) ?>" aria-label="Previous month">←</a><a class="calendar-button" href="<?= e(url('/calendar.php?timezone='.rawurlencode($timezone))) ?>">Today</a><a class="calendar-button" href="<?= e(url('/calendar.php?month='.$next.'&timezone='.rawurlencode($timezone))) ?>" aria-label="Next month">→</a><h2><?= e($month->format('F Y')) ?></h2></div><div class="calendar-legend"><span><i class="calendar-dot booking"></i>Booking</span><span><i class="calendar-dot"></i>Personal</span><span><i class="calendar-dot agent"></i>Agent</span><span><i class="calendar-dot automation"></i>Automated</span></div></div>
 <div class="calendar-grid" role="grid" aria-label="<?= e($month->format('F Y')) ?> calendar">
 <?php foreach(['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] as $weekday): ?><div class="calendar-weekday" role="columnheader"><?= e($weekday) ?></div><?php endforeach; ?>
 <?php for($i=0;$i<42;$i++): $day=$gridStart->modify('+'.$i.' days');$date=$day->format('Y-m-d');$items=$byDay[$date]??[];$outside=$day->format('Y-m')!==$month->format('Y-m'); ?>
-<div class="calendar-day<?= $outside?' outside':'' ?><?= $date===$today?' today':'' ?>" role="gridcell" aria-label="<?= e($day->format('l, F j, Y')) ?>"><div class="calendar-day-number"><span><?= (int)$day->format('j') ?></span><?php if($date===$today): ?><small>Today</small><?php endif; ?></div><div class="calendar-events">
+<div class="calendar-day<?= $outside?' outside':'' ?><?= $date===$today?' today':'' ?>" role="gridcell" data-calendar-date="<?= e($date) ?>" aria-label="<?= e($day->format('l, F j, Y')) ?>"><div class="calendar-day-number"><span><?= (int)$day->format('j') ?></span><?php if($date===$today): ?><small>Today</small><?php endif; ?></div><div class="calendar-events">
 <?php foreach(array_slice($items,0,4) as $event): $source=calendar_v1300_source($event); ?><a class="calendar-event <?= e($source) ?>" href="<?= e(calendar_v1300_event_url($event)) ?>"><strong><?= e((string)$event['title']) ?></strong><small><?= e(calendar_v1300_time($event,$tz)) ?> · <?= e(calendar_v1300_source_label($event)) ?><?= (['daily'=>' · Daily','weekly'=>' · Weekly'][$event['recurrence']??'none']??'') ?><?= !empty($event['agent_notifications'])?' · Agent priority':'' ?></small></a><?php endforeach; ?>
 <?php if(count($items)>4): ?><span class="calendar-overflow">+<?= count($items)-4 ?> more</span><?php endif; ?>
 </div></div><?php endfor; ?>

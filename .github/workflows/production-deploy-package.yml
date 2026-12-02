@@ -116,6 +116,10 @@ jobs:
             "notification_reliability": "semantic-wake-v1",
             "agent_phone_shell": "account-context-v1",
             "phone_call_continuity": "inline-default-optional-window-v2",
+            "phone_scheduled_save": "atomic-calendar-operator-setting-v1",
+            "phone_schedule_history": "native-receipts-and-unassigned-reminders-v1",
+            "calendar_display_timezone": "owner-browser-choice-v1",
+            "phone_schedule_upgrade_note": "docs/PHONE-SCHEDULE-OPERATOR-DEPLOY.txt",
             "phone_call_schedule_minimum_notice_seconds": 60,
             "chat_history": "bounded-native-message-pages-v1",
             "chat_history_page_size": 15,
@@ -372,6 +376,8 @@ jobs:
           test -f _deploy/api/phone-recording-audio-v1.php
           test -f _deploy/api/phone-voicemail-greeting-v1.php
           test -f _deploy/phone-workspace-v1.js
+          test -s _deploy/calendar-timezone-v1.js
+          test -s _deploy/docs/PHONE-SCHEDULE-OPERATOR-DEPLOY.txt
           test -f _deploy/phone-operator-participation-v1.js
           test -f _deploy/includes/agent-operator-participation-v1.php
           test -f _deploy/includes/agent-operator-objectives-v1.php

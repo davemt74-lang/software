@@ -8,6 +8,7 @@ $pdo=new PDO('sqlite:'.$root.'/fixture.db',null,null,[PDO::ATTR_ERRMODE=>PDO::ER
 $pdo->exec('CREATE TABLE users(id INTEGER PRIMARY KEY,is_active INTEGER)');$pdo->exec('INSERT INTO users VALUES(1,1),(2,1)');
 $pdo->exec("CREATE TABLE user_calendar_events(id INTEGER PRIMARY KEY AUTOINCREMENT,owner_user_id INTEGER,created_by_user_id INTEGER,created_by_agent_id INTEGER,title TEXT,description TEXT,location TEXT,start_at_utc TEXT,end_at_utc TEXT,timezone TEXT,all_day INTEGER,recurrence TEXT DEFAULT 'none',agent_notifications INTEGER DEFAULT 0,source TEXT,source_reference TEXT,status TEXT,cancelled_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP)");
 copy($repo.'/calendar-event.php',$root.'/calendar-event.php');
+copy($repo.'/calendar.php',$root.'/calendar.php');
 $bootstrap= <<<'PHP'
 <?php
 declare(strict_types=1);
@@ -32,7 +33,7 @@ file_put_contents($root.'/includes/bootstrap.php',$bootstrap);
 file_put_contents($root.'/includes/user-calendar-v1300.php','<?php require_once '.var_export($repo.'/includes/user-calendar-v1300.php',true).';');
 file_put_contents($root.'/includes/workspace-sidebar-v82.php','<aside class="chat-sidebar"></aside>');
 file_put_contents($root.'/includes/member-header.php','<header class="chat-header">Calendar</header>');
-foreach(['calendar-v1300.css','chat.css','member-shell-v77.js'] as $asset)copy($repo.'/'.$asset,$root.'/'.$asset);
+foreach(['calendar-v1300.css','calendar-timezone-v1.js','chat.css','member-shell-v77.js'] as $asset)copy($repo.'/'.$asset,$root.'/'.$asset);
 $socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$errstr);$address=stream_socket_get_name($socket,false);fclose($socket);
 $command=[PHP_BINARY];if(php_ini_loaded_file())array_push($command,'-c',php_ini_loaded_file());array_push($command,'-S',$address,'-t',$root);
 $process=proc_open($command,[0=>['pipe','r'],1=>['file',$root.'/server.log','a'],2=>['file',$root.'/server.log','a']],$pipes);fclose($pipes[0]);
@@ -73,6 +74,19 @@ try{
  $post['csrf_token']='wrong';[$status,$html]=request('/calendar-event.php?id=1',$post);check(str_contains($html,'Session expired'),'POST requires valid CSRF');
  [$status]=request('/calendar-event.php',null,"X-Test-Role: denied\r\n");check($status===403,'Editor requires account permission');
  check($pdo->query('SELECT title FROM user_calendar_events WHERE id=1')->fetchColumn()==='Night shift','Rejected requests leave event intact');
+ $pdo->exec("INSERT INTO user_calendar_events(owner_user_id,created_by_user_id,title,description,location,start_at_utc,end_at_utc,timezone,all_day,recurrence,agent_notifications,source,source_reference,status) VALUES(1,1,'Late check-in','','','2026-12-02 06:36:00','2026-12-02 06:46:00','America/Phoenix',0,'none',0,'user','fixture-midnight-call','active')");
+ foreach(['America/Phoenix'=>'2026-12-01','America/Chicago'=>'2026-12-02'] as $zone=>$date){
+  [$status,$html]=request('/calendar.php?month=2026-12&timezone='.rawurlencode($zone));
+  check($status===200,'Actual Calendar renders in '.$zone);
+  $dom=new DOMDocument();@$dom->loadHTML($html);$xpath=new DOMXPath($dom);
+  check($xpath->query('//div[@data-calendar-date="'.$date.'"]//strong[text()="Late check-in"]')->length===1,'The saved UTC call is grouped on its correct local day in '.$zone);
+  $today=(new DateTimeImmutable('now',new DateTimeZone($zone)))->format('Y-m-d');
+  if(str_starts_with($today,'2026-12'))check($xpath->query('//div[@data-calendar-date="'.$today.'" and contains(concat(" ",normalize-space(@class)," ")," today ")]')->length===1,'Today uses the selected display zone');
+  check(str_contains($html,'timezone='.rawurlencode($zone))&&str_contains($html,'Display time zone'),'Month navigation retains the visible timezone choice');
+ }
+ [$status,$html]=request('/calendar.php?month=2026-12&timezone[]=invalid');
+ check($status===200&&!str_contains($html,'Warning:'),'Malformed display timezone falls back without breaking Calendar');
+ check($pdo->query("SELECT start_at_utc FROM user_calendar_events WHERE source_reference='fixture-midnight-call'")->fetchColumn()==='2026-12-02 06:36:00','Display changes never move the stored scheduled call');
  echo 'CALENDAR_EVENT_PAGE_V1340=PASS ('.$checks.' assertions; actual production editor over HTTP)'.PHP_EOL;
 }finally{
  proc_terminate($process);proc_close($process);

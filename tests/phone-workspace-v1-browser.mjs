@@ -241,7 +241,7 @@ const server=http.createServer((req,res)=>{
    }
    if(values.action==='save_phone_contact_schedule'){
     assert.equal(values.contact_id,contactDetail.id);assert.equal(values.contact_revision,contactDetail.revision);assert.equal(values.confirmed,true);
-    const schedule={event_id:values.event_id||91,revision:'c'.repeat(64),date:values.date,time:values.time,timezone:values.timezone,recurrence:values.recurrence,duration_minutes:values.duration_minutes,editable:true,objectives:values.objectives,next_label:'Thu, Dec 3, 5:15 PM UTC',url:'/calendar-event.php?id=91',execution_enabled:false};
+    const schedule={event_id:values.event_id||91,revision:'c'.repeat(64),date:values.date,time:values.time,timezone:values.timezone,recurrence:values.recurrence,duration_minutes:values.duration_minutes,editable:true,objectives:values.objectives,next_label:'Thu, Dec 3, 5:15 PM UTC',url:'/calendar-event.php?id=91',execution_enabled:false,operator_assignment:values.operator_call?'assigned':'off',assignment_revision:(values.assignment_revision||0)+1};
     contactSchedules=[schedule];result={schedule,created:values.event_id===0,execution_enabled:false};
    }
    if(values.action==='cancel_phone_contact_schedule'){
@@ -353,7 +353,8 @@ try{
   await launcher.click();
   const editor=page.locator('.vp3-phone-auto-call-form');
   assert.equal(await editor.getByLabel('Allow Agent Auto Call',{exact:true}).isChecked(),false);
-  assert.match(await editor.innerText(),/Autonomous dialing is not available/);
+  assert.match(await editor.innerText(),/Calling hours and limits for Operator schedules/);
+  assert.match(await editor.innerText(),/requests recording and transcription consent/);
   await editor.getByLabel('Allow Agent Auto Call',{exact:true}).check();
   await editor.getByLabel('Calling time zone',{exact:true}).fill('America/Phoenix');
   await editor.getByLabel('Maximum calls per day',{exact:true}).fill('2');
@@ -702,6 +703,7 @@ try{
    await editor.getByRole('button',{name:'Save contact',exact:true}).click();await page.getByRole('button',{name:'+ Scheduled call',exact:true}).waitFor();
    assert.equal(apiCalls.filter(call=>call.action==='save_phone_contact').length,1);assert.equal(apiCalls.find(call=>call.action==='save_phone_contact').relationship,'Friend');
    await page.getByRole('button',{name:'+ Scheduled call',exact:true}).click();const schedule=page.getByRole('form',{name:'Scheduled call',exact:true});
+   assert.equal(await schedule.getByRole('checkbox',{name:'Operator makes this call',exact:true}).isChecked(),true);
    await page.clock.setFixedTime(new Date('2026-11-30T17:00:37Z'));
    await schedule.getByLabel('Time zone',{exact:true}).fill('America/Phoenix');await schedule.getByRole('button',{name:'In one minute',exact:true}).click();
    assert.equal(await schedule.getByLabel('First call date',{exact:true}).inputValue(),'2026-11-30');assert.equal(await schedule.getByLabel('Call time',{exact:true}).inputValue(),'10:02','Minute precision rounds up rather than accepting less than sixty seconds');
@@ -711,14 +713,14 @@ try{
    await schedule.getByLabel('First call date',{exact:true}).fill('2026-12-03');await schedule.getByLabel('Call time',{exact:true}).fill('17:15');await schedule.getByLabel('Time zone',{exact:true}).fill('UTC');
    await schedule.getByLabel('Repeat',{exact:true}).selectOption('daily');await schedule.getByLabel('Call notes and objectives',{exact:true}).fill('Review progress\nAgree the next step.');
    await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await schedule.getByLabel('Repeat',{exact:true}).inputValue(),'daily');
-   assert.match(await page.locator('.vp3-phone-panel').innerText(),/assign it to Operator for a scheduled agent call/);assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false);
+   assert.match(await page.locator('.vp3-phone-panel').innerText(),/Choose when Operator should call/);assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false);
    await schedule.getByLabel('Repeat',{exact:true}).scrollIntoViewIfNeeded();await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-contact-schedule-'+viewport.width+'.png')});
    assert.equal(await page.locator('.vp3-phone-panel').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
    await schedule.getByRole('button',{name:'Save scheduled call',exact:true}).click();await page.getByText('Every day',{exact:true}).waitFor();
    contactHistory=[{event_id:91,start_epoch:1796155920,state:'missed',reason:'calling_window'}];
-   await page.getByRole('button',{name:'Reload saved contact',exact:true}).click();
+   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
    await page.locator('.vp3-phone-scheduled-history summary').waitFor();
-   await page.locator('.vp3-phone-scheduled-history summary').click();
+   if(!await page.locator('.vp3-phone-scheduled-history').evaluate(node=>node.open))await page.locator('.vp3-phone-scheduled-history summary').click();
    assert.match(await page.locator('.vp3-phone-scheduled-history').innerText(),/Call window ended\. Last dialing check: Outside the owner’s saved calling hours/);
    for(let poll=0;poll<10;poll++)await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
    assert.equal(await page.locator('.vp3-phone-contact-schedules').count(),1,'Repeated refreshes retain one Scheduled calls section');
