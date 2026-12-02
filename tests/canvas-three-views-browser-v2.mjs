@@ -90,7 +90,21 @@ page.on('pageerror',e=>errors.push(e.message));const check=(value,name)=>{assert
 const out=process.env.VP3_CANVAS_VIEWS_SCREENSHOT_DIR||root+'/artifacts/canvas-views';fs.mkdirSync(out,{recursive:true});
 const panel=page.locator('#chatCodingCanvasV1'),input=page.locator('#chatInput');
 async function app(){await page.evaluate(({id})=>VP3CodingCanvasV1.open(id,1),{id});await panel.frameLocator('iframe').getByRole('heading',{name:'Workshop checklist'}).waitFor();}
-async function popupPosition(wait=true){if(wait&&await page.locator('#vp3AgentChatPopup').isVisible())await page.waitForFunction(()=>{const f=document.querySelector('#chatComposerShell')||document.querySelector('.vp3-orb-bar'),p=document.querySelector('#vp3AgentChatPopup'),a=f.getBoundingClientRect(),b=p.getBoundingClientRect(),bar=(document.querySelector('#chatForm')||f).getBoundingClientRect();return Math.abs(bar.left+bar.width/2-b.left-b.width/2)<2&&b.bottom<=a.top-7;});return await page.evaluate(()=>{const f=document.querySelector('#chatForm')?.closest('#chatComposerShell')||document.querySelector('.vp3-orb-bar'),p=document.querySelector('#vp3AgentChatPopup'),a=f.getBoundingClientRect(),b=p.getBoundingClientRect(),bar=(document.querySelector('#chatForm')||f).getBoundingClientRect();return {footer:a.toJSON(),bar:bar.toJSON(),popup:b.toJSON(),center:Math.abs((bar.left+bar.width/2)-(b.left+b.width/2)),overflow:document.documentElement.scrollWidth>innerWidth};});}
+async function popupPosition(wait=true){
+ const measure=requireFit=>{
+  const f=document.querySelector('#chatForm')?.closest('#chatComposerShell')||document.querySelector('.vp3-orb-bar'),p=document.querySelector('#vp3AgentChatPopup');
+  const a=f.getBoundingClientRect(),b=p.getBoundingClientRect(),bar=(document.querySelector('#chatForm')||f).getBoundingClientRect();
+  const value={footer:a.toJSON(),bar:bar.toJSON(),popup:b.toJSON(),center:Math.abs((bar.left+bar.width/2)-(b.left+b.width/2)),overflow:document.documentElement.scrollWidth>innerWidth};
+  return requireFit&&!(value.center<2&&b.bottom<=a.top-7)?false:value;
+ };
+ if(wait&&await page.locator('#vp3AgentChatPopup').isVisible()){
+  // Assert the exact snapshot that passed the real layout wait. A second
+  // evaluate can otherwise race the next footer/ResizeObserver frame.
+  const snapshot=await page.waitForFunction(measure,true);
+  try{return await snapshot.jsonValue();}finally{await snapshot.dispose();}
+ }
+ return await page.evaluate(measure,false);
+}
 try{
  await page.goto(origin+'/canvases.php');await page.locator('.vp3-orb-bar').waitFor();
  const catalog=page.locator('[data-canvas-catalog]'),header=await page.locator('.chat-main>.chat-topbar').innerHTML(),sidebar=await page.locator('.workspace-main-sidebar').innerHTML();

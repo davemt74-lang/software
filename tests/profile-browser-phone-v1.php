@@ -234,4 +234,41 @@ profile_phone_fixture_denied_v1(fn()=>vp3_profile_browser_phone_prepare_v1($pdo,
 pa3_check($ddl===[]&&!table_exists('profile_browser_phone_calls_v1'),'public runtime reads and denied admission never install or repair missing schema');
 $pdo->beforeSql=null;
 
+
+// Explicit voicemail is a stored visitor intent, not proof that the owner answered.
+profile_phone_fixture_reset_v1();vp3_phone_voicemail_install_v1($pdo);$ctx=pa3_context();
+pa3_check(vp3_profile_browser_phone_availability_v1($pdo,$ctx['profile'])['voicemail']['enabled'],'published browser line offers native voicemail after upgrade');
+foreach(['owner','agent','+16025550999',[],false] as $invalid)profile_phone_fixture_denied_v1(fn()=>vp3_profile_browser_phone_prepare_v1($pdo,$ctx,profile_phone_fixture_input_v1('bad-purpose')+['requested_route'=>$invalid]),'unsupported voicemail intent cannot grant an arbitrary route','PROFILE_PHONE_INVALID');
+$input=profile_phone_fixture_input_v1('direct-voicemail')+['requested_route'=>'voicemail'];
+$pdo->prepare('INSERT INTO phone_browser_presence_v1(owner_user_id,last_epoch,conversation_id,chat_agent_id) VALUES(1,?,14,0)')->execute([time()]);
+$prepared=vp3_profile_browser_phone_prepare_v1($pdo,$ctx,$input);$id=$prepared['call']['id'];
+pa3_check($prepared['call']['requested_route']==='voicemail'&&$prepared['call']['route_kind']==='pending'&&!$prepared['call']['answered'],'intent is separate from actual routing and pickup evidence');
+pa3_check(vp3_profile_browser_phone_prepare_v1($pdo,$ctx,$input)['call']['id']===$id,'voicemail retry reuses the same native admission');
+$changed=$input;$changed['requested_route']='call';profile_phone_fixture_denied_v1(fn()=>vp3_profile_browser_phone_prepare_v1($pdo,$ctx,$changed),'retry cannot change voicemail into an owner-ringing call','PROFILE_PHONE_CHANGED');
+[$xml,$form]=profile_phone_fixture_voice_v1($prepared,'direct-mailbox');
+pa3_check(str_contains($xml,'<Record ')&&str_contains($xml,'maxLength="120"')&&str_contains($xml,'playBeep="true"')&&!str_contains($xml,'<Client ')&&!str_contains($xml,'<Gather '),'explicit voicemail uses native greeting and bounded recording while the owner is online');
+pa3_check(pa3_count('phone_browser_calls_v1')===0&&vp3_profile_browser_phone_row_v1($pdo,$id)['route_kind']==='voicemail','voicemail does not ring or create a phantom owner leg');
+$policy=$pdo->prepare('SELECT * FROM phone_voicemail_receipts_v1 WHERE provider_call_sid=?');$policy->execute([$form['CallSid']]);$snapshot=$policy->fetch(PDO::FETCH_ASSOC);
+pa3_check($snapshot&&(int)$snapshot['owner_user_id']===1&&(int)$snapshot['agent_id']===8&&(int)$snapshot['phone_number_id']===61&&json_decode($snapshot['policy_json'],true)['purpose']==='voicemail','voicemail snapshot binds the exact owner, Phone Agent and published line');
+pa3_check(vp3_phone_browser_voice_v1($pdo,$form,profile_phone_fixture_signature_v1('voice',$form))===$xml,'signed voicemail webhook retry reuses exact admitted TwiML');
+pa3_check(pa3_count('phone_voice_recordings_v130')===0,'connection alone never claims a recorded message');
+$record=['AccountSid'=>(string)setting('phone_twilio_account_sid'),'CallSid'=>$form['CallSid'],'RecordingSid'=>'RE'.md5('direct-mailbox-recording'),'RecordingStatus'=>'completed','RecordingDuration'=>'13'];
+$callback=vp3_phone_voice_sibling_url_v130(vp3_phone_voice_callback_url_v130(),'phone-voice-recording-v130.php');
+$signature=vp3_phone_sms_twilio_signature_v110($callback,$record,'profile-phone-carrier-fixture');
+$denied=false;try{vp3_phone_voice_recording_event_v130($pdo,$record,'forged',$callback,'profile-phone-carrier-fixture',(string)setting('phone_twilio_account_sid'));}catch(InvalidArgumentException|RuntimeException){$denied=true;}
+pa3_check($denied&&pa3_count('phone_voice_recordings_v130')===0,'forged recording callback cannot create saved evidence');
+$received=vp3_phone_voice_recording_event_v130($pdo,$record,$signature,$callback,'profile-phone-carrier-fixture',(string)setting('phone_twilio_account_sid'));
+pa3_check($received['accepted']&&pa3_count('phone_voice_recordings_v130')===1,'signed native recording receipt persists actual voicemail');
+pa3_check(vp3_phone_voice_recording_event_v130($pdo,$record,$signature,$callback,'profile-phone-carrier-fixture',(string)setting('phone_twilio_account_sid'))['duplicate']&&pa3_count('phone_voice_recordings_v130')===1,'recording retry does not duplicate the message');
+profile_phone_fixture_parent_v1($form['CallSid']);$finished=vp3_profile_browser_phone_state_v1($pdo,$ctx,$input);
+pa3_check($finished['call']['terminal']&&!$finished['call']['answered']&&$finished['call']['requested_route']==='voicemail','voicemail completion never invents owner pickup');
+profile_phone_fixture_reset_v1();$ctx=pa3_context();$prepared=vp3_profile_browser_phone_prepare_v1($pdo,$ctx,profile_phone_fixture_input_v1('revoked-mailbox')+['requested_route'=>'voicemail']);
+$pdo->exec('UPDATE profile_phone_settings_v1 SET enabled=0');[$xml]=profile_phone_fixture_voice_v1($prepared,'revoked-mailbox');
+pa3_check(str_contains($xml,'<Hangup')&&pa3_count('phone_voice_calls_v130')===0,'publication revocation fences voicemail before recording');
+profile_phone_fixture_reset_v1();$ctx=pa3_context();$prepared=vp3_profile_browser_phone_prepare_v1($pdo,$ctx,profile_phone_fixture_input_v1('upgrade-call'));
+$pdo->exec('ALTER TABLE profile_browser_phone_calls_v1 DROP COLUMN requested_route');
+pa3_check(!vp3_profile_browser_phone_ready_v1($pdo),'older call schema requires the existing Database Upgrade');
+vp3_profile_browser_phone_install_v1($pdo);vp3_profile_browser_phone_install_v1($pdo);
+pa3_check(vp3_profile_browser_phone_ready_v1($pdo)&&vp3_profile_browser_phone_row_v1($pdo,$prepared['call']['id'])['requested_route']==='call','idempotent upgrade preserves old ordinary calls');
+
 echo 'PROFILE_BROWSER_PHONE_V1=PASS ('.$checks." checks)\n";

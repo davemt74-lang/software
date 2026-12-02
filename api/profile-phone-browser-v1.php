@@ -10,8 +10,9 @@ try{
         $raw=file_get_contents('php://input',false,null,0,4097);if(!is_string($raw)||strlen($raw)>4096)vp3_profile_browser_phone_error_v1('PROFILE_PHONE_INVALID',413,'The call request is too large.');
         $input=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
     }else $input=$_GET;
-    if(!is_array($input)||array_is_list($input)||array_diff(array_keys($input),['action','username','profile_token','conversation_namespace','conversation_id','client_request_id','call_id']))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_INVALID',422,'Choose a supported call action.');
+    if(!is_array($input)||array_is_list($input)||array_diff(array_keys($input),['action','username','profile_token','conversation_namespace','conversation_id','client_request_id','call_id','requested_route']))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_INVALID',422,'Choose a supported call action.');
     $action=$input['action']??null;if(!in_array($action,['prepare','state','end'],true))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_INVALID',422,'Choose a supported call action.');
+    if(array_key_exists('requested_route',$input)&&($action!=='prepare'||!in_array($input['requested_route'],['call','voicemail'],true)))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_INVALID',422,'Choose Call or Voicemail before starting.');
     if(($action==='state')!==($method==='GET')){header('Allow: '.($action==='state'?'GET':'POST'));vp3_profile_browser_phone_error_v1('METHOD_NOT_ALLOWED',405,'Use the required call request method.');}
     if(!is_string($input['username']??null)||!profile_username_valid($input['username']))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_NOT_FOUND',404,'This Profile is unavailable.');
     $input['conversation_id']=vp3_profile_handoff_id_pa3($input['conversation_id']??0,true);vp3_profile_browser_phone_request_id_v1($input['client_request_id']??null);

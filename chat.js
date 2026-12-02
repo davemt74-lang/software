@@ -5752,7 +5752,10 @@
       if (data.phone_tracking_context && !request.voiceSubmission && !existingReply && data.phone_updates) {
         presentPhoneUpdatesV1(data,conversationId,request.revision);
       }
-      if (inputMode === 'voice' && voiceMode && !existingReply && !data.private_email_read && !data.private_meeting_prep) {
+      if(data.operator_voicemail_readout&&!existingReply){
+        await window.VP3PhoneWorkspaceV1?.presentVoicemailReadout?.(data);
+      }
+      if (inputMode === 'voice' && voiceMode && !existingReply && !data.private_email_read && !data.private_meeting_prep && !data.operator_voicemail_readout) {
         await speakAgentResponse(data.answer);
       }
     } catch (error) {
