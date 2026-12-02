@@ -1,3 +1,21 @@
+2026-12-02 final Audio Starter Close review: Otro #394 is merged at
+1ae9eee48a2102395ce3c1536eeadcf8062cd369 after all 11 jobs in five workflows
+passed. Three pre-fix cases reproduced a port opening or queued/prepared media
+dispatch after GUI Close. The repaired worker latches Close immediately and
+fences new media while preserving actual cancellation and terminal cleanup.
+Final local evidence: 29 host, 20 package and six distribution tests; 125 actual
+C assertions and 41 cross-language messages; retained 67 S31 tests. Windows/Linux
+host checks, actual pinned ESP32 compilation and frozen Windows executable/GUI
+and extracted-package checks pass. The replacement Windows archive was also
+independently hash/CRC/inventory/image/source checked: 214 indexed files and 37
+tracked source files, accounting explicitly for Windows CRLF conversion. Its
+source tree matches merged native main, and all S31 paths remain unchanged.
+Cloud PR #1040 records the final audit, 21 findings, section scores, both current
+archives and dependency-ordered production gates. The full production software
+10/10 target remains open: enrollment, kit credentials, media transport, signed
+updates and authenticated per-kit telemetry require implementation. Physical
+hardware acceptance and live deployment remain unverified.
+
 2026-12-02 SDK audit continuation: final host cancellation repair Otro #393 is
 merged at 6dd0713a96634d691275dc4add68238c9f1c980a after all 10 jobs in five
 workflows passed. Cancel stays latched before/during HELLO and GUI port opening;
