@@ -18,6 +18,9 @@ function vp3_operator_call_status_v1(PDO $pdo,array $user,int $agentId,int $cid,
             static fn(array $number):bool=>$number['voice_enabled']&&$number['browser_enabled']);
         $row=['id'=>'operator','conversation_id'=>$cid,'state'=>$ready?'idle':'blocked','progress'=>null,
             'detail'=>$ready?'Phone calling is available.':'Browser calling is not enabled and configured for this Chat.'];
+        require_once __DIR__.'/agent-operator-phone-signals-v1.php';
+        $signals=vp3_operator_phone_signal_summary_v1($pdo,$scope);
+        if($signals){$row['phone_signals']=$signals;$row['priority']='high';$row['detail']='High-priority phone activity is saved in this Chat. '.$row['detail'];}
         // This is an owner-level registration observation, independent of browser
         // call readiness. Preserve manual calling and signed call state.
         $worker=vp3_operator_worker_status_8a4($pdo,$scope['owner_user_id'],$now);

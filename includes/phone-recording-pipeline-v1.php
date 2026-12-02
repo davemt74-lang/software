@@ -125,7 +125,7 @@ function vp3_phone_recording_call_v1(PDO $pdo,array $job,bool $lock=false): arra
     $call['source_kind']=$kind;if(!isset($call['public_id']))$call['public_id']='legacy-'.$call['id'];
     if($kind==='legacy'){
         $q=$pdo->prepare('SELECT conversation_id,chat_agent_id FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND event_key=?');$q->execute([(int)$job['owner_user_id'],'call:'.$call['public_id']]);$original=$q->fetch(PDO::FETCH_ASSOC);
-        if($original){$call['conversation_id']=(int)$original['conversation_id'];$call['chat_agent_id']=(int)$original['chat_agent_id'];}
+        if($original){$call['conversation_id']=(int)$original['conversation_id'];$call['chat_agent_id']=(int)$original['chat_agent_id'];$call['delivery_scope_required']=true;}
     }
     return $call;
 }
@@ -233,7 +233,7 @@ function vp3_phone_recording_announce_v1(PDO $pdo,array $job,array $call): void
     $call=vp3_phone_recording_call_v1($pdo,$job);$call['public_id']=$job['call_public_id'];
     $delivery=vp3_phone_workspace_delivery_v1($pdo,$call,'voicemail','phone-recording:'.$job['public_id'],
         $job['state']==='failed'?'The phone recording was unavailable.':(vp3_phone_voicemail_job_v1($job)?vp3_phone_voicemail_text_v1($pdo,$job,$call):'A saved voice message is available.'),
-        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>$job['state']]);
+        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>$job['state'],'voicemail_offer'=>vp3_phone_voicemail_job_v1($job)]);
     if((int)($delivery['conversation_id']??0)>0)$pdo->prepare('UPDATE phone_recording_jobs_v1 SET conversation_id=? WHERE id=?')->execute([(int)$delivery['conversation_id'],(int)$job['id']]);
     });
 }
@@ -473,7 +473,7 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
     // audio-only report exists. Replayed completion uses the same source hash.
     if(vp3_phone_voicemail_job_v1($job)&&$transcribed)$event.=':'.$job['transcript_hash'];
     return vp3_phone_workspace_delivery_v1($pdo,$call,'voicemail',$event,$text,
-        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>'ready','recording_refs'=>$view['recording_refs'],'transcript_session_id'=>(int)$job['session_id'],'report'=>['text'=>$text,'review_state'=>'unreviewed','source_hash'=>$job['transcript_hash']]]);
+        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>'ready','voicemail_offer'=>vp3_phone_voicemail_job_v1($job),'recording_refs'=>$view['recording_refs'],'transcript_session_id'=>(int)$job['session_id'],'report'=>['text'=>$text,'review_state'=>'unreviewed','source_hash'=>$job['transcript_hash']]]);
 }
 /** One bounded job; adapters are server-injected test transports, never request input. */
 function vp3_phone_recording_worker_once_v1(PDO $pdo,array $adapters=[]): array

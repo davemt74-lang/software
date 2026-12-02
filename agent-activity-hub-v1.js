@@ -1667,6 +1667,18 @@
     presentation.startTaskClocks?.();
   }
   function appendSpecialistWorkTracking(section,id,row,presentation) {
+    if(id==='operator'&&Array.isArray(row.phone_signals)&&row.phone_signals.length){
+      const signals=node('details'),heading=node('summary','High-priority phone activity');signals.dataset.operatorPhoneSignals='';signals.append(heading);
+      for(const signal of row.phone_signals.slice(0,5)){
+        if(!Number.isSafeInteger(signal?.message_id)||signal.message_id<1||!Number.isSafeInteger(signal.conversation_id)||signal.conversation_id<1||!['incoming','voicemail'].includes(signal.kind)||signal.priority!=='high')continue;
+        const item=node('p',signal.kind==='voicemail'?'Voicemail received':'Incoming call received');
+        const action=button('Open in Chat',()=>{
+          const continuity=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
+          if(Number(continuity?.conversationId?.())!==signal.conversation_id)return;
+          void continuity.openConversation?.(signal.conversation_id,{messageId:signal.message_id});close(false);
+        });item.append(action);signals.append(item);
+      }section.append(signals);
+    }
     if (!presentation.specialistTasksMarkup) return;
     section.insertAdjacentHTML('beforeend',(presentation.specialistCycleMarkup?.(row) || '')+presentation.specialistTasksMarkup(row));
     const details = section.querySelector('[data-specialist-tasks]');

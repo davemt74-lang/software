@@ -34,7 +34,7 @@ function vp3_profile_browser_phone_availability_v1(PDO $pdo,array $profile): arr
 {
     $out=['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>false,'reason'=>'Browser calling is unavailable. You can use your phone app.'];
     if(!vp3_profile_browser_phone_ready_v1($pdo)||!vp3_phone_workspace_schema_ready_v1($pdo))return $out;
-    try{vp3_profile_browser_phone_line_v1($pdo,$profile);return ['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>true,'reason'=>'Calls use this line’s existing Phone routing.'];}catch(VP3ProfileBrowserPhoneException){return $out;}
+    try{vp3_profile_browser_phone_line_v1($pdo,$profile);$voicemail=vp3_phone_voicemail_ready_v1($pdo);return ['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>true,'reason'=>'Calls use this line’s existing Phone routing.','voicemail'=>['enabled'=>$voicemail,'reason'=>$voicemail?'':'Voicemail needs Database Upgrade.']];}catch(VP3ProfileBrowserPhoneException){return $out;}
 }
 function vp3_profile_browser_phone_row_v1(PDO $pdo,string $id,bool $lock=false): ?array
 {
@@ -56,6 +56,7 @@ function vp3_profile_browser_phone_authority_v1(PDO $pdo,array $call): array
     $owner=(int)$call['owner_user_id'];$profile=profile_for_user($pdo,$owner,false);$user=profile_user_row($pdo,$owner);
     if(!$profile||!$user||empty($user['is_active'])||!has_permission('account.access',$user)||(int)$profile['profile_agent_id']!==(int)$call['profile_agent_id'])vp3_profile_browser_phone_error_v1();
     $line=vp3_profile_browser_phone_line_v1($pdo,$profile);$saved=$line['settings'];$number=$line['number'];
+    if(!in_array($call['requested_route']??'call',['call','voicemail'],true)||(($call['requested_route']??'call')==='voicemail'&&!vp3_phone_voicemail_ready_v1($pdo)))vp3_profile_browser_phone_error_v1();
     foreach(['phone_number_id'=>'phone_number_id','phone_revision'=>'revision','phone_agent_id'=>'agent_id'] as $stored=>$key)if((int)$call[$stored]!==(int)$saved[$key])vp3_profile_browser_phone_error_v1();
     if(!hash_equals($call['phone_e164'],(string)$number['phone_e164'])||!hash_equals($call['config_fingerprint'],vp3_profile_browser_phone_config_v1()))vp3_profile_browser_phone_error_v1();
     $q=$pdo->prepare('SELECT session_key FROM profile_visit_sessions WHERE id=? AND owner_user_id=?');$q->execute([(int)$call['profile_session_id'],$owner]);$key=$q->fetchColumn();
@@ -91,7 +92,7 @@ function vp3_profile_browser_phone_token_v1(array $call): array
 function vp3_profile_browser_phone_result_v1(?array $call,int $cid=0): array
 {
     $now=vp3_profile_browser_phone_now_v1();return ['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'conversation_id'=>$call?(int)$call['conversation_id']:$cid,'server_now_ms'=>$now,'valid_until_ms'=>$now+30000,
-        'call'=>$call?['id'=>$call['public_id'],'state'=>$call['state'],'route_kind'=>$call['route_kind'],'terminal'=>vp3_profile_browser_phone_terminal_v1($call['state']),'answered'=>(int)($call['owner_answered_ms']??0)>0,'duration_seconds'=>(int)$call['duration_seconds'],'end_requested'=>$call['end_requested_ms']!==null]:null];
+        'call'=>$call?['id'=>$call['public_id'],'state'=>$call['state'],'route_kind'=>$call['route_kind'],'requested_route'=>$call['requested_route']??'call','terminal'=>vp3_profile_browser_phone_terminal_v1($call['state']),'answered'=>(int)($call['owner_answered_ms']??0)>0,'duration_seconds'=>(int)$call['duration_seconds'],'end_requested'=>$call['end_requested_ms']!==null]:null];
 }
 /** Preserve the responder choice while holding and fencing text/image workers. */
 function vp3_profile_browser_phone_hold_v1(PDO $pdo,int $owner,int $cid): void
@@ -109,6 +110,7 @@ function vp3_profile_browser_phone_receipt_v1(PDO $pdo,array $call): void
 {
     if((int)($call['receipt_message_id']??0)<1)return;
     $text=match($call['state']){'prepared'=>'Browser phone call requested.','ringing'=>'Phone call is ringing.','answered'=>'The owner answered the phone call.','completed'=>'Browser phone call ended.','busy'=>'The phone line was busy.','no_answer'=>'The phone call was not answered.','failed'=>'The browser phone call could not connect.','canceled'=>'Browser phone call canceled.','expired'=>'The browser call request expired.',default=>match($call['route_kind']){'agent'=>'Phone call routed to this Profile’s Agent.','voicemail'=>'Phone call routed to voicemail.',default=>'Connecting the browser phone call…'}};
+    if(($call['requested_route']??'call')==='voicemail')$text=match($call['state']){'prepared'=>'Voicemail connection requested.','completed'=>'Voicemail connection ended. Recording delivery is confirmed separately by the phone service.','canceled'=>'Voicemail connection canceled.','expired'=>'The voicemail request expired.',default=>$text};
     $pdo->prepare("UPDATE profile_agent_messages SET message=? WHERE id=? AND conversation_id=? AND sender_type='receipt'")->execute([$text,(int)$call['receipt_message_id'],(int)$call['conversation_id']]);
 }
 function vp3_profile_browser_phone_settle_v1(PDO $pdo,array $call,string $state,int $duration=0): void
@@ -185,17 +187,21 @@ function vp3_profile_browser_phone_lookup_v1(PDO $pdo,array $ctx,array $input,bo
 function vp3_profile_browser_phone_prepare_v1(PDO $pdo,array $ctx,array $input,?callable $carrier=null): array
 {
     vp3_profile_browser_phone_require_v1($pdo);$request=vp3_profile_browser_phone_request_id_v1($input['client_request_id']??null);
+    $requested=$input['requested_route']??'call';
+    if(!in_array($requested,['call','voicemail'],true))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_INVALID',422,'Choose Call or Voicemail before starting.');
     $ctx=vp3_profile_agent_public_live_v1($pdo,$ctx);
     vp3_profile_browser_phone_reconcile_owner_v1($pdo,(int)$ctx['owner_user_id'],$carrier);
-    return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$ctx,$input,$request){
+    return vp3_profile_handoff_atomic_pa3($pdo,function()use($pdo,$ctx,$input,$request,$requested){
         $owner=(int)$ctx['owner_user_id'];vp3_profile_browser_phone_owner_lock_v1($pdo,$owner);$ctx=vp3_profile_agent_public_live_v1($pdo,$ctx,true);
         $prior=vp3_profile_browser_phone_lookup_v1($pdo,$ctx,$input,true);
-        if($prior){if($prior['state']==='prepared'&&(int)$prior['expires_ms']<=vp3_profile_browser_phone_now_v1()){vp3_profile_browser_phone_settle_v1($pdo,$prior,'expired');$prior=vp3_profile_browser_phone_row_v1($pdo,$prior['public_id'],true);}
+        if($prior){if(($prior['requested_route']??'call')!==$requested)vp3_profile_browser_phone_error_v1('PROFILE_PHONE_CHANGED',409,'This request already belongs to a different Phone tab. Start a new request.');
+            if($prior['state']==='prepared'&&(int)$prior['expires_ms']<=vp3_profile_browser_phone_now_v1()){vp3_profile_browser_phone_settle_v1($pdo,$prior,'expired');$prior=vp3_profile_browser_phone_row_v1($pdo,$prior['public_id'],true);}
             if(!vp3_profile_browser_phone_terminal_v1($prior['state']))vp3_profile_browser_phone_authority_v1($pdo,$prior);
             return vp3_profile_browser_phone_result_v1($prior)+($prior['state']==='prepared'&&$prior['end_requested_ms']===null?vp3_profile_browser_phone_token_v1($prior):[]);
         }
         $q=$pdo->prepare('SELECT client_request_id FROM profile_browser_phone_cancellations_v1 WHERE owner_user_id=? AND credential_hash=? AND client_request_id=?');$q->execute([$owner,$ctx['conversation_authority']['credential_hash'],$request]);if($q->fetchColumn())vp3_profile_browser_phone_error_v1('PROFILE_PHONE_CANCELED',409,'This call request was canceled. Start a new call.');
         $line=vp3_profile_browser_phone_line_v1($pdo,$ctx['profile']);$saved=$line['settings'];$n=$line['number'];$now=vp3_profile_browser_phone_now_v1();
+        if($requested==='voicemail'&&!vp3_phone_voicemail_ready_v1($pdo))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_NOT_READY',409,'Voicemail needs Database Upgrade.');
         $expired=$pdo->prepare("SELECT * FROM profile_browser_phone_calls_v1 WHERE owner_user_id=? AND state='prepared' AND expires_ms<=?");$expired->execute([$owner,$now]);foreach($expired->fetchAll(PDO::FETCH_ASSOC) as $old)vp3_profile_browser_phone_settle_v1($pdo,$old,'expired');
         if(vp3_profile_browser_phone_active_v1($pdo,$owner))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_BUSY',409,'This Profile already has a phone call in progress.');
         if(vp3_profile_call_schema_ready_pa3c($pdo)&&vp3_profile_call_owner_busy_pa3c($pdo,$owner))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_BUSY',409,'End the current Profile call first.');
@@ -206,9 +212,9 @@ function vp3_profile_browser_phone_prepare_v1(PDO $pdo,array $ctx,array $input,?
         if(vp3_profile_handoff_media_active_pa3d($pdo,$owner,$cid,true))vp3_profile_browser_phone_error_v1('PROFILE_PHONE_BUSY',409,'End the current Profile call first.');
         $conversation=vp3_profile_agent_prepare_visitor_turn_v390($pdo,$conversation);
         $public=bin2hex(random_bytes(16));$call=['public_id'=>$public,'owner_user_id'=>$owner,'credential_hash'=>$ctx['conversation_authority']['credential_hash']];$intent=vp3_profile_browser_phone_intent_v1($call);
-        $pdo->prepare("INSERT INTO profile_browser_phone_calls_v1(public_id,owner_user_id,profile_agent_id,phone_agent_id,phone_number_id,phone_e164,phone_revision,profile_session_id,visitor_user_id,conversation_id,credential_hash,visitor_auth_revision,session_fingerprint,client_request_id,identity,intent_hash,config_fingerprint,provider_account_sid,state,route_kind,response_twiml,created_ms,expires_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared','pending','',?,?,?)")
-            ->execute([$public,$owner,(int)$ctx['agent_id'],(int)$n['agent_id'],(int)$n['id'],$n['phone_e164'],(int)$saved['revision'],(int)$ctx['session_id'],(int)($ctx['visitor']['id']??0),$cid,$call['credential_hash'],$ctx['accepted_visitor_auth_revision']??'',hash('sha256',$ctx['session']['session_key']),$request,'vp3_profile_'.$public,hash('sha256',$intent),vp3_profile_browser_phone_config_v1(),(string)vp3_phone_twilio_state_v100()['account_sid'],$now,$now+90000,$now]);
-        $pdo->prepare("INSERT INTO profile_agent_messages(conversation_id,sender_type,sender_user_id,message,context_json) VALUES(?,'receipt',NULL,'Browser phone call requested.',?)")->execute([$cid,json_encode(['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'call_id'=>$public],JSON_THROW_ON_ERROR)]);$mid=(int)$pdo->lastInsertId();
+        $pdo->prepare("INSERT INTO profile_browser_phone_calls_v1(public_id,owner_user_id,profile_agent_id,phone_agent_id,phone_number_id,phone_e164,phone_revision,profile_session_id,visitor_user_id,conversation_id,credential_hash,visitor_auth_revision,session_fingerprint,client_request_id,identity,intent_hash,config_fingerprint,provider_account_sid,requested_route,state,route_kind,response_twiml,created_ms,expires_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared','pending','',?,?,?)")
+            ->execute([$public,$owner,(int)$ctx['agent_id'],(int)$n['agent_id'],(int)$n['id'],$n['phone_e164'],(int)$saved['revision'],(int)$ctx['session_id'],(int)($ctx['visitor']['id']??0),$cid,$call['credential_hash'],$ctx['accepted_visitor_auth_revision']??'',hash('sha256',$ctx['session']['session_key']),$request,'vp3_profile_'.$public,hash('sha256',$intent),vp3_profile_browser_phone_config_v1(),(string)vp3_phone_twilio_state_v100()['account_sid'],$requested,$now,$now+90000,$now]);
+        $pdo->prepare("INSERT INTO profile_agent_messages(conversation_id,sender_type,sender_user_id,message,context_json) VALUES(?,'receipt',NULL,?,?)")->execute([$cid,$requested==='voicemail'?'Voicemail connection requested.':'Browser phone call requested.',json_encode(['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'call_id'=>$public,'requested_route'=>$requested],JSON_THROW_ON_ERROR)]);$mid=(int)$pdo->lastInsertId();
         $pdo->prepare('UPDATE profile_browser_phone_calls_v1 SET receipt_message_id=? WHERE public_id=?')->execute([$mid,$public]);
         $pdo->prepare('UPDATE profile_agent_conversations SET last_message_at=NOW(),updated_at=NOW() WHERE id=? AND owner_user_id=?')->execute([$cid,$owner]);
         vp3_profile_browser_phone_hold_v1($pdo,$owner,$cid);$call=vp3_profile_browser_phone_row_v1($pdo,$public,true);vp3_profile_browser_phone_authority_v1($pdo,$call);

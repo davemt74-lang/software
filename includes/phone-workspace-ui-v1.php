@@ -26,6 +26,7 @@ function vp3_phone_workspace_runtime_v1(array $user,int $agentId=0,int $conversa
     $build=substr(hash('sha256',hash_file('sha256',$root.'/phone-workspace-v1.js').hash_file('sha256',$root.'/phone-workspace-v1.css').hash_file('sha256',$root.'/phone-call-continuity-v1.js').hash_file('sha256',$root.'/phone-call-window-v1.css').hash_file('sha256',$root.'/phone-operator-capture-v1.js').hash_file('sha256',$root.'/phone-voicemail-capture-v1.js').hash_file('sha256',$root.'/phone-operator-voice-mixer-v1.js').hash_file('sha256',$root.'/phone-operator-participation-v1.js')),0,12);
     $config=['endpoint'=>url('/api/phone-workspace-v1.php'),'urlbase'=>url('/'),'csrf'=>csrf_token(),
         'operator_live_endpoint'=>url('/api/phone-operator-live-v1.php'),'operator_capture_url'=>url('/phone-operator-capture-v1.js?v='.$build),
+        'operator_signals'=>true,'operator_voice_enabled'=>member_agent_voice_enabled($user),
         'build'=>$build,'owner_id'=>(int)$user['id'],'agent_id'=>max(0,$agentId),'conversation_id'=>max(0,$conversationId),
         'global_surface'=>!in_array(basename((string)($_SERVER['SCRIPT_NAME']??'')),['chat.php','chat-legacy-v108.php'],true),
         'context_endpoint'=>url('/api/agent-phone-shell-v1.php'),'attention_binding'=>vp3_catch_up_page_binding_v1($user),
