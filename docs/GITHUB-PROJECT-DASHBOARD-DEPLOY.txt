@@ -1,0 +1,32 @@
+VP3 Cloud — Section 8 private GitHub project dashboard
+
+Ship the complete official merged-main Cloud package after Section 7 and this
+section are separately qualified and merged. Do not overlay a partial feature
+branch package or deploy automatically to vp3.me.
+
+No new migration, background worker, cron or GitHub App permission is added.
+Run the normal Database Upgrade for any previously undeployed sections.
+Existing GitHub watch cron remains necessary for fresh saved observations.
+
+User: Connections > GitHub specialist > Overview.
+Use Watches & pull requests for the existing source browser/watch controls.
+Original Chat links retain the owning Agent and private conversation.
+
+Main Admin: Connections > GitHub connection status by user.
+Only VP3 user identity and saved connection status appear. No user GitHub login,
+repository, PR, code, logs or private Chat. Sharing is not implemented.
+
+Required new production files:
+  includes/github-project-dashboard-v1.php
+  includes/admin-github-connection-status-v1.php
+  api/github-project-dashboard-v1.php
+  api/admin-github-connection-status-v1.php
+  admin/github-connection-status.php
+  github-project-dashboard-v1.js
+Updated files include github-workspace.php, github-workspace-v1.js/.css and
+admin/connections.php. Section 7 dependency projection must also be present.
+
+Release gates: complete exact-current-head applicable CI; PHP 8.1/8.4 native
+MySQL and SQLite dashboard suites; actual HTTP/browser suites; retained owner
+and Admin desktop/320px screenshot review; clean fresh expected-head merge.
+Missing, skipped, cancelled or stale checks do not pass.
