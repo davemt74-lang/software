@@ -28,6 +28,9 @@ on:
       - 'tests/fixtures/hardware-tracky*'
       - 'includes/tracky-cloud-v270.php'
       - 'includes/tracky-federation-fleet-health-v280.php'
+      - 'api/tracky-federation-fleet-health-v280.php'
+      - 'tracky-federation-fleet-health-v280.js'
+      - 'tests/tracky-fleet-health-read-ui-v1.mjs'
       - 'includes/agent-tracky-read-v1.php'
       - 'includes/homeserver-https-relay-v1300.php'
       - 'includes/homeserver-reconciliation-v246.php'
@@ -74,6 +77,9 @@ on:
       - 'tests/fixtures/hardware-tracky*'
       - 'includes/tracky-cloud-v270.php'
       - 'includes/tracky-federation-fleet-health-v280.php'
+      - 'api/tracky-federation-fleet-health-v280.php'
+      - 'tracky-federation-fleet-health-v280.js'
+      - 'tests/tracky-fleet-health-read-ui-v1.mjs'
       - 'includes/agent-tracky-read-v1.php'
       - 'includes/homeserver-https-relay-v1300.php'
       - 'includes/homeserver-reconciliation-v246.php'
@@ -148,6 +154,7 @@ jobs:
           php tests/hardware-store-payments-v1.php
           php tests/hardware-owned-v1.php
           php tests/hardware-tracky-v1.php
+          php tests/tracky-v280-federation-fleet-health-unit.php
           php tests/upgrade-database-connection.php missing-vp3_hardware_builds_v1
           php tests/upgrade-database-connection.php missing-vp3_hardware_sdk_events_v1
           for table in settings products carts orders events payments webhooks; do php tests/upgrade-database-connection.php "missing-vp3_hardware_store_${table}_v1"; done
@@ -169,6 +176,7 @@ jobs:
           php tests/hardware-owned-concurrency-v1.php
           php tests/hardware-owned-v1.php
           php tests/hardware-tracky-v1.php
+          php tests/tracky-v280-federation-fleet-health-unit.php
   build-browser:
     name: Hardware Builds Chat canvas browser
     runs-on: ubuntu-latest
@@ -196,6 +204,7 @@ jobs:
           node tests/hardware-builds-browser-v1.mjs
           node tests/hardware-store-browser-v1.mjs
           node tests/hardware-owned-browser-v1.mjs
+          node tests/tracky-fleet-health-read-ui-v1.mjs
           node tests/member-navigation-contract.mjs
           node tests/member-sidebar-shell-contract.mjs
           node tests/member-header-contract.mjs

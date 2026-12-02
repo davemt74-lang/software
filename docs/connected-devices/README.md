@@ -17,3 +17,5 @@ observations, technical specifications and the remaining fulfillment conditions.
 purchases to distinct owner installation records and saved Hardware Builds.
 Existing authenticated HomeServer/Tracky observations can be associated with a
 unit. Source activity remains separate from kit pairing and verified firmware.
+
+[Independent SDK and bench-to-production audit](SDK-INTEGRATION-AUDIT-2026-12-01.md) records verified defects, separate readiness scores, evidence and production blockers.
