@@ -1,6 +1,7 @@
   <section id="phone-media-submit" class="phone-media-submit" aria-labelledby="phone-media-title" hidden>
     <h2 id="phone-media-title">Submit photos or video</h2>
     <p>Choose an existing photo or video, or capture a new one. Review it, then submit it to the owner’s private media library and Chat. Their editor can be closed.</p>
+    <p id="phone-media-destination" class="phone-media-destination" aria-live="polite">Destination: media library.</p>
     <div class="phone-media-actions">
       <button type="button" id="phone-media-photo">Take photo</button>
       <button type="button" id="phone-media-record">Record video</button>

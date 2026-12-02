@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/media-studio-v86.php';
+require_once __DIR__.'/phone-project-routing-v1.php';
 
 /** Phone-initiated uploads use the pairing, independently of live camera sessions. */
 function vp3_phone_media_schema_v1(PDO $pdo,string $options): void
@@ -25,11 +26,13 @@ function vp3_phone_media_schema_v1(PDO $pdo,string $options): void
         PRIMARY KEY(submission_id,chunk_index),
         FOREIGN KEY (submission_id) REFERENCES vp3_phone_media_submissions_v1(id) ON DELETE CASCADE
     )".$options);
+    vp3_phone_project_routing_schema_v1($pdo,$options);
 }
 
 function vp3_phone_editor_ready_v1(PDO $pdo): bool
 {
-    return schema_metadata_table_exists($pdo,'vp3_phone_editor_access_v1') && vp3_phone_media_ready_v1($pdo);
+    return schema_metadata_table_exists($pdo,'vp3_phone_editor_access_v1') && vp3_phone_media_ready_v1($pdo)
+        && vp3_phone_project_routing_ready_v1($pdo);
 }
 
 /** The Editor permission grants submission only; it never grants owner library or project reads. */
@@ -38,9 +41,12 @@ function vp3_phone_editor_view_v1(PDO $pdo,array $device): array
     $ready=vp3_phone_editor_ready_v1($pdo);
     $row=$ready?vp3_phone_sql_v1($pdo,'SELECT enabled,revision,credential_hash FROM vp3_phone_editor_access_v1 WHERE owner_user_id=? AND device_id=?',
         [(int)$device['owner_user_id'],$device['id']])->fetch(PDO::FETCH_ASSOC):false;
-    return ['ready'=>$ready,'enabled'=>$row && (int)$row['enabled']===1 && $device['device_status']==='approved'
-        && (int)$device['expires_at']>time() && hash_equals($row['credential_hash'],$device['token_hash']),
+    $enabled=$row && (int)$row['enabled']===1 && $device['device_status']==='approved'
+        && (int)$device['expires_at']>time() && hash_equals($row['credential_hash'],$device['token_hash']);
+    return ['ready'=>$ready,'enabled'=>$enabled,
         'revision'=>(int)($row['revision']??0),
+        'destination'=>$enabled
+            ?vp3_phone_project_route_view_v1($pdo,$device):['ready'=>$ready,'revision'=>0,'project_id'=>0,'project_title'=>'','auto_add'=>false,'needs_review'=>false],
         'photo_max_bytes'=>min(25*1024*1024,max(0,media_studio_max_bytes('photo'))),
         'video_max_bytes'=>min(VP3_PHONE_RECORD_MAX_V1,max(0,media_studio_max_bytes('video')))];
 }
@@ -84,12 +90,14 @@ function vp3_phone_media_ready_v1(PDO $pdo): bool
 
 function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $chunk): array
 {
-    if (array_diff(array_keys($input),['device_id','generation','submission_id','index','total_bytes','mime_type','title','duration_seconds','editor_revision']))
+    if (array_diff(array_keys($input),['device_id','generation','submission_id','index','total_bytes','mime_type','title','duration_seconds','editor_revision','route_revision']))
         throw new RuntimeException('Invalid media fields.',422);
     $id=vp3_phone_camera_id_v1($input['submission_id']??null);
     $deviceId=vp3_phone_camera_id_v1($input['device_id']??null);
     $generation=filter_var($input['generation']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $editorRevision=filter_var($input['editor_revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $routeRevision=filter_var($input['route_revision']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>2147483647]]);
+    $routeResponse=array_key_exists('route_revision',$input);
     $index=filter_var($input['index']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
     $size=filter_var($input['total_bytes']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $mime=is_string($input['mime_type']??null)?$input['mime_type']:'';
@@ -99,7 +107,7 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
     $limit=min(VP3_PHONE_RECORD_MAX_V1,max(0,media_studio_max_bytes($type)));
     if ($size===false || $size>$limit) throw new RuntimeException('This file exceeds the phone submission limit.',413);
     $parts=intdiv($size+VP3_PHONE_RECORD_CHUNK_V1-1,VP3_PHONE_RECORD_CHUNK_V1);
-    if ($generation===false || $editorRevision===false || $index===false || $index>=$parts
+    if ($generation===false || $editorRevision===false || $routeRevision===false || $index===false || $index>=$parts
         || strlen($chunk)!==min(VP3_PHONE_RECORD_CHUNK_V1,$size-$index*VP3_PHONE_RECORD_CHUNK_V1))
         throw new RuntimeException('Incomplete media chunk.',422);
     if (!is_string($input['title']??null)) throw new RuntimeException('Choose a media title.',422);
@@ -108,11 +116,11 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
     $duration=filter_var($input['duration_seconds']??0,FILTER_VALIDATE_FLOAT);
     if ($duration===false || !is_finite($duration) || $duration<0 || $duration>86400) throw new RuntimeException('Invalid media duration.',422);
     if ($type==='photo') $duration=0;
-    $signature=hash('sha256',json_encode([$deviceId,$generation,$editorRevision,$size,$mime,$title,$duration],JSON_THROW_ON_ERROR));
+    $signature=hash('sha256',json_encode([$deviceId,$generation,$editorRevision,$size,$mime,$title,$duration,...($routeResponse?[$routeRevision]:[])],JSON_THROW_ON_ERROR));
     $hint=vp3_phone_record_device_hint_v1($pdo,$token);
     $published=null;
     try {
-        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$deviceId,$generation,$editorRevision,$id,$index,$size,$parts,$mime,$type,$title,$duration,$signature,$chunk,&$published):array {
+        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$deviceId,$generation,$editorRevision,$routeRevision,$routeResponse,$id,$index,$size,$parts,$mime,$type,$title,$duration,$signature,$chunk,&$published):array {
             $owner=(int)$hint['owner_user_id'];
             vp3_phone_account_v1($pdo,$owner,true);
             $device=vp3_phone_row_v1($pdo,$owner,$hint['id']);
@@ -144,15 +152,22 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                 if ($pending>=3) throw new RuntimeException('Finish an existing phone upload before starting another.',429);
                 vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_submissions_v1(id,owner_user_id,device_id,generation,agent_id,conversation_id,signature,total_bytes,hashes,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
                     [$id,$owner,$deviceId,$generation,$agent,$cid,$signature,$size,'[]',time()+86400]);
+                vp3_phone_project_intent_v1($pdo,$device,$id,$routeRevision);
                 $row=['owner_user_id'=>$owner,'device_id'=>$deviceId,'agent_id'=>$agent,'conversation_id'=>$cid,'signature'=>$signature,'hashes'=>'[]','asset_id'=>null];
             }
             if ((int)$row['owner_user_id']!==$owner || $row['device_id']!==$deviceId || (int)$row['agent_id']!==$agent
                 || (int)$row['conversation_id']!==$cid || !hash_equals($row['signature'],$signature))
                 throw new RuntimeException('Phone submission changed.',409);
+            // A staged upload from the preceding release predates destination receipts.
+            // Its old contract authorizes library delivery only, never a newly selected project.
+            if(!$routeResponse&&$row['asset_id']===null&&!vp3_phone_sql_v1($pdo,
+                'SELECT 1 FROM vp3_phone_project_deliveries_v1 WHERE submission_id=? AND owner_user_id=?',[$id,$owner])->fetchColumn())
+                vp3_phone_project_intent_v1($pdo,$device,$id,0);
             $hashes=json_decode($row['hashes'],true,512,JSON_THROW_ON_ERROR); $next=count($hashes);
             $digest=hash('sha256',$chunk);
             if ($index>$next || ($index<$next && !hash_equals($hashes[$index],$digest))) throw new RuntimeException('Phone upload changed.',409);
-            if ($index<$next) return ['next_index'=>$next,'submitted'=>$row['asset_id']!==null];
+            if ($index<$next) return ['next_index'=>$next,'submitted'=>$row['asset_id']!==null]
+                +($routeResponse&&$row['asset_id']!==null?['routing'=>vp3_phone_project_delivery_v1($pdo,$owner,$id)]:[]);
             if ($row['asset_id']!==null) throw new RuntimeException('Media already submitted.',409);
             vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_chunks_v1(submission_id,chunk_index,contents) VALUES(?,?,?)',[$id,$index,$chunk]);
             $hashes[]=$digest; $next++;
@@ -185,8 +200,11 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                     vp3_phone_sql_v1($pdo,"INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'phone_companion',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                         [$owner,$type,$title,$mime,$relative,$size,$duration]);
                     $asset=(int)$pdo->lastInsertId();
+                    $routing=vp3_phone_project_publish_v1($pdo,$device,$id,$asset,$type,$title,(float)$duration);
+                    vp3_phone_sql_v1($pdo,'UPDATE user_media_assets SET metadata_json=? WHERE id=? AND user_id=?',
+                        [json_encode(['phone_project_routing_v1'=>$routing],JSON_THROW_ON_ERROR),$asset,$owner]);
                     require_once __DIR__.'/agent-video-specialist-v1.php';
-                    $receipt=vp3_video_specialist_receive_v1($pdo,$owner,$agent,$cid,$device['device_name'],$type,$title,$asset);
+                    $receipt=vp3_video_specialist_receive_v1($pdo,$owner,$agent,$cid,$device['device_name'],$type,$title,$asset,$routing);
                     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET asset_id=?,receipt_id=? WHERE id=?',[$asset,$receipt['assistant_message_id'],$id]);
                     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_chunks_v1 WHERE submission_id=?',[$id]);
                     if (!rename($part,$root.'/'.$filename)) throw new RuntimeException('Could not save media.',503);
@@ -196,7 +214,8 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                     if (is_file($part)) unlink($part);
                 }
             }
-            return ['next_index'=>$next,'submitted'=>$next===$parts];
+            return ['next_index'=>$next,'submitted'=>$next===$parts]
+                +($routeResponse&&$next===$parts?['routing'=>vp3_phone_project_delivery_v1($pdo,$owner,$id)]:[]);
         });
     } catch (Throwable $error) {
         if ($published && is_file($published)) unlink($published);

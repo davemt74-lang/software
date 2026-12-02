@@ -62,7 +62,9 @@ assert.ok(gmail.includes('includes/agent-github-*.php'),'Changes to the GitHub i
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 const phoneEditor=fs.readFileSync(path.join(workflowDir,'package-entitlements-v340.yml'),'utf8');
 for(const test of ['phone-media-submission-v1.php','agent-video-specialist-v1.php','agent-video-specialist-dom-v1.mjs',
-  'phone-media-submission-http-v1.mjs','phone-media-editor-v1.mjs','video-editor-canonical.mjs']){
+  'phone-media-submission-http-v1.mjs','phone-media-editor-v1.mjs','video-editor-canonical.mjs',
+  'phone-project-routing-v1.php','phone-project-routing-mysql-v1.php','phone-project-routing-http-v1.mjs',
+  'phone-project-routing-dom-v1.mjs','phone-project-companion-dom-v1.mjs']){
   assert.ok(phoneEditor.includes('tests/'+test),`Phone/editor coverage stays in the consolidated Phone gate: ${test}`);
 }
 assert.doesNotMatch(phoneEditor,/continue-on-error:\s*true/,'Phone/editor failures remain blocking');

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__.'/includes/phone-project-routing-v1.php';
 require_permission('chat.access');
 
 $conversationBuild='conversation-integration-v131-20260826';
@@ -77,6 +78,10 @@ $timeline = $project ? json_decode((string)$project['timeline_json'],true) : [];
 $settings = $project ? json_decode((string)$project['settings_json'],true) : [];
 $timeline = is_array($timeline) ? $timeline : [];
 $settings = is_array($settings) ? $settings : [];
+$projectMedia=$project?vp3_phone_project_assets_v1($pdo,(int)$user['id'],(int)$project['id']):[];
+if($projectMedia){$projectAssets=[];foreach($assets as $asset)$projectAssets[(int)$asset['id']]=$asset;
+    foreach(media_studio_assets_by_ids(array_column($projectMedia,'asset_id'),$user) as $asset)$projectAssets[(int)$asset['id']]=$asset;
+    $assets=array_values($projectAssets);}
 $timelineAssetIds=[];foreach($timeline as $item){if(is_array($item)&&($item['source_kind']??'')==='asset'&&(int)($item['source_id']??0)>0)$timelineAssetIds[]=(int)$item['source_id'];}
 if($timelineAssetIds){$byId=[];foreach($assets as $asset)$byId[(int)$asset['id']]=$asset;foreach(media_studio_assets_by_ids($timelineAssetIds,$user) as $asset)$byId[(int)$asset['id']]=$asset;$assets=array_values($byId);}
 $availableAssetIds=array_fill_keys(array_map(static fn(array $a):int=>(int)$a['id'],$assets),true);$missingAssetIds=[];foreach(array_unique($timelineAssetIds) as $assetId)if(!isset($availableAssetIds[$assetId]))$missingAssetIds[]=$assetId;
@@ -204,6 +209,7 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
         </div>
         <button id="videoAutoAdd" class="video-auto-add" type="button" aria-pressed="false" title="Add newly uploaded and incoming phone media to this timeline">Auto-add to timeline: Off</button>
         <section id="videoMediaPanel" data-library-panel="media" role="tabpanel">
+          <label class="video-library-scope">Source <select id="videoLibraryScope" aria-label="Media source"><option value="all">All my media</option><option value="project" <?= $project?'':'disabled' ?>>This project</option></select></label>
           <div class="video-media-filters" role="group" aria-label="Media type">
             <?php foreach (['all'=>'All','photo'=>'Photos','video'=>'Videos','audio'=>'Audio'] as $kind=>$label): ?>
             <button type="button" data-media-filter="<?= e($kind) ?>" aria-pressed="<?= $kind === 'all' ? 'true' : 'false' ?>"><?= e($label) ?> <span data-media-count="<?= e($kind) ?>">0</span></button>
@@ -316,6 +322,11 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
       </aside>
     </section>
     <div id="videoEditorStatus" class="video-editor-status" hidden role="status" aria-live="polite"></div>
+    <div id="videoProjectConflict" class="video-project-conflict" role="status" hidden>
+      <span>This project changed elsewhere. Your edits are kept in this tab.</span>
+      <button id="videoLoadSaved" type="button">Load saved version</button>
+      <button id="videoSaveConflictCopy" type="button">Save my work as a copy</button>
+    </div>
   </main>
 </div>
 
@@ -323,6 +334,8 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
 window.STONEFELLOW_VIDEO_EDITOR = {
   csrfToken: <?= json_encode(csrf_token()) ?>,
   projectId: <?= (int)($project['id'] ?? 0) ?>,
+  projectRevision: <?= json_encode($project?vp3_video_project_revision_v1($project):'') ?>,
+  projectMedia: <?= json_encode($projectMedia) ?>,
   saveEndpoint: <?= json_encode(url('/api/video-editor-v86.php')) ?>,
   mediaEndpoint: <?= json_encode(url('/api/media-library-v86.php')) ?>,
   agentChatUrl: <?= json_encode(url('/chat.php?media=camera')) ?>,
@@ -358,6 +371,7 @@ window.STONEFELLOW_AGENT_CONTEXT={
   csrf:<?= json_encode(csrf_token()) ?>
 };</script>
 <script>window.STONEFELLOW_ACTIVITY={endpoint:<?= json_encode(url('/api/agent-activity-v94.php')) ?>,csrf:<?= json_encode(csrf_token()) ?>,surface:'video',trackId:0,projectId:<?= (int)($project['id'] ?? 0) ?>,conversationId:<?= max(0,(int)($_GET['conversation_id'] ?? 0)) ?>,taskTitle:<?= json_encode('Video Editor · '.(string)($project['title'] ?? 'Untitled Video')) ?>,taskKey:<?= json_encode('video:'.(int)($project['id'] ?? 0)) ?>};</script>
+<script src="<?= e(url('/video-project-sync-v1.js?v='.substr(hash_file('sha256',__DIR__.'/video-project-sync-v1.js'),0,12))) ?>"></script>
 <script src="<?= e(url('/video-editor.js?v=' . substr((string) hash_file('sha256', __DIR__ . '/video-editor.js'), 0, 12))) ?>"></script>
 <?php if ($phoneCamera !== null): ?>
 <script src="<?= e(url('/phone-camera-ice-v1.js?v=1')) ?>"></script>
@@ -368,7 +382,7 @@ window.STONEFELLOW_AGENT_CONTEXT={
 <script src="<?= e(url('/chat-media-v93.js?v=97')) ?>"></script>
 <script src="<?= e(url('/agent-activity-v94.js?v=' . $conversationBuild)) ?>"></script>
 <script src="<?= e(url('/editor-media-button-v91.js?v=91')) ?>"></script>
-<script src="<?= e(url('/video-header-v92.js?v=100')) ?>"></script>
+<script src="<?= e(url('/video-header-v92.js?v='.substr(hash_file('sha256',__DIR__.'/video-header-v92.js'),0,12))) ?>"></script>
 <script src="<?= e(url('/voice-lease-v122.js?v=' . $voiceBuild . '&capture=interactive-capture-native-receiver-20261023')) ?>"></script>
 <script src="<?= e(url('/premium-voice-v117.js?v=' . $voiceBuild)) ?>"></script>
 <script src="<?= e(url('/conversation-voice-v122.js?v=' . $voiceBuild . '&capture=interactive-listening-section2-20261003')) ?>"></script>

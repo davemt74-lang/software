@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__) . '/includes/bootstrap.php';
+require_once dirname(__DIR__) . '/includes/video-project-state-v1.php';
+require_once dirname(__DIR__) . '/includes/phone-project-routing-v1.php';
 
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
@@ -96,6 +98,14 @@ function video_v86_sanitize_timeline(array $items, array $user): array
 try {
     $action = (string)($input['action'] ?? 'save');
 
+    if($action==='read'){
+        $projectId=max(0,(int)($input['project_id']??0));
+        $row=vp3_video_project_row_v1(db(),(int)$user['id'],$projectId);
+        if(!$row)video_v86_json(false,['error'=>'Video project not found.'],404);
+        video_v86_json(true,['project'=>vp3_video_project_snapshot_v1($row),
+            'project_media'=>vp3_phone_project_assets_v1(db(),(int)$user['id'],$projectId)]);
+    }
+
     if ($action === 'save') {
         $projectId = max(0,(int)($input['project_id'] ?? 0));
         $title = trim(mb_substr((string)($input['title'] ?? 'Untitled Video'),0,190));
@@ -114,28 +124,9 @@ try {
         ];
 
         $pdo = db();
-        $timelineJson = json_encode($timeline,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-        $settingsJson = json_encode($settings,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
-
-        if ($projectId > 0) {
-            if (!video_v86_project_owned($projectId,$user)) {
-                throw new RuntimeException('Video project not found.');
-            }
-            $stmt = $pdo->prepare(
-                'UPDATE video_editor_projects
-                 SET title=?,settings_json=?,timeline_json=?,updated_at=NOW()
-                 WHERE id=? AND user_id=?'
-            );
-            $stmt->execute([$title,$settingsJson,$timelineJson,$projectId,(int)$user['id']]);
-        } else {
-            $stmt = $pdo->prepare(
-                'INSERT INTO video_editor_projects
-                 (user_id,title,settings_json,timeline_json,created_at,updated_at)
-                 VALUES (?,?,?,?,NOW(),NOW())'
-            );
-            $stmt->execute([(int)$user['id'],$title,$settingsJson,$timelineJson]);
-            $projectId = (int)$pdo->lastInsertId();
-        }
+        $saved=vp3_video_project_write_v1($pdo,(int)$user['id'],$projectId,$title,$settings,$timeline,
+            is_string($input['expected_revision']??null)?$input['expected_revision']:'');
+        $projectId=$saved['project_id'];
 
         if (function_exists('agent_tool_log')) {
             agent_tool_log(
@@ -161,6 +152,7 @@ try {
 
         video_v86_json(true,[
             'project_id'=>$projectId,
+            'project'=>$saved,
             'url'=>url('/video-editor.php?project='.$projectId),
             'message'=>'Video project saved.',
         ]);
@@ -177,6 +169,8 @@ try {
     }
 
     throw new RuntimeException('Unknown Video Editor action.');
+} catch (Vp3VideoProjectConflictV1 $e) {
+    video_v86_json(false,['error'=>$e->getMessage(),'code'=>'project_conflict','project'=>$e->project],409);
 } catch (Throwable $e) {
     video_v86_json(false,['error'=>$e->getMessage()],400);
 }
