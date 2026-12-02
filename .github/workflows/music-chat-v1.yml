@@ -347,7 +347,8 @@ jobs:
 
   music-chat-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Include cold OS dependency provisioning before all native browser acceptance steps.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
