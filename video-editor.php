@@ -207,7 +207,7 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
           <button type="button" class="active" data-library-tab="media" role="tab" aria-selected="true" aria-controls="videoMediaPanel">My Media</button>
           <button type="button" data-library-tab="music" role="tab" aria-selected="false" aria-controls="videoMusicLibrary">Music Library</button>
         </div>
-        <button id="videoAutoAdd" class="video-auto-add" type="button" aria-pressed="false" title="Add newly uploaded and incoming phone media to this timeline">Auto-add to timeline: Off</button>
+        <button id="videoAutoAdd" class="video-auto-add" type="button" aria-pressed="false" title="Add new uploads and unassigned phone media to this open timeline. Routed phone submissions use their saved destination settings.">Auto-add to timeline: Off</button>
         <section id="videoMediaPanel" data-library-panel="media" role="tabpanel">
           <label class="video-library-scope">Source <select id="videoLibraryScope" aria-label="Media source"><option value="all">All my media</option><option value="project" <?= $project?'':'disabled' ?>>This project</option></select></label>
           <div class="video-media-filters" role="group" aria-label="Media type">
