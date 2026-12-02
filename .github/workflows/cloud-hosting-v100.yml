@@ -398,6 +398,7 @@ jobs:
           php -l upgrade.php
           php -l tests/cloud-hosting-v100-mysql.php
           php -l tests/cloud-hosting-v110-mysql.php
+          php -l tests/cloud-hosting-v110-uapi.php
           php -l tests/cloud-hosting-v120-mysql.php
           php -l tests/cloud-hosting-v130-mysql.php
       - name: System Apps Section 10 architecture contract
@@ -450,6 +451,8 @@ jobs:
         run: node tests/cloud-hosting-v100-contract.mjs
       - name: Cloud Hosting Section 2 architecture contract
         run: node tests/cloud-hosting-v110-contract.mjs
+      - name: cPanel direct and wrapped UAPI responses
+        run: php tests/cloud-hosting-v110-uapi.php
       - name: Cloud Hosting Section 3 architecture contract
         run: node tests/cloud-hosting-v120-contract.mjs
       - name: Cloud Hosting Section 4 Agent tools contract
