@@ -121,6 +121,17 @@ $changed=$fleet;$changed['sites'][0]['devices'][0]['last_seen_at']=ht_isotime(60
 ht_check(!vp3_hardware_tracky_view_v1($pdo,$a,$row)['device']['fresh'],'Future native device time is not current');
 $changed=$fleet;$changed['sites'][0]['current_claims_allowed']=false;ht_fleet($pdo,$changed);
 ht_check(!vp3_hardware_tracky_view_v1($pdo,$a,$row)['device']['fresh'],'Native policy suppresses currentness even while transport stays healthy');
+// Security regression: truthy text/numbers are not JSON permission booleans.
+foreach(['diagnostics_allowed','diagnostics_current','agent_visible','current_claims_allowed','federation_recovery_complete'] as $flag){
+    foreach(['false','true',1,[],null] as $invalid){
+        $changed=$fleet;$changed['sites'][0][$flag]=$invalid;
+        ht_denied(0,fn()=>tracky_v280_ffh_normalize($changed),'Ambiguous fleet permission '.$flag.' is rejected');
+    }
+}
+foreach(['cloud_read_only','authority_mutation','remote_command_execution'] as $flag){
+    $changed=$fleet;$changed[$flag]='false';
+    ht_denied(0,fn()=>tracky_v280_ffh_normalize($changed),'Ambiguous top-level fleet authority flag '.$flag.' is rejected');
+}
 $changed=$fleet;$changed['sites'][0]['diagnostics_allowed']=false;ht_fleet($pdo,$changed);
 $view=vp3_hardware_tracky_view_v1($pdo,$a,$row);
 ht_check(!$view['available']&&$view['device']===null&&$view['events']===[],'Native diagnostic withdrawal suppresses linked device data instead of substituting site events');

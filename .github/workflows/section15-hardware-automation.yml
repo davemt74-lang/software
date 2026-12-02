@@ -148,6 +148,7 @@ jobs:
           php tests/hardware-store-payments-v1.php
           php tests/hardware-owned-v1.php
           php tests/hardware-tracky-v1.php
+          php tests/tracky-v280-federation-fleet-health-unit.php
           php tests/upgrade-database-connection.php missing-vp3_hardware_builds_v1
           php tests/upgrade-database-connection.php missing-vp3_hardware_sdk_events_v1
           for table in settings products carts orders events payments webhooks; do php tests/upgrade-database-connection.php "missing-vp3_hardware_store_${table}_v1"; done
@@ -169,6 +170,7 @@ jobs:
           php tests/hardware-owned-concurrency-v1.php
           php tests/hardware-owned-v1.php
           php tests/hardware-tracky-v1.php
+          php tests/tracky-v280-federation-fleet-health-unit.php
   build-browser:
     name: Hardware Builds Chat canvas browser
     runs-on: ubuntu-latest

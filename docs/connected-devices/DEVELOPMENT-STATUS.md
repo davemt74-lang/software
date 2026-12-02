@@ -1,3 +1,16 @@
+2026-12-01 independent SDK audit: confirmed both starter SDKs remain local benches,
+with production kit enrollment/media/permission/Tracky integration unimplemented.
+Otro flash-offset PR #388 reviewed and merged at df795898f6769e75b06c57800d59fbb0f3d11ab2
+(10 hosted jobs passed). S31 lifecycle/session repair is in Otro PR #389;
+35 Python tests plus sanitizer-tested actual main.c/core paths pass locally,
+with hardware doubles and no physical acceptance. Cloud fleet permission flags
+used PHP truthiness: string "false" could become an allowed/current observation.
+The repair enforces JSON booleans; Hardware Tracky now passes 85 SQLite checks
+including 28 new negative cases. Existing ownership/Builder/Store/payment tests
+pass 99/55/155/153. Hosted final revisions and outstanding gates are tracked in
+[the detailed audit](SDK-INTEGRATION-AUDIT-2026-12-01.md). No full-system 10/10,
+authenticated kit connectivity, deployed change or physical certification claimed.
+
 # Living development status
 2026-12-01: David selected Audio Starter for the first physical pilot and
 authorized building/scoring the LyraT-Mini V1.2 bench package. Native work on

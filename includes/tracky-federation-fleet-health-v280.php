@@ -7,6 +7,13 @@ function tracky_v280_ffh_text(mixed $value,int $max=240): string
 {
     return mb_strimwidth(trim((string)($value??'')),0,max(1,$max),'');
 }
+/** Permission and authority flags must be actual JSON booleans, never PHP truthiness. */
+function tracky_v280_ffh_boolean(array $input,string $key,bool $default=false): bool
+{
+    if(!array_key_exists($key,$input))return $default;
+    if(!is_bool($input[$key]))throw new RuntimeException('Tracky fleet health '.$key.' must be a JSON boolean.');
+    return $input[$key];
+}
 function tracky_v280_ffh_state(mixed $value): string
 {
     $state=strtolower(tracky_v280_ffh_text($value,32));
@@ -67,7 +74,7 @@ function tracky_v280_ffh_device(array $row,string $siteId): array
       'backup_state'=>tracky_v280_ffh_text($row['backup_state']??'',24),
       'storage_state'=>tracky_v280_ffh_text($row['storage_state']??'',24),
       'watchdog_failures'=>max(0,min(1000,(int)($row['watchdog_failures']??0))),
-      'privacy_fault'=>!empty($row['privacy_fault']),
+      'privacy_fault'=>tracky_v280_ffh_boolean($row,'privacy_fault'),
       'runtime_status'=>tracky_v280_ffh_text($row['runtime_status']??'',32),
       'runtime_version'=>tracky_v280_ffh_text($row['runtime_version']??'',80),
       'camera_count'=>max(0,min(128,(int)($row['camera_count']??0))),
@@ -92,8 +99,9 @@ function tracky_v280_ffh_normalize(array $input): array
     if((string)($input['protocol']??'')!==VP3_TRACKY_FLEET_HEALTH_PROTOCOL_V280){
         throw new RuntimeException('Tracky federation fleet health protocol is unsupported.');
     }
-    if(isset($input['cloud_read_only'])&&!$input['cloud_read_only'])throw new RuntimeException('Fleet health Cloud projection must remain read-only.');
-    if(!empty($input['authority_mutation'])||!empty($input['remote_command_execution'])){
+    if(!tracky_v280_ffh_boolean($input,'cloud_read_only',true))throw new RuntimeException('Fleet health Cloud projection must remain read-only.');
+    tracky_v280_ffh_boolean($input,'remote_command_execution');
+    if(tracky_v280_ffh_boolean($input,'authority_mutation')||tracky_v280_ffh_boolean($input,'remote_command_execution')){
         throw new RuntimeException('Fleet diagnostics cannot mutate authority or execute remote commands.');
     }
     $local=tracky_v280_ffh_uuid($input['local_site_id']??'','local site id');
@@ -107,8 +115,9 @@ function tracky_v280_ffh_normalize(array $input): array
         foreach(array_slice(is_array($row['devices']??null)?$row['devices']:[],0,256) as $device){
             if(is_array($device))$devices[]=tracky_v280_ffh_device($device,$siteId);
         }
+        foreach(['diagnostics_allowed','diagnostics_current','agent_visible','current_claims_allowed','federation_recovery_complete'] as $flag)tracky_v280_ffh_boolean($row,$flag);
         $federationState=strtolower(tracky_v280_ffh_text($row['federation_state']??'unknown',32));
-        $recoveryComplete=!empty($row['federation_recovery_complete']);
+        $recoveryComplete=tracky_v280_ffh_boolean($row,'federation_recovery_complete');
         $federationCurrent=$federationState==='current'&&$recoveryComplete;
         $state=tracky_v280_ffh_state($row['state']??'unknown');
         if(!$federationCurrent&&$state==='healthy')$state=in_array($federationState,['recovering','reconciling'],true)?'recovering':'stale';
@@ -117,8 +126,8 @@ function tracky_v280_ffh_normalize(array $input): array
           'state'=>$state,
           'severity'=>tracky_v280_ffh_text($row['severity']??'info',20),
           'cause'=>tracky_v280_ffh_text($row['cause']??'',160),
-          'diagnostics_allowed'=>!empty($row['diagnostics_allowed']),
-          'diagnostics_current'=>$federationCurrent&&!empty($row['diagnostics_current']),
+          'diagnostics_allowed'=>tracky_v280_ffh_boolean($row,'diagnostics_allowed'),
+          'diagnostics_current'=>$federationCurrent&&tracky_v280_ffh_boolean($row,'diagnostics_current'),
           'federation_state'=>$federationState,
           'federation_recovery_complete'=>$recoveryComplete,
           'device_count'=>count($devices),
@@ -126,8 +135,8 @@ function tracky_v280_ffh_normalize(array $input): array
           'degraded_device_count'=>max(0,(int)($row['degraded_device_count']??0)),
           'critical_device_count'=>max(0,(int)($row['critical_device_count']??0)),
           'devices'=>$devices,
-          'agent_visible'=>!empty($row['agent_visible']),
-          'current_claims_allowed'=>$federationCurrent&&!empty($row['current_claims_allowed']),
+          'agent_visible'=>tracky_v280_ffh_boolean($row,'agent_visible'),
+          'current_claims_allowed'=>$federationCurrent&&tracky_v280_ffh_boolean($row,'current_claims_allowed'),
           'message'=>tracky_v280_ffh_text($row['message']??'',1000),
         ];
     }
