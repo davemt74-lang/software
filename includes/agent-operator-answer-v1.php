@@ -30,7 +30,13 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
         ON a.owner_user_id=o.owner_user_id AND a.event_id=o.event_id AND a.start_epoch=o.start_epoch
         WHERE a.owner_user_id=? AND a.provider_sid=? AND a.state='submitted'");
     $query->execute([(int)$owner,$sid]);$hint=$query->fetch(PDO::FETCH_ASSOC);$query->closeCursor();
-    $ownerEmail=$hint?vp3_operator_owner_email_occurrence_id_v1($pdo,$hint):null;
+    $ownerGitHub=$hint?vp3_operator_github_occurrence_id_v1($pdo,$hint):null;
+    $ownerEmail=$ownerGitHub===null&&$hint?vp3_operator_owner_email_occurrence_id_v1($pdo,$hint):null;
+    if($ownerGitHub!==null){
+        require_once __DIR__.'/agent-operator-owner-github-v1.php';
+        if(!in_array($event,['status','recording'],true)
+            &&!vp3_operator_owner_github_refresh_call_v1($pdo,(int)$owner,$sid,$clock()))return $hangup;
+    }
     if($ownerEmail!==null){
         require_once __DIR__.'/agent-operator-owner-email-v1.php';
         if(!in_array($event,['status','recording'],true)
@@ -44,7 +50,8 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
         return $hangup;
     }
     $startRecording=false;$questionFingerprint='';
-    $response=section12_owner_transaction($pdo,(int)$owner,static function()use($pdo,$owner,$sid,$event,$form,$now,$url,$hangup,$ownerEmail,&$startRecording,&$questionFingerprint){
+    $transaction=$ownerGitHub!==null&&$event==='status'?'vp3_operator_owner_github_receipt_transaction_v1':'section12_owner_transaction';
+    $response=$transaction($pdo,(int)$owner,static function()use($pdo,$owner,$sid,$event,$form,$now,$url,$hangup,$ownerEmail,$ownerGitHub,&$startRecording,&$questionFingerprint){
         $query=$pdo->prepare("SELECT o.* FROM phone_operator_occurrences_v1 o JOIN phone_operator_carrier_attempts_v1 a
             ON a.owner_user_id=o.owner_user_id AND a.event_id=o.event_id AND a.start_epoch=o.start_epoch
             WHERE a.owner_user_id=? AND a.provider_sid=? AND a.state='submitted' AND o.state='submitted'");
@@ -73,14 +80,16 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
             if(!empty($row['event_id']))$pdo->prepare("UPDATE phone_browser_calls_v1 SET state=?,ended_epoch=?,updated_epoch=? WHERE owner_user_id=? AND provider_call_sid=? AND transport_kind='operator_scheduled'")
                 ->execute([$status==='completed'?'completed':str_replace('-','_',$status),$now,$now,$owner,$sid]);
             if($ownerEmail!==null)vp3_operator_owner_email_sync_v1($pdo,(int)$owner,(int)$row['event_id'],(int)$row['start_epoch'],$now);
+            if($ownerGitHub!==null)vp3_operator_owner_github_sync_v1($pdo,(int)$owner,(int)$row['event_id'],(int)$row['start_epoch'],$now);
             return $hangup;
         }
         if(!in_array($row['reason'],['carrier_submitted','answer_prompted'],true))return $hangup;
         if($event==='confirm'&&$row['reason']!=='answer_prompted')return $hangup;
         $update=$pdo->prepare("UPDATE phone_operator_occurrences_v1 SET reason=? WHERE owner_user_id=? AND event_id=? AND start_epoch=? AND state='submitted' AND reason=?");
-        $save=static function(string $reason)use($update,$pdo,$owner,$row,$ownerEmail,$now):bool{
+        $save=static function(string $reason)use($update,$pdo,$owner,$row,$ownerEmail,$ownerGitHub,$now):bool{
             $saved=$update->execute([$reason,$owner,$row['event_id'],$row['start_epoch'],$row['reason']]);
             if($ownerEmail!==null)vp3_operator_owner_email_sync_v1($pdo,(int)$owner,(int)$row['event_id'],(int)$row['start_epoch'],$now);
+            if($ownerGitHub!==null)vp3_operator_owner_github_sync_v1($pdo,(int)$owner,(int)$row['event_id'],(int)$row['start_epoch'],$now);
             return $saved;
         };
         try{$current=vp3_operator_current_request_v1($pdo,$row,$now,$sid);}
@@ -114,7 +123,8 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
         $recording=vp3_operator_recording_start_v1($pdo,(int)$owner,$sid,$now,$recordingCarrier);
         if(($recording['state']??'')!=='started')return $hangup;
         if($ownerEmail!==null&&!vp3_operator_owner_email_refresh_call_v1($pdo,(int)$owner,$sid,$clock()))return $hangup;
-        if($ownerEmail===null){
+        if($ownerGitHub!==null&&!vp3_operator_owner_github_refresh_call_v1($pdo,(int)$owner,$sid,$clock()))return $hangup;
+        if($ownerEmail===null&&$ownerGitHub===null){
             $current=section12_owner_transaction($pdo,(int)$owner,fn()=>vp3_operator_conversation_context_v1($pdo,(int)$owner,$sid,$clock(),true));
             if(!$current||!hash_equals($questionFingerprint,(string)($current['current']['question_preparation']['fingerprint']??'')))return $hangup;
         }

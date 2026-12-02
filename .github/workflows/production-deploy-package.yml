@@ -67,6 +67,9 @@ jobs:
             "github_background_watches": "durable-owner-watches-v1",
             "github_watch_worker": "github-watch-worker.php --once",
             "github_watch_upgrade_note": "docs/GITHUB-WATCHES-DEPLOY.txt",
+            "github_owner_calls": "reviewed-priority-owner-calls-v1",
+            "github_owner_call_worker": "phone-operator-schedule-worker.php --dispatch",
+            "github_owner_call_upgrade_note": "docs/GITHUB-OWNER-CALLS-DEPLOY.txt",
             "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
             "browser_page_reading": "quoted-source-suggestions-v1",
             "browser_extension_version": "22.25.0",
@@ -1024,7 +1027,9 @@ jobs:
                       github-watch-worker.php api/github-webhook-v1.php \
                       includes/agent-github-watches-v1.php includes/agent-github-watches-schema-v1.php \
                       includes/agent-github-webhooks-v1.php includes/agent-github-webhooks-schema-v1.php \
-                      docs/GITHUB-WATCHES-DEPLOY.txt; do
+                      includes/agent-github-escalations-v1.php includes/agent-github-escalations-schema-v1.php \
+                      includes/agent-operator-owner-github-v1.php \
+                      docs/GITHUB-WATCHES-DEPLOY.txt docs/GITHUB-OWNER-CALLS-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 

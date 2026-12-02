@@ -113,12 +113,12 @@ function vp3_phone_recording_save_policy_v1(PDO $pdo,array $user,int $agentId,ar
     else $pdo->prepare('UPDATE phone_recording_policies_v1 SET enabled=?,retain_audio=?,transcribe=?,`analyze`=?,modules_json=?,revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND agent_id=?')->execute([(int)$next['enabled'],(int)$next['retain_audio'],(int)$next['transcribe'],(int)$next['analyze'],$encoded,$now,(int)$user['id'],$agentId]);
     return vp3_phone_recording_policy_v1($pdo,$user,$agentId);
 }
-function vp3_phone_recording_call_v1(PDO $pdo,array $job): array
+function vp3_phone_recording_call_v1(PDO $pdo,array $job,bool $lock=false): array
 {
     $kind=(string)$job['origin_kind'];
     if(!in_array($kind,['browser','legacy'],true))throw new RuntimeException('Recording call source is invalid.',409);
     $table=$kind==='browser'?'phone_browser_calls_v1':'phone_voice_calls_v130';
-    $q=$pdo->prepare('SELECT * FROM '.$table.' WHERE id=?');$q->execute([(int)$job['call_id']]);$call=$q->fetch(PDO::FETCH_ASSOC);
+    $q=$pdo->prepare('SELECT * FROM '.$table.' WHERE id=?'.($lock?vp3_phone_workspace_lock_v1($pdo):''));$q->execute([(int)$job['call_id']]);$call=$q->fetch(PDO::FETCH_ASSOC);
     if(!$call||(int)$call['owner_user_id']!==(int)$job['owner_user_id']||(int)$call['agent_id']!==(int)$job['agent_id']
         ||(int)$call['phone_number_id']!==(int)$job['phone_number_id']||!hash_equals((string)$call['provider_call_sid'],(string)$job['provider_call_sid']))throw new RuntimeException('The immutable recording call binding changed.',409);
     $call['source_kind']=$kind;if(!isset($call['public_id']))$call['public_id']='legacy-'.$call['id'];
@@ -134,7 +134,15 @@ function vp3_phone_recording_authorize_v1(PDO $pdo,array $job,bool $paid=false):
     if($fresh['state']==='deleted'||vp3_phone_voicemail_deleted_v1($pdo,(string)$job['provider_recording_sid']))throw new RuntimeException('Voice message was deleted.',409);
     if(($job['lease_token']??'')!==''&&(!hash_equals((string)$fresh['lease_token'],(string)$job['lease_token'])||(int)$fresh['lease_until']<time()))throw new RuntimeException('Recording worker lease changed.',409);
     if(!hash_equals((string)$fresh['policy_json'],(string)$job['policy_json']))throw new RuntimeException('Recording processing consent changed.',409);
-    $user=vp3_phone_recording_owner_v1($pdo,(int)$job['owner_user_id']);$call=vp3_phone_recording_call_v1($pdo,$job);
+    $lock=vp3_phone_transaction_active_v1($pdo);
+    $user=vp3_phone_recording_owner_v1($pdo,(int)$job['owner_user_id']);$call=vp3_phone_recording_call_v1($pdo,$job,$lock);
+    $githubScope=vp3_phone_workspace_github_scope_v1($pdo,$call,$lock);
+    if($githubScope!==null){
+        $user=$githubScope['user'];
+        vp3_operator_owner_github_need_v1((int)$call['agent_id']>0,'line_changed');
+        vp3_operator_owner_github_private_agent_v1($pdo,$user,(int)$call['agent_id'],$lock,'line_changed');
+        if((int)$job['conversation_id']!==(int)$githubScope['conversation_id'])throw new RuntimeException('The original recording conversation changed.',409);
+    }
     $q=$pdo->prepare('SELECT n.owner_user_id,n.agent_id,n.provider,n.voice_enabled,a.is_active FROM phone_cloud_numbers_v100 n JOIN user_agents a ON a.id=n.agent_id AND a.owner_user_id=n.owner_user_id WHERE n.id=?');$q->execute([(int)$job['phone_number_id']]);$number=$q->fetch(PDO::FETCH_ASSOC);
     if(!$number||(int)$number['owner_user_id']!==(int)$job['owner_user_id']||(int)$number['agent_id']!==(int)$job['agent_id']||empty($number['is_active'])||$number['provider']!=='twilio'||empty($number['voice_enabled'])||!vp3_phone_package_v100($pdo,(int)$user['id'])['voice'])throw new RuntimeException('This phone number is no longer assigned to this owner and Agent.',403);
     if(($call['transport_kind']??'')==='managed_callback'){
@@ -168,7 +176,7 @@ function vp3_phone_recording_lock_authority_v1(PDO $pdo,array $job,bool $paid): 
     return vp3_phone_recording_authorize_v1($pdo,$job,$paid);
 }
 /** Called only after a signed provider callback; does no media/provider work. */
-function vp3_phone_recording_receive_v1(PDO $pdo,array $call,array $form): array
+function vp3_phone_recording_receive_v1(PDO $pdo,array $call,array $form,bool $announce=true): array
 {
     $sid=$form['RecordingSid']??null;$callSid=$form['CallSid']??null;$account=$form['AccountSid']??null;$status=$form['RecordingStatus']??null;
     if(!is_string($sid)||!preg_match('/^RE[a-f0-9]{32}$/iD',$sid)||!is_string($callSid)||!hash_equals((string)($call['provider_call_sid']??''),$callSid)
@@ -177,7 +185,7 @@ function vp3_phone_recording_receive_v1(PDO $pdo,array $call,array $form): array
     $duration=(string)($form['RecordingDuration']??'0');if(!preg_match('/^\d{1,5}$/D',$duration))throw new RuntimeException('Invalid recording duration.',422);
     $kind=($call['source_kind']??'browser')==='legacy'?'legacy':'browser';$owner=(int)($call['owner_user_id']??0);$agent=(int)($call['agent_id']??0);
     if($owner<1||$agent<1||(int)($call['phone_number_id']??0)<1||(int)($call['id']??0)<1)throw new RuntimeException('Recording owner binding is unavailable.',409);
-    $result=vp3_phone_workspace_atomic_v1($pdo,function()use($pdo,$call,$form,$sid,$callSid,$account,$status,$duration,$kind,$owner,$agent){
+    $result=vp3_phone_workspace_atomic_v1($pdo,function()use($pdo,$call,$form,$sid,$callSid,$account,$status,$duration,$kind,$owner,$agent,$announce){
     $lock=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.vp3_phone_workspace_lock_v1($pdo));$lock->execute([$owner]);if(!$lock->fetchColumn())throw new RuntimeException('Recording owner unavailable.',403);
     if(vp3_phone_voicemail_deleted_v1($pdo,$sid))return ['accepted'=>true,'queued'=>false,'deleted'=>true];
     $q=$pdo->prepare('SELECT * FROM phone_recording_jobs_v1 WHERE provider_recording_sid=?');$q->execute([$sid]);$existing=$q->fetch(PDO::FETCH_ASSOC);
@@ -202,7 +210,7 @@ function vp3_phone_recording_receive_v1(PDO $pdo,array $call,array $form): array
     $fields=['public_id','owner_user_id','agent_id','phone_number_id','origin_kind','call_id','call_public_id','provider_call_sid','provider_account_sid','provider_recording_sid','phone_e164','peer_e164','duration_seconds','state','policy_json','conversation_id','error_code','last_error','created_epoch','updated_epoch'];
     $args=[$public,$owner,$agent,(int)$call['phone_number_id'],$kind,(int)$call['id'],(string)($call['public_id']??('legacy-'.$call['id'])),$callSid,$account,$sid,(string)($call['phone_e164']??$call['called_e164']??''),$managed?'':(string)($call['peer_e164']??$call['caller_e164']??''),$seconds,$state,vp3_phone_recording_json_v1($policy),(int)($call['conversation_id']??0),$state==='failed'?'recording_unavailable':'',$state==='failed'?'The provider did not produce a recording.':'',$now,$now];
     try{$pdo->prepare('INSERT INTO phone_recording_jobs_v1 ('.implode(',',$fields).') VALUES ('.implode(',',array_fill(0,count($fields),'?')).')')->execute($args);}
-    catch(PDOException $error){$q->execute([$sid]);if($q->fetchColumn())return vp3_phone_recording_receive_v1($pdo,$call,$form);throw $error;}
+    catch(PDOException $error){$q->execute([$sid]);if($q->fetchColumn())return vp3_phone_recording_receive_v1($pdo,$call,$form,$announce);throw $error;}
     $id=(int)$pdo->lastInsertId();$job=vp3_phone_recording_row_v1($pdo,$id);
     if ($state==='queued'&&!empty($policy['enabled'])&&!empty($policy['analyze'])) {
         require_once __DIR__.'/agent-specialist-native-v1.php';
@@ -211,7 +219,7 @@ function vp3_phone_recording_receive_v1(PDO $pdo,array $call,array $form): array
     }
     return ['accepted'=>true,'queued'=>$state==='queued','duplicate'=>false,'recording'=>vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id))];
     });
-    if(isset($result['recording']['id'])){$id=vp3_phone_recording_job_id_v1($result['recording']['id']);vp3_phone_recording_announce_v1($pdo,vp3_phone_recording_row_v1($pdo,$id),$call);$result['recording']=vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id));}
+    if(isset($result['recording']['id'])){$id=vp3_phone_recording_job_id_v1($result['recording']['id']);if($announce)vp3_phone_recording_announce_v1($pdo,vp3_phone_recording_row_v1($pdo,$id),$call);$result['recording']=vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id));}
     return $result;
 }
 function vp3_phone_recording_announce_v1(PDO $pdo,array $job,array $call): void

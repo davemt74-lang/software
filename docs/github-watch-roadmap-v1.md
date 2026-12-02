@@ -10,6 +10,16 @@ The owner authorized implementation, GitHub publication, checks and guarded merg
 
 Each section receives an independent review, relevant service/database/controller/browser qualification, a separate PR and a guarded merge after its current-head checks pass. The final package is built from the actual combined merged commit.
 
+## Implementation status
+
+| Section | Status | Evidence and next gate |
+| --- | --- | --- |
+| Persistent watches and health | Merged in PR #1031 at `a40d4aa542a555973515e778247b4f8d7484dc91` | Current-head checks passed before merge; installed cron/App health remains host-specific |
+| Priority and owner calls | Implemented; local qualification and independent review complete | 67 service cases per database, 103 native lifecycle cases per database, 31 native race checks, 120 browser checks and 211 Upgrade checks passed; hosted head checks, PR and guarded merge remain pending |
+| Chat watches and release completion | Next section | Begins after Section 2 merge; final full ZIP must prove the combined merged source |
+
+Section 2 architecture and qualification are documented in [github-owner-calls-v1.md](github-owner-calls-v1.md), with host instructions in [GITHUB-OWNER-CALLS-DEPLOY.txt](GITHUB-OWNER-CALLS-DEPLOY.txt). Development qualification uses isolated providers and does not include live owner calls.
+
 ## Scoring criteria
 
 A section is complete when every applicable criterion has evidence. A numeric score is a checklist result, not a claim of untested production reliability.
@@ -34,7 +44,7 @@ A section is complete when every applicable criterion has evidence. A numeric sc
 - Quiet first observation is distinct from an explicitly requested completion milestone.
 - Owner GitHub alerts use their own escalation settings. Phone Tracking recipient preferences are not implicitly applied to unrelated outgoing calls.
 - A saved owner number alone does not authorize execution. The GitHub adapter must establish the selected owner, route, Agent/conversation and current policy.
-- Failed/delayed notifications remain visible; an uncertain carrier response is reconciled before retry.
+- Failed/delayed notifications remain visible. An uncertain carrier response is retained for reconciliation and is never blindly redialed automatically.
 - Shared hosting needs a real scheduled CLI worker. The browser does not provide the execution clock.
 
 ## Deployment evidence

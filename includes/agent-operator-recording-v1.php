@@ -26,11 +26,14 @@ function vp3_operator_recording_bind_call_v1(PDO $pdo,array $attempt,array $plan
         provider_call_sid,intent_expires_epoch,conversation_id,chat_agent_id,state,recording_enabled,created_epoch,updated_epoch,transport_kind)
         VALUES (?,?,?,?,?,?,'outbound',?,?,?,?,'dialing',0,?,?,'operator_scheduled')")
         ->execute([$public,(int)$attempt['owner_user_id'],(int)$plan['agent_id'],(int)$plan['number_id'],
-            $plan['fields']['From'],$plan['fields']['To'],$sid,$now+(int)$plan['fields']['TimeLimit'],
+            $plan['fields']['From'],$plan['fields']['To'],$sid,isset($plan['owner_github_request_id'])?(int)$plan['call_expires_epoch']:$now+(int)$plan['fields']['TimeLimit'],
             (int)$plan['conversation_id'],(int)$plan['chat_agent_id'],$now,$now]);
     $pdo->prepare('UPDATE phone_operator_carrier_attempts_v1 SET call_public_id=? WHERE owner_user_id=? AND event_id=? AND start_epoch=?')
         ->execute([$public,(int)$attempt['owner_user_id'],(int)$attempt['event_id'],(int)$attempt['start_epoch']]);
     $q->execute([$sid]);$call=$q->fetch(PDO::FETCH_ASSOC);
+    // The typed GitHub receipt is delivered after carrier acceptance commits.
+    // A lost Chat destination must never roll back a proven native call.
+    if(isset($plan['owner_github_request_id']))return $call;
     if(function_exists('vp3_phone_workspace_delivery_v1')){
         $label=isset($plan['owner_email_request_id'])?'Operator submitted a call to review pending Gmail work.':
             (isset($plan['opening'])?'Operator initiated a phone call.':'Scheduled Operator call submitted.');
@@ -91,7 +94,7 @@ function vp3_operator_recording_start_v1(PDO $pdo,int $owner,string $sid,int $no
             ->execute([vp3_phone_recording_json_v1($policy),$now,$owner,$attempt['event_id'],$attempt['start_epoch']]);
         $pdo->prepare("UPDATE phone_browser_calls_v1 SET state='answered',updated_epoch=? WHERE id=?")->execute([$now,$call['id']]);
         return ['state'=>'starting','claimed'=>true,'account'=>(string)vp3_phone_twilio_state_v100()['account_sid'],
-            'owner_email'=>isset($current['owner_email_request_id'])];
+            'owner_email'=>isset($current['owner_email_request_id']),'owner_github'=>isset($current['owner_github_request_id'])];
     });
     if(empty($snapshot['claimed']))return $snapshot;
     if(!empty($snapshot['owner_email'])&&!vp3_operator_owner_email_refresh_call_v1($pdo,$owner,$sid,$now)){
@@ -101,13 +104,20 @@ function vp3_operator_recording_start_v1(PDO $pdo,int $owner,string $sid,int $no
         });
         return ['state'=>'blocked'];
     }
+    if(!empty($snapshot['owner_github'])&&!vp3_operator_owner_github_refresh_call_v1($pdo,$owner,$sid,$now)){
+        vp3_operator_owner_github_receipt_transaction_v1($pdo,$owner,static function()use($pdo,$owner,$sid):void{
+            $pdo->prepare("UPDATE phone_operator_carrier_attempts_v1 SET recording_state='blocked' WHERE owner_user_id=? AND provider_sid=? AND recording_state='starting'")->execute([$owner,$sid]);
+        });
+        return ['state'=>'blocked'];
+    }
     $carrier??='vp3_phone_twilio_http_v100';$account=$snapshot['account'];$result=null;
     try{$result=$carrier('POST','/2010-04-01/Accounts/'.$account.'/Calls/'.$sid.'/Recordings.json',[
         'RecordingChannels'=>'dual','RecordingTrack'=>'both','Trim'=>'do-not-trim','PlayBeep'=>'true',
         'RecordingStatusCallback'=>vp3_phone_browser_callback_v1('operator_answer',['event'=>'recording']),
         'RecordingStatusCallbackMethod'=>'POST','RecordingStatusCallbackEvent'=>'completed absent']);}
     catch(Throwable){/* A lost mutation response is uncertain and must never be replayed. */}
-    return section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$sid,$now,$result,$account){
+    $receiptTransaction=!empty($snapshot['owner_github'])?'vp3_operator_owner_github_receipt_transaction_v1':'section12_owner_transaction';
+    return $receiptTransaction($pdo,$owner,static function()use($pdo,$owner,$sid,$now,$result,$account){
         $attempt=vp3_operator_recording_attempt_v1($pdo,$owner,$sid,true);if(!$attempt)return ['state'=>'unavailable'];
         if($attempt['recording_state']!=='starting')return ['state'=>$attempt['recording_state']];
         $valid=is_array($result)&&preg_match('/^RE[a-f0-9]{32}$/iD',(string)($result['sid']??''))===1
@@ -126,11 +136,20 @@ function vp3_operator_recording_start_v1(PDO $pdo,int $owner,string $sid,int $no
 /** Accept only the signed terminal receipt bound by the post-consent start response. */
 function vp3_operator_recording_event_v1(PDO $pdo,int $owner,string $sid,array $form,int $now):array
 {
-    return section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$sid,$form,$now){
+    $q=$pdo->prepare("SELECT o.* FROM phone_operator_occurrences_v1 o JOIN phone_operator_carrier_attempts_v1 a
+        ON a.owner_user_id=o.owner_user_id AND a.event_id=o.event_id AND a.start_epoch=o.start_epoch
+        WHERE a.owner_user_id=? AND a.provider_sid=? AND a.state='submitted'");
+    $q->execute([$owner,$sid]);$hint=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+    $github=$hint!==false&&vp3_operator_github_occurrence_id_v1($pdo,$hint)!==null;
+    if($github)require_once __DIR__.'/agent-operator-owner-github-v1.php';
+    $transaction=$github?'vp3_operator_owner_github_receipt_transaction_v1':'section12_owner_transaction';$announceCall=null;
+    $result=$transaction($pdo,$owner,static function()use($pdo,$owner,$sid,$form,$now,$github,&$announceCall){
         $attempt=vp3_operator_recording_attempt_v1($pdo,$owner,$sid,true);$record=$form['RecordingSid']??null;$status=$form['RecordingStatus']??null;
         if(!$attempt||!is_string($record)||preg_match('/^RE[a-f0-9]{32}$/iD',$record)!==1
             ||($form['RecordingSource']??null)!=='StartCallRecordingAPI'||!in_array($status,['completed','absent','failed'],true)
             ||($form['CallSid']??null)!==$sid)return ['accepted'=>false];
+        $duration=$form['RecordingDuration']??'0';
+        if((!is_string($duration)&&!is_int($duration))||preg_match('/^\d{1,5}$/D',(string)$duration)!==1)return ['accepted'=>false];
         if($status==='completed'&&(($form['RecordingChannels']??null)!=='2'||($form['RecordingTrack']??null)!=='both'))return ['accepted'=>false];
         // A signed terminal callback can beat or recover a lost REST start response.
         if(in_array($attempt['recording_state'],['starting','uncertain'],true)&&$attempt['recording_sid']===null){
@@ -147,13 +166,25 @@ function vp3_operator_recording_event_v1(PDO $pdo,int $owner,string $sid,array $
         $q=$pdo->prepare("SELECT * FROM phone_browser_calls_v1 WHERE owner_user_id=? AND provider_call_sid=? AND transport_kind='operator_scheduled'");
         $q->execute([$owner,$sid]);$call=$q->fetch(PDO::FETCH_ASSOC);if(!$call)return ['accepted'=>false];
         $policy=vp3_operator_recording_saved_policy_v1($pdo,$call,$record);
-        $current=vp3_phone_recording_policy_v1($pdo,vp3_phone_recording_owner_v1($pdo,$owner),(int)$call['agent_id']);
-        if($policy!==$current)return ['accepted'=>false];
+        if($github){
+            try{$current=vp3_phone_recording_policy_v1($pdo,vp3_phone_recording_owner_v1($pdo,$owner),(int)$call['agent_id']);$canProcess=$policy===$current;}
+            catch(Throwable){$canProcess=false;}
+        }else{
+            $current=vp3_phone_recording_policy_v1($pdo,vp3_phone_recording_owner_v1($pdo,$owner),(int)$call['agent_id']);
+            if($policy!==$current)return ['accepted'=>false];$canProcess=true;
+        }
         $pdo->prepare("UPDATE phone_operator_carrier_attempts_v1 SET recording_state='received' WHERE owner_user_id=? AND event_id=? AND start_epoch=? AND recording_state='started'")
             ->execute([$owner,$attempt['event_id'],$attempt['start_epoch']]);
         $pdo->prepare("UPDATE phone_browser_calls_v1 SET state='completed',recording_enabled=1,duration_seconds=?,ended_epoch=?,updated_epoch=? WHERE id=?")
-            ->execute([(int)($form['RecordingDuration']??0),$now,$now,$call['id']]);
+            ->execute([(int)$duration,$now,$now,$call['id']]);
         $call['recording_enabled']=1;$call['state']='completed';$call['ended_epoch']=$now;$call['source_kind']='browser';
-        return vp3_phone_recording_receive_v1($pdo,$call,$form)+['accepted'=>true];
+        if(!$canProcess)return ['accepted'=>true,'queued'=>false,'reason'=>'processing_permission_changed'];
+        $announceCall=$call;
+        return vp3_phone_recording_receive_v1($pdo,$call,$form,!$github)+['accepted'=>true];
     });
+    if($github&&$announceCall!==null&&isset($result['recording']['id'])){
+        // The signed receipt and job are committed before a strict Chat announcement.
+        try{$job=vp3_phone_recording_row_v1($pdo,vp3_phone_recording_job_id_v1($result['recording']['id']));vp3_phone_recording_announce_v1($pdo,$job,$announceCall);}catch(Throwable){}
+    }
+    return $result;
 }

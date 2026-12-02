@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-github-specialist-v1.php';
 require_once __DIR__.'/agent-github-watches-schema-v1.php';
+require_once __DIR__.'/agent-github-escalations-schema-v1.php';
 
 const VP3_GITHUB_WATCH_INTERVAL_V1=120;
 const VP3_GITHUB_WATCH_LEASE_V1=180;
@@ -123,6 +124,12 @@ function vp3_github_watch_control_v1(PDO $pdo,array $actor,string $id,string $re
         if($operation==='remove'){
             if($row['status']!=='stopped')throw new Vp3DevelopmentGitHubErrorV1('Stop this watch before removing it.',409);
             $pdo->prepare("DELETE FROM agent_github_watches_v1 WHERE id=? AND owner_user_id=? AND revision=? AND status='stopped'")->execute([$id,$owner,$revision]);
+            if(vp3_github_escalations_ready_v1($pdo)){
+                $pdo->prepare('DELETE FROM agent_github_escalation_policies_v1 WHERE watch_id=? AND owner_user_id=?')->execute([$id,$owner]);
+                $pdo->prepare("UPDATE agent_github_incidents_v1 SET state='superseded',revision=?,resolved_epoch=?,updated_epoch=? WHERE owner_user_id=? AND watch_id=? AND state='open'")
+                    ->execute([bin2hex(random_bytes(16)),$now,$now,$owner,$id]);
+                // Submitted/uncertain native requests and their immutable receipt binding remain intact.
+            }
             return ['id'=>$id,'revision'=>$revision,'status'=>'removed','removed'=>true];
         }
         $status=match($operation){'pause'=>'paused','stop'=>'stopped',default=>'active'};$stamp=$row['grant_stamp'];$installation=(int)$row['installation_id'];
@@ -191,10 +198,73 @@ function vp3_github_watch_complete_v1(PDO $pdo,array $claimed,array $ctx,array $
         vp3_github_save_setting_v1($pdo,vp3_github_cache_key_v1($owner,(int)$row['repository_id'],(int)$row['number']),['stamp'=>$current['stamp'],'record'=>$record]);
         vp3_github_milestone_v1($pdo,$current['user'],(int)$row['repository_id'],$record);
         vp3_github_watch_retry_chat_v1($pdo,$current,(int)$row['repository_id'],$record);
+        if(vp3_github_escalations_ready_v1($pdo)){
+            require_once __DIR__.'/agent-github-escalations-v1.php';
+            vp3_github_escalation_observe_v1($pdo,$row,$claimed,$current,$record,$hash,$now);
+        }
         $pdo->prepare("UPDATE agent_github_watches_v1 SET record_enc=?,evidence_revision=?,last_success_epoch=?,next_due_epoch=?,reason='',lease_token='',lease_until=0,updated_epoch=? WHERE id=? AND owner_user_id=? AND revision=? AND lease_token=?")
             ->execute([ai_encrypt_secret($raw),$hash,$now,$due,$now,$row['id'],$owner,$row['revision'],$row['lease_token']]);
         return true;
     });
+}
+
+/** A bounded pre-call verification shares the watch worker's credential lease and provider backoff. */
+function vp3_github_watch_refresh_v1(PDO $pdo,int $owner,string $watchId,string $expectedWatchRevision,string $expectedGrantStamp,?callable $http=null,?int $now=null,?float $deadline=null):array
+{
+    if($pdo->inTransaction())throw new LogicException('Refresh GitHub call evidence outside a transaction.');
+    vp3_github_watch_require_v1($pdo);$now=vp3_github_watch_clock_v1($now);$started=microtime(true);
+    if($owner<1||preg_match('/\A[a-f0-9]{32}\z/D',$watchId)!==1||preg_match('/\A[a-f0-9]{32}\z/D',$expectedWatchRevision)!==1||preg_match('/\A[a-f0-9]{64}\z/D',$expectedGrantStamp)!==1)
+        throw new Vp3DevelopmentGitHubErrorV1('Choose a current owner GitHub watch.',422);
+    $deadline=min($deadline??($started+28),$started+28);
+    $result=static fn(string $status,string $reason,int $retry=0,?array $observation=null):array=>['status'=>$status,'reason'=>$reason,'retry_until'=>$retry,'observation'=>$observation];
+    if(!is_finite($deadline)||$deadline-$started<0.15)return $result('deferred','source_budget',$now+1);
+    $clock=static fn():int=>$now+(int)(microtime(true)-$started);$claimed=null;$budget=false;
+    try{
+        $claim=section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$watchId,$expectedWatchRevision,$expectedGrantStamp,$clock,$result):array{
+            $at=$clock();$row=vp3_github_watch_row_v1($pdo,$owner,$watchId);
+            if(!$row||$row['status']!=='active'||!hash_equals($row['revision'],$expectedWatchRevision))return $result('superseded','watch_changed');
+            $grant=vp3_github_grant_v1($pdo,['id'=>$owner]);
+            if(!vp3_github_watch_current_v1($row,$grant)||!hash_equals($expectedGrantStamp,$grant['stamp']))return $result('blocked','access_changed');
+            $backoff=max((int)$row['retry_until'],vp3_github_watch_backoff_v1($pdo,$owner,$grant['stamp']));
+            if($backoff>$at)return $result('deferred','source_backoff',$backoff);
+            // The nested claim holds the same owner lock, so a pause/resume cannot replace this exact request.
+            $pdo->prepare('UPDATE agent_github_watches_v1 SET next_due_epoch=? WHERE owner_user_id=? AND id=? AND revision=?')->execute([$at,$owner,$watchId,$row['revision']]);
+            $work=vp3_github_watch_claim_v1($pdo,['owner_user_id'=>$owner,'id'=>$watchId],$at);
+            return $work?['claimed'=>$work,'grant'=>$grant]:$result('deferred','source_busy',$at+5);
+        });
+        if(!isset($claim['claimed']))return $claim;$claimed=$claim['claimed'];
+        $baseHttp=$http??'vp3_dev_pr_http_v1';
+        $boundedHttp=static function(string $path,string $token,int $timeout)use($baseHttp,$deadline,&$budget):array{
+            $remaining=(int)(($deadline-microtime(true))*1000);
+            if($remaining<150){$budget=true;throw new Vp3DevelopmentGitHubErrorV1('GitHub verification reached its worker budget.',503,1);}
+            return $baseHttp($path,$token,max(1,min($timeout,$remaining)));
+        };
+        $remaining=$deadline-microtime(true);$expires=(int)$claim['grant']['row']['access_expires_at'];
+        // OAuth rotation has a separate bounded 12-second transport; do not start it without room.
+        if($remaining<0.15||($expires>0&&$expires<=time()+60&&$remaining<12.2)){$budget=true;throw new Vp3DevelopmentGitHubErrorV1('GitHub verification reached its worker budget.',503,1);}
+        $ctx=vp3_github_repo_access_v1($pdo,['id'=>$owner],(int)$claimed['repository_id'],false,$boundedHttp);
+        if(!hash_equals($ctx['stamp'],$expectedGrantStamp))throw new Vp3DevelopmentGitHubErrorV1('GitHub access changed.',409);
+        $record=vp3_github_fetch_pr_v1($ctx,(int)$claimed['number']);
+        if(microtime(true)>=$deadline){$budget=true;throw new Vp3DevelopmentGitHubErrorV1('GitHub verification reached its worker budget.',503,1);}
+        $at=$clock();if(!vp3_github_watch_complete_v1($pdo,$claimed,$ctx,$record,$at))return $result('superseded','source_changed');
+        $evidence=$record;unset($evidence['observed_epoch'],$evidence['observed_at']);
+        return $result('verified','eligible',0,['owner_user_id'=>$owner,'watch_id'=>$watchId,'watch_revision'=>$claimed['revision'],
+            // A wake during this read cannot be mistaken for a check of that newer generation.
+            'watch_generation'=>(int)$claimed['wake_generation'],'grant_stamp'=>$ctx['stamp'],'installation_id'=>(int)$claimed['installation_id'],
+            'repository_id'=>(int)$claimed['repository_id'],'number'=>(int)$claimed['number'],'head_sha'=>$record['head'],
+            'evidence_revision'=>hash('sha256',json_encode($evidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)),'verified_epoch'=>$at,'record'=>$record]);
+    }catch(Throwable $error){
+        $at=$clock();$outcome='blocked';
+        if($claimed){try{$outcome=vp3_github_watch_fail_v1($pdo,$claimed,$error,$at);}catch(Throwable){return $result('deferred','source_unavailable',$at+30);}}
+        if($outcome==='superseded')return $result('superseded','source_changed');
+        if(!$claimed){
+            if($error instanceof PDOException)return $result('deferred','source_busy',$at+5);
+            return in_array((int)$error->getCode(),[401,403,404,409],true)?$result('blocked','access_changed'):$result('deferred','source_unavailable',$at+30);
+        }
+        if($outcome==='blocked')return $result('blocked','access_changed');
+        $row=vp3_github_watch_row_v1($pdo,$owner,$watchId);$retry=$row?(int)$row['retry_until']:$at+30;
+        return $result('deferred',$budget?'source_budget':((int)$error->getCode()===429?'source_backoff':((int)$error->getCode()===409?'source_required':'source_unavailable')),$retry);
+    }
 }
 /** Retry only the current milestone in the owner's existing eligible private Chat. */
 function vp3_github_watch_retry_chat_v1(PDO $pdo,array $ctx,int $repository,array $record):void

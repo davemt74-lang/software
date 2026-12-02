@@ -30,6 +30,8 @@ function vp3_operator_dispatch_tick_v1(PDO $pdo,callable $carrier,?int $clock=nu
     $cutoff=$clock??time();
     $after=[0,0,0];
     $counts=['submitted'=>0,'uncertain'=>0,'skipped'=>0,'errors'=>0];
+    // One shared budget also covers GitHub requests prepared by an earlier worker.
+    $sourceBudget=['remaining'=>10,'deadline'=>microtime(true)+25];
     $query=$pdo->prepare("SELECT start_epoch,owner_user_id,event_id FROM phone_operator_occurrences_v1
         WHERE state='prepared' AND start_epoch<=? AND end_epoch>? AND (start_epoch,owner_user_id,event_id)>(?,?,?)
         ORDER BY start_epoch,owner_user_id,event_id LIMIT 100");
@@ -39,7 +41,7 @@ function vp3_operator_dispatch_tick_v1(PDO $pdo,callable $carrier,?int $clock=nu
         foreach($batch as $row){
             $after=[(int)$row['start_epoch'],(int)$row['owner_user_id'],(int)$row['event_id']];
             try{
-                $state=vp3_operator_carrier_attempt_v1($pdo,$after[1],$after[2],$after[0],$carrier,$clock);
+                $state=vp3_operator_carrier_attempt_v1($pdo,$after[1],$after[2],$after[0],$carrier,$clock,null,$sourceBudget);
                 ++$counts[in_array($state,['submitted','uncertain'],true)?$state:'skipped'];
             }catch(VP3PhoneWorkspaceException){
                 ++$counts['skipped'];

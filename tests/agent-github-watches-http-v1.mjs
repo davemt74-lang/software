@@ -20,7 +20,7 @@ try {
   for (const name of ['github-workspace.php', 'github-workspace-v1.js', 'github-watch-worker.php']) await fs.copyFile(path.join(source, name), path.join(root, name));
   await fs.copyFile(path.join(source, 'api/agent-github-v1.php'), path.join(root, 'api/agent-github-v1.php'));
   await fs.writeFile(path.join(root, 'includes/bootstrap.php'), '<?php require getenv("VP3_PR_HTTP_SOURCE")."/tests/fixtures/agent-github-watches-http-v1.php";');
-  for (const name of ['agent-github-specialist-v1.php', 'agent-connection-github-v1.php', 'agent-github-watches-v1.php', 'agent-github-webhooks-v1.php', 'main-sidebar.php', 'member-header.php']) {
+  for (const name of ['agent-github-specialist-v1.php', 'agent-connection-github-v1.php', 'agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php', 'agent-github-webhooks-v1.php', 'main-sidebar.php', 'member-header.php']) {
     await fs.writeFile(path.join(root, 'includes', name), '<?php require_once getenv("VP3_PR_HTTP_SOURCE")."/includes/' + name + '";');
   }
   await fs.writeFile(path.join(root, 'router.php'), `<?php

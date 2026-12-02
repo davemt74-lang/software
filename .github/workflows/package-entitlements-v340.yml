@@ -293,6 +293,8 @@ jobs:
           php tests/agent-github-watches-v1.php
           php tests/agent-github-watches-race-v1.php
           php tests/agent-github-webhooks-v1.php
+          php tests/agent-github-escalations-v1.php
+          php tests/agent-github-owner-call-v1.php
           php tests/coding-canvas-github-v1.php
           php tests/phone-push-events-v1.php
           php tests/phone-push-vapid-cache-v1.php
@@ -304,6 +306,13 @@ jobs:
             php tests/phone-push-worker-v1.php
           fi
           node tests/phone-push-http-v1.mjs
+      - name: GitHub owner call upgrade readiness and installation
+        run: |
+          php tests/upgrade-database-connection.php missing-agent_github_escalation_policies_v1
+          php tests/upgrade-database-connection.php missing-agent_github_incidents_v1
+          php tests/upgrade-database-connection.php missing-phone_agent_github_call_requests_v1
+          php tests/upgrade-database-connection.php complete-get
+          php tests/upgrade-database-connection.php post
       - name: PHP and JavaScript syntax
         run: |
           git ls-files -z '*phone*.php' | xargs -0 -n1 php -l
@@ -323,6 +332,9 @@ jobs:
           php -l includes/agent-operator-voice-turns-v1.php
           php -l includes/agent-operator-admission-v1.php
           php -l includes/agent-operator-admission-schema-v1.php
+          php -l includes/agent-github-escalations-schema-v1.php
+          php -l includes/agent-github-escalations-v1.php
+          php -l includes/agent-operator-owner-github-v1.php
           php -l includes/agent-operator-live-v1.php
           php -l includes/agent-operator-live-schema-v1.php
           node --check chat.js
@@ -416,6 +428,9 @@ jobs:
           php tests/agent-github-watches-v1.php
           php tests/agent-github-watches-race-v1.php
           php tests/agent-github-webhooks-v1.php
+          php tests/agent-github-escalations-v1.php
+          php tests/agent-github-owner-call-v1.php
+          php tests/agent-github-owner-call-race-v1.php
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 
@@ -452,6 +467,7 @@ jobs:
           VP3_PHP_BINARY=php node tests/agent-github-http-v1.mjs
           VP3_PHP_BINARY=php node tests/github-webhook-http-v1.mjs
           VP3_PHP_BINARY=php node tests/agent-github-watches-http-v1.mjs
+          VP3_PHP_BINARY=php node tests/agent-github-escalations-http-v1.mjs
           node tests/github-admin-connect-browser-v2.mjs
           VP3_PHP_BINARY=php node tests/coding-canvas-github-http-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs

@@ -32,11 +32,22 @@ try{
             require_once __DIR__.'/includes/phone-agent-email-call-sources-v1.php';
             $counts['email_calls']=vp3_phone_agent_email_call_sweep_v1(db(),time());
         }
+        require_once __DIR__.'/includes/agent-github-escalations-schema-v1.php';
+        if(vp3_github_escalations_ready_v1(db())){
+            require_once __DIR__.'/includes/agent-operator-owner-github-v1.php';
+            $counts['github_calls']=vp3_github_owner_call_sweep_v1(db(),time());
+            $counts['errors']+=$counts['github_calls']['errors'];
+        }
         $counts['dispatch']=vp3_operator_dispatch_tick_v1(db(),'vp3_operator_submit_scheduled_v1');
         $counts['errors']+=$counts['dispatch']['errors']+$counts['dispatch']['uncertain'];
     }
     require_once __DIR__.'/includes/agent-operator-outcome-chat-v1.php';
     $counts['missed']+=vp3_operator_expire_prepared_v1(db(),time());
+    require_once __DIR__.'/includes/agent-github-escalations-schema-v1.php';
+    if(vp3_github_escalations_ready_v1(db())){
+        require_once __DIR__.'/includes/agent-operator-owner-github-v1.php';
+        $counts['github_receipts']=vp3_operator_owner_github_notices_v1(db(),time());
+    }
     $notices=vp3_operator_outcome_chat_tick_v1(db(),time());
     $counts['chat_delivered']=$notices['delivered'];
     $counts['chat_deferred']=$notices['deferred'];

@@ -303,18 +303,44 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
         'schedule_worker'=>function_exists('vp3_phone_worker_health_v1')?vp3_phone_worker_health_v1(true):['state'=>'never_seen'],
         'processing_worker'=>function_exists('vp3_phone_recording_worker_health_v1')?vp3_phone_recording_worker_health_v1():['state'=>'never_seen']];
 }
+/** Historical GitHub identity comes from the immutable accepted native receipt. */
+function vp3_phone_workspace_github_binding_v1(PDO $pdo,array $call,bool $lock=false):?array
+{
+    if(($call['transport_kind']??'')!=='operator_scheduled')return null;
+    require_once __DIR__.'/agent-github-escalations-schema-v1.php';
+    if(!vp3_github_escalations_ready_v1($pdo))return null;
+    $q=$pdo->prepare("SELECT r.selected_agent_id,r.conversation_id,r.number_id FROM phone_agent_github_call_requests_v1 r JOIN phone_operator_carrier_attempts_v1 a
+        ON a.owner_user_id=r.owner_user_id AND a.event_id=r.event_id AND a.start_epoch=r.start_epoch
+        WHERE r.owner_user_id=? AND a.provider_sid=? AND a.call_public_id=? AND a.state='submitted'".($lock?vp3_phone_workspace_lock_v1($pdo):''));
+    $q->execute([(int)$call['owner_user_id'],(string)($call['provider_call_sid']??''),(string)$call['public_id']]);
+    $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $row?:null;
+}
+function vp3_phone_workspace_github_call_v1(PDO $pdo,array $call):bool{return vp3_phone_workspace_github_binding_v1($pdo,$call)!==null;}
+
+function vp3_phone_workspace_github_scope_v1(PDO $pdo,array $call,bool $lock=false):?array
+{
+    $binding=vp3_phone_workspace_github_binding_v1($pdo,$call,$lock);if($binding===null)return null;
+    if((int)$binding['conversation_id']!==(int)$call['conversation_id']
+        ||(int)$binding['selected_agent_id']!==(int)$call['chat_agent_id']
+        ||(int)$binding['number_id']!==(int)$call['phone_number_id'])
+        vp3_phone_workspace_error_v1('phone_conversation_changed',409,'The original call conversation changed.');
+    require_once __DIR__.'/agent-operator-owner-github-v1.php';
+    return vp3_operator_owner_github_private_scope_v1($pdo,['id'=>(int)$call['owner_user_id']],(int)$binding['selected_agent_id'],(int)$binding['conversation_id'],$lock);
+}
+
 /** Insert one ordinary owner Chat delivery; credentials/media URLs never enter its context. */
 function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,string $eventKey,string $text,array $extra=[]): array
 {
     if(!in_array($kind,['call','voicemail','scheduled_outcome'],true)||!preg_match('/^[a-zA-Z0-9:_.-]{1,145}$/D',$eventKey))throw new InvalidArgumentException('Invalid phone delivery.');
     return vp3_phone_workspace_atomic_v1($pdo,function()use($pdo,$call,$kind,$eventKey,$text,$extra){
         $owner=(int)$call['owner_user_id'];$q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.vp3_phone_workspace_lock_v1($pdo));$q->execute([$owner]);if(!$q->fetchColumn())vp3_phone_workspace_error_v1();
-        if($kind==='call')vp3_operator_objectives_bind_v1($pdo,$call,time());
+        $githubCall=vp3_phone_workspace_github_scope_v1($pdo,$call,true)!==null;
+        if($kind==='call'&&!$githubCall)vp3_operator_objectives_bind_v1($pdo,$call,time());
         $q=$pdo->prepare('SELECT * FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND event_key=?');
         $q->execute([$owner,$eventKey]);
         $old=$q->fetch(PDO::FETCH_ASSOC);
-        $strictChat=$kind==='scheduled_outcome'||($call['transport_kind']??'')==='managed_callback';
-        $scopeError=$kind==='scheduled_outcome'?'phone_conversation_changed':'managed_report_scope_changed';
+        $strictChat=$kind==='scheduled_outcome'||$githubCall||($call['transport_kind']??'')==='managed_callback';
+        $scopeError=$kind==='scheduled_outcome'||$githubCall?'phone_conversation_changed':'managed_report_scope_changed';
         if($old){
             if($strictChat&&((int)$old['conversation_id']!==(int)($call['conversation_id']??0)
                 ||(int)$old['chat_agent_id']!==(int)($call['chat_agent_id']??0))){
