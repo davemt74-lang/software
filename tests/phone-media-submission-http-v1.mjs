@@ -22,7 +22,7 @@ try {
   const appPage=await fetch(origin+'/phone-location.php');
   assert.match(appPage.headers.get('content-security-policy'),/img-src[^;]+blob:/,'the real photo-review policy permits selected local blob images');
   const ownerCall=async(action,fields={})=>{
-    const response=await fetch(origin+'/api/phone-tracking-v1.php',{method:'POST',headers:{'Content-Type':'application/json',Cookie:'PHPSESSID='+owner.session,'X-VP3-Working-Attention':owner.binding},body:JSON.stringify({action,csrf_token:owner.csrf,...fields})});
+    const response=await fetch(origin+'/api/phone-tracking-v1.php',{method:'POST',headers:{'Content-Type':'application/json',Cookie:'PHPSESSID='+owner.session,'X-VP3-Working-Attention':owner.binding},body:JSON.stringify({action,csrf_token:owner.csrf,...fields,request_id:randomUUID()})});
     const data=await response.json();assert.equal(data.ok,true,action+' '+JSON.stringify(data));return data;
   };
   const invite=await ownerCall('invite',{request_id:randomUUID()});

@@ -52,6 +52,8 @@ try {
     $pdo = db();
     if (!$pdo || !vp3_phone_schema_ready_v1($pdo)) throw new RuntimeException('Upgrade required.', 503);
     $owner = (int)$user['id'];
+    // This versioned setting uses expected_revision; the shared UI also sends a request nonce.
+    if($action==='editor_access')unset($input['request_id']);
     $result = match ($action) {
         'editor_access'=>vp3_phone_editor_owner_v1($pdo,$owner,$input,static fn()=>vp3_phone_agent_workspace_owner_v1($pdo,$user,true)),
         'agent_access'=>vp3_phone_agent_device_owner_action_v1($pdo,$user,$input),
