@@ -40,7 +40,7 @@ function profile_phone_fixture_reset_v1(): void
 {
     pa3_reset();$p=db();$GLOBALS['profilePhoneDeniedEntitlements']=[];profile_phone_fixture_settings_v1();
     foreach(['profile_browser_voice_turns_v1','profile_browser_phone_events_v1','profile_browser_phone_cancellations_v1','profile_browser_phone_calls_v1','profile_phone_settings_v1',
-        'phone_browser_deliveries_v1','phone_browser_presence_v1','phone_browser_calls_v1','phone_browser_numbers_v1',
+        'phone_browser_deliveries_v1','phone_browser_presence_v1','phone_browser_calls_v1','phone_browser_numbers_v1','phone_browser_account_settings_v1',
         'phone_voice_recordings_v130','phone_voice_calls_v130','phone_sms_threads_v110','phone_cloud_numbers_v100',
         'phone_voice_turns_v140','phone_voice_modes_v140','phone_voice_stream_routes_v150','phone_voice_stream_claims_v150',
         'profile_call_slots_pa3c','profile_calls_pa3c','profile_call_operations_pa3c','profile_call_deliveries_pa3c','user_blocks'] as $table)if(table_exists($table))$p->exec('DELETE FROM '.$table);

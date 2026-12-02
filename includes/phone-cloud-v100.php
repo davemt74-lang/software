@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-browser-settings-v1.php';
 
 /**
  * PH2 Cloud number registry and Twilio management. No telephone traffic flows
@@ -120,7 +121,7 @@ function vp3_phone_member_state_v100(PDO $pdo, int $userId): array
     $usedQuery=$pdo->prepare('SELECT COUNT(*) FROM phone_cloud_numbers_v100 WHERE owner_user_id=?');
     $usedQuery->execute([$userId]);
     $used=(int)$usedQuery->fetchColumn()+($request?1:0);
-    return ['ready'=>true,'number'=>$number,'numbers'=>$numbers,'request'=>$request,
+    return ['ready'=>true,'number'=>$number,'numbers'=>$numbers,'request'=>$request,'browser_calling'=>vp3_phone_browser_settings_v1($pdo,$userId),
         'package'=>$plan,'can_register'=>$plan['included']&&($plan['limit']===null||$used<(int)$plan['limit'])];
 }
 

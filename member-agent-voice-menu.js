@@ -182,6 +182,41 @@
     phoneLink: dashboard.querySelector('[data-vp3-agent-phone-link]')
   };
   if (el.autoGreet) el.autoGreet.disabled = true;
+  let callingState=null,callingBusy=false,callingRevisionFloor=0;
+  const callingRow=document.createElement('label');callingRow.className='vp3-agent-phone-calling';
+  const callingToggle=document.createElement('input');callingToggle.type='checkbox';callingToggle.setAttribute('role','switch');callingToggle.setAttribute('aria-label','Browser calling');callingToggle.disabled=true;
+  const callingLabel=document.createElement('span');callingLabel.textContent='Browser calling';
+  const callingStatus=document.createElement('span');callingStatus.setAttribute('role','status');
+  callingRow.append(callingToggle,callingLabel,callingStatus);el.phoneCard?.append(callingRow);
+  const callingSyncKey='vp3:browser-calling-sync:'+cfg.userId;
+  function broadcastCalling(value){
+    const detail={owner_id:cfg.userId,enabled:value.enabled,revision:value.revision};
+    try{localStorage.setItem(callingSyncKey,JSON.stringify({...detail,at:Date.now()}));}catch{}
+    window.dispatchEvent(new CustomEvent('vp3:browser-calling-changed',{detail}));
+  }
+  function displayCalling(value){
+    const valid=value?.owner_user_id===cfg.userId&&Number.isSafeInteger(value.revision)&&value.revision>=0&&typeof value.enabled==='boolean';
+    if(valid&&value.revision<callingRevisionFloor)return;
+    callingState=valid?value:null;
+    if(callingState)callingRevisionFloor=Math.max(callingRevisionFloor,callingState.revision);
+    callingToggle.checked=callingState?.enabled===true;callingToggle.disabled=callingBusy||callingState?.available!==true;
+    callingStatus.textContent=callingState?.available===true?(callingState.enabled?'On':'Off'):'Run Database Upgrade';
+  }
+  callingToggle.addEventListener('change',async()=>{
+    if(callingBusy||callingState?.available!==true)return;
+    const desired=callingToggle.checked,saved=callingState;callingBusy=true;callingToggle.disabled=true;callingStatus.textContent='Saving…';
+    try{
+      const data=await json(cfg.phoneEndpoint,{method:'POST',headers:{'Content-Type':'application/json','X-VP3-Phone-Owner':String(cfg.userId)},body:JSON.stringify({action:'set_browser_calling',csrf_token:cfg.csrf,enabled:desired,revision:saved.revision})});
+      if(data.browser_calling?.owner_user_id!==cfg.userId||data.browser_calling.enabled!==desired||!Number.isSafeInteger(data.browser_calling.revision))throw Error('Browser calling could not be confirmed. Reload the menu.');
+      callingBusy=false;displayCalling(data.browser_calling);broadcastCalling(data.browser_calling);
+    }catch(error){callingBusy=false;displayCalling(saved);callingStatus.textContent=error.message||'Calling could not be saved. Reopen the menu to check.';void loadPhone();}
+  });
+  function refreshCalling(detail){
+    if(Number(detail?.owner_id)!==cfg.userId||typeof detail.enabled!=='boolean'||!Number.isSafeInteger(detail.revision)||detail.revision<callingRevisionFloor)return;
+    callingRevisionFloor=detail.revision;if(!callingBusy)void loadPhone();
+  }
+  window.addEventListener('vp3:browser-calling-changed',event=>refreshCalling(event.detail));
+  window.addEventListener('storage',event=>{if(event.key===callingSyncKey)try{refreshCalling(JSON.parse(event.newValue));}catch{}});
 
   function setStatus(message = '', kind = '') {
     if (!el.status) return;
@@ -198,17 +233,18 @@
     el.phoneLabel.textContent = '';
     if (el.phoneDetail) el.phoneDetail.textContent = '';
     try {
-      const data = await json(cfg.phoneEndpoint);
+      const data = await json(cfg.phoneEndpoint,{headers:{'X-VP3-Phone-Owner':String(cfg.userId)}});
       const number = data.state?.number;
       const numberId = Number(number?.id);
       if (!number || !Number.isSafeInteger(numberId) || numberId < 1 || !/^\+[1-9][0-9]{7,14}$/.test(String(number.phone_e164 || ''))) return;
       el.phoneLabel.textContent = String(number.phone_e164);
-      if (el.phoneDetail) el.phoneDetail.textContent = `${number.agent_name || 'Your agent'} · ${number.status || 'Pending setup'}`;
+      if (el.phoneDetail) el.phoneDetail.textContent = `${number.agent_name || 'Your agent'} · Assigned phone line`;
+      if(!callingBusy)displayCalling(data.state?.browser_calling);
       el.phoneLink.href = cfg.phoneRegisterUrl;
       el.phoneLink.textContent = 'Open phone';
       el.phoneCard.hidden = false;
     } catch (_error) {
-      el.phoneCard.hidden = true;
+      el.phoneCard.hidden = true;callingState=null;callingToggle.checked=false;callingToggle.disabled=true;
     }
   }
 

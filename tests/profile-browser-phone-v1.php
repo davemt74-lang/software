@@ -1,6 +1,27 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/fixtures/profile-browser-phone-v1.php';
+require_once dirname(__DIR__).'/includes/profile-phone-readiness-v1.php';
+
+profile_phone_fixture_reset_v1();
+$setupRead=static fn(bool $manage=true):array=>vp3_profile_phone_readiness_v1($pdo,vp3_profile_phone_owner_v1($pdo,pa3_owner()),$manage);
+$setup=$setupRead();
+pa3_check($setup['browser_ready']&&array_column($setup['checks'],'ready','id')['line'],'owner readiness confirms the actual approved browser line');
+vp3_phone_voicemail_install_v1($pdo);
+pa3_check($setupRead()['voicemail_ready'],'owner readiness includes native voicemail storage');
+vp3_phone_browser_settings_write_v1($pdo,1,false);
+$setup=$setupRead();$setupRows=array_column($setup['checks'],null,'id');
+pa3_check(!$setup['browser_ready']&&!$setupRows['line']['ready']&&$setupRows['configuration']['ready']&&str_ends_with($setupRows['line']['href'],'/phone.php'),'an off account calling setting points the owner to Phone');
+pa3_check(array_reduce($setupRead(false)['checks'],static fn(bool $safe,array $row):bool=>$safe&&!str_contains($row['href'],'/admin/')&&!str_contains($row['href'],'/upgrade.php'),true),'non-admin setup does not offer administrator controls');
+vp3_phone_browser_settings_write_v1($pdo,1,true);
+$setupSecret=$GLOBALS['pa3Settings']['phone_browser_api_key_secret_v1'];$GLOBALS['pa3Settings']['phone_browser_api_key_secret_v1']='';
+$setup=$setupRead();$setupRows=array_column($setup['checks'],null,'id');
+pa3_check(!$setup['browser_ready']&&!$setupRows['configuration']['ready']&&$setupRows['line']['ready'],'missing carrier browser configuration stays distinct from line approval');
+pa3_check(!str_contains(json_encode($setup),'SK'.str_repeat('b',32))&&!str_contains(json_encode($setup),'profile-phone-api-fixture-123456'),'owner readiness contains no provider identifiers or secret values');
+$GLOBALS['pa3Settings']['phone_browser_api_key_secret_v1']=$setupSecret;
+pa3_check(pa3_count('profile_browser_phone_calls_v1')===0&&pa3_count('phone_browser_calls_v1')===0,'readiness reads never create calls or change browser presence');
+$pdo->exec('DROP TABLE profile_browser_phone_calls_v1');$setup=$setupRead();
+pa3_check(!$setup['browser_ready']&&!array_column($setup['checks'],'ready','id')['storage']&&!vp3_profile_browser_phone_ready_v1($pdo),'missing browser call storage is diagnosed without installing it during a read');
 
 profile_phone_fixture_reset_v1();
 $ctx=pa3_context();$input=profile_phone_fixture_input_v1();
@@ -96,7 +117,8 @@ $revocations=[
     'Profile Agent'=>static fn()=>db()->exec('UPDATE user_profiles SET profile_agent_id=8 WHERE user_id=1'),
     'Phone Agent assignment'=>static fn()=>db()->exec('UPDATE phone_cloud_numbers_v100 SET agent_id=7 WHERE id=61'),
     'explicit phone approval'=>static fn()=>db()->exec('UPDATE profile_phone_settings_v1 SET revision=revision+1 WHERE owner_user_id=1'),
-    'browser line approval'=>static fn()=>db()->exec('UPDATE phone_browser_numbers_v1 SET browser_enabled=0 WHERE phone_number_id=61'),
+    'account browser calling'=>static fn()=>vp3_phone_browser_settings_write_v1(db(),1,false),
+    'account Off then On'=>static function(){vp3_phone_browser_settings_write_v1(db(),1,false);vp3_phone_browser_settings_write_v1(db(),1,true);},
     'owner account'=>static fn()=>db()->exec('UPDATE users SET is_active=0 WHERE id=1'),
     'owner Profile permission'=>static fn()=>db()->exec("DELETE FROM role_permissions WHERE permission_key='profile_chat.access'"),
     'voice entitlement'=>static function(){$GLOBALS['profilePhoneDeniedEntitlements']=['phone.voice'];},
