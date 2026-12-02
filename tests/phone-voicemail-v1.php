@@ -272,7 +272,7 @@ try{
  $read=vp3_operator_phone_read_result_v1($pdo,$saved,'text');
  c($read['operator_voicemail_readout']['read_aloud']&&str_contains($read['answer'],'Please return my call tomorrow.')&&$read['operator_voicemail_readout']['audio_url']==='','YES rehydrates the exact owner-saved transcript for reading aloud');
  $pdo->prepare('UPDATE artist_transcript_sessions_v172 SET discarded_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s'),$sid]);
- $read=vp3_operator_phone_read_result_v1($pdo,$saved,'text');c(!str_contains($read['answer'],'Please return'),'discarded transcript content cannot reappear in a readout retry');
+ $denied=false;try{vp3_operator_phone_read_result_v1($pdo,$saved,'text');}catch(RuntimeException){$denied=true;}c($denied,'discarded transcript source cannot reappear as text or audio in a readout retry');
  $deleted=vp3_phone_voicemail_delete_v1($pdo,$scope,'job-'.$signalJobId);
  c(in_array($assistantMid,$deleted['redacted_chat_message_ids'],true),'deleting voicemail redacts its exact YES readout Chat receipt too');
  $denied=false;try{vp3_operator_phone_read_result_v1($pdo,$saved,'text');}catch(RuntimeException){$denied=true;}c($denied,'readout replay cannot disclose a deleted voicemail');

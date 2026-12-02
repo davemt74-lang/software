@@ -222,6 +222,7 @@
       catch(_){stop();say('Playback needs a click. Use Play voicemail on its Chat card.');return false;}
     }finally{if(readout?.read_aloud===true&&operatorSignalController===controller)operatorSignalController=null;}
   }
+  window.addEventListener('vp3:phone-workspace-event',event=>{if(event.detail?.kind==='voicemail_deleted'&&event.detail.conversation_id===context.conversation_id&&event.detail.agent_id===context.agent_id){operatorSignalController?.abort();clearAudio();}});
   window.addEventListener('stonefellow:agent-voice',event=>{operatorVoiceEnabled=event.detail?.enabled!==false;if(!operatorVoiceEnabled)operatorSignalController?.abort();});
   for(const event of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','vp3:participant-task-context','pagehide','stonefellow:agent-stop'])window.addEventListener(event,()=>operatorSignalController?.abort());
   window.addEventListener('blur',()=>operatorSignalController?.abort());document.addEventListener('visibilitychange',()=>{if(document.hidden)operatorSignalController?.abort();});

@@ -14,6 +14,10 @@ function vp3_operator_phone_signal_source_v1(PDO $pdo,array $scope,array $phone,
         $call=$message['call'];$job=$message['job'];
         if((string)$call['public_id']!==($phone['call_id']??null))throw new RuntimeException('Voicemail changed.',409);
         $transcript='';
+        if($job&&(int)$job['session_id']>0){
+            $q=$pdo->prepare('SELECT id FROM artist_transcript_sessions_v172 WHERE id=? AND created_by_user_id=? AND discarded_at IS NULL');$q->execute([(int)$job['session_id'],$scope['owner_user_id']]);
+            if(!$q->fetchColumn())throw new RuntimeException('The saved voicemail source was removed.',404);
+        }
         if($job&&(int)$job['session_id']>0&&has_permission('artist_listening.access',$scope['user'])){
             $q=$pdo->prepare("SELECT s.transcript_text FROM artist_transcript_segments_v172 s JOIN artist_transcript_sessions_v172 t ON t.id=s.session_id
                 WHERE t.id=? AND t.created_by_user_id=? AND t.discarded_at IS NULL AND s.segment_type='transcript' ORDER BY s.segment_index,s.id LIMIT 50");
@@ -102,7 +106,8 @@ function vp3_operator_phone_signal_action_v1(PDO $pdo,array $scope,array $input)
 /** YES attaches only to the immediately preceding source-backed voicemail, never to a guessed latest mailbox. */
 function vp3_operator_phone_reply_plan_v1(PDO $pdo,array $user,array $principal,array $input): ?array
 {
-    $query=trim((string)($input['message']??''));$cid=(int)($input['conversation_id']??0);$aid=(int)($principal['agent_id']??0);
+    if(!is_string($input['message']??null))return null;
+    $query=trim($input['message']);$cid=(int)($input['conversation_id']??0);$aid=(int)($principal['agent_id']??0);
     if($cid<1||!preg_match('/\A(?:yes|yes[,. ]+(?:please|read it|play it)|read (?:it|the voicemail)|play (?:it|the voicemail))[.!?]*\z/iu',$query)
         ||isset($input['initiative_reply'])||!vp3_phone_workspace_schema_ready_v1($pdo))return null;
     $q=$pdo->prepare('SELECT m.id,m.role,m.context_json FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=? AND COALESCE(c.user_agent_id,0)=? WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 1');$q->execute([(int)$user['id'],$aid,$cid]);$last=$q->fetch(PDO::FETCH_ASSOC);
