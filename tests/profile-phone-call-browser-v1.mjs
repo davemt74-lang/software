@@ -11,7 +11,7 @@ const contract='vp3.profile-browser-phone.v1',storageKey='stonefellow-profile-ag
 const assets=new Map(['profile-phone-v1.js','profile-phone-v1.css','profile-agent.js','profile.css','voice-lease-v122.js'].map(name=>['/'+name,fs.readFileSync(name,'utf8')]));
 const widgetSource=fs.readFileSync('profile.php','utf8').match(/<div class="profile-agent-widget-root"[\s\S]*?(?=\n<\?php endif; \?>\n<script>)/)?.[0];
 assert.ok(widgetSource,'fixture uses the actual public Profile widget');
-const widget=execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',"$agent=['display_name'=>'Profile Guide'];$displayName='Dave';$profileOrbShape='orbit';$agentGreeting='Welcome.';$isOwner=$chatPreview=false;function e($v){return htmlspecialchars($v,ENT_QUOTES,'UTF-8');}function url($v){return $v;}eval('?>'.stream_get_contents(STDIN));"],{input:widgetSource,encoding:'utf8'}).replace('id="profileAgentShell" hidden','id="profileAgentShell"');
+const renderWidget=preview=>execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',`$agent=['display_name'=>'Profile Guide'];$displayName='Dave';$profileOrbShape='orbit';$agentGreeting='Welcome.';$isOwner=$chatPreview=${preview?'true':'false'};function e($v){return htmlspecialchars($v,ENT_QUOTES,'UTF-8');}function url($v){return $v;}eval('?>'.stream_get_contents(STDIN));`],{input:widgetSource,encoding:'utf8'}).replace('id="profileAgentShell" hidden','id="profileAgentShell"');
 const pinnedIntegrity='sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/8PffM4lzeFEYS8';
 assert.equal('sha384-'+createHash('sha384').update(fs.readFileSync('assets/twilio-voice-2.18.5.min.js')).digest('base64'),pinnedIntegrity);
 const sdk='('+function(){
@@ -61,7 +61,7 @@ async function fixture(options={}){
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin!==origin){foreign.push(request.url());return route.abort();}
-    if(url.pathname==='/api/profile-phone-v1.php')return route.fulfill({json:{ok:true,contract:'vp3.profile-phone.v1',enabled:published,number:published?phone:'',href:published?'tel:'+phone:'',browser:{contract,enabled:published&&browserEnabled,reason:browserEnabled?'':'Browser calling is unavailable. Use your phone app.'}}});
+    if(url.pathname==='/api/profile-phone-v1.php')return route.fulfill({json:{ok:true,contract:'vp3.profile-phone.v1',enabled:published,number:published?phone:'',href:published?'tel:'+phone:'',browser:{contract,enabled:published&&browserEnabled,voicemail:{enabled:options.voicemailEnabled!==false},reason:browserEnabled?'':'Browser calling is unavailable. Use your phone app.'}}});
     if(url.pathname==='/api/profile-phone-browser-v1.php'||url.pathname==='/api/profile-agent.php'){
       const input=request.method()==='GET'?Object.fromEntries(url.searchParams):request.postDataJSON();requests.push({path:url.pathname,method:request.method(),input});
       if(!authorized)return route.fulfill({status:419,json:{ok:false,code:'PROFILE_SESSION_CHANGED',error:'The visitor session changed.'}});
@@ -73,7 +73,7 @@ async function fixture(options={}){
       let result;
       if(input.action==='prepare'){
         cid=cid||31;
-        record={id:callId,state:'prepared',terminal:false,answered:false,duration_seconds:0,route_kind:'pending',end_requested:false};
+        record={id:callId,requested_route:input.requested_route||'call',state:'prepared',terminal:false,answered:false,duration_seconds:0,route_kind:'pending',end_requested:false};
         result={...state(),token:'fixture-token-with-enough-bytes',expires_at:Math.floor(Date.now()/1000)+3600,connect_params:{profile_call_intent:intent}};
       }else if(input.action==='state'){
         if(unavailableState)return route.fulfill({status:503,json:{ok:false,error:'Temporary status interruption.'}});
@@ -90,10 +90,11 @@ async function fixture(options={}){
     if(url.pathname==='/assets/twilio-voice-2.18.5.min.js')return route.fulfill({contentType:'text/javascript',body:sdk});
     if(assets.has(url.pathname))return route.fulfill({contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript',body:assets.get(url.pathname)});
     const cfg={username:'dave',ownerName:'Dave',endpoint:'/api/profile-agent.php',phoneEndpoint:'/api/profile-phone-v1.php',browserPhoneEndpoint:'/api/profile-phone-browser-v1.php',phoneSdkUrl:options.sdkUrl||'/assets/twilio-voice-2.18.5.min.js',phoneSdkIntegrity:sdkIntegrity,conversationNamespace:namespace,profileToken};
-    return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/profile.css"><link rel="stylesheet" href="/profile-phone-v1.css"></head><body>'+widget+'<script>window.STONEFELLOW_PROFILE_AGENT='+JSON.stringify(cfg)+';document.querySelector("[data-close-profile-agent]").onclick=()=>{document.getElementById("profileAgentShell").hidden=true;window.dispatchEvent(new CustomEvent("vp3:profile-agent-visibility",{detail:{open:false}}));};</script><script src="/profile-phone-v1.js"></script><script data-voice-capture-scope="fixture-user" src="/voice-lease-v122.js"></script><script src="/profile-agent.js"></script></body></html>'});
+    return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/profile.css"><link rel="stylesheet" href="/profile-phone-v1.css"></head><body>'+renderWidget(options.ownerPreview===true)+'<script>window.STONEFELLOW_PROFILE_AGENT='+JSON.stringify(cfg)+';document.querySelector("[data-close-profile-agent]").onclick=()=>{document.getElementById("profileAgentShell").hidden=true;window.dispatchEvent(new CustomEvent("vp3:profile-agent-visibility",{detail:{open:false}}));};</script><script src="/profile-phone-v1.js"></script><script data-voice-capture-scope="fixture-user" src="/voice-lease-v122.js"></script><script src="/profile-agent.js"></script></body></html>'});
   });
   await page.goto(origin+'/dave');
-  if(published&&browserEnabled)await page.locator('[data-profile-phone-start]:enabled').waitFor();
+  if(published){await page.locator('[data-profile-phone-open]').waitFor();await page.locator('[data-profile-phone-open]').click();}
+  if(published&&browserEnabled&&!options.ownerPreview)await page.locator('[data-profile-phone-start]:enabled').waitFor();
   else await page.waitForFunction(()=>document.querySelector('[data-profile-phone]')?.dataset.callState==='idle');
   const f={context,page,requests,errors,foreign,start:()=>page.locator('[data-profile-phone-start]').click(),
     hold:action=>new Promise(arrived=>holds.push({action,arrived})),
@@ -122,14 +123,16 @@ try{
     await f.start();await f.page.getByText('Allow microphone access to start your call.',{exact:true}).waitFor();
     const prepare=f.requests.find(r=>r.input.action==='prepare');
     check(prepare.input.username==='dave'&&prepare.input.profile_token===profileToken&&prepare.input.conversation_namespace===namespace&&prepare.input.conversation_id===0&&/^[a-f0-9]{32}$/.test(prepare.input.client_request_id),'actual Profile adapter supplies canonical visitor binding and unique explicit call intent');
-    check(Object.keys(prepare.input).sort().join(',')==='action,client_request_id,conversation_id,conversation_namespace,profile_token,username','call admission carries no destination, arbitrary number, or private Chat content');
+    check(Object.keys(prepare.input).sort().join(',')==='action,client_request_id,conversation_id,conversation_namespace,profile_token,requested_route,username','call admission carries no destination, arbitrary number, or private Chat content');
     check(await f.page.evaluate(key=>localStorage.getItem(key),storageKey)==='31'&&!f.requests.some(r=>r.input.action==='message'),'call-only flow adopts its server conversation without inventing a visitor message');
     await f.page.getByText('Phone call in progress',{exact:true}).waitFor();
     check(await f.page.locator('[data-profile-agent-disclosure]').textContent()==='Profile Agent replies are paused during your phone call.'&&!f.requests.some(r=>r.input.action==='dispatch'),'canonical phone hold uses neutral presence and pauses queued text without claiming the owner is live');
+    await f.page.locator('[data-profile-conversation-open]').click();
     await f.page.locator('.profile-agent-compose textarea').fill('Keep this draft until after the phone call');
     await f.page.locator('.profile-agent-compose').evaluate(form=>form.requestSubmit());
     check(await f.page.locator('.profile-agent-compose textarea').inputValue()==='Keep this draft until after the phone call'&&!f.requests.some(r=>r.input.action==='message')&&await f.page.locator('[data-profile-agent-status]').textContent()==='Finish your phone call to continue with the Profile Agent. Your draft stays here.','phone hold preserves a new Agent draft without submitting, queuing, or claiming an owner joined');
     check(await f.page.evaluate(()=>phoneFixture.registrations===0&&Object.keys(phoneFixture.connects[0].params).join(',')==='profile_call_intent'),'outbound device uses only the opaque Profile intent and never registers for incoming calls');
+    await f.page.locator('[data-profile-phone-open]').click();
     await f.page.evaluate(()=>phoneFixture.calls[0].grant());await f.page.getByText('Connecting your call…',{exact:true}).waitFor();
     await f.page.evaluate(()=>phoneFixture.calls[0].emit('ringing'));await f.page.getByText('Ringing Dave…',{exact:true}).waitFor();
     check(await f.page.getByRole('button',{name:'Mute',exact:true}).isEnabled(),'microphone and ringing stages expose usable mute and hang-up controls');
@@ -152,10 +155,12 @@ try{
     await f.connected();
     await f.page.getByText('Phone call in progress',{exact:true}).waitFor();
     check(f.requests.find(r=>r.input.action==='prepare').input.conversation_id===47&&await f.page.evaluate(key=>localStorage.getItem(key),storageKey)==='47','calling inside an existing chat keeps its conversation and immediately refreshes the canonical phone hold');
+    await f.page.locator('[data-profile-conversation-open]').click();
     await f.page.locator('.profile-agent-compose textarea').fill('Message in the existing owner conversation');
     await f.page.locator('.profile-agent-compose').evaluate(form=>form.requestSubmit());
     await f.page.waitForFunction(()=>!document.querySelector('.profile-agent-compose textarea').disabled);
     check(f.requests.some(r=>r.input.action==='message'&&r.input.conversation_id===47&&r.input.chat_mode==='auto'),'a phone call preserves messaging only in an owner conversation that was already joined');
+    await f.page.locator('[data-profile-phone-open]').click();
     await evidence(f.page,'profile-browser-phone-mobile.png');
     check(await f.page.locator('[data-profile-phone]').evaluate(host=>host.getBoundingClientRect().right<=innerWidth&&[...host.querySelectorAll('button:not([hidden])')].every(button=>button.getBoundingClientRect().right<=innerWidth)),'browser call controls fit the mobile chat width');
     await f.page.getByRole('button',{name:'Close Profile Agent',exact:true}).click();
@@ -212,6 +217,7 @@ try{
   }
   {
     const f=await fixture();await f.connected();f.setAuthorized(false);await f.refresh();
+    await f.page.locator('[data-profile-conversation-open]').click();
     await f.page.getByRole('button',{name:'Reload chat',exact:true}).waitFor();
     check(await f.page.evaluate(()=>phoneFixture.tracks.every(t=>t.readyState==='ended')&&phoneFixture.devices.every(d=>d.destroyed)),'account or visitor-session revocation closes media through the existing Profile session fence');
     await f.close();
@@ -257,6 +263,48 @@ try{
     const f=await fixture({browserEnabled:false});
     check(await f.page.locator('[data-profile-phone-start]').isHidden()&&await f.page.locator('.profile-phone-link').getAttribute('href')==='tel:+16025550101','unavailable browser integration retains the owner-approved phone-app option');
     await f.close();
+  }
+
+  for(const width of [1440,768,390,320]){
+    const f=await fixture({viewport:{width,height:844}});
+    check(await f.page.locator('[data-profile-phone-open]').count()===1&&await f.page.locator('[data-profile-phone-open]').getAttribute('aria-pressed')==='true','Phone is the third selected section at '+width+'px');
+    check((await f.page.locator('.profile-phone-link').innerText()).includes('+16025550101')&&(await f.page.locator('[data-profile-phone-start]').innerText()).includes('+16025550101'),'Call buttons show only the approved public line at '+width+'px');
+    check(await f.page.locator('.profile-agent-footer').isHidden()&&await f.page.locator('[data-profile-agent-thread]').isHidden(),'Phone has its own panel rather than the Chat composer at '+width+'px');
+    await f.page.getByRole('tab',{name:'Voicemail',exact:true}).click();
+    check(await f.page.getByRole('tab',{name:'Voicemail',exact:true}).getAttribute('aria-selected')==='true'&&await f.page.locator('[data-profile-voicemail-start]').isEnabled(),'Voicemail is a separate usable subtab at '+width+'px');
+    check(!f.requests.some(r=>r.input.action==='prepare')&&await f.page.evaluate(()=>phoneFixture.sdkLoads===0),'opening Phone or Voicemail never calls or captures automatically at '+width+'px');
+    await f.page.locator('[data-profile-voicemail-start]').evaluate(button=>button.click());
+    check(!f.requests.some(r=>r.input.action==='prepare'),'synthetic voicemail click cannot start capture at '+width+'px');
+    await f.page.locator('[data-profile-voicemail-start]').click();await f.page.waitForFunction(()=>phoneFixture.calls.length===1);
+    const prepared=f.requests.find(r=>r.input.action==='prepare');
+    check(prepared?.input.requested_route==='voicemail'&&!('to_number' in prepared.input),'trusted voicemail action submits only its native intent at '+width+'px');
+    f.setRecord({route_kind:'voicemail',state:'dialing'});await f.page.evaluate(()=>phoneFixture.calls[0].accept());await f.refresh();
+    await f.page.getByText('Connected to voicemail. Speak after the beep, then select Finish voicemail.',{exact:true}).waitFor();
+    check(await f.page.getByRole('button',{name:'Finish voicemail',exact:true}).isVisible()&&await f.page.getByRole('tab',{name:'Call',exact:true}).isDisabled(),'active voicemail keeps its stop control visible and purpose fixed at '+width+'px');
+    check(await f.page.locator('[data-profile-phone]').evaluate(host=>{const box=host.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&[...host.querySelectorAll('button:not([hidden])')].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().right<=innerWidth); }),'native phone and voicemail controls fit '+width+'px without horizontal overflow');
+    await evidence(f.page,'profile-phone-voicemail-'+width+'.png');
+    await f.page.getByRole('button',{name:'Finish voicemail',exact:true}).click();
+    await f.page.getByText('Voicemail connection ended. The phone service must confirm the recording before it is saved.',{exact:true}).waitFor();
+    check(await f.page.evaluate(()=>phoneFixture.tracks.every(t=>t.readyState==='ended')),'Finish voicemail stops all local capture at '+width+'px');
+    check(!await f.page.getByText('Message saved',{exact:true}).count(),'SDK disconnect cannot fabricate a saved-voicemail receipt at '+width+'px');
+    await f.page.getByRole('tab',{name:'Voicemail',exact:true}).focus();await f.page.keyboard.press('Home');
+    check(await f.page.getByRole('tab',{name:'Call',exact:true}).getAttribute('aria-selected')==='true','Phone subtabs support keyboard navigation at '+width+'px');
+    await f.page.locator('[data-profile-conversation-open]').click();
+    check(await f.page.locator('[data-profile-phone-panel]').isHidden()&&await f.page.locator('.profile-agent-footer').isVisible(),'returning to Chat restores the original composer at '+width+'px');
+    await f.close();
+  }
+  {
+    const f=await fixture({ownerPreview:true});
+    check(await f.page.locator('[data-profile-phone-open]').isVisible()&&(await f.page.locator('.profile-phone-link').innerText()).includes('+16025550101'),'owner preview includes the enabled Phone tab and exact selected line');
+    check(await f.page.locator('[data-profile-phone-start]').isDisabled()&&await f.page.locator('.profile-phone-link').getAttribute('href')===null,'preview cannot dial itself or mint a visitor call token');
+    await f.page.getByRole('tab',{name:'Voicemail',exact:true}).click();
+    check(await f.page.locator('[data-profile-voicemail-start]').isDisabled()&&await f.page.getByText('Owner preview. Visitors can call or leave voicemail here. Previewing does not start a call or visitor conversation.',{exact:true}).isVisible(),'owner can preview Voicemail without enabling capture');
+    check(f.requests.length===0&&await f.page.evaluate(()=>phoneFixture.sdkLoads===0&&phoneFixture.tracks.length===0),'owner Phone preview creates no visitor conversation, SDK session or microphone stream');
+    await evidence(f.page,'profile-phone-owner-preview.png');await f.close();
+  }
+  {
+    const f=await fixture({voicemailEnabled:false});await f.page.getByRole('tab',{name:'Voicemail',exact:true}).click();
+    check(await f.page.locator('[data-profile-voicemail-start]').isDisabled(),'unavailable voicemail exposes an honest disabled action');await f.close();
   }
   console.log('PROFILE_PHONE_CALL_BROWSER_V1=PASS '+checks+' checks');
 }finally{await browser.close();}

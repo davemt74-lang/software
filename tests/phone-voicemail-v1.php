@@ -205,6 +205,90 @@ try{
  $partial=api('GET',['action'=>'state','conversation_id'=>11,'agent_id'=>0])['state'];
  c(!$partial['recording_readiness']['ready']&&$partial['voicemails']===[]&&count($partial['numbers'])>0&&count($partial['calls'])>0&&count($partial['contacts'])>0,'partial voicemail migration keeps Connections Contacts and Recent calls loading with an actionable recordings upgrade');
  $pdo->exec($mysql?'RENAME TABLE fixture_vm_deletions TO phone_voicemail_deletions_v1':'ALTER TABLE fixture_vm_deletions RENAME TO phone_voicemail_deletions_v1');
+
+ // High-priority Operator signals are native Phone receipts, independent of specialist inference.
+ require_once dirname(__DIR__).'/includes/agent-operator-phone-signals-v1.php';
+ $pdo->exec('DELETE FROM phone_browser_deliveries_v1');
+ $pdo->exec("UPDATE phone_recording_jobs_v1 SET state='failed' WHERE state IN ('queued','transcribing','analyzing')");
+ $vmSettings=vp3_phone_voicemail_raw_v1($pdo,1,7,1);$vmSettings['transcribe']=0;$vmSettings['announce']=1;vp3_phone_voicemail_write_v1($pdo,$vmSettings);
+ $signalCall=vm_call(950);$signalCall['conversation_id']=11;$signalCall['chat_agent_id']=0;
+ $incoming=vp3_phone_workspace_delivery_v1($pdo,$signalCall,'call','call:legacy-950','Incoming phone call.');
+ $incomingAgain=vp3_phone_workspace_delivery_v1($pdo,$signalCall,'call','call:legacy-950','Incoming phone call.');
+ c($incoming===$incomingAgain,'incoming signal and Chat card are idempotent on the original carrier receipt');
+ $signals=vp3_operator_phone_signal_summary_v1($pdo,$scope);
+ c(count($signals)===1&&$signals[0]['kind']==='incoming'&&$signals[0]['priority']==='high'&&$signals[0]['message_id']===$incoming['message_id'],'Operator summary points to the exact high-priority Chat call card');
+ c(vp3_operator_phone_signal_summary_v1($pdo,$foreignScope)===[],'another owner cannot see Operator signals');
+ $foreignChat=$scope;$foreignChat['conversation_id']=21;
+ c(vp3_operator_phone_signal_summary_v1($pdo,$foreignChat)===[],'a foreign conversation cannot rebind a saved signal');
+ $claim=action('operator_signal_claim')['signal'];
+ c($claim['message_id']===$incoming['message_id']&&$claim['specialist']==='operator'&&$claim['priority']==='high','native owner claim identifies the exact Operator signal');
+ c(action('operator_signal_claim')['signal']===null,'another tab cannot claim the same active announcement lease');
+ $denied=false;try{action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>str_repeat('f',32),'spoken'=>true]);}catch(RuntimeException){$denied=true;}c($denied,'forged acknowledgement cannot consume the signal');
+ c(action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>$claim['claim'],'spoken'=>false])['acknowledged'],'interrupted announcement releases its native lease');
+ $claim=action('operator_signal_claim')['signal'];c($claim!==null,'an interrupted signal remains eligible');
+ c(action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>$claim['claim'],'spoken'=>true])['acknowledged'],'completed native playback acknowledges the signal');
+ c(action('operator_signal_claim')['signal']===null,'completed announcement is not repeated on the next page or poll');
+ c(vp3_operator_phone_signal_summary_v1($pdo,$scope)[0]['announced'],'Top of Mind reports the completed announcement without removing its call card');
+
+ $received=vm_receipt($signalCall,950);$signalJobId=vp3_phone_recording_job_id_v1($received['recording']['id']);
+ $beforeSignalJobs=(int)$pdo->query('SELECT COUNT(*) FROM phone_recording_jobs_v1')->fetchColumn();
+ $repeat=vm_receipt($signalCall,950);
+ c($repeat['recording']['id']===$received['recording']['id']&&(int)$pdo->query('SELECT COUNT(*) FROM phone_recording_jobs_v1')->fetchColumn()===$beforeSignalJobs,'signed recording retries keep one voicemail job and initial delivery');
+ $signalJob=vp3_phone_recording_row_v1($pdo,$signalJobId);
+ c((int)$signalJob['conversation_id']===11,'voicemail follows its exact incoming call Chat instead of another recently active Chat');
+ c(action('operator_signal_claim')['signal']===null,'a voicemail still preparing its recording is not announced as playable');
+ for($n=0;$n<5&&vp3_phone_recording_row_v1($pdo,$signalJobId)['state']!=='ready';$n++)vp3_phone_recording_worker_once_v1($pdo,$adapters);
+ $signalJob=vp3_phone_recording_row_v1($pdo,$signalJobId);c($signalJob['state']==='ready','the existing native recording worker prepares the actual voicemail audio');
+ $signals=vp3_operator_phone_signal_summary_v1($pdo,$scope);
+ c(count(array_filter($signals,fn($r)=>$r['kind']==='voicemail'))===1,'audio and report stages do not create duplicate high-priority voicemail signals');
+ $claim=action('operator_signal_claim')['signal'];
+ c($claim&&$claim['kind']==='voicemail'&&str_contains($claim['speech'],'Reply YES'),'prepared voicemail offers an exact explicit YES follow-up');
+ $operator=vp3_operator_call_status_v1($pdo,user(),0,11,time());
+ c($operator&&$operator['priority']==='high'&&count($operator['phone_signals'])===2,'Top of Mind Operator includes the source-backed call and voicemail');
+ $GLOBALS['fixture_participant_scope']=['participant_id'=>99,'owner_user_id'=>1];
+ c(vp3_operator_phone_signal_summary_v1($pdo,$scope)===[],'participant views cannot see private Operator signal metadata');
+ $denied=false;try{action('operator_signal_claim');}catch(RuntimeException){$denied=true;}c($denied,'participant context cannot claim spoken private phone activity');unset($GLOBALS['fixture_participant_scope']);
+ action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>$claim['claim'],'spoken'=>true]);
+
+ $principal=['kind'=>'system','owner_user_id'=>1,'agent_id'=>0];
+ $readPlan=vp3_operator_phone_reply_plan_v1($pdo,user(),$principal,['message'=>'YES','conversation_id'=>11]);
+ c(($readPlan['action']??'')==='operator_read_voicemail','YES resolves the immediately preceding native voicemail offer');
+ c(vp3_operator_phone_reply_plan_v1($pdo,user(),$principal,['message'=>'no','conversation_id'=>11])===null,'NO does not authorize reading or playback');
+ c(vp3_operator_phone_reply_plan_v1($pdo,user(2),['agent_id'=>0],['message'=>'YES','conversation_id'=>11])===null,'foreign owner YES cannot read the voicemail');
+ $turn=vp3_operator_phone_read_turn_v1($pdo,user(),0,11,$readPlan);
+ c(isset($turn['operator_voicemail'])&&!str_contains($turn[0],'Please return'),'preparing a readout stores a generic receipt, not a transcript in model history');
+ $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(11,1,'user','YES','{}',?)")->execute([gmdate('Y-m-d H:i:s')]);$userMid=(int)$pdo->lastInsertId();
+ $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(11,1,'assistant','The requested voicemail readout is available.','{}',?)")->execute([gmdate('Y-m-d H:i:s')]);$assistantMid=(int)$pdo->lastInsertId();
+ $saved=['owner_user_id'=>1,'agent_id'=>0,'conversation_id'=>11,'user_message_id'=>$userMid,'assistant_message_id'=>$assistantMid,'map_link'=>'voicemail'];
+ vp3_operator_phone_read_bind_v1($pdo,$saved,$turn['operator_voicemail'],str_repeat('e',64));
+ $beforeReads=$counts;$read=vp3_operator_phone_read_result_v1($pdo,$saved,'text');
+ c($read['operator_voicemail_readout']['audio_url']===url('/api/phone-recording-audio-v1.php?id=job-'.$signalJobId)&&!$read['operator_voicemail_readout']['read_aloud'],'YES uses the exact original voicemail recording when no transcript exists');
+ c($read['conversation_id']===11&&$read['user_message_id']===$userMid&&$read['assistant_message_id']===$assistantMid,'readout uses the original native Chat receipt IDs');
+ c($counts===$beforeReads,'reading a saved voicemail starts no speech model, call or provider fetch');
+ c(vp3_operator_phone_reply_plan_v1($pdo,user(),$principal,['message'=>'YES','conversation_id'=>11])===null,'a later bare YES cannot reuse an already answered voicemail offer');
+ $pdo->prepare("INSERT INTO artist_transcript_sessions_v172(created_by_user_id,status,title) VALUES(1,'complete','Voicemail source')")->execute();$sid=(int)$pdo->lastInsertId();
+ $pdo->prepare("INSERT INTO artist_transcript_segments_v172(session_id,segment_index,segment_type,transcript_text) VALUES(?,1,'transcript','Please return my call tomorrow.')")->execute([$sid]);
+ $pdo->prepare('UPDATE phone_recording_jobs_v1 SET session_id=? WHERE id=?')->execute([$sid,$signalJobId]);
+ $read=vp3_operator_phone_read_result_v1($pdo,$saved,'text');
+ c($read['operator_voicemail_readout']['read_aloud']&&str_contains($read['answer'],'Please return my call tomorrow.')&&$read['operator_voicemail_readout']['audio_url']==='','YES rehydrates the exact owner-saved transcript for reading aloud');
+ $pdo->prepare('UPDATE artist_transcript_sessions_v172 SET discarded_at=? WHERE id=?')->execute([gmdate('Y-m-d H:i:s'),$sid]);
+ $read=vp3_operator_phone_read_result_v1($pdo,$saved,'text');c(!str_contains($read['answer'],'Please return'),'discarded transcript content cannot reappear in a readout retry');
+ $deleted=vp3_phone_voicemail_delete_v1($pdo,$scope,'job-'.$signalJobId);
+ c(in_array($assistantMid,$deleted['redacted_chat_message_ids'],true),'deleting voicemail redacts its exact YES readout Chat receipt too');
+ $denied=false;try{vp3_operator_phone_read_result_v1($pdo,$saved,'text');}catch(RuntimeException){$denied=true;}c($denied,'readout replay cannot disclose a deleted voicemail');
+ c(count(array_filter(vp3_operator_phone_signal_summary_v1($pdo,$scope),fn($r)=>$r['kind']==='voicemail'))===0,'deleted voicemail disappears from Operator high-priority sources');
+
+
+ $unknownCall=vm_call(951);$unknownCall['conversation_id']=11;$unknownCall['chat_agent_id']=0;
+ $unknownDelivery=vp3_phone_workspace_delivery_v1($pdo,$unknownCall,'call','call:legacy-951','Incoming phone call.');
+ $claim=action('operator_signal_claim')['signal'];c($claim&&$claim['message_id']===$unknownDelivery['message_id'],'a fresh source gets its own announcement lease');
+ $q=$pdo->prepare('SELECT context_json FROM chat_messages WHERE id=?');$q->execute([$claim['message_id']]);$unknownContext=json_decode($q->fetchColumn(),true);$unknownContext['phone_v1']['operator_signal']['lease_until']=1;
+ $pdo->prepare('UPDATE chat_messages SET context_json=? WHERE id=?')->execute([json_encode($unknownContext),$claim['message_id']]);
+ c(action('operator_signal_claim')['signal']===null,'lost playback acknowledgement cannot silently replay an expired speech lease');
+ $summaries=vp3_operator_phone_signal_summary_v1($pdo,$scope);
+ c($summaries[0]['announcement_state']==='unknown'&&!$summaries[0]['announced'],'Top of Mind labels a lost speech receipt unknown instead of spoken');
+ c(action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>$claim['claim'],'spoken'=>true])['acknowledged'],'late exact playback acknowledgement can reconcile the same source without replay');
+
  echo 'PHONE_VOICEMAIL_V1=PASS ('.$checks.' checks)'.PHP_EOL;
 }finally{
  $iterator=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);foreach($iterator as $file){$file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());}rmdir($directory);

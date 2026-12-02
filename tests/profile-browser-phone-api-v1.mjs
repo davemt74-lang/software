@@ -47,7 +47,7 @@ try{
   for(const [method,action] of [['GET','prepare'],['GET','end'],['POST','state']]){const r=await api(method,{...fields,action});check(r.status===405,method+' cannot use the '+action+' method boundary');}
   for(const patch of [{profile_token:''},{profile_token:'forged'},{profile_token:[]}]){const r=await api('POST',{...fields,...patch,action:'prepare'});check(r.status===419,'public preparation requires the current Profile CSRF token ('+r.status+' '+r.raw+')');}
   for(const patch of [{conversation_namespace:'forged'},{conversation_namespace:[]},{conversation_namespace:''}]){const r=await api('POST',{...fields,...patch,action:'prepare'});check(r.status===409&&r.data.code==='PROFILE_SESSION_CHANGED','public preparation rejects a changed visitor namespace');}
-  for(const patch of [{to_number:'+16025550999'},{caller_id:'+16025550999'},{provider_call_sid:'CA'+'f'.repeat(32)},{number_id:62},{client_request_id:[]},{conversation_id:-1}]){const r=await api('POST',{...fields,...patch,action:'prepare'});check(r.status===422,'public API rejects caller-controlled routing or invalid identifiers');}
+  for(const patch of [{to_number:'+16025550999'},{caller_id:'+16025550999'},{provider_call_sid:'CA'+'f'.repeat(32)},{number_id:62},{requested_route:'owner'},{requested_route:[]},{requested_route:false},{client_request_id:[]},{conversation_id:-1}]){const r=await api('POST',{...fields,...patch,action:'prepare'});check(r.status===422,'public API rejects caller-controlled routing or invalid identifiers');}
   let r=await api('POST',{...fields,action:'prepare'},visitor,{'Content-Type':'text/plain'});check(r.status===422,'public call mutations require JSON');
   r=await api('POST',{...fields,action:'prepare'},visitor,{},'x'.repeat(4100));check(r.status===413,'public call body size is bounded before admission');
   r=await api('POST',{...fields,action:'prepare'},owner);check(r.status===403,'profile owner cannot mint a public visitor call token');
@@ -110,6 +110,17 @@ try{
   r=await api('GET',{...memberFields,action:'state'},member);check(r.status===200&&r.data.conversation_id===memberPrepared.conversation_id&&r.data.call.id===memberPrepared.call.id,'a lost prepare response recovers canonical call and conversation from its exact request ID');
   r=await api('POST',{...memberFields,action:'end'},member);check(r.status===200&&r.data.call.state==='canceled','member visitor can cancel only its own prepared request');
   check(r.data.conversation_id===memberPrepared.conversation_id,'cancel after a lost prepare response returns the canonical conversation for safe recovery');
+
+  const voicemailFields={...fields,client_request_id:'7'.repeat(32),action:'prepare',requested_route:'voicemail'};delete voicemailFields.call_id;
+  r=await api('POST',voicemailFields);assert.equal(r.status,200,r.raw);const voicemailPrepared=r.data;
+  check(r.data.call.requested_route==='voicemail'&&r.data.call.route_kind==='pending','actual HTTP prepare binds voicemail intent separately from route evidence');
+  r=await api('POST',{...voicemailFields,requested_route:'call'});check(r.status===409,'actual HTTP retry cannot turn voicemail into ringing');
+  r=await api('GET',{...fields,action:'state',requested_route:'voicemail'});check(r.status===422,'read-only state cannot rewrite the requested route');
+  const voicemailClaims=JSON.parse(Buffer.from(voicemailPrepared.token.split('.')[1],'base64url'));
+  const voicemailVoice={AccountSid:account,CallSid:'CA'+'7'.repeat(32),From:'client:'+voicemailClaims.grants.identity,profile_call_intent:voicemailPrepared.connect_params.profile_call_intent};
+  carrier=await callback('voice',voicemailVoice);check(carrier.status===200&&carrier.raw.includes('<Record ')&&!carrier.raw.includes('<Client ')&&!carrier.raw.includes('<Gather '),'actual signed HTTP voice route enters voicemail without ringing or invoking the Phone Agent');
+  carrier=await callback('voice',voicemailVoice);check(carrier.status===200&&carrier.raw.includes('<Record '),'actual signed voicemail webhook retry remains idempotent');
+  carrier=await callback('status',{AccountSid:account,CallSid:voicemailVoice.CallSid,CallStatus:'completed',CallDuration:'9'});check(carrier.status===204,'explicit voicemail uses the same signed parent completion boundary');
   check(!/PHP (Warning|Fatal)|Uncaught|Fatal error/.test(logs),'actual public and callback requests complete without PHP runtime errors');
   console.log(`PROFILE_BROWSER_PHONE_API_V1=PASS (${checks} checks; ${driver})`);
 }finally{

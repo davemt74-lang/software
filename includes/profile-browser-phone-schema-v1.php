@@ -6,7 +6,7 @@ const VP3_PROFILE_BROWSER_PHONE_V1='vp3.profile-browser-phone.v1';
 function vp3_profile_browser_phone_ready_v1(PDO $pdo): bool
 {
     try{
-        $pdo->query('SELECT public_id,owner_user_id,profile_agent_id,phone_agent_id,phone_number_id,phone_e164,phone_revision,profile_session_id,visitor_user_id,conversation_id,credential_hash,visitor_auth_revision,session_fingerprint,client_request_id,identity,intent_hash,config_fingerprint,state,route_kind,provider_account_sid,provider_call_sid,response_twiml,owner_answered_ms,duration_seconds,created_ms,expires_ms,updated_ms,ended_ms,end_requested_ms,last_reconciled_ms,receipt_message_id FROM profile_browser_phone_calls_v1 WHERE 1=0');
+        $pdo->query('SELECT public_id,owner_user_id,profile_agent_id,phone_agent_id,phone_number_id,phone_e164,phone_revision,profile_session_id,visitor_user_id,conversation_id,credential_hash,visitor_auth_revision,session_fingerprint,client_request_id,identity,intent_hash,config_fingerprint,state,route_kind,requested_route,provider_account_sid,provider_call_sid,response_twiml,owner_answered_ms,duration_seconds,created_ms,expires_ms,updated_ms,ended_ms,end_requested_ms,last_reconciled_ms,receipt_message_id FROM profile_browser_phone_calls_v1 WHERE 1=0');
         $pdo->query('SELECT owner_user_id,credential_hash,client_request_id,created_ms FROM profile_browser_phone_cancellations_v1 WHERE 1=0');return true;
     }catch(PDOException){return false;}
 }
@@ -20,13 +20,13 @@ function vp3_profile_browser_phone_install_v1(PDO $pdo): void
         profile_session_id BIGINT NOT NULL,visitor_user_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,
         credential_hash CHAR(64) NOT NULL,visitor_auth_revision CHAR(64) NOT NULL DEFAULT '',session_fingerprint CHAR(64) NOT NULL,
         client_request_id CHAR(32) NOT NULL,identity VARCHAR(80) NOT NULL UNIQUE,intent_hash CHAR(64) NOT NULL UNIQUE,config_fingerprint CHAR(64) NOT NULL,
-        state VARCHAR(20) NOT NULL DEFAULT 'prepared',route_kind VARCHAR(16) NOT NULL DEFAULT 'pending',provider_account_sid VARCHAR(40) NOT NULL DEFAULT '',provider_call_sid VARCHAR(40) NULL UNIQUE,response_twiml TEXT NOT NULL,
+        state VARCHAR(20) NOT NULL DEFAULT 'prepared',route_kind VARCHAR(16) NOT NULL DEFAULT 'pending',requested_route VARCHAR(16) NOT NULL DEFAULT 'call',provider_account_sid VARCHAR(40) NOT NULL DEFAULT '',provider_call_sid VARCHAR(40) NULL UNIQUE,response_twiml TEXT NOT NULL,
         owner_answered_ms BIGINT NULL,duration_seconds INTEGER NOT NULL DEFAULT 0,created_ms BIGINT NOT NULL,expires_ms BIGINT NOT NULL,
         updated_ms BIGINT NOT NULL,ended_ms BIGINT NULL,end_requested_ms BIGINT NULL,last_reconciled_ms BIGINT NOT NULL DEFAULT 0,receipt_message_id BIGINT NULL,
         UNIQUE(owner_user_id,credential_hash,client_request_id)
     )".$tail);
     $pdo->exec('CREATE TABLE IF NOT EXISTS profile_browser_phone_cancellations_v1(owner_user_id BIGINT NOT NULL,credential_hash CHAR(64) NOT NULL,client_request_id CHAR(32) NOT NULL,created_ms BIGINT NOT NULL,PRIMARY KEY(owner_user_id,credential_hash,client_request_id))'.$tail);
-    foreach(['provider_account_sid'=>"VARCHAR(40) NOT NULL DEFAULT ''",'last_reconciled_ms'=>'BIGINT NOT NULL DEFAULT 0'] as $column=>$definition){
+    foreach(['provider_account_sid'=>"VARCHAR(40) NOT NULL DEFAULT ''",'last_reconciled_ms'=>'BIGINT NOT NULL DEFAULT 0','requested_route'=>"VARCHAR(16) NOT NULL DEFAULT 'call'"] as $column=>$definition){
         try{$pdo->query('SELECT '.$column.' FROM profile_browser_phone_calls_v1 WHERE 1=0');}catch(PDOException){$pdo->exec('ALTER TABLE profile_browser_phone_calls_v1 ADD COLUMN '.$column.' '.$definition);}
     }
     foreach(['idx_profile_browser_phone_owner_v1'=>'owner_user_id,state,created_ms','idx_profile_browser_phone_conversation_v1'=>'owner_user_id,conversation_id,created_ms'] as $name=>$columns){

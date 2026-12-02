@@ -639,6 +639,8 @@ jobs:
         run: node tests/profile-phone-browser-v1.mjs
       - name: Profile in-widget Phone microphone, call state and session recovery
         run: node tests/profile-phone-call-browser-v1.mjs
+      - name: Operator phone receipt announcements and explicit voicemail readout
+        run: node tests/operator-phone-signals-browser-v1.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

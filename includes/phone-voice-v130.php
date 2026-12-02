@@ -243,6 +243,13 @@ function vp3_phone_voice_route_accepted_v130(PDO $pdo,string $callSid,string $ca
     $q=$pdo->prepare('SELECT display_name FROM user_agents WHERE id=? AND owner_user_id=? AND is_active=1 LIMIT 1');
     $q->execute([(int)$route['agent_id'],(int)$route['owner_user_id']]);$agentName=(string)($q->fetchColumn()?:'');
     $profileCall=vp3_profile_browser_phone_find_sid_v1($pdo,$callSid);
+    // A signed server-stored voicemail intent skips owner ringing and Agent inference.
+    if(($profileCall['requested_route']??'call')==='voicemail'){
+        if(!vp3_phone_voicemail_ready_v1($pdo)||($row['state']??'')!=='voicemail_offered')return ['accepted'=>false,'reason'=>'voicemail_unavailable'];
+        if(function_exists('vp3_phone_workspace_legacy_incoming_v1'))vp3_phone_workspace_legacy_incoming_v1($pdo,$route,$callSid,'direct_voicemail');
+        vp3_profile_browser_phone_route_v1($pdo,$callSid,'voicemail');
+        return ['accepted'=>true,'twiml'=>vp3_phone_voicemail_twiml_v1($pdo,$route,$callSid,$agentName,$callback)];
+    }
     $browserReason='browser_unavailable';
     if(function_exists('vp3_phone_browser_incoming_v1')&&vp3_phone_workspace_schema_ready_v1($pdo)){
         $browserTwiml=null;

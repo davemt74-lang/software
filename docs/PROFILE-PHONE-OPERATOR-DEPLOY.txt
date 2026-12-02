@@ -1,0 +1,15 @@
+PROFILE PHONE AND OPERATOR SIGNALS
+
+After uploading the complete deploy archive, run Database Upgrade. The existing Profile browser-phone installer adds requested_route with an ordinary-call default to existing call rows. Upgrade is idempotent and preserves saved calls. No new worker or cron is introduced.
+
+In Profile Agent > Agent > Profile phone calls, enable the feature and select an assigned public Twilio line. The public Profile Agent widget then offers Chat, Image collection, and Phone. Phone contains Call and Voicemail. Call buttons show only the approved public line; the owner's private callback number is never published. Owner preview shows the enabled Phone UI but starts no visitor conversation, microphone or call.
+
+Call uses the line's existing phone routing. Voicemail explicitly connects to the existing signed native voicemail greeting/recording path without first ringing the owner or invoking a model. Browser calls require the existing configured Voice SDK/TwiML App. Voicemail is bounded to the existing two-minute recording. Transport connection is not proof of a saved recording: only the signed carrier recording receipt establishes it.
+
+Incoming call cards and confirmed new voicemail cards are native high-priority Operator signals, saved in the owner's authorized Chat and visible in Top of Mind > Operator. Native callbacks and the existing recording worker deliver them independently of Initiative brainstorming. Voicemail retains the original call's Chat when that native binding exists. Saved owner voicemail posting/processing preferences and private source authorization still apply.
+
+Agent Voice uses the existing foreground voice queue. Native short leases prevent competing tabs from announcing the same source. Only completed playback is acknowledged as spoken. Interrupted playback remains deferred. A missing completion receipt becomes unknown and does not automatically speak twice; the saved card remains available. Closing tabs does not imply a browser can speak while closed.
+
+Reply YES to the current native voicemail offer. Operator rechecks that exact owner/Agent/Chat/recording. A saved transcript is read; otherwise the original protected recording is offered/played when ready. Preparing recordings are identified honestly. No speech model, phone call, or new conversation is started to read existing content. A later unrelated YES is not authorization to read a guessed mailbox. Deletion or revoked access fences readout retries and redacts the corresponding saved readout receipt.
+
+Installed acceptance remains necessary for actual Twilio routing, recording callbacks, ordinary worker processing and browser audio permissions. This build's automated tests do not place live calls or modify provider registrations, live cron, or server configuration.
