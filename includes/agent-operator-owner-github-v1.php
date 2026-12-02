@@ -7,6 +7,7 @@ require_once __DIR__.'/agent-github-escalations-v1.php';
 require_once __DIR__.'/agent-operator-dispatch-preview-v1.php';
 require_once __DIR__.'/agent-operator-owner-phone-v1.php';
 require_once __DIR__.'/agent-specialist-native-v1.php';
+require_once __DIR__.'/private-owner-chat-v1.php';
 
 const VP3_OPERATOR_OWNER_GITHUB_PREFIX_V1='operator-owner-github:';
 const VP3_OPERATOR_OWNER_GITHUB_OBJECTIVE_V1='Tell the recipient that a GitHub update is available in the owner\'s signed-in private Chat. Keep repository details and all review actions in that workspace.';
@@ -124,29 +125,14 @@ function vp3_operator_owner_github_occurrence_id_v1(PDO $pdo,array $row):?string
 
 function vp3_operator_owner_github_private_agent_v1(PDO $pdo,array $user,int $agent,bool $lock=false,string $reason='private_chat_required'):void
 {
-    vp3_operator_owner_github_need_v1($agent>=0,$reason);if($agent===0)return;
-    $q=$pdo->prepare('SELECT * FROM user_agents WHERE owner_user_id=? AND id=?'.($lock?vp3_phone_workspace_lock_v1($pdo):''));
-    $q->execute([(int)$user['id'],$agent]);$a=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-    vp3_operator_owner_github_need_v1($a!==false&&!empty($a['is_active'])&&empty($a['is_profile_agent'])&&empty($a['retired_at']),$reason);
-    if(($a['agent_role']??'')==='platform_admin'){
-        require_once __DIR__.'/admin-agent-v1.php';$admin=vp3_admin_agent_find_v1($pdo,$user);
-        vp3_operator_owner_github_need_v1($admin!==null&&(int)$admin['id']===$agent&&has_permission('admin.access',$user,true),$reason);
-    }
+    try{vp3_private_owner_agent_v1($pdo,$user,$agent,$lock);}
+    catch(Vp3PrivateOwnerChatExceptionV1){vp3_operator_owner_github_need_v1(false,$reason);}
 }
 
 function vp3_operator_owner_github_private_scope_v1(PDO $pdo,array $actor,int $agent,int $conversation,bool $lock=false):array
 {
-    $owner=(int)($actor['id']??0);$suffix=$lock?vp3_phone_workspace_lock_v1($pdo):'';
-    $q=$pdo->prepare('SELECT * FROM users WHERE id=?'.$suffix);$q->execute([$owner]);$user=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-    vp3_operator_owner_github_need_v1($user!==false&&!empty($user['is_active'])
-        &&has_permission('account.access',$user,true)&&has_permission('chat.access',$user,true)
-        &&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),'owner_unavailable');
-    vp3_operator_owner_github_need_v1($agent>=0&&$conversation>0,'private_chat_required');
-    vp3_operator_owner_github_private_agent_v1($pdo,$user,$agent,$lock);
-    $q=$pdo->prepare('SELECT * FROM chat_conversations WHERE id=? AND user_id=?'.$suffix);$q->execute([$conversation,$owner]);$chat=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-    vp3_operator_owner_github_need_v1($chat!==false&&($agent===0?$chat['user_agent_id']===null:(int)$chat['user_agent_id']===$agent)
-        &&empty($chat['team_workspace_id'])&&empty($chat['is_shared']),'chat_unavailable');
-    return ['user'=>$user,'owner_user_id'=>$owner,'agent_id'=>$agent,'conversation_id'=>$conversation];
+    try{$scope=vp3_private_owner_chat_scope_v1($pdo,$actor,$agent,$conversation,$lock);unset($scope['agent']);return $scope;}
+    catch(Vp3PrivateOwnerChatExceptionV1 $error){throw new VP3OperatorOwnerGitHubExceptionV1($error->reason);}
 }
 
 /** Local, sessionless verification of a specifically reviewed owner/Agent/route binding. */

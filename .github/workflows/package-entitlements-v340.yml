@@ -306,11 +306,15 @@ jobs:
             php tests/phone-push-worker-v1.php
           fi
           node tests/phone-push-http-v1.mjs
-      - name: GitHub owner call upgrade readiness and installation
+      - name: GitHub call and Chat watch upgrade readiness and installation
         run: |
           php tests/upgrade-database-connection.php missing-agent_github_escalation_policies_v1
           php tests/upgrade-database-connection.php missing-agent_github_incidents_v1
           php tests/upgrade-database-connection.php missing-phone_agent_github_call_requests_v1
+          php tests/upgrade-database-connection.php missing-chat_github_watch_requests_v1
+          php tests/upgrade-database-connection.php missing-chat_github_watch_groups_v1
+          php tests/upgrade-database-connection.php missing-chat_github_watch_members_v1
+          php tests/upgrade-database-connection.php missing-chat_github_watch_outbox_v1
           php tests/upgrade-database-connection.php complete-get
           php tests/upgrade-database-connection.php post
       - name: PHP and JavaScript syntax
@@ -431,6 +435,9 @@ jobs:
           php tests/agent-github-escalations-v1.php
           php tests/agent-github-owner-call-v1.php
           php tests/agent-github-owner-call-race-v1.php
+          php tests/chat-sources-github-native-v1.php
+          php tests/chat-github-watch-service-v1.php
+          php tests/agent-github-watch-groups-race-v1.php
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 

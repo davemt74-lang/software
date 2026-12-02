@@ -71,7 +71,7 @@
   form.addEventListener('submit', () => {
     // Explicit Chrome research presents its consent review inside these tools.
     const chat = window.STONEFELLOW_CHAT_CONTINUITY_V87 || window.STONEFELLOW_CHAT_CONTINUITY;
-    const privateTurn = /^\s*\/(?:capture|emails|images|marketing|product)(?:\s|$)/i.test(input.value)
+    const privateTurn = /^\s*\/(?:capture|emails|github|images|marketing|product)(?:\s|$)/i.test(input.value)
       || window.VP3ChatSources?.hasSelection?.() || window.VP3ImageComposer?.hasSelection?.() || chat?.hasGmailCaptureDraft?.();
     setOpen(!privateTurn && document.getElementById('vp3ChatTaskMode')?.value === 'chrome');
   }, true);

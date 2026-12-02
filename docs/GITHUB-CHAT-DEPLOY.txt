@@ -1,0 +1,83 @@
+GitHub sources and watch cards in private Agent Chat
+=================================================
+
+Installation
+------------
+Deploy the complete Cloud package, then run Database Upgrade from the existing
+administrator upgrade page. The canonical connection installer adds the GitHub
+Chat request receipts, ordered groups, immutable watch memberships and delivery
+outbox. Reading Chat never installs tables. Upgrade creates no watch requests,
+cards, monitoring subscriptions or phone permissions.
+
+Retain the existing minutely invocation of github-watch-worker.php --once. The
+same worker now delivers bounded watch-card updates and retries to their original
+private conversations. Reuse the existing cron; no second card-delivery cron is
+needed. These updates run on the server when the browser is closed. The UI shows
+the worker's observed health and each PR's last successful observation.
+
+The deployment includes the shared private-owner Chat boundary, GitHub source
+adapter, group service/schema, api/chat-github-watches-v1.php, Chat assets, the
+existing source endpoint and the native Chat history integration. The production
+package checks these files and records github_chat_sources/github_chat_watches
+in VP3_RELEASE.json.
+
+Selecting and analyzing PRs
+--------------------------
+In a saved private Agent conversation, type /github. Choose one of the repositories
+already permitted in Connections, search by title or PR number, and select up to
+ten sources. Recent PRs include open, closed and merged results. Review the exact
+selection, then ask the Agent to summarize, compare or report on it. GitHub sources
+may be combined with reviewed captures and emails using the existing source-group
+workflow. Reference photos retain their existing /images workflow.
+
+Analysis requires current GitHub reading and foreground GitHub specialist access.
+It does not require background updates, code-reading access, or Phone setup.
+The selected evidence covers PR metadata, head/base revisions, checks, workflow
+summaries and whether changes were requested. It does not include source code,
+diffs, comments, logs or the full text of reviews. A checks-passed observation does
+not establish merge readiness. Partial search/evidence coverage is shown explicitly.
+
+Each report retains its reviewed source snapshots and citations. The first send
+verifies the whole selection within one provider budget. A changed PR requires a
+new review before analysis. A later watch update does not rewrite an earlier report.
+Recovering an already submitted analysis uses its saved result and does not start
+another model request.
+
+Watching the reviewed selection
+-------------------------------
+Choose Watch selected PRs from a reviewed all-GitHub selection, review the ordered
+list and its create/reuse effects, then confirm the request. Mixed selections can
+be analyzed; create a selection containing only PRs to watch them together.
+Watching additionally requires background updates and proactive GitHub access.
+The existing owner-wide limit of 50 saved watches still applies.
+
+One explicit request creates one ordered card in the originating private Chat.
+Existing paused, stopped or blocked watches keep their state. A watch may appear
+in several explicitly created cards. Pause, resume, stop and remove controls act
+on that shared saved watch, and the cards explain that scope. Attaching a watch
+does not enable owner calls, change a call policy, acknowledge or snooze incidents,
+or write to GitHub. Phone escalation remains a separately reviewed configuration.
+
+Worker observations update the original card and conversation activity. An open
+Chat refreshes that same message through its normal history polling. Missing or
+transferred conversations and deleted cards never redirect an update to a later,
+default or Admin conversation. Removing a watch leaves an unavailable member in
+its historical groups; recreating a watch for the same PR does not relink it.
+
+Interrupted requests and current access
+---------------------------------------
+The browser retains the exact pending request identity if a save response is lost.
+Check that request's status or cancel the pending request before starting a fresh
+review. A pending verification has a bounded server lease. Repeating the same key
+does not start another verification or append another card. Cancellation returns
+the completed receipt if the save already won; it never removes saved watches.
+
+The request receipt, new watches, group membership and original card are committed
+atomically at completion. Failed, expired or canceled requests cannot later create
+a card. Original conversation, owner, Agent, current GitHub access and reviewed
+intent are checked again before a new save or private projection.
+
+Current authorization governs restored snapshots and live card details. Revoked
+access produces an unavailable/redacted card. Live watch projections are excluded
+from ordinary model history and brain archives; the reviewed source analysis
+protocol is the explicit path for providing selected PR evidence to the Agent.

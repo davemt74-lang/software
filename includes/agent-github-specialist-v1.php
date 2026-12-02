@@ -10,12 +10,12 @@ function vp3_github_events_v1(PDO $pdo,array $actor):array
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){$e=json_decode($raw,true);if(is_array($e)&&hash_equals($e['stamp']??'',$ctx['stamp'])&&in_array($e['repository_id']??0,array_column($ctx['policy']['repositories'],'id'),true)){unset($e['stamp']);$events[]=$e;}}
     usort($events,static fn($a,$b)=>$b['epoch']<=>$a['epoch']);return array_slice($events,0,50);
 }
-function vp3_github_milestone_v1(PDO $pdo,array $actor,int $repository,array $record):void
+function vp3_github_milestone_v1(PDO $pdo,array $actor,int $repository,array $record,?string $watchId=null):void
 {
     $ctx=vp3_github_grant_v1($pdo,$actor);if(!$ctx['policy']['updates'])return;$owner=(int)$ctx['user']['id'];
     if(!in_array($repository,array_column($ctx['policy']['repositories'],'id'),true))throw new Vp3DevelopmentGitHubErrorV1('Repository access changed.',403);
     $baseline='agent_github_baseline_v1.'.$owner.'.'.$repository.'.'.$record['number'];
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$ctx,$owner,$repository,$record,$baseline):void{
+    section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$ctx,$owner,$repository,$record,$baseline,$watchId):void{
         $now=vp3_github_grant_v1($pdo,$actor,$ctx['policy']['revision']);if(!hash_equals($now['stamp'],$ctx['stamp']))throw new Vp3DevelopmentGitHubErrorV1('GitHub permissions changed.',409);
         $old=vp3_github_setting_v1($pdo,$baseline);$identity=hash('sha256',$ctx['stamp'].'|'.$record['head'].'|'.$record['state']);
         vp3_github_save_setting_v1($pdo,$baseline,['identity'=>$identity,'stamp'=>$ctx['stamp'],'epoch'=>time()]);
@@ -25,6 +25,7 @@ function vp3_github_milestone_v1(PDO $pdo,array $actor,int $repository,array $re
         $labels=['passed'=>'Checks passed','failure'=>'Checks need attention','merged'=>'Merged','conflict'=>'Merge conflict','changes_requested'=>'Review changes requested'];
         $event=['id'=>substr(hash('sha256',$eventKey),0,32),'repository_id'=>$repository,'repository'=>$record['repository'],'number'=>$record['number'],'head'=>$record['head'],
             'state'=>$record['state'],'label'=>$labels[$record['state']],'title'=>$record['title'],'url'=>$record['url'],'epoch'=>time(),'stamp'=>$ctx['stamp'],'chat_message'=>null];
+        if($watchId!==null)$event['watch_id']=$watchId;
         // Generic notifications reveal no private repository names or content outside the authorized workspace.
         if(function_exists('create_notification'))create_notification($owner,'github_update','GitHub update',$event['label'].'. Open your private GitHub workspace for details.',url('/github-workspace.php'),'github_tracking_v1');
         if($ctx['policy']['agent_read']&&has_permission('chat.access',$ctx['user'],true)){
@@ -39,6 +40,11 @@ function vp3_github_milestone_v1(PDO $pdo,array $actor,int $repository,array $re
 }
 function vp3_github_chat_milestone_v1(PDO $pdo,array $actor,array $event):?int
 {
+    require_once __DIR__.'/chat-github-watches-schema-v1.php';
+    if(vp3_chat_github_watches_ready_v1($pdo)){
+        require_once __DIR__.'/chat-github-watches-v1.php';
+        if(vp3_chat_github_watch_bound_v1($pdo,(int)$actor['id'],isset($event['watch_id'])?(string)$event['watch_id']:null,(int)$event['repository_id'],(int)$event['number']))return null;
+    }
     require_once __DIR__.'/agent-specialist-management-v1.php';$access=vp3_specialist_management_access_v1($pdo,$actor,'github',true);if(($access['allowed']??false)!==true)return null;
     $owner=(int)$actor['id'];$agent=null;
     if(user_has_role('admin',$actor,true)){
@@ -59,10 +65,17 @@ function vp3_github_fetch_pr_v1(array $ctx,int $number):array
 {
     if($number<1||$number>2147483647)throw new Vp3DevelopmentGitHubErrorV1('Choose a pull request.',422);
     $client=$ctx['client'];$repo=$ctx['repository']['full_name'];$prefix='/repos/'.$repo;
-    $before=vp3_dev_pr_summary_v1($client->get($prefix.'/pulls/'.$number),$repo)+['repository'=>$repo];$head=$before['head'];
+    $identity=static function(array $pr)use($ctx,$repo,$number):array{
+        if(($pr['number']??null)!==$number||isset($pr['base']['repo']['id'])&&$pr['base']['repo']['id']!==$ctx['repository']['id']
+            ||isset($pr['base']['repo']['full_name'])&&$pr['base']['repo']['full_name']!==$repo
+            ||isset($pr['html_url'])&&$pr['html_url']!=='https://github.com/'.$repo.'/pull/'.$number)
+            throw new Vp3DevelopmentGitHubErrorV1('GitHub returned a different pull request or repository during verification.',503);
+        return vp3_dev_pr_summary_v1($pr,$repo);
+    };
+    $before=$identity($client->get($prefix.'/pulls/'.$number))+['repository'=>$repo];$head=$before['head'];
     $checks=$client->pages($prefix.'/commits/'.$head.'/check-runs?filter=latest','check_runs');$runs=$client->pages($prefix.'/actions/runs?head_sha='.$head,'workflow_runs');$reviews=$client->pages($prefix.'/pulls/'.$number.'/reviews');$legacy=$client->get($prefix.'/commits/'.$head.'/status?per_page=100');
     if(($legacy['total_count']??0)>100||isset($legacy['sha'])&&$legacy['sha']!==$head)throw new Vp3DevelopmentGitHubErrorV1('The complete current status could not be verified.',503);
-    $after=vp3_dev_pr_summary_v1($client->get($prefix.'/pulls/'.$number),$repo);
+    $after=$identity($client->get($prefix.'/pulls/'.$number));
     if($after['head']!==$head||$after['base_sha']!==$before['base_sha'])throw new Vp3DevelopmentGitHubErrorV1('The PR changed during this read. Refresh its new head.',409);
     $record=vp3_dev_pr_rows_v1(array_replace($before,$after),$checks,$runs,$reviews,$legacy['statuses']??[]);
     return $record;

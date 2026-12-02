@@ -294,14 +294,16 @@ function vp3_chat_sources_email_v1(PDO $pdo,array $scope,array $origin,array $re
         'view_url'=>'','message_key'=>$origin['connection'].':'.$origin['message'],'thread_key'=>$origin['connection'].':'.$origin['thread']]+$body;
 }
 
-function vp3_chat_sources_preview_v1(PDO $pdo,array $scope,string $ref,array $reviewIds=[],?callable $http=null): array
+function vp3_chat_sources_preview_v1(PDO $pdo,array $scope,string $ref,array $reviewIds=[],?callable $http=null,?Vp3ChatGitHubReadBatchV1 $github=null): array
 {
     if(!array_is_list($reviewIds)||count($reviewIds)>20)throw new DomainException('Select valid saved attachment reviews.',422);
     foreach($reviewIds as $id)if(!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Select valid saved attachment reviews.',422);
     if(count(array_unique($reviewIds))!==count($reviewIds))throw new DomainException('Select valid saved attachment reviews.',422);
     $origin=vp3_chat_sources_open_v1($scope,'selection',$ref);
-    $source=match($origin['kind']??null){'capture'=>vp3_chat_sources_capture_v1($pdo,$scope,$origin),'email'=>vp3_chat_sources_email_v1($pdo,$scope,$origin,$reviewIds,$http),default=>throw new DomainException('Choose an email or capture.',422)};
-    if($source['kind']==='capture'&&$reviewIds)throw new DomainException('Attachment reviews belong to selected emails.',422);
+    if(($origin['kind']??null)==='github_pr')require_once __DIR__.'/chat-github-sources-v1.php';
+    $source=match($origin['kind']??null){'capture'=>vp3_chat_sources_capture_v1($pdo,$scope,$origin),'email'=>vp3_chat_sources_email_v1($pdo,$scope,$origin,$reviewIds,$http),
+        'github_pr'=>vp3_chat_sources_github_source_v1($pdo,$scope,$origin,$http,null,$github),default=>throw new DomainException('Choose an email, capture or GitHub PR.',422)};
+    if($source['kind']!=='email'&&$reviewIds)throw new DomainException('Attachment reviews belong to selected emails.',422);
     $source['ref']=$ref;return $source;
 }
 
@@ -315,14 +317,16 @@ function vp3_chat_sources_public_source_v1(array $source,array $scope,string $gr
     return $out;
 }
 
-function vp3_chat_sources_review_v1(PDO $pdo,array $scope,array $selections,?callable $http=null): array
+function vp3_chat_sources_review_v1(PDO $pdo,array $scope,array $selections,?callable $http=null,?float $deadline=null): array
 {
     if(!array_is_list($selections)||!$selections||count($selections)>VP3_CHAT_SOURCES_MAX_V1)throw new DomainException('Choose between one and ten sources.',422);
     if(!vp3_chat_sources_ready_v1($pdo))throw new DomainException('Run Database Upgrade to save reviewed Chat sources.',503);
-    $sources=[];$keys=[];$chars=0;
+    $sources=[];$keys=[];$chars=0;$github=null;$deadline??=microtime(true)+30;
     foreach($selections as $selection){
         if(!is_array($selection)||array_diff(array_keys($selection),['ref','review_ids'])||!is_string($selection['ref']??null)||!is_array($selection['review_ids']??[]))throw new DomainException('Choose valid source references.',422);
-        $source=vp3_chat_sources_preview_v1($pdo,$scope,$selection['ref'],$selection['review_ids']??[],$http);unset($source['ref']);
+        $origin=vp3_chat_sources_open_v1($scope,'selection',$selection['ref']);
+        if(($origin['kind']??null)==='github_pr'&&$github===null){require_once __DIR__.'/chat-github-sources-v1.php';$github=new Vp3ChatGitHubReadBatchV1($pdo,$scope,$http,$deadline);}
+        $source=vp3_chat_sources_preview_v1($pdo,$scope,$selection['ref'],$selection['review_ids']??[],$http,$github);unset($source['ref']);
         if(isset($keys[$source['key']]))continue;$keys[$source['key']]=true;$source['label']='S'.(count($sources)+1);
         $chars+=mb_strlen($source['text'])+mb_strlen($source['note'])+mb_strlen(json_encode($source['included_reviews']??[],JSON_UNESCAPED_UNICODE));
         if($chars>VP3_CHAT_SOURCES_TEXT_V1)throw new DomainException('This selection exceeds 60,000 readable characters. Select fewer emails or use annotated captures.',422);
@@ -339,6 +343,7 @@ function vp3_chat_sources_review_v1(PDO $pdo,array $scope,array $selections,?cal
         if($overlap)$source['overlaps_with']=$overlap;
         if($thread)$source['same_conversation']=$thread;
     }unset($source);
+    if($github!==null&&microtime(true)>=$deadline)throw new DomainException('GitHub verification reached its time limit. Your selection is kept.',503);
     $revision=vp3_chat_sources_hash_v1($sources);$id=substr(vp3_chat_sources_hash_v1([(int)$scope['user']['id'],$scope['agent_id'],$scope['conversation_id'],$revision]),0,32);
     vp3_chat_sources_scope_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id']);
     $row=vp3_chat_sources_row_v1($pdo,$scope,$id);
@@ -357,13 +362,20 @@ function vp3_chat_sources_row_v1(PDO $pdo,array $scope,string $id): ?array
 }
 
 /** Current authority/revision proof uses stores only unless an explicit send requests live email verification. */
-function vp3_chat_sources_validate_v1(PDO $pdo,array $scope,array $sources,bool $live=false,?callable $http=null): void
+function vp3_chat_sources_validate_v1(PDO $pdo,array $scope,array $sources,bool $live=false,?callable $http=null,?float $deadline=null): void
 {
     vp3_chat_sources_scope_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id']);
+    $github=null;$deadline??=microtime(true)+30;
     foreach($sources as $source){
         if($source['kind']==='capture'){$now=vp3_chat_sources_capture_v1($pdo,$scope,$source['origin']);
             if(!hash_equals($source['revision'],$now['revision']))throw new DomainException('A selected capture changed. Review the sources again.',409);
-        }else{vp3_chat_sources_email_authority_v1($pdo,$scope,$source['origin']);
+        }elseif($source['kind']==='github_pr'){
+            require_once __DIR__.'/chat-github-sources-v1.php';
+            vp3_chat_sources_github_authority_v1($pdo,$scope,$source['origin'],$pdo->inTransaction());
+            if($live){$github??=new Vp3ChatGitHubReadBatchV1($pdo,$scope,$http,$deadline);
+                $current=vp3_chat_sources_github_source_v1($pdo,$scope,$source['origin'],$http,$deadline,$github);
+                if(!hash_equals($source['revision'],$current['revision']))throw new DomainException('A selected PR changed. Review the sources again.',409);}
+        }elseif($source['kind']==='email'){vp3_chat_sources_email_authority_v1($pdo,$scope,$source['origin']);
             if($live){$now=vp3_chat_sources_email_v1($pdo,$scope,$source['origin'],array_column($source['included_reviews'],'id'),$http);
                 if(!hash_equals($source['revision'],$now['revision']))throw new DomainException('A selected email changed. Review the sources again.',409);}
             foreach($source['included_reviews'] as $review){
@@ -374,8 +386,9 @@ function vp3_chat_sources_validate_v1(PDO $pdo,array $scope,array $sources,bool 
                 $origin=agent_gmail_document_origin_v1($pdo,$scope['user'],$scope['principal'],$review['source_chat_id'],$row);
                 if($origin===null||!hash_equals($review['revision'],vp3_chat_sources_review_revision_v1($origin)))throw new DomainException('A selected attachment review changed.',409);
             }
-        }
+        }else throw new DomainException('A selected source type is unavailable.',422);
     }
+    if($github!==null&&microtime(true)>=$deadline)throw new DomainException('GitHub verification reached its time limit. Your selection is kept.',503);
 }
 
 function vp3_chat_sources_get_v1(PDO $pdo,array $scope,string $id,bool $live=false,?callable $http=null,bool $internal=false): array

@@ -70,6 +70,9 @@ jobs:
             "github_owner_calls": "reviewed-priority-owner-calls-v1",
             "github_owner_call_worker": "phone-operator-schedule-worker.php --dispatch",
             "github_owner_call_upgrade_note": "docs/GITHUB-OWNER-CALLS-DEPLOY.txt",
+            "github_chat_sources": "reviewed-pr-snapshots-v1",
+            "github_chat_watches": "original-conversation-groups-v1",
+            "github_chat_upgrade_note": "docs/GITHUB-CHAT-DEPLOY.txt",
             "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
             "browser_page_reading": "quoted-source-suggestions-v1",
             "browser_extension_version": "22.25.0",
@@ -1029,7 +1032,10 @@ jobs:
                       includes/agent-github-webhooks-v1.php includes/agent-github-webhooks-schema-v1.php \
                       includes/agent-github-escalations-v1.php includes/agent-github-escalations-schema-v1.php \
                       includes/agent-operator-owner-github-v1.php \
-                      docs/GITHUB-WATCHES-DEPLOY.txt docs/GITHUB-OWNER-CALLS-DEPLOY.txt; do
+                      includes/private-owner-chat-v1.php includes/chat-github-sources-v1.php \
+                      includes/chat-github-watches-v1.php includes/chat-github-watches-schema-v1.php \
+                      api/chat-github-watches-v1.php chat-github-watches-v1.js chat-github-watches-v1.css \
+                      docs/GITHUB-WATCHES-DEPLOY.txt docs/GITHUB-OWNER-CALLS-DEPLOY.txt docs/GITHUB-CHAT-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 

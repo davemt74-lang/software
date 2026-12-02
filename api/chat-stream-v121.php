@@ -511,6 +511,7 @@ if($imageReferenceId>0||array_key_exists('initiative_reply',$input)||$initiative
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];$rawAgentContext['conversation_id']=$conversationId;$rawAgentContext['user_agent_id']=$agentScopeId;
 unset($rawAgentContext['chat_sources_v1'],$rawAgentContext['chat_sources_group_id'],$rawAgentContext['chat_sources_request_v1']);
+unset($rawAgentContext['chat_github_watches_v1'],$rawAgentContext['chat_github_watch_group_id'],$rawAgentContext['chat_github_watch_projection_version']);
 unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference_asset_ids'],$rawAgentContext['image_reference_revisions'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
 $historyStmt=$pdo->prepare('SELECT id,role,message,context_json FROM chat_messages WHERE conversation_id=? ORDER BY id DESC LIMIT 12');
@@ -521,6 +522,7 @@ $history=vp3_music_performance_chat_history_v1($pdo,$user,$agentScopeId,$convers
 $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$conversationId,$history,$rawAgentContext);
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
 $history=vp3_chat_sources_history_v1($pdo,$user,$agentScopeId,$conversationId,$history,true);
+$history=vp3_chat_github_watches_history_v1($pdo,$user,$agentScopeId,$conversationId,$history,true);
 $stmt=$pdo->prepare('INSERT INTO chat_messages (conversation_id,user_id,role,message,context_json) VALUES (?,?,?,?,?)');
 $stmt->execute([$conversationId,$userId,'user',$query,null]);
 $userMessageId=(int)$pdo->lastInsertId();

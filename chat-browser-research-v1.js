@@ -151,7 +151,7 @@ function reviewDiscovery(pending){
 }
 form.addEventListener('submit',event=>{
  const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
- if(/^\s*\/(?:capture|emails|images|marketing|product)(?:\s|$)/i.test(input.value)
+ if(/^\s*\/(?:capture|emails|github|images|marketing|product)(?:\s|$)/i.test(input.value)
     ||window.VP3ChatSources?.hasSelection?.()||window.VP3ImageComposer?.hasSelection?.()||chat?.hasGmailCaptureDraft?.())return;
  if(mode.value!=='chrome')return;event.preventDefault();event.stopImmediatePropagation();
  if(busy)return;

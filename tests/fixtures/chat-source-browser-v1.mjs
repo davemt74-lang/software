@@ -18,6 +18,14 @@ export const sources = [
     ref:'capture_one_reference_abcdefghijklmnop',coverage:'full',source_chat_id:42,source_chat_title:'Vendor quotes',attachments:[]},
   {key:'capture:two',kind:'capture',title:'Earlier procurement note',from:'',date:'2026-11-27 10:00:00',text:'The approved budget is $2,500.',
     note:'Keep delivery dates visible.',snippet:'The approved budget is $2,500.',ref:'capture_two_reference_abcdefghijklmnop',coverage:'full',source_chat_id:88,source_chat_title:'Procurement planning',attachments:[]},
+  ...[
+    {number:17,title:'Fix vendor import checks',state:'open'},
+    {number:18,title:'Improve vendor comparison',state:'merged'},
+    {number:19,title:'Retired vendor experiment',state:'closed'},
+  ].map(pr => ({key:'github:' + pr.number,kind:'github_pr',title:pr.title,from:'fixture-author',
+    text:'PR metadata snapshot. Checks failed. Code, diffs, comments and logs are not included.',snippet:pr.title,
+    ref:'github_' + pr.number + '_reference_abcdefghijklmnop',coverage:'full',attachments:[],
+    github:{repository_id:301,repository:'fixture/vendor-tools',number:pr.number,state:pr.state,head:'a'.repeat(40)}})),
 ];
 
 const originalComposer = (await read('chat-legacy-v108.php')).match(/<form class="chat-composer" id="chatForm">[\s\S]*?<\/form>/)?.[0];
@@ -60,10 +68,15 @@ export async function sourceFixture(browser,{fullChat = false,viewport = {width:
       assert.equal(request.headers()['x-vp3-working-attention'],'source-fixture-binding');
       const envelope = {owner_key:'1',agent_id:7,conversation_id:payload.conversation_id};
       const respond = data => ok({...envelope,...data});
+      if (payload.action === 'github_repositories') {
+        const repositories = [{id:301,full_name:'fixture/vendor-tools',installation_id:9},{id:302,full_name:'fixture/other-project',installation_id:9}]
+          .filter(repository => repository.full_name.includes(payload.query || ''));
+        return respond({available:true,reason:'ready',repositories,default_repository_id:null,github_revision:'a'.repeat(32),coverage:'ready',truncated:false});
+      }
       if (payload.action === 'list') {
-        const matches = sources.filter(source => (payload.kind === 'emails' ? source.kind === 'email' : source.kind === 'capture')
+        const matches = sources.filter(source => (payload.kind === 'emails' ? source.kind === 'email' : payload.kind === 'github' ? source.kind === 'github_pr' && source.github.repository_id === payload.repository_id : source.kind === 'capture')
           && (payload.kind !== 'capture' || payload.scope === 'agent' || source.source_chat_id === payload.conversation_id)
-          && (source.title + source.from + source.text + (source.note || '')).toLowerCase().includes(String(payload.query || '').toLowerCase()));
+          && (source.title + source.from + source.text + (source.note || '') + (source.github?.number || '')).toLowerCase().includes(String(payload.query || '').replace(/^#/,'').toLowerCase()));
         const offset = payload.cursor === 'page-two' ? 2 : 0;
         return respond({items:matches.slice(offset,offset+2).map(sourceProjection),next_cursor:matches.length > offset + 2 ? 'page-two' : null,coverage:'full'});
       }
