@@ -31,7 +31,10 @@ try{
   check(!(await panel.textContent()).includes('Tracky source linked'),'Unlinked purchases do not claim a Tracky association');
   check(await page.locator('#chatInput').isVisible(),'The existing Chat composer remains available');
   await panel.locator('[data-hardware-unit-id="'+kits[0].id+'"]').getByRole('button',{name:'Manage installation'}).click();await panel.getByRole('heading',{name:'Installation record',exact:true}).waitFor();await waitIdle();
-  check((await panel.textContent()).includes('Not paired')&&(await panel.textContent()).includes('Purchased contents'),'Installation distinguishes purchase contents from direct device pairing');
+  const directPairing=panel.locator('.vho-status-cell').filter({hasText:'Direct device pairing'});
+  check(kits[0].device_connection?.available===false&&kits[0].device_connection?.state==='unavailable'
+    &&(await directPairing.locator('dd').textContent())==='Unavailable'&&(await panel.textContent()).includes('Purchased contents'),
+    'Unavailable diagnostics preserve purchased contents without claiming a pairing state');
   check(await panel.locator('.vho-parts>li').count()>3,'Purchased kit contents remain itemized in the installation');
   await panel.getByLabel('Hardware name',{exact:true}).fill('Office assistant');await panel.getByLabel('Location',{exact:true}).fill('Office');
   await panel.getByLabel('Receipt · your report',{exact:true}).selectOption('received');await panel.getByLabel('Installation · your report',{exact:true}).selectOption('installed');
@@ -80,7 +83,7 @@ try{
   check(deviceLog.includes('Office controller reported ready.')&&!deviceLog.includes('Unrelated controller')&&!deviceLog.includes('Unrelated native'),'An exact native source filters unrelated device activity');
   check(!deviceLog.includes('Private local diagnostic'),'Local-only HomeServer diagnostics remain private');
   check(deviceLog.includes('Literal activity <img src=x onerror=alert(1)>')&&!(await panel.locator('#vho-events img').count()),'Device summaries are inserted as safe text');
-  check((await panel.locator('#vho-tracky').textContent()).includes('fixture-runtime-1')&&(await panel.textContent()).includes('Not paired'),'HomeServer-reported runtime is separate from direct kit pairing');
+  check((await panel.locator('#vho-tracky').textContent()).includes('fixture-runtime-1')&&(await directPairing.locator('dd').textContent())==='Unavailable','HomeServer-reported runtime cannot substitute for unavailable direct kit diagnostics');
   await control('event');await panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await waitIdle();
   check((await panel.locator('#vho-events').textContent()).includes('New HomeServer event after refresh.'),'Refreshing displays newly received native HomeServer activity');
   for(const [name,width]of[['desktop',1440],['tablet',768],['mobile',390]]){
