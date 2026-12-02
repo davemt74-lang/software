@@ -5,6 +5,7 @@ VP3 persistent GitHub watches
 2. Open Admin -> Connections -> GitHub. Existing Apps keep their selected read-only permissions. To receive prompt webhook wake hints, set the displayed webhook address in the GitHub App, enable webhooks and subscribe to Pull request, Pull request review, Check run, Check suite, Workflow run and Status. Set the same random webhook secret (32 to 500 characters without spaces) in GitHub and VP3. New manifest registrations configure these events and save the generated webhook secret automatically. The secret is encrypted and never returned by the public receiver or member API. Rotating it does not replace members' OAuth grants.
 
 3. Add a hosting cron that runs every minute:
+   Admin -> Connections -> GitHub -> Background monitoring generates the command from the installed server path and PHP major/minor version. Choose Copy command, then paste it into cPanel Cron Jobs with Once Per Minute selected. The copy includes the command only, not the schedule fields. No hosting username or cPanel API token is needed to generate it. The page does not install or execute cron.
    php /absolute/path/to/vp3/github-watch-worker.php --once
    Replace both the PHP command and installation path with the actual hosting account values. Use the PHP CLI version/configuration that supports this VP3 installation. Do not use an HTTP URL or browser timer. The worker is separate from phone-operator-schedule-worker.php; keep existing scheduled-call and push workers configured.
 

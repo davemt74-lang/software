@@ -290,6 +290,7 @@ jobs:
           php tests/admin-agent-report-v1.php
           php tests/agent-connection-github-v1.php
           php tests/github-admin-setup-v2.php
+          php tests/github-cron-setup-v1.php
           php tests/agent-development-github-v1.php
           php tests/agent-github-specialist-v1.php
           php tests/agent-github-watch-chat-v1.php
@@ -439,6 +440,7 @@ jobs:
           php tests/admin-agent-report-v1.php
           php tests/agent-connection-github-v1.php
           php tests/github-admin-setup-v2.php
+          php tests/github-cron-setup-v1.php
           php tests/agent-development-github-v1.php
           php tests/coding-canvas-github-v1.php
           php tests/agent-github-watches-v1.php
@@ -495,5 +497,7 @@ jobs:
         if: always()
         with:
           name: cloud-phone-browser-review
-          path: tests/artifacts/phone-workspace-*.png
+          path: |
+            tests/artifacts/phone-workspace-*.png
+            tests/artifacts/github-admin/*.png
           if-no-files-found: error

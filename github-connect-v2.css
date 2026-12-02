@@ -35,6 +35,10 @@
 .github-callback>span { color:#6c7780; font-size:.73rem; }
 .github-callback code { color:#355364; font-size:.77rem; overflow-wrap:anywhere; line-height:1.6; }
 .github-callback p { margin:0; font-size:.8rem; color:#67747e; }
+.github-cron code { display:block; white-space:pre-wrap; word-break:break-word; user-select:all; }
+.github-cron .button { justify-self:start; }
+.github-cron-steps { margin:16px 0; }
+.github-cron~.github-help code { overflow-wrap:anywhere; }
 .github-configured { font-size:.83rem; }
 .github-existing-app { margin-top:22px; padding-top:18px; border-top:1px solid #e4e9ed; }
 .github-existing-app summary { cursor:pointer; font-size:.84rem; font-weight:650; }
