@@ -23,6 +23,8 @@ $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_buil
     'vp3_youtube_watch_v1','vp3_youtube_playhead_v1','vp3_youtube_saved_playlists_v1','vp3_youtube_playlist_plays_v1',
     'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1','vp3_coding_canvas_image_selections_v1','vp3_coding_canvas_image_selection_ops_v1','vp3_canvas_image_chat_v1','vp3_call_image_grants_v1','vp3_call_image_requests_v1','vp3_call_image_reviews_v1','vp3_call_image_review_actions_v1','vp3_call_image_followups_v1','vp3_call_visual_proposals_v1','vp3_call_app_requests_v1'];
 $newTables=array_merge($newTables,$githubCallTables,$githubChatTables);
+$deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1'];
+$newTables=array_merge($newTables,$deviceTables);
 $partialSpeech=[
     'partial-hardware-store-details'=>['vp3_hardware_store_products_v1','details_json'],
     'partial-hardware-store-kit-items'=>['vp3_hardware_store_products_v1','kit_items_json'],
@@ -196,6 +198,7 @@ require dirname(__DIR__).'/includes/agent-motion-training-v1.php';
 require_once dirname(__DIR__).'/includes/hardware-builds-v1.php';
 require_once dirname(__DIR__).'/includes/hardware-store-payments-v1.php';
 require_once dirname(__DIR__).'/includes/hardware-owned-v1.php';
+require_once dirname(__DIR__).'/includes/hardware-device-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-checks-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-response-schema-v1.php';
 require dirname(__DIR__).'/includes/coding-canvas-images-schema-v1.php';
@@ -322,6 +325,7 @@ if($mode!=='post')vp3_profile_checkout_ensure_schema_pa5($fixture);
 
 $missingYouTube=str_starts_with($mode,'missing-vp3_youtube_')||$mode==='missing-vp3_initiative_youtube_playlist_v1';
 $missingHardware=str_starts_with($mode,'missing-vp3_hardware_');
+$missingHardware=$missingHardware||in_array($mode,array_map(fn($table)=>'missing-'.$table,$deviceTables),true);
 $missingGithubCalls=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCallTables),true);
 $missingGithubChat=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubChatTables),true);
 $missingTable=$mode==='missing-phone_browser_account_settings_v1'||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
@@ -362,6 +366,7 @@ if($modern){
     vp3_hardware_store_install_v1($fixture);
     vp3_hardware_store_payment_install_v1($fixture);
     vp3_hardware_owned_install_v1($fixture);
+    vp3_device_install_v1($fixture);
     $fixture->exec("INSERT INTO vp3_profile_canvases_v1(canvas_id,owner_user_id,listed,generation) VALUES('00000000-0000-4000-8000-000000000001',1,1,3)");
     initiative_product_launch_schema_v1($fixture);
     profile_promotion_attribution_schema_v1($fixture);

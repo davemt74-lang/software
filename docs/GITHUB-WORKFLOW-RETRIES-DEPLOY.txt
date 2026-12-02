@@ -1,0 +1,51 @@
+GitHub reviewed workflow retries (Section 6)
+
+Install
+1. Upload the complete merged Cloud package and run Database Upgrade. The explicit
+   Connections migration creates agent_github_retries_v1 idempotently. Viewing a
+   watch card or retry review never installs a table.
+2. Continue using the existing github-watch-worker.php cron. No new worker, model
+   service, publication token or separate queue is required.
+3. Retries default off. In the registered GitHub App's repository permissions,
+   change Actions to read and write, and accept the permission update on the
+   relevant installation. The generated default App manifest remains read-only.
+   The connected GitHub user also needs write access to the repository.
+4. In Connections > GitHub, enable separately reviewed retries. Review the chosen
+   repositories and resume watches after a permission-policy change. GitHub
+   updates, private Agent access and the GitHub specialist must remain enabled.
+
+Use
+Expand a failed PR workflow in its original private Chat watch card. Review retry
+shows the exact PR head/base, workflow run, original attempt and failed job IDs.
+Approval expires after two minutes and dispatches only rerun-failed-jobs, once.
+GitHub may rerun dependent jobs too, and its normal Actions usage billing applies.
+The existing server watch follows later attempts in the original card even with
+the browser closed. A new failure needs a new source review and explicit consent.
+Only completed failed pull_request workflows qualify; privileged PR-target,
+deployment, fork-approval and workflow-dispatch operations are not exposed.
+
+Recovery
+Repeated approvals for the same attempt return the saved receipt. A lost response
+or interrupted submitting process never redispatches automatically. Check retry
+result reads the original receipt; the watch reconciles a later run attempt. If
+the initiation response was lost, a later attempt is observed without claiming
+who started it. An absent later attempt does not prove the original POST was not
+received. Inspect GitHub manually before taking another action there.
+Source, watch, account, original Chat, grant or specialist changes fence dispatch
+and withdraw private details. Shared credential rate limits pause sibling watches.
+The GitHub API provides no conditional run-attempt parameter on the POST; a remote
+change after the final GET remains an external concurrency limitation. The code
+does not claim transactional control over GitHub or live installation acceptance.
+
+Verification
+tests/github-retry-native-v1.php runs on SQLite and native prepared MySQL/MariaDB.
+tests/github-retry-http-v1.mjs exercises the actual controller, concurrent sessions,
+CSRF and strict identity, durable recovery and the existing closed-browser worker.
+tests/github-retry-browser-v1.mjs uses the production Chat runtime, literal provider
+text, keyboard review, 1180/320-pixel layouts, uncertain recovery, later progress
+and access withdrawal. These remain blocking in the existing shared source gate.
+Fixture transports issue no live GitHub retries, mail scans, calls or model work.
+
+Software verification does not configure a live GitHub App, alter the installed
+site or incur live Actions usage. Installed permission and cron acceptance remain
+separate operator checks after deployment.
