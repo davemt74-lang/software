@@ -103,7 +103,7 @@ try{
  await panel.locator('.scene [data-part=speaker][data-live-state=error]').waitFor();
  await page.route('**/api/hardware-owned-devices-v1.php',route=>route.fulfill({status:503,json:{ok:false}}));await panel.locator('#vhs-live-refresh').click();
  await panel.locator('#vhs-live-status').getByText('Current diagnostics unavailable.',{exact:false}).waitFor();
- check(await panel.locator('.scene [data-live-state]').count()===0,'A failed refresh clears cached readings instead of leaving green geometry');
+ check(await panel.locator('.scene [data-live-state]').count()===0&&await unit.isDisabled()&&await installation.isDisabled(),'A failed refresh clears cached readings and cannot misreport unknown inventory as unpaired');
  await page.unroute('**/api/hardware-owned-devices-v1.php');await panel.locator('#vhs-live-refresh').click();await panel.locator('.scene [data-part=speaker][data-live-state=error]').waitFor();
  await page.evaluate(()=>{window.STONEFELLOW_CHAT.userId=3;});await page.waitForTimeout(1100);
  check(await panel.count()===0,'Owner context withdrawal disposes the live diagram and polling');
