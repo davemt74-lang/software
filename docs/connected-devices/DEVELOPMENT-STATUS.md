@@ -1,3 +1,52 @@
+2026-12-02 final Audio Starter Close review: Otro #394 is merged at
+1ae9eee48a2102395ce3c1536eeadcf8062cd369 after all 11 jobs in five workflows
+passed. Three pre-fix cases reproduced a port opening or queued/prepared media
+dispatch after GUI Close. The repaired worker latches Close immediately and
+fences new media while preserving actual cancellation and terminal cleanup.
+Final local evidence: 29 host, 20 package and six distribution tests; 125 actual
+C assertions and 41 cross-language messages; retained 67 S31 tests. Windows/Linux
+host checks, actual pinned ESP32 compilation and frozen Windows executable/GUI
+and extracted-package checks pass. The replacement Windows archive was also
+independently hash/CRC/inventory/image/source checked: 214 indexed files and 37
+tracked source files, accounting explicitly for Windows CRLF conversion. Its
+source tree matches merged native main, and all S31 paths remain unchanged.
+Cloud PR #1040 records the final audit, 21 findings, section scores, both current
+archives and dependency-ordered production gates. The full production software
+10/10 target remains open: enrollment, kit credentials, media transport, signed
+updates and authenticated per-kit telemetry require implementation. Physical
+hardware acceptance and live deployment remain unverified.
+
+2026-12-02 SDK audit continuation: final host cancellation repair Otro #393 is
+merged at 6dd0713a96634d691275dc4add68238c9f1c980a after all 10 jobs in five
+workflows passed. Cancel stays latched before/during HELLO and GUI port opening;
+pending media cannot dispatch, uncertain writes never retry, and stale STATUS
+cannot reconcile a later mutation. Independent requalification: 67/67 S31 Python
+tests including real pyserial/PTY to compiled firmware, both actual C harnesses
+under ASan/UBSan, and the final complete archive's hashes/CRC/inventory/images
+and every archived source file. The package tree matches merged main exactly.
+Final archive provenance and the reviewed manifest digest are recorded in
+[the canonical audit](SDK-INTEGRATION-AUDIT-2026-12-01.md). Cloud audit closure
+is tracked in PR #1040. The software production gaps and physical acceptance
+below remain open; completion of local bench repairs does not close them.
+
+2026-12-01 SDK audit continuation: recovered Cloud commit 2e063143 was validated
+and published with an identical tree, then further verified defects were repaired.
+Cloud #1039 is merged at 24d4b9065ed569c9a751ba5bf3307b586fececba after 49 successful
+checks and 9 existing scope skips. Otro #390, #391 and #392 are merged; #391 adds
+v0.3.1 safe display initialization, cancel-before-worker checks, the committed
+component lock and a complete source-bound/verified package. #392 rejects typed
+privacy/wire ambiguities and blocks missing declared privacy state. Local final
+checks: 102 Cloud Tracky, retained 99/55/155/153 ownership/Builder/Store/payment,
+60 S31 Python plus actual C sanitizers, native privacy/authority/audio/migrations,
+and Audio Starter 125 native assertions/41 wire envelopes/24+20+6 host/package
+checks. Original Audio Starter and new S31 archives were independently extracted,
+CRC/hash/inventory/image/source checked. Physical acceptance remains unverified.
+The full production software 10/10 target is NOT met: enrollment, credentials,
+media gateway, protected signing/rollback and authenticated per-kit telemetry are
+missing implementations. Final scores, source/check/archive evidence, transport
+assessment and dependency-ordered build gates are in
+[the canonical audit](SDK-INTEGRATION-AUDIT-2026-12-01.md).
+
 2026-12-01 independent SDK audit: confirmed both starter SDKs remain local benches,
 with production kit enrollment/media/permission/Tracky integration unimplemented.
 Otro flash-offset PR #388 reviewed and merged at df795898f6769e75b06c57800d59fbb0f3d11ab2
