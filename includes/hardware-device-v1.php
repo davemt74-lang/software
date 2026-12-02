@@ -160,7 +160,9 @@ final class Vp3DeviceServiceV1
     }
     public function forUnit(array $actor,string $unit): array
     {
-        if(!vp3_device_ready_v1($this->pdo))return ['available'=>false,'state'=>'not_paired'];
+        if(!vp3_device_ready_v1($this->pdo))return ['available'=>false,'state'=>'unavailable'];
+        try{vp3_device_contract_v1();}
+        catch(Vp3DeviceExceptionV1 $error){if($error->reason==='UNAVAILABLE')return ['available'=>false,'state'=>'unavailable'];throw $error;}
         $user=$this->ownerScope($actor);$row=$this->query("SELECT * FROM vp3_connected_devices_v1 WHERE owner_user_id=? AND owned_unit_id=? AND kind='physical' ORDER BY created_at DESC,id DESC LIMIT 1",[(int)$user['id'],$unit])->fetch(PDO::FETCH_ASSOC);
         $view=$row?['available'=>true]+$this->view($row):['available'=>true,'state'=>'not_paired'];
         $this->ownerScope($actor);return $view;
