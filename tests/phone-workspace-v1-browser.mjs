@@ -353,7 +353,8 @@ try{
   await launcher.click();
   const editor=page.locator('.vp3-phone-auto-call-form');
   assert.equal(await editor.getByLabel('Allow Agent Auto Call',{exact:true}).isChecked(),false);
-  assert.match(await editor.innerText(),/Autonomous dialing is not available/);
+  assert.match(await editor.innerText(),/Calling hours and limits for Operator schedules/);
+  assert.match(await editor.innerText(),/requests recording and transcription consent/);
   await editor.getByLabel('Allow Agent Auto Call',{exact:true}).check();
   await editor.getByLabel('Calling time zone',{exact:true}).fill('America/Phoenix');
   await editor.getByLabel('Maximum calls per day',{exact:true}).fill('2');
