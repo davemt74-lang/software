@@ -83,6 +83,8 @@ function agent_connections_install_v1(PDO $pdo): void
     vp3_github_retries_install_v1($pdo);
     require_once __DIR__.'/chat-github-dependencies-schema-v1.php';
     vp3_github_dependencies_install_v1($pdo);
+    require_once __DIR__.'/github-ci-insights-schema-v1.php';
+    vp3_github_ci_install_v1($pdo);
     require_once __DIR__.'/browser-page-capture-v1.php';
     browser_page_capture_install_v1($pdo);
     agent_connection_gmail_inbox_install_v1($pdo);

@@ -32,7 +32,7 @@ function vp3_github_dashboard_group_stamp_v1(PDO $pdo,int $owner,string $id,?arr
 /** Whitelist display facts; investigations, raw logs, credentials and write receipts stay in Chat. */
 function vp3_github_dashboard_card_v1(array $watch):array
 {
-    $out=['id'=>$watch['id'],'access_current'=>$watch['access_current'],'watch_status'=>$watch['status'],
+    $out=['id'=>$watch['id'],'watch_revision'=>$watch['revision'],'access_current'=>$watch['access_current'],'watch_status'=>$watch['status'],
         'category'=>'unverified','label'=>'Needs a current observation','observed_state'=>'','repository_id'=>null,'repository'=>'',
         'number'=>null,'title'=>'Saved watch · access needs review','url'=>'','head'=>'','base_sha'=>'','branch'=>'','base'=>'',
         'last_checked_epoch'=>(int)$watch['last_success_epoch'],'next_due_epoch'=>(int)$watch['next_due_epoch'],
