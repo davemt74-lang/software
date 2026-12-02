@@ -321,13 +321,13 @@
     if(profileTab==='information'&&exchange&&host.contains(exchange.root)&&host.dataset.exchangeDevice===d.id)return;
     const p=d.communication;
     const extra=profileTab==='activity'?[connection(d),d.last_seen_at,effectiveState(d),d.history_state,d.history_retention_days,Boolean(camera.liveCamera(d)),Boolean(d.agent_chat?.conversation_id)]:profileTab==='permissions'?[d.allow_location,d.holder_can_save_places,Boolean(camera.liveCamera(d)),writing]:[d.agent_chat,typeof window.VP3PhoneWorkspaceV1?.openConnectedPhone==='function'];
-    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access]);
+    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access,d.editor_access]);
     if(sig===profileSignature)return;
     // Do not overwrite an in-progress permission form on an unrelated GPS poll.
     const focused=host.contains(document.activeElement)&&document.activeElement.closest('form');
-    const oldRev=host.dataset.profileRevision,oldAgentRev=host.dataset.agentAccessRevision;
-    if(focused&&oldRev===String(p?.revision??'')&&oldAgentRev===String(d.agent_access?.revision??'')&&profileTab==='permissions'&&!writing)return;
-    profileSignature=sig;host.dataset.profileRevision=String(p?.revision??'');host.dataset.agentAccessRevision=String(d.agent_access?.revision??'');host.replaceChildren();
+    const oldRev=host.dataset.profileRevision,oldAgentRev=host.dataset.agentAccessRevision,oldEditorRev=host.dataset.editorAccessRevision;
+    if(focused&&oldRev===String(p?.revision??'')&&oldAgentRev===String(d.agent_access?.revision??'')&&oldEditorRev===String(d.editor_access?.revision??'')&&profileTab==='permissions'&&!writing)return;
+    profileSignature=sig;host.dataset.profileRevision=String(p?.revision??'');host.dataset.agentAccessRevision=String(d.agent_access?.revision??'');host.dataset.editorAccessRevision=String(d.editor_access?.revision??'');host.replaceChildren();
     host.append(element('h3','Connected user'));
     const tabs=element('div',undefined,'phone-profile-tabs');tabs.setAttribute('aria-label','Connected user sections');
     for(const [key,title] of [['communication','Communication'],['permissions','Permissions'],['information','Information'],['activity','Activity']]){
@@ -362,6 +362,15 @@
       if(access?.ready!==true)agentForm.append(element('p','Run Database Upgrade to enable approval from the main app.'));
       agentForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&access?.ready)void mutate('agent_access',d,{expected_revision:access.revision,enabled:allow.checked,confirmed:allow.checked,agent_id:Number(agentChoice.value),notifications_enabled:notify.checked});});
       host.append(agentForm);
+
+      const editor=d.editor_access,editorForm=element('form',undefined,'phone-profile-form');
+      const editorEnabled=element('input');editorEnabled.type='checkbox';editorEnabled.checked=editor?.enabled===true;editorEnabled.disabled=writing||editor?.ready!==true;
+      const editorLabel=element('label',undefined,'phone-profile-check');editorLabel.append(editorEnabled,element('span','Enable Editor uploads on this phone'));
+      const editorSave=element('button','Save Editor access','phone-primary');editorSave.type='submit';editorSave.disabled=writing||editor?.ready!==true;
+      editorForm.append(element('h4','Editor access'),editorLabel,element('p','Shows the Editor tab so this phone can upload and submit photos or videos to your private media library and Chat, even while your editor is closed.'),editorSave);
+      if(editor?.ready!==true)editorForm.append(element('p','Run Database Upgrade to enable Editor uploads.'));
+      editorForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&editor?.ready)void mutate('editor_access',d,{expected_revision:editor.revision,enabled:editorEnabled.checked});});
+      host.append(editorForm);
 
       if(!p){host.append(element('p','Communication preferences require the latest Cloud upgrade.','phone-detail-meta'));return;}
       const form=element('form',undefined,'phone-profile-form');

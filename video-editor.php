@@ -81,6 +81,9 @@ $timelineAssetIds=[];foreach($timeline as $item){if(is_array($item)&&($item['sou
 if($timelineAssetIds){$byId=[];foreach($assets as $asset)$byId[(int)$asset['id']]=$asset;foreach(media_studio_assets_by_ids($timelineAssetIds,$user) as $asset)$byId[(int)$asset['id']]=$asset;$assets=array_values($byId);}
 $availableAssetIds=array_fill_keys(array_map(static fn(array $a):int=>(int)$a['id'],$assets),true);$missingAssetIds=[];foreach(array_unique($timelineAssetIds) as $assetId)if(!isset($availableAssetIds[$assetId]))$missingAssetIds[]=$assetId;
 $autoAssetId = max(0,(int)($_GET['asset'] ?? 0));
+if ($autoAssetId > 0 && !in_array($autoAssetId, array_column($assets, 'id'))) {
+    foreach (media_studio_assets_by_ids([$autoAssetId], $user) as $asset) $assets[] = $asset;
+}
 
 $videoReturnFallback = url('/chat.php');
 $videoReturnSessionKey = 'stonefellow_video_editor_return';
@@ -128,6 +131,7 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
 <link rel="stylesheet" href="<?= e(url('/agent-proactive-v93.css?v=93')) ?>">
 <link rel="stylesheet" href="<?= e(url('/video-editor-v92.css?v=98')) ?>">
 <link rel="stylesheet" href="<?= e(url('/video-editor-v100.css?v=100')) ?>">
+<link rel="stylesheet" href="<?= e(url('/video-editor-workspace-v1.css?v='.substr(hash_file('sha256', __DIR__.'/video-editor-workspace-v1.css'), 0, 12))) ?>">
 <?php if ($phoneCamera !== null): ?>
 <link rel="stylesheet" href="<?= e(url('/phone-camera-editor-v1.css?v=3')) ?>">
 <?php endif; ?>
@@ -137,13 +141,16 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
   <main class="video-editor-main">
     <header class="video-editor-topbar video-editor-topbar-v92 video-editor-topbar-v100">
       <div class="video-editor-header-left video-editor-header-left-v92">
-        <button class="video-header-button video-menu-button" id="videoMainMenuToggle" type="button" aria-expanded="false">☰ <strong>MENU</strong></button>
+        <button class="video-header-button video-menu-button" id="videoMainMenuToggle" type="button" aria-label="Studio menu" aria-controls="videoMainMenu" aria-expanded="false">☰ <strong>MENU</strong></button>
+        <strong class="video-studio-title">Video Studio</strong>
         <div class="video-device-registry-v92 video-device-registry-v100" id="videoDeviceRegistry" aria-label="Recording device status">
           <button type="button" class="video-device-chip-v92 audio video-audio-status-v100" id="videoAudioDeviceStatus" title="Audio input" aria-label="Audio input status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-6 9a6 6 0 0 0 12 0h-2a4 4 0 0 1-8 0H6Zm5 6v3h2v-3h-2Z"/></svg><span class="video-audio-meter-v100" aria-hidden="true"><i id="videoAudioMeterFill"></i></span></button>
           <div class="video-camera-device-list-v92 video-camera-device-list-v100" id="videoCameraDeviceList" aria-label="Camera status"></div>
         </div>
       </div>
       <div class="video-editor-top-actions">
+        <button id="videoLibraryToggle" class="video-header-button" type="button" aria-expanded="true" aria-controls="videoSourceLibrary">Media</button>
+        <button id="videoInspectorToggle" class="video-header-button" type="button" aria-expanded="false" aria-controls="videoClipInspector">Inspector</button>
         <span class="video-autosave-status-v92" id="videoAutosaveStatus" aria-live="polite">Autosave on</span>
         <button id="videoSaveProject" type="button" hidden aria-hidden="true" tabindex="-1">Save</button>
         <a id="videoExitStudio" class="video-header-button" href="<?= e($videoReturnUrl) ?>" title="Return to the page that opened Video Editor">Exit Studio</a>
@@ -177,8 +184,8 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
     </div>
     <?php endif; ?>
 
-    <section class="video-editor-workspace<?= $phoneCamera !== null ? ' inspector-hidden' : '' ?>">
-      <aside class="video-editor-library">
+    <section class="video-editor-workspace inspector-hidden">
+      <aside class="video-editor-library" id="videoSourceLibrary">
         <header>
           <div>
             <span>Source Library</span>
@@ -188,15 +195,23 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
             + Upload
             <input id="videoMediaUpload" type="file" accept="image/*,video/*,audio/*" multiple hidden>
           </label>
+          <button id="videoLibraryClose" type="button" aria-label="Close media library">×</button>
         </header>
 
         <div class="video-library-tabs" role="tablist">
-          <button type="button" class="active" data-library-tab="media">My Media</button>
-          <button type="button" data-library-tab="music">Music Library</button>
+          <button type="button" class="active" data-library-tab="media" role="tab" aria-selected="true" aria-controls="videoMediaPanel">My Media</button>
+          <button type="button" data-library-tab="music" role="tab" aria-selected="false" aria-controls="videoMusicLibrary">Music Library</button>
         </div>
-
-        <div id="videoMediaLibrary" class="video-library-list" data-library-panel="media"></div>
-        <div id="videoMusicLibrary" class="video-library-list" data-library-panel="music" hidden></div>
+        <button id="videoAutoAdd" class="video-auto-add" type="button" aria-pressed="false" title="Add newly uploaded and incoming phone media to this timeline">Auto-add to timeline: Off</button>
+        <section id="videoMediaPanel" data-library-panel="media" role="tabpanel">
+          <div class="video-media-filters" role="group" aria-label="Media type">
+            <?php foreach (['all'=>'All','photo'=>'Photos','video'=>'Videos','audio'=>'Audio'] as $kind=>$label): ?>
+            <button type="button" data-media-filter="<?= e($kind) ?>" aria-pressed="<?= $kind === 'all' ? 'true' : 'false' ?>"><?= e($label) ?> <span data-media-count="<?= e($kind) ?>">0</span></button>
+            <?php endforeach; ?>
+          </div>
+          <div id="videoMediaLibrary" class="video-library-list"></div>
+        </section>
+        <div id="videoMusicLibrary" class="video-library-list" data-library-panel="music" role="tabpanel" hidden></div>
 
         <footer>
           <button id="videoOpenCamera" type="button">Open Camera in Agent Chat</button>
@@ -252,10 +267,11 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
         </section>
       </section>
 
-      <aside class="video-editor-inspector">
+      <aside class="video-editor-inspector" id="videoClipInspector" aria-label="Clip inspector" inert>
         <header>
           <span>Inspector</span>
           <h2 id="videoInspectorTitle">No clip selected</h2>
+          <button type="button" id="videoInspectorClose" aria-label="Close clip inspector">×</button>
         </header>
 
         <div id="videoInspectorEmpty" class="video-inspector-empty">
@@ -297,9 +313,9 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
           <label><span>FPS</span><input id="videoProjectFps" type="number" min="12" max="60" value="<?= (int)($settings['fps'] ?? 30) ?>"></label>
         </section>
 
-        <div id="videoEditorStatus" class="video-editor-status" hidden aria-live="polite"></div>
       </aside>
     </section>
+    <div id="videoEditorStatus" class="video-editor-status" hidden role="status" aria-live="polite"></div>
   </main>
 </div>
 
