@@ -54,7 +54,8 @@ function column_exists(string $table,string $column):bool
     }
     return in_array($column,array_column(db()->query('PRAGMA table_info('.$table.')')->fetchAll(PDO::FETCH_ASSOC),'name'),true);
 }
-function vp3_dev_pr_http_v1(string $path,string $token,int $timeout):array{return csg_http($path,$token,$timeout);}
+function vp3_dev_pr_http_v1(string $path,string $token,int $timeout):array
+{return !empty($GLOBALS['csgRepairMode'])?gr_http($path,$token,$timeout):csg_http($path,$token,$timeout);}
 function vp3_github_post_http_v1(string $url,array $body):array{throw new LogicException('Unexpected OAuth or GitHub write transport.');}
 
 require_once dirname(__DIR__,2).'/includes/ai-settings.php';

@@ -168,7 +168,9 @@ function vp3_chat_github_watch_projection_v1(PDO $pdo,array $scope,array $group,
         $public=$watch?vp3_github_watch_public_v1($pdo,$watch,$ctx,$now,$worker):null;$source=$sources[$member['source_label']]??null;
         if($public&&!$public['access_current'])unset($public['repository_id'],$public['repository'],$public['number']);
         $visible=$source!==null||$public&&$public['access_current'];$any=$any||$visible;
-        $out[]=['position'=>(int)$member['position'],'source_label'=>$member['source_label'],'key'=>$source['key']??'',
+        require_once __DIR__.'/agent-github-repairs-v1.php';
+        $repair=vp3_github_repair_for_watch_v1($pdo,$scope,$member['watch_id']);
+        $out[]=['position'=>(int)$member['position'],'source_label'=>$member['source_label'],'key'=>$source['key']??'','repair'=>$repair,
             'watch_id'=>$member['watch_id'],'removed'=>!$watch,'created_watch'=>(bool)$member['created_watch'],
             'snapshot'=>$source?['title'=>$source['title'],'repository'=>$source['github']['repository'],'url'=>$source['github']['url'],'head'=>$source['github']['head']]:null,
             'watch'=>$public];
@@ -180,7 +182,7 @@ function vp3_chat_github_watch_projection_v1(PDO $pdo,array $scope,array $group,
                 // Keep the report in the digest, but do not reorder Chat every ten minutes.
                 if(is_array($stable['record']['investigation']??null))unset($stable['record']['investigation']['epoch']);
             }}
-        $material[]=['watch_id'=>$member['watch_id'],'removed'=>!$watch,'snapshot'=>$out[count($out)-1]['snapshot'],'watch'=>$stable];
+        $material[]=['watch_id'=>$member['watch_id'],'removed'=>!$watch,'snapshot'=>$out[count($out)-1]['snapshot'],'watch'=>$stable,'repair'=>$repair];
     }
     $delivery=$group['delivery_state'];if($version>(int)$group['delivered_version']&&$delivery==='current')$delivery='pending';
     $result=['id'=>$group['id'],'source_group_id'=>$group['source_group_id'],'source_revision'=>$group['source_revision'],'request_id'=>$group['request_id'],
@@ -290,7 +292,13 @@ function vp3_chat_github_watch_bound_v1(PDO $pdo,int $owner,?string $watchId=nul
     if($watchId!==null){$q=$pdo->prepare('SELECT group_id FROM chat_github_watch_members_v1 WHERE owner_user_id=? AND watch_id=? LIMIT 1');$q->execute([$owner,$watchId]);}
     elseif($repository!==null&&$number!==null){$q=$pdo->prepare('SELECT group_id FROM chat_github_watch_members_v1 WHERE owner_user_id=? AND repository_id=? AND number=? LIMIT 1');$q->execute([$owner,$repository,$number]);}
     else return false;
-    $found=$q->fetchColumn()!==false;$q->closeCursor();return $found;
+    $found=$q->fetchColumn()!==false;$q->closeCursor();if($found)return true;
+    require_once __DIR__.'/agent-github-repairs-schema-v1.php';
+    if(!vp3_github_repairs_ready_v1($pdo))return false;
+    $where=$watchId!==null?'r.repair_watch_id=?':'w.repository_id=? AND r.repair_number=?';
+    $q=$pdo->prepare('SELECT r.id FROM agent_github_repairs_v1 r INNER JOIN agent_github_watches_v1 w ON w.id=r.repair_watch_id AND w.owner_user_id=r.owner_user_id
+        INNER JOIN chat_github_watch_members_v1 m ON m.watch_id=r.watch_id AND m.owner_user_id=r.owner_user_id WHERE r.owner_user_id=? AND '.$where.' LIMIT 1');
+    $q->execute($watchId!==null?[$owner,$watchId]:[$owner,$repository,$number]);$found=$q->fetchColumn()!==false;$q->closeCursor();return $found;
 }
 
 /** Must commit the exact card, Chat touch and delivery markers together. No network. */

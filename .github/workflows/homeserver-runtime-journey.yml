@@ -203,6 +203,7 @@ jobs:
         run: |
           php tests/agent-development-v1.php
           python3 -B tests/agent-development-runner-v1.py
+          python3 -B tests/agent-development-github-publisher-v1.py
           node tests/agent-development-runner-api-v1.mjs
           node tests/agent-development-chat-api-v1.mjs
           node tests/chat-agent-development-browser.mjs
