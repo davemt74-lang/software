@@ -125,11 +125,15 @@ try {
   check((await call(200, {action: 'watches'})).monitoring.watches.length === 2, 'Per-PR Watch control creates a second durable watch');
 
   // The server commits the pause; the connection is then lost before the browser sees its response.
-  let dropped = false;
+  let dropped = false, delayedRead = false;
   await page.route('**/api/agent-github-v1.php', async intercepted => {
     const payload = intercepted.request().postDataJSON();
     if (!dropped && payload.action === 'watch_control' && payload.operation === 'pause') {
       dropped = true; await intercepted.fetch(); await intercepted.abort('failed'); return;
+    }
+    // Keep the recovery read in flight long enough to exercise fixture teardown ordering.
+    if (dropped && payload.action === 'list' && !delayedRead) {
+      delayedRead = true; await new Promise(resolve => setTimeout(resolve, 250));
     }
     await intercepted.continue();
   });
@@ -137,8 +141,10 @@ try {
   await firstCard.getByRole('button', {name: 'Pause watch', exact: true}).click();
   await page.locator('[data-watch-id="' + watch.id + '"][data-watch-status="paused"]').waitFor();
   check(dropped && /response was interrupted/.test(await page.locator('[data-github-watch-message]').textContent()), 'Lost save response recovers current persisted state and explains uncertainty');
-  await page.unroute('**/api/agent-github-v1.php');
+  // A paused card arrives before the rest of the refresh. Do not remove its active route.
   await rendered();
+  check(delayedRead, 'Interrupted-save recovery completes its delayed native read before fixture teardown');
+  await page.unroute('**/api/agent-github-v1.php');
   check((await call(200, {action: 'watches'})).monitoring.watches.length === 2, 'Interrupted response causes no duplicate watch');
 
   // A provider outage cannot hide already saved watch controls or invent healthy observations.
