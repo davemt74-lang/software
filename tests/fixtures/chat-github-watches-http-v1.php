@@ -6,6 +6,12 @@ declare(strict_types=1);
 $fixtureRoot=(string)getenv('VP3_CSG_HTTP_ROOT');
 if($fixtureRoot===''||!str_starts_with($fixtureRoot,sys_get_temp_dir().'/vp3-chat-github-http-'))throw new LogicException('Choose a disposable GitHub Chat fixture root.');
 define('CSG_HTTP_FIXTURE',true);
+function vp3_github_retry_post_v1(string $path,string $token,int $timeout):array
+{
+    $root=getenv('VP3_CSG_HTTP_ROOT');
+    file_put_contents($root.'/retry-writes.jsonl',json_encode(['path'=>$path],JSON_THROW_ON_ERROR)."\n",FILE_APPEND|LOCK_EX);
+    return rr_post($path,$token,$timeout);
+}
 define('STONEFELLOW_ROOT',$fixtureRoot.'/host');
 require_once __DIR__.'/chat-sources-github-native-v1.php';
 $pdo=new CsgPDO('sqlite:'.$fixtureRoot.'/data.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
@@ -27,6 +33,13 @@ function csg_http_fixture_load_state():void
 {
     $state=csg_http_fixture_state();$GLOBALS['csgPrStates']=$state['states']??[];$GLOBALS['csgHeads']=$state['heads']??[];
     $GLOBALS['csgRepairMode']=!empty($state['repairs']);
+    $GLOBALS['csgRetryMode']=!empty($state['retries']);
+    if($GLOBALS['csgRetryMode']){
+        require_once __DIR__.'/github-retry-native-v1.php';
+        $GLOBALS['rrWrites']=0;$GLOBALS['rrAttempt']=$state['retry_attempt']??1;$GLOBALS['rrLost']=!empty($state['retry_lost']);
+        $GLOBALS['rrPostStatus']=$state['retry_status']??201;$GLOBALS['rrActions']=$state['retry_actions']??'write';
+        $GLOBALS['rrPush']=$state['retry_push']??true;
+    }
     if($GLOBALS['csgRepairMode']){
         require_once __DIR__.'/github-repair-native-v1.php';
         putenv('VP3_AGENT_DEVELOPMENT_BASE_SHA='.str_repeat('d',40));putenv('VP3_AGENT_DEVELOPMENT_RUNNER_TOKEN='.str_repeat('t',48));
@@ -50,11 +63,12 @@ function csg_http_fixture_session(?int $owner=1):void
     if(session_status()!==PHP_SESSION_ACTIVE)session_start();
     if(!isset($_SESSION['user_id'])||isset($_SERVER['HTTP_X_TEST_USER']))csg_session($owner);
 }
-function csg_http_fixture_seed(bool $repairs=false):void
+function csg_http_fixture_seed(bool $repairs=false,bool $retries=false):void
 {
     csg_schema(db());csg_fixture(true);vp3_chat_github_watches_install_v1(db());
     if($repairs){require_once __DIR__.'/github-repair-native-v1.php';gr_fixture();}
-    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',$repairs?'{"repairs":true,"investigation":true,"states":{"17":"failure"}}':'{}');
+    if($retries){require_once __DIR__.'/github-retry-native-v1.php';rr_fixture();}
+    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode(['repairs'=>$repairs||$retries,'retries'=>$retries,'investigation'=>$repairs||$retries,'states'=>$repairs||$retries?['17'=>'failure']:[]],JSON_THROW_ON_ERROR));
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 }
 function csg_http_fixture_worker(string $outcome='failure'):array
@@ -64,7 +78,7 @@ function csg_http_fixture_worker(string $outcome='failure'):array
     $state=csg_http_fixture_state();foreach($rows as $row)$state['states'][(string)$row['number']]=$outcome;
     file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode($state,JSON_THROW_ON_ERROR));csg_http_fixture_load_state();
     $pdo->exec("UPDATE agent_github_watches_v1 SET next_due_epoch=0,retry_until=0 WHERE status='active'");
-    $result=vp3_github_watch_tick_v1($pdo,null,!empty($state['repairs'])?'gr_http':(!empty($state['investigation'])?'csg_http_fixture_investigation':'csg_http'),20);
+    $result=vp3_github_watch_tick_v1($pdo,null,!empty($state['retries'])?'rr_http':(!empty($state['repairs'])?'gr_http':(!empty($state['investigation'])?'csg_http_fixture_investigation':'csg_http')),20);
     vp3_chat_github_watch_drain_v1($pdo,null,20);
     return $result;
 }

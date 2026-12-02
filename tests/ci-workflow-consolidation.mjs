@@ -59,6 +59,10 @@ assert.doesNotMatch(gmail,/continue-on-error:\s*true/,'Source and Gmail failures
 assert.ok(gmail.includes('php tests/github-failure-investigation-v1.php'),'GitHub failure investigations retain blocking tests in the shared reviewed-sources workflow');
 assert.ok(gmail.includes('includes/agent-github-*.php'),'Changes to the GitHub investigation engine trigger the shared workflow');
 
+for(const test of ['github-retry-native-v1.php','github-retry-http-v1.mjs','github-retry-browser-v1.mjs']){
+  assert.ok(gmail.includes('tests/'+test),'Reviewed retries retain blocking native database, HTTP and browser coverage: '+test);
+}
+
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 const phoneEditor=fs.readFileSync(path.join(workflowDir,'package-entitlements-v340.yml'),'utf8');
 for(const test of ['phone-media-submission-v1.php','agent-video-specialist-v1.php','agent-video-specialist-dom-v1.mjs',
