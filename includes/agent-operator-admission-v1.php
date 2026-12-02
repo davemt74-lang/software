@@ -76,8 +76,9 @@ function vp3_operator_admission_window_v1(array $settings,int $now): bool
         &&strcmp($a->format('H:i:s'),$settings['window_start'].':00')>=0
         &&strcmp($b->format('H:i:s'),$settings['window_end'].':00')<=0;
 }
-function vp3_operator_admission_history_v1(PDO $pdo,array $scope,array $bound,array $settings,int $now,?string $answeredSid=null,?array $excludeAttempt=null): array
+function vp3_operator_admission_history_v1(PDO $pdo,array $scope,array $bound,array $settings,int $now,?string $answeredSid=null,?array $excludeAttempt=null,bool $currentRead=false): array
 {
+    $suffix=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
     $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($settings['timezone']));
     $day=$local->setTime(0,0)->getTimestamp();
     $epoch='CASE WHEN intent_consumed_epoch>0 THEN intent_consumed_epoch ELSE created_epoch END';
@@ -88,7 +89,7 @@ function vp3_operator_admission_history_v1(PDO $pdo,array $scope,array $bound,ar
     // still block through latest, but do not count as attempts already made.
     $q=$pdo->prepare("SELECT COALESCE(SUM(CASE WHEN ($epoch)>=? AND ($epoch)<=? THEN 1 ELSE 0 END),0) AS today,
         COALESCE(MAX($epoch),0) AS latest FROM phone_browser_calls_v1 WHERE owner_user_id=? AND direction='outbound'
-        AND peer_e164=? AND provider_call_sid IS NOT NULL AND provider_call_sid<>'' AND provider_call_sid<>?");
+        AND peer_e164=? AND provider_call_sid IS NOT NULL AND provider_call_sid<>'' AND provider_call_sid<>?".$suffix);
     $q->bindValue(1,$day,PDO::PARAM_INT);
     $q->bindValue(2,$now,PDO::PARAM_INT);
     $q->bindValue(3,(int)$scope['owner_user_id'],PDO::PARAM_INT);
@@ -103,8 +104,8 @@ function vp3_operator_admission_history_v1(PDO $pdo,array $scope,array $bound,ar
         WHERE owner_user_id=? AND state<>'blocked' AND (destination_hash=? OR destination_hash='')
         AND (provider_sid IS NULL OR provider_sid<>?)
         AND (provider_sid IS NULL OR destination_hash='' OR NOT EXISTS
-            (SELECT 1 FROM phone_browser_calls_v1 c WHERE c.provider_call_sid=a.provider_sid))"
-        .($excludeAttempt!==null?' AND NOT(a.owner_user_id=? AND a.event_id=? AND a.start_epoch=?)':''));
+            (SELECT 1 FROM phone_browser_calls_v1 c WHERE c.provider_call_sid=a.provider_sid".$suffix."))"
+        .($excludeAttempt!==null?' AND NOT(a.owner_user_id=? AND a.event_id=? AND a.start_epoch=?)':'').$suffix);
     $q->execute([$day,$now,$scope['owner_user_id'],hash('sha256',$bound['contact']['destination_e164']),$answeredSid??'',...($excludeAttempt??[])]);
     $scheduled=$q->fetch(PDO::FETCH_ASSOC);
     $today+=(int)$scheduled['today'];
@@ -112,14 +113,15 @@ function vp3_operator_admission_history_v1(PDO $pdo,array $scope,array $bound,ar
     return ['today'=>$today,'last_attempt_epoch'=>$latest,'within_limit'=>$latest<=$now&&$today<$settings['max_calls_per_day'],
         'gap_ok'=>$latest===0||($latest<=$now&&$now-$latest>=$settings['min_gap_minutes']*60)];
 }
-function vp3_operator_admission_idle_v1(PDO $pdo,int $owner,int $now,?string $answeredSid=null,?array $excludeAttempt=null): bool
+function vp3_operator_admission_idle_v1(PDO $pdo,int $owner,int $now,?string $answeredSid=null,?array $excludeAttempt=null,bool $currentRead=false): bool
 {
+    $suffix=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
     $q=$pdo->prepare("SELECT 1 FROM phone_browser_calls_v1 WHERE owner_user_id=? AND
         ((state IN ('dialing','ringing','answered') AND (transport_kind<>'operator_scheduled' OR intent_expires_epoch>?))
-        OR (state='prepared' AND intent_expires_epoch>=?)) AND (provider_call_sid IS NULL OR provider_call_sid<>?) LIMIT 1");
+        OR (state='prepared' AND intent_expires_epoch>=?)) AND (provider_call_sid IS NULL OR provider_call_sid<>?) LIMIT 1".$suffix);
     $q->execute([$owner,$now,$now,$answeredSid??'']);$busy=(bool)$q->fetchColumn();$q->closeCursor();if($busy)return false;
     if(table_exists('phone_voice_calls_v130')){
-        $q=$pdo->prepare("SELECT 1 FROM phone_voice_calls_v130 WHERE owner_user_id=? AND state IN ('conversation_active','streaming_active') LIMIT 1");
+        $q=$pdo->prepare("SELECT 1 FROM phone_voice_calls_v130 WHERE owner_user_id=? AND state IN ('conversation_active','streaming_active') LIMIT 1".$suffix);
         $q->execute([$owner]);$busy=(bool)$q->fetchColumn();$q->closeCursor();
     }
     if($busy)return false;
@@ -127,7 +129,7 @@ function vp3_operator_admission_idle_v1(PDO $pdo,int $owner,int $now,?string $an
         ON o.owner_user_id=a.owner_user_id AND o.event_id=a.event_id AND o.start_epoch=a.start_epoch
         WHERE a.owner_user_id=? AND o.state IN ('submitting','submitted','uncertain') AND o.end_epoch>?
         AND (a.provider_sid IS NULL OR a.provider_sid<>?)"
-        .($excludeAttempt!==null?' AND NOT(a.owner_user_id=? AND a.event_id=? AND a.start_epoch=?)':'').' LIMIT 1');
+        .($excludeAttempt!==null?' AND NOT(a.owner_user_id=? AND a.event_id=? AND a.start_epoch=?)':'').' LIMIT 1'.$suffix);
     $q->execute([$owner,$now,$answeredSid??'',...($excludeAttempt??[])]);
     return !$q->fetchColumn();
 }

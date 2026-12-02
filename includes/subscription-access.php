@@ -25,46 +25,56 @@ function subscription_default_trial_package(?PDO $pdo=null): ?array
     return $row?:null;
 }
 
-function subscription_current_for_user_id(int $userId,?PDO $pdo=null,bool $forUpdate=false): ?array
+function subscription_current_for_user_id(int $userId,?PDO $pdo=null,bool $forUpdate=false,bool $currentRead=false): ?array
 {
     $pdo??=db();if(!$pdo||$userId<1||!subscription_schema_ready($pdo))return null;
+    // Opt-in authorization checks must see committed changes beyond an older
+    // repeatable-read snapshot; ordinary readers retain their existing view.
+    $lock=$forUpdate?' FOR UPDATE':($currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' LOCK IN SHARE MODE':'');
     $sql="SELECT s.*,p.slug package_slug,p.name package_name,p.description package_description,p.ai_tokens_monthly,p.trial_tokens,p.trial_days,p.is_trial,p.is_public
       FROM user_subscriptions s INNER JOIN subscription_packages p ON p.id=s.package_id
       WHERE s.user_id=? AND s.status IN ('trialing','active','complimentary')
         AND s.starts_at<=NOW() AND (s.ends_at IS NULL OR s.ends_at>NOW())
-      ORDER BY s.id DESC LIMIT 1".($forUpdate?' FOR UPDATE':'');
+      ORDER BY s.id DESC LIMIT 1".$lock;
     $stmt=$pdo->prepare($sql);$stmt->execute([$userId]);$row=$stmt->fetch();
     return $row?:null;
 }
 
-function subscription_current(?array $user=null): ?array
+function subscription_current(?array $user=null,bool $currentRead=false): ?array
 {
     $user??=function_exists('current_user')?current_user():null;
-    return $user?subscription_current_for_user_id((int)($user['id']??0)):null;
+    return $user?subscription_current_for_user_id((int)($user['id']??0),null,false,$currentRead):null;
 }
 
-function subscription_is_internal_admin(?array $user=null): bool
+function subscription_is_internal_admin(?array $user=null,bool $currentRead=false): bool
 {
     $user??=function_exists('current_user')?current_user():null;
     if(!$user)return false;
-    if(function_exists('user_has_role'))return user_has_role('admin',$user);
+    if(function_exists('user_has_role'))return user_has_role('admin',$user,$currentRead);
+    if($currentRead){
+        $pdo=db();if(!$pdo||(int)($user['id']??0)<1)return false;
+        $lock=$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' LOCK IN SHARE MODE':'';
+        $stmt=$pdo->prepare('SELECT role FROM users WHERE id=? LIMIT 1'.$lock);$stmt->execute([(int)$user['id']]);
+        return (string)$stmt->fetchColumn()==='admin';
+    }
     return (string)($user['role']??'')==='admin';
 }
 
-function subscription_entitlement_row(int $packageId,string $key): ?array
+function subscription_entitlement_row(int $packageId,string $key,bool $currentRead=false): ?array
 {
     $pdo=db();if(!$pdo||$packageId<1||$key===''||!subscription_schema_ready($pdo))return null;
     if(function_exists('subscription_entitlement_key_is_product_v340')&&!subscription_entitlement_key_is_product_v340($key))return null;
-    $stmt=$pdo->prepare('SELECT is_enabled,limit_value,metadata_json FROM package_entitlements WHERE package_id=? AND capability_key=? LIMIT 1');
+    $lock=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' LOCK IN SHARE MODE':'';
+    $stmt=$pdo->prepare('SELECT is_enabled,limit_value,metadata_json FROM package_entitlements WHERE package_id=? AND capability_key=? LIMIT 1'.$lock);
     $stmt->execute([$packageId,$key]);$row=$stmt->fetch();return $row?:null;
 }
 
-function subscription_has_entitlement(?array $user,string $key): bool
+function subscription_has_entitlement(?array $user,string $key,bool $currentRead=false): bool
 {
     if(function_exists('subscription_entitlement_key_is_product_v340')&&!subscription_entitlement_key_is_product_v340($key))return false;
-    if(subscription_is_internal_admin($user))return true;
+    if(subscription_is_internal_admin($user,$currentRead))return true;
     if(function_exists('subscription_effective_entitlement_v340')){
-        $state=subscription_effective_entitlement_v340($user,$key);
+        $state=subscription_effective_entitlement_v340($user,$key,$currentRead);
         if(!empty($state['enabled']))return true;
     }
     // Preserve the pre-migration compatibility behavior only while package
@@ -73,12 +83,12 @@ function subscription_has_entitlement(?array $user,string $key): bool
     return !subscription_schema_ready();
 }
 
-function subscription_entitlement_limit(?array $user,string $key,?int $default=null): ?int
+function subscription_entitlement_limit(?array $user,string $key,?int $default=null,bool $currentRead=false): ?int
 {
     if(function_exists('subscription_entitlement_key_is_product_v340')&&!subscription_entitlement_key_is_product_v340($key))return 0;
-    if(subscription_is_internal_admin($user))return null;
+    if(subscription_is_internal_admin($user,$currentRead))return null;
     if(function_exists('subscription_effective_entitlement_v340')){
-        $state=subscription_effective_entitlement_v340($user,$key);
+        $state=subscription_effective_entitlement_v340($user,$key,$currentRead);
         if(!empty($state['enabled'])){
             if(!empty($state['unlimited']))return null;
             return max(0,(int)($state['limit']??0));

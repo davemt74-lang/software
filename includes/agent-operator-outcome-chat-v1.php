@@ -7,6 +7,14 @@ require_once __DIR__.'/user-calendar-v1300.php';
 /** Close prepared calls that waited past their dialing window. */
 function vp3_operator_expire_prepared_v1(PDO $pdo,int $now,int $limit=40):int
 {
+    require_once __DIR__.'/agent-github-escalations-schema-v1.php';
+    $typed=0;$limit=max(1,min(100,$limit));
+    if(vp3_github_escalations_ready_v1($pdo)){
+        require_once __DIR__.'/agent-operator-owner-github-v1.php';
+        $typed=vp3_operator_owner_github_expire_v1($pdo,$now,$limit);
+        if($typed>=$limit)return $typed;
+        $limit-=$typed;
+    }
     $where="state='prepared' AND end_epoch<=?";
     $scan=$pdo->prepare("SELECT owner_user_id,event_id,start_epoch,contact_id FROM phone_operator_occurrences_v1
         WHERE ".$where." AND EXISTS (SELECT 1 FROM users u WHERE u.id=phone_operator_occurrences_v1.owner_user_id AND u.is_active=1)
@@ -16,7 +24,7 @@ function vp3_operator_expire_prepared_v1(PDO $pdo,int $now,int $limit=40):int
     $blocked=implode(',',array_map([$pdo,'quote'],array_keys(vp3_operator_dispatch_block_labels_v1())));
     $update=$pdo->prepare("UPDATE phone_operator_occurrences_v1 SET state='missed',reason=CASE WHEN reason IN ({$blocked}) THEN reason ELSE 'dispatch_window_expired' END,observed_epoch=?
         WHERE owner_user_id=? AND event_id=? AND start_epoch=? AND ".$where);
-    $missed=0;
+    $missed=$typed;
     foreach($candidates as $row){
         $owner=(int)$row['owner_user_id'];
         $missed+=section12_owner_transaction($pdo,$owner,static function()use($pdo,$update,$owner,$row,$now){
@@ -55,7 +63,12 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                 $q->execute([...$key,$now]);
                 $row=$q->fetch(PDO::FETCH_ASSOC);
                 if(!$row)return null;
-                $scope=vp3_phone_workspace_scope_v1($pdo,['id'=>$owner],['conversation_id'=>$row['conversation_id'],'agent_id'=>$row['chat_agent_id']]);
+                require_once __DIR__.'/agent-operator-dispatch-preview-v1.php';
+                $ownerGitHub=vp3_operator_github_occurrence_id_v1($pdo,$row)!==null;
+                if($ownerGitHub){
+                    require_once __DIR__.'/agent-operator-owner-github-v1.php';
+                    $scope=vp3_operator_owner_github_private_scope_v1($pdo,['id'=>$owner],(int)$row['chat_agent_id'],(int)$row['conversation_id'],true);
+                }else $scope=vp3_phone_workspace_scope_v1($pdo,['id'=>$owner],['conversation_id'=>$row['conversation_id'],'agent_id'=>$row['chat_agent_id']]);
                 $labels=['dispatch_window_expired'=>'The call window ended before dialing.',
                     'answer_consented'=>'The recipient agreed to a recorded and transcribed conversation.',
                     'conversation_completed'=>'The recipient ended the conversation by voice.',
@@ -76,8 +89,13 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                 $event=user_calendar_event_v1300($pdo,$owner,$key[1]);
                 $ownerEmail=(int)$row['contact_id']===0&&$event&&$event['source']==='agent'
                     &&str_starts_with((string)$event['source_reference'],'operator-owner-email:');
+                if($ownerGitHub)$ownerEmail=false;
                 $name='';
-                if($ownerEmail){
+                if($ownerGitHub){
+                    require_once __DIR__.'/agent-operator-owner-github-v1.php';
+                    vp3_operator_owner_github_private_scope_v1($pdo,['id'=>$owner],(int)$row['chat_agent_id'],(int)$row['conversation_id'],true);
+                    vp3_operator_owner_github_sync_v1($pdo,$owner,$key[1],$key[2],$now);
+                }elseif($ownerEmail){
                     require_once __DIR__.'/agent-operator-owner-email-v1.php';
                     vp3_operator_owner_email_sync_v1($pdo,$owner,$key[1],$key[2],$now);
                 }else{
@@ -86,7 +104,7 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                     $name=trim(preg_replace("/[^\p{L}\p{M}\p{N} .’'-]+/u",' ',(string)$contact->fetchColumn())??'');
                 }
                 $proactive=$event&&$event['source']==='agent'&&str_starts_with((string)$event['source_reference'],'operator-outreach:');
-                $title=$ownerEmail?'Gmail review phone call':($proactive?'Operator-initiated phone call':'Scheduled phone call');
+                $title=$ownerGitHub?'GitHub update phone call':($ownerEmail?'Gmail review phone call':($proactive?'Operator-initiated phone call':'Scheduled phone call'));
                 if($name!=='')$title.=' with '.mb_substr($name,0,120);
                 $text=$title.' · '.gmdate('Y-m-d H:i \U\T\C',$key[2])."\n".$label;
                 $receipt='scheduled:'.$key[1].':'.$key[2];

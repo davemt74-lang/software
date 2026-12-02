@@ -26,7 +26,7 @@ function csrf_field():string{return '<input type="hidden" name="csrf_token" valu
 function verify_csrf():bool{return is_string($_POST['csrf_token']??null)&&hash_equals(csrf_token(),$_POST['csrf_token']);}
 function redirect(string $path):never{header('Location: '.$path);exit;}
 function member_agent_voice_enabled(array $u):bool{return false;}
-function vp3_phone_workspace_available_v1($pdo,$u):bool{return false;}
+if(!defined('VP3_GITHUB_NATIVE_PHONE_FIXTURE_V1')){function vp3_phone_workspace_available_v1($pdo,$u):bool{return false;}}
 function vp3_catch_up_page_binding_v1($u):string{return 'pr-fixture-owner-'.($u['id']??0);}
 function chat_settings_agent_orb_shape_v237($p,$u):string{return 'orbit';}
 function chat_settings_agent_orb_shape_schema_ready_v237($p):bool{return false;}

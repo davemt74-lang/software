@@ -278,7 +278,7 @@ function user_calendar_automation_create_event_v1300(PDO $pdo, array $ownerUser,
     return user_calendar_create_local_event_v1300($pdo, $ownerUser, $input, 'automation', null, $sourceReference);
 }
 
-function user_calendar_events_v1300(PDO $pdo, array $user, string $fromUtc, string $toUtc, bool $includeHomeServer = true): array
+function user_calendar_events_v1300(PDO $pdo, array $user, string $fromUtc, string $toUtc, bool $includeHomeServer = true, bool $currentRead = false): array
 {
     $ownerUserId = (int)($user['id'] ?? 0);
     if ($ownerUserId < 1 || !user_calendar_schema_ready_v1300($pdo)) return [];
@@ -287,7 +287,7 @@ function user_calendar_events_v1300(PDO $pdo, array $user, string $fromUtc, stri
     if ($to <= $from || ($to->getTimestamp() - $from->getTimestamp()) > 370 * 86400) throw new RuntimeException('Calendar range is invalid.');
 
     $events = [];
-    foreach (user_calendar_owned_events_v1340($pdo,$ownerUserId,$fromUtc,$toUtc) as $row) {
+    foreach (user_calendar_owned_events_v1340($pdo,$ownerUserId,$fromUtc,$toUtc,$currentRead) as $row) {
         $events[] = [
             'kind'=>'event','id'=>(int)$row['id'],'title'=>(string)$row['title'],'description'=>(string)$row['description'],
             'location'=>(string)$row['location'],'start_at_utc'=>(string)$row['start_at_utc'],'end_at_utc'=>(string)$row['end_at_utc'],
@@ -299,7 +299,8 @@ function user_calendar_events_v1300(PDO $pdo, array $user, string $fromUtc, stri
     }
 
     if (agent_scheduling_schema_ready_v430($pdo)) {
-        $bookings = $pdo->prepare("SELECT b.* FROM agent_scheduling_bookings b WHERE b.owner_user_id=? AND b.status IN ('pending','confirmed') AND b.start_at_utc<? AND b.end_at_utc>? ORDER BY b.start_at_utc,b.id");
+        $suffix=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $bookings = $pdo->prepare("SELECT b.* FROM agent_scheduling_bookings b WHERE b.owner_user_id=? AND b.status IN ('pending','confirmed') AND b.start_at_utc<? AND b.end_at_utc>? ORDER BY b.start_at_utc,b.id".$suffix);
         $bookings->execute([$ownerUserId,$to->format('Y-m-d H:i:s'),$from->format('Y-m-d H:i:s')]);
         foreach ($bookings->fetchAll() ?: [] as $row) {
             $guest = trim((string)($row['guest_name'] ?? ''));

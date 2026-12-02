@@ -76,7 +76,7 @@ function user_calendar_occurrences_v1340(array $row, string $fromUtc, string $to
     return $items;
 }
 
-function user_calendar_owned_events_v1340(PDO $pdo, int $owner, string $fromUtc, string $toUtc): array
+function user_calendar_owned_events_v1340(PDO $pdo, int $owner, string $fromUtc, string $toUtc, bool $currentRead = false): array
 {
     if ($owner < 1) return [];
     $from = user_calendar_validate_utc_v1300($fromUtc); $to = user_calendar_validate_utc_v1300($toUtc);
@@ -85,6 +85,7 @@ function user_calendar_owned_events_v1340(PDO $pdo, int $owner, string $fromUtc,
     $sql = $recurrenceReady
         ? "SELECT * FROM user_calendar_events WHERE owner_user_id=? AND status='active' AND start_at_utc<? AND (end_at_utc>? OR recurrence IN ('daily','weekly')) ORDER BY start_at_utc,id"
         : "SELECT * FROM user_calendar_events WHERE owner_user_id=? AND status='active' AND start_at_utc<? AND end_at_utc>? ORDER BY start_at_utc,id";
+    if($currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$sql.=' FOR UPDATE';
     $stmt = $pdo->prepare($sql); $stmt->execute([$owner,$toUtc,$fromUtc]); $items = [];
     foreach ($stmt->fetchAll() ?: [] as $row) foreach (user_calendar_occurrences_v1340($row,$fromUtc,$toUtc) as $item) $items[] = $item;
     usort($items,static fn(array $a,array $b):int=>strcmp($a['start_at_utc'],$b['start_at_utc']) ?: ($a['id']<=>$b['id']));

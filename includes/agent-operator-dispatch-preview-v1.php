@@ -15,11 +15,26 @@ function vp3_operator_owner_email_occurrence_id_v1(PDO $pdo,array $row): ?string
     return substr($event['source_reference'],strlen('operator-owner-email:'));
 }
 
+/** A retained native request identifies this source even after its Calendar entry changes. */
+function vp3_operator_github_occurrence_id_v1(PDO $pdo,array $row):?string
+{
+    if((int)($row['contact_id']??-1)!==0)return null;
+    require_once __DIR__.'/agent-github-escalations-schema-v1.php';
+    if(vp3_github_escalations_ready_v1($pdo)){
+        $q=$pdo->prepare('SELECT id FROM phone_agent_github_call_requests_v1 WHERE owner_user_id=? AND event_id=? AND start_epoch=?');
+        $q->execute([(int)$row['owner_user_id'],(int)$row['event_id'],(int)$row['start_epoch']]);
+        $id=$q->fetchColumn();$q->closeCursor();if(is_string($id))return $id;
+    }
+    $event=user_calendar_event_v1300($pdo,(int)$row['owner_user_id'],(int)$row['event_id']);
+    return $event&&$event['source']==='agent'&&str_starts_with((string)$event['source_reference'],'operator-owner-github:')
+        ?substr($event['source_reference'],strlen('operator-owner-github:')):null;
+}
+
 /** Build an outbound request from current grants. This preview never submits or consumes it. */
-function vp3_operator_preview_request_v1(PDO $pdo,array $row,int $now):array
+function vp3_operator_preview_request_v1(PDO $pdo,array $row,int $now,?array $sourceProof=null):array
 {
     if($row['state']!=='prepared')return ['reason'=>'outside_occurrence'];
-    $plan=vp3_operator_current_request_v1($pdo,$row,$now);
+    $plan=vp3_operator_current_request_v1($pdo,$row,$now,null,$sourceProof);
     if($plan['reason']!=='eligible')return $plan;
     $connection=vp3_phone_twilio_state_v100();
     if(!$connection['configured'])return ['reason'=>'carrier_unavailable'];
@@ -33,12 +48,16 @@ function vp3_operator_preview_request_v1(PDO $pdo,array $row,int $now):array
 }
 
 /** Revalidate the route and grants for an occurrence whose lifecycle state the caller verified. */
-function vp3_operator_current_request_v1(PDO $pdo,array $row,int $now,?string $answeredSid=null):array
+function vp3_operator_current_request_v1(PDO $pdo,array $row,int $now,?string $answeredSid=null,?array $sourceProof=null):array
 {
     $owner=(int)$row['owner_user_id'];
     $id=(int)$row['event_id'];
     $end=(int)$row['end_epoch'];
     if($now<(int)$row['start_epoch']||$now>=$end)return ['reason'=>'outside_occurrence'];
+    if(vp3_operator_github_occurrence_id_v1($pdo,$row)!==null){
+        require_once __DIR__.'/agent-operator-owner-github-v1.php';
+        return vp3_operator_owner_github_plan_v1($pdo,$row,$now,$answeredSid,$sourceProof)??['reason'=>'source_changed'];
+    }
     require_once __DIR__.'/agent-specialist-native-v1.php';
     try { vp3_specialist_native_job_v1($pdo,['id'=>$owner],'operator',true,'operator-occurrence',$id.':'.(int)$row['start_epoch']); }
     catch (RuntimeException $error) { return ['reason'=>'specialist_unavailable']; }

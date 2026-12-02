@@ -19,7 +19,7 @@ try {
   for(const name of ['connection-github.php','connection-github-callback.php','github-connect-v2.js','github-connect-v2.css'])await fs.copyFile(path.join(source,name),path.join(root,name));
   for(const name of ['github-app.php','_header.php','_footer.php','admin-header-standard-v1.css','admin-agent-v1.css'])await fs.copyFile(path.join(source,'admin',name),path.join(root,'admin',name));
   await fs.writeFile(path.join(root,'includes/bootstrap.php'),'<?php require '+JSON.stringify(path.join(source,'tests/fixtures/github-admin-connect-v2.php'))+';');
-  for(const name of ['agent-connection-github-v1.php','agent-connection-settings-view-v1.php','agent-github-specialist-v1.php','agent-github-watches-v1.php','agent-github-watches-schema-v1.php','agent-github-webhooks-v1.php','admin-agent-v1.php'])
+  for(const name of ['agent-connection-github-v1.php','agent-connection-settings-view-v1.php','agent-github-specialist-v1.php','agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php','agent-github-watches-schema-v1.php','agent-github-webhooks-v1.php','admin-agent-v1.php'])
     await fs.writeFile(path.join(root,'includes',name),'<?php require_once '+JSON.stringify(path.join(source,'includes',name))+';');
   await fs.copyFile(path.join(source,'includes/agent-connection-github-popup-view-v2.php'),path.join(root,'includes/agent-connection-github-popup-view-v2.php'));
   await fs.copyFile(path.join(source,'api/agent-github-v1.php'),path.join(root,'api/agent-github-v1.php'));

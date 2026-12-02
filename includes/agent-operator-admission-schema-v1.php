@@ -21,6 +21,19 @@ function vp3_operator_dispatch_block_labels_v1():array
         'specialist_unavailable'=>'Operator is unavailable.',
         'question_preparation_changed'=>'The reviewed call questions changed.',
         'questions_reviewed'=>'The agenda’s questions are already reviewed and there is no new call reason.',
+        'owner_phone_required'=>'Save an owner callback number before enabling GitHub calls.',
+        'owner_phone_changed'=>'The reviewed owner number or calling preferences changed.',
+        'private_chat_required'=>'An exact private Agent conversation is required.',
+        'line_changed'=>'The reviewed outbound line changed.',
+        'policy_changed'=>'The GitHub call policy changed.',
+        'source_changed'=>'The GitHub incident or its verification changed.',
+        'source_unavailable'=>'Current GitHub evidence could not be verified.',
+        'source_required'=>'A fresh GitHub check is required before dialing.',
+        'source_busy'=>'Another GitHub verification holds the source lease.',
+        'source_backoff'=>'GitHub requests are waiting for the provider retry time.',
+        'source_budget'=>'The worker reached its GitHub verification budget.',
+        'source_proof_expired'=>'The short pre-call GitHub verification expired.',
+        'carrier_changed'=>'The carrier account or callback route changed.',
     ];
 }
 

@@ -1,0 +1,58 @@
+VP3 GitHub priority and owner calls
+
+This feature adds explicit, reviewed owner calls to persistent GitHub PR watches. Calls are off until the owner enables and saves a policy for a particular watch. Installing the package, connecting GitHub, saving a phone number, watching a PR, opening the editor or reviewing a route does not enable calls.
+
+1. Deploy and upgrade
+
+Upload the complete merged Cloud package, preserving config.php, private/ and uploads/. Run Database Upgrade as an administrator. The canonical connection installer adds:
+  agent_github_escalation_policies_v1
+  agent_github_incidents_v1
+  phone_agent_github_call_requests_v1
+
+Upgrade creates storage only. It does not create call consent, incidents, Calendar requests or carrier attempts. API requests and workers do not install missing tables. Until Upgrade succeeds, the workspace reports that GitHub owner calls need an upgrade while ordinary GitHub browsing and existing watches remain available.
+
+The package must include includes/agent-github-escalations-schema-v1.php, includes/agent-github-escalations-v1.php and includes/agent-operator-owner-github-v1.php, together with the updated Operator files. Deploy the full package so the source, native admission, answer, recording and receipt paths use the same version. VP3_RELEASE.json records the merged commit and the feature/worker names. Do not substitute an older phone worker into a newer installation.
+
+2. Configure both existing server workers
+
+Run each command every minute using the hosting account's actual PHP CLI binary and absolute VP3 path:
+  php /absolute/path/to/vp3/github-watch-worker.php --once
+  php /absolute/path/to/vp3/phone-operator-schedule-worker.php --dispatch
+
+The GitHub worker verifies PR evidence and records durable incidents. The Operator dispatch worker prepares eligible native requests, performs a fresh GitHub check before dialing, and processes call receipts. Neither relies on an open browser. If the Operator dispatch cron already exists, reuse that entry; do not add a second schedule for this feature. Preserve other existing phone, recording and push workers.
+
+These read-only diagnostics do not place calls:
+  php /absolute/path/to/vp3/github-watch-worker.php --preview
+  php /absolute/path/to/vp3/phone-operator-schedule-worker.php --preview-dispatch
+
+Preview is not evidence that cron is running. The phone worker with no option is a preparation/receipt worker, not a read-only preview. The --dispatch option can execute previously authorized calls, including other Operator sources; do not use it as an unapproved live-call test.
+
+Keep the read-only GitHub App and signed webhook setup from docs/GITHUB-WATCHES-DEPLOY.txt. Webhooks only make an authorized watch due; the receiver never schedules or dials a call. Provider errors and rate limits defer work rather than approving it from cached facts.
+
+3. Review a specific watch
+
+The owner connects GitHub, selects the repository and allows metadata updates and Agent reading. In the GitHub workspace, save a PR watch, then open Priority & calls. Choose Normal, High or Critical importance, the attention-call threshold, and the desired triggers. Failed checks, merge conflicts and requested changes use the displayed score. Explicit Checks passed and Merged triggers do not depend on the attention threshold. Checks passed does not certify every branch rule or authorize a merge.
+
+Calls require an explicitly selected private Agent, its existing private conversation, and an assigned outbound line. The review shows the masked saved owner destination, calling hours/timezone, call limits and maximum duration. Review these settings, then save the enabled policy. No route is selected automatically. Changing the draft, phone/preferences, line, Agent, conversation or authority requires a fresh review. A saved phone number or the separate Call me with Chat Canvas updates preference does not grant GitHub call consent.
+
+Use the existing Account/Phone settings for the owner's number and calling preferences. The native Operator, voice, recording disclosure, specialist permissions, phone access and assigned-line requirements still apply. This owner call source does not require a paired phone, companion session, Phone Tracking holder, recipient-review enrollment or email-call enrollment. A recorded do-not-call request still blocks calls to the destination. Main Agent and an explicitly selected Admin Agent keep their existing private namespaces; there is no fallback to another conversation.
+
+4. Understand pending work and outcomes
+
+Readiness is a local eligibility projection, not a promise that a call was submitted. The workspace reports source checks, calling hours, Calendar conflicts, busy phone, frequency limits and other current reasons. Acknowledge or snooze an open incident to suppress its eligibility; resume clears those incident controls. Calls off, durable watch pause/stop, and Pause page refresh have different effects. Pausing page refresh only pauses the visible view. A call already accepted by the carrier remains a real receipt after later policy changes.
+
+One native automatic request is retained for an incident. Continuing failures do not generate repeated episodes; a verified recovery followed by a new failure can create a new episode. Repeated completion observations or policy saves do not repeatedly call for the same PR head and milestone.
+
+Preparation fixes a dialing deadline no more than five minutes later, shortened when needed to fit the full call within allowed hours and Calendar availability. Waiting for a later cron tick does not consume the permitted talk time. Final transport admission fixes the call expiry within the saved outer bound. Polls, provider latency and retries cannot extend either deadline. An undialed request that expires is marked missed; it is not silently recreated.
+
+Prepared, submission reserved, carrier accepted, acceptance uncertain, blocked, missed and ended are distinct states. Acceptance uncertain means the carrier outcome is unknown; VP3 retains the attempt and does not automatically redial. Do not delete attempt records to retry. Reconcile the native/provider receipt before deciding on any separately authorized action. Incident controls do not rewrite transport history.
+
+Carrier acceptance and delivery of its Chat receipt are recorded separately. An unavailable exact Chat leaves a retained pending/deferred receipt; it cannot roll back an accepted call or send details to a different Chat. Delivered requires the actual saved Chat message receipt. Call history survives watch removal and source revocation, while current private GitHub facts are withheld after access loss. The call opening directs the owner to signed-in private Chat; repository changes and review actions remain in the workspace.
+
+5. Installed verification and release status
+
+Start with previews and calls left off. Verify Upgrade, current worker observations, the explicit route review, missing/ineligible-route reasons and the distinction between watch controls and page refresh. Closing all VP3 tabs must not stop configured server monitoring. A prepared or deferred fixture result is not evidence of a carrier-accepted call.
+
+Service, real-controller browser, native fake-provider and database concurrency suites qualify the implementation without live dialing. Publication still requires the reviewed current-head CI checks, merge and a complete package from that merged commit. Installed cron health, a real GitHub App grant, outbound line readiness and any live owner-call acceptance remain deployment-specific evidence. An actual live call test requires separate explicit authorization; no live call is part of development qualification.
+
+Implementation and test map: docs/github-owner-calls-v1.md in the source repository. Section 3 Chat /github multi-select and final combined deployment proof are tracked in docs/github-watch-roadmap-v1.md.
