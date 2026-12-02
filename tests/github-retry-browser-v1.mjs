@@ -35,8 +35,12 @@ try{
   check(await card.getByText('A later attempt was observed. Who started it could not be verified.',{exact:true}).count()===1,'recovery does not falsely attribute an externally observed attempt');
   await page.screenshot({path:path.join(directory,'github-retry-passed-mobile.png'),fullPage:true});
   check(await page.locator('[data-github-watch-card]').count()===1&&Number(f.scalar('SELECT COUNT(*) FROM chat_messages'))===1,'progress stays in one original Chat card');
+  await f.configure({retry_attempt:3,states:{17:'failure'}});f.worker('failure');await page.evaluate(()=>VP3ChatGitHubWatches.refresh());
+  await page.getByRole('button',{name:'Review retry · PRIVATE_WORKFLOW',exact:true}).click();await approve.waitFor();
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:github-access-changed',{detail:{origin:'test'}})));
+  check(await page.locator('[data-github-watch-dialog]').count()===0,'access withdrawal closes an open exact-source retry review');
   check(await page.locator('[data-github-retry]').count()===0,'access withdrawal removes private retry details');
+  check(await card.evaluate(el=>el.closest('[data-chat-message-id]')._vp3ChatGitHubWatches.members.every(member=>member.retries.length===0)),'access withdrawal clears retained retry receipt objects');
   check(errors.length===0,'actual Chat retry journey has no browser errors');
   console.log('GITHUB_RETRY_BROWSER_V1=PASS '+checks+' checks');
 }finally{await browser?.close();await f.close();}

@@ -514,14 +514,14 @@
   }
   function withdrawGitHubDetails(broadcast = true) {
     authorityGeneration++;runtime()?.invalidateGitHubWatchRefresh?.();
-    if (editor?.type === 'repair') closeEditor();
+    if (['repair','retry'].includes(editor?.type)) closeEditor();
     if (editor) { editor.review = null;editor.read?.abort();if (editor.group?.available) editor.group = null;
       editor.error = reasonText('access_changed');if (editorCurrent(editor)) renderEditor(editor);else closeEditor(); }
     for (const [element,entry] of mounted) {
       const members = entry.group.members.map(member => {
         const watch = member.watch ? {...member.watch,access_current:false,record:null} : null;
         if (watch) { delete watch.repository_id;delete watch.repository;delete watch.number; }
-        return {...member,key:'',snapshot:null,watch,repair:null};
+        return {...member,key:'',snapshot:null,watch,repair:null,retries:[]};
       });
       entry.group = {...entry.group,available:false,reason:'access_changed',github_revision:null,members};entry.stale = true;
       element._vp3ChatGitHubWatches = entry.group;renderCard(element,entry);
