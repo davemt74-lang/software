@@ -294,7 +294,7 @@
           section.append(node('p',repair.state === 'resolved' ? 'The exact repair merge and a later passing source commit were observed.' : repair.repair_merged ? 'Repair merge observed. A later passing source commit is required to resolve this assignment.' : 'The server is monitoring the exact published repair PR.','vp3-gh-watch-muted'));
         }
         const actions = node('div',undefined,'vp3-gh-watch-actions');
-        if (['awaiting_approval','approved'].includes(repair.state) && !repair.publication_approved)
+        if (['awaiting_approval','approved','uncertain'].includes(repair.state) && (!repair.publication_approved || repair.state === 'uncertain'))
           actions.append(button('Review candidate publication','repair-publication-review',() => { void openRepair(group,member,true); }));
         if (['publishing','uncertain'].includes(repair.state))
           actions.append(button('Check publication result','repair-recover',() => { void repairAction(group,member,'repair_recover',{assignment_id:repair.id}); }));

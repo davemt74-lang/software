@@ -45,6 +45,16 @@ try {
     await page.screenshot({path:path.join(screenshots,'github-repair-publication-'+width+'.png'),fullPage:true});
   }
   await page.keyboard.press('Escape');
+  f.run('$r=vp3_github_repair_publication_review_v1($pdo,csg_scope(),"'+job.id+'");'
+    +'vp3_github_repair_publication_approve_v1($pdo,csg_scope(),"'+job.id+'",$r["review_revision"],"gr_http");'
+    +'$p=vp3_github_repair_publication_claim_v1($pdo,"gr_http");vp3_github_repair_publication_uncertain_v1($pdo,$p["id"],$p["lease"]);');
+  await page.evaluate(()=>VP3ChatGitHubWatches.refresh());await card.getByText('Publication result needs checking',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Check publication result',exact:true}).click();
+  await page.getByRole('button',{name:'Review candidate publication',exact:true}).click();
+  await page.getByRole('button',{name:'Approve this commit for draft PR',exact:true}).waitFor();
+  same(f.scalar('SELECT status FROM agent_development_revisions_v1'),'uncertain','Checking an unconfirmed publication cannot redispatch a writer');
+  await page.getByRole('button',{name:'Approve this commit for draft PR',exact:true}).click();await card.getByText('Candidate approved',{exact:true}).waitFor();
+  same(f.scalar('SELECT status FROM agent_development_revisions_v1'),'approved','An uncertain publication requires a fresh explicit candidate approval before another lease');
   await page.getByRole('button',{name:'Cancel repair',exact:true}).click();await card.getByText('Repair canceled',{exact:true}).waitFor();
   same(f.scalar('SELECT id FROM chat_messages'),message,'Browser controls retain the original native Chat message');
   same(f.scalar('SELECT context_json FROM chat_messages'),frozen,'Repair details stay outside generic persisted model context');
