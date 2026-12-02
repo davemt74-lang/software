@@ -111,10 +111,15 @@ try{
   r=await api('POST',{...memberFields,action:'end'},member);check(r.status===200&&r.data.call.state==='canceled','member visitor can cancel only its own prepared request');
   check(r.data.conversation_id===memberPrepared.conversation_id,'cancel after a lost prepare response returns the canonical conversation for safe recovery');
 
-  const voicemailFields={...fields,client_request_id:'7'.repeat(32),action:'prepare',requested_route:'voicemail'};delete voicemailFields.call_id;
-  r=await api('POST',voicemailFields);assert.equal(r.status,200,r.raw);const voicemailPrepared=r.data;
+  const limitedVmFields={...fields,client_request_id:'7'.repeat(32),action:'prepare',requested_route:'voicemail'};delete limitedVmFields.call_id;
+  r=await api('POST',limitedVmFields);
+  check(r.status===429&&r.data.code==='PROFILE_PHONE_RATE_LIMITED','voicemail cannot bypass the same visitor call-rate limit');
+  // Direct voicemail has its own fresh visitor; retained ordinary-call cases already consumed three admissions.
+  const voicemailVisitor=actor(0,'e','voicemail'),voicemailBoot=await boot(voicemailVisitor);
+  const voicemailFields={username:'fixture-owner',profile_token:voicemailBoot.token,conversation_namespace:voicemailBoot.namespace,conversation_id:0,client_request_id:'7'.repeat(32),action:'prepare',requested_route:'voicemail'};
+  r=await api('POST',voicemailFields,voicemailVisitor);assert.equal(r.status,200,r.raw);const voicemailPrepared=r.data;
   check(r.data.call.requested_route==='voicemail'&&r.data.call.route_kind==='pending','actual HTTP prepare binds voicemail intent separately from route evidence');
-  r=await api('POST',{...voicemailFields,requested_route:'call'});check(r.status===409,'actual HTTP retry cannot turn voicemail into ringing');
+  r=await api('POST',{...voicemailFields,requested_route:'call'},voicemailVisitor);check(r.status===409,'actual HTTP retry cannot turn voicemail into ringing');
   r=await api('GET',{...fields,action:'state',requested_route:'voicemail'});check(r.status===422,'read-only state cannot rewrite the requested route');
   const voicemailClaims=JSON.parse(Buffer.from(voicemailPrepared.token.split('.')[1],'base64url'));
   const voicemailVoice={AccountSid:account,CallSid:'CA'+'7'.repeat(32),From:'client:'+voicemailClaims.grants.identity,profile_call_intent:voicemailPrepared.connect_params.profile_call_intent};
