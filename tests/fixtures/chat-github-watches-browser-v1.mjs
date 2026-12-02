@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {localPort} from './phone-site-v1.mjs';
 
 const source = path.resolve(fileURLToPath(new URL('../..',import.meta.url)));
-export async function githubWatchFixture() {
+export async function githubWatchFixture({repairs = false} = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'vp3-chat-github-http-'));
   const php = process.env.VP3_PHP_BINARY || process.env.PHP_BINARY || 'php';
   const env = {...process.env,VP3_CSG_HTTP_ROOT:root,VP3_CSG_HTTP_SOURCE:source,PHP_CLI_SERVER_WORKERS:'4'};
@@ -23,7 +23,7 @@ export async function githubWatchFixture() {
     for (const entry of await fs.readdir(path.join(source,'includes'),{withFileTypes:true})) if (entry.isFile() && entry.name !== 'bootstrap.php')
       await fs.symlink(path.join(source,'includes',entry.name),path.join(root,'includes',entry.name));
     await fs.writeFile(path.join(root,'includes/bootstrap.php'),'<?php require getenv("VP3_CSG_HTTP_SOURCE")."/tests/fixtures/chat-github-watches-http-v1.php";');
-    run('csg_http_fixture_seed();');
+    run('csg_http_fixture_seed(' + String(repairs) + ');');
     await fs.writeFile(path.join(root,'session.php'),`<?php require __DIR__.'/includes/bootstrap.php';header('Content-Type: application/json');echo json_encode(['csrf'=>csrf_token(),'binding'=>vp3_catch_up_page_binding_v1(current_user())]);`);
     const composer = (await fs.readFile(path.join(source,'chat-legacy-v108.php'),'utf8')).match(/<form class="chat-composer" id="chatForm">[\s\S]*?<\/form>/)?.[0];
     assert.ok(composer,'Use the production Chat composer markup.');

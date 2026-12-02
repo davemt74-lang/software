@@ -151,7 +151,7 @@ try {
   assert.equal(calling.status,200);
   assert.deepEqual(await calling.json(),{
     ok:true,contract:'vp3.profile-phone.v1',enabled:false,number:'',href:'',
-    browser:{contract:'vp3.profile-browser-phone.v1',enabled:false,reason:'Browser calling is unavailable. You can use your phone app.'}
+    browser:{contract:'vp3.profile-browser-phone.v1',enabled:false,reason:'Browser calling is not set up for this Profile. You can use your phone app.'}
   },'anonymous calling exposes only disabled public actions, without private line or provider configuration');
   const response = await fetch(base + imagePath);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);

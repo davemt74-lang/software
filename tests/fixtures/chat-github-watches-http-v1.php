@@ -26,6 +26,14 @@ function csg_http_fixture_state():array
 function csg_http_fixture_load_state():void
 {
     $state=csg_http_fixture_state();$GLOBALS['csgPrStates']=$state['states']??[];$GLOBALS['csgHeads']=$state['heads']??[];
+    $GLOBALS['csgRepairMode']=!empty($state['repairs']);
+    if($GLOBALS['csgRepairMode']){
+        require_once __DIR__.'/github-repair-native-v1.php';
+        putenv('VP3_AGENT_DEVELOPMENT_BASE_SHA='.str_repeat('d',40));putenv('VP3_AGENT_DEVELOPMENT_RUNNER_TOKEN='.str_repeat('t',48));
+        putenv('VP3_AGENT_DEVELOPMENT_PREVIEW_ORIGIN=https://isolated-stage.example.net');
+        putenv('VP3_AGENT_DEVELOPMENT_GITHUB_PUBLICATION=1');
+        if(isset($state['published_pr']))$GLOBALS['grPublishedPr']=$state['published_pr'];
+    }
     $GLOBALS['csgCheckOrder']=!empty($state['check_order']);$GLOBALS['csgProviderStatus']=(int)($state['provider_status']??200);
     $GLOBALS['csgDenied']=$state['denied']??[];$GLOBALS['csgHttpReads']=[];
     $GLOBALS['csgHttpHook']=static function(string $path,int $timeout):void{
@@ -42,10 +50,11 @@ function csg_http_fixture_session(?int $owner=1):void
     if(session_status()!==PHP_SESSION_ACTIVE)session_start();
     if(!isset($_SESSION['user_id'])||isset($_SERVER['HTTP_X_TEST_USER']))csg_session($owner);
 }
-function csg_http_fixture_seed():void
+function csg_http_fixture_seed(bool $repairs=false):void
 {
     csg_schema(db());csg_fixture(true);vp3_chat_github_watches_install_v1(db());
-    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json','{}');
+    if($repairs){require_once __DIR__.'/github-repair-native-v1.php';gr_fixture();}
+    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',$repairs?'{"repairs":true,"investigation":true,"states":{"17":"failure"}}':'{}');
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 }
 function csg_http_fixture_worker(string $outcome='failure'):array
@@ -55,7 +64,7 @@ function csg_http_fixture_worker(string $outcome='failure'):array
     $state=csg_http_fixture_state();foreach($rows as $row)$state['states'][(string)$row['number']]=$outcome;
     file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode($state,JSON_THROW_ON_ERROR));csg_http_fixture_load_state();
     $pdo->exec("UPDATE agent_github_watches_v1 SET next_due_epoch=0,retry_until=0 WHERE status='active'");
-    $result=vp3_github_watch_tick_v1($pdo,null,!empty($state['investigation'])?'csg_http_fixture_investigation':'csg_http',20);
+    $result=vp3_github_watch_tick_v1($pdo,null,!empty($state['repairs'])?'gr_http':(!empty($state['investigation'])?'csg_http_fixture_investigation':'csg_http'),20);
     vp3_chat_github_watch_drain_v1($pdo,null,20);
     return $result;
 }

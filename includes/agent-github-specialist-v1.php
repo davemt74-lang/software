@@ -117,5 +117,7 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
         $items['github:'.$ref]=['specialist'=>'github','ref'=>'github:'.$ref,'revision'=>hash('sha256',json_encode($material,JSON_THROW_ON_ERROR)),'title'=>vp3_dev_pr_text_v1($r['title'],160),'summary'=>$summary,
             'trigger'=>'progress','status'=>$r['state'],'priority'=>in_array($r['state'],['failure','conflict','changes_requested'],true)?'high':'normal','next_step'=>$nextStep,'question'=>'','url'=>url('/github-workspace.php'),'presentation_owner'=>'coordination'];
     }
+    require_once __DIR__.'/agent-github-repair-tracking-v1.php';
+    $items=vp3_coordination_github_repairs_v1($pdo,$scope,$refs)+$items;
     return ['items'=>array_slice($items,0,8,true),'coverage'=>$refs!==null&&count($items)===count($refs)&&count($items)<=8?'ready':'limited'];
 }
