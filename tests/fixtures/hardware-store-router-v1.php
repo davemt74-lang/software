@@ -119,6 +119,32 @@ if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')){
     fixture_owned_initialize($pdo);
     if($path==='/fixture/hardware-owned-control'){fixture_owned_control($pdo);return;}
 }
+if(defined('VP3_HARDWARE_DEVICE_BROWSER_FIXTURE')){
+    require_once $root.'/includes/hardware-device-http-v1.php';
+    vp3_device_install_v1($pdo);
+    $pdo->exec('CREATE TABLE IF NOT EXISTS chat_conversations(id INTEGER PRIMARY KEY,user_id INTEGER,user_agent_id INTEGER NULL,team_workspace_id INTEGER NULL,is_shared INTEGER DEFAULT 0)');
+    $pdo->exec('INSERT OR IGNORE INTO chat_conversations(id,user_id) VALUES(42,2),(43,3)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id INTEGER,user_id INTEGER NULL,role TEXT,message TEXT,context_json TEXT)');
+    if($path==='/fixture/device-control'){
+        header('Content-Type: application/json');$owner=(int)($_COOKIE['hardware_store_owner']??2);
+        $input=json_decode((string)file_get_contents('php://input'),true)?:[];
+        if(($input['action']??'')==='stale')$pdo->prepare('UPDATE vp3_connected_devices_v1 SET last_seen_at=?,report_at=? WHERE id=? AND owner_user_id=?')->execute([time()-100,time()-100,$input['id']??'',$owner]);
+        $q=$pdo->prepare('SELECT m.* FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.user_id=? ORDER BY m.id');$q->execute([$owner]);
+        echo json_encode(['messages'=>$q->fetchAll(PDO::FETCH_ASSOC)]);return;
+    }
+}
+if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')&&in_array($path,['/api/hardware-owned-devices-v1.php','/api/device-link-v1.php'],true)){
+    require_once $root.'/includes/hardware-device-http-v1.php';header('Content-Type: application/json');header('Cache-Control: private, no-store');
+    try{
+        $owner=(int)($_COOKIE['hardware_store_owner']??2);$actor=fixture_store_user($owner);
+        $auth=(string)($_SERVER['HTTP_AUTHORIZATION']??'');$credential=str_starts_with($auth,'Bearer ')?substr($auth,7):'';
+        $plane=$path==='/api/device-link-v1.php'?'device':'owner';
+        $bound=($_SERVER['HTTP_X_VP3_WORKING_ATTENTION']??'')==='fixture-store-binding-'.$owner;
+        $result=vp3_device_http_v1($pdo,$plane,$_SERVER['REQUEST_METHOD'],(string)file_get_contents('php://input'),$actor,'fixture-store-token-'.$owner,$bound,true,$credential,(string)($_SERVER['HTTP_X_VP3_DEVICE_SESSION']??''),'127.0.0.1');
+        echo json_encode(['ok'=>true]+$result,JSON_THROW_ON_ERROR);
+    }catch(Throwable $error){$failure=vp3_device_error_v1($error);http_response_code($failure['status']);echo json_encode($failure['body']);}
+    return;
+}
 if($path==='/api/hardware-store-v1.php'||$path==='/api/hardware-builds-v1.php'||(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')&&$path==='/api/hardware-owned-v1.php')){
     header('Content-Type: application/json');header('Cache-Control: no-store');
     try{
@@ -131,6 +157,13 @@ if($path==='/api/hardware-store-v1.php'||$path==='/api/hardware-builds-v1.php'||
     return;
 }
 if($path==='/fixture/chat-api'){
+    if(defined('VP3_HARDWARE_DEVICE_BROWSER_FIXTURE')){
+        $owner=(int)($_COOKIE['hardware_store_owner']??2);$input=json_decode((string)file_get_contents('php://input'),true)?:[];
+        $conversation=$owner===2?42:43;
+        $q=$pdo->prepare('SELECT m.* FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.user_id=? AND m.conversation_id=? AND m.id>? ORDER BY m.id');
+        $q->execute([$owner,$conversation,(int)($input['after_id']??0)]);
+        header('Content-Type: application/json');echo json_encode(['ok'=>true,'conversation_id'=>$conversation,'agent_id'=>0,'conversations'=>[],'updates'=>[],'messages'=>$q->fetchAll(PDO::FETCH_ASSOC),'settings'=>[],'answer'=>'Hardware conversation is ready.']);return;
+    }
     header('Content-Type: application/json');echo json_encode(['ok'=>true,'conversation_id'=>42,'agent_id'=>0,'conversations'=>[],'updates'=>[],'messages'=>[],'settings'=>[],'answer'=>'Hardware conversation is ready.']);return;
 }
 if($path!=='/fixture/hardware-store'&&!(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')&&$path==='/fixture/hardware-owned'))return false;
@@ -148,6 +181,6 @@ $user=fixture_store_user($owner)??['id'=>0,'role'=>'user','is_active'=>0];
 <?= vp3_hardware_chat_runtime_v1($user,0,'fixture-store-binding-'.$owner) ?>
 <?= vp3_hardware_store_chat_runtime_v1($user,0,'fixture-store-binding-'.$owner) ?>
 <?php if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE'))echo vp3_hardware_owned_chat_runtime_v1($user,0,'fixture-store-binding-'.$owner); ?>
-<script>window.VP3_ORB_CONFIG={ownerKey:'<?= $owner ?>',agentId:0,chatUrl:'/chat.php',chatEndpoint:'/fixture/chat-api',csrf:'fixture-store-token-<?= $owner ?>'};window.STONEFELLOW_NOTIFICATION_CENTER={open(){},refresh(){}};window.StonefellowPremiumVoiceV122={};</script>
+<script>window.VP3_ORB_CONFIG={ownerKey:'<?= $owner ?>',agentId:0,chatUrl:'/chat.php',chatEndpoint:'/fixture/chat-api',csrf:'fixture-store-token-<?= $owner ?>'};window.STONEFELLOW_NOTIFICATION_CENTER={open(){},refresh(){},cancelSpeech(){}};window.StonefellowPremiumVoiceV122={};</script>
 <script src="/chat.js"></script><script src="/agent-eyes-core.js"></script><script src="/agent-orb-adapter.js"></script><script src="/agent-orb.js"></script><script src="/agent-orb-particles.js"></script>
 </body></html>
