@@ -185,7 +185,8 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                     vp3_phone_sql_v1($pdo,"INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'phone_companion',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
                         [$owner,$type,$title,$mime,$relative,$size,$duration]);
                     $asset=(int)$pdo->lastInsertId();
-                    $receipt=vp3_phone_chat_store_v1($pdo,$owner,$agent,$cid,'',vp3_phone_chat_label_v1(['name'=>$device['device_name']]).' submitted a '.$type.': '.$title.'.','phone_media',null,null,(string)$asset);
+                    require_once __DIR__.'/agent-video-specialist-v1.php';
+                    $receipt=vp3_video_specialist_receive_v1($pdo,$owner,$agent,$cid,$device['device_name'],$type,$title,$asset);
                     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET asset_id=?,receipt_id=? WHERE id=?',[$asset,$receipt['assistant_message_id'],$id]);
                     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_chunks_v1 WHERE submission_id=?',[$id]);
                     if (!rename($part,$root.'/'.$filename)) throw new RuntimeException('Could not save media.',503);
@@ -243,10 +244,6 @@ function vp3_phone_media_announcements_v1(PDO $pdo,int $owner,int $agent,int $ci
     if (!vp3_phone_media_ready_v1($pdo)) return [];
     $rows=vp3_phone_sql_v1($pdo,'SELECT t.*,s.id AS submission_id FROM vp3_phone_chat_turns_v1 t JOIN vp3_phone_media_submissions_v1 s ON s.receipt_id=t.assistant_message_id WHERE s.owner_user_id=? AND s.agent_id=? AND s.conversation_id=? AND s.asset_id IS NOT NULL AND s.announced=0 ORDER BY t.assistant_message_id LIMIT 10',[$owner,$agent,$cid])->fetchAll(PDO::FETCH_ASSOC);
     if (!$claim) return $rows;
-    $updates=[];
-    foreach ($rows as $row) {
-        $updates[]=vp3_phone_chat_announcement_v1($row)+['actions'=>vp3_phone_chat_actions_v1('phone_media',$agent,$cid,$row['map_device_id'])];
-        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET announced=1 WHERE id=?',[$row['submission_id']]);
-    }
-    return $updates;
+    require_once __DIR__.'/agent-video-specialist-v1.php';
+    return vp3_top_of_mind_video_updates_v1($pdo,$owner,$agent,$cid,$rows);
 }

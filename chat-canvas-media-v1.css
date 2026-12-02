@@ -1,3 +1,4 @@
+[data-video-submission="true"] .message-role { color: #a86b12; }
 .vp3-canvas-media {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr));
