@@ -250,6 +250,7 @@ class ConnectedDeviceAcceptance(unittest.TestCase):
     def test_usb_report_policy_and_gateway_ack_never_invent_simulated_readings(self):
         client = self.physical_client()
         client.require_reporting()
+        self.assert_code("INVALID_MESSAGE", lambda: client.report_simulated("audio-starter-v1", CONTRACT))
         report = {"firmware_version": "0.1.0", "sdk_version": "vp3-homeserver-usb-diagnostics-1",
                   "source": "usb_driver", "board_link": "connected",
                   "components": {"controller": {"state": "ready"}, "microphone": {"state": "unknown"},
