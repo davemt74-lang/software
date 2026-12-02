@@ -29,6 +29,10 @@ is attached to the encrypted watch observation; only a fixed summary/action
 enters the current private coordination feed. Existing reviewed /github
 snapshots remain metadata-only. The existing phone authorization evidence
 hash is unchanged. Classification does not start a call, retry, edit or merge.
+Optional evidence-access failures retain the verified core PR observation and
+an explicit partial report. Investigation rate limits retain that observation
+and pause every watch using the same credential for GitHub's retry delay.
+A PR head/base change during collection still rejects the obsolete observation.
 
 View the report under the saved watch in GitHub Workspace and in existing
 original-conversation watch cards. Top of Mind reads the current bounded summary

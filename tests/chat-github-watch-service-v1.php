@@ -124,4 +124,33 @@ $grant=vp3_github_policy_save_v1($pdo,$f['owner'],['revision'=>$grant['revision'
 $revoked=vp3_chat_github_watch_group_v1($pdo,$f['scope'],$id,$now+961);
 csg_check(!$grant['investigation_read']&&!isset($revoked['members'][0]['watch']['record']['investigation']),'revocation withdraws saved investigation from the original private card immediately');
 
+foreach([401,429] as $optionalStatus){
+    $f=csg_fixture(true);$now=$f['now'];
+    $grant=vp3_github_policy_save_v1($pdo,$f['owner'],['revision'=>$f['github_revision'],'repositories'=>[7],'updates'=>true,'agent_read'=>true,'code_read'=>false,'investigation_read'=>true],'csg_http');
+    $f['github_revision']=$grant['revision'];$f['scope']=csg_scope();
+    $created=cgs_created($f,csg_group([17,18]));$id=$created['group']['id'];
+    $GLOBALS['csgPrStates'][17]='failure';$GLOBALS['csgPrStates'][18]='failure';$optionalReads=0;
+    $http=static function(string $path,string $token,int $timeout)use($optionalStatus,&$optionalReads):array{
+        if(str_contains($path,'/attempts/')){$optionalReads++;return ['status'=>$optionalStatus,'headers'=>$optionalStatus===429?['retry-after'=>'300']:[],'body'=>['message'=>'PRIVATE_OPTIONAL_FAILURE']];}
+        return csg_http($path,$token,$timeout);
+    };
+    $tick=vp3_github_watch_tick_v1($pdo,$now,$http,1);vp3_chat_github_watch_drain_v1($pdo,$now);
+    $group=vp3_chat_github_watch_group_v1($pdo,$f['scope'],$id,$now);
+    $observed=array_values(array_filter($group['members'],static fn($m)=>($m['watch']['last_success_epoch']??0)>0));
+    $saved=$observed[0]['watch']??[];$report=$saved['record']['investigation']??[];
+    csg_check($tick['updated']===1&&$tick['blocked']===0&&$tick['errors']===0&&count($observed)===1&&$optionalReads===1
+        &&$saved['status']==='active'&&$saved['record']['state']==='failure'&&$report['classification']==='unknown'&&$report['coverage']==='partial',
+        'optional investigation HTTP '.$optionalStatus.' retains the verified observation and active watch');
+    csg_check(!str_contains(json_encode($group),'PRIVATE_OPTIONAL_FAILURE')&&cgs_count('chat_messages')===1,
+        'optional investigation HTTP '.$optionalStatus.' retains a private bounded report without provider text or duplicate Chat');
+    if($optionalStatus===429){
+        $grantCtx=vp3_github_grant_v1($pdo,$f['owner']);
+        csg_check(vp3_github_watch_backoff_v1($pdo,1,$grantCtx['stamp'])===$now+300
+            &&cgs_count('agent_github_watches_v1','retry_until='.($now+300))===2,
+            'optional investigation rate limiting applies the provider delay to every sibling watch without deleting current evidence');
+        $reads=count($GLOBALS['csgHttpReads']);$next=vp3_github_watch_tick_v1($pdo,$now+120,$http);
+        csg_check($next['claimed']===0&&count($GLOBALS['csgHttpReads'])===$reads,'no provider request occurs during the investigation credential backoff');
+    }
+}
+
 echo 'CHAT_GITHUB_WATCH_SERVICE_V1=PASS ('.($GLOBALS['csgChecks']??0).' cases; '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).')'.PHP_EOL;

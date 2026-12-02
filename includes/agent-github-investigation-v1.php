@@ -31,6 +31,8 @@ function vp3_github_investigation_signal_v1(string $message):string
 }
 function vp3_github_investigation_summary_v1(array $report):array
 {
+    if(($report['evidence_status']??'')==='rate_limited')return ['Failure cause unverified','GitHub paused investigation reads. Monitoring retained the verified PR update and will respect the provider retry delay. Review the failed jobs for details.'];
+    if(($report['evidence_status']??'')==='unavailable')return ['Failure cause unverified','Additional investigation evidence is unavailable. Monitoring retained the verified PR update. Review the failed jobs and investigation access.'];
     return match($report['classification']??''){
         'code_hint'=>['Possible code defect','Inspect the implicated code and reproduce the failed job before proposing a repair.'],
         'infrastructure_hint'=>['Possible infrastructure failure','Check runner or service health; consider a reviewed retry.'],
@@ -38,6 +40,14 @@ function vp3_github_investigation_summary_v1(array $report):array
         'test_hint'=>['Possible test or application defect','Reproduce the failing test and compare its behavior with the prior revision.'],
         default=>['Failure cause unverified','Review the failed jobs on GitHub; more evidence is required.']
     };
+}
+/** Optional evidence must not discard the already verified core observation. */
+function vp3_github_investigation_unavailable_v1(array $record,int $now,bool $rateLimited):array
+{
+    return ['signature'=>vp3_github_investigation_signature_v1($record),'head'=>$record['head'],'epoch'=>$now,
+        'coverage'=>'partial','classification'=>'unknown','evidence_status'=>$rateLimited?'rate_limited':'unavailable',
+        'jobs'=>[],'candidate_files'=>[],'previous_successes'=>[],'commit'=>$record['head'],
+        'annotations_read'=>0,'raw_logs_read'=>false,'log_jobs_read'=>0];
 }
 function vp3_github_investigation_collect_v1(array $record,int $repoId,callable $get,int $now):?array
 {

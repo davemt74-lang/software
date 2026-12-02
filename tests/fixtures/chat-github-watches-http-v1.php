@@ -55,9 +55,25 @@ function csg_http_fixture_worker(string $outcome='failure'):array
     $state=csg_http_fixture_state();foreach($rows as $row)$state['states'][(string)$row['number']]=$outcome;
     file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode($state,JSON_THROW_ON_ERROR));csg_http_fixture_load_state();
     $pdo->exec("UPDATE agent_github_watches_v1 SET next_due_epoch=0,retry_until=0 WHERE status='active'");
-    $result=vp3_github_watch_tick_v1($pdo,null,'csg_http',20);
+    $result=vp3_github_watch_tick_v1($pdo,null,!empty($state['investigation'])?'csg_http_fixture_investigation':'csg_http',20);
     vp3_chat_github_watch_drain_v1($pdo,null,20);
     return $result;
+}
+/** Only the provider boundary is synthetic; collection and persistence are native. */
+function csg_http_fixture_investigation(string $path,string $token,int $timeout):array
+{
+    static $head='';
+    if(preg_match('~/pulls/([0-9]+)$~',$path,$match))$head=csg_pr((int)$match[1])['head']['sha'];
+    $base='/repos/fixture/private-repo';
+    $body=match($path){
+        $base.'/actions/runs/102/attempts/1'=>['id'=>102,'head_sha'=>$head,'run_attempt'=>1,'repository'=>['id'=>7],'status'=>'completed','conclusion'=>'failure'],
+        $base.'/actions/runs/102/attempts/1/jobs?per_page=100&page=1'=>['total_count'=>1,'jobs'=>[['id'=>201,'run_id'=>102,'head_sha'=>$head,'run_attempt'=>1,'status'=>'completed','conclusion'=>'failure','steps'=>[['conclusion'=>'failure']],'check_run_url'=>'https://api.github.com'.$base.'/check-runs/301']]],
+        $base.'/actions/jobs/201/logs'=>vp3_github_investigation_log_sample_v1('##[error] SyntaxError: PRIVATE_RAW_LOG_SENTINEL',false),
+        $base.'/check-runs/301'=>['id'=>301,'head_sha'=>$head,'output'=>['annotations_count'=>1]],
+        $base.'/check-runs/301/annotations?per_page=30&page=1'=>[['annotation_level'=>'failure','message'=>'Syntax error PRIVATE_RAW_ANNOTATION_SENTINEL','path'=>'src/app.php']],
+        default=>preg_match('~/pulls/[0-9]+/files\?~',$path)?[['filename'=>'src/app.php']]:null,
+    };
+    return $body===null?csg_http($path,$token,$timeout):['status'=>200,'headers'=>['x-ratelimit-remaining'=>'4990'],'body'=>$body];
 }
 
 csg_http_fixture_load_state();
