@@ -1,4 +1,19 @@
 # Living development status
+2026-12-01: David selected Audio Starter for the first physical pilot and
+authorized building/scoring the LyraT-Mini V1.2 bench package. Native work on
+`feature/audio-starter-bench-v1` starts from Otro main
+`ed3249d111f36ea1d7a7b4a4a57535930b4f0983`. The milestone is local onboard RAM
+record/play/tone firmware, explicit Windows USB controls, checked flashing and
+diagnostic reports. Its separate `vp3.audio-bench.v1` protocol does not implement
+CD1, production pairing, a HomeServer spoken-agent transport or real kit telemetry.
+[Native PR #386](https://github.com/davemt74-lang/otro/pull/386), initially
+`59881b56e81bdc65c80c0b7612150aad88608d25`, carries actual compiled ESP32 images,
+48 local host/package tests, 125 C controller/parser assertions and 41
+cross-language wire checks. Its exact-revision workflow results govern the bounded software
+score and merge state. Physical listening/installation acceptance remains
+unverified and is never inferred from software tests or successful flashing.
+See [scope, scoring, evidence gates and the next integration](AUDIO-STARTER-BENCH-V1.md).
+
 2026-12-01: My hardware and Tracky integration implemented on
 `feature/vp3-owned-hardware-tracky`, based on main
 `c0cc14896556fa341564cdc1256351ebed257431`. David requested the purchase-to-installation
