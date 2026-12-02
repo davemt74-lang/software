@@ -354,6 +354,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && music_stem_recovery_ready_v1($schemaConnection)
         && vp3_phone_sms_assignment_schema_ready_v111($schemaConnection)
         && vp3_phone_workspace_schema_ready_v1($schemaConnection)
+        && vp3_phone_browser_settings_ready_v1($schemaConnection)
         && vp3_phone_test_ready_v1($schemaConnection)
         && vp3_profile_phone_ready_v1($schemaConnection)
         && vp3_profile_responses_ready_v1($schemaConnection)

@@ -23,6 +23,20 @@
   }
   function render(){
     root.replaceChildren();const card=node('div');card.className='profile-agent-card';card.append(node('h2','Profile phone calls'),node('p','Show an assigned Twilio number in your Profile chat. Calls use that line’s existing Phone routing, voicemail and recording settings.'));
+    const setup=model?.calling_setup;
+    if(setup?.contract==='vp3.profile-phone-readiness.v1'&&Array.isArray(setup.checks)){
+      const readiness=node('section');readiness.setAttribute('aria-label','Profile phone readiness');readiness.append(node('h3','Phone readiness'));
+      readiness.append(node('p',setup.browser_ready===true?(setup.voicemail_ready===true?'Visitor browser calls and voicemail are ready.':'Visitor browser calls are ready. Voicemail still needs setup.'):'Visitor browser calls need setup. Review the items below.'));
+      for(const check of setup.checks.slice(0,5)){
+        if(typeof check?.label!=='string'||typeof check.message!=='string'||typeof check.ready!=='boolean')continue;
+        const row=node('p');row.append(node('strong',check.label+' · '+(check.ready?'Ready':'Needs setup')),node('br'),document.createTextNode(check.message));
+        if(!check.ready&&typeof check.href==='string'&&check.href&&typeof check.action==='string'){
+          try{const url=new URL(check.href,location.href);if(url.origin===location.origin&&!url.username&&!url.password){const link=node('a',check.action);link.href=url.href;row.append(document.createTextNode(' '),link);}}catch{}
+        }
+        readiness.append(row);
+      }
+      readiness.append(node('p','When testing your own public Profile, open it in a private window. Owner preview keeps visitor call controls disabled.'));card.append(readiness);
+    }
     const status=node('p',model?.reason||'');status.setAttribute('role','status');
     if(!model?.ready){card.append(status);const retry=node('button','Reload calling settings');retry.type='button';retry.addEventListener('click',()=>void load());card.append(retry);root.append(card);return;}
     const form=node('form');form.className='profile-phone-settings';
@@ -39,7 +53,7 @@
     form.addEventListener('submit',async event=>{event.preventDefault();if(save.disabled||disposed)return;
       if(enabled.checked&&!Number(select.value)){status.textContent='Choose an assigned Twilio phone line.';return;}
       const payload={enabled:enabled.checked,number_id:Number(select.value),revision:model.revision};save.disabled=true;reload.disabled=true;enabled.disabled=true;select.disabled=true;status.textContent='Saving calling settings…';
-      try{const value=await request(payload);if(value){model=value;render();root.querySelector('[role="status"]').textContent='Calling settings saved.';}}
+      try{const value=await request(payload);if(value){model=value;render();root.querySelector('[role="status"]').textContent='Calling settings saved.'+(value.calling_setup?.browser_ready===false?' Browser calls still need the setup shown above.':'');}}
       catch(error){if(!disposed){status.textContent=error.message;reload.disabled=false;}}
       // A lost save acknowledgement leaves the exact draft visible but requires
       // an explicit read of the saved revision before another mutation.

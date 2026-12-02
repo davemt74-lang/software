@@ -166,7 +166,9 @@ function vp3_github_retry_approve_v1(PDO $pdo,array $scope,string $watchId,int $
         $client=$source['client'];$prefix='/repos/'.$proof['repository'];$run=$client->get($prefix.'/actions/runs/'.$runId);$pr=$client->get($prefix.'/pulls/'.$proof['pr_number']);
         if(($run['run_attempt']??null)!==$proof['source_attempt']||($run['id']??null)!==$runId||($run['repository']['id']??null)!==$proof['repository_id']
             ||($run['head_sha']??'')!==$proof['head_sha']||($run['workflow_id']??null)!==$proof['workflow_id']||($run['status']??'')!=='completed'
-            ||($pr['head']['sha']??'')!==$proof['head_sha']||($pr['base']['sha']??'')!==$proof['base_sha']||($pr['state']??'')!=='open'||!empty($pr['merged']))throw new DomainException('The PR or run attempt changed before dispatch.',409);
+            ||($run['event']??'')!=='pull_request'||!in_array($run['conclusion']??'', ['failure','timed_out','startup_failure'],true)
+            ||($pr['number']??null)!==$proof['pr_number']||($pr['base']['repo']['id']??null)!==$proof['repository_id']
+            ||($pr['head']['sha']??'')!==$proof['head_sha']||($pr['base']['sha']??'')!==$proof['base_sha']||($pr['state']??'')!=='open'||!empty($pr['merged'])||!empty($pr['merged_at']))throw new DomainException('The PR or run attempt changed before dispatch.',409);
         vp3_chat_github_watch_browser_atomic_v1($pdo,$owner,static function()use($pdo,$scope,$watchId,$proof,$id,$epoch,$currentAuthority):void{
             vp3_chat_github_watch_current_v1($currentAuthority);$live=vp3_github_retry_authority_v1($pdo,$scope,$watchId);
             if($epoch<time()-120||$live['watch']['status']!=='active'||!hash_equals($proof['grant_stamp'],$live['grant']['stamp'])||!hash_equals($proof['watch_revision'],$live['watch']['revision'])

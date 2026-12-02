@@ -134,6 +134,13 @@ const server=http.createServer((req,res)=>{
    let result={};
    if(values.action==='state'&&stateFailure){res.statusCode=stateFailure.status;return res.end(JSON.stringify({ok:false,error:stateFailure.code,message:stateFailure.message}));}
    if(values.action==='state')result={state:structuredClone(state)};
+   if(values.action==='set_browser_calling'){
+    assert.equal(typeof values.enabled,'boolean');assert.equal(values.revision,state.browser_calling.revision);
+    state.browser_calling={...state.browser_calling,enabled:values.enabled,revision:values.revision+1};
+    for(const number of state.numbers)number.browser_enabled=values.enabled;
+    state.readiness={ready:values.enabled,reason:values.enabled?'':'Browser calling is off. Turn it on in your user menu.'};
+    result={browser_calling:structuredClone(state.browser_calling)};
+   }
    if(values.action==='managed_review'){
      assert.equal(req.method,'GET');assert.equal(values.call_id,'6'.repeat(32));
      assert.equal(Number(values.conversation_id),10);assert.equal(Number(values.agent_id),2);
@@ -260,7 +267,10 @@ const base='http://127.0.0.1:'+server.address().port,browser=await chromium.laun
 let checks=0;const errors=[];let page,succeeded=false;
 async function fresh(suffix='',options={}){
  state=fixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];contactHistory=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
- if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/'+suffix);await page.waitForFunction(()=>window.VP3PhoneWorkspaceV1);await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole(options.stateFailure?'button':'combobox',{name:options.stateFailure?'Retry':'Selected phone number',exact:true}).waitFor();if(options.stateFailure)await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Retry'&&!button.disabled&&!button.closest('[hidden]')));return page;
+ if(options.browserCalling)state.browser_calling={owner_user_id:1,available:true,enabled:true,revision:0};
+ if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.fixtureCaptureRequests=0;const capture=navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);if(capture)navigator.mediaDevices.getUserMedia=(...args)=>{window.fixtureCaptureRequests++;return capture(...args);};});
+ await page.goto(base+'/'+suffix);await page.waitForFunction(()=>window.VP3PhoneWorkspaceV1);await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole(options.stateFailure?'button':'combobox',{name:options.stateFailure?'Retry':'Selected phone number',exact:true}).waitFor();if(options.stateFailure)await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Retry'&&!button.disabled&&!button.closest('[hidden]')));return page;
 }
 async function check(name,run){
  try{await run();}catch(error){
@@ -979,6 +989,20 @@ try{
   assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.continuitySnapshot().scope.conversation_id),10,'Returning to the original Chat clears the obsolete deferred context after hangup');
   await page.evaluate(()=>{for(const track of phoneFixture.voiceFixture.remote.getTracks())track.stop();});
  });
+ await check('assigned account registers automatically, saved Off survives navigation and On follows Chat changes without capture',async()=>{
+  await fresh('',{browserCalling:true});await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
+  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
+  await page.getByRole('button',{name:'Turn off browser calls',exact:true}).click();
+  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();assert.equal(state.browser_calling.enabled,false);
+  assert.equal(await page.evaluate(()=>phoneFixture.devices[0].destroyed),true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,1);
+  await page.reload();await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.phoneFixture?.devices.length||0),0);
+  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).click();await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
+  await page.evaluate(()=>{window.currentConversation=11;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:11,agent_id:2,ready:true});});
+  await page.waitForFunction(()=>window.phoneFixture?.devices.length===2&&window.phoneFixture.devices[0].destroyed);
+  assert.equal(state.browser_calling.enabled,true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,2);
+  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
+ });
  if(actualState)await check('the unmodified PHP projection renders both voicemail namespaces and saved processing policy',async()=>{
   assert.ok(actualUi?.button&&actualUi?.config,'The actual PHP header and runtime configuration are mandatory with the real projection');
   assert.ok(actualState.numbers.length>0);assert.ok(actualState.voicemails.some(row=>/^job-/.test(row.id)));assert.ok(actualState.voicemails.some(row=>/^legacy-/.test(row.id)));
@@ -989,7 +1013,11 @@ try{
    if(url.pathname==='/phone-workspace-v1.js')return route.fulfill({contentType:'text/javascript',body:source});
    if(url.pathname==='/phone-workspace-v1.css')return route.fulfill({contentType:'text/css',body:css});
    if(shellStyles.has(url.pathname))return route.fulfill({contentType:'text/css',body:shellStyles.get(url.pathname)});
-   if(url.pathname===new URL(actualUi.config.endpoint).pathname){assert.equal(route.request().method(),'GET');return route.fulfill({json:{ok:true,state:actualState}});}
+   if(url.pathname===new URL(actualUi.config.endpoint).pathname){
+    if(route.request().method()==='POST'){assert.equal(route.request().postDataJSON().action,'token');return route.fulfill({status:503,json:{ok:false,error:'phone_browser_not_ready'}});}
+    return route.fulfill({json:{ok:true,state:actualState}});
+   }
+   if(url.pathname===new URL(actualUi.config.sdk_url).pathname)return route.fulfill({contentType:'text/javascript',body:actualSdk});
    return route.fulfill({contentType:'text/html',body:fixtureHead+headerShell(actualUi.button)+'<section id="chatThread" class="chat-thread"></section><script>window.VP3_PHONE_WORKSPACE_V1='+JSON.stringify(actualUi.config)+';</script><script src="/phone-workspace-v1.js"></script>'});
   });
   await page.goto(origin+'/phone-fixture');await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByLabel('Selected phone number',{exact:true}).waitFor();

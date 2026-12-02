@@ -17,9 +17,9 @@ Production cron and real log delivery still require deployment acceptance.
 PR: https://github.com/davemt74-lang/software/pull/1042
 Branch: `feature/github-repair-handoff-v1`.
 
-The saved `4699b359` draft has been recovered and reconciled with merged Section 4
-and current main. Final hosted acceptance is required on the published PR head
-before merge; consult GitHub for its current state.
+Merged at `e1aeb2d4f09472afcf6346e84772df1bab015ec7` after all 22 applicable
+workflows passed on the final published head. The combined Cloud package through
+PR #1042 was delivered and the owner reports initial installed testing is good.
 
 Implemented behavior:
 
@@ -67,7 +67,8 @@ live test repair has been performed during this recovery.
 ## Later sequence
 
 Section 6 reviewed workflow retries is implemented on
-`feature/github-workflow-retries-v1`. It adds separate source-pinned consent,
+`feature/github-workflow-retries-v1`, PR
+https://github.com/davemt74-lang/software/pull/1045. It adds separate source-pinned consent,
 durable single-dispatch receipts, read-only uncertain recovery, existing-worker
 follow-through and original Chat controls. SQLite/MariaDB service and concurrent
 HTTP acceptance pass locally. Browser and final current-head hosted qualification

@@ -39,7 +39,7 @@
   let context={conversation_id:principal(config.conversation_id??config.conversationId),agent_id:principal(config.global_surface?savedAgent??window.VP3_ORB_CONFIG?.agentId??config.agent_id:config.agent_id??config.agentId),ready:true},generation=0,requestSequence=0;
   let state=null,authorized=true,disposed=false,opened=false,activeTab='connections',opener=null,fetching=null,deviceSession=null,active=null,callBusy=false,sdkPromise=null;
   let callEpoch=0,dialDraft='',recordThisCall=false,preparingTicket=null,setupPending=0,connectedDraft=null,voiceArm=null;
-  let restoredGeneration=-1;
+  let restoredGeneration=-1,autoRegisterAfter=0,callingRevisionFloor=0,callingSettingBusy=false;
   let windowReview=null,deferredContext=null,callbarKeypad=false;
   let viewScopeUnavailable=false;
   let pollTimer=0,keepCallError=false,statusText='Checking phone connections…',contactQuery='',initialState=true,stateError='',autoCallDraft=null,calendarDraft=null,phoneContactDraft=null,admissionDraft=null;
@@ -77,6 +77,7 @@
   function chatEligible(){const chat=window.STONEFELLOW_CHAT_CONTINUITY;return context.ready&&(positive(context.conversation_id)||Boolean(contextEndpoint)||Boolean(chat?.ensureConversation&&chat.isReady?.()&&!chat.isRestoring?.()&&!chat.isBusy?.()));}
   function registrationPreference(numberId,save){
     if(!positive(config.owner_id)||!positive(numberId))return false;
+    if(typeof save!=='boolean'&&state?.browser_calling?.available===true)return state.browser_calling.enabled===true;
     const key=['vp3-browser-calls-v2',config.owner_id,numberId].join('.');
     const legacy=['vp3-browser-calls',config.owner_id,context.agent_id,numberId].join('.');
     try{
@@ -172,6 +173,11 @@
   }
   function cleanState(raw){
     if(!raw||!Array.isArray(raw.numbers)||!Array.isArray(raw.calls)||!Array.isArray(raw.voicemails))throw phoneError('Phone returned incomplete data. Retry to load your connections.');
+    if(raw.browser_calling!==undefined){
+      const setting=raw.browser_calling;
+      if(setting?.owner_user_id!==Number(config.owner_id)){revoke();throw phoneError('Your phone account changed. Reload VP3.',403);}
+      if(typeof setting.available!=='boolean'||typeof setting.enabled!=='boolean'||!Number.isSafeInteger(setting.revision)||setting.revision<0)throw phoneError('Browser calling could not be confirmed. Refresh Phone.');
+    }
     return {...raw,numbers:raw.numbers.filter(item=>positive(item?.id)).slice(0,30),contacts:(Array.isArray(raw.contacts)?raw.contacts:[]).filter(item=>positive(item?.id)).slice(0,250),favorites:(Array.isArray(raw.favorites)?raw.favorites:[]).filter(item=>positive(item?.id)).slice(0,100),calls:raw.calls.filter(item=>callKey(item?.public_id)||callKey(item?.call_id)).map(item=>({...item,public_id:callKey(item.public_id)||callKey(item.call_id)})).slice(0,60),voicemails:raw.voicemails.filter(item=>voicemailKey(item?.id)).map(item=>({...item,id:voicemailKey(item.id)})).slice(0,60)};
   }
   function operatorForeground(g){
@@ -234,9 +240,10 @@
       try{
         const result=await api('state',{},'GET',g);if(!current(g)||sequence!==requestSequence)return;
         const next=cleanState(result.state);
+        if(next.browser_calling?.available===true&&next.browser_calling.revision<callingRevisionFloor)return;
         const greetingNumber=greetingCapture?.number_id||greetingDraft?.number_id;
         if(greetingNumber&&(!next.numbers.some(item=>Number(item.id)===greetingNumber)||Number(next.selected_number_id)!==greetingNumber)){clearGreeting();voicemailDraft=null;}
-        if(deviceSession&&(!next.numbers.some(item=>Number(item.id)===deviceSession.numberId&&item.browser_enabled&&item.voice_enabled)||Number(next.selected_number_id)!==deviceSession.numberId))stopDevice('Phone connection changed. Enable calls again.');
+        if(deviceSession&&(!next.numbers.some(item=>Number(item.id)===deviceSession.numberId&&item.browser_enabled&&item.voice_enabled)||Number(next.selected_number_id)!==deviceSession.numberId))stopDevice(next.browser_calling?.available===true?'Phone connection changed. Checking the saved calling setting…':'Phone connection changed. Enable calls again.');
         const readinessChanged=!state||state.readiness?.ready!==next.readiness?.ready||state.readiness?.reason!==next.readiness?.reason;
         const recovered=Boolean(stateError);state=next;initialState=false;stateError='';
         if(active?.captionSession?.phase==='listening'&&(next.operator_live?.eligible!==true||next.operator_live.call_id!==active.info.public_id||active.captionSession.voiceTurn&&next.operator_live.voice_available!==true))stopRemoteCaptions(active,'Live assistance permission changed.');
@@ -250,12 +257,13 @@
             state.selected_number_id=preferred;next.selected_number_id=preferred;
           }
         }
-        if(!remoteView()&&!windowOwner&&!deviceSession&&restoredGeneration!==g&&canCall()&&registrationPreference(next.selected_number_id)){
-          restoredGeneration=g;
+        const savedCalling=next.browser_calling?.available===true;
+        if(!remoteView()&&!deviceSession&&(savedCalling?Date.now()>=autoRegisterAfter:!windowOwner&&restoredGeneration!==g)&&canCall()&&registrationPreference(next.selected_number_id)){
+          restoredGeneration=g;autoRegisterAfter=Date.now()+30000;
           void enableDevice().catch(()=>{});
         }
         if(!deviceSession&&!active){
-          if(!keepCallError||readinessChanged||recovered)say(state.readiness?.ready?'Select a number and enable calls in this browser.':state.readiness?.reason||'The phone connection is not ready.');
+          if(!keepCallError||readinessChanged||recovered)say(state.readiness?.ready?(savedCalling?'Connecting browser calls automatically…':'Select a number and enable calls in this browser.'):state.readiness?.reason||'The phone connection is not ready.');
         }else if(recovered)say(active?'Phone status refreshed.':deviceSession?.phase==='registered'?'Browser ready for incoming calls.':'Connecting browser…');
         if(opened&&activeTab==='contacts'&&phoneContactDraft)await refreshPhoneContactSchedules(phoneContactDraft);
         if(!current(g)||sequence!==requestSequence)return;
@@ -370,7 +378,9 @@
     label.append(select);host.append(label);
     const remoteRegistered=remoteView()&&remoteState().registered;
     const connection=node('div','vp3-phone-connection');connection.append(node('strong',null,remoteRegistered?(remoteState().location==='page'?'Another tab is ready for incoming calls':'Calling window ready for incoming calls'):deviceSession?.phase==='registered'?'Browser ready for incoming calls':deviceSession?'Connecting browser…':'Browser calls are off'));
-    const enable=button(remoteRegistered||deviceSession?'Turn off browser calls':remoteView()?'Show call controls':'Enable calls in this browser',async()=>{
+    const accountCalling=state.browser_calling?.available===true;
+    const enable=button(accountCalling?(state.browser_calling.enabled?'Turn off browser calls':'Turn on browser calls'):remoteRegistered||deviceSession?'Turn off browser calls':remoteView()?'Show call controls':'Enable calls in this browser',async()=>{
+      if(accountCalling){await saveBrowserCalling(!state.browser_calling.enabled);return;}
       if(remoteView()){
         if(remoteRegistered)await continuity.control('disable',remoteState().attention?.call_id||null);
         else if(remoteState().reachable)await continuity.control('show',remoteState().attention?.call_id||null);
@@ -386,7 +396,7 @@
           if(sessionCurrent(session))registrationPreference(session.numberId,true);
         }catch{}
       }
-    });enable.disabled=!remoteRegistered&&!deviceSession&&(!canCall()||Boolean(voiceArm?.pending));connection.append(enable);host.append(connection);
+    });enable.disabled=callingSettingBusy||(!accountCalling&&!remoteRegistered&&!deviceSession&&(!canCall()||Boolean(voiceArm?.pending)));connection.append(enable);host.append(connection);
     if(!windowOwner&&continuity){
       const popout=button('Open calling window',event=>{
         if(!event.isTrusted||!current(renderGeneration)||active||pending.size||callBusy||setupPending||remoteState().attention)return;
@@ -2304,16 +2314,16 @@
       session.identity=auth.identity;const device=new sdk.Device(auth.token,{logLevel:0,allowIncomingWhileBusy:false,tokenRefreshMs:30000,closeProtection:true});session.device=device;
       if(session.voiceMixer){if(typeof device.audio?.addProcessor!=='function')throw new Error('The pinned phone SDK does not support Agent voice preparation.');await device.audio.addProcessor(session.voiceMixer,false);if(!sessionCurrent(session)){session.voiceMixer.close();try{device.destroy();}catch(_){}return null;}}
       device.on('registered',()=>{if(sessionCurrent(session)){session.phase='registered';say('Ready for incoming calls.');render();}});
-      device.on('unregistered',()=>{if(sessionCurrent(session)){session.phase='unregistered';say('Browser calls are disconnected. Turn them off and enable them again.');render();}});
+      device.on('unregistered',()=>{if(sessionCurrent(session)){if(state?.browser_calling?.available===true){autoRegisterAfter=Date.now()+10000;stopDevice('Browser calls disconnected. Reconnecting automatically…');}else{session.phase='unregistered';say('Browser calls are disconnected. Turn them off and enable them again.');render();}}});
       device.on('incoming',call=>{if(sessionCurrent(session))incomingCall(session,call);else stopCall(call,true);});
       device.on('tokenWillExpire',()=>void refreshToken(session));
-      device.on('error',()=>{if(sessionCurrent(session))stopDevice('Phone connection needs attention. Enable calls to reconnect.');});
+      device.on('error',()=>{if(sessionCurrent(session))stopDevice(state?.browser_calling?.available===true?'Phone connection interrupted. Reconnecting automatically…':'Phone connection needs attention. Enable calls to reconnect.');});
       await device.register();if(!sessionCurrent(session)){try{device.destroy();}catch(_){}return null;}session.phase='registered';say('Ready for incoming calls.');render();return session;
     }catch(error){if(sessionCurrent(session)){stopDevice(error.name==='AbortError'?'Phone context changed.':error.message);throw error;}return null;}})();return session.ready;
   }
   async function refreshToken(session){
     if(!sessionCurrent(session)||session.refreshing)return;session.refreshing=true;
-    try{const auth=await credentials(session.numberId,session.generation);if(sessionCurrent(session)){if(auth.identity!==session.identity)throw new Error('Phone identity changed.');session.device.updateToken(auth.token);}}catch(error){if(sessionCurrent(session))stopDevice('Phone authorization expired. Enable calls again.');}finally{session.refreshing=false;}
+    try{const auth=await credentials(session.numberId,session.generation);if(sessionCurrent(session)){if(auth.identity!==session.identity)throw new Error('Phone identity changed.');session.device.updateToken(auth.token);}}catch(error){if(sessionCurrent(session))stopDevice(state?.browser_calling?.available===true?'Refreshing phone authorization automatically…':'Phone authorization expired. Enable calls again.');}finally{session.refreshing=false;}
   }
   function stopCall(call,reject=false){
     if(!call)return;try{const stream=call.getLocalStream?.();for(const track of stream?.getTracks?.()||[])track.stop();}catch(_){}
@@ -2441,7 +2451,7 @@
     if(windowOwner&&(active||pending.size||callBusy||setupPending)||continuity?.isOwner?.()&&(active||pending.size)){deferredContext=normalized;renderCallBar();return false;}
     deferredContext=null;
     windowReview=null;viewScopeUnavailable=false;
-    clearGreeting();voicemailDraft=null;voicemailBusy=false;voicemailActions.clear();companionDrafts.clear();clearManagedReview();connectedDraft=null;clearOwnerSetup();generation++;requestSequence++;stateError='';for(const request of requests)request.abort();requests.clear();fetching=null;clearAudio();removeAnnouncements();stopDevice('Phone context changed. Enable calls for the current conversation.');state=null;context=normalized;dialDraft='';recordThisCall=false;contactQuery='';initialState=true;localStates.clear();policyDrafts.clear();contactDrafts.clear();autoCallDraft=null;calendarDraft=null;admissionDraft=null;phoneContactDraft=null;render();void refresh();
+    clearGreeting();voicemailDraft=null;voicemailBusy=false;voicemailActions.clear();companionDrafts.clear();clearManagedReview();connectedDraft=null;clearOwnerSetup();generation++;requestSequence++;autoRegisterAfter=0;stateError='';for(const request of requests)request.abort();requests.clear();fetching=null;clearAudio();removeAnnouncements();stopDevice('Phone context changed.');state=null;context=normalized;dialDraft='';recordThisCall=false;contactQuery='';initialState=true;localStates.clear();policyDrafts.clear();contactDrafts.clear();autoCallDraft=null;calendarDraft=null;admissionDraft=null;phoneContactDraft=null;render();void refresh();
   }
   function dispose(){if(disposed)return;deferredContext=null;voicemailDraft=null;voicemailBusy=false;voicemailActions.clear();companionDrafts.clear();connectedDraft=null;clearOwnerSetup();generation++;stateError='';autoCallDraft=null;calendarDraft=null;admissionDraft=null;phoneContactDraft=null;contactDrafts.clear();for(const request of requests)request.abort();requests.clear();removeAnnouncements();stopDevice('Phone is closed.');clearAudio();disposed=true;clearInterval(pollTimer);close();state=null;for(const section of Object.values(sections))section.replaceChildren();renderCards();}
   document.addEventListener('click',event=>{const trigger=event.target.closest?.('[data-phone-workspace-toggle]');if(trigger){event.preventDefault();opened?close():open(trigger);}});
@@ -2462,7 +2472,28 @@
   window.addEventListener('pagehide',dispose,{once:true});window.addEventListener('stonefellow:session-expired',revoke);window.addEventListener('stonefellow:logout',dispose);
   window.addEventListener('beforeunload',event=>{if(!disposed&&!remoteView()&&(active||pending.size||callBusy||setupPending)){event.preventDefault();event.returnValue='';}});
   window.addEventListener('stonefellow:voice-lease-lost',()=>{if(greetingCapture){clearGreeting();say('Microphone ownership changed. Greeting recording stopped.');render();}if(active||callBusy)stopDevice('Microphone ownership changed. Phone audio has stopped.');});
-  pollTimer=setInterval(()=>{if((windowOwner||deviceSession||document.visibilityState==='visible')&&(opened||deviceSession||cards.size||config.operator_signals===true))void refresh();},10000);
+  async function saveBrowserCalling(enabled){
+    if(callingSettingBusy||state?.browser_calling?.available!==true)return;
+    callingSettingBusy=true;const g=generation;
+    try{
+      const result=await api('set_browser_calling',{enabled,revision:state.browser_calling.revision},'POST',g);if(!current(g))return;
+      const value=result.browser_calling;if(value?.owner_user_id!==Number(config.owner_id)||value.enabled!==enabled||!Number.isSafeInteger(value.revision))throw Error('Browser calling could not be confirmed. Refresh Phone.');
+      const detail={owner_id:Number(config.owner_id),enabled:value.enabled,revision:value.revision};
+      try{localStorage.setItem('vp3:browser-calling-sync:'+config.owner_id,JSON.stringify({...detail,at:Date.now()}));}catch{}
+      window.dispatchEvent(new CustomEvent('vp3:browser-calling-changed',{detail}));
+    }catch(error){if(current(g))say(error.phonePublicMessage||error.message||'Browser calling could not be saved.');}
+    finally{callingSettingBusy=false;render();}
+  }
+  function callingChanged(detail){
+    if(Number(detail?.owner_id)!==Number(config.owner_id)||typeof detail.enabled!=='boolean'||!Number.isSafeInteger(detail.revision)||detail.revision<callingRevisionFloor)return;
+    callingRevisionFloor=Math.max(callingRevisionFloor,detail.revision);autoRegisterAfter=0;
+    if(!detail.enabled)stopDevice('Browser calls are off.');
+    void refresh().then(()=>{if(!disposed)void refresh();});
+  }
+  window.addEventListener('vp3:browser-calling-changed',event=>callingChanged(event.detail));
+  window.addEventListener('storage',event=>{if(event.key==='vp3:browser-calling-sync:'+config.owner_id)try{callingChanged(JSON.parse(event.newValue));}catch{}});
+  window.addEventListener('online',()=>{autoRegisterAfter=0;if(!disposed)void refresh();});
+  pollTimer=setInterval(()=>{if((windowOwner||deviceSession||document.visibilityState==='visible')&&(opened||deviceSession||cards.size||config.operator_signals===true||state?.browser_calling?.enabled===true))void refresh();},10000);
   function operatorDiagnostics(conversation,agent){
     if(!current(generation)||stateError||!state||!context.ready||!positive(conversation)||context.conversation_id!==conversation||context.agent_id!==agent)return null;
     const routes={another_call:'Another call occupied the line',no_registered_browser:'No recent browser registration',different_agent:'Browser registered to another Agent',line_disabled:'Browser calls disabled for this line',browser_unavailable:'Browser routing unavailable'};
@@ -2508,6 +2539,7 @@
   async function continuityControl(action,id,muted,digit){
     if(!authorized||disposed||continuity&&!continuity.isOwner?.())return false;
     if(action==='disable'){
+      if(state?.browser_calling?.available===true){await saveBrowserCalling(false);return true;}
       const number=deviceSession?.numberId;if(number)registrationPreference(number,false);stopDevice('Browser calls are off.');return true;
     }
     if(!publicId(id))return false;
