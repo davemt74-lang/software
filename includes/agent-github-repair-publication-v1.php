@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-github-repairs-v1.php';
+require_once __DIR__.'/agent-github-repair-tracking-v1.php';
 
 function vp3_github_repair_publication_enabled_v1():bool
 {return vp3_dev_setting_v1('VP3_AGENT_DEVELOPMENT_GITHUB_PUBLICATION','agent_development_github_publication')==='1';}
@@ -143,6 +144,7 @@ function vp3_github_repair_publication_finish_v1(PDO $pdo,string $id,string $lea
             ||$bound['public']['head_sha']!==$receipt['head_sha']||$bound['public']['artifact_sha']!==$receipt['artifact_sha'])throw new DomainException('Publication authority changed during receipt verification.',409);
         $pdo->prepare("UPDATE agent_development_revisions_v1 SET status='published',lease_hash=NULL,lease_expires_at=0,updated_at=? WHERE owner_user_id=? AND id=?")->execute([time(),$owner,$id]);
         $pdo->prepare('UPDATE agent_github_repairs_v1 SET repair_number=?,repair_merged=? WHERE owner_user_id=? AND id=?')->execute([$receipt['pr_number'],$receipt['merged']?1:0,$owner,$id]);
+        vp3_github_repair_track_v1($pdo,$row,$receipt['pr_number'],time());
         vp3_github_repair_event_v1($pdo,$row,'published');
     });
 }
@@ -168,6 +170,7 @@ function vp3_github_repair_publication_recover_v1(PDO $pdo,array $scope,string $
         if(!$native||$native['head_sha']!==$receipt['head_sha']||$native['artifact_sha']!==$receipt['artifact_sha'])throw new DomainException('The approved candidate changed.',409);
         $pdo->prepare("UPDATE agent_development_revisions_v1 SET status='published',lease_hash=NULL,lease_expires_at=0,updated_at=? WHERE owner_user_id=? AND id=?")->execute([time(),$owner,$id]);
         $pdo->prepare('UPDATE agent_github_repairs_v1 SET repair_number=?,repair_merged=? WHERE owner_user_id=? AND id=?')->execute([$receipt['pr_number'],$receipt['merged']?1:0,$owner,$id]);
+        vp3_github_repair_track_v1($pdo,$current,$receipt['pr_number'],time());
         vp3_github_repair_event_v1($pdo,$current,'published');
     },$currentAuthority);
     return ['assignment'=>vp3_github_repair_public_v1($pdo,$scope,$id),'confirmed'=>true];

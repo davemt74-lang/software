@@ -35,13 +35,13 @@ const open=()=>page.evaluate(()=>window.dispatchEvent(new Event('vp3:profile-age
 try{
  await page.goto(origin+'/public');await open();await page.waitForResponse(r=>r.url().includes('action=public'));
  check(await page.locator('[data-profile-phone]').isHidden(),'unpublished phone number stays out of public chat');
- published=true;await open();await page.getByRole('link',{name:'Call Dave by phone'}).waitFor();
+ published=true;await open();await page.locator('[data-profile-phone-open]').click();await page.getByRole('link',{name:'Call Dave by phone'}).waitFor();
  check(await page.locator('.profile-phone-link').getAttribute('href')==='tel:+16025550101','public Call action targets the owner-approved Twilio line');
  check(await page.locator('.profile-phone').evaluate(el=>el.getBoundingClientRect().right<=innerWidth),'phone action fits a mobile chat without horizontal overflow');
  fs.mkdirSync('artifacts/profile-reliability',{recursive:true});await page.screenshot({path:'artifacts/profile-reliability/profile-phone-mobile.png'});
  published=false;await page.locator('.profile-phone-link').click();await page.waitForFunction(()=>document.querySelector('[data-profile-phone]').hidden);
  check(await page.locator('.profile-phone-link').getAttribute('href')===null,'click rechecks current approval and cannot dial a revoked number');
- published=true;await open();await page.locator('.profile-phone-link[href]').waitFor();number='+16025550202';await page.locator('.profile-phone-link').click();
+ published=true;await open();await page.locator('[data-profile-phone-open]').click();await page.locator('.profile-phone-link[href]').waitFor();number='+16025550202';await page.locator('.profile-phone-link').click();
  await page.getByText('The phone line changed. Select Call by phone again.').waitFor();
  check(new URL(page.url()).pathname==='/public','changed line requires a fresh click instead of dialing a different destination');
  hang=true;await open();await page.getByText('Calling could not be checked. Open the chat again to retry.').waitFor();

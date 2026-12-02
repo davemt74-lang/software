@@ -254,7 +254,7 @@ function vp3_phone_voicemail_text_v1(PDO $pdo,?array $job,array $call): string
 }
 function vp3_phone_voicemail_chat_ids_v1(PDO $pdo,int $owner,string $sid,string $public='',int $conversationId=0): array
 {
-    $keys=['voicemail-post:'.$sid.':%'];if($public!==''){$keys[]='phone-recording:'.$public;$keys[]='phone-recording-report:'.$public;$keys[]='phone-recording-report:'.$public.':%';}
+    $keys=['voicemail-post:'.$sid.':%','voicemail-read:'.$sid.':%'];if($public!==''){$keys[]='phone-recording:'.$public;$keys[]='phone-recording-report:'.$public;$keys[]='phone-recording-report:'.$public.':%';}
     $conditions=implode(' OR ',array_fill(0,count($keys),'d.event_key LIKE ?'));
     $args=[$owner,...$keys];$conversation='';if($conversationId>0){$conversation=' AND d.conversation_id=?';$args[]=$conversationId;}
     $q=$pdo->prepare('SELECT DISTINCT d.chat_message_id FROM phone_browser_deliveries_v1 d JOIN chat_conversations c ON c.id=d.conversation_id AND c.user_id=d.owner_user_id WHERE d.owner_user_id=? AND ('.$conditions.')'.$conversation.' ORDER BY d.chat_message_id DESC');$q->execute($args);return array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));

@@ -9,7 +9,7 @@ const root=path.resolve(new URL('..',import.meta.url).pathname),read=f=>fs.readF
 const render=(owner,role,agent,cid)=>execFileSync(process.env.PHP_BINARY||'php',['-r',`
 function db(){static $p;return $p??=new PDO('sqlite::memory:');}function vp3_phone_workspace_available_v1($p,$u){return true;}
 function url($p){return $p;}function e($v){return htmlspecialchars((string)$v,ENT_QUOTES);}function csrf_token(){return 'continuity-fixture-csrf';}
-require ${JSON.stringify(root+'/includes/agent-catch-up-v1.php')};require ${JSON.stringify(root+'/includes/phone-workspace-ui-v1.php')};
+require ${JSON.stringify(root+'/includes/agent-catch-up-v1.php')};require ${JSON.stringify(root+'/includes/member-navigation.php')};require ${JSON.stringify(root+'/includes/phone-workspace-ui-v1.php')};
 $GLOBALS['VP3_PHONE_CONTINUITY_OWNER_V1']=${role==='owner'?'true':'false'};
 echo vp3_phone_workspace_runtime_v1(['id'=>${owner}],${agent},${cid});`],{encoding:'utf8'});
 const markups=new Map(),bindings=new Map();

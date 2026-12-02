@@ -4,6 +4,7 @@ import copy
 import importlib.util
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 
 spec = importlib.util.spec_from_file_location("vp3_publisher", Path(__file__).resolve().parents[1] / "workers/agent-development-github-publisher-v1.py")
@@ -119,6 +120,50 @@ class PublisherTest(unittest.TestCase):
                     self.run_publish(job)
         self.assertFalse(self.calls)
         self.assertFalse(self.commands)
+
+    def test_actual_git_bundle_push_and_concurrent_branch_creation(self):
+        for concurrent in (False, True):
+            with self.subTest(concurrent=concurrent), tempfile.TemporaryDirectory() as folder:
+                self.setUp()
+                root=Path(folder);source=root/'source';remote=root/'remote.git';bundle=root/'candidate.bundle'
+                def run(*args):
+                    return subprocess.run(['git',*map(str,args)],check=True,capture_output=True,text=True).stdout.strip()
+                run('init','--quiet',source);run('-C',source,'config','user.name','Fixture');run('-C',source,'config','user.email','fixture@example.test')
+                (source/'app.php').write_text('base\n');run('-C',source,'add','.');run('-C',source,'commit','--quiet','-m','Base')
+                base=run('-C',source,'rev-parse','HEAD')
+                (source/'app.php').write_text('tested repair\n');run('-C',source,'commit','--quiet','-am','Repair');head=run('-C',source,'rev-parse','HEAD')
+                run('-C',source,'bundle','create',bundle,'HEAD','^'+base);run('init','--quiet','--bare',remote)
+                run('-C',source,'push','--quiet',remote,base+':refs/heads/feature/example')
+                self.job.update(base_sha=base,head_sha=head,bundle_path=str(bundle))
+                self.source['head']['sha']=base;self.pr['head']['sha']=head
+                branch='refs/heads/vp3-repair/'+self.job['id'];gates=[]
+                def git(args):
+                    args=list(args)
+                    if 'remote' in args and 'add' in args:
+                        args[-1]=str(remote)
+                    if 'push' in args and concurrent:
+                        run('--git-dir',remote,'update-ref',branch,base)
+                    publisher.git_command(args,'fixture-write-token-'+'x'*24)
+                if concurrent:
+                    with self.assertRaises(publisher.PublicationError):
+                        publisher.publish(self.job,'fixture-write-token-'+'x'*24,self.api,git,lambda:gates.append('current'))
+                    self.assertEqual(run('--git-dir',remote,'rev-parse',branch),base)
+                    self.assertFalse([call for call in self.calls if call[0]=='POST'])
+                else:
+                    self.assertEqual(publisher.publish(self.job,'fixture-write-token-'+'x'*24,self.api,git,lambda:gates.append('current')),dict(pr_number=99))
+                    self.assertEqual(run('--git-dir',remote,'rev-parse',branch),head)
+                    self.assertEqual(gates,['current','current'])
+
+    def test_permission_change_after_branch_push_prevents_pr_creation(self):
+        gates=[]
+        def authorize():
+            gates.append('current')
+            if len(gates)==2:
+                raise publisher.PublicationError('Revoked fixture permission')
+        with self.assertRaises(publisher.PublicationError):
+            publisher.publish(self.job,'fixture-write-token-'+'x'*24,self.api,self.commands.append,authorize)
+        self.assertEqual(len([args for args in self.commands if 'push' in args]),1)
+        self.assertFalse([call for call in self.calls if call[0]=='POST'])
 
 
 if __name__ == "__main__":

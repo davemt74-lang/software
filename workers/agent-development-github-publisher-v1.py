@@ -67,7 +67,7 @@ def git_command(arguments, token):
         raise PublicationError("The exact candidate branch could not be confirmed.") from exc
 
 
-def publish(job, token, api=None, git=None):
+def publish(job, token, api=None, git=None, authorize=None):
     positive = lambda value: isinstance(value, int) and not isinstance(value, bool) and 0 < value <= 9007199254740991
     if (not isinstance(job, dict) or job.get("repository") != REPOSITORY
             or not isinstance(job.get("id"), str) or not REVISION.fullmatch(job["id"])
@@ -81,6 +81,7 @@ def publish(job, token, api=None, git=None):
         raise PublicationError("The publication assignment is invalid.")
     api = api or (lambda method, path, body=None, missing=False: github_request(method, path, token, body, missing))
     git = git or (lambda args: git_command(args, token))
+    authorize = authorize or (lambda: None)
     prefix, branch = "/repos/" + REPOSITORY, "vp3-repair/" + job["id"]
     actor, repository = api("GET", "/user"), api("GET", prefix)
     if (actor.get("id") != job["github_account_id"] or repository.get("id") != job["repository_id"]
@@ -128,9 +129,12 @@ def publish(job, token, api=None, git=None):
             git(["--git-dir", repo, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", job["base_sha"]])
             git(["--git-dir", repo, "fetch", "--quiet", job["bundle_path"], "HEAD"])
             git(["--git-dir", repo, "merge-base", "--is-ancestor", job["base_sha"], job["head_sha"]])
+            current_source()
+            authorize()
             # A fixed new branch is the only ref this publisher can write.
-            git(["--git-dir", repo, "push", "--quiet", "origin", job["head_sha"] + ":refs/heads/" + branch])
+            git(["--git-dir", repo, "push", "--quiet", "--force-with-lease=refs/heads/" + branch + ":", "origin", job["head_sha"] + ":refs/heads/" + branch])
     current_source()
+    authorize()
     pr = api("POST", prefix + "/pulls", dict(title="Reviewed repair for PR #" + str(job["pr_number"]), head=branch,
              base=job["source_branch"], draft=True,
              body="Prepared and privately staged repair for PR #" + str(job["pr_number"]) + ". Exact candidate: " + job["head_sha"]
@@ -142,10 +146,16 @@ def publish(job, token, api=None, git=None):
 
 if __name__ == "__main__":
     try:
-        raw = sys.stdin.buffer.read(16001)
+        raw = sys.stdin.buffer.readline(16001)
         if len(raw) > 16000:
             raise PublicationError("The publication assignment is too large.")
-        result = publish(json.loads(raw.decode("utf-8")), os.environ.get("VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN", ""))
+        def authorize_write():
+            # Parent retains the Cloud lease token. The writer receives only a
+            # fresh yes/no gate, immediately before each external write.
+            print(json.dumps({"gate": "write"}), flush=True)
+            if json.loads(sys.stdin.buffer.readline(201)) != {"authorized": True}:
+                raise PublicationError("Publication authority changed.")
+        result = publish(json.loads(raw.decode("utf-8")), os.environ.get("VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN", ""), authorize=authorize_write)
         print(json.dumps(result))
     except (PublicationError, OSError, ValueError, TypeError, AttributeError):
         print("GitHub publication could not be confirmed. Review the saved assignment.", file=sys.stderr)

@@ -339,7 +339,7 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
         $q=$pdo->prepare('SELECT * FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND event_key=?');
         $q->execute([$owner,$eventKey]);
         $old=$q->fetch(PDO::FETCH_ASSOC);
-        $strictChat=$kind==='scheduled_outcome'||$githubCall||($call['transport_kind']??'')==='managed_callback';
+        $strictChat=$kind==='scheduled_outcome'||$githubCall||($call['transport_kind']??'')==='managed_callback'||($call['delivery_scope_required']??false)===true;
         $scopeError=$kind==='scheduled_outcome'||$githubCall?'phone_conversation_changed':'managed_report_scope_changed';
         if($old){
             if($strictChat&&((int)$old['conversation_id']!==(int)($call['conversation_id']??0)
@@ -352,6 +352,13 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
         if(!$q->fetchColumn()){if($strictChat)vp3_phone_workspace_error_v1($scopeError,409,'The original call conversation is unavailable.');$aid=0;$q=$pdo->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id IS NULL ORDER BY updated_at DESC,id DESC LIMIT 1');$q->execute([$owner]);$cid=(int)$q->fetchColumn();
             if(!$cid){$pdo->prepare("INSERT INTO chat_conversations(user_id,user_agent_id,title,created_at,updated_at) VALUES (?,NULL,'Phone',?,?)")->execute([$owner,gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s')]);$cid=(int)$pdo->lastInsertId();}}
         $context=['phone_v1'=>['kind'=>$kind,'call_id'=>(string)$call['public_id']]];
+        $incoming=$kind==='call'&&(($call['direction']??'')==='inbound'||(str_starts_with((string)$call['public_id'],'legacy-')&&array_key_exists('caller_e164',$call)));
+        $newVoicemail=$kind==='voicemail'&&str_starts_with($eventKey,'phone-recording:')&&($extra['voicemail_offer']??false)===true&&!in_array($extra['status']??'',['failed','deleted'],true);
+        if($incoming||$newVoicemail)$context['phone_v1']['operator_signal']=['version'=>1,'specialist'=>'operator','priority'=>'high','kind'=>$incoming?'incoming':'voicemail','announced_epoch'=>0];
+        if(($extra['voicemail_offer']??false)===true){
+            $context['phone_v1']['voicemail_offer']=true;
+            $text.="\n\nOperator: A new voicemail is available. Reply YES to read its saved transcript or hear the original recording.";
+        }
         foreach(['voicemail_id','transcript_session_id','recording_refs','report','status','browser_route','question_preparation'] as $key)if(array_key_exists($key,$extra))$context['phone_v1'][$key]=$extra[$key];
         $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES (?,NULL,'assistant',?,?,?)")->execute([$cid,$text,json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),gmdate('Y-m-d H:i:s')]);$mid=(int)$pdo->lastInsertId();
         $pdo->prepare('INSERT INTO phone_browser_deliveries_v1(owner_user_id,event_key,chat_message_id,conversation_id,chat_agent_id) VALUES (?,?,?,?,?)')->execute([$owner,$eventKey,$mid,$cid,$aid]);
@@ -380,6 +387,9 @@ function vp3_phone_workspace_legacy_incoming_v1(PDO $pdo,array $route,string $si
 function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
 {
     $scope=vp3_phone_workspace_scope_v1($pdo,$user,$input);$action=(string)($input['action']??'');
+    if(in_array($action,['operator_signal_claim','operator_signal_ack'],true)){
+        require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_signal_action_v1($pdo,$scope,$input);
+    }
     if(in_array($action,['owner_phone_settings','save_owner_phone','save_owner_call_preferences','confirm_owner_test'],true))return vp3_owner_phone_chat_action_v1($pdo,$scope,$input);
     if($action==='managed_review'){
         require_once __DIR__.'/agent-operator-managed-intelligence-v1.php';

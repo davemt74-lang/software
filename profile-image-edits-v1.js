@@ -83,7 +83,7 @@
       if(collectionOpen&&!shown){collectionSequence++;collectionLoading=false;}
       collectionOpen=shown;
       collectionButton?.setAttribute('aria-pressed',String(shown));
-      conversationButton?.setAttribute('aria-pressed',String(!shown));
+      conversationButton?.setAttribute('aria-pressed',String(!shown&&!next?.panel?.hasAttribute('data-profile-phone-panel')));
     }
     function displayPanel(next,focus=true){showPanel(next,focus);onPanelChange(next);}
 

@@ -203,7 +203,7 @@ function vp3_phone_chat_authorize_v1(PDO $pdo,array $user,array $principal,array
 
 function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null): array
 {
-    if ($mapLink==='' || $mapLink==='localresult') return [];
+    if ($mapLink==='' || $mapLink==='localresult' || $mapLink==='voicemail') return [];
     if ($mapLink==='camera_clip') {
         $asset=filter_var($deviceId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         return $asset===false?[]:[['type'=>'open_url','label'=>'Open submitted recording','url'=>media_studio_asset_url($asset)]];
@@ -227,6 +227,9 @@ function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $de
 
 function vp3_phone_chat_result_v1(array $row,string $mode): array
 {
+    if($row['map_link']==='voicemail'){
+        require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_read_result_v1(db(),$row,$mode);
+    }
     $aid=(int)$row['agent_id']; $cid=(int)$row['conversation_id'];
     return ['ok'=>true,'conversation_id'=>$cid,'agent_id'=>$aid,'user_message_id'=>(int)$row['user_message_id'],
         'assistant_message_id'=>(int)$row['assistant_message_id'],'answer'=>$row['answer'],
@@ -484,6 +487,13 @@ function vp3_phone_chat_route_v1(PDO $pdo,array $user,array $principal,array $in
     $requestHash=is_string($key)?hash('sha256',json_encode([$uid,$aid,$key],JSON_THROW_ON_ERROR)):null;
     $ownerPage=empty($input['initiative_reply']) && vp3_phone_chat_page_v1($user);
     try {
+        if($ownerPage&&$cid>0&&vp3_phone_chat_schema_ready_v1($pdo)&&table_exists('phone_browser_deliveries_v1')){
+            require_once __DIR__.'/agent-operator-phone-signals-v1.php';
+            if($requestHash){$replay=vp3_phone_sql_v1($pdo,"SELECT 1 FROM vp3_phone_chat_turns_v1 WHERE request_hash=? AND query_hash=? AND owner_user_id=? AND agent_id=? AND conversation_id=? AND map_link='voicemail'",[$requestHash,hash('sha256',trim((string)$text)),$uid,$aid,$cid])->fetchColumn();
+                if($replay){vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);return ['action'=>'operator_read_voicemail'];}}
+            $read=vp3_operator_phone_reply_plan_v1($pdo,$user,$principal,$input);
+            if($read!==null){vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);return $read;}
+        }
         if (!empty($plan['implicit_local'])) {
             if (!$ownerPage || $cid<1 || !vp3_phone_chat_schema_ready_v1($pdo) || !vp3_phone_local_has_offer_v1($pdo,$uid,$aid,$cid)) {
                 // Preserve an exact private replay after its offer has been consumed.
@@ -575,13 +585,14 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
             $cid=(int)$conversation['id'];
         }
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid,$authority);
-        $turn=str_starts_with($plan['action'],'local_')
+        $turn=$plan['action']==='operator_read_voicemail'?vp3_operator_phone_read_turn_v1($pdo,$user,$aid,$cid,$plan):(str_starts_with($plan['action'],'local_')
             ? vp3_phone_local_approval_turn_v1($pdo,$user,$principal,$cid,$plan,$input)
-            : vp3_phone_chat_execute_v1($pdo,$uid,$aid,$cid,$plan,$requestHash);
+            : vp3_phone_chat_execute_v1($pdo,$uid,$aid,$cid,$plan,$requestHash));
         [$answer,$mapLink]=$turn;
         // A private phone label or a quoted coordinate must never become shared Chat history.
         $prompt=preg_match('/[-+]?\d{1,3}\.\d+\s*[,; ]\s*[-+]?\d{1,3}\.\d+/u',$query)?'Phone tracking request.':$query;
         $saved=vp3_phone_chat_store_v1($pdo,$uid,$aid,$cid,$prompt,$answer,$mapLink,$requestHash,$queryHash,$turn['device_id']??null);
+        if(isset($turn['operator_voicemail']))vp3_operator_phone_read_bind_v1($pdo,$saved,$turn['operator_voicemail'],$requestHash);
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_chat_place_choices_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=?',[$uid,$aid,$cid]);
         if (isset($turn['choose_place']) || isset($turn['arrival_draft']) || isset($turn['camera_draft'])) {
             $choice=$turn['choose_place']??null;
@@ -674,7 +685,8 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
     $paired=[];
     foreach ($rows as $i=>$row) {
         if (($row['context_json']??null)==='{"source":"paired_phone_agent"}') $paired[(int)$row['id']]=$i;
-        if (($row['context_json']??null)==='{"source":"private_phone_tracking"}') $markers[(int)$row['id']]=$i;
+        $operatorMarker=json_decode((string)($row['context_json']??''),true);
+        if (($row['context_json']??null)==='{"source":"private_phone_tracking"}'||(($operatorMarker['source']??null)==='private_phone_tracking'&&($operatorMarker['phone_v1']['operator_readout']['version']??null)===1)) $markers[(int)$row['id']]=$i;
     }
     if ((!$markers && !$paired) || !$cid || !vp3_phone_chat_page_v1($user)) return $rows;
     try {
@@ -713,6 +725,10 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 $reply=vp3_phone_information_chat_reply_v1($pdo,(int)$user['id'],$aid,$cid,(string)$record['map_device_id'],$record['query_hash']);
                 $rows[$i]['message']=$reply?$reply['speech']:'This connected-phone reply is unavailable.';
                 if(!$reply)$context['actions']=[];
+            } elseif ($record['map_link']==='voicemail') {
+                require_once __DIR__.'/agent-operator-phone-signals-v1.php';
+                try{$view=vp3_operator_phone_read_result_v1($pdo,$record,'text');$rows[$i]['message']=$view['answer'];$context['phone_v1']=json_decode((string)$rows[$i]['context_json'],true)['phone_v1']??[];}
+                catch(RuntimeException){$rows[$i]['message']='This voicemail is no longer available.';}
             } elseif ($record['map_link']==='localresult') {
                 [$rows[$i]['message'],$context['sources']]=vp3_phone_local_history_v1($pdo,$record);
             } else {

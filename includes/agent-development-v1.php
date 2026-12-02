@@ -37,6 +37,12 @@ function vp3_dev_repair_proof_v1(PDO $pdo,int $owner,string $id,?callable $http=
         if(in_array((int)$error->getCode(),[401,403,404,409],true)){
             section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$id,$error):void{
                 $row=vp3_dev_repair_row_v1($pdo,$owner,$id);if(!$row)return;
+                $native=vp3_dev_row_v1($pdo,$owner,$id);
+                if($native&&in_array($native['status'],['publishing','uncertain'],true)){
+                    $pdo->prepare("UPDATE agent_development_revisions_v1 SET status='uncertain',lease_hash=NULL,lease_expires_at=0,updated_at=? WHERE owner_user_id=? AND id=?")
+                        ->execute([time(),$owner,$id]);
+                    vp3_github_repair_event_v1($pdo,$row,'uncertain',null,(int)$error->getCode()===409?'source_changed':'access_changed');return;
+                }
                 $pdo->prepare("UPDATE agent_development_revisions_v1 SET status='cancelled',lease_hash=NULL,lease_expires_at=0,stage_expires_at=0,updated_at=? WHERE owner_user_id=? AND id=? AND status IN ('queued','building','staged','approved')")->execute([time(),$owner,$id]);
                 vp3_github_repair_event_v1($pdo,$row,(int)$error->getCode()===409?'superseded':'blocked',null,(int)$error->getCode()===409?'source_changed':'access_changed');
             });

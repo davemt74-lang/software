@@ -114,9 +114,11 @@ function music_discovery_research_fixture_v1(PDO $pdo,array $seed): array
     if($q->fetchColumn()===false)$pdo->exec("INSERT INTO user_agent_data_rules VALUES(7,'knowledge','playback-history','allow')");
     vp3_media_research_schema_v1($pdo);vp3_native_music_research_save_v1($pdo,11,true);
     $scope=vp3_media_research_scope_v1($pdo,current_user(),7,42);$out=['matching'=>[],'other'=>[]];
+    // One fixture clock keeps the asserted historical order across a wall-clock second boundary.
+    $fixtureNow=time();
     foreach(range(1,24) as $i){
         $own=$i<=2;$wid=$own?14:15;$artist=$own?11:22;$username=$own?'dawn-ensemble':'other-dawn';$id=10000+$i;
-        $at=time()-($own?31*86400+$i:1800+$i);$checked=gmdate('Y-m-d\TH:i:s\Z',$at);$ref='native-artist-interest:'.hash('sha256','dawn ensemble');
+        $at=$fixtureNow-($own?31*86400+$i:1800+$i);$checked=gmdate('Y-m-d\TH:i:s\Z',$at);$ref='native-artist-interest:'.hash('sha256','dawn ensemble');
         $revision=hash('sha256','historical-native-discovery-'.$id);$url='https://research.example/native-'.$wid.'/result-'.$id;
         $draft='A public performance listing was checked. Confirm its current availability before making plans.';
         $source=['source'=>'artist-web:'.hash('sha256',$url),'url'=>$url,'title'=>'Public performance listing '.$id,

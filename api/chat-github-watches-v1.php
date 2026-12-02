@@ -6,6 +6,7 @@ define('VP3_SPECIALIST_USAGE_READ_ONLY',true);
 require_once dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/chat-sources-v1.php';
 require_once dirname(__DIR__).'/includes/chat-github-watches-v1.php';
+require_once dirname(__DIR__).'/includes/agent-github-repair-publication-v1.php';
 require_once dirname(__DIR__).'/includes/agent-email-preferences-http-v1.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: private, no-store');
@@ -25,6 +26,11 @@ try{
         'request','cancel'=>['request_id'],
         'get'=>['group_id'],
         'control'=>['group_id','watch_id','watch_revision','operation','github_revision'],
+        'repair_review'=>['watch_id'],
+        'repair_assign'=>['watch_id','review_revision'],
+        'repair_cancel'=>['assignment_id','revision'],
+        'repair_publication_review','repair_recover'=>['assignment_id'],
+        'repair_publish'=>['assignment_id','review_revision'],
         default=>throw new DomainException('Choose a watch action.',422),
     };
     if(array_diff(array_keys($input),['action','owner_key','agent_id','conversation_id','csrf_token',...$fields]))
@@ -60,6 +66,12 @@ try{
         'cancel'=>vp3_chat_github_watch_cancel_v1($pdo,$scope,$input['request_id'],null,$current),
         'get'=>['group'=>vp3_chat_github_watch_group_v1($pdo,$scope,$input['group_id'])],
         'control'=>['group'=>vp3_chat_github_watch_control_v1($pdo,$scope,$input['group_id'],$input['watch_id'],$input['watch_revision'],$input['operation'],$input['github_revision']??null,null,$current)],
+        'repair_review'=>['review'=>vp3_github_repair_review_v1($pdo,$scope,$input['watch_id'])],
+        'repair_assign'=>['assignment'=>vp3_github_repair_assign_v1($pdo,$scope,$input['watch_id'],$input['review_revision'],null,$current)],
+        'repair_cancel'=>['assignment'=>vp3_github_repair_cancel_v1($pdo,$scope,$input['assignment_id'],$input['revision'],$current)],
+        'repair_publication_review'=>['review'=>vp3_github_repair_publication_review_v1($pdo,$scope,$input['assignment_id'])],
+        'repair_publish'=>['assignment'=>vp3_github_repair_publication_approve_v1($pdo,$scope,$input['assignment_id'],$input['review_revision'],null,$current)],
+        'repair_recover'=>vp3_github_repair_publication_recover_v1($pdo,$scope,$input['assignment_id'],null,$current),
     };
     $current();
     echo json_encode(['ok'=>true,'owner_key'=>(string)$user['id'],'agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id']]+$result,

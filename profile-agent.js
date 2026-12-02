@@ -27,6 +27,7 @@
   const attachmentHelpOptions=shell.querySelector('[data-profile-attachment-help-options]');
   const ownerPreview=Boolean(shell.querySelector('[data-profile-chat-preview]'));
   const extraPanels=[];
+  const phonePanel=window.VP3ProfilePhoneV1?.bindPanel?.({registerPanel:entry=>extraPanels.push(entry),showPanel});
   let imageSurface=null,replySurface=null;
   let openPanel=null,attachmentHelpKind='image',attachmentHelpDestination='';
   function showPanel(next,focus=true){
@@ -40,9 +41,11 @@
     for(const button of [addImage,addFile])button?.setAttribute('aria-expanded',String(next===attachmentHelp&&button===attachmentHelp.button));
     if(thread){thread.hidden=Boolean(next);if(!next)thread.scrollTop=thread.scrollHeight;}
     imageSurface?.onPanelChange?.(next);
+    phonePanel?.onPanelChange?.(next);
     replySurface?.refresh();
     if(focus){if(next)next.panel.querySelector('h2')?.focus();else previous?.button?.focus();}
   }
+  shell.querySelector('[data-profile-conversation-open]')?.addEventListener('click',()=>showPanel(null));
   async function loadImageCollection(){
     const endpoint=new URL(cfg.endpoint,window.location.href);
     if(endpoint.origin!==window.location.origin)throw new Error('The image collection is unavailable. Reload this profile and try again.');

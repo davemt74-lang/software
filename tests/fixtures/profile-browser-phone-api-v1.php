@@ -6,7 +6,7 @@ putenv('VP3_PA3_CONFIG='.$config);
 require __DIR__.'/profile-browser-phone-v1.php';
 profile_phone_fixture_settings_v1();
 switch($argv[1]??''){
-    case 'init': profile_phone_fixture_reset_v1();echo $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);break;
+    case 'init': profile_phone_fixture_reset_v1();vp3_phone_voicemail_install_v1($pdo);echo $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);break;
     case 'owner_online':
         $pdo->exec('DELETE FROM phone_browser_presence_v1');
         $pdo->prepare('INSERT INTO phone_browser_presence_v1(owner_user_id,last_epoch,conversation_id,chat_agent_id) VALUES(1,?,14,0)')->execute([time()]);break;

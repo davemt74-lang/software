@@ -111,15 +111,24 @@ try{
     check(requests.filter(row=>row.body.action==='message').length===1&&requests.some(row=>row.body.action==='state'&&Number(row.body.conversation_id)===31),'moving between canvases restores the same visitor conversation on '+viewport.width+'px');
     check(requests.filter(row=>row.path==='/api/profile-agent.php'&&row.body.action!=='image_collection').every(row=>row.body.conversation_namespace==='a'.repeat(64)),'all chat requests retain the same owner namespace on '+viewport.width+'px');
     await page.close();
-    const ownerPage=await context.newPage(),ownerRequests=[];
+    const ownerPage=await context.newPage(),ownerRequests=[],ownerPhoneReads=[];
     ownerPage.on('pageerror',error=>errors.push(error.message));
-    await ownerPage.route('**/api/**',route=>{ownerRequests.push(route.request().url());return route.fulfill({json:{ok:false,error:'Owner preview must not start visitor requests.'}});});
+    await ownerPage.route('**/api/**',route=>{
+      const request=route.request(),endpoint=new URL(request.url());
+      if(endpoint.pathname==='/api/profile-phone-v1.php'&&request.method()==='GET'&&endpoint.searchParams.get('action')==='public'&&endpoint.searchParams.get('username')==='fixture-owner'&&[...endpoint.searchParams.keys()].sort().join(',')==='action,username'){
+        ownerPhoneReads.push(request.url());return route.fulfill({json:{ok:true,contract:'vp3.profile-phone.v1',enabled:true,number:'+16025550101',href:'tel:+16025550101',browser:{contract:'vp3.profile-browser-phone.v1',enabled:false}}});
+      }
+      ownerRequests.push(request.url());return route.fulfill({json:{ok:false,error:'Owner preview must not start visitor requests.'}});
+    });
     await ownerPage.goto(origin+'/fixture-owner/canvas/creative-studio?owner=1');
     await ownerPage.frameLocator('.public-canvas-frame').getByText('Isolated Canvas',{exact:true}).waitFor();
     await ownerPage.getByRole('button',{name:'Ask Taylor’s Guide',exact:true}).click();
     const ownerComposer=ownerPage.getByRole('textbox',{name:'Describe an image to generate privately'});
     check(await ownerComposer.isEnabled()&&await ownerPage.locator('form[data-profile-chat-preview] button[type="submit"]').isDisabled()&&ownerRequests.length===0,
       'owner Canvas preview accepts a private image prompt but cannot send visitor messages without a selected reference on '+viewport.width+'px');
+    await ownerPage.locator('[data-profile-phone-open]').waitFor();
+    check(ownerPhoneReads.length>0&&await ownerPage.locator('.profile-phone-link').getAttribute('href')===null,
+      'owner Canvas preview reads only the public phone projection and cannot dial itself on '+viewport.width+'px');
     await ownerComposer.fill('A private image request draft');
     check(await ownerComposer.inputValue()==='A private image request draft'&&ownerRequests.length===0,
       'owner preview image draft remains editable without creating a visitor turn on '+viewport.width+'px');

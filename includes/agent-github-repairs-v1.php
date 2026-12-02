@@ -86,6 +86,8 @@ function vp3_github_repair_verify_source_v1(PDO $pdo,array $row,?callable $http=
 {
     if($pdo->inTransaction())throw new LogicException('Verify GitHub repair source outside a transaction.');
     $authority=vp3_github_repair_authority_v1($pdo,$row);$evidence=vp3_github_repair_decode_v1($row);
+    if($authority['watch']['status']!=='active'||!hash_equals($row['watch_revision'],$authority['watch']['revision']))
+        throw new DomainException('The originating watch changed. Review its current investigation before continuing.',409);
     $ctx=vp3_github_repo_access_v1($pdo,$authority['scope']['user'],$evidence['repository_id'],true,$http);
     $current=vp3_github_fetch_pr_v1($ctx,$evidence['pr_number']);
     if($current['head']!==$row['head_sha']||$current['base_sha']!==$row['base_sha']||$current['state']!=='failure'
@@ -116,13 +118,30 @@ function vp3_github_repair_public_v1(PDO $pdo,array $scope,string $id):array
     try{vp3_github_repair_authority_v1($pdo,$row);}catch(DomainException){return $base;}
     $native=vp3_dev_revision_v1($pdo,(int)$row['owner_user_id'],$id);
     $state=$row['state'];$reason=$row['reason'];
+    if($native&&$native['status']==='failed'&&in_array($state,['queued','investigating','working','testing'],true)){$state='failed';$reason='runner_expired';}
+    if($native&&$native['status']==='cancelled'&&in_array($state,['queued','investigating','working','testing','awaiting_approval','approved'],true)){$state='cancelled';$reason='canceled_by_owner';}
+    if($native&&in_array($state,['queued','investigating','working','testing','awaiting_approval','approved','publishing'],true)
+        &&vp3_dev_control_v1($pdo,(int)$row['owner_user_id'])!==['mode'=>'code_stage','epoch'=>$native['epoch']]){
+        $state=$state==='publishing'?'uncertain':'blocked';$reason='access_changed';
+    }
     if($state==='publishing'&&$native&&$native['status']==='uncertain'){$state='uncertain';$reason='runner_expired';}
     if($native){$mapped=['queued'=>'queued','building'=>'working','staged'=>'awaiting_approval','approved'=>'approved','cancelled'=>'cancelled','failed'=>'failed'];
         if(isset($mapped[$native['status']])&&!in_array($state,['resolved','superseded','blocked','investigating','testing','publishing','published','uncertain'],true))$state=$mapped[$native['status']];}
+    try{vp3_github_repair_authority_v1($pdo,$row);}catch(DomainException){return $base;}
     return array_replace($base,['available'=>true,'state'=>$state,'reason'=>$reason,'evidence'=>vp3_github_repair_decode_v1($row),
         'events'=>json_decode($row['events_json'],true,8,JSON_THROW_ON_ERROR),'native_revision'=>$native,
         'review_url'=>url('/admin/agent-development.php?revision='.$id),'repair_number'=>(int)$row['repair_number'],
+        'repair_merged'=>(bool)$row['repair_merged'],'repair_merged_epoch'=>(int)$row['repair_merged_epoch'],
         'candidate_approved'=>$native&&$native['status']==='approved','publication_approved'=>$row['publication_hash']!=='','merge_authorized'=>false]);
+}
+
+/** Local projection only; a read cannot create an assignment or invoke a model. */
+function vp3_github_repair_for_watch_v1(PDO $pdo,array $scope,string $watchId):?array
+{
+    if(!vp3_github_repairs_ready_v1($pdo))return null;
+    $q=$pdo->prepare('SELECT id FROM agent_github_repairs_v1 WHERE owner_user_id=? AND agent_id=? AND conversation_id=? AND watch_id=? ORDER BY created_epoch DESC,id DESC LIMIT 1');
+    $q->execute([(int)$scope['user']['id'],(int)$scope['agent_id'],(int)$scope['conversation_id'],$watchId]);$id=$q->fetchColumn();$q->closeCursor();
+    return $id===false?null:vp3_github_repair_public_v1($pdo,$scope,$id);
 }
 
 function vp3_github_repair_assign_v1(PDO $pdo,array $scope,string $watchId,string $reviewRevision,?callable $http=null,?callable $currentAuthority=null):array

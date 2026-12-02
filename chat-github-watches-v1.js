@@ -141,6 +141,7 @@
     return true;
   }
   function renderEditor(value) {
+    if (value.type === 'repair') { renderRepairEditor(value);return; }
     if (!editorCurrent(value)) return;value.content.replaceChildren();value.footer.replaceChildren();
     value.status.classList.toggle('vp3-gh-watch-error',Boolean(value.error));
     value.status.textContent = value.error || (value.busy === 'review' ? 'Checking the exact reviewed selection…' : value.busy === 'create' ? 'Saving the reviewed watch request…'
@@ -277,6 +278,31 @@
       }
       const href = githubUrl(record?.url || snapshot?.url);
       if (href) { const link = node('a','Open PR on GitHub','vp3-gh-watch-link');link.href = href;link.target = '_blank';link.rel = 'noopener noreferrer';details.append(link); }
+      if (record?.state === 'failure' && investigation?.head === record.head && (!member.repair || ['cancelled','superseded','resolved'].includes(member.repair.state))) {
+        const repair = button('Review repair assignment','repair-review',() => { void openRepair(group,member,false); });
+        repair.disabled = entry.stale || !ready();details.append(repair);
+      }
+      if (member.repair?.available && record) {
+        const repair = member.repair,section = node('section',undefined,'vp3-gh-repair');section.dataset.githubRepair = repair.id;
+        section.append(node('h4','Specialist repair'),node('p',repairLabel(repair.state),'vp3-gh-watch-member-state'));
+        if (repair.reason) section.append(node('p',reasonText(repair.reason,'Review the repair status before continuing.'),'vp3-gh-watch-muted'));
+        const candidate = repair.native_revision;
+        if (candidate?.head_sha) section.append(node('p','Tested commit: ' + candidate.head_sha,'vp3-gh-watch-muted'));
+        if (positive(repair.repair_number)) {
+          const link = node('a','Open repair PR #' + repair.repair_number,'vp3-gh-watch-link');
+          const original = githubUrl(record.url);if (original) { link.href = original.replace(/\/pull\/\d+$/, '/pull/' + repair.repair_number);link.target='_blank';link.rel='noopener noreferrer';section.append(link); }
+          section.append(node('p',repair.state === 'resolved' ? 'The exact repair merge and a later passing source commit were observed.' : repair.repair_merged ? 'Repair merge observed. A later passing source commit is required to resolve this assignment.' : 'The server is monitoring the exact published repair PR.','vp3-gh-watch-muted'));
+        }
+        const actions = node('div',undefined,'vp3-gh-watch-actions');
+        if (['awaiting_approval','approved'].includes(repair.state) && !repair.publication_approved)
+          actions.append(button('Review candidate publication','repair-publication-review',() => { void openRepair(group,member,true); }));
+        if (['publishing','uncertain'].includes(repair.state))
+          actions.append(button('Check publication result','repair-recover',() => { void repairAction(group,member,'repair_recover',{assignment_id:repair.id}); }));
+        if (['queued','investigating','working','testing','awaiting_approval','approved','failed'].includes(repair.state))
+          actions.append(button('Cancel repair','repair-cancel',() => { void repairAction(group,member,'repair_cancel',{assignment_id:repair.id,revision:repair.revision}); }));
+        for (const control of actions.children) control.disabled = entry.stale || watchBusy.has(member.watch_id) || !ready();
+        section.append(actions);details.append(section);
+      }
       if (watch && !member.removed) {
         const controls = node('div',undefined,'vp3-gh-watch-actions');
         for (const [operation,text] of watch.status === 'active' ? [['pause','Pause shared watch'],['stop','Stop shared watch']]
@@ -364,15 +390,74 @@
       if (element) element.scrollIntoView({block:'nearest',behavior:'smooth'});else notice('The original saved card is unavailable here. No replacement card was created.');
     } catch { notice('The original saved card could not be refreshed. Check again.'); }
   }
+  const repairLabel = state => ({queued:'Queued for OB1 and Coding',investigating:'Investigating the assigned failure',working:'Preparing repair',testing:'Testing repair',
+    awaiting_approval:'Candidate ready for review',approved:'Candidate approved',publishing:'Publishing the approved candidate',published:'Monitoring repair PR',
+    uncertain:'Publication result needs checking',failed:'Repair run needs attention',blocked:'Repair blocked',superseded:'Source changed; assignment superseded',
+    cancelled:'Repair canceled',resolved:'Repair verified and resolved'}[state] || 'Repair status unavailable');
+  async function openRepair(group,member,publication) {
+    const cid=group.conversation_id,captured=epoch;
+    if (!ready(cid)) return;
+    const bound={ownerKey:account.owner,agentId:account.agent,conversationId:cid,isCurrent:()=>captured===epoch&&scopeCurrent(cid)};
+    const value=createEditor(null,bound);if(!value)return;
+    value.type='repair';value.member=member;value.publication=publication;value.dialog.querySelector('h2').textContent=publication?'Review candidate publication':'Review repair assignment';
+    value.busy='review';renderRepairEditor(value);
+    try {
+      const data=await api(publication?'repair_publication_review':'repair_review',publication?{assignment_id:member.repair.id}:{watch_id:member.watch_id},cid);
+      if (!editorCurrent(value)) return;
+      if (!data.review || typeof data.review.ready!=='boolean' || !hex(data.review.review_revision,64)) throw new Error('The repair review could not be verified.');
+      value.review=data.review;
+    } catch(error) { if(editorCurrent(value))value.error=errorText(error); }
+    finally { if(editorCurrent(value)){value.busy='';renderRepairEditor(value);} }
+  }
+  function renderRepairEditor(value) {
+    if(!editorCurrent(value))return;value.content.replaceChildren();value.footer.replaceChildren();
+    value.status.textContent=value.error || (value.busy?'Checking the current repair…':'');
+    const review=value.review;if(!review)return;
+    const evidence=review.evidence || review.assignment?.evidence,candidate=review.assignment?.native_revision;
+    if(evidence){
+      value.content.append(node('p',evidence.finding),node('p','Assigned head: ' + evidence.head_sha),node('p','Source base: ' + evidence.base_sha));
+      const missing=node('ul');for(const text of evidence.missing_evidence || [])missing.append(node('li',text));value.content.append(missing);
+      value.content.append(node('p',evidence.recommended_approach));
+    }
+    if(candidate){
+      value.content.append(node('h3','Exact tested candidate'),node('p',candidate.head_sha),node('p',candidate.summary));
+      const checks=node('ul');for(const text of candidate.checks || [])checks.append(node('li',text));value.content.append(checks);
+      try { const preview=new URL(candidate.preview_url);if(preview.protocol==='https:'&&!preview.username&&!preview.password){
+        const link=node('a','Open verified preview','vp3-gh-watch-link');link.href=preview.href;link.target='_blank';link.rel='noopener noreferrer';value.content.append(link);
+      }} catch {}
+    }
+    value.content.append(node('p',value.publication?review.effect:'Assign this failure through OB1 to Coding using the existing private Development queue. Review and publication are separate steps.'));
+    if(!review.ready)value.content.append(node('p',reasonText(review.reason,{enable_code_and_stage:'Enable Code and Stage in Development before assigning repairs.',runner_unavailable:'Configure the isolated Development runner before assigning repairs.',publication_not_configured:'Configure the reviewed publisher before approving publication.',candidate_not_available:'The exact staged candidate is unavailable or expired.'}[review.reason])));
+    const approve=button(value.publication?'Approve this commit for draft PR':'Assign reviewed repair',value.publication?'repair-publish':'repair-assign',async()=>{
+      if(!editorCurrent(value)||value.busy||!review.ready)return;value.busy='saving';renderRepairEditor(value);
+      try {
+        await api(value.publication?'repair_publish':'repair_assign',value.publication?{assignment_id:value.member.repair.id,review_revision:review.review_revision}
+          :{watch_id:value.member.watch_id,review_revision:review.review_revision},value.cid,{mutating:true});
+        if(editorCurrent(value)){closeEditor();await refreshMounted(true);}
+      } catch(error) { if(editorCurrent(value)){value.error=errorText(error)+' Refresh the original card to check the saved result.';value.review=null;} }
+      finally { if(editorCurrent(value)){value.busy='';renderRepairEditor(value);} }
+    });approve.disabled=!review.ready||Boolean(value.busy);value.footer.append(approve);
+  }
+  async function repairAction(group,member,action,fields) {
+    if(!ready(group.conversation_id)||watchBusy.has(member.watch_id))return;
+    const captured=epoch;watchBusy.add(member.watch_id);
+    for(const [element,entry] of mounted)renderCard(element,entry);
+    try { const data=await api(action,fields,group.conversation_id,{mutating:true});
+      if(captured===epoch&&scopeCurrent(group.conversation_id)&&data.confirmed===false)notice('No repair PR has been confirmed. Check the saved publication before approving another attempt.');
+    } catch(error) { if(captured===epoch&&scopeCurrent(group.conversation_id)){
+      if([401,403,419].includes(Number(error.status)))withdrawGitHubDetails();notice(errorText(error));
+    }} finally {watchBusy.delete(member.watch_id);if(captured===epoch&&scopeCurrent(group.conversation_id))await refreshMounted(true);}
+  }
   function withdrawGitHubDetails(broadcast = true) {
     authorityGeneration++;runtime()?.invalidateGitHubWatchRefresh?.();
+    if (editor?.type === 'repair') closeEditor();
     if (editor) { editor.review = null;editor.read?.abort();if (editor.group?.available) editor.group = null;
       editor.error = reasonText('access_changed');if (editorCurrent(editor)) renderEditor(editor);else closeEditor(); }
     for (const [element,entry] of mounted) {
       const members = entry.group.members.map(member => {
         const watch = member.watch ? {...member.watch,access_current:false,record:null} : null;
         if (watch) { delete watch.repository_id;delete watch.repository;delete watch.number; }
-        return {...member,key:'',snapshot:null,watch};
+        return {...member,key:'',snapshot:null,watch,repair:null};
       });
       entry.group = {...entry.group,available:false,reason:'access_changed',github_revision:null,members};entry.stale = true;
       element._vp3ChatGitHubWatches = entry.group;renderCard(element,entry);

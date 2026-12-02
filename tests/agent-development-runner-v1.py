@@ -249,7 +249,7 @@ print(json.dumps(dict(head_sha=result['head_sha'],preview_url=url,summary='Fixtu
     def test_publication_uses_separate_credentials_and_the_same_native_claim(self):
         _, publish = self.repair_candidate()
         publisher = Path(self.temp.name) / "reviewed-publisher.py"
-        publisher.write_text("import json, os, sys\njob=json.load(sys.stdin)\n"
+        publisher.write_text("import json, os, sys\njob=json.loads(sys.stdin.buffer.readline())\n"
             "assert 'lease' not in job\nassert 'VP3_AGENT_DEVELOPMENT_RUNNER_TOKEN' not in os.environ\n"
             "assert 'VP3_AGENT_DEVELOPMENT_PREVIEW_TOKEN' not in os.environ\n"
             "assert 'VP3_AGENT_DEVELOPMENT_SOURCE_GITHUB_TOKEN' not in os.environ\n"
@@ -264,6 +264,43 @@ print(json.dumps(dict(head_sha=result['head_sha'],preview_url=url,summary='Fixtu
                 return Response(request.full_url, dict(ok=True, job=publish) if payload["action"] == "claim_publication" else dict(ok=True))
         self.assertIn("published repair PR", worker.run_once(cfg, PublicationTransport()))
         self.assertEqual(actions, ["claim_publication", "publication_current", "finish_publication"])
+
+    def test_publication_write_gates_revalidate_without_exposing_cloud_credential(self):
+        _, publish = self.repair_candidate()
+        publisher = Path(self.temp.name) / "gated-publisher.py"
+        marker = Path(self.temp.name) / "first-write.txt"
+        publisher.write_text("import json, os, pathlib, sys\njob=json.loads(sys.stdin.buffer.readline())\n"
+            "assert 'VP3_AGENT_DEVELOPMENT_RUNNER_TOKEN' not in os.environ\n"
+            "for i in range(2):\n print(json.dumps({'gate':'write'}),flush=True)\n"
+            " assert json.loads(sys.stdin.buffer.readline())=={'authorized':True}\n"
+            " if i==0: pathlib.Path("+repr(str(marker))+").write_text('first external write')\n"
+            "print(json.dumps({'pr_number':99}))\n")
+        cfg = worker.configuration(dict(self.env, VP3_AGENT_DEVELOPMENT_PUBLISH_ENABLED="1",
+            VP3_AGENT_DEVELOPMENT_PUBLISH_ADAPTER=str(publisher), VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN="write-"+"y"*24))
+        actions=[]
+        class Transport:
+            def open(_self, request, timeout):
+                payload=json.loads(request.data);actions.append(payload['action'])
+                if actions.count('publication_current')==3:
+                    raise worker.StageError('Publication access revoked')
+                return Response(request.full_url,dict(ok=True,job=publish) if payload['action']=='claim_publication' else dict(ok=True))
+        with self.assertRaises(worker.StageError):
+            worker.run_once(cfg,Transport())
+        self.assertTrue(marker.exists())
+        self.assertEqual(actions,['claim_publication','publication_current','publication_current','publication_current','publication_uncertain'])
+
+    def test_retained_cleanup_and_repository_credential_isolation(self):
+        _, publish=self.repair_candidate();bundle=worker.publication_candidate(self.cfg,publish)
+        receipt=bundle.parent/'receipt.json';proof=json.loads(receipt.read_text());proof['retained_epoch']=1;receipt.write_text(json.dumps(proof))
+        foreign=self.cfg['candidate_store']/'operator-folder';foreign.mkdir();(foreign/'keep').write_text('retain')
+        worker.prune_retained_candidates(self.cfg)
+        self.assertFalse(bundle.parent.exists());self.assertTrue((foreign/'keep').exists())
+        for changes in [dict(VP3_AGENT_DEVELOPMENT_SOURCE_GITHUB_TOKEN='source-'+'x'*24,
+                             VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN='source-'+'x'*24),
+                        dict(VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN='write-'+'x'*24,
+                             VP3_AGENT_DEVELOPMENT_ADAPTER_API_KEY='write-'+'x'*24)]:
+            with self.assertRaises(worker.StageError):
+                worker.configuration(dict(self.env,**changes))
 
 
 if __name__ == "__main__":

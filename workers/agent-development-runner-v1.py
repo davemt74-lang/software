@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import queue
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -15,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib import error, parse, request
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
@@ -105,6 +107,11 @@ def configuration(env):
     if source_token and (not 20 <= len(source_token) <= 1000 or re.search(r"[\s\x00-\x1f]", source_token)
                          or token in source_token or preview_token in source_token):
         raise StageError("Configure a separate repository read credential for source fetching.")
+    write_token = env.get("VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN", "")
+    if source_token and write_token and source_token == write_token:
+        raise StageError("Use separate source-read and publication credentials.")
+    if any(secret and secret in value for secret in (source_token, write_token) for value in adapter_env.values()):
+        raise StageError("Repository credentials cannot enter the coding adapter environment.")
     return dict(api=api, preview=preview, token=token, preview_token=preview_token,
                 source=source.resolve(), adapter=adapter.resolve(), git=git, adapter_env=adapter_env,
                 candidate_store=store, publication=publication, publisher=publisher, publish_env=publish_env, source_token=source_token)
@@ -397,6 +404,8 @@ def retain_repair_candidate(cfg, tree, job, result):
     try:
         bundle = temporary / "candidate.bundle"
         git_run(cfg, tree, "bundle", "create", str(bundle), "HEAD", "^" + job["base_sha"])
+        if bundle.stat().st_size > MAX_EXPANDED:
+            raise StageError("The retained source exceeds the candidate size limit.")
         digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
         proof = dict(id=job["id"], base_sha=job["base_sha"], head_sha=result["head_sha"],
                      artifact_sha=result["artifact_sha"], bundle_sha=digest, retained_epoch=int(time.time()))
@@ -424,6 +433,8 @@ def publication_candidate(cfg, job):
             or not folder.is_dir() or not receipt.is_file() or not bundle.is_file()
             or receipt.stat().st_size > 4000 or bundle.stat().st_size > MAX_EXPANDED):
         raise StageError("The retained publication candidate is unavailable.")
+    if any(item.stat().st_mode & 0o077 for item in (cfg["candidate_store"], folder, receipt, bundle)):
+        raise StageError("The retained candidate must be private to the worker account.")
     try:
         proof = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -434,6 +445,69 @@ def publication_candidate(cfg, job):
     return bundle
 
 
+def prune_retained_candidates(cfg, now=None):
+    """Bounded cleanup of our expired receipts only, outside the editable checkout."""
+    now = int(time.time()) if now is None else now
+    root = cfg["candidate_store"]
+    if not root.exists() or root.is_symlink() or root.stat().st_mode & 0o077:
+        return
+    for index, folder in enumerate(root.iterdir()):
+        if index >= 100:
+            break
+        if folder.is_symlink() or not folder.is_dir() or not REVISION.fullmatch(folder.name):
+            continue
+        receipt = folder / "receipt.json"
+        try:
+            children = list(folder.iterdir())
+            if ({p.name for p in children} != {"receipt.json", "candidate.bundle"}
+                    or any(p.is_symlink() or not p.is_file() for p in children) or receipt.stat().st_size > 4000):
+                continue
+            proof = json.loads(receipt.read_text(encoding="utf-8"))
+            retired = proof.get("retained_epoch")
+            if (proof.get("id") == folder.name and isinstance(retired, int) and not isinstance(retired, bool)
+                    and 0 < retired < now - 7 * 86400):
+                shutil.rmtree(folder)
+        except (OSError, ValueError, TypeError):
+            continue
+
+
+def invoke_publisher(cfg, call, binding, payload):
+    """Supervise bounded writer output and revalidate the Cloud lease at each write."""
+    with subprocess.Popen([sys.executable, str(cfg["publisher"])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env=cfg["publish_env"]) as proc:
+        packets = queue.Queue(maxsize=4)
+        def read_packets():
+            try:
+                for _ in range(4):
+                    raw = proc.stdout.readline(16001)
+                    packets.put(raw)
+                    if not raw:
+                        return
+            except OSError:
+                packets.put(b"")
+        threading.Thread(target=read_packets, daemon=True).start()
+        try:
+            proc.stdin.write(json.dumps(payload).encode() + b"\n");proc.stdin.flush()
+            deadline = time.monotonic() + 180
+            for count in range(3):
+                raw = packets.get(timeout=max(0.1, deadline - time.monotonic()))
+                if not raw or len(raw) > 16000:
+                    raise StageError("The publisher result could not be confirmed.")
+                packet = json.loads(raw.decode("utf-8"))
+                if packet == {"gate": "write"} and count < 2:
+                    call({"action": "publication_current", **binding})
+                    proc.stdin.write(b'{"authorized":true}\n');proc.stdin.flush()
+                    continue
+                proc.stdin.close()
+                if proc.wait(timeout=max(0.1, deadline - time.monotonic())) != 0:
+                    raise StageError("The publisher result could not be confirmed.")
+                return packet
+            raise StageError("The publisher returned too many write requests.")
+        finally:
+            if proc.poll() is None:
+                proc.kill();proc.wait(timeout=10)
+
+
 def run_publication(cfg, call, job):
     binding = {"id": job["id"], "lease": job["lease"]}
     try:
@@ -441,18 +515,11 @@ def run_publication(cfg, call, job):
         call({"action": "publication_current", **binding})
         payload = {key: value for key, value in job.items() if key != "lease"}
         payload["bundle_path"] = str(bundle)
-        with tempfile.TemporaryFile() as output:
-            proc = subprocess.run([sys.executable, str(cfg["publisher"])], input=json.dumps(payload).encode(),
-                                  env=cfg["publish_env"], stdout=output, stderr=subprocess.DEVNULL, timeout=180)
-            if proc.returncode != 0:
-                raise StageError("GitHub publication could not be confirmed. Inspect the saved request before retrying.")
-            output.seek(0)
-            raw = output.read(16001)
-        result = json.loads(raw.decode("utf-8")) if len(raw) <= 16000 else None
+        result = invoke_publisher(cfg, call, binding, payload)
         number = result.get("pr_number") if isinstance(result, dict) else None
         if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= 2147483647:
             raise StageError("The publisher did not return a valid PR receipt.")
-    except (StageError, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (StageError, OSError, ValueError, queue.Empty, subprocess.SubprocessError) as exc:
         try:
             call({"action": "publication_uncertain", **binding})
         except StageError:
@@ -466,6 +533,7 @@ def run_publication(cfg, call, job):
 
 
 def run_once(cfg, opener):
+    prune_retained_candidates(cfg)
     def call(payload):
         data = http_json(opener, cfg["api"], cfg["token"], payload)
         if data.get("ok") is not True:

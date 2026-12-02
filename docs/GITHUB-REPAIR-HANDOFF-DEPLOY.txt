@@ -1,0 +1,82 @@
+GitHub specialist repair handoff (Section 5)
+==========================================
+
+Deploy the complete verified Cloud release and run Database Upgrade. Setup and
+upgrade share the explicit agent-connections installer for repair receipt storage.
+Views and workers never install the table. An earlier draft table is upgraded
+only by that explicit migration. The existing GitHub watch cron is reused.
+
+The native isolated Development runner currently supports platform administrators
+and davemt74-lang/software. In Connections > GitHub, permit the repository and
+enable updates, Agent reading, code previews and failure investigation. Enable
+the GitHub, Coding and Development specialists, proactive GitHub access, and the
+existing Code and Stage development mode. An unavailable runner, unsupported
+repository or missing grant produces an explicit review error; no fallback
+execution engine or broader repository authority is introduced.
+
+In the original private Chat watch card, choose Review repair assignment. Review
+the exact head/base, workflow/job evidence, missing evidence and proposed checks,
+then assign the repair. OB1/Top of Mind and the original card receive progress
+from the existing Development lease. Raw logs and annotation messages do not
+enter the assignment. Generic persisted Chat context and frozen /github source
+snapshots remain metadata-only. Source or permission changes invalidate obsolete
+work at claim, progress, completion and approval. Expired workers show attention
+required. Cancel repair revokes queued, coding or staged work; cancellation does
+not undo an external write already in flight.
+
+Candidate approval and publication approval are independent. Publication is off
+by default. The Cloud switch is VP3_AGENT_DEVELOPMENT_GITHUB_PUBLICATION=1
+(site config key agent_development_github_publication). The trusted worker also
+requires VP3_AGENT_DEVELOPMENT_PUBLISH_ENABLED=1. Install the reviewed runner and
+workers/agent-development-github-publisher-v1.py outside the editable checkout.
+Use the existing runner configuration documented in docs/agent-development-runner-v1.md.
+
+Additional trusted-worker settings:
+  VP3_AGENT_DEVELOPMENT_SOURCE_GITHUB_TOKEN: separate repository-read credential.
+  VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN: separate write credential belonging
+    to the same GitHub user connected in VP3, with access to this repository.
+  VP3_AGENT_DEVELOPMENT_CANDIDATE_STORE: absolute private directory outside the
+    editable checkout. Directories are 0700; receipts and bundles are 0600.
+  VP3_AGENT_DEVELOPMENT_PUBLISH_ADAPTER: optional absolute trusted publisher path;
+    defaults to the reviewed publisher installed beside the trusted runner.
+
+Never put repository credentials in VP3_AGENT_DEVELOPMENT_ADAPTER_* variables.
+The coding adapter receives neither repository credential, worker token, preview
+token nor publication lease. Retained exact Git bundles are bounded to 250 MiB.
+A bounded worker sweep removes only its verified managed receipts older than
+seven days, after the one-day staged-candidate approval window has expired.
+
+Review candidate publication in the original Chat card. The dialog identifies
+the exact tested commit, checks and private preview. Approval permits only the
+fixed vp3-repair/<assignment-id> branch and a draft PR into the assigned source
+branch. The original PR branch must belong to the supported repository; fork
+publication is unavailable. Source, account and repository permissions are
+checked again before writes. A new-branch lease prevents overwriting even an
+ancestor branch created concurrently. No merge or deployment is authorized.
+
+The canonical publisher uses newline-delimited JSON with the trusted runner.
+Before each external write it emits {"gate":"write"}; the runner checks the live
+Cloud lease and returns {"authorized":true}. Cloud credentials never enter the
+publisher. At most two gates and one bounded result are accepted. A custom
+operator-owned publisher must honor this protocol and the same exact-candidate
+and fixed-branch constraints.
+
+If a writer or receipt times out, the assignment remains unconfirmed. Check
+publication result performs reads only. It verifies the PR account, repository,
+branch and exact tested head before recovering a receipt. It never invokes
+another writer. A renewed publication attempt requires a fresh explicit review.
+Cancellation or revocation can stop later writes but cannot roll back a completed
+branch push; its outcome remains unconfirmed until verified.
+
+Verified repair PRs receive canonical background watches sharing the existing
+credential backoff. Their progress returns to the original card. Resolution
+requires an observed merge of the exact repair head and a later successful
+observation of the original PR at a different passing commit. Passing repair
+checks, unrelated merges and old source success cannot establish resolution.
+
+Software checks cover SQLite/MySQL receipts, duplicate requests, stale source,
+revocation, expired leases, HTTP and desktop/320-pixel browser journeys, actual
+Git bundles and pushes to disposable local bare repositories, guarded writes,
+and uncertain recovery. No test writes to a live repository or production
+account. A configured deployment must still verify its cron, private preview,
+model adapter and live GitHub credentials through an owner-reviewed repair.
