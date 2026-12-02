@@ -45,6 +45,10 @@ const soulFor=id=>{
 const soulResponse=(id,extra={})=>({ok:true,specialist:id,soul:soulFor(id),history:soulHistory.get(id).map((_,i)=>i).reverse(),ownerBinding:'fixture-owner',...extra});
 function bump(){state.revision='r'+(++revision);const used=state.specialists.filter(s=>s.kind==='extra'&&s.enabled).length;state.slots={...state.slots,used,remaining:5-used};}
 const page=await browser.newPage({viewport:{width:1280,height:1000}});page.setDefaultTimeout(7000);
+await page.addInitScript(()=>{
+  window.fixtureGeneralSettingsApplied=0;
+  window.addEventListener('stonefellow:chat-settings-updated',()=>{window.fixtureGeneralSettingsApplied++;});
+});
 await page.clock.install();
 page.on('pageerror',error=>errors.push(error.message));
 await page.route(origin+'/**',async route=>{
@@ -98,7 +102,13 @@ try{
     assert.equal(await page.locator('[data-chat-specialist="coding:managed"]').count(),0);
     assert.equal(await page.locator('#chatSettingsButton').count(),1);
   });
-  await page.locator('#chatSettingsButton').click();await page.locator('[name="presence_mode"]').selectOption('offline');
+  // Opening General starts a fresh read. Begin the navigation/draft assertion
+  // only after that read has actually rendered, rather than racing its defaults.
+  await page.waitForFunction(()=>window.fixtureGeneralSettingsApplied>=1);
+  const beforeGeneralOpen=await page.evaluate(()=>window.fixtureGeneralSettingsApplied);
+  await page.locator('#chatSettingsButton').click();
+  await page.waitForFunction(before=>window.fixtureGeneralSettingsApplied>before,beforeGeneralOpen);
+  await page.locator('[name="presence_mode"]').selectOption('offline');
   await page.getByRole('tab',{name:'Specialists',exact:true}).click();
   await check('General draft survives Specialists navigation, details and return',async()=>{
     await page.locator('[data-specialist-id="coding"] .sm1-row-open').click();
