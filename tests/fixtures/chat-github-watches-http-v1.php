@@ -33,6 +33,7 @@ function csg_http_fixture_load_state():void
 {
     $state=csg_http_fixture_state();$GLOBALS['csgPrStates']=$state['states']??[];$GLOBALS['csgHeads']=$state['heads']??[];
     $GLOBALS['csgRepairMode']=!empty($state['repairs']);
+    if(!empty($state['dependencies']))require_once __DIR__.'/github-dependencies-native-v1.php';
     $GLOBALS['csgRetryMode']=!empty($state['retries']);
     if($GLOBALS['csgRetryMode']){
         require_once __DIR__.'/github-retry-native-v1.php';
@@ -63,12 +64,13 @@ function csg_http_fixture_session(?int $owner=1):void
     if(session_status()!==PHP_SESSION_ACTIVE)session_start();
     if(!isset($_SESSION['user_id'])||isset($_SERVER['HTTP_X_TEST_USER']))csg_session($owner);
 }
-function csg_http_fixture_seed(bool $repairs=false,bool $retries=false):void
+function csg_http_fixture_seed(bool $repairs=false,bool $retries=false,bool $dependencies=false):void
 {
     csg_schema(db());csg_fixture(true);vp3_chat_github_watches_install_v1(db());
     if($repairs){require_once __DIR__.'/github-repair-native-v1.php';gr_fixture();}
     if($retries){require_once __DIR__.'/github-retry-native-v1.php';rr_fixture();}
-    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode(['repairs'=>$repairs||$retries,'retries'=>$retries,'investigation'=>$repairs||$retries,'states'=>$repairs||$retries?['17'=>'failure']:[]],JSON_THROW_ON_ERROR));
+    if($dependencies){require_once __DIR__.'/github-dependencies-native-v1.php';gd_fixture();}
+    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode(['repairs'=>$repairs||$retries,'retries'=>$retries,'dependencies'=>$dependencies,'investigation'=>$repairs||$retries,'states'=>$dependencies?['17'=>'passed','18'=>'passed','19'=>'passed']:($repairs||$retries?['17'=>'failure']:[])],JSON_THROW_ON_ERROR));
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 }
 function csg_http_fixture_worker(string $outcome='failure'):array

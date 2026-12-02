@@ -1,0 +1,57 @@
+GitHub PR dependencies and conflicts (Section 7)
+
+Install
+Upload the complete merged Cloud package and run Database Upgrade. The explicit
+Connections installer adds chat_github_dependencies_v1 idempotently. No extra
+cron, provider token, write permission or model service is needed. Existing PR
+watches and the GitHub specialist must remain enabled and current.
+
+Use
+In an original private Chat PR-watch card, choose Review dependencies and
+conflicts. Select a PR and another selected PR that must merge first, add the
+link, then Review updated dependencies. Save reviewed dependencies persists only
+the exact reviewed private plan. Removing every link clears the saved order.
+Links are bounded to 20 among at most ten selected PRs. Cycles, self-links,
+duplicates and sources outside the original selection are rejected.
+
+Stacked-PR suggestions require both an exact selected base-branch name and base
+commit matching another selected PR's head in the same numeric repository. They
+are suggestions only and need owner review before persistence. Cross-repository
+merge-order links can be chosen explicitly within the selected private group.
+
+The card follows merges, conflicts, checks and current dependency blockers using
+the existing watch worker. A dependency closed without merge remains a blocker.
+Existing OB1/Top of Mind coordination receives the reviewed plan only in its
+originating private Chat. Conflicts, failures and renewed-review needs are high
+priority; another Chat cannot appropriate the plan's coordination source.
+An out-of-order merge does not bypass its unmet transitive prerequisites. Linked
+PR head changes require a renewed plan review. Overdue, paused or inaccessible
+watches and unknown mergeability cannot appear clear. A changed grant withdraws
+old relationships; fresh authorized observations allow an explicit renewed plan.
+
+Meaning
+These are reviewed PR merge-order relationships, not proof that a dependent
+branch contains another PR's changes or that two components are compatible.
+"Checks clear; GitHub reports no conflict" describes current selected evidence.
+It does not certify all branch rules or authorize a merge. No GitHub comments,
+code changes, branch updates, rebases, merges, calls or deployment are dispatched.
+
+Recovery and privacy
+Save acknowledgments recover the original revision. Concurrent different plans
+cannot overwrite the reviewed revision. Browser, private Chat, account, source
+and grant checks fence saves. Access withdrawal closes reviews and clears graph
+details from the page and retained client projection. Plans are encrypted at rest.
+Reads never install tables, change a plan or request provider/model work. Poll
+timestamps update freshness without repeatedly moving unchanged Chat to the top.
+Invalid optional plan data withdraws the plan while retaining ordinary watches.
+
+Verification
+tests/github-dependencies-native-v1.php: SQLite and native-prepare MySQL/MariaDB,
+graph validity, ordering, transitive blockers, drift, current authority, grants,
+unknown mergeability, exact suggestions, concurrency and explicit migration.
+tests/github-dependencies-http-v1.mjs: actual controller, concurrent requests,
+CSRF, strict fields, source drift, local evidence and one original Chat card.
+tests/github-dependencies-browser-v1.mjs: production Chat, keyboard, review/save,
+1180/320-pixel layouts, worker progress and private-data withdrawal.
+All remain blocking in the existing reviewed-source CI workflow. Installed host
+cron/connection acceptance is separate from software fixture qualification.
