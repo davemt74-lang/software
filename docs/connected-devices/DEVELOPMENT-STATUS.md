@@ -1,3 +1,16 @@
+2026-12-02 SDK audit continuation: final host cancellation repair Otro #393 is
+merged at 6dd0713a96634d691275dc4add68238c9f1c980a after all 10 jobs in five
+workflows passed. Cancel stays latched before/during HELLO and GUI port opening;
+pending media cannot dispatch, uncertain writes never retry, and stale STATUS
+cannot reconcile a later mutation. Independent requalification: 67/67 S31 Python
+tests including real pyserial/PTY to compiled firmware, both actual C harnesses
+under ASan/UBSan, and the final complete archive's hashes/CRC/inventory/images
+and every archived source file. The package tree matches merged main exactly.
+Final archive provenance and the reviewed manifest digest are recorded in
+[the canonical audit](SDK-INTEGRATION-AUDIT-2026-12-01.md). Cloud audit closure
+is tracked in PR #1040. The software production gaps and physical acceptance
+below remain open; completion of local bench repairs does not close them.
+
 2026-12-01 SDK audit continuation: recovered Cloud commit 2e063143 was validated
 and published with an identical tree, then further verified defects were repaired.
 Cloud #1039 is merged at 24d4b9065ed569c9a751ba5bf3307b586fececba after 49 successful

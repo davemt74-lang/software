@@ -1,6 +1,6 @@
 # Audio Starter and Screen + Camera: integration audit
 
-Review date: 2026-12-01, America/Phoenix. This is a living engineering audit;
+Review dates: 2026-12-01–2026-12-02, America/Phoenix. This is a living engineering audit;
 the code repairs below are merged. Exact source, check and archive evidence is recorded below.
 
 ## Verdict and scope
@@ -18,10 +18,13 @@ Otro [#388](https://github.com/davemt74-lang/otro/pull/388),
 [#389](https://github.com/davemt74-lang/otro/pull/389),
 [#390](https://github.com/davemt74-lang/otro/pull/390),
 [#391](https://github.com/davemt74-lang/otro/pull/391) and
-[#392](https://github.com/davemt74-lang/otro/pull/392) are merged. The recovered
+[#392](https://github.com/davemt74-lang/otro/pull/392) and
+[#393](https://github.com/davemt74-lang/otro/pull/393) are merged. The recovered
 Cloud commit was published with its exact source tree before further repairs.
 The independent continuation also reproduced and fixed S31 startup allocation,
 cancel-before-worker, native privacy typing and stale health-count defects.
+The final continuation also qualifies cancellation before/during the host
+handshake and fences stale STATUS responses against later cancellation writes.
 
 **The requested full-production software 10/10 is not achieved.** The local bench
 repair gates are complete; authenticated enrollment, media transport, signing and
@@ -125,12 +128,13 @@ observation establishes its reporting source, not independent embedded identity.
 | F11 | High distribution | S31 prebuilt verifier accepted image magic plus resealable hashes, and flashed original paths after checking them | Fixed/merged in Otro #390; structural chip/application/partition validation, reviewed digest and private staging; 11 hosted jobs passed |
 | F12 | Medium reproducibility | Actual S31 app descriptor reported version 1 while the bench claimed 0.2.0; transitive components were unlocked | #389 binds compiled PROJECT_VER to S31_VERSION; #391 commits the exact dependency lock and builds source-bound packages with actual config, vendor notices and pinned S31 esptool 5.6.0 |
 | F13 | High privacy/freshness | Main fleet-health API returned raw stored snapshots without current owner/plugin/native-session/freshness guards and attempted DDL on GET | Fixed/merged in Cloud #1039; owner/session fences, read-time qualification, read-only queries and clearing denied/failed browser results; late responses cannot overwrite new authority |
-
 | F14 | High startup reliability | S31 screen_init passed a null failed LVGL label allocation to lv_label_set_text; the compiled pre-fix regression aborted | Fixed/merged in #391; missing screen and both label failures tested against actual main.c under ASan/UBSan |
 | F15 | High privacy / cancellation | CANCEL accepted before the queued audio/camera worker started still allowed codec opening or video STREAMON | Fixed/merged in #391; compiled tests require zero codec opens, captures, reads and writes when cancellation wins before worker execution |
 | F16 | High privacy / evidence | Native adapter and driver hook converted physical_disconnect: "false" to true; malformed state could partially become trusted observation | Fixed/merged in #392; shared strict boolean validation, unknown microphone power preserved, complete frame validated before application; 48 malformed-boolean subcases |
 | F17 | High privacy / wire validity | Missing declared privacy-switch state left microphone readiness enabled; actual serial reader accepted duplicate fields and NaN/Infinity | Fixed/merged in #392; unavailable declared privacy state blocks microphone readiness; duplicate, malformed and non-JSON wire values rejected before application |
 | F18 | Medium evidence / privacy | Read-time stale-device qualification retained cached healthy site/count claims; withdrawn diagnostics retained health counts | Fixed/merged in Cloud #1039; site status and all visible counts are recomputed from qualified, privacy-filtered rows; real database regressions reproduce and verify both cases |
+| F19 | High privacy / cancellation | S31 host Cancel before/during HELLO or before GUI port opening could be lost, allowing the pending media command to dispatch | Fixed/merged in Otro #393; intent remains latched, compatible handshake precedes one CANCEL, later media/direct mutations are rejected, uncertain writes never retry |
+| F20 | High reconciliation / evidence | STATUS started before a later partial CANCEL write could clear uncertainty and roll the command sequence backward | Fixed/merged in Otro #393; mutation revision is captured at dispatch and reconciled under the write lock only when unchanged; historical cancellation receipts remain historical evidence |
 
 ## Scores and evidence-based completion gates
 
@@ -143,7 +147,7 @@ Pending hosted/physical results are not counted as passes.
 |---|---:|---:|---|---|
 | Audio Starter firmware | 8.5 | 10, local bench scope | Actual pinned ESP32 build; 125 controller/parser assertions and 41 strict cross-language envelopes; bounded local record/play/tone, session fences, clear/cancel | Microphone channel/quality, speaker, clocks and cancellation latency unverified |
 | Audio Starter Windows tools | 9 | 10, local bench scope | 24 host +20 package +6 distribution tests; original Windows build/frozen-tool checks passed; independently extracted and validated all 214 indexed release files | Real Windows driver/COM/PCB/cable/flash experience unverified |
-| Screen + Camera firmware | 4.5 | 10, local bench scope | Actual S31 IDF 6.1.1 compile; 60 local Python tests, hosted Windows/Linux checks and sanitizer-tested actual initialization/operation paths; v0.3.1 host/firmware match | All board functions and electrical behavior unverified |
+| Screen + Camera firmware | 4.5 | 10, local bench scope | Actual S31 IDF 6.1.1 compile; 67 local Python tests, hosted Windows/Linux checks and sanitizer-tested actual initialization/operation paths; v0.3.1 host/firmware match; host cancellation remains latched before dispatch | All board functions and electrical behavior unverified |
 | Display and touch | 6 | 10, implemented local test scope | Safe screen/label allocation and LVGL ownership; explicit touch arm/cancel; compiled actual-code failure checks. This tests local display/touch diagnostics, not a new production device UI | Real GT1151 coordinates, rotation, visible output and responsiveness unverified |
 | Camera | 4 | 10, local still-preview scope | Bounds/stride/pixel-pair checks, retained ownership on cleanup failure, explicit capture, cancel-before-worker rejection and actual target compilation | Both sensor lots, preview image quality, vendor-call bounds and repeated hardware operation unverified |
 | Audio | 7 | 10, local RAM bench scope | Audio Starter and S31 local recording/play/tone with bounded formats, failure cleanup and cancellation; desktop audio tests are separately identified | Acoustics, mute behavior, codec contention and vendor-call latency unverified |
@@ -171,6 +175,7 @@ actual versions and failures, rather than replacing a failing check.
 - Otro: `python -B tests/audio_starter_distribution.py` — 6/6 pass.
 - Otro #389: `python -m unittest discover -s tests/s31-screen-camera -v` — 35 pass locally, including real pyserial PTY against compiled actual main.c/core with hardware doubles.
 - Otro #389: native `test_core.c` and `test_firmware.c` compiled with `-Wall -Wextra -Werror -fsanitize=address,undefined` — pass. Local LeakSanitizer cannot operate under executor ptrace, so local runs use `ASAN_OPTIONS=detect_leaks=0`; hosted sanitizer coverage is retained.
+- Otro #393: the same full Python discovery command passes **67/67** on final head `e412f87bc5f8830ec08bb095b2920dc0b9142084`; seven handshake/cancellation regressions and the real pyserial/PTY-to-compiled-firmware test are included. Both actual C harnesses pass again under ASan/UBSan with the documented local leak-check limitation. Pinned esptool 5.6.0 independently exposes S31 chip ID 32.
 - Cloud: `php tests/hardware-builds-v1.php` — 55 SQLite checks pass.
 - Cloud: `php tests/hardware-owned-v1.php` — 99 SQLite checks pass.
 - Cloud: `php tests/hardware-tracky-v1.php` — 57 baseline; 102 after typed-flag, fleet-read and qualified-count repair, all pass on SQLite.
@@ -240,6 +245,7 @@ sensor test. No full-system 10/10 is assigned while the listed gates are missing
 | Otro #390 | `68bb4cf4779879f33f7ffdaf4506b1479688b2a4` | `626a8eb96fe10c74b0f2ddc0447dbe423a40d48c` | 6 workflows, 11 successful jobs; all 12 changed files independently matched |
 | Otro #391 | `fd3d3c0c9fe34a7e4850dfd56b8bc07378869627` | `ac675b546d17a6f88abc2d988fe46fd4504b8c6b` | 6 workflows, 11 successful jobs including actual S31 compile, Windows/Linux checks and complete package generation/verification |
 | Otro #392 | `afa97e916d616e1fd9f23298b33242638ae9ae2f` | `3dac99b68907831284b790da402b74a1026f3241` | 8 workflows, 13 successful jobs including both OS hardware/authority checks and the real native privacy regression |
+| Otro #393 | `e412f87bc5f8830ec08bb095b2920dc0b9142084` | `6dd0713a96634d691275dc4add68238c9f1c980a` | 5 workflows, 10 successful jobs; actual S31 compilation/package, Windows/Linux protocol checks, Core, release acceptance, data continuity and Knowledge compatibility; no failed or pending jobs |
 
 The saved Cloud commit `2e063143344c075ac1b1eba6f9544fb4d236a248` was first
 published as `322a6b9cec31c8f93413fde8444fea16dc1a0ebc`, preserving exact tree
@@ -255,6 +261,14 @@ and #392 before merge, then matched to the actual merged Git tree. Its combined
 60 S31 tests, native privacy/authority/audio tests and retained migration check
 pass. No unrelated source changes were discarded.
 
+Final native main `6dd0713a96634d691275dc4add68238c9f1c980a` has tree
+`5ab951d50b3aedec9f19d1fc782971f29a87505d`, identical to the #393 hosted test
+merge and verified package source tree. Its S31 source paths match the locally
+tested PR head exactly. Every archived source file and all five distributed
+host-tool files were independently compared with that reviewed head. The
+67-test run supersedes the earlier 60-test continuation count. Firmware version
+remains v0.3.1; this last repair changes the host, not firmware behavior.
+
 Cloud conditional skips are the unchanged path gates `ordered-status-mysql`,
 `connection-mysql`, `transfer-mysql`, `transfer-browser`, `image-chat`,
 `chat-history-native`, `chat-history-progress-browser`, `meeting-browser` and
@@ -265,6 +279,7 @@ MySQL/browser tests and current authority checks ran successfully. The reviewed
 Primary hosted evidence: [Cloud hardware gate](https://github.com/davemt74-lang/software/actions/runs/46827081343),
 [Cloud final head checks](https://github.com/davemt74-lang/software/pull/1039/checks),
 [S31 final compile/package](https://github.com/davemt74-lang/otro/actions/runs/46828762454),
+[S31 final host-cancellation compile/package](https://github.com/davemt74-lang/otro/actions/runs/46832958653),
 [native privacy core](https://github.com/davemt74-lang/otro/actions/runs/46828167064),
 [unchanged Audio Starter build/package](https://github.com/davemt74-lang/otro/actions/runs/46794420167).
 Merged-main requalification runs separately; its observed results and source-bound
@@ -278,6 +293,8 @@ artifacts govern any subsequent release. No live deployment was performed.
 | Audio Starter outer Actions artifact | Artifact `15563222354`; original vendor/build evidence | 39694879 | `9ee728ccceb8b5ae3ac842c550a7a19aa08b111f6288f0504507979b1af621b8` |
 | S31 v0.3.1 complete bench inner ZIP | PR-qualified test merge `44560005e1582a931dca5a26c8cd4c51add0b46b`, tree `48fb135fdc5c507810a94b0ebbae78ae1cfa9391`; 133 total files | 799149 | `18caaf23b8ca1ce64b01cd88fcb18dc0367ba02ca8ca54479253e2e7535ae4da` |
 | S31 outer Actions artifact | Artifact `15579417948`; same PR-qualified package | 683110 | `c8d40220f03ec3b77b3da95456ca3779c8146e00d7410e9fb9cca2237490852f` |
+| S31 v0.3.1 final host-cancellation inner ZIP | #393 test merge `04981999bb3ab1f0016e955d992ed863b73bd61c`, tree `5ab951d50b3aedec9f19d1fc782971f29a87505d`; 134 total files; supersedes the earlier S31 package | 802438 | `45dde8cce919dd5665698fe7d71cbd2ec741a7dbac0a58c16660763c61aac58a` |
+| S31 final host-cancellation outer Actions artifact | Artifact `15581280932`; run `46832958653` | 685715 | `4020c74152c235c9269ef21c86a4b22d5da92f339c615f5f4f3f7d7d5e2f53d0` |
 
 Both outer ZIPs were checked against GitHub artifact size/digest, CRC-tested and
 safely extracted; the inner ZIPs were CRC-tested and extracted again. The actual
@@ -287,6 +304,14 @@ Windows tools; S31 contains matching Python tools and pinned pyserial 3.5 /
 esptool 5.6.0 requirements, source, notices and build/config/dependency evidence.
 The S31 index and extracted archive were checked without device I/O. The
 production signing trust root remains absent; hashes are integrity evidence.
+
+The final #393 package was independently checked again: outer size/digest, both
+ZIP CRCs and safe extraction, complete package inventory, actual image/partition
+validation and source/tool byte comparisons all pass. Its reviewed firmware
+manifest SHA256 is
+`51e82a62afb03f27f28f86e65eb917f74a428d4c3b88fb00ce4ddcbe01e37e51`.
+The original Audio Starter artifact remains unchanged. No physical flash or
+sensor operation was performed during archive qualification.
 
 ## Transport decision and production build gates
 
