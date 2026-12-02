@@ -1,0 +1,49 @@
+GitHub failure investigation (Section 4)
+=======================================
+
+Deploy a complete Cloud package after the section's checks pass. The existing
+GitHub worker and watch schema are reused; no new cron or table is needed.
+The new investigation_read policy is off by default for existing and new
+connections. In Connections > GitHub, enable updates, Agent reading and
+failure investigation for permitted repositories, and set the GitHub specialist
+to proactive. A changed connection policy requires reviewing/resuming saved
+watches under the existing grant-revision rules. Source-code previews retain
+their own independent permission. No GitHub write permission is requested.
+
+The server worker investigates failed watched PRs against the observed head,
+base, workflow run and attempt. It reads at most two failing workflows, two
+failed jobs per workflow, two job-log samples in total, up to 30 annotations
+per job, and one bounded prior-run sample per workflow when the same PR/fork
+can be verified. A matching prior success on the same head is a possible
+intermittent failure, not proof. An earlier different-head success is only
+context. Annotation paths are intersected with the first page of changed PR
+files. Candidate paths are not a confirmed defect. The current PR is checked
+again after collection. Coverage is provisional and bounded; missing, denied,
+truncated, or unverifiable evidence is reported as partial. No raw log or
+annotation message is saved or provided to an LLM. The log reader only follows
+one GitHub-issued HTTPS redirect to the documented Actions blob-storage host
+pattern, never forwards the GitHub credential, and samples at most 128 KiB.
+Unsupported hosts or insufficient time produce partial coverage. Only fixed
+classification signals and scoped identifiers/paths are retained. The report
+is attached to the encrypted watch observation; only a fixed summary/action
+enters the current private coordination feed. Existing reviewed /github
+snapshots remain metadata-only. The existing phone authorization evidence
+hash is unchanged. Classification does not start a call, retry, edit or merge.
+Optional evidence-access failures retain the verified core PR observation and
+an explicit partial report. Investigation rate limits retain that observation
+and pause every watch using the same credential for GitHub's retry delay.
+A PR head/base change during collection still rejects the obsolete observation.
+
+View the report under the saved watch in GitHub Workspace and in existing
+original-conversation watch cards. Top of Mind reads the current bounded summary
+through the native coordination adapter. Unbound milestone notifications remain
+generic and link to the private workspace. Repeated identical failures reuse
+one report for ten minutes, then recheck within the same provider budget.
+Paused/stopped watches retain historical observations; access revocation hides
+the investigation. The existing owner/lease fence controls publication.
+
+Acceptance: run php tests/github-failure-investigation-v1.php in a source
+checkout. The fixture uses synthetic GitHub responses and a fake HTTP boundary;
+the shared Gmail, Reviewed Sources and Images workflow also runs the native
+watch-card service and browser journeys. A live owner-approved failed-watch
+test is still required to verify production network access and log delivery.

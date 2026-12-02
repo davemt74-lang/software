@@ -135,7 +135,7 @@ function vp3_github_store_grant_v1(PDO $pdo,array $actor,array $token,array $ide
         else{$q=$pdo->prepare("INSERT INTO agent_connections_v1(external_account_id,account_email,authorization_key,client_fingerprint,access_token_enc,refresh_token_enc,access_expires_at,owner_user_id,provider,status,read_enabled,send_enabled,followups_enabled) VALUES(?,?,?,?,?,?,?,?,'github','connected',1,0,0)");$q->execute([...$values,$owner]);$connection=(int)$pdo->lastInsertId();}
         vp3_github_clear_derived_v1($pdo,$owner);
         vp3_github_save_setting_v1($pdo,vp3_github_policy_key_v1($owner),['connection_id'=>$connection,'grant'=>hash('sha256',$grant),'revision'=>bin2hex(random_bytes(16)),
-            'repositories'=>[],'updates'=>(bool)($pending['updates']??false),'agent_read'=>(bool)($pending['agent_read']??false),'code_read'=>false]);
+            'repositories'=>[],'updates'=>(bool)($pending['updates']??false),'agent_read'=>(bool)($pending['agent_read']??false),'code_read'=>false,'investigation_read'=>false]);
     });
 }
 function vp3_github_clear_derived_v1(PDO $pdo,int $owner):void
@@ -177,12 +177,12 @@ function vp3_github_access_v1(PDO $pdo,array $actor,?string $revision=null,?call
 }
 function vp3_github_state_v1(PDO $pdo,array $actor):array
 {
-    $live=vp3_github_user_v1($pdo,$actor);$state=['app'=>vp3_github_app_state_v1(),'connected'=>false,'login'=>'','revision'=>'','repositories'=>[],'updates'=>false,'agent_read'=>false,'code_read'=>false,'disconnect_revision'=>''];
+    $live=vp3_github_user_v1($pdo,$actor);$state=['app'=>vp3_github_app_state_v1(),'connected'=>false,'login'=>'','revision'=>'','repositories'=>[],'updates'=>false,'agent_read'=>false,'code_read'=>false,'investigation_read'=>false,'disconnect_revision'=>''];
     if(!vp3_github_ready_v1($pdo))return $state+['reason'=>'upgrade_required'];
     $row=vp3_github_row_v1($pdo,(int)$live['id']);if(!$row)return $state+['reason'=>'not_connected'];
     if($row['status']!=='disconnected')$state['disconnect_revision']=hash('sha256',$row['id'].'|'.$live['id'].'|'.$row['authorization_key']);
     try{$ctx=vp3_github_grant_v1($pdo,$actor);return array_replace($state,['connected'=>true,'login'=>$row['account_email'],'revision'=>$ctx['policy']['revision'],
-        'repositories'=>$ctx['policy']['repositories'],'updates'=>$ctx['policy']['updates'],'agent_read'=>$ctx['policy']['agent_read'],'code_read'=>$ctx['policy']['code_read'],'reason'=>'ready']);}
+        'repositories'=>$ctx['policy']['repositories'],'updates'=>$ctx['policy']['updates'],'agent_read'=>$ctx['policy']['agent_read'],'code_read'=>$ctx['policy']['code_read'],'investigation_read'=>($ctx['policy']['investigation_read']??false)===true,'reason'=>'ready']);}
     catch(Vp3DevelopmentGitHubErrorV1){return $state+['reason'=>$row['status']==='reauthorize'?'reauthorize':'connection_unavailable'];}
 }
 function vp3_github_repositories_v1(PDO $pdo,array $actor,?callable $http=null):array
@@ -206,9 +206,10 @@ function vp3_github_policy_save_v1(PDO $pdo,array $actor,array $input,?callable 
     if(!is_array($ids)||!array_is_list($ids)||count($ids)>20||count(array_unique($ids,SORT_REGULAR))!==count($ids))throw new Vp3DevelopmentGitHubErrorV1('Select up to 20 installed repositories.',422);
     foreach($ids as $id)if(!is_int($id)||$id<1)throw new Vp3DevelopmentGitHubErrorV1('Choose repositories from this GitHub connection.',422);
     foreach(['updates','agent_read','code_read'] as $key)if(!is_bool($input[$key]??null))throw new Vp3DevelopmentGitHubErrorV1('Review the GitHub permissions.',422);
+    if(array_key_exists('investigation_read',$input)&&!is_bool($input['investigation_read']))throw new Vp3DevelopmentGitHubErrorV1('Review failure investigation permission.',422);
     $available=vp3_github_repositories_v1($pdo,$actor,$http)['repositories'];$selected=array_values(array_filter($available,static fn($r)=>in_array($r['id'],$ids,true)));
     if(count($selected)!==count($ids))throw new Vp3DevelopmentGitHubErrorV1('A selected repository is no longer installed or accessible.',409);
-    $owner=(int)$ctx['user']['id'];$next=array_replace($ctx['policy'],['repositories'=>$selected,'updates'=>$input['updates'],'agent_read'=>$input['agent_read'],'code_read'=>$input['code_read'],'revision'=>bin2hex(random_bytes(16))]);
+    $owner=(int)$ctx['user']['id'];$next=array_replace($ctx['policy'],['repositories'=>$selected,'updates'=>$input['updates'],'agent_read'=>$input['agent_read'],'code_read'=>$input['code_read'],'investigation_read'=>($input['investigation_read']??$ctx['policy']['investigation_read']??false)===true,'revision'=>bin2hex(random_bytes(16))]);
     section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$ctx,$owner,$next):void{
         $current=vp3_github_grant_v1($pdo,$actor,$ctx['policy']['revision']);if(!hash_equals($current['stamp'],$ctx['stamp']))throw new Vp3DevelopmentGitHubErrorV1('GitHub permissions changed.',409);
         vp3_github_clear_derived_v1($pdo,$owner);vp3_github_save_setting_v1($pdo,vp3_github_policy_key_v1($owner),$next);

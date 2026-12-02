@@ -1,7 +1,16 @@
 <?php
 declare(strict_types=1);
 // Exercise the actual Save -> native assignment -> worker -> fake carrier path.
-require __DIR__.'/operator-schedule-calendar-v1.php';
+// Use the native SQLite/MySQL contact fixture, without SQLite-only handset tests.
+require __DIR__.'/phone-contact-management-v1.php';
+require_once dirname(__DIR__).'/includes/agent-operator-dispatch-worker-v1.php';
+vp3_operator_admission_install_v1($pdo);
+vp3_operator_auto_call_ensure_schema_v1($pdo);
+vp3_phone_recording_ensure_schema_v1($pdo);
+ddl("CREATE TABLE phone_voice_turns_v140(id INTEGER PRIMARY KEY AUTOINCREMENT,call_sid VARCHAR(40),step_number INTEGER,owner_user_id INTEGER,agent_id INTEGER,speech_hash TEXT,speech_text TEXT,response_text TEXT,state VARCHAR(16),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,UNIQUE(call_sid,step_number))");
+vp3_phone_browser_config_save_v1(['api_key_sid'=>'SK'.str_repeat('a',32),'api_key_secret'=>'fixture-secret-for-browser','twiml_app_sid'=>'AP'.str_repeat('b',32)]);
+vp3_phone_browser_number_policy_set_v1($pdo,1,true,true);
+vp3_phone_recording_save_policy_v1($pdo,user(),7,['enabled'=>true,'retain_audio'=>true,'transcribe'=>true,'analyze'=>false]);
 $pdo->exec('DELETE FROM phone_operator_scheduled_assignments_v1');
 $pdo->exec('DELETE FROM phone_operator_occurrences_v1');
 $pdo->exec('DELETE FROM phone_operator_carrier_attempts_v1');
@@ -9,6 +18,10 @@ $pdo->exec('DELETE FROM phone_browser_calls_v1');
 $pdo->exec('DELETE FROM phone_voice_calls_v130');
 $pdo->exec('DELETE FROM user_calendar_events');
 $autoScope=vp3_phone_workspace_scope_v1($pdo,user(),['conversation_id'=>11,'agent_id'=>0]);
+$autoPerson=detail($id)['contact'];
+vp3_operator_auto_call_save_v1($pdo,$autoScope,['contact_id'=>$id,'number_id'=>1,'expected_revision'=>0,
+    'expected_destination'=>$autoPerson['phone_e164'],'expected_line'=>'+16025550101',
+    'settings'=>vp3_operator_auto_call_defaults_v1(),'enabled'=>true]);
 $autoNow=time();$autoDue=strtotime('tomorrow 12:00:00 UTC');
 $autoInput=schedule_input($id,['mutation_id'=>'fixture-atomic-operator-save-001','date'=>gmdate('Y-m-d',$autoDue),
     'agent_id'=>0,'conversation_id'=>11,
