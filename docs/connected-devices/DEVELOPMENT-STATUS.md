@@ -1,12 +1,16 @@
 2026-12-01 independent SDK audit: confirmed both starter SDKs remain local benches,
 with production kit enrollment/media/permission/Tracky integration unimplemented.
 Otro flash-offset PR #388 reviewed and merged at df795898f6769e75b06c57800d59fbb0f3d11ab2
-(10 hosted jobs passed). S31 lifecycle/session repair is in Otro PR #389;
+(10 hosted jobs passed). S31 lifecycle/session repair merged in Otro PR #389 at
+790b2eac4480b216c8e38ccebd29288e44c117e5 after 11 successful hosted jobs;
 35 Python tests plus sanitizer-tested actual main.c/core paths pass locally,
 with hardware doubles and no physical acceptance. Cloud fleet permission flags
 used PHP truthiness: string "false" could become an allowed/current observation.
-The repair enforces JSON booleans; Hardware Tracky now passes 85 SQLite checks
-including 28 new negative cases. Existing ownership/Builder/Store/payment tests
+The repair enforces JSON booleans; Hardware Tracky now passes 100 SQLite checks
+including 28 new malformed-boolean cases and current fleet-read boundaries.
+Main fleet-health GET now avoids DDL, checks owner/plugin/native authorization,
+qualifies stale observations and clears denied/failed browser refresh results.
+Artifact integrity follow-up is in Otro PR #390 (49 local S31 tests). Existing ownership/Builder/Store/payment tests
 pass 99/55/155/153. Hosted final revisions and outstanding gates are tracked in
 [the detailed audit](SDK-INTEGRATION-AUDIT-2026-12-01.md). No full-system 10/10,
 authenticated kit connectivity, deployed change or physical certification claimed.

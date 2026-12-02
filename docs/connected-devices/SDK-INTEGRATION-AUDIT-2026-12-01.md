@@ -8,7 +8,7 @@ check the evidence ledger and PR heads before treating a repair as released.
 **The two local benches do not implement authenticated production devices.**
 Audio Starter has a substantial defensive local test/flash implementation. The
 S31 bench had independently reproduced correctness and lifecycle defects; the
-repair is in Otro PR [#389](https://github.com/davemt74-lang/otro/pull/389).
+repair merged in Otro PR [#389](https://github.com/davemt74-lang/otro/pull/389).
 Production kit enrollment, credentials, kit media transport, effective remote
 sensor permissions and authenticated per-kit Tracky events remain missing.
 Neither a compilation nor a HomeServer heartbeat closes those gaps.
@@ -21,7 +21,10 @@ No device, microphone, camera, live account or production database was exercised
 Baselines: Cloud `306fb84a` and Otro `df795898f6769e75b06c57800d59fbb0f3d11ab2`.
 The latter includes the independently reviewed/merged flash-offset PR #388,
 reviewed head `636eabb1cdbaa08fba6175aeb0f253bb318b0510`, 10 successful hosted
-jobs. PR #389 initially publishes source-equivalent tree
+jobs. PR #389 merged at `790b2eac4480b216c8e38ccebd29288e44c117e5` after all
+11 hosted jobs passed on `764fe941c9f66a3ed4b3b5b9cf6e80da4ccd4f4e`, including
+actual ESP32-S31 compilation and Windows/Linux host checks. Its first revision
+published source-equivalent tree
 `c9be86bcfcf9c13369ecb86737e0fce2e88d4036` at
 `480b1c5d38a414ffb6176e5ac8916650e942bea3`.
 
@@ -84,8 +87,9 @@ observation establishes its reporting source, not independent embedded identity.
 | F08 | High privacy / validation | Cloud fleet normalizer used PHP !empty on diagnostic/recovery/visibility flags; string "false" became true | Reproduced; current Cloud repair requires JSON booleans and adds 28 negative cases to the actual mirror/projection suite |
 | F09 | Production release blocker | Neither bench has owner-bound credentials, production kit media transport or per-kit authenticated telemetry | Missing implementation; do not score as integrated from manual records or legacy HomeServer tests |
 | F10 | Production release blocker | Neither firmware distribution establishes a production signing/provisioning trust root | Define signing/storage/generation policy; implement verified artifact and rollback path; no secure-boot/flash-encryption hardware provisioning is asserted |
-| F11 | Medium distribution | S31 prebuilt verifier accepts image magic plus resealable hashes, and flashes original paths after checking them | Add structural chip/application/partition validation and stage checked bytes; test wrong target, corrupt table and post-check replacement |
-| F12 | Medium reproducibility | S31 pins BSP but transitive components are resolved without a committed dependency lock; previous release-status still said awaiting build | #389 retains build dependency lock/config artifacts; lock/pin release dependencies and generate release status from actual evidence |
+| F11 | High distribution | S31 prebuilt verifier accepted image magic plus resealable hashes, and flashed original paths after checking them | Otro PR #390 adds structural chip/application/partition validation, reviewed digest and private staging; 49 local tests pass, hosted checks pending |
+| F12 | Medium reproducibility | Actual S31 app descriptor reported version 1 while the bench claimed 0.2.0; transitive components were unlocked | #389 binds compiled PROJECT_VER to S31_VERSION and checks it in the actual build; dependency lock/config artifacts retained; pinning release dependencies remains a gate |
+| F13 | High privacy/freshness | Main fleet-health API returned raw stored snapshots without current owner/plugin/native-session/freshness guards and attempted DDL on GET | Current Cloud repair reuses owner/session fences, read-time qualification and read-only queries; UI clears unavailable/private cached results and rejects late responses |
 
 ## Scores and evidence-based completion gates
 
@@ -106,7 +110,7 @@ Pending hosted/physical results are not counted as passes.
 | Shared SDK architecture | 3 | Existing board-specific benches remain separate; implement shared capability/enrollment/media/event contracts without mixing incompatible drivers/toolchains | Cross-board pilot interoperability unverified |
 | HomeServer adapters | 5 | Existing serial controller/desktop audio paths are real but different; implement source-bound kit gateway with existing Agent authority, permissions and cancellation | Real controller transport performance unverified |
 | VP3 Cloud integration | 6 | Purchase/register/Builder tests pass 99/55 plus Store155/payment153; add credential/session lifecycle and genuine installation binding | Pairing physical kit to the purchased unit unverified |
-| Tracky integration | 5 | Existing association projection 57 baseline checks, 85 after typed-flag repair; per-kit authenticated event ingestion/freshness/replay remains missing | Device disconnect/reconnect and multi-kit live evidence unverified |
+| Tracky integration | 5 | Existing association projection 57 baseline checks, 100 after typed-flag and fleet-read repair; per-kit authenticated event ingestion/freshness/replay remains missing | Device disconnect/reconnect and multi-kit live evidence unverified |
 | Agent integration | 2 | Existing canonical physical Agent handles desktop audio; kit input/output adapter, touch actions, permitted image turns and device display still missing | End-to-end speech/image/touch interaction unverified |
 | Security | 4 | Local replay/input bounds and owner-isolation tests exist; F08 repaired; production identity, media permissions, signed updates and adversarial lifecycle still absent | Credential provisioning/storage and physical recovery unverified |
 | Testing/distribution | 7 | Independent local host/core/actual-firmware-double tests; hosted final-revision evidence, reproducible S31 packages and genuine production lifecycle tests required | Full hardware checklist outstanding |
@@ -123,14 +127,16 @@ actual versions and failures, rather than replacing a failing check.
 - Otro #389: native `test_core.c` and `test_firmware.c` compiled with `-Wall -Wextra -Werror -fsanitize=address,undefined` — pass. Local LeakSanitizer cannot operate under executor ptrace, so local runs use `ASAN_OPTIONS=detect_leaks=0`; hosted sanitizer coverage is retained.
 - Cloud: `php tests/hardware-builds-v1.php` — 55 SQLite checks pass.
 - Cloud: `php tests/hardware-owned-v1.php` — 99 SQLite checks pass.
-- Cloud: `php tests/hardware-tracky-v1.php` — 57 baseline; 85 after typed-flag repair, all pass on SQLite.
+- Cloud: `php tests/hardware-tracky-v1.php` — 57 baseline; 100 after typed-flag and fleet-read repair, all pass on SQLite.
 - Cloud: `php tests/hardware-store-v1.php` and `php tests/hardware-store-payments-v1.php` — 155/153 SQLite checks pass.
-- Cloud: fleet-health PHP unit and Node contract tests pass with the typed-boolean repair.
+- Cloud: fleet-health PHP unit, Node contract and behavioral UI refresh/revocation/stale-response tests pass with the typed-boolean/read-authority repair.
+- Audio Starter: independently checked original hosted run 46794420167; actual firmware, Windows/Linux host tests and standalone Windows packaging jobs all succeeded on unchanged SDK source.
+- HomeServer migration upgrade, hardware adapter v0.20, Section 15 authority/receipts/silent-controller and room-device automation tests pass locally.
 - Audio Starter native C controller/parser: **125 assertions pass** against pinned IDF cJSON `acc76239bee01d8e9c858ae2cab296704e52d916`, under ASan/UBSan with the stated local ptrace limitation.
 - HomeServer desktop `device_audio_v030.py` and `device_audio_v040.py` pass with fake PortAudio devices; this is not kit microphone/speaker evidence.
 
-Hosted job results, merges and exact final SHAs must be appended after they are
-observed. No new final-revision firmware compilation, Windows pass, production
+Current merged S31 lifecycle evidence is recorded above. Hosted results for the
+artifact-integrity and Cloud read-boundary repairs must be appended after observed. No new final-revision firmware compilation, Windows pass, production
 deployment or release ZIP is inferred from local C compilation.
 
 ## Required end-to-end production acceptance

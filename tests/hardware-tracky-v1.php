@@ -163,6 +163,9 @@ final class HardwareTrackyRaceStatementV1 extends PDOStatement
         if(isset($GLOBALS['tracky_read_race'])&&str_contains($this->queryString,'FROM tracky_cloud_events WHERE')){
             $race=$GLOBALS['tracky_read_race'];unset($GLOBALS['tracky_read_race']);$race();
         }
+        if(isset($GLOBALS['fleet_read_race'])&&str_contains($this->queryString,'FROM tracky_cloud_federation_fleet_health WHERE')){
+            $race=$GLOBALS['fleet_read_race'];unset($GLOBALS['fleet_read_race']);$race();
+        }
         return $rows;
     }
 }
@@ -184,6 +187,38 @@ $GLOBALS['tracky_read_race']=fn()=>$pdo->exec('UPDATE users SET is_active=0 WHER
 ht_denied(403,fn()=>vp3_hardware_tracky_view_v1($pdo,$a,$siteRow),'Account deactivation during a read rejects the whole result');$pdo->exec('UPDATE users SET is_active=1 WHERE id=1');
 ht_check(!str_contains(json_encode(vp3_hardware_tracky_view_v1($pdo,$a,$siteRow)),'authorization_hash')
     &&!str_contains(json_encode(vp3_hardware_tracky_sources_v1($pdo,$a)),'session_token_hash'),'Internal session fencing never exposes credential hashes');
+// The main Tracky API must enforce the same read boundaries as My hardware.
+$report=tracky_v280_ffh_report($pdo,1);
+ht_check($report['available']&&$report['preferred_fleet_health']['sites'][0]['diagnostics_current'],'Current authorized fleet report is read from installed storage');
+$pdo->exec("UPDATE homeserver_https_sessions SET status='revoked' WHERE user_id=1");
+ht_check(!tracky_v280_ffh_report($pdo,1)['available'],'Fleet API suppresses revoked HomeServer snapshots');
+$pdo->exec("UPDATE homeserver_https_sessions SET status='active' WHERE user_id=1");
+$pdo->prepare('UPDATE tracky_cloud_sites SET last_seen_at=? WHERE user_id=1')->execute([ht_sqltime(-400)]);
+$report=tracky_v280_ffh_report($pdo,1)['preferred_fleet_health'];
+ht_check($report['overall_state']==='stale'&&!$report['sites'][0]['diagnostics_current']&&!$report['sites'][0]['current_claims_allowed'],'Fresh snapshot cannot override a stale HomeServer connection');
+ht_check($report['sites'][0]['devices'][0]['state']==='stale'&&$report['sites'][0]['devices'][0]['runtime_status']==='last_known','Stale fleet snapshot never presents an online runtime');
+$pdo->prepare('UPDATE tracky_cloud_sites SET last_seen_at=? WHERE user_id=1')->execute([ht_sqltime(-1)]);
+$plugin=false;ht_check(!tracky_v280_ffh_report($pdo,1)['available'],'Fleet API respects current Tracky disable');$plugin=true;
+$participant=['owner_user_id'=>1];ht_denied(403,fn()=>tracky_v280_ffh_report($pdo,1),'Participant context cannot read owner fleet diagnostics');$participant=null;
+$pdo->exec('UPDATE users SET is_active=0 WHERE id=1');ht_denied(403,fn()=>tracky_v280_ffh_report($pdo,1),'Fleet API rechecks current active account');$pdo->exec('UPDATE users SET is_active=1 WHERE id=1');
+$GLOBALS['fleet_read_race']=fn()=>$pdo->exec("UPDATE homeserver_https_sessions SET status='revoked' WHERE user_id=1");
+ht_check(!tracky_v280_ffh_report($pdo,1)['available'],'Fleet revocation during collection suppresses all pending snapshots');
+$pdo->exec("UPDATE homeserver_https_sessions SET status='active' WHERE user_id=1");
+$GLOBALS['fleet_read_race']=fn()=>$pdo->prepare('UPDATE homeserver_https_sessions SET session_token_hash=? WHERE user_id=1')->execute([hash('sha256','new-fleet-session')]);
+ht_check(!tracky_v280_ffh_report($pdo,1)['available'],'Fleet re-pairing during collection cannot inherit the old generation result');
+$GLOBALS['fleet_read_race']=static function():void{$GLOBALS['plugin']=false;};
+ht_check(!tracky_v280_ffh_report($pdo,1)['available'],'Fleet policy disable during collection suppresses pending diagnostics');$plugin=true;
+$GLOBALS['fleet_read_race']=fn()=>$pdo->exec('UPDATE users SET is_active=0 WHERE id=1');
+ht_denied(403,fn()=>tracky_v280_ffh_report($pdo,1),'Fleet owner deactivation during collection rejects the full response');$pdo->exec('UPDATE users SET is_active=1 WHERE id=1');
+$changed=$fleet;$changed['sites'][0]['diagnostics_allowed']=false;ht_fleet($pdo,$changed);
+ht_check(tracky_v280_ffh_report($pdo,1)['preferred_fleet_health']['sites'][0]['devices']===[],'Fleet diagnostic withdrawal never exposes cached device records');
+$changed=$fleet;$changed['generated_at']=(time()+600)*1000;ht_fleet($pdo,$changed);
+ht_check(tracky_v280_ffh_report($pdo,1)['preferred_fleet_health']['overall_state']==='stale','A future-generated fleet snapshot cannot be current');
+$changed=$fleet;$changed['sites'][0]['devices'][0]['last_seen_at']=ht_isotime(-400);ht_fleet($pdo,$changed);
+$report=tracky_v280_ffh_report($pdo,1)['preferred_fleet_health'];
+ht_check($report['sites'][0]['devices'][0]['state']==='stale','A live HomeServer cannot make an absent native device current');
+ht_fleet($pdo,$fleet);
+ht_check(!str_contains(json_encode(tracky_v280_ffh_report($pdo,1)),'session_token_hash')&&!str_contains(json_encode(tracky_v280_ffh_report($pdo,1)),'authorization_hash'),'Fleet read authority never exposes internal credential hashes');
 $pdo->exec('DROP TABLE tracky_cloud_federation_fleet_health');
 ht_check(count(vp3_hardware_tracky_sources_v1($pdo,$a)['sources'])===1,'Existing Tracky without optional fleet diagnostics still offers site activity');
 ht_check(vp3_hardware_tracky_view_v1($pdo,$a,$siteRow)['available'],'Site-only integration does not require future device or SDK tables');

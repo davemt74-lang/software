@@ -181,19 +181,94 @@ function tracky_v280_ffh_ingest(PDO $pdo,int $userId,string $reportingSiteId,arr
     $stmt->execute([$userId,$reportingSiteId,$snapshot['local_site_id'],$snapshot['generated_at'],$snapshot['overall_state'],$hash,$json]);
     return ['accepted'=>true,'changed'=>1,'stale'=>0,'idempotent'=>0];
 }
+/** Qualify a stored mirror at read time. A receipt/heartbeat never refreshes a device observation. */
+function tracky_v280_ffh_qualify(array $snapshot,bool $sourceFresh): array
+{
+    $qualified=!$sourceFresh;
+    foreach($snapshot['sites'] as &$site){
+        $allowed=$site['diagnostics_allowed']===true&&$site['agent_visible']===true;
+        $current=$sourceFresh&&$allowed&&$site['diagnostics_current']===true&&$site['current_claims_allowed']===true;
+        if(!$allowed)$site['devices']=[];
+        if(!$current){
+            $site['diagnostics_current']=false;$site['current_claims_allowed']=false;
+            if($site['state']==='healthy')$site['state']='stale';
+            if($site['federation_state']==='current')$site['federation_state']='last_known';
+            $qualified=true;
+        }
+        foreach($site['devices'] as &$device){
+            if(!$current||!vp3_hardware_tracky_recent_v1($device['last_seen_at'])||$device['stale_age_ms']>300000){
+                if(in_array($device['state'],['healthy','degraded','recovering'],true))$device['state']='stale';
+                $device['runtime_status']='last_known';$qualified=true;
+            }
+        }
+        unset($device);$site['device_count']=count($site['devices']);
+    }
+    unset($site);
+    if($qualified&&$snapshot['overall_state']==='healthy')$snapshot['overall_state']='stale';
+    $snapshot['counts']=[
+        'sites'=>count($snapshot['sites']),'devices'=>array_sum(array_column($snapshot['sites'],'device_count')),
+        'healthy'=>count(array_filter($snapshot['sites'],static fn($s)=>$s['state']==='healthy')),
+        'degraded'=>count(array_filter($snapshot['sites'],static fn($s)=>in_array($s['state'],['degraded','stale','recovering'],true))),
+        'critical'=>count(array_filter($snapshot['sites'],static fn($s)=>in_array($s['state'],['failed','offline'],true))),
+    ];
+    return $snapshot;
+}
 function tracky_v280_ffh_report(PDO $pdo,int $userId): array
 {
-    if($userId<1)return ['available'=>false,'protocol'=>VP3_TRACKY_FLEET_HEALTH_PROTOCOL_V280];
-    tracky_v280_ffh_ensure_schema($pdo);
-    $q=$pdo->prepare('SELECT reporting_site_id,snapshot_json,updated_at FROM tracky_cloud_federation_fleet_health WHERE user_id=? ORDER BY updated_at DESC,reporting_site_id');
-    $q->execute([$userId]);$snapshots=[];
-    foreach($q->fetchAll()?:[] as $row){
-        $decoded=json_decode((string)($row['snapshot_json']??''),true);
-        if(is_array($decoded))$snapshots[]=['reporting_site_id'=>(string)$row['reporting_site_id'],'updated_at'=>(string)$row['updated_at'],'fleet_health'=>$decoded];
-    }
-    return ['available'=>!empty($snapshots),'protocol'=>VP3_TRACKY_FLEET_HEALTH_PROTOCOL_V280,'snapshots'=>$snapshots,
-      'preferred_fleet_health'=>$snapshots[0]['fleet_health']??null,'cloud_role'=>'mirror_only','cloud_read_only'=>true,
+    // Reuse the existing owner-only read authority and native session fence.
+    // require_once is deliberately inside the call: tracky-cloud includes this
+    // file while hardware-tracky itself depends on tracky-cloud.
+    require_once __DIR__.'/hardware-tracky-v1.php';
+    $base=['available'=>false,'protocol'=>VP3_TRACKY_FLEET_HEALTH_PROTOCOL_V280,'snapshots'=>[],
+      'preferred_fleet_health'=>null,'cloud_role'=>'mirror_only','cloud_read_only'=>true,
       'remote_command_execution'=>false,'authority_mutation'=>false];
+    if($userId<1)return $base;
+    $user=vp3_hardware_tracky_scope_v1($pdo,['id'=>$userId]);
+    if(!tracky_cloud_v270_plugin_enabled($pdo,$user)||!vp3_hardware_tracky_ready_v1($pdo))return $base;
+    try{
+        // Capture current source generations BEFORE collecting mirror rows.
+        // A revoke/re-pair during collection cannot inherit the old result.
+        $q=$pdo->prepare('SELECT site_id FROM tracky_cloud_sites WHERE user_id=? ORDER BY site_id LIMIT 100');
+        if($q===false||!$q->execute([$userId]))return $base;
+        $authorities=[];
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $sourceId){
+            $source=vp3_hardware_tracky_site_v1($pdo,$userId,(string)$sourceId);
+            if($source&&$source['authorized'])$authorities[(string)$sourceId]=$source;
+        }
+        // Reads never install schema, contact HomeServer, or refresh telemetry.
+        $q=$pdo->prepare('SELECT reporting_site_id,local_site_uuid,generated_at_ms,semantic_hash,snapshot_json,received_at,updated_at
+            FROM tracky_cloud_federation_fleet_health WHERE user_id=? ORDER BY updated_at DESC,reporting_site_id LIMIT 100');
+        if($q===false||!$q->execute([$userId]))return $base;
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    }catch(PDOException){return $base;}
+    $snapshots=[];
+    foreach($rows as $row){
+        $siteId=(string)$row['reporting_site_id'];
+        $site=$authorities[$siteId]??null;
+        if(!$site||!$site['authorized']||strlen((string)$row['snapshot_json'])>262144)continue;
+        try{
+            $decoded=json_decode((string)$row['snapshot_json'],true,24,JSON_THROW_ON_ERROR);
+            if(!is_array($decoded)||array_is_list($decoded))continue;
+            $snapshot=tracky_v280_ffh_normalize($decoded);
+            if(!hash_equals((string)$row['semantic_hash'],hash('sha256',tracky_cloud_v270_json($snapshot)))
+                ||$snapshot['local_site_id']!==$row['local_site_uuid']||(int)$snapshot['generated_at']!==(int)$row['generated_at_ms'])continue;
+        }catch(Throwable){continue;}
+        $continuity=vp3_tracky_continuity_v1($pdo,$userId);
+        $nowMs=(int)floor(microtime(true)*1000);$generated=(int)$snapshot['generated_at'];
+        $fresh=$generated>0&&$generated<=$nowMs&&$nowMs-$generated<=300000
+            &&vp3_hardware_tracky_recent_v1($row['received_at'])&&vp3_hardware_tracky_recent_v1($row['updated_at'])
+            &&vp3_hardware_tracky_recent_v1($site['last_seen_at'])&&$site['status']==='healthy'&&($continuity['current']??false)===true;
+        $again=vp3_hardware_tracky_site_v1($pdo,$userId,$siteId);
+        if(!$again||!$again['authorized']||!hash_equals($site['authorization_hash'],$again['authorization_hash'])
+            ||!hash_equals($site['device_id'],$again['device_id']))continue;
+        // The second source read may have become stale while collecting rows.
+        $fresh=$fresh&&vp3_hardware_tracky_recent_v1($again['last_seen_at'])&&$again['status']==='healthy';
+        $snapshots[]=['reporting_site_id'=>$siteId,'updated_at'=>(string)$row['updated_at'],
+            'fresh'=>$fresh,'fleet_health'=>tracky_v280_ffh_qualify($snapshot,$fresh)];
+    }
+    $live=vp3_hardware_tracky_scope_v1($pdo,$user);
+    if(!tracky_cloud_v270_plugin_enabled($pdo,$live))return $base;
+    return array_replace($base,['available'=>$snapshots!==[],'snapshots'=>$snapshots,'preferred_fleet_health'=>$snapshots[0]['fleet_health']??null]);
 }
 function tracky_v280_ffh_public_capability(): array
 {

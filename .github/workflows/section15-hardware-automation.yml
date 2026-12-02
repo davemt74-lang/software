@@ -28,6 +28,9 @@ on:
       - 'tests/fixtures/hardware-tracky*'
       - 'includes/tracky-cloud-v270.php'
       - 'includes/tracky-federation-fleet-health-v280.php'
+      - 'api/tracky-federation-fleet-health-v280.php'
+      - 'tracky-federation-fleet-health-v280.js'
+      - 'tests/tracky-fleet-health-read-ui-v1.mjs'
       - 'includes/agent-tracky-read-v1.php'
       - 'includes/homeserver-https-relay-v1300.php'
       - 'includes/homeserver-reconciliation-v246.php'
@@ -74,6 +77,9 @@ on:
       - 'tests/fixtures/hardware-tracky*'
       - 'includes/tracky-cloud-v270.php'
       - 'includes/tracky-federation-fleet-health-v280.php'
+      - 'api/tracky-federation-fleet-health-v280.php'
+      - 'tracky-federation-fleet-health-v280.js'
+      - 'tests/tracky-fleet-health-read-ui-v1.mjs'
       - 'includes/agent-tracky-read-v1.php'
       - 'includes/homeserver-https-relay-v1300.php'
       - 'includes/homeserver-reconciliation-v246.php'
@@ -198,6 +204,7 @@ jobs:
           node tests/hardware-builds-browser-v1.mjs
           node tests/hardware-store-browser-v1.mjs
           node tests/hardware-owned-browser-v1.mjs
+          node tests/tracky-fleet-health-read-ui-v1.mjs
           node tests/member-navigation-contract.mjs
           node tests/member-sidebar-shell-contract.mjs
           node tests/member-header-contract.mjs
