@@ -20,6 +20,7 @@
   const presenceStates = new Set([...assignmentStates,'thinking','working','waiting_specialist','waiting_owner','waiting_reply',
     'ready_to_report','checked','idle','unknown','blocked','unavailable','armed','awaiting_consent']);
   const icons = {
+    video:'M3 5h13v14H3z M16 10l5-4v12l-5-4 M6 5v14 M3 9h3 M3 15h3',
     annotation:'M4 4h16v16H4z M7 15l8-8 2 2-8 8H7z',
     'image-generator':'M4 4h16v16H4z M4 16l5-5 4 4 2-2 5 5 M15 8h.01',
     'email':'M3 6h18v12H3z M3 7l9 6 9-6',

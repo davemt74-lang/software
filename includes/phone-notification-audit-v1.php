@@ -201,7 +201,7 @@ function vp3_phone_notification_reconcile_v1(PDO $pdo,int $now,?string $testKey=
         WHERE s.asset_id IS NOT NULL AND s.receipt_id IS NOT NULL AND m.created_at>=? AND n.id IS NULL ORDER BY s.receipt_id LIMIT 30",[$now,gmdate('Y-m-d H:i:s',$now-86400)])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rows as $r)vp3_phone_transaction_v1($pdo,static function()use($pdo,$r,$now,$testKey,&$count){
         if(vp3_phone_authorized_owner_v1($pdo,(int)$r['owner_user_id'],true)===null)return [];
-        vp3_phone_owner_activity_notice_v1($pdo,(int)$r['owner_user_id'],$r['device_id'],'editor','submission:'.$r['id'],'video-editor.php?asset='.(int)$r['asset_id'],$now,$testKey);$count++;return [];
+        vp3_phone_owner_activity_notice_v1($pdo,(int)$r['owner_user_id'],$r['device_id'],'editor','submission:'.$r['id'],vp3_phone_notification_editor_target_v1($pdo,(int)$r['owner_user_id'],$r['id'],(int)$r['asset_id']),$now,$testKey);$count++;return [];
     });
     return $count;
 }
@@ -234,4 +234,14 @@ function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n):bool
         return schema_metadata_table_exists($pdo,'vp3_phone_media_submissions_v1')&&(bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND device_id=? AND id=? AND asset_id IS NOT NULL AND receipt_id IS NOT NULL',[...$scope,$m[2]])->fetchColumn();
     }
     return false;
+}
+
+function vp3_phone_notification_editor_target_v1(PDO $pdo,int $owner,string $submission,int $asset):string
+{
+    if(function_exists('vp3_phone_project_delivery_v1')){
+        $route=vp3_phone_project_delivery_v1($pdo,$owner,$submission);
+        if(in_array($route['state'],['timeline_added','project_media'],true)&&$route['project_id']>0)
+            return 'video-editor.php?project='.(int)$route['project_id'];
+    }
+    return 'video-editor.php?asset='.$asset;
 }

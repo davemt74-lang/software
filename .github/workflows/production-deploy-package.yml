@@ -971,6 +971,9 @@ jobs:
                       phone-camera-editor-v1.css phone-camera-receiver-v1.js phone-map-camera-v1.js \
                       phone-camera-chat-preview-v1.js phone-camera-chat-preview-v1.css phone-recording-chat-owner-v1.js \
                       phone-recording-holder-v1.js phone-recording-holder-v1.css includes/phone-camera-recording-v1.php \
+                      phone-media-submission-v1.js includes/phone-media-submission-v1.php video-editor-workspace-v1.css \
+                      includes/phone-project-routing-v1.php includes/video-project-state-v1.php video-project-sync-v1.js \
+                      phone-editor-v1.css includes/phone-editor-app-view.php includes/agent-video-specialist-v1.php \
                       includes/phone-recording-media-v1.php \
                       phone-location-v1.css phone-tracking-v1.css docs/LIVE-EDITOR-PRIVATE-PHONE-PREVIEW.txt \
                       includes/phone-tracking-chat-v1.php docs/PHONE-TRACKING-PHASE1-INSTALL.txt \

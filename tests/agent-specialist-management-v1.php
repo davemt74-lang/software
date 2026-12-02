@@ -62,6 +62,7 @@ $legacy = vp3_specialist_management_state_v1($pdo, sm_user(1));
 sm_check(!$legacy['ready'] && $legacy['origin'] === 'legacy', 'uninstalled storage preserves an explicit legacy compatibility view');
 sm_check(sm_item($legacy,'profile')['active'] && sm_item($legacy,'gmail')['active'], 'existing profile and authorized optional specialists are not reset to new-user defaults');
 sm_check(sm_item($legacy,'media')['activity_mode'] === 'on_request', 'an existing Media invitation opt-out is preserved');
+sm_check(!sm_item($legacy,'video')['enabled'] && sm_item($legacy,'video')['activity_mode']==='on_request', 'legacy accounts do not automatically enable the new Video add-on');
 sm_check($pdo->query('SELECT total_changes()')->fetchColumn() === $before, 'state and access lookup perform no writes');
 sm_reject(fn()=>vp3_specialist_management_update_v1($pdo,sm_user(1),'gmail',$legacy['revision'],['enabled'=>false]),503,'editing before explicit upgrade is unavailable');
 
@@ -79,6 +80,7 @@ $migration = vp3_specialist_management_migrate_existing_accounts_v1($pdo,2);
 sm_check($migration['migrated'] === 1 && $migration['remaining'] === 0, 'migration resumes without resetting earlier accounts');
 sm_check(vp3_specialist_management_migrate_existing_accounts_v1($pdo)['migrated'] === 0, 'migration is idempotent');
 $legacy = vp3_specialist_management_state_v1($pdo,sm_user(1));
+sm_check(!sm_item($legacy,'video')['enabled'] && !sm_item($legacy,'video')['available'], 'migration does not grandfather a new paid Video slot');
 sm_check($legacy['migration'] === 'preserved' && $legacy['slots']['legacy'], 'saved legacy access is clearly labeled');
 sm_check(!sm_item(vp3_specialist_management_state_v1($pdo,sm_user(2)),'gmail')['available'], 'legacy migration does not grant product access to an unentitled account');
 sm_check(sm_item(vp3_specialist_management_state_v1($pdo,sm_user(2)),'tasks')['activity_mode'] === 'on_request', 'an explicitly disabled existing Initiative policy stays on-request');

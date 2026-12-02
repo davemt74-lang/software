@@ -545,7 +545,8 @@ $receipt=vp3_phone_chat_store_v1($pdo,1,7,2,'','Studio camera submitted a camera
 $marker=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id=?',[$receipt['assistant_message_id']])->fetchAll(PDO::FETCH_ASSOC);
 $privateReceipt=vp3_phone_chat_history_v1($pdo,$user,7,2,$marker,[]);
 phone_chat_test($privateReceipt[0]['message']===$receipt['answer']
-    && json_decode($privateReceipt[0]['context_json'],true)['actions']===[['type'=>'open_url','label'=>'Open submitted recording','url'=>'/vp3/media-library-file-v86.php?id=42']]
+    && json_decode($privateReceipt[0]['context_json'],true)['actions']===[['type'=>'open_url','label'=>'Open submitted recording','url'=>'/vp3/media-library-file-v86.php?id=42'],
+        ['type'=>'open_url','label'=>'Open in video editor','url'=>'/vp3/video-editor.php?asset=42']]
     && !str_contains(json_encode($marker),'media-library'),'only exact private Chat hydrates the submitted camera recording link');
 $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1];
 phone_chat_test(vp3_phone_chat_history_v1($pdo,$user,7,2,$marker,[])===$marker,'participant history omits the clip address and phone label');

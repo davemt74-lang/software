@@ -452,6 +452,7 @@ jobs:
           php tests/chat-sources-github-native-v1.php
           php tests/chat-github-watch-service-v1.php
           php tests/agent-github-watch-groups-race-v1.php
+          php tests/phone-project-routing-mysql-v1.php
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 
@@ -500,3 +501,39 @@ jobs:
           name: cloud-phone-browser-review
           path: tests/artifacts/phone-workspace-*.png
           if-no-files-found: error
+
+  phone-media-editor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, mbstring
+      - name: Prepare DOM interaction tests
+        run: npm install --prefix "$RUNNER_TEMP/video-dom" --no-audit --no-fund jsdom@26.1.0
+      - name: Check paired media and editor behavior
+        env:
+          VP3_DOM_MODULE: ${{ runner.temp }}/video-dom/node_modules/jsdom
+        run: |
+          php tests/phone-media-submission-v1.php
+          php tests/phone-project-routing-v1.php
+          php tests/agent-video-specialist-v1.php
+          node tests/agent-video-specialist-dom-v1.mjs
+          php tests/agent-specialist-management-v1.php
+          php tests/agent-specialist-runtime-v1.php
+          php tests/agent-specialist-work-cycle-v1.php
+          php tests/agent-top-of-mind-v1.php
+          node tests/phone-media-submission-http-v1.mjs
+          node tests/phone-project-routing-http-v1.mjs
+          node tests/phone-project-routing-dom-v1.mjs
+          node tests/phone-project-companion-dom-v1.mjs
+          php tests/phone-camera-recording-v1.php
+          php tests/phone-camera-v1.php
+          node tests/phone-media-editor-v1.mjs
+          node tests/video-editor-canonical.mjs
+          node tests/phone-camera-holder-v1.mjs
+          node tests/phone-recording-holder-v1.mjs

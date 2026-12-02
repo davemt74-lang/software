@@ -123,10 +123,9 @@ try{
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_paired_phone_turns_v1 WHERE user_message_id=?',[(int)substr($pdo->query("SELECT source_ref FROM vp3_phone_owner_notices_v1 WHERE notice_ref=".$pdo->quote($ref))->fetchColumn(),5)]);
     ppd_check(!vp3_phone_push_source_current_v1($pdo,$rd,$source,$now),'deleting the native response withdraws its owner notification source');
     // Native accepted editor receipt: editor need not be open. In-flight chunks are excluded.
-    $pdo->exec("CREATE TABLE vp3_phone_media_submissions_v1(id CHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED,device_id CHAR(32),asset_id BIGINT NULL,receipt_id BIGINT NULL)".$o);
     $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(8,1,'assistant','Private submitted media','{}')");$receipt=(int)$pdo->lastInsertId();
-    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_submissions_v1 VALUES(?,?,?,?,?)',[bin2hex(random_bytes(16)),1,$id,14,$receipt]);
-    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_submissions_v1 VALUES(?,?,?,?,?)',[bin2hex(random_bytes(16)),1,$id,null,null]);
+    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_submissions_v1(id,owner_user_id,device_id,asset_id,receipt_id,generation,agent_id,conversation_id,signature,total_bytes,hashes,expires_at) VALUES(?,?,?,?,?,1,0,8,?,0,?,?)',[bin2hex(random_bytes(16)),1,$id,14,$receipt,str_repeat('a',64),'[]',$now+3600]);
+    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_submissions_v1(id,owner_user_id,device_id,asset_id,receipt_id,generation,agent_id,conversation_id,signature,total_bytes,hashes,expires_at) VALUES(?,?,?,?,?,1,0,8,?,0,?,?)',[bin2hex(random_bytes(16)),1,$id,null,null,str_repeat('b',64),'[]',$now+3600]);
     vp3_phone_notification_reconcile_v1($pdo,$now,$key);vp3_phone_notification_reconcile_v1($pdo,$now,$key);
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_editor'")->fetchColumn()===1,'closed-editor accepted submission produces one notice; uploading and replay produce none');
     ppd_check(str_contains($pdo->query("SELECT target_url FROM notifications WHERE type='phone_editor'")->fetchColumn(),'video-editor.php?asset=14'),'editor notice targets accepted private asset');

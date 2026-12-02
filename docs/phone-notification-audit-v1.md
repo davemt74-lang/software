@@ -33,7 +33,7 @@ Phone responses, information acknowledgments/replies, consented camera-session s
 
 Owner PWA alerts reuse the existing **explicitly owner-authorized Agent workspace receiving enrollment**, including its notification preference, credential binding, owner password fingerprint and conversation authorization. An owner role label or shared account ID alone is insufficient. The native response/session/accepted-submission receipt is re-read at dispatch and opening. Notification taps first resolve an opaque notice, then the private owner API rechecks authorization before returning the native Chat, selected phone or editor link. Each destination retains its own access checks.
 
-The separately released Phone Editor integration is at its durable accepted-submission table (`vp3_phone_media_submissions_v1`), not editor UI visibility. The push worker reconciles completed receipts from the last 24 hours, at most 30 per tick, and never notifies for uploading chunks. It safely skips absent/partial Editor storage. This branch does not modify or merge the separate Editor PR.
+Phone Editor submissions notify directly in their existing accepted-upload transaction after project routing and the Video Specialist receipt are saved. The notification opens the saved project when placement succeeded, otherwise the private asset. The existing push worker can also reconcile missed completed receipts from the last 24 hours, at most 30 per tick, using the same stable identity; uploading chunks never notify. It safely skips absent/partial storage. The merged Phone Editor, project routing and closed-editor auto-add behavior are retained.
 
 ## Validation and remaining acceptance
 

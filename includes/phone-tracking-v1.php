@@ -10,6 +10,7 @@ require_once __DIR__.'/phone-tracking-places-v1.php';
 require_once __DIR__.'/phone-tracking-arrivals-v1.php';
 require_once __DIR__.'/phone-location-checkins-v1.php';
 require_once __DIR__.'/phone-camera-v1.php';
+require_once __DIR__.'/phone-media-submission-v1.php';
 require_once __DIR__.'/phone-communication-profile-v1.php';
 require_once __DIR__.'/phone-information-exchange-v1.php';
 require_once __DIR__.'/phone-remote-dialer-v1.php';
@@ -92,6 +93,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
     vp3_phone_arrival_schema_v1($pdo,$options);
     vp3_phone_checkin_install_v1($pdo,$options);
     vp3_phone_camera_schema_v1($pdo,$options);
+    vp3_phone_media_schema_v1($pdo,$options);
     vp3_phone_communication_install_v1($pdo,$options);
     vp3_phone_information_install_v1($pdo,$options);
     vp3_phone_file_install_v1($pdo,$options);
@@ -198,6 +200,7 @@ function vp3_phone_holder_public_v1(PDO $pdo, array $row, int $now): array
 {
     $device=vp3_phone_public_v1($row,$now);
     $device['push']=vp3_phone_push_view_v1($pdo,$row,$now);
+    $device['editor_access']=vp3_phone_editor_view_v1($pdo,$row);
     $device['checkins']=vp3_phone_checkin_view_v1($pdo,$row,$now);
     $rules=$device['allow_location'] && in_array($device['location_state'],['waiting','live','stale'],true)
         ? vp3_phone_arrival_device_rules_v1($pdo,$row) : [];
