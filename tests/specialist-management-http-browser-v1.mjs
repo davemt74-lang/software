@@ -119,7 +119,9 @@ try{
     for(const id of ['gmail','coding','app-suggestions','image-generator','marketing','operator'])await toggle(id,true);
     let state=(await api()).state;assert.equal(state.slots.used,5);assert.equal(state.slots.selected,5);assert.equal(item(state,'app-suggestions').active,true);
     assert.match(await page.locator('.sm1-plan').innerText(),/5 of 5 extra specialist slots selected/);
-    await toggle('transcripts',true);await page.getByText('Disable an extra-value specialist or choose a package with more slots.',{exact:true}).waitFor();
+    // This is a deliberately rejected activation. A successful setChecked(true)
+    // incorrectly requires the rejected checkbox to stay checked during the rollback.
+    await page.locator('[data-specialist-toggle="transcripts"]').click();await idle();await page.getByText('Disable an extra-value specialist or choose a package with more slots.',{exact:true}).waitFor();
     assert.equal(await page.locator('[data-specialist-toggle="transcripts"]').isChecked(),false);
     state=(await api()).state;assert.equal(item(state,'transcripts').enabled,false);assert.equal(state.slots.used,5);
     await toggle('operator',false);await toggle('transcripts',true);
