@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-connection-github-v1.php';
+require_once __DIR__.'/agent-github-investigation-v1.php';
 
 function vp3_github_cache_key_v1(int $owner,int $repo,int $number):string{return 'agent_github_cache_v1.'.$owner.'.'.$repo.'.'.$number;}
 function vp3_github_events_v1(PDO $pdo,array $actor):array
@@ -108,8 +109,13 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){$saved=json_decode($raw,true);$r=$saved['record']??null;if(!$r||!hash_equals($saved['stamp']??'',$ctx['stamp'])||($r['observed_epoch']??0)<$now->getTimestamp()-300)continue;
         $ref=hash('sha256',$r['repository'].'|'.$r['number'].'|'.$r['head']);if($refs!==null&&!in_array($ref,$refs,true))continue;
         $summary='PR #'.$r['number'].' in '.$r['repository'].': '.$r['state'].'. '.$r['counts']['success'].' checks passed; '.$r['counts']['failure'].' failed. Observed head '.$r['head'].'.';
-        $items['github:'.$ref]=['specialist'=>'github','ref'=>'github:'.$ref,'revision'=>hash('sha256',json_encode([$ctx['stamp'],$r['repository'],$r['number'],$r['head'],$r['state'],$r['counts'],$r['checks'],$r['workflows']],JSON_THROW_ON_ERROR)),'title'=>vp3_dev_pr_text_v1($r['title'],160),'summary'=>$summary,
-            'trigger'=>'progress','status'=>$r['state'],'priority'=>in_array($r['state'],['failure','conflict','changes_requested'],true)?'high':'normal','next_step'=>'Review the current GitHub evidence. Coding changes use the existing reviewed coding workflow.','question'=>'','url'=>url('/github-workspace.php'),'presentation_owner'=>'coordination'];
+        $investigation=$saved['investigation']??null;$nextStep='Review the current GitHub evidence. Coding changes use the existing reviewed coding workflow.';
+        if(is_array($investigation)&&($investigation['head']??'')===$r['head']&&vp3_github_investigation_allowed_v1($pdo,$ctx)){
+            $summary.=' Investigation: '.$investigation['summary'].' ('.$investigation['coverage'].').';$nextStep=$investigation['next_step'];
+        }else $investigation=null;
+        $material=[$ctx['stamp'],$r['repository'],$r['number'],$r['head'],$r['state'],$r['counts'],$r['checks'],$r['workflows']];if($investigation!==null)$material[]=$investigation;
+        $items['github:'.$ref]=['specialist'=>'github','ref'=>'github:'.$ref,'revision'=>hash('sha256',json_encode($material,JSON_THROW_ON_ERROR)),'title'=>vp3_dev_pr_text_v1($r['title'],160),'summary'=>$summary,
+            'trigger'=>'progress','status'=>$r['state'],'priority'=>in_array($r['state'],['failure','conflict','changes_requested'],true)?'high':'normal','next_step'=>$nextStep,'question'=>'','url'=>url('/github-workspace.php'),'presentation_owner'=>'coordination'];
     }
     return ['items'=>array_slice($items,0,8,true),'coverage'=>$refs!==null&&count($items)===count($refs)&&count($items)<=8?'ready':'limited'];
 }

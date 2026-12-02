@@ -257,6 +257,18 @@
       item.append(details,state);
       if (snapshot?.repository) details.append(node('p',snapshot.repository,'vp3-gh-watch-muted'));
       if (record) details.append(node('p','Latest observed head: ' + String(record.head || '').slice(0,12) + '. Checks passed does not establish merge readiness.'));
+      const investigation = record?.investigation;
+      if (investigation?.head === record?.head && investigation?.summary) {
+        details.append(node('h4','Failure investigation'),node('p',investigation.summary),node('p',investigation.next_step));
+        details.append(node('p',(investigation.coverage === 'partial' ? 'Limited evidence. ' : 'Bounded evidence. ') + (investigation.raw_logs_read ? 'Job-log sample read; raw text is not retained. ' : 'Raw job logs unavailable. ') + 'Findings are provisional.','vp3-gh-watch-muted'));
+        if (investigation.candidate_files?.length) details.append(node('p','Candidate changed files: ' + investigation.candidate_files.join(', ')));
+        for (const job of investigation.jobs || []) {
+          const base = githubUrl(record.url);
+          if (base && positive(job.run_id) && positive(job.job_id)) {
+            const action = node('a','View failed job ' + job.job_id,'vp3-gh-watch-link');action.href = base.replace(/\/pull\/\d+$/, '/actions/runs/' + job.run_id + '/job/' + job.job_id);action.target='_blank';action.rel='noopener noreferrer';details.append(action);
+          }
+        }
+      }
       if (snapshot?.head) details.append(node('p','Reviewed snapshot head: ' + String(snapshot.head).slice(0,12) + '. The analysis snapshot stays unchanged.','vp3-gh-watch-muted'));
       if (watch) {
         details.append(node('p','Last successful check: ' + date(watch.last_success_epoch),'vp3-gh-watch-muted'));

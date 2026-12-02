@@ -60,6 +60,9 @@ if(!function_exists('vp3_dev_pr_http_v1')){
 function vp3_dev_pr_http_v1(string $path,string $token,int $timeout):array
 {
     if(!function_exists('curl_init'))throw new Vp3DevelopmentGitHubErrorV1('PHP cURL is required for GitHub updates.',503);
+    if(preg_match('~\A/repos/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/actions/jobs/[1-9][0-9]{0,17}/logs\z~D',$path)){
+        require_once __DIR__.'/agent-github-investigation-v1.php';return vp3_github_investigation_log_http_v1($path,$token,$timeout);
+    }
     $body='';$headers=[];$curl=curl_init('https://api.github.com'.$path);
     curl_setopt_array($curl,[CURLOPT_CUSTOMREQUEST=>'GET',CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT_MS=>min(2500,$timeout),
         CURLOPT_TIMEOUT_MS=>$timeout,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,

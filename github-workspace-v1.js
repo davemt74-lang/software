@@ -129,6 +129,16 @@
       const badge = node('span', stateLabel(watch.status), 'pr-badge'); badge.dataset.state = watch.status; article.append(badge);
       if (watch.access_current && watch.record) {
         article.append(node('p', 'Latest observation: ' + stateLabel(watch.record.state) + ' · Head ' + watch.record.head.slice(0, 12)));
+        const investigation = watch.record.investigation;
+        if (investigation?.head === watch.record.head && investigation.summary) {
+          article.append(node('h4','Failure investigation'),node('p',investigation.summary),node('p',investigation.next_step));
+          article.append(node('p',(investigation.coverage === 'partial' ? 'Limited evidence. ' : 'Bounded evidence. ') + (investigation.raw_logs_read ? 'Job-log sample read; raw text is not retained. ' : 'Raw job logs unavailable. ') + 'Findings are provisional.','pr-muted'));
+          if (investigation.candidate_files?.length) article.append(node('p','Candidate changed files: ' + investigation.candidate_files.join(', ')));
+          if (investigation.previous_successes?.length) article.append(node('p','Prior successful runs: ' + investigation.previous_successes.map(item => String(item.run_id) + ' · ' + String(item.head).slice(0,12)).join(', '),'pr-muted'));
+          for (const job of investigation.jobs || []) {
+            if (Number.isSafeInteger(job.run_id) && job.run_id>0 && Number.isSafeInteger(job.job_id) && job.job_id>0 && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(watch.repository)) article.append(link('View failed job ' + job.job_id,'https://github.com/' + watch.repository + '/actions/runs/' + job.run_id + '/job/' + job.job_id));
+          }
+        }
       }
       article.append(node('p', 'Last successful check: ' + date(watch.last_success_epoch), 'pr-muted'));
       if (watch.status === 'active' && watch.next_due_epoch > 0) {
