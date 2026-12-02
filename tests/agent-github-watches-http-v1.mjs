@@ -23,6 +23,10 @@ try {
   for (const name of ['agent-github-specialist-v1.php', 'agent-connection-github-v1.php', 'agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php', 'agent-github-webhooks-v1.php', 'main-sidebar.php', 'member-header.php']) {
     await fs.writeFile(path.join(root, 'includes', name), '<?php require_once getenv("VP3_PR_HTTP_SOURCE")."/includes/' + name + '";');
   }
+  // This retained fixture predates Chat watch storage and uses a legacy catch-up
+  // test double that conflicts with the full Chat helper graph. Use the real
+  // readiness guard; upgraded cards have actual-controller and native coverage.
+  await fs.writeFile(path.join(root, 'includes/chat-github-watches-v1.php'), '<?php require_once getenv("VP3_PR_HTTP_SOURCE")."/includes/chat-github-watches-schema-v1.php"; if(vp3_chat_github_watches_ready_v1(db())) require_once getenv("VP3_PR_HTTP_SOURCE")."/includes/chat-github-watches-v1.php";');
   await fs.writeFile(path.join(root, 'router.php'), `<?php
   $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
   if(str_starts_with($path,'/api/')&&$path!=='/api/agent-github-v1.php'){
@@ -80,6 +84,7 @@ try {
   check((await call(200, {action: 'watches'})).monitoring.health.state === 'unobserved', 'Preview cannot pretend the worker is running');
   const tick = JSON.parse(execFileSync(php, [path.join(root, 'github-watch-worker.php'), '--once'], {env, encoding: 'utf8'}));
   check(tick.updated === 1, 'Actual server worker checks a watch before any browser is opened');
+  check(!Object.hasOwn(tick, 'chat_cards'), 'A worker without the Chat watch upgrade does not run card projection');
   monitor = (await call(200, {action: 'watches'})).monitoring;
   check(monitor.health.state === 'healthy' && monitor.watches[0].last_success_epoch > 0 && monitor.watches[0].record.state === 'running', 'Worker result and truthful health persist across independent requests');
 
@@ -158,6 +163,7 @@ try {
   sql('UPDATE agent_github_watch_worker_v1 SET last_started_epoch=' + (Math.floor(Date.now() / 1000) - 900) + ',last_finished_epoch=' + (Math.floor(Date.now() / 1000) - 900));
   await page.getByRole('button', {name: 'Refresh', exact: true}).click();
   await page.locator('[data-github-watch-health][data-state=delayed]').waitFor();
+  await page.locator('[data-github-workspace][aria-busy="false"]').waitFor();
   check(/Saved watch health remains available/.test(await page.locator('[data-github-status]').textContent()), 'Provider backoff does not hide a stopped or delayed worker');
   await page.setExtraHTTPHeaders({'X-Test-User': '3'});
   await page.reload(); await rendered();
