@@ -8,13 +8,19 @@ const markup=execFileSync(process.env.VP3_PHP_BINARY||'php',['tests/member-agent
 const chatMarkup=execFileSync(process.env.VP3_PHP_BINARY||'php',['tests/member-agent-voice-fixture.php','main-chat'],{encoding:'utf8'});
 let agents=[{id:7,display_name:'Longfellow',is_default:1,is_active:1,voice_enabled:0}],enabled=true,autoGreet=false,autoGreetReady=true,savedVoice={voice_id:'',voice_name:''},writes=[];
 let phoneAssigned=false,calling={owner_user_id:1,available:true,enabled:true,revision:0};
+let cartRequests=0,cartStatus=200,cartGate=null;
+let cartData={owner_id:1,currency:'usd',cart:{revision:1,items:[{product_id:'fixture-kit',quantity:2,product:{title:'Test kit <img src=x onerror=alert(1)>',price_cents:1250,currency:'usd'}}]}};
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://test');
  if(url.pathname.startsWith('/api/')){
   const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks).toString()||'{}');
   if(req.method==='POST')writes.push({path:url.pathname,...body});
   let result={ok:true};
-  if(url.pathname.includes('user-agent-system')){
+  if(url.pathname.includes('hardware-store')){
+   assert.equal(req.method,'POST');assert.equal(body.action,'cart_summary');assert.equal(body.owner_id,1);assert.equal(body.csrf_token,'test');cartRequests++;
+   const snapshot=structuredClone(cartData);if(cartGate)await cartGate;
+   res.statusCode=cartStatus;result=cartStatus===200?{ok:true,...snapshot}:{ok:false,error:'Private SQL details must not be displayed.'};
+  }else if(url.pathname.includes('user-agent-system')){
    if(body.action==='set_default_agent')agents=agents.map(a=>({...a,is_default:Number(a.id===body.agent_id)}));
    result.state={agents,system_voice:savedVoice};
   }else if(url.pathname.includes('phone-cloud')){
@@ -37,7 +43,8 @@ const server=http.createServer(async(req,res)=>{
  const pageMarkup=url.searchParams.has('legacy')?actualMarkup.replaceAll('data-vp3-global-agent-voice',''):actualMarkup;
  const menuScript='<script src="/member-agent-voice-menu.js"></script>',settingsScript=url.pathname==='/chat'?'<script src="/chat-settings-v237.js"></script>':'';
  const runtimeScripts=url.searchParams.has('reverse')?settingsScript+menuScript:menuScript+settingsScript;
- res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/chat-header-ui.css"><link rel="stylesheet" href="/member-agent-voice-menu.css"><link rel="stylesheet" href="/agent-orb.css"><style>body{margin:0;font:14px system-ui}.chat-top-dropdown{position:fixed;right:10px;top:50px}</style><main><h1>${url.pathname==='/chat'?'Agent Chat':'Account'}</h1>${pageMarkup}</main><script>
+ const popupCss='<link rel="stylesheet" href="/agent-composer-v1.css">';
+ res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/chat-header-ui.css">${url.searchParams.has('popup-first')?popupCss:''}<link rel="stylesheet" href="/member-agent-voice-menu.css">${url.searchParams.has('popup-first')?'':popupCss}<link rel="stylesheet" href="/agent-orb.css"><style>body{margin:0;font:14px system-ui}.chat-top-dropdown{position:fixed;right:10px;top:50px}</style><main><h1>${url.pathname==='/chat'?'Agent Chat':'Account'}</h1>${pageMarkup}</main><script>
 window.originalVoiceToggle=document.querySelector('[data-agent-voice-toggle]');document.getElementById('chatProfileButton').addEventListener('click',()=>document.getElementById('chatProfileDropdown').hidden=!document.getElementById('chatProfileDropdown').hidden);
 window.speechCount=0;window.busy=false;window.VP3_ORB_ADAPTER={ownerKey:'1',chatUrl:'/chat',isMainChat:()=>location.pathname==='/chat',state:()=>({state:'idle'}),busy:()=>window.busy,greet:async()=>{speechCount++;return window.allowAudio!==false;},responseWindow:()=>{window.responseStarts=(window.responseStarts||0)+1;return true;},cancelResponseWindow:()=>{window.responseCancels=(window.responseCancels||0)+1;}};
 window.VP3EyesCore={visualState:v=>({state:v.state||'idle',recording:false}),followPoint:()=>null};
@@ -162,6 +169,53 @@ try{
   await toggle.check();await second.waitForFunction(()=>document.querySelector('[aria-label="Browser calling"]')?.checked===true);
   assert.equal(calling.enabled,true);assert.equal(writes.filter(w=>w.action==='set_browser_calling').length,2);
   assert.equal(await page.locator('[aria-label="Browser calling"]').count(),1);await second.close();
+ });
+ await check('user-menu tabs read the owner cart on demand, preserve Account drafts and clear stale private responses',async()=>{
+  const isolated=await browser.newContext({viewport:{width:1280,height:700}}),p=await isolated.newPage();p.on('pageerror',e=>errors.push(e.message));
+  const before=cartRequests;await p.goto(base+'/chat');await p.locator('#chatProfileButton').click();await p.locator('[data-vp3-agent-name]').waitFor();
+  assert.equal(cartRequests,before);assert.equal(await p.locator('.vp3-agent-voice-head,[data-vp3-voice-provider]').count(),0);
+  assert.equal(await p.getByRole('tablist',{name:'User menu'}).getByRole('tab').count(),2);
+  await p.getByLabel('Agent name',{exact:true}).fill('Unsaved account draft');await p.getByRole('tab',{name:'Shopping cart',exact:true}).click();
+  await p.waitForFunction(()=>document.querySelector('[data-vp3-cart-items]').children.length===1);
+  assert.equal(cartRequests,before+1);assert.match(await p.locator('[data-vp3-cart-status]').innerText(),/2 items/);
+  assert.match(await p.locator('[data-vp3-cart-subtotal]').innerText(),/25\.00/);assert.equal(await p.locator('[data-vp3-cart-items] img,[data-vp3-cart-items] script').count(),0);
+  const destination=new URL(await p.locator('[data-vp3-cart-open]').getAttribute('href'),base);assert.equal(destination.searchParams.get('hardware_store_tab'),'cart');
+  await p.getByRole('tab',{name:'Account',exact:true}).click();assert.equal(await p.getByLabel('Agent name',{exact:true}).inputValue(),'Unsaved account draft');assert.equal(await p.locator('[data-vp3-cart-items] li').count(),0);
+  await p.getByRole('tab',{name:'Shopping cart',exact:true}).click();await p.waitForFunction(()=>document.querySelector('[data-vp3-cart-items]').children.length===1);
+  cartStatus=503;await p.locator('[data-vp3-cart-refresh]').click();await p.waitForFunction(()=>document.querySelector('[data-vp3-cart-status]').textContent.includes('could not be loaded'));
+  assert.equal(await p.locator('[data-vp3-cart-items] li').count(),0);assert.doesNotMatch(await p.locator('[data-vp3-menu-panel="cart"]').innerText(),/Private SQL/);
+  cartStatus=200;const ownCart=structuredClone(cartData);cartData={...cartData,owner_id:2,cart:{items:[{quantity:1,product:{title:'Foreign cart title',price_cents:100,currency:'usd'}}]}};
+  await p.locator('[data-vp3-cart-refresh]').click();await p.waitForFunction(()=>document.querySelector('[data-vp3-cart-status]').textContent.includes('could not be loaded'));
+  assert.equal(await p.getByText('Foreign cart title',{exact:true}).count(),0);cartData=ownCart;
+  let release;cartGate=new Promise(r=>release=r);const pending=p.waitForRequest(r=>r.url().endsWith('/api/hardware-store-v1.php'));await p.locator('[data-vp3-cart-refresh]').click();await pending;
+  await p.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:44}})));release();cartGate=null;
+  await p.locator('[data-vp3-cart-refresh]').click();assert.match(await p.locator('[data-vp3-cart-status]').innerText(),/own account/);assert.equal(await p.locator('[data-vp3-cart-items] li').count(),0);
+  await p.evaluate(()=>window.dispatchEvent(new CustomEvent('vp3:participant-task-context',{detail:{participant_id:0}})));
+  cartData={owner_id:1,currency:'usd',cart:{revision:2,items:[]}};await p.locator('[data-vp3-cart-refresh]').click();await p.waitForFunction(()=>document.querySelector('[data-vp3-cart-status]').textContent.includes('is empty'));
+  await p.clock.install();cartGate=new Promise(r=>release=r);const timed=p.waitForRequest(r=>r.url().endsWith('/api/hardware-store-v1.php'));await p.locator('[data-vp3-cart-refresh]').click();await timed;await p.clock.runFor(15001);
+  await p.waitForFunction(()=>document.querySelector('[data-vp3-cart-status]').textContent.includes('took too long'));assert.equal(await p.locator('[data-vp3-cart-refresh]').isEnabled(),true);release();cartGate=null;
+  await p.getByRole('tab',{name:'Shopping cart',exact:true}).focus();await p.keyboard.press('ArrowLeft');assert.equal(await p.getByRole('tab',{name:'Account',exact:true}).getAttribute('aria-selected'),'true');
+  await isolated.close();
+ });
+ await check('phone information stays in menu flow and the active panel scrolls with both real popup stylesheet orders',async()=>{
+  await fs.promises.mkdir('tests/artifacts',{recursive:true});
+  for(const size of [{width:1280,height:480},{width:320,height:640}])for(const first of [false,true]){
+   const isolated=await browser.newContext({viewport:size}),p=await isolated.newPage();p.on('pageerror',e=>errors.push(e.message));
+   await p.goto(base+'/chat'+(first?'?popup-first=1':''));await p.locator('#chatProfileButton').click();await p.getByRole('switch',{name:'Browser calling',exact:true}).waitFor();
+   const layout=await p.evaluate(()=>{
+    const card=document.querySelector('[data-vp3-agent-phone-card]'),menu=document.getElementById('chatProfileDropdown'),panel=document.querySelector('[data-vp3-menu-panel="account"]');
+    const c=card.getBoundingClientRect(),before=card.previousElementSibling.getBoundingClientRect(),after=card.nextElementSibling.getBoundingClientRect(),m=menu.getBoundingClientRect();
+    const incoming=document.createElement('section');incoming.className='vp3-agent-phone-card';incoming.textContent='Incoming call';document.body.append(incoming);const popupPosition=getComputedStyle(incoming).position;incoming.remove();
+    return {position:getComputedStyle(card).position,popupPosition,inFlow:c.top>=before.bottom-1&&after.top>=c.bottom-1,menuBottom:m.bottom,viewport:innerHeight,rootOverflow:getComputedStyle(menu).overflowY,scrollable:panel.scrollHeight>panel.clientHeight,width:menu.clientWidth,scrollWidth:menu.scrollWidth};
+   });
+   assert.equal(layout.position,'static');assert.equal(layout.popupPosition,'fixed');assert.equal(layout.inFlow,true);assert.ok(layout.menuBottom<=layout.viewport+1);assert.equal(layout.rootOverflow,'hidden');assert.equal(layout.scrollable,true);assert.ok(layout.scrollWidth<=layout.width+1);
+   const panel=p.locator('[data-vp3-menu-panel="account"]');await panel.hover();await p.mouse.wheel(0,1200);await p.waitForFunction(()=>document.querySelector('[data-vp3-menu-panel="account"]').scrollTop>0);
+   assert.equal(await p.getByRole('tab',{name:'Shopping cart',exact:true}).isVisible(),true);
+   await p.getByRole('link',{name:'Agent settings',exact:true}).scrollIntoViewIfNeeded();
+   assert.equal(await p.getByRole('link',{name:'Agent settings',exact:true}).evaluate(link=>{const r=link.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===link||link.contains(hit);}),true);
+   if(!first)await p.screenshot({path:'tests/artifacts/user-menu-'+(size.width===320?'mobile':'desktop')+'.png'});
+   await isolated.close();
+  }
  });
  assert.deepEqual(errors,[]);await context.close();console.log(`AGENT_VOICE_MENU_BROWSER=PASS (${checks} cases)`);
 }finally{await browser.close();await new Promise(r=>server.close(r));}

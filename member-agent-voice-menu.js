@@ -23,6 +23,8 @@
     profileAgentUrl: source?.dataset.profileAgentUrl || '/profile-agent.php',
     accountAgentsUrl: source?.dataset.accountAgentsUrl || '/account.php#agents-data',
     phoneEndpoint: source?.dataset.phoneEndpoint || '/api/phone-cloud-v100.php',
+    cartEndpoint: source?.dataset.cartEndpoint || '/api/hardware-store-v1.php',
+    storeCartUrl: source?.dataset.storeCartUrl || '/chat.php?hardware_store=1&hardware_store_tab=cart',
     phoneRegisterUrl: source?.dataset.phoneRegisterUrl || '/phone.php'
   };
 
@@ -70,10 +72,6 @@
   function dashboardMarkup() {
     return `
       <section class="vp3-agent-voice-dashboard" data-vp3-agent-voice-dashboard aria-label="Agent and voice controls">
-        <header class="vp3-agent-voice-head">
-          <div><small>Agent + Voice</small><strong>Your personal agent</strong></div>
-          <span class="vp3-agent-voice-provider" data-vp3-voice-provider>ElevenLabs</span>
-        </header>
 
         <div class="vp3-agent-voice-status" data-vp3-agent-voice-status role="status" aria-live="polite">Loading agent and voice settings…</div>
 
@@ -104,7 +102,7 @@
             <div><small>Voice clone</small><strong data-vp3-clone-state>Checking ElevenLabs…</strong><span data-vp3-clone-detail>Your existing Voice Profile remains the source of truth.</span></div>
             <a data-vp3-manage-voice href="${esc(cfg.voiceProfileUrl)}">Manage clone</a>
           </div>
-          <div class="vp3-agent-phone-card" data-vp3-agent-phone-card hidden>
+          <div class="vp3-agent-menu-phone-card" data-vp3-agent-phone-card hidden>
             <div><small>Agent phone number</small><strong data-vp3-agent-phone-label></strong><span data-vp3-agent-phone-detail>Calls and texts are managed with your agent.</span></div>
             <a data-vp3-agent-phone-link href="${esc(cfg.phoneRegisterUrl)}">Open phone</a>
           </div>
@@ -119,6 +117,7 @@
 
   function installDashboard() {
     menu.classList.add('vp3-agent-voice-menu');
+    document.getElementById('chatProfileButton')?.setAttribute('aria-label','User menu');
     menu.querySelector('.chat-profile-links')?.remove();
     const summary = menu.querySelector('.chat-profile-summary');
     const controls = summary?.querySelector('.member-agent-voice-toggles');
@@ -152,13 +151,84 @@
     }
     if (!dashboard.querySelector('[data-vp3-agent-phone-card]')) {
       const clone=dashboard.querySelector('.vp3-agent-voice-clone-card');
-      clone?.insertAdjacentHTML('afterend',`<div class="vp3-agent-phone-card" data-vp3-agent-phone-card hidden><div><small>Agent phone number</small><strong data-vp3-agent-phone-label></strong><span data-vp3-agent-phone-detail>Calls and texts are managed with your agent.</span></div><a data-vp3-agent-phone-link href="${esc(cfg.phoneRegisterUrl)}">Open phone</a></div>`);
+      clone?.insertAdjacentHTML('afterend',`<div class="vp3-agent-menu-phone-card" data-vp3-agent-phone-card hidden><div><small>Agent phone number</small><strong data-vp3-agent-phone-label></strong><span data-vp3-agent-phone-detail>Calls and texts are managed with your agent.</span></div><a data-vp3-agent-phone-link href="${esc(cfg.phoneRegisterUrl)}">Open phone</a></div>`);
     }
+    dashboard.querySelector('.vp3-agent-voice-head')?.remove();
+    const phoneCard=dashboard.querySelector('[data-vp3-agent-phone-card]');
+    phoneCard?.classList.remove('vp3-agent-phone-card');phoneCard?.classList.add('vp3-agent-menu-phone-card');
     return dashboard;
   }
 
   const dashboard = installDashboard();
   if (!dashboard) return;
+  installMemberTabs(dashboard);
+
+  function installMemberTabs(accountDashboard) {
+    let tabs=menu.querySelector('[data-vp3-member-menu-tabs]');
+    if(!tabs){
+      tabs=document.createElement('div');tabs.className='vp3-member-menu-tabs';tabs.dataset.vp3MemberMenuTabs='';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','User menu');
+      tabs.innerHTML='<button type="button" id="vp3MemberMenuAccountTab" role="tab" aria-controls="vp3MemberMenuAccountPanel" data-vp3-menu-tab="account">Account</button><button type="button" id="vp3MemberMenuCartTab" role="tab" aria-controls="vp3MemberMenuCartPanel" data-vp3-menu-tab="cart">Shopping cart</button>';
+      menu.insertBefore(tabs,accountDashboard);
+    }
+    const panels={};
+    for(const [key,name] of [['account','Account'],['cart','Cart']]){
+      let panel=menu.querySelector('[data-vp3-menu-panel="'+key+'"]');
+      if(!panel){panel=document.createElement('section');panel.className='vp3-member-menu-panel';panel.id='vp3MemberMenu'+name+'Panel';panel.dataset.vp3MenuPanel=key;panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby','vp3MemberMenu'+name+'Tab');panel.tabIndex=0;menu.append(panel);if(key==='account')panel.append(accountDashboard);}
+      panels[key]=panel;
+    }
+    panels.cart.innerHTML='<div class="vp3-member-menu-cart"><p data-vp3-cart-status role="status" aria-live="polite">Choose Shopping cart to load your items.</p><ul data-vp3-cart-items aria-label="Cart items"></ul><p data-vp3-cart-subtotal hidden></p><div class="vp3-member-menu-cart-actions"><button type="button" data-vp3-cart-refresh>Refresh cart</button><a data-vp3-cart-open>Open cart</a></div></div>';
+    const status=panels.cart.querySelector('[data-vp3-cart-status]'),items=panels.cart.querySelector('[data-vp3-cart-items]'),subtotal=panels.cart.querySelector('[data-vp3-cart-subtotal]'),refresh=panels.cart.querySelector('[data-vp3-cart-refresh]'),open=panels.cart.querySelector('[data-vp3-cart-open]');
+    open.href=cfg.storeCartUrl;
+    let selected='account',sequence=0,controller=null,participant=0;
+    const ownerCurrent=()=>cfg.userId>0&&Number(source?.dataset.userId||0)===cfg.userId&&(window.STONEFELLOW_CHAT?.userId==null||Number(window.STONEFELLOW_CHAT.userId)===cfg.userId)&&participant===0&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    function clearCart(message='Choose Shopping cart to load your items.'){
+      sequence++;controller?.abort();controller=null;items.replaceChildren();subtotal.textContent='';subtotal.hidden=true;status.textContent=message;refresh.disabled=false;panels.cart.setAttribute('aria-busy','false');
+    }
+    async function loadCart(){
+      clearCart('Loading your shopping cart…');
+      if(menu.hidden||selected!=='cart')return;
+      if(!ownerCurrent()){clearCart('Switch back to your own account to view your shopping cart.');return;}
+      const request=sequence;controller=new AbortController();const pending=controller,timer=setTimeout(()=>pending.abort(),15000);refresh.disabled=true;panels.cart.setAttribute('aria-busy','true');
+      try{
+        const headers={'Content-Type':'application/json'};
+        if(window.STONEFELLOW_CHAT?.workingAttentionBinding)headers['X-VP3-Working-Attention']=window.STONEFELLOW_CHAT.workingAttentionBinding;
+        const data=await json(cfg.cartEndpoint,{method:'POST',headers,signal:controller.signal,body:JSON.stringify({action:'cart_summary',csrf_token:cfg.csrf,owner_id:cfg.userId})});
+        if(request!==sequence||menu.hidden||selected!=='cart'||!ownerCurrent())return;
+        if(data.owner_id!==cfg.userId||!Array.isArray(data.cart?.items)||data.cart.items.length>30)throw Error('Cart ownership could not be confirmed.');
+        const fragment=document.createDocumentFragment();let count=0,total=0,priced=true;
+        const money=cents=>new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(cents/100);
+        for(const item of data.cart.items){
+          if(!Number.isSafeInteger(item.quantity)||item.quantity<1||item.quantity>99)throw Error('Cart quantity is unavailable.');
+          const product=item.product,entry=document.createElement('li'),title=document.createElement('strong'),detail=document.createElement('span');
+          title.textContent=typeof product?.title==='string'?product.title:'Item unavailable';count+=item.quantity;
+          const valid=product?.currency==='usd'&&Number.isSafeInteger(product.price_cents)&&product.price_cents>0&&Number.isSafeInteger(product.price_cents*item.quantity);
+          detail.textContent='Quantity '+item.quantity+' · '+(valid?money(product.price_cents*item.quantity):product?'Quote required':'Review in cart');
+          if(valid)total+=product.price_cents*item.quantity;else priced=false;
+          entry.append(title,detail);fragment.append(entry);
+        }
+        items.replaceChildren(fragment);status.textContent=count?count+' item'+(count===1?'':'s')+' in your shopping cart.':'Your shopping cart is empty.';
+        open.textContent=count?'Open cart':'Browse VP3 Store';
+        if(count&&priced&&Number.isSafeInteger(total)){subtotal.textContent='Items subtotal: '+money(total)+'. Shipping and tax are reviewed in checkout.';subtotal.hidden=false;}
+      }catch(error){
+        if(request===sequence&&!menu.hidden&&selected==='cart')clearCart(error.name==='AbortError'?'Shopping cart took too long to respond. Refresh to try again.':'Your shopping cart could not be loaded. Refresh or open VP3 Store to check it.');
+      }finally{clearTimeout(timer);if(request===sequence){controller=null;refresh.disabled=false;panels.cart.setAttribute('aria-busy','false');}}
+    }
+    function selectTab(key,focus=false){
+      if(!panels[key])return;selected=key;
+      for(const button of tabs.querySelectorAll('[data-vp3-menu-tab]')){const active=button.dataset.vp3MenuTab===key;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;if(active&&focus)button.focus();}
+      for(const [name,panel] of Object.entries(panels))panel.hidden=name!==key;
+      if(key==='cart')void loadCart();else clearCart();
+    }
+    tabs.addEventListener('click',event=>{const tab=event.target.closest('[data-vp3-menu-tab]');if(tab&&tabs.contains(tab))selectTab(tab.dataset.vp3MenuTab);});
+    tabs.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();selectTab(event.key==='Home'?'account':event.key==='End'?'cart':selected==='cart'?'account':'cart',true);});
+    refresh.addEventListener('click',()=>void loadCart());open.addEventListener('click',()=>{menu.hidden=true;});
+    const observer=new MutationObserver(()=>{if(menu.hidden)clearCart();else if(selected==='cart')void loadCart();});observer.observe(menu,{attributes:true,attributeFilter:['hidden']});
+    const invalidate=()=>clearCart('Reopen Shopping cart to check your current account.');
+    for(const event of ['stonefellow:logout','stonefellow:session-expired','vp3:participant-selection-changed'])window.addEventListener(event,invalidate);
+    window.addEventListener('vp3:participant-task-context',event=>{participant=Number(event.detail?.participant_id)||0;invalidate();});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)clearCart();else if(!menu.hidden&&selected==='cart')void loadCart();});
+    window.addEventListener('pagehide',()=>{observer.disconnect();clearCart();},{once:true});selectTab('account');
+  }
 
   const el = {
     status: dashboard.querySelector('[data-vp3-agent-voice-status]'),

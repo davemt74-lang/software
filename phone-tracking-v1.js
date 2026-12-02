@@ -23,6 +23,7 @@
   const roleLabels = {owner:'Owner', guest:'Guest', device:'Device'};
   let devices = [];
   let workspaceAgents=[{id:0,name:'Main Agent'}];
+  let editorProjects=[];
   let selectedId = '';
   let followId = '';
   let linkedDevice = new URLSearchParams(location.search).get('device_id');
@@ -321,13 +322,13 @@
     if(profileTab==='information'&&exchange&&host.contains(exchange.root)&&host.dataset.exchangeDevice===d.id)return;
     const p=d.communication;
     const extra=profileTab==='activity'?[connection(d),d.last_seen_at,effectiveState(d),d.history_state,d.history_retention_days,Boolean(camera.liveCamera(d)),Boolean(d.agent_chat?.conversation_id)]:profileTab==='permissions'?[d.allow_location,d.holder_can_save_places,Boolean(camera.liveCamera(d)),writing]:[d.agent_chat,typeof window.VP3PhoneWorkspaceV1?.openConnectedPhone==='function'];
-    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access]);
+    const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access,d.editor_access,editorProjects]);
     if(sig===profileSignature)return;
     // Do not overwrite an in-progress permission form on an unrelated GPS poll.
     const focused=host.contains(document.activeElement)&&document.activeElement.closest('form');
-    const oldRev=host.dataset.profileRevision,oldAgentRev=host.dataset.agentAccessRevision;
-    if(focused&&oldRev===String(p?.revision??'')&&oldAgentRev===String(d.agent_access?.revision??'')&&profileTab==='permissions'&&!writing)return;
-    profileSignature=sig;host.dataset.profileRevision=String(p?.revision??'');host.dataset.agentAccessRevision=String(d.agent_access?.revision??'');host.replaceChildren();
+    const oldRev=host.dataset.profileRevision,oldAgentRev=host.dataset.agentAccessRevision,oldEditorRev=host.dataset.editorAccessRevision;
+    if(focused&&oldRev===String(p?.revision??'')&&oldAgentRev===String(d.agent_access?.revision??'')&&oldEditorRev===String(d.editor_access?.revision??'')&&host.dataset.editorDestinationRevision===String(d.editor_access?.destination?.revision??'')&&profileTab==='permissions'&&!writing)return;
+    profileSignature=sig;host.dataset.profileRevision=String(p?.revision??'');host.dataset.agentAccessRevision=String(d.agent_access?.revision??'');host.dataset.editorAccessRevision=String(d.editor_access?.revision??'');host.dataset.editorDestinationRevision=String(d.editor_access?.destination?.revision??'');host.replaceChildren();
     host.append(element('h3','Connected user'));
     const tabs=element('div',undefined,'phone-profile-tabs');tabs.setAttribute('aria-label','Connected user sections');
     for(const [key,title] of [['communication','Communication'],['permissions','Permissions'],['information','Information'],['activity','Activity']]){
@@ -362,6 +363,35 @@
       if(access?.ready!==true)agentForm.append(element('p','Run Database Upgrade to enable approval from the main app.'));
       agentForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&access?.ready)void mutate('agent_access',d,{expected_revision:access.revision,enabled:allow.checked,confirmed:allow.checked,agent_id:Number(agentChoice.value),notifications_enabled:notify.checked});});
       host.append(agentForm);
+
+      const editor=d.editor_access,editorForm=element('form',undefined,'phone-profile-form');
+      const editorEnabled=element('input');editorEnabled.type='checkbox';editorEnabled.checked=editor?.enabled===true;editorEnabled.disabled=writing||editor?.ready!==true;
+      const editorLabel=element('label',undefined,'phone-profile-check');editorLabel.append(editorEnabled,element('span','Enable Editor uploads on this phone'));
+      const editorSave=element('button','Save Editor access','phone-primary');editorSave.type='submit';editorSave.disabled=writing||editor?.ready!==true;
+      editorForm.append(element('h4','Editor access'),editorLabel,element('p','Shows the Editor tab so this phone can upload and submit photos or videos to your private media library and Chat, even while your editor is closed.'),editorSave);
+      if(editor?.ready!==true)editorForm.append(element('p','Run Database Upgrade to enable Editor uploads.'));
+      editorForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&editor?.ready)void mutate('editor_access',d,{expected_revision:editor.revision,enabled:editorEnabled.checked});});
+      host.append(editorForm);
+
+      const destination=editor?.destination,routeForm=element('form',undefined,'phone-profile-form');
+      const projectChoice=element('select');projectChoice.setAttribute('aria-label','Editor submission destination');
+      const library=element('option','Media library only');library.value='0';projectChoice.append(library);
+      const choices=[...editorProjects];
+      if(destination?.project_id>0&&!choices.some(p=>p.id===destination.project_id))choices.push({id:destination.project_id,title:destination.project_title});
+      for(const project of choices){const option=element('option',project.title);option.value=String(project.id);projectChoice.append(option);}
+      projectChoice.value=String(destination?.project_id||0);projectChoice.disabled=writing||!editor?.enabled||!destination?.ready;
+      const append=element('input');append.type='checkbox';append.checked=destination?.auto_add===true;
+      append.disabled=projectChoice.disabled||projectChoice.value==='0';
+      const appendLabel=element('label',undefined,'phone-profile-check');appendLabel.append(append,element('span','Automatically append submissions to this saved timeline, even with the editor closed'));
+      projectChoice.addEventListener('change',()=>{append.disabled=projectChoice.value==='0';if(append.disabled)append.checked=false;});
+      const routeSave=element('button','Save Editor destination','phone-primary');routeSave.type='submit';routeSave.disabled=projectChoice.disabled;
+      routeForm.append(element('h4','Editor destination'),projectChoice,appendLabel,
+        element('p','A project destination files new submissions with that project. Timeline auto-add is optional. Existing media is not moved.'),routeSave);
+      if(destination?.needs_review)routeForm.append(element('p','The saved destination is unavailable. Choose another project or Media library only.'));
+      if(!editor?.enabled)routeForm.append(element('p','Enable Editor uploads before choosing a destination.'));
+      routeForm.addEventListener('submit',event=>{event.preventDefault();if(event.isTrusted&&selected()?.id===d.id&&!writing&&editor?.enabled&&destination?.ready)
+        void mutate('editor_destination',d,{expected_revision:destination.revision,project_id:Number(projectChoice.value),auto_add:append.checked});});
+      host.append(routeForm);
 
       if(!p){host.append(element('p','Communication preferences require the latest Cloud upgrade.','phone-detail-meta'));return;}
       const form=element('form',undefined,'phone-profile-form');
@@ -668,6 +698,7 @@
       if (status.dataset.failure) { status.textContent = ''; delete status.dataset.failure; }
       devices = value.devices;
       if(Array.isArray(value.agent_choices))workspaceAgents=value.agent_choices.filter(a=>Number.isSafeInteger(a.id)&&a.id>=0&&typeof a.name==='string');
+      if(Array.isArray(value.editor_projects))editorProjects=value.editor_projects.filter(p=>Number.isSafeInteger(p.id)&&p.id>0&&typeof p.title==='string');
       if (resumeSelection) {
         const device = devices.find(d => d.status === 'approved' && d.id === resumeSelection.id);
         if (device) {

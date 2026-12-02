@@ -1065,9 +1065,24 @@
       if(!entries.length)history.append(node('p','vp3-phone-empty',positive(context.conversation_id)?'No scheduled call results in this Chat yet. Results stay with the Chat where Operator was assigned.':'Open the private Chat where the call was scheduled to read its results.'));
       for(const entry of entries.slice(0,20)){
         const start=Number(entry?.start_epoch);
-        if(!Number.isSafeInteger(start)||start<=0||!Object.hasOwn(reasons,entry.reason))continue;
-        const outcome=entry.state==='missed'&&!['dispatch_window_expired','window_ended'].includes(entry.reason)?'Call window ended. Last dialing check: '+reasons[entry.reason]:reasons[entry.reason];
-        const row=node('p','vp3-phone-meta',[new Date(start*1000).toLocaleString(),'Schedule #'+entry.event_id,outcome].join(' · '));
+        if(!Number.isSafeInteger(start)||start<=0)continue;
+        const reason=typeof entry.description==='string'?entry.description.slice(0,400):(reasons[entry.reason]||'Call status is unavailable. Refresh its result.');
+        const outcome=entry.state==='missed'&&!['dispatch_window_expired','window_ended'].includes(entry.reason)?'Call window ended. Last dialing check: '+reason:reason;
+        const row=node('article','vp3-phone-history-entry');row.append(node('p','vp3-phone-meta',[new Date(start*1000).toLocaleString(),'Schedule #'+entry.event_id,outcome].join(' · ')));
+        const recovery=entry.recovery;
+        if(recovery&&typeof recovery.message==='string')row.append(node('p','vp3-phone-meta',recovery.message.slice(0,400)));
+        if(recovery?.state==='ready'&&recovery.event_id===entry.event_id&&recovery.start_epoch===start&&/^[a-f0-9]{64}$/.test(recovery.revision||'')){
+          const openRecovery=()=>{
+            if(!current(g)||phoneContactDraft!==draft||draft.saving||draft.dirty||stateError)return;
+            if(recovery.number_id>0&&Number(state?.selected_number_id)!==recovery.number_id){draft.feedback='Select the original assigned line in Connections before retrying this call.';render();return;}
+            const replacement=newContactSchedule();replacement.timezone=recovery.timezone;Object.assign(replacement,nextCallMinute(recovery.timezone)||{});
+            replacement.duration_minutes=recovery.duration_minutes;replacement.objectives=text(recovery.objectives).slice(0,2000);replacement.recovery={...recovery};draft.schedule=replacement;render();
+          };
+          const actions=node('div','vp3-phone-actions');
+          for(const title of ['Retry call','Reschedule call']){const action=button(title,openRecovery);action.disabled=blocked||!positive(state?.selected_number_id);actions.append(action);}row.append(actions);
+        }else if(recovery?.state==='scheduled'&&positive(recovery.event_id)){
+          const link=node('a','vp3-phone-report','Open replacement in Calendar');link.href=new URL('calendar-event.php?id='+Number(recovery.event_id),new URL(config.urlbase||'/',location.origin)).href;row.append(link);
+        }
         history.append(row);
       }
       if(draft.statusError)history.append(node('p','vp3-phone-processing-error',draft.statusError));
@@ -1079,10 +1094,11 @@
   }
   function renderContactScheduleForm(host,draft,g){
     const schedule=draft.schedule,form=node('form','vp3-phone-schedule-form');form.setAttribute('aria-label','Scheduled call');
-    const operatorLabel=node('label','vp3-phone-check'),operator=node('input');operator.type='checkbox';operator.checked=schedule.operator_call;operator.disabled=draft.saving;operator.dataset.phoneFocusKey='contact-schedule-operator';
+    const operatorLabel=node('label','vp3-phone-check'),operator=node('input');operator.type='checkbox';operator.checked=schedule.operator_call;operator.disabled=draft.saving||Boolean(schedule.recovery);operator.dataset.phoneFocusKey='contact-schedule-operator';
     operator.addEventListener('change',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule.operator_call=operator.checked;render();}});
     operatorLabel.append(operator,node('span',null,'Operator makes this call'));form.append(operatorLabel);
     const line=selectedNumber();
+    if(schedule.recovery)form.append(node('p','vp3-phone-meta',schedule.recovery.message));
     form.append(node('p','vp3-phone-empty',schedule.operator_call?'Saving also assigns Operator to call '+draft.model.phone+(line?' from '+line.phone_e164:'')+'. Blank notes use a general check-in. Calls follow your saved Auto Call hours and limits.':'Save a Calendar reminder for a call you make yourself.'));
     const policy=autoCallPolicy({id:draft.id});
     if(schedule.operator_call&&policy?.state!=='saved')form.append(node('p','vp3-phone-processing-error','Operator also needs current Auto Call permission. Review Agent Auto Call for this contact before the scheduled time.'));
@@ -1105,26 +1121,54 @@
     for(const [key,labelText,type] of [['date',schedule.event_id?'Series start date':'First call date','date'],['time','Call time','time'],['timezone','Time zone','text'],['duration_minutes','Call length (minutes)','number']]){
       const label=node('label','vp3-phone-field',labelText),input=node('input');input.type=type;input.required=true;input.value=String(schedule[key]);input.disabled=draft.saving;input.dataset.phoneFocusKey='contact-schedule-'+key;
       if(key==='duration_minutes'){input.min='1';input.max='60';input.step='1';}if(key==='timezone'){input.maxLength=80;input.placeholder='America/Phoenix';}
-      input.addEventListener('input',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving)schedule[key]=type==='number'?Number(input.value):input.value;});label.append(input);form.append(label);
+      input.addEventListener('input',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule[key]=type==='number'?Number(input.value):input.value;queuePreview();}});label.append(input);form.append(label);
     }
     const repeatLabel=node('label','vp3-phone-field','Repeat'),repeat=node('select');repeat.setAttribute('aria-label','Repeat');repeat.dataset.phoneFocusKey='contact-schedule-recurrence';
-    for(const [value,title] of [['none','One time'],['daily','Every day'],['weekly','Every week']]){const option=node('option',null,title);option.value=value;repeat.append(option);}repeat.value=schedule.recurrence;repeat.disabled=draft.saving;
-    repeat.addEventListener('change',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving)schedule.recurrence=repeat.value;});repeatLabel.append(repeat);form.append(repeatLabel);
+    for(const [value,title] of [['none','One time'],['daily','Every day'],['weekly','Every week']]){const option=node('option',null,title);option.value=value;repeat.append(option);}repeat.value=schedule.recurrence;repeat.disabled=draft.saving||Boolean(schedule.recovery);
+    repeat.addEventListener('change',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule.recurrence=repeat.value;queuePreview();}});repeatLabel.append(repeat);form.append(repeatLabel);
     const notesLabel=node('label','vp3-phone-field','Call notes and objectives'),notes=node('textarea');notes.rows=4;notes.maxLength=2000;notes.value=schedule.objectives;notes.disabled=draft.saving;notes.dataset.phoneFocusKey='contact-schedule-objectives';notes.addEventListener('input',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving)schedule.objectives=notes.value;});notesLabel.append(notes);form.append(notesLabel);
     form.append(node('p','vp3-phone-empty','Repeats keep the same local time and objectives. Calendar conflicts are checked for the next 90 days. Saving schedules future work; it does not place a call now.'));
+    const preview=node('div','vp3-phone-schedule-preview');preview.setAttribute('aria-live','polite');preview.setAttribute('aria-label','Upcoming call times');form.append(preview);
+    const previewButton=button('Preview call times',()=>void readPreview());previewButton.disabled=draft.saving;form.append(previewButton);
     if(schedule.feedback){const message=node('p','vp3-phone-processing-error',schedule.feedback);message.setAttribute('role','status');form.append(message);}
-    const actions=node('div','vp3-phone-actions'),save=node('button','vp3-phone-button vp3-phone-primary','Save scheduled call');save.type='submit';save.disabled=draft.saving||draft.dirty||Boolean(stateError)||!positive(state?.selected_number_id);actions.append(save);
+    const actions=node('div','vp3-phone-actions'),save=node('button','vp3-phone-button vp3-phone-primary','Save scheduled call');save.type='submit';save.disabled=true;actions.append(save);
     const cancel=button('Close schedule',()=>{if(current(g)&&phoneContactDraft===draft&&!draft.saving){draft.schedule=null;render();}});cancel.disabled=draft.saving;actions.append(cancel);form.append(actions);
-    form.addEventListener('submit',async event=>{event.preventDefault();if(!current(g)||phoneContactDraft!==draft||draft.schedule!==schedule||draft.saving||draft.dirty||stateError||!positive(state?.selected_number_id))return;
+    const previewValues=()=>({contact_id:draft.id,event_id:schedule.event_id,date:schedule.date,time:schedule.time,timezone:schedule.timezone,recurrence:schedule.recurrence,duration_minutes:schedule.duration_minutes});
+    const previewKey=()=>JSON.stringify(previewValues());
+    const live=()=>current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&form.isConnected;
+    let previewTimer;
+    const showPreview=()=>{
+      const valid=schedule.preview?.key===previewKey()&&Array.isArray(schedule.preview.items)&&schedule.preview.items.length>0;
+      preview.replaceChildren(node('strong',null,schedule.recurrence==='none'?'Next call':'Next 3 calls'));
+      if(valid){const list=node('ol');for(const item of schedule.preview.items)list.append(node('li',null,item.label));preview.append(list,node('p','vp3-phone-meta',schedule.timezone));}
+      else preview.append(node('p','vp3-phone-meta',schedule.previewError||'Checking call times…'));
+      save.disabled=!valid||draft.saving||draft.dirty||Boolean(stateError)||!positive(state?.selected_number_id);
+    };
+    async function readPreview(){
+      clearTimeout(previewTimer);if(!live()||draft.saving)return;
+      const key=previewKey(),request={};schedule.previewRequest=request;schedule.previewError='';previewButton.disabled=true;showPreview();
+      try{
+        const result=await api('phone_contact_schedule_preview',previewValues(),'GET',g),model=result.preview;
+        if(!live()||schedule.previewRequest!==request||previewKey()!==key)return;
+        if(!model||model.execution_enabled!==false||model.timezone!==schedule.timezone||model.recurrence!==schedule.recurrence||!Array.isArray(model.items)||!model.items.length||model.items.length>3||model.items.some(item=>typeof item.label!=='string'||item.label.length>160||!Number.isFinite(Date.parse(item.start_at))))throw phoneError('Call times could not be confirmed. Preview again.');
+        schedule.preview={key,items:model.items};
+      }catch(error){if(live()&&schedule.previewRequest===request&&previewKey()===key){schedule.preview=null;schedule.previewError=error.phonePublicMessage||'Call times could not be loaded. Preview again when connected.';}}
+      finally{if(live()&&schedule.previewRequest===request){previewButton.disabled=false;showPreview();}}
+    }
+    function queuePreview(){schedule.preview=null;schedule.previewError='';schedule.previewRequest=null;previewButton.disabled=false;clearTimeout(previewTimer);showPreview();previewTimer=setTimeout(()=>void readPreview(),350);}
+    showPreview();
+    form.addEventListener('submit',async event=>{event.preventDefault();if(!current(g)||phoneContactDraft!==draft||draft.schedule!==schedule||draft.saving||draft.dirty||stateError||!positive(state?.selected_number_id)||schedule.preview?.key!==previewKey())return;
       draft.saving=true;schedule.feedback='';render();
-      try{const result=await api('save_phone_contact_schedule',{contact_id:draft.id,contact_revision:draft.model.revision,number_id:Number(state.selected_number_id),
-          event_id:schedule.event_id,expected_revision:schedule.expected_revision,mutation_id:schedule.mutation_id,date:schedule.date,time:schedule.time,timezone:schedule.timezone,recurrence:schedule.recurrence,duration_minutes:schedule.duration_minutes,objectives:schedule.objectives,operator_call:schedule.operator_call,assignment_revision:schedule.assignment_revision,confirmed:true},'POST',g);
+      try{const payload={contact_id:draft.id,contact_revision:draft.model.revision,number_id:Number(state.selected_number_id),
+          event_id:schedule.event_id,expected_revision:schedule.expected_revision,mutation_id:schedule.mutation_id,date:schedule.date,time:schedule.time,timezone:schedule.timezone,recurrence:schedule.recurrence,duration_minutes:schedule.duration_minutes,objectives:schedule.objectives,operator_call:schedule.operator_call,assignment_revision:schedule.assignment_revision,confirmed:true};
+        if(schedule.recovery){for(const key of ['event_id','expected_revision','mutation_id','recurrence','operator_call','assignment_revision'])delete payload[key];Object.assign(payload,{source_event_id:schedule.recovery.event_id,source_start_epoch:schedule.recovery.start_epoch,source_revision:schedule.recovery.revision});}
+        const result=await api(schedule.recovery?'recover_phone_contact_schedule':'save_phone_contact_schedule',payload,'POST',g);
         if(!current(g)||phoneContactDraft!==draft)return;const saved=phoneScheduleModel(result.schedule);if(!saved||result.execution_enabled!==false)throw phoneError('The schedule save could not be confirmed. Reload before trying again.');
         if(saved.operator_assignment!==(schedule.operator_call?'assigned':'off'))throw phoneError('The Operator setting could not be confirmed. Reload the saved schedule before retrying.');
         say(schedule.operator_call?'Operator call and Calendar schedule saved.':'Call reminder saved to Calendar.');await loadPhoneContact(draft);
       }catch(error){if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule)schedule.feedback=error.phonePublicMessage||'The schedule could not be saved. Retry when connected.';}
       finally{if(current(g)&&phoneContactDraft===draft){draft.saving=false;render();}}
-    });host.append(form);
+    });host.append(form);if(schedule.preview?.key!==previewKey()&&!draft.saving)queuePreview();
   }
   function agendaReviewAvailable(info){
     return publicId(info?.public_id)&&info.transport_kind!=='managed_callback'&&info.state==='completed'&&

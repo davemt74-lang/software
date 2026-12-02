@@ -105,6 +105,7 @@
 }
 .agent-top-of-mind-specialist>ol{margin-bottom:0}
 .agent-top-of-mind-specialist>.agent-top-of-mind-context{border:1px solid var(--line,#dde2e8)}
+.agent-top-of-mind-video{border-left:3px solid #d99429}.agent-top-of-mind-video small{display:block;margin-top:4px}.agent-top-of-mind-video li{margin-top:8px}
 .agent-top-of-mind [data-work-state=working]>.agent-top-of-mind-track[data-indeterminate]{
   width:100%;height:4px;border-radius:99px;background:#c7dbea;
 }

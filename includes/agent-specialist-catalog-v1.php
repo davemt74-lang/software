@@ -17,6 +17,7 @@ function vp3_specialist_catalog_v1(): array
         'coding'=>['Coding', 'extra', false, 'Prepare and build approved code and interactive projects.'],
         'app-suggestions'=>['App Suggestions', 'extra', false, 'Suggest useful apps from your workflows; shares the Coding slot.'],
         'transcripts'=>['Transcriptions', 'extra', false, 'Review authorized recordings and their transcripts.'],
+        'video'=>['Video Specialist', 'extra', false, 'Review submitted photos and videos and their editor handoffs.'],
         'image-generator'=>['Agent Images', 'extra', false, 'Create and revise images from your approved requests.'],
         'annotation'=>['Annotation', 'extra', false, 'Read approved pages and email selections, preserve annotations and prepare reviewed follow-up.'],
         'canvas'=>['Canvas Apps', 'extra', false, 'Help you work with your saved interactive canvas apps.'],
@@ -33,7 +34,7 @@ function vp3_specialist_catalog_v1(): array
     foreach ($rows as $id=>[$label, $kind, $default, $description]) {
         $group = $kind === 'extra' ? ($id === 'app-suggestions' ? 'coding' : $id) : null;
         $catalog[$id] = ['id'=>$id, 'label'=>$label, 'kind'=>$kind, 'category'=>$kind,
-            'default_enabled'=>$default, 'default_activity_mode'=>'proactive',
+            'default_enabled'=>$default, 'default_activity_mode'=>$id==='video'?'on_request':'proactive',
             'soul_role'=>$id === 'gmail' ? 'email' : $id,
             'slot_group'=>$group, 'uses_slot'=>$kind === 'extra', 'description'=>$description,
             'admin_only'=>$id === 'development',

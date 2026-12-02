@@ -333,6 +333,10 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
         };
         $finish=static function(array $out,array $live)use($pdo,$principal,$agentId,$cid,$policy,$now,$exactChat):array{
             $out+=vp3_top_of_mind_chat_context_v1($pdo,$live,$agentId,$cid,$now,$principal);
+            if($exactChat&&$cid>0){
+                require_once __DIR__.'/agent-video-specialist-v1.php';
+                $out['video_submissions']=vp3_top_of_mind_video_signals_v1($pdo,$live,$principal,$agentId,$cid);
+            }
             $health=$out['state']==='ready'?vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)
                 :['state'=>$out['state'],'active_jobs'=>[]];
             $out['specialists']=vp3_top_of_mind_specialists_v1($pdo,$live,$principal,$agentId,$cid,$policy,$health,$out['gmail_inbox']??null,

@@ -135,6 +135,24 @@
 
   const admin = document.querySelector('[data-github-admin]');
   if (!admin) return;
+  admin.querySelector('[data-github-copy-cron]')?.addEventListener('click', async event => {
+    const command = admin.querySelector('[data-github-cron-command]');
+    const status = admin.querySelector('[data-github-cron-copy-status]');
+    if (!command || !status) return;
+    const button = event.currentTarget, text = command.textContent.trim();
+    button.disabled = true;
+    let copied = false;
+    try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+    if (!copied) {
+      command.focus();
+      const selection = window.getSelection(), range = document.createRange();
+      range.selectNodeContents(command); selection?.removeAllRanges(); selection?.addRange(range);
+      try { copied = document.execCommand('copy'); } catch {}
+      if (copied) selection?.removeAllRanges();
+    }
+    status.textContent = copied ? 'Cron command copied.' : 'Command selected. Press Ctrl+C or ⌘C to copy.';
+    button.disabled = false;
+  });
   let dialog = null, frame = null, trigger = null, feedback = null, fallback = null;
   let timeout = 0, generation = 0, request = null, frameDocument = null, contentObserver = null, disposed = false;
   const status = admin.querySelector('[data-github-admin-status]');

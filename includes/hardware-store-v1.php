@@ -559,6 +559,9 @@ function vp3_hardware_store_request_v1(PDO $pdo,array $user,array $input): array
     if(!is_int($input['owner_id']??null)||$input['owner_id']!==$owner)throw new RuntimeException('The workspace account changed. Reload this page.',403);
     $action=$input['action']??null;if(!is_string($action))throw new InvalidArgumentException('Choose a Hardware Store action.');unset($input['owner_id'],$input['action']);
     switch($action){
+        case 'cart_summary':
+            vp3_hardware_store_fields_v1($input,[]);
+            return ['owner_id'=>$owner,'cart'=>vp3_hardware_store_cart_v1($pdo,$owner),'currency'=>vp3_hardware_store_settings_v1($pdo)['currency']];
         case 'bootstrap':
             vp3_hardware_store_fields_v1($input,[]);return ['catalog'=>vp3_hardware_store_catalog_v1($pdo),'cart'=>vp3_hardware_store_cart_v1($pdo,$owner),'orders'=>vp3_hardware_store_orders_v1($pdo,$owner),'settings'=>vp3_hardware_store_settings_v1($pdo),'admin'=>vp3_hardware_store_is_admin_v1($user)];
         case 'admin_bootstrap':

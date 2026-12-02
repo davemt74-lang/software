@@ -198,6 +198,7 @@ jobs:
           php -l includes/profile-image-owner-notice-v1.php
           php tests/profile-image-owner-notice-v1.php
           php tests/profile-image-owner-handoff-v1.php
+          php tests/profile-image-notice-fixture-clock-v1.php
           node tests/profile-image-owner-notice-api-v1.mjs
       - name: Visitor reply notifications, exact return, verified CRM and viewing evidence
         run: |
