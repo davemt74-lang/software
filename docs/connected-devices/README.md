@@ -1,5 +1,10 @@
 # VP3 Connected Devices / Device OS
-Canonical planning entry point. Status: CD0 architectural discovery complete; CD1 not implemented. Read [status](DEVELOPMENT-STATUS.md), [handoff](CD1-ENGINEERING-HANDOFF.md), [security](SECURITY-AND-AUTHORITY.md) and [acceptance](ACCEPTANCE-CRITERIA.md) before coding. [Master](MASTER-SPECIFICATION.md), [audit](CD0-INFRASTRUCTURE-AUDIT.md), [intelligence](DEVICE-INTELLIGENCE.md), [runtime](DEVICE-OS.md), [VPS](VPS-ARCHITECTURE.md), [roadmap](DEVELOPMENT-ROADMAP.md), [decisions](ARCHITECTURE-DECISIONS.md), [agent instructions](AGENT-HANDOFF.md). Proposed contracts are not shipped features. Current source and verified tests supersede historical observations; record conflicts before changing decisions.
+Canonical planning entry point. Status: CD0 discovery complete; the first CD1 connection slice is implemented, with production board/media integration still pending. Read [status](DEVELOPMENT-STATUS.md), [handoff](CD1-ENGINEERING-HANDOFF.md), [security](SECURITY-AND-AUTHORITY.md) and [acceptance](ACCEPTANCE-CRITERIA.md) before coding. [Master](MASTER-SPECIFICATION.md), [audit](CD0-INFRASTRUCTURE-AUDIT.md), [intelligence](DEVICE-INTELLIGENCE.md), [runtime](DEVICE-OS.md), [VPS](VPS-ARCHITECTURE.md), [roadmap](DEVELOPMENT-ROADMAP.md), [decisions](ARCHITECTURE-DECISIONS.md), [agent instructions](AGENT-HANDOFF.md). Proposed contracts are not shipped features. Current source and verified tests supersede historical observations; record conflicts before changing decisions.
+
+[Kit connection and visible diagnostics v1](KIT-CONNECTION-V1.md) adds actual
+pairing, installation credentials, sessions, component reports and a private Chat
+acknowledgement, exercised by explicit browser/Python simulators. Reported and
+physical evidence remain separate. Existing bench firmware is still local-only.
 
 [Hardware Builds HB1](HARDWARE-BUILDS-V1.md) adds the owner 3D kit/build canvas, private storage, SDK service requirements and manual install/update history. It preserves Agent Chat and does not implement CD1 device pairing or firmware execution.
 

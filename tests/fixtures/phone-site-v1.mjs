@@ -14,7 +14,7 @@ export async function localPort() {
 export function preparePhoneSite(repo, site, sessions, php) {
   mkdirSync(site);
   mkdirSync(sessions);
-  for (const folder of ['includes', 'api']) cpSync(path.join(repo, folder), path.join(site, folder), { recursive: true });
+  for (const folder of ['includes', 'api', 'contracts']) cpSync(path.join(repo, folder), path.join(site, folder), { recursive: true });
   for (const folder of ['assets', 'images']) symlinkSync(path.join(repo, folder), path.join(site, folder), 'dir');
   for (const entry of readdirSync(repo, { withFileTypes: true })) {
     if (entry.isFile() && entry.name !== 'config.php' && /\.(php|css|js|webmanifest)$/.test(entry.name)) {

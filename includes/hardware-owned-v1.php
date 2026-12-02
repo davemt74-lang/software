@@ -203,6 +203,8 @@ function vp3_hardware_owned_view_v1(PDO $pdo,array $user,array $row,bool $detail
         'build_unavailable_reason'=>$draft===null?'This purchase needs a reviewed Builder configuration. Link a reviewed saved build.':null,
         'tracky'=>vp3_hardware_owned_tracky_view_v1($pdo,$user,$row,0,$detail),
         'created_at'=>gmdate('c',(int)$row['created_at']),'updated_at'=>gmdate('c',(int)$row['updated_at'])];
+    require_once __DIR__.'/hardware-device-v1.php';
+    $out['device_connection']=(new Vp3DeviceServiceV1($pdo))->forUnit($user,$row['id']);
     return $out+($detail?vp3_hardware_owned_history_v1($pdo,$row):['timeline'=>[],'timeline_more'=>false,'next_before'=>null]);
 }
 
