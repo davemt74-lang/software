@@ -1801,6 +1801,7 @@
       system_app_action_card:raw.system_app_action_card && typeof raw.system_app_action_card === 'object' ? raw.system_app_action_card : null,
       knowledge_actions_r9:raw.knowledge_actions_r9 || null,
       canvas_media:raw.canvas_media && typeof raw.canvas_media==='object' ? raw.canvas_media : null,
+      video_submission_v1:raw.source==='private_phone_tracking' ? raw.video_submission_v1 : null,
       youtube_results:!raw.music_chat_v1 && !raw.music_history_v1 && !raw.music_preferences_v1 && !raw.music_session_v1 && !raw.music_performance_v1 && raw.youtube_results && typeof raw.youtube_results==='object' ? raw.youtube_results : null,
       music_chat_v1:raw.music_chat_v1 && typeof raw.music_chat_v1==='object' ? raw.music_chat_v1 : null,
       music_history_v1:raw.music_history_v1 && typeof raw.music_history_v1==='object' ? raw.music_history_v1 : null,
@@ -2386,6 +2387,22 @@
     else delete element.dataset.gmailRoutinePost;
     if(context.gmail_inbox_review_v1)element._vp3GmailInboxReviewV1=context.gmail_inbox_review_v1;
     else delete element._vp3GmailInboxReviewV1;
+  }
+
+  function bindVideoSubmissionV1(element,signal) {
+    if(!signal || signal.version!==1 || signal.source!=='companion_editor' || signal.specialist!=='video'
+      || signal.coordinator!=='top_of_mind' || signal.priority!=='high'
+      || signal.owner_user_id!==initiativePage.owner || signal.agent_id!==initiativePage.agent
+      || signal.conversation_id!==conversationId || historyParticipant
+      || window.VP3ParticipantContinuity?.selectedContext?.()
+      || !Number.isSafeInteger(signal.asset_id) || signal.asset_id<1
+      || signal.message_id!==Number(element.dataset.chatMessageId)
+      || element.dataset.chatMessageRole!=='assistant')return;
+    element.dataset.videoSubmission='true';
+    element.dataset.priority='high';
+    element.querySelector('.message-role').textContent='Video Specialist · High priority';
+    const avatar=element.querySelector('.message-avatar');
+    avatar.textContent='V';avatar.setAttribute('aria-hidden','true');
   }
 
   function bindFoodMonsterResultIcon(element, provider) {
@@ -4752,6 +4769,7 @@
         bindGmailReviewProjectionV1(renderedMessage,context);
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
+      if(message.role==='assistant')bindVideoSubmissionV1(renderedMessage,context.video_submission_v1);
       bindGmailCaptureMessageV1(renderedMessage,context);
       renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
       renderedMessage._vp3ChatGitHubWatches=context.chat_github_watches_v1;window.VP3ChatGitHubWatches?.bindMessage?.(renderedMessage,context.chat_github_watches_v1);
@@ -5105,6 +5123,7 @@
         }
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
+          bindVideoSubmissionV1(stored,context.video_submission_v1);
           if((context.source==='agent_screen_insights'||stored._vp3ScreenInsightsV1)&&typeof message.message==='string'){
             const body=stored.querySelector('.message-text');
             if(body&&body.textContent!==message.message)body.textContent=message.message;
@@ -5139,6 +5158,7 @@
         bindGmailReviewProjectionV1(renderedMessage,context);
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
+      if(message.role==='assistant')bindVideoSubmissionV1(renderedMessage,context.video_submission_v1);
       bindGmailCaptureMessageV1(renderedMessage,context);
       renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
       renderedMessage._vp3ChatGitHubWatches=context.chat_github_watches_v1;window.VP3ChatGitHubWatches?.bindMessage?.(renderedMessage,context.chat_github_watches_v1);

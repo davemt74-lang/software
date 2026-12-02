@@ -109,6 +109,8 @@ function media_studio_asset_url(int $assetId): string
 function media_studio_asset_payload(array $row): array
 {
     $id = (int)($row['id'] ?? 0);
+    $metadata=json_decode((string)($row['metadata_json']??''),true);
+    $routing=is_array($metadata)?($metadata['phone_project_routing_v1']??null):null;
     return [
         'id' => $id,
         'media_type' => (string)($row['media_type'] ?? ''),
@@ -120,6 +122,10 @@ function media_studio_asset_payload(array $row): array
         'created_at' => (string)($row['created_at'] ?? ''),
         'url' => media_studio_asset_url($id),
         'editor_url' => url('/video-editor.php?asset=' . $id),
+        'phone_project_routing_v1'=>(($row['source']??'')==='phone_companion'&&is_array($routing))
+            ?['managed'=>($routing['managed']??false)===true,'project_id'=>max(0,(int)($routing['project_id']??0)),
+                'state'=>in_array($routing['state']??null,['library','timeline_added','project_media','needs_review'],true)?$routing['state']:'needs_review']
+            :null,
         'available' => (static function(array $r): bool { $uid=(int)($r['user_id']??0);$root=$uid>0?realpath(media_studio_user_root($uid)):false;$path=realpath(STONEFELLOW_ROOT.'/'.ltrim((string)($r['file_path']??''),'/'));return is_string($root)&&is_string($path)&&str_starts_with($path,$root.DIRECTORY_SEPARATOR)&&is_file($path)&&filesize($path)>0; })($row),
     ];
 }

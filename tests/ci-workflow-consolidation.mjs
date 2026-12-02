@@ -59,7 +59,19 @@ assert.doesNotMatch(gmail,/continue-on-error:\s*true/,'Source and Gmail failures
 assert.ok(gmail.includes('php tests/github-failure-investigation-v1.php'),'GitHub failure investigations retain blocking tests in the shared reviewed-sources workflow');
 assert.ok(gmail.includes('includes/agent-github-*.php'),'Changes to the GitHub investigation engine trigger the shared workflow');
 
+for(const test of ['github-retry-native-v1.php','github-retry-http-v1.mjs','github-retry-browser-v1.mjs']){
+  assert.ok(gmail.includes('tests/'+test),'Reviewed retries retain blocking native database, HTTP and browser coverage: '+test);
+}
+
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
+const phoneEditor=fs.readFileSync(path.join(workflowDir,'package-entitlements-v340.yml'),'utf8');
+for(const test of ['phone-media-submission-v1.php','agent-video-specialist-v1.php','agent-video-specialist-dom-v1.mjs',
+  'phone-media-submission-http-v1.mjs','phone-media-editor-v1.mjs','video-editor-canonical.mjs',
+  'phone-project-routing-v1.php','phone-project-routing-mysql-v1.php','phone-project-routing-http-v1.mjs',
+  'phone-project-routing-dom-v1.mjs','phone-project-companion-dom-v1.mjs']){
+  assert.ok(phoneEditor.includes('tests/'+test),`Phone/editor coverage stays in the consolidated Phone gate: ${test}`);
+}
+assert.doesNotMatch(phoneEditor,/continue-on-error:\s*true/,'Phone/editor failures remain blocking');
 assert.doesNotMatch(deploy,/\npull_request:/,'Production Deploy must not build artifacts for pull requests');
 assert.match(deploy,/push:\s*\n\s*branches:\s*\[main\]/,'Production Deploy must run on merged main');
 

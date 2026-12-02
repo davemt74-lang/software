@@ -15,6 +15,7 @@
     <button type="button" id="phone-camera-start" hidden>Start Sharing</button>
     <button type="button" id="phone-camera-decline" hidden>Decline</button>
     <button type="button" id="phone-camera-stop" hidden>Stop Sharing</button>
+    <button type="button" id="phone-camera-editor" hidden>Open Editor uploads</button>
   </div>
   <section id="phone-recording" aria-labelledby="phone-record-title" hidden>
     <h3 id="phone-record-title">Recording request</h3>

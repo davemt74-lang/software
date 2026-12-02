@@ -130,7 +130,7 @@ final class VP3PhoneRecordingMediaV1
         $brands=str_split($this->read($first[1],min(128,$brandBytes)),4);
         unset($brands[1]); // Minor version, between the major brand and compatible brands.
         if (!array_intersect($brands,['isom','iso2','iso3','iso4','iso5','iso6','iso7','iso8','iso9',
-                                      'mp41','mp42','M4V ','avc1','dash','cmfc','cmfs'])) return false;
+                                      'mp41','mp42','M4V ','avc1','dash','cmfc','cmfs','qt  '])) return false;
         $video=[];$populated=[];$media=false;
         foreach ($this->children([null,$first[2],$this->length]) as $box) {
             if ($box[0]==='mdat' && $box[2]-$box[1]>4) $media=true;
@@ -203,12 +203,12 @@ final class VP3PhoneRecordingMediaV1
 function vp3_phone_record_validate_media_v1(string $path,string $mime): void
 {
     $type=strtolower(trim(explode(';',$mime,2)[0]));
-    if (!in_array($type,['video/mp4','video/webm'],true)) throw new RuntimeException('Unsupported recording format.',422);
+    if (!in_array($type,['video/mp4','video/webm','video/quicktime'],true)) throw new RuntimeException('Unsupported recording format.',422);
     $file=@fopen($path,'rb');
     if (!$file) throw new RuntimeException('The staged camera recording could not be opened.',503);
     try {
         $stat=fstat($file);
-        (new VP3PhoneRecordingMediaV1($file,(int)$stat['size'],$type==='video/mp4'))->validate();
+        (new VP3PhoneRecordingMediaV1($file,(int)$stat['size'],$type!=='video/webm'))->validate();
     } finally {
         fclose($file);
     }

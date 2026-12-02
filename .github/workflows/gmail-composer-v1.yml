@@ -86,7 +86,9 @@ on:
       - 'tests/agent-github-watch-groups*'
       - 'tests/github-failure-investigation-v1.php'
       - 'tests/github-repair-*'
+      - 'tests/github-retry-*'
       - 'tests/fixtures/github-repair-*'
+      - 'tests/fixtures/github-retry-*'
       - 'tests/fixtures/chat-github-watches-*'
       - 'includes/agent-development-v1.php'
       - 'includes/agent-github-*.php'
@@ -189,7 +191,9 @@ on:
       - 'tests/agent-github-watch-groups*'
       - 'tests/github-failure-investigation-v1.php'
       - 'tests/github-repair-*'
+      - 'tests/github-retry-*'
       - 'tests/fixtures/github-repair-*'
+      - 'tests/fixtures/github-retry-*'
       - 'tests/fixtures/chat-github-watches-*'
       - 'includes/agent-development-v1.php'
       - 'includes/agent-github-*.php'
@@ -438,8 +442,10 @@ jobs:
           php tests/github-repair-evidence-v1.php
           php tests/github-repair-native-v1.php
           php tests/github-repair-tracking-v1.php
+          php tests/github-retry-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-repair-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-repair-tracking-v1.php
+          VP3_TEST_MYSQL_DSN= php tests/github-retry-native-v1.php
           php tests/chat-image-references-v1.php
       - name: Existing capture and image contracts
         run: |
@@ -449,7 +455,7 @@ jobs:
           php tests/chat-image-studio-v1.php
       - name: PHP syntax
         run: |
-          for file in includes/agent-github-repair*.php includes/agent-development-v1.php includes/agent-github-investigation-v1.php includes/agent-github-watches-v1.php includes/agent-github-specialist-v1.php includes/agent-development-github-v1.php includes/agent-connection-github-v1.php connection-github.php includes/chat-sources*.php includes/chat-github-*.php includes/private-owner-chat-v1.php api/chat-github-watches-v1.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
+          for file in includes/agent-github-repair*.php includes/agent-github-retr*.php includes/agent-development-v1.php includes/agent-github-investigation-v1.php includes/agent-github-watches-v1.php includes/agent-github-specialist-v1.php includes/agent-development-github-v1.php includes/agent-connection-github-v1.php connection-github.php includes/chat-sources*.php includes/chat-github-*.php includes/private-owner-chat-v1.php api/chat-github-watches-v1.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
 
   source-browser:
     name: Source picker, Chat recovery and reference-photo journeys
@@ -496,6 +502,8 @@ jobs:
           node tests/chat-github-watches-browser-v1.mjs
           node tests/github-repair-http-v1.mjs
           node tests/github-repair-browser-v1.mjs
+          node tests/github-retry-http-v1.mjs
+          node tests/github-retry-browser-v1.mjs
           node tests/chat-browser-research-ui.mjs
           node tests/chat-image-composer-browser.mjs
           node tests/chat-image-studio-browser.mjs

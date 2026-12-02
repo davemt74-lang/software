@@ -2,3 +2,4 @@
 @media(max-width:600px){.vp3-gh-watch-dialog{width:calc(100vw - 12px);height:calc(100dvh - 12px);border-radius:12px}.vp3-gh-watch-dialog>header{padding:13px 14px}.vp3-gh-watch-dialog h2{font-size:18px}.vp3-gh-watch-status{padding:8px 14px}.vp3-gh-watch-content{padding:0 14px 14px}.vp3-gh-watch-dialog>footer{padding:10px 14px;justify-content:flex-start}.vp3-gh-watch-card{padding:10px}.vp3-gh-watch-button{min-height:38px}.vp3-gh-watch-members{padding-left:18px}.vp3-gh-watch-actions{gap:6px}}
 @media(prefers-reduced-motion:reduce){.vp3-gh-watch-dialog,.vp3-gh-watch-content{scroll-behavior:auto}}
 .vp3-gh-watch-content{overflow-wrap:anywhere}.vp3-gh-repair{border-left:3px solid #8bb6ff;padding:8px 12px;margin:12px 0;background:#fff;border-radius:0 8px 8px 0}
+.vp3-gh-watch-dialog>header>.vp3-gh-watch-button{flex:0 0 auto;white-space:nowrap}
