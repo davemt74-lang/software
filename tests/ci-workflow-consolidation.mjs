@@ -56,6 +56,8 @@ for(const test of ['chat-sources-api.mjs','chat-source-commands-browser.mjs','ch
 assert.match(gmail,/chat-source-commands-v1\.\*/,'Source command changes trigger the shared Gmail gate');
 assert.match(gmail,/reviewed-chat-source-command-evidence/,'Source browser screenshots remain available for review');
 assert.doesNotMatch(gmail,/continue-on-error:\s*true/,'Source and Gmail failures remain blocking');
+assert.ok(gmail.includes('php tests/github-failure-investigation-v1.php'),'GitHub failure investigations retain blocking tests in the shared reviewed-sources workflow');
+assert.ok(gmail.includes('includes/agent-github-*.php'),'Changes to the GitHub investigation engine trigger the shared workflow');
 
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 assert.doesNotMatch(deploy,/\npull_request:/,'Production Deploy must not build artifacts for pull requests');

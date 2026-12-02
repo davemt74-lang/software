@@ -40,6 +40,6 @@ the investigation. The existing owner/lease fence controls publication.
 
 Acceptance: run php tests/github-failure-investigation-v1.php in a source
 checkout. The fixture uses synthetic GitHub responses and a fake HTTP boundary;
-it does not verify production network access, actual GitHub log delivery or
-browser/worker/database journeys. Verify those with hosted CI and a live
-owner-approved failed-watch test after deployment.
+the shared Gmail, Reviewed Sources and Images workflow also runs the native
+watch-card service and browser journeys. A live owner-approved failed-watch
+test is still required to verify production network access and log delivery.

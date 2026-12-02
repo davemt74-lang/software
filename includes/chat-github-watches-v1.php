@@ -174,7 +174,12 @@ function vp3_chat_github_watch_projection_v1(PDO $pdo,array $scope,array $group,
             'watch'=>$public];
         $stable=$public;
         if($stable){unset($stable['health'],$stable['last_success_epoch'],$stable['next_due_epoch'],$stable['updated_epoch']);
-            if(is_array($stable['record']))$stable['record']=vp3_chat_sources_github_record_v1($stable['record']);}
+            if(is_array($stable['record'])){
+                $stable['record']=vp3_chat_sources_github_record_v1($stable['record']);
+                // The investigation timestamp is freshness, not new evidence.
+                // Keep the report in the digest, but do not reorder Chat every ten minutes.
+                if(is_array($stable['record']['investigation']??null))unset($stable['record']['investigation']['epoch']);
+            }}
         $material[]=['watch_id'=>$member['watch_id'],'removed'=>!$watch,'snapshot'=>$out[count($out)-1]['snapshot'],'watch'=>$stable];
     }
     $delivery=$group['delivery_state'];if($version>(int)$group['delivered_version']&&$delivery==='current')$delivery='pending';

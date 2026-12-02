@@ -84,6 +84,12 @@ on:
       - 'tests/chat-source*'
       - 'tests/chat-github-*'
       - 'tests/agent-github-watch-groups*'
+      - 'tests/github-failure-investigation-v1.php'
+      - 'includes/agent-github-*.php'
+      - 'includes/agent-development-github-v1.php'
+      - 'includes/agent-connection-github-v1.php'
+      - 'connection-github.php'
+      - 'github-workspace-v1.js'
       - 'tests/chat-image-reference*'
       - 'tests/chat-image-*'
       - 'tests/chat-media-commands-browser.mjs'
@@ -177,6 +183,12 @@ on:
       - 'tests/chat-source*'
       - 'tests/chat-github-*'
       - 'tests/agent-github-watch-groups*'
+      - 'tests/github-failure-investigation-v1.php'
+      - 'includes/agent-github-*.php'
+      - 'includes/agent-development-github-v1.php'
+      - 'includes/agent-connection-github-v1.php'
+      - 'connection-github.php'
+      - 'github-workspace-v1.js'
       - 'tests/chat-image-reference*'
       - 'tests/chat-image-*'
       - 'tests/chat-media-commands-browser.mjs'
@@ -414,6 +426,7 @@ jobs:
           php tests/chat-sources-github-native-v1.php
           php tests/chat-github-watch-service-v1.php
           php tests/agent-github-watch-groups-race-v1.php
+          php tests/github-failure-investigation-v1.php
           php tests/chat-image-references-v1.php
       - name: Existing capture and image contracts
         run: |
@@ -423,7 +436,7 @@ jobs:
           php tests/chat-image-studio-v1.php
       - name: PHP syntax
         run: |
-          for file in includes/chat-sources*.php includes/chat-github-*.php includes/private-owner-chat-v1.php api/chat-github-watches-v1.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
+          for file in includes/agent-github-investigation-v1.php includes/agent-github-watches-v1.php includes/agent-github-specialist-v1.php includes/agent-development-github-v1.php includes/agent-connection-github-v1.php connection-github.php includes/chat-sources*.php includes/chat-github-*.php includes/private-owner-chat-v1.php api/chat-github-watches-v1.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
 
   source-browser:
     name: Source picker, Chat recovery and reference-photo journeys
