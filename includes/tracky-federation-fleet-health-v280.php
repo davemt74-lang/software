@@ -188,6 +188,7 @@ function tracky_v280_ffh_qualify(array $snapshot,bool $sourceFresh): array
     foreach($snapshot['sites'] as &$site){
         $allowed=$site['diagnostics_allowed']===true&&$site['agent_visible']===true;
         $current=$sourceFresh&&$allowed&&$site['diagnostics_current']===true&&$site['current_claims_allowed']===true;
+        $siteQualified=!$current;
         if(!$allowed)$site['devices']=[];
         if(!$current){
             $site['diagnostics_current']=false;$site['current_claims_allowed']=false;
@@ -198,10 +199,17 @@ function tracky_v280_ffh_qualify(array $snapshot,bool $sourceFresh): array
         foreach($site['devices'] as &$device){
             if(!$current||!vp3_hardware_tracky_recent_v1($device['last_seen_at'])||$device['stale_age_ms']>300000){
                 if(in_array($device['state'],['healthy','degraded','recovering'],true))$device['state']='stale';
-                $device['runtime_status']='last_known';$qualified=true;
+                $device['runtime_status']='last_known';$qualified=true;$siteQualified=true;
             }
         }
-        unset($device);$site['device_count']=count($site['devices']);
+        unset($device);
+        if($siteQualified&&$site['state']==='healthy')$site['state']='stale';
+        // Counts describe the privacy-filtered, qualified rows returned now,
+        // not cached healthy claims from the original uploader.
+        $site['device_count']=count($site['devices']);
+        $site['healthy_device_count']=count(array_filter($site['devices'],static fn($d)=>$d['state']==='healthy'));
+        $site['degraded_device_count']=count(array_filter($site['devices'],static fn($d)=>in_array($d['state'],['degraded','stale'],true)));
+        $site['critical_device_count']=count(array_filter($site['devices'],static fn($d)=>in_array($d['state'],['failed','offline'],true)));
     }
     unset($site);
     if($qualified&&$snapshot['overall_state']==='healthy')$snapshot['overall_state']='stale';

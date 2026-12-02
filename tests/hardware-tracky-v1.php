@@ -217,6 +217,14 @@ ht_check(tracky_v280_ffh_report($pdo,1)['preferred_fleet_health']['overall_state
 $changed=$fleet;$changed['sites'][0]['devices'][0]['last_seen_at']=ht_isotime(-400);ht_fleet($pdo,$changed);
 $report=tracky_v280_ffh_report($pdo,1)['preferred_fleet_health'];
 ht_check($report['sites'][0]['devices'][0]['state']==='stale','A live HomeServer cannot make an absent native device current');
+$changed['sites'][0]['healthy_device_count']=1;ht_fleet($pdo,$changed);
+$report=tracky_v280_ffh_report($pdo,1)['preferred_fleet_health'];
+ht_check($report['sites'][0]['state']==='stale'&&$report['sites'][0]['healthy_device_count']===0
+    &&$report['sites'][0]['degraded_device_count']===1,'Stale device qualification also updates its site health and visible counts');
+$changed['sites'][0]['diagnostics_allowed']=false;ht_fleet($pdo,$changed);
+$report=tracky_v280_ffh_report($pdo,1)['preferred_fleet_health'];
+ht_check($report['sites'][0]['healthy_device_count']===0&&$report['sites'][0]['degraded_device_count']===0
+    &&$report['sites'][0]['critical_device_count']===0,'Withdrawn diagnostics cannot leak cached device health counts');
 ht_fleet($pdo,$fleet);
 ht_check(!str_contains(json_encode(tracky_v280_ffh_report($pdo,1)),'session_token_hash')&&!str_contains(json_encode(tracky_v280_ffh_report($pdo,1)),'authorization_hash'),'Fleet read authority never exposes internal credential hashes');
 $pdo->exec('DROP TABLE tracky_cloud_federation_fleet_health');
