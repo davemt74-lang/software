@@ -13,7 +13,7 @@
   const specialistNames={annotation:'Annotation',gmail:'Gmail',planning:'Planning & Scheduling',tasks:'Tasks & Lists',
     media:'Media & Entertainment',curiosity:'Curiosity',transcripts:'Transcriptions',canvas:'Canvas Apps',casual:'Casual check-ins',research:'Research',ob1:'OB1',brainstorm:'Brainstorming','image-generator':'Image Generator',
     coding:'Coding Agent',development:'Agent Development',github:'GitHub',eyes:'Agent Eyes',mission:'Missions','connected-sites':'Connected Sites',
-    marketing:'Marketing',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist'};
+    marketing:'Marketing',commerce:'Commerce',profile:'Profile',location:'Location Specialist',operator:'Operator Specialist',video:'Video Specialist'};
   const handoffNames={...specialistNames,ob1:'OB1',transcripts:'Transcripts',commerce:'Commerce'};
   function handoffLabel(handoff){
     const known=id=>typeof id==='string'&&Object.hasOwn(handoffNames,id);
@@ -757,6 +757,35 @@
     }else if(url&&!item.meeting_followup)markup+=`<a href="${esc(url)}">Open Chat</a>`;
     return markup+'</li>';
   }
+  function renderVideoSubmissions(current,submissions){
+    if(!current?.hasChat || current.cid<1 || !Array.isArray(submissions)
+      || window.VP3ParticipantContinuity?.selectedContext?.())return '';
+    const seen=new Set(),items=[];
+    for(const item of submissions.slice(0,5)){
+      if(item?.version!==1 || item.source!=='companion_editor' || item.priority!=='high'
+        || item.specialist!=='video' || item.coordinator!=='top_of_mind' || item.owner_user_id!==initialOwner
+        || item.agent_id!==current.agent || item.conversation_id!==current.cid
+        || !Number.isSafeInteger(item.message_id) || item.message_id<1
+        || !Number.isSafeInteger(item.asset_id) || item.asset_id<1 || seen.has(item.message_id)
+        || !['photo','video'].includes(item.media_type) || typeof item.title!=='string')continue;
+      const chat=safeUrl(item.chat_url),editor=safeUrl(item.editor_url);
+      if(!chat || !editor)continue;
+      const c=new URL(chat,location.origin),e=new URL(editor,location.origin);
+      if(!c.pathname.endsWith('/chat.php') || c.searchParams.get('conversation_id')!==String(current.cid)
+        || c.searchParams.get('message_id')!==String(item.message_id)
+        || c.searchParams.get('agent')!==String(current.agent||'system')
+        || !e.pathname.endsWith('/video-editor.php') || e.searchParams.get('asset')!==String(item.asset_id))continue;
+      seen.add(item.message_id);
+      const routing=item.routing;
+      const placement=routing?.state==='needs_review'?'Project placement needs review.'
+        :['timeline_added','project_media'].includes(routing?.state)&&Number.isSafeInteger(routing.project_id)&&routing.project_id>0&&typeof routing.project_title==='string'
+          ?`${routing.state==='timeline_added'?'Added to timeline':'Filed with project'}: ${routing.project_title}`:'';
+      items.push(`<li><strong>${esc(item.title)}</strong><small>${item.media_type==='photo'?'Photo':'Video'} saved to your private library and Chat.</small>${placement?`<small>${esc(placement)}</small>`:''}
+        ${sourceLink(current,item,'Review in Chat')}<a href="${esc(editor)}">Open editor</a></li>`);
+    }
+    return items.length?`<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="High priority video submissions" data-priority="high">
+      <strong>High priority · Video Specialist</strong><small>Submitted media · delivered through Top of Mind</small><ul>${items.join('')}</ul></section>`:'';
+  }
   function render(){
     if(!host?.isConnected)return;
     const current=scope();
@@ -785,6 +814,7 @@
       const specialists=currentContext?specialistRows(current):new Map();
       const groupedRuns=new Set();
       if(currentContext){
+        markup+=renderVideoSubmissions(current,snapshot.video_submissions);
         const coordination=snapshot.coordination;
         if(Object.hasOwn(coordinationLabels,coordination?.phase)&&!expiredLease(coordination.lease_expires_at)){
           specialists.delete('brainstorm');
@@ -1247,7 +1277,7 @@
     }
   });
   new MutationObserver(()=>{if(visible())render();}).observe(document.body,{attributes:true,attributeFilter:['data-stonefellow-agent-state']});
-  window.VP3TopOfMindFeedV1=Object.freeze({mount,specialistHeading,specialistCycleMarkup,specialistTasksMarkup,startTaskClocks,emailReport,emailHandoffs,openEmailReportItem,openExactGmailMessage,youtubePlaylistEntries,youtubePlaylistEmptyText,handoffLabel,transcriptReportRows,specialistNames:Object.freeze(specialistNames),
+  window.VP3TopOfMindFeedV1=Object.freeze({mount,renderVideoSubmissions,specialistHeading,specialistCycleMarkup,specialistTasksMarkup,startTaskClocks,emailReport,emailHandoffs,openEmailReportItem,openExactGmailMessage,youtubePlaylistEntries,youtubePlaylistEmptyText,handoffLabel,transcriptReportRows,specialistNames:Object.freeze(specialistNames),
     specialistLabels:Object.freeze(specialistLabels),coordinationLabels:Object.freeze(coordinationLabels)});
   const existing=document.querySelector('#chatNotificationDrawer [data-agent-top-of-mind]');
   if(existing)mount(existing,document.body.classList.contains('chat-notification-drawer-open'));

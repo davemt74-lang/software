@@ -111,7 +111,10 @@ try{
   await login(1);await page.goto(base);
   await page.evaluate(()=>VP3ChatSettings.open('specialists'));await loaded();
   await check('Actual owner session and production chat wiring render exact ledger totals and current balance',async()=>{
-    assert.equal(await page.locator('[data-specialist-id]').count(),23);
+    const roster=await page.evaluate(()=>VP3SpecialistManagement.snapshot().state.specialists);
+    assert.deepEqual((await page.locator('[data-specialist-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.specialistId))).sort(),roster.map(item=>item.id).sort());
+    const video=roster.find(item=>item.id==='video');
+    assert.equal(video.kind,'extra');assert.equal(video.enabled,false);assert.equal(video.activity_mode,'on_request');
     assert.equal(await page.locator('[data-specialist-id="annotation"]').count(),1);
     assert.equal(await page.locator('[data-specialist-id="github"]').count(),1);
     assert.match(await page.locator('[data-specialist-usage-summary="gmail"]').innerText(),/2 executions.*0 VP3 tokens charged.*\$0\.00018 \+ unknown/);

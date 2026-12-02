@@ -170,7 +170,9 @@ function vp3_chat_github_watch_projection_v1(PDO $pdo,array $scope,array $group,
         $visible=$source!==null||$public&&$public['access_current'];$any=$any||$visible;
         require_once __DIR__.'/agent-github-repairs-v1.php';
         $repair=vp3_github_repair_for_watch_v1($pdo,$scope,$member['watch_id']);
-        $out[]=['position'=>(int)$member['position'],'source_label'=>$member['source_label'],'key'=>$source['key']??'','repair'=>$repair,
+        require_once __DIR__.'/agent-github-retries-v1.php';
+        $retries=vp3_github_retry_for_watch_v1($pdo,$scope,$member['watch_id']);
+        $out[]=['position'=>(int)$member['position'],'source_label'=>$member['source_label'],'key'=>$source['key']??'','repair'=>$repair,'retries'=>$retries,
             'watch_id'=>$member['watch_id'],'removed'=>!$watch,'created_watch'=>(bool)$member['created_watch'],
             'snapshot'=>$source?['title'=>$source['title'],'repository'=>$source['github']['repository'],'url'=>$source['github']['url'],'head'=>$source['github']['head']]:null,
             'watch'=>$public];
@@ -182,7 +184,7 @@ function vp3_chat_github_watch_projection_v1(PDO $pdo,array $scope,array $group,
                 // Keep the report in the digest, but do not reorder Chat every ten minutes.
                 if(is_array($stable['record']['investigation']??null))unset($stable['record']['investigation']['epoch']);
             }}
-        $material[]=['watch_id'=>$member['watch_id'],'removed'=>!$watch,'snapshot'=>$out[count($out)-1]['snapshot'],'watch'=>$stable,'repair'=>$repair];
+        $material[]=['watch_id'=>$member['watch_id'],'removed'=>!$watch,'snapshot'=>$out[count($out)-1]['snapshot'],'watch'=>$stable,'repair'=>$repair,'retries'=>$retries];
     }
     $delivery=$group['delivery_state'];if($version>(int)$group['delivered_version']&&$delivery==='current')$delivery='pending';
     $result=['id'=>$group['id'],'source_group_id'=>$group['source_group_id'],'source_revision'=>$group['source_revision'],'request_id'=>$group['request_id'],

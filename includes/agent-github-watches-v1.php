@@ -238,6 +238,9 @@ function vp3_github_watch_complete_v1(PDO $pdo,array $claimed,array $ctx,array $
         if($investigationRetry>0)vp3_github_watch_rate_pause_v1($pdo,$owner,$row['id'],$current['stamp'],$now+min(86400,max(60,$investigationRetry)),$now);
         vp3_github_watch_card_change_v1($pdo,$owner,$row['id'],$now);
         require_once __DIR__.'/agent-github-repair-tracking-v1.php';
+        require_once __DIR__.'/agent-github-retries-v1.php';
+        try{vp3_github_retry_observe_v1($pdo,$owner,$row['id'],$record);}
+        catch(Throwable $error){if($error instanceof PDOException)throw $error;/* Optional retry projection cannot discard a verified PR observation. */}
         try{vp3_github_repair_observe_v1($pdo,$owner,$row['id'],$now);}
         catch(Throwable $error){if($error instanceof PDOException)throw $error;/* Optional repair evidence cannot discard the core observation. */}
         vp3_github_milestone_v1($pdo,$current['user'],(int)$row['repository_id'],$record,$row['id']);
