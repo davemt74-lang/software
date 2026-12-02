@@ -2,6 +2,19 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-github-repairs-v1.php';
 
+function vp3_github_repair_source_passed_v1(array $record):bool
+{
+    if(($record['state']??'')==='passed')return true;
+    // "Merged" takes precedence over check state in canonical PR records.
+    // A merge alone is insufficient; independently require complete passing CI.
+    if(empty($record['merged'])||!empty($record['changes_requested']))return false;
+    $counts=$record['counts']??[];$workflows=$record['workflows']??[];
+    if(($counts['success']??0)<1||!is_array($workflows)||!$workflows||count($workflows)>=40)return false;
+    foreach(['failure','cancelled','running','queued','unknown'] as $key)if(($counts[$key]??-1)!==0)return false;
+    foreach($workflows as $workflow)if(!in_array($workflow['state']??'',['success','skipped','neutral'],true))return false;
+    return true;
+}
+
 /** A verified publication reuses the canonical worker, budget and credential backoff. */
 function vp3_github_repair_track_v1(PDO $pdo,array $row,int $number,int $now):void
 {
@@ -55,7 +68,7 @@ function vp3_github_repair_observe_v1(PDO $pdo,int $owner,string $watchId,int $n
                 ->execute([$merged,$row['id'],$owner]);
         }
         if($merged>0&&$authority['watch']['status']==='active'&&(int)$authority['watch']['last_success_epoch']>$merged
-            &&($source['head']??'')!==$row['head_sha']&&($source['state']??'')==='passed'){
+            &&($source['head']??'')!==$row['head_sha']&&vp3_github_repair_source_passed_v1($source)){
             vp3_github_repair_event_v1($pdo,$row,'resolved',$now);
         }
         vp3_github_watch_card_change_v1($pdo,$owner,$row['watch_id'],$now);

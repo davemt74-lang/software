@@ -98,4 +98,15 @@ csg_reject(fn()=>vp3_github_repair_review_v1($pdo,$f['scope'],$f['watch']['id'])
 csg_check(!table_exists('agent_github_repairs_v1'),'a read does not create repair storage');vp3_github_repairs_install_v1($pdo);vp3_github_repairs_install_v1($pdo);
 csg_check(vp3_github_repairs_ready_v1($pdo),'the explicit repair migration is idempotent');
 
+$f=gr_published();$pdo=$f['pdo'];$row=vp3_github_repair_row_v1($pdo,1,$f['assignment_id']);$now=time();
+$GLOBALS['grPublishedPr']['merged']=true;$GLOBALS['grPublishedPr']['state']='closed';$GLOBALS['grPublishedPr']['merged_at']=gmdate(DATE_ATOM,$now);
+gr_poll($f,$row['repair_watch_id'],$now+1);
+$GLOBALS['csgHeads'][17]=str_repeat('6',40);$GLOBALS['csgPrStates'][17]='merged';
+gr_poll($f,$f['watch']['id'],$now+2);
+csg_check(vp3_github_repair_public_v1($pdo,$f['scope'],$f['assignment_id'])['state']==='resolved','a source merged before its passing observation still resolves from complete later-head CI evidence');
+$source=vp3_github_watch_public_v1($pdo,vp3_github_watch_row_v1($pdo,1,$f['watch']['id']),vp3_github_grant_v1($pdo,$f['owner']),$now+2)['record'];
+foreach(['failure','cancelled','running','queued','unknown'] as $state){$bad=$source;$bad['counts'][$state]=1;csg_check(!vp3_github_repair_source_passed_v1($bad),'a merged source with '.$state.' checks cannot resolve a repair');}
+$bad=$source;$bad['workflows'][0]['state']='failure';csg_check(!vp3_github_repair_source_passed_v1($bad),'a merged source with a failed workflow cannot resolve a repair');
+$bad=$source;$bad['workflows']=array_fill(0,40,$source['workflows'][0]);csg_check(!vp3_github_repair_source_passed_v1($bad),'potentially truncated merged-source workflows cannot establish complete CI');
+
 echo 'GITHUB_REPAIR_TRACKING_V1=PASS '.($GLOBALS['csgChecks']??0).' checks; '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).PHP_EOL;
