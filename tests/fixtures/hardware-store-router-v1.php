@@ -129,11 +129,14 @@ if(defined('VP3_HARDWARE_DEVICE_BROWSER_FIXTURE')){
         header('Content-Type: application/json');$owner=(int)($_COOKIE['hardware_store_owner']??2);
         $input=json_decode((string)file_get_contents('php://input'),true)?:[];
         if(($input['action']??'')==='stale')$pdo->prepare('UPDATE vp3_connected_devices_v1 SET last_seen_at=?,report_at=? WHERE id=? AND owner_user_id=?')->execute([time()-100,time()-100,$input['id']??'',$owner]);
+        if(($input['action']??'')==='report_stale')$pdo->prepare('UPDATE vp3_connected_devices_v1 SET report_at=? WHERE id=? AND owner_user_id=?')->execute([time()-100,$input['id']??'',$owner]);
         $q=$pdo->prepare('SELECT m.* FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.user_id=? ORDER BY m.id');$q->execute([$owner]);
         echo json_encode(['messages'=>$q->fetchAll(PDO::FETCH_ASSOC)]);return;
     }
 }
-if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')&&in_array($path,['/api/hardware-owned-devices-v1.php','/api/device-link-v1.php'],true)){
+// Optional Builder diagnostics also run in the plain Store fixture. Keep their
+// unavailable-schema response inside this disposable service, not app bootstrap.
+if(in_array($path,['/api/hardware-owned-devices-v1.php','/api/device-link-v1.php'],true)){
     require_once $root.'/includes/hardware-device-http-v1.php';header('Content-Type: application/json');header('Cache-Control: private, no-store');
     try{
         $owner=(int)($_COOKIE['hardware_store_owner']??2);$actor=fixture_store_user($owner);

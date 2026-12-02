@@ -1,3 +1,28 @@
+2026-12-02 guided connection continuation: My hardware now has a Connect & Check
+Kit entry on each supported purchase. Five evidence-driven steps reuse the
+existing pairing, report and private Chat APIs; both simulators exercise the
+actual backend. Exact installation binding, independent freshness, fault/revoke
+recovery, retained manual edits and a bounded private diagnostics download are
+covered. Review also repaired ambiguous test retries so a lost response cannot
+enqueue a second test behind an older acknowledgement. Local evidence: 53 focused
+checks, 40 new browser checks plus retained connection25/ownership46, 105 device
+and 99 ownership SQLite checks; zero browser errors and three responsive layouts.
+The existing 26-workflow inventory is preserved. Per-section software target10/10
+still requires the candidate's exact-head hosted qualification and reviewed merge.
+Physical checks await the kits. See [scope and qualification](KIT-GUIDED-CONNECT-CHECK-V1.md).
+
+2026-12-02 diagnostics continuation: Cloud #1046 is merged at
+8fc9c52df63e87f815e336e4d7694e375b3fdd0d after 69 successful current-head
+hosted jobs and nine verified scope skips, including Section 15 MySQL, verified
+HTTPS interoperability and browser checks. Native #395 still awaits its hosted
+qualification. A separate diagnostics candidate adds read-only HomeServer USB
+readers for both bench SDKs, strict report provenance/link status and live overlays
+on the existing Builder diagrams, bound to the selected purchased unit and exact
+installation. Local evidence: 105 SQLite/MySQL service checks, six canonical
+HTTPS scenarios, 15 native serial/recovery tests, three actual native-to-Cloud
+HTTPS scenarios and 27 browser checks. Its hosted release gates remain pending;
+physical acceptance awaits the kits. See [scope and score criteria](KIT-LIVE-DIAGNOSTICS-V1.md).
+
 2026-12-02 kit connection slice: new per-installation Cloud pairing/session/
 revocation service, typed component diagnostics, separate freshness, private Chat
 acknowledgements, owner controls and two explicitly simulated profiles are

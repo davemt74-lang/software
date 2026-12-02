@@ -32,6 +32,12 @@ sidebar, specialist rail, orb and composer. Shop, Cart and My orders stay in one
 workspace. Platform administrators also see Manage catalog, Manage orders and
 Store settings.
 
+The user dropdown also has a **Shopping cart** tab. It reads the current owner’s
+saved Store cart only when opened, shows item quantities and current catalog
+prices, and links to the existing Cart review. It does not edit carts or begin
+checkout. Account controls stay in a separate tab with their unsaved drafts.
+
+
 This first release requires a signed-in owner account with account and Chat
 access. It does not provide an anonymous storefront, guest checkout or guest
 carts. Buyer and administrator order lists show the **most recent 100 orders**;

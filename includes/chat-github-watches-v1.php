@@ -196,7 +196,11 @@ function vp3_chat_github_watch_projection_v1(PDO $pdo,array $scope,array $group,
         'members'=>$out];
     // Poll timestamps/worker freshness update the card without moving this Chat
     // to the top of the conversation list on every identical successful poll.
-    $result['projection_revision']=vp3_chat_sources_hash_v1([$result['available'],$result['github_revision'],$material]);return $result;
+    require_once __DIR__.'/chat-github-dependencies-v1.php';
+    $result['dependencies']=vp3_github_dependencies_project_v1($pdo,$scope,$group['id'],$out,$ctx,$now);
+    $dependencyMaterial=$result['dependencies'];
+    foreach($dependencyMaterial['nodes']??[] as $index=>$node)unset($dependencyMaterial['nodes'][$index]['last_checked_epoch']);
+    $result['projection_revision']=vp3_chat_sources_hash_v1([$result['available'],$result['github_revision'],$material,$dependencyMaterial]);return $result;
 }
 function vp3_chat_github_watch_group_v1(PDO $pdo,array $scope,string $id,?int $now=null):array
 {

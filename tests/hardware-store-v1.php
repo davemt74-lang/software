@@ -73,6 +73,15 @@ hs_denied(0,fn()=>hs_call($admin,'settings_save',['expected_revision'=>1,'settin
 $settings=hs_call($admin,'settings_save',['expected_revision'=>1,'settings'=>$s])['settings'];hs_check($settings['revision']===2,'Settings are revisioned');
 $cart=hs_call($buyer,'cart_set',['expected_revision'=>0,'items'=>[['product_id'=>$p['id'],'quantity'=>2]]])['cart'];
 hs_check($cart['revision']===1&&$cart['items'][0]['product']['price_cents']===12500,'Server resolves cart item price');
+$cartBefore=vp3_hardware_store_cart_row_v1($pdo,(int)$buyer['id']);
+$summary=hs_call($buyer,'cart_summary');
+hs_check($summary['owner_id']===(int)$buyer['id']&&$summary['cart']===$cart&&$summary['currency']==='usd','Menu cart uses the exact owner-scoped Store cart and canonical prices');
+$summaryHttp=vp3_hardware_store_http_request_v1($pdo,$buyer,'POST',json_encode(['action'=>'cart_summary','owner_id'=>(int)$buyer['id'],'csrf_token'=>'session'],JSON_THROW_ON_ERROR),'session');
+hs_check($summaryHttp===$summary,'The menu cart read uses the real authenticated and CSRF-protected Store HTTP boundary');
+hs_check(array_keys($summary)===['owner_id','cart','currency']&&vp3_hardware_store_cart_row_v1($pdo,(int)$buyer['id'])===$cartBefore,'Reading a menu cart makes no mutation and exposes no orders, shipping or payment settings');
+hs_check(hs_call($other,'cart_summary')['cart']['items']===[],'Another account cannot read the buyer cart');
+hs_denied(403,fn()=>vp3_hardware_store_request_v1($pdo,$buyer,['action'=>'cart_summary','owner_id'=>(int)$other['id']]),'Menu cart rejects a forged or changed account');
+hs_denied(0,fn()=>hs_call($buyer,'cart_summary',['items'=>[]]),'A menu cart read cannot be used to edit its contents');
 hs_check(array_column($cart['items'][0]['product']['kit_contents'],'quantity_total')===[2,4],'Cart itemization multiplies canonical component quantities by kit quantity');
 hs_denied(0,fn()=>hs_call($buyer,'cart_set',['expected_revision'=>1,'items'=>[['product_id'=>$p['id'],'quantity'=>1,'price_cents'=>1]]]),'Client pricing rejected');
 hs_denied(409,fn()=>hs_call($buyer,'cart_set',['expected_revision'=>0,'items'=>[]]),'Stale cart overwrite rejected');

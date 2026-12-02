@@ -8,6 +8,7 @@ require_once dirname(__DIR__).'/includes/chat-sources-v1.php';
 require_once dirname(__DIR__).'/includes/chat-github-watches-v1.php';
 require_once dirname(__DIR__).'/includes/agent-github-repair-publication-v1.php';
 require_once dirname(__DIR__).'/includes/agent-github-retries-v1.php';
+require_once dirname(__DIR__).'/includes/chat-github-dependencies-v1.php';
 require_once dirname(__DIR__).'/includes/agent-email-preferences-http-v1.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: private, no-store');
@@ -35,6 +36,8 @@ try{
         'retry_review'=>['watch_id','run_id'],
         'retry_approve'=>['watch_id','run_id','review_epoch','review_revision'],
         'retry_status'=>['retry_id'],
+        'dependencies_review'=>['group_id','edges'],
+        'dependencies_save'=>['group_id','edges','plan_revision','review_revision'],
         default=>throw new DomainException('Choose a watch action.',422),
     };
     if(array_diff(array_keys($input),['action','owner_key','agent_id','conversation_id','csrf_token',...$fields]))
@@ -49,6 +52,10 @@ try{
         throw new DomainException('Open the original saved private Chat.',422);
     $hex=static fn(mixed $value,int $length):bool=>is_string($value)&&preg_match('/\A[a-f0-9]{'.$length.'}\z/D',$value)===1;
     foreach($fields as $field){
+        if($field==='edges'){
+            if(!is_array($input[$field]??null)||!array_is_list($input[$field])||count($input[$field])>20)throw new DomainException('Choose up to 20 PR dependencies.',422);
+            continue;
+        }
         if(in_array($field,['run_id','review_epoch'],true)){
             if(!is_int($input[$field]??null)||$input[$field]<1||$input[$field]>9007199254740991)throw new DomainException('Choose an exact workflow retry review.',422);
             continue;
@@ -83,6 +90,8 @@ try{
         'retry_review'=>['review'=>vp3_github_retry_review_v1($pdo,$scope,$input['watch_id'],$input['run_id'])],
         'retry_approve'=>['retry'=>vp3_github_retry_approve_v1($pdo,$scope,$input['watch_id'],$input['run_id'],$input['review_epoch'],$input['review_revision'],null,null,$current)],
         'retry_status'=>['retry'=>vp3_github_retry_public_v1($pdo,$scope,$input['retry_id'])],
+        'dependencies_review'=>['review'=>vp3_github_dependencies_review_v1($pdo,$scope,$input['group_id'],$input['edges'])],
+        'dependencies_save'=>['group'=>vp3_github_dependencies_save_v1($pdo,$scope,$input['group_id'],$input['edges'],$input['plan_revision'],$input['review_revision'],$current)],
     };
     $current();
     echo json_encode(['ok'=>true,'owner_key'=>(string)$user['id'],'agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id']]+$result,

@@ -63,6 +63,17 @@ for(const test of ['github-retry-native-v1.php','github-retry-http-v1.mjs','gith
   assert.ok(gmail.includes('tests/'+test),'Reviewed retries retain blocking native database, HTTP and browser coverage: '+test);
 }
 
+for(const test of ['github-dependencies-native-v1.php','github-dependencies-http-v1.mjs','github-dependencies-browser-v1.mjs']){
+  assert.ok(gmail.includes('tests/'+test),'Reviewed PR dependencies retain blocking native database, HTTP and browser coverage: '+test);
+}
+
+for(const test of ['github-project-dashboard-native-v1.php','github-project-dashboard-http-v1.mjs','github-project-dashboard-browser-v1.mjs',
+  'github-ci-insights-native-v1.php','github-ci-insights-http-v1.mjs','github-ci-insights-browser-v1.mjs']){
+  assert.ok(gmail.includes('tests/'+test),'Private dashboard and CI evidence retain blocking native, HTTP and browser coverage: '+test);
+}
+assert.ok(gmail.includes('VP3_TEST_MYSQL_DSN= php tests/github-ci-insights-native-v1.php'),'CI metrics retain independent SQLite acceptance alongside native MySQL');
+assert.ok(gmail.includes('includes/github-ci-*.php'),'CI service/schema changes trigger the consolidated source gate');
+
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 const phoneEditor=fs.readFileSync(path.join(workflowDir,'package-entitlements-v340.yml'),'utf8');
 for(const test of ['phone-media-submission-v1.php','agent-video-specialist-v1.php','agent-video-specialist-dom-v1.mjs',

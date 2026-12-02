@@ -119,5 +119,10 @@ function vp3_coordination_github_sources_v1(PDO $pdo,array $scope,?array $refs,D
     }
     require_once __DIR__.'/agent-github-repair-tracking-v1.php';
     $items=vp3_coordination_github_repairs_v1($pdo,$scope,$refs)+$items;
+    require_once __DIR__.'/chat-github-dependencies-schema-v1.php';
+    if(isset($scope['agent_id'],$scope['conversation_id'])&&vp3_github_dependencies_ready_v1($pdo)){
+        require_once __DIR__.'/chat-github-dependencies-v1.php';
+        $items=vp3_coordination_github_dependencies_v1($pdo,$scope,$refs)+$items;
+    }
     return ['items'=>array_slice($items,0,8,true),'coverage'=>$refs!==null&&count($items)===count($refs)&&count($items)<=8?'ready':'limited'];
 }

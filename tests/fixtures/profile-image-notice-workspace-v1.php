@@ -56,14 +56,24 @@ function pwin_seed(PDO $pdo):array
     vp3_profile_image_catalog_save_v1($pdo,pa3_owner(),['action'=>'save_settings','expected_revision'=>$settings['revision'],
         'settings'=>['enabled'=>true,'daily_limit'=>10,'visitor_daily_limit'=>3]]);
     $GLOBALS['pa3Now']=(int)floor(microtime(true)*1000);pfs_clock();$GLOBALS['pwinProviderCalls']=0;
-    $context=pa3_context(2,'7');$prompt='Please use these references for a warm cover. Keep <img src=x onerror="window.imageNoticeAttack=true"> as literal lettering.';
-    $intent=vp3_profile_image_edit_intent_v1(['catalog_id'=>$collection,'catalog_revision'=>1],vp3_profile_image_edit_raster_v1(pwin_png(192,0),'visitor-photo.png'));
-    $receipt=vp3_profile_agent_public_message_service_v110($pdo,$context,$prompt,0,['async'=>true,'chat_mode'=>'agent',
-        'client_request_id'=>str_repeat('e',32),'image_edit'=>$intent]);
-    vp3_profile_handoff_dispatch_pa3($pdo,(int)$receipt['handoff']['turn_id'],'pwin_transport');
-    $row=vp3_profile_image_edit_row_v1($pdo,(int)$receipt['visitor_message_id']);
-    if(($row['state']??null)!=='completed'||(int)$row['result_message_id']<1||$GLOBALS['pwinProviderCalls']!==1)
-        throw new RuntimeException('The real fixture image workflow did not complete exactly once.');
+    // Canonical image timestamps use real UTC. Keep the controlled handoff/SQL
+    // clock aligned through admission and publication, even on a slower runner.
+    $observer=$pdo->afterSql;
+    $pdo->afterSql=static function(string $sql,PA3PDO $connection)use($observer):void{
+        $GLOBALS['pa3Now']=(int)floor(microtime(true)*1000);if($observer)$observer($sql,$connection);
+    };
+    try{
+        $context=pa3_context(2,'7');$prompt='Please use these references for a warm cover. Keep <img src=x onerror="window.imageNoticeAttack=true"> as literal lettering.';
+        $intent=vp3_profile_image_edit_intent_v1(['catalog_id'=>$collection,'catalog_revision'=>1],vp3_profile_image_edit_raster_v1(pwin_png(192,0),'visitor-photo.png'));
+        $receipt=vp3_profile_agent_public_message_service_v110($pdo,$context,$prompt,0,['async'=>true,'chat_mode'=>'agent',
+            'client_request_id'=>str_repeat('e',32),'image_edit'=>$intent]);
+        $dispatch=vp3_profile_handoff_dispatch_pa3($pdo,(int)$receipt['handoff']['turn_id'],'pwin_transport');
+        $row=vp3_profile_image_edit_row_v1($pdo,(int)$receipt['visitor_message_id']);
+        if(($row['state']??null)!=='completed'||(int)$row['result_message_id']<1||$GLOBALS['pwinProviderCalls']!==1)
+            throw new RuntimeException('The real fixture image workflow did not complete exactly once: '.json_encode([
+                'state'=>$row['state']??null,'error'=>$row['error_code']??null,'provider_calls'=>$GLOBALS['pwinProviderCalls'],
+                'dispatch_reason'=>$dispatch['reason']??null,'turn_state'=>$dispatch['turn']['state']??null],JSON_THROW_ON_ERROR));
+    }finally{$pdo->afterSql=$observer;}
     pa3_login(1);
     return ['conversation_id'=>(int)$row['conversation_id'],'request_id'=>$row['request_id'],'turn_id'=>(int)$row['turn_id'],
         'visitor_message_id'=>(int)$row['visitor_message_id'],'result_message_id'=>(int)$row['result_message_id'],

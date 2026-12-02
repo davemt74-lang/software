@@ -3,6 +3,7 @@
   const cfg = window.VP3_GITHUB_WORKSPACE_V1;
   const root = document.querySelector('[data-github-workspace]');
   if (!cfg || !root) return;
+  const liveView = () => !root.querySelector('[data-github-dashboard]') || root.dataset.githubActiveTab === 'watches';
   const $ = selector => root.querySelector(selector);
   const repo = $('[data-github-repository]'), cards = $('[data-github-cards]');
   const status = $('[data-github-status]'), events = $('[data-github-events]');
@@ -470,7 +471,7 @@
     }
   }
   async function update(force = false) {
-    if (busy || mutation || reviewing || disposed || paused && !force || document.hidden) return;
+    if (busy || mutation || reviewing || disposed || paused && !force || document.hidden || !liveView()) return;
     busy = true; const gen = ++generation; clearTimeout(timer);
     let monitoringRefreshed = false, escalationsRefreshed = false;
     controls();
@@ -544,7 +545,7 @@
     } finally {
       if (gen === generation) {
         busy = false; controls(); $('[data-github-page]').textContent = 'Page ' + page;
-        if (!paused && !document.hidden && !disposed) timer = setTimeout(() => void update(), 90000);
+        if (!paused && !document.hidden && !disposed && liveView()) timer = setTimeout(() => void update(), 90000);
       }
     }
   }
@@ -558,6 +559,7 @@
   $('[data-github-prev]').addEventListener('click', () => { if (page > 1) { stop(); page--; void update(true); } });
   $('[data-github-next]').addEventListener('click', () => { if (next) { stop(); page = next; void update(true); } });
   document.addEventListener('visibilitychange', () => { stop(); if (!document.hidden) void update(); });
+  root.addEventListener('vp3:github-view', () => { stop(); clearPrivate(); if (liveView()) void update(true); });
   window.addEventListener('pagehide', () => { disposed = true; stop(); });
   void update();
 })();

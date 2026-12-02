@@ -17,7 +17,7 @@ const sql = query => execFileSync(php, ['-r', '$p=new PDO($argv[1]);$p->setAttri
 const fixture = code => execFileSync(php, ['-r', 'require getenv("VP3_PR_HTTP_SOURCE")."/tests/fixtures/agent-github-watches-http-v1.php";' + code], {env, encoding: 'utf8'});
 try {
   for (const dir of ['api', 'includes', 'admin']) await fs.mkdir(path.join(root, dir));
-  for (const name of ['github-workspace.php', 'github-workspace-v1.js', 'github-watch-worker.php']) await fs.copyFile(path.join(source, name), path.join(root, name));
+  for (const name of ['github-workspace.php', 'github-workspace-v1.js', 'github-project-dashboard-v1.js', 'github-ci-insights-v1.js', 'github-watch-worker.php']) await fs.copyFile(path.join(source, name), path.join(root, name));
   await fs.copyFile(path.join(source, 'api/agent-github-v1.php'), path.join(root, 'api/agent-github-v1.php'));
   await fs.writeFile(path.join(root, 'includes/bootstrap.php'), '<?php require getenv("VP3_PR_HTTP_SOURCE")."/tests/fixtures/agent-github-watches-http-v1.php";');
   for (const name of ['agent-github-specialist-v1.php', 'agent-connection-github-v1.php', 'agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php', 'agent-github-webhooks-v1.php', 'main-sidebar.php', 'member-header.php']) {
@@ -88,6 +88,10 @@ try {
   monitor = (await call(200, {action: 'watches'})).monitoring;
   check(monitor.health.state === 'healthy' && monitor.watches[0].last_success_epoch > 0 && monitor.watches[0].record.state === 'running', 'Worker result and truthful health persist across independent requests');
 
+  const workspaceResponse = await fetch(base + '/github-workspace.php', {headers: {'X-Test-User': '3'}});
+  const workspaceHtml = await workspaceResponse.text();
+  check(workspaceResponse.ok && workspaceHtml.includes('</html>') && workspaceHtml.includes('/github-project-dashboard-v1.js?v='), 'Retained watch fixture serves the complete production shell with its dashboard asset hash');
+
   const {chromium} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
   browser = await chromium.launch({headless: true, args: ['--no-sandbox'], executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
   const context = await browser.newContext({viewport: {width: 1440, height: 950}, extraHTTPHeaders: {'X-Test-User': '3'}});
@@ -97,7 +101,8 @@ try {
     await page.getByText('Current heads observed at', {exact: false}).waitFor({timeout: 30000});
     await page.locator('[data-github-workspace][aria-busy="false"]').waitFor();
   };
-  await page.goto(base + '/github-workspace.php'); await rendered();
+  await page.goto(base + '/github-workspace.php');
+  await page.getByRole('tab', {name: 'Watches & pull requests', exact: true}).click(); await rendered();
   check(await page.locator('[data-member-header]').count() === 1 && await page.locator('#chatSidebar').count() === 1, 'Real member header and sidebar are preserved');
   check(await page.locator('[data-watch-id]').count() === 1, 'Saved watch renders with current check evidence');
   for (const failedAction of ['state', 'watches']) {
@@ -218,6 +223,7 @@ try {
   sql('DROP TABLE agent_github_watches_v1;DROP TABLE agent_github_watch_worker_v1');
   const upgrade = await browser.newPage({viewport: {width: 390, height: 844}, extraHTTPHeaders: {'X-Test-User': '3'}});
   await upgrade.goto(base + '/github-workspace.php');
+  await upgrade.getByRole('tab', {name: 'Watches & pull requests', exact: true}).click();
   await upgrade.getByText('Current heads observed at', {exact: false}).waitFor({timeout: 30000});
   check(/Database Upgrade/.test(await upgrade.locator('[data-github-watch-help]').textContent()), 'Upgrade-needed message explains why watches are unavailable');
   check(await upgrade.locator('[data-github-cards] .pr-card').count() === 5 && await upgrade.getByRole('button', {name: 'Watch PR #1008', exact: true}).isDisabled(), 'Pending upgrade preserves browsing and disables unsupported writes');

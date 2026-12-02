@@ -66,6 +66,14 @@ live test repair has been performed during this recovery.
 
 ## Later sequence
 
+Section 7 is an isolated draft on `feature/github-pr-dependencies-v1`, stacked
+on Section 6 while its CI is blocked by GitHub's Actions/Webhooks incident. It
+adds reviewed dependency plans, current conflict/check observations, exact-head
+review, cycle rejection, transitive blockers, encrypted persistence and original
+Chat review/progress. Its native and actual HTTP checks pass locally; hosted
+browser/current-head qualification and Section 6 merge remain release gates.
+See [github-dependencies-v1.md](github-dependencies-v1.md).
+
 Section 6 reviewed workflow retries is implemented on
 `feature/github-workflow-retries-v1`, PR
 https://github.com/davemt74-lang/software/pull/1045. It adds separate source-pinned consent,

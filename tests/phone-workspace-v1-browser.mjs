@@ -246,10 +246,20 @@ const server=http.createServer((req,res)=>{
     state.contacts=[{id:contactDetail.id,name:contactDetail.name,phone_e164:contactDetail.phone_e164,relationship:contactDetail.relationship,favorite:false}];
     result={contact:structuredClone(contactDetail),created:values.contact_id===0};
    }
+   if(values.action==='phone_contact_schedule_preview'){
+    assert.equal(req.method,'GET');
+    result={preview:{execution_enabled:false,timezone:values.timezone,recurrence:values.recurrence,items:Array.from({length:values.recurrence==='none'?1:3},(_,i)=>({start_at:'2026-12-0'+(3+i)+'T17:15:00Z',label:'Preview '+values.date+' '+values.time+' '+values.timezone+' '+i}))}};
+   }
    if(values.action==='save_phone_contact_schedule'){
     assert.equal(values.contact_id,contactDetail.id);assert.equal(values.contact_revision,contactDetail.revision);assert.equal(values.confirmed,true);
     const schedule={event_id:values.event_id||91,revision:'c'.repeat(64),date:values.date,time:values.time,timezone:values.timezone,recurrence:values.recurrence,duration_minutes:values.duration_minutes,editable:true,objectives:values.objectives,next_label:'Thu, Dec 3, 5:15 PM UTC',url:'/calendar-event.php?id=91',execution_enabled:false,operator_assignment:values.operator_call?'assigned':'off',assignment_revision:(values.assignment_revision||0)+1};
     contactSchedules=[schedule];result={schedule,created:values.event_id===0,execution_enabled:false};
+   }
+   if(values.action==='recover_phone_contact_schedule'){
+    assert.equal(req.method,'POST');assert.equal(values.confirmed,true);assert.equal(values.source_event_id,90);assert.equal(values.source_revision,'d'.repeat(64));
+    assert.equal(Object.hasOwn(values,'mutation_id'),false);assert.equal(Object.hasOwn(values,'recurrence'),false);
+    const schedule={event_id:92,revision:'e'.repeat(64),date:values.date,time:values.time,timezone:values.timezone,recurrence:'none',duration_minutes:values.duration_minutes,editable:true,objectives:values.objectives,next_label:'Reviewed replacement',url:'/calendar-event.php?id=92',execution_enabled:false,operator_assignment:'assigned',assignment_revision:1};
+    contactSchedules=[schedule];contactHistory[0].recovery={state:'scheduled',event_id:92,message:'A replacement call is already saved.'};result={schedule,created:true,execution_enabled:false};
    }
    if(values.action==='cancel_phone_contact_schedule'){
     assert.equal(values.contact_id,contactDetail.id);assert.equal(values.event_id,91);assert.equal(values.expected_revision,'c'.repeat(64));assert.equal(values.confirmed,true);
@@ -740,6 +750,29 @@ try{
    assert.equal(await page.locator('.vp3-phone-panel img,.vp3-phone-panel script').count(),0);assert.equal(await page.locator('#chatThread').innerText(),'');
    await page.getByRole('button',{name:'Cancel schedule',exact:true}).click();assert.equal(apiCalls.some(call=>call.action==='cancel_phone_contact_schedule'),false);await page.getByRole('button',{name:'Confirm cancellation',exact:true}).click();await page.getByText('No scheduled calls.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Back to contacts',exact:true}).click();assert.doesNotMatch(await page.locator('.vp3-phone-panel').innerText(),/Private project note/);assert.ok(apiCalls.every(call=>!['token','prepare_call','save_auto_call_policy'].includes(call.action)));
+  }
+ });
+ await check('missed call recovery previews one replacement and retains results at desktop and narrow phone widths',async()=>{
+  for(const viewport of [{width:1360,height:900},{width:320,height:740}]){
+   await fresh('',{viewport});state.contact_details_ready=true;state.contacts=[{id:18,name:'Ada',phone_e164:'+16025550812',relationship:'Friend',favorite:false}];
+   contactDetail={id:18,name:'Ada',phone_e164:'+16025550812',relationship:'Friend',notes:'Private note',revision:'b'.repeat(64)};
+   contactHistory=[{event_id:90,start_epoch:1796155920,state:'missed',reason:'calling_window',description:'The call was outside the saved calling hours.',recovery:{state:'ready',event_id:90,start_epoch:1796155920,revision:'d'.repeat(64),number_id:1,timezone:'America/Phoenix',duration_minutes:3,objectives:'Ask about the project',message:'Save one replacement call; the repeating schedule stays unchanged.'}},
+    {event_id:89,start_epoch:1796155320,state:'uncertain',reason:'carrier_uncertain',recovery:{state:'blocked',message:'Carrier acceptance is active or uncertain. Wait for a confirmed call result before retrying.'}}];
+   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());await page.getByRole('tab',{name:'Contacts',exact:true}).click();await page.getByRole('button',{name:'Edit contact Ada',exact:true}).click();
+   await page.getByRole('button',{name:'Retry call',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Retry call',exact:true}).count(),1,'The uncertain call has no retry action');
+   await page.getByRole('button',{name:'Reschedule call',exact:true}).click();const form=page.getByRole('form',{name:'Scheduled call',exact:true});
+   assert.equal(await form.getByRole('checkbox',{name:'Operator makes this call',exact:true}).isDisabled(),true);assert.equal(await form.getByLabel('Repeat',{exact:true}).inputValue(),'none');assert.equal(await form.getByLabel('Repeat',{exact:true}).isDisabled(),true);
+   await form.getByLabel('First call date',{exact:true}).fill('2026-12-03');await form.getByLabel('Call time',{exact:true}).fill('16:15');
+   await form.getByRole('button',{name:'Preview call times',exact:true}).click();await form.locator('.vp3-phone-schedule-preview li').waitFor();
+   assert.match(await form.locator('.vp3-phone-schedule-preview').innerText(),/2026-12-03 16:15 America\/Phoenix/);assert.equal(await form.locator('.vp3-phone-schedule-preview li').count(),1);
+   assert.match(await form.innerText(),/repeating schedule stays unchanged/);assert.equal(apiCalls.some(call=>call.action==='recover_phone_contact_schedule'),false);
+   await form.getByRole('button',{name:'Save scheduled call',exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(root,'tests/artifacts/phone-recovery-preview-'+viewport.width+'.png')});
+   assert.equal(await page.locator('.vp3-phone-panel').evaluate(panel=>panel.scrollWidth<=panel.clientWidth+1),true);
+   await form.getByRole('button',{name:'Save scheduled call',exact:true}).click();await page.getByText('Reviewed replacement',{exact:true}).waitFor();
+   const history=page.locator('.vp3-phone-scheduled-history');assert.match(await history.innerText(),/outside the saved calling hours/);assert.match(await history.innerText(),/replacement call is already saved/);
+   assert.equal(await page.getByRole('button',{name:'Retry call',exact:true}).count(),0);assert.equal(apiCalls.filter(call=>call.action==='recover_phone_contact_schedule').length,1);
+   assert.equal(apiCalls.some(call=>['prepare_call','token','save_auto_call_policy'].includes(call.action)),false);assert.equal(await page.evaluate(()=>window.fixtureCaptureRequests),0);
+   await page.getByRole('button',{name:'Back to contacts',exact:true}).click();assert.doesNotMatch(await page.locator('.vp3-phone-panel').innerText(),/Ask about the project|Carrier acceptance is active/);
   }
  });
  await check('voicemail settings and trusted greeting capture fit desktop and narrow mobile drawers',async()=>{

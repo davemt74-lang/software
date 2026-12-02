@@ -413,6 +413,11 @@ function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
         return vp3_operator_agenda_save_v1($pdo,$scope,$input);
     }
     if($action==='assign_scheduled_operator')return vp3_operator_schedule_assign_v1($pdo,$scope,$input);
+    if(in_array($action,['phone_contact_schedule_preview','recover_phone_contact_schedule'],true)){
+        require_once __DIR__.'/phone-schedule-recovery-v1.php';
+        return $action==='phone_contact_schedule_preview'?['preview'=>vp3_phone_schedule_preview_v1($pdo,$scope,$input,time())]
+            :vp3_phone_schedule_recover_v1($pdo,$scope,$input,time());
+    }
     if($action==='assign_contact_phone')return vp3_phone_companion_assign_v1($pdo,$scope,$input);
     if($action==='share_call_item')return vp3_phone_companion_share_v1($pdo,$scope,$input);
     if($action==='save_caller_contact')return vp3_phone_caller_contact_save_v1($pdo,$scope,$input);
@@ -463,12 +468,12 @@ function vp3_phone_workspace_request_v1(PDO $pdo,?array $user,string $method,arr
     $action=$input['action']??($method==='GET'?'state':'');if(!is_string($action))vp3_phone_workspace_error_v1('invalid_phone_request',422,'Choose a supported phone action.');$input['action']=$action;
     if($method==='GET'){
         if($action==='state')return ['state'=>vp3_phone_workspace_state_v1($pdo,$user,$input)];
-        if(in_array($action,['recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','operator_objectives_review','phone_contact_detail'],true))return vp3_phone_workspace_action_v1($pdo,$user,$input);
+        if(in_array($action,['recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','operator_objectives_review','phone_contact_detail','phone_contact_schedule_preview'],true))return vp3_phone_workspace_action_v1($pdo,$user,$input);
         vp3_phone_workspace_error_v1('method_not_allowed',405,'This phone action requires POST.');
     }
     if($method!=='POST')vp3_phone_workspace_error_v1('method_not_allowed',405,'Use GET or POST for Phone.');
     if($csrf===''||!is_string($input['csrf_token']??null)||!hash_equals($csrf,$input['csrf_token']))vp3_phone_workspace_error_v1('csrf_failed',403,'Refresh this page before changing Phone.');
-    if(in_array($action,['state','recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','operator_objectives_review','phone_contact_detail'],true))vp3_phone_workspace_error_v1('method_not_allowed',405,'This phone action requires GET.');
+    if(in_array($action,['state','recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','operator_objectives_review','phone_contact_detail','phone_contact_schedule_preview'],true))vp3_phone_workspace_error_v1('method_not_allowed',405,'This phone action requires GET.');
     return vp3_phone_workspace_action_v1($pdo,$user,$input);
 }
 /** Existing Chat activity delivers each incoming call once into its validated current principal. */

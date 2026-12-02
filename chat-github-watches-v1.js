@@ -141,6 +141,7 @@
     return true;
   }
   function renderEditor(value) {
+    if (value.type === 'dependencies') { renderDependenciesEditor(value);return; }
     if (value.type === 'retry') { renderRetryEditor(value);return; }
     if (value.type === 'repair') { renderRepairEditor(value);return; }
     if (!editorCurrent(value)) return;value.content.replaceChildren();value.footer.replaceChildren();
@@ -334,7 +335,21 @@
       list.append(item);
     }
     host.append(list,node('p','Controls affect the same saved watch in every Chat where it is attached.','vp3-gh-watch-muted'));
+    const graph=group.dependencies;
+    if(group.available && graph?.available && graph.saved){
+      const section=node('section',undefined,'vp3-gh-repair');section.dataset.githubDependencies=group.id;
+      section.append(node('h4','Reviewed dependencies and conflicts'));
+      if(graph.reason==='plan_access_changed')section.append(node('p','GitHub access changed. Review the dependency relationships again.','vp3-gh-watch-error'));
+      const nodes=new Map((graph.nodes||[]).map(value=>[value.watch_id,value])),order=node('ol',undefined,'vp3-gh-watch-review-list');
+      for(const id of graph.order||[]){const item=nodes.get(id);if(!item)continue;const row=node('li');
+        row.append(node('strong',item.label+' · '+item.title),node('p',dependencyLabel(item.status)));
+        if(item.requires.length)row.append(node('p','Requires merged PRs: '+item.requires.map(required=>nodes.get(required)?.label||'Unavailable PR').join(', '),'vp3-gh-watch-muted'));
+        order.append(row);
+      }
+      section.append(order,node('p',graph.meaning,'vp3-gh-watch-muted'));host.append(section);
+    }else if(graph?.reason==='upgrade_required')host.append(node('p','Run Database Upgrade to enable PR dependencies and conflicts.','vp3-gh-watch-muted'));
     const actions = node('div',undefined,'vp3-gh-watch-actions');const refresh = button('Refresh watch card','refresh',() => { void refreshMounted(true); });refresh.disabled = !ready();actions.append(refresh);
+    const dependencies=button('Review dependencies and conflicts','dependencies-review',()=>{void openDependencies(group);});dependencies.disabled=entry.stale||!graph?.available||!ready();actions.append(dependencies);
     const sources = button('View reviewed sources','sources',() => { void window.VP3ChatSources?.openSavedGroup?.(group.source_group_id,group.source_revision); });sources.disabled = !ready();actions.append(sources);
     if (workspace) { const link = node('a','Manage watches and calls','vp3-gh-watch-link');link.href = workspace;actions.append(link); }host.append(actions);
     if (entry.error) { const error = node('p',entry.error,'vp3-gh-watch-error');error.setAttribute('role','status');host.append(error); }
@@ -413,6 +428,57 @@
     awaiting_approval:'Candidate ready for review',approved:'Candidate approved',publishing:'Publishing the approved candidate',published:'Monitoring repair PR',
     uncertain:'Publication result needs checking',failed:'Repair run needs attention',blocked:'Repair blocked',superseded:'Source changed; assignment superseded',
     cancelled:'Repair canceled',resolved:'Repair verified and resolved'}[state] || 'Repair status unavailable');
+  const dependencyLabel=state=>({merged:'Merge observed',closed:'Closed without merge',conflict:'GitHub reports a conflict',draft:'Draft PR',changes_requested:'Review changes requested',
+    failure:'Checks failed',pending:'Checks pending',observed_clear:'Checks clear; GitHub reports no conflict',waiting_dependencies:'Waiting for required PR merges',
+    review_changed:'Source or access changed; review dependencies again',merged_dependencies_unverified:'Merge observed; required merges unverified',unverified:'Current source or conflict status unverified'}[state]||'Status unverified');
+  async function openDependencies(group){
+    const cid=group.conversation_id,captured=epoch;if(!ready(cid)||!group.dependencies?.available)return;
+    const bound={ownerKey:account.owner,agentId:account.agent,conversationId:cid,isCurrent:()=>captured===epoch&&scopeCurrent(cid)},value=createEditor(null,bound);if(!value)return;
+    value.type='dependencies';value.group=group;value.edges=(group.dependencies.edges||[]).map(edge=>({...edge}));value.nodes=group.dependencies.nodes||[];
+    value.dialog.querySelector('h2').textContent='Review dependencies and conflicts';await reviewDependencies(value);
+  }
+  async function reviewDependencies(value){
+    if(!editorCurrent(value)||value.busy)return;value.busy='review';value.error='';value.review=null;renderDependenciesEditor(value);
+    try{
+      const data=await api('dependencies_review',{group_id:value.group.id,edges:value.edges},value.cid);
+      if(!editorCurrent(value))return;const review=data.review;
+      if(review?.ready!==true||!hex(review.review_revision,64)||!hex(review.plan_revision)||!Array.isArray(review.nodes))throw new Error('The exact PR dependency review could not be verified.');
+      value.review=review;value.nodes=review.nodes;value.edges=review.edges.map(edge=>({...edge}));
+    }catch(error){if(editorCurrent(value)){if([401,403,419].includes(Number(error.status)))withdrawGitHubDetails();else value.error=errorText(error);}}
+    finally{if(editorCurrent(value)){value.busy='';renderDependenciesEditor(value);}}
+  }
+  function renderDependenciesEditor(value){
+    if(!editorCurrent(value))return;value.content.replaceChildren();value.footer.replaceChildren();value.status.textContent=value.error||(value.busy?'Checking the reviewed dependency plan…':'');
+    const lookup=new Map(value.nodes.map(item=>[item.watch_id,item]));
+    value.content.append(node('p','Choose which PRs must merge before another PR in this saved selection. Saving changes only this private plan.'));
+    const statuses=node('ul');for(const item of value.nodes)statuses.append(node('li',item.label+' · '+item.title+' · '+dependencyLabel(item.status)));value.content.append(statuses);
+    const select=(label)=>{const wrap=node('label',label,'vp3-gh-dependency-field'),field=node('select');field.setAttribute('aria-label',label);field.disabled=Boolean(value.busy);
+      for(const item of value.nodes){const option=node('option',item.label+' · '+item.title);option.value=item.watch_id;field.append(option);}wrap.append(field);return {wrap,field};};
+    const dependent=select('PR needing dependency'),required=select('Required PR');if(value.nodes.length>1)required.field.value=value.nodes[1].watch_id;
+    const add=button('Add dependency','dependencies-add',()=>{
+      if(value.busy)return;value.error='';const edge={dependent:dependent.field.value,requires:required.field.value};
+      if(edge.dependent===edge.requires){value.error='Choose two different PRs.';renderDependenciesEditor(value);return;}
+      if(value.edges.some(item=>item.dependent===edge.dependent&&item.requires===edge.requires)){value.error='That dependency is already selected.';renderDependenciesEditor(value);return;}
+      value.edges.push(edge);value.review=null;renderDependenciesEditor(value);
+    });add.disabled=Boolean(value.busy)||value.nodes.length<2||value.edges.length>=20;value.content.append(dependent.wrap,required.wrap,add);
+    const edges=node('ul',undefined,'vp3-gh-watch-review-list');
+    for(const [index,edge] of value.edges.entries()){
+      const row=node('li');row.append(node('span',(lookup.get(edge.dependent)?.label||'Unavailable PR')+' requires '+(lookup.get(edge.requires)?.label||'Unavailable PR')+' to merge first.'));
+      const remove=button('Remove dependency','dependencies-remove',()=>{if(value.busy)return;value.edges.splice(index,1);value.review=null;value.error='';renderDependenciesEditor(value);});remove.disabled=Boolean(value.busy);row.append(remove);edges.append(row);
+    }value.content.append(edges);
+    if(value.review?.suggestions?.length){const suggested=button('Use suggested stacked-PR links','dependencies-suggest',()=>{if(value.busy)return;value.edges=value.review.suggestions.map(edge=>({...edge}));value.review=null;renderDependenciesEditor(value);});suggested.disabled=Boolean(value.busy);value.content.append(suggested,node('p','Suggestions match a selected PR base branch and commit to another selected PR head. Review the relationships before saving.','vp3-gh-watch-muted'));}
+    value.content.append(node('p',value.review?.meaning||'A dependency merge does not prove code compatibility. This plan grants no merge authority.','vp3-gh-watch-muted'));
+    const review=button('Review updated dependencies','dependencies-refresh',()=>{void reviewDependencies(value);});review.disabled=Boolean(value.busy);value.footer.append(review);
+    const save=button('Save reviewed dependencies','dependencies-save',()=>{void saveDependencies(value);});save.disabled=Boolean(value.busy)||!value.review?.ready;value.footer.append(save);
+  }
+  async function saveDependencies(value){
+    if(!editorCurrent(value)||value.busy||!value.review?.ready)return;const cid=value.cid,captured=epoch;value.busy='save';value.error='';renderDependenciesEditor(value);
+    try{
+      await api('dependencies_save',{group_id:value.group.id,edges:value.review.edges,plan_revision:value.review.plan_revision,review_revision:value.review.review_revision},cid,{mutating:true});
+      if(editorCurrent(value))closeEditor();
+    }catch(error){if(editorCurrent(value)){if([401,403,419].includes(Number(error.status)))withdrawGitHubDetails();else value.error=errorText(error)+' Refresh the original card to check the saved plan.';}}
+    finally{if(editorCurrent(value)){value.busy='';renderDependenciesEditor(value);}if(captured===epoch&&scopeCurrent(cid))await refreshMounted(true);}
+  }
   const retryLabel = state => ({submitting:'Retry submission needs checking',submitted:'Retry accepted; waiting for a later attempt',uncertain:'Retry response unconfirmed',
     queued:'Retried workflow queued',running:'Retried workflow running',passed:'Retried workflow passed',failed:'Retried workflow failed; another attempt needs a new review',
     cancelled:'Retried workflow canceled',rejected:'GitHub rejected the retry',blocked:'Retry blocked',superseded:'Source or attempt changed; retry superseded'}[state] || 'Retry status unavailable');
@@ -514,7 +580,7 @@
   }
   function withdrawGitHubDetails(broadcast = true) {
     authorityGeneration++;runtime()?.invalidateGitHubWatchRefresh?.();
-    if (['repair','retry'].includes(editor?.type)) closeEditor();
+    if (['repair','retry','dependencies'].includes(editor?.type)) closeEditor();
     if (editor) { editor.review = null;editor.read?.abort();if (editor.group?.available) editor.group = null;
       editor.error = reasonText('access_changed');if (editorCurrent(editor)) renderEditor(editor);else closeEditor(); }
     for (const [element,entry] of mounted) {
@@ -523,7 +589,7 @@
         if (watch) { delete watch.repository_id;delete watch.repository;delete watch.number; }
         return {...member,key:'',snapshot:null,watch,repair:null,retries:[]};
       });
-      entry.group = {...entry.group,available:false,reason:'access_changed',github_revision:null,members};entry.stale = true;
+      entry.group = {...entry.group,available:false,reason:'access_changed',github_revision:null,members,dependencies:{available:false,reason:'access_changed'}};entry.stale = true;
       element._vp3ChatGitHubWatches = entry.group;renderCard(element,entry);
     }
     if (broadcast) window.dispatchEvent(new CustomEvent('vp3:github-access-changed',{detail:{origin:'watches'}}));
