@@ -61,11 +61,11 @@ function vp3_operator_calendar_slot_v1(array $settings,int $start,int $duration,
 }
 
 /** Uses native Calendar recurrence and pending/confirmed bookings. Cloud only. */
-function vp3_operator_calendar_conflicts_v1(PDO $pdo,array $scope,int $from,int $to,?array $assignedOccurrence=null): array
+function vp3_operator_calendar_conflicts_v1(PDO $pdo,array $scope,int $from,int $to,?array $assignedOccurrence=null,bool $currentRead=false): array
 {
     if(!vp3_operator_calendar_ready_v1($pdo))
         vp3_phone_workspace_error_v1('operator_calendar_unavailable',503,'Cloud Calendar availability could not be verified.');
-    $events=user_calendar_events_v1300($pdo,$scope['user'],gmdate('Y-m-d H:i:s',$from),gmdate('Y-m-d H:i:s',$to),false);
+    $events=user_calendar_events_v1300($pdo,$scope['user'],gmdate('Y-m-d H:i:s',$from),gmdate('Y-m-d H:i:s',$to),false,$currentRead);
     $ranges=[];
     foreach($events as $event) {
         if(!is_array($event)||!is_string($event['start_at_utc']??null)||!is_string($event['end_at_utc']??null))

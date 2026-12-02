@@ -18,12 +18,12 @@ function current_user():?array
 }
 function user_has_role(string $role,?array $user=null,bool $fresh=false):bool
 {
-    $user??=current_user();if($fresh)$user=goc_user((int)($user['id']??0));
+    $user??=current_user();if($fresh)$user=goc_user((int)($user['id']??0),true);
     return ($user['role']??'')===$role;
 }
 function has_permission(string $permission,?array $user=null,bool $fresh=false):bool
 {
-    $user??=current_user();if($fresh)$user=goc_user((int)($user['id']??0));
+    $user??=current_user();if($fresh)$user=goc_user((int)($user['id']??0),true);
     if(!$user||empty($user['is_active'])||in_array($permission,$GLOBALS['gocDenied']??[],true))return false;
     return match($permission){
         'admin.access','users.manage','settings.manage'=>($user['role']??'')==='admin',
@@ -100,9 +100,10 @@ final class GocPDO extends PDO
     }
 }
 
-function goc_user(int $id=1):array
+function goc_user(int $id=1,bool $currentRead=false):array
 {
-    $q=db()->prepare('SELECT * FROM users WHERE id=?');$q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $row?:[];
+    $pdo=db();$lock=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $q=$pdo->prepare('SELECT * FROM users WHERE id=?'.$lock);$q->execute([$id]);$row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $row?:[];
 }
 function goc_check(bool $ok,string $label):void
 {

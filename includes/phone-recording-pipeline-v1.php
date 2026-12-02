@@ -76,9 +76,10 @@ function vp3_phone_recording_modules_v1(array $modules): array
     }
     return array_values($ids);
 }
-function vp3_phone_recording_policy_v1(PDO $pdo,array $user,int $agentId): array
+function vp3_phone_recording_policy_v1(PDO $pdo,array $user,int $agentId,bool $currentRead=false): array
 {
-    $q=$pdo->prepare('SELECT * FROM phone_recording_policies_v1 WHERE owner_user_id=? AND agent_id=?');$q->execute([(int)$user['id'],$agentId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    $suffix=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $q=$pdo->prepare('SELECT * FROM phone_recording_policies_v1 WHERE owner_user_id=? AND agent_id=?'.$suffix);$q->execute([(int)$user['id'],$agentId]);$row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row)return vp3_phone_recording_defaults_v1();
     return ['enabled'=>(bool)$row['enabled'],'retain_audio'=>(bool)$row['retain_audio'],'transcribe'=>(bool)$row['transcribe'],
         'analyze'=>(bool)$row['analyze'],'modules'=>vp3_phone_recording_decode_v1($row['modules_json']),
@@ -143,8 +144,9 @@ function vp3_phone_recording_authorize_v1(PDO $pdo,array $job,bool $paid=false):
         vp3_operator_owner_github_private_agent_v1($pdo,$user,(int)$call['agent_id'],$lock,'line_changed');
         if((int)$job['conversation_id']!==(int)$githubScope['conversation_id'])throw new RuntimeException('The original recording conversation changed.',409);
     }
-    $q=$pdo->prepare('SELECT n.owner_user_id,n.agent_id,n.provider,n.voice_enabled,a.is_active FROM phone_cloud_numbers_v100 n JOIN user_agents a ON a.id=n.agent_id AND a.owner_user_id=n.owner_user_id WHERE n.id=?');$q->execute([(int)$job['phone_number_id']]);$number=$q->fetch(PDO::FETCH_ASSOC);
-    if(!$number||(int)$number['owner_user_id']!==(int)$job['owner_user_id']||(int)$number['agent_id']!==(int)$job['agent_id']||empty($number['is_active'])||$number['provider']!=='twilio'||empty($number['voice_enabled'])||!vp3_phone_package_v100($pdo,(int)$user['id'])['voice'])throw new RuntimeException('This phone number is no longer assigned to this owner and Agent.',403);
+    $githubLock=$githubScope!==null&&$lock?vp3_phone_workspace_lock_v1($pdo):'';
+    $q=$pdo->prepare('SELECT n.owner_user_id,n.agent_id,n.provider,n.voice_enabled,a.is_active FROM phone_cloud_numbers_v100 n JOIN user_agents a ON a.id=n.agent_id AND a.owner_user_id=n.owner_user_id WHERE n.id=?'.$githubLock);$q->execute([(int)$job['phone_number_id']]);$number=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$number||(int)$number['owner_user_id']!==(int)$job['owner_user_id']||(int)$number['agent_id']!==(int)$job['agent_id']||empty($number['is_active'])||$number['provider']!=='twilio'||empty($number['voice_enabled'])||!vp3_phone_package_v100($pdo,(int)$user['id'],$githubScope!==null)['voice'])throw new RuntimeException('This phone number is no longer assigned to this owner and Agent.',403);
     if(($call['transport_kind']??'')==='managed_callback'){
         require_once __DIR__.'/phone-managed-recording-v1.php';
         $original=vp3_managed_recording_saved_policy_v1($pdo,$call,(string)$job['provider_recording_sid']);
@@ -156,11 +158,11 @@ function vp3_phone_recording_authorize_v1(PDO $pdo,array $job,bool $paid=false):
     }
     if($paid){
         $snapshot=vp3_phone_recording_decode_v1($job['policy_json']);
-        if((!empty($snapshot['retain_audio'])||!empty($snapshot['transcribe']))&&!has_permission('artist_listening.access',$user))throw new RuntimeException('Saved media permission changed.',403);
-        if((!empty($snapshot['transcribe'])||!empty($snapshot['analyze']))&&!subscription_has_entitlement($user,'main_ai.access'))throw new RuntimeException('Post-call processing permission changed.',403);
+        if((!empty($snapshot['retain_audio'])||!empty($snapshot['transcribe']))&&!has_permission('artist_listening.access',$user,$githubScope!==null))throw new RuntimeException('Saved media permission changed.',403);
+        if((!empty($snapshot['transcribe'])||!empty($snapshot['analyze']))&&!subscription_has_entitlement($user,'main_ai.access',$githubScope!==null))throw new RuntimeException('Post-call processing permission changed.',403);
         $snapshot=vp3_phone_recording_decode_v1($job['policy_json']);
         if(($snapshot['purpose']??'')==='voicemail')vp3_phone_voicemail_paid_authority_v1($pdo,$job,$snapshot);
-        else{$policy=vp3_phone_recording_policy_v1($pdo,$user,(int)$job['agent_id']);if(!$policy['enabled']||$policy['revision']!==(int)($snapshot['revision']??-1))throw new RuntimeException('Post-call processing preferences changed; no further provider request was sent.',409);}
+        else{$policy=vp3_phone_recording_policy_v1($pdo,$user,(int)$job['agent_id'],$githubScope!==null);if(!$policy['enabled']||$policy['revision']!==(int)($snapshot['revision']??-1))throw new RuntimeException('Post-call processing preferences changed; no further provider request was sent.',409);}
     }
     return ['user'=>$user,'call'=>$call];
 }

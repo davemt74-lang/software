@@ -60,19 +60,20 @@ function subscription_entitlements_v340_ensure_schema(?PDO $pdo=null): void
     }
 }
 
-function subscription_active_entitlement_grants_v340(int $userId,string $key,?PDO $pdo=null): array
+function subscription_active_entitlement_grants_v340(int $userId,string $key,?PDO $pdo=null,bool $currentRead=false): array
 {
     $pdo??=db();
     if(!$pdo||$userId<1||!subscription_entitlement_key_is_product_v340($key)||!subscription_entitlements_v340_schema_ready($pdo))return [];
+    $lock=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' LOCK IN SHARE MODE':'';
     $stmt=$pdo->prepare("SELECT * FROM user_entitlement_grants
       WHERE user_id=? AND capability_key=? AND status='active' AND is_enabled=1
         AND starts_at<=NOW() AND (ends_at IS NULL OR ends_at>NOW())
-      ORDER BY id ASC");
+      ORDER BY id ASC".$lock);
     $stmt->execute([$userId,$key]);
     return $stmt->fetchAll()?:[];
 }
 
-function subscription_effective_entitlement_v340(?array $user,string $key): array
+function subscription_effective_entitlement_v340(?array $user,string $key,bool $currentRead=false): array
 {
     $state=[
         'key'=>$key,
@@ -87,9 +88,9 @@ function subscription_effective_entitlement_v340(?array $user,string $key): arra
     if(!$user||!subscription_entitlement_key_is_product_v340($key))return $state;
     $userId=(int)($user['id']??0);if($userId<1)return $state;
 
-    $sub=function_exists('subscription_current')?subscription_current($user):null;
+    $sub=function_exists('subscription_current')?subscription_current($user,$currentRead):null;
     if($sub&&function_exists('subscription_entitlement_row')){
-        $row=subscription_entitlement_row((int)$sub['package_id'],$key);
+        $row=subscription_entitlement_row((int)$sub['package_id'],$key,$currentRead);
         if($row&&(int)($row['is_enabled']??0)===1){
             $state['base_enabled']=true;
             $state['enabled']=true;
@@ -100,7 +101,7 @@ function subscription_effective_entitlement_v340(?array $user,string $key): arra
     }
 
     $pdo=db();
-    foreach(subscription_active_entitlement_grants_v340($userId,$key,$pdo) as $grant){
+    foreach(subscription_active_entitlement_grants_v340($userId,$key,$pdo,$currentRead) as $grant){
         $state['enabled']=true;
         $state['grant_count']++;
         if($grant['limit_value']!==null){

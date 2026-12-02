@@ -126,6 +126,15 @@ if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'){
 // Current locking reads must override a caller's earlier repeatable-read view.
 $peer=new PDO($GLOBALS['gocNative']['dsn'],$GLOBALS['gocNative']['user'],$GLOBALS['gocNative']['password'],[
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+// An unchanged snapshot remains eligible: rejecting every older transaction is
+// not evidence that the individual authority and occupancy reads are current.
+$occurrence=goc_occurrence($f['request']);
+$pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->beginTransaction();
+try{
+    $pdo->query('SELECT * FROM users WHERE id=1')->fetch();
+    goc_check((vp3_operator_owner_github_plan_v1($pdo,$occurrence,$f['now'])['reason']??'')==='eligible',
+        'An unchanged native request stays eligible inside an established repeatable-read snapshot');
+}finally{if($pdo->inTransaction())$pdo->rollBack();}
 $mutations=[
     'owner disabled'=>"UPDATE users SET is_active=0 WHERE id=1",
     'owner password changed'=>"UPDATE users SET password_hash='peer-changed' WHERE id=1",
@@ -137,14 +146,30 @@ $mutations=[
     'watch paused'=>"UPDATE agent_github_watches_v1 SET status='paused' WHERE owner_user_id=1",
     'Calendar purpose changed'=>"UPDATE user_calendar_events SET description='Peer changed the purpose' WHERE owner_user_id=1",
     'recipient opted out'=>"INSERT INTO phone_operator_recipient_optouts_v1(owner_user_id,destination_hash,withdrawn_epoch) VALUES(1,'".hash('sha256','+16025550100')."',1)",
+    'phone voice entitlement revoked'=>"UPDATE package_entitlements SET is_enabled=0 WHERE capability_key='phone.voice'",
+    'phone number entitlement revoked'=>"UPDATE package_entitlements SET is_enabled=0 WHERE capability_key='phone.numbers'",
+    'new Calendar conflict'=>static function(PDO $peer,array $f):void{
+        $q=$peer->prepare('SELECT * FROM user_calendar_events WHERE id=?');$q->execute([(int)$f['request']['event_id']]);$event=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        unset($event['id']);$event['title']='Peer Calendar conflict';$event['source_reference']='peer:'.bin2hex(random_bytes(16));
+        $peer->prepare('INSERT INTO user_calendar_events('.implode(',',array_keys($event)).') VALUES('.implode(',',array_fill(0,count($event),'?')).')')
+            ->execute(array_values($event));
+    },
+    'new active phone reservation'=>static function(PDO $peer,array $f):void{
+        $peer->prepare("INSERT INTO phone_browser_calls_v1(public_id,owner_user_id,agent_id,phone_number_id,phone_e164,peer_e164,direction,state,intent_expires_epoch,created_epoch,updated_epoch) VALUES(?,1,7,1,'+16025550101','+16025550100','outbound','prepared',?,?,?)")
+            ->execute([bin2hex(random_bytes(16)),$f['now']+60,$f['now'],$f['now']]);
+    },
+    'new completed call inside the minimum gap'=>static function(PDO $peer,array $f):void{
+        $peer->prepare("INSERT INTO phone_browser_calls_v1(public_id,owner_user_id,agent_id,phone_number_id,phone_e164,peer_e164,direction,state,provider_call_sid,created_epoch,updated_epoch) VALUES(?,1,7,1,'+16025550101','+16025550100','outbound','completed',?,?,?)")
+            ->execute([bin2hex(random_bytes(16)),'CA'.bin2hex(random_bytes(16)),$f['now']-1,$f['now']-1]);
+    },
 ];
-foreach($mutations as $label=>$sql){
+foreach($mutations as $label=>$mutation){
     $f=goc_scenario();$occurrence=goc_occurrence($f['request']);
     $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->beginTransaction();
     try{
         $pdo->query('SELECT * FROM users WHERE id=1')->fetch();
         goc_check(($pdo->query('SELECT is_active FROM users WHERE id=1')->fetchColumn())==1,'Fixture establishes its old snapshot for '.$label);
-        $peer->exec($sql);
+        if(is_string($mutation))$peer->exec($mutation);else $mutation($peer,$f);
         goc_check(gocr_ineligible(static fn():array=>vp3_operator_owner_github_plan_v1($pdo,$occurrence,$f['now'])),
             'Current native admission rejects '.$label.' hidden by an earlier snapshot');
     }finally{if($pdo->inTransaction())$pdo->rollBack();}
@@ -164,6 +189,31 @@ try{
     catch(RuntimeException $error){if(!in_array($error->getCode(),[403,409],true))throw $error;$denied=true;}
     goc_check($denied,'Current recording commit authority rejects a peer Chat transfer hidden by an older snapshot');
 }finally{if($pdo->inTransaction())$pdo->rollBack();}
+
+// The paid recording fence must preserve a valid unchanged request, then read
+// current line and processing permission after a peer revokes either one.
+$f=goc_scenario();$recorded=goc_recorded($f);$job=$recorded['job'];
+$pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->beginTransaction();
+try{
+    $pdo->query('SELECT * FROM users WHERE id=1')->fetch();
+    $allowed=vp3_phone_recording_lock_authority_v1($pdo,$job,true);
+    goc_check((int)$allowed['call']['id']===(int)$recorded['call']['id'],
+        'An unchanged paid recording remains authorized inside an established repeatable-read snapshot');
+}finally{if($pdo->inTransaction())$pdo->rollBack();}
+foreach([
+    'line voice permission revoked'=>'UPDATE phone_cloud_numbers_v100 SET voice_enabled=0 WHERE id=1',
+    'recording processing policy revoked'=>'UPDATE phone_recording_policies_v1 SET enabled=0,revision=revision+1 WHERE owner_user_id=1 AND agent_id=7',
+] as $label=>$sql){
+    $f=goc_scenario();$recorded=goc_recorded($f);$job=$recorded['job'];
+    $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->beginTransaction();$denied=false;
+    try{
+        $pdo->query('SELECT * FROM users WHERE id=1')->fetch();$peer->exec($sql);
+        try{vp3_phone_recording_lock_authority_v1($pdo,$job,true);}
+        catch(PDOException $error){if((int)($error->errorInfo[1]??0)!==1020)throw $error;$denied=true;}
+        catch(RuntimeException $error){if(!in_array($error->getCode(),[403,409],true))throw $error;$denied=true;}
+        goc_check($denied,'Current paid recording authority rejects '.$label.' hidden by an earlier snapshot');
+    }finally{if($pdo->inTransaction())$pdo->rollBack();}
+}
 
 // Two separate PHP workers reach the actual owner fence. A live SQL wait edge
 // proves serialization; final transport and reservation counts prove no redial.

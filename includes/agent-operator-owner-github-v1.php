@@ -161,7 +161,8 @@ function vp3_operator_owner_github_binding_v1(PDO $pdo,array $actor,array $selec
         $conversation=vp3_phone_workspace_id_v1($selection['conversation_id']??null);
         $number=vp3_phone_workspace_id_v1($selection['number_id']??null);
         $scope=vp3_operator_owner_github_private_scope_v1($pdo,$actor,$agent,$conversation,$lock);
-        $scope=vp3_phone_workspace_scope_v1($pdo,$scope['user'],['agent_id'=>$agent,'conversation_id'=>$conversation]);
+        // Keep the current locked user; generic Phone guards may read an older transaction snapshot.
+        vp3_phone_workspace_scope_v1($pdo,$scope['user'],['agent_id'=>$agent,'conversation_id'=>$conversation]);
         $owner=$scope['owner_user_id'];$suffix=$lock?vp3_phone_workspace_lock_v1($pdo):'';
         $q=$pdo->prepare('SELECT * FROM phone_operator_owner_preferences_v1 WHERE owner_user_id=?'.$suffix);$q->execute([$owner]);$preferences=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
         vp3_operator_owner_github_need_v1($preferences!==false&&(int)$preferences['phone_revision']>0
@@ -177,6 +178,9 @@ function vp3_operator_owner_github_binding_v1(PDO $pdo,array $actor,array $selec
         $q->execute([$owner,(int)$line['agent_id']]);$recording=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
         vp3_operator_owner_github_need_v1($route!==false&&!empty($route['browser_enabled'])&&!empty($route['recording_enabled'])
             &&$recording!==false&&!empty($recording['enabled'])&&!empty($recording['retain_audio'])&&!empty($recording['transcribe'])
+            &&has_permission('artist_listening.access',$scope['user'],true)
+            &&subscription_has_entitlement($scope['user'],'main_ai.access',true)
+            &&!empty(vp3_phone_package_v100($pdo,$owner,true)['voice'])
             &&vp3_operator_auto_call_prerequisites_v1($pdo,$scope,$line)==='','route_or_recording_changed');
         foreach(['operator','github'] as $specialist){
             $access=vp3_specialist_management_access_v1($pdo,$scope['user'],$specialist,true);
@@ -262,11 +266,11 @@ function vp3_operator_owner_github_gates_v1(PDO $pdo,array $context,int $now,int
     if($seconds<1)return 'outside_occurrence';
     $settings=$context['limits'];$settings['max_duration_seconds']=$seconds;
     if(!vp3_operator_admission_window_v1($settings,$now))return 'calling_window';
-    $history=vp3_operator_admission_history_v1($pdo,$context['scope'],['contact'=>['destination_e164'=>$context['preferences']['phone_e164']]],$settings,$now,$sid,$exclude);
+    $history=vp3_operator_admission_history_v1($pdo,$context['scope'],['contact'=>['destination_e164'=>$context['preferences']['phone_e164']]],$settings,$now,$sid,$exclude,true);
     if(!$history['within_limit']||!$history['gap_ok'])return 'call_frequency';
-    if(!vp3_operator_admission_idle_v1($pdo,(int)$context['scope']['owner_user_id'],$now,$sid,$exclude))return 'phone_busy';
+    if(!vp3_operator_admission_idle_v1($pdo,(int)$context['scope']['owner_user_id'],$now,$sid,$exclude,true))return 'phone_busy';
     $assigned=$request?['id'=>(int)$request['event_id'],'start'=>(int)$request['start_epoch'],'end'=>(int)$request['end_epoch']]:null;
-    $ranges=vp3_operator_calendar_conflicts_v1($pdo,$context['scope'],$now,$now+$seconds,$assigned);
+    $ranges=vp3_operator_calendar_conflicts_v1($pdo,$context['scope'],$now,$now+$seconds,$assigned,true);
     return vp3_operator_calendar_slot_free_v1($now,$seconds,$ranges)?'eligible':'calendar_conflict';
 }
 
@@ -310,7 +314,7 @@ function vp3_operator_owner_github_prepare_v1(PDO $pdo,array $source,int $now):a
             $low=$now;$high=$now+300;$limits=$context['limits'];$limits['max_duration_seconds']=$seconds;
             while($low<$high){$mid=intdiv($low+$high+1,2);if(vp3_operator_admission_window_v1($limits,$mid-1))$low=$mid;else $high=$mid-1;}
             $deadline=$low;
-            foreach(vp3_operator_calendar_conflicts_v1($pdo,$context['scope'],$now,$deadline+$seconds) as [$from,$to])
+            foreach(vp3_operator_calendar_conflicts_v1($pdo,$context['scope'],$now,$deadline+$seconds,null,true) as [$from,$to])
                 if($from>$now)$deadline=min($deadline,$from-$seconds);
             vp3_operator_owner_github_need_v1($deadline>$now,'calling_window');
             $end=$deadline+$seconds;$id=bin2hex(random_bytes(16));$policy=$fresh['policy'];$watch=$fresh['watch'];

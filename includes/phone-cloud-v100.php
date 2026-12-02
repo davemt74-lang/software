@@ -61,9 +61,10 @@ function vp3_phone_agent_owned_v100(PDO $pdo, int $userId, int $agentId): bool
     return (bool)$query->fetchColumn();
 }
 
-function vp3_phone_package_v100(PDO $pdo, int $userId): array
+function vp3_phone_package_v100(PDO $pdo, int $userId, bool $currentRead=false): array
 {
-    $stmt=$pdo->prepare('SELECT * FROM users WHERE id=? LIMIT 1');$stmt->execute([$userId]);
+    $lock=$currentRead&&$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' LOCK IN SHARE MODE':'';
+    $stmt=$pdo->prepare('SELECT * FROM users WHERE id=? LIMIT 1'.$lock);$stmt->execute([$userId]);
     $user=$stmt->fetch();
     if (!$user || (array_key_exists('is_active',$user) && !(int)$user['is_active']))
         return ['included'=>false,'limit'=>0,'voice'=>false,'sms'=>false];
@@ -71,19 +72,19 @@ function vp3_phone_package_v100(PDO $pdo, int $userId): array
         // Carrier access needs an active package or an explicit, unexpired
         // Admin entitlement grant. The general subscription helpers also let
         // internal Admin roles bypass packages; that is not a phone override.
-        $numbers=subscription_effective_entitlement_v340($user,'phone.numbers');
+        $numbers=subscription_effective_entitlement_v340($user,'phone.numbers',$currentRead);
         $limit=empty($numbers['enabled'])?0:(!empty($numbers['unlimited'])?null:max(0,(int)($numbers['limit']??0)));
         $included=!empty($numbers['enabled']) && ($limit===null || $limit>0);
-        $voice=$included && !empty(subscription_effective_entitlement_v340($user,'phone.voice')['enabled']);
-        $sms=$included && !empty(subscription_effective_entitlement_v340($user,'phone.sms')['enabled']);
+        $voice=$included && !empty(subscription_effective_entitlement_v340($user,'phone.voice',$currentRead)['enabled']);
+        $sms=$included && !empty(subscription_effective_entitlement_v340($user,'phone.sms',$currentRead)['enabled']);
     } else {
         // Compatibility for isolated legacy integrations that load only this
         // module. The Cloud bootstrap always loads the composed runtime above.
-        $numbers=subscription_has_entitlement($user,'phone.numbers');
-        $limit=$numbers?subscription_entitlement_limit($user,'phone.numbers',0):0;
+        $numbers=subscription_has_entitlement($user,'phone.numbers',$currentRead);
+        $limit=$numbers?subscription_entitlement_limit($user,'phone.numbers',0,$currentRead):0;
         $included=$numbers && ($limit===null || $limit>0);
-        $voice=$included && subscription_has_entitlement($user,'phone.voice');
-        $sms=$included && subscription_has_entitlement($user,'phone.sms');
+        $voice=$included && subscription_has_entitlement($user,'phone.voice',$currentRead);
+        $sms=$included && subscription_has_entitlement($user,'phone.sms',$currentRead);
     }
     return ['included'=>$included,'limit'=>$limit,'voice'=>$voice,'sms'=>$sms];
 }

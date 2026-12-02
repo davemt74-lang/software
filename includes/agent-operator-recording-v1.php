@@ -167,7 +167,7 @@ function vp3_operator_recording_event_v1(PDO $pdo,int $owner,string $sid,array $
         $q->execute([$owner,$sid]);$call=$q->fetch(PDO::FETCH_ASSOC);if(!$call)return ['accepted'=>false];
         $policy=vp3_operator_recording_saved_policy_v1($pdo,$call,$record);
         if($github){
-            try{$current=vp3_phone_recording_policy_v1($pdo,vp3_phone_recording_owner_v1($pdo,$owner),(int)$call['agent_id']);$canProcess=$policy===$current;}
+            try{$current=vp3_phone_recording_policy_v1($pdo,vp3_phone_recording_owner_v1($pdo,$owner),(int)$call['agent_id'],true);$canProcess=$policy===$current;}
             catch(Throwable){$canProcess=false;}
         }else{
             $current=vp3_phone_recording_policy_v1($pdo,vp3_phone_recording_owner_v1($pdo,$owner),(int)$call['agent_id']);
