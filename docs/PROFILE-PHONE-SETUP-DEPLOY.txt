@@ -1,0 +1,11 @@
+PROFILE PHONE READINESS
+
+Upload the complete Cloud package and run Database Upgrade. This change adds no cron command and does not enable a calling policy or change carrier credentials.
+
+Open Profile Agent > Agent > Profile phone calls. Phone readiness now checks the approved public line, browser-call database, browser phone connection, per-line browser calling and voicemail database. An administrator receives links to Database Upgrade and the exact Admin > Phone sections. Other owners receive guidance to ask an administrator.
+
+Showing the public number and enabling browser calls are separate existing settings. For browser calls, Admin > Phone > Browser phone must be configured. In Registered number inventory, the exact published line must have Enable browser calling checked and Save browser phone preferences applied. Keep the line assigned to the approved active Agent.
+
+Viewing your own Profile is an owner preview: it deliberately does not create a visitor call or capture a voicemail. Its Phone panel explains this and links to Phone setup. Test the public visitor experience in a private browser window or from another device after readiness is confirmed.
+
+The old public message incorrectly blamed the visitor's browser for missing server setup. The Phone panel now identifies Profile setup instead. Only the authenticated owner settings receive detailed readiness information. Opening or refreshing readiness makes no call, installs no tables and changes no calling permission. Actual carrier routing and an answered call still require an installed acceptance test.

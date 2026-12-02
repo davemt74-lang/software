@@ -1,6 +1,27 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/fixtures/profile-browser-phone-v1.php';
+require_once dirname(__DIR__).'/includes/profile-phone-readiness-v1.php';
+
+profile_phone_fixture_reset_v1();
+$setupRead=static fn(bool $manage=true):array=>vp3_profile_phone_readiness_v1($pdo,vp3_profile_phone_owner_v1($pdo,pa3_owner()),$manage);
+$setup=$setupRead();
+pa3_check($setup['browser_ready']&&array_column($setup['checks'],'ready','id')['line'],'owner readiness confirms the actual approved browser line');
+vp3_phone_voicemail_install_v1($pdo);
+pa3_check($setupRead()['voicemail_ready'],'owner readiness includes native voicemail storage');
+$pdo->exec('UPDATE phone_browser_numbers_v1 SET browser_enabled=0 WHERE phone_number_id=61');
+$setup=$setupRead();$setupRows=array_column($setup['checks'],null,'id');
+pa3_check(!$setup['browser_ready']&&!$setupRows['line']['ready']&&$setupRows['configuration']['ready']&&str_ends_with($setupRows['line']['href'],'/admin/phone.php#numbers'),'an off per-line browser setting has a specific owner repair destination');
+pa3_check(array_reduce($setupRead(false)['checks'],static fn(bool $safe,array $row):bool=>$safe&&!str_contains($row['href'],'/admin/')&&!str_contains($row['href'],'/upgrade.php'),true),'non-admin setup does not offer administrator controls');
+$pdo->exec('UPDATE phone_browser_numbers_v1 SET browser_enabled=1 WHERE phone_number_id=61');
+$setupSecret=$GLOBALS['pa3Settings']['phone_browser_api_key_secret_v1'];$GLOBALS['pa3Settings']['phone_browser_api_key_secret_v1']='';
+$setup=$setupRead();$setupRows=array_column($setup['checks'],null,'id');
+pa3_check(!$setup['browser_ready']&&!$setupRows['configuration']['ready']&&$setupRows['line']['ready'],'missing carrier browser configuration stays distinct from line approval');
+pa3_check(!str_contains(json_encode($setup),'SK'.str_repeat('b',32))&&!str_contains(json_encode($setup),'profile-phone-api-fixture-123456'),'owner readiness contains no provider identifiers or secret values');
+$GLOBALS['pa3Settings']['phone_browser_api_key_secret_v1']=$setupSecret;
+pa3_check(pa3_count('profile_browser_phone_calls_v1')===0&&pa3_count('phone_browser_calls_v1')===0,'readiness reads never create calls or change browser presence');
+$pdo->exec('DROP TABLE profile_browser_phone_calls_v1');$setup=$setupRead();
+pa3_check(!$setup['browser_ready']&&!array_column($setup['checks'],'ready','id')['storage']&&!vp3_profile_browser_phone_ready_v1($pdo),'missing browser call storage is diagnosed without installing it during a read');
 
 profile_phone_fixture_reset_v1();
 $ctx=pa3_context();$input=profile_phone_fixture_input_v1();

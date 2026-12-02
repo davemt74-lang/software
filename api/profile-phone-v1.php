@@ -16,7 +16,7 @@ try{
         if(!$profile)throw new RuntimeException('Profile calling is unavailable.',404);
         $result=vp3_profile_phone_public_v1($pdo,$profile);
         require_once dirname(__DIR__).'/includes/profile-browser-phone-schema-v1.php';
-        $result['browser']=['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>false,'reason'=>'Browser calling is unavailable. You can use your phone app.'];
+        $result['browser']=['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>false,'reason'=>'Browser calling is not set up for this Profile. You can use your phone app.'];
         if(vp3_profile_browser_phone_ready_v1($pdo)){
             require_once dirname(__DIR__).'/includes/profile-browser-phone-v1.php';
             $result['browser']=vp3_profile_browser_phone_availability_v1($pdo,$profile);
@@ -38,6 +38,8 @@ try{
             if(!is_string($input['csrf_token']??null)||!hash_equals(csrf_token(),$input['csrf_token']))throw new RuntimeException('Your session expired. Reload Profile settings.',419);
             unset($input['csrf_token']);$result=vp3_profile_phone_save_v1($pdo,$user,$input);
         }
+        require_once dirname(__DIR__).'/includes/profile-phone-readiness-v1.php';
+        $result['calling_setup']=vp3_profile_phone_readiness_v1($pdo,$result,has_permission('users.manage',$user));
     }
     echo json_encode(['ok'=>true]+$result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 }catch(Throwable $error){

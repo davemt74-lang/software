@@ -89,7 +89,7 @@ async function fixture(options={}){
     }
     if(url.pathname==='/assets/twilio-voice-2.18.5.min.js')return route.fulfill({contentType:'text/javascript',body:sdk});
     if(assets.has(url.pathname))return route.fulfill({contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript',body:assets.get(url.pathname)});
-    const cfg={username:'dave',ownerName:'Dave',endpoint:'/api/profile-agent.php',phoneEndpoint:'/api/profile-phone-v1.php',browserPhoneEndpoint:'/api/profile-phone-browser-v1.php',phoneSdkUrl:options.sdkUrl||'/assets/twilio-voice-2.18.5.min.js',phoneSdkIntegrity:sdkIntegrity,conversationNamespace:namespace,profileToken};
+    const cfg={username:'dave',ownerName:'Dave',endpoint:'/api/profile-agent.php',phoneEndpoint:'/api/profile-phone-v1.php',phoneSettingsUrl:options.ownerPreview?'/profile-agent.php?tab=agent':null,browserPhoneEndpoint:'/api/profile-phone-browser-v1.php',phoneSdkUrl:options.sdkUrl||'/assets/twilio-voice-2.18.5.min.js',phoneSdkIntegrity:sdkIntegrity,conversationNamespace:namespace,profileToken};
     return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/profile.css"><link rel="stylesheet" href="/profile-phone-v1.css"></head><body>'+renderWidget(options.ownerPreview===true)+'<script>window.STONEFELLOW_PROFILE_AGENT='+JSON.stringify(cfg)+';document.querySelector("[data-close-profile-agent]").onclick=()=>{document.getElementById("profileAgentShell").hidden=true;window.dispatchEvent(new CustomEvent("vp3:profile-agent-visibility",{detail:{open:false}}));};</script><script src="/profile-phone-v1.js"></script><script data-voice-capture-scope="fixture-user" src="/voice-lease-v122.js"></script><script src="/profile-agent.js"></script></body></html>'});
   });
   await page.goto(origin+'/dave');
@@ -298,13 +298,14 @@ try{
     check(await f.page.locator('[data-profile-phone-open]').isVisible()&&(await f.page.locator('.profile-phone-link').innerText()).includes('+16025550101'),'owner preview includes the enabled Phone tab and exact selected line');
     check(await f.page.locator('[data-profile-phone-start]').isDisabled()&&await f.page.locator('.profile-phone-link').getAttribute('href')===null,'preview cannot dial itself or mint a visitor call token');
     await f.page.getByRole('tab',{name:'Voicemail',exact:true}).click();
-    check(await f.page.locator('[data-profile-voicemail-start]').isDisabled()&&await f.page.getByText('Owner preview. Visitors can call or leave voicemail here. Previewing does not start a call or visitor conversation.',{exact:true}).isVisible(),'owner can preview Voicemail without enabling capture');
+    check(await f.page.locator('[data-profile-voicemail-start]').isDisabled()&&await f.page.locator('.profile-phone-preview').innerText().then(text=>text.includes('Visitor calling is disabled while you view your own Profile')),'owner preview explains why visitor controls are disabled');
+    check(await f.page.getByRole('link',{name:'Check Phone setup',exact:true}).getAttribute('href')===new URL('/profile-agent.php?tab=agent',origin).href,'owner preview links to its authenticated Phone readiness settings');
     check(f.requests.length===0&&await f.page.evaluate(()=>phoneFixture.sdkLoads===0&&phoneFixture.tracks.length===0),'owner Phone preview creates no visitor conversation, SDK session or microphone stream');
     await evidence(f.page,'profile-phone-owner-preview.png');await f.close();
   }
   {
     const f=await fixture({voicemailEnabled:false});await f.page.getByRole('tab',{name:'Voicemail',exact:true}).click();
-    check(await f.page.locator('[data-profile-voicemail-start]').isDisabled(),'unavailable voicemail exposes an honest disabled action');await f.close();
+    check(await f.page.locator('[data-profile-voicemail-start]').isDisabled()&&(await f.page.locator('[data-profile-voicemail-status]').innerText()).includes('not set up for this Profile'),'unavailable voicemail identifies Profile setup rather than browser support');await f.close();
   }
   console.log('PROFILE_PHONE_CALL_BROWSER_V1=PASS '+checks+' checks');
 }finally{await browser.close();}

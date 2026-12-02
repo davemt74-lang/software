@@ -32,7 +32,7 @@ function vp3_profile_browser_phone_line_v1(PDO $pdo,array $profile): array
 }
 function vp3_profile_browser_phone_availability_v1(PDO $pdo,array $profile): array
 {
-    $out=['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>false,'reason'=>'Browser calling is unavailable. You can use your phone app.'];
+    $out=['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>false,'reason'=>'Browser calling is not set up for this Profile. You can use your phone app.'];
     if(!vp3_profile_browser_phone_ready_v1($pdo)||!vp3_phone_workspace_schema_ready_v1($pdo))return $out;
     try{vp3_profile_browser_phone_line_v1($pdo,$profile);$voicemail=vp3_phone_voicemail_ready_v1($pdo);return ['contract'=>VP3_PROFILE_BROWSER_PHONE_V1,'enabled'=>true,'reason'=>'Calls use this line’s existing Phone routing.','voicemail'=>['enabled'=>$voicemail,'reason'=>$voicemail?'':'Voicemail needs Database Upgrade.']];}catch(VP3ProfileBrowserPhoneException){return $out;}
 }
