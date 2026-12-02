@@ -64,6 +64,9 @@ jobs:
             "hardware_tracky": "existing-homeserver-observations-v1",
             "hardware_owned_upgrade_note": "docs/HARDWARE-OWNED-DEPLOY.txt",
             "github_workspace": "app-connection-canvas-v1",
+            "github_background_watches": "durable-owner-watches-v1",
+            "github_watch_worker": "github-watch-worker.php --once",
+            "github_watch_upgrade_note": "docs/GITHUB-WATCHES-DEPLOY.txt",
             "motion_training_upgrade_note": "docs/AGENT-MOTION-DEPLOY.txt",
             "browser_page_reading": "quoted-source-suggestions-v1",
             "browser_extension_version": "22.25.0",
@@ -1017,7 +1020,11 @@ jobs:
                       admin/_agent-development-prs-summary-v1.php api/agent-github-v1.php api/agent-development-github-v1.php \
                       includes/agent-connection-github-v1.php includes/agent-connection-github-popup-view-v2.php includes/agent-development-github-v1.php \
                       includes/agent-github-specialist-v1.php includes/coding-canvas-github-v1.php \
-                      includes/github-admin-updates-v1.php docs/GITHUB-CONNECTION-DEPLOY.txt; do
+                      includes/github-admin-updates-v1.php docs/GITHUB-CONNECTION-DEPLOY.txt \
+                      github-watch-worker.php api/github-webhook-v1.php \
+                      includes/agent-github-watches-v1.php includes/agent-github-watches-schema-v1.php \
+                      includes/agent-github-webhooks-v1.php includes/agent-github-webhooks-schema-v1.php \
+                      docs/GITHUB-WATCHES-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 

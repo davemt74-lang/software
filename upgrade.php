@@ -23,6 +23,8 @@ require_once __DIR__ . '/includes/agent-email-preferences-schema-v1.php';
 require_once __DIR__ . '/includes/agent-gmail-documents-schema-v1.php';
 require_once __DIR__ . '/includes/gmail-email-capture-schema-v1.php';
 require_once __DIR__ . '/includes/chat-sources-schema-v1.php';
+require_once __DIR__ . '/includes/agent-github-watches-schema-v1.php';
+require_once __DIR__ . '/includes/agent-github-webhooks-schema-v1.php';
 require_once __DIR__ . '/includes/agent-connection-gmail-inbox-activity-v1.php';
 require_once __DIR__ . '/includes/coding-canvas-store-v1.php';
 require_once __DIR__ . '/includes/coding-canvas-source-v1.php';
@@ -438,6 +440,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && agent_gmail_documents_ready_v1($schemaConnection)
         && gmail_email_capture_ready_v1($schemaConnection)
         && vp3_chat_sources_ready_v1($schemaConnection)
+        && vp3_github_watches_ready_v1($schemaConnection)
+        && vp3_github_webhooks_ready_v1($schemaConnection)
         && vp3_phone_camera_ready_v1($schemaConnection)
         && vp3_phone_camera_map_ready_v1($schemaConnection)
         && vp3_phone_record_ready_v1($schemaConnection)

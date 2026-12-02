@@ -54,11 +54,10 @@ function vp3_github_chat_milestone_v1(PDO $pdo,array $actor,array $event):?int
     $context=json_encode(['skip_brain_archive'=>true,'github_milestone_v1'=>['event_id'=>$event['id'],'repository_id'=>$event['repository_id'],'head'=>$event['head']]],JSON_THROW_ON_ERROR);
     $q=$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,NULL,'assistant',?,?)");$q->execute([(int)$cid,$body,$context]);$mid=(int)$pdo->lastInsertId();$pdo->prepare('UPDATE chat_conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?')->execute([(int)$cid,$owner]);return $mid;
 }
-function vp3_github_read_pr_v1(PDO $pdo,array $actor,int $repository,int $number,?callable $http=null):array
+/** Fetch current-head evidence without publishing a cache, milestone or notification. */
+function vp3_github_fetch_pr_v1(array $ctx,int $number):array
 {
     if($number<1||$number>2147483647)throw new Vp3DevelopmentGitHubErrorV1('Choose a pull request.',422);
-    $ctx=vp3_github_repo_access_v1($pdo,$actor,$repository,false,$http);$owner=(int)$ctx['user']['id'];$key=vp3_github_cache_key_v1($owner,$repository,$number);$saved=vp3_github_setting_v1($pdo,$key);
-    if(hash_equals($saved['stamp']??'',$ctx['stamp'])&&($saved['record']['observed_epoch']??0)>time()-90)return $saved['record'];
     $client=$ctx['client'];$repo=$ctx['repository']['full_name'];$prefix='/repos/'.$repo;
     $before=vp3_dev_pr_summary_v1($client->get($prefix.'/pulls/'.$number),$repo)+['repository'=>$repo];$head=$before['head'];
     $checks=$client->pages($prefix.'/commits/'.$head.'/check-runs?filter=latest','check_runs');$runs=$client->pages($prefix.'/actions/runs?head_sha='.$head,'workflow_runs');$reviews=$client->pages($prefix.'/pulls/'.$number.'/reviews');$legacy=$client->get($prefix.'/commits/'.$head.'/status?per_page=100');
@@ -66,6 +65,14 @@ function vp3_github_read_pr_v1(PDO $pdo,array $actor,int $repository,int $number
     $after=vp3_dev_pr_summary_v1($client->get($prefix.'/pulls/'.$number),$repo);
     if($after['head']!==$head||$after['base_sha']!==$before['base_sha'])throw new Vp3DevelopmentGitHubErrorV1('The PR changed during this read. Refresh its new head.',409);
     $record=vp3_dev_pr_rows_v1(array_replace($before,$after),$checks,$runs,$reviews,$legacy['statuses']??[]);
+    return $record;
+}
+function vp3_github_read_pr_v1(PDO $pdo,array $actor,int $repository,int $number,?callable $http=null):array
+{
+    if($number<1||$number>2147483647)throw new Vp3DevelopmentGitHubErrorV1('Choose a pull request.',422);
+    $ctx=vp3_github_repo_access_v1($pdo,$actor,$repository,false,$http);$owner=(int)$ctx['user']['id'];$key=vp3_github_cache_key_v1($owner,$repository,$number);$saved=vp3_github_setting_v1($pdo,$key);
+    if(hash_equals($saved['stamp']??'',$ctx['stamp'])&&($saved['record']['observed_epoch']??0)>time()-90)return $saved['record'];
+    $record=vp3_github_fetch_pr_v1($ctx,$number);
     section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$ctx,$owner,$key,$record):void{
         $now=vp3_github_grant_v1($pdo,$actor,$ctx['policy']['revision']);if(!hash_equals($ctx['stamp'],$now['stamp']))throw new Vp3DevelopmentGitHubErrorV1('GitHub access changed.',409);
         vp3_github_save_setting_v1($pdo,$key,['stamp'=>$ctx['stamp'],'record'=>$record]);
