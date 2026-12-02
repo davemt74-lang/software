@@ -67,6 +67,13 @@ for(const test of ['github-dependencies-native-v1.php','github-dependencies-http
   assert.ok(gmail.includes('tests/'+test),'Reviewed PR dependencies retain blocking native database, HTTP and browser coverage: '+test);
 }
 
+for(const test of ['github-project-dashboard-native-v1.php','github-project-dashboard-http-v1.mjs','github-project-dashboard-browser-v1.mjs',
+  'github-ci-insights-native-v1.php','github-ci-insights-http-v1.mjs','github-ci-insights-browser-v1.mjs']){
+  assert.ok(gmail.includes('tests/'+test),'Private dashboard and CI evidence retain blocking native, HTTP and browser coverage: '+test);
+}
+assert.ok(gmail.includes('VP3_TEST_MYSQL_DSN= php tests/github-ci-insights-native-v1.php'),'CI metrics retain independent SQLite acceptance alongside native MySQL');
+assert.ok(gmail.includes('includes/github-ci-*.php'),'CI service/schema changes trigger the consolidated source gate');
+
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 assert.doesNotMatch(deploy,/\npull_request:/,'Production Deploy must not build artifacts for pull requests');
 assert.match(deploy,/push:\s*\n\s*branches:\s*\[main\]/,'Production Deploy must run on merged main');

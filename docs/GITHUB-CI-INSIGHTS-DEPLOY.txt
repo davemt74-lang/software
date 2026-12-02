@@ -1,0 +1,34 @@
+VP3 Cloud — Section 9 private CI performance and testing review
+
+Deliver only the complete official merged-main Cloud package after Sections 7,
+8 and 9 are independently qualified and merged. Do not deploy automatically to
+vp3.me, replace live GitHub App permissions, or disable existing acceptance.
+
+Run normal Database Upgrade. The canonical agent_connections installer creates
+agent_github_ci_insights_v1; its readiness is checked by the real Upgrade page.
+GET/read paths do not migrate or install storage. No new cron is introduced.
+
+Use: GitHub specialist > Overview > a saved PR > CI performance.
+Opening reads saved evidence. Analyze current PR explicitly collects a bounded
+read-only metadata sample. Reopen to recover a completed snapshot after closing
+the browser. A five-minute cooldown and existing credential lease prevent overlap.
+
+Requires current ordinary repository/Actions read access. No Actions write,
+source-code read, log read, model invocation or workflow change is performed.
+Optional Actions denial hides CI evidence without withdrawing ordinary monitoring.
+CI metadata remains private to the signed-in owner. Main Admin sees only saved
+connection status per VP3 user. Sharing remains absent.
+
+New production files:
+  includes/github-ci-insights-schema-v1.php
+  includes/github-ci-metrics-v1.php
+  includes/github-ci-insights-v1.php
+  api/github-ci-insights-v1.php
+  github-ci-insights-v1.js
+The complete package must include updated workspace/dashboard PHP/JS/CSS,
+includes/agent-connections-v1.php, upgrade.php and all prerequisite sections.
+
+Release: exact-head supported PHP native MySQL+SQLite, actual HTTP and browser
+journeys, retained desktop/320px screenshots and all applicable workflows must
+pass. Verify clean fresh expected-head merge into main; missing/skipped/stale
+checks are not success. Flat-rate cost examples are illustrative, not invoices.

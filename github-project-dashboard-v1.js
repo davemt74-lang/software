@@ -76,6 +76,7 @@
     merged_dependencies_unverified:'Merged · prerequisites unverified',conflict:'Merge conflict',failure:'Checks need attention',changes_requested:'Changes requested',
     draft:'Draft PR',pending:'Checks pending',review_changed:'Review changed source',unverified:'Unverified',closed:'Closed without merge'};
   const clear = () => {
+    root.dispatchEvent(new CustomEvent('vp3:github-dashboard-cleared'));
     data = null; next = null; cards.replaceChildren(); groups.replaceChildren(); $('[data-github-dashboard-summary]').replaceChildren();
     repository.replaceChildren(new Option('All repositories','')); group.replaceChildren(new Option('All saved watches',''));
     $('[data-github-dashboard-health]').textContent = ''; $('[data-github-dashboard-result-count]').textContent = '';
@@ -124,8 +125,10 @@
       const links = node('div',undefined,'github-dashboard-links');
       for (const project of data.groups.items.filter(item => item.watch_ids.includes(watch.id))) { const link = chatLink(project);if (link) links.append(link); }
       if (links.childElementCount) article.append(links);
+      if(watch.access_current && watch.head && watch.watch_revision){const control=node('div',undefined,'github-ci-insights');control.dataset.githubCiWatch=watch.id;control.dataset.watchRevision=watch.watch_revision;control.dataset.head=watch.head;control.dataset.baseSha=watch.base_sha;control.dataset.repository=watch.repository;control.dataset.number=String(watch.number);const button=node('button','CI performance','button');button.type='button';button.dataset.githubCiOpen='';button.setAttribute('aria-expanded','false');control.append(button);article.append(control);}
       cards.append(article);
     }
+    root.dispatchEvent(new CustomEvent('vp3:github-dashboard-rendered'));
     if (!found.length) cards.append(node('p',data.watches.length ? 'No saved watches match these filters.' : 'No saved watches yet. Use Watches & pull requests to choose Watch PR.'));
   }
   function renderGroups() {
