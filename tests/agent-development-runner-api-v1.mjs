@@ -22,6 +22,7 @@ try {
   mkdirSync(join(root, 'includes'));
   copyFileSync(join(repo, 'api/agent-development-runner-v1.php'), join(root, 'api/agent-development-runner-v1.php'));
   writeFileSync(join(root, 'includes/agent-development-v1.php'), `<?php require_once ${JSON.stringify(join(repo, 'includes/agent-development-v1.php'))};`);
+  writeFileSync(join(root, 'includes/agent-github-repair-publication-v1.php'), `<?php require_once ${JSON.stringify(join(repo, 'includes/agent-github-repair-publication-v1.php'))};`);
   writeFileSync(join(root, 'includes/bootstrap.php'), `<?php
 require_once ${JSON.stringify(join(repo, 'includes/permissions.php'))};
 function db(): PDO {

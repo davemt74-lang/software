@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import URLError
 
 
@@ -193,6 +194,76 @@ print(json.dumps(dict(head_sha=result['head_sha'],preview_url=url,summary='Fixtu
                          {"VP3_AGENT_DEVELOPMENT_PREVIEW_TOKEN": self.cfg["token"]}):
             with self.subTest(settings=settings), self.assertRaises(worker.StageError):
                 worker.configuration(dict(self.env, **settings))
+
+    def repair_candidate(self):
+        self.job["github_assignment"] = dict(protocol="vp3.github-repair-assignment.v1", repository=worker.REPOSITORY,
+            pr_number=17, head_sha=self.job["base_sha"], base_sha="d" * 40, confidence="provisional", source_is_untrusted=True,
+            authority=dict(investigate=True, prepare_candidate=True, publish=False, merge=False, deploy=False))
+        adapter = self.cfg["adapter"]
+        code = adapter.read_text().replace("job = json.load(sys.stdin)",
+            "job = json.load(sys.stdin)\nassignment = job.pop('github_assignment')\nassert assignment['authority']['publish'] is False\n"
+            "assert 'VP3_AGENT_DEVELOPMENT_SOURCE_GITHUB_TOKEN' not in os.environ\n"
+            "assert 'VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN' not in os.environ")
+        adapter.write_text(code)
+        self.cfg = worker.configuration(dict(self.env, VP3_AGENT_DEVELOPMENT_SOURCE_GITHUB_TOKEN="source-read-" + "x" * 24,
+            VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN="publisher-write-" + "y" * 24))
+        transport = Transport(self)
+        with patch.object(worker, "refresh_repair_source"):
+            worker.run_once(self.cfg, transport)
+        finish = transport.requests[-1]["result"]
+        publish = dict(id=self.job["id"], lease="e" * 64, repository=worker.REPOSITORY, repository_id=7, github_account_id=1234,
+            pr_number=17, base_sha=self.job["base_sha"], head_sha=finish["head_sha"], artifact_sha=finish["artifact_sha"],
+            bundle_sha=finish["bundle_sha"], source_base_sha="d" * 40, source_branch="feature/example")
+        return transport, publish
+
+    def test_repair_uses_native_progress_and_retains_exact_private_git_objects(self):
+        transport, publish = self.repair_candidate()
+        self.assertEqual(self.actions(transport), ["claim", "progress", "progress", "finish"])
+        self.assertEqual([item.get("phase") for item in transport.requests if item["action"] == "progress"], ["working", "testing"])
+        bundle = worker.publication_candidate(self.cfg, publish)
+        self.assertEqual(bundle.parent.stat().st_mode & 0o077, 0)
+        self.git(self.source, "bundle", "verify", str(bundle))
+        self.assertEqual(self.git(self.source, "rev-parse", "HEAD").strip(), self.job["base_sha"])
+        bundle.write_bytes(b"tampered fixture source")
+        with self.assertRaises(worker.StageError):
+            worker.publication_candidate(self.cfg, publish)
+
+    def test_repair_fetch_is_scoped_to_the_exact_current_pr_ref(self):
+        calls = []
+        def git(cfg, path, *args):
+            calls.append(args)
+            if args == ("remote", "get-url", "origin"):
+                return ("https://github.com/" + worker.REPOSITORY + ".git\n").encode()
+            if args == ("rev-parse", "FETCH_HEAD"):
+                return (self.job["base_sha"] + "\n").encode()
+            return b""
+        self.job["github_assignment"] = dict(pr_number=17)
+        with patch.object(worker, "git_run", side_effect=git):
+            worker.refresh_repair_source(self.cfg, self.job)
+        self.assertEqual(calls[1][-2:], ("https://github.com/" + worker.REPOSITORY + ".git", "refs/pull/17/head"))
+        self.assertNotIn("checkout", calls[1])
+        with patch.object(worker, "git_run", side_effect=lambda *args: b"https://github.com/other/repo.git\n"):
+            with self.assertRaises(worker.StageError):
+                worker.refresh_repair_source(self.cfg, self.job)
+
+    def test_publication_uses_separate_credentials_and_the_same_native_claim(self):
+        _, publish = self.repair_candidate()
+        publisher = Path(self.temp.name) / "reviewed-publisher.py"
+        publisher.write_text("import json, os, sys\njob=json.load(sys.stdin)\n"
+            "assert 'lease' not in job\nassert 'VP3_AGENT_DEVELOPMENT_RUNNER_TOKEN' not in os.environ\n"
+            "assert 'VP3_AGENT_DEVELOPMENT_PREVIEW_TOKEN' not in os.environ\n"
+            "assert 'VP3_AGENT_DEVELOPMENT_SOURCE_GITHUB_TOKEN' not in os.environ\n"
+            "assert 'VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN' in os.environ\n"
+            "print(json.dumps({'pr_number':99}))\n")
+        cfg = worker.configuration(dict(self.env, VP3_AGENT_DEVELOPMENT_PUBLISH_ENABLED="1",
+            VP3_AGENT_DEVELOPMENT_PUBLISH_ADAPTER=str(publisher), VP3_AGENT_DEVELOPMENT_PUBLISH_GITHUB_TOKEN="write-" + "y" * 24))
+        actions = []
+        class PublicationTransport:
+            def open(_self, request, timeout):
+                payload = json.loads(request.data);actions.append(payload["action"])
+                return Response(request.full_url, dict(ok=True, job=publish) if payload["action"] == "claim_publication" else dict(ok=True))
+        self.assertIn("published repair PR", worker.run_once(cfg, PublicationTransport()))
+        self.assertEqual(actions, ["claim_publication", "publication_current", "finish_publication"])
 
 
 if __name__ == "__main__":

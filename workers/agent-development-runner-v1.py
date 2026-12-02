@@ -2,6 +2,7 @@
 """Run one VP3 development claim on a dedicated staging host."""
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -14,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from urllib import error, parse, request
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
@@ -88,8 +90,24 @@ def configuration(env):
                    if key.upper() in allowed or key.startswith("VP3_AGENT_DEVELOPMENT_ADAPTER_")}
     if any(token in value or preview_token in value for value in adapter_env.values()):
         raise StageError("The development adapter must use credentials separate from the worker tokens.")
+    store = Path(env.get("VP3_AGENT_DEVELOPMENT_CANDIDATE_STORE", str(source.parent / "vp3-development-candidates")))
+    if not store.is_absolute() or store.resolve() == source.resolve() or source.resolve() in store.resolve().parents:
+        raise StageError("Use a private candidate store outside the editable source checkout.")
+    publisher = Path(env.get("VP3_AGENT_DEVELOPMENT_PUBLISH_ADAPTER", str(Path(__file__).with_name("agent-development-github-publisher-v1.py"))))
+    publish_env = {key: value for key, value in env.items()
+                   if key.upper() in allowed or key.startswith("VP3_AGENT_DEVELOPMENT_PUBLISH_")}
+    publication = env.get("VP3_AGENT_DEVELOPMENT_PUBLISH_ENABLED") == "1"
+    if publication and (not publisher.is_absolute() or not publisher.is_file() or source.resolve() in publisher.resolve().parents):
+        raise StageError("Install the reviewed GitHub publisher before enabling publication.")
+    if any(secret in value for secret in (token, preview_token) for value in publish_env.values()):
+        raise StageError("The publisher must use credentials separate from the worker tokens.")
+    source_token = env.get("VP3_AGENT_DEVELOPMENT_SOURCE_GITHUB_TOKEN", "")
+    if source_token and (not 20 <= len(source_token) <= 1000 or re.search(r"[\s\x00-\x1f]", source_token)
+                         or token in source_token or preview_token in source_token):
+        raise StageError("Configure a separate repository read credential for source fetching.")
     return dict(api=api, preview=preview, token=token, preview_token=preview_token,
-                source=source.resolve(), adapter=adapter.resolve(), git=git, adapter_env=adapter_env)
+                source=source.resolve(), adapter=adapter.resolve(), git=git, adapter_env=adapter_env,
+                candidate_store=store, publication=publication, publisher=publisher, publish_env=publish_env, source_token=source_token)
 
 
 def http_json(opener, url, token, data=None):
@@ -128,6 +146,13 @@ def verify_preview_page(opener, preview, token, head):
 def git_run(cfg, path, *args):
     env = dict(cfg["adapter_env"], GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+    if cfg.get("source_token"):
+        auth = base64.b64encode(("x-access-token:" + cfg["source_token"]).encode()).decode("ascii")
+        options = [("http.https://github.com/" + REPOSITORY + ".git.extraHeader", "Authorization: Basic " + auth),
+                   ("http.followRedirects", "false"), ("credential.helper", "")]
+        env["GIT_CONFIG_COUNT"] = str(len(options))
+        for index, (key, value) in enumerate(options):
+            env["GIT_CONFIG_KEY_" + str(index)], env["GIT_CONFIG_VALUE_" + str(index)] = key, value
     try:
         return subprocess.run([cfg["git"], "-c", "core.hooksPath=" + os.devnull, "-C", str(path), *args],
                               env=env, check=True, capture_output=True, timeout=60).stdout
@@ -135,12 +160,27 @@ def git_run(cfg, path, *args):
         raise StageError("The candidate Git checkout did not verify.") from exc
 
 
-def checkout(cfg, workspace, base_sha):
+def verify_source_repository(cfg):
     expected = {f"https://github.com/{REPOSITORY}", f"git@github.com:{REPOSITORY}",
                 f"ssh://git@github.com/{REPOSITORY}"}
     remote = git_run(cfg, cfg["source"], "remote", "get-url", "origin").decode("utf-8").strip()
     if remote.removesuffix(".git") not in expected:
         raise StageError("The configured Git checkout is for a different repository.")
+
+
+def refresh_repair_source(cfg, job):
+    verify_source_repository(cfg)
+    number = job["github_assignment"].get("pr_number")
+    if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= 2147483647:
+        raise StageError("Choose the exact assigned pull request source.")
+    git_run(cfg, cfg["source"], "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--depth=1", "--",
+            "https://github.com/" + REPOSITORY + ".git", "refs/pull/" + str(number) + "/head")
+    if git_run(cfg, cfg["source"], "rev-parse", "FETCH_HEAD").decode("ascii").strip() != job["base_sha"]:
+        raise StageError("The assigned PR head changed before its isolated checkout.")
+
+
+def checkout(cfg, workspace, base_sha):
+    verify_source_repository(cfg)
     tree = workspace / "checkout"
     tree.mkdir()
     git_run(cfg, tree, "init", "--quiet", "--template=")
@@ -155,14 +195,27 @@ def checkout(cfg, workspace, base_sha):
 def validate_job(job, cfg):
     if (not isinstance(job, dict) or not matches(REVISION, job.get("id"))
             or not matches(LEASE, job.get("lease")) or not matches(SHA, job.get("base_sha"))
-            or not isinstance(job.get("request"), str) or not 1 <= len(job["request"]) <= 8000):
+            or not isinstance(job.get("request"), str) or not 1 <= len(job["request"]) <= (24000 if "github_assignment" in job else 8000)):
         raise StageError("The development claim is invalid.")
     if any(secret in job["request"] for secret in (cfg["token"], cfg["preview_token"], job["lease"])):
         raise StageError("The development request contains a worker credential.")
+    if "github_assignment" in job:
+        assignment = job["github_assignment"]
+        if (not isinstance(assignment, dict) or assignment.get("protocol") != "vp3.github-repair-assignment.v1"
+                or assignment.get("repository") != REPOSITORY or assignment.get("head_sha") != job["base_sha"]
+                or not matches(SHA, assignment.get("base_sha")) or assignment.get("confidence") != "provisional"
+                or assignment.get("source_is_untrusted") is not True
+                or assignment.get("authority") != dict(investigate=True, prepare_candidate=True, publish=False, merge=False, deploy=False)):
+            raise StageError("The GitHub repair assignment is invalid.")
+        encoded = json.dumps(assignment, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > 16000 or any(secret in encoded for secret in (cfg["token"], cfg["preview_token"], job["lease"])):
+            raise StageError("The GitHub repair assignment is invalid.")
 
 
 def invoke_adapter(cfg, workspace, tree, job):
     adapter_job = {key: job[key] for key in ("id", "base_sha", "request")}
+    if "github_assignment" in job:
+        adapter_job["github_assignment"] = job["github_assignment"]
     adapter_job.update(checkout=str(tree), artifact_path=str(workspace / "candidate.zip"), preview_origin=cfg["preview"])
     try:
         with tempfile.TemporaryFile() as output:
@@ -329,6 +382,89 @@ def verify_result(cfg, opener, workspace, tree, job, result):
                 summary=summary.strip(), checks=[check.strip() for check in checks])
 
 
+def retain_repair_candidate(cfg, tree, job, result):
+    """Keep exact Git objects for a later separately approved publication."""
+    root = cfg["candidate_store"]
+    if root.is_symlink():
+        raise StageError("The private candidate store could not be verified.")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.stat().st_mode & 0o077:
+        raise StageError("The candidate store must be private to the worker account.")
+    target = root / job["id"]
+    if target.exists():
+        raise StageError("A retained candidate already exists for this exact revision.")
+    temporary = Path(tempfile.mkdtemp(prefix="candidate-", dir=root))
+    try:
+        bundle = temporary / "candidate.bundle"
+        git_run(cfg, tree, "bundle", "create", str(bundle), "HEAD", "^" + job["base_sha"])
+        digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+        proof = dict(id=job["id"], base_sha=job["base_sha"], head_sha=result["head_sha"],
+                     artifact_sha=result["artifact_sha"], bundle_sha=digest, retained_epoch=int(time.time()))
+        (temporary / "receipt.json").write_text(json.dumps(proof), encoding="utf-8")
+        for item in temporary.iterdir():
+            item.chmod(0o600)
+        os.rename(temporary, target)
+        return digest
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+
+
+def publication_candidate(cfg, job):
+    if (not isinstance(job, dict) or not matches(REVISION, job.get("id")) or not matches(LEASE, job.get("lease"))
+            or not matches(SHA, job.get("base_sha")) or not matches(SHA, job.get("head_sha"))
+            or not matches(LEASE, job.get("artifact_sha")) or not matches(LEASE, job.get("bundle_sha"))
+            or job.get("repository") != REPOSITORY or not isinstance(job.get("pr_number"), int)
+            or isinstance(job["pr_number"], bool) or job["pr_number"] < 1
+            or not isinstance(job.get("github_account_id"), int) or isinstance(job["github_account_id"], bool) or job["github_account_id"] < 1):
+        raise StageError("The publication claim is invalid.")
+    folder = cfg["candidate_store"] / job["id"]
+    receipt, bundle = folder / "receipt.json", folder / "candidate.bundle"
+    if (cfg["candidate_store"].is_symlink() or folder.is_symlink() or receipt.is_symlink() or bundle.is_symlink()
+            or not folder.is_dir() or not receipt.is_file() or not bundle.is_file()
+            or receipt.stat().st_size > 4000 or bundle.stat().st_size > MAX_EXPANDED):
+        raise StageError("The retained publication candidate is unavailable.")
+    try:
+        proof = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StageError("The retained candidate receipt is invalid.") from exc
+    if (any(proof.get(key) != job[key] for key in ("id", "base_sha", "head_sha", "artifact_sha", "bundle_sha"))
+            or hashlib.sha256(bundle.read_bytes()).hexdigest() != job["bundle_sha"]):
+        raise StageError("The retained candidate differs from the approved source.")
+    return bundle
+
+
+def run_publication(cfg, call, job):
+    binding = {"id": job["id"], "lease": job["lease"]}
+    try:
+        bundle = publication_candidate(cfg, job)
+        call({"action": "publication_current", **binding})
+        payload = {key: value for key, value in job.items() if key != "lease"}
+        payload["bundle_path"] = str(bundle)
+        with tempfile.TemporaryFile() as output:
+            proc = subprocess.run([sys.executable, str(cfg["publisher"])], input=json.dumps(payload).encode(),
+                                  env=cfg["publish_env"], stdout=output, stderr=subprocess.DEVNULL, timeout=180)
+            if proc.returncode != 0:
+                raise StageError("GitHub publication could not be confirmed. Inspect the saved request before retrying.")
+            output.seek(0)
+            raw = output.read(16001)
+        result = json.loads(raw.decode("utf-8")) if len(raw) <= 16000 else None
+        number = result.get("pr_number") if isinstance(result, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= 2147483647:
+            raise StageError("The publisher did not return a valid PR receipt.")
+    except (StageError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        try:
+            call({"action": "publication_uncertain", **binding})
+        except StageError:
+            pass
+        if isinstance(exc, StageError):
+            raise
+        raise StageError("Publication is unconfirmed. Inspect the saved request before retrying.") from exc
+    # A lost acknowledgement must never start a second publication.
+    call({"action": "finish_publication", **binding, "pr_number": number})
+    return "VP3 verified the published repair PR."
+
+
 def run_once(cfg, opener):
     def call(payload):
         data = http_json(opener, cfg["api"], cfg["token"], payload)
@@ -336,6 +472,12 @@ def run_once(cfg, opener):
             raise StageError("VP3 declined the development worker request.")
         return data
 
+    if cfg.get("publication"):
+        publication = call({"action": "claim_publication"})
+        if "job" not in publication:
+            raise StageError("VP3 returned no publication claim information.")
+        if publication["job"] is not None:
+            return run_publication(cfg, call, publication["job"])
     claim = call({"action": "claim"})
     if "job" not in claim:
         raise StageError("VP3 returned no claim information.")
@@ -347,8 +489,17 @@ def run_once(cfg, opener):
     try:
         with tempfile.TemporaryDirectory(prefix="vp3-development-") as temp:
             workspace = Path(temp)
+            if "github_assignment" in job:
+                refresh_repair_source(cfg, job)
             tree = checkout(cfg, workspace, job["base_sha"])
-            result = verify_result(cfg, opener, workspace, tree, job, invoke_adapter(cfg, workspace, tree, job))
+            if "github_assignment" in job:
+                call({"action": "progress", **binding, "phase": "working"})
+            candidate = invoke_adapter(cfg, workspace, tree, job)
+            if "github_assignment" in job:
+                call({"action": "progress", **binding, "phase": "testing"})
+            result = verify_result(cfg, opener, workspace, tree, job, candidate)
+            if "github_assignment" in job:
+                result["bundle_sha"] = retain_repair_candidate(cfg, tree, job, result)
     except (StageError, OSError, ValueError) as exc:
         call({"action": "fail", **binding, "reason": FAILURE})
         if isinstance(exc, StageError):
