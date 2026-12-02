@@ -298,6 +298,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
         'auto_call'=>vp3_operator_auto_call_book_v1($pdo,$scope,$selected,$contacts),
         'readiness'=>['ready'=>(bool)$ready['ready'],'reason'=>(string)$ready['reason']],'recording_readiness'=>$recordingReadiness,'contact_write_ready'=>vp3_phone_caller_contacts_schema_ready_v1($pdo),'contact_details_ready'=>vp3_phone_contact_details_schema_ready_v1($pdo),'active_call'=>$active,'selected_number_id'=>$selected,'post_call_policy'=>$policy,
         'outreach_review'=>vp3_operator_outreach_last_review_v1($pdo,$scope),
+        'schedule_history'=>vp3_operator_schedule_receipts_v1($pdo,$scope),
         'question_preparation_review'=>$preparations?reset($preparations):null,
         'operator_objectives_available'=>vp3_operator_objectives_ready_v1($pdo),
         'schedule_worker'=>function_exists('vp3_phone_worker_health_v1')?vp3_phone_worker_health_v1(true):['state'=>'never_seen'],

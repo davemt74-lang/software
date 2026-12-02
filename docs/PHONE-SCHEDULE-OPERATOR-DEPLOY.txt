@@ -1,0 +1,14 @@
+SCHEDULED OPERATOR CALLS AND CALENDAR DISPLAY
+
+Upload the complete merged Cloud package and run Database Upgrade. This repair uses the existing Calendar, Operator assignments, call receipts and calling permissions. It adds no worker or cron entry. Keep the existing minute command:
+  php /absolute/path/to/vp3/phone-operator-schedule-worker.php --dispatch
+
+In Phone > Contacts > a contact > Scheduled calls, new calls default to the visible "Operator makes this call" setting. Save records the Calendar event and the exact private Chat/Agent/line/contact assignment in one database transaction. Blank notes use the displayed general check-in objective. Turn Operator off for a Calendar-only reminder. Existing reminders are not automatically authorized or dialed by installation.
+
+Calling permissions opens the existing contact Auto Call settings while preserving the schedule draft. Operator Save rejects missing current permission, line/recording prerequisites or a first occurrence outside the saved calling hours. Its Calendar and assignment changes roll back together. Future worker dispatch still rechecks permission, time, call limits, availability and source bindings. No call is placed by Save, page refresh or a history read.
+
+The Scheduled call history section remains visible even without receipts. Open contact status refreshes with the ordinary Phone poll, with a read-only Refresh call status button. Unsaved contact/schedule edits are preserved. Past unassigned Calendar reminders show that Operator was not assigned; they are not presented as worker or carrier results. Native execution history stays in the private Chat where the call was assigned. ddd includes the latest native scheduled-call result alongside the existing worker observation.
+
+Calendar initially uses this browser's timezone, or its explicitly chosen Calendar display timezone. The selected timezone is visible above the month grid, persists for this owner in this browser, and is also the default for new Phone schedules. Month navigation and Today retain that display choice. This changes displayed dates and times only: saved UTC instants, per-event recurrence zones and scheduling service configuration remain intact.
+
+After upload, create a new future Operator call, review Calling permissions and its timezone/hours, and save once. Verify it says Assigned to Operator. The minute worker must then produce a native dispatch result. A Calendar reminder or worker heartbeat alone is not a carrier acceptance receipt. Actual Twilio routing and an answered call remain installed acceptance checks.

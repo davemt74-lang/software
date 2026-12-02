@@ -12,6 +12,39 @@ function vp3_operator_schedule_assignment_ready_v1(PDO $pdo): bool
     }catch(PDOException){return false;}
 }
 
+/** Read the native ledger for the already verified private owner/Agent/Chat. No dispatch or writes. */
+function vp3_operator_schedule_receipts_v1(PDO $pdo,array $scope,?int $contact=null): array
+{
+    $out=['coverage'=>'unavailable','items'=>[]];
+    if($scope['conversation_id']<1)return array_replace($out,['coverage'=>'no_chat']);
+    if(!vp3_operator_schedule_assignment_ready_v1($pdo))return $out;
+    $sql='SELECT event_id,start_epoch,state,reason,observed_epoch FROM phone_operator_occurrences_v1
+        WHERE owner_user_id=? AND conversation_id=? AND chat_agent_id=?';
+    $args=[$scope['owner_user_id'],$scope['conversation_id'],$scope['agent_id']];
+    if($contact!==null){$sql.=' AND contact_id=?';$args[]=$contact;}
+    $q=$pdo->prepare($sql.' ORDER BY start_epoch DESC,event_id DESC LIMIT 20');$q->execute($args);
+    $labels=vp3_operator_dispatch_block_labels_v1()+[
+        'awaiting_dispatch_checks'=>'Prepared for dispatch checks.',
+        'carrier_submitting'=>'Carrier submission is awaiting confirmation.',
+        'carrier_submitted'=>'The carrier accepted the call request.',
+        'carrier_uncertain'=>'Carrier acceptance is uncertain; the saved attempt will not be automatically repeated.',
+        'dispatch_window_expired'=>'The call window ended before dialing.',
+        'window_ended'=>'The worker first observed this call after its window ended.',
+        'contact_or_line_changed'=>'The contact or assigned line changed.',
+        'carrier_busy'=>'The recipient line was busy.','carrier_no_answer'=>'The call went unanswered.',
+        'carrier_failed'=>'The carrier could not complete the call.','carrier_canceled'=>'The call was canceled.',
+        'answer_consented'=>'The recipient agreed to the recorded conversation.',
+        'answer_declined'=>'The recipient declined the conversation.',
+        'conversation_completed'=>'The recipient ended the conversation.',
+    ];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        foreach(['event_id','start_epoch','observed_epoch'] as $key)$row[$key]=(int)$row[$key];
+        $row['description']=$labels[$row['reason']]??'An Operator result is saved. Open Phone for its status.';
+        $out['items'][]=$row;
+    }
+    $out['coverage']='ready';return $out;
+}
+
 function vp3_operator_schedule_assignment_install_v1(PDO $pdo,string $suffix): void
 {
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_operator_scheduled_assignments_v1 (
@@ -74,7 +107,7 @@ function vp3_operator_schedule_assignment_install_v1(PDO $pdo,string $suffix): v
 }
 
 /** The user explicitly assigns one Calendar series. Assignment alone cannot place a call. */
-function vp3_operator_schedule_assign_v1(PDO $pdo,array $scope,array $input): array
+function vp3_operator_schedule_assign_v1(PDO $pdo,array $scope,array $input,?int $clock=null): array
 {
     require_once __DIR__.'/phone-contact-schedules-v1.php';
     $scope=vp3_phone_contact_private_v1($pdo,$scope,$input);
@@ -86,7 +119,7 @@ function vp3_operator_schedule_assign_v1(PDO $pdo,array $scope,array $input): ar
     $enabled=$input['enabled']??null;
     if(!is_int($expected)||$expected<0||$expected>=9007199254740991||!is_bool($enabled)||!is_string($input['expected_revision']??null))
         vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Review the current scheduled call.');
-    return section12_owner_transaction($pdo,$scope['owner_user_id'],function()use($pdo,$scope,$input,$contact,$id,$expected,$enabled){
+    return section12_owner_transaction($pdo,$scope['owner_user_id'],function()use($pdo,$scope,$input,$contact,$id,$expected,$enabled,$clock){
         $event=vp3_phone_contact_schedule_event_v1($pdo,$scope,$contact,$id);
         $person=vp3_phone_contact_row_v1($pdo,$scope,$contact);
         $owner=$scope['owner_user_id'];
@@ -113,7 +146,7 @@ function vp3_operator_schedule_assign_v1(PDO $pdo,array $scope,array $input): ar
             $pdo->prepare('INSERT INTO phone_operator_scheduled_assignments_v1(contact_id,agent_id,number_id,conversation_id,chat_agent_id,event_revision,destination_hash,line_binding,owner_user_id,event_id,enabled,revision) VALUES(?,?,?,?,?,?,?,?,?,?,1,1)')->execute([...$values,$owner,$id]);
         }
         require_once __DIR__.'/agent-operator-occurrences-v1.php';
-        $next=vp3_operator_next_occurrence_v1($event,time());
+        $next=vp3_operator_next_occurrence_v1($event,$clock??time());
         if(!$next)vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'There are no upcoming calls in this schedule.');
         $pdo->prepare('UPDATE phone_operator_scheduled_assignments_v1 SET next_due_epoch=? WHERE owner_user_id=? AND event_id=?')->execute([$next,$owner,$id]);
         return ['assigned'=>true];
