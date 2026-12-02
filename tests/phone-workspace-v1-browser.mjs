@@ -299,20 +299,6 @@ try{
   page=await browser.newPage();page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.sdkSmokeCapture=0;const get=navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);if(get)navigator.mediaDevices.getUserMedia=(...args)=>{window.sdkSmokeCapture++;return get(...args);};});
   await page.goto(base+'/sdk-smoke');await page.waitForFunction(()=>typeof window.Twilio?.Device==='function');assert.equal(await page.evaluate(()=>window.sdkSmokeCapture),0);assert.equal(apiCalls.length,0);
  });
- await check('assigned account registers automatically, saved Off survives navigation and On follows Chat changes without capture',async()=>{
-  await fresh('',{browserCalling:true});await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
-  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
-  await page.getByRole('button',{name:'Turn off browser calls',exact:true}).click();
-  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();assert.equal(state.browser_calling.enabled,false);
-  assert.equal(await page.evaluate(()=>phoneFixture.devices[0].destroyed),true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,1);
-  await page.reload();await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();
-  assert.equal(await page.evaluate(()=>window.phoneFixture?.devices.length||0),0);
-  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).click();await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
-  await page.evaluate(()=>{window.currentConversation=11;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:11,agent_id:2,ready:true});});
-  await page.waitForFunction(()=>window.phoneFixture?.devices.length===2&&window.phoneFixture.devices[0].destroyed);
-  assert.equal(state.browser_calling.enabled,true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,2);
-  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
- });
  await check('failed Phone loading has actionable recovery on desktop and mobile without enabling calls',async()=>{
   for(const scenario of [
    {viewport:{width:1360,height:900},code:'phone_upgrade_required'},
@@ -1002,6 +988,20 @@ try{
   await drawer.getByRole('button',{name:'Hang up',exact:true}).click();
   assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.continuitySnapshot().scope.conversation_id),10,'Returning to the original Chat clears the obsolete deferred context after hangup');
   await page.evaluate(()=>{for(const track of phoneFixture.voiceFixture.remote.getTracks())track.stop();});
+ });
+ await check('assigned account registers automatically, saved Off survives navigation and On follows Chat changes without capture',async()=>{
+  await fresh('',{browserCalling:true});await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
+  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
+  await page.getByRole('button',{name:'Turn off browser calls',exact:true}).click();
+  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();assert.equal(state.browser_calling.enabled,false);
+  assert.equal(await page.evaluate(()=>phoneFixture.devices[0].destroyed),true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,1);
+  await page.reload();await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.phoneFixture?.devices.length||0),0);
+  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).click();await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
+  await page.evaluate(()=>{window.currentConversation=11;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:11,agent_id:2,ready:true});});
+  await page.waitForFunction(()=>window.phoneFixture?.devices.length===2&&window.phoneFixture.devices[0].destroyed);
+  assert.equal(state.browser_calling.enabled,true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,2);
+  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
  });
  if(actualState)await check('the unmodified PHP projection renders both voicemail namespaces and saved processing policy',async()=>{
   assert.ok(actualUi?.button&&actualUi?.config,'The actual PHP header and runtime configuration are mandatory with the real projection');
