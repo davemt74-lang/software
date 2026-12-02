@@ -12,7 +12,7 @@ $decoded=vp3_profile_commerce_followthrough_decode_v1($ref,$now);
 pfr_ok($decoded['ref']===$ref&&$decoded['publication_id']===$id&&$decoded['period_ref']===$period,'one canonical reference binds exact publication and completed period');
 pfr_ok($decoded['window']===vp3_profile_analytics_period_decode_v1($period,$now)['window'],'follow-through uses the same owner-local period boundaries');
 foreach($decoded['period_options'] as $option){$other=vp3_profile_commerce_followthrough_decode_v1($option['ref'],$now);pfr_ok($other['publication_id']===$id&&$other['cutoff']===$cutoff&&$other['timezone']==='UTC','period choice keeps exact publication and cutoff: '.$option['period']);}
-foreach([['America/Havana','2026-03-08'],['America/Havana','2026-11-01'],['Asia/Kathmandu','2026-11-17']] as [$zone,$day]){
+foreach([['America/Havana','2026-03-08'],['America/Havana','2025-11-02'],['Asia/Kathmandu','2026-11-17']] as [$zone,$day]){
     $start=vp3_profile_analytics_day_start_v1($day,new DateTimeZone($zone));
     $r=vp3_profile_commerce_followthrough_ref_v1($id,vp3_profile_analytics_period_encode_v1(7,$start->getTimestamp(),$zone,'s'));
     $p=vp3_profile_commerce_followthrough_decode_v1($r,$now);

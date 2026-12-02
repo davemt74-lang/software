@@ -1,0 +1,65 @@
+/* One canvas scroll area; the existing Chat composer and orb stay available. */
+.chat-main.vp3-hardware-owned-open{grid-template-columns:minmax(0,1fr);grid-template-rows:58px minmax(0,1fr) auto}
+.chat-main.vp3-hardware-owned-open>.chat-topbar{grid-column:1;grid-row:1}
+.chat-main.vp3-hardware-owned-open>#chatThread,.chat-main.vp3-hardware-owned-open>.vp3-cloud-chat-placeholder{display:none}
+.chat-main.vp3-hardware-owned-open>#chatComposerShell{grid-column:1;grid-row:3;min-width:0}
+.vp3-hardware-owned-canvas{grid-column:1;grid-row:2;min-width:0;min-height:0;overflow-y:auto;padding:0 18px calc(28px + var(--vp3-owned-popup-footer-space,120px));background:var(--bg,#fff);color:var(--text,#182936)}
+body.vp3-hardware-owned-view .vp3-orb-panel{inset:auto auto var(--vp3-owned-popup-bottom,100px) var(--vp3-owned-popup-center,50%);margin:0;transform:translateX(-50%);width:min(760px,var(--vp3-owned-popup-width,calc(100% - 24px)));height:min(620px,var(--vp3-owned-popup-height,calc(100dvh - 180px)))}
+.vp3-hardware-owned-head{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--bg,#fff);border-bottom:1px solid var(--line,#d4dfe3);padding:12px 0;margin-bottom:18px}
+.vp3-hardware-owned-head h1{font-size:1.05rem;margin:0}
+.vp3-hardware-owned-head button,.vho-button{font:inherit;font-size:.875rem;min-height:42px;padding:9px 13px;border:1px solid #bfcdd3;border-radius:8px;background:#fff;color:#183d37;cursor:pointer;white-space:normal;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
+.vho-button.primary{background:#155e53;border-color:#155e53;color:#fff}
+.vho-button:disabled{opacity:.5;cursor:default}
+#vp3-hardware-owned{max-width:1400px;margin:0 auto;font-size:1rem;line-height:1.55;--vho-muted:#526270}
+#vp3-hardware-owned *{box-sizing:border-box;min-width:0}
+#vp3-hardware-owned [hidden]{display:none!important}
+#vp3-hardware-owned h2{font-size:1.5rem;line-height:1.25;margin:0 0 8px}
+#vp3-hardware-owned h3{font-size:1.1rem;line-height:1.35;margin:0 0 10px}
+#vp3-hardware-owned h4{font-size:1rem;margin:0 0 6px}
+#vp3-hardware-owned p{margin:8px 0}
+#vp3-hardware-owned input,#vp3-hardware-owned select,#vp3-hardware-owned textarea{font:inherit;font-size:1rem;font-weight:400;width:100%;padding:10px;border:1px solid #bfcdd3;border-radius:7px;background:#fff;color:#182936}
+#vp3-hardware-owned textarea{resize:vertical;min-height:90px}
+#vp3-hardware-owned button:focus-visible,#vp3-hardware-owned input:focus-visible,#vp3-hardware-owned select:focus-visible,#vp3-hardware-owned textarea:focus-visible,#vp3-hardware-owned a:focus-visible,#vp3-hardware-owned summary:focus-visible{outline:3px solid #197d70;outline-offset:3px}
+#vp3-hardware-owned a{color:#14675c}
+#vp3-hardware-owned .vho-button.primary{color:#fff}
+.vho-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:18px}
+.vho-intro>div:first-child{max-width:720px}
+.vho-intro p,.vho-muted{color:var(--vho-muted,#526270)}
+.vho-eyebrow{font-size:.8rem;letter-spacing:.08em;font-weight:700;color:#155e53!important}
+.vho-actions,.vho-titlebar{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.vho-titlebar{justify-content:space-between;margin-bottom:14px}
+.vho-actions .vho-button{flex:0 1 auto}
+.vho-status{min-height:1.5em;font-size:.875rem;margin:10px 0 18px;color:#155e53;overflow-wrap:anywhere}
+.vho-status[data-error=true]{color:#a33c2d}
+.vho-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+.vho-card,.vho-empty{padding:20px;border:1px solid #d4dfe3;border-radius:12px;background:var(--panel,#fff);margin-bottom:16px;overflow-wrap:anywhere}
+.vho-card.vho-unit{display:flex;flex-direction:column;align-items:flex-start;gap:9px;margin-bottom:0}
+.vho-unit .vho-actions{margin-top:auto;padding-top:8px}
+.vho-unit p{margin:0!important}
+.vho-section{margin-top:22px}
+.vho-badge{display:inline-block;background:#eef4f2;color:#294d47;padding:4px 9px;border-radius:6px;font-size:.8rem;font-weight:600;overflow-wrap:anywhere}
+.vho-badge.muted{color:#4c5b63;background:#eef1f3}
+.vho-note{font-size:.875rem;padding:12px 14px;border-radius:8px;background:#eef5f3;color:#254c44;margin:12px 0;overflow-wrap:anywhere}
+.vho-note.warning{background:#fff4e8;color:#77502d}
+.vho-status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+.vho-status-cell{padding:14px;background:#f1f5f4;border-radius:9px}
+.vho-status-cell dt{font-size:.875rem;color:#526270;margin-bottom:5px}
+.vho-status-cell dd{margin:0;font-weight:600}
+.vho-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin:14px 0}
+.vho-label{display:flex;flex-direction:column;gap:6px;font-size:.875rem;font-weight:600}
+.vho-label.wide{grid-column:1/-1}
+.vho-label textarea{font-weight:400}
+.vho-details{border-top:1px solid #d4dfe3;padding-top:12px;margin-top:12px}
+.vho-details summary{cursor:pointer;font-weight:600;padding:4px 0}
+.vho-specs{display:grid;grid-template-columns:minmax(110px,.45fr) minmax(0,1fr);gap:6px 16px;font-size:.875rem;margin:12px 0}
+.vho-specs dt{color:#526270}.vho-specs dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.vho-parts,.vho-events,.vho-history{list-style:none;padding:0;margin:12px 0}
+.vho-parts>li,.vho-events>li,.vho-history>li{padding:12px 0;border-top:1px solid #e0e7e8;overflow-wrap:anywhere}
+.vho-parts>li:first-child,.vho-events>li:first-child,.vho-history>li:first-child{border-top:0}
+.vho-event-meta,.vho-reference{font-size:.8rem;color:#526270;font-variant-numeric:tabular-nums}
+.vho-event-summary{white-space:pre-wrap}
+.vho-log-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.vho-select-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin:14px 0}
+.vho-pagination{display:flex;justify-content:center;margin:18px 0}
+@media(max-width:900px){.vho-intro{flex-direction:column}.vho-status-grid{grid-template-columns:1fr}}
+@media(max-width:540px){.vp3-hardware-owned-canvas{padding-left:10px;padding-right:10px}.vho-card,.vho-empty{padding:15px}.vho-form-grid,.vho-select-row{grid-template-columns:1fr}.vho-label.wide{grid-column:auto}.vho-select-row>.vho-button{justify-self:start}.vho-specs{grid-template-columns:1fr;gap:2px}.vho-specs dd{margin-bottom:8px}.vho-button{min-height:44px}#vp3-hardware-owned h2{font-size:1.3rem}}

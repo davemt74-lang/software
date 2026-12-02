@@ -12,3 +12,8 @@ a quote. Sale configuration remains separate from device pairing and SDK executi
 The [component catalog and sourcing review](HARDWARE-KIT-CATALOG-2026-12-01.md)
 documents 13 canonical component products, both itemized kits, current supplier
 observations, technical specifications and the remaining fulfillment conditions.
+
+[My hardware and Tracky](HARDWARE-OWNED-TRACKY-V1.md) connects verified Store
+purchases to distinct owner installation records and saved Hardware Builds.
+Existing authenticated HomeServer/Tracky observations can be associated with a
+unit. Source activity remains separate from kit pairing and verified firmware.

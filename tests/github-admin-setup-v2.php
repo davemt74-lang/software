@@ -20,6 +20,7 @@ $GLOBALS['pr_fixture_base_path']='/vp3';
 setup_check(vp3_github_callback_v1()==='https://vp3.example.test/vp3/connection-github-callback.php','Configured subfolder is retained exactly once');
 $manifest=vp3_github_manifest_v1(str_repeat('a',64));
 setup_check($manifest['redirect_url']==='https://vp3.example.test/vp3/admin/github-app.php','Manifest registration retains configured subfolder');
+setup_check($manifest['hook_attributes']['url']==='https://vp3.example.test/vp3/api/github-webhook-v1.php'&&$manifest['hook_attributes']['active'],'Webhook callback retains the configured subfolder');
 setup_check(count(array_filter($manifest['default_permissions'],fn($value)=>$value!=='read'))===0,'Popup change grants no repository write permissions');
 unset($GLOBALS['pr_fixture_base_path']);
 $startOrigin=vp3_github_public_origin_v2();

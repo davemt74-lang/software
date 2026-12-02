@@ -265,20 +265,26 @@ function vp3_github_app_save_v1(PDO $pdo,array $actor,array $input,string $expec
     vp3_dev_pr_authorize_v1($pdo,$actor);$id=$input['client_id']??'';$secret=$input['client_secret']??'';$slug=$input['slug']??'';
     if(!is_string($id)||!preg_match('/\A[A-Za-z0-9_.-]{8,100}\z/D',$id)||!is_string($secret)||!preg_match('/\A[A-Za-z0-9_-]{20,500}\z/D',$secret)
         ||!is_string($slug)||!preg_match('/\A[a-z0-9-]{1,100}\z/D',$slug))throw new Vp3DevelopmentGitHubErrorV1('Enter the GitHub App client ID, secret and slug from its registration.',422);
-    $cipher=ai_encrypt_secret(json_encode(['client_id'=>$id,'client_secret'=>$secret,'slug'=>$slug,'name'=>vp3_dev_pr_text_v1($input['name']??'VP3 GitHub',100)],JSON_THROW_ON_ERROR));
-    section12_owner_transaction($pdo,(int)$actor['id'],static function()use($pdo,$actor,$expected,$cipher):void{
+    $app=['client_id'=>$id,'client_secret'=>$secret,'slug'=>$slug,'name'=>vp3_dev_pr_text_v1($input['name']??'VP3 GitHub',100)];
+    $webhookSecret=null;if(array_key_exists('webhook_secret',$input)){
+        require_once __DIR__.'/agent-github-webhooks-v1.php';$webhookSecret=vp3_github_webhook_secret_v1($input['webhook_secret']);
+    }
+    $cipher=ai_encrypt_secret(json_encode($app,JSON_THROW_ON_ERROR));
+    section12_owner_transaction($pdo,(int)$actor['id'],static function()use($pdo,$actor,$expected,$cipher,$app,$webhookSecret):void{
         vp3_dev_pr_authorize_v1($pdo,$actor);$q=$pdo->prepare('SELECT setting_value FROM settings WHERE setting_key=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$q->execute(['connections_github_app_v1']);$old=$q->fetchColumn();
         if(!hash_equals(hash('sha256',$old===false?'':(string)$old),$expected))throw new Vp3DevelopmentGitHubErrorV1('GitHub App settings changed. Reload first.',409);
         $sql='INSERT INTO settings(setting_key,setting_value) VALUES(?,?) '.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?'ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value':'ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
         $pdo->prepare($sql)->execute(['connections_github_app_v1',$cipher]);
+        if($webhookSecret!==null)vp3_github_webhook_store_v1($pdo,$app,$webhookSecret);
     });
 }
 function vp3_github_manifest_v1(string $state):array
 {
     return ['name'=>'VP3 GitHub '.substr($state,0,8),'url'=>vp3_github_callback_v1('/connections.php'),'redirect_url'=>vp3_github_callback_v1('/admin/github-app.php'),
         'callback_urls'=>[vp3_github_callback_v1()],'public'=>true,'description'=>'Private repository and pull-request progress in VP3.',
-        'hook_attributes'=>['url'=>vp3_github_callback_v1('/connection-github.php'),'active'=>false],
-        'default_permissions'=>['metadata'=>'read','checks'=>'read','actions'=>'read','pull_requests'=>'read','statuses'=>'read','contents'=>'read'],'default_events'=>[]];
+        'hook_attributes'=>['url'=>vp3_github_callback_v1('/api/github-webhook-v1.php'),'active'=>true],
+        'default_permissions'=>['metadata'=>'read','checks'=>'read','actions'=>'read','pull_requests'=>'read','statuses'=>'read','contents'=>'read'],
+        'default_events'=>['pull_request','pull_request_review','check_run','check_suite','workflow_run','status']];
 }
 
 function vp3_github_withdraw_v1(PDO $pdo,array $actor,array $expected,int $repository,bool $reauthorize):void

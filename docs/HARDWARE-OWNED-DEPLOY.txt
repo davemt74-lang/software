@@ -1,0 +1,55 @@
+VP3 MY HARDWARE + TRACKY INTEGRATION
+
+Install
+1. Upload and extract the complete Cloud deployment package.
+2. Run /upgrade.php as an administrator. This adds purchased hardware,
+   registration markers and installation history storage. It does not create
+   purchases, installations, connections or device events.
+3. Open Hardware Builds, then My hardware. Direct entry:
+   /chat.php?hardware_owned=1
+   VP3 Store and /tracky.php also link to My hardware.
+
+Purchase and installation
+Verified Store payments register separate kit and manufactured-product units.
+Loose components retain their purchased quantity in one inventory entry.
+Existing verified purchases are registered in bounded batches when the owner
+opens My hardware; Refresh hardware continues a remaining backlog. Unpaid
+orders, quote requests and late payments awaiting review do not register units.
+
+Each unit preserves its order, component specifications and original contents.
+Record a name, location, receipt, installation status and component substitutions.
+These are owner reports. Open/create its independent Hardware Build for the
+actual component configuration and SDK report history. A pre-release purchase
+without a frozen Builder configuration requires explicitly linking a reviewed
+saved build. An edited kit whose component composition differs from its standard
+profile also requires reviewed linking. Later refunds remain visible and do not
+erase installation history.
+
+Tracky and HomeServer
+The owner must already have an authorized HomeServer connection and Tracky
+enabled. HomeServer's existing Tracky Cloud sync must have reported a site.
+In the unit's Tracky section, choose the existing site or shared native source.
+Linking changes only this hardware record's association. It does not pair a kit,
+replace HomeServer credentials, capture sensors, change sharing consent or
+approve device commands.
+
+The activity view reads existing governed Cloud observations. Site activity is
+labeled as site activity; a selected native source uses only matching events.
+Missing, stale, revoked and unavailable states remain explicit. Current
+HomeServer source status and its runtime version are not the purchased kit's
+firmware or a verified installation result. Refresh reads stored observations;
+it does not trigger new sensor capture.
+
+No HomeServer installer update is required for this association and observation
+view. Direct kit telemetry and executable embedded SDK installation still need
+a tested device adapter/runtime and hardware acceptance.
+
+Acceptance after upload
+Use Stripe test mode for a purchase of two kits. Confirm two separate units,
+independent setup records, retained component contents and order links. Refresh
+and reload without creating duplicates. Connect an existing Tracky source and
+confirm its actual last-contact and governed activity; disconnect/revoke the
+HomeServer to confirm that source observations become unavailable.
+
+Catalog drafts, real stock/prices, shipping, terms, tax and Stripe webhook
+configuration remain the Store's separate commercial launch requirements.

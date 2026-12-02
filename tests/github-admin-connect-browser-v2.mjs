@@ -19,7 +19,7 @@ try {
   for(const name of ['connection-github.php','connection-github-callback.php','github-connect-v2.js','github-connect-v2.css'])await fs.copyFile(path.join(source,name),path.join(root,name));
   for(const name of ['github-app.php','_header.php','_footer.php','admin-header-standard-v1.css','admin-agent-v1.css'])await fs.copyFile(path.join(source,'admin',name),path.join(root,'admin',name));
   await fs.writeFile(path.join(root,'includes/bootstrap.php'),'<?php require '+JSON.stringify(path.join(source,'tests/fixtures/github-admin-connect-v2.php'))+';');
-  for(const name of ['agent-connection-github-v1.php','agent-connection-settings-view-v1.php','agent-github-specialist-v1.php','admin-agent-v1.php'])
+  for(const name of ['agent-connection-github-v1.php','agent-connection-settings-view-v1.php','agent-github-specialist-v1.php','agent-github-watches-v1.php','agent-github-watches-schema-v1.php','agent-github-webhooks-v1.php','admin-agent-v1.php'])
     await fs.writeFile(path.join(root,'includes',name),'<?php require_once '+JSON.stringify(path.join(source,'includes',name))+';');
   await fs.copyFile(path.join(source,'includes/agent-connection-github-popup-view-v2.php'),path.join(root,'includes/agent-connection-github-popup-view-v2.php'));
   await fs.copyFile(path.join(source,'api/agent-github-v1.php'),path.join(root,'api/agent-github-v1.php'));
@@ -66,6 +66,7 @@ try {
       const body=new URLSearchParams(request.postData()),manifest=JSON.parse(body.get('manifest'));
       assert.equal(manifest.callback_urls[0],origin+'/connection-github-callback.php');
       check(Object.values(manifest.default_permissions).every(value=>value==='read'),'Registration retains read-only permissions');
+      check(manifest.hook_attributes.active===true&&manifest.hook_attributes.url===origin+'/api/github-webhook-v1.php','New registration configures the authenticated watch event endpoint');
       const callback=manifest.redirect_url+'?'+new URLSearchParams({state:address.searchParams.get('state'),code:'fixture_manifest_code_123'});
       await route.fulfill({contentType:'text/html',body:'<h1>GitHub App registration fixture</h1><a href="'+escape(callback)+'">Create App</a>'});return;
     }
@@ -85,7 +86,7 @@ try {
   check(await page.getByRole('form',{name:'Admin Agent chatbar'}).count()===1,'Native Admin Agent footer remains');
   check(await page.locator('[data-github-connect]').isDisabled(),'Missing setup disables Connect GitHub');
   check((await page.locator('[role=alert]').allTextContents()).join(' ').includes('HTTPS'),'Missing public address is explained without a partial page');
-  await page.locator('details.github-existing-app').evaluate(element=>element.open=true);
+  await page.locator('details.github-existing-app').filter({has:page.getByText('Use an existing GitHub App',{exact:true})}).evaluate(element=>element.open=true);
   check(await page.getByLabel('Client secret',{exact:true}).count()===1,'Missing address still renders the complete existing-App form');
   const invalidRegistration=await fetch(base+'/admin/github-app.php',{method:'POST',body:new URLSearchParams({action:'register',owner_key:'1',csrf_token:'pr-fixture-csrf-1'})});
   const invalidHtml=await invalidRegistration.text();
@@ -93,11 +94,13 @@ try {
   await page.getByLabel('Public HTTPS site address',{exact:true}).fill(origin);
   await page.getByRole('button',{name:'Save address',exact:true}).click();
   await page.getByText('GitHub site address saved.',{exact:false}).waitFor();
-  check((await page.locator('.github-callback code').textContent())===origin+'/connection-github-callback.php','Address can be repaired in Admin without editing config.php');
+  check((await page.locator('.github-callback').filter({hasText:'Authorization callback'}).locator('code').textContent())===origin+'/connection-github-callback.php','Address can be repaired in Admin without editing config.php');
   await page.getByRole('button',{name:'Register GitHub App',exact:true}).click();
   await page.getByRole('button',{name:'Continue registration on GitHub',exact:true}).click();
   await page.getByRole('link',{name:'Create App',exact:true}).click();
   await page.getByText('GitHub App registered.',{exact:false}).waitFor();
+  check(await page.getByText('Webhook secret configured.',{exact:false}).count()===1,'Manifest conversion saves the webhook secret without exposing it');
+  check(!(await page.content()).includes('w'.repeat(40)),'Saved webhook secret is never rendered into the Admin page');
   check(await page.locator('[data-github-connect]').isEnabled(),'Registered App enables the account modal');
   const adminAddress=page.url();
   const screenshotDir=process.env.VP3_GITHUB_SCREENSHOT_DIR||path.join(root,'screenshots');await fs.mkdir(screenshotDir,{recursive:true});

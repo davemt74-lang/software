@@ -50,7 +50,7 @@ try{
     query().replace('&conversation_id=11',''),query().replace('agent=7&',''),
     query('7','11',''),query('7','11',periodRef()+'='),query('7','11',periodRef(1,cutoff+1)),
     query('7','11',periodRef(1,cutoff,'America/New_York','u')),
-    query('7','11',periodRef(1,Math.floor(Date.parse('2026-11-01T05:00:00Z')/1000),'America/Havana','e')),
+    query('7','11',periodRef(1,Math.floor(Date.parse('2025-11-02T05:00:00Z')/1000),'America/Havana','e')),
     query()+'&marketing_plan=87',query()+'&profile_webmcp_return=token',
     query().replace('agent=7','agent=%ZZ'),query().replace('profile_analytics=','profile_analytics=%0A')
   ]){

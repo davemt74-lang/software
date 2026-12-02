@@ -109,10 +109,15 @@
   async function open(opener=null,buildId=null){
     if(!ownerCurrent()){forgetSuspended();return false;}
     if(current){current.heading.focus();return true;}
-    window.VP3HardwareStoreV1?.close?.(false);
+    window.VP3HardwareStoreV1?.close?.(false);window.VP3HardwareOwnedV1?.close?.(false);
     window.STONEFELLOW_CHAT_CONTINUITY_V87?.showChatView?.();
     if(thread.dataset.view&&thread.dataset.view!=='chat')return false;
-    const checkpoint=!buildId&&suspended&&String(suspended.ownerId)===String(cfg.ownerId)&&suspended.pageBinding===cfg.pageBinding?suspended:null;
+    let deferredBuild=null;
+    const pending=suspended&&String(suspended.ownerId)===String(cfg.ownerId)&&suspended.pageBinding===cfg.pageBinding?suspended:null;
+    if(buildId&&pending&&(!pending.baseline||stable(pending.draft)!==pending.baseline)&&pending.lastExportedDraft!==stable(pending.draft)){
+      deferredBuild=buildId;buildId=null;
+    }
+    const checkpoint=!buildId?pending:null;
     forgetSuspended();
     const panel=node('section');panel.id='vp3HardwareBuildsCanvas';panel.className='vp3-hardware-canvas';panel.setAttribute('aria-labelledby','vp3HardwareBuildsTitle');
     const header=node('header');header.className='vp3-hardware-canvas-head';const heading=node('h1','Hardware Builds');heading.id='vp3HardwareBuildsTitle';heading.tabIndex=-1;
@@ -161,6 +166,11 @@
       if(!window.VP3HardwareStoreV1){notify(s,'Refresh the page to open the VP3 Store.');return;}
       void window.VP3HardwareStoreV1.open(null,{buildId:s.build.id,buildRevision:s.build.revision});
     });
+    field(s,'owned')?.addEventListener('click',()=>{
+      if(!active(s)||s.busy)return;
+      if(!window.VP3HardwareOwnedV1){notify(s,'My hardware is unavailable. Your build stays open.');return;}
+      void window.VP3HardwareOwnedV1.open();
+    });
     for(const buy of s.root.querySelectorAll('[data-hardware-kit-buy]'))buy.addEventListener('click',()=>{
       if(!active(s)||s.busy)return;
       if(!window.VP3HardwareStoreV1){notify(s,'The VP3 Store is unavailable. Your build stays open.');return;}
@@ -200,7 +210,7 @@
     s.scopeTimer=setInterval(()=>{if(!ownerCurrent())close(false);},800);
     sdkSummary(s);parts(s);changed(s);heading.focus();
     try{await list(s);if(buildId){const result=await request(s,'get',{id:buildId});loadInto(s,result.build);field(s,'saved').value=result.build.id;notify(s,'Loaded your private build.');}
-      else if(checkpoint){if(s.savedId)field(s,'saved').value=s.savedId;notify(s,'Restored your build from the VP3 Store'+(s.dirty?' · unsaved changes are still here.':'.'));}}
+      else if(checkpoint){if(s.savedId)field(s,'saved').value=s.savedId;notify(s,deferredBuild?'Your earlier build has unsaved changes. Save or export it, then open the linked build from My hardware.':'Restored your build'+(s.dirty?' · unsaved changes are still here.':'.'));}}
     catch(error){if(error.name!=='AbortError')notify(s,error.message);}
     return true;
   }

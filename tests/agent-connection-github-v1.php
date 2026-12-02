@@ -70,7 +70,8 @@ $forged=array_replace($record,['state'=>'failure']);gh_reject(fn()=>vp3_github_m
 vp3_github_disconnect_v1($pdo,$actor,vp3_github_state_v1($pdo,$actor)['disconnect_revision']);gh_check(!vp3_github_state_v1($pdo,$actor)['connected'],'Disconnect clears the native access grant');
 gh_reject(fn()=>vp3_github_events_v1($pdo,$actor),409,'Disconnected owner cannot read stale private milestones');
 gh_check(vp3_github_state_v1($pdo,['id'=>3])['connected'],'Disconnect does not disturb another owner');
-$manifest=vp3_github_manifest_v1(str_repeat('a',64));gh_check($manifest['public']&&$manifest['default_events']===[]&&!$manifest['hook_attributes']['active'],'App manifest makes no webhook/background delivery claim');
+$manifest=vp3_github_manifest_v1(str_repeat('a',64));gh_check($manifest['public']&&$manifest['default_events']===['pull_request','pull_request_review','check_run','check_suite','workflow_run','status']&&$manifest['hook_attributes']['active'],'App manifest subscribes only to read-only PR monitoring events');
+gh_check(str_ends_with($manifest['hook_attributes']['url'],'/api/github-webhook-v1.php'),'App webhook points to the authenticated event receiver');
 foreach($manifest['default_permissions'] as $permission)gh_check($permission==='read','App permissions remain read-only');
 foreach([['access_token'=>'github_pat_'.str_repeat('A',30),'token_type'=>'bearer'],['access_token'=>'ghu_'.str_repeat('A',30),'token_type'=>'bearer','expires_in'=>-1]] as $bad)gh_reject(fn()=>vp3_github_token_fields_v1($bad),409,'Invalid App token response is refused');
 echo 'AGENT_CONNECTION_GITHUB_V1=PASS ('.$checks.' cases; '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).")\n";

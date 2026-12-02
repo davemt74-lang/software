@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/agent-connection-github-v1.php';
+require_once dirname(__DIR__).'/includes/agent-github-webhooks-v1.php';
 require_login();
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
@@ -23,6 +24,9 @@ try{
             $registration=['state'=>$state,'expires'=>time()+600,'owner'=>(int)$actor['id'],
                 'revision'=>vp3_github_app_state_v1()['revision'],'callback'=>vp3_github_callback_v1('/admin/github-app.php')];
             $_SESSION['github_app_registration_v1']=$registration;
+        }elseif($action==='webhook'){
+            vp3_github_webhook_save_v1($pdo,$actor,$_POST['webhook_secret']??null,(string)($_POST['revision']??''),(string)($_POST['app_revision']??''));
+            $githubNotice='Webhook secret saved. Use the same secret and webhook address in the GitHub App settings.';
         }elseif($action==='save'){
             vp3_github_callback_v1();vp3_github_app_save_v1($pdo,$actor,$_POST,(string)($_POST['revision']??''));
             $githubNotice='GitHub App settings saved. Connect your account to choose repositories.';
@@ -39,12 +43,13 @@ try{
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $result=vp3_github_post_v1('https://api.github.com/app-manifests/'.$_GET['code'].'/conversions',[]);
         vp3_github_app_save_v1($pdo,$actor,['client_id'=>$result['client_id']??null,'client_secret'=>$result['client_secret']??null,
-            'slug'=>$result['slug']??null,'name'=>$result['name']??'VP3 GitHub'],$pending['revision']);
+            'slug'=>$result['slug']??null,'name'=>$result['name']??'VP3 GitHub','webhook_secret'=>$result['webhook_secret']??null],$pending['revision']);
         unset($result);$githubNotice='GitHub App registered. Connect your account and choose repositories.';
     }
 }catch(Throwable $e){$registration=null;$manifest=[];$githubError=$e instanceof Vp3DevelopmentGitHubErrorV1?$e->getMessage():'GitHub App setup could not be completed.';}
 try{$publicOrigin=vp3_github_public_origin_v2();$callback=vp3_github_callback_v1();}catch(Throwable $e){if($githubError==='')$githubError=$e->getMessage();}
 $app=vp3_github_app_state_v1();$connection=vp3_github_state_v1($pdo,$actor);
+$webhook=vp3_github_webhook_state_v1($pdo);
 $originOverride=(string)setting('connections_github_public_origin_v2','');
 $originValue=$originOverride!==''?$originOverride:(string)site_config('base_url','');
 $schemaReady=vp3_github_ready_v1($pdo);$canConnect=$app['ready']&&$callback!==''&&$schemaReady;
@@ -82,7 +87,17 @@ $adminTitle='GitHub';$adminActive='connections';require __DIR__.'/_header.php';
     </section>
     <div class="github-admin-secondary">
       <section class="panel github-admin-card" aria-labelledby="github-account-title"><div class="github-card-heading"><span class="github-step">2</span><div><h3 id="github-account-title">Your GitHub account</h3><p>Each member connects their own account.</p></div></div><ol class="github-connect-steps"><li>Sign in and approve access in the GitHub window.</li><li>Install the App on the repositories you choose.</li><li>Choose what VP3 and your Agent may read.</li></ol><p class="github-help"><?= $canConnect?'Use Connect GitHub above to manage your account without leaving Admin.':'Complete platform setup to enable Connect GitHub.' ?></p><p data-github-admin-status role="status" aria-live="polite"></p></section>
-      <section class="panel github-admin-card" aria-labelledby="github-access-title"><h3 id="github-access-title">What this connection enables</h3><ul class="github-feature-list"><li><strong>Pull-request tracking</strong><span>Current checks, reviews and merge status.</span></li><li><strong>Canvas repository links</strong><span>Attach a branch and pinned commit to an app.</span></li><li><strong>Optional Agent access</strong><span>Separate controls for findings and source previews.</span></li></ul><p class="github-help">GitHub permissions are read-only: Metadata, Pull requests, Checks, Actions, Commit statuses and Contents. Updates refresh while VP3 is open.</p><a href="<?= e(url('/admin/agent-development.php?view=prs')) ?>">Open pull-request tracker →</a></section>
+      <section class="panel github-admin-card" aria-labelledby="github-access-title"><h3 id="github-access-title">What this connection enables</h3><ul class="github-feature-list"><li><strong>Pull-request tracking</strong><span>Current checks, reviews and merge status.</span></li><li><strong>Canvas repository links</strong><span>Attach a branch and pinned commit to an app.</span></li><li><strong>Optional Agent access</strong><span>Separate controls for findings and source previews.</span></li></ul><p class="github-help">GitHub permissions are read-only: Metadata, Pull requests, Checks, Actions, Commit statuses and Contents. Saved watches continue with the browser closed when the background worker is running.</p><a href="<?= e(url('/github-workspace.php')) ?>">Open GitHub watches →</a></section>
+      <section class="panel github-admin-card" aria-labelledby="github-background-title"><h3 id="github-background-title">Background monitoring</h3>
+        <p>Run the GitHub worker every minute using your hosting account's cron settings. Saved watches show the last successful check and warn when the worker has stopped.</p>
+        <div class="github-callback"><span>Cron command</span><code>php /absolute/path/to/vp3/github-watch-worker.php --once</code></div>
+        <p class="github-help">Replace the path and PHP command with your hosting account's actual values. Use the same PHP version and configuration as VP3. Database Upgrade installs watch storage.</p>
+        <h4>Webhook updates</h4><p><?= $webhook['ready']?'Webhook secret configured.':'Configure a webhook secret to receive prompt GitHub updates.' ?> Scheduled checks also recover changes when a webhook is missed.</p>
+        <?php if($callback!==''): ?><div class="github-callback"><span>Webhook address</span><code><?= e(vp3_github_callback_v1('/api/github-webhook-v1.php')) ?></code></div><?php endif; ?>
+        <p class="github-help">New App registrations configure the webhook automatically. For an existing App, enable webhooks, use this address, and subscribe to Pull request, Pull request review, Check run, Check suite, Workflow run and Status. Keep the existing read-only permissions.</p>
+        <?php if(!$webhook['storage_ready']): ?><p class="github-help">Run Database Upgrade before GitHub delivers events.</p><?php endif; ?>
+        <details class="github-existing-app"><summary>Set or replace webhook secret</summary><form method="post" autocomplete="off"><?= csrf_field() ?><input type="hidden" name="owner_key" value="<?= (int)$actor['id'] ?>"><input type="hidden" name="action" value="webhook"><input type="hidden" name="revision" value="<?= e($webhook['revision']) ?>"><input type="hidden" name="app_revision" value="<?= e($app['revision']) ?>"><label>Webhook secret<input name="webhook_secret" type="password" autocomplete="new-password" minlength="32" maxlength="500" required></label><p class="github-help">Use the same random secret here and in the GitHub App. A replacement rejects deliveries signed with the old secret.</p><button class="button" type="submit" <?= $app['ready']?'':'disabled' ?>>Save webhook secret</button></form></details>
+      </section>
     </div>
   </div>
 </div>

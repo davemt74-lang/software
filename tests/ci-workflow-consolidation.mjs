@@ -171,6 +171,8 @@ assert.match(hardware,/VP3_TEST_MYSQL_DSN:\s*['"]?mysql:/,'Hardware Builds MySQL
 for(const command of ['php tests/hardware-builds-v1.php','node tests/hardware-builds-browser-v1.mjs',
   'php tests/hardware-store-v1.php','php tests/hardware-store-payments-v1.php',
   'php tests/hardware-store-concurrency-v1.php','node tests/hardware-store-browser-v1.mjs',
+  'php tests/hardware-owned-v1.php','php tests/hardware-tracky-v1.php','node tests/hardware-owned-browser-v1.mjs',
+  'php tests/hardware-owned-concurrency-v1.php',
   'tests/hardware_automation_section15.php','tests/homeserver-v233-governed-actions-unit.php',
   'node tests/homeserver-v233-governed-actions-contract.mjs','bash tools/install-ci-chromium.sh']){
   assert.ok(hardware.includes(command),`Hardware gate must retain ${command}`);

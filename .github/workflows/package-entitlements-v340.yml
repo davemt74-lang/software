@@ -289,6 +289,10 @@ jobs:
           php tests/github-admin-setup-v2.php
           php tests/agent-development-github-v1.php
           php tests/agent-github-specialist-v1.php
+          php tests/agent-github-watch-chat-v1.php
+          php tests/agent-github-watches-v1.php
+          php tests/agent-github-watches-race-v1.php
+          php tests/agent-github-webhooks-v1.php
           php tests/coding-canvas-github-v1.php
           php tests/phone-push-events-v1.php
           php tests/phone-push-vapid-cache-v1.php
@@ -409,6 +413,9 @@ jobs:
           php tests/github-admin-setup-v2.php
           php tests/agent-development-github-v1.php
           php tests/coding-canvas-github-v1.php
+          php tests/agent-github-watches-v1.php
+          php tests/agent-github-watches-race-v1.php
+          php tests/agent-github-webhooks-v1.php
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 
@@ -443,6 +450,8 @@ jobs:
           node tests/admin-dashboard-browser-v1.mjs
           node tests/admin-agent-report-http-v1.mjs
           VP3_PHP_BINARY=php node tests/agent-github-http-v1.mjs
+          VP3_PHP_BINARY=php node tests/github-webhook-http-v1.mjs
+          VP3_PHP_BINARY=php node tests/agent-github-watches-http-v1.mjs
           node tests/github-admin-connect-browser-v2.mjs
           VP3_PHP_BINARY=php node tests/coding-canvas-github-http-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs
