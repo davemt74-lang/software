@@ -30,7 +30,7 @@ Photos use JPEG, PNG, or WebP and are limited to the smaller of the account phot
 ## Verification and remaining work
 
 - Database tests cover unpaired/foreign/revoked access, generation and conversation changes, malformed media, chunk replay, duplicate submission, staging discard, private asset publication, and scoped Chat receipts.
-- The HTTP test exercises real multipart requests without an open editor, the paired HttpOnly cookie, default-off Editor access, owner enable/revoke, origin rejection, owner-only file playback, and retry.
+- The HTTP test exercises real multipart requests without an open editor, the paired HttpOnly cookie, default-off Editor access, owner enable/revoke, origin rejection, owner-only file playback, and retry. Owner requests include the shared form's request nonce, so permission updates exercise the same input envelope as Connected phones.
 - DOM tests cover categories, explicit add, automatic intake, deduplication, deletion cancellation/failure, retained timeline references, inspector controls, local review, upload retry, and permission-gated Editor navigation with immediate removal after revocation.
 - Browser visual checks use rendered fixture pages. Three photos render as three visible five-second blocks; the desktop page fits the viewport. Canvas width remains 1075 pixels with the inspector open or closed at a 1363-pixel viewport. Phone-sized capture and editor navigation are inspected separately. Static visual fixtures do not verify project saving.
 - Existing phone camera, requested recording, private Chat, and canonical editor checks remain applicable.
