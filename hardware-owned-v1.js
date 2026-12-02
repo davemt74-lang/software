@@ -55,7 +55,10 @@
     finally{if(active(s)){s.root.inert=false;s.root.removeAttribute('aria-busy');s.busy=false;}}
   }
   function apply(s,result){if(result.tracky_sources)s.sources=result.tracky_sources;if(result.item)s.item=result.item;}
-  function content(s){s.installForm=null;s.baseline=null;s.logOlder=false;s.logEvents=[];const e=field(s,'content');e.replaceChildren();s.panel.scrollTop=0;return e;}
+  function content(s){s.kitConnections?.dispose();s.kitConnections=null;s.installForm=null;s.baseline=null;s.logOlder=false;s.logEvents=[];const e=field(s,'content');e.replaceChildren();s.panel.scrollTop=0;return e;}
+  function kitConnections(s,root,unitId=null){
+    if(cfg.deviceEndpoint&&cfg.deviceWireEndpoint&&window.VP3KitConnectionsV1)s.kitConnections=window.VP3KitConnectionsV1.mount(root,{endpoint:cfg.deviceEndpoint,deviceEndpoint:cfg.deviceWireEndpoint,ownerId:cfg.ownerId,agentId:cfg.agentId,csrf:cfg.csrf,pageBinding:cfg.pageBinding,unitId,isActive:()=>active(s)});
+  }
   function facts(rows){const dl=node('dl',undefined,'vho-specs');for(const [name,value]of rows)if(value!==undefined&&value!==null&&value!=='')dl.append(node('dt',name),node('dd',value));return dl;}
   function sourceLink(value,text){const href=safeLocalUrl(value);if(!href)return null;const a=node('a',text,'vho-button');a.href=href;return a;}
   function commercialStatus(item){const c=item.commercial||{};return labelize(c.payment_status)+' · '+labelize(c.fulfillment_status);}
@@ -67,6 +70,7 @@
   }
   function renderList(s){
     const root=content(s),bar=node('div',undefined,'vho-titlebar');bar.append(node('h3','Purchased kits and components'));root.append(bar);
+    kitConnections(s,root);
     if(!s.items.length){const box=node('div',undefined,'vho-empty');box.append(node('h3','Your hardware starts with a purchase'),node('p','Kits and components appear here after payment is confirmed. Quotes and unpaid orders stay in My orders.'),button('Browse the VP3 Store',()=>openStore(s),true));root.append(box);return;}
     const grid=node('div',undefined,'vho-grid');
     for(const item of s.items){const card=node('article',undefined,'vho-card vho-unit');card.dataset.hardwareUnitId=item.id;
@@ -105,9 +109,9 @@
     actions.append(button('All my hardware',()=>{if(canLeave(s))void operation(s,()=>loadList(s));}),button('View purchase',()=>openStore(s,{orderId:item.purchase?.order_id})));
     bar.append(node('h3',item.name||item.purchase?.title||'Purchased hardware'),actions);root.append(bar);
     const statuses=node('dl',undefined,'vho-status-grid');for(const [key,value]of[
-      ['Purchase / delivery',commercialStatus(item)],['Installation · your report',labelize(item.setup?.installation_status||'not_started')],['Direct device pairing','Not paired']]){
+      ['Purchase / delivery',commercialStatus(item)],['Installation · your report',labelize(item.setup?.installation_status||'not_started')],['Direct device pairing',labelize(item.device_connection?.state||'not_paired')]]){
       const cell=node('div',undefined,'vho-status-cell');cell.append(node('dt',key),node('dd',value));statuses.append(cell);
-    }root.append(statuses);
+    }root.append(statuses);kitConnections(s,root,item.id);
     const c=item.commercial||{};if(c.payment_status!=='paid')root.append(note('This purchase is '+labelize(c.payment_status).toLowerCase()+'. Its recorded installation history is retained.',true));
     if(c.tracking_number){const tracking=node('div',undefined,'vho-note');tracking.append(node('strong','Shipment tracking: '),document.createTextNode(c.tracking_number));const href=safeReference(c.tracking_url);if(href){const a=node('a','View carrier tracking');a.href=href;a.target='_blank';a.rel='noopener noreferrer';tracking.append(document.createTextNode(' · '),a);}root.append(tracking);}
     const form=node('form',undefined,'vho-card');form.id='vho-install-form';form.append(node('h3','Installation record'));const grid=node('div',undefined,'vho-form-grid');
@@ -199,7 +203,7 @@
   function openStore(s,options={}){if(!canLeave(s))return;if(!window.VP3HardwareStoreV1){notify(s,'The VP3 Store is unavailable in this workspace.',true);return;}close(false);void window.VP3HardwareStoreV1.open(null,options);}
   function openBuilder(s,id=null){if(!canLeave(s))return;if(!window.VP3HardwareBuildsV1){notify(s,'Hardware Builds is unavailable in this workspace.',true);return;}close(false);void window.VP3HardwareBuildsV1.open(null,id);}
   function close(restoreFocus=true,preserve=true){
-    const s=current;if(s&&preserve&&ownerCurrent())remember(s);else if(!preserve||!ownerCurrent())forgetCheckpoint();current=null;if(!s)return;
+    const s=current;if(s&&preserve&&ownerCurrent())remember(s);else if(!preserve||!ownerCurrent())forgetCheckpoint();s?.kitConnections?.dispose();current=null;if(!s)return;
     if(thread.closest('.vp3-orb-chat-host')){const view=thread.dataset.view,views=[...thread.querySelectorAll('[data-chat-view]')].map(n=>({node:n,hidden:n.hidden}));window.VP3AgentOrb?.close?.();if(view&&view!=='chat'){thread.dataset.view=view;for(const item of views)item.node.hidden=item.hidden;}}
     clearInterval(s.scopeTimer);clearInterval(s.logTimer);s.controller.abort();s.footerObserver?.disconnect();window.removeEventListener('resize',s.positionPopup);s.form?.removeEventListener('submit',s.showChat,true);
     document.body.classList.remove('vp3-hardware-owned-view');for(const key of['center','bottom','height','width','footer-space'])document.body.style.removeProperty('--vp3-owned-popup-'+key);

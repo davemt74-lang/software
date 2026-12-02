@@ -1,3 +1,14 @@
+2026-12-02 kit connection slice: new per-installation Cloud pairing/session/
+revocation service, typed component diagnostics, separate freshness, private Chat
+acknowledgements, owner controls and two explicitly simulated profiles are
+implemented locally. Python HTTPS simulation also reaches the actual PHP service
+and database, including lost-response recovery. Local evidence: 90 SQLite and
+90 MySQL checks, 25 Chromium checks and four actual HTTPS interoperability
+scenarios. Hosted checks and merge remain pending. Existing board firmware is
+still local-only; physical acceptance, media integration, signed updates,
+protected device storage and per-kit Tracky federation remain open. Read
+[the scoped implementation and evidence](KIT-CONNECTION-V1.md).
+
 2026-12-02 final Audio Starter Close review: Otro #394 is merged at
 1ae9eee48a2102395ce3c1536eeadcf8062cd369 after all 11 jobs in five workflows
 passed. Three pre-fix cases reproduced a port opening or queued/prepared media
