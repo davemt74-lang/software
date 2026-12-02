@@ -134,7 +134,9 @@ if(defined('VP3_HARDWARE_DEVICE_BROWSER_FIXTURE')){
         echo json_encode(['messages'=>$q->fetchAll(PDO::FETCH_ASSOC)]);return;
     }
 }
-if(defined('VP3_HARDWARE_OWNED_BROWSER_FIXTURE')&&in_array($path,['/api/hardware-owned-devices-v1.php','/api/device-link-v1.php'],true)){
+// Optional Builder diagnostics also run in the plain Store fixture. Keep their
+// unavailable-schema response inside this disposable service, not app bootstrap.
+if(in_array($path,['/api/hardware-owned-devices-v1.php','/api/device-link-v1.php'],true)){
     require_once $root.'/includes/hardware-device-http-v1.php';header('Content-Type: application/json');header('Cache-Control: private, no-store');
     try{
         $owner=(int)($_COOKIE['hardware_store_owner']??2);$actor=fixture_store_user($owner);

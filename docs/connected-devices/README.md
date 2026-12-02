@@ -11,6 +11,10 @@ HomeServer USB gateway for both bench protocols and exact-installation overlays
 on the existing Builder diagram. Driver reports and physical acceptance remain
 separate; see its current qualification and release gates.
 
+[Guided Connect & Check Kit](KIT-GUIDED-CONNECT-CHECK-V1.md) brings purchased-unit
+pairing, independent connection/component checks, private Chat round trips and
+credential-free support downloads into the existing My hardware installation UI.
+
 [Hardware Builds HB1](HARDWARE-BUILDS-V1.md) adds the owner 3D kit/build canvas, private storage, SDK service requirements and manual install/update history. It preserves Agent Chat and does not implement CD1 device pairing or firmware execution.
 
 [VP3 Store v1](HARDWARE-STORE-V1.md) is the main VP3 product catalog, cart,
