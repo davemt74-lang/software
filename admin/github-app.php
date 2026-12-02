@@ -8,6 +8,9 @@ header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
 $pdo=db();$actor=current_user();
 try{$actor=vp3_dev_pr_authorize_v1($pdo,$actor);}catch(Throwable){http_response_code(403);exit('Platform administrator access required.');}
+require_once dirname(__DIR__).'/includes/github-cron-setup-v1.php';
+$cronSetup=null;
+try{$cronSetup=vp3_github_cron_setup_v1(dirname(__DIR__));}catch(Throwable){}
 $githubError='';$githubNotice='';$registration=null;$manifest=[];$callback='';$publicOrigin='';
 try{
     if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
@@ -90,8 +93,14 @@ $adminTitle='GitHub';$adminActive='connections';require __DIR__.'/_header.php';
       <section class="panel github-admin-card" aria-labelledby="github-access-title"><h3 id="github-access-title">What this connection enables</h3><ul class="github-feature-list"><li><strong>Pull-request tracking</strong><span>Current checks, reviews and merge status.</span></li><li><strong>Canvas repository links</strong><span>Attach a branch and pinned commit to an app.</span></li><li><strong>Optional Agent access</strong><span>Separate controls for findings and source previews.</span></li></ul><p class="github-help">New App permissions are read-only: Metadata, Pull requests, Checks, Actions, Commit statuses and Contents. Reviewed workflow retries additionally require changing Actions to read and write in the GitHub App permissions, accepting that update for the installation, and separately enabling reviewed retries in each member’s GitHub connection. Saved watches continue with the browser closed when the background worker is running.</p><a href="<?= e(url('/github-workspace.php')) ?>">Open GitHub watches →</a></section>
       <section class="panel github-admin-card" aria-labelledby="github-background-title"><h3 id="github-background-title">Background monitoring</h3>
         <p>Run the GitHub worker every minute using your hosting account's cron settings. Saved watches show the last successful check and warn when the worker has stopped.</p>
-        <div class="github-callback"><span>Cron command</span><code>php /absolute/path/to/vp3/github-watch-worker.php --once</code></div>
-        <p class="github-help">Replace the path and PHP command with your hosting account's actual values. Use the same PHP version and configuration as VP3. Database Upgrade installs watch storage.</p>
+        <?php if($cronSetup): ?>
+        <ol class="github-connect-steps github-cron-steps"><li>Open cPanel → Cron Jobs.</li><li>Select <strong>Once Per Minute</strong> (<code>* * * * *</code>).</li><li>Paste the command below into <strong>Command</strong>, then choose <strong>Add New Cron Job</strong>.</li></ol>
+        <div class="github-callback github-cron"><span id="github-cron-label">Cron command for this installation</span><code id="github-cron-command" data-github-cron-command aria-labelledby="github-cron-label" tabindex="0"><?= e($cronSetup['command']) ?></code><button class="button" type="button" data-github-copy-cron aria-describedby="github-cron-copy-status">Copy command</button><p id="github-cron-copy-status" data-github-cron-copy-status role="status" aria-live="polite"></p></div>
+        <p class="github-help">PHP <?= e($cronSetup['php_version']) ?> · Installation: <code><?= e($cronSetup['app_root']) ?></code>. This command updates automatically when the installation path or PHP version changes.</p>
+        <?php if(!$cronSetup['binary_detected']): ?><p class="github-help">The PHP CLI location uses cPanel's standard path for this PHP version. This host does not expose that executable to web PHP; confirm the worker appears after saving the cron job.</p><?php endif; ?>
+        <?php if(!$cronSetup['worker_present']): ?><p class="github-alert" role="alert">The GitHub worker file is missing. Upload the complete VP3 package before adding this cron job.</p><?php endif; ?>
+        <?php else: ?><p class="github-alert" role="alert">The cron command could not be generated from this server's installation path. Check Runtime Status or ask your host for the PHP CLI command.</p><?php endif; ?>
+        <p class="github-help">Run <a href="<?= e(url('/upgrade.php')) ?>">Database Upgrade</a> first. After saving the cron job, wait 1–2 minutes and <a href="<?= e(url('/github-workspace.php')) ?>">open saved watches</a> to confirm the server worker was observed. Connect your GitHub account and choose Watch PR to start monitoring. Creating the cron job does not create watches. Keep one GitHub worker cron entry for this installation.</p>
         <h4>Webhook updates</h4><p><?= $webhook['ready']?'Webhook secret configured.':'Configure a webhook secret to receive prompt GitHub updates.' ?> Scheduled checks also recover changes when a webhook is missed.</p>
         <?php if($callback!==''): ?><div class="github-callback"><span>Webhook address</span><code><?= e(vp3_github_callback_v1('/api/github-webhook-v1.php')) ?></code></div><?php endif; ?>
         <p class="github-help">New App registrations configure the webhook automatically. For an existing App, enable webhooks, use this address, and subscribe to Pull request, Pull request review, Check run, Check suite, Workflow run and Status. Keep read permissions unless enabling separately reviewed workflow retries, which additionally require Actions write.</p>

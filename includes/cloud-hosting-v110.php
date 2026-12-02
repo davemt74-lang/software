@@ -159,15 +159,24 @@ function vp3_cloud_hosting_v110_cpanel_call(
     ],15,$transport);
     $status=(int)($response['status']??0);
     $decoded=json_decode((string)($response['body']??''),true);
-    if($status<200||$status>=300||!is_array($decoded)){
+    if($status===401)throw new RuntimeException('cPanel rejected authentication (HTTP 401). Check the saved username and API token.');
+    if($status===403)throw new RuntimeException('cPanel denied access (HTTP 403). Check token access and hosting account restrictions.');
+    if($status<200||$status>=300)throw new RuntimeException('cPanel API request failed (HTTP '.$status.').');
+    if(!is_array($decoded)){
         throw new RuntimeException('cPanel API returned an invalid response.');
     }
 
     if($mode==='uapi'){
-        $result=(array)($decoded['result']??[]);
-        if((int)($result['status']??0)!==1){
+        // /execute returns status/data directly; CLI and legacy envelopes wrap them.
+        // A present envelope is authoritative, including a malformed/failed one.
+        $result=array_key_exists('result',$decoded)?$decoded['result']:$decoded;
+        if(!is_array($result)||!array_key_exists('status',$result)||!in_array($result['status'],[0,1,'0','1'],true)){
+            throw new RuntimeException('cPanel UAPI response did not include an explicit result status.');
+        }
+        if(!in_array($result['status'],[1,'1'],true)){
             $errors=$result['errors']??null;
-            $message=is_array($errors)?implode('; ',array_map('strval',$errors)):trim((string)$errors);
+            $message=is_array($errors)?implode('; ',array_filter($errors,'is_scalar')):(is_scalar($errors)?trim((string)$errors):'');
+            $message=str_replace($token,'[redacted]',$message);
             throw new RuntimeException($message!==''?'cPanel UAPI: '.$message:'cPanel UAPI request failed.');
         }
     }else{
