@@ -202,8 +202,9 @@ function vp3_github_retry_observe_v1(PDO $pdo,int $owner,string $watchId,array $
         $proof=json_decode(ai_decrypt_secret($row['proof_enc']),true,16,JSON_THROW_ON_ERROR);
         if(!hash_equals($row['watch_revision'],$a['watch']['revision'])||($record['head']??'')!==$proof['head_sha']||($record['base_sha']??'')!==$proof['base_sha']||!empty($record['merged'])||!empty($record['closed'])){vp3_github_retry_update_v1($pdo,$row,'superseded','source_changed');continue;}
         foreach($record['workflows']??[] as $run){
-            if(($run['url']??'')!=='https://github.com/'.$proof['repository'].'/actions/runs/'.$proof['run_id']||(int)($run['attempt']??0)<=$proof['source_attempt'])continue;
-            $state=match($run['state']??''){'success'=>'passed','failure'=>'failed','cancelled','skipped','neutral'=>'cancelled','running'=>'running',default=>'queued'};
+            if(($run['url']??'')!=='https://github.com/'.$proof['repository'].'/actions/runs/'.$proof['run_id']||(int)($run['attempt']??0)<=$proof['source_attempt']
+                ||($run['workflow_id']??0)!==$proof['workflow_id']||($run['event']??'')!=='pull_request')continue;
+            $state=in_array($run['conclusion']??'', ['cancelled','skipped','neutral'],true)?'cancelled':match($run['state']??''){'success'=>'passed','failure'=>'failed','running'=>'running',default=>'queued'};
             if($state!==$row['state']||(int)$run['attempt']!==(int)$row['observed_attempt'])vp3_github_retry_update_v1($pdo,$row,$state,$row['accepted_epoch']>0?'':'initiator_unverified',(int)$run['attempt']);
         }
     }

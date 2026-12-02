@@ -177,6 +177,7 @@ function vp3_dev_pr_rows_v1(array $pr,array $checks,array $runs,array $reviews,a
         $state=$status==='completed'?(in_array($conclusion,['success','skipped','neutral'],true)?$conclusion:'failure'):(in_array($status,['in_progress'],true)?'running':'queued');
         $workflowPending=$workflowPending||in_array($state,['running','queued'],true);$workflowFailed=$workflowFailed||$state==='failure';
         $workflows[]=['name'=>vp3_dev_pr_text_v1($run['name']??''),'state'=>$state,'attempt'=>max(1,(int)($run['run_attempt']??1)),
+            'workflow_id'=>(int)($run['workflow_id']??0),'event'=>(string)($run['event']??''),'conclusion'=>is_string($conclusion)?$conclusion:null,
             'url'=>'https://github.com/'.$pr['repository'].'/actions/runs/'.(int)($run['id']??0)];
     }
     usort($reviews,static fn($a,$b)=>[($a['submitted_at']??''),(int)($a['id']??0)]<=>[($b['submitted_at']??''),(int)($b['id']??0)]);

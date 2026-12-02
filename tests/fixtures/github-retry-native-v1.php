@@ -44,6 +44,7 @@ function rr_observe(array $f,int $attempt,string $state='running'):void
 {
     $GLOBALS['rrAttempt']=$attempt;$pdo=$f['pdo'];$watch=vp3_github_watch_row_v1($pdo,1,$f['watch']['id']);$grant=vp3_github_grant_v1($pdo,$f['owner']);
     $record=vp3_github_watch_public_v1($pdo,$watch,$grant,time())['record'];$record['workflows'][0]['attempt']=$attempt;$record['workflows'][0]['state']=$state;
+    $record['workflows'][0]['conclusion']=in_array($state,['running','queued'],true)?null:$state;
     section12_owner_transaction($pdo,1,static function()use($pdo,$f,$record):void{
         $pdo->prepare('UPDATE agent_github_watches_v1 SET record_enc=?,last_success_epoch=? WHERE id=?')->execute([ai_encrypt_secret(json_encode($record,JSON_THROW_ON_ERROR)),time(),$f['watch']['id']]);
         vp3_github_retry_observe_v1($pdo,1,$f['watch']['id'],$record);

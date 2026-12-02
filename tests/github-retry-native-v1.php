@@ -16,6 +16,8 @@ rr_observe($f,2,'success');
 csg_check(vp3_github_retry_public_v1($pdo,$f['scope'],$id)['state']==='passed'&&$GLOBALS['rrWrites']===1,'a passing later run resolves the retry without further writes');
 csg_check($frozen===$pdo->query('SELECT context_json FROM chat_messages')->fetchColumn()&&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===1&&$GLOBALS['csgDispatches']===0,'retry controls preserve one original Chat message, frozen model context and zero inference');
 csg_reject(fn()=>vp3_github_retry_public_v1($pdo,csg_scope(7,12),$id),'retry details cannot be read from another Chat');
+$f=rr_fixture();$retry=rr_approve($f,rr_review($f));rr_observe($f,2,'cancelled');
+csg_check(vp3_github_retry_public_v1($pdo,$f['scope'],$retry['id'])['state']==='cancelled','a canceled later attempt is reported distinctly from a failed or passing retry');
 
 $f=rr_fixture();$review=rr_review($f);$GLOBALS['rrLost']=true;$retry=rr_approve($f,$review);$id=$retry['id'];
 csg_check($retry['state']==='uncertain'&&!$retry['accepted']&&$GLOBALS['rrWrites']===1,'a lost response is durably uncertain rather than pretending the retry failed');
