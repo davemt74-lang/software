@@ -75,6 +75,8 @@ function agent_connections_install_v1(PDO $pdo): void
     vp3_github_watches_install_v1($pdo);
     vp3_github_webhooks_install_v1($pdo);
     vp3_github_escalations_install_v1($pdo);
+    require_once __DIR__.'/chat-github-watches-schema-v1.php';
+    vp3_chat_github_watches_install_v1($pdo);
     require_once __DIR__.'/browser-page-capture-v1.php';
     browser_page_capture_install_v1($pdo);
     agent_connection_gmail_inbox_install_v1($pdo);

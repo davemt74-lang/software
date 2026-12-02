@@ -9,7 +9,7 @@ async function check(label,run) { await run();checks++;console.log('PASS ' + lab
 try {
   const f = await sourceFixture(browser), p = f.page;
   await check('slash discovery supports keyboard completion and preserves unrelated drafts',async () => {
-    await p.getByLabel('Chat draft').fill('/');await p.locator('.vp3-command-menu:not([hidden])').waitFor();assert.equal(await p.locator('.vp3-command-option').count(),5);
+    await p.getByLabel('Chat draft').fill('/');await p.locator('.vp3-command-menu:not([hidden])').waitFor();assert.equal(await p.locator('.vp3-command-option').count(),6);
     await p.getByLabel('Chat draft').fill('/em');await p.getByLabel('Chat draft').press('Tab');assert.equal(await p.getByLabel('Chat draft').inputValue(),'/emails ');
     assert.equal((await p.evaluate(() => fixture.commands)).length,0);
     await p.getByLabel('Chat draft').fill('Keep my unfinished instruction');await p.getByLabel('Choose a Chat command').click();await p.getByRole('option',{name:'/images Choose photos as image references'}).click();
@@ -103,6 +103,40 @@ try {
     assert.deepEqual(a,b);const c = await p.evaluate(() => VP3ChatSources.requestContext(42,'Summarize these quotes.'));assert.notEqual(a.request_id,c.request_id);
   });
   assert.deepEqual(f.errors,[]);await p.close();
+  await check('GitHub selection requires a repository, includes merged and closed PRs, and keeps exact ordered sources',async () => {
+    const github = await sourceFixture(browser),page = github.page;
+    await page.getByLabel('Chat draft').fill('Compare these reviewed PRs.');await github.open('github');
+    await page.getByLabel('GitHub repository').waitFor();await page.getByLabel('GitHub repository').locator('option[value="301"]').waitFor({state:'attached'});
+    assert.equal(await page.getByLabel('GitHub repository').inputValue(),'');assert.equal(github.requests.filter(row => row.action === 'list').length,0);
+    await page.getByLabel('GitHub repository').selectOption('301');await github.select('github:17');await github.select('github:18');
+    assert.match(await page.locator('.vp3-source-list').innerText(),/merged/);await page.getByRole('button',{name:'Load more',exact:true}).click();await github.select('github:19');
+    assert.match(await page.locator('.vp3-source-list').innerText(),/closed/);
+    await page.getByLabel('Search GitHub PRs').fill('#18');await page.getByRole('button',{name:'Search',exact:true}).click();await page.locator('[data-source-key="github:17"]').waitFor({state:'detached'});
+    assert.match(await page.locator('.vp3-source-footer').innerText(),/3 selected/);await page.getByRole('button',{name:'Add selected',exact:true}).click();
+    await page.getByText('Sources: 3 GitHub PRs',{exact:true}).waitFor();assert.equal(await page.getByLabel('Chat draft').inputValue(),'Compare these reviewed PRs.');
+    const group = [...github.groups.values()].at(-1);assert.deepEqual(group.sources.map(source => source.github.number),[17,18,19]);
+    await page.getByRole('button',{name:'Review / remove',exact:true}).click();await page.locator('.vp3-source-detail').first().waitFor();
+    assert.match(await page.locator('.vp3-source-content').innerText(),/PR metadata, checks, workflows and review status/);
+    assert.equal(github.requests.filter(row => row.action === 'send').length,0);assert.deepEqual(github.errors,[]);await page.close();
+  });
+  await check('GitHub repository reads cannot replace a newer source tab and mixed analysis remains explicit',async () => {
+    const github = await sourceFixture(browser),page = github.page,gate = github.defer('github_repositories');
+    await github.open('github');await gate.began;await page.getByRole('button',{name:'Emails',exact:true}).click();await page.locator('[data-source-key="email:one"]').waitFor();gate.release();
+    assert.equal(await page.getByLabel('GitHub repository').count(),0);await github.select('email:one');await page.getByRole('button',{name:'GitHub',exact:true}).click();
+    await page.getByLabel('GitHub repository').selectOption('301');await github.select('github:17');await page.getByRole('button',{name:'Add selected',exact:true}).click();
+    await page.getByText('Sources: 1 email · 1 GitHub PR',{exact:true}).waitFor();assert.deepEqual([...github.groups.values()].at(-1).sources.map(source => source.kind),['email','github_pr']);
+    assert.deepEqual(github.errors,[]);await page.close();
+  });
+  await check('small GitHub picker keeps one content scroller and reachable controls',async () => {
+    const github = await sourceFixture(browser,{viewport:{width:320,height:640}}),page = github.page;await github.open('github');
+    await page.getByLabel('GitHub repository').selectOption('301');await page.locator('[data-source-key="github:17"]').waitFor();
+    const metrics = await page.evaluate(() => { const dialog = document.querySelector('[data-source-dialog]'),footer = dialog.querySelector('footer');
+      return {width:innerWidth,height:innerHeight,body:document.documentElement.scrollWidth,footer:footer.getBoundingClientRect().bottom,
+        scrollers:[...dialog.querySelectorAll('*')].filter(element => element.scrollHeight > element.clientHeight + 2 && ['auto','scroll'].includes(getComputedStyle(element).overflowY)).length}; });
+    assert.ok(metrics.body <= metrics.width + 1);assert.ok(metrics.footer <= metrics.height);assert.ok(metrics.scrollers <= 1);
+    await fs.mkdir(new URL('../artifacts/chat-source-commands/',import.meta.url),{recursive:true});await page.screenshot({path:new URL('../artifacts/chat-source-commands/mobile-github-picker.png',import.meta.url).pathname});
+    assert.deepEqual(github.errors,[]);await page.close();
+  });
   await check('later searches fence late preview, thread, and review responses',async () => {
     const race = await sourceFixture(browser),page = race.page;
     for (const action of ['preview','thread','review']) {

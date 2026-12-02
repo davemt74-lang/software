@@ -245,7 +245,7 @@ form.addEventListener('submit',event=>{
  const chat=window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
  // Reviewed private attachments and local pickers belong to the ordinary Chat
  // sender. A mission route receives only its objective, never these sources.
- if(/^\s*\/(?:capture|emails|images|marketing|product)(?:\s|$)/i.test(chatInput?.value||'')
+ if(/^\s*\/(?:capture|emails|github|images|marketing|product)(?:\s|$)/i.test(chatInput?.value||'')
     ||window.VP3ChatSources?.hasSelection?.()||window.VP3ImageComposer?.hasSelection?.()||chat?.hasGmailCaptureDraft?.())return;
  if(directChatBypass||chat?.hasInitiativeReply?.()||window.VP3ConversationControls?.isSubmittingProactiveReply?.()
     ||taskMode.value==='chat'||taskMode.value==='chrome'||(taskMode.value==='automatic'&&chatInput.value.trim().length>4000))return;

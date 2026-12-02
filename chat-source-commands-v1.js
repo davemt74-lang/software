@@ -13,7 +13,7 @@
   const runtime = () => window.STONEFELLOW_CHAT_CONTINUITY_V87 || window.STONEFELLOW_CHAT_CONTINUITY;
   const conversation = () => Number(runtime()?.conversationId?.() || 0);
   const maxSources = 10;
-  let active = null, selected = null, restoring = null, generation = 0, reserveFrame = 0;
+  let active = null, selected = null, restoring = null, generation = 0, reserveFrame = 0, githubAuthority = 0;
   const destination = (() => { const params = new URLSearchParams(location.search), id = params.get('source_group'), label = params.get('source');
     return params.getAll('source_group').length === 1 && groupId(id) && (!label || params.getAll('source').length === 1 && /^S[1-9]\d?$/.test(label))
       ? {id,label:label || '',opened:false,pending:false} : null; })();
@@ -65,7 +65,7 @@
   }
   function safeRef(ref) { return typeof ref === 'string' && ref.length >= 16 && ref.length <= 12000 && !/[\s\u0000-\u001f]/.test(ref); }
   function sourceValue(value, index) {
-    if (!value || !['email','emails','capture','gmail_capture','browser_capture','note'].includes(value.kind)
+    if (!value || !['email','emails','capture','gmail_capture','browser_capture','note','github_pr'].includes(value.kind)
       || !safeRef(value.ref) || typeof value.key !== 'string' || value.key.length > 300) return null;
     const source = {...value, label:typeof value.label === 'string' && /^S[1-9]\d?$/.test(value.label) ? value.label : 'S' + (index + 1),
       title:String(value.title || 'Untitled source').slice(0,400), from:String(value.from || '').slice(0,400),
@@ -97,7 +97,7 @@
   function notice(message) { runtime()?.showTurnNotice?.(message); }
   function errorText(error) { return typeof error?.message === 'string' ? error.message.slice(0,500) : 'The selected sources could not be read. Try again.'; }
   async function api(action, fields, current, signal) {
-    const cid = conversation(), controller = new AbortController(); requests.add(controller);
+    const cid = conversation(), githubAtRequest = githubAuthority, controller = new AbortController(); requests.add(controller);
     const abort = () => controller.abort(); signal?.addEventListener('abort', abort, {once:true});
     const timer = setTimeout(abort,45000);
     try {
@@ -107,6 +107,9 @@
         body:JSON.stringify({action,owner_key:account.owner,agent_id:account.agent,conversation_id:cid,csrf_token:account.csrf,...fields}),signal:controller.signal});
       const data = await response.json().catch(() => null);
       if (!current() || cid !== conversation()) throw new DOMException('Chat changed.','AbortError');
+      if (githubAtRequest !== githubAuthority && (action === 'github_repositories' || fields.kind === 'github'
+        || data?.source?.kind === 'github_pr' || data?.group?.sources?.some(source => source.kind === 'github_pr')
+        || data?.items?.some(source => source.kind === 'github_pr'))) throw new DOMException('GitHub access changed.','AbortError');
       if (!response.ok || data?.ok !== true) { const error = new Error(data?.error || 'Sources are temporarily unavailable. Try again.'); error.status = response.status; throw error; }
       if (data.owner_key !== account.owner || data.agent_id !== account.agent || data.conversation_id !== cid)
         throw new Error('The source response could not be matched to this Chat.');
@@ -127,10 +130,15 @@
   if (typeof MutationObserver === 'function') new MutationObserver(() => renderStrip()).observe(input,{attributes:true,attributeFilter:['disabled']});
   window.addEventListener('resize',reserveSpace,{passive:true});
   function summary(sources) {
-    const emails = sources.filter(source => ['email','emails'].includes(source.kind)).length, captures = sources.length - emails;
-    return [emails ? emails + (emails === 1 ? ' email' : ' emails') : '',captures ? captures + (captures === 1 ? ' capture' : ' captures') : ''].filter(Boolean).join(' · ');
+    const emails = sources.filter(source => ['email','emails'].includes(source.kind)).length,
+      github = sources.filter(source => source.kind === 'github_pr').length, captures = sources.length - emails - github;
+    return [emails ? emails + (emails === 1 ? ' email' : ' emails') : '',captures ? captures + (captures === 1 ? ' capture' : ' captures') : '',
+      github ? github + (github === 1 ? ' GitHub PR' : ' GitHub PRs') : ''].filter(Boolean).join(' · ');
   }
   function coverage(source) {
+    if (source.kind === 'github_pr') return 'PR metadata, checks, workflows and review status'
+      + (source.coverage === 'partial' ? ' · Partial coverage' : '')
+      + (source.coverage_detail ? ' · ' + source.coverage_detail : ' · Code, diffs, comments and logs are not included.');
     const label = source.coverage === 'full' || source.coverage === 'readable' ? 'Full text' : source.coverage === 'unavailable' ? 'Unavailable'
       : source.coverage === 'not_read' ? 'Text checked when selected' : 'Partial text';
     const included = source.attachments.filter(attachment => attachment.included === true).length;
@@ -179,7 +187,12 @@
       attachmentCount ? included + ' of ' + attachmentCount + ' attachments included' : ''].filter(Boolean).join(' · '),'vp3-source-coverage'));
     const review = button('Review / remove','review'); review.addEventListener('click',() => openReview(group));
     const add = button('Add sources','add'); add.addEventListener('click',() => { const bound = runtime()?.mediaCommandContext?.(); if (bound) open('emails',bound); });
-    actions.append(review,add);strip.append(actions);
+    actions.append(review,add);
+    if (group.sources.some(source => source.kind === 'github_pr')) {
+      const watch = button('Watch selected PRs','watch');watch.disabled = !ready();
+      watch.addEventListener('click',() => openWatchReview(group));actions.append(watch);
+    }
+    strip.append(actions);
     if (selected.unconfirmed) {
       const recovery = node('div',undefined,'vp3-source-recovery');
       recovery.append(node('p','The previous request has no confirmed response here. Sending it again checks that same request.'));
@@ -228,7 +241,8 @@
     const content = node('div',undefined,'vp3-source-content');content.dataset.sourceContent = '';
     const footer = node('footer',undefined,'vp3-source-footer'); dialog.append(header,controls,status,content,footer);
     const session = {bound,dialog,heading,controls,status,content,footer,returnFocus:document.activeElement,closed:false,controller:new AbortController(),serial:0,
-      operation:null,timer:0,selected:new Map(),rows:[],kind:'emails',scope:'chat',queries:{emails:'',capture:''},next:null,loading:false};
+      operation:null,timer:0,selected:new Map(),rows:[],kind:'emails',scope:'chat',queries:{emails:'',capture:'',github:''},next:null,loading:false,
+      repositories:null,repositoryId:0,repositoryQuery:'',repositoryAvailable:true,repositoryTruncated:false};
     dismiss.addEventListener('click',() => close(session));dialog.addEventListener('cancel',event => { event.preventDefault();close(session); });
     dialog.addEventListener('close',() => close(session));document.body.append(dialog);
     if (typeof dialog.showModal !== 'function') { dialog.remove();return null; }
@@ -255,18 +269,19 @@
   }
   function renderRows(session) {
     session.content.replaceChildren();
-    const list = node('ul',undefined,'vp3-source-list');list.setAttribute('aria-label',session.kind === 'emails' ? 'Email search results' : 'Annotated captures');
+    const list = node('ul',undefined,'vp3-source-list');list.setAttribute('aria-label',session.kind === 'emails' ? 'Email search results' : session.kind === 'github' ? 'GitHub PR search results' : 'Annotated captures');
     for (const item of session.rows) {
       const row = node('li',undefined,'vp3-source-row'), label = node('label',undefined,'vp3-source-select');
       const check = node('input');check.type = 'checkbox';check.checked = session.selected.has(item.key);check.disabled = session.loading || item.available === false;
       check.dataset.sourceKey = item.key;const title = node('strong',item.title);label.append(check,title);
       check.addEventListener('change',() => { if (!choose(session,item,check.checked)) check.checked = session.selected.has(item.key); });
-      const meta = [item.from,item.received_at || item.date].filter(Boolean).join(' · ');
+      const meta = [item.kind === 'github_pr' ? [item.github?.repository,item.github?.number ? '#' + item.github.number : '',item.github?.state].filter(Boolean).join(' · ') : '',item.from,item.received_at || item.date].filter(Boolean).join(' · ');
       const description = node('div',undefined,'vp3-source-row-body');description.append(label);
       if (meta) description.append(node('p',meta,'vp3-source-meta'));
       if (item.source_chat_id && item.source_chat_id !== conversation()) description.append(node('p','From: ' + (item.source_chat_title || 'Chat ' + item.source_chat_id),'vp3-source-origin'));
       if (item.snippet) description.append(node('p',item.snippet,'vp3-source-snippet'));
-      const detail = [item.coverage === 'not_read' ? 'Message text checked when added' : item.coverage && !['full','readable'].includes(item.coverage) ? 'Partial text' : '',item.attachment_count ? item.attachment_count + ' attachments available' : ''].filter(Boolean).join(' · ');
+      const detail = item.kind === 'github_pr' ? 'PR status evidence is checked when added. No code or diffs.'
+        : [item.coverage === 'not_read' ? 'Message text checked when added' : item.coverage && !['full','readable'].includes(item.coverage) ? 'Partial text' : '',item.attachment_count ? item.attachment_count + ' attachments available' : ''].filter(Boolean).join(' · ');
       if (detail) description.append(node('p',detail,'vp3-source-coverage'));
       row.append(description);const actions = node('div',undefined,'vp3-source-row-actions');
       const preview = button('Preview','preview');preview.disabled = session.loading;preview.addEventListener('click',() => { void previewSource(session,item); });actions.append(preview);
@@ -275,42 +290,103 @@
       row.append(actions);list.append(row);
     }
     session.content.append(list);
-    if (!session.rows.length && !session.loading) session.content.append(node('p','No matching ' + (session.kind === 'emails' ? 'emails' : 'captures') + '. Try another search.','vp3-source-empty'));
+    if (!session.rows.length && !session.loading) session.content.append(node('p',session.kind === 'github' && !positive(session.repositoryId)
+      ? session.repositoryAvailable ? 'Choose a repository to browse its PRs.' : 'GitHub PR sources are unavailable with the current connection and permissions.'
+      : 'No matching ' + (session.kind === 'emails' ? 'emails' : session.kind === 'github' ? 'PRs' : 'captures') + '. Try another search.','vp3-source-empty'));
     if (session.next) { const more = button('Load more','more');more.disabled = session.loading;more.addEventListener('click',() => { void load(session,true); });session.content.append(more); }
     syncFooter(session);
   }
   async function load(session,more = false) {
     if (!sessionCurrent(session)) return;
+    if (session.kind === 'github') {
+      if (!Array.isArray(session.repositories)) return loadRepositories(session);
+      if (!positive(session.repositoryId)) { session.rows = [];session.next = null;renderRows(session);return; }
+    }
     session.operation?.abort();const controller = new AbortController();session.operation = controller;
-    const serial = ++session.serial;session.loading = true;setStatus(session,session.kind === 'emails' ? 'Loading emails…' : 'Loading captures…');renderRows(session);
+    const serial = ++session.serial;session.loading = true;setStatus(session,session.kind === 'emails' ? 'Loading emails…' : session.kind === 'github' ? 'Loading GitHub PRs…' : 'Loading captures…');renderRows(session);
     try {
-      const data = await api('list',{kind:session.kind,query:session.queries[session.kind],scope:session.scope,cursor:more ? session.next : null},
+      const data = await api('list',{kind:session.kind,query:session.queries[session.kind],cursor:more ? session.next : null,
+        ...(session.kind === 'github' ? {repository_id:session.repositoryId} : {scope:session.scope})},
         () => sessionCurrent(session) && session.serial === serial,controller.signal);
       if (!Array.isArray(data.items) || data.items.length > 50) throw new Error('The source list could not be read.');
       const rows = data.items.map(sourceValue);if (rows.some(item => !item)) throw new Error('The source list contained an invalid item.');
       session.rows = [...new Map([...(more ? session.rows : []),...rows].map(item => [item.key,item])).values()];
       session.next = typeof data.next_cursor === 'string' && data.next_cursor.length <= 12000 ? data.next_cursor : null;
       setStatus(session,session.rows.length + ' results' + (session.selected.size ? ' · ' + session.selected.size + ' selected' : '')
-        + (['limited','partial'].includes(data.coverage) ? ' · Some unavailable sources are omitted.' : ''));
+        + (['limited','partial'].includes(data.coverage) || data.truncated === true
+          ? session.kind === 'github' ? ' · Results are limited. Narrow your search for a specific PR.' : ' · Some unavailable sources are omitted.' : ''));
     } catch (error) { if (sessionCurrent(session) && serial === session.serial && error.name !== 'AbortError') {
+      if (session.kind === 'github' && [401,403,404,409,419].includes(Number(error.status))) {
+        session.rows = [];session.next = null;
+        if ([401,403,419].includes(Number(error.status))) withdrawGitHubSources(session);
+      }
       setStatus(session,errorText(error),true);const retry = button('Try again','retry');retry.addEventListener('click',() => { void load(session,more); });session.status.append(' ',retry);
     }} finally { if (sessionCurrent(session) && serial === session.serial) { session.loading = false;session.operation = null;renderRows(session); } }
   }
   function pickerControls(session) {
+    session.previewKind = null;session.reviewGroup = null;
     session.controls.replaceChildren();
     const tabs = node('div',undefined,'vp3-source-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','Source type');
-    for (const [kind,label] of [['emails','Emails'],['capture','Captures']]) { const tab = button(label,kind);tab.setAttribute('aria-pressed',String(kind === session.kind));
+    for (const [kind,label] of [['emails','Emails'],['capture','Captures'],['github','GitHub']]) { const tab = button(label,kind);tab.setAttribute('aria-pressed',String(kind === session.kind));
       tab.addEventListener('click',() => { if (session.kind === kind) return;session.kind = kind;session.rows = [];session.next = null;pickerControls(session);void load(session); });tabs.append(tab); }
     const searchForm = node('form',undefined,'vp3-source-search');searchForm.setAttribute('role','search');
-    const query = node('input');query.type = 'search';query.maxLength = 500;query.value = session.queries[session.kind];query.placeholder = session.kind === 'emails' ? 'Search sender, subject, or email text' : 'Search passages, notes, or subjects';query.setAttribute('aria-label','Search ' + (session.kind === 'emails' ? 'emails' : 'captures'));
+    const query = node('input');query.type = 'search';query.maxLength = 500;query.value = session.queries[session.kind];query.placeholder = session.kind === 'emails' ? 'Search sender, subject, or email text' : session.kind === 'github' ? 'Search PR titles or enter #123' : 'Search passages, notes, or subjects';query.setAttribute('aria-label','Search ' + (session.kind === 'emails' ? 'emails' : session.kind === 'github' ? 'GitHub PRs' : 'captures'));
     const search = button('Search','search');search.type = 'submit';searchForm.append(query,search);
     searchForm.addEventListener('submit',event => { event.preventDefault();session.queries[session.kind] = query.value.trim();session.rows = [];session.next = null;void load(session); });
-    session.controls.append(tabs,searchForm);
+    session.controls.append(tabs);
+    if (session.kind === 'github') {
+      const repositoryForm = node('form',undefined,'vp3-source-search');repositoryForm.setAttribute('role','search');
+      const repositoryQuery = node('input');repositoryQuery.type = 'search';repositoryQuery.maxLength = 200;
+      repositoryQuery.placeholder = 'Find a connected repository';repositoryQuery.value = session.repositoryQuery;repositoryQuery.setAttribute('aria-label','Search GitHub repositories');
+      const find = button('Find repositories','repositories');find.type = 'submit';repositoryForm.append(repositoryQuery,find);
+      repositoryForm.addEventListener('submit',event => { event.preventDefault();session.repositoryQuery = repositoryQuery.value.trim();void loadRepositories(session); });
+      const label = node('label','Repository ','vp3-source-scope'), select = node('select');select.setAttribute('aria-label','GitHub repository');
+      const placeholder = node('option','Choose a repository');placeholder.value = '';select.append(placeholder);
+      for (const repository of session.repositories || []) { const option = node('option',repository.full_name);option.value = String(repository.id);select.append(option); }
+      select.value = String(session.repositoryId || '');select.disabled = session.loading || !session.repositoryAvailable;
+      select.addEventListener('change',() => { session.repositoryId = Number(select.value);session.rows = [];session.next = null;void load(session); });label.append(select);
+      session.controls.append(repositoryForm,label,node('p','Recent PRs include open, closed and merged. Select the exact PRs to review their status evidence.','vp3-source-github-hint'));
+      if (session.repositoryTruncated) session.controls.append(node('p','Showing up to 20 matching repositories. Refine the repository search to find another.','vp3-source-coverage'));
+    }
+    session.controls.append(searchForm);
     if (session.kind === 'capture') {
       const label = node('label','Search in ','vp3-source-scope'), scope = node('select');scope.setAttribute('aria-label','Capture Chat scope');
       for (const [value,text] of [['chat','This Chat'],['agent','All my Chats with this Agent']]) { const option = node('option',text);option.value = value;scope.append(option); }
       scope.value = session.scope;scope.addEventListener('change',() => { session.scope = scope.value;session.rows = [];session.next = null;void load(session); });label.append(scope);session.controls.append(label);
     }
+  }
+  function withdrawGitHubSources(session,broadcast = true) {
+    for (const [key,item] of session?.selected || []) if (item.kind === 'github_pr') session.selected.delete(key);
+    const ids = new Set();
+    if (selected?.group.sources?.some(source => source.kind === 'github_pr')) ids.add(selected.group.id);
+    for (const element of thread.querySelectorAll('[data-chat-message-id]'))
+      if (element._vp3ChatSources?.sources?.some(source => source.kind === 'github_pr')) ids.add(element._vp3ChatSources.id);
+    for (const id of ids) withdrawGroup(id);
+    if (broadcast) { githubAuthority++;window.dispatchEvent(new CustomEvent('vp3:github-access-changed',{detail:{origin:'sources'}})); }
+  }
+  async function loadRepositories(session) {
+    if (!sessionCurrent(session) || session.kind !== 'github') return;
+    session.operation?.abort();const controller = new AbortController();session.operation = controller;const serial = ++session.serial;
+    const current = () => sessionCurrent(session) && session.kind === 'github' && session.serial === serial;
+    session.loading = true;session.rows = [];session.next = null;setStatus(session,'Checking GitHub repositories…');pickerControls(session);renderRows(session);
+    let browse = false;
+    try {
+      const data = await api('github_repositories',{query:session.repositoryQuery},current,controller.signal);
+      if (typeof data.available !== 'boolean' || !Array.isArray(data.repositories) || data.repositories.length > 20
+        || data.repositories.some(repository => !positive(repository.id) || typeof repository.full_name !== 'string' || repository.full_name.length > 300)
+        || new Set(data.repositories.map(repository => repository.id)).size !== data.repositories.length) throw new Error('The repository list could not be verified.');
+      session.repositories = data.repositories;session.repositoryAvailable = data.available;session.repositoryTruncated = data.truncated === true;
+      if (!data.available) { session.repositoryId = 0;withdrawGitHubSources(session); }
+      else if (!session.repositories.some(repository => repository.id === session.repositoryId))
+        session.repositoryId = positive(data.default_repository_id) && session.repositories.some(repository => repository.id === data.default_repository_id) ? data.default_repository_id : 0;
+      setStatus(session,!data.available ? 'Connect GitHub and allow Agent reading in Connections to select PRs.'
+        : !session.repositories.length ? 'No matching connected repositories. Try another repository search.'
+        : 'Choose a repository, then search or select recent PRs.');
+      browse = data.available && positive(session.repositoryId);
+    } catch (error) { if (current() && error.name !== 'AbortError') {
+      if ([401,403,419].includes(Number(error.status))) { session.repositories = [];session.repositoryId = 0;session.repositoryAvailable = false;withdrawGitHubSources(session); }
+      setStatus(session,errorText(error),true);const retry = button('Check repositories','retry');retry.addEventListener('click',() => { void loadRepositories(session); });session.status.append(' ',retry);
+    }} finally { if (current()) { session.loading = false;session.operation = null;pickerControls(session);renderRows(session);if (browse) void load(session); } }
   }
   async function expandThread(session,item) {
     if (!sessionCurrent(session) || session.loading) return;
@@ -369,6 +445,7 @@
     try {
       const data = await api('preview',{ref:item.ref},current,controller.signal);
       const source = sourceValue(data.source,0);if (!source) throw new Error('The source preview could not be read.');
+      session.previewKind = source.kind;
       session.loading = false;session.controls.replaceChildren();session.content.replaceChildren();
       const back = button('Back to results','back');back.addEventListener('click',() => { pickerControls(session);renderRows(session);setStatus(session,session.selected.size + ' selected'); });session.controls.append(back);
       const details = sourceDetails(source,{attachments:false}), selectedControl = node('label',undefined,'vp3-source-select');
@@ -415,7 +492,7 @@
     finally { if (current()) { session.loading = false;session.operation = null;renderRows(session); } }
   }
   function open(kind,bound,{query = ''} = {}) {
-    if (!['emails','capture'].includes(kind) || !boundCurrent(bound)) return false;
+    if (!['emails','capture','github'].includes(kind) || !boundCurrent(bound)) return false;
     if (restoring) { notice('Wait for your source selection to finish restoring.');return false; }
     if (window.VP3ImageComposer?.hasSelection?.() || runtime()?.hasGmailCaptureDraft?.()) {
       notice('Finish or remove the current image or capture attachment before selecting a source group.');return false;
@@ -462,6 +539,7 @@
   }
   function renderReview(session,value,label) {
     if (!sessionCurrent(session)) return;
+    session.reviewGroup = value;
     if (selected?.group.id === value.id && selected.group.revision === value.revision) { selected.group = value;renderStrip(); }
     setStatus(session,'Read the exact selected content and coverage before sending.');
     session.content.replaceChildren();session.controls.append(node('p',summary(value.sources) + ' · exact reviewed selection'));
@@ -478,7 +556,16 @@
       session.content.append(card);
     }
     const done = button('Done','done');done.addEventListener('click',() => close(session,'selected'));session.footer.append(done);
+    if (value.sources.some(source => source.kind === 'github_pr')) {
+      const watch = button('Watch selected PRs','watch');watch.addEventListener('click',() => { close(session,'replaced');openWatchReview(value); });session.footer.append(watch);
+    }
     if (label) session.content.querySelector('[data-source-label="' + label + '"]')?.scrollIntoView({block:'start'});
+  }
+  function openWatchReview(group) {
+    const bound = runtime()?.mediaCommandContext?.();
+    if (!bound || !boundCurrent(bound)) return false;
+    if (typeof window.VP3ChatGitHubWatches?.openReview !== 'function') { notice('GitHub watch controls are unavailable. Reload Chat and try again.');return false; }
+    return window.VP3ChatGitHubWatches.openReview(group,bound);
   }
   function withdrawGroup(id) {
     const unavailable = {id,available:false,owner_user_id:Number(account.owner),agent_id:account.agent,conversation_id:conversation(),sources:[],count:0};
@@ -579,6 +666,16 @@
     } catch (error) { if (privateScope(cid) && error.name !== 'AbortError') { destination.opened = true;notice(errorText(error)); } }
     finally { destination.pending = false; }
   }
+  async function openSavedGroup(id,revision) {
+    if (!ready() || !groupId(id) || !revisionId(revision)) return false;
+    const cid = conversation(),start = generation;
+    try {
+      const data = await api('get',{group_id:id},() => privateScope(cid) && generation === start);
+      const group = publicGroup(data.group,cid);
+      if (!group?.available || group.id !== id || group.revision !== revision) throw new Error('The reviewed source snapshot is unavailable with current access.');
+      return openReview(group);
+    } catch (error) { if (privateScope(cid) && error.name !== 'AbortError') notice(errorText(error));return false; }
+  }
   function bindMessage(element,value) {
     if (!element) return;
     element._vp3ChatSources = value || null;
@@ -628,18 +725,22 @@
     for (const host of thread.querySelectorAll('[data-chat-source-group]')) host.remove();
   }
   for (const event of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','vp3:participant-task-context','pagehide']) window.addEventListener(event,changed);
+  window.addEventListener('vp3:github-access-changed',event => { if (event.detail?.origin === 'sources') return;githubAuthority++;withdrawGitHubSources(active,false);
+    if (active && (active.kind === 'github' || active.previewKind === 'github_pr' || active.reviewGroup?.sources.some(source => source.kind === 'github_pr'))) close(active,'stale');
+    else if (active) syncFooter(active); });
   window.addEventListener('vp3:chat-context-ready',() => { void restore().then(openDestination); });
   window.addEventListener('vp3:chat-history-updated',() => { void restore(); });
   window.addEventListener('vp3:chat-sources-command',event => {
-    const {kind,query} = event.detail || {};if (!['capture','emails'].includes(kind)) return;
+    const {kind,query} = event.detail || {};if (!['capture','emails','github'].includes(kind)) return;
     const bound = runtime()?.mediaCommandContext?.();if (bound) open(kind,bound,{query});
   });
   window.VP3ChatSources = Object.freeze({version:1,open,requestContext,validateResponse,consume,failed,bindMessage,
-    hasSelection:() => Boolean(selected || restoring),clear:() => clear(),restore:() => restore(),openReview});
+    hasSelection:() => Boolean(selected || restoring),clear:() => clear(),restore:() => restore(),openReview,openSavedGroup});
 
   const commands = [
     {kind:'capture',title:'Annotated passages and saved captures'},
     {kind:'emails',title:'Search and select emails to analyze'},
+    {kind:'github',title:'Review PRs together or save background watches'},
     {kind:'images',title:'Choose photos as image references'},
     {kind:'marketing',title:'Open your marketing plans'},
     {kind:'product',title:'Prepare a new product draft'},

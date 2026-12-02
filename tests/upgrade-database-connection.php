@@ -4,6 +4,7 @@ declare(strict_types=1);
 // Execute the production upgrade page with isolated migration dependencies.
 // Real PDO/SQLite and the production TV schema exercise the connection and readiness path.
 $githubCallTables=['agent_github_escalation_policies_v1','agent_github_incidents_v1','phone_agent_github_call_requests_v1'];
+$githubChatTables=['chat_github_watch_requests_v1','chat_github_watch_groups_v1','chat_github_watch_members_v1','chat_github_watch_outbox_v1'];
 $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1','agent_motion_samples_v1','agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1','profile_chat_attachments_v1',
     'vp3_hardware_store_settings_v1','vp3_hardware_store_products_v1','vp3_hardware_store_carts_v1','vp3_hardware_store_orders_v1','vp3_hardware_store_events_v1','vp3_hardware_store_payments_v1','vp3_hardware_store_webhooks_v1',
     'vp3_hardware_owned_orders_v1','vp3_hardware_owned_units_v1','vp3_hardware_owned_events_v1',
@@ -21,7 +22,7 @@ $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_buil
     'agent_promotion_publications_v1','agent_promotion_clicks_v1','agent_promotion_orders_v1',
     'vp3_youtube_watch_v1','vp3_youtube_playhead_v1','vp3_youtube_saved_playlists_v1','vp3_youtube_playlist_plays_v1',
     'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1','vp3_coding_canvas_image_selections_v1','vp3_coding_canvas_image_selection_ops_v1','vp3_canvas_image_chat_v1','vp3_call_image_grants_v1','vp3_call_image_requests_v1','vp3_call_image_reviews_v1','vp3_call_image_review_actions_v1','vp3_call_image_followups_v1','vp3_call_visual_proposals_v1','vp3_call_app_requests_v1'];
-$newTables=array_merge($newTables,$githubCallTables);
+$newTables=array_merge($newTables,$githubCallTables,$githubChatTables);
 $partialSpeech=[
     'partial-hardware-store-details'=>['vp3_hardware_store_products_v1','details_json'],
     'partial-hardware-store-kit-items'=>['vp3_hardware_store_products_v1','kit_items_json'],
@@ -243,8 +244,9 @@ foreach(array_merge([['music-history-v1.php','vp3_music_history_columns_v1','vp3
 $fixture->exec('CREATE TABLE users(id INTEGER PRIMARY KEY,is_active INTEGER); CREATE TABLE chat_messages(id INTEGER PRIMARY KEY)');
 require_once dirname(__DIR__).'/includes/agent-operator-owner-phone-v1.php';
 require_once dirname(__DIR__).'/includes/agent-github-escalations-schema-v1.php';
+require_once dirname(__DIR__).'/includes/chat-github-watches-schema-v1.php';
 // The legacy connection DDL is MySQL-only. Keep that dependency isolated while
-// executing its actual, single GitHub escalation hook against this shared PDO.
+// executing its actual GitHub schema hooks against this shared PDO.
 // Removing the canonical hook must fail this page journey, not be masked by a stub.
 function agent_connections_install_v1(PDO $connection): void
 {
@@ -254,10 +256,12 @@ function agent_connections_install_v1(PDO $connection): void
     $end=$start===false?false:strpos($ddl,"\nfunction ",$start+1);
     if($start===false||$end===false)throw new RuntimeException('Cannot locate the canonical connection installer.');
     $body=substr($ddl,$start,$end-$start);
-    if(!str_contains($body,"require_once __DIR__.'/agent-github-escalations-schema-v1.php';"))throw new RuntimeException('Connection installer does not load the GitHub escalation schema.');
-    preg_match_all('/\b(vp3_github_escalations_install_v1)\s*\(\s*\$pdo\s*\)\s*;/', $body, $hooks);
-    if(count($hooks[1])!==1)throw new RuntimeException('Connection installer must install GitHub escalations exactly once.');
-    $hooks[1][0]($connection);
+    foreach(['agent-github-escalations-schema-v1.php'=>'vp3_github_escalations_install_v1','chat-github-watches-schema-v1.php'=>'vp3_chat_github_watches_install_v1'] as $file=>$install){
+        if(!str_contains($body,"require_once __DIR__.'/$file';"))throw new RuntimeException('Connection installer does not load '.$file);
+        preg_match_all('/\b('.preg_quote($install,'/').')\s*\(\s*\$pdo\s*\)\s*;/', $body, $hooks);
+        if(count($hooks[1])!==1)throw new RuntimeException('Connection installer must call '.$install.' exactly once.');
+        $hooks[1][0]($connection);
+    }
     $GLOBALS['calls'][]=__FUNCTION__;
 }
 // Readiness and DDL are the production TEST MODE functions; this page fixture
@@ -318,7 +322,8 @@ if($mode!=='post')vp3_profile_checkout_ensure_schema_pa5($fixture);
 $missingYouTube=str_starts_with($mode,'missing-vp3_youtube_')||$mode==='missing-vp3_initiative_youtube_playlist_v1';
 $missingHardware=str_starts_with($mode,'missing-vp3_hardware_');
 $missingGithubCalls=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCallTables),true);
-$missingTable=str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
+$missingGithubChat=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubChatTables),true);
+$missingTable=str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
 $modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
 $fixture->exec('CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY)');
 if($modern&&$mode!=='missing-ai-service-usage')$fixture->exec('ALTER TABLE ai_execution_ledger ADD COLUMN service_attempt_key TEXT');
@@ -340,6 +345,7 @@ if($modern && !in_array($mode,['owner-phone-old-get','owner-phone-old-post'],tru
 if($modern){vp3_phone_test_install_v1($fixture);vp3_motion_training_schema_v1($fixture);tv_schema_v1($fixture);reminder_schema_v1($fixture);if($mode!=='participants-only')vp3_task_lists_schema_v1($fixture);if($mode!=='lists-only')vp3_participant_updates_schema_v1($fixture);vp3_profile_handoff_ensure_schema_pa3($fixture);vp3_profile_call_ensure_schema_pa3c($fixture);vp3_profile_call_activity_ensure_schema_pa3c($fixture);vp3_profile_speech_ensure_schema_pa4a($fixture);profile_agent_ensure_schema($fixture);vp3_profile_attention_ensure_schema_pa4b($fixture);vp3_profile_projection_ensure_schema_pa4b($fixture);vp3_profile_event_clock_install_v1($fixture);}
 if($modern){
     vp3_github_escalations_install_v1($fixture);
+    vp3_chat_github_watches_install_v1($fixture);
     foreach($musicModules as [, $install])$install($fixture);
     vp3_profile_responses_install_v1($fixture);
     vp3_profile_browser_voice_install_v1($fixture);
@@ -510,8 +516,10 @@ if($music){
     check(table_exists('tv_watching_state_v1') && table_exists('tv_watching_records_v1') && reminder_ready_v1($fixture) && $complete, 'Upgrade skipped TV/reminder storage');
     foreach($newTables as $table)check(table_exists($table),'Upgrade skipped required table '.$table);
     check(vp3_github_escalations_ready_v1($fixture),'Upgrade skipped real GitHub escalation storage');
+    check(vp3_chat_github_watches_ready_v1($fixture),'Upgrade skipped real GitHub Chat watch storage');
     check(count(array_filter($calls,fn($call)=>$call==='agent_connections_install_v1'))===1,'Upgrade must use the canonical connection installer exactly once');
     foreach($githubCallTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create GitHub call consent, incidents or call requests in '.$table);
+    foreach($githubChatTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create GitHub Chat requests, watches, cards or deliveries in '.$table);
     check(vp3_profile_responses_ready_v1($fixture),'Upgrade skipped Profile response settings or owner requests');
     check(vp3_profile_browser_voice_ready_v1($fixture),'Upgrade skipped Profile voice turns or verified call event storage');
     check(vp3_profile_response_followthrough_ready_v1($fixture),'Upgrade skipped Profile targets or exact reminder revisions');
@@ -568,10 +576,11 @@ if($music){
 } elseif ($mode === 'csrf') {
     check($error === 'Session expired. Please try again.' && $dbCalls === 0 && $calls === [], 'CSRF rejection allowed upgrade work');
 } else {
-    $needsConnection = str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
+    $needsConnection = str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
     if($missingGithubCalls)check(!vp3_github_escalations_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub escalation GET must report missing storage without installing it');
+    if($missingGithubChat)check(!vp3_chat_github_watches_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub Chat GET must report missing storage without installing it');
 }
 check($fixture->query('SELECT value FROM existing_content')->fetchColumn() === 'preserve me', 'Upgrade changed existing content');
 echo 'PASS '.$mode."\n";

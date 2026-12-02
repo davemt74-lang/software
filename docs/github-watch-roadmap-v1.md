@@ -15,10 +15,12 @@ Each section receives an independent review, relevant service/database/controlle
 | Section | Status | Evidence and next gate |
 | --- | --- | --- |
 | Persistent watches and health | Merged in PR #1031 at `a40d4aa542a555973515e778247b4f8d7484dc91` | Current-head checks passed before merge; installed cron/App health remains host-specific |
-| Priority and owner calls | Implemented; local qualification and independent review complete | 67 service cases per database, 103 native lifecycle cases per database, 31 native race checks, 120 browser checks and 211 Upgrade checks passed; hosted head checks, PR and guarded merge remain pending |
-| Chat watches and release completion | Next section | Begins after Section 2 merge; final full ZIP must prove the combined merged source |
+| Priority and owner calls | Merged in PR #1032 at `479a2f790dc3763b4974061842ccd5721d41d704` | All 22 current-head workflows passed before merge; owner-call enrollment remains explicit after deployment |
+| Chat watches and release completion | Implemented in this change | Reviewed `/github` sources, ordered original-conversation watch cards, durable save recovery and shared-watch controls; hosted checks for the published commit gate merge and the final full ZIP must prove the combined merged source |
 
 Section 2 architecture and qualification are documented in [github-owner-calls-v1.md](github-owner-calls-v1.md), with host instructions in [GITHUB-OWNER-CALLS-DEPLOY.txt](GITHUB-OWNER-CALLS-DEPLOY.txt). Development qualification uses isolated providers and does not include live owner calls.
+
+Section 3 installation and usage are documented in [GITHUB-CHAT-DEPLOY.txt](GITHUB-CHAT-DEPLOY.txt). Native qualification covers reviewed-source admission, interrupted request recovery, cancellation, capacity races, current authorization, frozen analysis evidence and bounded updates to existing cards. The browser qualification covers overlapping cards with different member sets, delayed history responses, private-data withdrawal and phone layouts. The existing GitHub worker delivers card updates; no separate card worker is needed. PR #1033's watch recovery fixture correction is retained.
 
 ## Scoring criteria
 

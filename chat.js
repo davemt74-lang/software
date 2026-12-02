@@ -1784,6 +1784,7 @@
       gmail_capture_card_v1:raw.gmail_capture_card_v1 || null,
       gmail_capture_ref_v1:raw.gmail_capture_ref_v1 || null,
       chat_sources_v1:raw.chat_sources_v1 || null,
+      chat_github_watches_v1:raw.chat_github_watches_v1 || null,
       phoneSender:raw.source==='paired_phone_agent' && typeof raw.phone_sender==='string' ? raw.phone_sender : '',
       phoneReplyTo:raw.source==='paired_phone_agent' && raw.phone_owner_reply===true ? raw.phone_reply_to : null,
       connected_site_provider_v1:raw.connected_site_provider_v1==='foodmonster'
@@ -4753,6 +4754,7 @@
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       bindGmailCaptureMessageV1(renderedMessage,context);
       renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
+      renderedMessage._vp3ChatGitHubWatches=context.chat_github_watches_v1;window.VP3ChatGitHubWatches?.bindMessage?.(renderedMessage,context.chat_github_watches_v1);
       if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
@@ -5098,6 +5100,9 @@
           }
           stored._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(stored,context.chat_sources_v1);
         }
+        if(context.chat_github_watches_v1||stored._vp3ChatGitHubWatches){
+          stored._vp3ChatGitHubWatches=context.chat_github_watches_v1;window.VP3ChatGitHubWatches?.bindMessage?.(stored,context.chat_github_watches_v1);
+        }
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
           if((context.source==='agent_screen_insights'||stored._vp3ScreenInsightsV1)&&typeof message.message==='string'){
@@ -5136,6 +5141,7 @@
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       bindGmailCaptureMessageV1(renderedMessage,context);
       renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
+      renderedMessage._vp3ChatGitHubWatches=context.chat_github_watches_v1;window.VP3ChatGitHubWatches?.bindMessage?.(renderedMessage,context.chat_github_watches_v1);
       if(message.role==='assistant')bindMediaResearchV1(renderedMessage,context);
       if(message.role==='assistant'&&context.music_chat_v1)void window.VP3_MUSIC_CHAT_V1?.attach(renderedMessage,context.music_chat_v1,{live:false});
       if(message.role==='assistant'&&context.music_history_v1)void window.VP3_MUSIC_HISTORY_V1?.attach(renderedMessage,context.music_history_v1,{live:false});
@@ -5941,7 +5947,7 @@
       &&contextReady&&!busy&&!initialRestorePending&&!restoringConversation&&thread.dataset.view==='chat'
       &&!initiativeReplyTarget&&historyParticipant<=0&&!window.VP3ParticipantContinuity?.selectedContext?.();
     if(!current()||typeof window.VP3ChatSources?.open!=='function'){
-      showChatTurnNotice('Open a private Agent Chat to select emails or captures.');return;
+      showChatTurnNotice('Open a private Agent Chat to select sources.');return;
     }
     openingSourceCommand=true;
     try{
@@ -5957,18 +5963,18 @@
 
   window.addEventListener('vp3:chat-command-open',event=>{
     const {kind,query='',consumeDraft=false}=event.detail||{};
-    if(!['capture','emails','images','marketing','product'].includes(kind)||gmailCaptureDraft)return;
-    if(['capture','emails'].includes(kind))void openSourceCommandFromComposer(kind,{query,consumeDraft});
+    if(!['capture','emails','github','images','marketing','product'].includes(kind)||gmailCaptureDraft)return;
+    if(['capture','emails','github'].includes(kind))void openSourceCommandFromComposer(kind,{query,consumeDraft});
     else if(kind==='product')void openProductFromComposer(String(query).slice(0,600),{consumeDraft});
     else void openMediaCommandFromComposer(kind,{query,consumeDraft});
   });
 
   form.addEventListener('submit', event => {
     event.preventDefault();
-    if(gmailCaptureDraft&&/^\s*\/(?:capture|emails|images|marketing|product)(?:\s|$)/i.test(input.value)){
+    if(gmailCaptureDraft&&/^\s*\/(?:capture|emails|github|images|marketing|product)(?:\s|$)/i.test(input.value)){
       showChatTurnNotice('Finish or remove the attached email capture before opening a Chat command. Your capture and draft are kept.');return;
     }
-    const sourceCommand=/^\s*\/(capture|emails)(?:\s+([\s\S]*))?$/i.exec(input.value);
+    const sourceCommand=/^\s*\/(capture|emails|github)(?:\s+([\s\S]*))?$/i.exec(input.value);
     if(sourceCommand&&!gmailCaptureDraft){void openSourceCommandFromComposer(sourceCommand[1].toLowerCase(),{query:sourceCommand[2]?.trim()||''});return;}
     const mediaCommand=/^\s*\/(images|marketing)(?:\s+([\s\S]*))?$/i.exec(input.value);
     if(mediaCommand&&!gmailCaptureDraft){void openMediaCommandFromComposer(mediaCommand[1].toLowerCase(),{query:mediaCommand[2]?.trim()||''});return;}
@@ -6562,6 +6568,24 @@
     return true;
   }
 
+  async function refreshGitHubWatchesV1(id,messageIds,signal) {
+    if(!Number.isSafeInteger(id)||id<1||id!==conversationId||!Array.isArray(messageIds)
+      ||messageIds.length<1||messageIds.length>24)return false;
+    const ids=[...new Set(messageIds)].filter(messageId=>Number.isSafeInteger(messageId)&&messageId>0
+      &&thread.querySelector(`[data-chat-conversation-id="${id}"][data-chat-message-id="${messageId}"][data-chat-message-role="assistant"][data-chat-git-hub-watch-group-id]`));
+    if(!ids.length)return false;
+    // Reuse the bounded private projection lane so old cards reconcile in place.
+    const request=syncConversationMessagesV101(id,signal,[],ids);
+    if(!request)return false;
+    await request;
+    return true;
+  }
+  function invalidateGitHubWatchRefreshV1() {
+    // A separate watch response can establish access loss while an older history
+    // read is still in flight. Only the read is aborted; saved mutations continue.
+    if(conversationMessageSync?.conversationId===conversationId)conversationMessageSync.controller.abort();
+  }
+
   async function renderMusicHistoryResponse(data, {current = () => true, openPlaylist = false} = {}) {
     const payload = data?.music_history_v1 || data?.music_chat_v1;
     const messageId = Number(data?.assistant_message_id);
@@ -6727,7 +6751,9 @@
       return true;
     },
     refreshGmailUpdate:(id,messageId)=>refreshGmailUpdatesV1(id,[messageId]),
-    refreshGmailUpdates:refreshGmailUpdatesV1
+    refreshGmailUpdates:refreshGmailUpdatesV1,
+    refreshGitHubWatches:refreshGitHubWatchesV1,
+    invalidateGitHubWatchRefresh:invalidateGitHubWatchRefreshV1
   };
   window.STONEFELLOW_CHAT_CONTINUITY_V87 = canonicalChatContinuity;
   window.STONEFELLOW_CHAT_CONTINUITY = canonicalChatContinuity;

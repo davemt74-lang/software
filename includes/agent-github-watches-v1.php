@@ -87,6 +87,28 @@ function vp3_github_watches_state_v1(PDO $pdo,array $actor,?int $now=null):array
     vp3_github_user_v1($pdo,$actor);
     return ['available'=>true,'watches'=>$watches,'health'=>$health];
 }
+/** Shared no-network insert after an outer request has verified source and authority. */
+function vp3_github_watch_create_verified_v1(PDO $pdo,array $ctx,int $repository,int $number,int $now):array
+{
+    if(!$pdo->inTransaction())throw new LogicException('Save a verified watch inside its owner transaction.');
+    $owner=(int)$ctx['user']['id'];$repo=vp3_github_watch_repository_v1($ctx,$repository);
+    if(!$repo||$number<1||$number>2147483647||empty($ctx['policy']['updates']))throw new Vp3DevelopmentGitHubErrorV1('Review current repository watch access.',403);
+    $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $q=$pdo->prepare('SELECT * FROM agent_github_watches_v1 WHERE owner_user_id=? AND repository_id=? AND number=?'.$lock);$q->execute([$owner,$repository,$number]);$old=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+    if($old)return $old;
+    $q=$pdo->prepare('SELECT id FROM agent_github_watches_v1 WHERE owner_user_id=?'.$lock);$q->execute([$owner]);$count=count($q->fetchAll(PDO::FETCH_COLUMN));$q->closeCursor();
+    if($count>=50)throw new Vp3DevelopmentGitHubErrorV1('This account already has 50 saved PR watches.',422);
+    $id=bin2hex(random_bytes(16));$revision=bin2hex(random_bytes(16));$backoff=vp3_github_watch_backoff_v1($pdo,$owner,$ctx['stamp']);
+    $pdo->prepare("INSERT INTO agent_github_watches_v1(id,owner_user_id,repository_id,installation_id,number,status,revision,grant_stamp,record_enc,next_due_epoch,retry_until,created_epoch,updated_epoch) VALUES(?,?,?,?,?,'active',?,?,'',?,?,?,?)")
+        ->execute([$id,$owner,$repository,$repo['installation_id'],$number,$revision,$ctx['stamp'],max($now,$backoff),$backoff,$now,$now]);
+    return vp3_github_watch_row_v1($pdo,$owner,$id);
+}
+function vp3_github_watch_card_change_v1(PDO $pdo,int $owner,string $watch,int $now):void
+{
+    require_once __DIR__.'/chat-github-watches-schema-v1.php';
+    if(!vp3_chat_github_watches_ready_v1($pdo))return;
+    require_once __DIR__.'/chat-github-watches-v1.php';vp3_chat_github_watch_changed_v1($pdo,$owner,$watch,$now);
+}
 function vp3_github_watch_create_v1(PDO $pdo,array $actor,int $repository,int $number,?callable $http=null,?int $now=null,?string $expectedPolicyRevision=null):array
 {
     $now=vp3_github_watch_clock_v1($now);vp3_github_watch_require_v1($pdo);
@@ -102,14 +124,7 @@ function vp3_github_watch_create_v1(PDO $pdo,array $actor,int $repository,int $n
     $row=section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$repository,$number,$owner,$ctx,$now,$expectedPolicyRevision):array{
         $current=vp3_github_watch_authority_v1($pdo,$actor,$repository,$expectedPolicyRevision);
         if(!hash_equals($ctx['stamp'],$current['stamp']))throw new Vp3DevelopmentGitHubErrorV1('GitHub permissions changed. Reload first.',409);
-        $q=$pdo->prepare('SELECT * FROM agent_github_watches_v1 WHERE owner_user_id=? AND repository_id=? AND number=?');$q->execute([$owner,$repository,$number]);$old=$q->fetch(PDO::FETCH_ASSOC);
-        if($old)return $old; // Retried creation never silently resumes a paused or stopped watch.
-        $q=$pdo->prepare('SELECT COUNT(*) FROM agent_github_watches_v1 WHERE owner_user_id=?');$q->execute([$owner]);
-        if((int)$q->fetchColumn()>=50)throw new Vp3DevelopmentGitHubErrorV1('This account already has 50 saved PR watches.',422);
-        $id=bin2hex(random_bytes(16));$revision=bin2hex(random_bytes(16));$backoff=vp3_github_watch_backoff_v1($pdo,$owner,$current['stamp']);
-        $pdo->prepare("INSERT INTO agent_github_watches_v1(id,owner_user_id,repository_id,installation_id,number,status,revision,grant_stamp,record_enc,next_due_epoch,retry_until,created_epoch,updated_epoch) VALUES(?,?,?,?,?,'active',?,?,'',?,?,?,?)")
-            ->execute([$id,$owner,$repository,$current['repository']['installation_id'],$number,$revision,$current['stamp'],max($now,$backoff),$backoff,$now,$now]);
-        return vp3_github_watch_row_v1($pdo,$owner,$id);
+        return vp3_github_watch_create_verified_v1($pdo,$current,$repository,$number,$now);
     });
     return vp3_github_watch_public_v1($pdo,$row,$ctx,$now);
 }
@@ -124,6 +139,7 @@ function vp3_github_watch_control_v1(PDO $pdo,array $actor,string $id,string $re
         if($operation==='remove'){
             if($row['status']!=='stopped')throw new Vp3DevelopmentGitHubErrorV1('Stop this watch before removing it.',409);
             $pdo->prepare("DELETE FROM agent_github_watches_v1 WHERE id=? AND owner_user_id=? AND revision=? AND status='stopped'")->execute([$id,$owner,$revision]);
+            vp3_github_watch_card_change_v1($pdo,$owner,$id,$now);
             if(vp3_github_escalations_ready_v1($pdo)){
                 $pdo->prepare('DELETE FROM agent_github_escalation_policies_v1 WHERE watch_id=? AND owner_user_id=?')->execute([$id,$owner]);
                 $pdo->prepare("UPDATE agent_github_incidents_v1 SET state='superseded',revision=?,resolved_epoch=?,updated_epoch=? WHERE owner_user_id=? AND watch_id=? AND state='open'")
@@ -139,6 +155,7 @@ function vp3_github_watch_control_v1(PDO $pdo,array $actor,string $id,string $re
         $next=bin2hex(random_bytes(16));$backoff=$status==='active'?vp3_github_watch_backoff_v1($pdo,$owner,$stamp):0;
         $pdo->prepare('UPDATE agent_github_watches_v1 SET status=?,revision=?,grant_stamp=?,installation_id=?,record_enc=?,evidence_revision=?,last_success_epoch=?,reason=\'\',next_due_epoch=?,retry_until=?,lease_token=\'\',lease_until=0,updated_epoch=? WHERE id=? AND owner_user_id=? AND revision=?')
             ->execute([$status,$next,$stamp,$installation,$changedGrant?'':$row['record_enc'],$changedGrant?'':$row['evidence_revision'],$changedGrant?0:$row['last_success_epoch'],$status==='active'?max($now,$backoff):0,$backoff,$now,$id,$owner,$revision]);
+        vp3_github_watch_card_change_v1($pdo,$owner,$id,$now);
         return vp3_github_watch_row_v1($pdo,$owner,$id);
     });
     if($row['removed']??false)return $row;
@@ -173,10 +190,10 @@ function vp3_github_watch_claim_v1(PDO $pdo,array $candidate,int $now):?array
         try{$ctx=vp3_github_grant_v1($pdo,['id'=>$owner]);}catch(Throwable){$ctx=null;}
         if(!vp3_github_watch_current_v1($row,$ctx)){
             $pdo->prepare("UPDATE agent_github_watches_v1 SET status='blocked',reason='access_changed',record_enc='',evidence_revision='',last_success_epoch=0,lease_token='',lease_until=0,next_due_epoch=0,revision=?,updated_epoch=? WHERE id=? AND revision=?")
-                ->execute([bin2hex(random_bytes(16)),$now,$row['id'],$row['revision']]);return null;
+                ->execute([bin2hex(random_bytes(16)),$now,$row['id'],$row['revision']]);vp3_github_watch_card_change_v1($pdo,$owner,$row['id'],$now);return null;
         }
         $backoff=vp3_github_watch_backoff_v1($pdo,$owner,$ctx['stamp']);
-        if($backoff>$now){$pdo->prepare('UPDATE agent_github_watches_v1 SET next_due_epoch=?,retry_until=?,reason=\'rate_limited\' WHERE id=?')->execute([$backoff,$backoff,$row['id']]);return null;}
+        if($backoff>$now){$pdo->prepare('UPDATE agent_github_watches_v1 SET next_due_epoch=?,retry_until=?,reason=\'rate_limited\' WHERE id=?')->execute([$backoff,$backoff,$row['id']]);vp3_github_watch_card_change_v1($pdo,$owner,$row['id'],$now);return null;}
         $token=bin2hex(random_bytes(16));$q=$pdo->prepare("UPDATE agent_github_watches_v1 SET lease_token=?,lease_until=? WHERE id=? AND revision=? AND status='active' AND lease_until<=?");
         $q->execute([$token,$now+VP3_GITHUB_WATCH_LEASE_V1,$row['id'],$row['revision'],$now]);if($q->rowCount()!==1)return null;
         $row['lease_token']=$token;$row['lease_until']=$now+VP3_GITHUB_WATCH_LEASE_V1;return $row;
@@ -196,14 +213,15 @@ function vp3_github_watch_complete_v1(PDO $pdo,array $claimed,array $ctx,array $
         $due=max($due,(int)$row['retry_until']);
         // Publication is inside the same owner/watch fence as the final durable observation.
         vp3_github_save_setting_v1($pdo,vp3_github_cache_key_v1($owner,(int)$row['repository_id'],(int)$row['number']),['stamp'=>$current['stamp'],'record'=>$record]);
-        vp3_github_milestone_v1($pdo,$current['user'],(int)$row['repository_id'],$record);
-        vp3_github_watch_retry_chat_v1($pdo,$current,(int)$row['repository_id'],$record);
         if(vp3_github_escalations_ready_v1($pdo)){
             require_once __DIR__.'/agent-github-escalations-v1.php';
             vp3_github_escalation_observe_v1($pdo,$row,$claimed,$current,$record,$hash,$now);
         }
         $pdo->prepare("UPDATE agent_github_watches_v1 SET record_enc=?,evidence_revision=?,last_success_epoch=?,next_due_epoch=?,reason='',lease_token='',lease_until=0,updated_epoch=? WHERE id=? AND owner_user_id=? AND revision=? AND lease_token=?")
             ->execute([ai_encrypt_secret($raw),$hash,$now,$due,$now,$row['id'],$owner,$row['revision'],$row['lease_token']]);
+        vp3_github_watch_card_change_v1($pdo,$owner,$row['id'],$now);
+        vp3_github_milestone_v1($pdo,$current['user'],(int)$row['repository_id'],$record,$row['id']);
+        vp3_github_watch_retry_chat_v1($pdo,$current,(int)$row['repository_id'],$record);
         return true;
     });
 }
@@ -294,12 +312,15 @@ function vp3_github_watch_fail_v1(PDO $pdo,array $claimed,Throwable $error,int $
             // Historical encrypted watch content can explain a delayed check, but it cannot
             // remain current Agent evidence after this worker failed to verify the source.
             $pdo->prepare('DELETE FROM settings WHERE setting_key=?')->execute([vp3_github_cache_key_v1($owner,(int)$claimed['repository_id'],(int)$claimed['number'])]);
+            vp3_github_watch_card_change_v1($pdo,$owner,$claimed['id'],$now);
         }
         if($rate&&!$blocked){
             $until=max($until,vp3_github_watch_backoff_v1($pdo,$owner,$claimed['grant_stamp']));
             vp3_github_save_setting_v1($pdo,'agent_github_watch_backoff_v1.'.$owner,['stamp'=>$claimed['grant_stamp'],'until'=>$until]);
             $pdo->prepare("UPDATE agent_github_watches_v1 SET retry_until=CASE WHEN retry_until<? THEN ? ELSE retry_until END,next_due_epoch=CASE WHEN next_due_epoch<? THEN ? ELSE next_due_epoch END,reason='rate_limited' WHERE owner_user_id=? AND grant_stamp=? AND status='active'")
                 ->execute([$until,$until,$until,$until,$owner,$claimed['grant_stamp']]);
+            $siblings=$pdo->prepare("SELECT id FROM agent_github_watches_v1 WHERE owner_user_id=? AND grant_stamp=? AND status='active' AND id<>? LIMIT 50");$siblings->execute([$owner,$claimed['grant_stamp'],$claimed['id']]);
+            foreach($siblings->fetchAll(PDO::FETCH_COLUMN) as $id)vp3_github_watch_card_change_v1($pdo,$owner,$id,$now);
         }
         return !$changed?'superseded':($blocked?'blocked':'deferred');
     });
@@ -314,7 +335,18 @@ function vp3_github_watch_tick_v1(PDO $pdo,?int $clock=null,?callable $http=null
     $now=vp3_github_watch_clock_v1($clock);vp3_github_watch_require_v1($pdo);$limit=max(1,min(50,$limit));$started=microtime(true);
     $counts=['claimed'=>0,'updated'=>0,'blocked'=>0,'deferred'=>0,'superseded'=>0,'errors'=>0];
     $pdo->prepare('UPDATE agent_github_watch_worker_v1 SET last_started_epoch=CASE WHEN last_started_epoch<? THEN ? ELSE last_started_epoch END WHERE id=1')->execute([$now,$now]);
-    $pdo->prepare("UPDATE agent_github_watches_v1 SET status='blocked',reason='account_unavailable',next_due_epoch=0,lease_token='',lease_until=0,record_enc='',evidence_revision='',last_success_epoch=0,updated_epoch=? WHERE status='active' AND owner_user_id IN(SELECT id FROM users WHERE is_active<>1)")->execute([$now]);
+    require_once __DIR__.'/chat-github-watches-schema-v1.php';
+    if(vp3_chat_github_watches_ready_v1($pdo)){
+        require_once __DIR__.'/chat-github-watches-v1.php';
+        $inactive=$pdo->query("SELECT w.id,w.owner_user_id FROM agent_github_watches_v1 w INNER JOIN users u ON u.id=w.owner_user_id WHERE w.status='active' AND u.is_active<>1 ORDER BY w.owner_user_id,w.id LIMIT 100")->fetchAll(PDO::FETCH_ASSOC);
+        foreach($inactive as $candidate)vp3_chat_github_watch_atomic_v1($pdo,(int)$candidate['owner_user_id'],static function()use($pdo,$candidate,$now):void{
+            $q=$pdo->prepare('SELECT is_active FROM users WHERE id=?'.vp3_chat_github_watch_lock_v1($pdo));$q->execute([$candidate['owner_user_id']]);$active=$q->fetchColumn();$q->closeCursor();
+            if($active===false||(int)$active===1)return;
+            $q=$pdo->prepare("UPDATE agent_github_watches_v1 SET status='blocked',reason='account_unavailable',next_due_epoch=0,lease_token='',lease_until=0,record_enc='',evidence_revision='',last_success_epoch=0,updated_epoch=? WHERE id=? AND owner_user_id=? AND status='active'");
+            $q->execute([$now,$candidate['id'],$candidate['owner_user_id']]);
+            if($q->rowCount()>0)vp3_github_watch_card_change_v1($pdo,(int)$candidate['owner_user_id'],$candidate['id'],$now);
+        },false);
+    }else $pdo->prepare("UPDATE agent_github_watches_v1 SET status='blocked',reason='account_unavailable',next_due_epoch=0,lease_token='',lease_until=0,record_enc='',evidence_revision='',last_success_epoch=0,updated_epoch=? WHERE status='active' AND owner_user_id IN(SELECT id FROM users WHERE is_active<>1)")->execute([$now]);
     $q=$pdo->prepare("SELECT id,owner_user_id FROM agent_github_watches_v1 WHERE status='active' AND next_due_epoch<=? AND retry_until<=? AND lease_until<=? ORDER BY next_due_epoch,owner_user_id,id LIMIT 100");$q->execute([$now,$now,$now]);$candidates=$q->fetchAll(PDO::FETCH_ASSOC);
     foreach($candidates as $candidate){
         // Token rotation can take 12 seconds before the 16-second read budget.

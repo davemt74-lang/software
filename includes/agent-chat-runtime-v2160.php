@@ -20,6 +20,7 @@ require_once __DIR__.'/connected-sites-chat-v1.php';
 require_once __DIR__.'/agent-connection-email-chat-v1.php';
 require_once __DIR__.'/agent-gmail-capture-chat-v1.php';
 require_once __DIR__.'/chat-sources-chat-v1.php';
+require_once __DIR__.'/chat-github-watches-v1.php';
 require_once __DIR__.'/agent-connection-youtube-chat-v1.php';
 require_once __DIR__.'/music-chat-v1.php';
 require_once __DIR__.'/music-history-chat-v1.php';
@@ -657,6 +658,7 @@ function vp3_agent_chat_history_content_v2160(PDO $pdo,array $user,int $agentId,
     $rows=vp3_coordination_chat_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_agent_gmail_capture_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     $rows=vp3_chat_sources_history_v1($pdo,$user,$agentId,$conversationId,$rows);
+    $rows=vp3_chat_github_watches_history_v1($pdo,$user,$agentId,$conversationId,$rows);
     foreach($rows as &$row){
         if(($row['role']??null)!=='assistant')continue;
         $context=json_decode((string)($row['context_json']??''),true);
@@ -1116,6 +1118,7 @@ if(function_exists('vp3_live_session_note_action_v2370')){
 }
 $rawAgentContext=is_array($input['agent_context']??null)?$input['agent_context']:[];
 unset($rawAgentContext['chat_sources_v1'],$rawAgentContext['chat_sources_group_id'],$rawAgentContext['chat_sources_request_v1']);
+unset($rawAgentContext['chat_github_watches_v1'],$rawAgentContext['chat_github_watch_group_id'],$rawAgentContext['chat_github_watch_projection_version']);
 unset($rawAgentContext['gmail_capture_v1'],$rawAgentContext['gmail_capture_id'],$rawAgentContext['gmail_capture_card_v1'],$rawAgentContext['gmail_capture_ref_v1']);
 unset($rawAgentContext['image_reference_asset_id'],$rawAgentContext['image_reference_asset_ids'],$rawAgentContext['image_reference_revisions'],$rawAgentContext['image_reference'],$rawAgentContext['canvas_image_target']);
 unset($rawAgentContext['music_performance_context_v1'],$rawAgentContext['music_performance_v1'],$rawAgentContext['music_performance_review_v1']);
@@ -1162,6 +1165,7 @@ $history=vp3_agent_chat_transcript_model_history_v2160($pdo,$user,$principal,$co
 $history=vp3_meeting_chat_model_history_v1($pdo,$user,$principal,$conversationId,$history);
 $history=vp3_agent_gmail_capture_model_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,$gmailCapture);
 $history=vp3_chat_sources_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
+$history=vp3_chat_github_watches_history_v1($pdo,$user,$activeAgentId,$conversationId,$history,true);
 if(!$ephemeralProtocol){
     if($gmailCapture!==null){
         if($currentAuthority)$currentAuthority();

@@ -1,0 +1,67 @@
+<?php
+declare(strict_types=1);
+
+// Disposable HTTP host for the actual source/watch/Chat controllers. Shared native
+// fixtures provide only authentication, host schema and fixed provider transports.
+$fixtureRoot=(string)getenv('VP3_CSG_HTTP_ROOT');
+if($fixtureRoot===''||!str_starts_with($fixtureRoot,sys_get_temp_dir().'/vp3-chat-github-http-'))throw new LogicException('Choose a disposable GitHub Chat fixture root.');
+define('CSG_HTTP_FIXTURE',true);
+define('STONEFELLOW_ROOT',$fixtureRoot.'/host');
+require_once __DIR__.'/chat-sources-github-native-v1.php';
+$pdo=new CsgPDO('sqlite:'.$fixtureRoot.'/data.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+$GLOBALS['csgPdo']=$pdo;$pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS,[CsgStatement::class,[$pdo]]);
+$pdo->exec('PRAGMA busy_timeout=10000');
+foreach(['NOW','UTC_TIMESTAMP'] as $name)$pdo->sqliteCreateFunction($name,static fn():string=>gmdate('Y-m-d H:i:s'));
+$config=['base_path'=>'','base_url'=>'http://127.0.0.1','uploads'=>[]];
+function user_roles_for_user(?array $user=null,bool $currentRead=false):array
+{ $user??=current_user();if($currentRead&&$user)$user=csg_user((int)$user['id'],true);return $user?[(string)$user['role']]:[]; }
+function user_roles():array { return ['member'=>'Member','admin'=>'Administrator']; }
+function permissions_schema_ready():bool { return false; }
+
+function csg_http_fixture_state():array
+{
+    $file=getenv('VP3_CSG_HTTP_ROOT').'/state.json';return is_file($file)?json_decode((string)file_get_contents($file),true,32,JSON_THROW_ON_ERROR):[];
+}
+function csg_http_fixture_load_state():void
+{
+    $state=csg_http_fixture_state();$GLOBALS['csgPrStates']=$state['states']??[];$GLOBALS['csgHeads']=$state['heads']??[];
+    $GLOBALS['csgCheckOrder']=!empty($state['check_order']);$GLOBALS['csgProviderStatus']=(int)($state['provider_status']??200);
+    $GLOBALS['csgDenied']=$state['denied']??[];$GLOBALS['csgHttpReads']=[];
+    $GLOBALS['csgHttpHook']=static function(string $path,int $timeout):void{
+        $root=getenv('VP3_CSG_HTTP_ROOT');$input=$GLOBALS['csgHttpInput']??[];
+        file_put_contents($root.'/provider-reads.jsonl',json_encode(['action'=>$input['action']??'cli','request_id'=>$input['request_id']??null,'path'=>$path],JSON_THROW_ON_ERROR)."\n",FILE_APPEND|LOCK_EX);
+        if(($input['action']??'')==='create'&&!empty(csg_http_fixture_state()['hold_create'])&&!isset($GLOBALS['csgHttpHeld'])){
+            $GLOBALS['csgHttpHeld']=true;file_put_contents($root.'/create-entered','entered');$until=microtime(true)+20;
+            while(!is_file($root.'/create-release')&&microtime(true)<$until)usleep(10000);
+        }
+    };
+}
+function csg_http_fixture_session(?int $owner=1):void
+{
+    if(session_status()!==PHP_SESSION_ACTIVE)session_start();
+    if(!isset($_SESSION['user_id'])||isset($_SERVER['HTTP_X_TEST_USER']))csg_session($owner);
+}
+function csg_http_fixture_seed():void
+{
+    csg_schema(db());csg_fixture(true);vp3_chat_github_watches_install_v1(db());
+    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json','{}');
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+}
+function csg_http_fixture_worker(string $outcome='failure'):array
+{
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    $pdo=db();$rows=$pdo->query("SELECT id,number FROM agent_github_watches_v1 WHERE status='active'")->fetchAll(PDO::FETCH_ASSOC);
+    $state=csg_http_fixture_state();foreach($rows as $row)$state['states'][(string)$row['number']]=$outcome;
+    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode($state,JSON_THROW_ON_ERROR));csg_http_fixture_load_state();
+    $pdo->exec("UPDATE agent_github_watches_v1 SET next_due_epoch=0,retry_until=0 WHERE status='active'");
+    $result=vp3_github_watch_tick_v1($pdo,null,'csg_http',20);
+    vp3_chat_github_watch_drain_v1($pdo,null,20);
+    return $result;
+}
+
+csg_http_fixture_load_state();
+if(PHP_SAPI!=='cli'){
+    ini_set('session.use_cookies','1');$GLOBALS['csgHttpInput']=json_decode((string)file_get_contents('php://input'),true)?:[];
+    $owner=isset($_SERVER['HTTP_X_TEST_USER'])?(int)$_SERVER['HTTP_X_TEST_USER']:1;csg_http_fixture_session($owner>0?$owner:null);
+}
