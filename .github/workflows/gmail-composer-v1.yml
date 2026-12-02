@@ -87,8 +87,10 @@ on:
       - 'tests/github-failure-investigation-v1.php'
       - 'tests/github-repair-*'
       - 'tests/github-retry-*'
+      - 'tests/github-dependencies-*'
       - 'tests/fixtures/github-repair-*'
       - 'tests/fixtures/github-retry-*'
+      - 'tests/fixtures/github-dependencies-*'
       - 'tests/fixtures/chat-github-watches-*'
       - 'includes/agent-development-v1.php'
       - 'includes/agent-github-*.php'
@@ -192,8 +194,10 @@ on:
       - 'tests/github-failure-investigation-v1.php'
       - 'tests/github-repair-*'
       - 'tests/github-retry-*'
+      - 'tests/github-dependencies-*'
       - 'tests/fixtures/github-repair-*'
       - 'tests/fixtures/github-retry-*'
+      - 'tests/fixtures/github-dependencies-*'
       - 'tests/fixtures/chat-github-watches-*'
       - 'includes/agent-development-v1.php'
       - 'includes/agent-github-*.php'
@@ -443,9 +447,11 @@ jobs:
           php tests/github-repair-native-v1.php
           php tests/github-repair-tracking-v1.php
           php tests/github-retry-native-v1.php
+          php tests/github-dependencies-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-repair-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-repair-tracking-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-retry-native-v1.php
+          VP3_TEST_MYSQL_DSN= php tests/github-dependencies-native-v1.php
           php tests/chat-image-references-v1.php
       - name: Existing capture and image contracts
         run: |
@@ -504,6 +510,8 @@ jobs:
           node tests/github-repair-browser-v1.mjs
           node tests/github-retry-http-v1.mjs
           node tests/github-retry-browser-v1.mjs
+          node tests/github-dependencies-http-v1.mjs
+          node tests/github-dependencies-browser-v1.mjs
           node tests/chat-browser-research-ui.mjs
           node tests/chat-image-composer-browser.mjs
           node tests/chat-image-studio-browser.mjs

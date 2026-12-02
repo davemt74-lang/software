@@ -63,6 +63,10 @@ for(const test of ['github-retry-native-v1.php','github-retry-http-v1.mjs','gith
   assert.ok(gmail.includes('tests/'+test),'Reviewed retries retain blocking native database, HTTP and browser coverage: '+test);
 }
 
+for(const test of ['github-dependencies-native-v1.php','github-dependencies-http-v1.mjs','github-dependencies-browser-v1.mjs']){
+  assert.ok(gmail.includes('tests/'+test),'Reviewed PR dependencies retain blocking native database, HTTP and browser coverage: '+test);
+}
+
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 const phoneEditor=fs.readFileSync(path.join(workflowDir,'package-entitlements-v340.yml'),'utf8');
 for(const test of ['phone-media-submission-v1.php','agent-video-specialist-v1.php','agent-video-specialist-dom-v1.mjs',
