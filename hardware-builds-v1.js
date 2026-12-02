@@ -18,6 +18,7 @@
     homeserver_required:field(s,'homeserver-required').checked,homeserver_notes:field(s,'homeserver-notes').value.trim()};}
   function changed(s){
     if(!s.explorer||s.loading||!active(s))return;
+    s.live?.configurationChanged();
     s.dirty=!s.baseline||s.savedId!==s.explorer.getId()||stable(collect(s))!==s.baseline;
     if(s.dirty&&s.baseline&&!s.busy)field(s,'save-note').textContent='Unsaved changes · save the current build to VP3';
     field(s,'homeserver-note-field').hidden=!field(s,'homeserver-required').checked;
@@ -103,7 +104,7 @@
       if(view&&view!=='chat'){thread.dataset.view=view;for(const item of views)item.node.hidden=item.hidden;}}
     s.footerObserver?.disconnect();window.removeEventListener('resize',s.positionPopup);s.form?.removeEventListener('submit',s.showChat,true);document.body.classList.remove('vp3-hardware-view');
     for(const key of ['center','bottom','height','width','footer-space'])document.body.style.removeProperty('--vp3-hardware-popup-'+key);
-    clearInterval(s.scopeTimer);s.controller.abort();s.explorer?.destroy();s.panel.remove();main.classList.remove('vp3-hardware-open');
+    clearInterval(s.scopeTimer);s.live?.dispose();s.controller.abort();s.explorer?.destroy();s.panel.remove();main.classList.remove('vp3-hardware-open');
     if(restoreFocus&&s.opener?.isConnected)s.opener.focus();
   }
   async function open(opener=null,buildId=null){
@@ -136,6 +137,7 @@
     s.explorer=window.VP3HardwareExplorerV1.mount(s.root,{catalog:cfg.catalog,onChange:()=>{
       if(!s.loading&&s.explorer){if(s.draftId!==s.explorer.getId()){s.draftId=s.explorer.getId();s.savedId=null;s.build=null;s.baseline=null;s.pendingReport=null;savedServiceDefaults(s);sdkSummary(s);}changed(s);}
     }});s.draftId=s.explorer.getId();s.loading=false;
+    s.live=window.VP3HardwareLiveV1?.mount(s.root,{...cfg,explorer:s.explorer,isActive:()=>active(s)});
     if(checkpoint){
       s.loading=true;s.build=checkpoint.build;s.savedId=checkpoint.savedId;s.draftId=checkpoint.id;s.baseline=checkpoint.baseline;s.pendingReport=checkpoint.pendingReport;s.lastExportedDraft=checkpoint.lastExportedDraft;
       field(s,'service').value=checkpoint.draft.service_mode;field(s,'sdk-request').value=checkpoint.draft.custom_sdk_request;

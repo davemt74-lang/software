@@ -1,4 +1,14 @@
 /* Hardware Builds uses the existing Chat shell, composer and orb. */
+#vp3-hardware-studio .hw-live{padding:12px;border:1px solid #cbd5dc;border-radius:8px;background:var(--hw-bg)}
+#vp3-hardware-studio .hw-live .studio-config{align-items:end}
+#vp3-hardware-studio .hw-live-parts{display:flex;flex-wrap:wrap;gap:6px}
+#vp3-hardware-studio .hw-live-inspector{border-top:1px solid #cbd5dc;padding-top:10px;overflow-wrap:anywhere}
+#vp3-hardware-studio [data-live-state=ready]{color:#126149}
+#vp3-hardware-studio [data-live-state=error]{color:#a82231}
+#vp3-hardware-studio [data-live-state=unavailable]{color:#825020}
+#vp3-hardware-studio g[data-live-state=ready] .scene-label-bg{stroke:#167c70;stroke-width:2}
+#vp3-hardware-studio g[data-live-state=error] .scene-label-bg{stroke:#a82231;stroke-width:2}
+#vp3-hardware-studio g[data-live-state=unavailable] .scene-label-bg{stroke:#825020;stroke-width:2}
 .chat-main.vp3-hardware-open{grid-template-columns:minmax(0,1fr);grid-template-rows:58px minmax(0,1fr) auto}
 .chat-main.vp3-hardware-open>.chat-topbar{grid-column:1;grid-row:1}
 .chat-main.vp3-hardware-open>#chatThread,.chat-main.vp3-hardware-open>.vp3-cloud-chat-placeholder{display:none}

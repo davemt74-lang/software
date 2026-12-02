@@ -111,14 +111,22 @@ final class Vp3DeviceServiceV1
     }
     private function report(array $row,mixed $payload): array
     {
-        $data=vp3_device_fields_v1($payload,['firmware_version','sdk_version','components']);
+        $data=vp3_device_fields_v1($payload,['firmware_version','sdk_version','components'],['source','board_link']);
         $out=['firmware_version'=>vp3_device_text_v1($data['firmware_version'],64),'sdk_version'=>vp3_device_text_v1($data['sdk_version'],64),'components'=>[]];
+        $source=$data['source']??($row['kind']==='simulated'?'simulation':'device_report');
+        $link=$data['board_link']??'unverified';
+        if(!is_string($source)||!in_array($source,vp3_device_contract_v1()['report_sources'],true)
+            ||!is_string($link)||!in_array($link,vp3_device_contract_v1()['board_links'],true)
+            ||($row['kind']==='simulated'&&$source!=='simulation')||($row['kind']==='physical'&&$source==='simulation')
+            ||($source==='simulation'&&$link!=='unverified'))$this->fail('INVALID_MESSAGE','Use a recognized report source and board link.',422);
+        $out['source']=$source;$out['board_link']=$link;
         $allowed=vp3_device_contract_v1()['profiles'][$row['profile']]['components'];
         $parts=vp3_device_fields_v1($data['components'],[],$allowed);
         foreach($parts as $id=>$part){
             $item=vp3_device_fields_v1($part,['state'],['error_code','measurements']);
             if(!is_string($item['state'])||!in_array($item['state'],vp3_device_contract_v1()['component_states'],true))$this->fail('INVALID_MESSAGE','Use a recognized component state.',422);
             $clean=['state'=>$item['state'],'measurements'=>new stdClass];
+            if($link==='disconnected'&&$item['state']==='ready')$this->fail('INVALID_MESSAGE','Disconnected boards cannot report ready components.',422);
             if(isset($item['error_code'])){
                 if(!is_string($item['error_code'])||preg_match('/\A[A-Za-z0-9_.-]{1,48}\z/D',$item['error_code'])!==1)$this->fail('INVALID_MESSAGE','Use a bounded component error code.',422);
                 $clean['error_code']=$item['error_code'];
@@ -156,6 +164,8 @@ final class Vp3DeviceServiceV1
             'last_contact'=>$row['last_seen_at']===null?null:gmdate('c',(int)$row['last_seen_at']),
             'last_report'=>$row['report_at']===null?null:gmdate('c',(int)$row['report_at']),
             'firmware_reported'=>$reportFresh?($report['firmware_version']??null):null,'sdk_reported'=>$reportFresh?($report['sdk_version']??null):null,
+            'report_source'=>$reportFresh?($report['source']??($row['kind']==='simulated'?'simulation':'device_report')):null,
+            'board_link'=>$reportFresh?($report['board_link']??'unverified'):'unverified',
             'permissions'=>$permissions,'components'=>$parts,'connection_test'=>$test?:null,'physical_verified'=>false];
     }
     public function forUnit(array $actor,string $unit): array
@@ -254,6 +264,7 @@ final class Vp3DeviceServiceV1
         $fields=match($action){'pair_start'=>['verifier','profile','kind'],'pair_exchange'=>['pairing_id','verifier','request_id'],
             'open'=>['device_id','installation_id','request_id','boot_id','policy_revision'],
             'policy'=>['device_id','installation_id'],
+            'report_authority'=>['device_id','installation_id','session_id','policy_revision'],
             'poll'=>['device_id','session_id','policy_revision'],'rotate'=>['device_id','session_id','policy_revision','request_id','verifier'],
             'event'=>['message'],default=>$this->fail('INVALID_MESSAGE','Choose a supported device operation.',422)};
         $data=vp3_device_fields_v1($input,['protocol','action',...$fields]);
@@ -301,8 +312,12 @@ final class Vp3DeviceServiceV1
                 $this->permission($row,'device.connect');return ['credential'=>$token,'credential_generation'=>(int)$row['credential_generation'],'policy_revision'=>(int)$row['policy_revision']];
             }
             $this->current($row,$credential);
-            if($action==='policy'){
+            if($action==='policy'||$action==='report_authority'){
                 if($data['device_id']!==$row['id']||$data['installation_id']!==$row['installation_id'])$this->fail('PERMISSION_DENIED','The credential belongs to another installation.',403);
+                if($action==='report_authority'){
+                    if($data['policy_revision']!==(int)$row['policy_revision'])$this->fail('POLICY_CHANGED','Device permissions changed. Open a fresh session.',409);
+                    $this->session($row,$data,$sessionSecret);$this->permission($row,'device.state.report');
+                }
                 return ['policy_revision'=>(int)$row['policy_revision'],'permissions'=>json_decode($row['permissions_json'],true,16,JSON_THROW_ON_ERROR)];
             }
             if($action==='open'){

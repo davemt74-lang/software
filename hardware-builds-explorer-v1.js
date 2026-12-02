@@ -3,7 +3,7 @@
   'use strict';
   window.VP3HardwareExplorerV1={mount(root,options={}){
     if(!root)throw new Error('Hardware explorer root is required.');
-    let disposed=false;
+    let disposed=false,diagnostics=null,diagnosticEpoch=0,diagnosticMono=0;
     const uid=()=>crypto.randomUUID();
     const el=id=>root.querySelector('#vhs-'+id);
     const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -21,6 +21,23 @@
       return [boardIdentity,catalog.batteries[state.battery].id,state.speaker,state.lcd,state.camera,state.mode,id].join('|');
     };
     const manual=id=>state.records[recordKey(id)]||'unverified';
+    const componentPart={controller:'board',microphone:'board',speaker:'speaker',power:'battery',display:'lcd',touch:'lcd',camera:'camera'};
+    const liveNames={controller:'Controller',microphone:'Microphone',speaker:'Speaker',power:'Power',display:'Display',touch:'Touch',camera:'Camera'};
+    function liveParts(id){
+      if(!diagnostics||diagnostics.profile!==({lyrat:'audio-starter-v1',s31:'screen-camera-starter-v1'})[state.board])return [];
+      const now=diagnosticEpoch+performance.now()-diagnosticMono,at=Date.parse(diagnostics.last_report||''),contact=Date.parse(diagnostics.last_contact||'');
+      const current=diagnostics.state==='connected'&&Number.isFinite(at)&&Number.isFinite(contact)&&at<=now&&contact<=now&&now-at<=90000&&now-contact<=90000;
+      return (diagnostics.components||[]).filter(part=>componentPart[part.id]===id).map(part=>({...part,
+        state:current&&part.fresh&&['ready','error','unavailable'].includes(part.state)?part.state:'unknown',
+        fresh:current&&part.fresh===true,age:Number.isFinite(at)?Math.max(0,Math.floor((now-at)/1000)):null}));
+    }
+    function liveState(id){const parts=liveParts(id);return !parts.length?null:['error','unavailable','unknown','ready'].find(value=>parts.some(p=>p.state===value));}
+    const liveLabel=part=>part.state==='ready'?(diagnostics.kind==='simulated'?'Simulated ready':'Driver reported ready'):part.state==='unknown'?'Unknown / stale':part.state[0].toUpperCase()+part.state.slice(1);
+    function liveInspector(id){
+      const parts=liveParts(id);if(!parts.length)return '';
+      const metric=(key,value)=>({uptime_seconds:value+' s uptime',free_heap_bytes:value+' B free heap',supply_mv:value+' mV supply',battery_percent:value+'% battery'})[key]||'';
+      return '<section class="hw-live-inspector"><strong>'+(diagnostics.kind==='simulated'?'SIMULATION':'Reported diagnostics')+'</strong><p class="hw-small">'+esc(diagnostics.name)+' · '+esc(diagnostics.installation_id.slice(-8))+'</p><dl class="hw-small">'+parts.map(part=>'<dt>'+liveNames[part.id]+'</dt><dd data-diagnostic-component="'+part.id+'" data-live-state="'+part.state+'">'+esc(liveLabel(part))+(part.fresh&&part.error_code?' · '+esc(part.error_code):'')+(part.fresh?Object.entries(part.measurements||{}).map(([key,value])=>' · '+esc(metric(key,value))).join(''):'')+'</dd>').join('')+'</dl><p class="hw-small hw-muted">Report age: '+(parts[0].age===null?'not received':parts[0].age+' s')+'. Driver initialization is not physical acceptance. Capture permission remains separate.</p></section>';
+    }
     function makeConnections(){
       const b=catalog.boards[state.board],usb=b.usb||'unknown USB';
       const items=[];
@@ -96,6 +113,7 @@
       else content+='<span>'+esc(detail.status)+(detail.active?'':' · inactive in this view')+'</span>';
       content+='<dl class="hw-small">'+Object.entries(fields).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>';
       content+=sourceLink(detail.url||(type==='connection'?(id==='charge'&&state.battery==='v25'?guides.v25:guides[state.board]):null));
+      if(type==='part')content+=liveInspector(id);
       el('detail').innerHTML=content;
       el('inspect').value=state.selected;
       const choices=type==='part'?[['unverified','Planned'],['received','On hand · my report'],['installed','Installed · my report']]:[['unverified','Not checked'],['connected','Connected · my report'],['tested','Tested · my report'],['adapter','Needs adapter']];
@@ -293,7 +311,9 @@
         const info=partInfo[obj.id];if(!info)continue;
         const pp=obj.points.map(project),anchor=project(obj.center);
         const bb={left:Math.min(...pp.map(p=>p.x)),right:Math.max(...pp.map(p=>p.x)),top:Math.min(...pp.map(p=>p.y)),bottom:Math.max(...pp.map(p=>p.y))};
-        const fullText=info.short||info.title,maxChars=Math.min(28,Math.floor((width-28)/6.35));
+        const observed=liveState(obj.id);
+        const reading=observed==='ready'?(diagnostics.kind==='simulated'?'simulated ready':'reported ready'):observed;
+        const fullText=(info.short||info.title)+(reading?' · '+reading:''),maxChars=Math.min(34,Math.floor((width-28)/6.35));
         const text=fullText.length>maxChars?fullText.slice(0,maxChars-1)+'…':fullText,labelW=Math.min(width-16,Math.max(50,text.length*6.35+12)),labelH=23;
         const candidates=[{x:anchor.x-labelW/2,y:bb.bottom+5},{x:anchor.x-labelW/2,y:bb.top-25},{x:bb.right+7,y:anchor.y-11},{x:bb.left-labelW-7,y:anchor.y-11}];
         for(let i=1;i<8;i++)candidates.push({x:anchor.x-labelW/2,y:bb.bottom+5+i*24});
@@ -307,7 +327,7 @@
         }
         taken.push(best);
         const color=state.selected==='part:'+obj.id?'var(--hw-accent)':'var(--hw-edge)';
-        labelMarkup+='<g data-part="'+obj.id+'"><path class="scene-leader" d="M'+pt(anchor)+' L'+(best.x+best.w/2).toFixed(2)+','+(best.y+best.h/2).toFixed(2)+'"/><rect class="scene-label-bg" x="'+best.x.toFixed(2)+'" y="'+best.y.toFixed(2)+'" width="'+best.w.toFixed(2)+'" height="23" rx="3"/><text class="scene-label" x="'+(best.x+6).toFixed(2)+'" y="'+(best.y+15).toFixed(2)+'">'+esc(text)+'</text><line x1="'+(best.x+6).toFixed(2)+'" y1="'+(best.y+21).toFixed(2)+'" x2="'+(best.x+best.w-6).toFixed(2)+'" y2="'+(best.y+21).toFixed(2)+'" stroke="'+color+'" stroke-width="'+(state.selected==='part:'+obj.id?'2':'0')+'"/></g>';
+        labelMarkup+='<g data-part="'+obj.id+'"'+(observed?' data-live-state="'+observed+'"':'')+'><path class="scene-leader" d="M'+pt(anchor)+' L'+(best.x+best.w/2).toFixed(2)+','+(best.y+best.h/2).toFixed(2)+'"/><rect class="scene-label-bg" x="'+best.x.toFixed(2)+'" y="'+best.y.toFixed(2)+'" width="'+best.w.toFixed(2)+'" height="23" rx="3"/><text class="scene-label" x="'+(best.x+6).toFixed(2)+'" y="'+(best.y+15).toFixed(2)+'">'+esc(text)+'</text><line x1="'+(best.x+6).toFixed(2)+'" y1="'+(best.y+21).toFixed(2)+'" x2="'+(best.x+best.w-6).toFixed(2)+'" y2="'+(best.y+21).toFixed(2)+'" stroke="'+color+'" stroke-width="'+(state.selected==='part:'+obj.id?'2':'0')+'"/></g>';
       }
       scene.innerHTML='<title>Rotatable 3D hardware build schematic</title><desc>Physical components and active connections for '+esc(state.mode)+' mode. Labels and port locations are schematic; inspect a connection for its actual requirements.</desc><defs><clipPath id="vhs-scene-clip"><rect width="'+width+'" height="'+height+'"/></clipPath></defs><g clip-path="url(#vhs-scene-clip)">'+grid+paint.join('')+hit.join('')+labelMarkup+'</g>';
       root.dataset.rendered='true';
@@ -353,10 +373,13 @@
     scene.addEventListener('click',e=>{if(moved){moved=false;return;}const p=e.target.closest('[data-part]'),w=e.target.closest('[data-wire]');if(p&&partInfo[p.dataset.part])select('part:'+p.dataset.part);else if(w)select('connection:'+w.dataset.wire);});
     const resizeObserver=new ResizeObserver(scheduleDraw);resizeObserver.observe(el('scene'));
     function draft(){return {name:state.name,configuration:{board:state.board,battery:state.battery,speaker:state.speaker,lcd:state.lcd,camera:state.camera,custom_name:state.customName,custom_width_mm:state.customWidth,custom_depth_mm:state.customDepth,component_records:JSON.parse(JSON.stringify(state.records)),custom_components:JSON.parse(JSON.stringify(state.customComponents||[]))}};}
+    const liveTimer=setInterval(()=>{if(diagnostics&&!disposed){renderInspector();scheduleDraw();}},1000);
     const api={getManifest:manifest,getDraft:draft,getId:()=>state.buildId,
+      setDiagnostics:(value,serverTime)=>{diagnostics=value?JSON.parse(JSON.stringify(value)):null;diagnosticEpoch=Date.parse(serverTime||'');diagnosticMono=performance.now();renderInspector();if(frameRequest)cancelAnimationFrame(frameRequest);draw();},
+      inspectComponent:id=>{const part=componentPart[id];if(part&&partInfo[part])select('part:'+part);},
       setDraft:(value,id)=>{const c=value.configuration;state={...state,buildId:id,name:value.name,board:c.board,battery:c.battery,speaker:c.speaker,lcd:c.lcd,camera:c.camera,customName:c.custom_name,customWidth:c.custom_width_mm,customDepth:c.custom_depth_mm,records:{...(c.component_records||{})},customComponents:JSON.parse(JSON.stringify(c.custom_components||[])),selected:'part:board'};refresh();},
       setCustomComponents:items=>{state.customComponents=JSON.parse(JSON.stringify(items));refresh();},
-      render:draw,destroy:()=>{disposed=true;resizeObserver.disconnect();if(frameRequest)cancelAnimationFrame(frameRequest);}};
+      render:draw,destroy:()=>{disposed=true;diagnostics=null;clearInterval(liveTimer);resizeObserver.disconnect();if(frameRequest)cancelAnimationFrame(frameRequest);}};
     root.vp3BuildExplorer=api;refresh();return api;
   }};
 })();

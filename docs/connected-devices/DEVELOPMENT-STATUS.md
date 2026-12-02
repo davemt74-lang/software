@@ -1,3 +1,15 @@
+2026-12-02 diagnostics continuation: Cloud #1046 is merged at
+8fc9c52df63e87f815e336e4d7694e375b3fdd0d after 69 successful current-head
+hosted jobs and nine verified scope skips, including Section 15 MySQL, verified
+HTTPS interoperability and browser checks. Native #395 still awaits its hosted
+qualification. A separate diagnostics candidate adds read-only HomeServer USB
+readers for both bench SDKs, strict report provenance/link status and live overlays
+on the existing Builder diagrams, bound to the selected purchased unit and exact
+installation. Local evidence: 105 SQLite/MySQL service checks, six canonical
+HTTPS scenarios, 15 native serial/recovery tests, three actual native-to-Cloud
+HTTPS scenarios and 27 browser checks. Its hosted release gates remain pending;
+physical acceptance awaits the kits. See [scope and score criteria](KIT-LIVE-DIAGNOSTICS-V1.md).
+
 2026-12-02 kit connection slice: new per-installation Cloud pairing/session/
 revocation service, typed component diagnostics, separate freshness, private Chat
 acknowledgements, owner controls and two explicitly simulated profiles are

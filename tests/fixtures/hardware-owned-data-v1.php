@@ -38,7 +38,12 @@ function fixture_owned_initialize(PDO $pdo):void
     $product['kit_items']=$canonical['kit_items'];
     vp3_hardware_store_request_v1($pdo,fixture_store_user(1),['owner_id'=>1,'action'=>'product_save','expected_revision'=>$kit['revision'],'product'=>$product]);
     $call=static fn(string $action,array $args=[]):array=>vp3_hardware_store_request_v1($pdo,$buyer,['owner_id'=>2,'action'=>$action]+$args);
-    $cart=$call('cart_set',['expected_revision'=>vp3_hardware_store_cart_v1($pdo,2)['revision'],'items'=>[['product_id'=>$kit['id'],'quantity'=>2],['product_id'=>'c1000000-0000-4000-8000-000000000001','quantity'=>3]]])['cart'];
+    $items=[['product_id'=>$kit['id'],'quantity'=>2],['product_id'=>'c1000000-0000-4000-8000-000000000001','quantity'=>3]];
+    if(defined('VP3_HARDWARE_DEVICE_BROWSER_FIXTURE')){
+        $screen=array_values(array_filter($catalog,static fn(array $p):bool=>($p['kit_id']??null)==='screen-camera-starter-v1'))[0];
+        $items[]=['product_id'=>$screen['id'],'quantity'=>1];
+    }
+    $cart=$call('cart_set',['expected_revision'=>vp3_hardware_store_cart_v1($pdo,2)['revision'],'items'=>$items])['cart'];
     $shipping=['name'=>'Fixture Buyer','line1'=>'120 Test Lane','line2'=>'','city'=>'Phoenix','region'=>'AZ','postal_code'=>'85020','country'=>'US'];
     $review=$call('cart_review',['shipping'=>$shipping,'email'=>'buyer@example.test'])['review'];
     if(!$review['can_checkout'])throw new RuntimeException('Owned browser purchase is not eligible.');

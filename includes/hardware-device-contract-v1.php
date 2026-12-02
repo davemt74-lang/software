@@ -16,7 +16,9 @@ function vp3_device_contract_v1(): array
     if($raw===false)throw new Vp3DeviceExceptionV1('UNAVAILABLE','Device connections need the complete reviewed deployment.',503);
     try{$decoded=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
     catch(JsonException){throw new Vp3DeviceExceptionV1('UNAVAILABLE','The device connection contract is unavailable.',503);}
-    if(!is_array($decoded)||($decoded['protocol']??null)!=='vp3.device.v1'||!is_array($decoded['profiles']??null))
+    if(!is_array($decoded)||($decoded['protocol']??null)!=='vp3.device.v1'||!is_array($decoded['profiles']??null)
+        ||($decoded['report_sources']??null)!==['device_report','usb_driver','simulation']
+        ||($decoded['board_links']??null)!==['connected','disconnected','unverified'])
         throw new Vp3DeviceExceptionV1('UNAVAILABLE','The device connection contract is unavailable.',503);
     return $contract=$decoded;
 }

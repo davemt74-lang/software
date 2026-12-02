@@ -6,6 +6,11 @@ pairing, installation credentials, sessions, component reports and a private Cha
 acknowledgement, exercised by explicit browser/Python simulators. Reported and
 physical evidence remain separate. Existing bench firmware is still local-only.
 
+[Live kit diagnostics](KIT-LIVE-DIAGNOSTICS-V1.md) adds an explicit read-only
+HomeServer USB gateway for both bench protocols and exact-installation overlays
+on the existing Builder diagram. Driver reports and physical acceptance remain
+separate; see its current qualification and release gates.
+
 [Hardware Builds HB1](HARDWARE-BUILDS-V1.md) adds the owner 3D kit/build canvas, private storage, SDK service requirements and manual install/update history. It preserves Agent Chat and does not implement CD1 device pairing or firmware execution.
 
 [VP3 Store v1](HARDWARE-STORE-V1.md) is the main VP3 product catalog, cart,

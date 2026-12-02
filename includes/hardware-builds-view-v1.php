@@ -28,6 +28,17 @@
   </div>
   <div class="compatibility" aria-live="polite"><span class="status-word" id="vhs-fit">Check battery polarity</span><span class="hw-small hw-muted" id="vhs-fit-detail">Physical fit does not establish firmware support.</span></div>
 
+  <section class="studio-block hw-live" aria-labelledby="vhs-live-heading">
+    <h3 id="vhs-live-heading">Live kit diagnostics</h3>
+    <p class="hw-small hw-muted">Select the purchased kit and installation to overlay its reports on this schematic. Driver readiness does not verify sound, image quality or wiring.</p>
+    <div class="studio-config">
+      <label class="hw-label">Purchased kit<select class="hw-select" id="vhs-live-unit"><option value="">Choose your kit…</option></select></label>
+      <label class="hw-label">Installation<select class="hw-select" id="vhs-live-installation" disabled><option value="">Choose its installation…</option></select></label>
+      <button class="hw-btn" id="vhs-live-refresh" type="button">Refresh diagnostics</button>
+    </div>
+    <p class="hw-small" id="vhs-live-status" role="status">No kit selected · planning view</p>
+    <div class="hw-live-parts" id="vhs-live-parts" aria-label="Reported components"></div>
+  </section>
   <div class="studio-workspace">
     <div class="studio-stage">
       <svg class="scene" id="vhs-scene" role="img" aria-label="Rotatable 3D schematic of the selected hardware build. Use the inspection menu for an accessible list of components and connections." viewbox="0 0 600 402"><title>VP3 hardware build</title></svg>
