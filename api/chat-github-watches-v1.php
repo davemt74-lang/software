@@ -7,6 +7,7 @@ require_once dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/chat-sources-v1.php';
 require_once dirname(__DIR__).'/includes/chat-github-watches-v1.php';
 require_once dirname(__DIR__).'/includes/agent-github-repair-publication-v1.php';
+require_once dirname(__DIR__).'/includes/agent-github-retries-v1.php';
 require_once dirname(__DIR__).'/includes/agent-email-preferences-http-v1.php';
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: private, no-store');
@@ -31,6 +32,9 @@ try{
         'repair_cancel'=>['assignment_id','revision'],
         'repair_publication_review','repair_recover'=>['assignment_id'],
         'repair_publish'=>['assignment_id','review_revision'],
+        'retry_review'=>['watch_id','run_id'],
+        'retry_approve'=>['watch_id','run_id','review_epoch','review_revision'],
+        'retry_status'=>['retry_id'],
         default=>throw new DomainException('Choose a watch action.',422),
     };
     if(array_diff(array_keys($input),['action','owner_key','agent_id','conversation_id','csrf_token',...$fields]))
@@ -45,6 +49,10 @@ try{
         throw new DomainException('Open the original saved private Chat.',422);
     $hex=static fn(mixed $value,int $length):bool=>is_string($value)&&preg_match('/\A[a-f0-9]{'.$length.'}\z/D',$value)===1;
     foreach($fields as $field){
+        if(in_array($field,['run_id','review_epoch'],true)){
+            if(!is_int($input[$field]??null)||$input[$field]<1||$input[$field]>9007199254740991)throw new DomainException('Choose an exact workflow retry review.',422);
+            continue;
+        }
         if($field==='operation'||$field==='github_revision'&&$action==='control')continue;
         $length=in_array($field,['source_revision','review_revision'],true)?64:32;
         if(!$hex($input[$field]??null,$length))throw new DomainException('Choose an exact reviewed watch request.',422);
@@ -72,6 +80,9 @@ try{
         'repair_publication_review'=>['review'=>vp3_github_repair_publication_review_v1($pdo,$scope,$input['assignment_id'])],
         'repair_publish'=>['assignment'=>vp3_github_repair_publication_approve_v1($pdo,$scope,$input['assignment_id'],$input['review_revision'],null,$current)],
         'repair_recover'=>vp3_github_repair_publication_recover_v1($pdo,$scope,$input['assignment_id'],null,$current),
+        'retry_review'=>['review'=>vp3_github_retry_review_v1($pdo,$scope,$input['watch_id'],$input['run_id'])],
+        'retry_approve'=>['retry'=>vp3_github_retry_approve_v1($pdo,$scope,$input['watch_id'],$input['run_id'],$input['review_epoch'],$input['review_revision'],null,null,$current)],
+        'retry_status'=>['retry'=>vp3_github_retry_public_v1($pdo,$scope,$input['retry_id'])],
     };
     $current();
     echo json_encode(['ok'=>true,'owner_key'=>(string)$user['id'],'agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id']]+$result,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -160,6 +160,22 @@ try {
   if(ownerContext)await ownerContext.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   if (ownerContext) await ownerContext.addCookies(ownerCookies);
   const ownerApi=ownerContext?.request || await request.newContext({baseURL:origin,extraHTTPHeaders:{Cookie:'PHPSESSID='+owner.session}});
+  const deviceContract=path.join(site,'contracts/connected-devices/v1.json');
+  const contractSource=readFileSync(deviceContract);
+  for(const failure of ['missing','malformed']){
+    if(failure==='missing')renameSync(deviceContract,deviceContract+'.saved');
+    else writeFileSync(deviceContract,'{invalid');
+    try{
+      const shell=await ownerApi.get('/chat.php?agent=system&conversation_id=8');
+      assert.equal(shell.status(),200,'Optional device '+failure+' deployment must not break Chat');
+      const html=await shell.text();assert.match(html,/'?deviceProfiles"?:\[\]/);
+      assert.match(html,/id="chatForm"/,'Original Chat composer remains available');
+    }finally{
+      if(failure==='missing')renameSync(deviceContract+'.saved',deviceContract);
+      else writeFileSync(deviceContract,contractSource);
+    }
+  }
+  console.log('PASS missing/malformed optional device contract preserves the real Chat shell');
   const first=await pair(origin,ownerApi,owner,'Studio iPhone');
   const second=await pair(origin,ownerApi,owner,'Crew Android');
   // Simulate an installed phone/camera deployment that has not installed the new owner-reply table.
