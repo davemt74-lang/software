@@ -259,6 +259,12 @@ try {
   await checkpoint(fixture.entries,0,null);panel=await refresh(page);
   sql("UPDATE tracks SET visibility='private',owner_user_id=22,title='PRIVATE BROWSER SESSION TITLE' WHERE id=71");
   panel=await refresh(page);
+  // The acknowledged read starts asynchronous item-view rendering. Assert the
+  // redacted DOM after that projection finishes, rather than in the HTTP frame.
+  await page.waitForFunction(()=>{
+    const panel=document.querySelector('[data-chat-view="player"] [data-music-session]');
+    return panel&&!panel.textContent.includes('History Moonlight')&&!panel.textContent.includes('PRIVATE BROWSER SESSION TITLE');
+  },null,{timeout:10000});
   check(!(await panel.textContent()).includes('History Moonlight')&&!(await panel.textContent()).includes('PRIVATE BROWSER SESSION TITLE'),'Private source revocation removes stale and current titles');
   check(await panel.getByRole('button',{name:'Play session',exact:true}).isDisabled(),'Unavailable current entry cannot start playback');
   check(await panel.getByRole('button',{name:'Save as playlist',exact:true}).isDisabled(),'Unavailable source cannot be copied into another playlist');

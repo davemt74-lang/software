@@ -141,6 +141,7 @@
     return true;
   }
   function renderEditor(value) {
+    if (value.type === 'retry') { renderRetryEditor(value);return; }
     if (value.type === 'repair') { renderRepairEditor(value);return; }
     if (!editorCurrent(value)) return;value.content.replaceChildren();value.footer.replaceChildren();
     value.status.classList.toggle('vp3-gh-watch-error',Boolean(value.error));
@@ -258,6 +259,24 @@
       item.append(details,state);
       if (snapshot?.repository) details.append(node('p',snapshot.repository,'vp3-gh-watch-muted'));
       if (record) details.append(node('p','Latest observed head: ' + String(record.head || '').slice(0,12) + '. Checks passed does not establish merge readiness.'));
+      for (const run of record?.workflows || []) {
+        const match = String(run.url || '').match(/\/actions\/runs\/([1-9]\d*)$/),runId = match ? Number(match[1]) : 0;
+        const already = (member.retries || []).some(retry => retry.available && retry.proof?.run_id === runId && retry.proof?.source_attempt === run.attempt);
+        if (run.state !== 'failure' || !positive(runId) || already || record.merged || record.closed) continue;
+        const retry = button('Review retry · ' + String(run.name || 'Failed workflow'),'retry-review',() => { void openRetry(group,member,runId); });
+        retry.disabled = entry.stale || watchBusy.has(member.watch_id) || watch?.status !== 'active' || !ready();details.append(retry);
+      }
+      for (const retry of member.retries || []) {
+        if (!retry.available || !record) continue;
+        const section = node('section',undefined,'vp3-gh-repair');section.dataset.githubRetry = retry.id;
+        section.append(node('h4','Workflow retry'),node('p',String(retry.proof?.workflow_name || 'Workflow')),
+          node('p',retryLabel(retry.state),'vp3-gh-watch-member-state'));
+        section.append(node('p','Reviewed attempt: ' + retry.proof.source_attempt + (retry.observed_attempt ? ' · Later attempt observed: ' + retry.observed_attempt : ''),'vp3-gh-watch-muted'));
+        if (retry.reason === 'initiator_unverified') section.append(node('p','A later attempt was observed. Who started it could not be verified.','vp3-gh-watch-muted'));
+        if (['submitting','uncertain','submitted'].includes(retry.state)) section.append(node('p','The original request will not be sent again. The server watch checks for a later attempt.','vp3-gh-watch-muted'));
+        const check = button('Check retry result','retry-status',() => { void checkRetry(group,member,retry); });
+        check.disabled = entry.stale || watchBusy.has(member.watch_id) || !ready();section.append(check);details.append(section);
+      }
       const investigation = record?.investigation;
       if (investigation?.head === record?.head && investigation?.summary) {
         details.append(node('h4','Failure investigation'),node('p',investigation.summary),node('p',investigation.next_step));
@@ -394,6 +413,51 @@
     awaiting_approval:'Candidate ready for review',approved:'Candidate approved',publishing:'Publishing the approved candidate',published:'Monitoring repair PR',
     uncertain:'Publication result needs checking',failed:'Repair run needs attention',blocked:'Repair blocked',superseded:'Source changed; assignment superseded',
     cancelled:'Repair canceled',resolved:'Repair verified and resolved'}[state] || 'Repair status unavailable');
+  const retryLabel = state => ({submitting:'Retry submission needs checking',submitted:'Retry accepted; waiting for a later attempt',uncertain:'Retry response unconfirmed',
+    queued:'Retried workflow queued',running:'Retried workflow running',passed:'Retried workflow passed',failed:'Retried workflow failed; another attempt needs a new review',
+    cancelled:'Retried workflow canceled',rejected:'GitHub rejected the retry',blocked:'Retry blocked',superseded:'Source or attempt changed; retry superseded'}[state] || 'Retry status unavailable');
+  async function openRetry(group,member,runId) {
+    const cid=group.conversation_id,captured=epoch;if(!ready(cid))return;
+    const bound={ownerKey:account.owner,agentId:account.agent,conversationId:cid,isCurrent:()=>captured===epoch&&scopeCurrent(cid)};
+    const value=createEditor(null,bound);if(!value)return;
+    value.type='retry';value.group=group;value.member=member;value.runId=runId;value.busy='review';
+    value.dialog.querySelector('h2').textContent='Review failed-job retry';renderRetryEditor(value);
+    try{
+      const data=await api('retry_review',{watch_id:member.watch_id,run_id:runId},cid);
+      if(!editorCurrent(value))return;
+      const review=data.review;
+      if(review?.ready!==true || !hex(review.review_revision,64) || !positive(review.review_epoch) || review.proof?.run_id!==runId
+        || !Array.isArray(review.proof.failed_jobs) || !review.proof.failed_jobs.length)throw new Error('The exact failed-job retry review could not be verified.');
+      value.review=review;
+    }catch(error){if(editorCurrent(value)){if([401,403,419].includes(Number(error.status)))withdrawGitHubDetails();value.error=errorText(error);}}
+    finally{if(editorCurrent(value)){value.busy='';renderRetryEditor(value);}}
+  }
+  function renderRetryEditor(value) {
+    if(!editorCurrent(value))return;value.content.replaceChildren();value.footer.replaceChildren();
+    value.status.textContent=value.error || (value.busy?'Checking the exact failed-job retry…':'');
+    const review=value.review;if(!review)return;const proof=review.proof;
+    value.content.append(node('p',proof.repository+' · PR #'+proof.pr_number),node('h3',proof.workflow_name),
+      node('p','PR head: '+proof.head_sha),node('p','PR base: '+proof.base_sha),node('p','Workflow run '+proof.run_id+' · Attempt '+proof.source_attempt));
+    const jobs=node('ul');for(const job of proof.failed_jobs)jobs.append(node('li','Failed job '+job.id+' · '+job.conclusion));
+    value.content.append(jobs,node('p',review.effect),node('p','Review expires: '+date(review.expires_epoch),'vp3-gh-watch-muted'));
+    if(!value.sent){const approve=button('Approve retry of failed jobs','retry-approve',()=>{void approveRetry(value);});approve.disabled=Boolean(value.busy)||Date.now()>review.expires_epoch*1000;value.footer.append(approve);}
+    if(value.sent)value.content.append(node('p','The saved retry result is being followed in the original Chat card. Close this review and refresh that card.'));
+  }
+  async function approveRetry(value) {
+    if(!editorCurrent(value)||value.busy||value.sent||!value.review)return;
+    const cid=value.cid,revision=epoch,watchId=value.member.watch_id;value.busy='approve';value.sent=true;watchBusy.add(watchId);renderRetryEditor(value);
+    try{
+      await api('retry_approve',{watch_id:watchId,run_id:value.runId,review_epoch:value.review.review_epoch,review_revision:value.review.review_revision},cid,{mutating:true});
+      if(editorCurrent(value))closeEditor();
+    }catch(error){if(editorCurrent(value)){if([401,403,419].includes(Number(error.status)))withdrawGitHubDetails();else value.error=errorText(error)+' Check the original watch card; the retry will not be automatically sent again.';}}
+    finally{watchBusy.delete(watchId);if(editorCurrent(value)){value.busy='';renderRetryEditor(value);}if(revision===epoch&&scopeCurrent(cid))await refreshMounted(true);}
+  }
+  async function checkRetry(group,member,retry) {
+    const cid=group.conversation_id,revision=epoch;if(!ready(cid)||watchBusy.has(member.watch_id))return;watchBusy.add(member.watch_id);
+    try{await api('retry_status',{retry_id:retry.id},cid);}
+    catch(error){if(revision===epoch&&scopeCurrent(cid)){if([401,403,419].includes(Number(error.status)))withdrawGitHubDetails();else notice(errorText(error));}}
+    finally{watchBusy.delete(member.watch_id);if(revision===epoch&&scopeCurrent(cid))await refreshMounted(true);}
+  }
   async function openRepair(group,member,publication) {
     const cid=group.conversation_id,captured=epoch;
     if (!ready(cid)) return;
@@ -450,14 +514,14 @@
   }
   function withdrawGitHubDetails(broadcast = true) {
     authorityGeneration++;runtime()?.invalidateGitHubWatchRefresh?.();
-    if (editor?.type === 'repair') closeEditor();
+    if (['repair','retry'].includes(editor?.type)) closeEditor();
     if (editor) { editor.review = null;editor.read?.abort();if (editor.group?.available) editor.group = null;
       editor.error = reasonText('access_changed');if (editorCurrent(editor)) renderEditor(editor);else closeEditor(); }
     for (const [element,entry] of mounted) {
       const members = entry.group.members.map(member => {
         const watch = member.watch ? {...member.watch,access_current:false,record:null} : null;
         if (watch) { delete watch.repository_id;delete watch.repository;delete watch.number; }
-        return {...member,key:'',snapshot:null,watch,repair:null};
+        return {...member,key:'',snapshot:null,watch,repair:null,retries:[]};
       });
       entry.group = {...entry.group,available:false,reason:'access_changed',github_revision:null,members};entry.stale = true;
       element._vp3ChatGitHubWatches = entry.group;renderCard(element,entry);
