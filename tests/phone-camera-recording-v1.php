@@ -3,8 +3,8 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
 require_once dirname(__DIR__).'/includes/notifications.php';
-function db():PDO{return $GLOBALS['pdo'];}
-function table_exists(string $name):bool{return schema_metadata_table_exists(db(),$name);}
+if(!function_exists('db')){function db():PDO{return $GLOBALS['pdo'];}}
+if(!function_exists('table_exists')){function table_exists(string $name):bool{return schema_metadata_table_exists(db(),$name);}}
 
 function has_permission(string $permission,array $user):bool { return true; }
 function url(string $path):string { return '/vp3'.$path; }
