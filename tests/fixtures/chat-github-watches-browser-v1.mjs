@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {localPort} from './phone-site-v1.mjs';
 
 const source = path.resolve(fileURLToPath(new URL('../..',import.meta.url)));
-export async function githubWatchFixture({repairs = false,retries = false,dependencies = false} = {}) {
+export async function githubWatchFixture({repairs = false,retries = false,dependencies = false,dashboard = false} = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'vp3-chat-github-http-'));
   const php = process.env.VP3_PHP_BINARY || process.env.PHP_BINARY || 'php';
   const env = {...process.env,VP3_CSG_HTTP_ROOT:root,VP3_CSG_HTTP_SOURCE:source,PHP_CLI_SERVER_WORKERS:'4'};
@@ -18,11 +18,18 @@ export async function githubWatchFixture({repairs = false,retries = false,depend
   const scalar = sql => value('$pdo->query(' + JSON.stringify(sql) + ')->fetchColumn()');
   const close = async () => { if (server?.pid) { try { process.kill(-server.pid,'SIGTERM'); } catch {} } await fs.rm(root,{recursive:true,force:true}); };
   try {
-    for (const directory of ['api','includes']) await fs.mkdir(path.join(root,directory));
-    for (const name of ['chat-sources-v1.php','chat-github-watches-v1.php','chat-v236.php']) await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
+    for (const directory of ['api','includes',...(dashboard?['admin']:[])]) await fs.mkdir(path.join(root,directory));
+    for (const name of ['chat-sources-v1.php','chat-github-watches-v1.php','chat-v236.php',...(dashboard?['github-project-dashboard-v1.php','admin-github-connection-status-v1.php']:[])]) await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
     for (const entry of await fs.readdir(path.join(source,'includes'),{withFileTypes:true})) if (entry.isFile() && entry.name !== 'bootstrap.php')
       await fs.symlink(path.join(source,'includes',entry.name),path.join(root,'includes',entry.name));
     await fs.writeFile(path.join(root,'includes/bootstrap.php'),'<?php require getenv("VP3_CSG_HTTP_SOURCE")."/tests/fixtures/chat-github-watches-http-v1.php";');
+    if(dashboard){
+      await fs.copyFile(path.join(source,'github-workspace.php'),path.join(root,'github-workspace.php'));
+      // Page asset hashes resolve against the isolated root too.
+      for(const name of ['github-project-dashboard-v1.js','github-workspace-v1.js'])await fs.symlink(path.join(source,name),path.join(root,name));
+      for(const name of ['github-connection-status.php','_header.php','_footer.php','admin-header-standard-v1.css','admin-agent-v1.css'])await fs.copyFile(path.join(source,'admin',name),path.join(root,'admin',name));
+      await fs.appendFile(path.join(root,'includes/bootstrap.php'),'require_once getenv("VP3_CSG_HTTP_SOURCE")."/tests/fixtures/github-dashboard-shell-v1.php";');
+    }
     run('csg_http_fixture_seed(' + String(repairs) + ',' + String(retries) + ',' + String(dependencies) + ');');
     await fs.writeFile(path.join(root,'session.php'),`<?php require __DIR__.'/includes/bootstrap.php';header('Content-Type: application/json');echo json_encode(['csrf'=>csrf_token(),'binding'=>vp3_catch_up_page_binding_v1(current_user())]);`);
     const composer = (await fs.readFile(path.join(source,'chat-legacy-v108.php'),'utf8')).match(/<form class="chat-composer" id="chatForm">[\s\S]*?<\/form>/)?.[0];
@@ -41,7 +48,7 @@ ${['chat.js','chat-tools.js','chat-source-commands-v1.js','chat-github-watches-v
 $path=(string)parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(preg_match('~\\.(css|js)$~',$path)){$file=realpath(getenv('VP3_CSG_HTTP_SOURCE').$path);if($file&&str_starts_with($file,getenv('VP3_CSG_HTTP_SOURCE').'/')){header('Content-Type: '.(str_ends_with($file,'.css')?'text/css':'text/javascript'));readfile($file);return true;}}
 if($path==='/api/chat-v236.php'){$input=json_decode((string)file_get_contents('php://input'),true)?:[];if(($input['action']??'')==='activity'){require __DIR__.'/includes/bootstrap.php';$cid=(int)($input['conversation_id']??11);$q=db()->prepare('SELECT COALESCE(MAX(id),0) FROM chat_messages WHERE conversation_id=?');$q->execute([$cid]);header('Content-Type: application/json');echo json_encode(['ok'=>true,'updates'=>[],'latest_id'=>0,'unread_count'=>0,'conversation_id'=>$cid,'latest_message_id'=>(int)$q->fetchColumn()]);return true;}}
-if(str_starts_with($path,'/api/')&&!in_array($path,['/api/chat-sources-v1.php','/api/chat-github-watches-v1.php','/api/chat-v236.php'],true)){header('Content-Type: application/json');echo '{"ok":true,"items":[],"unread":0,"agents":[]}';return true;}
+if(str_starts_with($path,'/api/')&&!in_array($path,['/api/chat-sources-v1.php','/api/chat-github-watches-v1.php','/api/chat-v236.php',${dashboard?"'/api/github-project-dashboard-v1.php','/api/admin-github-connection-status-v1.php',":''}],true)){header('Content-Type: application/json');echo '{"ok":true,"items":[],"unread":0,"agents":[]}';return true;}
 return false;`);
     const port = await localPort(),base = 'http://127.0.0.1:' + port;
     server = spawn(php,['-d','display_errors=0','-d','opcache.enable_cli=0','-S','127.0.0.1:' + port,'-t',root,path.join(root,'router.php')],{env,detached:true,stdio:['ignore','ignore','pipe']});
@@ -57,7 +64,7 @@ return false;`);
       const raw = await result.text();let data;try { data = JSON.parse(raw); } catch { throw Error('HTTP '+result.status+': '+raw+'\n'+logs); }
       return {status:result.status,data,headers:result.headers};
     }
-    return {root,base,run,value,scalar,call,close,get logs(){return logs;},
+    return {root,base,run,value,scalar,call,close,cookie,session,get logs(){return logs;},
       source:(action,fields={},options={})=>call(action,fields,{...options,endpoint:'/api/chat-sources-v1.php'}),
       async configure(changes){const previous=JSON.parse(await fs.readFile(path.join(root,'state.json'),'utf8'));await fs.writeFile(path.join(root,'state.json'),JSON.stringify({...previous,...changes}));},
       async providerReads(){try{return (await fs.readFile(path.join(root,'provider-reads.jsonl'),'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));}catch{return [];}},
