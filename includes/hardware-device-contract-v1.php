@@ -10,7 +10,15 @@ final class Vp3DeviceExceptionV1 extends RuntimeException
 function vp3_device_contract_v1(): array
 {
     static $contract=null;
-    return $contract??=json_decode((string)file_get_contents(dirname(__DIR__).'/contracts/connected-devices/v1.json'),true,32,JSON_THROW_ON_ERROR);
+    if($contract!==null)return $contract;
+    $path=dirname(__DIR__).'/contracts/connected-devices/v1.json';
+    $raw=is_readable($path)?@file_get_contents($path):false;
+    if($raw===false)throw new Vp3DeviceExceptionV1('UNAVAILABLE','Device connections need the complete reviewed deployment.',503);
+    try{$decoded=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
+    catch(JsonException){throw new Vp3DeviceExceptionV1('UNAVAILABLE','The device connection contract is unavailable.',503);}
+    if(!is_array($decoded)||($decoded['protocol']??null)!=='vp3.device.v1'||!is_array($decoded['profiles']??null))
+        throw new Vp3DeviceExceptionV1('UNAVAILABLE','The device connection contract is unavailable.',503);
+    return $contract=$decoded;
 }
 
 /** json_decode validates syntax/UTF-8 first; this walk also rejects decoded duplicate keys. */

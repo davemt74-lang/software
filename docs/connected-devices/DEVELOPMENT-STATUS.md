@@ -4,7 +4,9 @@ acknowledgements, owner controls and two explicitly simulated profiles are
 implemented locally. Python HTTPS simulation also reaches the actual PHP service
 and database, including lost-response recovery. Local evidence: 90 SQLite and
 90 MySQL checks, 25 Chromium checks and four actual HTTPS interoperability
-scenarios. Hosted checks and merge remain pending. Existing board firmware is
+scenarios. Hosted checks and merge status are recorded in
+[Cloud #1046](https://github.com/davemt74-lang/software/pull/1046) and
+[HomeServer #395](https://github.com/davemt74-lang/otro/pull/395). Existing board firmware is
 still local-only; physical acceptance, media integration, signed updates,
 protected device storage and per-kit Tracky federation remain open. Read
 [the scoped implementation and evidence](KIT-CONNECTION-V1.md).
