@@ -256,6 +256,7 @@ function vp3_phone_camera_transition_v1(PDO $pdo,array $row,string $action,array
         $row['expires_at']=min($now+VP3_PHONE_CAMERA_REQUEST_SECONDS_V1,(int)$row['device_expires']);
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_sessions_v1 SET state='sharing',started_at=?,holder_seen=?,expires_at=? WHERE id=?",
             [$now,$now,$row['expires_at'],$id]);
+        vp3_phone_owner_activity_notice_v1($pdo,(int)$row['owner_user_id'],$row['device_id'],'stream',$id,'phone-tracking.php?device_id='.$row['device_id'],$now);
     } elseif ($action==='offer' || $action==='answer') {
         if ($row['state']==='requested' || ($action==='answer' && $row['offer_sdp']===null)) throw new RuntimeException('Wait for the phone to share.',409);
         $field=$holder ? 'offer_sdp' : 'answer_sdp';

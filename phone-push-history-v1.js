@@ -1,0 +1,27 @@
+(() => {
+  'use strict';
+  const labels={queued:'Queued',attempting:'Attempting delivery',accepted:'Push service accepted · display unconfirmed',shown:'Installation reported showing',opened:'Opened in VP3 Phone',retry:'Waiting to retry',uncertain:'Send outcome uncertain · no automatic resend',failed:'Failed',cancelled:'Canceled',expired:'Expired'};
+  const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',location_visit:'Location update'};
+  const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
+  window.VP3PhonePushHistoryV1=(host,history)=>{
+    if(!host)return;
+    const signature=JSON.stringify(history||null);if(host.dataset.signature===signature)return;host.dataset.signature=signature;
+    host.replaceChildren();
+    const add=(parent,tag,text)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e;};
+    add(host,'h4','Notification history');
+    add(host,'p','Latest 30 notifications from the last 30 days. A display report does not confirm a person saw the alert.');
+    if(history?.available!==true){add(host,'p','History is unavailable. Ask the administrator to run Database Upgrade.');return;}
+    const items=Array.isArray(history.items)?history.items.slice(0,30):[];
+    if(!items.length){add(host,'p','No saved notifications for this phone.');return;}
+    const list=add(host,'ol','');
+    for(const item of items){
+      if(!/^[a-f0-9]{32}$/.test(item.event_ref||'')||!Object.hasOwn(labels,item.stage))continue;
+      const li=add(list,'li','');
+      add(li,'strong',(kinds[item.kind]||'Notification')+' · '+labels[item.stage]);
+      const parts=['Requested '+stamp(item.created_epoch),'Attempts '+(Number.isSafeInteger(item.attempts)?item.attempts:0)];
+      for(const [key,label] of [['send_started_epoch','Attempt started'],['provider_accepted_epoch','Service accepted'],['client_observed_epoch','Display reported'],['opened_epoch','Opened'],['retry_at','Next retry']])if(stamp(item[key]))parts.push(label+' '+stamp(item[key]));
+      add(li,'p',parts.join(' · '));
+      if(typeof item.reason==='string'&&item.reason)add(li,'p',item.reason);
+    }
+  };
+})();

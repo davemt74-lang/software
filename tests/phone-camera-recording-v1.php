@@ -2,6 +2,9 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
+require_once dirname(__DIR__).'/includes/notifications.php';
+function db():PDO{return $GLOBALS['pdo'];}
+function table_exists(string $name):bool{return schema_metadata_table_exists(db(),$name);}
 
 function has_permission(string $permission,array $user):bool { return true; }
 function url(string $path):string { return '/vp3'.$path; }
@@ -26,6 +29,7 @@ $pdo->exec("PRAGMA foreign_keys=ON;
     CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,user_id INTEGER,conversation_id INTEGER,role TEXT,message TEXT,context_json TEXT);
     CREATE TABLE user_media_assets(id INTEGER PRIMARY KEY,user_id INTEGER,media_type TEXT,mime_type TEXT,title TEXT,file_path TEXT,file_size INTEGER,
         duration_seconds REAL,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT)");
+$pdo->exec('CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
 vp3_phone_schema_v1($pdo);vp3_phone_chat_schema_v1($pdo);vp3_phone_record_schema_v1($pdo,'');
 $pair=static function()use($pdo):array {
     $invite=vp3_phone_owner_v1($pdo,1,'invite',['request_id'=>bin2hex(random_bytes(16))]);
@@ -80,6 +84,9 @@ $pdo->exec('DROP TRIGGER fail_receipt');
 $done=$submit($input+$newTake+['index'=>1],$last);
 check_record($done['recording']['state']==='submitted' && !isset($done['recording']['asset_id'],$done['recording']['file_url'])
     && $submit($input+$newTake+['index'=>1],$last)===$done && $holder('review',$ids+$newTake)===$done['recording'],'Lost final response safely recovered');
+check_record((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_editor'")->fetchColumn()===1,'One native owner notification for the accepted recording, including final-chunk replay.');
+$recordNotice=$pdo->query("SELECT * FROM vp3_phone_owner_notices_v1 WHERE kind='editor'")->fetch(PDO::FETCH_ASSOC);
+check_record(vp3_phone_owner_notice_source_v1($pdo,$recordNotice),'Recording alert revalidates its actual recording/session receipt join.');
 $receipt=vp3_phone_record_owner_v1($pdo,1,0,8,'status',$ids)['recording'];
 check_record($receipt['file_url']==='/vp3/media-library-file-v86.php?id='.$receipt['asset_id'] && !isset($receipt['take_id']),'Only owner receives media address');
 $asset=$pdo->query('SELECT * FROM user_media_assets')->fetch(PDO::FETCH_ASSOC);$path=STONEFELLOW_ROOT.'/'.$asset['file_path'];

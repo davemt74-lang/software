@@ -22,8 +22,10 @@ try {
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
     if ($method === 'GET') {
         $action = $_GET['action'] ?? 'state';
-        if (!in_array($action,['state','history','places','information_list'],true)) throw new RuntimeException('Unknown action.',422);
+        if (!in_array($action,['state','history','places','information_list','push_notice','push_status'],true)) throw new RuntimeException('Unknown action.',422);
         $input = [];
+        if($action==='push_status')$input=['device_id'=>$_GET['device_id']??null];
+        if ($action === 'push_notice') $input=['notice_ref'=>$_GET['notice_ref']??null];
         if ($action === 'information_list') $input=['device_id'=>$_GET['device_id']??null];
         if ($action === 'history') {
             $deviceId = $_GET['device_id'] ?? null;
@@ -40,7 +42,7 @@ try {
             throw new RuntimeException('Session expired.', 419);
         }
         $action = $input['action'] ?? null;
-        if (!in_array($action, ['invite','approve','deny','request_start','stop','revoke','set_preferences',
+        if (!in_array($action, ['push_test_owner','invite','approve','deny','request_start','stop','revoke','set_preferences',
             'set_holder_place_access','request_history','stop_history','delete_history','save_place','delete_place','save_communication_grants','agent_access','information_create','information_cancel','information_delete','information_create_file','information_download','dialer_send','dialer_cancel','managed_prepare','managed_cancel','managed_reconcile','managed_end','managed_pilot_dispatch','managed_recording_withdraw','handoff_approve','handoff_owner_cancel'], true)) {
             throw new RuntimeException('Unknown action.', 422);
         }
@@ -53,6 +55,7 @@ try {
     if (!$pdo || !vp3_phone_schema_ready_v1($pdo)) throw new RuntimeException('Upgrade required.', 503);
     $owner = (int)$user['id'];
     $result = match ($action) {
+        'push_notice','push_status','push_test_owner'=>vp3_phone_notification_owner_v1($pdo,$owner,$action,$input,time()),
         'agent_access'=>vp3_phone_agent_device_owner_action_v1($pdo,$user,$input),
         'information_list','information_create','information_cancel','information_delete','information_create_file','information_download' => vp3_phone_information_owner_v1($pdo,$owner,$action,$input),
         'dialer_send','dialer_cancel' => vp3_phone_dialer_owner_v1($pdo,$owner,$action,$input),

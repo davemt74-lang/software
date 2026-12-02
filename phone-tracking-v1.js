@@ -12,6 +12,11 @@
   let handoffSignature='';
   const list = byId('phone-devices');
   const detail = byId('phone-detail');
+  const pushOwner=window.VP3PhonePushOwnerV1?.({host:byId('phone-push-owner'),request});
+  const noticeRef=new URLSearchParams(location.search).get('notice');
+  if(/^[a-f0-9]{32}$/.test(noticeRef||''))void request('push_notice',{notice_ref:noticeRef}).then(data=>{
+    if(typeof data.target_url==='string'&&/^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$/.test(data.target_url))location.assign(new URL(data.target_url,location.href).href);
+  }).catch(()=>{status.textContent='This phone notification is no longer available.';});
   const summary = byId('phone-detail-summary');
   const preferences = byId('phone-preferences');
   const intervalSelect = preferences.elements.update_interval_seconds;
@@ -403,6 +408,7 @@
 
   function renderDetail(d) {
     detail.hidden = !d;
+    pushOwner?.bind(d,!writing);
     renderPreferences(d);
     renderCommunication(d);
     const signature = JSON.stringify(d ? [d.id,d.name,d.role,d.agent_chat,d.allow_location,d.holder_can_save_places,d.generation,d.latitude,d.longitude,d.accuracy,d.fix_at,d.expires_at,connection(d),effectiveState(d),followId,camera.liveCamera(d)?.session_id] : []);
@@ -617,7 +623,7 @@
   async function request(action, fields) {
     const url = new URL(root.dataset.endpoint, location.href);
     const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'X-VP3-Working-Attention':root.dataset.binding, Accept:'application/json'}};
-    if (['state','history','places','information_list'].includes(action)) {
+    if (['state','history','places','information_list','push_status','push_notice'].includes(action)) {
       url.searchParams.set('action',action);
       for (const [key,value] of Object.entries(fields || {})) url.searchParams.set(key,value);
     }
@@ -625,7 +631,7 @@
       opts.method = 'POST';
       if(action==='information_create_file')url.searchParams.set('information_file','1');
       opts.headers['Content-Type'] = 'application/json';
-      opts.body = JSON.stringify({...fields, action, csrf_token:root.dataset.csrf, request_id:crypto.randomUUID()});
+      opts.body = JSON.stringify({...fields, action, csrf_token:root.dataset.csrf, request_id:fields?.request_id||crypto.randomUUID()});
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(),['managed_reconcile','managed_end','managed_pilot_dispatch'].includes(action)?50000:action==='information_create_file'||action==='information_download'?30000:10000);

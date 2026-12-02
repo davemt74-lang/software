@@ -24,6 +24,7 @@ try{
     $transport=vp3_phone_push_transport_ready_v1();
     $health=['runtime'=>PHP_VERSION,'transport_ready'=>$transport['available'],'code'=>$transport['code']];
     vp3_phone_push_delivery_heartbeat_v1($pdo,time(),$health);
+    $reconciled=vp3_phone_notification_reconcile_v1($pdo,time());
     if(!$transport['available']){
         // PHP 8.1 may host the web app, but cannot load the PHP 8.2+ sender.
         // Preflight failure leaves jobs and their attempt counters untouched.
@@ -34,6 +35,7 @@ try{
         // multiple hosts and recover a crash without repeating an unknown send.
         $send=static fn(array $subscription,array $vapid,string $payload,array $options):array=>vp3_phone_push_worker_send_v1($pdo,$subscription,$vapid,$payload,$options);
         $result=vp3_phone_push_delivery_run_v1($pdo,3,'vp3_phone_push_source_current_v1',$send,time());
+        $result['reconciled']=$reconciled;
         $result['pruned']=vp3_phone_push_delivery_prune_v1($pdo,time(),100);
         vp3_phone_push_delivery_heartbeat_v1($pdo,time(),$health);
         echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;

@@ -40,10 +40,11 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
   <script src="phone-managed-call-ui-v1.js?v=5" defer></script>
   <script src="phone-handoff-v1.js?v=1" defer></script>
-  <script src="phone-push-subscriptions-v1.js?v=5" defer></script>
+  <script src="phone-push-history-v1.js?v=1" defer></script>
+  <script src="phone-push-subscriptions-v1.js?v=6" defer></script>
   <script src="phone-shell-v1.js?v=2" defer></script>
   <script src="phone-location-checkins-v1.js?v=1" defer></script>
-  <script src="phone-location-v1.js?v=21" defer></script>
+  <script src="phone-location-v1.js?v=22" defer></script>
 </head>
 <body>
 <main id="phone-location" data-chat-landing="1" data-endpoint="api/phone-location-v1.php" data-email-call-settings-api="api/phone-location-v1.php?workspace_calls=1">
@@ -149,6 +150,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
           <button id="phone-push-test" type="button" class="secondary" hidden>Send test notification</button>
           <p id="phone-push-feedback" role="status"></p>
           <p id="phone-push-test-state" role="status"></p>
+          <details><summary>View notification history</summary><div id="phone-push-history"></div></details>
         </div>
         <p class="phone-install-note">When background delivery is enabled, alerts can notify you about private replies and information requests for this phone. Test status distinguishes push-service acceptance from an alert reported by this installation. Opening an alert checks your current connection and permissions.</p>
       </section>

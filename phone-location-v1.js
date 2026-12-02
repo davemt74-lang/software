@@ -185,6 +185,7 @@
   })),onUnavailable:()=>chat?.openConnection(),onResolved:async notification=>{
     if(dead||pending||notification.device_id!==device?.id)return;
     const target=notification.target;
+    if(target.tab==='owner'){const targetUrl=new URL('phone-tracking.php',location.href);targetUrl.searchParams.set('notice',target.notice_ref);location.assign(targetUrl.href);return;}
     if(target.tab==='info'||target.tab==='phone')chat?.openConnection();
     else if(target.tab==='chat')chat?.openNotification(target.request_id);
     else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_ref);
@@ -709,6 +710,7 @@
     if(claim.expires<=now()){claim=null;write('sessionStorage','claim',null);info='This pairing code expired. Ask for a fresh code.';render();return;}
     const name = el('name').value.trim();
     if (!name) { el('name').focus(); return; }
+    push?.connectGesture(event);
     actionBusy = true; info = 'Sending your connection request…'; render();
     if (!claim.key) claim.key = Array.from(crypto.getRandomValues(new Uint8Array(32)), b=>b.toString(16).padStart(2,'0')).join('');
     claim.name = name; if(!claim.manual)write('sessionStorage','claim',claim);
