@@ -1,3 +1,21 @@
+2026-12-01 SDK audit continuation: recovered Cloud commit 2e063143 was validated
+and published with an identical tree, then further verified defects were repaired.
+Cloud #1039 is merged at 24d4b9065ed569c9a751ba5bf3307b586fececba after 49 successful
+checks and 9 existing scope skips. Otro #390, #391 and #392 are merged; #391 adds
+v0.3.1 safe display initialization, cancel-before-worker checks, the committed
+component lock and a complete source-bound/verified package. #392 rejects typed
+privacy/wire ambiguities and blocks missing declared privacy state. Local final
+checks: 102 Cloud Tracky, retained 99/55/155/153 ownership/Builder/Store/payment,
+60 S31 Python plus actual C sanitizers, native privacy/authority/audio/migrations,
+and Audio Starter 125 native assertions/41 wire envelopes/24+20+6 host/package
+checks. Original Audio Starter and new S31 archives were independently extracted,
+CRC/hash/inventory/image/source checked. Physical acceptance remains unverified.
+The full production software 10/10 target is NOT met: enrollment, credentials,
+media gateway, protected signing/rollback and authenticated per-kit telemetry are
+missing implementations. Final scores, source/check/archive evidence, transport
+assessment and dependency-ordered build gates are in
+[the canonical audit](SDK-INTEGRATION-AUDIT-2026-12-01.md).
+
 2026-12-01 independent SDK audit: confirmed both starter SDKs remain local benches,
 with production kit enrollment/media/permission/Tracky integration unimplemented.
 Otro flash-offset PR #388 reviewed and merged at df795898f6769e75b06c57800d59fbb0f3d11ab2
