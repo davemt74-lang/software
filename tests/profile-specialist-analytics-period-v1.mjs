@@ -50,7 +50,7 @@ function harness({selected=periodRef(),override=null}={}){
   const calendarRange=f.pure.analyticsCalendarRange;
   check(calendarRange(Date.parse('2026-11-16T15:00:00Z'),Date.parse('2026-11-17T15:00:00Z'),'Asia/Tokyo')==='17 Nov 2026','display dates follow the saved zone rather than the browser zone');
   check(calendarRange(Date.parse('2026-03-08T05:00:00Z'),Date.parse('2026-03-09T04:00:00Z'),'America/Havana')==='8 Mar 2026'
-    &&calendarRange(Date.parse('2026-11-01T04:00:00Z'),Date.parse('2026-11-02T05:00:00Z'),'America/Havana')==='1 Nov 2026','gap and repeated-midnight periods retain their included local date');
+    &&calendarRange(Date.parse('2025-11-02T04:00:00Z'),Date.parse('2025-11-03T05:00:00Z'),'America/Havana')==='2 Nov 2025','gap and repeated-midnight periods retain their included local date');
   check(calendarRange(Date.parse('2024-02-28T00:00:00Z'),Date.parse('2024-03-01T00:00:00Z'),'UTC').replace(/\s/g,'')==='28–29Feb2024','inclusive display range retains leap day and excludes the cutoff date');
   check(f.requests[0].action==='analytics_period'&&f.requests[0].ref===periodRef(),'exact selected ref requested');
   check(f.requests[0].chat_agent_id==='7'&&f.requests[0].chat_conversation_id==='11','private scope sent separately');
@@ -79,10 +79,10 @@ function harness({selected=periodRef(),override=null}={}){
   check(!ref(periodRef()+'=')&&!ref(periodRef().replace(':u:',':x:')),'padding and unknown provenance rejected');
   check(!ref(periodRef(1,cutoff+1)),'nonmidnight cutoff rejected');
   check(!ref(periodRef(1,cutoff,'America/New_York','u')),'UTC fallback cannot claim another zone');
-  for(const [stamp,zone] of [['2026-03-08T05:00:00Z','America/Havana'],['2026-09-06T04:00:00Z','America/Santiago'],['2026-11-01T04:00:00Z','America/Havana']]){
+  for(const [stamp,zone] of [['2026-03-08T05:00:00Z','America/Havana'],['2026-09-06T04:00:00Z','America/Santiago'],['2025-11-02T04:00:00Z','America/Havana']]){
     check(ref(periodRef(1,Date.parse(stamp)/1000,zone,'e'))!==null,'canonical local day boundary accepts skipped or first repeated midnight in '+zone);
   }
-  check(ref(periodRef(1,Date.parse('2026-11-01T05:00:00Z')/1000,'America/Havana','e'))===null,'second repeated midnight is not a different report cutoff');
+  check(ref(periodRef(1,Date.parse('2025-11-02T05:00:00Z')/1000,'America/Havana','e'))===null,'second repeated midnight is not a different report cutoff');
   check(!ref(periodRef(1,Date.parse('2026-03-08T05:00:01Z')/1000,'America/Havana','e')),'a nonboundary second after skipped midnight is rejected');
   const href='/sub/chat.php?agent=system&conversation_id=11&profile_analytics='+encodeURIComponent(periodRef());
   check(f.pure.analyticsSource({ref:periodRef(),url:href},'/sub/chat.php')?.chatAgentId===0,'system Agent and base path supported');

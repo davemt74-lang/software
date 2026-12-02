@@ -2,11 +2,12 @@
 .vp3-footer-media[hidden],.vp3-footer-media [hidden]{display:none!important}
 .vp3-footer-media-card{min-width:0;border:1px solid #d7e2df;border-radius:14px;background:#fff;box-shadow:0 7px 28px #132b2426;overflow:hidden;pointer-events:auto}
 .vp3-footer-media-header{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:9px 12px;background:#f3f8f6}
-.vp3-footer-media-title{min-width:0;overflow-wrap:anywhere;font-size:13px}
+.vp3-footer-media-title{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
 .vp3-footer-media button,.vp3-footer-media a{min-height:36px;border-radius:7px;font:inherit}
 .vp3-footer-media button{border:1px solid #cfdbd6;background:white;color:#203d32;padding:7px 10px;cursor:pointer}
 .vp3-footer-media button:focus-visible,.vp3-footer-media a:focus-visible{outline:2px solid #187561;outline-offset:2px}
 .vp3-footer-media-toggle{font-size:12px!important;flex:none}
+.vp3-footer-media-playback{flex:none}
 .vp3-footer-media-body{padding:10px;min-width:0}
 .vp3-footer-media .vp3-youtube-player{margin:0;gap:7px}
 .vp3-footer-media .vp3-youtube-frame,.vp3-footer-stream video{width:100%;height:auto;min-height:0;aspect-ratio:16/9;max-height:min(42dvh,270px);border:0;border-radius:7px;background:#101823;object-fit:contain;display:block}

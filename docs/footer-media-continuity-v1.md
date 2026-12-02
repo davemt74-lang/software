@@ -19,6 +19,8 @@ recreating it. Private selection, logout and source revocation fence replay.
 
 Acceptance criteria: native footer placement at 1440/768/390/320 px; same iframe
 through tool navigation; actual playhead/paused state through document loads;
+uninterrupted playback on minimize with compact native Play/Pause; paused state
+retained on minimize/expand; loading and blocked-autoplay compact controls;
 honest autoplay recovery; one canonical listen; fresh source authorization;
 same-owner Orb delegation; original call handlers; no hangup on minimize;
 approved viewer reconnect without capture start; complete canonical packaging.

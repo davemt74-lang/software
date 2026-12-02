@@ -7,6 +7,10 @@ already opened YouTube video retains its native playback identity, actual
 playhead and paused state through page loads, with fresh source authorization.
 MC4A saved-session cards remain quiet. See [footer media](../footer-media-continuity-v1.md)
 for named acceptance criteria, source boundaries and release qualification.
+The minimized-playback follow-up keeps an already active YouTube iframe running
+and exposes native Play/Pause in its compact header. Expanding does not resume
+an explicitly paused video. Its focused browser and current-head release
+qualification belong to the follow-up implementation PR.
 
 The Admin dashboard now has an audience music/listening summary using the
 existing authorized ML3A platform reader. It shows retained qualified listens,

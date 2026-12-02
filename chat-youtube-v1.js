@@ -220,6 +220,16 @@
     window.VP3FooterMediaV1?.saveYouTube({message_id:Number(active.messageId),video_id:active.video.video_id,playlist_id:active.playlistId,play_id:active.play.fields.play_id,position_ms:position,paused:active.lastState===2||active.navigationPaused===true});
   }
 
+  function syncDockPlayback(active) {
+    if(active!==activePlayer||!active.compactPlayback)return;
+    const unavailable=active.interruption==='unavailable';
+    let state=active.lastState;try{if(active.ready)state=active.player.getPlayerState();}catch{}
+    const playing=[1,3].includes(state);
+    active.compactPlayback.textContent=unavailable?'Unavailable':!active.ready?'Loading…':playing?'Pause':'Play';
+    active.compactPlayback.setAttribute('aria-label',unavailable?'Video unavailable':!active.ready?'Video loading':playing?'Pause video':'Play video');
+    active.compactPlayback.disabled=!active.ready||unavailable;
+  }
+
   function stopPlayer(restoreFocus = false, {preserveNavigation=false,keepLock=false}={}) {
     if (!activePlayer) return;
     if(preserveNavigation)navigationSnapshot(activePlayer);
@@ -279,6 +289,7 @@
     if (seconds > 0) url.searchParams.set('t',String(seconds)+'s');
     watch.href = url.href;
     watch.hidden = !reason || reason === 'next';
+    syncDockPlayback(active);
   }
 
   function playVideo(row, button, video, title, messageId, suggestion, {playlistId='',queue=[],index=-1,musicToken='',onMusicState=null,resumeFromHistory=true,resumeAtMs=null,dockAuthorized=false,navigation=null,continuation=null}={}) {
@@ -320,10 +331,11 @@
     watch.hidden = true;
     controls.append(resumePlayback,watch,close);
     panel.append(frame,status,controls);
-    const dockHandle=window.VP3FooterMediaV1?.mount('youtube',panel,{title:'YouTube · '+title,onMinimize:()=>{const a=activePlayer;if(!a)return;if(a.ready)pauseForMusic();else{a.navigationPaused=true;a.pauseOnReady=true;navigationSnapshot(a);}},onExpand:()=>{if(activePlayer)activePlayer.pauseOnReady=false;}});
+    const compactPlayback=element('button','vp3-footer-media-playback','Loading…');compactPlayback.type='button';compactPlayback.disabled=true;compactPlayback.setAttribute('aria-label','Video loading');
+    const dockHandle=window.VP3FooterMediaV1?.mount('youtube',panel,{title:'YouTube · '+title,compactControl:compactPlayback});
     if(!dockHandle)row.append(panel);
     button.setAttribute('aria-expanded', 'true');
-    const active = {panel, button, video, messageId, suggestion, playlistId, queue, index, musicToken, onMusicState,dockHandle,navigationPosition:navigation?.position_ms||0,navigationPaused:navigation?.paused===true,
+    const active = {panel, button, video, messageId, suggestion, playlistId, queue, index, musicToken, onMusicState,dockHandle,compactPlayback,navigationPosition:navigation?.position_ms||0,navigationPaused:navigation?.paused===true,
       interruptionControls:{status,resume:resumePlayback,watch}};
     active.play = newPlay(active);
     if(continuation?.play_id&&/^[a-f0-9-]{36}$/.test(continuation.play_id)){
@@ -334,11 +346,19 @@
     if(dockHandle)active.navigationTimer=setInterval(()=>navigationSnapshot(active),1000);
     window.VP3_MUSIC_CHAT_V1?.claimSource('youtube',active);
     musicState(active,'starting');
-    resumePlayback.addEventListener('click',() => {
+    const resumeActive=() => {
       if (activePlayer !== active || document.hidden || window.VP3ParticipantContinuity?.selectedContext()) return;
       if (active.interruption === 'next') { queue[index+1]?.(); return; }
-      active.navigationPaused=false;active.pauseOnReady=false;
+      active.navigationPaused=false;
       try { active.player.playVideo(); } catch {} // The native Play control is still available.
+    };
+    resumePlayback.addEventListener('click',resumeActive);
+    compactPlayback.addEventListener('click',() => {
+      if(activePlayer!==active||!active.ready||document.hidden||window.VP3ParticipantContinuity?.selectedContext())return;
+      try{
+        if([1,3].includes(active.player.getPlayerState()))pauseForMusic();
+        else resumeActive();
+      }catch{} // Native state callbacks keep the compact control honest.
     });
     const mount = resume => {
       if (activePlayer !== active || !panel.isConnected) return;
@@ -360,7 +380,7 @@
             try {
               if (validPosition(resume) && (resume % 1000 !== 0||navigation)) event.target.seekTo?.(resume/1000,true);
               active.lastState = event.target.getPlayerState();
-              if(navigation?.paused||active.pauseOnReady){event.target.pauseVideo();active.lastState=api.PlayerState.PAUSED;setInterruption(active,'away');}
+              if(navigation?.paused){event.target.pauseVideo();active.lastState=api.PlayerState.PAUSED;setInterruption(active,'away');}
               navigationSnapshot(active);
               if (active.lastState === api.PlayerState.PLAYING) {
                 window.VP3_MUSIC_CHAT_V1?.claimSource('youtube',active);
@@ -368,6 +388,7 @@
                 musicState(active,'playing');
               }
             } catch {} // The iframe has already received the whole-second start.
+            syncDockPlayback(active);
           },
           onAutoplayBlocked() {
             if (activePlayer === active) { setInterruption(active,'autoplay'); musicState(active,'blocked'); }
@@ -380,7 +401,6 @@
             const previous = active.lastState;
             active.lastState = event.data;
             if (event.data === api.PlayerState.PLAYING) {
-              if(active.dockHandle?.collapsed||active.pauseOnReady){active.player.pauseVideo();return;}
               window.VP3_MUSIC_CHAT_V1?.claimSource('youtube',active);
               active.navigationPaused=false;
               musicState(active,'playing');
@@ -410,6 +430,7 @@
               }
             }
             navigationSnapshot(active);
+            syncDockPlayback(active);
           }
         }});
       }).catch(() => { if(activePlayer===active)musicState(active,'blocked'); }); // The native iframe controls remain available.
@@ -796,10 +817,13 @@
     if (active.ready) {
       try {
         const state = active.player.getPlayerState();
+        active.lastState = state;
         if (state === window.YT.PlayerState.PLAYING) startWatching(active);
         if (state === window.YT.PlayerState.PAUSED && active.wasPlayingWhileLeaving && !active.interruption) {
           setInterruption(active,'away');
         }
+        navigationSnapshot(active);
+        syncDockPlayback(active);
       } catch {} // Playback stays available without a readable player state.
     }
     active.wasPlayingWhileLeaving = false;

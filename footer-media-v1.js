@@ -70,12 +70,14 @@
     card.dataset.mediaType = type;
     const title = node('strong','vp3-footer-media-title',options.title || ({youtube:'YouTube',call:'Phone call',stream:'Phone live stream'}[type]));
     const toggle = node('button','vp3-footer-media-toggle','Minimize'); toggle.type = 'button'; toggle.setAttribute('aria-expanded','true');
-    const body = node('div','vp3-footer-media-body'); body.append(content); header.append(title,toggle); card.append(header,body);
+    const compact = options.compactControl;
+    const body = node('div','vp3-footer-media-body'); body.append(content); header.append(title);
+    if(compact){compact.hidden=true;header.append(compact);}header.append(toggle);card.append(header,body);
     const handle = {type,card,content,collapsed:false,
       minimize() { if (this.collapsed) return; options.onMinimize?.(); this.collapsed = true; card.dataset.collapsed = 'true';
-        body.hidden = true; toggle.textContent = 'Expand'; toggle.setAttribute('aria-expanded','false'); scheduleLayout(); },
+        body.hidden = true; if(compact)compact.hidden=false; toggle.textContent = 'Expand'; toggle.setAttribute('aria-expanded','false'); scheduleLayout(); },
       expand() { if (!this.collapsed) return; for (const c of cards.values()) if(c !== this && c.type !== 'call' && type !== 'call')c.minimize();
-        this.collapsed = false; delete card.dataset.collapsed; body.hidden = false; toggle.textContent = 'Minimize'; toggle.setAttribute('aria-expanded','true'); options.onExpand?.(); scheduleLayout(); },
+        this.collapsed = false; delete card.dataset.collapsed; body.hidden = false; if(compact)compact.hidden=true; toggle.textContent = 'Minimize'; toggle.setAttribute('aria-expanded','true'); options.onExpand?.(); scheduleLayout(); },
       remove() { if (cards.get(type) === this) cards.delete(type); card.remove(); scheduleLayout(); },
       title(text) { title.textContent = String(text).slice(0,160); }
     };

@@ -12,7 +12,8 @@ await context.addInitScript(()=>{
   window.VP3ParticipantContinuity={selectedContext:()=>window.participant?{participant_id:9}:null};
   window.YT={PlayerState:{PLAYING:1,PAUSED:2,BUFFERING:3,ENDED:0},Player:class{
     constructor(frame,config){this.events=config.events;this.frame=frame;this.state=-1;const u=new URL(frame.src);this.id=u.pathname.split('/').at(-1);this.position=Number(u.searchParams.get('start')||0);window.yt=this;
-      queueMicrotask(()=>{this.events.onReady({target:this});if(u.searchParams.get('autoplay')==='1'){if(sessionStorage.getItem('blockAutoplay')){this.state=2;this.events.onAutoplayBlocked();}else this.change(1);}});}
+      const ready=()=>{this.events.onReady({target:this});if(u.searchParams.get('autoplay')==='1'){if(sessionStorage.getItem('blockAutoplay')){this.state=2;this.events.onAutoplayBlocked();}else this.change(1);}};
+      if(sessionStorage.getItem('deferYTReady'))window.finishYTReady=ready;else queueMicrotask(ready);}
     getVideoUrl(){return 'https://www.youtube.com/watch?v='+this.id;}getCurrentTime(){return this.position;}getPlayerState(){return this.state;}getPlaybackRate(){return 1;}
     change(state){this.state=state;this.events.onStateChange({data:state,target:this});}playVideo(){this.change(1);}pauseVideo(){this.change(2);}seekTo(n){this.position=n;}destroy(){this.destroyed=true;}
   }};
@@ -60,6 +61,43 @@ try{
   await load();await attach();check(await page.locator('iframe').count()===0,'ordinary saved Chat restoration stays quiet');
   await page.getByRole('button',{name:'Play in Chat · Private workshop',exact:true}).click();await player();await aligned();
   await page.waitForFunction(()=>window.yt.state===1);
+  const videoDock=page.locator('[data-media-type="youtube"]');
+  await page.evaluate(()=>{window.minimizedFrame=yt.frame;window.minimizedPlayId=JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube.play_id;});
+  await videoDock.getByRole('button',{name:'Minimize',exact:true}).click();
+  check(await page.evaluate(()=>yt.state===1&&yt.frame===minimizedFrame&&!yt.destroyed),'minimizing the active video preserves playback in the same native iframe');
+  await page.evaluate(()=>{yt.change(3);yt.change(1);yt.position=12.345;});
+  await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube.position_ms===12345);
+  check(await page.evaluate(()=>{const hint=JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube;return yt.state===1&&!hint.paused&&hint.play_id===minimizedPlayId;}),'buffering and advancing position while minimized preserve the same playing receipt');
+  await videoDock.getByRole('button',{name:'Pause video',exact:true}).click();
+  check(await page.evaluate(()=>yt.state===2&&JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube.paused),'the compact Pause control pauses the existing video and saves the observed paused state');
+  await videoDock.getByRole('button',{name:'Expand',exact:true}).click();
+  check(await page.evaluate(()=>yt.state===2)&&await videoDock.locator('.vp3-footer-media-playback').isHidden(),'expanding a paused video keeps it paused and hides the compact control');
+  await videoDock.getByRole('button',{name:'Minimize',exact:true}).click();
+  check(await page.evaluate(()=>yt.state===2),'minimizing a previously paused video never resumes it');
+  await videoDock.getByRole('button',{name:'Play video',exact:true}).click();
+  check(await page.evaluate(()=>yt.state===1&&yt.position===12.345&&yt.frame===minimizedFrame&&document.querySelector('[data-media-type="youtube"]').dataset.collapsed==='true'),'compact Play resumes at the same position without expanding or replacing the player');
+  await page.evaluate(()=>VP3_CHAT_YOUTUBE_V1.runCommand('pause'));
+  check(await videoDock.getByRole('button',{name:'Play video',exact:true}).isVisible(),'an Agent pause command updates the same compact control');
+  await videoDock.getByRole('button',{name:'Play video',exact:true}).focus();await page.keyboard.press('Enter');
+  check(await page.evaluate(()=>yt.state===1),'compact playback is keyboard operable');
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));
+    yt.state=2; // A browser can pause a frozen iframe without delivering a native state event.
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));
+  });
+  check(await videoDock.getByRole('button',{name:'Play video',exact:true}).isVisible(),'returning from a browser pause refreshes compact playback from observed native state');
+  check(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube.paused),'a browser-observed pause is retained for the next page');
+  await videoDock.getByRole('button',{name:'Play video',exact:true}).click();
+  check(records.size===1&&requests.filter(x=>x.action==='record').length===1,'minimize and compact pause/resume do not create another listen');
+  await fs.mkdir(new URL('../artifacts/footer-media/',import.meta.url),{recursive:true});
+  for(const size of [{width:1440,height:1000},{width:768,height:900},{width:390,height:844},{width:320,height:740}]){
+    await page.setViewportSize(size);await aligned();
+    check(await page.evaluate(()=>{const b=document.querySelector('.vp3-footer-media-playback').getBoundingClientRect();return yt.state===1&&b.width>=36&&b.height>=(innerWidth<=480?44:36)&&b.left>=0&&b.right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth;}),'compact playback remains active with usable controls at '+size.width+'px');
+    if(size.width===1440||size.width===390)await page.screenshot({path:new URL('../artifacts/footer-media/minimized-'+(size.width===1440?'desktop':'mobile')+'.png',import.meta.url).pathname});
+  }
+  await page.setViewportSize({width:1440,height:1000});
+  await videoDock.getByRole('button',{name:'Expand',exact:true}).click();
+  check(await page.evaluate(()=>yt.state===1&&yt.frame===minimizedFrame),'expanding an active video leaves its existing playback uninterrupted');
   await page.evaluate(()=>{window.originalFrame=yt.frame;yt.position=27.452;});
   await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube.position_ms===27452);
   const before=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).youtube);
@@ -75,8 +113,17 @@ try{
   await page.locator('[data-media-type="youtube"]').getByRole('button',{name:'Resume at 0:43',exact:true}).click();
   await page.evaluate(()=>{yt.position=56.875;sessionStorage.setItem('blockAutoplay','1');});await load('/blocked');await player();
   check(await page.evaluate(()=>yt.state===2&&yt.position===56.875),'browser autoplay denial keeps the same timeline and visible Resume action');
-  await page.locator('[data-media-type="youtube"]').getByRole('button',{name:'Resume at 0:56',exact:true}).click();check(await page.evaluate(()=>yt.state===1),'explicit Resume recovers browser-blocked playback');
+  await videoDock.getByRole('button',{name:'Minimize',exact:true}).click();
+  check(await videoDock.getByRole('button',{name:'Play video',exact:true}).isVisible(),'blocked autoplay offers an explicit Play in the minimized controls');
+  await videoDock.getByRole('button',{name:'Play video',exact:true}).click();check(await page.evaluate(()=>yt.state===1),'compact Play explicitly recovers browser-blocked playback');
   await page.evaluate(()=>sessionStorage.removeItem('blockAutoplay'));
+  await videoDock.getByRole('button',{name:'Expand',exact:true}).click();
+  await page.evaluate(()=>{VP3_CHAT_YOUTUBE_V1.stopDock();sessionStorage.setItem('deferYTReady','1');});await load('/loading-player');await attach();
+  await page.getByRole('button',{name:'Play in Chat · Private workshop',exact:true}).click();await player();
+  await videoDock.getByRole('button',{name:'Minimize',exact:true}).click();
+  check(await videoDock.getByRole('button',{name:'Video loading',exact:true}).isDisabled(),'a minimized loading player does not claim ready playback controls');
+  await page.evaluate(()=>{sessionStorage.removeItem('deferYTReady');finishYTReady();});await page.waitForFunction(()=>yt.state===1);
+  check(await videoDock.getByRole('button',{name:'Pause video',exact:true}).isVisible(),'a video minimized before readiness starts normally and updates its native control');
   for(const size of [{width:1440,height:1000},{width:768,height:900},{width:390,height:844},{width:320,height:740}]){
     await page.setViewportSize(size);await aligned();check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'dock fits the viewport without horizontal scrolling');
   }
@@ -102,7 +149,7 @@ try{
   await page.getByText('Live video',{exact:true}).waitFor();check(!await page.locator('#phone-stream-dialog').evaluate(d=>d.open),'the actual Phone Tracking control uses the dock instead of a second modal');
   check(await page.evaluate(()=>cameraRequests.every(r=>/^camera_(chat|map)_(open|status|answer|close)$/.test(r.payload.action)&&r.headers['X-CSRF-Token']==='fixture-csrf')&&cameraRequests.some(r=>r.payload.action==='camera_map_open')),'live preview reuses its native approved viewer signaling without starting the phone camera');
   check(await page.evaluate(()=>{const first=cameraRequests.find(r=>r.payload.action==='camera_chat_open').payload;return cameraRequests.some(r=>r.payload.action==='camera_chat_close'&&r.payload.viewer_id===first.viewer_id)&&cameraRequests.find(r=>r.payload.action==='camera_map_open').payload.viewer_id!==first.viewer_id;}),'switching native surfaces releases only the original viewer before opening an independent peer');
-  check(await page.evaluate(()=>yt.state===2),'opening another docked video pauses and minimizes the previous video');
+  check(await page.evaluate(()=>yt.state===1&&document.querySelector('[data-media-type="youtube"]').dataset.collapsed==='true'),'opening a phone preview minimizes YouTube without interrupting its playback');
   await load('/stream-page');await page.getByText('Live video',{exact:true}).waitFor();
   check(await page.evaluate(()=>cameraRequests.some(r=>r.payload.action==='camera_map_open'&&r.payload.conversation_id===41)),'live stream reattaches its original approved scope on a new page');
   await page.getByRole('button',{name:'Close stream',exact:true}).click();check(!await page.evaluate(()=>JSON.parse(sessionStorage.getItem('vp3-footer-media-v1:1')).stream),'Close stream clears only its viewer navigation hint');
