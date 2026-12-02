@@ -154,4 +154,33 @@ $pdo->exec('UPDATE users SET is_active=0 WHERE id=1');dr('PERMISSION_DENIED',fn(
 $now+=301;
 for($i=0;$i<20;$i++)dr('PAIRING_UNAVAILABLE',fn()=>own('pair_review',['code'=>'AAAA-BBBB-CCCC']),'Failed pairing guesses consume the committed owner rate budget');
 dr('RESOURCE_LIMIT',fn()=>own('pair_review',['code'=>'AAAA-BBBB-CCCC']),'Pairing code guess rate is bounded across failed transactions');
+// Read-only USB bridge provenance remains a claim; no new authority or DDL.
+$p1=openDevice($p1);$seq=1;
+$authority=['device_id'=>$p1['device_id'],'installation_id'=>$p1['installation_id'],'session_id'=>$p1['session_id'],'policy_revision'=>$p1['policy_revision']];
+dc(dev('report_authority',$authority,$p1)['permissions']['device.state.report']===true,'Read-only authority check binds reporting permission and current session');
+$superseded=$p1;$p1=openDevice($p1);
+dr('SESSION_EXPIRED',fn()=>dev('report_authority',$authority,$superseded),'A superseded local reader cannot inspect its port using credential policy alone');
+$authority['session_id']=$p1['session_id'];$pdo->prepare('UPDATE vp3_connected_devices_v1 SET session_until=? WHERE id=?')->execute([$now-1,$p1['device_id']]);
+dr('SESSION_EXPIRED',fn()=>dev('report_authority',$authority,$p1),'Expired gateway session blocks a read-only authority check');
+$p1=openDevice($p1);
+$usb=(object)['firmware_version'=>'0.1.0','sdk_version'=>'vp3-homeserver-usb-diagnostics-1','source'=>'usb_driver','board_link'=>'connected',
+    'components'=>(object)['controller'=>(object)['state'=>'ready'],'microphone'=>(object)['state'=>'unknown'],'speaker'=>(object)['state'=>'error','error_code'=>'driver_unavailable'],'power'=>(object)['state'=>'unknown']]];
+sendEvent($p1,envelope($p1,$seq++,'device.state.report',$usb));$view=$service->forUnit(['id'=>1],$unit1);
+dc($view['report_source']==='usb_driver'&&$view['board_link']==='connected'&&!$view['physical_verified'],'USB driver provenance cannot become physical verification');
+dc($service->forUnit(['id'=>1],$unit2)['id']!==$view['id'],'USB readings retain exact purchased-unit installation identity');
+foreach([['source',true],['source','physical_verified'],['source','simulation'],['board_link',true],['board_link','online']] as [$key,$value]){
+    $bad=clone $usb;$bad->$key=$value;
+    dr('INVALID_MESSAGE',fn()=>sendEvent($p1,envelope($p1,$seq,'device.state.report',$bad)),'Malformed or mismatched USB provenance rejected');
+}
+$bad=clone $usb;$bad->board_link='disconnected';
+dr('INVALID_MESSAGE',fn()=>sendEvent($p1,envelope($p1,$seq,'device.state.report',$bad)),'USB disconnection cannot retain ready components');
+$down=clone $usb;$down->board_link='disconnected';$down->firmware_version='unavailable';$down->components=(object)['controller'=>(object)['state'=>'unavailable','error_code'=>'usb_disconnected'],'speaker'=>(object)['state'=>'unknown']];
+sendEvent($p1,envelope($p1,$seq++,'device.state.report',$down));$view=$service->forUnit(['id'=>1],$unit1);
+dc($view['state']==='connected'&&$view['board_link']==='disconnected'&&!array_filter($view['components'],fn($c)=>$c['state']==='ready'),'Gateway contact stays separate from disconnected board readiness');
+sendEvent($p1,envelope($p1,$seq++,'device.state.report',$usb));$now+=89;sendEvent($p1,envelope($p1,$seq++));$now+=2;$view=$service->forUnit(['id'=>1],$unit1);
+dc($view['state']==='connected'&&$view['report_source']===null&&$view['board_link']==='unverified','Heartbeat cannot extend USB report provenance or board-link freshness');
+$sim=openDevice($sim);$bad=clone $usb;
+dr('INVALID_MESSAGE',fn()=>sendEvent($sim,envelope($sim,1,'device.state.report',$bad)),'Simulated installation cannot claim physical USB provenance');
+$bad->source='simulation';
+dr('INVALID_MESSAGE',fn()=>sendEvent($sim,envelope($sim,1,'device.state.report',$bad)),'Simulator cannot claim a connected physical board link');
 echo 'HARDWARE_DEVICE_V1=PASS checks='.$checks.' engine='.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).PHP_EOL;

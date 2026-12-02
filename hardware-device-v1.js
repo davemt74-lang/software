@@ -61,6 +61,7 @@
         card.append(badge,n('h4',row.name));
         const line=n('p',undefined,'vkd-state');line.append(n('span','',online?'vkd-dot live':'vkd-dot'),n('strong',words(state)));card.append(line);
         card.append(n('p',row.profile_label,'vho-muted'),n('p','Last contact: '+stamp(row.last_contact),'vho-reference'));
+        if(row.report_source==='usb_driver')card.append(n('p','HomeServer USB driver report · Board link: '+row.board_link+'. Connection tests acknowledge gateway delivery; physical sound, image quality and wiring remain unverified.','vho-note'));
         if(row.kind==='simulated')card.append(n('p','Software simulation · no physical microphone, speaker or camera is being tested.','vho-note'));
         const list=n('dl',undefined,'vkd-components');
         for(const part of row.components||[]){

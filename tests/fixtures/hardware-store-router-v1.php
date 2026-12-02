@@ -129,6 +129,7 @@ if(defined('VP3_HARDWARE_DEVICE_BROWSER_FIXTURE')){
         header('Content-Type: application/json');$owner=(int)($_COOKIE['hardware_store_owner']??2);
         $input=json_decode((string)file_get_contents('php://input'),true)?:[];
         if(($input['action']??'')==='stale')$pdo->prepare('UPDATE vp3_connected_devices_v1 SET last_seen_at=?,report_at=? WHERE id=? AND owner_user_id=?')->execute([time()-100,time()-100,$input['id']??'',$owner]);
+        if(($input['action']??'')==='report_stale')$pdo->prepare('UPDATE vp3_connected_devices_v1 SET report_at=? WHERE id=? AND owner_user_id=?')->execute([time()-100,$input['id']??'',$owner]);
         $q=$pdo->prepare('SELECT m.* FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id WHERE c.user_id=? ORDER BY m.id');$q->execute([$owner]);
         echo json_encode(['messages'=>$q->fetchAll(PDO::FETCH_ASSOC)]);return;
     }

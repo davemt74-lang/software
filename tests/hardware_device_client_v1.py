@@ -222,6 +222,74 @@ class ConnectedDeviceAcceptance(unittest.TestCase):
         row = next(r for r in self.owner("list")["devices"] if r["id"] == row["id"])
         self.assertEqual(row["state"], "offline")
 
+    def physical_client(self, profile="audio-starter-v1"):
+        connection = http.client.HTTPConnection("127.0.0.1", self.php_port, timeout=10)
+        try:
+            connection.request("POST", "/api/hardware-owned-v1.php", json.dumps({"owner_id": 2,
+                "csrf_token": "fixture-store-token-2", "action": "list"}), {
+                "Cookie": "hardware_store_owner=2", "Content-Type": "application/json",
+                "X-VP3-Working-Attention": "fixture-store-binding-2"})
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            response.read()
+        finally:
+            connection.close()
+        units = self.owner("list")["units"]
+        used = {row["owned_unit_id"] for row in self.owner("list")["devices"] if row["kind"] == "physical" and row["state"] != "revoked"}
+        unit = next(row for row in units if row["profile"] == profile and row["id"] not in used)
+        client = DeviceClient(self.endpoint, ca_file=str(self.cert))
+        self.addCleanup(self.safe_close, client)
+        pair = client.start_pairing(unit["profile"], kind="physical")
+        review = self.owner("pair_review", code=pair["code"])["pairing"]
+        self.owner("pair_approve", code=pair["code"], pairing_id=review["id"],
+                   profile=unit["profile"], kind="physical", name="USB driver test", unit_id=unit["id"])
+        client.exchange()
+        client.open()
+        return client
+
+    def test_usb_report_policy_and_gateway_ack_never_invent_simulated_readings(self):
+        client = self.physical_client()
+        client.require_reporting()
+        report = {"firmware_version": "0.1.0", "sdk_version": "vp3-homeserver-usb-diagnostics-1",
+                  "source": "usb_driver", "board_link": "connected",
+                  "components": {"controller": {"state": "ready"}, "microphone": {"state": "unknown"},
+                                 "speaker": {"state": "error", "error_code": "driver_unavailable"}, "power": {"state": "unknown"}}}
+        TLSRelay.fault = ("event", "discard")
+        client.event("device.state.report", report)
+        row = next(r for r in self.owner("list")["devices"] if r["id"] == client._grant["device_id"])
+        self.assertEqual(row["report_source"], "usb_driver")
+        self.assertEqual(row["board_link"], "connected")
+        self.assertFalse(row["physical_verified"])
+        self.owner("test", id=row["id"], request_id=module._id(), agent_id=0, conversation_id=42)
+        self.assertEqual(client.poll_acknowledgements(), 1)
+        current = next(r for r in self.owner("list")["devices"] if r["id"] == row["id"])
+        self.assertEqual(current["components"], row["components"])
+        self.assertEqual(current["connection_test"]["state"], "acknowledged")
+        previous = client._session.copy()
+        client.open()
+        current_session = client._session
+        client._session = previous
+        self.assert_code("SESSION_EXPIRED", client.require_reporting)
+        client._session = current_session
+        policy = current["permissions"]
+        policy["device.state.report"] = False
+        self.owner("permissions", id=row["id"], expected_revision=current["revision"], permissions=policy)
+        self.assert_code("POLICY_CHANGED", client.require_reporting)
+        self.owner("revoke", id=row["id"], expected_revision=current["revision"] + 1)
+
+    def test_reporting_stays_independent_of_announcement_permissions(self):
+        client = self.paired()
+        row = next(r for r in self.owner("list")["devices"] if r["id"] == client._grant["device_id"])
+        policy = row["permissions"]
+        policy["announcement.receive"] = False
+        policy["announcement.acknowledge"] = False
+        self.owner("permissions", id=row["id"], expected_revision=row["revision"], permissions=policy)
+        client.open()
+        client.require_reporting()
+        client.report_simulated("audio-starter-v1", CONTRACT)
+        self.assertEqual(client.poll_acknowledgements(), 0)
+        self.owner("revoke", id=row["id"], expected_revision=row["revision"] + 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
