@@ -450,6 +450,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_github_repairs_ready_v1($schemaConnection)
         && vp3_phone_camera_ready_v1($schemaConnection)
         && vp3_phone_media_ready_v1($schemaConnection)
+        && vp3_phone_editor_ready_v1($schemaConnection)
         && vp3_phone_camera_map_ready_v1($schemaConnection)
         && vp3_phone_record_ready_v1($schemaConnection)
         && vp3_phone_chat_schema_ready_v1($schemaConnection)

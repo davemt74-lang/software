@@ -19,6 +19,8 @@ try {
   let alive=false;
   for(let i=0;i<100;i++){try{if((await fetch(origin+'/health.txt')).ok){alive=true;break;}}catch{}await delay(50);}
   assert.ok(alive,'fixture starts');
+  const appPage=await fetch(origin+'/phone-location.php');
+  assert.match(appPage.headers.get('content-security-policy'),/img-src[^;]+blob:/,'the real photo-review policy permits selected local blob images');
   const ownerCall=async(action,fields={})=>{
     const response=await fetch(origin+'/api/phone-tracking-v1.php',{method:'POST',headers:{'Content-Type':'application/json',Cookie:'PHPSESSID='+owner.session,'X-VP3-Working-Attention':owner.binding},body:JSON.stringify({action,csrf_token:owner.csrf,...fields})});
     const data=await response.json();assert.equal(data.ok,true,action+' '+JSON.stringify(data));return data;
@@ -31,7 +33,8 @@ try {
   const status=await fetch(origin+'/api/phone-location-v1.php',{method:'POST',headers:{'Content-Type':'application/json','X-VP3-Phone':'1',Cookie:cookie},body:JSON.stringify({action:'status'})}).then(r=>r.json());
   assert.equal(status.ok,true);
   const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jlcQAAAAASUVORK5CYII=','base64');
-  const fields={action:'media_submit_chunk',device_id:claim.device.id,generation:String(status.device.generation),submission_id:randomUUID().replaceAll('-',''),index:'0',total_bytes:String(bytes.length),mime_type:'image/png',title:'Phone test photo'};
+  assert.equal(status.device.editor_access.enabled,false,'a new pairing has no Editor permission');
+  const fields={action:'media_submit_chunk',device_id:claim.device.id,generation:String(status.device.generation),submission_id:randomUUID().replaceAll('-',''),index:'0',total_bytes:String(bytes.length),mime_type:'image/png',title:'Phone test photo',editor_revision:'1'};
   const upload=async(headers={})=>{
     const form=new FormData();for(const [key,value] of Object.entries(fields))form.append(key,value);
     form.append('chunk',new Blob([bytes]),'chunk.bin');
@@ -40,8 +43,16 @@ try {
   };
   assert.equal((await upload({Origin:'https://foreign.invalid'})).status,403,'foreign origins cannot submit');
   assert.equal((await upload({Cookie:''})).status,401,'unpaired visitors cannot submit');
+  assert.equal((await upload()).status,403,'pairing alone does not allow Editor uploads');
+  const forgedOwner=await fetch(origin+'/api/phone-tracking-v1.php',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie,'X-VP3-Working-Attention':owner.binding},
+    body:JSON.stringify({action:'editor_access',csrf_token:owner.csrf,device_id:claim.device.id,generation:status.device.generation,expected_revision:0,enabled:true})});
+  assert.equal(forgedOwner.status,401,'the holder cookie cannot enable its own Editor permission on the owner endpoint');
+  const access=await ownerCall('editor_access',{device_id:claim.device.id,generation:status.device.generation,expected_revision:0,enabled:true});
+  assert.equal(access.editor_access.enabled,true);
   const submitted=await upload();assert.equal(submitted.status,200);assert.equal(submitted.body.submitted,true);
   assert.equal((await upload()).body.submitted,true,'HTTP retry is idempotent');
+  await ownerCall('editor_access',{device_id:claim.device.id,generation:status.device.generation,expected_revision:1,enabled:false});
+  assert.equal((await upload()).status,403,'owner revocation closes the real upload endpoint');
   const rows=JSON.parse(execFileSync(php,['-r',`$p=new PDO('sqlite:'.$argv[1]);echo json_encode($p->query('SELECT id,user_id,source FROM user_media_assets')->fetchAll(PDO::FETCH_ASSOC));`,root+'/data.sqlite'],{encoding:'utf8'}));
   assert.equal(rows.length,1);assert.equal(rows[0].user_id,1);assert.equal(rows[0].source,'phone_companion');
   const mediaURL=origin+'/media-library-file-v86.php?id='+rows[0].id;

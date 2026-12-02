@@ -11,11 +11,13 @@ window.VP3PhoneAgentChat = function (request, apps) {
   const connection = get('connection'), info = get('info'), connectionTab = get('tab-connection'), chatTab = get('tab-chat'), infoTab = get('tab-info');
   const agent = get('agent'), agentTab = get('tab-agent'), agentUnread = get('agent-unread');
   const home=get('home'),requests=get('requests');
-  const tabItems = [['home',get('tab-home'),home],['chat',chatTab,chat],['agent',agentTab,agent],['requests',get('tab-requests'),requests],['connection',connectionTab,connection],
+  const editor=get('editor'),editorTab=get('tab-editor'),cameraEditor=get('camera-editor');
+  const tabItems = [['home',get('tab-home'),home],['chat',chatTab,chat],['agent',agentTab,agent],['requests',get('tab-requests'),requests],['editor',editorTab,editor],['connection',connectionTab,connection],
     ...(!home&&infoTab?.getAttribute('role')==='tab'?[['info',infoTab,info]]:[])].filter(([,tab,panel])=>tab&&panel);
   let selectedTab = 'connection';
   let pushLandingPending = new URL(location.href).searchParams.has('push_event');
   let agentEnabled = false, navigated = false, navigationVersion = 0;
+  let editorEnabled = false;
   let deviceId = null, online = false, generation = 0, nextPoll = 0, polling = false;
   let turns = [], outgoing = null, sending = false, lastTranscript = '';
   let followReplies = true;
@@ -34,6 +36,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
     if(['home','requests'].includes(view)&&!deviceId)view='connection';
     if(view==='chat'&&!deviceId)view='connection';
     if(view==='agent'&&!deviceId)view='connection';
+    if(view==='editor'&&(!deviceId||!editorEnabled))view=deviceId?'chat':'connection';
     if(view!=='chat'){notificationRequest=null;focusNotification=false;}
     selectedTab=view;
     for(const [key,tab,panel] of tabItems){
@@ -277,7 +280,9 @@ window.VP3PhoneAgentChat = function (request, apps) {
     const reconnected = reachable && !online;
     if (changed) {
       generation++;
-      navigationVersion++;navigated=false;agentEnabled=false;
+      navigationVersion++;navigated=false;agentEnabled=false;editorEnabled=false;
+      if(editorTab)editorTab.hidden=true;
+      if(cameraEditor)cameraEditor.hidden=true;
       if(agentTab)agentTab.hidden=true;
       if(agentUnread){agentUnread.hidden=true;agentUnread.textContent='';}
       delete main.dataset.agentReady;
@@ -329,7 +334,13 @@ window.VP3PhoneAgentChat = function (request, apps) {
     if(!deviceId&&selectedTab==='agent'){navigationVersion++;selectTab('connection');}
     else if(!chatLanding&&agentEnabled&&defaultView&&!navigated&&['home','connection'].includes(selectedTab))selectTab('agent');
   }
-  return {bind,setAgent,selectedTab:()=>selectedTab,openAgent:()=>navigateTab('agent'),openInfo:openGuide,
+  function setEditor({enabled=false}={}){
+    editorEnabled=enabled===true&&Boolean(deviceId)&&Boolean(editorTab);
+    if(editorTab)editorTab.hidden=!editorEnabled;
+    if(cameraEditor)cameraEditor.hidden=!editorEnabled;
+    if(!editorEnabled&&selectedTab==='editor'){navigationVersion++;selectTab(deviceId?'chat':'connection');}
+  }
+  return {bind,setAgent,setEditor,selectedTab:()=>selectedTab,openEditor:()=>navigateTab('editor'),openAgent:()=>navigateTab('agent'),openInfo:openGuide,
     openHome:()=>navigateTab(chatLanding?'chat':home?'home':'connection'),openRequests:()=>navigateTab(requests?'requests':'connection'),
     openChat:()=>navigateTab('chat'),openConnection:()=>navigateTab('connection'),openNotification};
 };

@@ -59,7 +59,7 @@ function editor({auto=false,autoAssetId=0}={}) {
 console.log('PASS editor media categories, explicit add, auto-add preference, incoming deduplication, deletion cancel/failure, and preserved timeline sources');
 
 {
-  const dom=new JSDOM('<div id="phone-location" data-endpoint="/api/phone-location-v1.php"></div>'+read('includes/phone-camera-app-view.php'),{url:'https://test.invalid/phone-location.php',runScripts:'outside-only'});
+  const dom=new JSDOM('<div id="phone-location" data-endpoint="/api/phone-location-v1.php"></div>'+read('includes/phone-editor-app-view.php'),{url:'https://test.invalid/phone-location.php',runScripts:'outside-only'});
   const w=dom.window,d=w.document;const by=id=>d.getElementById('phone-media-'+id);
   Object.defineProperty(d,'hidden',{value:false});
   w.HTMLMediaElement.prototype.pause=function(){};w.HTMLMediaElement.prototype.load=function(){};
@@ -71,7 +71,9 @@ console.log('PASS editor media categories, explicit add, auto-add preference, in
   };
   w.eval(read('phone-media-submission-v1.js'));
   const app=w.VP3PhoneMediaSubmissionV1({beforeCapture:()=>capture++});
-  const device={id:'a'.repeat(32),generation:2,status:'approved'};app.bind(device,true);
+  const device={id:'a'.repeat(32),generation:2,status:'approved',editor_access:{enabled:true,revision:1}};
+  app.bind({...device,editor_access:{enabled:false,revision:0}},true);assert.equal(by('submit').hidden,true);
+  app.bind(device,true);
   const file=new w.File(['photo bytes'],'capture.png',{type:'image/png'});
   Object.defineProperty(by('choose-input'),'files',{value:[file],configurable:true});
   by('choose-input').dispatchEvent(new w.Event('change'));
@@ -86,3 +88,21 @@ console.log('PASS editor media categories, explicit add, auto-add preference, in
   app.bind(null,false);assert.equal(by('submit').hidden,true);w.close();
 }
 console.log('PASS companion media review, explicit submission, failed upload retry, confirmation, and pairing isolation');
+
+{
+  const dom=new JSDOM(read('phone-location.php').replace(/<\?[\s\S]*?\?>/g,''),{url:'https://test.invalid/phone-location.php',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,d=w.document;
+  w.eval(read('phone-agent-chat-v1.js'));
+  const chat=w.VP3PhoneAgentChat(async()=>({turns:[]}),{});
+  chat.bind('a'.repeat(32),true);await drain();
+  const tab=d.getElementById('phone-tab-editor'),panel=d.getElementById('phone-editor');
+  assert.equal(tab.hidden,true,'Editor tab is unavailable without the owner permission');
+  await chat.openEditor();assert.equal(chat.selectedTab(),'chat','forced navigation cannot open a disabled Editor tab');
+  chat.setEditor({enabled:true});assert.equal(tab.hidden,false);tab.click();await drain();
+  assert.equal(chat.selectedTab(),'editor');assert.equal(panel.hidden,false);
+  assert.equal(d.getElementById('phone-dock').hidden,true,'upload tab does not keep the Chat composer open');
+  chat.setEditor({enabled:false});assert.equal(tab.hidden,true);assert.equal(panel.hidden,true);assert.equal(chat.selectedTab(),'chat');
+  chat.setEditor({enabled:true});await chat.openEditor();chat.bind(null,false);
+  assert.equal(tab.hidden,true);assert.equal(panel.hidden,true);w.close();
+}
+console.log('PASS permission-gated Editor navigation, Chat layout, live revocation, and disconnect');

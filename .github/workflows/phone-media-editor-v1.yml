@@ -5,6 +5,7 @@ on:
       - '*video-editor*'
       - '*phone*'
       - 'api/phone-location-v1.php'
+      - 'api/phone-tracking-v1.php'
       - 'includes/phone*'
       - 'upgrade.php'
       - 'tests/phone-media*'

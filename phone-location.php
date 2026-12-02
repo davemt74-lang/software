@@ -6,7 +6,7 @@ header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Permissions-Policy: geolocation=(self), camera=(self), microphone=()');
-header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob:; media-src 'self' blob: mediastream:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
 ?>
 <!doctype html>
 <html lang="en">
@@ -32,7 +32,8 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="phone-recording-holder-v1.js?v=1" defer></script>
   <script src="phone-camera-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-submission-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-submission-v1.js'), 0, 12) ?>" defer></script>
-  <script src="phone-agent-chat-v1.js?v=11" defer></script>
+  <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
+  <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-agent-workspace-media-v1.js?v=1" defer></script>
   <script src="agent-email-call-settings-v1.js?v=1" defer></script>
   <script src="phone-agent-workspace-v1.js?v=4" defer></script>
@@ -66,6 +67,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         <button type="button" role="tab" id="phone-tab-chat" aria-controls="phone-chat" aria-selected="false" tabindex="-1">Chat</button>
         <button type="button" role="tab" id="phone-tab-agent" aria-controls="phone-agent" aria-selected="false" tabindex="-1" hidden>Inbox<span id="phone-agent-unread" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" aria-label="Requests" id="phone-tab-requests" aria-controls="phone-requests" aria-selected="false" tabindex="-1">Requests<span id="phone-requests-count" class="phone-agent-unread" hidden></span></button>
+        <button type="button" role="tab" id="phone-tab-editor" aria-controls="phone-editor" aria-selected="false" tabindex="-1" hidden>Editor</button>
       </div>
       <?php require __DIR__.'/includes/phone-camera-app-view.php'; ?>
       <div id="phone-dialer-alert-host"></div>
@@ -168,6 +170,12 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
           <summary id="phone-information-summary">Information exchange</summary>
           <div id="phone-information-host"></div>
         </details>
+    </div>
+  </section>
+  <section id="phone-editor" role="tabpanel" aria-labelledby="phone-tab-editor" hidden>
+    <div class="phone-card phone-editor-card">
+      <h1>Editor</h1>
+      <?php require __DIR__.'/includes/phone-editor-app-view.php'; ?>
     </div>
   </section>
   <section id="phone-agent" role="tabpanel" aria-labelledby="phone-tab-agent" tabindex="0" hidden>

@@ -197,6 +197,7 @@ function vp3_phone_public_v1(array $row, int $now): array
 function vp3_phone_holder_public_v1(PDO $pdo, array $row, int $now): array
 {
     $device=vp3_phone_public_v1($row,$now);
+    $device['editor_access']=vp3_phone_editor_view_v1($pdo,$row);
     $device['checkins']=vp3_phone_checkin_view_v1($pdo,$row,$now);
     $rules=$device['allow_location'] && in_array($device['location_state'],['waiting','live','stale'],true)
         ? vp3_phone_arrival_device_rules_v1($pdo,$row) : [];

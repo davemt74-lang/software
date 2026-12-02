@@ -1,0 +1,14 @@
+#phone-editor { min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+#phone-editor[hidden], #phone-editor [hidden] { display:none!important; }
+.phone-editor-card { max-width:680px; margin:16px auto; }
+.phone-editor-card h1 { margin:0 0 18px; }
+.phone-editor-card h2 { font-size:1.1rem; margin:0 0 8px; }
+.phone-editor-card p { font-size:1rem; line-height:1.5; }
+.phone-editor-card .phone-media-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.phone-editor-card .phone-media-actions button { flex:1 1 auto; width:auto; min-height:44px; margin:0; font-size:1rem; }
+.phone-editor-card #phone-media-choose { flex-basis:100%; }
+.phone-editor-card #phone-media-image, .phone-editor-card #phone-media-video { display:block; width:100%; max-height:320px; object-fit:contain; background:#111820; border-radius:8px; }
+.phone-editor-card #phone-media-progress { width:100%; }
+.phone-editor-card #phone-media-name { overflow-wrap:anywhere; }
+.phone-editor-card #phone-media-status { color:#36564d; }
+.phone-editor-card #phone-media-review { border-top:1px solid #d4dfda; padding-top:16px; }

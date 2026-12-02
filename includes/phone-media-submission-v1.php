@@ -6,6 +6,12 @@ require_once __DIR__.'/media-studio-v86.php';
 /** Phone-initiated uploads use the pairing, independently of live camera sessions. */
 function vp3_phone_media_schema_v1(PDO $pdo,string $options): void
 {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_editor_access_v1 (
+        owner_user_id INT UNSIGNED NOT NULL, device_id CHAR(32) NOT NULL, enabled SMALLINT NOT NULL DEFAULT 0,
+        revision INT NOT NULL, credential_hash CHAR(64) NOT NULL,
+        PRIMARY KEY(owner_user_id,device_id),
+        FOREIGN KEY (owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
+    )".$options);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_media_submissions_v1 (
         id CHAR(32) PRIMARY KEY, owner_user_id INT UNSIGNED NOT NULL, device_id CHAR(32) NOT NULL,
         generation INT NOT NULL, agent_id INT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL,
@@ -21,6 +27,55 @@ function vp3_phone_media_schema_v1(PDO $pdo,string $options): void
     )".$options);
 }
 
+function vp3_phone_editor_ready_v1(PDO $pdo): bool
+{
+    return schema_metadata_table_exists($pdo,'vp3_phone_editor_access_v1') && vp3_phone_media_ready_v1($pdo);
+}
+
+/** The Editor permission grants submission only; it never grants owner library or project reads. */
+function vp3_phone_editor_view_v1(PDO $pdo,array $device): array
+{
+    $ready=vp3_phone_editor_ready_v1($pdo);
+    $row=$ready?vp3_phone_sql_v1($pdo,'SELECT enabled,revision,credential_hash FROM vp3_phone_editor_access_v1 WHERE owner_user_id=? AND device_id=?',
+        [(int)$device['owner_user_id'],$device['id']])->fetch(PDO::FETCH_ASSOC):false;
+    return ['ready'=>$ready,'enabled'=>$row && (int)$row['enabled']===1 && $device['device_status']==='approved'
+        && (int)$device['expires_at']>time() && hash_equals($row['credential_hash'],$device['token_hash']),
+        'revision'=>(int)($row['revision']??0),
+        'photo_max_bytes'=>min(25*1024*1024,max(0,media_studio_max_bytes('photo'))),
+        'video_max_bytes'=>min(VP3_PHONE_RECORD_MAX_V1,max(0,media_studio_max_bytes('video')))];
+}
+
+function vp3_phone_editor_owner_v1(PDO $pdo,int $owner,array $input,?callable $authority=null): array
+{
+    if (array_diff(array_keys($input),['device_id','generation','expected_revision','enabled'])
+        || !is_bool($input['enabled']??null) || !is_int($input['expected_revision']??null) || $input['expected_revision']<0)
+        throw new RuntimeException('Invalid Editor permission.',422);
+    $id=vp3_phone_camera_id_v1($input['device_id']??null);
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$input,$id,$authority):array {
+        vp3_phone_account_v1($pdo,$owner,true);
+        if ($authority) $authority();
+        $device=vp3_phone_row_v1($pdo,$owner,$id);
+        if ($device['device_status']!=='approved' || (int)$device['expires_at']<=time()) throw new RuntimeException('Phone unavailable.',403);
+        vp3_phone_generation_v1($device,$input);
+        if (!vp3_phone_editor_ready_v1($pdo)) throw new RuntimeException('Upgrade required.',503);
+        $old=vp3_phone_editor_view_v1($pdo,$device);
+        if ($old['revision']!==$input['expected_revision']) throw new RuntimeException('Editor permission changed.',409);
+        if ($old['revision']===0) vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_editor_access_v1(owner_user_id,device_id,enabled,revision,credential_hash) VALUES(?,?,?,1,?)',
+            [$owner,$id,(int)$input['enabled'],$device['token_hash']]);
+        else vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_editor_access_v1 SET enabled=?,revision=revision+1,credential_hash=? WHERE owner_user_id=? AND device_id=?',
+            [(int)$input['enabled'],$device['token_hash'],$owner,$id]);
+        if (!$input['enabled']) {
+            $pending=vp3_phone_sql_v1($pdo,'SELECT id FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND device_id=? AND asset_id IS NULL',[$owner,$id])->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($pending as $submission) {
+                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_chunks_v1 WHERE submission_id=?',[$submission]);
+                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_submissions_v1 WHERE id=?',[$submission]);
+            }
+        }
+        $access=vp3_phone_editor_view_v1($pdo,$device);
+        return ['editor_access'=>$access,'device'=>vp3_phone_public_v1($device,time())+['editor_access'=>$access]];
+    });
+}
+
 function vp3_phone_media_ready_v1(PDO $pdo): bool
 {
     return schema_metadata_table_exists($pdo,'vp3_phone_media_submissions_v1')
@@ -29,11 +84,12 @@ function vp3_phone_media_ready_v1(PDO $pdo): bool
 
 function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $chunk): array
 {
-    if (array_diff(array_keys($input),['device_id','generation','submission_id','index','total_bytes','mime_type','title','duration_seconds']))
+    if (array_diff(array_keys($input),['device_id','generation','submission_id','index','total_bytes','mime_type','title','duration_seconds','editor_revision']))
         throw new RuntimeException('Invalid media fields.',422);
     $id=vp3_phone_camera_id_v1($input['submission_id']??null);
     $deviceId=vp3_phone_camera_id_v1($input['device_id']??null);
     $generation=filter_var($input['generation']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $editorRevision=filter_var($input['editor_revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $index=filter_var($input['index']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
     $size=filter_var($input['total_bytes']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $mime=is_string($input['mime_type']??null)?$input['mime_type']:'';
@@ -43,7 +99,7 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
     $limit=min(VP3_PHONE_RECORD_MAX_V1,max(0,media_studio_max_bytes($type)));
     if ($size===false || $size>$limit) throw new RuntimeException('This file exceeds the phone submission limit.',413);
     $parts=intdiv($size+VP3_PHONE_RECORD_CHUNK_V1-1,VP3_PHONE_RECORD_CHUNK_V1);
-    if ($generation===false || $index===false || $index>=$parts
+    if ($generation===false || $editorRevision===false || $index===false || $index>=$parts
         || strlen($chunk)!==min(VP3_PHONE_RECORD_CHUNK_V1,$size-$index*VP3_PHONE_RECORD_CHUNK_V1))
         throw new RuntimeException('Incomplete media chunk.',422);
     if (!is_string($input['title']??null)) throw new RuntimeException('Choose a media title.',422);
@@ -52,11 +108,11 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
     $duration=filter_var($input['duration_seconds']??0,FILTER_VALIDATE_FLOAT);
     if ($duration===false || !is_finite($duration) || $duration<0 || $duration>86400) throw new RuntimeException('Invalid media duration.',422);
     if ($type==='photo') $duration=0;
-    $signature=hash('sha256',json_encode([$deviceId,$generation,$size,$mime,$title,$duration],JSON_THROW_ON_ERROR));
+    $signature=hash('sha256',json_encode([$deviceId,$generation,$editorRevision,$size,$mime,$title,$duration],JSON_THROW_ON_ERROR));
     $hint=vp3_phone_record_device_hint_v1($pdo,$token);
     $published=null;
     try {
-        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$deviceId,$generation,$id,$index,$size,$parts,$mime,$type,$title,$duration,$signature,$chunk,&$published):array {
+        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$deviceId,$generation,$editorRevision,$id,$index,$size,$parts,$mime,$type,$title,$duration,$signature,$chunk,&$published):array {
             $owner=(int)$hint['owner_user_id'];
             vp3_phone_account_v1($pdo,$owner,true);
             $device=vp3_phone_row_v1($pdo,$owner,$hint['id']);
@@ -64,6 +120,10 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                 || $device['device_status']!=='approved' || (int)$device['expires_at']<=time())
                 throw new RuntimeException('Phone connection unavailable.',403);
             vp3_phone_generation_v1($device,['generation'=>$generation]);
+            if (!vp3_phone_editor_ready_v1($pdo)) throw new RuntimeException('Upgrade required.',503);
+            $editor=vp3_phone_editor_view_v1($pdo,$device);
+            if (!$editor['enabled']) throw new RuntimeException('Editor uploads are disabled for this phone.',403);
+            if ($editor['revision']!==$editorRevision) throw new RuntimeException('Editor permission changed.',409);
             if (!vp3_phone_media_ready_v1($pdo) || !schema_metadata_table_exists($pdo,'user_media_assets')
                 || !schema_metadata_table_exists($pdo,'vp3_phone_chat_turns_v1')) throw new RuntimeException('Upgrade required.',503);
             require_once __DIR__.'/paired-phone-agent-v1.php';

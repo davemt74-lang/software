@@ -17,18 +17,21 @@ Owner-requested recording already supports local recording, review, re-recording
 | Deletion | Each owned media item has Delete. Confirmation explains the permanent file removal and saved-project impact. Existing timeline entries remain as unavailable sources. Catalog music is not deleted. |
 | Timeline | A hidden lane label previously left its track in a zero-width grid column. The track now occupies the lane width. |
 | Inspector | A right slide-out overlays the canvas, opens from a clip or Inspector, and closes with Close or Escape. Hidden panels are inert. Opening the inspector reserves no canvas columns. |
-| Companion capture | Take photo and Record video use the device camera flow; Choose media accepts an existing file. Review precedes an explicit Submit to owner action. Sharing is optional. |
+| Companion Editor tab | A separate Editor tab offers Take photo, Record video, and Choose media. Review precedes an explicit Submit to owner action. It is available only when the main owner enables this phone's Editor uploads. |
+| Editor permission | Connected phones → select phone → Permissions → Editor access. The permission defaults off, is independent of Inbox/camera requests, and is checked again on every upload chunk. Revocation closes the tab, stops pending uploads, and clears their staging. Re-enabling cannot resume an earlier permission revision. |
 | Submission delivery | Pairing-bound chunks publish one private asset and Chat receipt. Private Chat links to playback and the editor. No model call is required for capture, transfer, or receipt delivery. |
 
-Run the database upgrade after deploying. `upgrade.php` now checks for the two submission tables, and the ordinary Phone schema installer creates them. Partial staging expires after one day and is removed on subsequent owner uploads; explicitly discarding a failed submission clears its staging immediately. Submitted assets remain available until the owner deletes them.
+Run the database upgrade after deploying. `upgrade.php` checks for the submission tables and the new per-phone Editor access table; the ordinary Phone schema installer creates them. Partial staging expires after one day and is removed on subsequent owner uploads; explicitly discarding a failed submission clears its staging immediately. Submitted assets remain available until the owner deletes them.
+
+The main editor does not need to be open for a companion submission to save to the private media library or Chat. Timeline auto-add currently runs in a visible editor page and applies to newly arriving media in that project. An upload made while all editor pages are closed remains in the library for later selection. Automatic placement into a closed project's timeline requires an explicit project destination and server-side routing; the basic companion Editor tab grants upload/submission only.
 
 Photos use JPEG, PNG, or WebP and are limited to the smaller of the account photo limit and 32 MB; the companion UI caps photos at 25 MB. Videos use MP4, WebM, or MOV and are limited to the smaller of the account video limit and 32 MB. Original media is preserved; MOV/MP4 container acceptance does not guarantee that every browser can decode its codec.
 
 ## Verification and remaining work
 
 - Database tests cover unpaired/foreign/revoked access, generation and conversation changes, malformed media, chunk replay, duplicate submission, staging discard, private asset publication, and scoped Chat receipts.
-- The HTTP test exercises real multipart requests, the paired HttpOnly cookie, origin rejection, owner-only file playback, and retry.
-- DOM tests cover categories, explicit add, automatic intake, deduplication, deletion cancellation/failure, retained timeline references, inspector controls, local review, and upload retry.
+- The HTTP test exercises real multipart requests without an open editor, the paired HttpOnly cookie, default-off Editor access, owner enable/revoke, origin rejection, owner-only file playback, and retry.
+- DOM tests cover categories, explicit add, automatic intake, deduplication, deletion cancellation/failure, retained timeline references, inspector controls, local review, upload retry, and permission-gated Editor navigation with immediate removal after revocation.
 - Browser visual checks use rendered fixture pages. Three photos render as three visible five-second blocks; the desktop page fits the viewport. Canvas width remains 1075 pixels with the inspector open or closed at a 1363-pixel viewport. Phone-sized capture and editor navigation are inspected separately. Static visual fixtures do not verify project saving.
 - Existing phone camera, requested recording, private Chat, and canonical editor checks remain applicable.
 

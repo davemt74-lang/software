@@ -443,7 +443,7 @@ window.VP3PhoneCameraHolder = function (request, inScope = () => true) {
     void flushStop();
   });
   setInterval(poll,2000);
-  return {open,prepareCapture() {
+  return {open,close:leave,prepareCapture() {
     if (recording?.isActive?.()) { notice='Stop the current recording before capturing new media.';render();return false; }
     if (run) end('Live sharing stopped for local capture.');
     else stopPreview();

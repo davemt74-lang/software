@@ -34,9 +34,16 @@ $pair=static function(int $owner,int $cid)use($pdo):array {
 $phone=$pair(1,8);$other=$pair(1,10);$foreign=$pair(2,9);
 $png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jlcQAAAAASUVORK5CYII=');
 $fields=fn(string $mime,string $bytes):array=>['device_id'=>$phone['device']['id'],'generation'=>$phone['device']['generation'],
-    'submission_id'=>bin2hex(random_bytes(16)),'index'=>0,'total_bytes'=>strlen($bytes),'mime_type'=>$mime,'title'=>'Studio media'];
+    'submission_id'=>bin2hex(random_bytes(16)),'index'=>0,'total_bytes'=>strlen($bytes),'mime_type'=>$mime,'title'=>'Studio media','editor_revision'=>1];
 $send=fn(array $input,string $bytes):array=>vp3_phone_media_chunk_v1($pdo,$phone['token'],$input,$bytes);
 $photo=$fields('image/png',$png);
+expect_media($phone['device']['editor_access']['enabled']===false,'Editor uploads default off for a new pairing');
+reject_media(fn()=>$send($photo,$png),403);
+$permission=['device_id'=>$phone['device']['id'],'generation'=>$phone['device']['generation'],'expected_revision'=>0,'enabled'=>true];
+reject_media(fn()=>vp3_phone_editor_owner_v1($pdo,2,$permission),404);
+expect_media(vp3_phone_editor_owner_v1($pdo,1,$permission)['editor_access']['enabled']===true,'only the owner enables Editor uploads for the selected phone');
+reject_media(fn()=>vp3_phone_editor_owner_v1($pdo,1,$permission),409);
+expect_media(vp3_phone_device_v1($pdo,$phone['token'],'status',[])['device']['editor_access']['enabled']===true,'the paired phone status exposes its current Editor permission');
 expect_media((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_camera_sessions_v1')->fetchColumn()===0,'no live camera session is required');
 $result=$send($photo,$png);
 expect_media($result===['next_index'=>1,'submitted'=>true],'a paired phone can explicitly submit a photo');
@@ -73,7 +80,14 @@ reject_media(fn()=>vp3_phone_media_discard_v1($pdo,$other['token'],$discard),403
 vp3_phone_media_discard_v1($pdo,$phone['token'],$discard);
 expect_media((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_media_chunks_v1')->fetchColumn()===0,'discard removes partial staging without deleting submitted assets');
 expect_media((int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn()===2,'discard cannot remove published owner media');
-$next=$fields('video/webm',$video);$send($next,$first);
+$interrupted=$fields('video/webm',$video);$send($interrupted,$first);
+$off=vp3_phone_editor_owner_v1($pdo,1,array_replace($permission,['expected_revision'=>1,'enabled'=>false]));
+expect_media($off['editor_access']['enabled']===false && (int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_media_chunks_v1')->fetchColumn()===0,'revoking Editor access clears partial uploads');
+reject_media(fn()=>$send(array_replace($interrupted,['index'=>1]),$last),403);
+vp3_phone_editor_owner_v1($pdo,1,array_replace($permission,['expected_revision'=>2]));
+reject_media(fn()=>$send($interrupted,$first),409);
+expect_media((int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn()===2,'re-enabling Editor access does not revive an earlier upload');
+$next=array_replace($fields('video/webm',$video),['editor_revision'=>3]);$send($next,$first);
 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET device_status='revoked' WHERE id=?",[$phone['device']['id']]);
 reject_media(fn()=>$send(array_replace($next,['index'=>1]),$last),403);
 expect_media((int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn()===2,'revocation stops finalization of an in-flight upload');
