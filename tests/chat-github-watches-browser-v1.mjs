@@ -33,6 +33,8 @@ async function newWatchReview(page) {
 }
 try {
   equal(f.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'phone_%'"),0,'The actual source/watch host has no Phone schema or enrollment');
+  f.run('$grant=vp3_github_state_v1($pdo,csg_user());vp3_github_policy_save_v1($pdo,csg_user(),["revision"=>$grant["revision"],"repositories"=>[7],"updates"=>true,"agent_read"=>true,"code_read"=>false,"investigation_read"=>true],"csg_http");');
+  await f.configure({investigation:true});
   const repositories = await source('github_repositories');equal(repositories.default_repository_id,7,'A single permitted repository is explicit');
   const listed = await source('list',{kind:'github',repository_id:7,query:''});equal(listed.items.length,10,'Actual GitHub listing is bounded to ten PRs');
   const group = (await source('review',{selections:listed.items.slice(0,2).map(item=>({ref:item.ref,review_ids:[]}))})).group;
@@ -93,6 +95,11 @@ try {
   const card = page.locator('[data-github-watch-card]').first();await card.locator('summary').first().click();await card.locator('summary').first().focus();
   f.worker('failure');await page.evaluate(()=>VP3ChatGitHubWatches.refresh());
   await card.getByText('Active watch · Checks need attention',{exact:true}).first().waitFor();
+  await card.getByText('Possible code defect',{exact:true}).first().waitFor();
+  check((await card.innerText()).includes('Findings are provisional.'),'Native investigation rendering labels the classification provisional');
+  check((await card.innerText()).includes('Candidate changed files: src/app.php'),'The original card displays verified candidate paths');
+  equal(await card.getByRole('link',{name:'View failed job 201'}).first().getAttribute('href'),'https://github.com/fixture/private-repo/actions/runs/102/job/201','The original card links to the verified failed job');
+  check(!(await page.locator('#chatThread').innerText()).includes('PRIVATE_RAW_'),'Raw logs and annotations never enter the actual browser DOM');
   equal(await page.locator('[data-chat-message-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.chatMessageId)),messageIds,'Real worker refresh updates the same native message IDs without duplicate bubbles');
   check(await card.locator('details').first().evaluate(element=>element.open),'In-place refresh preserves expanded PR details');
   check(await card.locator('summary').first().evaluate(element=>document.activeElement===element),'In-place refresh preserves keyboard focus on the same PR summary');

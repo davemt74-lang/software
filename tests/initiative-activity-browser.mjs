@@ -431,10 +431,15 @@ echo '<!doctype html><html lang="en"><meta charset="utf-8"><style>[hidden]{displ
   assert.equal(state.text_allowed,true);
   console.log('PASS an actual legacy-format heartbeat without new fields cannot clear a fresh focused tab’s busy state');
   await first.evaluate(focusLifecycle);await setFocus(first,true);await waitServerSignal(first,true);
+  // A focus event may share an already in-flight heartbeat. Request the real
+  // client's current observation and wait for its accepted receipt, rather
+  // than requiring a transport reason that legitimate coalescing can replace.
+  await first.evaluate(()=>window.StonefellowAgentActivity.refreshCoreContext());
   let oldFocusedPacket;
   for(let attempt=0;attempt<40;attempt++){
-    oldFocusedPacket=(await packets(first)).filter(item=>item.reason==='focus'&&item.context?.activity_tab===firstTab
+    oldFocusedPacket=(await packets(first)).filter(item=>item.context?.activity_tab===firstTab
       &&item.context?.focused===true&&item.context.activity_sequence>focusedBusy.details.activity_sequence
+      &&Math.abs(item.context.activity_observed_at-Date.now())<15000
       &&item.context.activity_sequence<focusedBusy.details.activity_sequence+1000).at(-1);
     const stored=await probe(first);
     if(oldFocusedPacket&&stored.details.activity_sequence>=oldFocusedPacket.context.activity_sequence)break;
