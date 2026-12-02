@@ -7,6 +7,7 @@ const read=name=>fs.readFileSync(name,'utf8');
 const markup=execFileSync(process.env.VP3_PHP_BINARY||'php',['tests/member-agent-voice-fixture.php'],{encoding:'utf8'});
 const chatMarkup=execFileSync(process.env.VP3_PHP_BINARY||'php',['tests/member-agent-voice-fixture.php','main-chat'],{encoding:'utf8'});
 let agents=[{id:7,display_name:'Longfellow',is_default:1,is_active:1,voice_enabled:0}],enabled=true,autoGreet=false,autoGreetReady=true,savedVoice={voice_id:'',voice_name:''},writes=[];
+let phoneAssigned=false,calling={owner_user_id:1,available:true,enabled:true,revision:0};
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://test');
  if(url.pathname.startsWith('/api/')){
@@ -16,6 +17,9 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname.includes('user-agent-system')){
    if(body.action==='set_default_agent')agents=agents.map(a=>({...a,is_default:Number(a.id===body.agent_id)}));
    result.state={agents,system_voice:savedVoice};
+  }else if(url.pathname.includes('phone-cloud')){
+   if(body.action==='set_browser_calling'){assert.equal(req.headers['x-vp3-phone-owner'],'1');assert.equal(body.revision,calling.revision);assert.equal(typeof body.enabled,'boolean');calling={...calling,enabled:body.enabled,revision:calling.revision+1};result.browser_calling=calling;}
+   result.state={number:phoneAssigned?{id:1,phone_e164:'+16025550111',agent_name:'Longfellow'}:null,browser_calling:calling};
   }else if(url.pathname.includes('studio-voice-profile'))result.state={voice:{has_clone_binding:true,clone_enabled:true}};
   else if(url.pathname.includes('chat-settings')){
    if(body.action==='save_agent_voice')enabled=body.agent_voice_enabled;
@@ -146,6 +150,18 @@ try{
   await p.waitForFunction(()=>document.querySelectorAll('#chatProfileDropdown input[aria-label="Agent Voice"]').length===1);
   assert.equal(await p.evaluate(()=>document.querySelector('[data-vp3-global-agent-voice]')===originalVoiceToggle),true);
   await isolated.close();
+ });
+ await check('assigned-number Browser calling defaults On and the universal switch persists Off across pages and tabs',async()=>{
+  phoneAssigned=true;await page.goto(base+'/chat');await page.locator('#chatProfileButton').click();
+  const toggle=page.getByRole('switch',{name:'Browser calling',exact:true});await toggle.waitFor();assert.equal(await toggle.isChecked(),true);
+  await toggle.uncheck();await page.waitForFunction(()=>document.querySelector('[aria-label="Browser calling"]').disabled===false);
+  assert.equal(calling.enabled,false);assert.equal(writes.filter(w=>w.action==='set_browser_calling').length,1);
+  await page.goto(base+'/account');await page.locator('#chatProfileButton').click();await toggle.waitFor();assert.equal(await toggle.isChecked(),false);
+  const second=await context.newPage();await second.goto(base+'/chat');await second.locator('#chatProfileButton').click();await second.getByRole('switch',{name:'Browser calling',exact:true}).waitFor();
+  assert.equal(await second.getByRole('switch',{name:'Browser calling',exact:true}).isChecked(),false);
+  await toggle.check();await second.waitForFunction(()=>document.querySelector('[aria-label="Browser calling"]')?.checked===true);
+  assert.equal(calling.enabled,true);assert.equal(writes.filter(w=>w.action==='set_browser_calling').length,2);
+  assert.equal(await page.locator('[aria-label="Browser calling"]').count(),1);await second.close();
  });
  assert.deepEqual(errors,[]);await context.close();console.log(`AGENT_VOICE_MENU_BROWSER=PASS (${checks} cases)`);
 }finally{await browser.close();await new Promise(r=>server.close(r));}

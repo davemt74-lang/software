@@ -13,9 +13,10 @@ const invoke=(action,...args)=>{const p=spawnSync(php,[fixture,action,config,...
 const driver=invoke('init');
 fs.mkdirSync(path.join(tmp,'includes'));fs.mkdirSync(path.join(tmp,'api'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(tmp,'includes',name));
-for(const name of ['profile-phone-browser-v1.php','phone-browser-voice-v1.php','phone-browser-status-v1.php','phone-browser-complete-v1.php'])fs.copyFileSync('api/'+name,path.join(tmp,'api',name));
+for(const name of ['profile-phone-v1.php','phone-cloud-v100.php','profile-phone-browser-v1.php','phone-browser-voice-v1.php','phone-browser-status-v1.php','phone-browser-complete-v1.php'])fs.copyFileSync('api/'+name,path.join(tmp,'api',name));
 fs.copyFileSync('tests/fixtures/profile-browser-phone-api-bootstrap-v1.php',path.join(tmp,'includes/bootstrap.php'));
 fs.writeFileSync(path.join(tmp,'boot.php'),`<?php require __DIR__.'/includes/bootstrap.php'; header('Content-Type: application/json'); $ctx=vp3_profile_agent_public_context_v110(db(),profile_by_username(db(),'fixture-owner'),current_user()); echo json_encode(['token'=>profile_chat_token(1),'namespace'=>hash('sha256','profile-widget-v1|'.$ctx['conversation_authority']['credential_hash'])],JSON_THROW_ON_ERROR);`);
+fs.writeFileSync(path.join(tmp,'owner-boot.php'),`<?php require __DIR__.'/includes/bootstrap.php'; header('Content-Type: application/json'); if(!current_user()){http_response_code(403);exit;}echo json_encode(['csrf'=>csrf_token()]);`);
 const reservation=net.createServer();await new Promise(r=>reservation.listen(0,'127.0.0.1',r));const port=reservation.address().port;await new Promise(r=>reservation.close(r));
 const child=spawn(php,['-d','display_errors=0','-S',`127.0.0.1:${port}`,'-t',tmp],{env:{...process.env,VP3_PA3_ROOT:root,VP3_PA3_CONFIG:config},stdio:['ignore','ignore','pipe']});
 const base=`http://127.0.0.1:${port}`,account='AC'+'a'.repeat(32);let logs='',checks=0;child.stderr.on('data',v=>logs+=v);
@@ -43,6 +44,10 @@ try{
   const v=await boot(visitor),f=await boot(foreign),m=await boot(member);
   const fields={username:'fixture-owner',profile_token:v.token,conversation_namespace:v.namespace,client_request_id:'1'.repeat(32),conversation_id:0};
   const before=state();
+  const publicUrl=base+'/api/profile-phone-v1.php?action=public&username=fixture-owner';
+  let availability=await fetch(publicUrl);let available=await availability.json();
+  check(availability.status===200&&available.enabled&&available.browser.enabled&&available.browser.voicemail.enabled,'a completely logged-out visitor can discover browser calling and voicemail without an account or calling settings');
+  check(!('calling_setup' in available)&&JSON.stringify(state())===JSON.stringify(before),'anonymous availability exposes no owner setup and creates no calls');
   for(const method of ['HEAD','PUT','DELETE']){const r=await api(method,{...fields,action:'prepare'});check(r.status===405,method+' cannot prepare a public call');}
   for(const [method,action] of [['GET','prepare'],['GET','end'],['POST','state']]){const r=await api(method,{...fields,action});check(r.status===405,method+' cannot use the '+action+' method boundary');}
   for(const patch of [{profile_token:''},{profile_token:'forged'},{profile_token:[]}]){const r=await api('POST',{...fields,...patch,action:'prepare'});check(r.status===419,'public preparation requires the current Profile CSRF token ('+r.status+' '+r.raw+')');}
@@ -126,6 +131,18 @@ try{
   carrier=await callback('voice',voicemailVoice);check(carrier.status===200&&carrier.raw.includes('<Record ')&&!carrier.raw.includes('<Client ')&&!carrier.raw.includes('<Gather '),'actual signed HTTP voice route enters voicemail without ringing or invoking the Phone Agent');
   carrier=await callback('voice',voicemailVoice);check(carrier.status===200&&carrier.raw.includes('<Record '),'actual signed voicemail webhook retry remains idempotent');
   carrier=await callback('status',{AccountSid:account,CallSid:voicemailVoice.CallSid,CallStatus:'completed',CallDuration:'9'});check(carrier.status===204,'explicit voicemail uses the same signed parent completion boundary');
+  const ownerBoot=await fetch(base+'/owner-boot.php',{headers:headers(owner)});const ownerCsrf=(await ownerBoot.json()).csrf;
+  let memberResponse=await fetch(base+'/api/phone-cloud-v100.php',{headers:headers(owner,{'X-VP3-Phone-Owner':'1'})});let memberState=await memberResponse.json();
+  const saveCalling=enabled=>fetch(base+'/api/phone-cloud-v100.php',{method:'POST',headers:headers(owner,{'X-VP3-Phone-Owner':'1'}),body:JSON.stringify({action:'set_browser_calling',csrf_token:ownerCsrf,enabled,revision:memberState.state.browser_calling.revision})});
+  memberResponse=await saveCalling(false);memberState=await memberResponse.json();
+  check(memberResponse.status===200&&!memberState.browser_calling.enabled,'authenticated owner can turn account-wide browser calling Off');
+  availability=await fetch(publicUrl);available=await availability.json();
+  check(availability.status===200&&available.enabled&&!available.browser.enabled,'logged-out visitor availability follows the owner Off choice while retaining the published phone-app number');
+  memberResponse=await saveCalling(true);memberState=await memberResponse.json();
+  availability=await fetch(publicUrl);available=await availability.json();
+  check(memberResponse.status===200&&available.browser.enabled&&available.browser.voicemail.enabled,'owner On restores logged-out calling and voicemail without visitor settings');
+  const anonymousSave=await fetch(base+'/api/phone-cloud-v100.php',{method:'POST',headers:{'Content-Type':'application/json','X-VP3-Phone-Owner':'1'},body:JSON.stringify({action:'set_browser_calling',csrf_token:ownerCsrf,enabled:false,revision:memberState.browser_calling.revision})});
+  check(anonymousSave.status===403,'anonymous callers cannot change the owner calling preference');
   check(!/PHP (Warning|Fatal)|Uncaught|Fatal error/.test(logs),'actual public and callback requests complete without PHP runtime errors');
   console.log(`PROFILE_BROWSER_PHONE_API_V1=PASS (${checks} checks; ${driver})`);
 }finally{

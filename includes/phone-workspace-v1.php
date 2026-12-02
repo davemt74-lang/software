@@ -77,6 +77,7 @@ function vp3_phone_workspace_ensure_schema_v1(PDO $pdo): void
         try{$pdo->query('SELECT '.$field.' FROM phone_browser_calls_v1 WHERE 1=0');}catch(PDOException){$pdo->exec('ALTER TABLE phone_browser_calls_v1 ADD COLUMN '.$field.' '.$definition);}
     }
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_preferences_v1(owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,selected_number_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,agent_id))'.$suffix);
+    vp3_phone_browser_settings_install_v1($pdo);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_favorites_v1(owner_user_id BIGINT NOT NULL,contact_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,contact_id))'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_numbers_v1(phone_number_id BIGINT PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,browser_enabled SMALLINT NOT NULL DEFAULT 0,recording_enabled SMALLINT NOT NULL DEFAULT 0)'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_presence_v1(owner_user_id BIGINT PRIMARY KEY,last_epoch BIGINT NOT NULL,conversation_id BIGINT NULL,chat_agent_id BIGINT NOT NULL DEFAULT 0)'.$suffix);
@@ -124,7 +125,8 @@ function vp3_phone_workspace_numbers_v1(PDO $pdo,array $scope): array
         LEFT JOIN phone_browser_numbers_v1 b ON b.phone_number_id=n.id AND b.owner_user_id=n.owner_user_id AND b.agent_id=n.agent_id
         WHERE n.owner_user_id=? AND n.provider='twilio'";$args=[$scope['owner_user_id']];
     if($scope['agent_id']>0){$sql.=' AND n.agent_id=?';$args[]=$scope['agent_id'];}$q=$pdo->prepare($sql.' ORDER BY n.id LIMIT 50');$q->execute($args);
-    return array_map(static function(array $n):array{foreach(['id','agent_id'] as $key)$n[$key]=(int)$n[$key];foreach(['voice_enabled','browser_enabled','recording_enabled'] as $key)$n[$key]=(bool)$n[$key];return $n;},$q->fetchAll(PDO::FETCH_ASSOC));
+    $calling=vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']);
+    return array_map(static function(array $n)use($calling):array{foreach(['id','agent_id'] as $key)$n[$key]=(int)$n[$key];foreach(['voice_enabled','browser_enabled','recording_enabled'] as $key)$n[$key]=(bool)$n[$key];if($calling['available'])$n['browser_enabled']=$calling['enabled'];return $n;},$q->fetchAll(PDO::FETCH_ASSOC));
 }
 function vp3_phone_workspace_number_v1(PDO $pdo,array $scope,int $numberId,bool $voice=false,bool $lock=false): array
 {
@@ -273,7 +275,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
     }
     require_once __DIR__.'/phone-browser-v1.php';$ready=vp3_phone_browser_config_state_v1();$selected=vp3_phone_workspace_selected_v1($pdo,$scope,$numbers);$voice=false;$browser=false;$selectedAgent=0;foreach($numbers as $n)if($n['id']===$selected){$voice=$n['voice_enabled'];$browser=$n['browser_enabled'];$selectedAgent=$n['agent_id'];}
     if(!$voice)$ready=['ready'=>false,'reason'=>'Voice is not enabled for the selected assigned number.'];
-    elseif(!$browser)$ready=['ready'=>false,'reason'=>'An administrator must enable browser calling for the selected assigned number.'];
+    elseif(!$browser)$ready=['ready'=>false,'reason'=>'Browser calling is off. Turn it on in your user menu.'];
     elseif(!vp3_phone_package_v100($pdo,$scope['owner_user_id'])['voice'])$ready=['ready'=>false,'reason'=>'The account voice allowance is not active.'];
     $policy=$recordingReady&&function_exists('vp3_phone_recording_policy_v1')&&$selectedAgent>0?vp3_phone_recording_policy_v1($pdo,$scope['user'],$selectedAgent):null;
     $liveCaption=['available'=>false,'eligible'=>false,'call_id'=>'','state'=>'off','reason'=>''];
@@ -291,13 +293,14 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
             $trace[]=['call_id'=>$phone['call_id'],'message_id'=>(int)$delivery['chat_message_id'],'browser_route'=>$phone['browser_route']??''];
         }
     }
-    return ['numbers'=>$numbers,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
+    return ['numbers'=>$numbers,'browser_calling'=>vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']),'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
         'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
         'companion_cards'=>vp3_phone_companion_cards_v1($pdo,$scope,$calls),'operator_trace'=>$trace,'operator_live'=>$liveCaption,'voicemail_settings'=>$selected>0?vp3_phone_voicemail_settings_v1($pdo,$scope,$selected):['available'=>false],
         'operator_admission_available'=>$scope['conversation_id']>0&&vp3_operator_admission_schema_ready_v1($pdo)&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),
         'auto_call'=>vp3_operator_auto_call_book_v1($pdo,$scope,$selected,$contacts),
         'readiness'=>['ready'=>(bool)$ready['ready'],'reason'=>(string)$ready['reason']],'recording_readiness'=>$recordingReadiness,'contact_write_ready'=>vp3_phone_caller_contacts_schema_ready_v1($pdo),'contact_details_ready'=>vp3_phone_contact_details_schema_ready_v1($pdo),'active_call'=>$active,'selected_number_id'=>$selected,'post_call_policy'=>$policy,
         'outreach_review'=>vp3_operator_outreach_last_review_v1($pdo,$scope),
+        'schedule_history'=>vp3_operator_schedule_receipts_v1($pdo,$scope),
         'question_preparation_review'=>$preparations?reset($preparations):null,
         'operator_objectives_available'=>vp3_operator_objectives_ready_v1($pdo),
         'schedule_worker'=>function_exists('vp3_phone_worker_health_v1')?vp3_phone_worker_health_v1(true):['state'=>'never_seen'],
@@ -420,6 +423,7 @@ function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
         return $action==='save_phone_contact_schedule'?vp3_phone_contact_schedule_save_v1($pdo,$scope,$input,time()):vp3_phone_contact_schedule_cancel_v1($pdo,$scope,$input,time());
     }
     if(in_array($action,['save_voicemail_settings','use_default_voicemail_greeting','transcribe_voicemail','delete_voicemail','post_voicemail'],true))return vp3_phone_voicemail_action_v1($pdo,$scope,$input);
+    if($action==='set_browser_calling')return ['browser_calling'=>vp3_phone_browser_settings_save_v1($pdo,$scope['user'],$input)];
     if($action==='save_auto_call_policy')return vp3_operator_auto_call_save_v1($pdo,$scope,$input);
     if(in_array($action,['operator_admission_preview','save_operator_consent'],true)){
         require_once __DIR__.'/agent-operator-admission-v1.php';

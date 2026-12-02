@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/operator-scheduled-assignment-v1.php';
 
-$history=static fn(array $scope)=>detail($id,1,$scope)['schedules']['history'];
+$history=static fn(array $scope)=>array_values(array_filter(detail($id,1,$scope)['schedules']['history'],static fn(array $row):bool=>(int)$row['event_id']===$eventId));
 $original=['conversation_id'=>11];
 c(array_column($history($original),'state')===['missed','prepared','blocked'],'recurring outcomes have a stable newest-first sequence');
 c($history(['conversation_id'=>12,'agent_id'=>7])===[],'another private Chat cannot read the original schedule receipts');

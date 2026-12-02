@@ -12,8 +12,9 @@ function vp3_profile_phone_readiness_v1(PDO $pdo,array $ownerState,bool $canMana
     $configured=function_exists('vp3_phone_browser_config_state_v1')&&!empty(vp3_phone_browser_config_state_v1()['ready']);
     $lineReady=false;
     if($storage&&(int)$ownerState['number_id']>0){
-        $q=$pdo->prepare('SELECT browser_enabled FROM phone_browser_numbers_v1 b JOIN phone_cloud_numbers_v100 n ON n.id=b.phone_number_id AND n.owner_user_id=b.owner_user_id AND n.agent_id=b.agent_id WHERE n.id=? AND n.owner_user_id=?');
-        $q->execute([(int)$ownerState['number_id'],$owner]);$lineReady=(bool)$q->fetchColumn();$q->closeCursor();
+        $q=$pdo->prepare('SELECT * FROM phone_cloud_numbers_v100 WHERE id=? AND owner_user_id=?');
+        $q->execute([(int)$ownerState['number_id'],$owner]);$line=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        $lineReady=$line&&!empty(vp3_phone_browser_policy_v1($pdo,$line)['browser_enabled']);
     }
     $voicemail=function_exists('vp3_phone_voicemail_ready_v1')&&vp3_phone_voicemail_ready_v1($pdo);
     $checks=[
@@ -26,9 +27,9 @@ function vp3_profile_phone_readiness_v1(PDO $pdo,array $ownerState,bool $canMana
         ['id'=>'configuration','label'=>'Browser phone connection','ready'=>$configured,
             'message'=>$configured?'The browser phone connection is configured.':'An administrator must complete Browser phone in Admin → Phone, including its Voice API key, TwiML App and HTTPS callbacks.',
             'href'=>!$configured&&$canManagePhone?url('/admin/phone.php#browser-phone'):'','action'=>'Open Browser phone setup'],
-        ['id'=>'line','label'=>'Browser calling for this line','ready'=>$lineReady,
-            'message'=>$lineReady?'Browser calling is enabled for your published line.':(!$storage?'Check this line after Database Upgrade.':'In Admin → Phone → Registered number inventory, enable browser calling for this exact line and save browser phone preferences.'),
-            'href'=>!$lineReady&&$storage&&$canManagePhone?url('/admin/phone.php#numbers'):'','action'=>'Open phone line settings'],
+        ['id'=>'line','label'=>'Account browser calling','ready'=>(bool)$lineReady,
+            'message'=>$lineReady?'Browser calling is enabled for your assigned numbers.':(!$storage?'Check browser calling after Database Upgrade.':'Turn on Browser calling in your user dropdown menu.'),
+            'href'=>!$lineReady&&$storage?url('/phone.php'):'','action'=>'Open Phone'],
         ['id'=>'voicemail','label'=>'Browser voicemail database','ready'=>$voicemail,
             'message'=>$voicemail?'Voicemail storage is installed.':'Run Database Upgrade to install browser voicemail.',
             'href'=>!$voicemail&&$canManagePhone?url('/upgrade.php'):'','action'=>'Open Database Upgrade'],

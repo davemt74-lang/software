@@ -134,6 +134,13 @@ const server=http.createServer((req,res)=>{
    let result={};
    if(values.action==='state'&&stateFailure){res.statusCode=stateFailure.status;return res.end(JSON.stringify({ok:false,error:stateFailure.code,message:stateFailure.message}));}
    if(values.action==='state')result={state:structuredClone(state)};
+   if(values.action==='set_browser_calling'){
+    assert.equal(typeof values.enabled,'boolean');assert.equal(values.revision,state.browser_calling.revision);
+    state.browser_calling={...state.browser_calling,enabled:values.enabled,revision:values.revision+1};
+    for(const number of state.numbers)number.browser_enabled=values.enabled;
+    state.readiness={ready:values.enabled,reason:values.enabled?'':'Browser calling is off. Turn it on in your user menu.'};
+    result={browser_calling:structuredClone(state.browser_calling)};
+   }
    if(values.action==='managed_review'){
      assert.equal(req.method,'GET');assert.equal(values.call_id,'6'.repeat(32));
      assert.equal(Number(values.conversation_id),10);assert.equal(Number(values.agent_id),2);
@@ -241,7 +248,7 @@ const server=http.createServer((req,res)=>{
    }
    if(values.action==='save_phone_contact_schedule'){
     assert.equal(values.contact_id,contactDetail.id);assert.equal(values.contact_revision,contactDetail.revision);assert.equal(values.confirmed,true);
-    const schedule={event_id:values.event_id||91,revision:'c'.repeat(64),date:values.date,time:values.time,timezone:values.timezone,recurrence:values.recurrence,duration_minutes:values.duration_minutes,editable:true,objectives:values.objectives,next_label:'Thu, Dec 3, 5:15 PM UTC',url:'/calendar-event.php?id=91',execution_enabled:false};
+    const schedule={event_id:values.event_id||91,revision:'c'.repeat(64),date:values.date,time:values.time,timezone:values.timezone,recurrence:values.recurrence,duration_minutes:values.duration_minutes,editable:true,objectives:values.objectives,next_label:'Thu, Dec 3, 5:15 PM UTC',url:'/calendar-event.php?id=91',execution_enabled:false,operator_assignment:values.operator_call?'assigned':'off',assignment_revision:(values.assignment_revision||0)+1};
     contactSchedules=[schedule];result={schedule,created:values.event_id===0,execution_enabled:false};
    }
    if(values.action==='cancel_phone_contact_schedule'){
@@ -260,7 +267,10 @@ const base='http://127.0.0.1:'+server.address().port,browser=await chromium.laun
 let checks=0;const errors=[];let page,succeeded=false;
 async function fresh(suffix='',options={}){
  state=fixture();ownerPhone=emptyOwnerPhone();contactDetail=null;contactSchedules=[];contactHistory=[];authorized=true;tokenGate=null;tokenStarted=false;contactGate=null;contactStarted=false;apiCalls=[];apiMethods=[];stateFailure=options.stateFailure||null;
- if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/'+suffix);await page.waitForFunction(()=>window.VP3PhoneWorkspaceV1);await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole(options.stateFailure?'button':'combobox',{name:options.stateFailure?'Retry':'Selected phone number',exact:true}).waitFor();if(options.stateFailure)await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Retry'&&!button.disabled&&!button.closest('[hidden]')));return page;
+ if(options.browserCalling)state.browser_calling={owner_user_id:1,available:true,enabled:true,revision:0};
+ if(page)await page.close();page=await browser.newPage({viewport:options.viewport||{width:1360,height:900}});page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.fixtureCaptureRequests=0;const capture=navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);if(capture)navigator.mediaDevices.getUserMedia=(...args)=>{window.fixtureCaptureRequests++;return capture(...args);};});
+ await page.goto(base+'/'+suffix);await page.waitForFunction(()=>window.VP3PhoneWorkspaceV1);await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole(options.stateFailure?'button':'combobox',{name:options.stateFailure?'Retry':'Selected phone number',exact:true}).waitFor();if(options.stateFailure)await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Retry'&&!button.disabled&&!button.closest('[hidden]')));return page;
 }
 async function check(name,run){
  try{await run();}catch(error){
@@ -288,6 +298,20 @@ try{
  await check('the actual bundled Twilio SDK loads with pinned integrity and no device registration or capture',async()=>{
   page=await browser.newPage();page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>{window.sdkSmokeCapture=0;const get=navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);if(get)navigator.mediaDevices.getUserMedia=(...args)=>{window.sdkSmokeCapture++;return get(...args);};});
   await page.goto(base+'/sdk-smoke');await page.waitForFunction(()=>typeof window.Twilio?.Device==='function');assert.equal(await page.evaluate(()=>window.sdkSmokeCapture),0);assert.equal(apiCalls.length,0);
+ });
+ await check('assigned account registers automatically, saved Off survives navigation and On follows Chat changes without capture',async()=>{
+  await fresh('',{browserCalling:true});await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
+  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
+  await page.getByRole('button',{name:'Turn off browser calls',exact:true}).click();
+  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();assert.equal(state.browser_calling.enabled,false);
+  assert.equal(await page.evaluate(()=>phoneFixture.devices[0].destroyed),true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,1);
+  await page.reload();await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByRole('button',{name:'Turn on browser calls',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.phoneFixture?.devices.length||0),0);
+  await page.getByRole('button',{name:'Turn on browser calls',exact:true}).click();await page.waitForFunction(()=>window.phoneFixture?.devices.length===1);
+  await page.evaluate(()=>{window.currentConversation=11;window.VP3PhoneWorkspaceV1.contextChanged({conversation_id:11,agent_id:2,ready:true});});
+  await page.waitForFunction(()=>window.phoneFixture?.devices.length===2&&window.phoneFixture.devices[0].destroyed);
+  assert.equal(state.browser_calling.enabled,true);assert.equal(apiCalls.filter(row=>row.action==='set_browser_calling').length,2);
+  assert.deepEqual(await page.evaluate(()=>({capture:fixtureCaptureRequests,claims:phoneFixture.claims,dials:phoneFixture.connects.length})),{capture:0,claims:0,dials:0});
  });
  await check('failed Phone loading has actionable recovery on desktop and mobile without enabling calls',async()=>{
   for(const scenario of [
@@ -353,7 +377,8 @@ try{
   await launcher.click();
   const editor=page.locator('.vp3-phone-auto-call-form');
   assert.equal(await editor.getByLabel('Allow Agent Auto Call',{exact:true}).isChecked(),false);
-  assert.match(await editor.innerText(),/Autonomous dialing is not available/);
+  assert.match(await editor.innerText(),/Calling hours and limits for Operator schedules/);
+  assert.match(await editor.innerText(),/requests recording and transcription consent/);
   await editor.getByLabel('Allow Agent Auto Call',{exact:true}).check();
   await editor.getByLabel('Calling time zone',{exact:true}).fill('America/Phoenix');
   await editor.getByLabel('Maximum calls per day',{exact:true}).fill('2');
@@ -702,6 +727,7 @@ try{
    await editor.getByRole('button',{name:'Save contact',exact:true}).click();await page.getByRole('button',{name:'+ Scheduled call',exact:true}).waitFor();
    assert.equal(apiCalls.filter(call=>call.action==='save_phone_contact').length,1);assert.equal(apiCalls.find(call=>call.action==='save_phone_contact').relationship,'Friend');
    await page.getByRole('button',{name:'+ Scheduled call',exact:true}).click();const schedule=page.getByRole('form',{name:'Scheduled call',exact:true});
+   assert.equal(await schedule.getByRole('checkbox',{name:'Operator makes this call',exact:true}).isChecked(),true);
    await page.clock.setFixedTime(new Date('2026-11-30T17:00:37Z'));
    await schedule.getByLabel('Time zone',{exact:true}).fill('America/Phoenix');await schedule.getByRole('button',{name:'In one minute',exact:true}).click();
    assert.equal(await schedule.getByLabel('First call date',{exact:true}).inputValue(),'2026-11-30');assert.equal(await schedule.getByLabel('Call time',{exact:true}).inputValue(),'10:02','Minute precision rounds up rather than accepting less than sixty seconds');
@@ -711,14 +737,14 @@ try{
    await schedule.getByLabel('First call date',{exact:true}).fill('2026-12-03');await schedule.getByLabel('Call time',{exact:true}).fill('17:15');await schedule.getByLabel('Time zone',{exact:true}).fill('UTC');
    await schedule.getByLabel('Repeat',{exact:true}).selectOption('daily');await schedule.getByLabel('Call notes and objectives',{exact:true}).fill('Review progress\nAgree the next step.');
    await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await schedule.getByLabel('Repeat',{exact:true}).inputValue(),'daily');
-   assert.match(await page.locator('.vp3-phone-panel').innerText(),/assign it to Operator for a scheduled agent call/);assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false);
+   assert.match(await page.locator('.vp3-phone-panel').innerText(),/Choose when Operator should call/);assert.equal(apiCalls.some(call=>call.action==='save_phone_contact_schedule'),false);
    await schedule.getByLabel('Repeat',{exact:true}).scrollIntoViewIfNeeded();await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-contact-schedule-'+viewport.width+'.png')});
    assert.equal(await page.locator('.vp3-phone-panel').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
    await schedule.getByRole('button',{name:'Save scheduled call',exact:true}).click();await page.getByText('Every day',{exact:true}).waitFor();
    contactHistory=[{event_id:91,start_epoch:1796155920,state:'missed',reason:'calling_window'}];
-   await page.getByRole('button',{name:'Reload saved contact',exact:true}).click();
+   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
    await page.locator('.vp3-phone-scheduled-history summary').waitFor();
-   await page.locator('.vp3-phone-scheduled-history summary').click();
+   if(!await page.locator('.vp3-phone-scheduled-history').evaluate(node=>node.open))await page.locator('.vp3-phone-scheduled-history summary').click();
    assert.match(await page.locator('.vp3-phone-scheduled-history').innerText(),/Call window ended\. Last dialing check: Outside the owner’s saved calling hours/);
    for(let poll=0;poll<10;poll++)await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
    assert.equal(await page.locator('.vp3-phone-contact-schedules').count(),1,'Repeated refreshes retain one Scheduled calls section');
@@ -987,7 +1013,11 @@ try{
    if(url.pathname==='/phone-workspace-v1.js')return route.fulfill({contentType:'text/javascript',body:source});
    if(url.pathname==='/phone-workspace-v1.css')return route.fulfill({contentType:'text/css',body:css});
    if(shellStyles.has(url.pathname))return route.fulfill({contentType:'text/css',body:shellStyles.get(url.pathname)});
-   if(url.pathname===new URL(actualUi.config.endpoint).pathname){assert.equal(route.request().method(),'GET');return route.fulfill({json:{ok:true,state:actualState}});}
+   if(url.pathname===new URL(actualUi.config.endpoint).pathname){
+    if(route.request().method()==='POST'){assert.equal(route.request().postDataJSON().action,'token');return route.fulfill({status:503,json:{ok:false,error:'phone_browser_not_ready'}});}
+    return route.fulfill({json:{ok:true,state:actualState}});
+   }
+   if(url.pathname===new URL(actualUi.config.sdk_url).pathname)return route.fulfill({contentType:'text/javascript',body:actualSdk});
    return route.fulfill({contentType:'text/html',body:fixtureHead+headerShell(actualUi.button)+'<section id="chatThread" class="chat-thread"></section><script>window.VP3_PHONE_WORKSPACE_V1='+JSON.stringify(actualUi.config)+';</script><script src="/phone-workspace-v1.js"></script>'});
   });
   await page.goto(origin+'/phone-fixture');await page.getByRole('button',{name:'Phone',exact:true}).click();await page.getByLabel('Selected phone number',{exact:true}).waitFor();

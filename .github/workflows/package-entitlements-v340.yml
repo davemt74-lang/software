@@ -237,11 +237,13 @@ jobs:
           php tests/phone-subscription-access-v1.php
           php tests/phone-assigned-entrypoints-v1.php
           php tests/phone-browser-workspace-v1.php
+          php tests/phone-browser-settings-v1.php
           php tests/phone-workspace-diagnostics-v1.php
           php tests/phone-browser-workspace-v1.php global-context
           php tests/phone-browser-workspace-v1.php call-continuity
           php tests/phone-tracking-chat-v1.php global-activity
           php tests/operator-schedule-calendar-v1.php
+          php tests/operator-schedule-save-v1.php
           php tests/operator-outreach-v1.php
           php tests/operator-contact-call-boundary-v1.php
           php tests/operator-schedule-calendar-v1.php timeout
@@ -271,6 +273,7 @@ jobs:
           php tests/phone-sms-ph3a-runtime.php
           php tests/phone-sms-ph3b-runtime.php
           node tests/phone-workspace-v1.mjs
+          node tests/calendar-timezone-v1.mjs
           node tests/phone-voicemail-capture-v1.mjs
           node tests/phone-voicemail-chat-v1.mjs
           node tests/phone-operator-capture-v1.mjs
@@ -306,8 +309,9 @@ jobs:
             php tests/phone-push-worker-v1.php
           fi
           node tests/phone-push-http-v1.mjs
-      - name: GitHub call and Chat watch upgrade readiness and installation
+      - name: Browser calling, GitHub call and Chat watch upgrade readiness and installation
         run: |
+          php tests/upgrade-database-connection.php missing-phone_browser_account_settings_v1
           php tests/upgrade-database-connection.php missing-agent_github_escalation_policies_v1
           php tests/upgrade-database-connection.php missing-agent_github_incidents_v1
           php tests/upgrade-database-connection.php missing-phone_agent_github_call_requests_v1
@@ -367,7 +371,7 @@ jobs:
           coverage: none
       - name: Create isolated disposable databases
         run: |
-          php -r '$p=new PDO("mysql:host=127.0.0.1;port=3306",getenv("VP3_PHONE_MYSQL_USER"),getenv("VP3_PHONE_MYSQL_PASSWORD")); foreach(["phone_assignment_test","phone_workspace_test","phone_pipeline_test","phone_subscription_test","phone_contacts_test","phone_contact_schedule_test","phone_voicemail_test","phone_participation_test","phone_objectives_test","phone_preparation_test","phone_followthrough_test"] as $name){$p->exec("CREATE DATABASE ".$name." CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");}'
+          php -r '$p=new PDO("mysql:host=127.0.0.1;port=3306",getenv("VP3_PHONE_MYSQL_USER"),getenv("VP3_PHONE_MYSQL_PASSWORD")); foreach(["phone_assignment_test","phone_workspace_test","phone_browser_settings_test","phone_pipeline_test","phone_subscription_test","phone_contacts_test","phone_contact_schedule_test","phone_schedule_save_test","phone_voicemail_test","phone_participation_test","phone_objectives_test","phone_preparation_test","phone_followthrough_test"] as $name){$p->exec("CREATE DATABASE ".$name." CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");}'
       - name: Upgrade historical SMS assignment ownership on MySQL
         env:
           VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_assignment_test;charset=utf8mb4
@@ -379,6 +383,10 @@ jobs:
           php tests/phone-browser-workspace-v1.php
           php tests/phone-browser-workspace-v1.php global-context
           php tests/phone-browser-workspace-v1.php call-continuity
+      - name: Default browser calling and account-wide revoke on MySQL
+        env:
+          VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_browser_settings_test;charset=utf8mb4
+        run: php tests/phone-browser-settings-v1.php
       - name: Consented Agent conversation and revocation on native MySQL
         env:
           VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_participation_test;charset=utf8mb4
@@ -407,6 +415,10 @@ jobs:
         env:
           VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_contact_schedule_test;charset=utf8mb4
         run: php tests/operator-contact-call-boundary-v1.php
+      - name: Atomic Operator schedule save, replay and dispatch on native MySQL
+        env:
+          VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_schedule_save_test;charset=utf8mb4
+        run: php tests/operator-schedule-save-v1.php
       - name: Real monthly subscriptions and explicit admin grants on MySQL
         env:
           VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_subscription_test;charset=utf8mb4

@@ -1,10 +1,14 @@
 PROFILE PHONE READINESS
 
-Upload the complete Cloud package and run Database Upgrade. This change adds no cron command and does not enable a calling policy or change carrier credentials.
+Upload the complete Cloud package and run Database Upgrade. The upgrade installs phone_browser_account_settings_v1. Eligible assigned phone numbers now inherit browser calling On. The saved account switch is shared across Agents, pages and tabs; an explicit Off remains Off after reload. This adds no cron command and changes no recording, transcription or Auto Call permission or carrier credential.
 
-Open Profile Agent > Agent > Profile phone calls. Phone readiness now checks the approved public line, browser-call database, browser phone connection, per-line browser calling and voicemail database. An administrator receives links to Database Upgrade and the exact Admin > Phone sections. Other owners receive guidance to ask an administrator.
+Open Profile Agent > Agent > Profile phone calls. Phone readiness now checks the approved public line, browser-call database, browser phone connection, saved account switch and voicemail database. Owners can change their own calling switch. An administrator receives links for database or provider setup when needed.
 
-Showing the public number and enabling browser calls are separate existing settings. For browser calls, Admin > Phone > Browser phone must be configured. In Registered number inventory, the exact published line must have Enable browser calling checked and Save browser phone preferences applied. Keep the line assigned to the approved active Agent.
+Browser calling is controlled by Browser calling in the user dropdown beside the assigned number. The account preference supersedes old per-number browser flags when this upgrade is installed; owners do not need to repeatedly enable each browser or Chat. Admin browser preferences display the same member-wide choice. The account still needs its existing voice allowance, a valid active assigned line and configured Admin > Phone > Browser phone connection. Recording remains a separate explicit policy.
+
+The public Profile keeps its separate owner-approved public phone publication. Logged-out visitors can call or leave voicemail using that published line while account browser calling is On; they need no VP3 account or settings access. Account Off blocks browser call admission and removes owner browser presence. Unconsumed owner dial intents are canceled, and old public call intents cannot regain authority after an Off/On cycle.
+
+An open VP3 page reconnects the assigned browser phone automatically using the existing single-owner tab/window lease. Registration alone does not take microphone capture or place a call. The browser's microphone permission is requested when a call uses audio. The extra floating Phone launcher is removed; header Phone controls and the user menu Open Phone action remain available.
 
 Viewing your own Profile is an owner preview: it deliberately does not create a visitor call or capture a voicemail. Its Phone panel explains this and links to Phone setup. Test the public visitor experience in a private browser window or from another device after readiness is confirmed.
 
