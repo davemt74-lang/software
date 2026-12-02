@@ -16,10 +16,10 @@ const check=(condition,label)=>{assert.ok(condition,label);checks++;};
 const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
 try {
   for(const dir of ['includes','admin','api'])await fs.mkdir(path.join(root,dir));
-  for(const name of ['connection-github.php','connection-github-callback.php','github-connect-v2.js','github-connect-v2.css'])await fs.copyFile(path.join(source,name),path.join(root,name));
+  for(const name of ['connection-github.php','connection-github-callback.php','github-watch-worker.php','github-connect-v2.js','github-connect-v2.css'])await fs.copyFile(path.join(source,name),path.join(root,name));
   for(const name of ['github-app.php','_header.php','_footer.php','admin-header-standard-v1.css','admin-agent-v1.css'])await fs.copyFile(path.join(source,'admin',name),path.join(root,'admin',name));
   await fs.writeFile(path.join(root,'includes/bootstrap.php'),'<?php require '+JSON.stringify(path.join(source,'tests/fixtures/github-admin-connect-v2.php'))+';');
-  for(const name of ['agent-connection-github-v1.php','agent-connection-settings-view-v1.php','agent-github-specialist-v1.php','agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php','agent-github-watches-schema-v1.php','agent-github-webhooks-v1.php','admin-agent-v1.php'])
+  for(const name of ['agent-connection-github-v1.php','agent-connection-settings-view-v1.php','agent-github-specialist-v1.php','agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php','agent-github-watches-schema-v1.php','agent-github-webhooks-v1.php','admin-agent-v1.php','github-cron-setup-v1.php'])
     await fs.writeFile(path.join(root,'includes',name),'<?php require_once '+JSON.stringify(path.join(source,'includes',name))+';');
   await fs.copyFile(path.join(source,'includes/agent-connection-github-popup-view-v2.php'),path.join(root,'includes/agent-connection-github-popup-view-v2.php'));
   await fs.copyFile(path.join(source,'api/agent-github-v1.php'),path.join(root,'api/agent-github-v1.php'));
@@ -81,6 +81,20 @@ try {
   });
   const page=await context.newPage();
   await page.goto(origin+'/admin/github-app.php');
+  const cron=page.locator('[data-github-cron-command]');
+  const cronText=await cron.textContent();
+  check(cronText.endsWith(root+'/github-watch-worker.php --once')&&!cronText.includes('/absolute/path/'),'Cron command uses this installation root');
+  check(!/php-fpm|php-cgi/.test(cronText),'Cron command uses a CLI executable');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedCron=text;}}}));
+  await page.getByRole('button',{name:'Copy command',exact:true}).click();
+  await page.getByText('Cron command copied.',{exact:true}).waitFor();
+  check(await page.evaluate(()=>window.copiedCron)===cronText,'Copy command copies only the generated command');
+  await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error('Clipboard blocked');};document.execCommand=()=>false;});
+  await page.getByRole('button',{name:'Copy command',exact:true}).click();
+  await page.getByText('Command selected.',{exact:false}).waitFor();
+  check(await page.evaluate(()=>String(getSelection()))===cronText,'Blocked clipboard leaves the exact command selected for manual copying');
+  check(await page.getByRole('button',{name:'Copy command',exact:true}).isEnabled(),'Copy remains available after a clipboard failure');
+  await page.evaluate(()=>{getSelection().removeAllRanges();navigator.clipboard.writeText=async text=>{window.copiedCron=text;};});
   check(await page.locator('[data-admin-standard-header]').count()===1,'Real shared Admin header remains');
   check(await page.locator('#adminSidebar').count()===1,'Real shared Admin sidebar remains');
   check(await page.getByRole('form',{name:'Admin Agent chatbar'}).count()===1,'Native Admin Agent footer remains');
@@ -103,7 +117,7 @@ try {
   check(!(await page.content()).includes('w'.repeat(40)),'Saved webhook secret is never rendered into the Admin page');
   check(await page.locator('[data-github-connect]').isEnabled(),'Registered App enables the account modal');
   const adminAddress=page.url();
-  const screenshotDir=process.env.VP3_GITHUB_SCREENSHOT_DIR||path.join(root,'screenshots');await fs.mkdir(screenshotDir,{recursive:true});
+  const screenshotDir=process.env.VP3_GITHUB_SCREENSHOT_DIR||path.join(source,'tests/artifacts/github-admin');await fs.mkdir(screenshotDir,{recursive:true});
   await page.screenshot({path:path.join(screenshotDir,'github-admin-desktop.png'),fullPage:true});
   await page.getByRole('button',{name:'Connect GitHub',exact:true}).click();
   const dialog=page.locator('dialog.github-connect-dialog'),settings=page.frameLocator('dialog iframe');
@@ -158,6 +172,8 @@ try {
   for(const width of [1280,768,390,320]){
     await page.setViewportSize({width,height:900});
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Admin page fits '+width+'px');
+    check(await cron.evaluate(element=>element.scrollWidth<=element.clientWidth+1),'Cron command wraps within '+width+'px');
+    if(width===320){await cron.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(screenshotDir,'github-cron-320.png'),fullPage:true});}
     await page.getByRole('button',{name:'Manage GitHub',exact:true}).click();
     await settings.getByRole('button',{name:'Reconnect GitHub',exact:true}).waitFor();
     const box=await page.locator('dialog').boundingBox();

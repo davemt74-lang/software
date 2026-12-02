@@ -18,7 +18,7 @@ const sql = query => execFileSync(php, ['-r', '$p=new PDO($argv[1]);$p->setAttri
 const scalar = query => JSON.parse(fixture('$q=$pdo->query(' + JSON.stringify(query) + ');echo json_encode($q->fetchColumn());'));
 try {
   for (const dir of ['api', 'includes']) await fs.mkdir(path.join(root, dir));
-  for (const name of ['github-workspace.php', 'github-workspace-v1.js']) await fs.copyFile(path.join(source, name), path.join(root, name));
+  for (const name of ['github-workspace.php', 'github-workspace-v1.js', 'github-project-dashboard-v1.js', 'github-ci-insights-v1.js']) await fs.copyFile(path.join(source, name), path.join(root, name));
   await fs.copyFile(path.join(source, 'api/agent-github-v1.php'), path.join(root, 'api/agent-github-v1.php'));
   await fs.writeFile(path.join(root, 'includes/bootstrap.php'), '<?php require getenv("VP3_PR_HTTP_SOURCE")."/tests/fixtures/agent-github-escalations-http-v1.php";');
   for (const name of ['agent-github-specialist-v1.php', 'agent-connection-github-v1.php', 'agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php', 'main-sidebar.php', 'member-header.php']) {
@@ -88,6 +88,10 @@ try {
   check(!off.enabled && off.importance === 'high' && off.min_priority === 85, 'Priority and triggers save independently while owner calls remain off');
   await call(409, {action: 'escalation_save', ...enable, binding_revision: reviewed.binding_revision});
 
+  const workspaceResponse = await fetch(base + '/github-workspace.php', {headers: {'X-Test-User': '1'}});
+  const workspaceHtml = await workspaceResponse.text();
+  check(workspaceResponse.ok && workspaceHtml.includes('</html>') && workspaceHtml.includes('/github-project-dashboard-v1.js?v='), 'Retained escalation fixture serves the complete production shell with its dashboard asset hash');
+
   const {chromium} = createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE || 'playwright');
   browser = await chromium.launch({headless: true, args: ['--no-sandbox'], executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
   const context = await browser.newContext({viewport: {width: 1440, height: 1000}, extraHTTPHeaders: {'X-Test-User': '1'}});
@@ -98,7 +102,8 @@ try {
     await page.locator('[data-github-workspace][aria-busy="false"]').waitFor();
   };
   const refresh = async () => { await page.getByRole('button', {name: 'Refresh', exact: true}).click(); await rendered(); };
-  await page.goto(base + '/github-workspace.php'); await rendered();
+  await page.goto(base + '/github-workspace.php');
+  await page.getByRole('tab', {name: 'Watches & pull requests', exact: true}).click(); await rendered();
   await page.getByRole('button', {name: 'Priority & calls', exact: true}).click();
   const editor = page.locator('[data-github-call-editor]');
   check(!(await editor.getByLabel('Call me about this watch', {exact: true}).isChecked()), 'Opening settings cannot enable a watch');

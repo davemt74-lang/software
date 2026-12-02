@@ -244,6 +244,7 @@ jobs:
           php tests/phone-tracking-chat-v1.php global-activity
           php tests/operator-schedule-calendar-v1.php
           php tests/operator-schedule-save-v1.php
+          php tests/operator-schedule-recovery-v1.php
           php tests/operator-outreach-v1.php
           php tests/operator-contact-call-boundary-v1.php
           php tests/operator-schedule-calendar-v1.php timeout
@@ -290,6 +291,7 @@ jobs:
           php tests/admin-agent-report-v1.php
           php tests/agent-connection-github-v1.php
           php tests/github-admin-setup-v2.php
+          php tests/github-cron-setup-v1.php
           php tests/agent-development-github-v1.php
           php tests/agent-github-specialist-v1.php
           php tests/agent-github-watch-chat-v1.php
@@ -371,7 +373,7 @@ jobs:
           coverage: none
       - name: Create isolated disposable databases
         run: |
-          php -r '$p=new PDO("mysql:host=127.0.0.1;port=3306",getenv("VP3_PHONE_MYSQL_USER"),getenv("VP3_PHONE_MYSQL_PASSWORD")); foreach(["phone_assignment_test","phone_workspace_test","phone_browser_settings_test","phone_pipeline_test","phone_subscription_test","phone_contacts_test","phone_contact_schedule_test","phone_schedule_save_test","phone_voicemail_test","phone_participation_test","phone_objectives_test","phone_preparation_test","phone_followthrough_test"] as $name){$p->exec("CREATE DATABASE ".$name." CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");}'
+          php -r '$p=new PDO("mysql:host=127.0.0.1;port=3306",getenv("VP3_PHONE_MYSQL_USER"),getenv("VP3_PHONE_MYSQL_PASSWORD")); foreach(["phone_assignment_test","phone_workspace_test","phone_browser_settings_test","phone_pipeline_test","phone_subscription_test","phone_contacts_test","phone_contact_schedule_test","phone_schedule_save_test","phone_schedule_recovery_test","phone_voicemail_test","phone_participation_test","phone_objectives_test","phone_preparation_test","phone_followthrough_test"] as $name){$p->exec("CREATE DATABASE ".$name." CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");}'
       - name: Upgrade historical SMS assignment ownership on MySQL
         env:
           VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_assignment_test;charset=utf8mb4
@@ -419,6 +421,10 @@ jobs:
         env:
           VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_schedule_save_test;charset=utf8mb4
         run: php tests/operator-schedule-save-v1.php
+      - name: Missed call recovery, idempotent replacement and timezone previews on MySQL
+        env:
+          VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_schedule_recovery_test;charset=utf8mb4
+        run: php tests/operator-schedule-recovery-v1.php
       - name: Real monthly subscriptions and explicit admin grants on MySQL
         env:
           VP3_PHONE_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=phone_subscription_test;charset=utf8mb4
@@ -439,6 +445,7 @@ jobs:
           php tests/admin-agent-report-v1.php
           php tests/agent-connection-github-v1.php
           php tests/github-admin-setup-v2.php
+          php tests/github-cron-setup-v1.php
           php tests/agent-development-github-v1.php
           php tests/coding-canvas-github-v1.php
           php tests/agent-github-watches-v1.php
@@ -450,6 +457,7 @@ jobs:
           php tests/chat-sources-github-native-v1.php
           php tests/chat-github-watch-service-v1.php
           php tests/agent-github-watch-groups-race-v1.php
+          php tests/phone-project-routing-mysql-v1.php
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 
@@ -495,5 +503,43 @@ jobs:
         if: always()
         with:
           name: cloud-phone-browser-review
-          path: tests/artifacts/phone-workspace-*.png
+          path: |
+            tests/artifacts/phone-workspace-*.png
+            tests/artifacts/github-admin/*.png
           if-no-files-found: error
+
+  phone-media-editor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, mbstring
+      - name: Prepare DOM interaction tests
+        run: npm install --prefix "$RUNNER_TEMP/video-dom" --no-audit --no-fund jsdom@26.1.0
+      - name: Check paired media and editor behavior
+        env:
+          VP3_DOM_MODULE: ${{ runner.temp }}/video-dom/node_modules/jsdom
+        run: |
+          php tests/phone-media-submission-v1.php
+          php tests/phone-project-routing-v1.php
+          php tests/agent-video-specialist-v1.php
+          node tests/agent-video-specialist-dom-v1.mjs
+          php tests/agent-specialist-management-v1.php
+          php tests/agent-specialist-runtime-v1.php
+          php tests/agent-specialist-work-cycle-v1.php
+          php tests/agent-top-of-mind-v1.php
+          node tests/phone-media-submission-http-v1.mjs
+          node tests/phone-project-routing-http-v1.mjs
+          node tests/phone-project-routing-dom-v1.mjs
+          node tests/phone-project-companion-dom-v1.mjs
+          php tests/phone-camera-recording-v1.php
+          php tests/phone-camera-v1.php
+          node tests/phone-media-editor-v1.mjs
+          node tests/video-editor-canonical.mjs
+          node tests/phone-camera-holder-v1.mjs
+          node tests/phone-recording-holder-v1.mjs

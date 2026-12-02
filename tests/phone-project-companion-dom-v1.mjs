@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+const {JSDOM}=createRequire(import.meta.url)(process.env.VP3_DOM_MODULE||'jsdom');
+const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+const drain=()=>new Promise(resolve=>setImmediate(resolve));
+const dom=new JSDOM('<div id="phone-location" data-endpoint="/api/phone-location-v1.php"></div>'+read('includes/phone-editor-app-view.php'),{url:'https://vp3.test/phone-location.php',runScripts:'outside-only'});
+const w=dom.window,d=w.document,by=id=>d.getElementById('phone-media-'+id),requests=[];
+try {
+  Object.defineProperty(d,'hidden',{value:false});w.URL.createObjectURL=()=> 'blob:photo';w.URL.revokeObjectURL=()=>{};
+  w.HTMLMediaElement.prototype.pause=function(){};w.HTMLMediaElement.prototype.load=function(){};
+  let mode='needs_review';
+  w.fetch=async(_url,options)=>{requests.push(options);return {ok:true,json:async()=>({ok:true,next_index:1,submitted:true,routing:{state:mode,project_title:'New destination'}})};};
+  w.eval(read('phone-media-submission-v1.js'));const app=w.VP3PhoneMediaSubmissionV1();
+  const device={id:'a'.repeat(32),generation:2,status:'approved',editor_access:{enabled:true,revision:1,destination:{revision:7,project_id:1,project_title:'<img src=x onerror=alert(1)>',auto_add:true}}};
+  app.bind(device,true);assert.equal(by('destination').querySelector('img'),null,'project titles render as text');
+  const file=new w.File(['photo bytes'],'capture.png',{type:'image/png'});
+  const select=()=>{Object.defineProperty(by('choose-input'),'files',{value:[file],configurable:true});by('choose-input').dispatchEvent(new w.Event('change'));};
+  select();assert.equal(requests.length,0,'choosing a file never submits');
+  const moved={...device,editor_access:{...device.editor_access,destination:{revision:8,project_id:2,project_title:'New destination',auto_add:true}}};
+  app.bind(moved,true);assert.match(by('status').textContent,/changed the destination/);
+  assert.ok(by('destination').textContent.includes('<img'),'a reviewed take retains the destination it originally showed');
+  by('send').click();await drain();assert.equal(requests.at(-1).body.get('route_revision'),'7','an old take cannot silently authorize a new project');
+  assert.match(by('status').textContent,/placement needs the owner’s review/);
+  select();mode='timeline_added';by('send').click();await drain();
+  assert.equal(requests.at(-1).body.get('route_revision'),'8');assert.match(by('status').textContent,/saved timeline was updated even if the editor was closed/);
+  select();mode='project_media';by('send').click();await drain();assert.match(by('status').textContent,/Timeline auto-add is off/);
+  app.bind({...moved,editor_access:{...moved.editor_access,enabled:false,revision:2}},true);
+  assert.equal(by('submit').hidden,true);assert.equal(by('review').hidden,true,'permission revocation clears the take and route');
+  console.log('PASS companion destination review, escaped project titles, pinned revisions, explicit submission and accurate placement receipts');
+} finally {w.close();}
