@@ -3,9 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__.'/media-studio-v86.php';
 require_once __DIR__.'/schema-metadata.php';
+require_once __DIR__.'/phone-project-routing-v1.php';
 
 /** Deterministic Video Specialist intake. Called inside the authorized upload transaction. */
-function vp3_video_specialist_receive_v1(PDO $pdo,int $owner,int $agent,int $cid,string $device,string $type,string $title,int $asset): array
+function vp3_video_specialist_receive_v1(PDO $pdo,int $owner,int $agent,int $cid,string $device,string $type,string $title,int $asset,array $routing=[]): array
 {
     require_once __DIR__.'/phone-tracking-chat-v1.php';
     if (!in_array($type,['photo','video'],true) || !vp3_phone_camera_scope_v1($pdo,$owner,$agent,$cid))
@@ -15,6 +16,12 @@ function vp3_video_specialist_receive_v1(PDO $pdo,int $owner,int $agent,int $cid
     if (!$q->fetchColumn()) throw new RuntimeException('Submitted media unavailable.',404);
     $answer='Video Specialist · High priority'."\n".vp3_phone_chat_label_v1(['name'=>$device]).' submitted a '.$type.': '.$title.'.'
         ."\nSaved to your private media library. Review it in Chat or open the editor.";
+    $answer.=match($routing['state']??'library'){
+        'timeline_added'=>"\nAdded to the saved timeline for “".$routing['project_title'].'”.',
+        'project_media'=>"\nFiled with “".$routing['project_title'].'”; timeline auto-add is off.',
+        'needs_review'=>"\nProject placement needs review; the media is safely saved in your library and Chat.",
+        default=>'',
+    };
     return vp3_phone_chat_store_v1($pdo,$owner,$agent,$cid,'',$answer,'phone_media',null,null,(string)$asset);
 }
 
@@ -46,6 +53,10 @@ function vp3_video_specialist_submissions_v1(PDO $pdo,int $owner,int $agent,int 
             'received_at'=>$row['received_at'],'saved_in_chat'=>true,
             'chat_url'=>url('/chat.php?'.http_build_query(['agent'=>$agent?:'system','conversation_id'=>$cid,'message_id'=>$message])),
             'editor_url'=>$asset['editor_url']];
+        $routing=vp3_phone_project_delivery_v1($pdo,$owner,$row['submission_id']);
+        $signal['routing']=$routing;
+        if($routing['project_id']>0&&in_array($routing['state'],['timeline_added','project_media'],true))
+            $signal['editor_url']=url('/video-editor.php?'.http_build_query(['project'=>$routing['project_id'],'asset'=>(int)$row['id']]));
         $out[]=['signal'=>$signal,'speech'=>$row['answer'],'announced'=>(bool)$row['announced'],'submission_id'=>$row['submission_id']];
     }
     return $out;
@@ -67,10 +78,12 @@ function vp3_top_of_mind_video_updates_v1(PDO $pdo,int $owner,int $agent,int $ci
         $row=vp3_video_specialist_receipt_v1($pdo,$owner,$agent,$cid,(int)$item['assistant_message_id']);
         if ($row && $row['submission_id']===$item['submission_id']) {
             $signal=$row['signal'];
+            $actions=vp3_phone_chat_actions_v1('phone_media',$agent,$cid,(string)$signal['asset_id']);
+            $actions[1]['url']=$signal['editor_url'];
             $updates[]=['message_id'=>$signal['message_id'],'owner_user_id'=>$owner,'agent_id'=>$agent,'conversation_id'=>$cid,
                 'speech'=>$row['speech'],'priority'=>'high','specialist'=>'video','coordinator'=>'top_of_mind',
                 'signal_key'=>$signal['signal_key'],
-                'actions'=>vp3_phone_chat_actions_v1('phone_media',$agent,$cid,(string)$signal['asset_id'])];
+                'actions'=>$actions];
         }
         // Missing/deleted sources keep their durable content-free receipt, without a stale preview or alert.
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET announced=1 WHERE id=? AND owner_user_id=? AND agent_id=? AND conversation_id=?',

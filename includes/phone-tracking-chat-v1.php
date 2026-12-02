@@ -730,6 +730,7 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 if($receipt){
                     $rows[$i]['message']=$receipt['speech'];
                     $context['video_submission_v1']=$receipt['signal'];
+                    $context['actions'][1]['url']=$receipt['signal']['editor_url'];
                     $context['canvas_media']=['asset_ids'=>[$receipt['signal']['asset_id']],'generation_ids'=>[]];
                 }else{
                     $rows[$i]['message']='The submitted media is no longer available.';

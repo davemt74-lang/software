@@ -776,7 +776,11 @@
         || c.searchParams.get('agent')!==String(current.agent||'system')
         || !e.pathname.endsWith('/video-editor.php') || e.searchParams.get('asset')!==String(item.asset_id))continue;
       seen.add(item.message_id);
-      items.push(`<li><strong>${esc(item.title)}</strong><small>${item.media_type==='photo'?'Photo':'Video'} saved to your private library and Chat.</small>
+      const routing=item.routing;
+      const placement=routing?.state==='needs_review'?'Project placement needs review.'
+        :['timeline_added','project_media'].includes(routing?.state)&&Number.isSafeInteger(routing.project_id)&&routing.project_id>0&&typeof routing.project_title==='string'
+          ?`${routing.state==='timeline_added'?'Added to timeline':'Filed with project'}: ${routing.project_title}`:'';
+      items.push(`<li><strong>${esc(item.title)}</strong><small>${item.media_type==='photo'?'Photo':'Video'} saved to your private library and Chat.</small>${placement?`<small>${esc(placement)}</small>`:''}
         ${sourceLink(current,item,'Review in Chat')}<a href="${esc(editor)}">Open editor</a></li>`);
     }
     return items.length?`<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="High priority video submissions" data-priority="high">

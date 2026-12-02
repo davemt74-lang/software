@@ -22,6 +22,11 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
     by('send').textContent = take?.sent ? 'Submitted' : 'Submit to owner';
     by('discard').disabled = busy;
     by('progress').hidden = !busy;
+    const destination=take?.destination||device?.editor_access?.destination;
+    const destinationLabel=by('destination');
+    if(destinationLabel)destinationLabel.textContent=destination?.project_id>0
+      ?`Destination: ${destination.project_title}. ${destination.auto_add?'Automatically add to its saved timeline.':'Project media only; timeline auto-add is off.'}`
+      :'Destination: private media library and Chat.';
     const photoLimit=Math.floor((device?.editor_access?.photo_max_bytes??25*1024*1024)/1024/1024);
     const videoLimit=Math.floor((device?.editor_access?.video_max_bytes??32*1024*1024)/1024/1024);
     by('status').textContent = message || (allowed?`Photos up to ${photoLimit} MB; videos up to ${videoLimit} MB. Nothing is sent until you tap Submit.`:'Reconnect this phone before submitting media.');
@@ -50,7 +55,8 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
     const max = mime.startsWith('image/') ? device.editor_access.photo_max_bytes??25*1024*1024 : device.editor_access.video_max_bytes??32*1024*1024;
     if (!file.size || file.size > max) { message=`Choose a nonempty file up to ${max/1024/1024} MB. Your file has not been sent.`; render(); return; }
     clear();
-    take = {file,mime,url:URL.createObjectURL(file),id:crypto.randomUUID().replaceAll('-',''),deviceId:device.id,generation:device.generation,editorRevision:device.editor_access.revision,sent:false};
+    take = {file,mime,url:URL.createObjectURL(file),id:crypto.randomUUID().replaceAll('-',''),deviceId:device.id,generation:device.generation,editorRevision:device.editor_access.revision,
+      destination:{...device.editor_access.destination},routeRevision:device.editor_access.destination?.revision||0,sent:false};
     by('name').textContent=file.name + ' · ' + (file.size/1024/1024).toFixed(1) + ' MB';
     by(mime.startsWith('image/') ? 'image' : 'video').src=take.url;
     message='Review your media, then tap Submit to owner. The file stays on this phone until you submit.';
@@ -78,7 +84,7 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
         if (take!==item || !ready() || item.deviceId!==device.id || item.generation!==device.generation || item.editorRevision!==device.editor_access.revision) throw Error('Phone connection or Editor permission changed. Reselect the file before submitting.');
         const form=new FormData();
         const fields={action:'media_submit_chunk',device_id:item.deviceId,generation:String(item.generation),submission_id:item.id,
-          index:String(index),total_bytes:String(item.file.size),mime_type:item.mime,title:item.file.name,duration_seconds:String(item.duration),editor_revision:String(item.editorRevision)};
+          index:String(index),total_bytes:String(item.file.size),mime_type:item.mime,title:item.file.name,duration_seconds:String(item.duration),editor_revision:String(item.editorRevision),route_revision:String(item.routeRevision)};
         for (const [key,value] of Object.entries(fields)) form.append(key,value);
         form.append('chunk',item.file.slice(index*chunkBytes,Math.min(item.file.size,(index+1)*chunkBytes)),'chunk.bin');
         const timer=setTimeout(()=>upload.abort(),30000);
@@ -92,10 +98,14 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
         const next=Number(data.next_index);
         if (!Number.isInteger(next) || next<=index || next>count || (next===count && data.submitted!==true)) throw Error('The upload could not be confirmed.');
         index=next;by('progress').value=Math.round(index/count*100);
+        if(data.routing)item.routing=data.routing;
       }
       if (take!==item) return;
       item.sent=true;
       message='Submitted to the owner’s private media library and Chat. Their editor does not need to be open for this file to be saved.';
+      if(item.routing?.state==='timeline_added')message=`Submitted and added to “${item.routing.project_title}”. The saved timeline was updated even if the editor was closed.`;
+      else if(item.routing?.state==='project_media')message=`Submitted to “${item.routing.project_title}” and Chat. Timeline auto-add is off.`;
+      else if(item.routing?.state==='needs_review')message='Submitted to the private library and Chat. Project placement needs the owner’s review; nothing was added to a different timeline.';
     } catch (error) {
       if (take===item) message=(error.name==='AbortError'?'The upload timed out.':error.message)+' Your file is still here. Tap Submit to retry.';
     } finally {
@@ -105,6 +115,8 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
   window.addEventListener('pagehide',()=>{controller?.abort();});
   return {bind(next,enabled) {
     if (device?.id!==next?.id || device?.generation!==next?.generation || device?.editor_access?.revision!==next?.editor_access?.revision || device?.editor_access?.enabled!==next?.editor_access?.enabled) {clear();message='';}
+    if(take&&!take.sent&&next?.editor_access?.destination?.revision!==undefined&&take.routeRevision!==next.editor_access.destination.revision)
+      message='The owner changed the destination after you selected this file. You can submit it to the library for review, or choose the file again to use the new destination.';
     device=next?.status==='approved'?{id:next.id,status:next.status,generation:next.generation,editor_access:{...next.editor_access}}:null;
     allowed=enabled;render();
   }};

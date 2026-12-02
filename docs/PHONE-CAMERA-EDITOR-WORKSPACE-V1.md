@@ -23,7 +23,7 @@ Owner-requested recording already supports local recording, review, re-recording
 
 Run the database upgrade after deploying. `upgrade.php` checks for the submission tables and the new per-phone Editor access table; the ordinary Phone schema installer creates them. Partial staging expires after one day and is removed on subsequent owner uploads; explicitly discarding a failed submission clears its staging immediately. Submitted assets remain available until the owner deletes them.
 
-The main editor does not need to be open for a companion submission to save to the private media library or Chat. Timeline auto-add currently runs in a visible editor page and applies to newly arriving media in that project. An upload made while all editor pages are closed remains in the library for later selection. Automatic placement into a closed project's timeline requires an explicit project destination and server-side routing; the basic companion Editor tab grants upload/submission only.
+The main editor does not need to be open for a companion submission to save to the private media library or Chat. Project routing now adds an owner-selected saved-project destination and optional server-side timeline placement; see [Phone project routing](PHONE-PROJECT-ROUTING-V1.md). The basic companion Editor tab grants upload/submission only and never grants the companion access to the owner's project catalog or library.
 
 Photos use JPEG, PNG, or WebP and are limited to the smaller of the account photo limit and 32 MB; the companion UI caps photos at 25 MB. Videos use MP4, WebM, or MOV and are limited to the smaller of the account video limit and 32 MB. Original media is preserved; MOV/MP4 container acceptance does not guarantee that every browser can decode its codec.
 
