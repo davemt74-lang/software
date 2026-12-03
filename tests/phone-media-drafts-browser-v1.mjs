@@ -105,7 +105,7 @@ try{
   check((await f.list()).length===4,'expired draft is pruned at the bounded seven-day limit');await f.close();
  }
  {
-  const f=await fixture({denied:true});await f.choose('private-mode.png');await f.page.locator('#phone-media-status').filter({hasText:/cannot save drafts/}).waitFor();check(await f.page.locator('#phone-media-review').isVisible(),'unavailable storage keeps the current review and explains the recovery limitation');check(!await f.page.getByText(/Saved on this phone for up to 7 days/).count(),'unavailable storage never claims a durable save');await f.close();
+  const f=await fixture({denied:true});await f.choose('private-mode.png');await f.page.locator('#phone-media-status').filter({hasText:/cannot save drafts/}).waitFor();check(await f.page.locator('#phone-media-review').isVisible(),'unavailable storage keeps the current review and explains the recovery limitation');check(!await f.page.getByText(/Saved on this phone for up to 7 days/).count(),'unavailable storage never claims a durable save');check(await f.page.locator('#phone-media-save').evaluate(async a=>a.download==='private-mode.png'&&await (await fetch(a.href)).text()==='local photo bytes'),'unavailable storage still offers a working local file download');await f.close();
  }
  {
   const f=await fixture();await f.page.evaluate(async({id,sid,rid,tid})=>{await VP3PhoneDraftStoreV1.activate(id+':2');await VP3PhoneDraftStoreV1.save(id+':2',{kind:'recording',id:tid,deviceId:id,generation:2,recordingId:rid,session:sid,filename:'requested.webm',mime:'video/webm',blob:new Blob(['camera take'],{type:'video/webm'}),stage:'Saved on phone'});},{id,sid,rid,tid});

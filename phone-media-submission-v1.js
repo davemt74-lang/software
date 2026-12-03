@@ -24,6 +24,7 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
     by('send').textContent = take?.sent ? 'Submitted' : 'Submit to owner';
     by('discard').disabled = busy;
     by('progress').hidden = !busy;
+    const copy=by('save');if(copy){if(take){copy.href=take.url;copy.download=take.title||take.file.name;}else copy.removeAttribute('href');}
     const destination=take?.destination||device?.editor_access?.destination;
     const destinationLabel=by('destination');
     if(destinationLabel&&take&&!take.destination&&take.routeRevision!==device?.editor_access?.destination?.revision)destinationLabel.textContent='The original destination changed. Submit to the private library for owner review.';

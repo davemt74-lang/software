@@ -6,3 +6,4 @@
 .phone-draft-panel article>a{display:inline-flex;align-items:center;padding:8px;color:#17554a;text-decoration:underline}
 
 #phone-media-name{overflow-wrap:anywhere;white-space:normal}
+#phone-media-save{display:inline-flex;align-items:center;min-height:44px;max-width:100%;padding:8px;overflow-wrap:anywhere}

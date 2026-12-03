@@ -18,6 +18,7 @@
       <progress id="phone-media-progress" max="100" value="0" aria-label="Media upload progress" hidden></progress>
       <div class="phone-media-actions">
         <button type="button" id="phone-media-send">Submit to owner</button>
+        <a id="phone-media-save" download>Save copy to device</a>
         <button type="button" id="phone-media-discard">Discard</button>
       </div>
     </div>
