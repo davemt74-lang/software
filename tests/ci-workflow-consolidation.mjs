@@ -74,7 +74,13 @@ for(const test of ['github-project-dashboard-native-v1.php','github-project-dash
 assert.ok(gmail.includes('VP3_TEST_MYSQL_DSN= php tests/github-ci-insights-native-v1.php'),'CI metrics retain independent SQLite acceptance alongside native MySQL');
 assert.ok(gmail.includes('includes/github-ci-*.php'),'CI service/schema changes trigger the consolidated source gate');
 
+for(const test of ['github-release-manifest-v1.py','github-release-proof-v1.php','github-release-package-v1.php','github-release-download-v1.php','github-release-native-v1.php','github-release-installation-v1.php','github-release-http-v1.mjs','github-release-browser-v1.mjs'])assert.ok(gmail.includes('tests/'+test),'Section 10 retains blocking producer, native, archive, HTTP and browser acceptance: '+test);
+assert.ok(gmail.includes('VP3_TEST_MYSQL_DSN= php tests/github-release-native-v1.php'),'Release receipts retain independent SQLite alongside native MySQL');
+assert.ok(gmail.includes('fileinfo, zip'),'Release qualification installs real ZipArchive');
+for(const file of ['release-receipt-1365.png','release-receipt-320.png','release-original-chat-320.png'])assert.ok(gmail.includes('test -s artifacts/chat-source-commands/github-releases/'+file),'Release browser evidence is mandatory: '+file);
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
+assert.ok(deploy.includes('python3 tools/github-release-manifest-v1.py'),'Established full Cloud producer binds payload to the exact Git tree');
+assert.ok(deploy.includes('VP3_RELEASE_POLICY.json'),'Established producer retains committed release policy');
 const phoneEditor=fs.readFileSync(path.join(workflowDir,'package-entitlements-v340.yml'),'utf8');
 for(const test of ['phone-media-submission-v1.php','agent-video-specialist-v1.php','agent-video-specialist-dom-v1.mjs',
   'phone-media-submission-http-v1.mjs','phone-media-editor-v1.mjs','video-editor-canonical.mjs',
