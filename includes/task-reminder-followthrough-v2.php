@@ -33,7 +33,7 @@ function vp3_task_daily_day_v2(mixed $value,string $zone): ?string
     if(!is_string($value)||$value==='')return null;
     if(!preg_match('/\A(\d{4})-(\d{2})-(\d{2})(?:$|T)/D',$value,$m)||!checkdate((int)$m[2],(int)$m[3],(int)$m[1]))return null;
     if(strlen($value)===10)return $value;
-    if(!preg_match('/\AT\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})\z/D',substr($value,10)))return null;
+    if(!preg_match('/\AT(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])\z/D',substr($value,10)))return null;
     try{$d=new DateTimeImmutable($value);return $d->setTimezone(new DateTimeZone($zone))->format('Y-m-d');}catch(Exception){return null;}
 }
 function vp3_task_daily_matches_v2(PDO $pdo,array $r,string $view,string $zone,DateTimeImmutable $now): bool
@@ -68,7 +68,7 @@ function vp3_task_daily_source_v2(PDO $pdo,array $r,int $agent): bool
     if(!reminder_initiative_agent_visible_v1($pdo,$r,$p))return false;
     return vp3_task_daily_agent_v2($pdo,$r)===$agent;
 }
-function vp3_task_daily_event_current_v2(PDO $pdo,array $e,bool $strict=true): bool
+function vp3_task_daily_event_current_v2(PDO $pdo,array $e,bool $strict=true,?int $epoch=null): bool
 {
     $r=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminders_v1 WHERE owner_user_id=? AND id=?',[(int)$e['owner_user_id'],(int)$e['reminder_id']]);
     if(!$r||!vp3_task_daily_source_v2($pdo,$r,(int)$e['agent_scope_id'])||($strict&&(int)$r['revision']!==(int)$e['reminder_revision']))return false;
@@ -78,7 +78,7 @@ function vp3_task_daily_event_current_v2(PDO $pdo,array $e,bool $strict=true): b
         if(!$o||$o['status']!=='pending'||$o['wake_at']!==$e['wake_at'])return false;
         $q=$pdo->prepare('SELECT 1 FROM agent_reminder_delivery_events_v2 WHERE owner_user_id=? AND occurrence_id=? AND wake_at=? AND acknowledged_epoch>0 LIMIT 1');$q->execute([(int)$e['owner_user_id'],(int)$e['occurrence_id'],$e['wake_at']]);if($q->fetchColumn())return false;
     }
-    if($strict&&$e['kind']==='followup'){$rule=vp3_task_daily_rule_v2($pdo,(int)$e['owner_user_id'],(int)$e['reminder_id']);if(!(int)$rule['enabled']||vp3_task_daily_quiet_until_v2($rule,$r['timezone'],new DateTimeImmutable('now',new DateTimeZone('UTC')))>time())return false;}
+    if($strict&&$e['kind']==='followup'){$epoch??=time();$rule=vp3_task_daily_rule_v2($pdo,(int)$e['owner_user_id'],(int)$e['reminder_id']);if(!(int)$rule['enabled']||(int)$e['sequence_number']>(int)$rule['max_attempts']||vp3_task_daily_quiet_until_v2($rule,$r['timezone'],new DateTimeImmutable('@'.$epoch))>$epoch)return false;}
     return true;
 }
 function vp3_task_daily_quiet_until_v2(array $rule,string $zone,DateTimeImmutable $now): int
@@ -135,6 +135,7 @@ function vp3_task_daily_followup_tick_v2(PDO $pdo,?int $owner,DateTimeImmutable 
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $candidate){$pdo->beginTransaction();try{
         if(!reminder_owner_lock_v1($pdo,(int)$candidate['owner_user_id'])){$pdo->commit();continue;}
         $s=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminder_followup_state_v2 WHERE occurrence_id=?',[(int)$candidate['occurrence_id']]);
+        if(!$s){$pdo->commit();continue;}
         $r=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminders_v1 WHERE id=? AND owner_user_id=?',[(int)$s['reminder_id'],(int)$s['owner_user_id']]);$rule=vp3_task_daily_rule_v2($pdo,(int)$s['owner_user_id'],(int)$s['reminder_id']);
         if(!(int)$rule['enabled']||(int)$s['attempts']>=(int)$rule['max_attempts']||(int)$s['next_epoch']>$epoch){$pdo->commit();continue;}
         $o=vp3_task_daily_row_v2($pdo,"SELECT * FROM agent_reminder_occurrences_v1 WHERE reminder_id=? AND owner_user_id=? AND status='pending' ORDER BY scheduled_at DESC,id DESC LIMIT 1",[(int)$s['reminder_id'],(int)$s['owner_user_id']]);
@@ -159,7 +160,7 @@ function vp3_task_daily_push_target_v2(PDO $pdo,array $d,array $source,int $now)
 {
     if(!vp3_task_daily_ready_v2()||($source['type']??'')!=='task_reminder')return null;
     $e=vp3_task_daily_row_v2($pdo,'SELECT * FROM agent_reminder_delivery_events_v2 WHERE owner_user_id=? AND event_ref=?',[(int)$d['owner_user_id'],(string)($source['id']??'')]);
-    if(!$e||(int)$e['dispatch_revision']!==($source['revision']??0)||!vp3_task_daily_event_current_v2($pdo,$e))return null;
+    if(!$e||(int)$e['dispatch_revision']!==($source['revision']??0)||!vp3_task_daily_event_current_v2($pdo,$e,true,$now))return null;
     require_once __DIR__.'/phone-agent-workspace-v1.php';
     if(!vp3_phone_agent_workspace_ready_v1($pdo))return null;
     try{
@@ -185,5 +186,5 @@ function vp3_task_daily_push_v2(PDO $pdo,array $e,int $now): void
 function vp3_task_daily_observe_push_v2(PDO $pdo,array $e): void
 {
     if(($e['source_type']??'')!=='task_reminder'||!vp3_task_daily_ready_v2())return;
-    $pdo->prepare('UPDATE agent_reminder_delivery_events_v2 SET push_accepted_epoch=CASE WHEN push_accepted_epoch<? THEN ? ELSE push_accepted_epoch END,displayed_epoch=CASE WHEN displayed_epoch<? THEN ? ELSE displayed_epoch END,opened_epoch=CASE WHEN opened_epoch<? THEN ? ELSE opened_epoch END,push_attempts=CASE WHEN push_attempts<? THEN ? ELSE push_attempts END,transport_state=?,last_push_code=? WHERE owner_user_id=? AND event_ref=?')->execute([(int)$e['provider_accepted_epoch'],(int)$e['provider_accepted_epoch'],(int)$e['client_observed_epoch'],(int)$e['client_observed_epoch'],(int)$e['opened_epoch'],(int)$e['opened_epoch'],(int)$e['attempts'],(int)$e['attempts'],$e['state'],$e['last_code'],(int)$e['owner_user_id'],$e['source_id']]);
+    $pdo->prepare('UPDATE agent_reminder_delivery_events_v2 SET push_accepted_epoch=CASE WHEN push_accepted_epoch<? THEN ? ELSE push_accepted_epoch END,displayed_epoch=CASE WHEN displayed_epoch<? THEN ? ELSE displayed_epoch END,opened_epoch=CASE WHEN opened_epoch<? THEN ? ELSE opened_epoch END,push_attempts=CASE WHEN push_attempts<? THEN ? ELSE push_attempts END,transport_state=CASE WHEN dispatch_revision=? THEN ? ELSE transport_state END,last_push_code=CASE WHEN dispatch_revision=? THEN ? ELSE last_push_code END WHERE owner_user_id=? AND event_ref=?')->execute([(int)$e['provider_accepted_epoch'],(int)$e['provider_accepted_epoch'],(int)$e['client_observed_epoch'],(int)$e['client_observed_epoch'],(int)$e['opened_epoch'],(int)$e['opened_epoch'],(int)$e['attempts'],(int)$e['attempts'],(int)$e['source_revision'],$e['state'],(int)$e['source_revision'],$e['last_code'],(int)$e['owner_user_id'],$e['source_id']]);
 }

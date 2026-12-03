@@ -92,12 +92,18 @@ function vp3_task_daily_execute_v2(PDO $pdo,array $u,array $p,int $cid,array $in
     try{
         if(!reminder_owner_lock_v1($pdo,$owner))throw new RuntimeException('Account unavailable.',403);vp3_task_controls_scope_v1($pdo,$u,$p,$cid);
         $prior=vp3_task_daily_row_v2($pdo,'SELECT payload_hash,result_json FROM agent_task_control_requests_v1 WHERE owner_user_id=? AND agent_scope_id=? AND request_key=?',[$owner,$agent,$key]);
-        if($prior){if(!hash_equals($prior['payload_hash'],$hash))throw new RuntimeException('This save request changed. Refresh the selection.',409);$out=json_decode($prior['result_json'],true,32,JSON_THROW_ON_ERROR);$pdo->commit();return $out;}
+        if($prior){
+            if(!hash_equals($prior['payload_hash'],$hash))throw new RuntimeException('This save request changed. Refresh the selection.',409);$out=json_decode($prior['result_json'],true,32,JSON_THROW_ON_ERROR);
+            if($action==='bulk')foreach($input['items'] as $selected)vp3_task_controls_record_v1($pdo,$u,$p,$selected['kind'],$selected['id']);
+            elseif(!empty($out['record']))vp3_task_controls_record_v1($pdo,$u,$p,$out['record']['kind'],$out['record']['id']);
+            $pdo->commit();return $out;
+        }
         if($action==='bulk')$out=vp3_task_daily_bulk_v2($pdo,$u,$p,$cid,$input,$now);
         else{
             $record=vp3_task_controls_record_v1($pdo,$u,$p,$input['kind']??'task',vp3_task_controls_id_v1($input['id']??null));
             if(!is_string($input['revision']??null)||!hash_equals($record['revision'],$input['revision']))throw new RuntimeException('This item changed. Reload it before saving.',409);
-            $r=$record['reminder']??null;if(!$r||!vp3_task_daily_source_v2($pdo,$r,$agent))throw new RuntimeException('This reminder is paused, closed or unavailable.',409);
+            $r=$record['reminder']??null;$disabling=$action==='followup_rule'&&($input['followup_rule']['enabled']??null)===false;
+            if(!$r||($disabling?vp3_task_daily_agent_v2($pdo,$r)!==$agent:!vp3_task_daily_source_v2($pdo,$r,$agent)))throw new RuntimeException('This reminder is paused, closed or unavailable.',409);
             if($action==='followup_rule'){
                 $rule=$input['followup_rule']??null;
                 if(!is_array($rule)||array_diff(array_keys($rule),['enabled','delay_minutes','max_attempts','quiet_start','quiet_end'])||!is_bool($rule['enabled']??null)||!is_int($rule['delay_minutes']??null)||$rule['delay_minutes']<15||$rule['delay_minutes']>10080||!is_int($rule['max_attempts']??null)||$rule['max_attempts']<1||$rule['max_attempts']>5)throw new InvalidArgumentException('Choose a delay of 15–10080 minutes and 1–5 follow-ups.');

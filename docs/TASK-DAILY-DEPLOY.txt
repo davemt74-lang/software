@@ -1,0 +1,42 @@
+VP3 Tasks & Lists: daily views and reminder follow-through
+
+Upload the full Cloud deployment ZIP and run upgrade.php once, then refresh.
+The upgrade adds delivery events, follow-up rules/state and CLI worker health.
+Existing task, list, reminder, membership and Chat records remain canonical.
+
+All manual controls remain in the Tasks & Lists specialist sidebar popup.
+All dates / Today / Overdue / Upcoming use the selected local timezone.
+Date-only task deadlines keep their calendar date; timestamps are converted.
+Undated priority-10 tasks appear Today; archived/closed items do not.
+
+Select up to 20 tasks/lists and review a bulk operation. Complete, archive,
+priority, calendar-day reminders (1-30), add-to-list and move are atomic.
+Move removes only the chosen source membership. Other memberships remain.
+Stale selections fail without partial changes. A lost acknowledgement can
+be retried with the same durable request; refresh a stale selection first.
+
+History & follow-ups opens in the same popup. Test reminder preserves the
+canonical schedule. Existing Chat and in-app notification saves are shown
+separately from push-service acceptance, device-reported display and opening.
+Earlier occurrences remain paginated history without invented receipts.
+Safe retry preserves saved messages, is capped at three, and rejects sends
+that are queued, in-flight, accepted, observed or uncertain.
+
+Follow-ups default OFF. Enable them explicitly per reminder, choose a delay
+of 15-10080 minutes and at most 1-5 follow-ups, and set local quiet hours.
+Equal quiet-hour start/end disables quiet hours. Acknowledge, Done, Dismiss,
+source loss or completion stops the current wake cycle. Snooze starts a new
+bounded wake cycle; it preserves the recurring schedule. No catch-up bursts.
+
+Continue the existing cron/agent-reminders-v1.php entry for browser-closed
+reminders/follow-ups. No additional scheduler is required. Actual CLI ticks
+record the heartbeat shown under Reminder worker status; page polling cannot.
+
+Optional device alerts use the existing encrypted phone push outbox and
+phone-push-worker-v1.php. They require a current owner Agent receiving grant,
+matching selected Agent, notification opt-in, subscription and server setup.
+A paired companion or an 'owner' label alone never grants private tasks.
+No task text or credentials are placed in the device push payload.
+
+Real microphone capture, production cron execution, and actual phone push
+display/opening require deployment acceptance on the user's devices.
