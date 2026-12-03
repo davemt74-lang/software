@@ -27,7 +27,8 @@
   "requires_database_upgrade": true,
   "upgrade_notes": [
     "docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt",
-    "docs/PRODUCTION-DESK-DEPLOY.txt"
+    "docs/PRODUCTION-DESK-DEPLOY.txt",
+    "docs/PRODUCTION-EMAIL-DEPLOY.txt"
   ],
   "database_rollback_verified": false
 }

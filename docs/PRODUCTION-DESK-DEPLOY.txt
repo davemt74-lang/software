@@ -14,7 +14,7 @@ VP3 Production Desk v1
 6. Use Move (pointer or arrow keys), Card size or Tidy my layout to arrange cards.
    The arrangement belongs to this account. Add to folder edits shared grouping.
    Only the original contributor can remove a contribution.
-7. Email filters are private and automatic checks default off. Connect Gmail
+7. Owner-controlled sender rules are private and automatic checks default off. Connect Gmail
    with native read permission, save exact addresses and use Check now. Sharing
    matches is a separate choice. Result history survives provider access loss.
 8. Optional automatic filters use the EXISTING Cloud agent worker cron:
@@ -34,3 +34,6 @@ Acceptance after upload:
 This package does not deploy itself or make a carrier call. Storyboards, image
 generation, executable connections and autonomous planning are future work.
 Database rollback is not claimed. Retain backups before upgrading.
+
+Use docs/PRODUCTION-EMAIL-DEPLOY.txt for the owner inbox picker, exact-reader Add
+to production, private/team selection and earlier sender-rule transition.

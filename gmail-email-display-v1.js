@@ -110,6 +110,7 @@
     toolbar.append(htmlButton, textButton, imageButton, status);
     root.append(toolbar, content);
     parent.append(root);
+    window.VP3ProductionEmailV1?.mountReader(toolbar, message);
     const entry = {root, refreshCapture: () => {
       if (!disposed && root.getClientRects().length && captureFactory && !capture?.accessRevoked && !capture?.current?.()) {capture?.destroy();capture=captureFactory();}
     }, destroy: () => { disposed = true; captureFactory=null;capture?.destroy(); observer?.disconnect(); frame?.remove(); root.remove(); mounted.delete(entry); }};

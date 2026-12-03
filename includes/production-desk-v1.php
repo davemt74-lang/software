@@ -102,6 +102,14 @@ function vp3_desk_node_view_v1(PDO $pdo, array $s, array $n): array
         'note'=>$visible&&$available?$n['note']:'','source'=>$source];
     if ($mine&&$n['kind']==='email_filter') {
         $out['title']=$n['title'];$out['filter']=vp3_desk_filter_view_v1($pdo,$n);
+        $out['email_owner_control']=$s['actor']===(int)$s['production']['owner_user_id'];
+        $out['filter']['review_required']=!$out['email_owner_control']||$out['filter']['config']['direction']!=='from';
+        $out['can_edit']=$out['can_edit']&&$out['email_owner_control'];
+        if($out['filter']['review_required'])$out['filter']['config']['watch']=false;
+        if($out['email_owner_control']&&$source['available']){
+            $c=vp3_desk_email_grant_v1($pdo,$n);
+            foreach($out['filter']['results']as&$m)$m['picker_ref']=vp3_desk_email_selection_v1($s,'candidate',vp3_desk_email_origin_v1($c,$m));unset($m);
+        }
     }
     return $out;
 }
@@ -129,6 +137,7 @@ function vp3_desk_read_v1(PDO $pdo, array $s, array $input): array
     $p=$s['production'];
     return ['ok'=>true,'production'=>['id'=>$pid,'title'=>$p['title'],'brief'=>$p['brief'],'state'=>$p['state'],'owner_id'=>(int)$p['owner_user_id']],
         'role'=>$s['role'],'can_add'=>$s['write']&&$p['state']==='active','can_manage'=>in_array($s['role'],['owner','producer'],true),
+        'can_route_email'=>$s['actor']===(int)$p['owner_user_id']&&$p['state']==='active',
         'nodes'=>$nodes,'edges'=>$edges,'members'=>$members,'removed'=>$removed,
         'layout'=>['revision'=>(int)($layout['revision']??0),'positions'=>$layout?json_decode($layout['layout_json'],true,512,JSON_THROW_ON_ERROR):(object)[]],
         'activity'=>$events,'activity_next'=>$more?$last['event_number'].':'.$last['id']:''];
@@ -274,7 +283,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
         } elseif ($kind==='youtube') {
             $payload=vp3_desk_youtube_v1($in['url']??null);$source=$payload['video_id']?:$payload['playlist_id'];
         } elseif ($kind==='email') {
-            $bound=vp3_desk_email_reference_v1($pdo,$actor,$source);$source=$bound['source_id'];$grant=$bound['grant'];$payload=$bound['payload'];
+            vp3_desk_email_owner_v1($s);throw new RuntimeException('Select and preview the email with the production email picker.',422);
         }
         if (!is_string($source)||$source===''||strlen($source)>190) throw new RuntimeException('Choose an existing source.',422);
         if (in_array($kind,['knowledge_folder','knowledge_item','media','music','playlist','task','task_list','contact','scheduled_call'],true)
@@ -312,6 +321,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
             vp3_desk_event_v1($pdo,$s,$restore?'contribution_restored':'contribution_removed',$n['id']);
         } else {
             if ((int)$n['deleted']||!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Contribution unavailable.',404);
+            if($n['kind']==='email_filter')vp3_desk_email_owner_v1($s);
             if (!$mine&&!in_array($s['role'],['owner','producer','editor'],true)) throw new RuntimeException('Only an editor or this contributor can change shared content.',403);
             if ($action==='node_edit') {
                 $shared=vp3_desk_bool_v1($in['shared']??null);

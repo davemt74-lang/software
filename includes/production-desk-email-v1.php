@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-connections-v1.php';
+require_once __DIR__.'/production-desk-email-picker-v1.php';
 
 /** The account owner alone binds an email reference to the current native grant. */
 function vp3_desk_email_reference_v1(PDO $pdo, int $owner, mixed $ref): array
@@ -14,7 +15,7 @@ function vp3_desk_email_grant_v1(PDO $pdo, array $n): array
 {
     if (!agent_connection_gmail_enabled_v1()) throw new RuntimeException('Gmail is paused for this installation.',403);
     $p=json_decode($n['payload_json'],true,512,JSON_THROW_ON_ERROR);
-    return agent_connections_require_grant_v1($pdo,(int)$n['source_owner_id'],(int)($p['connection_id']??0),'read',$n['source_grant'],false);
+    return agent_connections_require_grant_v1($pdo,(int)$n['source_owner_id'],(int)($p['connection_id']??0),'read',$n['source_grant'],vp3_phone_transaction_active_v1($pdo)&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
 }
 function vp3_desk_filter_config_v1(array $n): array
 {
@@ -61,9 +62,11 @@ function vp3_desk_filter_query_v1(array $c): string
 }
 function vp3_desk_filter_save_v1(PDO $pdo, array $s, array $in): array
 {
+    vp3_desk_email_owner_v1($s);
     $id=vp3_desk_id_v1($in['id']??null);$connection=vp3_desk_int_v1($in['connection_id']??null,1);
     $c=agent_connections_require_grant_v1($pdo,$s['actor'],$connection,'read',null,false);
     $config=vp3_desk_filter_input_v1($in);$title=vp3_production_text_v1($in['title']??null,190,true);
+    if($config['direction']!=='from')throw new RuntimeException('Production sender rules match incoming From addresses only.',422);
     $old=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_nodes_v1 WHERE id=?',[$id])->fetch(PDO::FETCH_ASSOC);
     if ($old&&($old['production_id']!==$s['production']['id']||(int)$old['contributor_id']!==$s['actor']||$old['kind']!=='email_filter'||(int)$old['deleted']))
         throw new RuntimeException('Only the filter contributor can change this email filter.',403);
@@ -126,6 +129,9 @@ function vp3_desk_filter_view_v1(PDO $pdo, array $n): array
 function vp3_desk_email_cached_v1(PDO $pdo, array $n): ?array
 {
     $p=json_decode($n['payload_json'],true);
+    if(!empty($p['metadata_enc'])){
+        $clear=ai_decrypt_secret($p['metadata_enc']);return $clear!==''?json_decode($clear,true,16,JSON_THROW_ON_ERROR):null;
+    }
     if (empty($p['cache_check'])) return null;
     $r=vp3_desk_q_v1($pdo,"SELECT * FROM vp3_desk_email_checks_v1 WHERE id=? AND owner_user_id=? AND state='complete'",[$p['cache_check'],(int)$n['source_owner_id']])->fetch(PDO::FETCH_ASSOC);
     if (!$r) return null;
@@ -186,11 +192,12 @@ function vp3_desk_email_check_v1(PDO $pdo, int $actor, array $in, callable $auth
     if (array_diff(array_keys($in),['production_id','id','check_id','previous_check'])) throw new RuntimeException('Unsupported email check fields.',422);
     $id=vp3_desk_id_v1($in['id']??null);$check=vp3_desk_id_v1($in['check_id']??null);$pid=vp3_desk_id_v1($in['production_id']??null);
     $prepared=vp3_desk_transaction_v1($pdo,static function() use($pdo,$actor,$id,$check,$pid,$in,$authority,$background): array {
-        $authority();$s=vp3_desk_scope_v1($pdo,$actor,$pid,true);
+        $authority();$s=vp3_desk_scope_v1($pdo,$actor,$pid,true);vp3_desk_email_owner_v1($s);
         $n=vp3_desk_row_v1($pdo,$s,'nodes',$id);
         if (!$s['write']||(int)$n['contributor_id']!==$actor||$n['kind']!=='email_filter'||(int)$n['deleted']||$s['production']['state']!=='active')
             throw new RuntimeException('Only the filter owner can check an active email filter.',403);
         $config=vp3_desk_filter_config_v1($n);vp3_desk_email_grant_v1($pdo,$n);
+        if($config['direction']!=='from')throw new RuntimeException('Review this legacy rule and choose incoming From addresses before checking it.',409);
         $stamp=null;
         if ($background) {
             require_once __DIR__.'/agent-specialist-runtime-v1.php';
@@ -226,7 +233,7 @@ function vp3_desk_email_check_v1(PDO $pdo, int $actor, array $in, callable $auth
     $n=$prepared['node'];$config=$prepared['config'];$messages=[];$next='';$reason='';
     try {
         $access=vp3_desk_email_access_v1($pdo,$n,$http);
-        $params=['q'=>vp3_desk_filter_query_v1($config),'maxResults'=>25];
+        $params=['q'=>'-in:sent -in:drafts -in:spam -in:trash '.vp3_desk_filter_query_v1($config),'maxResults'=>25];
         if ($prepared['page']!=='') $params['pageToken']=$prepared['page'];
         $listed=agent_connection_gmail_api_v1($access,'/messages?'.http_build_query($params,'','&',PHP_QUERY_RFC3986),null,$http);
         $next=$listed['nextPageToken']??'';
@@ -236,7 +243,7 @@ function vp3_desk_email_check_v1(PDO $pdo, int $actor, array $in, callable $auth
             try {
                 $raw=agent_connection_gmail_api_v1($access,'/messages/'.rawurlencode($mid).'?'.agent_connection_gmail_metadata_query_v1().'&metadataHeaders=Cc',null,$http);
                 if (($raw['id']??'')!==$mid) throw new RuntimeException('Wrong email source.',502);
-                $m=agent_connection_gmail_message_v1($raw);$headers=['from'=>'','to'=>'','cc'=>''];
+                $m=agent_connection_gmail_message_v1($raw);if(!vp3_desk_email_incoming_v1($m))continue;$headers=['from'=>'','to'=>'','cc'=>''];
                 foreach ($raw['payload']['headers']??[] as $h) {
                     $name=strtolower((string)($h['name']??''));
                     if(array_key_exists($name,$headers)&&is_string($h['value']??null))$headers[$name].=($headers[$name]!==''?',':'').$h['value'];
@@ -252,7 +259,7 @@ function vp3_desk_email_check_v1(PDO $pdo, int $actor, array $in, callable $auth
     return vp3_desk_transaction_v1($pdo,static function() use($pdo,$actor,$pid,$id,$check,$n,$messages,$next,$reason,$config,$authority,$background,$prepared): array {
         $valid=true;$s=null;
         try {
-            $authority();$s=vp3_desk_scope_v1($pdo,$actor,$pid,true);$current=vp3_desk_row_v1($pdo,$s,'nodes',$id);
+            $authority();$s=vp3_desk_scope_v1($pdo,$actor,$pid,true);vp3_desk_email_owner_v1($s);$current=vp3_desk_row_v1($pdo,$s,'nodes',$id);
             vp3_desk_email_grant_v1($pdo,$current);
             if ($background) vp3_specialist_runtime_assert_v1($pdo,vp3_desk_user_v1($pdo,$actor),'gmail',true,$prepared['stamp']);
             $w=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_email_watch_v1 WHERE node_id=?',[$id])->fetch(PDO::FETCH_ASSOC);
@@ -266,6 +273,7 @@ function vp3_desk_email_check_v1(PDO $pdo, int $actor, array $in, callable $auth
         vp3_desk_q_v1($pdo,'UPDATE vp3_desk_email_watch_v1 SET lease_id=?,lease_until=0 WHERE node_id=? AND lease_id=?',['',$id,$check]);
         if ($state==='complete'&&$config['share_matches']) {
             foreach ($messages as $m) {
+                if(vp3_desk_email_existing_v1($pdo,$s,['grant'=>$n['source_grant'],'message'=>$m['message_id'],'connection'=>(int)json_decode($n['payload_json'],true)['connection_id']]))continue;
                 $nid=substr(hash('sha256','desk-email:'.$id.':'.$n['source_grant'].':'.$m['message_id']),0,32);
                 if (vp3_desk_q_v1($pdo,'SELECT id FROM vp3_desk_nodes_v1 WHERE id=?',[$nid])->fetchColumn()) continue;
                 if ((int)vp3_desk_q_v1($pdo,'SELECT COUNT(*) FROM vp3_desk_nodes_v1 WHERE production_id=? AND deleted=0',[$pid])->fetchColumn()>=500) {
@@ -285,12 +293,12 @@ function vp3_desk_email_read_v1(PDO $pdo, int $actor, array $in, callable $autho
     $pid=vp3_desk_id_v1($in['production_id']??null);$id=vp3_desk_id_v1($in['id']??null);
     $prepared=vp3_desk_transaction_v1($pdo,static function() use($pdo,$actor,$pid,$id,$authority): array {
         $authority();$s=vp3_desk_scope_v1($pdo,$actor,$pid);$n=vp3_desk_row_v1($pdo,$s,'nodes',$id);
-        if ($n['kind']!=='email'||!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Email contribution unavailable.',404);
+        if ($n['kind']!=='email'||(int)$n['source_owner_id']!==(int)$s['production']['owner_user_id']||!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Email contribution unavailable.',404);
         vp3_desk_email_grant_v1($pdo,$n);return $n;
     });
     $access=vp3_desk_email_access_v1($pdo,$prepared,$http);
     $raw=agent_connection_gmail_get_v1($access,$prepared['source_id'],true,$http);
-    $message=agent_connection_gmail_read_message_v1($raw);$attachments=[];
+    $message=agent_connection_gmail_read_message_v1($raw);if(!vp3_desk_email_incoming_v1($message))throw new RuntimeException('This incoming email is no longer available for the production.',409);$attachments=[];
     $walk=static function(array $part,int $depth=0) use(&$walk,&$attachments): void {
         if ($depth>12||count($attachments)>=30) return;
         if (!empty($part['filename'])&&is_string($part['filename'])) $attachments[]=mb_substr($part['filename'],0,200);
@@ -309,10 +317,15 @@ function vp3_desk_email_sweep_v1(PDO $pdo, int $limit=3, ?callable $http=null): 
     if (!vp3_desk_ready_v1($pdo)||!agent_connection_gmail_enabled_v1()) return ['checked'=>0,'failed'=>0];
     $rows=vp3_desk_q_v1($pdo,"SELECT n.id,n.production_id,n.contributor_id FROM vp3_desk_email_watch_v1 w JOIN vp3_desk_nodes_v1 n ON n.id=w.node_id
         JOIN vp3_productions_v1 p ON p.id=n.production_id
-        WHERE w.enabled=1 AND w.next_epoch<=? AND w.lease_until<=? AND n.deleted=0 AND p.state='active' ORDER BY w.next_epoch,w.node_id LIMIT ".max(1,min(10,$limit)),[time(),time()])->fetchAll(PDO::FETCH_ASSOC);
+        WHERE w.enabled=1 AND w.next_epoch<=? AND w.lease_until<=? AND n.deleted=0 AND p.state='active' AND n.contributor_id=p.owner_user_id AND n.source_owner_id=p.owner_user_id ORDER BY w.next_epoch,w.node_id LIMIT ".max(1,min(10,$limit)),[time(),time()])->fetchAll(PDO::FETCH_ASSOC);
     $out=['checked'=>0,'failed'=>0];
     foreach ($rows as $r) {
         try {
+            $node=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_nodes_v1 WHERE id=?',[$r['id']])->fetch(PDO::FETCH_ASSOC);
+            if(!$node)continue;
+            if(vp3_desk_filter_config_v1($node)['direction']!=='from'){
+                vp3_desk_q_v1($pdo,'UPDATE vp3_desk_email_watch_v1 SET enabled=0 WHERE node_id=?',[$r['id']]);continue;
+            }
             $v=vp3_desk_email_check_v1($pdo,(int)$r['contributor_id'],['production_id'=>$r['production_id'],'id'=>$r['id'],'check_id'=>bin2hex(random_bytes(16))],
                 static fn()=>vp3_desk_user_v1($pdo,(int)$r['contributor_id']),$http,true);
             $out[$v['state']==='complete'?'checked':'failed']++;
