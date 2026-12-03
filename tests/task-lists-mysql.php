@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+// This isolated fixture supplies the application's fixed local URL helper.
+function url($path){return $path;}
 require dirname(__DIR__).'/includes/agent-task-lists-v1.php';
 require dirname(__DIR__).'/includes/agent-memory-scope-v410.php';
 require dirname(__DIR__).'/includes/agent-brain-v122.php';
