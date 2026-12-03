@@ -47,10 +47,11 @@
     const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
     const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
     let ack=null;
-    let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null;
+    let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null,roadLine=null;
     const replyButton=get('trip-reply'),replyStatus=get('trip-reply-status');
     const history=window.VP3PhoneTripHistoryV1?.({host:document.getElementById('phone-trip-history'),
       load:async(id,before)=>(await request('trip_history',before?{before}:{})).trip_history});
+    const discovery=window.VP3PhoneDriveDiscoveryV1?.({host:document.getElementById('phone-drive-discovery')});
     let routeRequest=null,reply=null;
     let pickup=null,pickupMarker=null;
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
@@ -89,7 +90,7 @@
       }catch{/* Coordinates and directions remain available without imagery. */}
     }
     function clearPin(pin){pin.marker?.remove();pin.ring?.remove();pin.marker=null;pin.ring=null;}
-    function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;lastPoint='';}
+    function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;roadLine?.remove();roadLine=null;lastPoint='';}
     function updatePin(key,p,fresh){
       const pin=pins[key];if(!p){clearPin(pin);return;}
       const position=[p.latitude,p.longitude];
@@ -147,6 +148,7 @@
       replyStatus.hidden=!message;
       setText(replyStatus,message);
       history?.bind(device?.id,trip?.history_ready===true,ready,current?.state==='ended'?current.trip_ref:null);
+      discovery?.bind(device,ready,now());
       renderPickup();
       const phoneHealth=get('gps-health');
       phoneHealth.hidden=!device||!tripStatus;
@@ -184,13 +186,20 @@
       }else{
         directions.removeAttribute('href');setText(details,'');setText(status,device?.owner_location?.ready===false?'The account owner needs to run Database Upgrade to share a location.':'No location is being shared. The account owner can use Push location on their connected phones panel.');
       }
+      const path=p&&ready&&Array.isArray(current?.drive?.path)?current.drive.path:[];
+      get('road-legend').hidden=!map||path.length<2;
       if(!map){get('map-note').hidden=false;return;}
-      const signature=JSON.stringify([p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh]);
+      const signature=JSON.stringify([path,p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh]);
       if(lastPoint===signature)return;
       updatePin('owner',p,view.ownerFresh);updatePin('phone',phone,view.phoneFresh);
       updatePin('destination',destination,true);
       const positions=[p,destination||(!current?.destination?phone:null)].filter(Boolean).map(point=>[point.latitude,point.longitude]);
-      if(positions.length===2){
+      if(path.length>1){
+        if(!roadLine)roadLine=leaflet.polyline(path,{className:'phone-trip-road-route',color:'#127966',weight:5,interactive:false}).addTo(map);
+        else roadLine.setLatLngs(path);
+        roadLine.bringToBack();
+      }else{roadLine?.remove();roadLine=null;}
+      if(positions.length===2&&path.length<2){
         if(!connection)connection=leaflet.polyline(positions,{className:'phone-trip-connection',color:'#496c63',weight:2,dashArray:'6 8',interactive:false}).addTo(map);else connection.setLatLngs(positions);
         connection.bringToBack();
       }else{connection?.remove();connection=null;}

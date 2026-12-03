@@ -76,6 +76,7 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
     $out['trip']['controls_ready']=vp3_phone_trip_controls_ready_v1($pdo);
     $out['trip']['here_ready']=schema_metadata_table_exists($pdo,'vp3_phone_trip_here_v1');
     $out['trip']['history_ready']=$out['trip']['ready']&&vp3_phone_trip_history_ready_v1($pdo);
+    $out['trip']['drive_ready']=$out['trip']['ready']&&vp3_phone_drive_ready_v1($pdo);
     $out['pickup_request_ready']=$out['trip']['ready']&&vp3_phone_pickup_request_ready_v1($pdo);
     if($out['pickup_request_ready'])$out['pickup_request']=vp3_phone_pickup_request_view_v1($pdo,$d,$now);
     if(!$r||!in_array($r['state'],['active','paused'],true)||!hash_equals($d['token_hash'],$r['credential_hash'])||$ended)return $out;
@@ -85,7 +86,10 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
     $out['point']['paused']=$r['state']==='paused';
     $out['point']['publisher_changed']=!empty($r['publisher_ref']);
     $trip=$out['trip']['current'];
-    if($trip&&($route=vp3_phone_trip_route_view_v1($pdo,$d,$trip,$r,$now))!==null)$out['trip']['current']['route_eta']=$route;
+    if($trip){
+        if(($route=vp3_phone_trip_route_view_v1($pdo,$d,$trip,$r,$now))!==null)$out['trip']['current']['route_eta']=$route;
+        if(($drive=vp3_phone_drive_view_v1($pdo,$d,$trip,$r,$now))!==null)$out['trip']['current']['drive']=$drive;
+    }
     if(vp3_phone_push_delivery_ready_v1($pdo)){
         $q=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_push_outbox_v1 WHERE owner_user_id=? AND device_id=? AND source_type='owner_location' AND source_id=? AND credential_hash=? ORDER BY created_epoch DESC LIMIT 1",[(int)$d['owner_user_id'],$d['id'],$r['share_ref'],$d['token_hash']]);
         $event=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
@@ -201,6 +205,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             if($pause){
                 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_locations_v1 SET state='paused' WHERE owner_user_id=? AND device_id=?",[$owner,$d['id']]);
                 vp3_phone_trip_route_clear_v1($pdo,$trip['trip_ref'],true);
+                vp3_phone_drive_clear_v1($pdo,$trip['trip_ref']);
                 vp3_phone_owner_arrival_clear_v1($pdo,$d,false,$r['share_ref']);
                 return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now),'duplicate'=>$r['state']==='paused'];
             }
@@ -247,7 +252,10 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             }
             $current=vp3_phone_owner_location_row_v1($pdo,$d);
             vp3_phone_owner_arrival_observe_v1($pdo,$d,$current,$now);
-            if(!$start)vp3_phone_owner_trip_observe_v1($pdo,$d,$current,$now);
+            if(!$start){
+                if($r&&$current)vp3_phone_drive_track_v1($pdo,$d,$r,$current,$now);
+                vp3_phone_owner_trip_observe_v1($pdo,$d,$current,$now);
+            }
         }
         return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now),'duplicate'=>false];
     });

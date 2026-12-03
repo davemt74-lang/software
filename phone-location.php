@@ -25,6 +25,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="assets/phone-map/leaflet.js" defer></script>
   <link rel="stylesheet" href="phone-location-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.css'), 0, 12) ?>">
   <link rel="stylesheet" href="phone-trip-status-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.css'), 0, 12) ?>">
+  <script src="phone-drive-discovery-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-drive-discovery-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-trip-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-trip-status-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-owner-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-owner-location-v1.js'), 0, 12) ?>" defer></script>
@@ -173,7 +174,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
             <span id="phone-owner-route-note"></span>
           </div>
         </div>
-        <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span><span id="phone-owner-destination-legend" class="phone-trip-destination" hidden></span></div>
+        <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span><span id="phone-owner-destination-legend" class="phone-trip-destination" hidden></span><span id="phone-owner-road-legend" hidden>Planned route</span></div>
       </div>
       <p id="phone-owner-map-note" class="phone-install-note" hidden>Map imagery is unavailable. Shared coordinates and directions are shown below.</p>
       <p id="phone-owner-details" class="phone-install-note"></p>
@@ -191,6 +192,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       </details>
       <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
     </div>
+    <section id="phone-drive-discovery" class="phone-card phone-drive-discovery" aria-label="On the Way" hidden></section>
     <details id="phone-trip-history" class="phone-card phone-trip-history" hidden><summary>Trip history</summary></details>
     <details id="phone-location-controls" class="phone-card">
       <summary>Your location &amp; check-ins</summary>

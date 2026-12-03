@@ -448,6 +448,8 @@ jobs:
           php tests/phone-owner-location-v1.php
           php tests/phone-owner-arrival-v1.php
           php tests/phone-owner-trip-v1.php
+          php tests/phone-drive-discovery-v1.php
+          node tests/phone-drive-discovery-browser-v1.mjs
           node tests/phone-owner-location-share-v1.mjs
           node tests/phone-trip-view-v1.mjs
           node tests/phone-shell-checkins-browser-v1.mjs

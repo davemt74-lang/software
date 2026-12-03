@@ -4,6 +4,7 @@ require_once __DIR__.'/phone-trip-route-v1.php';
 require_once __DIR__.'/phone-trip-controls-v1.php';
 require_once __DIR__.'/phone-trip-meetup-v1.php';
 require_once __DIR__.'/phone-trip-history-v1.php';
+require_once __DIR__.'/phone-drive-discovery-v1.php';
 
 /** Trip receipts contain status and identity only. GPS remains in the existing share. */
 function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
@@ -37,6 +38,7 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
     vp3_phone_trip_controls_install_v1($pdo,$options);
     vp3_phone_trip_meetup_install_v1($pdo,$options);
     vp3_phone_trip_history_install_v1($pdo,$options);
+    vp3_phone_drive_install_v1($pdo,$options);
 }
 
 function vp3_phone_owner_trip_ready_v1(PDO $pdo):bool
@@ -104,7 +106,10 @@ function vp3_phone_owner_trip_transition_v1(PDO $pdo,array $d,array $t,string $s
     $t['revision']=(int)$t['revision']+1;$t['state']=$state;
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_trips_v1 SET state=?,revision=?,updated_epoch=?,ended_epoch=?,ended_reason=? WHERE owner_user_id=? AND device_id=? AND trip_ref=?',
         [$state,$t['revision'],$now,$state==='ended'?$now:0,$reason,(int)$d['owner_user_id'],$d['id'],$t['trip_ref']]);
-    if(in_array($state,['arrived','ended'],true))vp3_phone_trip_route_clear_v1($pdo,$t['trip_ref']);
+    if(in_array($state,['arrived','ended'],true)){
+        vp3_phone_trip_route_clear_v1($pdo,$t['trip_ref']);
+        vp3_phone_drive_clear_v1($pdo,$t['trip_ref'],true);
+    }
     if($state==='arrived')vp3_phone_trip_schedule_auto_end_v1($pdo,$d,$t,$now);
     if(in_array($state,['arrived','ended'],true)&&schema_metadata_table_exists($pdo,'vp3_phone_trip_pickups_v1')){
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_pickups_v1 WHERE trip_ref=?'.($state==='arrived'?" AND state='pending'":''),[$t['trip_ref']]);
