@@ -24,6 +24,8 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <link rel="stylesheet" href="assets/phone-map/leaflet.css">
   <script src="assets/phone-map/leaflet.js" defer></script>
   <link rel="stylesheet" href="phone-location-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.css'), 0, 12) ?>">
+  <link rel="stylesheet" href="phone-trip-status-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.css'), 0, 12) ?>">
+  <script src="phone-trip-status-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-owner-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-owner-location-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-agent-workspace-v1.css?v=3">
   <link rel="stylesheet" href="agent-email-call-settings-v1.css?v=1">
@@ -49,7 +51,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
   <script src="phone-managed-call-ui-v1.js?v=5" defer></script>
   <script src="phone-handoff-v1.js?v=1" defer></script>
-  <script src="phone-push-history-v1.js?v=3" defer></script>
+  <script src="phone-push-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-push-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-push-subscriptions-v1.js?v=7" defer></script>
   <script src="phone-shell-v1.js?v=2" defer></script>
   <script src="phone-location-checkins-v1.js?v=1" defer></script>
@@ -146,6 +148,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Following trip</button></div>
       <p id="phone-owner-status" role="status" aria-live="polite">Waiting for a shared location.</p>
       <p id="phone-owner-arrival" class="phone-owner-arrival" role="status" aria-live="polite" hidden></p>
+      <p id="phone-owner-trip-state" class="phone-trip-badge" role="status" aria-live="polite" hidden></p>
       <div class="phone-trip-map">
         <div id="phone-owner-map" role="region" aria-label="Trip map with shared location and this phone"></div>
         <div class="phone-trip-stats" role="group" aria-label="Trip status">
@@ -158,6 +161,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       <p id="phone-owner-map-note" class="phone-install-note" hidden>Map imagery is unavailable. Shared coordinates and directions are shown below.</p>
       <p id="phone-owner-details" class="phone-install-note"></p>
       <a id="phone-owner-directions" class="phone-map-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Directions</a>
+      <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
     </div>
     <details id="phone-location-controls" class="phone-card">
       <summary>Your location &amp; check-ins</summary>

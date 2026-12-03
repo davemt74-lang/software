@@ -69,14 +69,24 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
     $args=[(int)$d['owner_user_id'],$d['id'],$now-30*86400];
     if($holder){$sql.=' AND credential_hash=?';$args[]=$d['token_hash'];}
     $q=vp3_phone_sql_v1($pdo,$sql.' ORDER BY created_epoch DESC,event_ref DESC LIMIT 30',$args);$items=[];
+    $saved=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();$trips=[];
+    $tripIds=array_column(array_filter($saved,static fn(array $e):bool=>$e['source_type']==='owner_trip'),'source_id');
+    if($tripIds&&vp3_phone_owner_trip_ready_v1($pdo)){
+        $marks=implode(',',array_fill(0,count($tripIds),'?'));
+        foreach(vp3_phone_sql_v1($pdo,"SELECT event_ref,state,trip_ref FROM vp3_phone_owner_trip_events_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND event_ref IN ($marks)",[(int)$d['owner_user_id'],$d['id'],$d['token_hash'],...$tripIds])->fetchAll(PDO::FETCH_ASSOC) as $t)$trips[$t['event_ref']]=$t;
+    }
     $codes=[''=>'','provider_accepted'=>'','provider_busy'=>'The push service is busy. Delivery will retry at the saved time.','provider_auth_failed'=>'The push service rejected server credentials. Check Admin → Phone.','subscription_expired'=>'The phone subscription expired. Reopen the installed phone app.','provider_outcome_unknown'=>'The push service outcome is unknown. No automatic resend.','transport_outcome_unknown'=>'The network outcome is unknown. No automatic resend.','push_transport_unavailable'=>'The notification transport is unavailable. Check Admin → Phone.','dispatch_preflight_unavailable'=>'The sender preflight could not complete. Delivery will retry.','vapid_cache_unavailable'=>'The sender authorization cache is unavailable. Check private storage permissions.','configuration_changed'=>'Notification settings changed.','device_changed'=>'The connection changed.',
         'subscription_changed'=>'The phone subscription changed.','permission_changed'=>'Notification permission changed.',
         'source_unavailable'=>'The original item is no longer available.','event_expired'=>'The notification expired.',
         'dispatch_outcome_unknown'=>'The send outcome is unknown. It will not be sent again automatically.','attempt_limit'=>'The retry limit was reached.','credential_unavailable'=>'The protected notification key is unavailable. Ask the administrator to check Admin → Phone.','provider_redirect_blocked'=>'The push service returned an unsupported redirect.','worker_failed'=>'The notification worker failed.','transport_unavailable'=>'The sending service is unavailable.',
         'provider_rejected'=>'The push service rejected the notification.','subscription_gone'=>'The push subscription expired.',
         'client_observed'=>'The app reported receiving this event.'];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $e){
+    foreach($saved as $e){
         $row=vp3_phone_push_delivery_public_v1($e);$row['kind']=$e['source_type'];$row['updated_epoch']=(int)$e['updated_epoch'];
+        if($e['source_type']==='owner_trip'){
+            $trip=$trips[$e['source_id']]??null;
+            if($trip){$row['trip_state']=$trip['state'];$row['trip_ref']=$trip['trip_ref'];}
+        }
         $row['stage']=match(true){
             in_array($row['state'],['failed','cancelled','expired'],true)=>$row['state'],
             $row['opened_epoch']>0=>'opened',$row['client_observed_epoch']>0=>'shown',

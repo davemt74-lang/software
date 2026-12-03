@@ -445,6 +445,7 @@
 
   function renderDetail(d) {
     detail.hidden = !d;
+    window.VP3PhoneTripStatusV1?.render(byId('phone-owner-trip-progress'),d?.owner_location?.trip);
     tripControls.hidden=!d;
     if(d){
       if(shareDuration.dataset.deviceId!==d.id){shareDuration.value=String(durationChoices.get(d.id)??30);shareDuration.dataset.deviceId=d.id;}
@@ -455,7 +456,7 @@
     pushOwner?.bind(d,!writing);
     renderPreferences(d);
     renderCommunication(d);
-    const signature = JSON.stringify(d ? [d.id,d.name,d.role,d.agent_chat,d.allow_location,d.holder_can_save_places,d.generation,d.latitude,d.longitude,d.accuracy,d.fix_at,d.expires_at,connection(d),effectiveState(d),followId,camera.liveCamera(d)?.session_id,d.owner_location,ownerShare?.active(d.id),writing,available] : []);
+    const signature = JSON.stringify(d ? [d.id,d.name,d.role,d.agent_chat,d.allow_location,d.holder_can_save_places,d.generation,d.latitude,d.longitude,d.accuracy,d.fix_at,d.expires_at,connection(d),effectiveState(d),followId,camera.liveCamera(d)?.session_id,d.owner_location,ownerShare?.active(d.id),ownerShare?.pendingTrip(d.id),writing,available] : []);
     if (signature === detailSignature) return;
     detailSignature = signature;
     const focused = summary.contains(document.activeElement) ? document.activeElement.dataset.action : null;
@@ -493,10 +494,19 @@
       play.setAttribute('aria-haspopup','dialog');
       actions.append(play);
     }
-    const pushLocation=actionButton('push_location','Push location','phone-primary');
-    pushLocation.disabled=writing||!available||!window.isSecureContext||!navigator.geolocation||d.owner_location?.ready===false;
-    actions.append(pushLocation);
-    if(d.owner_location?.point){const stopLocation=actionButton('owner_location_stop','Stop pushing location');stopLocation.disabled=writing||!available;actions.append(stopLocation);}
+    const trip=d.owner_location?.trip,tripActive=trip?.current&&trip.current.state!=='ended';
+    const retryTrip=ownerShare?.pendingTrip(d.id);
+    if(tripActive){
+      if(retryTrip){const retry=actionButton('owner_trip_start','Retry On my way');retry.disabled=writing||!available;actions.append(retry);}
+      const end=actionButton('owner_trip_end','End trip','phone-primary');end.disabled=writing||!available;actions.append(end);
+    }
+    else{
+      const pushLocation=actionButton('push_location','Push location','phone-primary');
+      pushLocation.disabled=writing||!available||!window.isSecureContext||!navigator.geolocation||d.owner_location?.ready===false;
+      const onMyWay=actionButton('owner_trip_start',retryTrip?'Retry On my way':'On my way','phone-primary');onMyWay.disabled=pushLocation.disabled||trip?.ready!==true;
+      actions.append(pushLocation,onMyWay);
+      if(d.owner_location?.point){const stopLocation=actionButton('owner_location_stop','Stop pushing location');stopLocation.disabled=writing||!available;actions.append(stopLocation);}
+    }
     if (d.allow_location && !followStates.has(d.location_state)) actions.append(actionButton('request_start','Request sharing','phone-primary'));
     if (followStates.has(d.location_state)) actions.append(actionButton('stop','Stop sharing','phone-primary'));
     if (hasPoint(d)) {
@@ -512,6 +522,7 @@
     summary.append(actions);
     const shared=d.owner_location?.point,notice=d.owner_location?.notification;
     let locationNotice=d.owner_location?.ready===false?'Run Database Upgrade to enable owner location sharing.':'Push location shares your location with this phone. Keep this page open for live updates.';
+    if(trip?.ready===false)locationNotice+=' Run Database Upgrade to enable trip controls.';
     if(shared)locationNotice=(ownerShare?.active(d.id)?'Your location is updating about every 5 seconds.':'Your last shared location · live updates are paused.')+' Last reading: '+timestamp(shared.fix_at)+'.';
     if(notice)locationNotice+=' '+(notice.opened_epoch?'Notification opened.':notice.client_observed_epoch?'Phone reported displaying the notification.':notice.provider_accepted_epoch?'Push service accepted the notification; display is unconfirmed.':['failed','cancelled','expired'].includes(notice.state)?'Notification '+notice.state+'.':'Notification queued; display is unconfirmed.');
     summary.append(element('p',locationNotice,'phone-detail-meta'));
@@ -890,10 +901,10 @@
     const action = event.target.closest('button[data-action]')?.dataset.action;
     const d = selected();
     if (!d || !action || writing) return;
-    if(action==='push_location'||action==='owner_location_stop'){
+    if(['push_location','owner_trip_start','owner_trip_end','owner_location_stop'].includes(action)){
       if(!event.isTrusted||!available||document.hidden||!ownerShare)return;
       writing=true;revision++;render();
-      void (action==='push_location'?ownerShare.start(d,{durationMinutes:Number(shareDuration.value)}):ownerShare.stop(d)).finally(()=>{writing=false;render();void refresh();});
+      void (['push_location','owner_trip_start'].includes(action)?ownerShare.start(d,{durationMinutes:Number(shareDuration.value),trip:action==='owner_trip_start'}):action==='owner_trip_end'?ownerShare.endTrip(d):ownerShare.stop(d)).finally(()=>{writing=false;render();void refresh();});
     } else if (action === 'open_connected_call') {
       if(event.isTrusted&&window.VP3PhoneWorkspaceV1?.openConnectedPhone?.(d,event.target.closest('button'))!==true)status.textContent='Review the current connected phone and assigned line before calling.';
     } else if (action === 'open_stream') {

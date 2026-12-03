@@ -1,7 +1,8 @@
 (() => {
   'use strict';
   const labels={queued:'Queued',attempting:'Attempting delivery',accepted:'Push service accepted · display unconfirmed',shown:'Installation reported showing',opened:'Opened in VP3 Phone',retry:'Waiting to retry',uncertain:'Send outcome uncertain · no automatic resend',failed:'Failed',cancelled:'Canceled',expired:'Expired'};
-  const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',location_visit:'Location update',owner_location:'Owner location',owner_arrival:'Account owner arrived',media_review:'Media review'};
+  const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',location_visit:'Location update',owner_location:'Owner location',owner_arrival:'Account owner arrived',owner_trip:'Trip update',media_review:'Media review'};
+  const tripLabels={on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'};
   const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
   window.VP3PhonePushHistoryV1=(host,history)=>{
     if(!host)return;
@@ -17,7 +18,7 @@
     for(const item of items){
       if(!/^[a-f0-9]{32}$/.test(item.event_ref||'')||!Object.hasOwn(labels,item.stage))continue;
       const li=add(list,'li','');
-      add(li,'strong',(kinds[item.kind]||'Notification')+' · '+labels[item.stage]);
+      add(li,'strong',(item.kind==='owner_trip'&&Object.hasOwn(tripLabels,item.trip_state)?tripLabels[item.trip_state]:kinds[item.kind]||'Notification')+' · '+labels[item.stage]);
       const parts=['Requested '+stamp(item.created_epoch),'Attempts '+(Number.isSafeInteger(item.attempts)?item.attempts:0)];
       for(const [key,label] of [['send_started_epoch','Attempt started'],['provider_accepted_epoch','Service accepted'],['client_observed_epoch','Display reported'],['opened_epoch','Opened'],['retry_at','Next retry']])if(stamp(item[key]))parts.push(label+' '+stamp(item[key]));
       add(li,'p',parts.join(' · '));
