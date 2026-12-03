@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const labels={queued:'Queued',attempting:'Attempting delivery',accepted:'Push service accepted · display unconfirmed',shown:'Installation reported showing',opened:'Opened in VP3 Phone',retry:'Waiting to retry',uncertain:'Send outcome uncertain · no automatic resend',failed:'Failed',cancelled:'Canceled',expired:'Expired'};
-  const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',location_visit:'Location update'};
+  const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',location_visit:'Location update',owner_location:'Owner location',owner_arrival:'Account owner arrived'};
   const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
   window.VP3PhonePushHistoryV1=(host,history)=>{
     if(!host)return;

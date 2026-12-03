@@ -159,6 +159,7 @@
   const camera = window.VP3PhoneCameraHolder?.(request);
   const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({beforeCapture:()=>camera?.prepareCapture?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
+  const ownerLocation = window.VP3PhoneOwnerLocationV1?.();
   let agentWorkspace = null;
   const chat = window.VP3PhoneAgentChat?.(request, {
     camera: () => camera?.open(),
@@ -166,6 +167,7 @@
     leaveAgent: () => agentWorkspace?.leave() ?? true,
     onTabChange: view => {
       agentWorkspace?.setVisible(view === 'agent');
+      if(view==='location')ownerLocation?.visible();
       queueMicrotask(()=>{if(view==='requests'&&el('information'))el('information').open=true;renderInformation();});
     }
   });
@@ -188,7 +190,8 @@
     if(dead||pending||notification.device_id!==device?.id)return;
     const target=notification.target;
     if(target.tab==='owner'){const targetUrl=new URL('phone-tracking.php',location.href);targetUrl.searchParams.set('notice',target.notice_ref);location.assign(targetUrl.href);return;}
-    if(target.tab==='info'||target.tab==='phone')chat?.openConnection();
+    if(target.tab==='info')chat?.openConnection();
+    else if(target.tab==='location'||target.tab==='phone')chat?.openLocation?.();
     else if(target.tab==='chat')chat?.openNotification(target.request_id);
     else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_ref);
     else if(target.tab==='requests'&&device?.communication?.request_permission_saved===true){
@@ -382,6 +385,7 @@
     camera?.draftDevice?.(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     savedPlace?.bind(paired, owner, available && !queued && navigator.onLine !== false);
+    ownerLocation?.bind(paired,owner,available&&!queued&&navigator.onLine!==false&&!dead);
     chat?.bind(paired?.id || null, available && navigator.onLine !== false);
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
     agentWorkspace?.bind(paired,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!queued&&!claim);
@@ -443,7 +447,10 @@
       gpsState = 'Unconfirmed'; message = 'Cannot reach VP3. Its current connection status is unknown.';
     }
     el('gps').textContent = gpsState;
-    el('status').textContent = secure && info ? info : message;
+    el('status').textContent = connected&&available&&!info&&!queued
+      ? 'Connected to '+(owner||'the account owner')+'. Manage location sharing on the Location tab.'
+      : secure&&info?info:message;
+    if(el('location-status'))el('location-status').textContent=secure&&info?info:message;
   }
   function renderPermissions(connected) {
     const historyState = device?.history_state || 'off';

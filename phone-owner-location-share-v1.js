@@ -1,0 +1,80 @@
+(() => {
+  'use strict';
+  window.VP3PhoneOwnerLocationShareV1=({request,allowed,onChange,onStatus,now=()=>Math.floor(Date.now()/1000)})=>{
+    const sessions=new Map(),attempts=new Map();let epoch=0,reading=false;
+    const sample=()=>new Promise((resolve,reject)=>{
+      if(!window.isSecureContext||!navigator.geolocation){reject(Error('Location is unavailable. Open this page over HTTPS in a browser with location access.'));return;}
+      navigator.geolocation.getCurrentPosition(position=>{
+        const c=position.coords,p={latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy,fix_at:Math.floor(position.timestamp/1000)};
+        if(![p.latitude,p.longitude,p.accuracy,p.fix_at].every(Number.isFinite)||Math.abs(p.latitude)>90||Math.abs(p.longitude)>180||p.accuracy<0||p.fix_at<=Math.floor(Date.now()/1000)-60){reject(Error('Waiting for a fresh location. Try again.'));return;}
+        resolve(p);
+      },error=>reject(Error(error.code===1?'Location access was denied. Allow location in your browser to share it.':'Could not get a fresh location. Check location access and try again.')),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    });
+    async function start(device,{durationMinutes=0}={}){
+      const version=epoch;
+      if(!allowed(device.id))return;
+      onStatus('Getting your current location…');
+      try{
+        let body=attempts.get(device.id);
+        if(body&&body.duration_minutes!==durationMinutes){attempts.delete(device.id);body=null;}
+        if(!body){body={device_id:device.id,generation:device.generation,duration_minutes:durationMinutes,request_id:crypto.randomUUID(),...await sample()};if(version!==epoch||!allowed(device.id))return;attempts.set(device.id,body);}
+        onStatus('Sharing your location with '+device.name+'…');
+        const result=await request('push_location',body);
+        if(version!==epoch||!allowed(device.id)){
+          const ref=result.owner_location?.point?.share_ref;
+          if(ref)void request('owner_location_stop',{device_id:device.id,share_ref:ref},true).catch(()=>{});
+          return;
+        }
+        attempts.delete(device.id);
+        const point=result.owner_location?.point;
+        if(!point)throw Error('The sharing session has ended. Push your location again.');
+        sessions.set(device.id,{id:device.id,name:device.name,share_ref:point.share_ref,ends_epoch:point.ends_epoch||0,busy:false});
+        onChange(device.id,result.owner_location);
+        onStatus(result.owner_location.notification?'Live location sharing started. Notification queued for '+device.name+'.':'Live location sharing started. A notification could not be queued; open Location on '+device.name+'.');
+      }catch(error){
+        if(version!==epoch)return;
+        if(error.status&&error.status<500)attempts.delete(device.id);
+        onStatus(error.status?'Location sharing could not be confirmed. Retry Push location to check the same request.':error.message);
+      }
+    }
+    async function stop(device,expired=false){
+      const ref=sessions.get(device.id)?.share_ref||device.share_ref||device.owner_location?.point?.share_ref;
+      sessions.delete(device.id);attempts.delete(device.id);
+      if(!ref)return;
+      try{const result=await request('owner_location_stop',{device_id:device.id,share_ref:ref});onChange(device.id,result.owner_location);onStatus(expired?'Sharing time ended for '+device.name+'.':'Stopped sharing your location with '+device.name+'.');}
+      catch{onStatus(expired?'Sharing time ended. Updates stopped; the phone removes the shared location at its time limit.':'Updates stopped on this page. Retry Stop pushing location to confirm removal from the phone.');}
+    }
+    async function tick(){
+      if(reading||document.hidden||!sessions.size)return;
+      for(const session of sessions.values())if(session.ends_epoch>0&&session.ends_epoch<=now())void stop(session,true);
+      const targets=[...sessions.values()].filter(s=>allowed(s.id)&&!s.busy);
+      if(!targets.length)return;
+      const version=epoch;reading=true;
+      try{
+        const point=await sample();if(version!==epoch||document.hidden)return;
+        await Promise.all(targets.map(async session=>{
+          if(!allowed(session.id)||sessions.get(session.id)!==session)return;
+          if(session.ends_epoch>0&&session.ends_epoch<=now()){void stop(session,true);return;}
+          session.busy=true;
+          try{
+            const result=await request('owner_location_fix',{device_id:session.id,share_ref:session.share_ref,...point});
+            if(version===epoch&&sessions.get(session.id)===session&&allowed(session.id))onChange(session.id,result.owner_location);
+          }catch(error){
+            if(version===epoch&&sessions.get(session.id)===session){
+              if([401,403,404,409,419].includes(error.status))sessions.delete(session.id);
+              onStatus('Live location updates are paused for '+session.name+'. Check the connection and location access.');
+            }
+          }finally{session.busy=false;}
+        }));
+      }catch(error){if(version===epoch)onStatus(error.message);}
+      finally{reading=false;}
+    }
+    function clear(){
+      epoch++;attempts.clear();
+      const old=[...sessions.values()];sessions.clear();
+      for(const s of old)void request('owner_location_stop',{device_id:s.id,share_ref:s.share_ref},true).catch(()=>{});
+    }
+    setInterval(()=>void tick(),5000);
+    return {start,stop,clear,active:id=>sessions.has(id)};
+  };
+})();

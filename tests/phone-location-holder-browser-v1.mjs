@@ -9,7 +9,11 @@ const browser = await chromium.launch({headless:true,args:['--no-sandbox'],
   executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 const origin = 'https://vp3-phone.test';
 const pathname = '/tenant/phone-location.php';
-const doc = execFileSync(process.env.PHP_BINARY || 'php', [fileURLToPath(new URL('../phone-location.php',import.meta.url))], {encoding:'utf8'});
+// This isolated GPS harness omits the tab shell. Expose its relocated controls;
+// the full shell/navigation suite exercises their normal hidden state.
+const doc = execFileSync(process.env.PHP_BINARY || 'php', [fileURLToPath(new URL('../phone-location.php',import.meta.url))], {encoding:'utf8'})
+  .replace('aria-labelledby="phone-tab-location" hidden>','aria-labelledby="phone-tab-location">')
+  .replace('id="phone-location-controls" class="phone-card"','id="phone-location-controls" class="phone-card" open');
 const js = readFileSync(new URL('../phone-location-v1.js',import.meta.url),'utf8');
 const css = readFileSync(new URL('../phone-location-v1.css',import.meta.url),'utf8');
 const secret = 'C'.repeat(43), id = 'd'.repeat(32);
@@ -112,7 +116,7 @@ async function scenario({initial = null, geolocation = true, lostClaimAck = fals
   return {page,requests,fixTimes,routes,errors,firstFix,rejectFirstFix, get device(){return device;}, revoke(){revoked=true;},
     visit:frag=>page.goto(origin+pathname+(frag||'')), close:()=>context.close()};
 }
-const waitText = (p,re) => p.waitForFunction(s=>new RegExp(s,'i').test(document.querySelector('#phone-status').textContent),re);
+const waitText = (p,re) => p.waitForFunction(s=>['phone-status','phone-location-status'].some(id=>new RegExp(s,'i').test(document.getElementById(id)?.textContent||'')),re);
 const pause = page => page.evaluate(()=>new Promise(r=>setTimeout(r,60)));
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function waitUntil(description,condition,timeout=4500) {

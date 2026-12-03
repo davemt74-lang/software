@@ -1,0 +1,108 @@
+(() => {
+  'use strict';
+  const distance=(a,b)=>{
+    const rad=Math.PI/180,dlat=(b.latitude-a.latitude)*rad,dlng=(b.longitude-a.longitude)*rad;
+    const h=Math.sin(dlat/2)**2+Math.cos(a.latitude*rad)*Math.cos(b.latitude*rad)*Math.sin(dlng/2)**2;
+    return 6371000*2*Math.asin(Math.sqrt(Math.min(1,Math.max(0,h))));
+  };
+  const formatDistance=metres=>metres===null?'—':metres<1609.344?Math.round(metres/0.3048/10)*10+' ft':(metres/1609.344).toFixed(metres<16093.44?1:0)+' mi';
+  const remaining=(end,now)=>{
+    if(end===null)return 'Not sharing';if(end===0)return 'Until stopped';
+    const seconds=Math.max(0,Math.ceil(end-now));
+    return seconds?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+' left':'Ended';
+  };
+  const coordinates=p=>p&&[p.latitude,p.longitude,p.accuracy].every(Number.isFinite)&&Math.abs(p.latitude)<=90&&Math.abs(p.longitude)<=180&&p.accuracy>=0;
+  function project(device,connected,now){
+    const p=device?.owner_location?.point,approved=device?.status==='approved';
+    const owner=approved&&coordinates(p)&&/^[a-f0-9]{32}$/.test(p.share_ref||'')
+      &&[p.fix_at,p.updated_epoch,p.expires_epoch,p.ends_epoch??0].every(Number.isSafeInteger)
+      &&p.fix_at>0&&p.fix_at<=now+5&&p.updated_epoch<=now+5&&p.expires_epoch>now&&(p.ends_epoch??0)>=0&&(!(p.ends_epoch>0)||p.ends_epoch>now)?p:null;
+    const phone=approved&&device.allow_location&&['live','stale'].includes(device.location_state)&&coordinates(device)
+      &&Number.isSafeInteger(device.fix_at)&&device.fix_at>0&&device.fix_at<=now+5?device:null;
+    const ownerFresh=Boolean(owner&&connected&&now-owner.updated_epoch<=20&&now-owner.fix_at<60);
+    const phoneFresh=Boolean(phone&&connected&&device.location_state==='live'&&now-phone.fix_at<60);
+    return {owner,phone,ownerFresh,phoneFresh,distance:owner&&phone?distance(owner,phone):null};
+  }
+  window.VP3PhoneTripViewV1=Object.freeze({distance,formatDistance,remaining,project});
+  window.VP3PhoneOwnerLocationV1=()=>{
+    const get=id=>document.getElementById('phone-owner-'+id),host=get('map');if(!host)return null;
+    const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
+    let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null;
+    const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null}};
+    const now=()=>Math.floor(Date.now()/1000)+offset;
+    const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
+    const leaflet=window.L;
+    if(leaflet){
+      map=leaflet.map(host,{scrollWheelZoom:false,minZoom:2,maxZoom:19}).setView([22,0],2);
+      map.attributionControl.setPrefix(false);
+      const tiles=leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'});
+      tiles.on('tileerror',()=>void fallback(tiles));tiles.addTo(map);
+      map.on('dragstart',()=>{following=false;setText(follow,'Fit trip');});
+    }
+    async function fallback(tiles){
+      if(localMap)return;localMap=true;get('map-note').hidden=false;
+      try{
+        const response=await fetch(new URL('./assets/phone-map/world.json',location.href),{credentials:'same-origin'});if(!response.ok)throw Error('Map unavailable');const data=await response.json();
+        leaflet.geoJSON(data,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillColor:'#edf0e6',fillOpacity:1}}).addTo(map);
+        leaflet.geoJSON(data.regions,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillOpacity:0}}).addTo(map);
+        for(const [lat,lng,name] of data.cities||[]){const label=document.createElement('span');label.textContent=name;leaflet.marker([lat,lng],{interactive:false,keyboard:false,icon:leaflet.divIcon({className:'phone-owner-city',html:label,iconSize:[100,18],iconAnchor:[-8,10]})}).addTo(map);}
+        tiles.remove();map.attributionControl.addAttribution('Natural Earth');map.setMaxZoom(9);
+        get('map-note').textContent='Street map tiles are unavailable. Showing the local area map.';lastPoint='';render();
+      }catch{/* Coordinates and directions remain available without imagery. */}
+    }
+    function clearPin(pin){pin.marker?.remove();pin.ring?.remove();pin.marker=null;pin.ring=null;}
+    function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;lastPoint='';}
+    function updatePin(key,p,fresh){
+      const pin=pins[key];if(!p){clearPin(pin);return;}
+      const position=[p.latitude,p.longitude],colour=fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
+      if(!pin.marker){
+        pin.marker=leaflet.circleMarker(position,{className:key==='owner'?'phone-owner-position':'phone-trip-phone-position',radius:key==='owner'?11:7,color:'#fff',weight:2,fillOpacity:1}).addTo(map);
+        const label=document.createElement('span');label.textContent=key==='owner'?(owner||'Shared location'):'This phone';pin.marker.bindTooltip(label,{direction:'top'});
+      }else pin.marker.setLatLng(position);
+      pin.marker.setStyle({fillColor:colour});
+      if(!pin.ring)pin.ring=leaflet.circle(position,{className:key==='owner'?'phone-owner-accuracy':'phone-trip-phone-accuracy',weight:1,fillOpacity:.12,interactive:false}).addTo(map);else pin.ring.setLatLng(position);
+      pin.ring.setStyle({color:colour});pin.ring.setRadius(p.accuracy);pin.marker.bringToFront();
+    }
+    function render(){
+      const view=project(device,ready,now()),p=view.owner,phone=view.phone;
+      follow.disabled=(!p&&!phone)||!map;
+      setText(get('distance'),formatDistance(view.distance));
+      setText(get('distance-label'),view.distance===null?'Distance apart':view.ownerFresh&&view.phoneFresh?'Live distance':'Last known distance');
+      setText(get('distance-note'),view.distance!==null?'Approximate · straight-line':!p?'Waiting for a shared location':!device?.allow_location?'Phone location permission is off':'Share this phone’s location to see distance');
+      setText(get('remaining'),remaining(p?p.ends_epoch??0:null,now()));
+      setText(get('owner-legend'),'Shared location · '+(p?(view.ownerFresh?'live':'paused'):'off'));
+      setText(get('phone-legend'),'This phone · '+(phone?(view.phoneFresh?'live':'last known'):'not sharing'));
+      get('owner-legend').classList.toggle('is-stale',Boolean(p&&!view.ownerFresh));
+      get('phone-legend').classList.toggle('is-stale',Boolean(phone&&!view.phoneFresh));
+      if(arrival){
+        const a=device?.owner_location?.arrival;
+        arrival.hidden=!a||!p&&!a.arrived_epoch;
+        const messages={phone_location_off:'Share your phone location to detect when '+(owner||'the account owner')+' arrives.',waiting_accuracy:'Arrival alerts are waiting for fresh, accurate locations from both devices.',watching:'Arrival detection on · Watching for '+(owner||'the account owner')+' to reach your shared location.',confirming:'Confirming arrival near your shared location…',already_nearby:(owner||'The account owner')+' is already nearby.'};
+        setText(arrival,a?.arrived_epoch?(owner||'The account owner')+' arrived near your shared location at '+new Date(a.arrived_epoch*1000).toLocaleTimeString()+'.':a?.ready===false?'Run Database Upgrade to enable arrival alerts.':messages[a?.state]||'');
+        arrival.classList.toggle('is-arrived',Boolean(a?.arrived_epoch));
+      }
+      directions.hidden=!p;
+      if(p){
+        setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':' · Updates paused.'));
+        setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
+        const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',p.latitude+','+p.longitude);directions.href=target.href;
+      }else{
+        directions.removeAttribute('href');setText(details,'');setText(status,device?.owner_location?.ready===false?'The account owner needs to run Database Upgrade to share a location.':'No location is being shared. The account owner can use Push location on their connected phones panel.');
+      }
+      if(!map){get('map-note').hidden=false;return;}
+      const signature=JSON.stringify([p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,view.ownerFresh,view.phoneFresh]);
+      if(lastPoint===signature)return;
+      updatePin('owner',p,view.ownerFresh);updatePin('phone',phone,view.phoneFresh);
+      const positions=[p,phone].filter(Boolean).map(point=>[point.latitude,point.longitude]);
+      if(positions.length===2){
+        if(!connection)connection=leaflet.polyline(positions,{className:'phone-trip-connection',color:'#496c63',weight:2,dashArray:'6 8',interactive:false}).addTo(map);else connection.setLatLngs(positions);
+        connection.bringToBack();
+      }else{connection?.remove();connection=null;}
+      if(following&&positions.length&&map.getSize().x&&map.getSize().y)map.fitBounds(positions,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
+      lastPoint=signature;
+    }
+    follow.addEventListener('click',()=>{following=true;lastPoint='';setText(follow,'Following trip');render();});
+    setInterval(()=>{if(!document.hidden)render();},1000);
+    return {bind(d,name,available){if(device?.id!==d?.id){clearMap();following=true;setText(follow,'Following trip');}device=d;owner=name;ready=available;const server=d?.owner_location?.server_epoch;if(Number.isSafeInteger(server))offset=server-Math.floor(Date.now()/1000);render();},visible(){requestAnimationFrame(()=>{map?.invalidateSize();lastPoint='';render();});}};
+  };
+})();
