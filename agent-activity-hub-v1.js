@@ -3161,6 +3161,11 @@
       current:() => opened && officeWorkspace() && !participant() && signature(current) === signature(scope(true)),
       onChange:() => { stop(); void read(); }});
   }
+  function openTaskDelivery(ref) {
+    if(typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref)||participant())return false;
+    if(!(opened&&specialistMode&&family(selectedSpecialist)==='tasks')&&!openSpecialist('tasks',null,{label:'Tasks & Lists',fullReport:true}))return false;
+    mountTaskControls(scope(true));void taskControlsView?.openDelivery(ref);return true;
+  }
   function renderOfficeCollection(current,data,source) {
     const id = source.id;
     const extra = officePages.get(id);
@@ -3983,7 +3988,7 @@
     void read();
     return true;
   }
-  window.VP3AgentActivityHub = Object.freeze({open,openSpecialist,openGmailSent,close,
+  window.VP3AgentActivityHub = Object.freeze({open,openSpecialist,openGmailSent,openTaskDelivery,close,
     openProfile:(selection={},trigger=null) => {
       if (!window.VP3ProfileWorkspaceV1?.mountWorkspace || !window.VP3_PROFILE_WORKSPACE_V1?.endpoint) return false;
       return openSpecialist('profile',trigger,{label:'Profile',focusReturn:trigger||document.getElementById('chatInput'),fullReport:true,selection});

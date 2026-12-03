@@ -340,6 +340,10 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_task_controls_v1')
         && table_exists('agent_task_reminder_links_v1')
         && table_exists('agent_task_control_requests_v1')
+        && table_exists('agent_reminder_delivery_events_v2')
+        && table_exists('agent_reminder_followup_rules_v2')
+        && table_exists('agent_reminder_followup_state_v2')
+        && table_exists('agent_reminder_worker_health_v2')
         && table_exists('agent_participant_settings_v1')
         && table_exists('agent_participant_grants_v1')
         && table_exists('agent_participant_presence_v1')
@@ -698,6 +702,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_task_lists_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-task-controls-state-v1.php';
             vp3_task_controls_schema_v1($pdo);
+            require_once __DIR__.'/includes/task-reminder-followthrough-v2.php';
+            vp3_task_daily_schema_v2($pdo);
             require_once __DIR__.'/includes/participant-updates-v1.php';
             vp3_participant_updates_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-motion-training-v1.php';

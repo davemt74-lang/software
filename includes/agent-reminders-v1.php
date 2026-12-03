@@ -4,6 +4,7 @@ require_once __DIR__.'/agent-tool-receipts-v1.php';
 require_once __DIR__.'/agent-tool-json-v1.php';
 require_once __DIR__.'/agent-conversation-intent-v1.php';
 require_once __DIR__.'/agent-task-controls-state-v1.php';
+require_once __DIR__.'/task-reminder-followthrough-v2.php';
 
 /** Personal reminders: one owner ledger, one occurrence per schedule, existing Chat/notifications delivery. */
 function reminder_schema_v1(PDO $pdo): void
@@ -244,9 +245,14 @@ function reminder_tick_v1(PDO $pdo,?int $owner=null,?DateTimeImmutable $now=null
                     $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=?')->execute([$now->format('Y-m-d H:i:s'),$r['conversation_id']]);
                 }
             }
-            $pdo->prepare('UPDATE agent_reminder_occurrences_v1 SET notified_at=?,notification_id=?,message_id=? WHERE id=?')->execute([$stamp,$nid,$mid,$oid]);$pdo->commit();$count++;
+            $pdo->prepare('UPDATE agent_reminder_occurrences_v1 SET notified_at=?,notification_id=?,message_id=? WHERE id=?')->execute([$stamp,$nid,$mid,$oid]);
+            if(vp3_task_daily_ready_v2()){
+                vp3_task_daily_event_v2($pdo,$r,$o,'due',0,$now,$mid,$nid);vp3_task_daily_seed_v2($pdo,$r,$o,$now);
+            }
+            $pdo->commit();$count++;
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     }
+    $GLOBALS['VP3_TASK_DAILY_FOLLOWUPS_V2']=vp3_task_daily_followup_tick_v2($pdo,$owner,$now,$limit);
     return $count;
 }
 function reminder_state_v1(PDO $pdo,int $uid,string $thread): array
