@@ -154,6 +154,7 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                 vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_chunks_v1 WHERE submission_id=?',[$old]);
                 vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_submissions_v1 WHERE id=?',[$old]);
             }
+            vp3_phone_media_retake_binding_v1($pdo,$owner,$id,$retakeRef);
             vp3_production_upload_binding_v1($pdo,$owner,$id,$assignmentRef);
             $assignment=$assignmentRef?vp3_production_upload_grant_v1($pdo,$device,$assignmentRef,$assignmentVersion,$id,$type,true):null;
             $retake=$retakeRef?vp3_phone_media_retake_grant_v1($pdo,$device,$retakeRef,$id,$type,true):null;
@@ -285,6 +286,7 @@ function vp3_phone_media_status_v1(PDO $pdo,string $token,array $input): array
         $assignmentRef=array_key_exists('assignment_ref',$input)?vp3_phone_camera_id_v1($input['assignment_ref']):null;
         $assignmentVersion=$input['assignment_revision']??0;
         if(!is_int($assignmentVersion)||$assignmentVersion<0||($assignmentRef===null)!==($assignmentVersion===0)||$retakeRef&&$assignmentRef)throw new RuntimeException('Invalid capture assignment.',422);
+        vp3_phone_media_retake_binding_v1($pdo,$owner,$id,$retakeRef);
         vp3_production_upload_binding_v1($pdo,$owner,$id,$assignmentRef);
         if($assignmentRef)vp3_production_upload_grant_v1($pdo,$device,$assignmentRef,$assignmentVersion,$id,str_starts_with($mime,'image/')?'photo':'video',false);
         if($retakeRef)vp3_phone_media_retake_grant_v1($pdo,$device,$retakeRef,$id,str_starts_with($mime,'image/')?'photo':'video',false);

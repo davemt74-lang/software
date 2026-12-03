@@ -64,7 +64,7 @@ Deployment instructions: [PRODUCTIONS-DEPLOY.txt](PRODUCTIONS-DEPLOY.txt).
 
 ## Local release evidence
 
-46 native SQLite checks and 49 SQL compatibility checks (including three
+47 native SQLite checks and 50 SQL compatibility checks (including three
 independent-process races) pass. The SQL compatibility executor uses isolated
 MariaDB 10.11; final hosted MySQL 8 remains required. The actual Chrome journey
 passes 23 checks using the real production page, paired phone controllers,

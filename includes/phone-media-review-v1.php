@@ -269,6 +269,14 @@ function vp3_phone_media_review_holder_v1(PDO $pdo,string $token,string $action,
     });
 }
 
+/** Removing a request field cannot relabel an already-bound or discarded take. */
+function vp3_phone_media_retake_binding_v1(PDO $pdo,int $owner,string $submission,?string $ref): void
+{
+    if(!vp3_phone_media_review_ready_v1($pdo))return;
+    $r=vp3_phone_sql_v1($pdo,'SELECT u.request_ref,u.state,r.owner_user_id FROM vp3_phone_media_retake_uploads_v1 u JOIN vp3_phone_media_retakes_v1 r ON r.request_ref=u.request_ref WHERE u.submission_id=?',[$submission])->fetch(PDO::FETCH_ASSOC);
+    if($r&&((int)$r['owner_user_id']!==$owner||$r['request_ref']!==$ref||$r['state']==='discarded'))throw new RuntimeException('This retake upload was discarded or changed.',409);
+}
+
 function vp3_phone_media_retake_grant_v1(PDO $pdo,array $d,string $ref,string $submission,string $type,bool $bind): array
 {
     if(!vp3_phone_media_review_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade for retakes.',503);

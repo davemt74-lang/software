@@ -15,7 +15,7 @@ $mainSidebarCanChat = $mainSidebarUser && has_permission('chat.access', $mainSid
 $mainSidebarCodingCanvas = $mainSidebarIsChat && $mainSidebarCanChat && personal_knowledge_available($mainSidebarUser);
 $mainSidebarCurrentSection = function_exists('member_navigation_section_label') ? member_navigation_section_label($mainSidebarActive) : 'Workspace';
 
-$mainSidebarPrimaryOrder = ['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','productions','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','rewards','team'];
+$mainSidebarPrimaryOrder = ['home','chat','profile_agent','messages','contacts','connections','knowledge','media_library','canvases','transcriptions','calendar','scheduling','profile_commerce','campaigns','rewards','team'];
 $mainSidebarPrimaryKeys = array_fill_keys($mainSidebarPrimaryOrder, true);
 $mainSidebarPrimaryKeys['hosting']=true;
 $mainSidebarPrimaryKeys['apps']=true;
@@ -115,6 +115,10 @@ if(isset($mainSidebarLinkIndex['hardware_store'])){
     $afterHardware=array_search(isset($mainSidebarLinkIndex['hardware_builds'])?'hardware_builds':'canvases',$mainSidebarPrimaryOrder,true)+1;
     array_splice($mainSidebarPrimaryOrder,$afterHardware,0,['hardware_store']);
     $mainSidebarPrimaryKeys['hardware_store']=true;
+}
+if(isset($mainSidebarLinkIndex['productions'])){
+    array_splice($mainSidebarPrimaryOrder,array_search('canvases',$mainSidebarPrimaryOrder,true)+1,0,['productions']);
+    $mainSidebarPrimaryKeys['productions']=true;
 }
 if ($mainSidebarActive === 'phone_tracking' && isset($phoneChatUrl, $mainSidebarLinkIndex['chat'])) {
     $mainSidebarLinkIndex['chat']['url'] = $phoneChatUrl;
