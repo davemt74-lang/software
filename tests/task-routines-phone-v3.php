@@ -106,4 +106,13 @@ fails(fn()=>runControl(['action'=>'routine_state','routine_id'=>$routine['id'],'
 $weekdays=vp3_task_cycle_schedule_v3(['days'=>2,'time'=>'08:00:00','timezone'=>'UTC','recurrence'=>'weekdays','delivery'=>'both'],new DateTimeImmutable('2026-12-03T12:00:00Z'),false);ck($weekdays['start_local']==='2026-12-07T08:00:00','a reused weekday reminder advances a weekend offset to Monday');
 $inactive=make('list','Inactive legacy membership');$inactiveTask=make('task','No longer active',['list_id'=>$inactive['id']]);$pdo->prepare('UPDATE agent_memory_items SET is_active=0 WHERE id=?')->execute([$inactiveTask['id']]);ck(runControl(['action'=>'template_preview','source_list_id'=>$inactive['id'],'timezone'=>'UTC'])['snapshot']['items']===[],'template preview excludes inactive canonical membership');
 $oversized=make('task','Long legacy note',['list_id'=>$inactive['id']]);$pdo->prepare('UPDATE agent_memory_items SET memory_text=? WHERE id=?')->execute([str_repeat('n',4001),$oversized['id']]);fails(fn()=>runControl(['action'=>'template_preview','source_list_id'=>$inactive['id'],'timezone'=>'UTC']),null,'legacy note outside editor limits is rejected before template persistence');
+// PHP before 8.4 can report false for a coordinator-owned SQLite BEGIN IMMEDIATE.
+class LegacyPhoneTaskPDO extends ListTestPDO {public function inTransaction():bool{return vp3_phone_transaction_state_v1($this)->manual?false:parent::inTransaction();}}
+$legacyRoot=sys_get_temp_dir().'/task-phone-legacy-'.bin2hex(random_bytes(8));mkdir($legacyRoot,0700);$legacyFile=$legacyRoot.'/state.sqlite';$pdo->exec('VACUUM INTO '.$pdo->quote($legacyFile));$original=$pdo;
+try{
+    $pdo=new LegacyPhoneTaskPDO('sqlite:'.$legacyFile);$pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);$pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);$pdo->sqliteCreateFunction('NOW',fn()=>gmdate('Y-m-d H:i:s'));$pdo->sqliteCreateFunction('LAST_INSERT_ID',fn($n)=>$n);
+    $catalog=phone('b','task_lists');ck(count($catalog['lists'])===1,'phone reads honor coordinator-owned transactions on legacy SQLite PDO');
+    $view=phoneRead('b',$catalog['lists'][0]['ref']);$item=$view['items'][0];phone('b','task_list_check',phoneCheck($view['ref'],$view,$item,!in_array($item['status'],['completed','cancelled'],true)));ck(true,'legacy SQLite phone check-off joins the canonical transaction');
+    phone('b','task_list_add',['share_ref'=>$view['ref'],'share_revision'=>$view['share_revision'],'list_revision'=>$view['revision'],'title'=>'Legacy SQLite item','request_id'=>'legacy-phone-item']);ck(true,'legacy SQLite phone add joins the canonical transaction');
+}finally{$pdo=$original;unlink($legacyFile);rmdir($legacyRoot);}
 echo "TASK_ROUTINES_PHONE=PASS ($checks cases)\n";

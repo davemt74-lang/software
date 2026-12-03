@@ -88,7 +88,7 @@ function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $i
     if(!vp3_phone_secret_valid_v1($token))throw new RuntimeException('Phone unavailable.',403);
     $hash=vp3_extension_hash_v2000($token);$hint=vp3_task_row_v3($pdo,'SELECT id,owner_user_id FROM vp3_phone_devices_v1 WHERE token_hash=?',[$hash]);if(!$hint)throw new RuntimeException('Phone unavailable.',403);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$input,$hash,$hint,$action,$read,$exact,$now):array{
-        $owner=(int)$hint['owner_user_id'];if(!reminder_owner_lock_v1($pdo,$owner))throw new RuntimeException('Phone unavailable.',403);
+        $owner=(int)$hint['owner_user_id'];vp3_phone_account_v1($pdo,$owner,true);
         $d=vp3_task_row_v3($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?',[$owner,$hint['id']]);
         if(!$d||!hash_equals($d['token_hash'],$hash)||($input['device_id']??null)!==$d['id']||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now->getTimestamp())throw new RuntimeException('Phone unavailable.',403);
         vp3_phone_generation_v1($d,$input);
