@@ -54,6 +54,9 @@ jobs:
             "task_controls": "sidebar-manual-v1",
             "task_followthrough": "daily-views-delivery-v2",
             "task_followthrough_upgrade_note": "docs/TASK-DAILY-DEPLOY.txt",
+            "task_routines": "templates-calendar-cycles-v3",
+            "task_phone_lists": "explicit-current-credential-grants-v3",
+            "task_routines_upgrade_note": "docs/TASK-ROUTINES-PHONES-DEPLOY.txt",
             "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
             "task_controls_upgrade_note": "docs/TASK-CONTROLS-DEPLOY.txt",
             "mission_lifecycle_section": "A5C11",
@@ -108,6 +111,8 @@ jobs:
             "phone_owner_trip_upgrade_note": "docs/PHONE-TRIP-STATUS-DEPLOY.txt",
             "production_workspace": "manual-stories-phone-assignments-v1",
             "production_workspace_upgrade_note": "docs/PRODUCTIONS-DEPLOY.txt",
+            "production_desk": "shared-content-personal-layout-v1",
+            "production_desk_upgrade_note": "docs/PRODUCTION-DESK-DEPLOY.txt",
             "phone_media_review": "receipt-backed-owner-retakes-v1",
             "phone_media_review_upgrade_note": "docs/PHONE-MEDIA-REVIEW-DEPLOY.txt",
             "phone_shell": "chat-inbox-requests-settings-v1",
@@ -988,6 +993,9 @@ jobs:
                       phone-media-submission-v1.js includes/phone-media-submission-v1.php video-editor-workspace-v1.css \
                       productions.php productions-v1.js productions-v1.css api/productions-v1.php \
                       includes/production-workspace-v1.php phone-production-tasks-v1.js docs/PRODUCTIONS-DEPLOY.txt \
+                      production-desk.php production-desk-v1.js production-desk-v1.css production-desk-media-v1.php \
+                      api/production-desk-v1.php includes/production-desk-v1.php includes/production-desk-schema-v1.php \
+                      includes/production-desk-sources-v1.php includes/production-desk-email-v1.php docs/PRODUCTION-DESK-DEPLOY.txt \
                       includes/phone-media-review-v1.php phone-media-review-owner-v1.js phone-media-review-holder-v1.js \
                       phone-media-review-v1.css phone-media-drafts-v1.js phone-media-drafts-v1.css docs/PHONE-MEDIA-REVIEW-DEPLOY.txt \
                       includes/phone-project-routing-v1.php includes/video-project-state-v1.php video-project-sync-v1.js \
@@ -1005,6 +1013,9 @@ jobs:
           done
 
           for path in includes/task-daily-controls-v2.php includes/task-reminder-followthrough-v2.php task-reminder-open-v2.php docs/TASK-DAILY-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
+          for path in includes/task-routines-v3.php includes/task-list-phone-shares-v3.php phone-task-lists-v3.js docs/TASK-ROUTINES-PHONES-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 

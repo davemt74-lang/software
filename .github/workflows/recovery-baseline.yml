@@ -93,6 +93,8 @@ jobs:
           node tests/agent-task-controls-api-v1.mjs
           php tests/task-daily-controls-v2.php
           node tests/task-daily-api-v2.mjs
+          php tests/task-routines-phone-v3.php
+          node tests/task-routines-api-v3.mjs
           php tests/task-reminder-push-v2.php
           php tests/participant-updates-v1.php
           php tests/participant-conversation-v2.php

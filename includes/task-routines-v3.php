@@ -181,6 +181,7 @@ function vp3_task_routines_execute_v3(PDO $pdo,array $u,array $p,int $cid,array 
             }
         }elseif($action==='routine_state'){
             $r=vp3_task_routine_v3($pdo,$u,$p,vp3_task_ref_v3($input['routine_id']??null));if(!is_bool($input['enabled']??null)||!is_int($input['expected_revision']??null)||$input['expected_revision']!==(int)$r['revision'])throw new RuntimeException('The routine changed. Refresh it.',409);
+            if($input['enabled']&&!(int)$r['enabled']){$q=$pdo->prepare('SELECT COUNT(*) FROM agent_task_routines_v3 WHERE owner_user_id=? AND enabled=1');$q->execute([$owner]);if((int)$q->fetchColumn()>=50)throw new RuntimeException('Pause a routine before resuming another. Up to 50 active routines are supported.',422);}
             $next=$input['enabled']?vp3_task_routine_next_v3($r,$now)->getTimestamp():(int)$r['next_epoch'];
             $pdo->prepare("UPDATE agent_task_routines_v3 SET enabled=?,next_epoch=?,revision=revision+1,last_state='' WHERE id=? AND owner_user_id=?")->execute([(int)$input['enabled'],$next,$r['id'],$owner]);
             $out=['ok'=>true,'message'=>$input['enabled']?'Routine resumed at its next future cycle.':'Routine paused. Completed history is preserved.','routine'=>vp3_task_routine_public_v3($pdo,vp3_task_routine_v3($pdo,$u,$p,$r['id']))];

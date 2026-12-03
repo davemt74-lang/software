@@ -20,7 +20,7 @@ function vp3_task_phone_owner_view_v3(PDO $pdo,array $u,array $p,int $listId,Dat
     foreach(array_slice($rows,0,100) as $d){
         $g=vp3_task_row_v3($pdo,'SELECT * FROM agent_task_phone_shares_v3 WHERE owner_user_id=? AND agent_scope_id=? AND list_id=? AND device_id=?',[$owner,$agent,$listId,$d['id']]);
         $available=$d['device_status']==='approved'&&(int)$d['expires_at']>$now->getTimestamp();$bound=$g&&hash_equals($g['credential_hash'],$d['token_hash']);
-        $devices[]=['id'=>$d['id'],'name'=>$d['device_name'],'available'=>$available,'fingerprint'=>vp3_task_phone_fingerprint_v3($d),'enabled'=>$available&&$bound&&(bool)$g['enabled'],'can_check'=>$bound&&(bool)$g['can_check'],'can_add'=>$bound&&(bool)$g['can_add'],'revision'=>(int)($g['revision']??0)];
+        $devices[]=['id'=>$d['id'],'name'=>$d['device_name'],'available'=>$available,'fingerprint'=>vp3_task_phone_fingerprint_v3($d),'enabled'=>$bound&&(bool)$g['enabled'],'can_check'=>$bound&&(bool)$g['can_check'],'can_add'=>$bound&&(bool)$g['can_add'],'revision'=>(int)($g['revision']??0)];
     }
     $q=$pdo->prepare('SELECT * FROM agent_task_phone_activity_v3 WHERE owner_user_id=? AND agent_scope_id=? AND list_id=? ORDER BY created_epoch DESC,id DESC LIMIT 20');$q->execute([$owner,$agent,$listId]);$activity=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $e)try{$r=vp3_task_controls_record_v1($pdo,$u,$p,'task',(int)$e['task_id']);$activity[]=['phone'=>$e['device_name'],'title'=>$r['title'],'operation'=>$e['operation'],'created_epoch'=>(int)$e['created_epoch']];}catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404],true))throw $e;}

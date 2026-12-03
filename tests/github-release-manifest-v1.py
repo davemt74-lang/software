@@ -24,6 +24,10 @@ def fixture(root):
            '.htaccess':'Options -Indexes\n','vendor/example/data.txt':'bounded committed deployment data\n','docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt':'Run normal Database Upgrade.\n',
            'config.php':'PRIVATE_CONFIG_MUST_NOT_SHIP','private/secret.txt':'PRIVATE_TOKEN_MUST_NOT_SHIP','uploads/private.dat':'PRIVATE_UPLOAD_MUST_NOT_SHIP','.env.local':'PRIVATE_ENV_MUST_NOT_SHIP','tests/private.php':'not a deployment file','README.md':'not deployment prose'}
     policy=json.loads((ROOT/'VP3_RELEASE_POLICY.json').read_text())
+    # The fixture follows the current committed policy, including release notes
+    # added by later modules. A missing note must still fail native proof.
+    for name in policy['upgrade_notes']:
+        files.setdefault(name,'Run normal Database Upgrade for this fixture module.\n')
     files['VP3_RELEASE_POLICY.json']=json.dumps(policy,separators=(',',':'))+'\n'
     for name in set(policy['required_workflows']+[policy['packager_workflow']]):files[name]='name: fixture workflow\non: push\n'
     for name,content in files.items():
@@ -60,6 +64,11 @@ def export(root):
 class ManifestTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix='vp3-release-manifest-');self.addCleanup(self.temp.cleanup);self.data=fixture(self.temp.name)
+
+    def test_all_policy_upgrade_notes_are_committed_and_packaged(self):
+        for name in self.data['policy']['upgrade_notes']:
+            self.assertTrue((self.data['source']/name).is_file())
+            self.assertEqual((self.data['source']/name).read_bytes(),(self.data['directory']/name).read_bytes())
     def rejected(self):
         self.assertNotEqual(build(self.data,check=False).returncode,0)
     def test_complete_exact_source(self):

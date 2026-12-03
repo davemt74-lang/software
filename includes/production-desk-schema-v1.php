@@ -1,0 +1,85 @@
+<?php
+declare(strict_types=1);
+
+/** Explicit Database Upgrade only. Desk content is shared; layout belongs to a member. */
+function vp3_desk_install_v1(PDO $pdo, string $tail): void
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_production_members_v1 (
+        production_id CHAR(32) NOT NULL, user_id INT UNSIGNED NOT NULL,
+        role VARCHAR(16) NOT NULL, revision INT NOT NULL, joined_epoch BIGINT NOT NULL,
+        PRIMARY KEY(production_id,user_id),
+        FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_nodes_v1 (
+        id CHAR(32) PRIMARY KEY, production_id CHAR(32) NOT NULL, contributor_id INT UNSIGNED NOT NULL,
+        kind VARCHAR(24) NOT NULL, source_id VARCHAR(190) NOT NULL, source_owner_id INT UNSIGNED NOT NULL,
+        source_grant CHAR(64) NOT NULL, title VARCHAR(190) NOT NULL, note TEXT NOT NULL,
+        payload_json TEXT NOT NULL, shared SMALLINT NOT NULL, folder_id CHAR(32) NULL,
+        revision INT NOT NULL, deleted SMALLINT NOT NULL, created_epoch BIGINT NOT NULL, updated_epoch BIGINT NOT NULL,
+        FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(contributor_id) REFERENCES users(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_edges_v1 (
+        id CHAR(32) PRIMARY KEY, production_id CHAR(32) NOT NULL, contributor_id INT UNSIGNED NOT NULL,
+        from_id CHAR(32) NOT NULL, to_id CHAR(32) NOT NULL, label VARCHAR(120) NOT NULL,
+        revision INT NOT NULL, deleted SMALLINT NOT NULL, created_epoch BIGINT NOT NULL,
+        FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(from_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(to_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_layouts_v1 (
+        production_id CHAR(32) NOT NULL, user_id INT UNSIGNED NOT NULL, revision INT NOT NULL,
+        layout_json TEXT NOT NULL, PRIMARY KEY(production_id,user_id),
+        FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_operations_v1 (
+        user_id INT UNSIGNED NOT NULL, operation_id CHAR(32) NOT NULL, production_id CHAR(32) NOT NULL,
+        signature CHAR(64) NOT NULL, result_json TEXT NOT NULL, created_epoch BIGINT NOT NULL,
+        PRIMARY KEY(user_id,operation_id),
+        FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_activity_v1 (
+        id CHAR(32) PRIMARY KEY, production_id CHAR(32) NOT NULL, user_id INT UNSIGNED NOT NULL,
+        label VARCHAR(40) NOT NULL, target_id CHAR(32) NOT NULL, event_number BIGINT NOT NULL, created_epoch BIGINT NOT NULL,
+        FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_email_checks_v1 (
+        id CHAR(32) PRIMARY KEY, node_id CHAR(32) NOT NULL, owner_user_id INT UNSIGNED NOT NULL,
+        node_revision INT NOT NULL, check_number BIGINT NOT NULL, request_hash CHAR(64) NOT NULL,
+        state VARCHAR(24) NOT NULL, reason VARCHAR(40) NOT NULL,
+        result_enc MEDIUMTEXT NOT NULL, next_page_enc TEXT NOT NULL,
+        created_epoch BIGINT NOT NULL, finished_epoch BIGINT NOT NULL,
+        FOREIGN KEY(node_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_email_watch_v1 (
+        node_id CHAR(32) PRIMARY KEY, enabled SMALLINT NOT NULL, next_epoch BIGINT NOT NULL,
+        lease_id CHAR(32) NOT NULL, lease_until BIGINT NOT NULL,
+        FOREIGN KEY(node_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE
+    )".$tail);
+    foreach (['vp3_desk_nodes_v1'=>['idx_desk_nodes_v1','production_id,deleted,created_epoch,id'],
+        'vp3_desk_activity_v1'=>['idx_desk_activity_v1','production_id,event_number,id'],
+        'vp3_desk_email_checks_v1'=>['idx_desk_checks_v1','node_id,check_number,id'],
+        'vp3_desk_email_watch_v1'=>['idx_desk_watch_v1','enabled,next_epoch']] as $table=>[$name,$columns]) {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') $pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table ($columns)");
+        else {
+            $q=$pdo->prepare('SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?');
+            $q->execute([$table,$name]);
+            if (!$q->fetchColumn()) $pdo->exec("CREATE INDEX $name ON $table ($columns)");
+        }
+    }
+}
+
+function vp3_desk_ready_v1(PDO $pdo): bool
+{
+    try {
+        foreach (['vp3_production_members_v1','vp3_desk_nodes_v1','vp3_desk_edges_v1','vp3_desk_layouts_v1',
+            'vp3_desk_operations_v1','vp3_desk_activity_v1','vp3_desk_email_checks_v1','vp3_desk_email_watch_v1'] as $table) {
+            $pdo->query('SELECT 1 FROM '.$table.' WHERE 1=0');
+        }
+        $pdo->query('SELECT check_number,request_hash FROM vp3_desk_email_checks_v1 WHERE 1=0');
+        $pdo->query('SELECT event_number FROM vp3_desk_activity_v1 WHERE 1=0');
+        return true;
+    } catch (PDOException) { return false; }
+}

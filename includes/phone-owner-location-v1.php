@@ -31,6 +31,7 @@ function vp3_phone_owner_location_install_v1(PDO $pdo,string $options=''):void
     }
     vp3_phone_owner_arrival_install_v1($pdo,$options);
     vp3_phone_owner_trip_install_v1($pdo,$options);
+    vp3_phone_owner_trip_ack_install_v1($pdo);
 }
 
 function vp3_phone_owner_location_recovery_ready_v1(PDO $pdo): bool
