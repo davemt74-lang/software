@@ -280,7 +280,7 @@ function vp3_phone_information_announcements_v1(PDO $pdo,int $uid,int $aid,int $
 {
     if(!vp3_phone_information_ready_v1($pdo)||!vp3_phone_communication_ready_v1($pdo))return [];
     $now=time();
-    $rows=vp3_phone_sql_v1($pdo,"SELECT i.device_id,i.exchange_id,i.state,i.profile_id,i.profile_revision,d.token_hash FROM vp3_phone_information_v1 i
+    $rows=vp3_phone_sql_v1($pdo,"SELECT i.device_id,i.exchange_id,i.version,i.state,i.profile_id,i.profile_revision,d.token_hash FROM vp3_phone_information_v1 i
         JOIN vp3_phone_communication_profiles_v1 p ON p.owner_user_id=i.owner_user_id AND p.device_id=i.device_id
             AND p.profile_id=i.profile_id AND p.revision=i.profile_revision AND p.owner_requests=1 AND p.holder_requests=1
         JOIN vp3_phone_devices_v1 d ON d.owner_user_id=i.owner_user_id AND d.id=i.device_id AND d.device_status='approved' AND d.expires_at>?
@@ -301,6 +301,7 @@ function vp3_phone_information_announcements_v1(PDO $pdo,int $uid,int $aid,int $
         $reply=$r['state']==='completed'?vp3_phone_information_chat_reply_v1($pdo,$uid,$aid,$cid,$r['device_id'],$r['exchange_id']):null;
         $saved=vp3_phone_chat_store_v1($pdo,$uid,$aid,$cid,'','A connected phone '.$label.'. Open its private information exchange in Phone Tracking.','information',null,$reply?$r['exchange_id']:null,$r['device_id']);
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_information_v1 SET announced=1 WHERE owner_user_id=? AND device_id=? AND exchange_id=?',[$uid,$r['device_id'],$r['exchange_id']]);
+        vp3_phone_owner_notice_bind_chat_v1($pdo,$uid,$r['device_id'],$r['exchange_id'].':'.$r['version'],$aid,$cid,(int)$saved['assistant_message_id']);
         $announcement=vp3_phone_chat_announcement_v1($saved);if($reply)$announcement['speech']=$reply['speech'];$out[]=$announcement;
     }
     return $out;
