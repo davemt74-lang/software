@@ -23,7 +23,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="phone-pwa-v1.js?v=3" defer></script>
   <link rel="stylesheet" href="assets/phone-map/leaflet.css">
   <script src="assets/phone-map/leaflet.js" defer></script>
-  <link rel="stylesheet" href="phone-location-v1.css?v=18">
+  <link rel="stylesheet" href="phone-location-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.css'), 0, 12) ?>">
   <script src="phone-owner-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-owner-location-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-agent-workspace-v1.css?v=3">
   <link rel="stylesheet" href="agent-email-call-settings-v1.css?v=1">

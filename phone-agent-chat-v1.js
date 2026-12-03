@@ -57,6 +57,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
       if(followReplies)history.scrollTop=history.scrollHeight;
       nextPoll=0;void refresh();
     }else if(view==='connection')connection.scrollTop=0;
+    else if(view==='location'&&locationPanel)locationPanel.scrollTop=0;
     else if(view==='info')info.scrollTop=0;
     apps.onTabChange?.(view);
   }

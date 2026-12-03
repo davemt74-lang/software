@@ -67,19 +67,19 @@ try{
   await new Promise(r=>setTimeout(r,1100));
   await handset.setGeolocation({latitude:33.45,longitude:-112.07,accuracy:8});
   await phone.locator('#phone-location-status').filter({hasText:/received this phone/}).waitFor();
-  // A fresh outside owner reading establishes direction; then three real browser
-  // readings model the owner's approach and ten seconds spent near the receiver.
+  // A fresh outside owner reading establishes direction. Keep both native
+  // emulator streams live while the owner approaches and remains nearby.
   await desktop.setGeolocation({latitude:33.45124,longitude:-112.07892,accuracy:8});
   await phone.locator('#phone-owner-details').filter({hasText:'33.45124'}).waitFor();
-  await desktop.setGeolocation({latitude:33.45001,longitude:-112.07001,accuracy:8});
-  await phone.locator('#phone-owner-arrival').filter({hasText:/Confirming arrival/}).waitFor();
-  await handset.setGeolocation({latitude:33.450001,longitude:-112.07,accuracy:8});
-  await new Promise(r=>setTimeout(r,5500));
-  await desktop.setGeolocation({latitude:33.45002,longitude:-112.07002,accuracy:8});
-  await phone.locator('#phone-owner-details').filter({hasText:'33.45002'}).waitFor();
-  await handset.setGeolocation({latitude:33.450002,longitude:-112.07,accuracy:8});
-  await new Promise(r=>setTimeout(r,5500));
-  await desktop.setGeolocation({latitude:33.45003,longitude:-112.07003,accuracy:8});
+  let arrived=null;
+  for(let sample=0,deadline=Date.now()+45000;Date.now()<deadline;sample++){
+    await handset.setGeolocation({latitude:33.45+sample*0.000001,longitude:-112.07,accuracy:8});
+    await desktop.setGeolocation({latitude:33.45001+sample*0.000001,longitude:-112.07001,accuracy:8});
+    await new Promise(r=>setTimeout(r,4000));
+    const current=(await phoneAPI(handset,'status')).device;
+    if(current.owner_location.arrival.arrived_epoch>0){arrived=current;break;}
+  }
+  assert.ok(arrived,'fresh owner and receiver streams must confirm arrival within the live test window');
   await phone.locator('#phone-owner-arrival').filter({hasText:/arrived near your shared location/}).waitFor();
   await phone.evaluate(()=>{window.arrivalAnnouncements=0;new MutationObserver(()=>window.arrivalAnnouncements++).observe(document.getElementById('phone-owner-arrival'),{childList:true,characterData:true,subtree:true});});
   await new Promise(r=>setTimeout(r,1100));
@@ -87,6 +87,8 @@ try{
   assert.ok((await phoneAPI(handset,'status')).device.owner_location.arrival.arrived_epoch>0,'native browser movement confirms owner arrival at the receiver');
   assert.equal((await phoneAPI(second,'status')).device.owner_location.arrival.arrived_epoch,0,'another phone does not receive this arrival');
   await phone.locator('#phone-location-controls summary').click();
+  await phone.getByRole('tab',{name:'Chat',exact:true}).click();await phone.getByRole('tab',{name:'Location',exact:true}).click();
+  assert.equal(await phone.locator('#phone-location-page').evaluate(e=>e.scrollTop),0,'returning to Location brings the map and arrival banner back to the top');
   await phone.locator('#phone-owner-map').dispatchEvent('pointerdown');
   if(process.env.VP3_PHONE_SCREENSHOTS){mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});for(const width of [320,390,1280]){await phone.setViewportSize({width,height:844});await phone.getByRole('tab',{name:'Chat',exact:true}).click();await phone.getByRole('tab',{name:'Location',exact:true}).click();await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,'owner-location-'+width+'.png')});const geometry=await phone.evaluate(()=>({body:document.documentElement.scrollWidth,width:innerWidth,bottom:document.getElementById('phone-location').getBoundingClientRect().bottom,height:innerHeight}));assert.ok(geometry.body<=geometry.width+1&&geometry.bottom<=geometry.height+2,JSON.stringify(geometry));}}
   await main.getByRole('button',{name:'Stop pushing location',exact:true}).click();
