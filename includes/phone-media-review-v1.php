@@ -87,6 +87,14 @@ function vp3_phone_media_review_row_v1(PDO $pdo,int $owner,int $asset): ?array
     return $r?:null;
 }
 
+/** Source validation is read-only; legacy binding is an explicit owner action. */
+function vp3_phone_media_review_thread_v1(PDO $pdo,array $device): ?array
+{
+    if(!schema_metadata_table_exists($pdo,'vp3_paired_phone_threads_v1'))return null;
+    $row=vp3_phone_sql_v1($pdo,'SELECT agent_id,conversation_id FROM vp3_paired_phone_threads_v1 WHERE owner_user_id=? AND device_id=?',[(int)$device['owner_user_id'],$device['id']])->fetch(PDO::FETCH_ASSOC);
+    return $row?:null;
+}
+
 /** Called in the native publication transaction. Older installs safely omit the optional hook. */
 function vp3_phone_media_review_receive_v1(PDO $pdo,array $device,int $asset,?array $parent=null): void
 {
@@ -202,8 +210,10 @@ function vp3_phone_media_review_owner_v1(PDO $pdo,int $owner,string $action,arra
             if(!is_string($note)||trim($note)===''||mb_strlen($note)>1000||strlen($note)>4000)throw new RuntimeException('Enter retake instructions up to 1,000 characters.',422);
             $editor=vp3_phone_editor_view_v1($pdo,$device);
             if(!$editor['enabled']||!hash_equals($row['credential_hash'],$device['token_hash']))throw new RuntimeException('Enable Editor uploads for this same phone before requesting a retake.',403);
-            $thread=vp3_paired_phone_thread_v1($pdo,$device);
-            if((int)$thread['agent_id']!==(int)$s['agent_id']||(int)$thread['conversation_id']!==(int)$s['conversation_id'])throw new RuntimeException('The phone moved to another private conversation. Open its current Chat.',409);
+            if(!vp3_paired_phone_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade for media reviews.',503);
+            $thread=vp3_phone_media_review_thread_v1($pdo,$device);
+            if(!$thread){vp3_paired_phone_bind_v1($pdo,$device['id'],$owner,(int)$s['agent_id'],(int)$s['conversation_id']);$thread=vp3_phone_media_review_thread_v1($pdo,$device);}
+            if(!$thread||(int)$thread['agent_id']!==(int)$s['agent_id']||(int)$thread['conversation_id']!==(int)$s['conversation_id'])throw new RuntimeException('The phone moved to another private conversation. Open its current Chat.',409);
             if(in_array($state,['retake_requested','approved','new_take_received'],true))throw new RuntimeException('Review the current take or cancel the pending request first.',409);
             $routing=$s['asset']['source']==='phone_companion'?vp3_phone_project_delivery_v1($pdo,$owner,$s['source_id']):['project_id'=>0];
             vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_media_retakes_v1(request_ref,owner_user_id,device_id,asset_id,credential_hash,source_binding,editor_revision,review_revision,project_id,note,state,created_epoch,expires_epoch)
@@ -217,8 +227,9 @@ function vp3_phone_media_review_owner_v1(PDO $pdo,int $owner,string $action,arra
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_reviews_v1 SET state=?,revision=revision+1,updated_epoch=? WHERE asset_id=? AND owner_user_id=?',[$next,time(),$asset,$owner]);
         $row=vp3_phone_media_review_row_v1($pdo,$owner,$asset);
         vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_media_review_events_v1(operation_id,owner_user_id,asset_id,signature,action,revision,created_epoch) VALUES(?,?,?,?,?,?,?)',[$op,$owner,$asset,$sig,$action,(int)$row['revision'],time()]);
-        if($action!=='media_review_replace'&&hash_equals($row['credential_hash'],$device['token_hash']))vp3_phone_push_event_enqueue_v1($pdo,$device,
-            ['type'=>'media_review','id'=>$row['review_ref'],'revision'=>(int)$row['revision'],'expires_epoch'=>time()+86400],time());
+        $source=['type'=>'media_review','id'=>$row['review_ref'],'revision'=>(int)$row['revision'],'expires_epoch'=>time()+86400];
+        if(hash_equals($row['credential_hash'],$device['token_hash'])&&vp3_phone_push_source_target_v1($pdo,$device,$source,time())!==null)
+            vp3_phone_push_event_enqueue_v1($pdo,$device,$source,time());
         return ['review'=>vp3_phone_media_review_view_v1($pdo,$owner,$s,$row)];
     });
 }
@@ -232,8 +243,8 @@ function vp3_phone_media_review_holder_source_v1(PDO $pdo,array $device,string $
     if(!$r||!hash_equals($r['credential_hash'],$device['token_hash'])||!vp3_phone_editor_view_v1($pdo,$device)['enabled'])throw new RuntimeException('Media review unavailable.',404);
     $s=vp3_phone_media_review_source_v1($pdo,(int)$device['owner_user_id'],(int)$r['asset_id']);
     if(!hash_equals($r['source_binding'],$s['binding']))throw new RuntimeException('Media review unavailable.',404);
-    $thread=vp3_paired_phone_thread_v1($pdo,$device);
-    if((int)$thread['agent_id']!==(int)$s['agent_id']||(int)$thread['conversation_id']!==(int)$s['conversation_id'])throw new RuntimeException('Media review unavailable.',404);
+    $thread=vp3_phone_media_review_thread_v1($pdo,$device);
+    if(!$thread||(int)$thread['agent_id']!==(int)$s['agent_id']||(int)$thread['conversation_id']!==(int)$s['conversation_id'])throw new RuntimeException('Media review unavailable.',404);
     return ['row'=>$r,'source'=>$s];
 }
 
@@ -266,8 +277,8 @@ function vp3_phone_media_retake_grant_v1(PDO $pdo,array $d,string $ref,string $s
     $row=vp3_phone_media_review_row_v1($pdo,(int)$d['owner_user_id'],(int)$r['asset_id']);
     $s=vp3_phone_media_review_source_v1($pdo,(int)$d['owner_user_id'],(int)$r['asset_id']);
     if(!$row||!hash_equals($r['source_binding'],$s['binding'])||$s['asset']['media_type']!==$type)throw new RuntimeException('Retake media or source changed.',409);
-    $thread=vp3_paired_phone_thread_v1($pdo,$d);
-    if((int)$thread['agent_id']!==(int)$s['agent_id']||(int)$thread['conversation_id']!==(int)$s['conversation_id'])throw new RuntimeException('Retake conversation changed.',409);
+    $thread=vp3_phone_media_review_thread_v1($pdo,$d);
+    if(!$thread||(int)$thread['agent_id']!==(int)$s['agent_id']||(int)$thread['conversation_id']!==(int)$s['conversation_id'])throw new RuntimeException('Retake conversation changed.',409);
     if($r['state']==='completed'&&$r['submission_id']===$submission)return $r;
     if($r['state']==='completed')throw new RuntimeException('A replacement was already received for this request. Save a copy of this take.',409);
     if($r['state']!=='pending')throw new RuntimeException('This retake request was cancelled. Save a copy of this take.',409);

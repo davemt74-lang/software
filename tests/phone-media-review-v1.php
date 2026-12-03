@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
+require_once dirname(__DIR__).'/includes/ai-settings.php';
 function has_permission(string $permission,array $user): bool{return !empty($user['is_active']);}
 function url(string $path): string{return '/vp3'.$path;}
 function review_connect(string $dsn): PDO{
@@ -45,6 +46,16 @@ $pair=static function(int $owner,int $cid)use($pdo):array{
     vp3_phone_editor_owner_v1($pdo,$owner,['device_id'=>$p['device']['id'],'generation'=>$p['device']['generation'],'expected_revision'=>0,'enabled'=>true]);return $p;
 };
 $phone=$pair(1,8);$other=$pair(1,10);$foreign=$pair(2,9);$binding=['device_id'=>$phone['device']['id'],'generation'=>$phone['device']['generation']];
+$key=ai_master_key(true);$admin=['id'=>1,'is_active'=>1];$now=time();
+vp3_phone_push_configure_v1($pdo,$admin,true,$now,$key);
+vp3_phone_push_delivery_configure_v1($pdo,$admin,['enabled'=>true,'revision'=>1,'subject'=>'mailto:fixture@example.test'],$now,$key);
+$subscription=['endpoint'=>'https://web.push.apple.com/push_'.bin2hex(random_bytes(16)),'expirationTime'=>null,
+    'keys'=>['p256dh'=>vp3_phone_push_keypair_v1()['public_key'],'auth'=>vp3_phone_push_b64_v1(random_bytes(16))]];
+vp3_phone_transaction_v1($pdo,static function()use($pdo,$phone,$subscription,$now,$key):array{
+    vp3_phone_account_v1($pdo,1,true);$d=vp3_phone_row_v1($pdo,1,$phone['device']['id']);
+    return vp3_phone_push_holder_v1($pdo,$d,'push_register',['device_id'=>$d['id'],'subscription_revision'=>0,'confirmed'=>true,
+        'key_id'=>hash('sha256',vp3_phone_push_config_v1($pdo)['public_key']),'subscription'=>$subscription],$now,$key);
+});
 $project=vp3_video_project_write_v1($pdo,1,0,'Original project',['fps'=>30],[],'');$projectId=$project['project_id'];
 $elsewhere=vp3_video_project_write_v1($pdo,1,0,'Later destination',[],[],'');
 vp3_phone_project_owner_v1($pdo,1,$binding+['expected_revision'=>0,'project_id'=>$projectId,'auto_add'=>true]);
@@ -56,15 +67,31 @@ $context=static function(int $id)use($pdo):array{$s=vp3_phone_media_review_sourc
 $ctx=$context($asset);$call=static fn(string $action,array $input):array=>vp3_phone_media_review_owner_v1($pdo,1,'media_review_'.$action,$input,static fn()=>true);
 $op=static fn(array $c,int $revision,array $extra=[]):array=>$c+['operation_id'=>bin2hex(random_bytes(16)),'expected_revision'=>$revision]+$extra;
 $view=$call('get',$ctx)['review'];review_ok($view['state']==='received'&&$view['revision']===0,'a native submission starts Received without changing its receipt');
+$chatCount=(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn();
+vp3_phone_sql_v1($pdo,'DELETE FROM vp3_paired_phone_threads_v1 WHERE owner_user_id=1 AND device_id=?',[$binding['device_id']]);
+review_ok(vp3_phone_media_review_holder_v1($pdo,$phone['token'],'media_review_list',$binding)['reviews']===[]
+    &&(int)$pdo->query('SELECT COUNT(*) FROM chat_conversations')->fetchColumn()===$chatCount
+    &&vp3_phone_media_review_thread_v1($pdo,vp3_phone_row_v1($pdo,1,$binding['device_id']))===null,'holder review reads cannot create a Chat or invent a legacy binding');
 review_reject(fn()=>vp3_phone_media_review_owner_v1($pdo,2,'media_review_get',$ctx,static fn()=>true),404,'another owner cannot read a review');
 review_reject(fn()=>$call('get',array_replace($ctx,['message_id'=>$ctx['message_id']+1])),403,'a forged receipt cannot authorize review');
 review_reject(fn()=>$call('get',$ctx+['owner_user_id'=>2]),422,'caller-supplied ownership is rejected');
 review_reject(fn()=>vp3_phone_media_review_owner_v1($pdo,1,'media_review_get',$ctx,static function(){throw new RuntimeException('No owner session',403);}),403,'native owner authority is rechecked inside the transaction');
 $marked=$call('mark',$op($ctx,0))['review'];review_ok($marked['state']==='reviewed'&&$marked['revision']===1,'Mark reviewed changes only shared review state');
+review_ok((int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='media_review'")->fetchColumn()===0,'an unavailable phone source cannot block owner review or queue an invalid alert');
 $requestInput=$op($ctx,1,['instructions'=>'Please retake <script>safe text</script> in better light.']);
+if($mysql)$pdo->exec("CREATE TRIGGER review_queue_fail BEFORE INSERT ON vp3_phone_push_outbox_v1 FOR EACH ROW BEGIN IF NEW.source_type='media_review' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture queue failure'; END IF; END");
+else $pdo->exec("CREATE TRIGGER review_queue_fail BEFORE INSERT ON vp3_phone_push_outbox_v1 WHEN NEW.source_type='media_review' BEGIN SELECT RAISE(ABORT,'fixture queue failure'); END");
+$queueRejected=false;try{$call('retake',$requestInput);}catch(PDOException){$queueRejected=true;}finally{$pdo->exec('DROP TRIGGER review_queue_fail');}
+review_ok($queueRejected&&$call('get',$ctx)['review']['revision']===1
+    &&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_media_retakes_v1')->fetchColumn()===0
+    &&vp3_phone_media_review_thread_v1($pdo,vp3_phone_row_v1($pdo,1,$binding['device_id']))===null,
+    'an enabled outbox write failure rolls back the decision, request and explicit binding together');
 $requested=$call('retake',$requestInput)['review'];$ref=$requested['retake']['request_ref'];$reviewRef=$requested['review_ref'];
 review_ok($requested['state']==='retake_requested'&&$requested['retake']['instructions']===$requestInput['instructions'],'retake saves exact owner instructions');
+review_ok((int)vp3_phone_media_review_thread_v1($pdo,vp3_phone_row_v1($pdo,1,$binding['device_id']))['conversation_id']===8,'explicit owner retake binds a legacy phone to the existing original private Chat');
+review_ok((int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='media_review'")->fetchColumn()===1,'an enabled subscription atomically receives one native retake notification event');
 review_ok($call('retake',$requestInput)['replayed']===true&&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_media_retakes_v1')->fetchColumn()===1,'lost-response owner retries retain one request');
+review_ok((int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='media_review'")->fetchColumn()===1,'replaying a decision does not enqueue another alert');
 review_reject(fn()=>$call('retake',array_replace($requestInput,['instructions'=>'changed'])),409,'an operation nonce cannot change its meaning');
 review_reject(fn()=>$call('approve',$op($ctx,1)),409,'a stale tab cannot overwrite a newer review');
 review_reject(fn()=>$call('approve',$op($ctx,2)),409,'approval cannot silently cancel a pending retake');
@@ -106,6 +133,8 @@ $edited=vp3_video_project_write_v1($pdo,1,$projectId,'A concurrent title edit',$
 review_reject(fn()=>$call('replace',$op($childCtx,1,['preview_digest'=>$preview['digest'],'project_revision'=>$preview['project_revision']])),409,'a stale replacement preview cannot overwrite a concurrent editor save');
 $preview=$call('replace_preview',$op($childCtx,1))['preview'];$commit=$op($childCtx,1,['preview_digest'=>$preview['digest'],'project_revision'=>$preview['project_revision']]);
 $replaced=$call('replace',$commit)['review'];$saved=$currentProject();
+review_ok((int)vp3_phone_sql_v1($pdo,"SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='media_review' AND source_id=? AND source_revision=?",[$replaced['review_ref'],$replaced['revision']])->fetchColumn()===1,
+    'quick approval and replacement retain a current queued approval update for the phone');
 review_ok((int)$saved['timeline'][0]['source_id']===$child&&$saved['title']==='A concurrent title edit'&&$saved['timeline'][0]['id']===$unchanged['timeline'][0]['id'],'explicit replacement preserves clip identity, position, project and other owner edits');
 review_ok($call('replace',$commit)['replayed']===true&&$currentProject()===$saved,'lost-response replacement replay cannot write the timeline twice');
 review_ok(media_studio_asset_payload(vp3_phone_media_review_source_v1($pdo,1,$child)['asset'])['phone_project_routing_v1']['state']==='timeline_added'
@@ -138,6 +167,11 @@ review_reject(fn()=>vp3_phone_media_review_holder_v1($pdo,$phone['token'],'media
 vp3_phone_editor_owner_v1($pdo,1,$binding+['expected_revision'=>2,'enabled'=>true]);
 review_ok($call('get',$extraCtx)['review']['retake']['state']==='permission_changed','re-enabling Editor does not revive an earlier retake permission');
 review_ok(vp3_phone_push_source_target_v1($pdo,$device,['type'=>'media_review','id'=>$pending['review_ref'],'revision'=>3,'expires_epoch'=>time()+600],time())===null,'a changed Editor permission cancels queued retake delivery');
+vp3_phone_editor_owner_v1($pdo,1,$binding+['expected_revision'=>3,'enabled'=>false]);
+$queueCount=(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='media_review'")->fetchColumn();
+$call('cancel',$op($extraCtx,3));$offlineApproval=$call('approve',$op($extraCtx,4))['review'];
+review_ok($offlineApproval['state']==='approved'&&(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='media_review'")->fetchColumn()===$queueCount,
+    'owner approval still saves when Editor permission blocks notification disclosure');
 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_devices_v1 SET token_hash=? WHERE owner_user_id=1 AND id=?',[hash('sha256','rotated'),$binding['device_id']]);
 review_ok(vp3_phone_push_source_target_v1($pdo,vp3_phone_row_v1($pdo,1,$binding['device_id']),['type'=>'media_review','id'=>$childView['review_ref'],'revision'=>1,'expires_epoch'=>time()+600],time())===null,'credential rotation invalidates queued review sources');
 
