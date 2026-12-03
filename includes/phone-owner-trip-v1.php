@@ -142,6 +142,7 @@ function vp3_phone_owner_trip_view_v1(PDO $pdo,array $d,int $now):array
     }
     $timeline=[];foreach($events as $e)$timeline[]=['state'=>$e['state'],'epoch'=>(int)$e['created_epoch'],'notification'=>$notices[$e['event_ref']]??null];
     $out['current']=['trip_ref'=>$t['trip_ref'],'share_ref'=>$t['share_ref'],'state'=>$t['state'],'started_epoch'=>(int)$t['started_epoch'],'updated_epoch'=>(int)$t['updated_epoch'],'ended_epoch'=>(int)$t['ended_epoch'],'ended_reason'=>$t['ended_reason'],'timeline'=>$timeline,'notification'=>$timeline?end($timeline)['notification']:null];
+    if(array_key_exists('acknowledged_epoch',$t))$out['current']['acknowledged_epoch']=$t['acknowledged_epoch']===null?null:(int)$t['acknowledged_epoch'];
     return $out;
 }
 
@@ -150,4 +151,35 @@ function vp3_phone_owner_trip_clear_v1(PDO $pdo,array $d):void
     if(!vp3_phone_owner_trip_ready_v1($pdo))return;
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_trip_events_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_trips_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
+}
+
+function vp3_phone_owner_trip_ack_install_v1(PDO $pdo):void
+{
+    if(schema_metadata_column_exists($pdo,'vp3_phone_owner_trips_v1','acknowledged_epoch'))return;
+    try{
+        $pdo->exec('ALTER TABLE vp3_phone_owner_trips_v1 ADD COLUMN acknowledged_epoch BIGINT NULL');
+    }catch(PDOException $error){
+        if(!schema_metadata_column_exists($pdo,'vp3_phone_owner_trips_v1','acknowledged_epoch'))throw $error;
+    }
+}
+
+/** A holder confirms receipt independently of GPS and push-delivery status. */
+function vp3_phone_owner_trip_acknowledge_v1(PDO $pdo,array $d,array $input,int $now):array
+{
+    if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Acknowledging trips requires the device transaction.');
+    if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now)throw new RuntimeException('Phone connection unavailable.',403);
+    $ref=$input['trip_ref']??null;
+    if(count($input)!==1||!is_string($ref)||!preg_match('/^[a-f0-9]{32}$/D',$ref))throw new RuntimeException('Choose the current trip.',422);
+    if(!vp3_phone_owner_trip_ready_v1($pdo)||!schema_metadata_column_exists($pdo,'vp3_phone_owner_trips_v1','acknowledged_epoch'))
+        throw new RuntimeException('Run Database Upgrade to enable trip acknowledgments.',503);
+    $trip=vp3_phone_owner_trip_row_v1($pdo,$d);
+    if(!$trip||$trip['trip_ref']!==$ref||!hash_equals($trip['credential_hash'],$d['token_hash']))
+        throw new RuntimeException('This trip ended or changed.',409);
+    if($trip['acknowledged_epoch']!==null)return ['trip_ref'=>$ref,'acknowledged_epoch'=>(int)$trip['acknowledged_epoch']];
+    $share=vp3_phone_owner_location_row_v1($pdo,$d);
+    if($trip['state']==='ended'||!vp3_phone_owner_trip_current_share_v1($share,$d,$now,true)||$share['share_ref']!==$trip['share_ref'])
+        throw new RuntimeException('This trip ended or changed.',409);
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_trips_v1 SET acknowledged_epoch=? WHERE owner_user_id=? AND device_id=? AND trip_ref=?',
+        [$now,(int)$d['owner_user_id'],$d['id'],$ref]);
+    return ['trip_ref'=>$ref,'acknowledged_epoch'=>$now];
 }

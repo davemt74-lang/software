@@ -161,7 +161,7 @@
   const productionTasks=window.VP3PhoneProductionTasksV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const mediaReviews=window.VP3PhoneMediaReviewsHolderV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
-  const ownerLocation = window.VP3PhoneOwnerLocationV1?.();
+  const ownerLocation = window.VP3PhoneOwnerLocationV1?.(request);
   let agentWorkspace = null;
   const chat = window.VP3PhoneAgentChat?.(request, {
     camera: () => camera?.open(),
