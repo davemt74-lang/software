@@ -92,6 +92,7 @@ function vp3_initiative_office_entry_list_source_v1(PDO $pdo,array $scope,string
     $counts=array_fill_keys(['open','in_progress','waiting','completed','cancelled'],0);
     $total=0;$open=[];$closed=[];
     while($row=$members->fetch(PDO::FETCH_ASSOC)){
+        $row['_controls']=vp3_task_controls_state_v1($pdo,(int)$scope['user']['id'],$scope['agent_id'],'task',(int)$row['id']);if($row['_controls']['archived_at']!==null)continue;
         if(!vp3_task_list_task_allowed_v1($pdo,$scope['user'],$principal,(int)$row['id']))continue;
         [$item,$semantic]=vp3_initiative_task_list_member_v1($row,++$total);
         hash_update($digest,json_encode($semantic,JSON_THROW_ON_ERROR)."\n");

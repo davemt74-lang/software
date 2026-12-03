@@ -1347,7 +1347,12 @@
     if(activeRecognizers.size||draftDictation!==hold){release();return null;}
     return release;
   }
-  window.VP3ConversationControls=Object.freeze({beginDraftDictation,endEnrollmentSession:()=>{enrollmentPcmOnly=false;resetPendingFinal();queuedTranscript='';stopRecognition('voice-enrollment',true);if(voiceOn)scheduleListening(160,'guided-setup-complete');},beginEnrollmentCapture,responseWindow,cancelResponseWindow:finishResponseWindow,
+  window.VP3ConversationControls=Object.freeze({beginDraftDictation,suspendForDictation:()=>{
+    if(draftDictation||processing||speaking||textBusy||voiceSubmitPending||activeRequest)return null;
+    const restore=voiceOn&&!responseWindowOwned, cid=activeConversationId();
+    if(voiceOn)disableVoice({persist:false});
+    return ()=>{if(restore&&activeConversationId()===cid&&!document.hidden&&!voiceOn)enableVoice({persist:false,start:true});};
+  },endEnrollmentSession:()=>{enrollmentPcmOnly=false;resetPendingFinal();queuedTranscript='';stopRecognition('voice-enrollment',true);if(voiceOn)scheduleListening(160,'guided-setup-complete');},beginEnrollmentCapture,responseWindow,cancelResponseWindow:finishResponseWindow,
     proactivePost,proactiveReady,proactiveBlockReason,acceptsProactivePosts:()=>autoGreet&&agentVoiceMaster,
     isProactivePostActive:()=>proactiveTurn!==null,
     isSubmittingProactiveReply:()=>voiceSubmitPending&&proactiveTurn?.phase==='answering',

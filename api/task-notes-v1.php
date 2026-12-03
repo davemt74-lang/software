@@ -32,7 +32,7 @@ try{
         $zone=reminder_zone_v1($ref['timezone']??user_calendar_default_timezone_v1300($pdo,$user));$view=$ref['view']??'open';
         if(!is_string($view))throw new RuntimeException('Invalid reminder view.',422);
         $rows=reminder_list_rows_v1($pdo,(int)$user['id'],$view,$zone,reminder_now_v1());$items=[];
-        foreach($rows as $row)if(vp3_participant_resource_v1($pdo,$user,$principal,'reminder',(int)$row['id']))$items[]=['id'=>(int)$row['id'],'title'=>$row['title'],'status'=>$row['list_state']??$row['status'],'done'=>in_array($row['list_state']??$row['status'],['done','dismissed','finished','cancelled'],true),'detail'=>reminder_list_label_v1($row)];
+        foreach($rows as $row)if(vp3_participant_resource_v1($pdo,$user,$principal,'reminder',(int)$row['id'])&&reminder_initiative_agent_visible_v1($pdo,$row,$principal))$items[]=['id'=>(int)$row['id'],'title'=>$row['title'],'status'=>$row['list_state']??$row['status'],'done'=>in_array($row['list_state']??$row['status'],['done','dismissed','finished','cancelled'],true),'detail'=>reminder_list_label_v1($row)];
         $note=['kind'=>'reminders','id'=>0,'title'=>$view==='today'?'Today’s reminders':'Reminders','items'=>$items,'truncated'=>count($items)>=100,'view'=>$view,'timezone'=>$zone];
     }else throw new RuntimeException('Unknown note.',422);
     if($participant){$note['participant_id']=$participant;$note['read_only']=true;}return $note;};

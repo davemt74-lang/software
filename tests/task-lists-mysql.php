@@ -5,6 +5,7 @@ require dirname(__DIR__).'/includes/agent-memory-scope-v410.php';
 require dirname(__DIR__).'/includes/agent-brain-v122.php';
 require dirname(__DIR__).'/includes/participant-updates-v1.php';
 require dirname(__DIR__).'/includes/participant-conversation-v2.php';
+require_once dirname(__DIR__).'/includes/agent-task-controls-v1.php';
 $dsn=(string)getenv('VP3_SECTION7_MYSQL_DSN');if(!$dsn)throw new RuntimeException('Explicit task-list fixture DSN required.');
 $pdo=new PDO($dsn,'root',(string)getenv('VP3_SECTION7_MYSQL_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $mode=$argv[1]??'';$name=(string)getenv('VP3_TASK_LIST_FIXTURE_DATABASE');
@@ -18,6 +19,7 @@ if($mode==='owner-share'){$input=json_decode((string)getenv('VP3_PARTICIPANT_SET
 if($mode==='presence'){vp3_participant_observed_v1($pdo,$u,8,'heard');echo '{}';exit;}
 if($mode==='offer'){echo json_encode(vp3_participant_offer_v1($pdo,$u,8));exit;}
 if($mode==='shared-add'){$r=vp3_participant_with_scope_v1($pdo,$u,$p,8,true,fn()=>vp3_task_list_execute_v1($pdo,$u,$p,['action'=>'add','list_name'=>'Prep','title'=>'Shared flour'],$ctx));echo json_encode($r);exit;}
+if($mode==='manual-control'){echo json_encode(vp3_task_controls_execute_v1($pdo,$u,$p,1,['action'=>'save','kind'=>'task','title'=>'Manual yeast','notes'=>'Canonical concurrent save','priority_rating'=>10,'list_id'=>1,'request_id'=>'mysql-manual-save']));exit;}
 if($mode!==''){$r=vp3_task_list_execute_v1($pdo,$u,$p,$mode==='confirm'?['action'=>'confirm']:['action'=>'add','list_name'=>'Prep','title'=>'Sauce'],$ctx);if($r['tool_receipt']['status']==='failed'){fwrite(STDERR,json_encode($r));exit(1);}echo json_encode($r);exit;}
 function workers($mode){$all=[];for($i=0;$i<4;$i++){$pipes=[];$proc=proc_open([PHP_BINARY,__FILE__,$mode],[1=>['pipe','w'],2=>['pipe','w']],$pipes);$all[]=[$proc,$pipes];}$results=[];foreach($all as [$proc,$pipes]){$out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);ck(proc_close($proc)===0&&$err==='','Concurrent task worker failed: '.$err);$results[]=json_decode($out,true,32,JSON_THROW_ON_ERROR);}return $results;}
 try{
@@ -48,6 +50,10 @@ try{
  $results=workers('owner-share');ck(count(array_filter($results,fn($r)=>empty($r['replayed'])))===1,'Concurrent owner confirms apply once and replay one saved receipt.');
  ck((int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$beforeMessages+2&&vp3_participant_settings_v1($pdo,$u)['revision']===$beforeRevision+1,'Sharing confirmation logs one user choice and one assistant receipt atomically.');
  $pdo->exec('DELETE FROM agent_participant_grants_v1');$r=vp3_participant_with_scope_v1($pdo,$u,$p,8,true,fn()=>vp3_task_list_execute_v1($pdo,$u,$p,['action'=>'add','list_name'=>'Prep','title'=>'Revoked flour'],$ctx));ck($r['tool_receipt']['status']==='blocked','Revoked shared write is blocked on MySQL.');
- $pdo->exec('DELETE FROM users WHERE id=1');foreach(['agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1'] as $table)ck((int)$pdo->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Owner deletion cleans '.$table);
+ reminder_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);
+ $before=(int)$pdo->query('SELECT COUNT(*) FROM agent_memory_items')->fetchColumn();$results=workers('manual-control');
+ ck(count(array_unique(array_map(fn($r)=>$r['record']['id'],$results)))===1&&(int)$pdo->query('SELECT COUNT(*) FROM agent_memory_items')->fetchColumn()===$before+1,'Four concurrent manual saves produce one canonical task and receipt.');
+ ck((int)$pdo->query('SELECT COUNT(*) FROM agent_task_control_requests_v1')->fetchColumn()===1,'MySQL manual idempotency receipt is unique.');
+ $pdo->exec('DELETE FROM users WHERE id=1');foreach(['agent_task_controls_v1','agent_task_reminder_links_v1','agent_task_control_requests_v1','agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1'] as $table)ck((int)$pdo->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Owner deletion cleans '.$table);
  echo "TASK_LISTS_MYSQL=PASS (real schema; concurrent confirms and owner/shared adds, voice presence, cross-tab offers, grant revocation and owner cleanup)\n";
 }finally{$pdo->exec('DROP DATABASE `'.$name.'`');}

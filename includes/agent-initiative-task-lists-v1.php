@@ -26,7 +26,7 @@ function vp3_initiative_task_list_row_v1(PDO $pdo,array $scope,int $id): ?array
 {
     $q=$pdo->prepare('SELECT id,name FROM agent_task_lists_v1 WHERE id=? AND owner_user_id=? AND agent_scope_id=? LIMIT 1');
     $q->execute([$id,(int)$scope['user']['id'],$scope['agent_id']]);
-    return $q->fetch(PDO::FETCH_ASSOC)?:null;
+    $row=$q->fetch(PDO::FETCH_ASSOC)?:null;return $row&&vp3_task_controls_active_v1($pdo,(int)$scope['user']['id'],$scope['agent_id'],'list',$id)?$row:null;
 }
 
 function vp3_initiative_task_list_member_rows_v1(PDO $pdo,array $scope,int $id,bool $bounded): PDOStatement
@@ -55,9 +55,9 @@ function vp3_initiative_task_list_member_v1(array $row,int $position): array
         throw new RuntimeException('Task list assignment metadata is unavailable.',503);
     $item=['position'=>$position,'task_ref'=>'task:'.$task,'id'=>$task,
         'title'=>vp3_initiative_office_text_v1($row['subject'],500),'status'=>$status,
-        'due_at'=>vp3_initiative_office_text_v1($meta['due_at']??$meta['due_date']??'',100),
+        'priority_rating'=>(int)($row['_controls']['priority_rating']??5),'due_at'=>vp3_initiative_office_text_v1($meta['due_at']??$meta['due_date']??'',100),
         'assigned_user_id'=>(int)$assigned,'text'=>vp3_initiative_office_text_v1($row['memory_text'],600)];
-    $semantic=['id'=>$task,'position'=>$position,'member_order_at'=>(string)$row['member_order_at'],
+    $semantic=['priority_rating'=>(int)($row['_controls']['priority_rating']??5),'id'=>$task,'position'=>$position,'member_order_at'=>(string)$row['member_order_at'],
         'title'=>(string)$row['subject'],'text'=>(string)$row['memory_text'],'kind'=>(string)$row['memory_type'],
         'status'=>$status,'due_at'=>$meta['due_at']??$meta['due_date']??'','assigned_user_id'=>(int)$assigned,
         'source_kind'=>$meta['source_kind']??'','source_label'=>$meta['source_label']??'','review_state'=>$meta['review_state']??''];
@@ -77,6 +77,7 @@ function vp3_initiative_task_list_state_v1(PDO $pdo,array $scope,int $id): ?arra
     if(count($rows)>200)throw new RuntimeException('Task list membership exceeds its read bound.',503);
     $members=[];$semantic=[];$counts=array_fill_keys(['open','in_progress','waiting','completed','cancelled'],0);
     foreach($rows as $row){
+        $row['_controls']=vp3_task_controls_state_v1($pdo,$owner,$aid,'task',(int)$row['id']);if($row['_controls']['archived_at']!==null)continue;
         $task=(int)$row['id'];
         if(!vp3_task_list_task_allowed_v1($pdo,$scope['user'],$scope['principal'],$task))continue;
         [$item,$member]=vp3_initiative_task_list_member_v1($row,count($members)+1);
@@ -111,6 +112,7 @@ function vp3_initiative_task_list_sample_members_v1(array $members): array
 function vp3_initiative_task_list_item_excerpt_v1(array $item): array
 {
     return ['task_ref'=>$item['task_ref'],'position'=>$item['position'],
+        'priority_rating'=>(int)($item['priority_rating']??5),
         'title'=>vp3_initiative_office_text_v1($item['title'],180),'status'=>$item['status'],'due_at'=>$item['due_at'],
         'text'=>vp3_initiative_office_text_v1($item['text'],180)];
 }

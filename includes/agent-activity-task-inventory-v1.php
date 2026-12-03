@@ -89,6 +89,7 @@ function vp3_agent_activity_inventory_page_v1(PDO $pdo, array $scope, string $co
         if (count($items) === VP3_ACTIVITY_TASK_PAGE_SIZE_V1) break;
         $scanned++;
         $id = (int)$row['id'];
+        if(!vp3_task_controls_active_v1($pdo,$owner,$agent,$collection==='lists'?'list':($collection==='reminders'?'reminder':'task'),$id))continue;
         if ($collection === 'lists') {
             if (!vp3_participant_resource_v1($pdo, $user, $principal, 'task_list', $id)) continue;
             $items[] = vp3_agent_activity_card_v1('list:'.$id, 'task_list', $row['name'], '', [

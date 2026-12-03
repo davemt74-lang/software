@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/agent-tool-receipts-v1.php';
+require_once __DIR__.'/agent-task-controls-state-v1.php';
 
 /** Lists contain references to canonical Brain tasks, never a second task payload. DDL runs only in upgrade. */
 function vp3_task_lists_schema_v1(PDO $pdo): void
@@ -78,8 +79,8 @@ function vp3_task_list_note_v1(PDO $pdo,array $u,array $p,int $id,int $limit=200
     if(function_exists('vp3_participant_require_resource_v1'))vp3_participant_require_resource_v1($pdo,$u,$p,'task_list',$id);
     $aid=vp3_task_list_agent_v1($p);$q=$pdo->prepare('SELECT * FROM agent_task_lists_v1 WHERE id=? AND owner_user_id=? AND agent_scope_id=?');$q->execute([$id,(int)$u['id'],$aid]);$list=$q->fetch(PDO::FETCH_ASSOC);if(!$list)throw new RuntimeException('List not found.',404);
     $q=$pdo->prepare("SELECT t.id,t.subject,t.metadata_json FROM agent_task_list_items_v1 i JOIN agent_memory_items t ON t.id=i.task_id WHERE i.list_id=? AND t.user_id=? AND ".($aid?'t.user_agent_id=?':'t.user_agent_id IS NULL')." AND t.is_active=1 AND t.memory_type IN ('task','commitment') ORDER BY i.created_at,t.id LIMIT ".($limit+1));$q->execute($aid?[$id,(int)$u['id'],$aid]:[$id,(int)$u['id']]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
-    foreach(array_slice($rows,0,$limit) as $t){if(!vp3_task_list_task_allowed_v1($pdo,$u,$p,(int)$t['id']))continue;$meta=json_decode((string)$t['metadata_json'],true);$status=$meta['task_status']??'open';$items[]=['id'=>(int)$t['id'],'title'=>$t['subject'],'status'=>$status,'done'=>in_array($status,['completed','cancelled'],true)];}
-    return ['kind'=>'task_list','id'=>$id,'title'=>$list['name'],'items'=>$items,'truncated'=>count($rows)>$limit];
+    foreach(array_slice($rows,0,$limit) as $t){if(!vp3_task_controls_active_v1($pdo,(int)$u['id'],$aid,'task',(int)$t['id']))continue;if(!vp3_task_list_task_allowed_v1($pdo,$u,$p,(int)$t['id']))continue;$meta=json_decode((string)$t['metadata_json'],true);$status=$meta['task_status']??'open';$items[]=['id'=>(int)$t['id'],'title'=>$t['subject'],'status'=>$status,'done'=>in_array($status,['completed','cancelled'],true)];}
+    return ['kind'=>'task_list','id'=>$id,'title'=>$list['name'],'read_only'=>!vp3_task_controls_active_v1($pdo,(int)$u['id'],$aid,'list',$id),'items'=>$items,'truncated'=>count($rows)>$limit];
 }
 function vp3_task_list_result_v1(string $text,string $op,string $status='read_complete',int $id=0,int $count=0): array
 {
@@ -97,7 +98,8 @@ function vp3_task_list_prepare_v1(PDO $pdo,array $u,array $p,int $cid,array $act
 function vp3_task_list_save_task_v1(PDO $pdo,array $u,array $p,string $title,?array $list,string $identity,int $cid): int
 {
     if(function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null){if(!$list)throw new RuntimeException('Ask the account owner to create and share a list first.',403);vp3_participant_require_resource_v1($pdo,$u,$p,'task_list',(int)$list['id'],true);}
-    if($list){$q=$pdo->prepare('SELECT task_id FROM agent_task_list_items_v1 WHERE list_id=? AND item_key=?');$q->execute([(int)$list['id'],vp3_task_list_key_v1($title)]);$existing=(int)$q->fetchColumn();if($existing){vp3_task_list_existing_task_v1($pdo,$u,$p,$existing);return $existing;}}
+    if($list&&!vp3_task_controls_active_v1($pdo,(int)$u['id'],vp3_task_list_agent_v1($p),'list',(int)$list['id']))throw new RuntimeException('Restore this archived list before adding items.',409);
+    if($list){$q=$pdo->prepare('SELECT task_id FROM agent_task_list_items_v1 WHERE list_id=? AND item_key=?');$q->execute([(int)$list['id'],vp3_task_list_key_v1($title)]);$existing=(int)$q->fetchColumn();if($existing){vp3_task_list_existing_task_v1($pdo,$u,$p,$existing);if(!vp3_task_controls_active_v1($pdo,(int)$u['id'],vp3_task_list_agent_v1($p),'task',$existing))throw new RuntimeException('This list item is archived. Restore it before adding it again.',409);return $existing;}}
     $old=$GLOBALS['VP3_AGENT_MEMORY_SCOPE_V410']??null;vp3_agent_memory_scope_set_current_v410((int)$u['id'],vp3_task_list_agent_v1($p));
     try{
         // The canonical Brain upsert key is an immutable action identity, independent of task title.
@@ -120,7 +122,7 @@ function vp3_task_list_execute_v1(PDO $pdo,array $u,array $p,array $plan,array $
         $name=vp3_task_list_text_v1($plan['list_name']??'',120);$title=vp3_task_list_text_v1($plan['title']??'',180);$existingId=(int)($plan['task_id']??0);
         if($existingId){$existingTask=vp3_task_list_existing_task_v1($pdo,$u,$p,$existingId);$title=$existingTask['subject'];}
         if($op==='show_lists'){
-            $q=$pdo->prepare('SELECT id,name FROM agent_task_lists_v1 WHERE owner_user_id=? AND agent_scope_id=? ORDER BY name LIMIT 101');$q->execute([$uid,$aid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);if(function_exists('vp3_participant_resource_v1'))$rows=array_values(array_filter($rows,fn($r)=>vp3_participant_resource_v1($pdo,$u,$p,'task_list',(int)$r['id'])));
+            $q=$pdo->prepare('SELECT id,name FROM agent_task_lists_v1 WHERE owner_user_id=? AND agent_scope_id=? ORDER BY name LIMIT 101');$q->execute([$uid,$aid]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$rows=array_values(array_filter($rows,fn($r)=>vp3_task_controls_active_v1($pdo,$uid,$aid,'list',(int)$r['id'])));if(function_exists('vp3_participant_resource_v1'))$rows=array_values(array_filter($rows,fn($r)=>vp3_participant_resource_v1($pdo,$u,$p,'task_list',(int)$r['id'])));
             return vp3_task_list_result_v1($rows?"Your lists:\n".implode("\n",array_map(static fn($r)=>$r['name'],array_slice($rows,0,100))).(count($rows)>100?"\nShowing the first 100 lists.":''):'You have no saved lists yet.','show_lists',$rows?'read_complete':'no_matches',0,min(count($rows),100));
         }
         if($op==='show'){

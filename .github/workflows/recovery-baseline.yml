@@ -89,6 +89,8 @@ jobs:
           php tests/scheduling-receipts-v1.php
           php tests/agent-record-tools-v1.php
           php tests/task-lists-v1.php
+          php tests/agent-task-controls-v1.php
+          node tests/agent-task-controls-api-v1.mjs
           php tests/participant-updates-v1.php
           php tests/participant-conversation-v2.php
           node tests/participant-updates-api.mjs
