@@ -397,7 +397,11 @@ try{
  for(const endpoint of ['chat-v236.php?agent=7','chat-stream-v121.php','chat.php']){
   for(const phrase of ['What was on my uh reminder list','What did I have planned for today on my reminders','Yeah check my open reminders']){
    response=await post(endpoint,phrase,{...named,conversation_id:longfellowConversation,input_mode:'voice'},{'X-Fixture-Reminder-Bad':'once'});
-   check(response.data?.ok===true&&response.data.tool_receipt?.status==='read_complete'&&!response.data.tool_receipt.changes_applied,'named-Agent read repairs malformed output through '+endpoint+': '+phrase+': '+response.body);
+   // The +2 minute fixture can fall on tomorrow across Phoenix midnight.
+   // A verified empty list is a successful read, with no inferred mutation.
+   const receipt=response.data?.tool_receipt;
+   const validRead=receipt?.status==='read_complete'||receipt?.status==='no_matches'&&receipt.count===0;
+   check(response.data?.ok===true&&receipt?.capability==='reminders.manage'&&receipt.operation==='list'&&validRead&&!receipt.changes_applied,'named-Agent read repairs malformed output through '+endpoint+': '+phrase+': '+response.body);
   }
   response=await post(endpoint,'Check my open reminders',{...named,conversation_id:longfellowConversation},{'X-Fixture-Reminder-Bad':'always'});
   check(response.data?.ok===true&&response.data.tool_receipt?.reason==='invalid_plan'&&response.data.answer.includes('after retrying'),'persistent bad reminder output returns a bounded human error through '+endpoint);
