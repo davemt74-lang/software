@@ -22,7 +22,7 @@ try {
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
     if ($method === 'GET') {
         $action = $_GET['action'] ?? 'state';
-        if (!in_array($action,['state','history','trip_history','places','information_list','push_notice','push_status'],true)) throw new RuntimeException('Unknown action.',422);
+        if (!in_array($action,['state','history','trip_history','location_memory','places','information_list','push_notice','push_status'],true)) throw new RuntimeException('Unknown action.',422);
         $input = [];
         if($action==='push_status')$input=['device_id'=>$_GET['device_id']??null];
         if ($action === 'push_notice') $input=['notice_ref'=>$_GET['notice_ref']??null];
@@ -45,7 +45,7 @@ try {
         $action = $input['action'] ?? null;
         if (!in_array($action, ['media_review_get','media_review_mark','media_review_approve','media_review_retake','media_review_cancel','media_review_replace_preview','media_review_replace','push_test_owner','invite','approve','deny','request_start','stop','revoke','set_preferences','editor_access','editor_destination','push_location','owner_trip_start','owner_trip_end','owner_trip_pause','owner_trip_resume','owner_location_fix','owner_location_stop',
             'owner_trip_change_destination','owner_trip_dismiss_pickup','owner_trip_save_shortcut','owner_trip_remove_shortcut',
-            'owner_pickup_request_dismiss','owner_trip_here','drive_discovery_set','drive_discovery_scan',
+            'owner_pickup_request_dismiss','owner_trip_here','drive_discovery_set','drive_discovery_scan','location_memory_write',
             'set_holder_place_access','request_history','stop_history','delete_history','save_place','delete_place','save_destination','favorite_destination','save_communication_grants','agent_access','information_create','information_cancel','information_delete','information_create_file','information_download','dialer_send','dialer_cancel','managed_prepare','managed_cancel','managed_reconcile','managed_end','managed_pilot_dispatch','managed_recording_withdraw','handoff_approve','handoff_owner_cancel'], true)) {
             throw new RuntimeException('Unknown action.', 422);
         }
@@ -61,6 +61,7 @@ try {
     if(in_array($action,['editor_access','editor_destination'],true))unset($input['request_id']);
     if($action==='drive_discovery_scan'&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $result = match ($action) {
+        'location_memory','location_memory_write'=>vp3_location_memory_owner_v1($pdo,$owner,$action,$input),
         'drive_discovery_set','drive_discovery_scan'=>vp3_phone_drive_owner_v1($pdo,$owner,$action,$input),
         'media_review_get','media_review_mark','media_review_approve','media_review_retake','media_review_cancel','media_review_replace_preview','media_review_replace'
             =>vp3_phone_media_review_owner_v1($pdo,$owner,$action,$input,static fn()=>vp3_phone_agent_workspace_owner_v1($pdo,$user,true)),

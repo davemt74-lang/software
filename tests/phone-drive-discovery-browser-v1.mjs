@@ -24,7 +24,7 @@ const provider=createServer(async (req,res)=>{
     let body='';
     for await(const part of req)body+=part;
     calls.at(-1).query=new URLSearchParams(body).get('data');
-    data={elements:[place(1,'Northside Tacos',-112.095,{opening_hours:'24/7'}),place(2,'Public Diner',-112.08),
+    data={elements:[place(1,'Northside Tacos',-112.095,{opening_hours:'24/7',phone:'+1 (602) 555-0137',cuisine:'mexican'}),place(2,'Public Diner',-112.08,{phone:'+16025550138#9'}),
       place(3,'Long Detour Grill',-112.07),place(4,'Already Passed',-112.20),place(5,'Private Kitchen',-112.09,{access:'private'}),
       {type:'way',id:6,center:{lat:33.45,lon:-112.09501},tags:{name:'Northside Tacos',amenity:'restaurant'}}]};
   }else if(target.pathname.startsWith('/route/v1/driving/')){
@@ -121,6 +121,46 @@ try{
   assert.match(await phonePanel.locator('li').filter({hasText:'Public Diner'}).innerText(),/Hours unverified/);
   assert.equal(await phonePanel.getByText('Long Detour Grill',{exact:true}).count(),0);
   assert.match(await phonePanel.getByRole('link',{name:'Directions to Public Diner'}).getAttribute('href'),/33\.45%2C-112\.08/);
+  const nativeCall=phonePanel.getByRole('link',{name:'Call Northside Tacos'});
+  assert.equal(await nativeCall.getAttribute('href'),'tel:+16025550137','the companion opens the system dialer with the exact listed number');
+  assert.equal(await phonePanel.getByRole('link',{name:'Call Public Diner'}).count(),0,'a noncallable listing still has directions');
+  await phone.evaluate(()=>{
+    window.nativeCallEvents=[];
+    document.addEventListener('click',event=>{
+      if(!event.target.closest('.phone-drive-call'))return;
+      window.nativeCallEvents.push({trusted:event.isTrusted,canceled:event.defaultPrevented});
+      event.preventDefault(); // Inspect the handoff without launching any external software.
+    });
+  });
+  await nativeCall.evaluate(link=>link.click());
+  await nativeCall.click();
+  assert.deepEqual(await phone.evaluate(()=>window.nativeCallEvents),[{trusted:false,canceled:true},{trusted:true,canceled:false}]);
+  await main.evaluate(()=>{
+    window.placeDialDraft=null;
+    window.VP3PhoneWorkspaceV1={openPlaceDialer(number,name,source){window.placeDialDraft={number,name,source:source.textContent};return true;}};
+  });
+  await ownerPanel.getByRole('button',{name:'Find dinner'}).click();
+  const ownerCall=ownerPanel.getByRole('link',{name:'Call Northside Tacos'});
+  await ownerCall.evaluate(link=>link.click());
+  assert.equal(await main.evaluate(()=>window.placeDialDraft),null,'synthetic card clicks do not open the owner dialer');
+  await ownerCall.click();
+  assert.deepEqual(await main.evaluate(()=>window.placeDialDraft),{number:'+16025550137',name:'Northside Tacos',source:'Call restaurant'});
+  const memoryPanel=main.locator('#phone-location-memory');
+  await memoryPanel.getByText('Location memory',{exact:true}).click();
+  await memoryPanel.getByText('Private to your account.',{exact:true}).waitFor();
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0,'using the dialer does not confirm a stop');
+  assert.equal(await phonePanel.getByRole('button',{name:/Save this stop|More like this|We stopped here/}).count(),0,'companion cards have no owner memory controls');
+  assert.equal((await phoneAPI(handset,'location_memory_write',{choice:'save',...keys,stop_id:'node:1'})).status(),422);
+  const restaurant=ownerPanel.locator('li').filter({hasText:'Northside Tacos'});
+  const save=restaurant.getByRole('button',{name:/Save this stop/});
+  await save.evaluate(el=>el.click());
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Saved stops'}).count(),0,'synthetic clicks cannot teach memory');
+  await save.click();
+  await restaurant.getByText('Stop saved.',{exact:true}).waitFor();
+  await restaurant.getByRole('button',{name:/More like this/}).click();
+  await restaurant.getByText('Preference saved for future suggestions.',{exact:true}).waitFor();
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0);
+  await memoryPanel.getByRole('heading',{name:'Preferences'}).waitFor();
   const mapCalls=calls.filter(call=>call.path==='/interpreter');
   assert.equal(mapCalls.length,1,'an active window triggers one map scan');
   assert.doesNotMatch(mapCalls[0].query,/-112\.1600/,'map search receives the ahead window, away from the live origin');
@@ -136,9 +176,22 @@ try{
 
   await ownerPanel.getByRole('button',{name:'Turn off discovery'}).click();
   await phonePanel.waitFor({state:'hidden'});
+  assert.equal(await phonePanel.locator('.phone-drive-call').count(),0);
   await phone.locator('.phone-trip-road-route').waitFor({state:'detached'});
+  await memoryPanel.getByRole('button',{name:'We stopped here',exact:true}).click();
+  await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).waitFor();
   await main.getByRole('button',{name:'End trip',exact:true}).click();
   await ownerPanel.waitFor({state:'hidden'});
+  const history=main.locator('#phone-trip-history');
+  await history.getByText('Trip history',{exact:true}).click();
+  await history.getByText(/East Market · /).click();
+  await history.getByRole('button',{name:'Remember this trip',exact:true}).click();
+  await history.getByText('Saved to your private Location memory.',{exact:true}).waitFor();
+  await memoryPanel.getByRole('heading',{name:'Remembered trips'}).waitFor();
+  await memoryPanel.getByRole('button',{name:/Forget confirmed visits entry/}).click();
+  await memoryPanel.getByText('Memory removed.',{exact:true}).waitFor();
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0);
+  await memoryPanel.getByRole('heading',{name:'Saved stops'}).waitFor();
 
   // Enable a trip with no fixed destination and establish motion from accepted fixes.
   const epoch=Math.floor(Date.now()/1000);
@@ -160,7 +213,7 @@ try{
   assert.equal((await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.drive.state,'waiting_location');
   assert.equal((await data(await ownerAPI('drive_discovery_scan',freeKeys))).refreshed,false);
   assert.deepEqual(errors,[]);
-  console.log('PASS On the Way browser: trip opt-in, isolated providers, road route, dinner, detour ranking, direction fallback, pause and end.');
+  console.log('PASS On the Way browser: trip opt-in, isolated providers, road route, dinner, detour ranking, opt-in Location memory, direction fallback, pause and end.');
 }finally{
   if(browser)await browser.close();
   if(app)app.kill();

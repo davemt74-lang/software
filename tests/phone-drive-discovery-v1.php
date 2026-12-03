@@ -46,13 +46,13 @@ $past=vp3_phone_drive_advance_v1($origin,270,5000);
 $poi=static fn(int $id,string $name,array $point,array $extra=[])=>['type'=>'node','id'=>$id,'lat'=>$point['latitude'],'lon'=>$point['longitude'],
     'tags'=>['name'=>$name,'amenity'=>'restaurant']+$extra];
 $elements=[
-    $poi(1,'Public Tacos',$east,['opening_hours'=>'24/7','addr:street'=>'Center Street','addr:housenumber'=>'10','addr:city'=>'Phoenix','addr:postcode'=>'85001']),
+    $poi(1,'Public Tacos',$east,['opening_hours'=>'24/7','phone'=>'+1 (602) 555-0137','addr:street'=>'Center Street','addr:housenumber'=>'10','addr:city'=>'Phoenix','addr:postcode'=>'85001']),
     $poi(2,'Public Tacos',vp3_phone_drive_advance_v1($east,45,15)),
     $poi(3,'Passed it',$past),$poi(4,'Private Kitchen',$east,['access'=>'private']),
     $poi(5,'Too soon',$origin),
 ];
 $candidates=vp3_phone_drive_candidates_v1($elements,[$east+['seconds'=>420],$past+['seconds'=>420]],$origin,90);
-ppd_check(count($candidates)===1&&$candidates[0]['id']==='node:1'&&$candidates[0]['hours']==='24 hours',
+ppd_check(count($candidates)===1&&$candidates[0]['id']==='node:1'&&$candidates[0]['hours']==='24 hours'&&$candidates[0]['phone']==='+16025550137',
     'direction filters behind, private, near and duplicate map results');
 ppd_check(vp3_phone_drive_point_v1('33.45',-112.12)===null&&vp3_phone_drive_point_v1(INF,0)===null,'invalid provider coordinates are unusable');
 $stops=[$candidates[0],array_replace($candidates[0],['id'=>'node:2']),array_replace($candidates[0],['id'=>'node:3'])];
@@ -62,6 +62,23 @@ ppd_check(count($ranked)===1&&$ranked[0]['id']==='node:1'&&$ranked[0]['detour_se
     'road times reject a late decision and a large detour');
 ppd_check(vp3_phone_drive_rank_v1($stops,[],true)===[]&&vp3_phone_drive_rank_v1($stops,$matrix,false)[0]['detour_seconds']===null,
     'unavailable roads give no speculative times and destinationless suggestions omit detours');
+
+$phoneCases=[
+    [['contact:phone'=>'00 44 20 7946 0921'], '+442079460921'],
+    [['phone'=>'(602) 555-0137','addr:country'=>'US'], '+16025550137'],
+    [['phone'=>'+1 602 555 0137','contact:phone'=>'+16025550137'], '+16025550137'],
+    [['phone'=>'6025550137'], null],
+    [['phone'=>'+16025550137','contact:phone'=>'+16025550138'], null],
+    [['phone'=>'+16025550137; +16025550138'], null],
+    [['phone'=>'+16025550137 ext 2'], null],
+    [['phone'=>'tel:+16025550137'], null],
+    [['phone'=>"+16025550137\n"], null],
+    [['phone'=>['+16025550137']], null],
+];
+foreach($phoneCases as [$tags,$expected]){
+    if(vp3_phone_drive_listing_phone_v1($tags)!==$expected)throw new RuntimeException('Unexpected listing number: '.json_encode($tags));
+}
+ppd_check(true,'only one unambiguous listing number survives dialer normalization');
 
 $pdo->exec('CREATE TABLE merchant_locations(id INTEGER,merchant_id INTEGER,name VARCHAR(80),address1 VARCHAR(100),city VARCHAR(80),postal_code VARCHAR(20),location_type VARCHAR(20),is_active INTEGER)');
 $pdo->exec('CREATE TABLE merchant_accounts(id INTEGER,name VARCHAR(80),business_name VARCHAR(80),status VARCHAR(20),sandbox_mode INTEGER)');

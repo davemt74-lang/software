@@ -26,3 +26,9 @@
 .phone-drive-discovery li{padding:.65rem 0;border-top:1px solid #d5e3dc;overflow-wrap:anywhere}
 .phone-drive-discovery li p{margin:.35rem 0}
 .phone-drive-discovery li a{display:inline-block;margin:.35rem .7rem .35rem 0}
+.phone-drive-discovery li .phone-drive-call{display:inline-flex;align-items:center;min-height:44px}
+#phone-location-memory summary{cursor:pointer;font-weight:650;padding:.45rem 0;min-height:36px}
+#phone-location-memory ul{padding-inline-start:1.2rem}
+#phone-location-memory li{margin:.6rem 0;overflow-wrap:anywhere}
+.phone-memory-stop-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin:.25rem 0}
+.phone-memory-stop-actions button,.phone-trip-history details button{min-height:44px}

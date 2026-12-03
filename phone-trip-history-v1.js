@@ -11,7 +11,7 @@
     if(text)element.textContent=text;
     return element;
   }
-  function entry(trip){
+  function entry(trip,remember){
     const details=node('details'),summary=node('summary',trip.destination+' · '+stamp(trip.ended_epoch));
     const timeline=node('ol');
     timeline.className='phone-trip-timeline';
@@ -24,9 +24,21 @@
       timeline.append(item);
     }
     details.append(summary,timeline);
+    if(remember){
+      const control=node('button','Remember this trip'),notice=node('p');
+      control.type='button';notice.setAttribute('role','status');
+      control.addEventListener('click',async event=>{
+        if(!event.isTrusted)return;
+        control.disabled=true;
+        try{await remember(trip.trip_ref);notice.textContent='Saved to your private Location memory.';}
+        catch(error){notice.textContent=error.status===409?'This trip is no longer available.':error.status===503?'Run Database Upgrade to use Location memory.':'Couldn’t remember this trip.';}
+        finally{control.disabled=false;}
+      });
+      details.append(control,notice);
+    }
     return details;
   }
-  window.VP3PhoneTripHistoryV1=({host,load})=>{
+  window.VP3PhoneTripHistoryV1=({host,load,remember})=>{
     if(!host)return null;
     const status=node('p'),list=node('div'),more=node('button','More trips');
     status.setAttribute('role','status');
@@ -40,13 +52,17 @@
     }
     async function refresh(){
       if(!scope||!online||loading||(loaded&&!cursor))return;
-      const attempt=version;
+      const attempt=version,connection=scope;
       loading=true;failed=false;controls();
       status.textContent=loaded?'Loading more trips…':'Loading trip history…';
       try{
         const result=await load(scope,cursor);
         if(attempt!==version)return;
-        list.append(...result.items.map(entry));
+        const save=remember?tripRef=>{
+          if(attempt!==version||!online)return Promise.reject(Error('Trip history changed.'));
+          return remember(connection,tripRef);
+        }:null;
+        list.append(...result.items.map(trip=>entry(trip,save)));
         cursor=result.next;loaded=true;
         status.textContent=list.childElementCount?'Completed trips from the last 30 days.':'No completed trips in the last 30 days.';
       }catch(error){

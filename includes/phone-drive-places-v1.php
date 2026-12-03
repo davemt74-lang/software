@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/phone-caller-contacts-v1.php';
+
 const VP3_DRIVE_MIN_LEAD_V1=270;
 const VP3_DRIVE_MAX_LEAD_V1=1080;
 const VP3_DRIVE_CORRIDOR_METRES_V1=650;
@@ -135,13 +137,35 @@ function vp3_phone_drive_text_v1(mixed $value,int $limit):string
     return is_string($value)?mb_substr(trim(preg_replace('/[\x00-\x1f\x7f]/u',' ',$value)??''),0,$limit):'';
 }
 
+/** Use only a single callable number from this exact public listing. */
+function vp3_phone_drive_listing_phone_v1(array $tags):?string
+{
+    $country=$tags['addr:country']??null;
+    $nanp=is_string($country)&&in_array(strtoupper(trim($country)),['US','CA'],true);
+    $numbers=[];
+    foreach(['phone','contact:phone'] as $key){
+        $value=$tags[$key]??null;
+        if(!is_string($value))continue;
+        $raw=trim($value,' ');
+        if(!preg_match('/^\+?[0-9(). -]{1,60}$/D',$raw))continue;
+        $number=vp3_phone_caller_contacts_e164_v1($raw);
+        if($number===''&&$nanp&&!str_starts_with($raw,'+')){
+            $digits=vp3_phone_caller_contacts_digits_v1($raw);
+            if(preg_match('/^[2-9][0-9]{2}[2-9][0-9]{6}$/D',$digits))$number='+1'.$digits;
+        }
+        if($number!=='')$numbers[$number]=true;
+    }
+    return count($numbers)===1?array_key_first($numbers):null;
+}
+
 function vp3_phone_drive_candidates_v1(array $elements,array $section,array $origin,?float $heading):array
 {
     $candidates=[];
     foreach($elements as $element){
         if(!is_array($element))continue;
         $point=vp3_phone_drive_point_v1($element['lat']??$element['center']['lat']??null,$element['lon']??$element['center']['lon']??null);
-        $tags=$element['tags']??[];
+        $tags=$element['tags']??null;
+        if(!is_array($tags))continue;
         $name=vp3_phone_drive_text_v1($tags['name']??null,100);
         $type=$element['type']??null;$id=$element['id']??null;
         if(!$point||$name===''||!in_array($type,['node','way','relation'],true)||!is_int($id)||$id<1)continue;
@@ -156,8 +180,10 @@ function vp3_phone_drive_candidates_v1(array $elements,array $section,array $ori
         foreach($candidates as $prior){
             if(mb_strtolower($name)===mb_strtolower($prior['name'])&&vp3_phone_drive_distance_v1($point,$prior)<100)continue 2;
         }
-        $candidates[]=$point+['id'=>$type.':'.$id,'name'=>$name,'lead'=>$lead,'distance'=>$nearby,
+        $phone=vp3_phone_drive_listing_phone_v1($tags);
+        $candidates[]=$point+($phone!==null?['phone'=>$phone]:[])+['id'=>$type.':'.$id,'name'=>$name,'lead'=>$lead,'distance'=>$nearby,
             'hours'=>($tags['opening_hours']??null)==='24/7'?'24 hours':'',
+            'cuisines'=>vp3_location_memory_cuisines_v1($tags['cuisine']??null),
             'city'=>vp3_phone_drive_text_v1($tags['addr:city']??null,100),
             'postcode'=>vp3_phone_drive_text_v1($tags['addr:postcode']??null,20),
             'address'=>trim(vp3_phone_drive_text_v1($tags['addr:housenumber']??null,20).' '.vp3_phone_drive_text_v1($tags['addr:street']??null,120))];

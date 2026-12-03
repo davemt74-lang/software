@@ -554,3 +554,43 @@ unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
 $GLOBALS['phoneTestOwner']=2;
 phone_chat_test(vp3_phone_chat_history_v1($pdo,$user,7,2,$marker,[])===$marker,'changing signed-in accounts immediately hides the private clip receipt');
 unset($GLOBALS['phoneTestOwner']);
+
+$locationNow=time();
+$locationTrip=str_repeat('a',32);$visitRef=str_repeat('b',32);
+$locationPhone=vp3_phone_row_v1($pdo,1,$inboxId);
+vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_trip_history_v1 (trip_ref,owner_user_id,device_id,credential_hash,destination_label,started_epoch,ended_epoch,ended_reason,events_json)
+    VALUES (?,?,?,?,?,?,?,?,?)',[$locationTrip,1,$inboxId,$locationPhone['token_hash'],'Home',$locationNow-900,$locationNow-10,'completed','[]']);
+vp3_phone_sql_v1($pdo,'INSERT INTO vp3_location_memory_v1 (memory_ref,owner_user_id,kind,device_id,credential_hash,trip_ref,source_ref,label,cuisines_json,created_epoch)
+    VALUES (?,?,?,?,?,?,?,?,?,?)',[$visitRef,1,'visit',$inboxId,$locationPhone['token_hash'],$locationTrip,'node:11','Confirmed Coffee','[]',$locationNow-100]);
+$locationQuestion='Where did we stop on the way home last time?';
+$locationExtra=['reminder_request_id'=>'trip-memory-fixture-replay'];
+$locationReply=$send($locationQuestion,$locationExtra);
+phone_chat_test(str_contains($locationReply['answer'],'Confirmed Coffee')&&$locationReply['actions'][0]['url']==='/vp3/phone-tracking.php#phone-location-memory',
+    'the private Chat runtime answers the natural trip question from a confirmed stop');
+$locationRows=vp3_phone_sql_v1($pdo,'SELECT * FROM chat_messages WHERE id IN (?,?) ORDER BY id',
+    [$locationReply['user_message_id'],$locationReply['assistant_message_id']])->fetchAll(PDO::FETCH_ASSOC);
+phone_chat_test(!str_contains(json_encode($locationRows),'Confirmed Coffee'),'ordinary Chat stores content-free markers for Location memory');
+$locationStored=vp3_phone_sql_v1($pdo,'SELECT answer FROM vp3_phone_chat_turns_v1 WHERE assistant_message_id=?',[$locationReply['assistant_message_id']])->fetchColumn();
+phone_chat_test(json_decode($locationStored,true)===[$visitRef],'a replay keeps only the precise private memory reference');
+vp3_location_memory_owner_v1($pdo,1,'location_memory_write',[
+    'choice'=>'remember','device_id'=>$inboxId,'trip_ref'=>$locationTrip
+]);
+$locationSummary=$send('Show my remembered trips');
+phone_chat_test(str_contains($locationSummary['answer'],'Home')&&str_contains($locationSummary['answer'],'15 min'),
+    'the Location Specialist recalls an opted-in trip summary in private Chat');
+phone_chat_test(str_contains($send('What stops have I saved?')['answer'],'haven’t saved'),
+    'confirming a visit does not add a place to saved stops in Chat');
+
+$GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1];
+phone_chat_test(vp3_phone_chat_history_v1($pdo,$user,7,1,$locationRows,[])===$locationRows,'participant Chat cannot hydrate the remembered place');
+unset($GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']);
+$pageBinding=$_SERVER['HTTP_X_VP3_WORKING_ATTENTION'];unset($_SERVER['HTTP_X_VP3_WORKING_ATTENTION']);
+phone_chat_test(vp3_phone_chat_route_v1($pdo,$user,$principal,['message'=>$locationQuestion,'conversation_id'=>1])===null,
+    'a non-owner page does not route the Location memory question');
+$_SERVER['HTTP_X_VP3_WORKING_ATTENTION']=$pageBinding;
+vp3_location_memory_owner_v1($pdo,1,'location_memory_write',['choice'=>'forget','memory_ref'=>$visitRef]);
+$locationReplay=$send($locationQuestion,$locationExtra);
+$locationAfterForget=vp3_phone_chat_history_v1($pdo,$user,7,1,$locationRows,[]);
+phone_chat_test($locationReplay['assistant_message_id']===$locationReply['assistant_message_id']
+    &&!str_contains($locationReplay['answer'],'Confirmed Coffee')&&!str_contains(json_encode($locationAfterForget),'Confirmed Coffee'),
+    'forgetting clears the first answer from both request replay and owner Chat history');

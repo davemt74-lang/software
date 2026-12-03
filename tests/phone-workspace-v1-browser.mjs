@@ -666,6 +666,36 @@ try{
    await setup.getByRole('button',{name:'Close connected phone setup',exact:true}).click();
    assert.equal(await setup.count(),0);
  });
+ await check('a restaurant call prefills the existing drawer and requires a fresh user confirmation',async()=>{
+   await fresh();await enable();await closeDrawer();
+   assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.openPlaceDialer('tel:+16025550137','Northside Tacos')),false);
+   assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.openPlaceDialer('+16025550137','Northside Tacos')),true);
+   const panel=page.locator('#vp3PhoneWorkspace');
+   const name=panel.getByText('Northside Tacos',{exact:true});
+   await name.waitFor();
+   const input=panel.getByRole('textbox',{name:'Phone number to call'}),form=input.locator('xpath=ancestor::form');
+   const call=form.getByRole('button',{name:'Call',exact:true});
+   assert.equal(await input.inputValue(),'+16025550137');
+   assert.equal(apiCalls.some(c=>c.action==='prepare_call'),false);
+   await call.evaluate(button=>button.click());
+   await form.evaluate(form=>form.requestSubmit());
+   assert.equal(apiCalls.some(c=>c.action==='prepare_call'),false);
+   await input.fill('+16025550138');
+   assert.equal(await name.isVisible(),false,'editing the number removes the restaurant name');
+   await input.fill('+16025550137');
+   await input.press('Enter');
+   await page.waitForFunction(()=>window.phoneFixture?.connects.length===1);
+   const requests=apiCalls.filter(c=>c.action==='prepare_call');
+   assert.equal(requests.length,1);
+   assert.equal(requests[0].to_number,'+16025550137');
+   assert.equal(requests[0].recording_enabled,false);
+   assert.equal(await page.evaluate(()=>VP3PhoneWorkspaceV1.openPlaceDialer('+16025550139','Another place')),false);
+   await page.getByRole('button',{name:'Hang up',exact:true}).click();
+   await closeDrawer();
+   await showDrawer();
+   assert.equal(await input.inputValue(),'','reopening Phone cannot reuse a dismissed place draft');
+   await closeDrawer();
+ });
  await check('managed call review is read-only, literal text, source-linked and cleared on Chat switch',async()=>{
    await fresh();
    const id='6'.repeat(32);

@@ -175,6 +175,7 @@ function vp3_phone_drive_owner_v1(PDO $pdo,int $owner,string $action,array $inpu
         }
         $stops=$result['stops'];
         if($stops!==null){
+            $stops=vp3_location_memory_rank_v1($stops,vp3_location_memory_hints_v1($pdo,$owner));
             foreach($stops as $i=>&$place){
                 if($i<3&&($offer=vp3_phone_drive_public_offer_v1($pdo,$place)))$place['offer']=$offer;
                 unset($place['address'],$place['postcode'],$place['city']);

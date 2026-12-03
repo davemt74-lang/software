@@ -25,7 +25,7 @@
       return target.origin===location.origin&&/\/campaign\/[^/]+$/.test(target.pathname)?target.href:null;
     }catch{return null;}
   }
-  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh})=>{
+  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh,remember})=>{
     if(!host)return null;
     const owner=Boolean(request),title=node('h3','On the Way'),status=node('p'),toggle=action('Turn on discovery'),
       open=action('Find dinner'),list=node('ul'),source=node('a','© OpenStreetMap contributors');
@@ -38,7 +38,7 @@
     let rendered=[];
     function renderStops(stops){
       // Keep links focused while only the ETA changes.
-      const ids=stops.map(stop=>JSON.stringify([stop.id,stop.name,stop.latitude,stop.longitude,stop.offer]));
+      const ids=stops.map(stop=>JSON.stringify([stop.id,stop.name,stop.latitude,stop.longitude,stop.offer,stop.phone]));
       if(ids.length!==rendered.length||ids.some((id,i)=>rendered[i]?.id!==id)){
         rendered=stops.map((stop,i)=>{
           const item=node('li'),timing=node('p'),maps=node('a','Directions');
@@ -47,10 +47,45 @@
           maps.href=target.href;maps.target='_blank';maps.rel='noopener noreferrer';maps.referrerPolicy='no-referrer';
           maps.setAttribute('aria-label','Directions to '+stop.name);
           item.append(node('strong',stop.name),timing,maps);
+          if(typeof stop.phone==='string'&&/^\+[1-9][0-9]{7,14}$/.test(stop.phone)){
+            const call=node('a','Call restaurant');
+            call.className='phone-drive-call';
+            call.href='tel:'+stop.phone;
+            call.setAttribute('aria-label','Call '+stop.name);
+            call.addEventListener('click',event=>{
+              if(!event.isTrusted){event.preventDefault();return;}
+              const drawer=owner?window.VP3PhoneWorkspaceV1:null;
+              if(typeof drawer?.openPlaceDialer==='function'){
+                event.preventDefault();
+                drawer.openPlaceDialer(stop.phone,stop.name,call);
+              }
+            });
+            item.append(call);
+          }
           const offerUrl=publicOffer(stop.offer);
           if(offerUrl){
             const offer=node('a','VP3 · '+stop.offer.title);offer.href=offerUrl;
             item.append(offer);
+          }
+          if(owner&&remember&&fields){
+            const selected={...fields},group=node('div'),result=node('p');
+            group.className='phone-memory-stop-actions';result.setAttribute('role','status');
+            for(const [choice,label,done] of [
+              ['save','Save this stop','Stop saved.'],['prefer','More like this','Preference saved for future suggestions.'],
+              ['visit','We stopped here','Visit confirmed.']
+            ]){
+              const control=action(label);
+              control.setAttribute('aria-label',label+' · '+stop.name);
+              control.addEventListener('click',async event=>{
+                if(!event.isTrusted||!available||!fields||fields.trip_ref!==selected.trip_ref||fields.device_id!==selected.device_id)return;
+                control.disabled=true;
+                try{await remember({choice,...selected,stop_id:stop.id});text(result,done);}
+                catch(error){text(result,error.status===409?'This option changed. Review the current stops.':error.status===503?'Run Database Upgrade to use Location memory.':'Couldn’t update Location memory.');}
+                finally{control.disabled=false;}
+              });
+              group.append(control);
+            }
+            item.append(group,result);
           }
           return {id:ids[i],item,timing};
         });
@@ -89,7 +124,7 @@
       enabled=Boolean(active&&current.drive);
       available=Boolean(connected&&(trip?.drive_ready||enabled));
       host.hidden=!active||(!owner&&!enabled);
-      if(host.hidden)return;
+      if(host.hidden){renderStops([]);return;}
       const drive=current.drive;
       toggle.disabled=!available||changing;
       text(toggle,enabled?'Turn off discovery':'Turn on discovery');
