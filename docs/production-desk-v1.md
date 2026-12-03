@@ -18,7 +18,7 @@ The PR records the exact tested tree, final check state and guarded merge.
 | Team authority and contributions | Exact existing account membership, Owner/Producer/Editor/Contributor/Viewer roles, real session/CSRF/page binding, no participant/holder grant, contributor-only removal and Undo. Removal/regrant generations fence stale membership actions and old sharing. |
 | Knowledge folders | Native create/attach, live owner-scoped contents, main Knowledge visibility, explicit owned-item filing through native Canvas guards; cross-account sources retain original ownership. |
 | Sources and previews | Existing VP3 media bytes, native Music catalog/playlist authority and Player links, strict YouTube links, source-scoped Canvas/task/list/contact/call references. Per-request media grant/path/MIME/range checks; no execution from relationships. |
-| Email filters and history | Current native Gmail grant, exact From/To/CC verification, optional subject/label/UTC date bounds, explicit checks and page continuation, encrypted config/results, ordered success/failure/interruption history. No provider access during save or ordinary reads. |
+| Email filters and history | Current native Gmail grant, owner-controlled incoming From verification, optional subject/label/UTC date bounds, explicit checks and page continuation, encrypted config/results, ordered success/failure/interruption history. No provider access during save or ordinary reads. |
 | Email sharing and recovery | Private by default; explicit sharing creates stable references; tombstones prevent watch recreation; explicit full-text reads. Grant/config/team/specialist changes during provider work fence publication. History and Stop remain available after lost provider access. |
 | Lifecycle and release | Non-executable labeled connections, private layouts, ordered paged activity, source revocation retains unavailable contributions, archive fences writes, idempotent upgrade, concurrent SQL writers, retained regressions and complete merged-source package. |
 
@@ -80,9 +80,9 @@ authorizes dialing or creates a new occurrence.
 
 ## Email operation
 
-Filters belong to their creating account and pin the native Gmail authorization
+Filters are controlled by the production owner and pin their native Gmail authorization
 key and OAuth client. Config and results use existing installation encryption.
-From/To/CC matching verifies bare mailboxes after Gmail search, with fixed safe
+Incoming From matching verifies bare mailboxes after Gmail search, with fixed safe
 failure reasons and UTC date bounds. Each provider page has at most 25 candidates;
 More results resumes the saved opaque page. Check IDs bind node, revision and
 page. Checks are numbered under the production lock so same-second results keep
@@ -131,3 +131,7 @@ Storyboards/image generation, executable if/then/call rules and a Production
 Specialist remain future work. Real phones, a real Gmail provider, carrier calls
 and a deployed shared-host installation require David's later testing. Software
 qualification does not claim those live outcomes.
+
+The owner inbox picker and exact-reader Add to production flow are described in
+[Owner-controlled production email](production-email-routing-v1.md). Earlier
+contributor rules cannot execute; original private history and Stop are retained.

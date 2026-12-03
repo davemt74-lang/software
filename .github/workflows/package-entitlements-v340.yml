@@ -463,6 +463,7 @@ jobs:
           php tests/phone-media-review-v1.php --mysql
           php tests/production-workspace-v1.php --mysql
           php tests/production-desk-v1.php --mysql
+          php tests/production-email-v1.php --mysql
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 
@@ -508,6 +509,7 @@ jobs:
           node tests/phone-media-review-browser-v1.mjs
           node tests/production-workspace-browser-v1.mjs
           node tests/production-desk-browser-v1.mjs
+          node tests/production-email-browser-v1.mjs
           node tests/canvas-phone-chat-browser-v1.mjs
       - uses: actions/upload-artifact@v4
         if: always()
@@ -517,6 +519,7 @@ jobs:
             tests/artifacts/phone-workspace-*.png
             tests/artifacts/productions/*.png
             tests/artifacts/production-desk/*.png
+            tests/artifacts/production-email/*.png
             tests/artifacts/github-admin/*.png
           if-no-files-found: error
 
@@ -541,6 +544,7 @@ jobs:
           php tests/phone-media-review-v1.php
           php tests/production-workspace-v1.php
           php tests/production-desk-v1.php
+          php tests/production-email-v1.php
           php tests/phone-tracking-chat-v1.php
           node tests/chat-voice-dictation-v1.mjs
           php tests/phone-project-routing-v1.php

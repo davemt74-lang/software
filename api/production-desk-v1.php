@@ -25,6 +25,10 @@ try {
     $result=match($action) {
         'email_check'=>vp3_desk_email_check_v1($pdo,(int)$user['id'],$in,$authority),
         'email_read'=>vp3_desk_email_read_v1($pdo,(int)$user['id'],$in,$authority),
+        'email_destinations'=>vp3_desk_email_destinations_v1($pdo,(int)$user['id'],$in,$authority),
+        'email_picker'=>vp3_desk_email_picker_v1($pdo,(int)$user['id'],$in,$authority),
+        'email_preview'=>vp3_desk_email_preview_v1($pdo,(int)$user['id'],$in,$authority),
+        'email_attach'=>vp3_desk_email_attach_v1($pdo,(int)$user['id'],$in,$authority),
         default=>vp3_desk_call_v1($pdo,(int)$user['id'],$action,$in,$authority)
     };
     vp3_phone_http_send_v1($result);
@@ -32,5 +36,11 @@ try {
     $status=$e instanceof RuntimeException&&!($e instanceof PDOException)&&in_array((int)$e->getCode(),[401,403,404,405,409,413,415,419,422,429,503],true)?(int)$e->getCode():503;
     http_response_code($status);
     $message=$status===503?'Production Desk is unavailable. Run Database Upgrade if this release was just uploaded.':$e->getMessage();
+    if(in_array($action??'', ['email_picker','email_preview','email_attach'],true)&&$e instanceof AgentConnectionGmailExceptionV1){
+        $status=in_array((int)$e->getCode(),[401,403],true)?403:((int)$e->getCode()===404?404:503);
+        http_response_code($status);
+        $message=match($status){403=>'Gmail read access changed. Reconnect your inbox and reopen the email.',404=>'This email is no longer available. Search again.',default=>'Gmail could not be reached. Retry this email action.'};
+    }
+    elseif(in_array($action??'', ['email_picker','email_preview','email_attach'],true)&&(int)$e->getCode()===502){$status=503;http_response_code($status);$message='The Gmail response could not be verified. Search or open the email again.';}
     echo json_encode(['ok'=>false,'error'=>$message],JSON_THROW_ON_ERROR);
 }

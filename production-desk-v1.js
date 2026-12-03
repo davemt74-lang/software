@@ -193,14 +193,13 @@
   async function addItem() {
     const f=el('form');open('Add production item').append(f);
     const quick=el('div',undefined,'desk-actions');quick.append(button('Create Knowledge folder',()=>createGroup('folder_create','Knowledge folder')),button('Create story',()=>createGroup('story_create','Story')),button('Create series',()=>createGroup('series_create','Series')),button('Create relationship',connect));f.append(quick);
-    const id=makeId(), kind=select(f,'Item type','kind',Object.entries(types).filter(([k])=>!['series','email_filter'].includes(k)), 'media');
+    const id=makeId(), kind=select(f,'Item type','kind',Object.entries(types).filter(([k])=>!['series','email_filter','email'].includes(k)), 'media');
     const sourceHost=el('div'),extra=el('div');f.append(sourceHost);field(f,'Display title (optional)','title');field(f,'Production notes','note','','textarea',2000);
     const shared=check(f,'Share this source’s read-only preview with production members. Knowledge folder sharing includes its current and future items. Email sharing includes message text.','shared',false);f.append(extra);
-    const filter=button('Create email filter',()=>filterForm());f.append(filter);let generation=0,sourceSelect=null,urlInput=null,account=null,message=null;
+    if(data.can_route_email)f.append(button('Add incoming email',()=>emailPicker()),button('Create email filter',()=>filterForm()));let generation=0,sourceSelect=null,urlInput=null;
     const load=async()=>{
-      const g=++generation,k=kind.value;sourceHost.replaceChildren();sourceSelect=urlInput=account=message=null;
+      const g=++generation,k=kind.value;sourceHost.replaceChildren();sourceSelect=urlInput=null;
       if(k==='youtube'){urlInput=field(sourceHost,'YouTube video or playlist URL','url','','url',500);urlInput.required=true;return;}
-      if(k==='email'){const d=await request('choices',{production_id:selected,kind:k});if(g!==generation||!dialog.open)return;account=select(sourceHost,'Connected Gmail account','account',d.items.map(r=>[String(r.id),r.title]));message=field(sourceHost,'Gmail message ID','message_id');message.required=true;return;}
       const search=field(sourceHost,'Search your '+types[k].toLowerCase(),'search'),find=button('Search sources',()=>searchSources(false));sourceHost.append(find);
       sourceSelect=select(sourceHost,'Existing source','source',[['','Choose a source']]);let next='';
       const more=button('Load more sources',()=>searchSources(true));more.hidden=true;sourceHost.append(more);
@@ -215,8 +214,8 @@
     };
     kind.onchange=()=>void load();await load();
     submit(f,'Add to desk',d=>{
-      if(kind.value!=='youtube'&&kind.value!=='email'&&!sourceSelect?.value){announce('Choose an existing source.',true);return;}
-      const source=kind.value==='email'?account.value+':'+message.value:sourceSelect?.value || '';
+      if(kind.value!=='youtube'&&!sourceSelect?.value){announce('Choose an existing source.',true);return;}
+      const source=sourceSelect?.value || '';
       return mutate('node_add',{id,kind:kind.value,source_id:source,title:d.get('title'),note:d.get('note'),shared:shared.checked,folder_id:null,...(kind.value==='youtube'?{url:urlInput.value}:{})});
     });
   }
@@ -257,33 +256,43 @@
       const edges=data.edges.filter(e=>e.from_id===n.id||e.to_id===n.id);if(edges.length){host.append(el('h3','Relationships'));for(const e of edges){const p=el('p',e.label+' · '+(data.nodes.find(x=>x.id===(e.from_id===n.id?e.to_id:e.from_id))?.title||'Unavailable item'));if(e.can_delete&&data.can_add)p.append(button('Remove relationship',()=>mutate('edge_delete',{id:e.id,expected_revision:e.revision},{undo:{action:'edge_restore',id:e.id}})));host.append(p);}}
     }catch(e){if(dialog.open&&version===openVersion)host.replaceChildren(el('p',e.message));announce(e.message,true);}
   }
+  function emailPicker(initialRef='') {
+    if(!data?.can_route_email)return;
+    const pid=selected,host=el('section');open('Add incoming email').append(host);const version=openVersion;
+    window.VP3ProductionEmailV1?.picker(host,{productionId:pid,initialRef,isCurrent:()=>dialog.open&&selected===pid&&openVersion===version,
+      onAdded:async(result,message)=>{dialog.close();await refresh();announce(message);}});
+  }
   async function filterForm(n=null) {
+    if(!data?.can_route_email){announce('Only the production owner can manage sender rules.',true);return;}
     const f=el('form');open(n?'Edit email filter':'Create email filter').append(f);const cfg=n?.filter?.config || {},id=n?.id||makeId();
     const connections=await request('choices',{production_id:selected,kind:'email_filter'});if(!dialog.open)return;
     field(f,'Filter title','title',n?.title||'Production email').required=true;
     const account=select(f,'Connected Gmail account','connection_id',connections.items.map(r=>[String(r.id),r.title]),n?.filter?.connection_id||connections.items[0]?.id||'');
     field(f,'Exact email addresses (one per line)','addresses',(cfg.addresses||[]).join('\n'),'textarea',5100).required=true;
-    select(f,'Match addresses in','direction',[['from','From'],['to_cc','To or CC'],['any','From, To or CC']],cfg.direction||'from');
+    f.append(el('p','Only the production owner manages sender rules. Match incoming From addresses in your connected inbox. Sent mail, drafts, spam and trash are excluded.','desk-form-note'));
     field(f,'Subject contains (optional)','subject',cfg.subject||'','text',120);field(f,'Gmail label (optional)','label',cfg.label||'','text',80);
     field(f,'From date (UTC, inclusive)','after_date',cfg.after_date||'','date');field(f,'Before date (UTC, exclusive)','before_date',cfg.before_date||'','date');
     const watch=check(f,'Automatically check this saved filter every 5 minutes while the Cloud agent worker and Gmail permissions allow it.','watch',cfg.watch||false);
-    const share=check(f,'Share matching emails with this production. Members can read matching message text. Clearing this withdraws references created by this filter.','share',cfg.share_matches||false);
+    const share=check(f,'Share matching emails with this production. Existing private assignments stay private. Members can read shared message text. Clearing this withdraws references created by this filter.','share',cfg.share_matches||false);
     f.append(el('p','Results stay private unless you enable sharing. Each check reads up to 25 provider results; use More results to continue. Gmail Inbox Review settings are preserved.','desk-form-note'));
     submit(f,'Save email filter',d=>{if(!account.value){announce('Connect Gmail with read permission before adding a filter.',true);return;}
-      return mutate('filter_save',{id,expected_revision:n?.revision||0,title:d.get('title'),connection_id:Number(account.value),addresses:d.get('addresses').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean),direction:d.get('direction'),subject:d.get('subject'),label:d.get('label'),after_date:d.get('after_date'),before_date:d.get('before_date'),watch:watch.checked,share_matches:share.checked});});
+      return mutate('filter_save',{id,expected_revision:n?.revision||0,title:d.get('title'),connection_id:Number(account.value),addresses:d.get('addresses').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean),direction:'from',subject:d.get('subject'),label:d.get('label'),after_date:d.get('after_date'),before_date:d.get('before_date'),watch:watch.checked,share_matches:share.checked});});
   }
   function filterHistory(n) {
     const host=open(n.title),f=n.filter;dialog.dataset.nodeId=n.id; if(!f){host.append(el('p','Only the filter owner can see its addresses and check history.'));return;}
-    host.append(el('p',f.config.addresses.join(', ')),el('p',(f.config.watch?'Automatic checks on':'Manual checks only')+' · '+(f.config.share_matches?'Matching emails are shared':'Results are private')));
+    host.append(el('p',f.config.addresses.join(', ')),el('p',(f.config.watch?'Automatic checks on':'Manual checks only')+' · '+(f.config.share_matches?'New matching emails will be shared; existing private assignments stay private.':'Results are private')));
     const run=async previous=>{
       if(busy)return;busy=true;const key='email:'+n.id+':'+(previous||'');if(!intents.has(key))intents.set(key,makeId());announce('Checking saved email filter…');
       try{const result=await request('email_check',{production_id:selected,id:n.id,check_id:intents.get(key),...(previous?{previous_check:previous}:{})});intents.delete(key);dialog.close();await refresh();announce(result.state==='complete'?'Email check complete · '+result.count+(result.count===1?' match.':' matches.'):'Email check '+result.state+' · '+checkReason(result.reason),result.state!=='complete');}
       catch(e){announce(e.message,true);host.append(el('p',e.message));}finally{busy=false;}
     };
-    if(n.source.available&&data.can_add)host.append(button('Check now',()=>run('')));
-    if(data.can_add)host.append(button('Edit filter',()=>filterForm(n)),button('Stop automatic checks',()=>mutate('filter_pause',{id:n.id,expected_revision:n.revision})));
-    if(f.more&&n.source.available)host.append(button('More results',()=>run(f.check_id)));
-    for(const m of f.results){const item=el('section',undefined,'desk-email-match');item.append(el('h3',m.subject||'Email'),el('p',m.from),el('p',m.snippet));item.append(button('Add private email reference',()=>mutate('node_add',{id:makeId(),kind:'email',source_id:f.connection_id+':'+m.message_id,title:'',note:'',shared:false,folder_id:null})));host.append(item);}
+    if(n.source.available&&data.can_route_email&&!f.review_required)host.append(button('Check now',()=>run('')));
+    if(data.can_route_email)host.append(button('Edit filter',()=>filterForm(n)));
+    if(n.mine&&data.production.state==='active')host.append(button('Stop automatic checks',()=>mutate('filter_pause',{id:n.id,expected_revision:n.revision})));
+    if(!n.email_owner_control)host.append(el('p','This earlier contributor rule is stopped. Only the production owner can route incoming email.'));
+    else if(f.review_required)host.append(el('p','Review this earlier rule and save incoming From addresses before checking it.'));
+    if(f.more&&n.source.available&&data.can_route_email&&!f.review_required)host.append(button('More results',()=>run(f.check_id)));
+    for(const m of f.results){const item=el('section',undefined,'desk-email-match');item.append(el('h3',m.subject||'Email'),el('p',m.from),el('p',m.snippet));if(m.picker_ref&&data.can_route_email)item.append(button('Review and add email',()=>emailPicker(m.picker_ref)));host.append(item);}
     host.append(el('h3','Result history (latest 20)'));if(!f.history.length)host.append(el('p','No checks yet. Saving a filter does not read email.'));
     for(const r of f.history)host.append(el('p',new Date(r.created_epoch*1000).toLocaleString()+' · '+r.state+' · '+r.count+' matches'+(r.reason?' · '+checkReason(r.reason):'')+(r.current?'':' · Earlier filter revision')));
   }

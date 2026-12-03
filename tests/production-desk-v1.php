@@ -184,14 +184,14 @@ for($i=0;$i<45;$i++)vp3_desk_q_v1($pdo,"INSERT INTO knowledge_items(created_by_u
 $page=$call(1,'choices',['kind'=>'knowledge_item','search'=>'Paged note']);$page2=$call(1,'choices',['kind'=>'knowledge_item','search'=>'Paged note','after'=>$page['next']]);
 ok(count($page['items'])===30&&count($page2['items'])===15&&!$page2['next'],'source pickers page through owned records beyond the first 30');
 ok($call(2,'choices',['kind'=>'knowledge_item','search'=>'Paged note'])['items']===[],'source picker search cannot expose another accounts private records');
-$longFilter=$id();$call(1,'filter_save',array_replace($fields,['id'=>$longFilter,'expected_revision'=>0,'direction'=>'to_cc','watch'=>false]));
-$longRecipients=implode(',',array_map(static fn($i)=>'person'.$i.'@example.test',range(1,50))).',vendor@example.test';
+$longFilter=$id();$call(1,'filter_save',array_replace($fields,['id'=>$longFilter,'expected_revision'=>0,'direction'=>'from','watch'=>false]));
+$longRecipients='"'.str_repeat('Long sender display name ',60).'" <vendor@example.test>';
 $longProvider=static function($method,$url)use($longRecipients):array{
     if(str_contains($url,'/messages?'))return ['status'=>200,'json'=>['messages'=>[['id'=>'longmail']]]];
-    return ['status'=>200,'json'=>['id'=>'longmail','threadId'=>'longthread','internalDate'=>'1796364000000','snippet'=>'Bounded preview','payload'=>['headers'=>[['name'=>'From','value'=>'other@example.test'],['name'=>'To','value'=>$longRecipients],['name'=>'Subject','value'=>'Shoot location']]]]];
+    return ['status'=>200,'json'=>['id'=>'longmail','threadId'=>'longthread','internalDate'=>'1796364000000','snippet'=>'Bounded preview','payload'=>['headers'=>[['name'=>'From','value'=>$longRecipients],['name'=>'To','value'=>'owner@example.test'],['name'=>'Subject','value'=>'Shoot location']]]]];
 };
 $longResult=vp3_desk_email_check_v1($pdo,1,['production_id'=>$pid,'id'=>$longFilter,'check_id'=>$id()],static fn()=>true,$longProvider);
-ok($longResult['state']==='complete'&&$longResult['count']===1,'recipient matching uses the complete header beyond the native 500-character presentation preview');
+ok($longResult['state']==='complete'&&$longResult['count']===1,'sender matching uses the complete From header beyond the native 500-character presentation preview');
 $call(1,'member_remove',['user_id'=>2,'expected_revision'=>2]);
 reject(fn()=>$read(2),404,'member removal immediately withdraws production access');
 ok(vp3_desk_call_v1($pdo,2,'list',[],static fn()=>true)['productions']===[],'removed productions disappear from the former members home');

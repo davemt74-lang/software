@@ -1,0 +1,32 @@
+VP3 Production email picker and owner-controlled routing
+
+1. Upload/extract the complete merged Cloud ZIP while preserving config.php,
+   private/ and uploads/. Run the normal Database Upgrade. This feature reuses
+   the Production Desk tables and requires no additional cron.
+2. Open Workspace > Productions and a production you own. Add item > Add incoming
+   email opens your connected inbox chooser. Search reads message headers only.
+   Preview opens one message. Choose an optional story, choose whether to share
+   this email with the team, and use Add email to production.
+   Story routing preserves existing sharing; a newly linked story stays private.
+3. An open Gmail message also has Add to production in its existing reader.
+   Select an owned production and optional story. This does not change or send
+   the original email. Leaving Share unchecked keeps the contribution private.
+4. Only the production owner can manage sender rules. Existing exact From
+   matching, explicit sharing, status history and optional five-minute checks
+   remain available. Automatic checks default off and reuse the established
+   agent-worker-v1910.php --executor=cloud schedule.
+5. Earlier contributor-owned rules are stopped and retain private history/Stop.
+   Their inbox access is not transferred to the owner. Earlier recipient-based
+   owner rules must be reviewed and saved as From-address rules before checking.
+6. A duplicate Add preserves the existing sharing/story. Edit the contribution
+   to change them. Removed messages require Restore from Removed contributions;
+   sender rules and retries never recreate removed cards.
+
+Acceptance after upload:
+- Search/preview incoming mail in a production you own, then share one test email.
+- Add an already-open email to a production, including an optional story.
+- Verify a teammate can read that shared email but cannot search your inbox or
+  manage sender rules, and cannot read an email you kept private.
+- Confirm owner-controlled sender-rule checks and their saved status history.
+
+No real provider mailbox, live host or carrier call is exercised by the package.

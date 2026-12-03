@@ -4,6 +4,7 @@ require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/agent-catch-up-v1.php';
 require_once __DIR__.'/includes/phone-agent-workspace-v1.php';
 require_once __DIR__.'/includes/production-desk-v1.php';
+require_once __DIR__.'/includes/production-email-view-v1.php';
 require_permission('account.access');require_permission('chat.access');
 $user=current_user();$pdo=db();vp3_phone_agent_workspace_owner_v1($pdo,$user);
 header('Cache-Control: private, no-store');header('Referrer-Policy: no-referrer');
@@ -11,6 +12,7 @@ $pid=is_string($_GET['production']??null)&&preg_match('/\A[a-f0-9]{32}\z/D',$_GE
 ?>
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VP3 · Production Home</title>
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e(url('/production-desk-v1.css?v='.substr(hash_file('sha256',__DIR__.'/production-desk-v1.css'),0,12))) ?>">
+<?= vp3_production_email_runtime_v1($user,vp3_catch_up_page_binding_v1($user)) ?>
 <script src="<?= e(url('/production-desk-v1.js?v='.substr(hash_file('sha256',__DIR__.'/production-desk-v1.js'),0,12))) ?>" defer></script></head>
 <body class="production-desk-page"><div class="chat-app">
 <?php $workspaceSidebarUser=$user;$workspaceSidebarActive='productions';require __DIR__.'/includes/workspace-sidebar-v82.php'; ?><div class="chat-sidebar-backdrop" id="chatSidebarBackdrop"></div>

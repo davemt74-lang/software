@@ -101,6 +101,7 @@ function vp3_desk_source_v1(PDO $pdo, array $s, array $n): array
         return ['available'=>true,'title'=>$r['title'],'summary'=>(string)($r['album']??'').' · '.(string)($r['duration']??''),'url'=>url('/track.php?id='.(int)$r['id'])];
     }
     if (in_array($kind,['email','email_filter'],true)) {
+        if((int)$n['source_owner_id']!==(int)$s['production']['owner_user_id']||$kind==='email_filter'&&(int)$n['contributor_id']!==(int)$s['production']['owner_user_id'])return ['available'=>false,'reason'=>'production_owner_email_only'];
         $c=vp3_desk_email_grant_v1($pdo,$n);
         $out=['available'=>true,'title'=>$kind==='email_filter'?'Email filter':'Linked email','summary'=>'Gmail · read-only reference','url'=>''];
         if ($kind==='email') {
@@ -187,6 +188,7 @@ function vp3_desk_choices_v1(PDO $pdo, array $s, array $input): array
     $after=$input['after']??'';
     if (!is_string($after)||($after!==''&&!preg_match('/\A[A-Za-z0-9-]{1,64}\z/D',$after))) throw new RuntimeException('Invalid source cursor.',422);
     if (in_array($kind,['email','email_filter'],true)) {
+        vp3_desk_email_owner_v1($s);
         if (!vp3_desk_table_v1($pdo,'agent_connections_v1')) return ['ok'=>true,'items'=>[],'next'=>''];
         $connections=vp3_desk_q_v1($pdo,"SELECT id,account_email AS title FROM agent_connections_v1 WHERE owner_user_id=? AND provider='gmail' AND status='connected' AND read_enabled=1 ORDER BY id",[$s['actor']])->fetchAll(PDO::FETCH_ASSOC);
         return ['ok'=>true,'items'=>$connections,'next'=>''];
