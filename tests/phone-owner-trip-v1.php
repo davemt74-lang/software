@@ -6,11 +6,15 @@ $root=sys_get_temp_dir().'/vp3-owner-trip-'.bin2hex(random_bytes(8));mkdir($root
 $key=random_bytes(32);file_put_contents($root.'/private/ai-key.php','<?php return '.var_export(base64_encode($key),true).';');
 register_shutdown_function(static function()use($root):void{unlink($root.'/private/ai-key.php');rmdir($root.'/private');rmdir($root);});
 require_once __DIR__.'/phone-push-delivery-fixture-v1.php';
+require_once dirname(__DIR__).'/includes/notifications.php';
+function url(string $path):string{return $path;}
 $dsn=(string)getenv('VP3_TEST_MYSQL_DSN');
 if($dsn!==''){$dsn=preg_replace('/;dbname=[^;]*/','',$dsn);$server=ppd_connect($dsn);$database='vp3_owner_trip_'.bin2hex(random_bytes(6));$server->exec('CREATE DATABASE '.$database);register_shutdown_function(static fn()=>$server->exec('DROP DATABASE IF EXISTS '.$database));$dsn.=';dbname='.$database;}
 $GLOBALS['ppd_db']=$pdo=ppd_connect($dsn?:'sqlite::memory:');$base=time();
 ppd_schema($pdo);vp3_phone_push_delivery_install_v1($pdo);vp3_phone_owner_location_install_v1($pdo);
-ppd_check(vp3_phone_owner_trip_ready_v1($pdo),'explicit trip migration is repeatable');
+$pdo->exec('CREATE TABLE notifications(id INTEGER,user_id INTEGER,type VARCHAR(50),title VARCHAR(190),body VARCHAR(500),target_url VARCHAR(500),source_type VARCHAR(80),source_id INTEGER)');
+ppd_check(vp3_phone_owner_trip_ready_v1($pdo)&&vp3_phone_trip_history_ready_v1($pdo)
+    &&schema_metadata_column_exists($pdo,'vp3_phone_trip_here_v1','coming_out_epoch'),'explicit trip migration is repeatable');
 vp3_phone_push_configure_v1($pdo,['role'=>'admin'],true,$base,$key);
 vp3_phone_push_delivery_configure_v1($pdo,['role'=>'admin'],['enabled'=>true,'revision'=>1,'subject'=>'ops@example.test'],$base,$key);
 vp3_phone_push_delivery_heartbeat_v1($pdo,$base,['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>'ready']);
@@ -329,14 +333,52 @@ $here=fn(array $intent)=>vp3_phone_trip_meetup_owner_v1($pdo,1,'owner_trip_here'
 ppd_reject(409,fn()=>$here(array_replace($hereIntent,['destination_revision'=>1])),'I’m here cannot notify a destination different from the one shown to the owner');
 $shareRef=$startedPickup['point']['share_ref'];
 vp3_phone_owner_location_action_v1($pdo,1,'owner_trip_pause',['device_id'=>$id,'share_ref'=>$shareRef,'request_id'=>$nonce()]);
+$reply=fn(array $phone,string $hereRef)=>vp3_phone_device_v1($pdo,$phone['token'],'trip_coming_out',['trip_ref'=>$startedRef,'here_ref'=>$hereRef])['device']['owner_location'];
+ppd_reject(409,fn()=>$reply($a,$nonce()),'Coming out requires an I’m here alert');
 $hereResult=$here($hereIntent);$hereTrip=$hereResult['owner_location']['trip']['current'];
 ppd_check($hereTrip['here_epoch']>0&&$hereTrip['state']==='on_my_way'&&$hereResult['owner_location']['point']['paused'],'I’m here preserves paused GPS and does not claim automatic arrival');
 $hereRef=$hereResult['notification']['event_ref'];
 $hereSource=vp3_phone_push_delivery_event_source_v1(vp3_phone_push_delivery_event_v1($pdo,$hereRef));
 ppd_check(vp3_phone_push_source_target_v1($pdo,$d,$hereSource,time())===['tab'=>'location']&&vp3_phone_push_source_target_v1($pdo,ppd_row($pdo,$b),$hereSource,time())===null,'only the intended companion can open the I’m here notification');
 ppd_check($here($hereIntent)['duplicate']&&(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_trip_here'")->fetchColumn()===1,'repeated I’m here sends keep one notification per destination');
+$replyRef=$hereTrip['here_ref'];
+ppd_reject(409,fn()=>$reply($a,$nonce()),'a reply cannot use a different I’m here alert');
+ppd_reject(409,fn()=>$reply($b,$replyRef),'another paired phone cannot reply');
+$replied=$reply($a,$replyRef);
+$replyEpoch=$replied['trip']['current']['coming_out_epoch'];
+ppd_check($replyEpoch>0&&$replied['trip']['current']['state']==='on_my_way'&&$replied['point']['paused'],'Coming out saves the reply while GPS is paused without advancing the trip');
+ppd_check($reply($a,$replyRef)['trip']['current']['coming_out_epoch']===$replyEpoch,'a retried reply preserves the original timestamp');
+$notices=$pdo->query("SELECT user_id,title,target_url FROM notifications WHERE type='phone_trip_reply'")->fetchAll();
+ppd_check(count($notices)===1&&(int)$notices[0]['user_id']===1&&$notices[0]['title']==='Coming out'
+    &&str_contains($notices[0]['target_url'],'device_id='.$id),'Coming out sends exactly one notification to the account owner’s connected trip');
 $afterHere=$end($shareRef)['owner_location'];
 ppd_check($afterHere['trip']['current']['here_epoch']===$hereTrip['here_epoch']&&$afterHere['trip']['current']['destination']===['name'=>'Pickup pin'],'ended pickup keeps the manual notice timestamp and clears the precise pin');
+$history=fn(array $phone,array $page=[])=>vp3_phone_device_v1($pdo,$phone['token'],'trip_history',$page)['trip_history'];
+$ownerPage=fn(array $page=[])=>vp3_phone_trip_history_owner_v1($pdo,1,['device_id'=>$id]+$page);
+$archive=static fn(array $page)=>array_values(array_filter($page['items'],static fn(array $trip)=>$trip['trip_ref']===$startedRef))[0]??null;
+$page=$history($a);$tripSummary=$archive($page);
+ppd_check($page===$ownerPage()&&$tripSummary['destination']==='Pickup pin'
+    &&array_keys($tripSummary)===['trip_ref','destination','started_epoch','ended_epoch','ended_reason','events']
+    &&array_column($tripSummary['events'],'kind')===['on_my_way','here','coming_out','ended'],'both sides see the completed trip, quick replies and timestamps without pickup coordinates');
+ppd_check($history($b)['items']===[],'a separate paired phone has its own history');
+ppd_reject(404,fn()=>vp3_phone_trip_history_owner_v1($pdo,2,['device_id'=>$id]),'another account cannot read the trip history');
+ppd_reject(422,fn()=>$history($a,['before'=>'invalid']),'trip history rejects a malformed cursor');
+$newTrip=$start(array_replace($body,['request_id'=>$nonce(),'fix_at'=>time()]))['owner_location'];
+ppd_check($newTrip['trip']['current']['trip_ref']!==$startedRef&&$archive($history($a))===$tripSummary,'starting another trip preserves the archived quick replies');
+ppd_reject(409,fn()=>$reply($a,$replyRef),'a delayed reply cannot cross into another trip');
+$end($newTrip['point']['share_ref']);
+$older=[];
+$cursor=null;
+do{
+    $page=$history($a,$cursor?['before'=>$cursor]:[]);
+    $older=array_merge($older,array_column($page['items'],'trip_ref'));
+    $cursor=$page['next'];
+}while($cursor&&count($older)<100);
+ppd_check(count($older)>10&&count($older)===count(array_unique($older))&&!$cursor,'pagination crosses trips sharing an end second without dropping or repeating records');
+$future=vp3_phone_transaction_v1($pdo,static fn()=>vp3_phone_trip_history_page_v1($pdo,array_replace($d,['expires_at'=>$base+32*86400]),[],$base+31*86400));
+ppd_check($future['items']===[]&&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_trip_history_v1')->fetchColumn()===0,'expired archives are removed from trip history');
+ppd_check(count($ownerPage()['items'])===1,'the last completed trip can migrate from the legacy current-trip row');
 vp3_phone_owner_v1($pdo,1,'revoke',['device_id'=>$id,'request_id'=>bin2hex(random_bytes(16)),'generation'=>(int)$d['generation']]);
 ppd_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_owner_trips_v1')->fetchColumn()===0&&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_owner_trip_events_v1')->fetchColumn()===0,'disconnect erases trip state and receipts');
+ppd_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_trip_history_v1')->fetchColumn()===0,'disconnect erases the archive');
 echo 'PHONE_OWNER_TRIP_V1=PASS ('.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).")\n";

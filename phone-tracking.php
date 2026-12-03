@@ -45,6 +45,7 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-owner-location-share-v1.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e($asset('phone-trip-status-v1.css')) ?>">
 <script defer src="<?= e($asset('phone-trip-status-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-trip-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
@@ -134,6 +135,7 @@ require __DIR__.'/includes/member-header.php';
           <h3>Favorite trips</h3><ul id="phone-trip-shortcut-list"></ul>
         </section>
         <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
+        <details id="phone-trip-history" class="phone-notification-panel phone-trip-history" hidden><summary>Trip history</summary></details>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
         <section id="phone-communication-profile" class="phone-connected-profile" aria-label="Connected user communication and activity" hidden></section>
         <div id="phone-dialer-owner-host"></div>

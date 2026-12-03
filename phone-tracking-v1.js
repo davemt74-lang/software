@@ -25,6 +25,8 @@
   const changeDestination=byId('phone-trip-change-destination'),saveShortcut=byId('phone-trip-save-shortcut');
   const pickupPanel=byId('phone-trip-pickup-request'),shortcutPanel=byId('phone-trip-shortcuts'),shortcutList=byId('phone-trip-shortcut-list');
   const pickupRequestPanel=byId('phone-pickup-request');
+  const tripHistory=window.VP3PhoneTripHistoryV1?.({host:byId('phone-trip-history'),
+    load:async(id,before)=>(await request('trip_history',{device_id:id,...(before?{before}:{})})).trip_history});
   let tripActionAttempt=null,shortcutSignature='';
   const destinationChoices=new Map(),etaChoices=new Map();
   let savedDestinations=null, destinationRead=null, renderedDestinations=null, destinationDeviceId='';
@@ -53,6 +55,7 @@
   let linkedDevice = new URLSearchParams(location.search).get('device_id');
   const initialInformation=new URLSearchParams(location.search).get('profile')==='information';
   const initialManaged=new URLSearchParams(location.search).get('profile')==='managed';
+  const initialTrip=new URLSearchParams(location.search).get('profile')==='trip';
   let openManagedFromLink=initialManaged;
   let resumeSelection = null;
   let choiceToRevoke = null;
@@ -484,6 +487,13 @@
       devices[index]={...devices[index],dialer:result.dialer};render();return result;
     }finally{writing=false;void refresh();}
   }
+  function connectedCallReady(d){
+    const p=d?.communication,link=d?.agent_chat;
+    return p?.call_permission_saved===true&&/^[a-f0-9]{32}$/.test(p.profile_id||'')
+      &&Number.isSafeInteger(p.revision)&&p.revision>0&&Number.isSafeInteger(p.phone_revision)&&p.phone_revision>0
+      &&Number.isSafeInteger(link?.conversation_id)&&link.conversation_id>0&&Number.isSafeInteger(link.agent_id)&&link.agent_id>=0
+      &&typeof window.VP3PhoneWorkspaceV1?.openConnectedPhone==='function';
+  }
   function renderCommunication(d){
     const host=byId('phone-communication-profile');if(!host)return;
     host.hidden=!d;
@@ -492,7 +502,7 @@
     exchange?.bind(d,available&&!document.hidden,profileTab==='information');
     if(profileTab==='information'&&exchange&&host.contains(exchange.root)&&host.dataset.exchangeDevice===d.id)return;
     const p=d.communication;
-    const extra=profileTab==='activity'?[connection(d),d.last_seen_at,effectiveState(d),d.history_state,d.history_retention_days,Boolean(camera.liveCamera(d)),Boolean(d.agent_chat?.conversation_id)]:profileTab==='permissions'?[d.allow_location,d.holder_can_save_places,Boolean(camera.liveCamera(d)),writing]:[d.agent_chat,typeof window.VP3PhoneWorkspaceV1?.openConnectedPhone==='function'];
+    const extra=profileTab==='activity'?[connection(d),d.last_seen_at,effectiveState(d),d.history_state,d.history_retention_days,Boolean(camera.liveCamera(d)),Boolean(d.agent_chat?.conversation_id)]:profileTab==='permissions'?[d.allow_location,d.holder_can_save_places,Boolean(camera.liveCamera(d)),writing]:[d.agent_chat,connectedCallReady(d)];
     const sig=JSON.stringify([d.id,d.generation,p,profileTab,extra,d.push,d.agent_access,d.editor_access,editorProjects]);
     if(sig===profileSignature)return;
     // Do not overwrite an in-progress permission form on an unrelated GPS poll.
@@ -517,7 +527,7 @@
       field('Information requests',p?.request_permission_saved?'Preference saved':'Off');
       if(p){field('Calling hours',p.window_start+' – '+p.window_end+' · '+p.timezone);field('Call limit',p.max_calls_per_day+' per day · '+p.min_gap_minutes+' min between calls');}
       host.append(facts);
-      const ready=p.call_permission_saved===true&&Number.isSafeInteger(d.agent_chat?.conversation_id)&&d.agent_chat.conversation_id>0&&typeof window.VP3PhoneWorkspaceV1?.openConnectedPhone==='function';
+      const ready=connectedCallReady(d);
       const actions=element('div',undefined,'phone-command-row'),call=actionButton('open_connected_call','Call phone','phone-primary');call.disabled=!ready;actions.append(call);host.append(actions);
       host.append(element('p',ready?'Place a user-requested call with your assigned line. The Phone drawer will ask for confirmation.':!p.call_permission_saved?'Both calling permissions are required.':!d.agent_chat?.conversation_id?'Open the paired phone chat to establish its linked conversation.':'The assigned browser calling service is unavailable.','phone-detail-meta'));
       host.append(element('p','Autonomous Agent calls remain disabled. Use Information to share updates or send requests.','phone-detail-meta'));
@@ -605,6 +615,8 @@
   function renderDetail(d) {
     detail.hidden = !d;
     window.VP3PhoneTripStatusV1?.render(byId('phone-owner-trip-progress'),d?.owner_location?.trip);
+    const tripState=d?.owner_location?.trip;
+    tripHistory?.bind(d?.id,tripState?.history_ready===true,available,tripState?.current?.state==='ended'?tripState.current.trip_ref:null);
     renderTripExtras(d);
     tripControls.hidden=!d;
     if(d){
@@ -620,7 +632,7 @@
     renderCommunication(d);
     const shared=d?.owner_location?.point;
     const ownerLive=Boolean(shared&&!shared.paused&&seconds()-shared.updated_epoch<=20&&seconds()-shared.fix_at<60&&ownerShare?.active(d.id));
-    const signature = JSON.stringify(d ? [d.id,d.name,d.role,d.agent_chat,d.allow_location,d.holder_can_save_places,d.generation,d.latitude,d.longitude,d.accuracy,d.fix_at,d.expires_at,connection(d),effectiveState(d),followId,camera.liveCamera(d)?.session_id,d.owner_location,ownerShare?.active(d.id),ownerLive,ownerShare?.pendingTrip(d.id),writing,available] : []);
+    const signature = JSON.stringify(d ? [d.id,d.name,d.role,d.agent_chat,connectedCallReady(d),d.allow_location,d.holder_can_save_places,d.generation,d.latitude,d.longitude,d.accuracy,d.fix_at,d.expires_at,connection(d),effectiveState(d),followId,camera.liveCamera(d)?.session_id,d.owner_location,ownerShare?.active(d.id),ownerLive,ownerShare?.pendingTrip(d.id),writing,available] : []);
     if (signature === detailSignature) return;
     detailSignature = signature;
     const focused = summary.contains(document.activeElement) ? document.activeElement.dataset.action : null;
@@ -670,6 +682,12 @@
       if(trip.here_ready&&shared){
         const here=actionButton('send_trip_here',trip.current.here_epoch?'I’m here posted':'I’m here');
         here.disabled=writing||!available||Boolean(trip.current.here_epoch)||shared.expires_epoch<=seconds();actions.append(here);
+      }
+      if(connectedCallReady(d)){
+        const call=actionButton('open_connected_call','☎','phone-trip-call');
+        call.setAttribute('aria-label','Call phone');call.setAttribute('aria-haspopup','dialog');
+        call.title='Call phone';call.disabled=!available;
+        actions.append(call);
       }
       const end=actionButton('owner_trip_end','End trip','phone-primary');end.disabled=writing||!available;actions.append(end);
     }
@@ -800,6 +818,7 @@
       pendingHost.append(card);
     }
   }
+  window.addEventListener('vp3:phone-workspace-ready',()=>render());
   function render() {
     const approved = devices.filter(d => d.status === 'approved');
     if (requestNotice && !status.dataset.failure) {
@@ -813,7 +832,7 @@
       }
     }
     // A link from private Chat refers to one specific phone, even after access changes.
-    if (linkedDevice !== null) selectedId = approved.find(d => d.id === linkedDevice && (initialInformation||initialManaged||d.allow_location))?.id || '';
+    if (linkedDevice !== null) selectedId = approved.find(d => d.id === linkedDevice && (initialInformation||initialManaged||initialTrip||d.allow_location))?.id || '';
     else if (!approved.some(d => d.id === selectedId)) selectedId = approved[0]?.id || '';
     if (!devices.some(d => d.id === followId && hasPoint(d))) followId = '';
     camera.update(approved);
@@ -875,7 +894,7 @@
   async function request(action, fields, keepalive=false) {
     const url = new URL(root.dataset.endpoint, location.href);
     const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',keepalive,headers:{'X-VP3-Working-Attention':root.dataset.binding, Accept:'application/json'}};
-    if (['state','history','places','information_list','push_status','push_notice'].includes(action)) {
+    if (['state','history','trip_history','places','information_list','push_status','push_notice'].includes(action)) {
       url.searchParams.set('action',action);
       for (const [key,value] of Object.entries(fields || {})) url.searchParams.set(key,value);
     }
@@ -1122,7 +1141,7 @@
       });
       void operation.finally(()=>{if(tripStart&&!ownerShare.pendingTrip(d.id)){etaChoices.delete(d.id);autoEnd.value='0';}writing=false;render();void refresh();});
     } else if (action === 'open_connected_call') {
-      if(event.isTrusted&&window.VP3PhoneWorkspaceV1?.openConnectedPhone?.(d,event.target.closest('button'))!==true)status.textContent='Review the current connected phone and assigned line before calling.';
+      if(event.isTrusted&&(!connectedCallReady(d)||window.VP3PhoneWorkspaceV1.openConnectedPhone(d,button)!==true))status.textContent='Review the current connected phone and assigned line before calling.';
     } else if (action === 'open_stream') {
       camera.open(d,false);
     } else if (action === 'follow') {

@@ -46,7 +46,10 @@
     const get=id=>document.getElementById('phone-owner-'+id),host=get('map');if(!host)return null;
     const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
     let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null;
-    let routeRequest=null;
+    const replyButton=get('trip-reply'),replyStatus=get('trip-reply-status');
+    const history=window.VP3PhoneTripHistoryV1?.({host:document.getElementById('phone-trip-history'),
+      load:async(id,before)=>(await request('trip_history',before?{before}:{})).trip_history});
+    let routeRequest=null,reply=null;
     let pickup=null,pickupMarker=null;
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
     const now=()=>Math.floor(Date.now()/1000)+offset;
@@ -114,6 +117,15 @@
       const here=get('trip-here'),hereEpoch=current?.here_epoch;
       here.hidden=!hereEpoch;
       setText(here,hereEpoch?'I’m here · '+new Date(hereEpoch*1000).toLocaleTimeString():'');
+      const replyKey=current?.here_ref?device.id+':'+current.here_ref:null;
+      if(reply?.key!==replyKey)reply=replyKey?{key:replyKey,pending:false,message:'',epoch:0}:null;
+      const replyEpoch=current?.coming_out_epoch||reply?.epoch;
+      replyButton.hidden=!reply||!p||p.share_ref!==current?.share_ref||current.state==='ended'||Boolean(replyEpoch);
+      replyButton.disabled=!ready||Boolean(reply?.pending);
+      const message=replyEpoch?'Coming out sent · '+new Date(replyEpoch*1000).toLocaleTimeString():reply?.message||'';
+      replyStatus.hidden=!message;
+      setText(replyStatus,message);
+      history?.bind(device?.id,trip?.history_ready===true,ready,current?.state==='ended'?current.trip_ref:null);
       renderPickup();
       const phoneHealth=get('gps-health');
       phoneHealth.hidden=!device||!tripStatus;
@@ -239,6 +251,21 @@
         if(pickup===attempt)attempt.notice=error.status===409?'This trip changed. Check Location and try again.':'Couldn’t confirm. Try the same action again.';
       }finally{attempt.busy=false;if(pickup===attempt)render();}
     }
+    replyButton.addEventListener('click',async event=>{
+      const attempt=reply,current=device?.owner_location?.trip?.current;
+      if(!event.isTrusted||!ready||document.hidden||replyButton.hidden||!attempt||attempt.pending||!current?.here_ref)return;
+      attempt.pending=true;attempt.message='Sending…';render();
+      try{
+        const result=await request('trip_coming_out',{trip_ref:current.trip_ref,here_ref:current.here_ref});
+        const updated=result.device?.owner_location?.trip?.current;
+        if(reply!==attempt)return;
+        if(result.device?.id!==device?.id||updated?.here_ref!==current.here_ref||!updated.coming_out_epoch)
+          throw new Error('Reply unavailable');
+        attempt.epoch=updated.coming_out_epoch;attempt.message='';
+      }catch(error){
+        if(reply===attempt)attempt.message=error.status===409?'This trip changed. Check Location before replying.':'Couldn’t confirm. Tap Coming out to try again.';
+      }finally{attempt.pending=false;if(reply===attempt)render();}
+    });
     get('pickup-send')?.addEventListener('click',event=>void submitPickup(event,false));
     get('pickup-withdraw')?.addEventListener('click',event=>void submitPickup(event,true));
     function renderRoute(trip,route){
