@@ -14,6 +14,7 @@
     function frame(){host.removeAttribute('aria-busy');host.replaceChildren(el('h2','Shared lists'));const p=el('p');p.role='status';host.append(p);}
     function errorMessage(error,writing=false){return [401,403,404,419].includes(error.status)?'List access changed. Refresh this phone to check its current shares.':error.status===409?'This list or its permissions changed. Refresh before trying again.':writing?'The change could not be confirmed. Retry the same action or refresh to read the saved list.':'Shared lists could not be read. Use Refresh shared lists to try again.';}
     async function refresh(force=false,more=false){
+      if(force)stopVoice();
       if(!visible()||loading||saving||voice||(!force&&Date.now()-last<14000))return;
       loading=true;last=Date.now();const token=++serial,ref=selected;status('Refreshing shared lists…');
       try{
@@ -39,7 +40,7 @@
     }
     function render(){
       stopVoice();frame();const controls=el('div');controls.className='phone-shared-list-actions';host.append(controls);
-      if(selected)controls.append(button('All shared lists',()=>{selected='';listData=null;void refresh(true);}));
+      if(selected)controls.append(button('All shared lists',()=>{stopVoice();selected='';listData=null;void refresh(true);}));
       controls.append(button('Refresh shared lists',()=>refresh(true)));
       if(!selected){
         if(!lists.length)host.append(el('p','No lists have been shared with this phone.'));
@@ -64,9 +65,11 @@
       }
     }
     const timer=setInterval(()=>{if(!host.querySelector('input:focus')&&(selected?(listData?.items.length||0)<=50:lists.length<=20))void refresh();},15000);
-    const tab=document.getElementById('phone-tab-requests');const open=()=>{if(enabled){frame();status('Checking current list access…');setTimeout(()=>void refresh(true),0);}};tab?.addEventListener('click',open);
+    const tab=document.getElementById('phone-tab-requests');const open=()=>{if(enabled){stopVoice();frame();status('Checking current list access…');setTimeout(()=>void refresh(true),0);}};tab?.addEventListener('click',open);
+    const navigation=event=>{if(event.target.closest?.('[role="tab"]'))queueMicrotask(()=>{if(!visible())stopVoice();});};
+    document.addEventListener('click',navigation);document.addEventListener('keydown',navigation);
     const visibility=()=>{if(document.hidden){++serial;loading=false;stopVoice();frame();}else void refresh(true);};document.addEventListener('visibilitychange',visibility);
-    const dispose=()=>{clearInterval(timer);tab?.removeEventListener('click',open);document.removeEventListener('visibilitychange',visibility);clear();};window.addEventListener('pagehide',dispose,{once:true});
+    const dispose=()=>{clearInterval(timer);tab?.removeEventListener('click',open);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('click',navigation);document.removeEventListener('keydown',navigation);clear();};window.addEventListener('pagehide',dispose,{once:true});
     return {bind(d,active){const nextIdentity=d?.status==='approved'?[d.id,d.generation].join(':'):'';const nextEnabled=!!active&&!!nextIdentity;if(identity!==nextIdentity||enabled!==nextEnabled)clear();identity=nextIdentity;device=d;enabled=nextEnabled;host.hidden=!enabled;if(enabled){if(!host.children.length){frame();status('Open Requests to read shared lists.');}void refresh();}}};
   };
 })();
