@@ -53,13 +53,13 @@ function vp3_task_snapshot_v3(PDO $pdo,array $u,array $p,int $listId,string $tim
 {
     $zone=reminder_zone_v1($timezone);$list=vp3_task_controls_record_v1($pdo,$u,$p,'list',$listId);
     if($list['archived_at']!==null)throw new RuntimeException('Restore this list before saving a template.',409);
-    $q=$pdo->prepare('SELECT task_id FROM agent_task_list_items_v1 WHERE list_id=? ORDER BY created_at,task_id LIMIT 201');$q->execute([$listId]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
+    $q=$pdo->prepare("SELECT i.task_id FROM agent_task_list_items_v1 i JOIN agent_memory_items t ON t.id=i.task_id WHERE i.list_id=? AND t.is_active=1 AND t.memory_type IN ('task','commitment') ORDER BY i.created_at,i.task_id LIMIT 201");$q->execute([$listId]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
     if(count($ids)>200)throw new RuntimeException('Choose a list with at most 50 active items for a template.',422);
     $items=[];$versions=[$list['revision']];$day=$now->setTimezone(new DateTimeZone($zone))->setTime(0,0);
     foreach($ids as $id){
         $r=vp3_task_controls_record_v1($pdo,$u,$p,'task',(int)$id);$versions[]=$r['revision'];if($r['archived_at']!==null)continue;
         $due=vp3_task_daily_day_v2($r['due_at'],$zone);$offset=$due===null?null:max(0,(int)$day->diff(new DateTimeImmutable($due,new DateTimeZone($zone)))->format('%r%a'));
-        $items[]=['source_id'=>$r['id'],'title'=>$r['title'],'notes'=>$r['notes'],'priority_rating'=>$r['priority_rating'],'due_days'=>$offset,'reminder'=>vp3_task_snapshot_schedule_v3($r['reminder'],$now)];
+        $items[]=['source_id'=>$r['id'],'title'=>vp3_task_list_text_v1($r['title'],180),'notes'=>reminder_text_v1($r['notes'],4000),'priority_rating'=>$r['priority_rating'],'due_days'=>$offset,'reminder'=>vp3_task_snapshot_schedule_v3($r['reminder'],$now)];
     }
     if(count($items)>50)throw new RuntimeException('Choose a list with at most 50 active items for a template.',422);
     $snapshot=['source_list_id'=>$listId,'name'=>$list['title'],'timezone'=>$zone,'priority_rating'=>$list['priority_rating'],'reminder'=>vp3_task_snapshot_schedule_v3($list['reminder'],$now),'items'=>$items];
@@ -87,6 +87,7 @@ function vp3_task_cycle_schedule_v3(array $s,DateTimeImmutable $now,bool $routin
     $tz=new DateTimeZone($s['timezone']);$date=$now->setTimezone($tz)->modify('+'.$s['days'].' days')->format('Y-m-d');
     $local=new DateTimeImmutable($date.'T'.$s['time'],$tz);
     if($local<=$now)$local=(new DateTimeImmutable($now->setTimezone($tz)->format('Y-m-d').'T'.$s['time'],$tz))->modify('+1 day');
+    if(!$routine&&$s['recurrence']==='weekdays'&&(int)$local->format('N')>5)$local=$local->modify('+'.(8-(int)$local->format('N')).' days');
     return vp3_task_controls_schedule_v1(['start_local'=>$local->format('Y-m-d\TH:i:s'),'timezone'=>$s['timezone'],'recurrence'=>$routine?'none':$s['recurrence'],'delivery'=>$s['delivery']],'Task reminder',$now);
 }
 /** Caller owns the account lock and transaction. A cycle commits all canonical rows or none. */
