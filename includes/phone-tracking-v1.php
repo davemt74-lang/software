@@ -22,6 +22,7 @@ require_once __DIR__.'/phone-push-delivery-v1.php';
 require_once __DIR__.'/phone-push-events-v1.php';
 require_once __DIR__.'/phone-notification-audit-v1.php';
 require_once __DIR__.'/phone-agent-workspace-schema-v1.php';
+require_once __DIR__.'/production-workspace-v1.php';
 
 const VP3_PHONE_INVITE_SECONDS_V1 = 300;
 const VP3_PHONE_FRESH_SECONDS_V1 = 60;

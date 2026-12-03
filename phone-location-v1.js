@@ -158,6 +158,7 @@
   }
   const camera = window.VP3PhoneCameraHolder?.(request);
   const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({beforeCapture:()=>camera?.prepareCapture?.()});
+  const productionTasks=window.VP3PhoneProductionTasksV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const mediaReviews=window.VP3PhoneMediaReviewsHolderV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
   const ownerLocation = window.VP3PhoneOwnerLocationV1?.();
@@ -195,7 +196,7 @@
     else if(target.tab==='location'||target.tab==='phone')chat?.openLocation?.();
     else if(target.tab==='chat')chat?.openNotification(target.request_id);
     else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_ref);
-    else if(target.tab==='editor')await mediaReviews?.openNotification(target.media_review_ref);
+    else if(target.tab==='editor'){if(target.assignment_ref)await productionTasks?.openNotification(target.assignment_ref);else await mediaReviews?.openNotification(target.media_review_ref);}
     else if(target.tab==='requests'&&device?.communication?.request_permission_saved===true){
       if(await (chat?.openRequests?.()??chat?.openConnection())===false||dead||pending||notification.device_id!==device?.id)return;
       infoDetails.open=true;renderInformation();exchange?.openNotification(target.exchange_id);
@@ -390,6 +391,7 @@
     ownerLocation?.bind(paired,owner,available&&!queued&&navigator.onLine!==false&&!dead);
     chat?.bind(paired?.id || null, available && navigator.onLine !== false);
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
+    productionTasks?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     mediaReviews?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     agentWorkspace?.bind(paired,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!queued&&!claim);
     const gps = Boolean(secure && navigator.geolocation);

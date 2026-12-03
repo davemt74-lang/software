@@ -237,6 +237,8 @@ function vp3_phone_notification_health_v1(PDO $pdo,int $owner,int $now,?string $
 function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n):bool
 {
     $scope=[(int)$n['owner_user_id'],$n['device_id']];$ref=$n['source_ref'];
+    if($n['kind']==='response'&&preg_match('/^capture:([a-f0-9]{32})$/D',$ref,$m))
+        return vp3_production_ready_v1($pdo)&&(bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_production_events_v1 WHERE id=? AND owner_user_id=? AND device_id=?',[$m[1],...$scope])->fetchColumn();
     if($n['kind']==='response'&&preg_match('/^chat:([1-9][0-9]*)$/D',$ref,$m))
         return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND device_id=? AND user_message_id=?',[...$scope,$m[1]])->fetchColumn();
     if($n['kind']==='response'&&preg_match('/^([a-f0-9]{32}):([1-9][0-9]*)$/D',$ref,$m))

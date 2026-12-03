@@ -30,6 +30,7 @@ $mainSidebarPrimaryLabels = [
     'connections'=>'Connections',
     'knowledge'=>'Knowledge',
     'media_library'=>'Media Library',
+    'productions'=>'Productions',
     'phone_tracking'=>'Phone Tracking',
     'canvases'=>'Canvases',
     'hardware_builds'=>'Hardware Builds',
@@ -54,6 +55,7 @@ $mainSidebarPrimaryIcons = [
     'connections'=>'⇄',
     'knowledge'=>'◇',
     'media_library'=>'▧',
+    'productions'=>'▤',
     'phone_tracking'=>'⌖',
     'canvases'=>'▣',
     'hardware_builds'=>'◈',
@@ -78,6 +80,7 @@ $mainSidebarPrimarySections = [
     'connections'=>'Workspace',
     'knowledge'=>'Workspace',
     'media_library'=>'Workspace',
+    'productions'=>'Workspace',
     'phone_tracking'=>'Workspace',
     'canvases'=>'Workspace',
     'hardware_builds'=>'Workspace',
@@ -112,6 +115,10 @@ if(isset($mainSidebarLinkIndex['hardware_store'])){
     $afterHardware=array_search(isset($mainSidebarLinkIndex['hardware_builds'])?'hardware_builds':'canvases',$mainSidebarPrimaryOrder,true)+1;
     array_splice($mainSidebarPrimaryOrder,$afterHardware,0,['hardware_store']);
     $mainSidebarPrimaryKeys['hardware_store']=true;
+}
+if(isset($mainSidebarLinkIndex['productions'])){
+    array_splice($mainSidebarPrimaryOrder,array_search('canvases',$mainSidebarPrimaryOrder,true)+1,0,['productions']);
+    $mainSidebarPrimaryKeys['productions']=true;
 }
 if ($mainSidebarActive === 'phone_tracking' && isset($phoneChatUrl, $mainSidebarLinkIndex['chat'])) {
     $mainSidebarLinkIndex['chat']['url'] = $phoneChatUrl;
