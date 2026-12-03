@@ -22,7 +22,7 @@ $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_buil
     'agent_promotion_publications_v1','agent_promotion_clicks_v1','agent_promotion_orders_v1',
     'vp3_youtube_watch_v1','vp3_youtube_playhead_v1','vp3_youtube_saved_playlists_v1','vp3_youtube_playlist_plays_v1',
     'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1','vp3_coding_canvas_image_selections_v1','vp3_coding_canvas_image_selection_ops_v1','vp3_canvas_image_chat_v1','vp3_call_image_grants_v1','vp3_call_image_requests_v1','vp3_call_image_reviews_v1','vp3_call_image_review_actions_v1','vp3_call_image_followups_v1','vp3_call_visual_proposals_v1','vp3_call_app_requests_v1'];
-$githubCiTables=['agent_github_ci_insights_v1'];
+$githubCiTables=['agent_github_ci_insights_v1','agent_github_releases_v1'];
 $newTables=array_merge($newTables,$githubCallTables,$githubChatTables,$githubCiTables);
 $deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1'];
 $newTables=array_merge($newTables,$deviceTables);
@@ -250,6 +250,7 @@ require_once dirname(__DIR__).'/includes/agent-operator-owner-phone-v1.php';
 require_once dirname(__DIR__).'/includes/agent-github-escalations-schema-v1.php';
 require_once dirname(__DIR__).'/includes/chat-github-watches-schema-v1.php';
 require_once dirname(__DIR__).'/includes/github-ci-insights-schema-v1.php';
+require_once dirname(__DIR__).'/includes/github-release-schema-v1.php';
 // The legacy connection DDL is MySQL-only. Keep that dependency isolated while
 // executing its actual GitHub schema hooks against this shared PDO.
 // Removing the canonical hook must fail this page journey, not be masked by a stub.
@@ -261,7 +262,7 @@ function agent_connections_install_v1(PDO $connection): void
     $end=$start===false?false:strpos($ddl,"\nfunction ",$start+1);
     if($start===false||$end===false)throw new RuntimeException('Cannot locate the canonical connection installer.');
     $body=substr($ddl,$start,$end-$start);
-    foreach(['agent-github-escalations-schema-v1.php'=>'vp3_github_escalations_install_v1','chat-github-watches-schema-v1.php'=>'vp3_chat_github_watches_install_v1','github-ci-insights-schema-v1.php'=>'vp3_github_ci_install_v1'] as $file=>$install){
+    foreach(['agent-github-escalations-schema-v1.php'=>'vp3_github_escalations_install_v1','chat-github-watches-schema-v1.php'=>'vp3_chat_github_watches_install_v1','github-ci-insights-schema-v1.php'=>'vp3_github_ci_install_v1','github-release-schema-v1.php'=>'vp3_github_releases_install_v1'] as $file=>$install){
         if(!str_contains($body,"require_once __DIR__.'/$file';"))throw new RuntimeException('Connection installer does not load '.$file);
         preg_match_all('/\b('.preg_quote($install,'/').')\s*\(\s*\$pdo\s*\)\s*;/', $body, $hooks);
         if(count($hooks[1])!==1)throw new RuntimeException('Connection installer must call '.$install.' exactly once.');
@@ -355,6 +356,7 @@ if($modern){
     vp3_github_escalations_install_v1($fixture);
     vp3_chat_github_watches_install_v1($fixture);
     vp3_github_ci_install_v1($fixture);
+    vp3_github_releases_install_v1($fixture);
     foreach($musicModules as [, $install])$install($fixture);
     vp3_phone_browser_settings_install_v1($fixture);
     vp3_profile_responses_install_v1($fixture);
@@ -528,6 +530,8 @@ if($music){
     foreach($newTables as $table)check(table_exists($table),'Upgrade skipped required table '.$table);
     check(vp3_github_escalations_ready_v1($fixture),'Upgrade skipped real GitHub escalation storage');
     check(vp3_chat_github_watches_ready_v1($fixture),'Upgrade skipped real GitHub Chat watch storage');
+    check(vp3_github_releases_ready_v1($fixture),'Upgrade skipped real private GitHub release storage');
+    check((int)$fixture->query('SELECT COUNT(*) FROM agent_github_releases_v1')->fetchColumn()===0,'Upgrade must not create release reviews or trigger provider work');
     check(vp3_github_ci_ready_v1($fixture),'Upgrade skipped real GitHub CI snapshot storage');
     check((int)$fixture->query('SELECT COUNT(*) FROM agent_github_ci_insights_v1')->fetchColumn()===0,'Upgrade must not create CI snapshots or start collectors');
     check(count(array_filter($calls,fn($call)=>$call==='agent_connections_install_v1'))===1,'Upgrade must use the canonical connection installer exactly once');
@@ -593,7 +597,7 @@ if($music){
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
     if($missingGithubCalls)check(!vp3_github_escalations_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub escalation GET must report missing storage without installing it');
-    if($missingGithubCi)check(!vp3_github_ci_ready_v1($fixture)&&!table_exists(substr($mode,8)),'CI insight GET must not install storage');
+    if($missingGithubCi){$ready=substr($mode,8)==='agent_github_releases_v1'?vp3_github_releases_ready_v1($fixture):vp3_github_ci_ready_v1($fixture);check(!$ready&&!table_exists(substr($mode,8)),'CI/release GET must not install storage');}
     if($missingGithubChat)check(!vp3_chat_github_watches_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub Chat GET must report missing storage without installing it');
 }
 check($fixture->query('SELECT value FROM existing_content')->fetchColumn() === 'preserve me', 'Upgrade changed existing content');

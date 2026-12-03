@@ -51,7 +51,7 @@ function vp3_github_ci_analyze_v1(PDO $pdo,array $actor,string $watch,string $re
     if(!vp3_github_ci_ready_v1($pdo))throw new DomainException('Run Database Upgrade to save CI analysis.',503);
     $ctx=vp3_github_ci_source_v1($pdo,$actor,$watch,true);$owner=(int)$actor['id'];$now=time();$lease=bin2hex(random_bytes(16));
     if($revision!==$ctx['watch']['revision']||$head!==$ctx['record']['head']||$base!==$ctx['record']['base_sha'])throw new DomainException('The selected watch changed. Refresh its source first.',409);
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$watch,$ctx,$owner,$now,$lease):void{
+    vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$actor,$watch,$ctx,$owner,$now,$lease):void{
         $fresh=vp3_github_ci_source_v1($pdo,$actor,$watch,true);vp3_github_ci_equal_v1($ctx,$fresh);$row=vp3_github_ci_row_v1($pdo,$owner,$watch);
         if((int)($row['requested_epoch']??0)>$now-300)throw new Vp3DevelopmentGitHubErrorV1('CI analysis is cooling down. Open the saved snapshot before refreshing again.',429,300-($now-(int)$row['requested_epoch']));
         $backoff=max((int)$fresh['watch']['retry_until'],vp3_github_watch_backoff_v1($pdo,$owner,$fresh['grant']['stamp']));if($backoff>$now)throw new Vp3DevelopmentGitHubErrorV1('GitHub reads are paused until the provider reset.',429,$backoff-$now);
@@ -74,14 +74,14 @@ function vp3_github_ci_analyze_v1(PDO $pdo,array $actor,string $watch,string $re
         if(!hash_equals($ctx['grant']['stamp'],$access['stamp']))throw new DomainException('GitHub access changed during CI analysis.',409);
         $report=vp3_github_ci_collect_v1($ctx['record'],(int)$ctx['watch']['repository_id'],[$access['client'],'get'],time());
         $encoded=json_encode($report,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);if(strlen($encoded)>300000)throw new RuntimeException('The bounded CI snapshot exceeded its storage budget.');
-        section12_owner_transaction($pdo,$owner,static function()use($pdo,$actor,$watch,$ctx,$lease,$owner,$encoded):void{
+        vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$actor,$watch,$ctx,$lease,$owner,$encoded):void{
             $fresh=vp3_github_ci_source_v1($pdo,$actor,$watch,true);vp3_github_ci_equal_v1($ctx,$fresh);
             if(!hash_equals($lease,$fresh['watch']['lease_token'])||(int)$fresh['watch']['lease_until']<=time())throw new DomainException('CI read lease expired. Refresh after the cooldown.',409);
             $pdo->prepare("UPDATE agent_github_ci_insights_v1 SET report_enc=?,grant_stamp=?,watch_revision=?,refreshed_epoch=?,reason='' WHERE owner_user_id=? AND watch_id=?")
                 ->execute([ai_encrypt_secret($encoded),$ctx['stamp'],$ctx['watch']['revision'],time(),$owner,$watch]);
         });
     }catch(Throwable $error){
-        section12_owner_transaction($pdo,$owner,static function()use($pdo,$watch,$ctx,$owner,$error,$lease):void{
+        vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$watch,$ctx,$owner,$error,$lease):void{
             $row=vp3_github_watch_row_v1($pdo,$owner,$watch);if(!$row||!hash_equals($lease,$row['lease_token']))return;
             $reason=match((int)$error->getCode()){429=>'rate_limited',401,403,404=>'access_changed',409=>'source_changed',default=>'evidence_unavailable'};
             $pdo->prepare('UPDATE agent_github_ci_insights_v1 SET reason=? WHERE owner_user_id=? AND watch_id=?')->execute([$reason,$owner,$watch]);
@@ -90,7 +90,7 @@ function vp3_github_ci_analyze_v1(PDO $pdo,array $actor,string $watch,string $re
             catch(Vp3DevelopmentGitHubErrorV1 $changed){if(!in_array($changed->getCode(),[401,403,409],true))throw $changed;}
         });throw $error;
     }finally{
-        section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$watch,$lease):void{$pdo->prepare("UPDATE agent_github_watches_v1 SET lease_token='',lease_until=0 WHERE owner_user_id=? AND id=? AND lease_token=?")->execute([$owner,$watch,$lease]);});
+        vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$owner,$watch,$lease):void{$pdo->prepare("UPDATE agent_github_watches_v1 SET lease_token='',lease_until=0 WHERE owner_user_id=? AND id=? AND lease_token=?")->execute([$owner,$watch,$lease]);});
     }
     return vp3_github_ci_read_v1($pdo,$actor,$watch,$rate);
 }

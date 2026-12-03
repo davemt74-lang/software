@@ -1,0 +1,24 @@
+{
+  "contract": "vp3.release.policy.v1",
+  "product": "cloud",
+  "artifact_kind": "full_source_zip",
+  "branch": "main",
+  "packager_workflow": ".github/workflows/production-deploy-package.yml",
+  "artifact_name": "software-production-deploy",
+  "required_workflows": [
+    ".github/workflows/recovery-baseline.yml",
+    ".github/workflows/package-entitlements-v340.yml",
+    ".github/workflows/gmail-composer-v1.yml",
+    ".github/workflows/homeserver-runtime-journey.yml"
+  ],
+  "required_checks": [
+    "Source authority and image references (PHP 8.1)",
+    "Source authority and image references (PHP 8.4)",
+    "Source picker, Chat recovery and reference-photo journeys"
+  ],
+  "packaging_rules": "vp3-cloud-rsync-v1",
+  "required_files": ["index.php", "chat.php", "includes/bootstrap.php", "upgrade.php", "VP3_RELEASE_POLICY.json"],
+  "requires_database_upgrade": true,
+  "upgrade_notes": ["docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt"],
+  "database_rollback_verified": false
+}

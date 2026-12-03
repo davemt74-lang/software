@@ -13,8 +13,10 @@ const reads=async()=>{try{return (await fs.readFile(path.join(f.root,'ci-reads.j
 try{
   let r=await call('read');check(r.status===200&&r.data.insights.report===null&&await reads()===0,'actual saved CI read makes no provider request');
   const session=await fetch(f.base+'/session.php'),cookie=session.headers.get('set-cookie').split(';')[0];
+  await f.configure({owner_lock_pause:true});
   const results=await Promise.all([call('analyze'),call('analyze',{}, {cookie})]);
-  check(results.filter(r=>r.status===200).length===1&&results.filter(r=>r.status===429).length===1,'independent HTTP sessions share one durable credential lease/cooldown');
+  await f.configure({owner_lock_pause:false});
+  check(results.filter(r=>r.status===200).length===1&&results.filter(r=>r.status===429).length===1,'independent HTTP sessions share one durable credential lease/cooldown: '+JSON.stringify(results.map(x=>({status:x.status,error:x.data.error}))));
   r=results.find(r=>r.status===200);check(r.data.insights.report.attempts.length===4&&r.data.insights.report.metrics.retries.failed_then_passed===1,'actual controller collects exact run attempts and retry outcomes');
   const count=await reads();check(count>0&&count<=26,'real controller metadata collection retains a hard request budget');
   check(Number(f.scalar('SELECT COUNT(*) FROM agent_github_ci_insights_v1'))===1&&Number(f.scalar('SELECT COUNT(*) FROM chat_messages'))===1,'concurrent analysis preserves one encrypted snapshot and original Chat message');
