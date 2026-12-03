@@ -264,6 +264,7 @@ function vp3_agent_activity_lists_v1(PDO $pdo, array $scope): array
     $query->execute([(int)$scope['user']['id'], $scope['agent_id']]);
     $items = [];
     foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        if(!vp3_task_controls_active_v1($pdo,(int)$scope['user']['id'],$scope['agent_id'],'list',(int)$id))continue;
         $note = vp3_task_list_note_v1($pdo, $scope['user'], $scope['principal'], (int)$id, 200);
         $open = count(array_filter($note['items'], static fn(array $task): bool => !$task['done']));
         $detail = $open.' open '.($open === 1 ? 'task' : 'tasks');

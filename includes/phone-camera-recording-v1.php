@@ -219,6 +219,8 @@ function vp3_phone_record_publish_v1(PDO $pdo,array $row,int $parts,int $size,st
         vp3_phone_owner_activity_notice_v1($pdo,$owner,$row['device_id'],'editor','recording:'.$row['id'],'chat.php?agent='.($row['agent_id']?:'system').'&conversation_id='.$row['conversation_id']);
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_record_chunks_v1 WHERE recording_id=?',[$row['id']]);
         if (!rename($part,$root.'/'.$filename)) throw new RuntimeException('Could not publish private video.',503);
+        try{vp3_phone_media_review_receive_v1($pdo,vp3_phone_row_v1($pdo,$owner,$row['device_id']),$asset);}
+        catch(Throwable $e){unlink($root.'/'.$filename);throw $e;}
     } finally {
         if (is_resource($out)) fclose($out);
         if (is_file($part)) unlink($part);

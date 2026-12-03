@@ -10,6 +10,15 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||!is_int($source['expires_epoch']??null)||$source['expires_epoch']<=$now)return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
+    if($type==='media_review'){
+        if(!is_string($id)||preg_match('/^[a-f0-9]{32}$/D',$id)!==1||!is_int($revision))return null;
+        require_once __DIR__.'/phone-media-review-v1.php';
+        try{$current=vp3_phone_media_review_holder_source_v1($pdo,$d,$id);
+            $request=vp3_phone_media_review_request_v1($pdo,(int)$d['owner_user_id'],(int)$current['row']['asset_id']);
+            if($request&&$request['state']==='pending'&&((int)$request['editor_revision']!==vp3_phone_editor_view_v1($pdo,$d)['revision']||(int)$request['expires_epoch']<=$now))return null;
+            return (int)$current['row']['revision']===$revision?['tab'=>'editor','media_review_ref'=>$id]:null;
+        }catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404,409,503],true))throw $e;return null;}
+    }
     if($type==='owner_notice')return vp3_phone_owner_notice_current_v1($pdo,$d,$source,$now)?['tab'=>'owner','notice_ref'=>$id]:null;
     if($type==='approval'){
         if(!vp3_phone_notification_ready_v1($pdo))return null;

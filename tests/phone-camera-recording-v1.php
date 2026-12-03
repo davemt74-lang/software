@@ -109,9 +109,22 @@ $submit($body+['index'=>0],$first);
 vp3_phone_camera_holder_v1($pdo,$phone['token'],'stop',$session);
 check_record($pdo->query('SELECT COUNT(*) FROM vp3_phone_record_chunks_v1')->fetchColumn()===0,'Camera stop purges partial clips');
 reject_record(fn()=>$submit($body+['index'=>1],$last),409);
+vp3_paired_phone_bind_v1($pdo,$did,1,0,8);
+$device=vp3_phone_row_v1($pdo,1,$did);
+vp3_phone_editor_owner_v1($pdo,1,['device_id'=>$did,'generation'=>(int)$device['generation'],'expected_revision'=>0,'enabled'=>true]);
+$source=vp3_phone_media_review_source_v1($pdo,1,(int)$receipt['asset_id']);
+$reviewContext=['asset_id'=>(int)$receipt['asset_id'],'agent_id'=>0,'conversation_id'=>8,'message_id'=>(int)$source['receipt_id']];
+$retake=vp3_phone_media_review_owner_v1($pdo,1,'media_review_retake',$reviewContext+['operation_id'=>bin2hex(random_bytes(16)),'expected_revision'=>0,'instructions'=>'Another camera angle'],static fn()=>true)['review'];
+check_record($retake['state']==='retake_requested','A stopped requested recording can ask for a new Editor take without reviving camera sharing');
+$newSubmission=['device_id'=>$did,'generation'=>(int)$device['generation'],'submission_id'=>bin2hex(random_bytes(16)),'editor_revision'=>1,'route_revision'=>0,
+    'retake_request_ref'=>$retake['retake']['request_ref'],'index'=>0,'total_bytes'=>strlen($clip),'mime_type'=>'video/webm','title'=>'A new camera angle','duration_seconds'=>1];
+vp3_phone_media_chunk_v1($pdo,$phone['token'],$newSubmission,$first);
+vp3_phone_media_chunk_v1($pdo,$phone['token'],array_replace($newSubmission,['index'=>1]),$last);
+check_record(vp3_phone_media_review_owner_v1($pdo,1,'media_review_get',$reviewContext,static fn()=>true)['review']['state']==='new_take_received','Requested recording and Editor retake share one preserved lineage');
 $pdo->exec("UPDATE vp3_phone_devices_v1 SET device_status='revoked' WHERE id=".$pdo->quote($did));
 reject_record(fn()=>$holder('review',$ids+$take),403);
 $pdo->exec('DELETE FROM vp3_phone_camera_sessions_v1');
+check_record(count(vp3_phone_media_review_owner_v1($pdo,1,'media_review_get',$reviewContext,static fn()=>true)['review']['versions'])===2,'Session cleanup preserves receipt-backed review history and both takes');
 $saved=$pdo->query('SELECT * FROM vp3_phone_chat_turns_v1')->fetch(PDO::FETCH_ASSOC);
 check_record($saved['map_link']==='camera_clip' && vp3_phone_chat_actions_v1($saved['map_link'],0,8,$saved['map_device_id'])[0]['url']===$receipt['file_url']
     && is_file($path),'Owner keeps the private clip and durable Chat action after grant and session cleanup');

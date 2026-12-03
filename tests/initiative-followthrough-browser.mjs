@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 // The shipped Chat/voice clients and reply CSS are real. HTTP persistence,
 // intent/provider output, CAS and source changes are controlled transport
 // fixtures; actual authority/execution tests live at the PHP boundary.
-const files=['chat.js','chat-voice.js','agent-activity-hub-v1.js'];
+const files=['chat.js','chat-voice.js','agent-activity-hub-v1.js','voice-lease-v122.js','task-controls-voice-v1.js'];
 const sources=Object.fromEntries(await Promise.all(files.map(async name=>[name,await fs.readFile(new URL('../'+name,import.meta.url),'utf8')])));
 const css=await fs.readFile(new URL('../chat.css',import.meta.url),'utf8');
 const preVoice=(await fs.readFile(new URL('../chat.php',import.meta.url),'utf8')).match(/\$voiceBootstrap = '([^']+)';/)[1];
@@ -14,7 +14,7 @@ const origin='https://initiative-followthrough.test';
 const reference=id=>(id===10?'a':id===11?'b':'c').repeat(64);
 function gate(){let arrive,release;return {arrived:new Promise(r=>{arrive=r;}),released:new Promise(r=>{release=r;}),arrive:()=>arrive(),release:()=>release()};}
 
-async function fixture(agent=7,{mobile=false,voice=false,coordination=false,example=false}={}){
+async function fixture(agent=7,{mobile=false,voice=false,coordination=false,example=false,quick=false}={}){
   const context=await browser.newContext({viewport:{width:mobile?390:1280,height:850}}),sends=[],errors=[];
   const posts=new Map([10,11,20].map(id=>[id,{message_id:id,owner_user_id:1,agent_id:agent,
     conversation_id:id===20?43:42,run_id:90+id,reply_ref:reference(id),revision:1,state:'open'}]));
@@ -34,7 +34,7 @@ async function fixture(agent=7,{mobile=false,voice=false,coordination=false,exam
     window.StonefellowPremiumVoiceV122=()=>({warm:async()=>false,stop(){},createStream(){}});
   },{voice});
   const messages=cid=>[
-    ...histories.get(cid).map(id=>{const p=posts.get(id);return {id,role:'assistant',message:id===10?'I can investigate the launch research.':id===11?'I can prepare the product follow-up.':'Another Chat has its own proposal.',
+    ...histories.get(cid).map(id=>{const p=posts.get(id);return {id,role:'assistant',message:id===10?(quick?'Would you like me to investigate the launch research?':'I can investigate the launch research.'):id===11?'I can prepare the product follow-up.':'Another Chat has its own proposal.',
       context_json:JSON.stringify({source:'agent_initiative',...(coordination&&(id===10||id===11)
         ?{initiative_output:{type:'initiative_coordination',state:id===10?'needs_owner':'watching'}}:{}),initiative_work:{owner_user_id:p.owner_user_id,agent_id:p.agent_id,
         conversation_id:p.conversation_id,run_id:p.run_id,review_actions:[],followthrough:{reply_ref:p.reply_ref,revision:p.revision,state:p.state}}})};}),
@@ -53,6 +53,7 @@ async function fixture(agent=7,{mobile=false,voice=false,coordination=false,exam
       <div id="chatComposerShell"><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button><button type="button" id="chatVoiceButton">Voice</button></form><div id="chatVoiceStatus"></div></div>
       <script>window.STONEFELLOW_CHAT={userId:1,agentId:${agent},initialConversationId:42,initialView:'chat',endpoint:'/api/chat-v236.php',csrf:'fixture',workingAttentionBinding:'owner-a-session'};</script>
       ${preVoice}<script src="/chat.js"></script><script src="/chat-voice.js"></script>
+      ${quick?'<script src="/voice-lease-v122.js"></script><script src="/task-controls-voice-v1.js"></script>':''}
       ${example?'<script>window.VP3_ORB_CONFIG={ownerKey:"1",agentId:7,activityEndpoint:"/api/hub",workingAttentionBinding:"owner-a-session"};</script><script src="/agent-activity-hub-v1.js"></script>':''}`});
     if(sources[url.pathname.slice(1)])return route.fulfill({contentType:'text/javascript',body:sources[url.pathname.slice(1)]});
     if(!url.pathname.startsWith('/api/chat'))return route.fulfill({status:404});
@@ -104,6 +105,31 @@ const send=async(page,text)=>{await page.locator('#chatInput').fill(text);await 
 const settled=page=>page.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy());
 
 try{
+  for(const mobile of [false,true]){
+    const quick=await fixture(7,{voice:true,coordination:true,mobile,quick:true});
+    try{
+      quick.state('discussed');const page=await quick.open(),post=page.locator('[data-chat-message-id="10"]');
+      await post.getByRole('button',{name:'Yes',exact:true}).waitFor();
+      assert.equal(await post.getByRole('button',{name:'No thanks',exact:true}).count(),1);
+      assert.equal(await post.getByRole('button',{name:'Later',exact:true}).count(),1);
+      await page.locator('#chatInput').fill('Keep this draft');await post.getByRole('button',{name:'Yes',exact:true}).click();
+      assert.equal(quick.sends.length,0);assert.equal(await page.locator('#chatInput').inputValue(),'Keep this draft');
+      await page.locator('#chatInput').fill('');await post.getByRole('button',{name:'Yes',exact:true}).click();await settled(page);
+      assert.equal(quick.sends[0].message,'Yes');assert.deepEqual(quick.sends[0].initiative_reply,{message_id:10,reply_ref:reference(10),revision:1});
+      console.log(`PASS ${mobile?'mobile':'desktop'} one-click standard replies preserve drafts and send the exact saved source`);
+      await post.getByRole('button',{name:'🎤 Reply',exact:true}).click();await page.waitForFunction(()=>recognizers.some(r=>r.active));
+      await page.evaluate(()=>{const r=recognizers.find(r=>r.active);r.onresult({resultIndex:0,results:[Object.assign([{transcript:'Follow up tomorrow'}],{isFinal:true})]});r.onend();});
+      await settled(page);assert.equal(quick.sends.length,2);assert.equal(quick.sends[1].message,'Follow up tomorrow');
+      assert.deepEqual(quick.sends[1].initiative_reply,{message_id:10,reply_ref:reference(10),revision:2});
+      console.log(`PASS ${mobile?'mobile':'desktop'} one-click microphone submits the dictated reply with its current source revision`);
+      await page.locator('[data-chat-message-id="11"]').getByRole('button',{name:'🎤 Reply',exact:true}).click();await page.waitForFunction(()=>recognizers.some(r=>r.active));
+      await page.evaluate(()=>window.lastQuickRecognizer=recognizers.find(r=>r.active));
+      await page.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.openConversation(43));
+      await page.evaluate(()=>{const r=lastQuickRecognizer;r.onresult({resultIndex:0,results:[Object.assign([{transcript:'Do not submit late speech'}],{isFinal:true})]});r.onend();});
+      assert.equal(quick.sends.length,2);assert.deepEqual(quick.errors,[]);
+      console.log(`PASS ${mobile?'mobile':'desktop'} direct voice reply cancels on Chat navigation and rejects late speech`);
+    }finally{await quick.context.close();}
+  }
   const example=await fixture(7,{example:true});
   try {
     const page=await example.open();

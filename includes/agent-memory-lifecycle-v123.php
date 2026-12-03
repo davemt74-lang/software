@@ -131,6 +131,7 @@ function agent_memory_v123_reconcile_user(array $user): array
     $activityTask=(string)($activity['task_title']??'');
 
     foreach($rows as $row){
+        if(in_array($row['memory_type']??'',['task','commitment'],true)&&function_exists('vp3_task_controls_active_v1')&&!vp3_task_controls_active_v1($pdo,$uid,(int)($row['user_agent_id']??0),'task',(int)$row['id']))continue;
         $id=(int)$row['id'];$type=(string)$row['memory_type'];$subject=(string)$row['subject'];$text=(string)$row['memory_text'];$meta=agent_memory_v123_metadata($row);
         $identity=$type.'|'.agent_brain_normalize($subject!==''?$subject:$text);
         if(isset($seen[$identity])){
@@ -185,6 +186,7 @@ function agent_memory_v123_tasks(array $user,bool $includeClosed=false,bool $rec
     }catch(Throwable $e){if($strict)throw new RuntimeException('Task records could not be read.',0,$e);return [];}
     $out=[];
     foreach($rows as $row){
+        $controls=function_exists('vp3_task_controls_state_v1')?vp3_task_controls_state_v1($pdo,$uid,(int)($row['user_agent_id']??0),'task',(int)$row['id']):['priority_rating'=>5,'archived_at'=>null];if($controls['archived_at']!==null)continue;
         $meta=agent_memory_v123_metadata($row);$status=(string)($meta['task_status']??'open');
         if(!$includeClosed&&in_array($status,['completed','cancelled'],true))continue;
         $due=(string)($meta['due_at']??'');
@@ -194,7 +196,7 @@ function agent_memory_v123_tasks(array $user,bool $includeClosed=false,bool $rec
         $sourceUrl=trim((string)($meta['source_url']??$origin['source_url']??''));
         $out[]=[
             'memory_id'=>(int)$row['id'],'task_key'=>(string)($meta['task_key']??sha1((string)$row['memory_hash'])),'kind'=>(string)($meta['task_kind']??$row['memory_type']),
-            'title'=>(string)$row['subject'],'text'=>(string)$row['memory_text'],'status'=>$status,'due_at'=>$due,
+            'priority_rating'=>$controls['priority_rating'],'title'=>(string)$row['subject'],'text'=>(string)$row['memory_text'],'status'=>$status,'due_at'=>$due,
             'confidence'=>agent_memory_v123_effective_confidence($row),'occurrences'=>(int)$row['occurrence_count'],'last_seen_at'=>(string)$row['last_seen_at'],
             'source_kind'=>(string)($meta['source_kind']??''),'source_label'=>$sourceLabel,'source_url'=>$sourceUrl,'origin'=>$origin,
             'user_agent_id'=>$scopeSql!==''?($agentId>0?$agentId:null):($row['user_agent_id']??null),
