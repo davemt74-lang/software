@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
+import {createServer} from 'node:http';
 import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -13,11 +14,20 @@ const php=process.env.VP3_PHP_BINARY||process.env.PHP_BINARY||'php',repo=fileURL
 const tripMode=process.env.VP3_PHONE_TRIP_STATUS==='1',startLabel=tripMode?'On my way':'Push location',stopLabel=tripMode?'End trip':'Stop pushing location';
 const temp=mkdtempSync(path.join(tmpdir(),tripMode?'vp3-phone-push-http-trip-':'vp3-owner-location-')),site=path.join(temp,'web'),sessions=path.join(temp,'sessions');
 const pushFixture=(action,values={})=>JSON.parse(execFileSync(php,[path.join(repo,'tests/phone-push-http-fixture-v1.php'),site,action,JSON.stringify(values)],{encoding:'utf8'}));
-let server,browser;const errors=[];
+let server,browser,router;const errors=[],routeCalls=[];
 try{
   const [owner,other]=preparePhoneSite(repo,site,sessions,php),port=await localPort(),baseURL='http://127.0.0.1:'+port;
   const pushConfig=tripMode?pushFixture('setup'):null;
-  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe']});
+  const env={...process.env,VP3_PHONE_ROUTE_OSRM_URL:''};
+  if(tripMode){
+    router=createServer((req,res)=>{
+      routeCalls.push({url:req.url,headers:req.headers});
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({code:'Ok',routes:[{duration:615}]}));
+    });
+    await new Promise((resolve,reject)=>router.once('error',reject).listen(0,'127.0.0.1',resolve));
+    env.VP3_PHONE_ROUTE_OSRM_URL=`http://127.0.0.1:${router.address().port}`;
+  }
+  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe'],env});
   server.stderr.on('data',data=>{if(/Fatal error|Uncaught|Parse error/.test(String(data)))errors.push(String(data));});
   for(let i=0;i<50;i++){try{if((await fetch(baseURL+'/health.txt')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
@@ -260,18 +270,84 @@ try{
     await form.getByRole('button',{name:'Save destination',exact:true}).click();
     await main.getByRole('button',{name:'Favorite Studio',exact:true}).click();
     await main.getByRole('button',{name:'Remove favorite Studio',exact:true}).waitFor();
+    await form.getByLabel('Destination name').fill('North gate');
+    await form.getByLabel('Latitude').fill('33.4475');
+    await form.getByLabel('Longitude').fill('-112.07');
+    await form.getByRole('button',{name:'Save destination',exact:true}).click();
+    await main.getByRole('button',{name:'Favorite North gate',exact:true}).waitFor();
     await main.getByRole('tab',{name:'Connected phones',exact:true}).click();
     const picker=main.getByLabel('Trip destination');
     assert.equal(await picker.locator('optgroup[label="Favorites"] option').count(),1,'favorited places appear in the trip picker');
     await picker.selectOption({label:'Studio'});
+    await main.getByLabel('Sharing duration',{exact:true}).selectOption('15');
+    await main.getByRole('button',{name:'Save trip shortcut',exact:true}).click();
+    const shortcut=main.getByRole('button',{name:'Studio · 15 min',exact:true});
+    await shortcut.waitFor();
+    await main.getByLabel('After confirmed arrival').selectOption('2');
+    const shareEta=main.getByRole('checkbox',{name:'Share driving ETA'});
+    assert.equal(await shareEta.isChecked(),false,'per-trip route consent is off by default');
+    await shareEta.check();
+    await phone.getByRole('tab',{name:'Chat',exact:true}).click();
     await desktop.setGeolocation({latitude:33.455,longitude:-112.07,accuracy:8});
     pushFixture('dispatch');
     await main.getByRole('button',{name:'On my way',exact:true}).click();
+    await main.getByRole('button',{name:'End trip',exact:true}).waitFor();
+    const tripRef=(await phoneAPI(handset,'status')).device.owner_location.trip.current.trip_ref;
+    assert.equal((await phoneAPI(second,'trip_eta',{trip_ref:tripRef})).refreshed,false,'the other paired phone cannot request an estimate');
+    assert.equal(routeCalls.length,0,'status reads and an inactive Location tab do not contact the route service');
+    await phone.getByRole('tab',{name:'Location',exact:true}).click();
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'Studio'}).waitFor();
     await phone.locator('#phone-owner-distance-label').filter({hasText:'Distance to destination'}).waitFor();
     assert.equal(await phone.locator('.phone-trip-phone-position').count(),0);
     assert.equal(await phone.locator('.phone-trip-destination-position').count(),1);
     assert.match(await phone.getByRole('link',{name:'Directions to destination'}).getAttribute('href'),/33\.45%2C-112\.07/);
+    await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
+    assert.equal(routeCalls.length,1);
+    assert.match(routeCalls[0].url,/^\/route\/v1\/driving\/-112\.07000,33\.45500;-112\.07000,33\.45000\?overview=false&steps=false&radiuses=150;150$/);
+    assert.equal(routeCalls[0].headers.cookie,undefined,'no paired-device identity reaches the route service');
+    assert.equal((await phoneAPI(handset,'trip_eta',{trip_ref:tripRef})).refreshed,false,'repeated reads share the per-trip request limit');
+    await phone.getByRole('button',{name:'Got it',exact:true}).click();
+    await phone.locator('#phone-owner-trip-acknowledgment-status').filter({hasText:/^Acknowledged · .+/}).waitFor();
+    const acknowledgedRoute=(await phoneAPI(handset,'status')).device;
+    assert.equal(acknowledgedRoute.location_state,'off');
+    assert.equal(acknowledgedRoute.owner_location.trip.current.route_eta.status,'estimated',
+      'acknowledgment preserves the opted-in route estimate without enabling receiver GPS');
+    if(process.env.VP3_PHONE_SCREENSHOTS){
+      mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});
+      for(const width of [320,390,1280]){
+        await phone.setViewportSize({width,height:844});
+        await phone.getByRole('tab',{name:'Chat',exact:true}).click();
+        await phone.getByRole('tab',{name:'Location',exact:true}).click();
+        await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
+        const geometry=await phone.evaluate(()=>({
+          body:document.documentElement.scrollWidth,width:innerWidth,
+          route:document.getElementById('phone-owner-route').getBoundingClientRect().toJSON()
+        }));
+        assert.ok(geometry.body<=width+1&&geometry.route.left>=0&&geometry.route.right<=width+1,
+          'the actual driving estimate fits the receiving screen: '+JSON.stringify(geometry));
+        await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,'trip-eta-'+width+'.png')});
+      }
+      await phone.setViewportSize({width:390,height:844});
+    }
+    pushFixture('dispatch');
+    await picker.selectOption({label:'North gate'});
+    await main.getByRole('button',{name:'Change destination',exact:true}).click();
+    await phone.locator('#phone-owner-destination-legend').filter({hasText:'North gate'}).waitFor();
+    await phone.locator('#phone-owner-trip-destination-change').filter({hasText:'Destination changed'}).waitFor();
+    const changed=pushFixture('dispatch').payloads;
+    assert.equal(changed.length,1,'a changed saved destination sends one alert');
+    assert.deepEqual((await phoneAPI(handset,'push_resolve',{device_id:firstId,event_ref:changed[0].event_ref})).target,{tab:'location'});
+    assert.equal((await phoneAPI(handset,'status')).device.owner_location.trip.current.trip_ref,tripRef);
+    await phone.getByText('Meet me here',{exact:true}).click();
+    await phone.getByRole('button',{name:'Use my location',exact:true}).click();
+    await phone.getByRole('button',{name:'Send pickup pin',exact:true}).click();
+    await main.getByRole('button',{name:'Use pickup pin',exact:true}).waitFor();
+    assert.equal((await phoneAPI(handset,'status')).device.location_state,'off','one-shot pickup does not start companion GPS sharing');
+    await main.getByRole('button',{name:'Use pickup pin',exact:true}).click();
+    await phone.locator('#phone-owner-destination-legend').filter({hasText:'Pickup pin'}).waitFor();
+    assert.equal(await phone.locator('#phone-owner-route').isVisible(),false,'pickup location stays outside the route provider');
+    await desktop.setGeolocation({latitude:33.4551,longitude:-112.07,accuracy:8});
+    await phone.locator('#phone-owner-details').filter({hasText:'33.45510'}).waitFor(); // Seed the outside baseline for the new pickup pin.
     pushFixture('dispatch');
     for(let attempt=0;attempt<7;attempt++){
       await desktop.setGeolocation({latitude:33.45006+attempt*0.000001,longitude:-112.07,accuracy:8});
@@ -279,13 +355,93 @@ try{
       if((await phoneAPI(handset,'status')).device.owner_location.trip.current.state==='arrived')break;
     }
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Arrived/}).waitFor();
+    await phone.getByText(/Sharing ends after arrival at/).waitFor();
+    assert.equal(await phone.locator('#phone-owner-route').isVisible(),false,'confirmed arrival removes the ETA');
     const delivered=pushFixture('dispatch').payloads;
     assert.equal(delivered.length,1,'one fixed destination arrival alert is dispatched with holder GPS off');
     assert.deepEqual((await phoneAPI(handset,'push_resolve',{device_id:firstId,event_ref:delivered[0].event_ref})).target,{tab:'location'});
     await main.getByRole('button',{name:'End trip',exact:true}).click();
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
     assert.equal(await phone.locator('.phone-trip-destination-position').count(),0);
+    await desktop.setGeolocation({latitude:33.455,longitude:-112.07,accuracy:8});
+    await shortcut.click();
+    await phone.locator('#phone-owner-destination-legend').filter({hasText:'Studio'}).waitFor();
+    const reopened=(await phoneAPI(handset,'status')).device.owner_location;
+    assert.equal(reopened.point.ends_epoch-reopened.point.shared_epoch,900,'one tap starts a new trip at the saved destination and duration');
+    assert.notEqual(reopened.trip.current.trip_ref,tripRef);
+    await main.getByRole('button',{name:'End trip',exact:true}).click();
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
+    pushFixture('dispatch');
+    await phone.getByText('Request a pickup',{exact:true}).click();
+    await phone.getByRole('button',{name:'Use my location',exact:true}).click();
+    await phone.getByRole('button',{name:'Send pickup request',exact:true}).click();
+    const acceptPickup=main.getByRole('button',{name:'On my way to pickup',exact:true});
+    await acceptPickup.waitFor();
+    const pretrip=(await phoneAPI(handset,'status')).device;
+    assert.equal(pretrip.owner_location.point,null,'the pickup request does not start owner sharing');
+    assert.equal(pretrip.location_state,'off','one-time pickup GPS does not enable receiver sharing');
+    assert.ok(pretrip.owner_location.pickup_request?.pickup_ref);
+    await main.locator('[data-focus="'+firstId+'"] small').filter({hasText:'Pickup requested'}).waitFor();
+    await acceptPickup.click();
+    await phone.locator('#phone-owner-destination-legend').filter({hasText:'Pickup pin'}).waitFor();
+    const acceptedPickup=(await phoneAPI(handset,'status')).device.owner_location;
+    assert.equal(acceptedPickup.pickup_request,null);
+    assert.equal(acceptedPickup.trip.current.destination.latitude,pretrip.owner_location.pickup_request.latitude);
+    assert.equal(acceptedPickup.trip.current.destination.longitude,pretrip.owner_location.pickup_request.longitude);
+    assert.equal(acceptedPickup.trip.current.state,'on_my_way');
+    const call=main.locator('.phone-trip-call');
+    assert.equal(await call.count(),0,'trips hide the call icon when calling is unavailable');
+    await main.evaluate(()=>{
+      window.VP3PhoneWorkspaceV1={openConnectedPhone(device,button){
+        window.testTripCall={id:device.id,label:button.getAttribute('aria-label')};return true;
+      }};
+    });
+    let callEnabled=true;
+    const callStateRoute=/\/api\/phone-tracking-v1\.php\?action=state$/;
+    await main.route(callStateRoute,async route=>{
+      const response=await route.fetch(),data=await response.json();
+      const receiver=data.devices.find(device=>device.id===firstId);
+      receiver.communication={call_permission_saved:callEnabled,profile_id:'a'.repeat(32),revision:1,phone_revision:1};
+      receiver.agent_chat={agent_id:0,conversation_id:123};
+      await route.fulfill({response,json:data});
+    });
+    await call.waitFor();
+    await call.click();
+    assert.deepEqual(await main.evaluate(()=>window.testTripCall),{id:firstId,label:'Call phone'},'the trip icon opens the existing calling workspace for the paired phone');
+    callEnabled=false;
+    await call.waitFor({state:'detached'});
+    await main.unroute(callStateRoute);
+    pushFixture('dispatch');
+    await main.getByRole('button',{name:'I’m here',exact:true}).click();
+    await phone.locator('#phone-owner-trip-here').filter({hasText:/^I’m here · .+/}).waitFor();
+    assert.match(await phone.locator('#phone-owner-trip-state').textContent(),/^On my way/,'the manual alert does not replace the automatic state');
+    const herePush=pushFixture('dispatch').payloads;
+    assert.equal(herePush.length,1,'manual presence dispatches one phone alert');
+    const opened=phone.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/phone-location-v1.php'
+      &&response.request().postDataJSON()?.action==='push_resolve');
+    await phone.goto('/phone-location.php?push_event='+herePush[0].event_ref);
+    assert.deepEqual((await (await opened).json()).target,{tab:'location'});
+    await phone.locator('#phone-owner-trip-here').filter({hasText:/^I’m here · .+/}).waitFor();
+    const hereHistory=(await phoneAPI(handset,'status')).device.push.delivery.history.items;
+    assert.ok(hereHistory.some(item=>item.kind==='owner_trip_here'&&item.stage==='opened'));
+    await phone.getByRole('button',{name:'Coming out',exact:true}).click();
+    await phone.locator('#phone-owner-trip-reply-status').filter({hasText:'Coming out sent'}).waitFor();
+    await main.locator('.phone-trip-card-coming-out').filter({hasText:'Coming out'}).waitFor();
+    assert.match(await phone.locator('#phone-owner-trip-state').textContent(),/^On my way/);
+    await main.getByRole('button',{name:'End trip',exact:true}).click();
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
+    for(const page of [main,phone]){
+      const history=page.locator('#phone-trip-history');
+      await history.getByText('Trip history',{exact:true}).click();
+      const pickups=history.locator('details').filter({has:page.locator('summary').filter({hasText:/^Pickup pin/})});
+      await pickups.first().waitFor();
+      const reply=pickups.filter({has:page.getByText('Coming out',{exact:true})});
+      await reply.locator('summary').click();
+      await reply.getByText('I’m here',{exact:true}).waitFor();
+      await reply.getByText('Coming out',{exact:true}).waitFor();
+    }
+    assert.deepEqual((await phoneAPI(second,'trip_history')).trip_history.items,[]);
   }
   assert.deepEqual(errors,[]);
-  console.log(tripMode?'PASS Real trip HTTP/browser: trip stages, location history, pause and resume, saved favorites, destination map, and a fixed destination arrival alert with receiver GPS off.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
-}finally{if(browser)await browser.close();if(server)server.kill();rmSync(temp,{recursive:true,force:true});}
+  console.log(tripMode?'PASS Real trip HTTP/browser: trip controls, pickup, I’m here, Coming out, scoped trip history and permission-gated calling.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
+}finally{if(browser)await browser.close();if(server)server.kill();if(router)router.close();rmSync(temp,{recursive:true,force:true});}

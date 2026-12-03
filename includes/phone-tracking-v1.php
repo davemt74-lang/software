@@ -92,6 +92,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
     }
     vp3_phone_history_schema_v1($pdo,$options);
     vp3_phone_places_schema_v1($pdo);
+    vp3_phone_trip_shortcuts_install_v1($pdo,$options);
     vp3_phone_arrival_schema_v1($pdo,$options);
     vp3_phone_checkin_install_v1($pdo,$options);
     vp3_phone_owner_location_install_v1($pdo,$options);
@@ -530,6 +531,8 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             vp3_phone_push_revoke_v1($pdo,$row,$now);
             return [];
         }
+        if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
+        if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];
         $receipt = [];
         $touch = (int)$row['last_seen_at'] < $now - 10;
         if ($action !== 'status') {
@@ -543,6 +546,12 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
                 $receipt=vp3_phone_push_delivery_holder_v1($pdo,$row,$action,$input,$now);
             } elseif ($action==='trip_acknowledge') {
                 $receipt=['trip_acknowledgment'=>vp3_phone_owner_trip_acknowledge_v1($pdo,$row,$input,$now)];
+            } elseif (in_array($action,['trip_pickup','trip_pickup_withdraw'],true)) {
+                $receipt=vp3_phone_trip_pickup_holder_v1($pdo,$row,$action,$input,$now);
+            } elseif (in_array($action,['pickup_request','pickup_request_withdraw'],true)) {
+                $receipt=vp3_phone_pickup_request_holder_v1($pdo,$row,$action,$input,$now);
+            } elseif ($action==='trip_coming_out') {
+                if(vp3_phone_trip_coming_out_holder_v1($pdo,$row,$input,$now))$receipt['coming_out_owner']=(int)$row['owner_user_id'];
             } elseif (in_array($action,['handoff_offer','handoff_cancel'],true)) {
                 $receipt=vp3_phone_handoff_holder_v1($pdo,$row,$action,$input,$now);
             } elseif ($action === 'save_communication_profile') {
@@ -597,6 +606,20 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         $public['handoff']=vp3_phone_handoff_view_v1($pdo,$row,$now);
         return ['device'=>$public,'owner_name'=>$ownerName] + $receipt;
     });
+    if(isset($result['coming_out_owner'])){
+        $owner=$result['coming_out_owner'];
+        unset($result['coming_out_owner']);
+        if(function_exists('create_notification'))create_notification($owner,'phone_trip_reply','Coming out',
+            'Your connected phone replied to I’m here.',url('/phone-tracking.php?profile=trip&device_id='.$result['device']['id'].'#phone-owner-trip-progress'),'phone_trip_reply');
+    }
+    if(array_key_exists('route_claim',$result)){
+        $claim=$result['route_claim'];
+        if($claim){
+            $duration=vp3_phone_trip_route_request_v1($claim['base'],$claim['point'],$claim['place']);
+            vp3_phone_trip_route_finish_v1($pdo,$claim,$hash,$duration);
+        }
+        return ['refreshed'=>$claim!==null];
+    }
     // Return no owner or device data, after committing the withdrawal.
     return $result ?: throw new RuntimeException('Phone connection unavailable.',403);
 }

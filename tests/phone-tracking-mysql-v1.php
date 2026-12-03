@@ -225,6 +225,7 @@ try {
     phone_test_remove_local_research($db);
     $db->exec('DROP TABLE vp3_phone_arrival_events_v1');
     $db->exec('DROP TABLE vp3_phone_arrival_rules_v1');
+    $db->exec('DROP TABLE IF EXISTS vp3_phone_trip_shortcuts_v1');
     $db->exec('DROP TABLE vp3_phone_history_points_v1, vp3_phone_places_v1');
     $db->exec('ALTER TABLE vp3_phone_devices_v1 DROP COLUMN history_state, DROP COLUMN history_retention_days,
         DROP COLUMN history_version, DROP COLUMN history_accepted_at, DROP COLUMN places_generation, DROP COLUMN place_permission_version');
