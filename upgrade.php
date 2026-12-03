@@ -340,6 +340,9 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_task_lists_v1')
         && table_exists('agent_task_list_items_v1')
         && table_exists('agent_task_list_actions_v1')
+        && table_exists('agent_task_controls_v1')
+        && table_exists('agent_task_reminder_links_v1')
+        && table_exists('agent_task_control_requests_v1')
         && table_exists('agent_participant_settings_v1')
         && table_exists('agent_participant_grants_v1')
         && table_exists('agent_participant_presence_v1')
@@ -465,6 +468,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_github_linked_ready_v1($schemaConnection)
         && vp3_phone_camera_ready_v1($schemaConnection)
         && vp3_phone_media_ready_v1($schemaConnection)
+        && vp3_phone_media_review_ready_v1($schemaConnection)
+        && vp3_production_ready_v1($schemaConnection)
         && vp3_phone_editor_ready_v1($schemaConnection)
         && vp3_phone_camera_map_ready_v1($schemaConnection)
         && vp3_phone_record_ready_v1($schemaConnection)
@@ -696,6 +701,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             reminder_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-task-lists-v1.php';
             vp3_task_lists_schema_v1($pdo);
+            require_once __DIR__.'/includes/agent-task-controls-state-v1.php';
+            vp3_task_controls_schema_v1($pdo);
             require_once __DIR__.'/includes/participant-updates-v1.php';
             vp3_participant_updates_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-motion-training-v1.php';

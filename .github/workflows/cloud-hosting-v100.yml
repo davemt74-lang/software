@@ -501,6 +501,9 @@ jobs:
         run: |
           php tests/phone-tracking-mysql-v1.php
           php tests/phone-location-checkins-v1.php
+          php tests/phone-owner-location-v1.php
+          php tests/phone-owner-arrival-v1.php
+          php tests/phone-owner-trip-v1.php
           php tests/system-apps-v100-mysql.php
           php tests/system-apps-v110-mysql.php
           php tests/system-apps-v120-mysql.php

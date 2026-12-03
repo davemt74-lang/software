@@ -1,0 +1,9 @@
+.phone-draft-panel{margin:1rem 0;border:1px solid #cddbd6;border-radius:12px;padding:12px;min-width:0;max-width:100%}
+.phone-draft-panel summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}
+.phone-draft-panel article{border-top:1px solid #cddbd6;margin-top:12px;padding-top:12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.phone-draft-panel article>strong,.phone-draft-panel article>p,.phone-draft-panel article>small{flex:0 0 100%;min-width:0;margin:0;overflow-wrap:anywhere;white-space:normal}
+.phone-draft-panel article>button,.phone-draft-panel article>a{max-width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere;margin:0}
+.phone-draft-panel article>a{display:inline-flex;align-items:center;padding:8px;color:#17554a;text-decoration:underline}
+
+#phone-media-name{overflow-wrap:anywhere;white-space:normal}
+#phone-media-save{display:inline-flex;align-items:center;min-height:44px;max-width:100%;padding:8px;overflow-wrap:anywhere}

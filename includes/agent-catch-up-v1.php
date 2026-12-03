@@ -89,6 +89,7 @@ function vp3_catch_up_reminders_v1(PDO $pdo,array $user,array $principal,DateTim
     foreach($rows as $row){
         $id=(int)$row['id'];
         if(!vp3_participant_resource_v1($pdo,$user,$principal,'reminder',$id))continue;
+        if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;
         if(!empty($row['followup_action_id'])||!empty($row['research_origin_json'])){if(!function_exists('reminder_initiative_agent_visible_v1'))throw new RuntimeException('Follow-up scope verification is unavailable.',503);if(!reminder_initiative_agent_visible_v1($pdo,$row,$principal))continue;}
         $at=vp3_catch_up_timestamp_v1($row['list_at']??null,new DateTimeZone('UTC'));
         if($at===null||$at>$now->getTimestamp())continue;
@@ -118,7 +119,8 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
     if(!vp3_agent_memory_scope_schema_ready_v410($pdo))return ['unavailable',[]];
     vp3_task_list_authorize_v1($pdo,$user,$principal,0);
     [$where,$params]=vp3_agent_memory_scope_sql_v410((int)$principal['agent_id']);
-    $q=$pdo->prepare("SELECT id,subject,metadata_json,last_seen_at FROM agent_memory_items WHERE user_id=? AND {$where} AND is_active=1 AND memory_type IN ('task','commitment') ORDER BY last_seen_at DESC,id DESC LIMIT 100");
+    $priorityOrder=table_exists('agent_task_controls_v1')?"COALESCE((SELECT tc.priority_rating FROM agent_task_controls_v1 tc WHERE tc.owner_user_id=agent_memory_items.user_id AND tc.agent_scope_id=".(int)$principal['agent_id']." AND tc.kind='task' AND tc.record_id=agent_memory_items.id),5) DESC,":'';
+    $q=$pdo->prepare("SELECT id,subject,metadata_json,last_seen_at FROM agent_memory_items WHERE user_id=? AND {$where} AND is_active=1 AND memory_type IN ('task','commitment') ORDER BY $priorityOrder last_seen_at DESC,id DESC LIMIT 100");
     $q->execute([(int)$user['id'],...$params]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);$items=[];
     $timezone=new DateTimeZone(reminder_zone_v1(user_calendar_default_timezone_v1300($pdo,$user)));
@@ -126,12 +128,15 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
     foreach($rows as $row){
         $meta=json_decode((string)$row['metadata_json'],true);
         if(!is_array($meta)||!in_array($meta['task_status']??'open',['open','in_progress'],true))continue;
+        $controls=vp3_task_controls_state_v1($pdo,(int)$user['id'],(int)$principal['agent_id'],'task',(int)$row['id']);if($controls['archived_at']!==null)continue;
+        $urgent=$controls['priority_rating']===10;
         $meeting=($meta['source_kind']??'')==='video_meeting_intelligence'&&($meta['review_state']??'')==='approved';
         $assigned=(int)($meta['assigned_user_id']??0);
         if($assigned>0&&$assigned!==(int)$user['id'])continue;
         $due=$meta['due_at']??($meeting?($meta['due_date']??null):null);
         $at=vp3_catch_up_timestamp_v1($due,$timezone);
-        if($at===null||$at>$end||!vp3_task_list_task_allowed_v1($pdo,$user,$principal,(int)$row['id']))continue;
+        if((!$urgent&&($at===null||$at>$end))||!vp3_task_list_task_allowed_v1($pdo,$user,$principal,(int)$row['id']))continue;
+        if($at===null)$at=$now->getTimestamp();
         $local=(new DateTimeImmutable('@'.$at))->setTimezone($timezone);
         $dayOnly=is_string($due)&&strlen($due)===10;
         $path='/account.php#agent-brain';
@@ -142,9 +147,9 @@ function vp3_catch_up_tasks_v1(PDO $pdo,array $user,array $principal,DateTimeImm
             }
         }
         $items[]=vp3_catch_up_item_v1('task:'.(int)$row['id'],(string)$row['subject'],
-            ($meeting?'An approved meeting follow-up is due ':'This open task is due ').$local->format($dayOnly?'D, M j':'D, M j \a\t g:i A T').'.',
-            $meeting?'Meeting follow-up':'Agent Brain tasks',$path,70,$at)
-            +['_source_revision'=>hash('sha256',json_encode(array_diff_key($row,['last_seen_at'=>true]),JSON_THROW_ON_ERROR))];
+            $urgent?'You marked this task urgent (10/10).':($meeting?'An approved meeting follow-up is due ':'This open task is due ').$local->format($dayOnly?'D, M j':'D, M j \a\t g:i A T').'.',
+            $meeting?'Meeting follow-up':'Agent Brain tasks',$path,$urgent?95:70,$at)
+            +['_source_revision'=>hash('sha256',json_encode([array_diff_key($row,['last_seen_at'=>true]),$controls],JSON_THROW_ON_ERROR))];
     }
     return [count($rows)>=100?'limited':'ready',$items];
 }

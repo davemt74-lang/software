@@ -7,7 +7,7 @@ const {chromium}=await import(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');l
 const check=(value,label)=>{assert.ok(value,label);checks++;};
 try{
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
-  page=await browser.newPage({viewport:{width:1180,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
+  page=await browser.newPage({viewport:{width:1180,height:900}});const errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
   await page.goto(f.base+'/chat.php');await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady());
   const card=page.locator('[data-github-watch-card]');await card.waitFor();await card.locator('summary').first().click();
   const reviewButton=page.getByRole('button',{name:'Review retry · PRIVATE_WORKFLOW',exact:true});

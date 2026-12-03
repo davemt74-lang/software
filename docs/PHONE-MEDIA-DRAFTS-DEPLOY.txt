@@ -1,0 +1,28 @@
+Phone companion: saved media drafts and upload recovery
+
+Upload/extract the merged full Cloud package. This feature introduces no new
+server schema, cron, sender, camera permission or background recording.
+
+Completed Editor selections and requested camera takes are saved in this
+installation's browser storage. The shelf is in Phone settings/Connection:
+Saved media on this phone and Saved camera takes on this phone. Review a draft,
+then explicitly Submit to owner to resume. Reopening does not upload anything.
+
+Five unfinished drafts, 128 MiB total and seven days maximum; thirty small local
+receipts are retained. Received files release their local stored bytes. Storage
+failure is shown explicitly. Keep the page open or save a copy to the device if
+the browser cannot save a draft. Browser/OS storage removal can delete drafts.
+
+Reopening a closed app requires connectivity to verify the current connection.
+No authenticated HTML/API response is put in a service-worker cache. Resume
+checks current permission, original request/destination, native progress and
+accepted chunk hashes. Already-received files are reconciled without upload.
+An ended recording request keeps its local preview/download; it cannot be
+revived or sent as a different request. Discard never removes accepted owner
+library media or its timeline item.
+
+Device acceptance: on the installed iPhone select/record a completed take,
+confirm Saved, reopen and review it, interrupt/resume an upload, and inspect the
+one private library asset, Chat/specialist receipt and owner notification. Test
+low-storage/private-mode messages, original request expiry and permission
+withdrawal. No production carrier call or push is part of automated acceptance.

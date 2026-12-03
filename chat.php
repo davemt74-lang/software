@@ -107,6 +107,8 @@ $chatScript = '<script src="' . e(url('/chat.js?v=101')) . '"></script>';
 $html = str_replace($chatScript,
     '<script data-reply-endpoint="' . e(url('/api/phone-chat-reply-v1.php')) . '" src="'
     . e(url('/phone-chat-owner-reply-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-chat-owner-reply-v1.js'),0,12))) . '"></script>'
+    . '<link rel="stylesheet" href="'.e(url('/phone-media-review-v1.css?v='.substr(hash_file('sha256',__DIR__.'/phone-media-review-v1.css'),0,12))).'">'
+    . '<script data-review-endpoint="'.e(url('/api/phone-tracking-v1.php')).'" src="'.e(url('/phone-media-review-owner-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-media-review-owner-v1.js'),0,12))).'"></script>'
     . $chatScript, $html);
 $html = str_replace('chat.js?v=101', 'chat.js?v=' . $controlBuild, $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $controlBuild, $html);

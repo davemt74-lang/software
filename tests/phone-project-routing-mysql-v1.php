@@ -99,4 +99,8 @@ project_mysql_check(count(array_filter($other,static fn($r)=>$r['ok']))===1&&cou
     'two owner tabs using one source revision produce exactly one save and one conflict');
 project_mysql_check((int)$pdo->query('SELECT COUNT(DISTINCT asset_id) FROM vp3_phone_media_submissions_v1 WHERE receipt_id IS NOT NULL')->fetchColumn()===3,
     'each committed append retains its own private library asset and high-priority receipt');
+$resume=$one['fields'];unset($resume['index']);
+$progress=vp3_phone_media_status_v1($pdo,$phone['token'],$resume);
+project_mysql_check($progress['submitted']&&$progress['next_index']===1&&$progress['chunk_hashes']===[hash('sha256',$png)]&&$progress['routing']['state']==='timeline_added','native MySQL reconciles an accepted upload with exact byte proof and original project receipt');
+try{vp3_phone_media_status_v1($pdo,$phone['token'],array_replace($resume,['title'=>'Changed metadata']));throw new LogicException('Changed descriptor accepted.');}catch(RuntimeException $error){project_mysql_check($error->getCode()===409,'native recovery rejects a changed file descriptor');}
 echo "PHONE_PROJECT_ROUTING_MYSQL_V1=PASS\n";

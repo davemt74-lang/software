@@ -49,10 +49,18 @@ try {
   assert.equal(forgedOwner.status,401,'the holder cookie cannot enable its own Editor permission on the owner endpoint');
   const access=await ownerCall('editor_access',{device_id:claim.device.id,generation:status.device.generation,expected_revision:0,enabled:true});
   assert.equal(access.editor_access.enabled,true);
+  const recovery=async(extra={},headers={})=>{const response=await fetch(origin+'/api/phone-location-v1.php',{method:'POST',headers:{'Content-Type':'application/json','X-VP3-Phone':'1',Cookie:cookie,...headers},body:JSON.stringify({action:'media_submit_status',device_id:claim.device.id,generation:status.device.generation,submission_id:fields.submission_id,editor_revision:1,route_revision:0,total_bytes:bytes.length,mime_type:'image/png',title:fields.title,duration_seconds:0,...extra})});return {status:response.status,body:await response.json()};};
+  const initialRecovery=await recovery();assert.equal(initialRecovery.status,200,JSON.stringify(initialRecovery.body));assert.equal(initialRecovery.body.stage,'not_started');
+  assert.equal((await recovery({}, {Cookie:''})).status,401);
+  assert.equal((await recovery({}, {Origin:'https://foreign.invalid'})).status,403);
+  assert.equal((await recovery({owner_user_id:2})).status,422);
   const submitted=await upload();assert.equal(submitted.status,200);assert.equal(submitted.body.submitted,true);
   assert.equal((await upload()).body.submitted,true,'HTTP retry is idempotent');
+  const recovered=await recovery();assert.equal(recovered.body.submitted,true);assert.equal(recovered.body.chunk_hashes.length,1);assert.equal(Object.hasOwn(recovered.body,'asset_id'),false);
+  assert.equal((await recovery({title:'Different intent'})).status,409);
   await ownerCall('editor_access',{device_id:claim.device.id,generation:status.device.generation,expected_revision:1,enabled:false});
   assert.equal((await upload()).status,403,'owner revocation closes the real upload endpoint');
+  assert.equal((await recovery()).status,403,'owner revocation closes recovery too');
   const rows=JSON.parse(execFileSync(php,['-r',`$p=new PDO('sqlite:'.$argv[1]);echo json_encode($p->query('SELECT id,user_id,source FROM user_media_assets')->fetchAll(PDO::FETCH_ASSOC));`,root+'/data.sqlite'],{encoding:'utf8'}));
   assert.equal(rows.length,1);assert.equal(rows[0].user_id,1);assert.equal(rows[0].source,'phone_companion');
   const mediaURL=origin+'/media-library-file-v86.php?id='+rows[0].id;

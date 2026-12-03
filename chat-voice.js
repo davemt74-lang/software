@@ -92,7 +92,7 @@
     return !!captureTicket;
   }
   function releaseCapture(){captureTicket?.release();captureTicket=null;}
-  let inputTrackMode='default',enrollmentPcmOnly=false;
+  let inputTrackMode='default',enrollmentPcmOnly=false,draftDictation=null;
   let inputContext=null;
   let inputAnalyser=null;
   let inputMonitorFrame=0;
@@ -698,7 +698,7 @@
   }
 
   function startListening(reason='manual'){
-    clearRestart();if(enrollmentPcmOnly||!voiceOn||responseWindowClosing||proactiveTurn?.captureExpired||processing||speaking||textBusy||voiceSubmitPending||bargeCapturing||recognitionStarting||recognitionListening||suspendedResponseCapture&&!voiceFocused())return false;
+    clearRestart();if(draftDictation||enrollmentPcmOnly||!voiceOn||responseWindowClosing||proactiveTurn?.captureExpired||processing||speaking||textBusy||voiceSubmitPending||bargeCapturing||recognitionStarting||recognitionListening||suspendedResponseCapture&&!voiceFocused())return false;
     if(speechRetryAt>Date.now()){scheduleListening(speechRetryAt-Date.now(),'reconnect-wait');return false;}
     if(activeRecognizers.size){scheduleListening(120,'wait-native-end');return false;}
     const runtime=ChatRuntime;
@@ -1196,7 +1196,7 @@
   function proactiveIdleReason(){
     const scopeReason=proactiveScopeReason();
     if(scopeReason)return scopeReason;
-    if(voiceOn||responseWindowOwned||activeRecognizers.size||releaseBlocked||enrollmentPcmOnly)return 'another_announcement';
+    if(draftDictation||voiceOn||responseWindowOwned||activeRecognizers.size||releaseBlocked||enrollmentPcmOnly)return 'another_announcement';
     if(input.value.trim())return 'draft_in_composer';
     if(processing||speaking||textBusy||voiceSubmitPending||activeRequest||ChatRuntime?.isBusy?.()
       ||['speaking','processing','thinking','listening'].includes(document.body.dataset.stonefellowAgentState))return 'chat_busy';
@@ -1319,6 +1319,7 @@
     }
   }
   function beginEnrollmentCapture({pcmOnly=false,signal}={}){
+    if(draftDictation)return null;
     if(pcmOnly&&(processing||speaking))return null;
     const keepListening=voiceOn&&!responseWindowOwned;
     clearTimeout(responseWindowTimer);clearTimeout(responseCleanupTimer);responseWindowOwned=false;greetingResponseWindow=false;responseWindowClosing=false;responseWindowUntil=0;
@@ -1337,7 +1338,21 @@
     })();
     return finish;
   }
-  window.VP3ConversationControls=Object.freeze({endEnrollmentSession:()=>{enrollmentPcmOnly=false;resetPendingFinal();queuedTranscript='';stopRecognition('voice-enrollment',true);if(voiceOn)scheduleListening(160,'guided-setup-complete');},beginEnrollmentCapture,responseWindow,cancelResponseWindow:finishResponseWindow,
+  async function beginDraftDictation(){
+    if(draftDictation||enrollmentPcmOnly||processing||speaking||textBusy||voiceSubmitPending||window.VP3VoiceGuard?.enrolling?.())return null;
+    const hold={};draftDictation=hold;clearRestart();resetPendingFinal();queuedTranscript='';
+    stopRecognition('draft-dictation',true);stopBarge('draft-dictation');releaseProcessedMic('draft-dictation');releaseCapture();
+    const release=()=>{if(draftDictation!==hold)return;draftDictation=null;if(voiceOn&&voiceFocused())scheduleListening(160,'draft-dictation-complete');};
+    const started=Date.now();while(activeRecognizers.size&&Date.now()-started<3000&&draftDictation===hold)await new Promise(resolve=>setTimeout(resolve,30));
+    if(activeRecognizers.size||draftDictation!==hold){release();return null;}
+    return release;
+  }
+  window.VP3ConversationControls=Object.freeze({beginDraftDictation,suspendForDictation:()=>{
+    if(draftDictation||processing||speaking||textBusy||voiceSubmitPending||activeRequest)return null;
+    const restore=voiceOn&&!responseWindowOwned, cid=activeConversationId();
+    if(voiceOn)disableVoice({persist:false});
+    return ()=>{if(restore&&activeConversationId()===cid&&!document.hidden&&!voiceOn)enableVoice({persist:false,start:true});};
+  },endEnrollmentSession:()=>{enrollmentPcmOnly=false;resetPendingFinal();queuedTranscript='';stopRecognition('voice-enrollment',true);if(voiceOn)scheduleListening(160,'guided-setup-complete');},beginEnrollmentCapture,responseWindow,cancelResponseWindow:finishResponseWindow,
     proactivePost,proactiveReady,proactiveBlockReason,acceptsProactivePosts:()=>autoGreet&&agentVoiceMaster,
     isProactivePostActive:()=>proactiveTurn!==null,
     isSubmittingProactiveReply:()=>voiceSubmitPending&&proactiveTurn?.phase==='answering',

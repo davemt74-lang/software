@@ -1,0 +1,32 @@
+VP3 Phone trip status controls
+
+1. Upload the complete production deployment, then run upgrade.php.
+   The explicit installer adds current-trip and status-receipt tables. Ordinary
+   location sharing remains available if the trip migration has not run.
+2. In Phone Tracking, select an approved phone and a sharing duration, then
+   press On my way. This starts a new owner location share and queues one
+   On my way notification through the existing phone notification worker.
+3. When the phone independently shares GPS, fresh accurate owner readings can
+   confirm Nearby within 300 metres including both accuracy margins. The
+   existing approach and ten-second dwell rules confirm Arrived. Initially
+   being together does not manufacture an arrival.
+4. End trip stops owner sampling, erases the shared owner point and records
+   Trip ended. The phone's own GPS sharing remains independent. Expiry,
+   abandoned updates and closing/hiding the sender page also end the trip.
+5. Location shows the latest trip state and its recorded time, plus a collapsible
+   four-stage timeline. Notification history labels each queued trip status
+   and keeps provider acceptance, reported display and opening distinct.
+
+No new cron job is required. Existing enabled phone delivery, a registered
+subscription and device notification permission are needed for background
+alerts. A trip timeline can exist even when no notification could be queued.
+Live GPS requires the sender page to remain active. A completed trip is visible
+for up to 30 days. Older status receipts are pruned when a new trip starts;
+disconnect clears all of them. Trip status storage contains no coordinates.
+
+A delayed Nearby alert is rechecked against current accurate proximity. Ended
+or superseded intent cannot reopen an old share. Arrival uses the existing
+short-lived verified receipt and sends one alert, without a second legacy alert.
+The receiver stopping GPS invalidates proximity receipts; revocation or an
+installation change invalidates all old targets. Notifications open the
+current authorized Location page; push payloads contain opaque references only.

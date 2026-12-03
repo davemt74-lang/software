@@ -1,0 +1,52 @@
+(() => {
+  'use strict';
+  if (window.VP3TaskChatActionsV1) return;
+  const bindings = new WeakMap();
+  function bind(element,context,hooks) {
+    if (!element || !hooks || bindings.has(element) || !window.VP3TaskWorkspaceV1) return;
+    const receipt = context.tool_receipt;
+    if (!context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
+      && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;
+    if (!hooks.current()) return;
+    const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
+    const status = document.createElement('span'); status.setAttribute('role','status'); box.append(status);
+    (element.querySelector('.message-body') || element).append(box);
+    let busy = false, pending = null, model = null;
+    const state = {dispose() { box.remove(); }}; bindings.set(element,state);
+    const notice = text => { if (hooks.current()) status.textContent = text; };
+    const make = (label,fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click',event => { if (event.isTrusted && !busy && hooks.current()) fn(); }); return b; };
+    async function execute(choice,extra = {}) {
+      if (busy || !hooks.current()) return; busy = true; notice('Saving response…');
+      const base = {action:'post_execute',message_id:hooks.messageId,choice,...(model?.record ? {revision:model.record.revision} : {}),...extra};
+      const signature = JSON.stringify(base); if (!pending || pending.signature !== signature) pending = {signature,payload:{...base,request_id:crypto.randomUUID()}};
+      box.querySelectorAll('button').forEach(b => b.disabled = true);
+      try {
+        const data = await window.VP3TaskWorkspaceV1.request(hooks.scope,pending.payload);
+        if (!hooks.current()) return; pending = null; notice(data.message); hooks.result(data);
+        box.querySelectorAll('button,select,.vp3-task-days').forEach(b => b.remove()); window.VP3TaskNotes?.refresh?.();
+        window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));
+      } catch (error) {
+        if (!hooks.current()) return; notice(error.message);
+        if ([401,403,404,409,419].includes(error.status)) box.querySelectorAll('button,select').forEach(b => b.remove());
+      } finally { busy = false; if (hooks.current()) box.querySelectorAll('button').forEach(b => b.disabled = false); }
+    }
+    void (async () => {
+      try {
+        model = await window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'post_read',message_id:hooks.messageId});
+        if (!hooks.current()) { box.remove(); return; }
+        if (model.mode === 'list_confirmation') box.prepend(make('Create list',() => execute('confirm_list')),make('Cancel',() => execute('cancel_list')));
+        else if (model.mode === 'reminder') {
+          box.prepend(make(model.record.reminder.recurrence === 'none' ? 'Done' : 'Done today',() => execute('done_today')),make('Snooze 10 min',() => execute('snooze')),make('Dismiss',() => execute('dismiss')));
+          if (model.record.reminder.recurrence !== 'none') box.prepend(make('Stop repeating',() => execute('stop_repeating')));
+        } else if (!model.record.archived_at) {
+          if (model.record.kind === 'task' && !['completed','cancelled'].includes(model.record.status)) box.prepend(make('Complete task',() => execute('complete_task')));
+          if (model.record.kind !== 'task' || !['completed','cancelled'].includes(model.record.status)) box.prepend(window.VP3TaskWorkspaceV1.daysControl(model.record,payload => execute('remind_days',{days:payload.schedule.days,timezone:payload.schedule.timezone})));
+        }
+        if (hooks.voice) box.append(make('🎤 Reply',() => hooks.voice(notice,model.record)));
+      } catch (error) { if (hooks.current() && ![403,404,409].includes(error.status)) notice(error.message); else box.remove(); }
+    })();
+  }
+  window.VP3TaskChatActionsV1 = Object.freeze({bind});
+  // Chat may restore before the deferred specialist assets finish loading.
+  for (const element of document.querySelectorAll('[data-chat-message-id]')) if (element._vp3TaskControlsBinding) bind(element,...element._vp3TaskControlsBinding);
+})();

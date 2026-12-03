@@ -100,6 +100,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'voice-profile.php'=>'voice_profile',
         'team.php'=>'team',
         'team-scheduling.php'=>'team_scheduling',
+        'productions.php'=>'productions',
         'music-workspace.php'=>'music_workspace',
         'music-library.php'=>'music_library',
         'music-releases.php'=>'music_releases',
@@ -174,6 +175,7 @@ function member_navigation_menu_links(?array $user = null): array
     }
     if(member_navigation_entitled($user,'knowledge.access',personal_capability_has_v242('personal_knowledge.access',$user)))$add($links,'knowledge','My Knowledge',url('/knowledge.php'),'identity');
     if(has_permission('chat.access',$user)&&has_permission('account.access',$user))$add($links,'phone_tracking','Phone Tracking',url('/phone-tracking.php'),'identity');
+    if(has_permission('chat.access',$user)&&has_permission('account.access',$user))$add($links,'productions','Productions',url('/productions.php'),'creator');
     if(has_permission('chat.access',$user))$add($links,'media_library','Media Library',url('/media-library.php'),'identity');
     if($accountAllowed&&$chatAllowed&&personal_capability_has_v242('personal_knowledge.access',$user)){
         $add($links,'canvases','Canvases',url('/canvases.php'),'identity');

@@ -41,7 +41,7 @@ try{
     $row['fix_at']=$now+85;vp3_phone_checkin_fix_v1($db,$row,$now+85);$view=vp3_phone_checkin_view_v1($db,$row,$now+85);
     check($view['active']===null&&$view['recent'][0]['reason']==='left_area'&&$view['recent'][0]['ended_epoch']===$now+55,'two accurate outside readings confirm checkout at first departure observation');
     $source=['type'=>'location_visit','id'=>$visit,'revision'=>2,'expires_epoch'=>$now+3600];
-    check(vp3_phone_push_source_target_v1($db,$row,$source,$now+85)===['tab'=>'phone'],'checkout alerts resolve only their current private Phone destination');
+    check(vp3_phone_push_source_target_v1($db,$row,$source,$now+85)===['tab'=>'location'],'checkout alerts resolve only their current private Location destination');
     check(vp3_phone_push_source_target_v1($db,array_replace($row,['owner_user_id'=>2]),$source,$now+85)===null,'another owner cannot resolve a checkout alert');
     check(vp3_phone_push_source_target_v1($db,array_replace($row,['generation'=>$row['generation']+1]),$source,$now+85)===null,'stale sharing generation cannot deliver an old checkout alert');
     check(vp3_phone_push_source_target_v1($db,array_replace($row,['allow_location'=>0]),$source,$now+85)===null,'withdrawing location blocks queued checkout alerts');
