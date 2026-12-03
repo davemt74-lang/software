@@ -3,6 +3,7 @@
   const labels=Object.freeze({on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'});
   const reasons={completed:'Ended by the account owner.',sharing_stopped:'Location sharing stopped.',duration_ended:'Sharing time reached its limit.',updates_expired:'Location updates expired.',replaced:'A new location share replaced this trip.'};
   const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
+  reasons.arrival_auto_end='Sharing ended automatically after arrival.';
   const setText=(e,text)=>{if(e.textContent!==text)e.textContent=text;};
   function gpsHealth(point,connected,live){
     const state=!connected?'Offline':live?'Live':point?'Paused':'Not sharing';
@@ -29,7 +30,8 @@
     const destination=host.querySelector('.phone-trip-card-destination');
     destination.hidden=!t.destination;
     setText(destination,t.destination?.unavailable?'Destination removed':t.destination?.name||'');
-    setText(host.querySelector('.phone-trip-card-note'),(reasons[t.ended_reason]||'Last trip update:')+' '+stamp(t.updated_epoch));
+    const autoEnd=t.state==='arrived'&&stamp(t.plan?.auto_end_epoch);
+    setText(host.querySelector('.phone-trip-card-note'),autoEnd?'Sharing ends after arrival at '+autoEnd+'.':(reasons[t.ended_reason]||'Last trip update:')+' '+stamp(t.updated_epoch));
     const timeline=Array.isArray(t.timeline)?t.timeline:[],signature=JSON.stringify([timeline,t.state]);
     if(host.dataset.timeline===signature)return;host.dataset.timeline=signature;
     const list=host.querySelector('.phone-trip-timeline');list.replaceChildren();

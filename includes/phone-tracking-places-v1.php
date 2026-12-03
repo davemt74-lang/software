@@ -108,7 +108,8 @@ function vp3_phone_places_owner_v1(PDO $pdo, int $owner, string $action, array $
             $order=$ready?'favorite DESC,created_at DESC,id':'created_at DESC,id';
             $rows = vp3_phone_sql_v1($pdo, 'SELECT * FROM vp3_phone_places_v1 WHERE owner_user_id=? ORDER BY '.$order, [$owner]);
             return ['places'=>array_map('vp3_phone_place_public_v1', $rows->fetchAll(PDO::FETCH_ASSOC)), 'server_time'=>time(),
-                'destinations_ready'=>$ready,'route_eta_ready'=>$ready&&vp3_phone_trip_route_ready_v1($pdo)];
+                'destinations_ready'=>$ready,'route_eta_ready'=>$ready&&vp3_phone_trip_route_ready_v1($pdo),
+                'shortcuts_ready'=>$ready&&schema_metadata_table_exists($pdo,'vp3_phone_trip_shortcuts_v1'),'trip_shortcuts'=>vp3_phone_trip_shortcuts_v1($pdo,$owner)];
         });
     }
     if (!in_array($action, ['save_place', 'delete_place'], true)) throw new RuntimeException('Unknown saved place action.', 422);

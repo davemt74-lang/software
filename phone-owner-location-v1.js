@@ -47,9 +47,14 @@
     const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
     let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null;
     let routeRequest=null;
+    let pickup=null,pickupMarker=null;
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
     const now=()=>Math.floor(Date.now()/1000)+offset;
     const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
+    const activePickup=()=>{
+      const trip=device?.owner_location?.trip?.current,point=project(device,ready,now()).owner;
+      return trip?.plan&&point?.share_ref===trip.share_ref&&['on_my_way','nearby'].includes(trip.state)?trip:null;
+    };
     const leaflet=window.L;
     if(leaflet){
       map=leaflet.map(host,{scrollWheelZoom:false,minZoom:2,maxZoom:19}).setView([22,0],2);
@@ -57,6 +62,11 @@
       const tiles=leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'});
       tiles.on('tileerror',()=>void fallback(tiles));tiles.addTo(map);
       map.on('dragstart',()=>{following=false;setText(follow,'Fit trip');});
+      map.on('click',event=>{
+        if(!pickup?.choosing||get('trip-pickup').hidden||!get('trip-pickup').open||!ready)return;
+        pickup.choosing=false;
+        draftPickup(event.latlng.lat,event.latlng.lng,0);
+      });
     }
     async function fallback(tiles){
       if(localMap)return;localMap=true;get('map-note').hidden=false;
@@ -94,6 +104,10 @@
       badge.hidden=!tripLabel;
       if(tripLabel)setText(badge,(paused?(ready?'Paused':'Offline')+' · ': '')+tripLabel+' · '+new Date(current.updated_epoch*1000).toLocaleTimeString());
       tripStatus?.render(get('trip-progress'),trip,{announce:false});
+      const change=get('trip-destination-change'),changed=current?.plan?.destination_changed_epoch;
+      change.hidden=!changed||!p;
+      if(!change.hidden)setText(change,'Destination changed · '+new Date(changed*1000).toLocaleTimeString());
+      renderPickup();
       const phoneHealth=get('gps-health');
       phoneHealth.hidden=!device||!tripStatus;
       if(!phoneHealth.hidden)setText(phoneHealth,'This phone · '+tripStatus.gpsHealth(phone,ready,view.phoneFresh));
@@ -144,6 +158,74 @@
       if(following&&mapPoints.length&&map.getSize().x&&map.getSize().y)map.fitBounds(mapPoints,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
       lastPoint=signature;
     }
+    function renderPickup(){
+      const panel=get('trip-pickup');if(!panel)return;
+      const trip=activePickup(),key=trip?trip.trip_ref+':'+trip.plan.destination_revision:'';
+      if(pickup?.key!==key){
+        pickup=key?{key,draft:null,notice:'',choosing:false,busy:false}:null;
+        pickupMarker?.remove();pickupMarker=null;
+        if(!key)panel.open=false;
+      }
+      panel.hidden=!trip;
+      if(!trip)return;
+      const pending=trip.plan.pickup?.expires_epoch>now()?trip.plan.pickup:null;
+      const busy=!ready||pickup.busy;
+      get('pickup-gps').disabled=busy||!navigator.geolocation;
+      get('pickup-map').disabled=busy||!map;
+      get('pickup-send').hidden=!pickup.draft;get('pickup-send').disabled=busy;
+      get('pickup-withdraw').hidden=!pending;get('pickup-withdraw').disabled=busy;
+      const draft=pickup.draft;
+      const message=pickup.notice||(draft?'Pin selected · '+draft.latitude.toFixed(5)+', '+draft.longitude.toFixed(5)
+        :pending?'Pickup pin sent. Waiting for the owner.':'Choose a one-time pickup pin for this trip.');
+      setText(get('pickup-status'),message);
+    }
+    function draftPickup(latitude,longitude,accuracy){
+      if(!pickup||!coordinates({latitude,longitude,accuracy})||accuracy>50){
+        if(pickup)pickup.notice='Choose a more accurate location or select a pin on the map.';
+        renderPickup();return;
+      }
+      pickup.draft={latitude,longitude,accuracy,pickup_ref:crypto.randomUUID().replaceAll('-','')};pickup.notice='';
+      if(map){
+        pickupMarker?.remove();pickupMarker=leaflet.circleMarker([latitude,longitude],{radius:7,color:'#823ab3',dashArray:'3 3',fillOpacity:.4,interactive:false}).addTo(map);
+      }
+      renderPickup();
+    }
+    get('pickup-map')?.addEventListener('click',event=>{
+      if(!event.isTrusted||!pickup||!ready||pickup.busy||document.hidden)return;
+      pickup.choosing=true;pickup.notice='Tap the map where you want to meet.';renderPickup();
+      host.scrollIntoView({block:'nearest'});
+    });
+    get('pickup-gps')?.addEventListener('click',event=>{
+      if(!event.isTrusted||!pickup||!ready||pickup.busy||document.hidden||!navigator.geolocation)return;
+      const attempt=pickup;attempt.choosing=false;attempt.busy=true;attempt.notice='Getting your location…';renderPickup();
+      navigator.geolocation.getCurrentPosition(position=>{
+        if(pickup!==attempt)return;
+        attempt.busy=false;
+        draftPickup(position.coords.latitude,position.coords.longitude,position.coords.accuracy);
+      },()=>{
+        if(pickup!==attempt)return;
+        attempt.busy=false;attempt.notice='Your location is unavailable. Choose a pin on the map.';renderPickup();
+      },{enableHighAccuracy:true,maximumAge:0,timeout:10000});
+    });
+    async function submitPickup(event,withdraw){
+      const trip=activePickup(),attempt=pickup;
+      const pin=withdraw?trip?.plan?.pickup:attempt?.draft;
+      if(!event.isTrusted||!trip||!attempt||!pin||attempt.busy||!ready||document.hidden||!request)return;
+      attempt.busy=true;attempt.choosing=false;attempt.notice='Sending…';renderPickup();
+      try{
+        const fields={trip_ref:trip.trip_ref,pickup_ref:pin.pickup_ref};
+        if(!withdraw)Object.assign(fields,pin,{destination_revision:trip.plan.destination_revision});
+        const result=await request(withdraw?'trip_pickup_withdraw':'trip_pickup',fields);
+        if(pickup!==attempt)return;
+        if(result.owner_location?.trip?.current?.trip_ref===trip.trip_ref)device={...device,owner_location:result.owner_location};
+        attempt.draft=null;pickupMarker?.remove();pickupMarker=null;
+        attempt.notice=withdraw?'Pickup pin withdrawn.':'Pickup pin sent.';
+      }catch(error){
+        if(pickup===attempt)attempt.notice=error.status===409?'This trip changed. Check Location and try again.':'Couldn’t confirm. Try the same action again.';
+      }finally{attempt.busy=false;if(pickup===attempt)render();}
+    }
+    get('pickup-send')?.addEventListener('click',event=>void submitPickup(event,false));
+    get('pickup-withdraw')?.addEventListener('click',event=>void submitPickup(event,true));
     function renderRoute(trip,route){
       get('route').hidden=!route;
       setText(get('route-value'),route?.label??'');
