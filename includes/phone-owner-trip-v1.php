@@ -10,9 +10,17 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
         share_ref CHAR(32) NOT NULL,credential_hash CHAR(64) NOT NULL,state VARCHAR(12) NOT NULL,
         revision BIGINT NOT NULL,started_epoch BIGINT NOT NULL,updated_epoch BIGINT NOT NULL,
         ended_epoch BIGINT NOT NULL DEFAULT 0,ended_reason VARCHAR(24) NOT NULL DEFAULT '',
+        destination_place_id CHAR(32) NULL,
         PRIMARY KEY(owner_user_id,device_id),UNIQUE(trip_ref),
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
     )".$options);
+    if (!schema_metadata_column_exists($pdo,'vp3_phone_owner_trips_v1','destination_place_id')) {
+        try {
+            $pdo->exec('ALTER TABLE vp3_phone_owner_trips_v1 ADD COLUMN destination_place_id CHAR(32) NULL');
+        } catch (PDOException $error) {
+            if (!schema_metadata_column_exists($pdo,'vp3_phone_owner_trips_v1','destination_place_id')) throw $error;
+        }
+    }
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_owner_trip_events_v1 (
         event_ref CHAR(32) NOT NULL PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,
         trip_ref CHAR(32) NOT NULL,share_ref CHAR(32) NOT NULL,credential_hash CHAR(64) NOT NULL,
@@ -49,8 +57,22 @@ function vp3_phone_owner_trip_current_share_v1(?array $o,array $d,int $now,bool 
         &&((int)$o['ends_epoch']===0||(int)$o['ends_epoch']>$now);
 }
 
-function vp3_phone_owner_trip_near_v1(array $d,array $o,int $now):bool
+function vp3_phone_trip_destination_v1(PDO $pdo,int $owner,string $placeId): ?array
 {
+    if (!vp3_phone_places_ready_v1($pdo)) return null;
+    $row=vp3_phone_sql_v1($pdo,'SELECT name,latitude,longitude,accuracy FROM vp3_phone_places_v1 WHERE owner_user_id=? AND id=?',[$owner,$placeId]);
+    $place=$row->fetch(PDO::FETCH_ASSOC);
+    $row->closeCursor();
+    return $place?['name'=>$place['name'],'latitude'=>(float)$place['latitude'],'longitude'=>(float)$place['longitude'],'accuracy'=>(float)$place['accuracy']]:null;
+}
+
+function vp3_phone_owner_trip_near_v1(PDO $pdo,array $d,array $o,array $trip,int $now):bool
+{
+    if (!empty($trip['destination_place_id'])) {
+        $target=vp3_phone_trip_destination_v1($pdo,(int)$d['owner_user_id'],$trip['destination_place_id']);
+        return $target&&vp3_phone_owner_arrival_inputs_v1($d,$o,$now,$target)
+            &&vp3_phone_owner_arrival_distance_v1($target['latitude'],$target['longitude'],(float)$o['latitude'],(float)$o['longitude'])+$target['accuracy']+(float)$o['accuracy']<=300;
+    }
     return vp3_phone_owner_arrival_inputs_v1($d,$o,$now)
         &&vp3_phone_owner_arrival_distance_v1((float)$d['latitude'],(float)$d['longitude'],(float)$o['latitude'],(float)$o['longitude'])+(float)$d['accuracy']+(float)$o['accuracy']<=300;
 }
@@ -84,13 +106,16 @@ function vp3_phone_owner_trip_end_v1(PDO $pdo,array $d,string $share,int $now,st
     if($t&&$t['share_ref']===$share)vp3_phone_owner_trip_transition_v1($pdo,$d,$t,'ended',$now,$reason);
 }
 
-function vp3_phone_owner_trip_start_v1(PDO $pdo,array $d,array $o,int $now):void
+function vp3_phone_owner_trip_start_v1(PDO $pdo,array $d,array $o,int $now,?string $destination=null):void
 {
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Starting trips requires the device transaction.');
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_trip_events_v1 WHERE owner_user_id=? AND device_id=? AND created_epoch<?',[(int)$d['owner_user_id'],$d['id'],$now-30*86400]);
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_trips_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
     $t=['trip_ref'=>bin2hex(random_bytes(16)),'share_ref'=>$o['share_ref'],'state'=>'on_my_way','revision'=>1];
     vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_owner_trips_v1(owner_user_id,device_id,trip_ref,share_ref,credential_hash,state,revision,started_epoch,updated_epoch) VALUES(?,?,?,?,?,'on_my_way',1,?,?)",[(int)$d['owner_user_id'],$d['id'],$t['trip_ref'],$o['share_ref'],$d['token_hash'],$now,$now]);
+    if ($destination!==null) {
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_trips_v1 SET destination_place_id=? WHERE owner_user_id=? AND device_id=?',[$destination,(int)$d['owner_user_id'],$d['id']]);
+    }
     vp3_phone_owner_trip_record_v1($pdo,$d,$t,$now);
 }
 
@@ -99,7 +124,7 @@ function vp3_phone_owner_trip_observe_v1(PDO $pdo,array $d,array $o,int $now):vo
 {
     if(!vp3_phone_owner_trip_ready_v1($pdo))return;
     $t=vp3_phone_owner_trip_row_v1($pdo,$d);
-    if($t&&$t['share_ref']===$o['share_ref']&&$t['state']==='on_my_way'&&vp3_phone_owner_trip_near_v1($d,$o,$now))vp3_phone_owner_trip_transition_v1($pdo,$d,$t,'nearby',$now);
+    if($t&&$t['share_ref']===$o['share_ref']&&$t['state']==='on_my_way'&&vp3_phone_owner_trip_near_v1($pdo,$d,$o,$t,$now))vp3_phone_owner_trip_transition_v1($pdo,$d,$t,'nearby',$now);
 }
 
 /** Reuse the existing confirmed arrival; a trip must never send two arrival alerts. */
@@ -119,13 +144,20 @@ function vp3_phone_owner_trip_source_v1(PDO $pdo,array $d,array $source,int $now
     if(!$e||(int)$e['revision']!==$source['revision']||(int)$e['expires_epoch']!==$source['expires_epoch'])return false;
     $t=vp3_phone_owner_trip_row_v1($pdo,$d);
     if(!$t||$t['trip_ref']!==$e['trip_ref']||!hash_equals($t['credential_hash'],$d['token_hash']))return false;
-    if($e['state']==='arrived')return in_array($t['state'],['arrived','ended'],true)&&vp3_phone_owner_arrival_source_v1($pdo,$d,['id'=>$e['arrival_ref'],'revision'=>1,'expires_epoch'=>(int)$e['expires_epoch']],$now);
+    $destination=$t['destination_place_id']??null;
+    if($e['state']==='arrived'){
+        if($destination!==null&&!vp3_phone_trip_destination_v1($pdo,(int)$d['owner_user_id'],$destination))return false;
+        return in_array($t['state'],['arrived','ended'],true)&&vp3_phone_owner_arrival_source_v1($pdo,$d,
+            ['id'=>$e['arrival_ref'],'revision'=>1,'expires_epoch'=>(int)$e['expires_epoch']],$now,$destination!==null?$t['share_ref']:null);
+    }
     if($e['state']==='ended')return $t['state']==='ended';
     if($e['state']!==$t['state'])return false;
     $o=vp3_phone_owner_location_row_v1($pdo,$d);
     // On my way records the owner's intent, which remains current during a paused share.
     if(!vp3_phone_owner_trip_current_share_v1($o,$d,$now,$e['state']==='on_my_way')||$o['share_ref']!==$t['share_ref'])return false;
-    return $e['state']==='on_my_way'||$e['state']==='nearby'&&(int)$e['generation']===(int)$d['generation']&&vp3_phone_owner_trip_near_v1($d,$o,$now);
+    return $e['state']==='on_my_way'||$e['state']==='nearby'
+        &&($destination!==null||(int)$e['generation']===(int)$d['generation'])
+        &&vp3_phone_owner_trip_near_v1($pdo,$d,$o,$t,$now);
 }
 
 function vp3_phone_owner_trip_view_v1(PDO $pdo,array $d,int $now):array
@@ -142,6 +174,14 @@ function vp3_phone_owner_trip_view_v1(PDO $pdo,array $d,int $now):array
     }
     $timeline=[];foreach($events as $e)$timeline[]=['state'=>$e['state'],'epoch'=>(int)$e['created_epoch'],'notification'=>$notices[$e['event_ref']]??null];
     $out['current']=['trip_ref'=>$t['trip_ref'],'share_ref'=>$t['share_ref'],'state'=>$t['state'],'started_epoch'=>(int)$t['started_epoch'],'updated_epoch'=>(int)$t['updated_epoch'],'ended_epoch'=>(int)$t['ended_epoch'],'ended_reason'=>$t['ended_reason'],'timeline'=>$timeline,'notification'=>$timeline?end($timeline)['notification']:null];
+    if (!empty($t['destination_place_id'])) {
+        $destination=vp3_phone_trip_destination_v1($pdo,(int)$d['owner_user_id'],$t['destination_place_id']);
+        $out['current']['destination']=match (true) {
+            $destination===null => ['unavailable'=>true],
+            $t['state']==='ended' => ['name'=>$destination['name']],
+            default => $destination,
+        };
+    }
     if(array_key_exists('acknowledged_epoch',$t))$out['current']['acknowledged_epoch']=$t['acknowledged_epoch']===null?null:(int)$t['acknowledged_epoch'];
     return $out;
 }

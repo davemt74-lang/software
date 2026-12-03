@@ -249,6 +249,43 @@ try{
     await main.reload();await phone.getByText(/No location is being shared/).waitFor();
   }
   assert.equal(starts,2,'reloading and recovery never start a replacement trip');
+  if(tripMode){
+    const initial=(await phoneAPI(handset,'status')).device;
+    await phoneAPI(handset,'stop',{device_id:firstId,generation:initial.generation});
+    await main.getByRole('button',{name:'Manage saved places',exact:true}).click();
+    const form=main.locator('#phone-destination-form');
+    await form.getByLabel('Destination name').fill('Studio');
+    await form.getByLabel('Latitude').fill('33.45');
+    await form.getByLabel('Longitude').fill('-112.07');
+    await form.getByRole('button',{name:'Save destination',exact:true}).click();
+    await main.getByRole('button',{name:'Favorite Studio',exact:true}).click();
+    await main.getByRole('button',{name:'Remove favorite Studio',exact:true}).waitFor();
+    await main.getByRole('tab',{name:'Connected phones',exact:true}).click();
+    const picker=main.getByLabel('Trip destination');
+    assert.equal(await picker.locator('optgroup[label="Favorites"] option').count(),1,'favorited places appear in the trip picker');
+    await picker.selectOption({label:'Studio'});
+    await desktop.setGeolocation({latitude:33.455,longitude:-112.07,accuracy:8});
+    pushFixture('dispatch');
+    await main.getByRole('button',{name:'On my way',exact:true}).click();
+    await phone.locator('#phone-owner-destination-legend').filter({hasText:'Studio'}).waitFor();
+    await phone.locator('#phone-owner-distance-label').filter({hasText:'Distance to destination'}).waitFor();
+    assert.equal(await phone.locator('.phone-trip-phone-position').count(),0);
+    assert.equal(await phone.locator('.phone-trip-destination-position').count(),1);
+    assert.match(await phone.getByRole('link',{name:'Directions to destination'}).getAttribute('href'),/33\.45%2C-112\.07/);
+    pushFixture('dispatch');
+    for(let attempt=0;attempt<7;attempt++){
+      await desktop.setGeolocation({latitude:33.45006+attempt*0.000001,longitude:-112.07,accuracy:8});
+      await new Promise(resolve=>setTimeout(resolve,3000));
+      if((await phoneAPI(handset,'status')).device.owner_location.trip.current.state==='arrived')break;
+    }
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Arrived/}).waitFor();
+    const delivered=pushFixture('dispatch').payloads;
+    assert.equal(delivered.length,1,'one fixed destination arrival alert is dispatched with holder GPS off');
+    assert.deepEqual((await phoneAPI(handset,'push_resolve',{device_id:firstId,event_ref:delivered[0].event_ref})).target,{tab:'location'});
+    await main.getByRole('button',{name:'End trip',exact:true}).click();
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
+    assert.equal(await phone.locator('.phone-trip-destination-position').count(),0);
+  }
   assert.deepEqual(errors,[]);
-  console.log(tripMode?'PASS Real trip HTTP/browser: trip stages, one mock-transport notification per state, Location history, reload pause, offline GPS health and explicit resume with the same deadline.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
+  console.log(tripMode?'PASS Real trip HTTP/browser: trip stages, location history, pause and resume, saved favorites, destination map, and a fixed destination arrival alert with receiver GPS off.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
 }finally{if(browser)await browser.close();if(server)server.kill();rmSync(temp,{recursive:true,force:true});}

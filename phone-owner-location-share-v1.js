@@ -10,15 +10,21 @@
         resolve(p);
       },error=>reject(Error(error.code===1?'Location access was denied. Allow location in your browser to share it.':'Could not get a fresh location. Check location access and try again.')),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
     });
-    async function start(device,{durationMinutes=0,trip=false}={}){
+    async function start(device,{durationMinutes=0,trip=false,destination=''}={}){
       const version=epoch;
       const action=trip?'owner_trip_start':'push_location';
       if(!allowed(device.id))return;
       onStatus('Getting your current location…');
       try{
         let attempt=attempts.get(device.id);
-        if(attempt&&(attempt.action!==action||attempt.body.duration_minutes!==durationMinutes)){attempts.delete(device.id);attempt=null;}
-        if(!attempt){const body={device_id:device.id,generation:device.generation,duration_minutes:durationMinutes,request_id:crypto.randomUUID(),...await sample()};if(version!==epoch||!allowed(device.id))return;attempt={action,body};attempts.set(device.id,attempt);}
+        if(attempt&&(attempt.action!==action||attempt.body.duration_minutes!==durationMinutes||
+            (attempt.body.destination_place_id||'')!==destination)){attempts.delete(device.id);attempt=null;}
+        if(!attempt){
+          const body={device_id:device.id,generation:device.generation,duration_minutes:durationMinutes,request_id:crypto.randomUUID(),...await sample()};
+          if(version!==epoch||!allowed(device.id))return;
+          if(trip&&destination)body.destination_place_id=destination;
+          attempt={action,body};attempts.set(device.id,attempt);
+        }
         onStatus('Sharing your location with '+device.name+'…');
         const result=await request(action,attempt.body);
         if(version!==epoch||!allowed(device.id)){
@@ -41,7 +47,7 @@
       }catch(error){
         if(version!==epoch)return;
         if(error.status&&error.status<500)attempts.delete(device.id);
-        onStatus(error.status?'Location sharing could not be confirmed. Retry '+(trip?'On my way':'Push location')+' to check the same request.':error.message);
+        onStatus(error.status>=500?'Location sharing could not be confirmed. Retry '+(trip?'On my way':'Push location')+' to check the same request.':error.message);
       }
     }
     function pause(session){

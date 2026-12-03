@@ -161,7 +161,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
           <div><span>Sharing time</span><strong id="phone-owner-remaining">Not sharing</strong></div>
           <p id="phone-owner-distance-note">Waiting for a shared location</p>
         </div>
-        <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span></div>
+        <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span><span id="phone-owner-destination-legend" class="phone-trip-destination" hidden></span></div>
       </div>
       <p id="phone-owner-map-note" class="phone-install-note" hidden>Map imagery is unavailable. Shared coordinates and directions are shown below.</p>
       <p id="phone-owner-details" class="phone-install-note"></p>

@@ -41,11 +41,12 @@ function vp3_phone_owner_arrival_distance_v1(float $a,float $b,float $c,float $d
     return 12742000*asin(sqrt(max(0.0,min(1.0,$x))));
 }
 
-function vp3_phone_owner_arrival_clear_v1(PDO $pdo,array $d,bool $events=false,?string $share=null):void
+function vp3_phone_owner_arrival_clear_v1(PDO $pdo,array $d,bool $events=false,?string $share=null,bool $holderOnly=false):void
 {
     if(!vp3_phone_owner_arrival_ready_v1($pdo))return;
     $where='owner_user_id=? AND device_id=?';$args=[(int)$d['owner_user_id'],$d['id']];
     if($share!==null){$where.=' AND share_ref=?';$args[]=$share;}
+    if($holderOnly)$where.=' AND generation<>0';
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_arrival_state_v1 WHERE '.$where,$args);
     if($events)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_arrival_events_v1 WHERE '.$where,$args);
 }
@@ -56,11 +57,13 @@ function vp3_phone_owner_arrival_state_v1(PDO $pdo,array $d):?array
     $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $row?:null;
 }
 
-function vp3_phone_owner_arrival_inputs_v1(array $d,array $owner,int $now):bool
+function vp3_phone_owner_arrival_inputs_v1(array $d,array $owner,int $now,?array $destination=null):bool
 {
-    if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now||!$d['allow_location']||$d['location_state']!=='live'
+    if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now||($destination===null&&(!$d['allow_location']||$d['location_state']!=='live'))
         ||$owner['state']!=='active'||(int)$owner['expires_epoch']<=$now||((int)($owner['ends_epoch']??0)>0&&(int)$owner['ends_epoch']<=$now)||!hash_equals($d['token_hash'],$owner['credential_hash']))return false;
-    foreach([$d,$owner] as $point){
+    // A saved place is a fixed target. Only the moving readings require a fresh fix.
+    if($destination!==null)$destination['fix_at']=$now;
+    foreach([$destination??$d,$owner] as $point){
         if($point['fix_at']===null||(int)$point['fix_at']<=$now-VP3_PHONE_OWNER_ARRIVAL_FRESH_V1||(int)$point['fix_at']>$now+5)return false;
         foreach(['latitude'=>[-90,90],'longitude'=>[-180,180],'accuracy'=>[0,50]] as $key=>$range){
             if(!is_numeric($point[$key]??null)||!is_finite((float)$point[$key])||(float)$point[$key]<$range[0]||(float)$point[$key]>$range[1])return false;
@@ -78,23 +81,31 @@ function vp3_phone_owner_arrival_observe_v1(PDO $pdo,array $d,array $owner,int $
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Owner arrivals require the device transaction.');
     if(!vp3_phone_owner_arrival_ready_v1($pdo))return;
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND expires_epoch<=?',[(int)$d['owner_user_id'],$d['id'],$now]);
-    if(!vp3_phone_owner_arrival_inputs_v1($d,$owner,$now)){vp3_phone_owner_arrival_clear_v1($pdo,$d);return;}
+    $trip=vp3_phone_owner_trip_ready_v1($pdo)?vp3_phone_owner_trip_row_v1($pdo,$d):null;
+    $placeId=($trip['share_ref']??null)===$owner['share_ref']?($trip['destination_place_id']??null):null;
+    $destination=$placeId!==null?vp3_phone_trip_destination_v1($pdo,(int)$d['owner_user_id'],$placeId):null;
+    if(($placeId!==null&&!$destination)||!vp3_phone_owner_arrival_inputs_v1($d,$owner,$now,$destination)){
+        vp3_phone_owner_arrival_clear_v1($pdo,$d);return;
+    }
+    $target=$destination??$d;
+    // Zero reserves evidence for a fixed destination, independent of holder GPS consent.
+    $generation=$destination!==null?0:(int)$d['generation'];
     $s=vp3_phone_owner_arrival_state_v1($pdo,$d);$at=(int)$owner['fix_at'];
-    if($s&&($s['share_ref']!==$owner['share_ref']||(int)$s['generation']!==(int)$d['generation']||!hash_equals($s['credential_hash'],$d['token_hash']))){
+    if($s&&($s['share_ref']!==$owner['share_ref']||(int)$s['generation']!==$generation||!hash_equals($s['credential_hash'],$d['token_hash']))){
         vp3_phone_owner_arrival_clear_v1($pdo,$d);$s=null;
     }
     if($s&&$at<=(int)$s['last_owner_fix_at'])return;
     if($s&&($at-(int)$s['last_owner_fix_at']>VP3_PHONE_OWNER_ARRIVAL_FRESH_V1
-        ||vp3_phone_owner_arrival_distance_v1((float)$d['latitude'],(float)$d['longitude'],(float)$s['target_latitude'],(float)$s['target_longitude'])>max(50.0,(float)$d['accuracy']+(float)$s['target_accuracy']+25))){
+        ||vp3_phone_owner_arrival_distance_v1((float)$target['latitude'],(float)$target['longitude'],(float)$s['target_latitude'],(float)$s['target_longitude'])>max(50.0,(float)$target['accuracy']+(float)$s['target_accuracy']+25))){
         // A changed destination or interrupted observation needs a new baseline.
         vp3_phone_owner_arrival_clear_v1($pdo,$d);$s=null;
     }
     if(!$s)$s=['owner_user_id'=>(int)$d['owner_user_id'],'device_id'=>$d['id'],'share_ref'=>$owner['share_ref'],'credential_hash'=>$d['token_hash'],
-        'generation'=>(int)$d['generation'],'zone_state'=>'unknown','target_latitude'=>$d['latitude'],'target_longitude'=>$d['longitude'],'target_accuracy'=>$d['accuracy'],
+        'generation'=>$generation,'zone_state'=>'unknown','target_latitude'=>$target['latitude'],'target_longitude'=>$target['longitude'],'target_accuracy'=>$target['accuracy'],
         'outside_latitude'=>null,'outside_longitude'=>null,'outside_accuracy'=>null,'last_owner_fix_at'=>0,'candidate_epoch'=>null,'candidate_count'=>0,
-        'visit_number'=>(int)vp3_phone_sql_v1($pdo,'SELECT COALESCE(MAX(visit_number),0) FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND share_ref=? AND generation=?',[(int)$d['owner_user_id'],$d['id'],$owner['share_ref'],(int)$d['generation']])->fetchColumn()];
-    $distance=vp3_phone_owner_arrival_distance_v1((float)$d['latitude'],(float)$d['longitude'],(float)$owner['latitude'],(float)$owner['longitude']);
-    $margin=(float)$d['accuracy']+(float)$owner['accuracy'];
+        'visit_number'=>(int)vp3_phone_sql_v1($pdo,'SELECT COALESCE(MAX(visit_number),0) FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND share_ref=? AND generation=?',[(int)$d['owner_user_id'],$d['id'],$owner['share_ref'],$generation])->fetchColumn()];
+    $distance=vp3_phone_owner_arrival_distance_v1((float)$target['latitude'],(float)$target['longitude'],(float)$owner['latitude'],(float)$owner['longitude']);
+    $margin=(float)$target['accuracy']+(float)$owner['accuracy'];
     $zone=$distance+$margin<=VP3_PHONE_OWNER_ARRIVAL_ENTER_V1?'inside':($distance-$margin>=VP3_PHONE_OWNER_ARRIVAL_EXIT_V1?'outside':'unknown');
     $arrived=false;
     if($zone==='outside'){
@@ -119,7 +130,7 @@ function vp3_phone_owner_arrival_observe_v1(PDO $pdo,array $d,array $owner,int $
     if(!$arrived)return;
     $ref=bin2hex(random_bytes(16));$expiry=$now+600;
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_owner_arrival_events_v1(arrival_ref,owner_user_id,device_id,share_ref,credential_hash,generation,visit_number,arrived_epoch,expires_epoch) VALUES(?,?,?,?,?,?,?,?,?)',
-        [$ref,(int)$d['owner_user_id'],$d['id'],$owner['share_ref'],$d['token_hash'],(int)$d['generation'],$s['visit_number'],$now,$expiry]);
+        [$ref,(int)$d['owner_user_id'],$d['id'],$owner['share_ref'],$d['token_hash'],$generation,$s['visit_number'],$now,$expiry]);
     if(!function_exists('vp3_phone_owner_trip_arrived_v1')||!vp3_phone_owner_trip_arrived_v1($pdo,$d,$owner,$ref,$now))vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'owner_arrival','id'=>$ref,'revision'=>1,'expires_epoch'=>$expiry],$now);
 }
 
@@ -127,12 +138,14 @@ function vp3_phone_owner_arrival_observe_v1(PDO $pdo,array $d,array $owner,int $
  * finish delivery after the sender closes their page. Holder withdrawal, device
  * revocation, expiry and installation changes still fence the exact receipt.
  */
-function vp3_phone_owner_arrival_source_v1(PDO $pdo,array $d,array $source,int $now):bool
+function vp3_phone_owner_arrival_source_v1(PDO $pdo,array $d,array $source,int $now,?string $destinationShare=null):bool
 {
-    if(!vp3_phone_owner_arrival_ready_v1($pdo)||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now||!$d['allow_location']||$d['location_state']!=='live'
+    if(!vp3_phone_owner_arrival_ready_v1($pdo)||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now||($destinationShare===null&&(!$d['allow_location']||$d['location_state']!=='live'))
         ||($source['revision']??null)!==1||!is_string($source['id']??null)||preg_match('/^[a-f0-9]{32}$/D',$source['id'])!==1)return false;
-    return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND arrival_ref=? AND credential_hash=? AND generation=? AND expires_epoch=? AND expires_epoch>?',
-        [(int)$d['owner_user_id'],$d['id'],$source['id'],$d['token_hash'],(int)$d['generation'],$source['expires_epoch']??0,$now])->fetchColumn();
+    $sql='SELECT 1 FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND arrival_ref=? AND credential_hash=? AND generation=? AND expires_epoch=? AND expires_epoch>?';
+    $args=[(int)$d['owner_user_id'],$d['id'],$source['id'],$d['token_hash'],$destinationShare!==null?0:(int)$d['generation'],$source['expires_epoch']??0,$now];
+    if($destinationShare!==null){$sql.=' AND share_ref=?';$args[]=$destinationShare;}
+    return (bool)vp3_phone_sql_v1($pdo,$sql,$args)->fetchColumn();
 }
 
 function vp3_phone_owner_arrival_view_v1(PDO $pdo,array $d,int $now):array

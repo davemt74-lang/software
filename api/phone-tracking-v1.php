@@ -43,7 +43,7 @@ try {
         }
         $action = $input['action'] ?? null;
         if (!in_array($action, ['media_review_get','media_review_mark','media_review_approve','media_review_retake','media_review_cancel','media_review_replace_preview','media_review_replace','push_test_owner','invite','approve','deny','request_start','stop','revoke','set_preferences','editor_access','editor_destination','push_location','owner_trip_start','owner_trip_end','owner_trip_pause','owner_trip_resume','owner_location_fix','owner_location_stop',
-            'set_holder_place_access','request_history','stop_history','delete_history','save_place','delete_place','save_communication_grants','agent_access','information_create','information_cancel','information_delete','information_create_file','information_download','dialer_send','dialer_cancel','managed_prepare','managed_cancel','managed_reconcile','managed_end','managed_pilot_dispatch','managed_recording_withdraw','handoff_approve','handoff_owner_cancel'], true)) {
+            'set_holder_place_access','request_history','stop_history','delete_history','save_place','delete_place','save_destination','favorite_destination','save_communication_grants','agent_access','information_create','information_cancel','information_delete','information_create_file','information_download','dialer_send','dialer_cancel','managed_prepare','managed_cancel','managed_reconcile','managed_end','managed_pilot_dispatch','managed_recording_withdraw','handoff_approve','handoff_owner_cancel'], true)) {
             throw new RuntimeException('Unknown action.', 422);
         }
         unset($input['action'], $input['csrf_token']);
@@ -70,7 +70,7 @@ try {
         'handoff_approve','handoff_owner_cancel' => vp3_phone_handoff_owner_v1($pdo,$user,$action,$input,time()),
         'save_communication_grants' => vp3_phone_communication_owner_v1($pdo,$owner,$input),
         'history' => vp3_phone_history_read_v1($pdo,$owner,$input['device_id'],$input['before']),
-        'places','save_place','delete_place' => vp3_phone_places_owner_v1($pdo,$owner,$action,$input),
+        'places','save_place','delete_place','save_destination','favorite_destination' => vp3_phone_places_owner_v1($pdo,$owner,$action,$input),
         'approve','request_start' => isset($input['chat_origin']) ? vp3_phone_chat_map_command_v1($pdo,$user,$action,$input)
             : vp3_phone_owner_v1($pdo,$owner,$action,$input),
         default => vp3_phone_owner_v1($pdo,$owner,$action,$input)

@@ -93,8 +93,14 @@ require __DIR__.'/includes/member-header.php';
             <option value="60">1 hour</option>
             <option value="0">Until stopped</option>
           </select>
+          <label for="phone-trip-destination">Trip destination</label>
+          <select id="phone-trip-destination">
+            <option value="">Connected phone’s location</option>
+          </select>
+          <button type="button" id="phone-trip-manage-places">Manage saved places</button>
+          <p id="phone-trip-destination-feedback" class="phone-detail-meta" role="status"></p>
           <p id="phone-owner-trip-remaining" class="phone-detail-meta"></p>
-          <p class="phone-detail-meta">Applies when you press Push location or On my way. Keep this page active for live updates.</p>
+          <p class="phone-detail-meta">Choose a destination for On my way. Keep this page active for live updates.</p>
         </section>
         <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
@@ -152,6 +158,14 @@ require __DIR__.'/includes/member-header.php';
       <button type="submit" id="phone-place-save">Save current location</button>
     </form>
     <p id="phone-place-source"></p>
+    <form id="phone-destination-form" class="phone-archive-actions" hidden>
+      <label>Destination name <input name="name" type="text" required maxlength="80" autocomplete="off"></label>
+      <label>Latitude <input name="latitude" type="number" min="-90" max="90" step="any" required></label>
+      <label>Longitude <input name="longitude" type="number" min="-180" max="180" step="any" required></label>
+      <label><input name="favorite" type="checkbox"> Favorite</label>
+      <button type="button" id="phone-destination-map-center">Use map center</button>
+      <button type="submit">Save destination</button>
+    </form>
     <ul id="phone-places-list" aria-label="Saved places"></ul>
     <p id="phone-place-feedback" role="status"></p>
   </section>

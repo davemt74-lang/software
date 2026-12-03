@@ -21,7 +21,10 @@
       &&Number.isSafeInteger(device.fix_at)&&device.fix_at>0&&device.fix_at<=now+5?device:null;
     const ownerFresh=Boolean(owner&&connected&&!owner.paused&&now-owner.updated_epoch<=20&&now-owner.fix_at<60);
     const phoneFresh=Boolean(phone&&connected&&device.location_state==='live'&&now-phone.fix_at<60);
-    return {owner,phone,ownerFresh,phoneFresh,distance:owner&&phone?distance(owner,phone):null};
+    const chosenDestination=device?.owner_location?.trip?.current?.destination;
+    const destination=owner&&coordinates(chosenDestination)?chosenDestination:null;
+    const target=chosenDestination?destination:phone;
+    return {owner,phone,destination,ownerFresh,phoneFresh,distance:owner&&target?distance(owner,target):null};
   }
   window.VP3PhoneTripViewV1=Object.freeze({distance,formatDistance,remaining,project});
   window.VP3PhoneOwnerLocationV1=request=>{
@@ -30,7 +33,7 @@
     const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
     let ack=null;
     let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null;
-    const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null}};
+    const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
     const now=()=>Math.floor(Date.now()/1000)+offset;
     const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
     const leaflet=window.L;
@@ -56,13 +59,16 @@
     function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;lastPoint='';}
     function updatePin(key,p,fresh){
       const pin=pins[key];if(!p){clearPin(pin);return;}
-      const position=[p.latitude,p.longitude],colour=fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
+      const position=[p.latitude,p.longitude];
+      const colour=key==='destination'?'#823ab3':fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
       if(!pin.marker){
-        pin.marker=leaflet.circleMarker(position,{className:key==='owner'?'phone-owner-position':'phone-trip-phone-position',radius:key==='owner'?11:7,color:'#fff',weight:2,fillOpacity:1}).addTo(map);
-        const label=document.createElement('span');label.textContent=key==='owner'?(owner||'Shared location'):'This phone';pin.marker.bindTooltip(label,{direction:'top'});
+        pin.marker=leaflet.circleMarker(position,{className:key==='owner'?'phone-owner-position':'phone-trip-'+key+'-position',radius:key==='owner'?11:7,color:'#fff',weight:2,fillOpacity:1}).addTo(map);
+        const label=document.createElement('span');
+        label.textContent=key==='destination'?p.name:key==='owner'?(owner||'Shared location'):'This phone';
+        pin.marker.bindTooltip(label,{direction:'top'});
       }else pin.marker.setLatLng(position);
       pin.marker.setStyle({fillColor:colour});
-      if(!pin.ring)pin.ring=leaflet.circle(position,{className:key==='owner'?'phone-owner-accuracy':'phone-trip-phone-accuracy',weight:1,fillOpacity:.12,interactive:false}).addTo(map);else pin.ring.setLatLng(position);
+      if(!pin.ring)pin.ring=leaflet.circle(position,{className:key==='owner'?'phone-owner-accuracy':'phone-trip-'+key+'-accuracy',weight:1,fillOpacity:.12,interactive:false}).addTo(map);else pin.ring.setLatLng(position);
       pin.ring.setStyle({color:colour});pin.ring.setRadius(p.accuracy);pin.marker.bringToFront();
     }
     function renderAcknowledgment(trip,point){
@@ -85,6 +91,7 @@
     }
     function render(){
       const view=project(device,ready,now()),p=view.owner,phone=view.phone;
+      const destination=view.destination;
       const trip=device?.owner_location?.trip,current=trip?.current,badge=get('trip-state'),tripStatus=window.VP3PhoneTripStatusV1;
       const paused=Boolean(p&&current?.state!=='ended'&&current&&!view.ownerFresh);
       const tripLabel=tripStatus?.labels[current?.state];
@@ -97,11 +104,17 @@
       if(!phoneHealth.hidden)setText(phoneHealth,'This phone · '+tripStatus.gpsHealth(phone,ready,view.phoneFresh));
       follow.disabled=(!p&&!phone)||!map;
       setText(get('distance'),formatDistance(view.distance));
-      setText(get('distance-label'),view.distance===null?'Distance apart':view.ownerFresh&&view.phoneFresh?'Live distance':'Last known distance');
-      setText(get('distance-note'),view.distance!==null?'Approximate · straight-line':!p?'Waiting for a shared location':!device?.allow_location?'Phone location permission is off':'Share this phone’s location to see distance');
+      const distanceFresh=view.ownerFresh&&(destination||view.phoneFresh);
+      const distanceLabel=destination?(distanceFresh?'Distance to destination':'Last known distance to destination'):
+        view.distance===null?'Distance apart':distanceFresh?'Live distance':'Last known distance';
+      setText(get('distance-label'),distanceLabel);
+      setText(get('distance-note'),view.distance!==null?'Approximate · straight-line':current?.destination?.unavailable?'Destination was removed':!p?'Waiting for a shared location':!device?.allow_location?'Phone location permission is off':'Share this phone’s location to see distance');
       setText(get('remaining'),remaining(p?p.ends_epoch??0:null,now()));
       setText(get('owner-legend'),'Shared location · '+(p?(view.ownerFresh?'live':'paused'):'off'));
       setText(get('phone-legend'),'This phone · '+(phone?(view.phoneFresh?'live':'last known'):'not sharing'));
+      const destinationLegend=get('destination-legend');
+      destinationLegend.hidden=!destination;
+      setText(destinationLegend,destination?destination.name:'');
       get('owner-legend').classList.toggle('is-stale',Boolean(p&&!view.ownerFresh));
       get('phone-legend').classList.toggle('is-stale',Boolean(phone&&!view.phoneFresh));
       if(arrival){
@@ -115,20 +128,24 @@
       if(p){
         setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':ready?' · Updates paused.':' · Connection offline.'));
         setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
-        const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',p.latitude+','+p.longitude);directions.href=target.href;
+        const point=destination||p;
+        const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',point.latitude+','+point.longitude);directions.href=target.href;
+        setText(directions,destination?'Directions to destination':'Directions');
       }else{
         directions.removeAttribute('href');setText(details,'');setText(status,device?.owner_location?.ready===false?'The account owner needs to run Database Upgrade to share a location.':'No location is being shared. The account owner can use Push location on their connected phones panel.');
       }
       if(!map){get('map-note').hidden=false;return;}
-      const signature=JSON.stringify([p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,view.ownerFresh,view.phoneFresh]);
+      const signature=JSON.stringify([p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh]);
       if(lastPoint===signature)return;
       updatePin('owner',p,view.ownerFresh);updatePin('phone',phone,view.phoneFresh);
-      const positions=[p,phone].filter(Boolean).map(point=>[point.latitude,point.longitude]);
+      updatePin('destination',destination,true);
+      const positions=[p,destination||(!current?.destination?phone:null)].filter(Boolean).map(point=>[point.latitude,point.longitude]);
       if(positions.length===2){
         if(!connection)connection=leaflet.polyline(positions,{className:'phone-trip-connection',color:'#496c63',weight:2,dashArray:'6 8',interactive:false}).addTo(map);else connection.setLatLngs(positions);
         connection.bringToBack();
       }else{connection?.remove();connection=null;}
-      if(following&&positions.length&&map.getSize().x&&map.getSize().y)map.fitBounds(positions,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
+      const mapPoints=positions.length?positions:phone?[[phone.latitude,phone.longitude]]:[];
+      if(following&&mapPoints.length&&map.getSize().x&&map.getSize().y)map.fitBounds(mapPoints,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
       lastPoint=signature;
     }
     follow.addEventListener('click',()=>{following=true;lastPoint='';setText(follow,'Following trip');render();});
