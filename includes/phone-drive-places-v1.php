@@ -198,10 +198,13 @@ function vp3_phone_drive_public_offer_v1(PDO $pdo,array $place):?array
     if(empty($place['address'])||empty($place['city'])&&empty($place['postcode'])
         ||!function_exists('campaigns_rewards_campaign_by_slug_v100')||!function_exists('campaigns_rewards_rewards_v100')
         ||!schema_metadata_table_exists($pdo,'campaigns_rewards_object_bindings'))return null;
+    // Location bindings contain canonical decimal IDs. Compare their bytes so a
+    // MySQL connection collation cannot differ from the binding column collation.
+    $bytes=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'BINARY':'BLOB';
     $sql="SELECT DISTINCT c.slug,ml.id location_id,ml.name location_name,m.name merchant_name,m.business_name
         FROM merchant_locations ml JOIN merchant_accounts m ON m.id=ml.merchant_id
         JOIN campaigns_rewards_object_bindings b ON b.merchant_id=m.id AND b.subject_type='campaign' AND b.purpose='location'
-            AND b.target_id=CAST(ml.id AS CHAR)
+            AND CAST(b.target_id AS {$bytes})=CAST(ml.id AS {$bytes})
         JOIN campaigns c ON c.id=b.subject_id AND c.merchant_id=m.id
         JOIN campaign_landing_pages lp ON lp.campaign_id=c.id
         WHERE ml.is_active=1 AND ml.location_type IN ('store','restaurant') AND m.status='active' AND m.sandbox_mode=0 AND c.status='active'

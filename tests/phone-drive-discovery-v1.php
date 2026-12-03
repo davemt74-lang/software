@@ -65,7 +65,10 @@ ppd_check(vp3_phone_drive_rank_v1($stops,[],true)===[]&&vp3_phone_drive_rank_v1(
 
 $pdo->exec('CREATE TABLE merchant_locations(id INTEGER,merchant_id INTEGER,name VARCHAR(80),address1 VARCHAR(100),city VARCHAR(80),postal_code VARCHAR(20),location_type VARCHAR(20),is_active INTEGER)');
 $pdo->exec('CREATE TABLE merchant_accounts(id INTEGER,name VARCHAR(80),business_name VARCHAR(80),status VARCHAR(20),sandbox_mode INTEGER)');
-$pdo->exec('CREATE TABLE campaigns_rewards_object_bindings(merchant_id INTEGER,subject_id INTEGER,subject_type VARCHAR(20),purpose VARCHAR(20),target_id VARCHAR(32))');
+$mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+if($mysql)$pdo->exec('SET NAMES utf8mb4 COLLATE utf8mb4_general_ci');
+$bindingCollation=$mysql?' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci':'';
+$pdo->exec('CREATE TABLE campaigns_rewards_object_bindings(merchant_id INTEGER,subject_id INTEGER,subject_type VARCHAR(20),purpose VARCHAR(20),target_id VARCHAR(32)'.$bindingCollation.')');
 $pdo->exec('CREATE TABLE campaigns(id INTEGER,merchant_id INTEGER,slug VARCHAR(60),status VARCHAR(20),environment VARCHAR(20))');
 $pdo->exec('CREATE TABLE campaign_landing_pages(campaign_id INTEGER,is_published INTEGER,visibility VARCHAR(20))');
 $pdo->exec("INSERT INTO merchant_locations VALUES (1,1,'Public Tacos','10 Center Street','Phoenix','85001','restaurant',1)");
@@ -79,6 +82,9 @@ ppd_check(vp3_phone_drive_public_offer_v1($pdo,array_replace($candidates[0],['po
     'a conflicting postal code cannot identify another location');
 ppd_check(vp3_phone_drive_public_offer_v1($pdo,array_replace($candidates[0],['name'=>'Different Restaurant']))===null,
     'a shared address alone does not identify a merchant');
+$pdo->exec("UPDATE campaigns_rewards_object_bindings SET target_id='01'");
+ppd_check(vp3_phone_drive_public_offer_v1($pdo,$candidates[0])===null,'only the exact canonical merchant location binding can expose an offer');
+$pdo->exec("UPDATE campaigns_rewards_object_bindings SET target_id='1'");
 $pdo->exec("UPDATE campaign_landing_pages SET visibility='private'");
 ppd_check(vp3_phone_drive_public_offer_v1($pdo,$candidates[0])===null,'private offers stay out of public results');
 $pdo->exec("UPDATE campaign_landing_pages SET visibility='public'");
