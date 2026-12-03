@@ -31,7 +31,7 @@ Manual saves and deterministic quick responses do not require model interpretati
 | Voice and sidebar lifecycle | 10/10 | Text preview, permission denial, close/navigation fencing, shared capture lease, mobile layout |
 | Authorization and deployment | 10/10 | Auth/CSRF/account/Agent/participant isolation, canonical MySQL concurrent-save acceptance, additive upgrade and full-package validation |
 
-The release gate requires the dedicated Tasks and Lists Manual Controls workflow and all required repository checks on the PR's current commit. Browser speech recognition is controlled in automated tests. A physical microphone, production server cron and device notification presentation require deployment acceptance; they are not included in software scores.
+The release gate requires the task-control acceptance tests in the shared Recovery Baseline and HomeServer Runtime Journey workflows, including native MySQL concurrency, and all required repository checks on the PR's current commit. Browser speech recognition is controlled in automated tests. A physical microphone, production server cron and device notification presentation require deployment acceptance; they are not included in software scores.
 
 ## Deployment
 
