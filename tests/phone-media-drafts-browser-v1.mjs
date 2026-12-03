@@ -158,5 +158,11 @@ try{
   check((await f.list()).length===1&&await f.page.getByRole('link',{name:'Save copy to device'}).count()===1,'ordinary GPS/permission generation changes preserve the holder’s local media');
   check(await f.page.getByRole('button',{name:'Review saved draft'}).isDisabled(),'old generation cannot resume its original external submission');await f.close();
  }
+ {
+  const f=await fixture();await f.page.evaluate(()=>{device.editor_access.destination={revision:0,project_id:12,project_title:'Confidential owner project',auto_add:true};app.bind(device,true);});await f.choose('private-context.png');await f.page.getByText(/Saved on this phone for up to 7 days/).waitFor();
+  check(!JSON.stringify(await f.list()).includes('Confidential owner project'),'durable vault retains original routing revision without caching private project details');
+  await f.page.reload();await f.page.evaluate(()=>{device.editor_access.destination={revision:1,project_id:13,project_title:'Another project',auto_add:true};app.bind(device,true);});await f.page.locator('#phone-media-drafts article').first().waitFor({state:'attached'});await f.shelf();await f.page.getByRole('button',{name:'Review saved draft'}).click();await f.page.getByText(/Draft restored/).waitFor();
+  check(await f.page.locator('#phone-media-destination').textContent()==='The original destination changed. Submit to the private library for owner review.','reopened draft cannot display a new project as its frozen original destination');await f.close();
+ }
  console.log('PHONE_MEDIA_DRAFTS_BROWSER_V1=PASS ('+checks+' checks; real Chrome IndexedDB/Blob/reload and shipped controllers)');
 }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}

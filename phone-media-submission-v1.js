@@ -26,7 +26,8 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
     by('progress').hidden = !busy;
     const destination=take?.destination||device?.editor_access?.destination;
     const destinationLabel=by('destination');
-    if(destinationLabel)destinationLabel.textContent=destination?.project_id>0
+    if(destinationLabel&&take&&!take.destination&&take.routeRevision!==device?.editor_access?.destination?.revision)destinationLabel.textContent='The original destination changed. Submit to the private library for owner review.';
+    else if(destinationLabel)destinationLabel.textContent=destination?.project_id>0
       ?`Destination: ${destination.project_title}. ${destination.auto_add?'Automatically add to its saved timeline.':'Project media only; timeline auto-add is off.'}`
       :'Destination: private media library and Chat.';
     const photoLimit=Math.floor((device?.editor_access?.photo_max_bytes??25*1024*1024)/1024/1024);
@@ -35,7 +36,7 @@ window.VP3PhoneMediaSubmissionV1 = function ({beforeCapture} = {}) {
   }
   function draftRow(item,blob=item.file,stage='Saved on phone') {
     return {id:item.id,deviceId:item.deviceId,generation:item.generation,editorRevision:item.editorRevision,routeRevision:item.routeRevision,
-      destination:item.destination,filename:item.title||item.file.name,mime:item.mime,blob,duration:item.duration||0,attempted:!!item.attempted,stage};
+      filename:item.title||item.file.name,mime:item.mime,blob,duration:item.duration||0,attempted:!!item.attempted,stage};
   }
   function persist(item,blob=item.file,stage='Saved on phone') {
     if(!drafts)return Promise.resolve();item.saving=true;
