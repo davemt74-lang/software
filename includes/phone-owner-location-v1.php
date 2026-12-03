@@ -78,6 +78,8 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
         'updated_epoch'=>(int)$r['updated_epoch'],'expires_epoch'=>(int)$r['expires_epoch'],'ends_epoch'=>(int)$r['ends_epoch']];
     $out['point']['paused']=$r['state']==='paused';
     $out['point']['publisher_changed']=!empty($r['publisher_ref']);
+    $trip=$out['trip']['current'];
+    if($trip&&($route=vp3_phone_trip_route_view_v1($pdo,$d,$trip,$r,$now))!==null)$out['trip']['current']['route_eta']=$route;
     if(vp3_phone_push_delivery_ready_v1($pdo)){
         $q=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_push_outbox_v1 WHERE owner_user_id=? AND device_id=? AND source_type='owner_location' AND source_id=? AND credential_hash=? ORDER BY created_epoch DESC LIMIT 1",[(int)$d['owner_user_id'],$d['id'],$r['share_ref'],$d['token_hash']]);
         $event=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
@@ -104,7 +106,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
     $pause=$action==='owner_trip_pause';$resume=$action==='owner_trip_resume';
     $fields=['device_id','request_id','generation','share_ref'];
     if($start)$fields[]='duration_minutes';
-    if($action==='owner_trip_start')$fields[]='destination_place_id';
+    if($action==='owner_trip_start')$fields=array_merge($fields,['destination_place_id','route_eta']);
     if(!$stop&&!$pause)$fields=array_merge($fields,['latitude','longitude','accuracy','fix_at']);
     if($pause||$resume||$action==='owner_location_fix')$fields[]='publisher_ref';
     if(array_diff(array_keys($input),$fields)||!is_string($input['device_id']??null)||preg_match('/^[a-f0-9]{32}$/D',$input['device_id'])!==1
@@ -115,6 +117,9 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
     if(in_array($action,['owner_trip_start','owner_trip_end'],true)&&!vp3_phone_owner_trip_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to enable trip controls.',503);
     if(($pause||$resume)&&!vp3_phone_owner_location_recovery_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to enable trip recovery.',503);
     $destination=$input['destination_place_id']??null;
+    $routeEta=$input['route_eta']??false;
+    if((array_key_exists('route_eta',$input)&&!is_bool($input['route_eta']))||($routeEta&&$destination===null))
+        throw new RuntimeException('Choose a saved destination for a driving ETA.',422);
     if($destination!==null){
         if(!is_string($destination)||!preg_match('/^[a-f0-9]{32}$/D',$destination))throw new RuntimeException('Choose a saved destination.',422);
         if(!schema_metadata_column_exists($pdo,'vp3_phone_owner_trips_v1','destination_place_id'))throw new RuntimeException('Run Database Upgrade to use saved destinations.',503);
@@ -133,9 +138,11 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
     // Preserve receipts created by clients which predate duration controls.
     if(array_key_exists('duration_minutes',$input))$signatureFields[]=$duration;
     if($destination!==null)$signatureFields[]=['destination'=>$destination];
+    if($routeEta)$signatureFields[]=['route_eta'=>true];
     $signature=hash('sha256',json_encode($signatureFields,JSON_THROW_ON_ERROR));
-    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$action,$input,$hash,$signature,$duration,$destination,$start,$stop,$pause,$resume,$publisher):array{
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$action,$input,$hash,$signature,$duration,$destination,$routeEta,$start,$stop,$pause,$resume,$publisher):array{
         vp3_phone_account_v1($pdo,$owner,true);$now=time();$d=vp3_phone_row_v1($pdo,$owner,$input['device_id']);
+        $routeBase=null;
         if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now)throw new RuntimeException('This phone is unavailable.',403);
         $r=vp3_phone_owner_location_row_v1($pdo,$d);
         if($start){
@@ -149,6 +156,10 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
                 $place=vp3_phone_trip_destination_v1($pdo,$owner,$destination);
                 if(!$place)throw new RuntimeException('Saved destination unavailable.',404);
                 if($place['accuracy']>50)throw new RuntimeException('Save a more accurate location for this destination.',422);
+            }
+            if($routeEta){
+                $routeBase=vp3_phone_trip_route_base_v1();
+                if(!$routeBase||!schema_metadata_table_exists($pdo,'vp3_phone_trip_routes_v1'))throw new RuntimeException('Driving ETA is unavailable. Clear the option to start this trip.',503);
             }
         }elseif(!$r||!hash_equals($r['share_ref'],$input['share_ref'])||!hash_equals($d['token_hash'],$r['credential_hash']))throw new RuntimeException('Location sharing changed.',409);
         if($pause||$resume||$action==='owner_location_fix'){
@@ -164,6 +175,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             }
             if($pause){
                 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_locations_v1 SET state='paused' WHERE owner_user_id=? AND device_id=?",[$owner,$d['id']]);
+                vp3_phone_trip_route_clear_v1($pdo,$trip['trip_ref'],true);
                 vp3_phone_owner_arrival_clear_v1($pdo,$d,false,$r['share_ref']);
                 return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now),'duplicate'=>$r['state']==='paused'];
             }
@@ -202,7 +214,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
                 vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_owner_locations_v1(owner_user_id,device_id,share_ref,credential_hash,state,latitude,longitude,accuracy,fix_at,shared_epoch,updated_epoch,expires_epoch,ends_epoch) VALUES(?,?,?,?,'active',?,?,?,?,?,?,?,?)",[$owner,$d['id'],$share,$d['token_hash'],$input['latitude'],$input['longitude'],$input['accuracy'],$input['fix_at'],$now,$now,$lease,$end]);
                 vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_requests_v1(owner_user_id,request_hash,signature,device_id,expires_at,created_at) VALUES(?,?,?,?,?,?)',[$owner,$hash,$signature,$d['id'],$now+86400,$now]);
                 // Only starting a share alerts the phone. GPS updates reuse that share.
-                if($action==='owner_trip_start')vp3_phone_owner_trip_start_v1($pdo,$d,vp3_phone_owner_location_row_v1($pdo,$d),$now,$destination);
+                if($action==='owner_trip_start')vp3_phone_owner_trip_start_v1($pdo,$d,vp3_phone_owner_location_row_v1($pdo,$d),$now,$destination,$routeBase);
                 else vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'owner_location','id'=>$share,'revision'=>1,'expires_epoch'=>$end?min($now+3600,$end):$now+3600],$now);
             }elseif($input['fix_at']>=(int)$r['fix_at']){
                 $lease=(int)$r['ends_epoch']>0?min($now+VP3_PHONE_OWNER_LOCATION_LEASE_V1,(int)$r['ends_epoch']):$now+VP3_PHONE_OWNER_LOCATION_LEASE_V1;

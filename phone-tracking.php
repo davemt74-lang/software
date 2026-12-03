@@ -99,6 +99,10 @@ require __DIR__.'/includes/member-header.php';
           </select>
           <button type="button" id="phone-trip-manage-places">Manage saved places</button>
           <p id="phone-trip-destination-feedback" class="phone-detail-meta" role="status"></p>
+          <div id="phone-trip-eta-option" hidden>
+            <label><input type="checkbox" id="phone-trip-eta" aria-describedby="phone-trip-eta-privacy"> Share driving ETA</label>
+            <p class="phone-detail-meta" id="phone-trip-eta-privacy">The routing service receives your current location and destination to estimate arrival.</p>
+          </div>
           <p id="phone-owner-trip-remaining" class="phone-detail-meta"></p>
           <p class="phone-detail-meta">Choose a destination for On my way. Keep this page active for live updates.</p>
         </section>

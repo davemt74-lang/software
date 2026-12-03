@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
+import {createServer} from 'node:http';
 import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -13,11 +14,20 @@ const php=process.env.VP3_PHP_BINARY||process.env.PHP_BINARY||'php',repo=fileURL
 const tripMode=process.env.VP3_PHONE_TRIP_STATUS==='1',startLabel=tripMode?'On my way':'Push location',stopLabel=tripMode?'End trip':'Stop pushing location';
 const temp=mkdtempSync(path.join(tmpdir(),tripMode?'vp3-phone-push-http-trip-':'vp3-owner-location-')),site=path.join(temp,'web'),sessions=path.join(temp,'sessions');
 const pushFixture=(action,values={})=>JSON.parse(execFileSync(php,[path.join(repo,'tests/phone-push-http-fixture-v1.php'),site,action,JSON.stringify(values)],{encoding:'utf8'}));
-let server,browser;const errors=[];
+let server,browser,router;const errors=[],routeCalls=[];
 try{
   const [owner,other]=preparePhoneSite(repo,site,sessions,php),port=await localPort(),baseURL='http://127.0.0.1:'+port;
   const pushConfig=tripMode?pushFixture('setup'):null;
-  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe']});
+  const env={...process.env,VP3_PHONE_ROUTE_OSRM_URL:''};
+  if(tripMode){
+    router=createServer((req,res)=>{
+      routeCalls.push({url:req.url,headers:req.headers});
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({code:'Ok',routes:[{duration:615}]}));
+    });
+    await new Promise((resolve,reject)=>router.once('error',reject).listen(0,'127.0.0.1',resolve));
+    env.VP3_PHONE_ROUTE_OSRM_URL=`http://127.0.0.1:${router.address().port}`;
+  }
+  server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe'],env});
   server.stderr.on('data',data=>{if(/Fatal error|Uncaught|Parse error/.test(String(data)))errors.push(String(data));});
   for(let i=0;i<50;i++){try{if((await fetch(baseURL+'/health.txt')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
@@ -234,14 +244,28 @@ try{
     const picker=main.getByLabel('Trip destination');
     assert.equal(await picker.locator('optgroup[label="Favorites"] option').count(),1,'favorited places appear in the trip picker');
     await picker.selectOption({label:'Studio'});
+    const shareEta=main.getByRole('checkbox',{name:'Share driving ETA'});
+    assert.equal(await shareEta.isChecked(),false,'per-trip route consent is off by default');
+    await shareEta.check();
+    await phone.getByRole('tab',{name:'Chat',exact:true}).click();
     await desktop.setGeolocation({latitude:33.455,longitude:-112.07,accuracy:8});
     pushFixture('dispatch');
     await main.getByRole('button',{name:'On my way',exact:true}).click();
+    await main.getByRole('button',{name:'End trip',exact:true}).waitFor();
+    const tripRef=(await phoneAPI(handset,'status')).device.owner_location.trip.current.trip_ref;
+    assert.equal((await phoneAPI(second,'trip_eta',{trip_ref:tripRef})).refreshed,false,'the other paired phone cannot request an estimate');
+    assert.equal(routeCalls.length,0,'status reads and an inactive Location tab do not contact the route service');
+    await phone.getByRole('tab',{name:'Location',exact:true}).click();
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'Studio'}).waitFor();
     await phone.locator('#phone-owner-distance-label').filter({hasText:'Distance to destination'}).waitFor();
     assert.equal(await phone.locator('.phone-trip-phone-position').count(),0);
     assert.equal(await phone.locator('.phone-trip-destination-position').count(),1);
     assert.match(await phone.getByRole('link',{name:'Directions to destination'}).getAttribute('href'),/33\.45%2C-112\.07/);
+    await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
+    assert.equal(routeCalls.length,1);
+    assert.match(routeCalls[0].url,/^\/route\/v1\/driving\/-112\.07000,33\.45500;-112\.07000,33\.45000\?overview=false&steps=false&radiuses=150;150$/);
+    assert.equal(routeCalls[0].headers.cookie,undefined,'no paired-device identity reaches the route service');
+    assert.equal((await phoneAPI(handset,'trip_eta',{trip_ref:tripRef})).refreshed,false,'repeated reads share the per-trip request limit');
     pushFixture('dispatch');
     for(let attempt=0;attempt<7;attempt++){
       await desktop.setGeolocation({latitude:33.45006+attempt*0.000001,longitude:-112.07,accuracy:8});
@@ -249,6 +273,7 @@ try{
       if((await phoneAPI(handset,'status')).device.owner_location.trip.current.state==='arrived')break;
     }
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Arrived/}).waitFor();
+    assert.equal(await phone.locator('#phone-owner-route').isVisible(),false,'confirmed arrival removes the ETA');
     const delivered=pushFixture('dispatch').payloads;
     assert.equal(delivered.length,1,'one fixed destination arrival alert is dispatched with holder GPS off');
     assert.deepEqual((await phoneAPI(handset,'push_resolve',{device_id:firstId,event_ref:delivered[0].event_ref})).target,{tab:'location'});
@@ -257,5 +282,5 @@ try{
     assert.equal(await phone.locator('.phone-trip-destination-position').count(),0);
   }
   assert.deepEqual(errors,[]);
-  console.log(tripMode?'PASS Real trip HTTP/browser: trip stages, location history, pause and resume, saved favorites, destination map, and a fixed destination arrival alert with receiver GPS off.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
-}finally{if(browser)await browser.close();if(server)server.kill();rmSync(temp,{recursive:true,force:true});}
+  console.log(tripMode?'PASS Real trip HTTP/browser: trip stages, pause and resume, saved favorites, driving ETA over the route HTTP contract, and destination arrival with receiver GPS off.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
+}finally{if(browser)await browser.close();if(server)server.kill();if(router)router.close();rmSync(temp,{recursive:true,force:true});}

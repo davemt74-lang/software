@@ -530,6 +530,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             vp3_phone_push_revoke_v1($pdo,$row,$now);
             return [];
         }
+        if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];
         $receipt = [];
         $touch = (int)$row['last_seen_at'] < $now - 10;
         if ($action !== 'status') {
@@ -595,6 +596,14 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         $public['handoff']=vp3_phone_handoff_view_v1($pdo,$row,$now);
         return ['device'=>$public,'owner_name'=>$ownerName] + $receipt;
     });
+    if(array_key_exists('route_claim',$result)){
+        $claim=$result['route_claim'];
+        if($claim){
+            $duration=vp3_phone_trip_route_request_v1($claim['base'],$claim['point'],$claim['place']);
+            vp3_phone_trip_route_finish_v1($pdo,$claim,$hash,$duration);
+        }
+        return ['refreshed'=>$claim!==null];
+    }
     // Return no owner or device data, after committing the withdrawal.
     return $result ?: throw new RuntimeException('Phone connection unavailable.',403);
 }

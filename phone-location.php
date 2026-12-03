@@ -156,6 +156,10 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
           <div><span id="phone-owner-distance-label">Distance apart</span><strong id="phone-owner-distance">—</strong></div>
           <div><span>Sharing time</span><strong id="phone-owner-remaining">Not sharing</strong></div>
           <p id="phone-owner-distance-note">Waiting for a shared location</p>
+          <div id="phone-owner-route" class="phone-trip-route" hidden>
+            <div><span>Driving ETA</span><strong id="phone-owner-route-value"></strong></div>
+            <span id="phone-owner-route-note"></span>
+          </div>
         </div>
         <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span><span id="phone-owner-destination-legend" class="phone-trip-destination" hidden></span></div>
       </div>

@@ -20,12 +20,17 @@
   const summary = byId('phone-detail-summary');
   const tripControls=byId('phone-owner-trip-controls'),shareDuration=byId('phone-owner-share-duration'),tripRemaining=byId('phone-owner-trip-remaining'),durationChoices=new Map();
   const destinationSelect=byId('phone-trip-destination'), destinationFeedback=byId('phone-trip-destination-feedback');
-  const destinationChoices=new Map();
+  const etaOption=byId('phone-trip-eta-option'),etaInput=byId('phone-trip-eta');
+  const destinationChoices=new Map(),etaChoices=new Map();
   let savedDestinations=null, destinationRead=null, renderedDestinations=null, destinationDeviceId='';
   destinationSelect.addEventListener('change',()=>{
     const device=selected();
-    if(device)destinationChoices.set(device.id,destinationSelect.value);
+    if(!device)return;
+    destinationChoices.set(device.id,destinationSelect.value);
+    etaChoices.delete(device.id);
+    renderDestinationPicker(device);
   });
+  etaInput.addEventListener('change',()=>{const d=selected();if(d)etaChoices.set(d.id,etaInput.checked);});
   shareDuration.addEventListener('change',()=>{const d=selected();if(d)durationChoices.set(d.id,Number(shareDuration.value));});
   const preferences = byId('phone-preferences');
   const intervalSelect = preferences.elements.update_interval_seconds;
@@ -129,7 +134,7 @@
     try{
       const result=await request('places');
       if(destinationRead!==read||!available||document.hidden)return;
-      savedDestinations={ready:result.destinations_ready===true,places:Array.isArray(result.places)?result.places:[]};
+      savedDestinations={ready:result.destinations_ready===true,routeReady:result.route_eta_ready===true,places:Array.isArray(result.places)?result.places:[]};
     }catch(error){
       if(destinationRead===read&&[401,403,419].includes(error.status))reportFailure(error);
     }finally{
@@ -162,6 +167,9 @@
     }
     const active=device.owner_location?.trip?.current;
     destinationSelect.disabled=writing||!available||!savedDestinations?.ready||Boolean(active&&active.state!=='ended');
+    etaOption.hidden=!savedDestinations?.routeReady||!pick||Boolean(destinationSelect.selectedOptions[0]?.disabled)||Boolean(active&&active.state!=='ended');
+    etaInput.disabled=destinationSelect.disabled;
+    etaInput.checked=etaChoices.get(device.id)===true;
     const message=savedDestinations?.ready===false?'Run Database Upgrade to use saved destinations.':'';
     if(destinationFeedback.textContent!==message)destinationFeedback.textContent=message;
   }
@@ -993,9 +1001,10 @@
         operation=Promise.resolve();
       }else operation=ownerShare.start(d,{
         durationMinutes:Number(shareDuration.value),trip:action==='owner_trip_start',
-        destination:action==='owner_trip_start'?destinationSelect.value:''
+        destination:action==='owner_trip_start'?destinationSelect.value:'',
+        routeEta:action==='owner_trip_start'&&Boolean(destinationSelect.value)&&savedDestinations?.routeReady===true&&etaChoices.get(d.id)===true
       });
-      void operation.finally(()=>{writing=false;render();void refresh();});
+      void operation.finally(()=>{if(action==='owner_trip_start'&&!ownerShare.pendingTrip(d.id))etaChoices.delete(d.id);writing=false;render();void refresh();});
     } else if (action === 'open_connected_call') {
       if(event.isTrusted&&window.VP3PhoneWorkspaceV1?.openConnectedPhone?.(d,event.target.closest('button'))!==true)status.textContent='Review the current connected phone and assigned line before calling.';
     } else if (action === 'open_stream') {
