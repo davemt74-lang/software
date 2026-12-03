@@ -192,6 +192,7 @@
     if(dead||pending||notification.device_id!==device?.id)return;
     const target=notification.target;
     if(target.tab==='owner'){const targetUrl=new URL('phone-tracking.php',location.href);targetUrl.searchParams.set('notice',target.notice_ref);location.assign(targetUrl.href);return;}
+    if(target.tab==='reminder'){const targetUrl=new URL('task-reminder-open-v2.php',location.href);targetUrl.searchParams.set('event',target.reminder_ref);location.assign(targetUrl.href);return;}
     if(target.tab==='info')chat?.openConnection();
     else if(target.tab==='location'||target.tab==='phone')chat?.openLocation?.();
     else if(target.tab==='chat')chat?.openNotification(target.request_id);

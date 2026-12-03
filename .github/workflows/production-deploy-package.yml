@@ -52,6 +52,8 @@ jobs:
           {
             "release": "VP3 Cloud Production",
             "task_controls": "sidebar-manual-v1",
+            "task_followthrough": "daily-views-delivery-v2",
+            "task_followthrough_upgrade_note": "docs/TASK-DAILY-DEPLOY.txt",
             "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
             "task_controls_upgrade_note": "docs/TASK-CONTROLS-DEPLOY.txt",
             "mission_lifecycle_section": "A5C11",
@@ -1004,6 +1006,10 @@ jobs:
                       includes/phone-tracking-local-research-v1.php includes/phone-tracking-local-approval-v1.php includes/phone-tracking-local-offers-v1.php \
                       includes/phone-tracking-history-v1.php includes/phone-tracking-places-v1.php \
                       assets/phone-map/leaflet.js assets/phone-map/leaflet.css assets/phone-map/qr.js assets/phone-map/world.json; do
+            test -s "_deploy/$path"
+          done
+
+          for path in includes/task-daily-controls-v2.php includes/task-reminder-followthrough-v2.php task-reminder-open-v2.php docs/TASK-DAILY-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 
