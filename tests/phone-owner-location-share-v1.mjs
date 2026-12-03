@@ -80,4 +80,20 @@ function fixture(){
   assert.equal(f.api.pendingTrip(device.id),false,'changing intent removes the trip retry action');
   assert.equal(f.calls[2].action,'push_location');assert.notEqual(f.calls[2].body.request_id,f.calls[1].body.request_id,'switching between trip and plain sharing starts a new explicit intent');
 }
-console.log('PASS Owner location and trips: lifecycle races, exact intent retry, cadence, End trip and sensor cutoff at expiry.');
+{
+  const f=fixture();let acknowledge;
+  f.setHandler(action=>action==='owner_trip_resume'
+    ?new Promise(resolve=>{acknowledge=resolve;})
+    :Promise.resolve({owner_location:{point:{...point,paused:true}}}));
+  const resume=f.api.resumeTrip({...device,owner_location:{point:{...point,paused:true}}});
+  f.sensors.shift().ok(position);await flush();
+  const publisher=f.calls[0].body.publisher_ref;
+  f.api.clear();
+  acknowledge({owner_location:{point}});
+  await resume;await flush();
+  assert.equal(f.api.active(device.id),false,'late resume acknowledgement cannot restart browser GPS');
+  assert.equal(f.calls.at(-1).action,'owner_trip_pause');
+  assert.equal(f.calls.at(-1).body.publisher_ref,publisher,'late cleanup can pause only its own resumed publisher');
+  assert.equal(f.calls.at(-1).keepalive,true);
+}
+console.log('PASS Owner location and trips: lifecycle races, exact intent retry, recovery, End trip and sensor cutoff at expiry.');
