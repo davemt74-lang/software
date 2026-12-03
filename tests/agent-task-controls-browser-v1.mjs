@@ -57,6 +57,10 @@ try{
   check(await task.getByText(/Reminder: paused/).count()===1,'archive retains item and pauses repeating reminder at '+viewport.width);
   await task.getByRole('button',{name:'Restore',exact:true}).click();await popup.getByLabel('Task visibility',{exact:true}).selectOption('active');await task.waitFor();
   await task.getByRole('button',{name:'Edit',exact:true}).click();check(await popup.getByLabel('Task notes',{exact:true}).inputValue()==='Mix before lunch','restored editor retains saved notes at '+viewport.width);
+  await page.evaluate(()=>{window.savedRecognizer=window.SpeechRecognition;window.SpeechRecognition=undefined;window.webkitSpeechRecognition=undefined;});
+  await popup.getByRole('button',{name:'Dictate Task title',exact:true}).click();await popup.getByText('Voice input is unavailable in this browser. You can type here.').waitFor();
+  check(await popup.getByRole('button',{name:'Dictate Task title',exact:true}).textContent()==='🎤 Dictate'&&await popup.getByLabel('Task title',{exact:true}).inputValue()===title,'unsupported voice resets the dictation button and preserves input at '+viewport.width);
+  await page.evaluate(()=>window.SpeechRecognition=window.savedRecognizer);
   await page.evaluate(()=>fakeVoice.fail=true);await popup.getByRole('button',{name:'Dictate Task title',exact:true}).click();await popup.getByText('Microphone access was blocked. You can type here.').waitFor();
   check(await popup.getByLabel('Task title',{exact:true}).inputValue()===title,'microphone denial preserves input at '+viewport.width);
   await page.evaluate(()=>fakeVoice.fail=false);await popup.getByRole('button',{name:'Dictate Task title',exact:true}).click();await page.waitForFunction(()=>fakeVoice.starts===3);

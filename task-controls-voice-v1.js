@@ -5,7 +5,7 @@
   function capture({onText, onStatus = () => {}, onEnd = () => {}, current = () => true}) {
     active?.cancel();
     const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Ctor) { onStatus('Voice input is unavailable in this browser. You can type here.'); return {cancel() {}}; }
+    if (!Ctor) { onStatus('Voice input is unavailable in this browser. You can type here.'); onEnd(); return {active:false,cancel() {}}; }
     let stopped = false, recognition = null, ticket = null, timer = null, resume = null, final = '';
     const record = {get active() { return !stopped; },cancel: () => finish(false)}; active = record;
     function finish(accept) {
