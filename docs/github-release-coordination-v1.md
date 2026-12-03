@@ -81,6 +81,14 @@ original private Chat. Scope/visibility changes abort requests and clear details
 delayed responses cannot restore withdrawn source. Desktop, keyboard and 320px
 qualification uses the actual PHP shell and production JavaScript.
 
+A contention regression reproduces the prior SQLite approval failure with two
+independent HTTP sessions: one approval succeeded while the other could not upgrade
+its read snapshot. Coordination writes now use the existing GitHub watch transaction
+and its native SQLite write reservation before canonical reads; MySQL keeps its
+owner row lock. Both approvals recover the same single durable approval under the
+same forced contention. All 30 actual HTTP checks and 37 SQLite coordination checks
+pass locally; fresh final-head hosted and screenshot qualification remains blocking.
+
 ## Qualification and scores
 
 | Software-verifiable item | Current score | Evidence / remaining gate |
