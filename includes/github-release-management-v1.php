@@ -88,7 +88,7 @@ function vp3_github_release_history_v1(PDO $pdo,array $actor,int $agent,int $cha
 function vp3_github_release_acquire_v1(PDO $pdo,array $ctx,array $row,string $operation):array
 {
     $owner=(int)$ctx['actor']['id'];$now=time();$lease=bin2hex(random_bytes(16));
-    return section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$row,$owner,$now,$lease,$operation):array{
+    return vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$row,$owner,$now,$lease,$operation):array{
         $live=vp3_github_release_context_v1($pdo,$ctx['actor'],$ctx['scope']['agent_id'],$ctx['scope']['conversation_id'],$ctx['group']['id']);vp3_github_release_equal_v1($ctx,$live);
         foreach($live['members'] as $member)if($member['status']!=='active')throw new DomainException('Resume the selected watches before release preparation or approval.',409);
         $saved=vp3_github_release_row_v1($pdo,$owner,$row['id']);if(!$saved||$saved['revision']!==$row['revision']||(int)$saved['lease_until']>$now)throw new DomainException('This release changed or another operation is still running.',409);
@@ -107,7 +107,7 @@ function vp3_github_release_live_v1(PDO $pdo,array $ctx,array $lease):array
 }
 function vp3_github_release_finish_v1(PDO $pdo,int $owner,string $id,array $lease):void
 {
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$owner,$id,$lease):void{
+    vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$owner,$id,$lease):void{
         $pdo->prepare("UPDATE agent_github_watches_v1 SET lease_token='',lease_until=0 WHERE owner_user_id=? AND id=? AND lease_token=?")->execute([$owner,$lease['watch_id'],$lease['token']]);
         $pdo->prepare("UPDATE agent_github_releases_v1 SET lease_token='',lease_until=0 WHERE owner_user_id=? AND id=? AND lease_token=?")->execute([$owner,$id,$lease['token']]);
     });
@@ -124,7 +124,7 @@ function vp3_github_release_reader_v1(PDO $pdo,array $ctx,array $lease,?callable
 }
 function vp3_github_release_failure_v1(PDO $pdo,array $ctx,string $id,array $lease,Throwable $error):void
 {
-    section12_owner_transaction($pdo,(int)$ctx['actor']['id'],static function()use($pdo,$ctx,$id,$lease,$error):void{
+    vp3_chat_github_watch_atomic_v1($pdo,(int)$ctx['actor']['id'],static function()use($pdo,$ctx,$id,$lease,$error):void{
         $q=$pdo->prepare('SELECT lease_token FROM agent_github_releases_v1 WHERE id=? AND owner_user_id=?');$q->execute([$id,(int)$ctx['actor']['id']]);$token=$q->fetchColumn();$q->closeCursor();if($token!==$lease['token'])return;
         $reason=match((int)$error->getCode()){401,403,404=>'access_changed',429=>'rate_limited',409=>'source_or_receipt_changed',default=>'evidence_unavailable'};
         $pdo->prepare("UPDATE agent_github_releases_v1 SET state='needs_attention',reason=?,revision=?,updated_epoch=? WHERE id=? AND owner_user_id=? AND lease_token=?")
@@ -146,7 +146,7 @@ function vp3_github_release_review_v1(PDO $pdo,array $actor,int $agent,int $chat
     if($pdo->inTransaction())throw new LogicException('Review releases outside a transaction.');if(!vp3_github_releases_ready_v1($pdo))throw new DomainException('Run Database Upgrade to save release reviews.',503);
     if(!vp3_chat_github_watch_hex_v1($request)||!vp3_chat_github_watch_hex_v1($expected,64))throw new DomainException('Refresh the original release group.',422);
     $ctx=vp3_github_release_context_v1($pdo,$actor,$agent,$chat,$group);$owner=(int)$actor['id'];
-    $row=section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$owner,$request,$expected):array{
+    $row=vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$owner,$request,$expected):array{
         $live=vp3_github_release_context_v1($pdo,$ctx['actor'],$ctx['scope']['agent_id'],$ctx['scope']['conversation_id'],$ctx['group']['id']);vp3_github_release_equal_v1($ctx,$live);
         $q=$pdo->prepare('SELECT * FROM agent_github_releases_v1 WHERE owner_user_id=? AND request_id=?');$q->execute([$owner,$request]);$old=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
         if($old){vp3_github_release_public_v1($pdo,$ctx,$old);return $old+['_existing'=>true];}
@@ -159,7 +159,7 @@ function vp3_github_release_review_v1(PDO $pdo,array $actor,int $agent,int $chat
     $lease=vp3_github_release_acquire_v1($pdo,$ctx,$row,'reviewing');
     try{
         $access=vp3_github_release_reader_v1($pdo,$ctx,$lease,$http);$proof=vp3_github_release_inspect_v1($ctx,[$access['client'],'get']);
-        section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$lease,$proof,$row,$owner):void{
+        vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$lease,$proof,$row,$owner):void{
             vp3_github_release_live_v1($pdo,$ctx,$lease);$pdo->prepare("UPDATE agent_github_releases_v1 SET state='reviewed',reason='',proof_enc=?,revision=?,updated_epoch=? WHERE id=? AND owner_user_id=? AND lease_token=?")
                 ->execute([vp3_github_release_encrypt_v1($proof),bin2hex(random_bytes(16)),time(),$row['id'],$owner,$lease['token']]);
         });
@@ -187,7 +187,7 @@ function vp3_github_release_prepare_v1(PDO $pdo,array $actor,int $agent,int $cha
         }else if(is_link($final))throw new DomainException('Private package storage changed.',503);
         $package=vp3_github_release_verify_zip_v1($temp??$final,$proof,$proof['policy'],$proof['source_files']);
         vp3_github_release_proof_current_v1($pdo,$ctx,$lease,$proof,$http);
-        section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$lease,$row,$owner,$package,$temp,$final):void{
+        vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$lease,$row,$owner,$package,$temp,$final):void{
             vp3_github_release_live_v1($pdo,$ctx,$lease);$live=vp3_github_release_row_v1($pdo,$owner,$row['id']);if(!$live||$live['lease_token']!==$lease['token'])throw new DomainException('The package receipt changed.',409);
             if($temp!==null){if(!rename($temp,$final))throw new DomainException('The verified package could not be retained.',503);@chmod($final,0600);}
             $pdo->prepare("UPDATE agent_github_releases_v1 SET state='prepared',reason='',package_enc=?,revision=?,updated_epoch=? WHERE id=? AND owner_user_id=? AND lease_token=?")
@@ -205,7 +205,7 @@ function vp3_github_release_approve_v1(PDO $pdo,array $actor,int $agent,int $cha
     try{
         vp3_github_release_proof_current_v1($pdo,$ctx,$lease,$proof,$http);$path=vp3_github_release_file_v1($row,$proof);
         if(!is_file($path)||is_link($path)||!hash_equals($proof['package_sha256'],hash_file('sha256',$path)))throw new DomainException('The retained package changed. Prepare it again.',409);
-        section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$lease,$id,$owner):void{vp3_github_release_live_v1($pdo,$ctx,$lease);$pdo->prepare("UPDATE agent_github_releases_v1 SET state='approved',reason='',approved_epoch=?,updated_epoch=? WHERE id=? AND owner_user_id=? AND lease_token=?")->execute([time(),time(),$id,$owner,$lease['token']]);});
+        vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$lease,$id,$owner):void{vp3_github_release_live_v1($pdo,$ctx,$lease);$pdo->prepare("UPDATE agent_github_releases_v1 SET state='approved',reason='',approved_epoch=?,updated_epoch=? WHERE id=? AND owner_user_id=? AND lease_token=?")->execute([time(),time(),$id,$owner,$lease['token']]);});
     }catch(Throwable $e){vp3_github_release_failure_v1($pdo,$ctx,$id,$lease,$e);throw $e;}finally{vp3_github_release_finish_v1($pdo,$owner,$id,$lease);}
     return vp3_github_release_public_v1($pdo,$ctx,vp3_github_release_row_v1($pdo,$owner,$id));
 }
@@ -213,7 +213,7 @@ function vp3_github_release_approve_v1(PDO $pdo,array $actor,int $agent,int $cha
 function vp3_github_release_proposal_v1(PDO $pdo,array $actor,int $agent,int $chat,string $group,string $id,string $revision,string $kind,?string $approval=null):array
 {
     if(!in_array($kind,['deploy','rollback'],true))throw new DomainException('Choose deploy or rollback review.',422);$ctx=vp3_github_release_context_v1($pdo,$actor,$agent,$chat,$group);$owner=(int)$actor['id'];
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$id,$revision,$kind,$approval,$owner):void{
+    vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$id,$revision,$kind,$approval,$owner):void{
         vp3_github_release_equal_v1($ctx,vp3_github_release_context_v1($pdo,$ctx['actor'],$ctx['scope']['agent_id'],$ctx['scope']['conversation_id'],$ctx['group']['id']));$row=vp3_github_release_selected_v1($pdo,$ctx,$id,$revision);
         if($row['state']!=='approved'||(int)$row['lease_until']>time())throw new DomainException('Approve the retained package before proposing a handoff.',409);
         $proof=vp3_github_release_json_v1($row['proof_enc']);$package=vp3_github_release_json_v1($row['package_enc']);$proposal=vp3_github_release_json_v1($row['proposal_enc']);$path=vp3_github_release_file_v1($row,$proof);
@@ -226,7 +226,7 @@ function vp3_github_release_proposal_v1(PDO $pdo,array $actor,int $agent,int $ch
 function vp3_github_release_cancel_v1(PDO $pdo,array $actor,int $agent,int $chat,string $group,string $id,string $revision):array
 {
     $ctx=vp3_github_release_context_v1($pdo,$actor,$agent,$chat,$group);$owner=(int)$actor['id'];
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$owner,$id,$revision):void{vp3_github_release_equal_v1($ctx,vp3_github_release_context_v1($pdo,$ctx['actor'],$ctx['scope']['agent_id'],$ctx['scope']['conversation_id'],$ctx['group']['id']));$row=vp3_github_release_selected_v1($pdo,$ctx,$id,$revision);
+    vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$owner,$id,$revision):void{vp3_github_release_equal_v1($ctx,vp3_github_release_context_v1($pdo,$ctx['actor'],$ctx['scope']['agent_id'],$ctx['scope']['conversation_id'],$ctx['group']['id']));$row=vp3_github_release_selected_v1($pdo,$ctx,$id,$revision);
         $pdo->prepare("UPDATE agent_github_releases_v1 SET state='cancelled',reason='owner_cancelled',revision=?,lease_token='',lease_until=0,expires_epoch=?,updated_epoch=? WHERE id=? AND owner_user_id=?")->execute([bin2hex(random_bytes(16)),time(),time(),$id,$owner]);
         if($row['lease_token']!=='')$pdo->prepare("UPDATE agent_github_watches_v1 SET lease_token='',lease_until=0 WHERE owner_user_id=? AND lease_token=?")->execute([$owner,$row['lease_token']]);
     });return vp3_github_release_public_v1($pdo,$ctx,vp3_github_release_row_v1($pdo,$owner,$id));
@@ -256,7 +256,7 @@ function vp3_github_release_observe_v1(PDO $pdo,array $actor,int $agent,int $cha
         $path=vp3_github_release_file_v1($row,$proof);if(!is_file($path)||is_link($path)||!hash_equals($proof['package_sha256'],hash_file('sha256',$path)))throw new DomainException('The retained exact package is unavailable.',409);
         $observation=vp3_github_release_installation_v1(defined('STONEFELLOW_ROOT')?STONEFELLOW_ROOT:dirname(__DIR__),$proof,$package,$path,is_array($receipt)?$receipt:null);
     }else $observation=['state'=>'owner_reported','reported_epoch'=>time(),'expected_commit'=>$proof['commit'],'source_matches'=>false,'database_upgrade_verified'=>false,'health_verified'=>false];
-    section12_owner_transaction($pdo,$owner,static function()use($pdo,$ctx,$id,$revision,$package,$observation,$owner,$verify):void{
+    vp3_chat_github_watch_atomic_v1($pdo,$owner,static function()use($pdo,$ctx,$id,$revision,$package,$observation,$owner,$verify):void{
         vp3_github_release_equal_v1($ctx,vp3_github_release_context_v1($pdo,$ctx['actor'],$ctx['scope']['agent_id'],$ctx['scope']['conversation_id'],$ctx['group']['id']));if($verify)vp3_dev_pr_authorize_v1($pdo,$ctx['actor']);vp3_github_release_selected_v1($pdo,$ctx,$id,$revision);
         $history=$package['observations']??[];$history[]=$observation;$package['observations']=array_slice($history,-10);$package['installation']=$observation;
         $pdo->prepare('UPDATE agent_github_releases_v1 SET package_enc=?,revision=?,updated_epoch=? WHERE id=? AND owner_user_id=?')->execute([vp3_github_release_encrypt_v1($package),bin2hex(random_bytes(16)),time(),$id,$owner]);

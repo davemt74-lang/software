@@ -84,6 +84,16 @@ transport22, receipts44, installation24. Actual release HTTP31, dashboard HTTP28
 and CI-insights HTTP29 pass; upgrade223 and retained native source/watch/repair/
 retry/dependency/dashboard/CI regressions pass. No local browser pass is claimed.
 
+The final contention regression reproduces SQLite snapshot-upgrade failures on the
+preceding implementation: competing CI analysis and deployment-handoff approval
+returned an evidence-unavailable response. These writes now reuse the existing
+GitHub watch account transaction, which acquires SQLite's native write reservation
+before canonical reads and retains MySQL's owner row lock. Actual independent
+HTTP sessions verify one CI collector plus cooldown and one exact handoff revision;
+no assertion is relaxed. Release HTTP now covers 32 checks. The location regression
+uses the saved server-accepted expiry, checking availability immediately before
+expiry and withdrawal at the exact boundary. Fresh hosted qualification is required.
+
 ## Qualification and honest scores
 
 | Software-verifiable item | Score | Evidence / outstanding qualification |

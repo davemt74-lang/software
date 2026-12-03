@@ -38,6 +38,12 @@ function csg_http_fixture_state():array
 function csg_http_fixture_load_state():void
 {
     $state=csg_http_fixture_state();$GLOBALS['csgPrStates']=$state['states']??[];$GLOBALS['csgHeads']=$state['heads']??[];
+    // Expose competing canonical reads after the real account lock. Deferred
+    // SQLite transactions must reserve their write before either snapshot is read.
+    if(!empty($state['owner_lock_pause'])){$paused=false;db()->beforeStatement=static function($sql,$params,$db)use(&$paused):void{
+        if(!$paused&&$db->inTransaction()&&preg_match('/\ASELECT \* FROM agent_github_(?:ci_insights|releases|linked_plans)_v1 /D',$sql)){$paused=true;usleep(150000);}
+    };}
+
     $GLOBALS['csgReleaseMode']=!empty($state['releases']);
     if($GLOBALS['csgReleaseMode']){require_once __DIR__.'/github-release-native-v1.php';$GLOBALS['r10Runs']=$state['release_runs'];$GLOBALS['r10Reads']=[];$GLOBALS['r10Mode']=$state['release_mode']??'normal';$GLOBALS['r10Downloads']=0;$GLOBALS['r10Hook']=static function(string $path):void{file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/release-reads.jsonl',json_encode(['path'=>$path])."\n",FILE_APPEND|LOCK_EX);};}
     $GLOBALS['csgCiMode']=!empty($state['ci']);
