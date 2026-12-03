@@ -64,7 +64,7 @@ try {
     $productionAction=in_array($action,['production_tasks','production_task_read','production_accept','production_decline','production_question'],true);
     $reviewAction=in_array($action,['media_review_list','media_review_read','media_review_file'],true);
     $handoffTargetAction=in_array($action,['handoff_claim','handoff_check','handoff_finish'],true);
-    if (!$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','start','fix','stop','denied','disconnect',
+    if (!$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','trip_eta','start','fix','stop','denied','disconnect',
         'accept_history','decline_history','stop_history','set_place_permission','location_checkin','location_checkout','checkin_label','checkin_forget',
         'accept_arrival','decline_arrival','stop_arrival','trip_acknowledge','holder_save_place','save_communication_profile','information_list','information_accept','information_decline','information_ack','information_reply','information_attach_file','information_download','dialer_preferences','dialer_claim','dialer_handled','dialer_decline','managed_respond','native_dialthrough_issue','managed_recording_withdraw','handoff_offer','handoff_cancel','push_register','push_disable','push_test','push_resolve'], true)) {
         throw new RuntimeException('Unknown action.', 422);

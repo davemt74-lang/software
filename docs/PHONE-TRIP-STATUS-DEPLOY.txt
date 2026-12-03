@@ -29,6 +29,21 @@ VP3 Phone trip status controls
    owner GPS and the usual approach and dwell, even if the receiving phone
    has GPS sharing off. Deleting the saved place removes its pin and makes
    pending proximity alerts for that destination unavailable.
+8. To offer driving estimates, configure a trusted OSRM car-routing service
+   that covers the trip region. Set VP3_PHONE_ROUTE_OSRM_URL for PHP or set
+   site.phone_route_osrm_url in config.php to its HTTPS base URL. HTTP is
+   accepted only for a router on the same machine at a loopback address.
+   Run upgrade.php for the optional route estimate storage. The feature is
+   off until a service is configured. Use a router you operate or are
+   authorized to use for private trip coordinates.
+9. Select a saved destination and check Share driving ETA before pressing
+   On my way. While the recipient is viewing Location, VP3 requests a road
+   estimate at most once per 30 seconds for that trip. The router receives
+   only the current owner position and destination, with no account or phone
+   identity attached. Estimates use the configured road profile's travel
+   speeds. The app stores only estimate times and expires results after 90
+   seconds. Pausing GPS pauses the estimate. A provider outage leaves the map,
+   distance, directions and standard trip alerts available.
 
 Trip acknowledgment is available after Database Upgrade. On the receiving
 phone, open Location and tap Got it on the current trip. Connected phones shows

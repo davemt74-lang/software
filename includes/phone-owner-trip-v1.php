@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-trip-route-v1.php';
 
 /** Trip receipts contain status and identity only. GPS remains in the existing share. */
 function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
@@ -29,6 +30,7 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
         UNIQUE(trip_ref,state),
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
     )".$options);
+    vp3_phone_trip_route_install_v1($pdo,$options);
 }
 
 function vp3_phone_owner_trip_ready_v1(PDO $pdo):bool
@@ -96,6 +98,7 @@ function vp3_phone_owner_trip_transition_v1(PDO $pdo,array $d,array $t,string $s
     $t['revision']=(int)$t['revision']+1;$t['state']=$state;
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_trips_v1 SET state=?,revision=?,updated_epoch=?,ended_epoch=?,ended_reason=? WHERE owner_user_id=? AND device_id=? AND trip_ref=?',
         [$state,$t['revision'],$now,$state==='ended'?$now:0,$reason,(int)$d['owner_user_id'],$d['id'],$t['trip_ref']]);
+    if(in_array($state,['arrived','ended'],true))vp3_phone_trip_route_clear_v1($pdo,$t['trip_ref']);
     vp3_phone_owner_trip_record_v1($pdo,$d,$t,$now,$arrival);return true;
 }
 
@@ -106,7 +109,7 @@ function vp3_phone_owner_trip_end_v1(PDO $pdo,array $d,string $share,int $now,st
     if($t&&$t['share_ref']===$share)vp3_phone_owner_trip_transition_v1($pdo,$d,$t,'ended',$now,$reason);
 }
 
-function vp3_phone_owner_trip_start_v1(PDO $pdo,array $d,array $o,int $now,?string $destination=null):void
+function vp3_phone_owner_trip_start_v1(PDO $pdo,array $d,array $o,int $now,?string $destination=null,?string $routeBase=null):void
 {
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Starting trips requires the device transaction.');
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_trip_events_v1 WHERE owner_user_id=? AND device_id=? AND created_epoch<?',[(int)$d['owner_user_id'],$d['id'],$now-30*86400]);
@@ -115,6 +118,7 @@ function vp3_phone_owner_trip_start_v1(PDO $pdo,array $d,array $o,int $now,?stri
     vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_owner_trips_v1(owner_user_id,device_id,trip_ref,share_ref,credential_hash,state,revision,started_epoch,updated_epoch) VALUES(?,?,?,?,?,'on_my_way',1,?,?)",[(int)$d['owner_user_id'],$d['id'],$t['trip_ref'],$o['share_ref'],$d['token_hash'],$now,$now]);
     if ($destination!==null) {
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_trips_v1 SET destination_place_id=? WHERE owner_user_id=? AND device_id=?',[$destination,(int)$d['owner_user_id'],$d['id']]);
+        if($routeBase!==null)vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_trip_routes_v1(trip_ref,provider_hash) VALUES(?,?)',[$t['trip_ref'],hash('sha256',$routeBase)]);
     }
     vp3_phone_owner_trip_record_v1($pdo,$d,$t,$now);
 }
