@@ -66,7 +66,7 @@
     l.append(c, document.createTextNode('Share this email with the production team')); host.append(l,
       el('p', 'Shared emails are read-only. Leave this unchecked to keep the email private on your desk.', 'production-email-help')); return c;
   }
-  function resultText(d) { return d.already_added ? 'This email is already on the production. Its existing sharing and story were kept.' : 'Email added to production · ' + (d.shared ? 'Shared with the team.' : 'Private to you.'); }
+  function resultText(d) {const visibility=d.shared?'Shared with the team.':'Private to you.';return d.already_added?'This email is already on the production · '+visibility+' Its existing sharing and story were kept.':'Email added to production · '+visibility;}
   function destinationStories(e, host, getProduction) {
     const select = field(host, 'Story (optional)'); options(select, [], 'Production desk');
     let generation = 0, next = ''; const more = button('More stories', () => load(true)); more.hidden = true; host.append(more);

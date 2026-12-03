@@ -56,7 +56,8 @@ Manual cards retain encrypted metadata and a live reference, not another stored
 email body. Team reads use the existing read-only email route. Only the original
 contributor can remove/restore the contribution, and removal never deletes mail.
 An already-present email returns its existing visibility and story unchanged;
-the owner can edit that contribution separately. Removed references require
+the owner can edit that contribution separately. Retried receipts report current
+visibility and story without overwriting later edits. Removed references require
 explicit Restore; Add and sender watches never recreate them. A sender rule also
 preserves an earlier private individual assignment instead of exposing it.
 

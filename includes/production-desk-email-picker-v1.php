@@ -165,7 +165,9 @@ function vp3_desk_email_attach_v1(PDO $pdo,int $actor,array $in,callable $author
         if($r){if($r['production_id']!==$pid||!hash_equals($r['signature'],$signature))throw new RuntimeException('This saved email action has different contents.',409);
             $saved=json_decode($r['result_json'],true,16,JSON_THROW_ON_ERROR);$n=vp3_desk_row_v1($pdo,$s,'nodes',$saved['id']);
             if((int)$n['deleted'])throw new RuntimeException('This email was removed. Restore it from Removed contributions.',409);
-            return ['done'=>['ok'=>true,'replayed'=>true]+$saved];}
+            $changed=(bool)$saved['shared']!==(bool)$n['shared']||$saved['folder_id']!==$n['folder_id'];
+            return ['done'=>['ok'=>true,'replayed'=>true,'id'=>$n['id'],'already_added'=>$changed||$saved['already_added'],
+                'shared'=>(bool)$n['shared'],'folder_id'=>$n['folder_id']]];}
         return ['scope'=>$s,'source'=>$v,'connection'=>$c,'story'=>$story];
     };
     $p=vp3_desk_transaction_v1($pdo,static fn()=>$prepare(true));if(isset($p['done']))return $p['done'];

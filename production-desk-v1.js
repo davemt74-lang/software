@@ -273,14 +273,14 @@
     field(f,'Subject contains (optional)','subject',cfg.subject||'','text',120);field(f,'Gmail label (optional)','label',cfg.label||'','text',80);
     field(f,'From date (UTC, inclusive)','after_date',cfg.after_date||'','date');field(f,'Before date (UTC, exclusive)','before_date',cfg.before_date||'','date');
     const watch=check(f,'Automatically check this saved filter every 5 minutes while the Cloud agent worker and Gmail permissions allow it.','watch',cfg.watch||false);
-    const share=check(f,'Share matching emails with this production. Members can read matching message text. Clearing this withdraws references created by this filter.','share',cfg.share_matches||false);
+    const share=check(f,'Share matching emails with this production. Existing private assignments stay private. Members can read shared message text. Clearing this withdraws references created by this filter.','share',cfg.share_matches||false);
     f.append(el('p','Results stay private unless you enable sharing. Each check reads up to 25 provider results; use More results to continue. Gmail Inbox Review settings are preserved.','desk-form-note'));
     submit(f,'Save email filter',d=>{if(!account.value){announce('Connect Gmail with read permission before adding a filter.',true);return;}
       return mutate('filter_save',{id,expected_revision:n?.revision||0,title:d.get('title'),connection_id:Number(account.value),addresses:d.get('addresses').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean),direction:'from',subject:d.get('subject'),label:d.get('label'),after_date:d.get('after_date'),before_date:d.get('before_date'),watch:watch.checked,share_matches:share.checked});});
   }
   function filterHistory(n) {
     const host=open(n.title),f=n.filter;dialog.dataset.nodeId=n.id; if(!f){host.append(el('p','Only the filter owner can see its addresses and check history.'));return;}
-    host.append(el('p',f.config.addresses.join(', ')),el('p',(f.config.watch?'Automatic checks on':'Manual checks only')+' · '+(f.config.share_matches?'Matching emails are shared':'Results are private')));
+    host.append(el('p',f.config.addresses.join(', ')),el('p',(f.config.watch?'Automatic checks on':'Manual checks only')+' · '+(f.config.share_matches?'New matching emails will be shared; existing private assignments stay private.':'Results are private')));
     const run=async previous=>{
       if(busy)return;busy=true;const key='email:'+n.id+':'+(previous||'');if(!intents.has(key))intents.set(key,makeId());announce('Checking saved email filter…');
       try{const result=await request('email_check',{production_id:selected,id:n.id,check_id:intents.get(key),...(previous?{previous_check:previous}:{})});intents.delete(key);dialog.close();await refresh();announce(result.state==='complete'?'Email check complete · '+result.count+(result.count===1?' match.':' matches.'):'Email check '+result.state+' · '+checkReason(result.reason),result.state!=='complete');}
