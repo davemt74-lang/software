@@ -38,6 +38,7 @@ function csg_http_fixture_state():array
 function csg_http_fixture_load_state():void
 {
     $state=csg_http_fixture_state();$GLOBALS['csgPrStates']=$state['states']??[];$GLOBALS['csgHeads']=$state['heads']??[];
+    if(!empty($state['coordination_hold']))db()->beforeStatement=static function($sql,$params,$db):void{if(str_contains($sql,'INSERT INTO agent_github_linked_plans_v1')&&empty($GLOBALS['rcHeld'])){$GLOBALS['rcHeld']=true;$root=getenv('VP3_CSG_HTTP_ROOT');file_put_contents($root.'/linked-entered','entered');$until=microtime(true)+8;while(!is_file($root.'/linked-release')&&microtime(true)<$until)usleep(10000);}};
     $GLOBALS['csgReleaseMode']=!empty($state['releases']);
     if($GLOBALS['csgReleaseMode']){require_once __DIR__.'/github-release-native-v1.php';$GLOBALS['r10Runs']=$state['release_runs'];$GLOBALS['r10Reads']=[];$GLOBALS['r10Mode']=$state['release_mode']??'normal';$GLOBALS['r10Downloads']=0;$GLOBALS['r10Hook']=static function(string $path):void{file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/release-reads.jsonl',json_encode(['path'=>$path])."\n",FILE_APPEND|LOCK_EX);};}
     $GLOBALS['csgCiMode']=!empty($state['ci']);
@@ -75,7 +76,7 @@ function csg_http_fixture_session(?int $owner=1):void
     if(session_status()!==PHP_SESSION_ACTIVE)session_start();
     if(!isset($_SESSION['user_id'])||isset($_SERVER['HTTP_X_TEST_USER']))csg_session($owner);
 }
-function csg_http_fixture_seed(bool $repairs=false,bool $retries=false,bool $dependencies=false,bool $insights=false,bool $releases=false):void
+function csg_http_fixture_seed(bool $repairs=false,bool $retries=false,bool $dependencies=false,bool $insights=false,bool $releases=false,bool $coordination=false):void
 {
     csg_schema(db());csg_fixture(true);vp3_chat_github_watches_install_v1(db());
     if($repairs){require_once __DIR__.'/github-repair-native-v1.php';gr_fixture();}
@@ -83,6 +84,7 @@ function csg_http_fixture_seed(bool $repairs=false,bool $retries=false,bool $dep
     if($dependencies){require_once __DIR__.'/github-dependencies-native-v1.php';gd_fixture();}
     if($insights){require_once __DIR__.'/github-ci-insights-native-v1.php';ci_fixture();}
     if($releases){require_once __DIR__.'/github-release-native-v1.php';r10_service();}
+    if($coordination){require_once __DIR__.'/github-release-coordination-v1.php';rc_fixture();}
     file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode(['releases'=>$releases,'release_runs'=>$GLOBALS['r10Runs']??[],'ci'=>$insights,'repairs'=>$repairs||$retries,'retries'=>$retries,'dependencies'=>$dependencies,'investigation'=>$repairs||$retries,'states'=>$dependencies?['17'=>'passed','18'=>'passed','19'=>'passed']:($repairs||$retries?['17'=>'failure']:[])],JSON_THROW_ON_ERROR));
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 }

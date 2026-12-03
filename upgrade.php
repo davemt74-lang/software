@@ -30,6 +30,7 @@ require_once __DIR__ . '/includes/agent-github-retries-schema-v1.php';
 require_once __DIR__ . '/includes/chat-github-dependencies-schema-v1.php';
 require_once __DIR__ . '/includes/github-ci-insights-schema-v1.php';
 require_once __DIR__ . '/includes/github-release-schema-v1.php';
+require_once __DIR__ . '/includes/github-release-coordination-schema-v1.php';
 require_once __DIR__ . '/includes/github-release-installation-v1.php';
 require_once __DIR__ . '/includes/agent-github-webhooks-schema-v1.php';
 require_once __DIR__ . '/includes/agent-github-escalations-schema-v1.php';
@@ -461,6 +462,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_github_dependencies_ready_v1($schemaConnection)
         && vp3_github_ci_ready_v1($schemaConnection)
         && vp3_github_releases_ready_v1($schemaConnection)
+        && vp3_github_linked_ready_v1($schemaConnection)
         && vp3_phone_camera_ready_v1($schemaConnection)
         && vp3_phone_media_ready_v1($schemaConnection)
         && vp3_phone_editor_ready_v1($schemaConnection)

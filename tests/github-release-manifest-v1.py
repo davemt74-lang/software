@@ -23,6 +23,7 @@ def fixture(root):
     files={'index.php':"<?php echo 'fixture index';\n",'chat.php':"<?php echo 'fixture Chat';\n",'upgrade.php':'<?php // additive fixture upgrade\n','includes/bootstrap.php':'<?php // fixture host\n',
            '.htaccess':'Options -Indexes\n','vendor/example/data.txt':'bounded committed deployment data\n','docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt':'Run normal Database Upgrade.\n',
            'config.php':'PRIVATE_CONFIG_MUST_NOT_SHIP','private/secret.txt':'PRIVATE_TOKEN_MUST_NOT_SHIP','uploads/private.dat':'PRIVATE_UPLOAD_MUST_NOT_SHIP','.env.local':'PRIVATE_ENV_MUST_NOT_SHIP','tests/private.php':'not a deployment file','README.md':'not deployment prose'}
+    if (ROOT/'VP3_LINKED_RELEASE.json').is_file():files['VP3_LINKED_RELEASE.json']=(ROOT/'VP3_LINKED_RELEASE.json').read_text()
     policy=json.loads((ROOT/'VP3_RELEASE_POLICY.json').read_text())
     files['VP3_RELEASE_POLICY.json']=json.dumps(policy,separators=(',',':'))+'\n'
     for name in set(policy['required_workflows']+[policy['packager_workflow']]):files[name]='name: fixture workflow\non: push\n'

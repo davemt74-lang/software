@@ -5,9 +5,9 @@ require_once __DIR__.'/github-release-schema-v1.php';
 require_once __DIR__.'/github-release-proof-v1.php';
 require_once __DIR__.'/github-release-download-v1.php';
 
-function vp3_github_release_context_v1(PDO $pdo,array $actor,int $agent,int $chat,string $group):array
+function vp3_github_release_context_v1(PDO $pdo,array $actor,int $agent,int $chat,string $group,bool $background=false):array
 {
-    $actor=vp3_github_dashboard_owner_v1($pdo,$actor);$scope=vp3_private_owner_chat_scope_v1($pdo,$actor,$agent,$chat,$pdo->inTransaction());$row=vp3_chat_github_watch_group_row_v1($pdo,(int)$actor['id'],$group);
+    $actor=$background?vp3_github_user_v1($pdo,$actor):vp3_github_dashboard_owner_v1($pdo,$actor);$scope=vp3_private_owner_chat_scope_v1($pdo,$actor,$agent,$chat,$pdo->inTransaction());$row=vp3_chat_github_watch_group_row_v1($pdo,(int)$actor['id'],$group);
     if(!$row||(int)$row['agent_id']!==$agent||(int)$row['conversation_id']!==$chat)throw new DomainException('Choose an original private Chat watch group.',404);
     $q=$pdo->prepare("SELECT context_json FROM chat_messages WHERE id=? AND conversation_id=? AND user_id IS NULL AND role='assistant'");$q->execute([(int)$row['message_id'],$chat]);$marker=$q->fetchColumn();$q->closeCursor();
     if(!is_string($marker)||(json_decode($marker,true)['chat_github_watch_group_id']??null)!==$group)throw new DomainException('The original release watch card is no longer available.',403);

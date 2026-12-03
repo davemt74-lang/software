@@ -1,0 +1,68 @@
+VP3 SECTION 11: PRIVATE CLOUD / HOMESERVER RELEASE COORDINATION
+
+Use only the official full merged-main Cloud deployment ZIP. Preserve config.php,
+private/, uploads/ and the installation encryption key. Back up application and
+both databases before any installation. This coordinator never installs an update.
+
+1. Install the full Cloud ZIP, then run the ordinary authenticated Database Upgrade.
+   This additively creates encrypted owner-scoped plan storage and public native
+   evidence storage; it does not create a user's plan, publish a native release or
+   run an updater. Existing legacy upgrade paths remain supported.
+2. Build HomeServer through its existing Windows CI and use the certified portable
+   EXE/installer and RELEASE.json from the same HomeServer-Windows distribution.
+   The distribution includes VP3_RELEASE_IDENTITY.json and VP3_LINKED_RELEASE.json.
+   Do not edit these files or re-label source as a compiled release. Existing
+   native installer, private-data, backup and signature requirements still apply.
+3. In the existing native HomeServer release publisher, optionally attach the same
+   certified RELEASE.json with its portable EXE. Its source/tree/contract/schema
+   and binary SHA-256 must match. Its bounded whitelisted fields become public
+   official product metadata. No private user GitHub data or credentials enter it.
+   Releases without evidence keep their existing updater behavior and stay
+   unverified for coordination. Version labels alone do not prove compatibility.
+4. After normal authenticated HomeServer pairing, its existing HTTPS heartbeat
+   reports embedded frozen identity, running binary digest and read-only migration
+   version. No extra cron, token, port or GitHub App permission is needed. Reports
+   older than 120 seconds, unknown binaries and source/development builds cannot
+   authorize an upgrade order. A paired report is not remote attestation, native
+   signature certification or a runtime-health proof.
+5. In the user's GitHub Overview or original private Chat, open an approved full
+   Section 10 Cloud release card -> Coordinate HomeServer upgrade. Choose a
+   published native release and review the exact pair and every intermediate
+   step. If neither order is compatible, publish a compatible bridge release
+   through the existing native controls and review again.
+6. Approve the exact supported plan separately. This records handoffs only. Use
+   the existing Cloud Hosting and HomeServer settings to choose installation
+   targets and satisfy their own authority, migration, backup and rollback gates.
+   Perform one approved step at a time, then Check paired upgrade state. A source,
+   grant, session or unapproved step change requires a new review.
+7. Cloud package markers or an owner upload report do not verify installed files.
+   An installation administrator acting in their own private release scope can
+   explicitly Verify Cloud files and upgrade. Only exact file and canonical
+   migration evidence qualifies the Cloud installation. Native completion also
+   requires the exact reported target binary/source and required schema. Runtime
+   health and database rollback remain unverified by this feature.
+8. Saved plans survive closed browsers. The existing GitHub worker observes at
+   most ten due plans per tick; no new cron is introduced. Verified incompatible
+   drift creates a generic high-priority original Chat finding and submits a
+   generic private notification. Submission does not certify PWA delivery.
+   Optional alert failures are recorded without discarding the compatibility
+   finding. Cancel stops plan observation, never an already-running native task.
+
+Maximum ten nonexpired plans per owner, retained for at most seven days and no
+longer than the Cloud package receipt. Existing worker removes bounded expired
+history after a one-day grace period. No native binary is downloaded or retained
+in this plan storage. Cloud Section 10 archive limits are unchanged.
+
+Main Admin sees only per-user connection status, never private release/plans.
+Admin role does not permit impersonation. Shared/public/participant Chat delivery
+is excluded; revocation and changed pairing withdraw details. No automatic merge,
+Actions dispatch, updater, deploy, rollback, model or call is performed.
+
+RELEASE GATES
+Section 10 #1061 must merge before the Cloud coordination PR targets main for
+final qualification. Require all applicable exact-head CI, supported PHP native
+MySQL/SQLite and actual HTTP/browser tests. Review desktop and 320px screenshots.
+Native Windows must pass its actual compiled identity and HTTPS restart proof
+plus existing executable/installer/browser acceptance. Missing/skip/cancelled or
+pending evidence is not a pass. Deliver only verified official merged-main
+artifacts; never deploy to vp3.me as part of this work.
