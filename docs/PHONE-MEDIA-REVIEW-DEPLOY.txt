@@ -1,0 +1,19 @@
+VP3 Phone media review / retakes v1
+
+1. Upload and extract the complete merged Cloud deployment archive.
+2. Run Database Upgrade. This creates the four media review/retake/event tables.
+3. Reload the owner Chat and the paired Phone companion.
+4. Keep Editor uploads enabled for the relevant phone. In the original media
+   Chat card, open Review take / request retake. Send reviewed text or dictated
+   instructions. On the companion, open Editor or Requests and choose the retake.
+5. Submit explicitly. Earlier takes stay saved. Approval alone changes no clip.
+   To replace an original saved timeline clip, approve the new take, preview the
+   exact change, then confirm it. Changed/locked clips require editor review.
+
+No new cron job. PWA alerts use the existing phone-push-worker-v1.php --once
+and its configured delivery credentials, installed app and OS permission.
+The deployment archive does not contain private credentials or runtime uploads.
+Local draft recovery retains the original request reference across reloads.
+Expired/cancelled requests and changed permissions stop submission while a
+local Save copy remains available. This build does not deploy itself, place
+calls or confirm physical-device notification delivery.
