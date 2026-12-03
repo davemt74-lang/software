@@ -66,7 +66,31 @@ function vp3_phone_http_error_v1(Throwable $error): void
         'A saved place already uses that name.', 'Choose a place name using up to 80 characters.',
         'Wait for a fresh location from this phone.', 'Enable Allow saved places on this phone while sharing.',
         'This saved place was deleted.', 'History settings changed. Refresh this phone.',
-        'Start sharing location on this phone before requesting location history.'
+        'Start sharing location on this phone before requesting location history.',
+        'Run Database Upgrade for media reviews.', 'Run Database Upgrade for retakes.',
+        'Submitted media unavailable.', 'Private media receipt unavailable.', 'Media source changed.',
+        'Private media context changed.', 'Review operation changed.',
+        'This review changed. Refresh it before choosing an action.',
+        'Enable Editor uploads for this same phone before requesting a retake.',
+        'The phone moved to another private conversation. Open its current Chat.',
+        'Review the current take or cancel the pending request first.',
+        'Review the newest take or cancel the pending retake first.', 'No pending retake to cancel.',
+        'Enter retake instructions up to 1,000 characters.', 'Editor uploads are disabled for this phone.',
+        'Editor permission changed. Save a copy or discard this draft.',
+        'Retake request unavailable.', 'Retake media or source changed.', 'Retake conversation changed.',
+        'A replacement was already received for this request. Save a copy of this take.',
+        'This retake request was cancelled. Save a copy of this take.',
+        'This retake request expired. Ask the owner for another request.',
+        'The owner already reviewed another take. Save a copy of this take.',
+        'This retake upload was discarded or changed.', 'Another take is already uploading for this request.',
+        'Too many discarded uploads for this request. Ask the owner for another request.',
+        'Approve the new take before replacing a timeline clip.',
+        'Timeline changed. Preview the replacement again.', 'The original has no replaceable project clip.',
+        'The original timeline clip is no longer available for replacement.',
+        'The original timeline clip changed. Review it in the editor.', 'The original clip changed or is locked.',
+        'The original clip needs review in the editor.',
+        'Confirm the new video duration in the editor before replacing this clip.',
+        'Replacement duration needs review in the editor.'
     ],true)) $message=$error->getMessage();
     $result = ['ok'=>false, 'error'=>$message];
     // Only the explicit, public migration condition gets a machine-readable code.

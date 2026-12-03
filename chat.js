@@ -1793,6 +1793,9 @@
             /^connected-sites:[a-f0-9]{64}$/.test(ref) && typeof revision==='string' && /^[a-f0-9]{64}$/.test(revision)))
         ? 'foodmonster' : null,
       tool_receipt:raw.tool_receipt,
+      task_context:raw.task_context || null,
+      sticky_notes:Array.isArray(raw.sticky_notes) ? raw.sticky_notes : [],
+      reminder:raw.reminder || null,
       sources:Array.isArray(raw.sources) ? raw.sources : [],
       media:raw.music_chat_v1 || raw.music_history_v1 || raw.music_preferences_v1 || raw.music_session_v1 || raw.music_performance_v1 ? [] : Array.isArray(raw.media) ? raw.media : [],
       stem_media:Array.isArray(raw.stem_media) ? raw.stem_media : [],
@@ -1802,6 +1805,7 @@
       knowledge_actions_r9:raw.knowledge_actions_r9 || null,
       canvas_media:raw.canvas_media && typeof raw.canvas_media==='object' ? raw.canvas_media : null,
       video_submission_v1:raw.source==='private_phone_tracking' ? raw.video_submission_v1 : null,
+      media_review_v1:raw.source==='private_phone_tracking' ? raw.media_review_v1 : null,
       youtube_results:!raw.music_chat_v1 && !raw.music_history_v1 && !raw.music_preferences_v1 && !raw.music_session_v1 && !raw.music_performance_v1 && raw.youtube_results && typeof raw.youtube_results==='object' ? raw.youtube_results : null,
       music_chat_v1:raw.music_chat_v1 && typeof raw.music_chat_v1==='object' ? raw.music_chat_v1 : null,
       music_history_v1:raw.music_history_v1 && typeof raw.music_history_v1==='object' ? raw.music_history_v1 : null,
@@ -3131,8 +3135,31 @@
       button.addEventListener('click',()=>chooseInitiativeReplyV1(post));
       post.actions.prepend(button);post.replyButton=button;
     }
+    if(post.quickActions){post.quickActions.remove();post.quickActions=null;}
+    if(post.replyButton&&window.VP3TaskDictationV1){
+      const quick=document.createElement('span');quick.className='vp3-task-chat-actions';
+      const respond=text=>{
+        if(busy||input.value.trim()){recoveryStatus('Your draft is kept. Send or clear it before using a quick reply.');return;}
+        chooseInitiativeReplyV1(post,false,false);
+        if(initiativeReplyTarget?.message_id===post.message_id)void sendMessage(text);
+      };
+      const add=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',event=>{if(event.isTrusted&&!post.unavailable&&initiativeReplyStates.has(post.state))fn();});quick.append(b);};
+      const text=String(post.element.querySelector('.message-text')?.textContent||'');
+      if(post.coordinationQuestion&&/(?:^|[.!]\s|\n)\s*(?:would|do|did|does|can|could|should|shall|will|are|is|have|has)\b[^?]*\?\s*$/i.test(text)){
+        for(const [label,answer] of [['Yes','Yes'],['No thanks','No thanks'],['Later','Let’s revisit this later']])add(label,()=>respond(answer));
+      }
+      add('🎤 Reply',()=>{
+        if(busy||input.value.trim()){recoveryStatus('Your draft is kept. Send or clear it before replying by voice.');return;}
+        chooseInitiativeReplyV1(post,false,false);const revision=post.revision;
+        const live=()=>initiativeReplyTarget?.message_id===post.message_id&&post.revision===revision&&!post.unavailable&&thread.contains(post.element)&&initiativeIdentityMatchesV1();
+        window.VP3TaskDictationV1.capture({current:live,onStatus:recoveryStatus,onText:(text,final)=>{recoveryStatus(text);if(final&&live())respond(text);}});
+      });
+      post.actions.append(quick);post.quickActions=quick;
+    }
     if(parkedReplies.size&&!restoringConversation)renderParkedInitiativeRepliesV1();
   }
+
+  window.addEventListener('vp3:task-controls-ready',()=>{for(const post of initiativePosts.values())renderInitiativePostV1(post);});
 
   function hideCoordinationPostV1(post) {
     const redact = element => {
@@ -3150,7 +3177,28 @@
     post.coordinationRedacted=true;
   }
 
+  function bindTaskControlsV1(element,context) {
+    const mid=Number(element?.dataset.chatMessageId),cid=conversationId;
+    if(!Number.isSafeInteger(mid)||mid<1)return;
+    const live=()=>initiativeIdentityMatchesV1()&&conversationId===cid&&thread.contains(element)
+      &&!historyParticipant&&!window.VP3ParticipantContinuity?.selectedContext?.();
+    const hooks={messageId:mid,scope:{owner:Number(cfg.userId),agent:Number(cfg.agentId||0),cid},current:live,
+      result:data=>{
+        if(!live())return;
+        for(const [id,role,text] of [[data.user_message_id,'user',data.reply_text],[data.message_id,'assistant',data.message]]){
+          if(!Number.isSafeInteger(id)||id<1||thread.querySelector('[data-chat-message-id="'+id+'"]'))continue;
+          const node=addMessage(role,text||'Response saved');bindStoredMessagePa3(node,id,null,role);
+        }
+      },
+      voice:(notice,target)=>{
+        if(!live()||busy||input.value.trim()){notice('Your draft is kept. Send or clear it before replying by voice.');return;}
+        window.VP3TaskDictationV1?.capture({current:live,onStatus:notice,onText:(text,final)=>{notice(text);if(final&&live()&&!busy&&!input.value.trim())void sendMessage((target?.id?'For '+(target.kind==='list'?'my list “'+target.title+'”':target.kind+' #'+target.id)+': ':'')+text);}});
+      }};
+    element._vp3TaskControlsBinding=[context,hooks];window.VP3TaskChatActionsV1?.bind(element,context,hooks);
+  }
+
   function bindCoordinationReplyV1(element, context) {
+    bindTaskControlsV1(element,context);
     const root=context.initiative_followthrough?.message_id;
     if(context.coordination_reply && Number.isSafeInteger(root) && root>0)element.dataset.coordinationReplyOrigin=String(root);
   }
@@ -4770,6 +4818,7 @@
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       if(message.role==='assistant')bindVideoSubmissionV1(renderedMessage,context.video_submission_v1);
+      window.VP3PhoneMediaReviewOwnerV1?.mount(renderedMessage,context.media_review_v1);
       bindGmailCaptureMessageV1(renderedMessage,context);
       renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
       renderedMessage._vp3ChatGitHubWatches=context.chat_github_watches_v1;window.VP3ChatGitHubWatches?.bindMessage?.(renderedMessage,context.chat_github_watches_v1);
@@ -5124,6 +5173,7 @@
         bindFoodMonsterResultIcon(stored,context.connected_site_provider_v1);
         if(message.role==='assistant'){
           bindVideoSubmissionV1(stored,context.video_submission_v1);
+          window.VP3PhoneMediaReviewOwnerV1?.mount(stored,context.media_review_v1);
           if((context.source==='agent_screen_insights'||stored._vp3ScreenInsightsV1)&&typeof message.message==='string'){
             const body=stored.querySelector('.message-text');
             if(body&&body.textContent!==message.message)body.textContent=message.message;
@@ -5159,6 +5209,7 @@
       }
       bindStoredMessagePa3(renderedMessage,message.id,message.role==='assistant'?context.profile_handoff:null,String(message.role||'unknown'),message.created_at);
       if(message.role==='assistant')bindVideoSubmissionV1(renderedMessage,context.video_submission_v1);
+      window.VP3PhoneMediaReviewOwnerV1?.mount(renderedMessage,context.media_review_v1);
       bindGmailCaptureMessageV1(renderedMessage,context);
       renderedMessage._vp3ChatSources=context.chat_sources_v1;window.VP3ChatSources?.bindMessage?.(renderedMessage,context.chat_sources_v1);
       renderedMessage._vp3ChatGitHubWatches=context.chat_github_watches_v1;window.VP3ChatGitHubWatches?.bindMessage?.(renderedMessage,context.chat_github_watches_v1);

@@ -19,7 +19,7 @@ try {
   const publicKey=pushKey.getPublicKey().toString('base64url'),keyId=createHash('sha256').update(publicKey).digest('hex');
   const pushSub={endpoint:'https://web.push.apple.com/Qsynthetic-notification-fixture',expirationTime:null,keys:{p256dh:publicKey,auth:randomBytes(16).toString('base64url')}};
   const endpointHash=createHash('sha256').update(pushSub.endpoint).digest('hex'),pushActions=[];
-  const pushRefs={test:'1'.repeat(32),chat:'2'.repeat(32),requests:'3'.repeat(32),stale:'4'.repeat(32)};
+  const pushRefs={test:'1'.repeat(32),chat:'2'.repeat(32),requests:'3'.repeat(32),stale:'4'.repeat(32),location:'5'.repeat(32)};
   const focusedRequest='12345678-1234-1234-1234-123456789abc',focusedExchange='e'.repeat(32),resolutions=[],chatFocus=[];
   const historicPushTurn={request_id:focusedRequest,message:'Earlier private phone question',state:'replied',reply_author:'owner',reply:'The exact earlier owner reply.'};
   const pushReceipt=(event_ref,extra={})=>({event_ref,device_id:device.id,subscription_revision:device.push.revision,state:'queued',attempts:0,
@@ -52,7 +52,7 @@ try {
       case 'push_resolve': {
         assert.deepEqual(Object.keys(q).sort(),['action','device_id','event_ref']);assert.equal(q.device_id,device.id);resolutions.push(q.event_ref);
         if(q.event_ref===pushRefs.stale)return route.fulfill({status:404,json:{ok:false,error:'Fixture private source is unavailable'}});
-        const target=q.event_ref===pushRefs.chat?{tab:'chat',request_id:focusedRequest}:q.event_ref===pushRefs.requests?{tab:'requests',exchange_id:focusedExchange}:{tab:'info'};
+        const target=q.event_ref===pushRefs.chat?{tab:'chat',request_id:focusedRequest}:q.event_ref===pushRefs.requests?{tab:'requests',exchange_id:focusedExchange}:q.event_ref===pushRefs.location?{tab:'location'}:{tab:'info'};
         return route.fulfill({json:{ok:true,device,owner_name:'Studio',...pushReceipt(q.event_ref,{state:'uncertain',opened_epoch:Math.floor(Date.now()/1000)}),target}});
       }
       case 'camera_status': return route.fulfill({json:{ok:true,camera}});
@@ -237,7 +237,7 @@ try {
   assert.equal(await input.isVisible(),true);
   assert.equal(await input.inputValue(),'Unsent chat draft');
   await chat.press('End');
-  assert.equal(await page.getByRole('tab',{name:/^Requests/}).getAttribute('aria-selected'),'true');
+  assert.equal(await page.getByRole('tab',{name:'Location',exact:true}).getAttribute('aria-selected'),'true');
   await connection.click();
   assert.equal(await connection.getAttribute('aria-expanded'),'true');
   await page.locator('#phone-user-menu summary').click();const info=page.locator('#phone-tab-info');await info.click();
@@ -292,7 +292,10 @@ try {
   assert.equal(await page.locator('#phone-chat-form').isVisible(),false);
   assert.equal(await page.locator('.phone-bubble').count(),0);
   assert.equal(chatReads,readsBeforeUnavailable,'a stale tap never requests private Chat');
-  assert.deepEqual(resolutions,[pushRefs.chat,pushRefs.requests,pushRefs.test,pushRefs.stale]);
+  await page.goto('https://phone.test/phone-location.php?push_event='+pushRefs.location);
+  await page.locator('#phone-location-page').waitFor({state:'visible'});
+  assert.equal(await page.getByRole('tab',{name:'Location',exact:true}).getAttribute('aria-selected'),'true','location notification opens its map tab');
+  assert.deepEqual(resolutions,[pushRefs.chat,pushRefs.requests,pushRefs.test,pushRefs.stale,pushRefs.location]);
   assert.equal(await page.getByText('Fixture private source is unavailable',{exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS shared mobile composer, enrollment and delivery test status, exact authenticated notification destinations, private owner replies, retry, draft retention and revocation.');

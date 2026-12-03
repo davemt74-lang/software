@@ -9,7 +9,7 @@ require_permission('account.access');
 $user = current_user();
 header('Cache-Control: private, no-store, max-age=0');
 header('Referrer-Policy: same-origin');
-header('Permissions-Policy: camera=(), microphone=(self), geolocation=()');
+header('Permissions-Policy: camera=(), microphone=(self), geolocation=(self)');
 
 $phoneChatParams = [];
 foreach (['agent' => '/^(?:system|0|[1-9][0-9]{0,18})$/D', 'conversation_id' => '/^[1-9][0-9]{0,18}$/D'] as $key => $pattern) {
@@ -42,6 +42,9 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-remote-dialer-v1.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e($asset('phone-managed-call-ui-v1.css')) ?>">
 <script defer src="<?= e($asset('phone-managed-call-ui-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-owner-location-share-v1.js')) ?>"></script>
+<link rel="stylesheet" href="<?= e($asset('phone-trip-status-v1.css')) ?>">
+<script defer src="<?= e($asset('phone-trip-status-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
@@ -82,6 +85,18 @@ require __DIR__.'/includes/member-header.php';
       <div id="phone-devices"></div>
       <article id="phone-detail" aria-label="Phone details" hidden>
         <div id="phone-detail-summary"></div>
+        <section id="phone-owner-trip-controls" class="phone-notification-panel" aria-label="Location sharing duration" hidden>
+          <label for="phone-owner-share-duration">Sharing duration</label>
+          <select id="phone-owner-share-duration">
+            <option value="15">15 minutes</option>
+            <option value="30" selected>30 minutes</option>
+            <option value="60">1 hour</option>
+            <option value="0">Until stopped</option>
+          </select>
+          <p id="phone-owner-trip-remaining" class="phone-detail-meta"></p>
+          <p class="phone-detail-meta">Applies when you press Push location or On my way. Keep this page active for live updates.</p>
+        </section>
+        <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
         <section id="phone-communication-profile" class="phone-connected-profile" aria-label="Connected user communication and activity" hidden></section>
         <div id="phone-dialer-owner-host"></div>

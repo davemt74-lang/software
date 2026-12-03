@@ -76,12 +76,14 @@ function vp3_initiative_task_attention_v1(array $task,DateTimeImmutable $now): ?
         elseif($dueDate<=$now->modify('+2 days')->format('Y-m-d'))$deadline='due_soon';
     }
     $waiting=$status==='waiting';
-    if($deadline===null&&!$waiting)return null;
-    return ['waiting'=>$waiting,'deadline'=>$deadline];
+    $urgent=($task['priority_rating']??5)===10;
+    if($deadline===null&&!$waiting&&!$urgent)return null;
+    return ['waiting'=>$waiting,'deadline'=>$deadline]+($urgent?['urgent'=>true]:[]);
 }
 
 function vp3_initiative_task_attention_priority_v1(?array $attention): int
 {
+    if(!empty($attention['urgent']))return 5;
     return match($attention['deadline']??null){
         'overdue'=>4,'due_today'=>3,'due_soon'=>2,default=>(int)($attention['waiting']??false),
     };
@@ -124,16 +126,17 @@ function vp3_initiative_office_task_state_v1(PDO $pdo,array $scope,int $id,bool 
     vp3_task_list_existing_task_v1($pdo,$user,$principal,$id);
     $meta=json_decode((string)$row['metadata_json'],true,16,JSON_THROW_ON_ERROR);
     if(!is_array($meta))throw new JsonException('Task metadata is unavailable.');
+    $controls=vp3_task_controls_state_v1($pdo,$owner,$aid,'task',$id);if($controls['archived_at']!==null)return null;
     $status=(string)($meta['task_status']??'open');$assigned=(int)($meta['assigned_user_id']??0);
     $statuses=$forEntryReport?['open','in_progress','waiting','completed','cancelled']:['open','in_progress','waiting'];
     if(!in_array($status,$statuses,true)||(!$forEntryReport&&$assigned>0&&$assigned!==$owner))return null;
     $full=(string)$row['memory_text'];
-    $semantic=['status'=>$status,'due_at'=>(string)($meta['due_at']??$meta['due_date']??''),
+    $semantic=['priority_rating'=>$controls['priority_rating'],'status'=>$status,'due_at'=>(string)($meta['due_at']??$meta['due_date']??''),
         'assigned_user_id'=>$assigned,'source_kind'=>(string)($meta['source_kind']??''),
         'source_label'=>(string)($meta['source_label']??''),'review_state'=>(string)($meta['review_state']??'')];
     return ['owner_user_id'=>$owner,'agent_id'=>$aid,'id'=>$id,'kind'=>(string)$row['memory_type'],
         'title'=>vp3_initiative_office_text_v1($row['subject'],500),'text'=>vp3_initiative_office_text_v1($full,3000),
-        'status'=>$status,'due_at'=>vp3_initiative_office_text_v1($semantic['due_at'],100),
+        'priority_rating'=>$controls['priority_rating'],'status'=>$status,'due_at'=>vp3_initiative_office_text_v1($semantic['due_at'],100),
         'source_kind'=>vp3_initiative_office_text_v1($semantic['source_kind'],100),
         'source_label'=>vp3_initiative_office_text_v1($semantic['source_label'],300),
         'review_state'=>vp3_initiative_office_text_v1($semantic['review_state'],50),

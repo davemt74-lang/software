@@ -69,14 +69,24 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
     $args=[(int)$d['owner_user_id'],$d['id'],$now-30*86400];
     if($holder){$sql.=' AND credential_hash=?';$args[]=$d['token_hash'];}
     $q=vp3_phone_sql_v1($pdo,$sql.' ORDER BY created_epoch DESC,event_ref DESC LIMIT 30',$args);$items=[];
+    $saved=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();$trips=[];
+    $tripIds=array_column(array_filter($saved,static fn(array $e):bool=>$e['source_type']==='owner_trip'),'source_id');
+    if($tripIds&&vp3_phone_owner_trip_ready_v1($pdo)){
+        $marks=implode(',',array_fill(0,count($tripIds),'?'));
+        foreach(vp3_phone_sql_v1($pdo,"SELECT event_ref,state,trip_ref FROM vp3_phone_owner_trip_events_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND event_ref IN ($marks)",[(int)$d['owner_user_id'],$d['id'],$d['token_hash'],...$tripIds])->fetchAll(PDO::FETCH_ASSOC) as $t)$trips[$t['event_ref']]=$t;
+    }
     $codes=[''=>'','provider_accepted'=>'','provider_busy'=>'The push service is busy. Delivery will retry at the saved time.','provider_auth_failed'=>'The push service rejected server credentials. Check Admin → Phone.','subscription_expired'=>'The phone subscription expired. Reopen the installed phone app.','provider_outcome_unknown'=>'The push service outcome is unknown. No automatic resend.','transport_outcome_unknown'=>'The network outcome is unknown. No automatic resend.','push_transport_unavailable'=>'The notification transport is unavailable. Check Admin → Phone.','dispatch_preflight_unavailable'=>'The sender preflight could not complete. Delivery will retry.','vapid_cache_unavailable'=>'The sender authorization cache is unavailable. Check private storage permissions.','configuration_changed'=>'Notification settings changed.','device_changed'=>'The connection changed.',
         'subscription_changed'=>'The phone subscription changed.','permission_changed'=>'Notification permission changed.',
         'source_unavailable'=>'The original item is no longer available.','event_expired'=>'The notification expired.',
         'dispatch_outcome_unknown'=>'The send outcome is unknown. It will not be sent again automatically.','attempt_limit'=>'The retry limit was reached.','credential_unavailable'=>'The protected notification key is unavailable. Ask the administrator to check Admin → Phone.','provider_redirect_blocked'=>'The push service returned an unsupported redirect.','worker_failed'=>'The notification worker failed.','transport_unavailable'=>'The sending service is unavailable.',
         'provider_rejected'=>'The push service rejected the notification.','subscription_gone'=>'The push subscription expired.',
         'client_observed'=>'The app reported receiving this event.'];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $e){
+    foreach($saved as $e){
         $row=vp3_phone_push_delivery_public_v1($e);$row['kind']=$e['source_type'];$row['updated_epoch']=(int)$e['updated_epoch'];
+        if($e['source_type']==='owner_trip'){
+            $trip=$trips[$e['source_id']]??null;
+            if($trip){$row['trip_state']=$trip['state'];$row['trip_ref']=$trip['trip_ref'];}
+        }
         $row['stage']=match(true){
             in_array($row['state'],['failed','cancelled','expired'],true)=>$row['state'],
             $row['opened_epoch']>0=>'opened',$row['client_observed_epoch']>0=>'shown',
@@ -142,7 +152,11 @@ function vp3_phone_owner_activity_notice_v1(PDO $pdo,int $owner,string $device,s
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_owner_notices_v1(notice_ref,owner_user_id,device_id,credential_hash,kind,source_key,source_ref,target_url,created_epoch) VALUES(?,?,?,?,?,?,?,?,?)',
         [$ref,$owner,$device,$d['token_hash'],$kind,$key,$source,$target,$now]);
     $id=(int)$pdo->lastInsertId();
-    notification_create_locked($owner,'phone_'.$kind,$titles[$kind],mb_substr($d['device_name'],0,48),url('/'.$target),'phone_'.$kind,$id);
+    if($kind==='response'&&preg_match('/^chat:([1-9][0-9]*)$/D',$source,$message)){
+        // Reuse the existing cross-page Phone activity carrier and exact message
+        // identity, so the normal Chat publisher cannot create a second notice.
+        notification_create_locked($owner,'connected_phone_activity','Connected phone activity','A connected phone sent a chat message.',url('/'.$target),'phone_chat',(int)$message[1]);
+    }else notification_create_locked($owner,'phone_'.$kind,$titles[$kind],mb_substr($d['device_name'],0,48),url('/'.$target),'phone_'.$kind,$id);
     // Reuse the explicitly owner-authenticated Agent workspace receiving grant.
     // Sharing an owner_user_id alone never turns a companion into an owner inbox.
     require_once __DIR__.'/phone-agent-workspace-v1.php';
@@ -223,6 +237,8 @@ function vp3_phone_notification_health_v1(PDO $pdo,int $owner,int $now,?string $
 function vp3_phone_owner_notice_source_v1(PDO $pdo,array $n):bool
 {
     $scope=[(int)$n['owner_user_id'],$n['device_id']];$ref=$n['source_ref'];
+    if($n['kind']==='response'&&preg_match('/^capture:([a-f0-9]{32})$/D',$ref,$m))
+        return vp3_production_ready_v1($pdo)&&(bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_production_events_v1 WHERE id=? AND owner_user_id=? AND device_id=?',[$m[1],...$scope])->fetchColumn();
     if($n['kind']==='response'&&preg_match('/^chat:([1-9][0-9]*)$/D',$ref,$m))
         return (bool)vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_paired_phone_turns_v1 WHERE owner_user_id=? AND device_id=? AND user_message_id=?',[...$scope,$m[1]])->fetchColumn();
     if($n['kind']==='response'&&preg_match('/^([a-f0-9]{32}):([1-9][0-9]*)$/D',$ref,$m))
@@ -244,4 +260,17 @@ function vp3_phone_notification_editor_target_v1(PDO $pdo,int $owner,string $sub
             return 'video-editor.php?project='.(int)$route['project_id'];
     }
     return 'video-editor.php?asset='.$asset;
+}
+
+/** Bind an already-saved information notice to its existing native Chat card.
+ * No new notice or Chat post is generated by this bridge. */
+function vp3_phone_owner_notice_bind_chat_v1(PDO $pdo,int $owner,string $device,string $source,int $agent,int $cid,int $mid):void
+{
+    if(!vp3_phone_notification_ready_v1($pdo)||!schema_metadata_table_exists($pdo,'notifications'))return;
+    $n=vp3_phone_sql_v1($pdo,"SELECT id FROM vp3_phone_owner_notices_v1 WHERE owner_user_id=? AND device_id=? AND kind='response' AND source_key=?",[$owner,$device,hash('sha256',$source)])->fetchColumn();
+    if(!$n)return;
+    $target='chat.php?agent='.($agent?:'system').'&conversation_id='.$cid.'&message_id='.$mid;
+    vp3_phone_sql_v1($pdo,"UPDATE notifications SET type='connected_phone_activity',title='Connected phone activity',body=?,target_url=?,source_type='phone_chat',source_id=? WHERE user_id=? AND type='phone_response' AND source_type='phone_response' AND source_id=?",
+        ['A connected phone responded to an information request.',url('/'.$target),$mid,$owner,$n]);
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_notices_v1 SET target_url=? WHERE owner_user_id=? AND id=?',[$target,$owner,$n]);
 }

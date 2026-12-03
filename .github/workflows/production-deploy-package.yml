@@ -51,6 +51,9 @@ jobs:
           cat > _deploy/VP3_RELEASE.json <<EOF
           {
             "release": "VP3 Cloud Production",
+            "task_controls": "sidebar-manual-v1",
+            "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
+            "task_controls_upgrade_note": "docs/TASK-CONTROLS-DEPLOY.txt",
             "mission_lifecycle_section": "A5C11",
             "research_section": "R3",
             "capture_routing_section": "R4",
@@ -99,6 +102,12 @@ jobs:
             "profile_reliability_upgrade_note": "docs/PROFILE-AGENT-RELIABILITY-DEPLOY.txt",
             "phone_push_section": "PS5C.4",
             "phone_location_checkins": "location-specialist-v1",
+            "phone_owner_trip_status": "on-my-way-nearby-confirmed-arrival-ended-v1",
+            "phone_owner_trip_upgrade_note": "docs/PHONE-TRIP-STATUS-DEPLOY.txt",
+            "production_workspace": "manual-stories-phone-assignments-v1",
+            "production_workspace_upgrade_note": "docs/PRODUCTIONS-DEPLOY.txt",
+            "phone_media_review": "receipt-backed-owner-retakes-v1",
+            "phone_media_review_upgrade_note": "docs/PHONE-MEDIA-REVIEW-DEPLOY.txt",
             "phone_shell": "chat-inbox-requests-settings-v1",
             "phone_push_worker_minimum_php": "8.2",
             "phone_push_delivery_default": "off",
@@ -961,6 +970,9 @@ jobs:
           test -f _deploy/upgrade.php
           # Phone Tracking must include both the owner and holder entry points.
           for path in phone-tracking.php phone-location.php phone-tracking-v1.js phone-tracking-archive-v1.js phone-location-v1.js \
+                      phone-owner-location-v1.js phone-owner-location-share-v1.js includes/phone-owner-location-v1.php \
+                      includes/phone-owner-arrival-v1.php \
+                      includes/phone-owner-trip-v1.php phone-trip-status-v1.js phone-trip-status-v1.css docs/PHONE-TRIP-STATUS-DEPLOY.txt \
                       api/phone-tracking-v1.php api/phone-location-v1.php includes/phone-tracking-v1.php includes/phone-transactions-v1.php \
                       includes/phone-camera-v1.php includes/phone-camera-chat-v1.php includes/phone-camera-http-v1.php includes/phone-camera-map-v1.php \
                       phone-agent-chat-v1.js includes/paired-phone-agent-v1.php includes/paired-phone-agent-model-v1.php \
@@ -972,6 +984,10 @@ jobs:
                       phone-camera-chat-preview-v1.js phone-camera-chat-preview-v1.css phone-recording-chat-owner-v1.js \
                       phone-recording-holder-v1.js phone-recording-holder-v1.css includes/phone-camera-recording-v1.php \
                       phone-media-submission-v1.js includes/phone-media-submission-v1.php video-editor-workspace-v1.css \
+                      productions.php productions-v1.js productions-v1.css api/productions-v1.php \
+                      includes/production-workspace-v1.php phone-production-tasks-v1.js docs/PRODUCTIONS-DEPLOY.txt \
+                      includes/phone-media-review-v1.php phone-media-review-owner-v1.js phone-media-review-holder-v1.js \
+                      phone-media-review-v1.css phone-media-drafts-v1.js phone-media-drafts-v1.css docs/PHONE-MEDIA-REVIEW-DEPLOY.txt \
                       includes/phone-project-routing-v1.php includes/video-project-state-v1.php video-project-sync-v1.js \
                       phone-editor-v1.css includes/phone-editor-app-view.php includes/agent-video-specialist-v1.php \
                       includes/phone-recording-media-v1.php \

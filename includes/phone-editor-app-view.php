@@ -2,6 +2,10 @@
     <h2 id="phone-media-title">Submit photos or video</h2>
     <p>Choose an existing photo or video, or capture a new one. Review it, then submit it to the owner’s private media library and Chat. Their editor can be closed.</p>
     <p id="phone-media-destination" class="phone-media-destination" aria-live="polite">Destination: media library.</p>
+    <p id="phone-media-assignment" hidden></p>
+    <button type="button" id="phone-media-assignment-clear" hidden>Leave assignment mode</button>
+    <p id="phone-media-retake" hidden></p>
+    <button type="button" id="phone-media-retake-clear" hidden>Leave retake mode</button>
     <div class="phone-media-actions">
       <button type="button" id="phone-media-photo">Take photo</button>
       <button type="button" id="phone-media-record">Record video</button>
@@ -18,6 +22,7 @@
       <progress id="phone-media-progress" max="100" value="0" aria-label="Media upload progress" hidden></progress>
       <div class="phone-media-actions">
         <button type="button" id="phone-media-send">Submit to owner</button>
+        <a id="phone-media-save" download>Save copy to device</a>
         <button type="button" id="phone-media-discard">Discard</button>
       </div>
     </div>

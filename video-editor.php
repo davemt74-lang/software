@@ -172,6 +172,7 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
 
       <button id="videoOpenProjectMenu" type="button" class="video-menu-primary-v92">Open Project</button>
       <label class="video-project-picker-v92"><span>Recent Projects</span><select id="videoProjectPicker" aria-label="Recent video projects"><option value="">Choose project…</option><?php foreach ($projects as $item): ?><option value="<?= (int)$item['id'] ?>"><?= e((string)$item['title']) ?></option><?php endforeach; ?></select></label>
+      <a class="video-header-button" href="<?= e(url('/productions.php')) ?>">Productions / stories</a>
       <button id="videoSaveAsProject" type="button">Save As</button>
 
       <div class="video-menu-divider-v92"></div>

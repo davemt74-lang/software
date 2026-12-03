@@ -1,0 +1,11 @@
+.phone-media-owner-review,.phone-media-review-list article { border:1px solid #d4dfda;border-radius:10px;padding:12px;margin:12px 0;min-width:0;overflow-wrap:anywhere; }
+.phone-media-owner-review [hidden],.phone-media-review-list [hidden] { display:none!important; }
+.phone-media-owner-review summary { cursor:pointer;font-weight:600; }
+.phone-media-owner-review textarea { display:block;box-sizing:border-box;width:100%;max-width:100%;font:inherit;margin:8px 0; }
+.phone-media-review-actions { display:flex;gap:8px;flex-wrap:wrap;margin:10px 0; }
+.phone-media-review-actions button { max-width:100%;min-height:44px;white-space:normal; }
+.phone-media-owner-review video,.phone-media-owner-review img,.phone-media-review-list video,.phone-media-review-list img { display:block;max-width:100%;max-height:300px;object-fit:contain; }
+.phone-media-review-list { min-width:0; }
+.phone-media-review-list p,.phone-media-owner-review p { white-space:pre-wrap; }
+
+.phone-media-review-list [data-production-task]>small{display:block;margin-top:6px;color:#475467}.phone-media-review-list [data-production-task] textarea{display:block;width:100%;max-width:100%;min-height:80px;box-sizing:border-box;font:inherit}

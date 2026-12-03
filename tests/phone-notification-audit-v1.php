@@ -81,7 +81,7 @@ try{
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_agent_enrollments_v1(owner_user_id,device_id,grant_id,credential_hash,owner_fingerprint,enabled,revision,selected_agent_id,conversation_id,notifications_enabled,notifications_since_epoch,created_epoch,updated_epoch) VALUES(?,?,?,?,?,1,1,0,8,1,?,?,?)',[1,$rd['id'],$grant,$rd['token_hash'],hash('sha256','1:'),$now,$now,$now]);
     vp3_paired_phone_bind_v1($pdo,$id,1,0,8);$chat=['device_id'=>$id,'request_id'=>'11223344-5566-4aaa-8bbb-ccccccccccc1','message'=>'Private response'];
     vp3_paired_phone_chat_v1($pdo,$a['token'],'chat_send',$chat);vp3_paired_phone_chat_v1($pdo,$a['token'],'chat_send',$chat);
-    ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_response'")->fetchColumn()===1,'verified phone response creates one native owner notification across retries');
+    ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type IN ('phone_response','connected_phone_activity')")->fetchColumn()===1,'verified phone response creates one native owner notification across retries');
     $notices=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_notice'")->fetchAll();
     ppd_check(count($notices)===1&&$notices[0]['device_id']===$rd['id'],'owner PWA route uses explicit owner receiving grant, not shared account or owner role');
     ppd_check((int)$pdo->query("SELECT COUNT(*) FROM chat_messages WHERE role='assistant'")->fetchColumn()===0,'native owner notification adds no competing Chat announcement');
@@ -108,10 +108,11 @@ try{
     vp3_phone_device_v1($pdo,$a['token'],'information_accept',$response);vp3_phone_device_v1($pdo,$a['token'],'information_accept',$response);
     $response['version']=2;$response['response']='Private answer';
     vp3_phone_device_v1($pdo,$a['token'],'information_reply',$response);vp3_phone_device_v1($pdo,$a['token'],'information_reply',$response);
-    ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_response'")->fetchColumn()===3,'accepted and completed native response versions notify once each across lost-response retries');
+    ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type IN ('phone_response','connected_phone_activity')")->fetchColumn()===3,'accepted and completed native response versions notify once each across lost-response retries');
     $posted=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_information_announcements_v1($pdo,1,0,8,true));
     $postedAgain=vp3_phone_transaction_v1($pdo,fn()=>vp3_phone_information_announcements_v1($pdo,1,0,8,true));
     ppd_check(count($posted)===1&&$postedAgain===[],'existing information Chat path announces the latest verified response once');
+    ppd_check((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type IN ('phone_response','connected_phone_activity')")->fetchColumn()===3&&(bool)vp3_phone_sql_v1($pdo,"SELECT 1 FROM notifications WHERE user_id=1 AND type='connected_phone_activity' AND source_type='phone_chat' AND source_id=?",[$posted[0]['message_id']])->fetchColumn(),'information projection reuses the saved owner notice instead of inserting another');
     $before=(int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn();
     try{vp3_phone_transaction_v1($pdo,function()use($pdo,$id,$now){vp3_phone_owner_activity_notice_v1($pdo,1,$id,'response','rollback-probe','phone-tracking.php?device_id='.$id,$now);throw new RuntimeException('Intentional source rollback');});}catch(RuntimeException){}
     ppd_check((int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===$before,'owner notification and ledger roll back with a failed primary source');

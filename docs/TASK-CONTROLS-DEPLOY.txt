@@ -1,0 +1,34 @@
+Tasks & Lists manual controls
+
+Upload the complete VP3 Cloud deployment package, run upgrade.php once, then refresh.
+
+All manual controls stay inside the existing Tasks & Lists specialist sidebar popup.
+The + button opens task/list creation with text and microphone input. The workspace
+supports editing, priority 1-10 (10 urgent), archive/restore, filters and Load more.
+
+Due dates and reminder times are separate. A task/list can have one linked reminder,
+with date, time, timezone, and once/daily/weekdays/weekly recurrence. Remind in offers
+a dropdown from 1 through 30 calendar days in the sidebar and supported Chat posts.
+
+Archiving a task pauses its linked reminder. Restoring keeps the reminder paused
+until explicitly resumed. Archiving a list preserves its referenced tasks and pauses
+only the list-level reminder. Completing a task pauses its linked reminder, while
+Done today completes just the current repeating reminder occurrence.
+
+Quick Chat responses validate their exact saved source and write one user reply plus
+one verified result. The microphone can reply directly to a selected specialist post.
+Form dictation fills the selected field for review before Save.
+
+The upgrade adds agent_task_controls_v1, agent_task_reminder_links_v1 and
+agent_task_control_requests_v1. Existing tasks, lists, memberships and reminder
+schedules remain canonical. Linked reminders inherit the source Agent and current
+access, including a final access check before spoken presentation.
+
+Keep the existing cron/agent-reminders-v1.php entry running for delivery while the
+browser is closed. This release adds no separate reminder worker. Saved Chat and
+in-app notification delivery does not establish device-push delivery.
+
+Software verification covers canonical persistence, concurrent requests, authority,
+stale/consumed responses, recurrence, archive behavior, and desktop/mobile browser
+flows with controlled speech recognition. Test a physical microphone and production
+notification presentation after upload.

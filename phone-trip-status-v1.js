@@ -1,0 +1,32 @@
+(() => {
+  'use strict';
+  const labels=Object.freeze({on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'});
+  const reasons={completed:'Ended by the account owner.',sharing_stopped:'Location sharing stopped.',duration_ended:'Sharing time reached its limit.',updates_expired:'Location updates expired.',replaced:'A new location share replaced this trip.'};
+  const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
+  const setText=(e,text)=>{if(e.textContent!==text)e.textContent=text;};
+  const delivery=n=>!n?'No notification queued.':n.opened_epoch?'Notification opened.':n.client_observed_epoch?'Phone reported displaying the notification.':n.state==='uncertain'?'Send outcome uncertain · no automatic resend.':['failed','cancelled','expired'].includes(n.state)?'Notification '+n.state+'.':n.provider_accepted_epoch?'Push service accepted · display unconfirmed.':n.state==='retry'?'Delivery waiting to retry.':'Notification queued · display unconfirmed.';
+  function render(host,trip,{announce=true}={}){
+    if(!host)return;
+    const t=trip?.current;
+    if(!t||!Object.hasOwn(labels,t.state)){host.hidden=true;return;}
+    host.hidden=false;
+    if(!host.dataset.tripLayout){
+      host.dataset.tripLayout='1';host.classList.add('phone-trip-card');
+      const add=(parent,tag,className)=>{const e=document.createElement(tag);e.className=className;parent.append(e);return e;};
+      add(host,'h4','phone-trip-card-title');const state=add(host,'p','phone-trip-card-state');if(announce){state.setAttribute('role','status');state.setAttribute('aria-live','polite');}
+      add(host,'p','phone-trip-card-note');const details=add(host,'details','phone-trip-card-details');add(details,'summary','').textContent='Trip progress';add(details,'ol','phone-trip-timeline');
+    }
+    host.dataset.state=t.state;
+    setText(host.querySelector('.phone-trip-card-title'),t.state==='ended'?'Last trip':'Trip status');
+    setText(host.querySelector('.phone-trip-card-state'),labels[t.state]);
+    setText(host.querySelector('.phone-trip-card-note'),(reasons[t.ended_reason]||'Last trip update:')+' '+stamp(t.updated_epoch));
+    const timeline=Array.isArray(t.timeline)?t.timeline:[],signature=JSON.stringify([timeline,t.state]);
+    if(host.dataset.timeline===signature)return;host.dataset.timeline=signature;
+    const list=host.querySelector('.phone-trip-timeline');list.replaceChildren();
+    for(const [state,label] of Object.entries(labels)){
+      const item=timeline.find(e=>e.state===state),li=document.createElement('li'),title=document.createElement('strong'),time=document.createElement('span'),notice=document.createElement('small');
+      title.textContent=label;li.dataset.reached=String(Boolean(item));time.textContent=item?stamp(item.epoch):t.state==='ended'?'Not recorded':'Not reached';notice.textContent=item?delivery(item.notification):'';li.append(title,time,notice);list.append(li);
+    }
+  }
+  window.VP3PhoneTripStatusV1=Object.freeze({labels,render});
+})();

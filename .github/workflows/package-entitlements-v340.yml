@@ -460,6 +460,8 @@ jobs:
           php tests/chat-github-watch-service-v1.php
           php tests/agent-github-watch-groups-race-v1.php
           php tests/phone-project-routing-mysql-v1.php
+          php tests/phone-media-review-v1.php --mysql
+          php tests/production-workspace-v1.php --mysql
           php tests/phone-push-vapid-cache-v1.php
           node tests/chat-phone-http-v1.mjs
 
@@ -501,6 +503,9 @@ jobs:
           VP3_PHP_BINARY=php node tests/coding-canvas-github-http-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs
           node tests/phone-push-owner-browser-v1.mjs
+          node tests/phone-media-drafts-browser-v1.mjs
+          node tests/phone-media-review-browser-v1.mjs
+          node tests/production-workspace-browser-v1.mjs
           node tests/canvas-phone-chat-browser-v1.mjs
       - uses: actions/upload-artifact@v4
         if: always()
@@ -508,6 +513,7 @@ jobs:
           name: cloud-phone-browser-review
           path: |
             tests/artifacts/phone-workspace-*.png
+            tests/artifacts/productions/*.png
             tests/artifacts/github-admin/*.png
           if-no-files-found: error
 
@@ -529,6 +535,10 @@ jobs:
           VP3_DOM_MODULE: ${{ runner.temp }}/video-dom/node_modules/jsdom
         run: |
           php tests/phone-media-submission-v1.php
+          php tests/phone-media-review-v1.php
+          php tests/production-workspace-v1.php
+          php tests/phone-tracking-chat-v1.php
+          node tests/chat-voice-dictation-v1.mjs
           php tests/phone-project-routing-v1.php
           php tests/agent-video-specialist-v1.php
           node tests/agent-video-specialist-dom-v1.mjs
