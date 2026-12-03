@@ -3161,6 +3161,12 @@
       current:() => opened && officeWorkspace() && !participant() && signature(current) === signature(scope(true)),
       onChange:() => { stop(); void read(); }});
   }
+  function openTaskDelivery(ref) {
+    if(typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref)||participant())return false;
+    if(!(opened&&specialistMode&&family(selectedSpecialist)==='tasks')&&!openSpecialist('tasks',null,{label:'Tasks & Lists',fullReport:true}))return false;
+    if(!workspace)showWorkspace(true);
+    mountTaskControls(scope(true));void taskControlsView?.openDelivery(ref);return true;
+  }
   function renderOfficeCollection(current,data,source) {
     const id = source.id;
     const extra = officePages.get(id);
@@ -3983,7 +3989,7 @@
     void read();
     return true;
   }
-  window.VP3AgentActivityHub = Object.freeze({open,openSpecialist,openGmailSent,close,
+  window.VP3AgentActivityHub = Object.freeze({open,openSpecialist,openGmailSent,openTaskDelivery,close,
     openProfile:(selection={},trigger=null) => {
       if (!window.VP3ProfileWorkspaceV1?.mountWorkspace || !window.VP3_PROFILE_WORKSPACE_V1?.endpoint) return false;
       return openSpecialist('profile',trigger,{label:'Profile',focusReturn:trigger||document.getElementById('chatInput'),fullReport:true,selection});
@@ -4068,5 +4074,15 @@
   window.addEventListener('pagehide',() => { close(false); disposed = true; });
   window.addEventListener('pageshow',() => { disposed = false; });
   mount();
+  {
+    const ref=new URLSearchParams(location.search).get('task_reminder');
+    if(ref&&/^[a-f0-9]{32}$/.test(ref)){
+      let attempts=0,timer;
+      const stop=()=>{clearInterval(timer);document.removeEventListener('pointerdown',interact,true);document.removeEventListener('keydown',interact,true);window.removeEventListener('pagehide',stop);};
+      const interact=e=>{if(e.isTrusted)stop();};
+      timer=setInterval(()=>{if(++attempts>40){stop();return;}if(openTaskDelivery(ref)){stop();const u=new URL(location.href);u.searchParams.delete('task_reminder');history.replaceState(history.state,'',u.href);}},250);
+      document.addEventListener('pointerdown',interact,true);document.addEventListener('keydown',interact,true);window.addEventListener('pagehide',stop,{once:true});
+    }
+  }
   if(new URLSearchParams(location.search).get('annotation_history')==='1'){let attempts=0;const pending=setInterval(()=>{if(++attempts>120){clearInterval(pending);return;}if(openSpecialist('annotation',null,{label:'Annotation',fullReport:true})){clearInterval(pending);const u=new URL(location.href);u.searchParams.delete('annotation_history');history.replaceState(history.state,'',u.href);}},500);}
 })();

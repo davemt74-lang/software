@@ -24,6 +24,8 @@ vp3_task_lists_schema_v1($pdo);vp3_task_lists_schema_v1($pdo);
 $pdo->exec("CREATE TABLE notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0,created_at TEXT)");
 function url($path){return $path;}
 reminder_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);
+vp3_task_daily_schema_v2($pdo);vp3_task_daily_schema_v2($pdo);
+if(defined('VP3_TASK_CONTROLS_FIXTURE_ONLY_V2'))return;
 $u=['id'=>1,'is_active'=>1];$p=['kind'=>'user_agent','owner_user_id'=>1,'agent_id'=>7];$now=new DateTimeImmutable('2026-12-03T01:00:00Z');$checks=0;
 function ck($ok,$why){if(!$ok)throw new RuntimeException($why);$GLOBALS['checks']++;echo "PASS $why\n";}
 function runControl($input,$principal=null,$user=null){return vp3_task_controls_execute_v1($GLOBALS['pdo'],$user??$GLOBALS['u'],$principal??$GLOBALS['p'],10,$input,$GLOBALS['now']);}
