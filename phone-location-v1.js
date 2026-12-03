@@ -379,6 +379,7 @@
     const queued = Boolean(pending && pending.id === device?.id);
     const paired = connected && pending?.action !== 'disconnect' ? device : null;
     camera?.bind(paired?.id || null, owner);
+    camera?.draftDevice?.(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     mediaSubmission?.bind(paired,secure&&available&&!dead&&!pending&&navigator.onLine!==false);
     savedPlace?.bind(paired, owner, available && !queued && navigator.onLine !== false);
     chat?.bind(paired?.id || null, available && navigator.onLine !== false);

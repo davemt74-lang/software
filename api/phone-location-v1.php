@@ -60,7 +60,7 @@ try {
     $cameraAction = in_array($action, ['camera_status','camera_prepare','camera_start','camera_offer','camera_stop','camera_map_offer','camera_chat_offer'],true);
     $chatAction = in_array($action,['chat_status','chat_send'],true);
     $recordAction=in_array($action,['camera_record_accept','camera_record_review','camera_record_decline'],true);
-    $mediaAction=$action==='media_submit_discard';
+    $mediaAction=in_array($action,['media_submit_discard','media_submit_status'],true);
     $handoffTargetAction=in_array($action,['handoff_claim','handoff_check','handoff_finish'],true);
     if (!$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','start','fix','stop','denied','disconnect',
         'accept_history','decline_history','stop_history','set_place_permission','location_checkin','location_checkout','checkin_label','checkin_forget',
@@ -77,7 +77,7 @@ try {
     } elseif ($multipart) {
         $result=$mediaSubmission ? vp3_phone_media_upload_v1($pdo,$token,$_POST,$_FILES) : vp3_phone_record_upload_v1($pdo,$token,$_POST,$_FILES);
     } elseif ($mediaAction) {
-        $result=vp3_phone_media_discard_v1($pdo,$token,$input);
+        $result=$action==='media_submit_status'?vp3_phone_media_status_v1($pdo,$token,$input):vp3_phone_media_discard_v1($pdo,$token,$input);
     } elseif ($recordAction) {
         $result=vp3_phone_record_holder_v1($pdo,$token,substr($action,14),$input);
     } elseif ($chatAction) {

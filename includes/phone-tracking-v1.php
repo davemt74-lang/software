@@ -199,6 +199,8 @@ function vp3_phone_public_v1(array $row, int $now): array
 function vp3_phone_holder_public_v1(PDO $pdo, array $row, int $now): array
 {
     $device=vp3_phone_public_v1($row,$now);
+    // Non-authenticating local-storage namespace; stable across GPS generations, rotated with the holder credential.
+    $device['local_media_scope']=$device['status']==='approved'?hash('sha256','vp3:phone-local-media:v1:'.$row['token_hash']):'';
     $device['push']=vp3_phone_push_view_v1($pdo,$row,$now);
     $device['editor_access']=vp3_phone_editor_view_v1($pdo,$row);
     $device['checkins']=vp3_phone_checkin_view_v1($pdo,$row,$now);

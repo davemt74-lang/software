@@ -501,6 +501,7 @@ jobs:
           VP3_PHP_BINARY=php node tests/coding-canvas-github-http-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs
           node tests/phone-push-owner-browser-v1.mjs
+          node tests/phone-media-drafts-browser-v1.mjs
           node tests/canvas-phone-chat-browser-v1.mjs
       - uses: actions/upload-artifact@v4
         if: always()
