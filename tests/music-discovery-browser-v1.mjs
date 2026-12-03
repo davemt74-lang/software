@@ -33,6 +33,9 @@ const followupClick=async(page,control,intent,{staged=false,status=200}={})=>{
 };
 const idle=async page=>page.waitForFunction(()=>document.querySelector('[data-music-discovery]')?.getAttribute('aria-busy')==='false');
 const readClick=async(page,control,action='read',accept=()=>true)=>{
+  // WebKit can finish automatic scrolling with this control behind the composer.
+  // Require the same stable, unobscured geometry as the retained keyboard/capture checks.
+  await show(control);await stable(page,control);
   const pending=responseFor(page,action,accept);await control.click();const response=await pending;const data=await response.json();equal(response.status(),200,'Actual '+action+' response succeeds');equal(data.ok,true);await idle(page);equal(await panel(page).locator('.vp3-discovery-status.is-error').count(),0,'Actual '+action+' response is accepted by the production renderer');return data;
 };
 const open=async(page,index=0,album=false)=>{

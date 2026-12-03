@@ -84,14 +84,15 @@
         if(document.hidden||!ready)return;
         pendingEvent=null;
         const receipt=testResult(result,expected);
-        if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent','owner','editor'].includes(result.target.tab))throw Error('Notification source unavailable');
+        if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent','owner','editor','reminder'].includes(result.target.tab))throw Error('Notification source unavailable');
         const target={tab:result.target.tab};
-        const fields=target.tab==='editor'?(result.target.assignment_ref?['tab','assignment_ref']:['tab','media_review_ref']):target.tab==='owner'?['tab','notice_ref']:target.tab==='chat'?['tab','request_id']:target.tab==='requests'?['tab','exchange_id']:target.tab==='agent'?['tab','item_ref']:['tab'];
+        const fields=target.tab==='reminder'?['tab','reminder_ref']:target.tab==='editor'?(result.target.assignment_ref?['tab','assignment_ref']:['tab','media_review_ref']):target.tab==='owner'?['tab','notice_ref']:target.tab==='chat'?['tab','request_id']:target.tab==='requests'?['tab','exchange_id']:target.tab==='agent'?['tab','item_ref']:['tab'];
         if(Object.keys(result.target).some(key=>!fields.includes(key)))throw Error('Invalid notification source');
         if(target.tab==='owner'){if(!reference(result.target.notice_ref))throw Error('Invalid notification source');target.notice_ref=result.target.notice_ref;}
         if(target.tab==='chat'){if(typeof result.target.request_id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(result.target.request_id))throw Error('Invalid notification source');target.request_id=result.target.request_id;}
         if(target.tab==='requests'){if(!reference(result.target.exchange_id))throw Error('Invalid notification source');target.exchange_id=result.target.exchange_id;}
         if(target.tab==='agent'){if(!reference(result.target.item_ref))throw Error('Invalid notification source');target.item_ref=result.target.item_ref;}
+        if(target.tab==='reminder'){if(!reference(result.target.reminder_ref))throw Error('Invalid notification source');target.reminder_ref=result.target.reminder_ref;}
         if(target.tab==='editor'&&result.target.assignment_ref){if(!reference(result.target.assignment_ref))throw Error('Invalid notification source');target.assignment_ref=result.target.assignment_ref;}
         else if(target.tab==='editor'){if(!reference(result.target.media_review_ref))throw Error('Invalid notification source');target.media_review_ref=result.target.media_review_ref;}
         testNotice=result.target.tab==='info'?'Notification opened in VP3 Phone.':'';render();

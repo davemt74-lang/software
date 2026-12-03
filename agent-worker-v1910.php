@@ -185,6 +185,14 @@ function agent_worker_runner_cycle_v1910(PDO $pdo,string $executor,int $ownerLim
         }
         catch(Throwable $e){$counts['failed']++;agent_runtime_v125_trace('worker.gmail_inbox.sweep_failed',['error_class'=>get_class($e)]);}
     }
+    if(($executor==='all'||$executor==='cloud')&&table_exists('vp3_desk_email_watch_v1')){
+        try {
+            require_once __DIR__.'/includes/production-desk-v1.php';
+            $counts['production_email_filters']=vp3_desk_email_sweep_v1($pdo,min(3,$ownerLimit));
+        } catch(Throwable $e) {
+            $counts['failed']++;agent_runtime_v125_trace('worker.production_email_filters.failed',['error_class'=>get_class($e)]);
+        }
+    }
     if(($executor==='all'||$executor==='cloud')&&table_exists('vp3_phone_agent_enrollments_v1')){
         try{
             require_once __DIR__.'/includes/phone-agent-workspace-worker-v1.php';

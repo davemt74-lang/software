@@ -224,8 +224,8 @@ function vp3_phone_push_delivery_source_v1(array $source,int $now):array
 {
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($source),['type','id','revision','expires_epoch','wake_revision','grant_id'])
         &&(!array_key_exists('wake_revision',$source)||($source['type']??null)==='agent_item'&&is_int($source['wake_revision'])&&$source['wake_revision']>0&&$source['wake_revision']<=9007199254740990)
-        &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['agent_item','owner_notice'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
-        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','location_visit','owner_location','owner_arrival','owner_trip','media_review','capture_task'],true)
+        &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['agent_item','owner_notice','task_reminder'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
+        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','location_visit','owner_location','owner_arrival','owner_trip','media_review','capture_task','task_reminder'],true)
         &&is_string($source['id']??null)&&preg_match('/^[A-Za-z0-9._:-]{1,96}$/D',$source['id'])===1
         &&is_int($source['revision']??null)&&$source['revision']>0&&$source['revision']<=9007199254740990
         &&is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now&&$source['expires_epoch']<=$now+86400);
@@ -349,7 +349,15 @@ function vp3_phone_push_delivery_terminal_v1(PDO $pdo,array $e,string $state,str
 {
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET state=?,last_code=?,lease_token=NULL,lease_expires_epoch=0,updated_epoch=? WHERE event_ref=?',
         [$state,$code,$now,$e['event_ref']]);
-    return array_replace($e,['state'=>$state,'last_code'=>$code,'lease_token'=>null,'lease_expires_epoch'=>0,'updated_epoch'=>$now]);
+    $updated=array_replace($e,['state'=>$state,'last_code'=>$code,'lease_token'=>null,'lease_expires_epoch'=>0,'updated_epoch'=>$now]);
+    vp3_phone_push_delivery_observe_source_v1($pdo,$updated);return $updated;
+}
+
+function vp3_phone_push_delivery_observe_source_v1(PDO $pdo,array $event):void
+{
+    if(($event['source_type']??'')!=='task_reminder')return;
+    require_once __DIR__.'/task-reminder-followthrough-v2.php';
+    vp3_task_daily_observe_push_v2($pdo,$event);
 }
 
 /** A candidate read does not take the outbox lock before the owner lock.
@@ -475,6 +483,7 @@ function vp3_phone_push_delivery_finish_v1(PDO $pdo,array $claim,mixed $result,i
         $accepted=$r['state']==='accepted'&&!(int)$e['provider_accepted_epoch']?$now:(int)$e['provider_accepted_epoch'];
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET state=?,available_epoch=?,last_code=?,provider_state=?,provider_http_status=?,provider_accepted_epoch=?,lease_token=NULL,lease_expires_epoch=0,updated_epoch=? WHERE event_ref=?',
             [$state,$available,$code,$r['state'],$r['http_status'],$accepted,$now,$e['event_ref']]);
+        vp3_phone_push_delivery_observe_source_v1($pdo,array_replace($e,['state'=>$state,'last_code'=>$code,'provider_accepted_epoch'=>$accepted]));
         return vp3_phone_push_delivery_public_v1(array_replace($e,['state'=>$state,'available_epoch'=>$available,'last_code'=>$code,'provider_accepted_epoch'=>$accepted]));
     })?:null;
 }
@@ -534,6 +543,7 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
             &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true)
             &&hash_equals($e['receipt_hash'],hash('sha256',$input['receipt_token'])),404);
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET client_observed_epoch=CASE WHEN client_observed_epoch=0 THEN ? ELSE client_observed_epoch END,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
+        $e['client_observed_epoch']=max((int)$e['client_observed_epoch'],$now);vp3_phone_push_delivery_observe_source_v1($pdo,$e);
         if(in_array($e['state'],['claimed','retry'],true))vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);
         return ['ok'=>true];
     });
@@ -558,6 +568,7 @@ function vp3_phone_push_delivery_resolve_v1(PDO $pdo,array $d,string $eventRef,i
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET opened_epoch=CASE WHEN opened_epoch=0 THEN ? ELSE opened_epoch END,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
         if(in_array($e['state'],['claimed','retry'],true))$e=vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);
         if(!(int)$e['opened_epoch'])$e['opened_epoch']=$now;
+        vp3_phone_push_delivery_observe_source_v1($pdo,$e);
         return vp3_phone_push_delivery_public_v1($e)+['source'=>$source];
     });
 }
@@ -568,6 +579,9 @@ function vp3_phone_push_delivery_prune_v1(PDO $pdo,int $now,int $limit=100):int
     vp3_phone_push_delivery_need_v1($limit>=1&&$limit<=500);
     $refs=vp3_phone_sql_v1($pdo,"SELECT event_ref FROM vp3_phone_push_outbox_v1 WHERE state IN ('accepted','failed','expired','cancelled','uncertain') AND expires_epoch<? ORDER BY expires_epoch,event_ref LIMIT ".$limit,[$now-30*86400])->fetchAll(PDO::FETCH_COLUMN);
     $deleted=0;
-    foreach($refs as $ref)$deleted+=vp3_phone_sql_v1($pdo,"DELETE FROM vp3_phone_push_outbox_v1 WHERE event_ref=? AND expires_epoch<? AND state IN ('accepted','failed','expired','cancelled','uncertain')",[$ref,$now-30*86400])->rowCount();
+    foreach($refs as $ref){
+        $event=vp3_phone_push_delivery_event_v1($pdo,$ref);if($event)vp3_phone_push_delivery_observe_source_v1($pdo,$event);
+        $deleted+=vp3_phone_sql_v1($pdo,"DELETE FROM vp3_phone_push_outbox_v1 WHERE event_ref=? AND expires_epoch<? AND state IN ('accepted','failed','expired','cancelled','uncertain')",[$ref,$now-30*86400])->rowCount();
+    }
     return $deleted;
 }

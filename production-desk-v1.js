@@ -1,0 +1,322 @@
+(() => {
+  'use strict';
+  const root = document.getElementById('production-desk');
+  if (!root) return;
+  const $ = id => document.getElementById(id), el = (tag, text, cls) => {
+    const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n;
+  };
+  const base = root.dataset.base, uid = Number(root.dataset.user), makeId = () => crypto.randomUUID().replaceAll('-', '');
+  const dialog = $('desk-dialog'), body = $('desk-dialog-body'), status = $('desk-status'), cards = $('desk-cards'), stage = $('desk-stage');
+  const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',contact:'Contact',scheduled_call:'Scheduled call'};
+  let selected = root.dataset.production, data = null, busy = false, dirty = false, dead = false, serial = 0, openVersion = 0, positions = {}, layoutRevision = 0, drag = null, undo = null;
+  const intents = new Map(), requests = new Set();
+  const announce = (text, error = false) => { status.textContent = text; status.dataset.error = String(error); };
+  function button(text, run, cls = '') { const b = el('button', text, cls); b.type = 'button'; b.onclick = () => void Promise.resolve().then(run).catch(e=>announce(e.message,true)); return b; }
+  function link(text, path, external = false) {
+    const a = el('a', text, 'desk-link'); a.href = path;
+    if (external) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } return a;
+  }
+  function field(f, label, name, value = '', type = 'text', max = 190) {
+    const wrap = el('div'), l = el('label', label), n = el(type === 'textarea' ? 'textarea' : 'input');
+    n.id = 'desk-field-' + makeId(); n.name = name; n.value = value; if (type !== 'textarea') n.type = type; n.maxLength = max; l.htmlFor = n.id;
+    wrap.append(l, n); f.append(wrap); n.addEventListener('input', () => dirty = true); return n;
+  }
+  function select(f, label, name, options, value = '') {
+    const wrap = el('div'), l = el('label', label), n = el('select'); n.id = 'desk-field-' + makeId(); n.name = name; l.htmlFor = n.id;
+    for (const [v, text] of options) { const o = el('option', text); o.value = v; n.append(o); } n.value = String(value); wrap.append(l, n); f.append(wrap);
+    n.addEventListener('change', () => dirty = true); return n;
+  }
+  function check(f, text, name, value = false) {
+    const l = el('label'), n = el('input'); n.type = 'checkbox'; n.name = name; n.checked = value; l.append(n, document.createTextNode(text)); f.append(l);
+    n.addEventListener('change', () => dirty = true); return n;
+  }
+  function open(title) {
+    openVersion++; body.querySelectorAll('video,audio').forEach(n=>n.pause()); delete dialog.dataset.nodeId; dirty = false;
+    $('desk-dialog-title').textContent = title; body.replaceChildren(); if(!dialog.open)dialog.showModal(); return body;
+  }
+  dialog.addEventListener('close', () => { body.querySelectorAll('video,audio').forEach(n => n.pause()); body.replaceChildren(); dirty = false; });
+  async function request(action, fields = {}, endpoint = root.dataset.endpoint) {
+    const controller = new AbortController(); requests.add(controller); const timeout = setTimeout(() => controller.abort(), action === 'email_check' ? 110000 : 35000);
+    try {
+      const r = await fetch(endpoint, {method:'POST', credentials:'same-origin', cache:'no-store', headers:{'Content-Type':'application/json','X-VP3-Working-Attention':root.dataset.binding},
+        body:JSON.stringify({action, csrf_token:root.dataset.csrf, ...fields}), signal:controller.signal});
+      const d = await r.json(); if (!r.ok || !d.ok) { const e = new Error(d.error || 'The saved result could not be verified.'); e.status = r.status; throw e; } return d;
+    } catch (e) {
+      if ([401,403,404,419].includes(e.status) && action === 'read') clearDesk();
+      if (e.name === 'AbortError') throw new Error('The response timed out. Retry the same action to confirm its saved result.');
+      throw e;
+    } finally { clearTimeout(timeout); requests.delete(controller); }
+  }
+  function clearDesk() { data = null; cards.replaceChildren(); $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren(); stage.hidden = true; if (dialog.open) dialog.close(); }
+  async function mutate(action, fields, options = {}) {
+    if (busy || dead) return;
+    const payload = {production_id:selected,...fields}, key = JSON.stringify([action,payload]);
+    if (!intents.has(key)) intents.set(key, makeId());
+    busy = true; root.setAttribute('aria-busy','true'); announce('Saving…');
+    body.querySelectorAll('button[type=submit]').forEach(n => n.disabled = true);
+    try {
+      const d = await request(action, {...payload,operation_id:intents.get(key)});
+      intents.delete(key); if (options.undo) undo = {...options.undo,expected_revision:d.revision};
+      if (dialog.open && !options.keepDialog) dialog.close(); dirty = false;
+      await refresh(); announce(options.message || 'Saved.'); return d;
+    } catch (e) { announce(e.message,true); const p = body.querySelector('[data-form-status]'); if (p) p.textContent = e.message; }
+    finally { busy = false; root.removeAttribute('aria-busy'); body.querySelectorAll('button[type=submit]').forEach(n => n.disabled = false); }
+  }
+  function submit(f, text, run) {
+    const b = el('button',text,'desk-primary'); b.type = 'submit'; const p = el('p'); p.dataset.formStatus = ''; p.setAttribute('role','status'); f.append(b,p);
+    f.onsubmit = e => { e.preventDefault(); if (!busy && f.reportValidity()) void run(new FormData(f)); };
+  }
+  async function refresh() {
+    const s = ++serial;
+    if (!selected) return home();
+    const d = await request('read',{production_id:selected}); if (s !== serial || dead) return;
+    data = d; positions = structuredClone(d.layout.positions); layoutRevision = d.layout.revision; render();
+    const u = new URL(location.href); u.searchParams.set('production',selected); history.replaceState(null,'',u);
+  }
+  async function home(after = '') {
+    const d = await request('list',after ? {after} : {});
+    if (dead) return;
+    $('desk-title').textContent = 'Production Home'; $('desk-layout-help').hidden = true; stage.hidden = true; $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren();
+    const toolbar = $('desk-toolbar'); toolbar.replaceChildren(button('+ Production',createProduction,'desk-primary'),button('Refresh',async () => {try {await home();} catch(e) {announce(e.message,true);}}));
+    const host = $('desk-home'); if (!after) {host.replaceChildren(el('p','Open a production to work with its shared stories, media and team.')); host.append(el('div',undefined,'desk-home-grid'));}
+    host.querySelector('[data-more]')?.remove(); const grid = host.querySelector('.desk-home-grid');
+    for (const p of d.productions) {
+      const card = el('article',undefined,'desk-production'); card.append(el('h2',p.title),el('p',p.brief),el('p',p.state === 'archived' ? 'Archived' : Number(p.owner_user_id) === uid ? 'Your production' : 'Shared with you'));
+      card.append(button('Open desk',async () => {selected = p.id;try {await refresh();announce('Desk ready. Your layout is private.');}catch(e){announce(e.message,true);}},'desk-primary')); grid.append(card);
+    }
+    if (!d.productions.length && !after) grid.append(el('p','Create a production to begin.'));
+    if (d.next) {const more = button('Load more productions',() => home(d.next));more.dataset.more='';host.append(more);}
+    announce('Productions ready.');
+  }
+  function createProduction() {
+    const f = el('form'); open('Create production').append(f); const id = makeId(), operation = makeId();field(f,'Production title','title').required = true;field(f,'Production brief','brief','','textarea',2000);
+    submit(f,'Create production',async d => {
+      if (busy) return; busy = true;
+      try {const r = await request('production_save',{id,expected_revision:0,operation_id:operation,title:d.get('title'),brief:d.get('brief'),project_id:0},root.dataset.productionEndpoint);selected = r.id;dialog.close();await refresh();announce('Production created.');}
+      catch(e){announce(e.message,true);f.querySelector('[data-form-status]').textContent=e.message;}finally{busy=false;}
+    });
+  }
+  function render() {
+    $('desk-home').replaceChildren(); $('desk-title').textContent = data.production.title; stage.hidden = false; $('desk-layout-help').hidden = false;
+    const toolbar = $('desk-toolbar');toolbar.replaceChildren(button('Production Home',async () => {selected='';data=null;const u=new URL(location.href);u.searchParams.delete('production');history.replaceState(null,'',u);await home();}),button('Refresh',async()=>{try{await refresh();announce('Desk refreshed.');}catch(e){announce(e.message,true);}}));
+    if (undo && data.production.state === 'active') toolbar.append(button('Undo removal',async()=>{const u=undo;const result=await mutate(u.action,{id:u.id,expected_revision:u.expected_revision});if(result){undo=null;render();}}));
+    if (data.production.owner_id === uid) toolbar.append(link('Capture assignments',base+'productions.php?production='+selected));
+    const tools = $('desk-tools'), row = el('div',undefined,'desk-tools-row'), actions = el('div',undefined,'desk-actions'); tools.replaceChildren(row);
+    if (data.can_add) actions.append(button('+ Add item',addItem,'desk-primary'),button('+ Knowledge folder',()=>createGroup('folder_create','Knowledge folder'),'desk-quick'),button('+ Story',()=>createGroup('story_create','Story'),'desk-quick'),button('+ Series',()=>createGroup('series_create','Series'),'desk-quick'),button('Connect items',connect,'desk-quick'));
+    actions.append(button('Team',team),button('Tidy my layout',tidy));
+    const view = el('div',undefined,'desk-view-options'), search = el('input');search.type='search';search.placeholder='Find on this desk';search.setAttribute('aria-label','Find on this desk');search.oninput=()=>renderCards(search.value);
+    view.append(search);row.append(actions,view);renderCards();renderBottom();
+  }
+  function cardPosition(n,index,width) {
+    const old = positions[n.id], w = Math.min(old?.w || 300, Math.max(240,width-24)), columns = Math.max(1,Math.floor((width-24)/324));
+    return {x:Math.max(0,Math.min(old?.x ?? 12+(index%columns)*324,width-w-12)),y:old?.y ?? 12+Math.floor(index/columns)*314,w};
+  }
+  function renderCards(query = '') {
+    if (!data) return; cards.replaceChildren(); const width = stage.clientWidth, mobile = matchMedia('(max-width:767px)').matches;
+    const ordered = data.nodes.map((n,i)=>({n,p:cardPosition(n,i,width)})).sort((a,b)=>a.p.y-b.p.y || a.p.x-b.p.x);
+    let max = 360;
+    for (const {n,p} of ordered) {
+      if (query && !(n.title+' '+n.note+' '+types[n.kind]).toLowerCase().includes(query.toLowerCase())) continue;
+      const card = el('article',undefined,'desk-card');card.dataset.nodeId=n.id;card.dataset.kind=n.kind;card.dataset.restricted=String(n.restricted);card.style.left=p.x+'px';card.style.top=p.y+'px';card.style.width=p.w+'px';
+      const head = el('div',undefined,'desk-card-head'), handle = button('Move',()=>{});handle.className='desk-drag';handle.setAttribute('aria-label','Move '+n.title);handle.title='Drag to arrange. Arrow keys move; Shift moves farther.';head.append(handle);
+      if (n.can_delete && data.production.state==='active') {const x=button('×',()=>remove(n),'desk-remove');x.setAttribute('aria-label','Remove my contribution: '+n.title);head.append(x);}
+      card.append(head,el('small',types[n.kind]+' · '+(n.mine?'You':memberName(n.contributor_id))+' · '+(n.shared?'Shared':'Private')),el('h2',n.title),el('p',n.source.summary || (n.source.available ? types[n.kind] : reason(n.source.reason))));
+      if(n.folder_id) card.append(el('p','In '+(data.nodes.find(x=>x.id===n.folder_id)?.title || 'Unavailable folder'),'desk-folder-tag'));
+      if(n.note)card.append(el('p',n.note));
+      if(n.source.progress)card.append(el('p',n.source.progress.completed+' / '+n.source.progress.required+' required tasks approved'));
+      if(n.source.review_state)card.append(el('p','Take review: '+n.source.review_state.replaceAll('_',' ')));
+      const controls=el('div',undefined,'desk-card-actions');
+      if(!n.restricted && (n.source.available||n.kind==='email_filter'&&n.mine))controls.append(button(n.kind==='email_filter'?'Filter & history':'Open',()=>inspect(n)));
+      if(n.can_edit && data.can_add && !n.restricted)controls.append(button('Edit',()=>editNode(n)),button('Add to folder',()=>groupNode(n)));
+      controls.append(button('Card size',()=>resizeCard(n)));
+      card.append(controls);cards.append(card);max=Math.max(max,p.y+310);bindMove(handle,card,n,p,mobile);
+    }
+    if(!data.nodes.length)cards.append(el('p','Add a story, folder or source to begin.','desk-empty'));
+    stage.style.height=mobile?'auto':max+'px';requestAnimationFrame(lines);
+  }
+  function memberName(id) {return id===data.production.owner_id?'Producer':data.members.find(m=>Number(m.user_id)===id)?.display_name || 'Contributor';}
+  function reason(code) {return ({private_contribution:'This source is private to its contributor.',source_unavailable:'The original source was removed or access changed.',source_permission_changed:'The original source permission changed.',contributor_unavailable:'The contributor is no longer sharing this source.',music_permission_required:'This track requires its own music permission.',media_file_unavailable:'The original media file is unavailable.'})[code] || 'Source unavailable.';}
+  function checkReason(code) {return ({gmail_provider_unavailable:'Gmail could not be reached.',gmail_access_denied:'Gmail read access is unavailable.',filter_or_permission_changed:'The filter or its permissions changed during this check.',desk_capacity_reached:'The desk is full; matches remain in this result.',check_interrupted:'The earlier check did not finish.'})[code] || (code?code.replaceAll('_',' '):'');}
+  function lines() {
+    const svg=$('desk-lines');svg.replaceChildren();if(!data || matchMedia('(max-width:767px)').matches)return;
+    for(const edge of data.edges) {
+      const a=cards.querySelector('[data-node-id="'+edge.from_id+'"]'),b=cards.querySelector('[data-node-id="'+edge.to_id+'"]');if(!a||!b)continue;
+      const x1=a.offsetLeft+a.offsetWidth/2,y1=a.offsetTop+a.offsetHeight/2,x2=b.offsetLeft+b.offsetWidth/2,y2=b.offsetTop+b.offsetHeight/2;
+      const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d','M '+x1+' '+y1+' C '+x1+' '+(y1+y2)/2+', '+x2+' '+(y1+y2)/2+', '+x2+' '+y2);svg.append(p);
+    }
+  }
+  function allPositions() {const out={...positions};for(const [i,n] of data.nodes.entries())if(!out[n.id])out[n.id]=cardPosition(n,i,stage.clientWidth);return out;}
+  async function savePosition(n,p,resizing=false) {
+    const next=allPositions();next[n.id]={x:Math.round(p.x),y:Math.round(p.y),w:Math.round(resizing?p.w:positions[n.id]?.w||p.w)};
+    const result=await mutate('layout_save',{positions:next,expected_revision:layoutRevision},{message:'Your arrangement is saved. Shared content was preserved.'});
+    if(!result) renderCards();
+  }
+  function tidy() {
+    const columns=Math.max(1,Math.floor((stage.clientWidth-24)/324)),next={};
+    for(const [i,n] of data.nodes.entries())next[n.id]={x:12+(i%columns)*324,y:12+Math.floor(i/columns)*314,w:300};
+    return mutate('layout_save',{positions:next,expected_revision:layoutRevision},{message:'Your cards are arranged. Shared content was preserved.'});
+  }
+  function bindMove(handle,card,n,p,mobile) {
+    handle.onkeydown=e=>{
+      if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)||busy)return;e.preventDefault();const step=e.shiftKey?100:24;
+      const next={...p,x:Math.max(0,Math.min(p.x+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0),stage.clientWidth-p.w-12)),y:Math.max(0,Math.min(200000,p.y+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0)))};
+      void savePosition(n,next).then(()=>cards.querySelector('[data-node-id="'+n.id+'"] .desk-drag')?.focus());
+    };
+    handle.onpointerdown=e=>{
+      if(busy||e.button!==0)return;e.preventDefault();handle.setPointerCapture(e.pointerId);card.setAttribute('aria-grabbed','true');drag={pointer:e.pointerId,startX:e.clientX,startY:e.clientY,p:{...p},next:{...p},card,handle};
+    };
+    handle.onpointermove=e=>{
+      if(!drag||drag.pointer!==e.pointerId)return;
+      drag.next={...p,x:mobile?p.x:Math.max(0,Math.min(stage.clientWidth-p.w-12,p.x+e.clientX-drag.startX)),y:Math.max(0,Math.min(200000,p.y+e.clientY-drag.startY))};
+      if(!mobile){card.style.left=drag.next.x+'px';card.style.top=drag.next.y+'px';stage.style.height=Math.max(stage.clientHeight,drag.next.y+310)+'px';lines();}
+      else card.style.transform='translateY('+(e.clientY-drag.startY)+'px)';
+    };
+    handle.onpointerup=e=>{
+      if(!drag||drag.pointer!==e.pointerId)return;const d=drag;drag=null;card.removeAttribute('aria-grabbed');card.style.transform='';
+      if(Math.abs(e.clientX-d.startX)+Math.abs(e.clientY-d.startY)>4)void savePosition(n,d.next);else renderCards();
+    };
+    handle.onpointercancel=()=>{drag=null;renderCards();};
+  }
+  function resizeCard(n) {
+    const f=el('form');open('Card width · your layout').append(f);const p=cardPosition(n,data.nodes.indexOf(n),stage.clientWidth);
+    const preferred=positions[n.id]?.w||300,options=[['260','Compact'],['300','Standard'],['420','Wide'],['600','Large']];
+    if(!options.some(([v])=>Number(v)===preferred))options.push([String(preferred),'Current width']);
+    select(f,'Width','width',options,String(preferred));
+    submit(f,'Save card width',d=>savePosition(n,{...p,w:Number(d.get('width')),x:Math.max(0,Math.min(p.x,stage.clientWidth-Number(d.get('width'))-12))},true));
+  }
+  function createGroup(action,label) {
+    const f=el('form');open('Create '+label.toLowerCase()).append(f);const id=makeId();field(f,label+' title','title','', 'text',action==='folder_create'?80:190).required=true;field(f,'Notes','note','','textarea',2000);
+    const shared=check(f,action==='folder_create'?'Share read-only access to this Knowledge folder and its current and future items.':'Share this item with production members.','shared',true);
+    if(action==='folder_create')f.append(el('p','This folder will also be available in your main Knowledge library.','desk-form-note'));
+    submit(f,'Create '+label.toLowerCase(),d=>mutate(action,{id,title:d.get('title'),note:d.get('note'),shared:shared.checked,folder_id:null}));
+  }
+  async function addItem() {
+    const f=el('form');open('Add production item').append(f);
+    const quick=el('div',undefined,'desk-actions');quick.append(button('Create Knowledge folder',()=>createGroup('folder_create','Knowledge folder')),button('Create story',()=>createGroup('story_create','Story')),button('Create series',()=>createGroup('series_create','Series')),button('Create relationship',connect));f.append(quick);
+    const id=makeId(), kind=select(f,'Item type','kind',Object.entries(types).filter(([k])=>!['series','email_filter'].includes(k)), 'media');
+    const sourceHost=el('div'),extra=el('div');f.append(sourceHost);field(f,'Display title (optional)','title');field(f,'Production notes','note','','textarea',2000);
+    const shared=check(f,'Share this source’s read-only preview with production members. Knowledge folder sharing includes its current and future items. Email sharing includes message text.','shared',false);f.append(extra);
+    const filter=button('Create email filter',()=>filterForm());f.append(filter);let generation=0,sourceSelect=null,urlInput=null,account=null,message=null;
+    const load=async()=>{
+      const g=++generation,k=kind.value;sourceHost.replaceChildren();sourceSelect=urlInput=account=message=null;
+      if(k==='youtube'){urlInput=field(sourceHost,'YouTube video or playlist URL','url','','url',500);urlInput.required=true;return;}
+      if(k==='email'){const d=await request('choices',{production_id:selected,kind:k});if(g!==generation||!dialog.open)return;account=select(sourceHost,'Connected Gmail account','account',d.items.map(r=>[String(r.id),r.title]));message=field(sourceHost,'Gmail message ID','message_id');message.required=true;return;}
+      const search=field(sourceHost,'Search your '+types[k].toLowerCase(),'search'),find=button('Search sources',()=>searchSources(false));sourceHost.append(find);
+      sourceSelect=select(sourceHost,'Existing source','source',[['','Choose a source']]);let next='';
+      const more=button('Load more sources',()=>searchSources(true));more.hidden=true;sourceHost.append(more);
+      async function searchSources(append) {
+        try {const d=await request('choices',{production_id:selected,kind:k,search:search.value,...(append?{after:next}:{})});if(g!==generation||!dialog.open)return;
+          if(!append)sourceSelect.replaceChildren(el('option','Choose a source'));sourceSelect.firstChild.value='';
+          for(const r of d.items){const o=el('option',r.title);o.value=String(r.id);sourceSelect.append(o);}next=d.next;more.hidden=!next;
+          if(!d.items.length&&!append)announce('No matching '+types[k].toLowerCase()+' sources. Create one in its native workspace first.');
+        } catch(e){announce(e.message,true);}
+      }
+      await searchSources(false);
+    };
+    kind.onchange=()=>void load();await load();
+    submit(f,'Add to desk',d=>{
+      if(kind.value!=='youtube'&&kind.value!=='email'&&!sourceSelect?.value){announce('Choose an existing source.',true);return;}
+      const source=kind.value==='email'?account.value+':'+message.value:sourceSelect?.value || '';
+      return mutate('node_add',{id,kind:kind.value,source_id:source,title:d.get('title'),note:d.get('note'),shared:shared.checked,folder_id:null,...(kind.value==='youtube'?{url:urlInput.value}:{})});
+    });
+  }
+  function remove(n) {
+    const host=open('Remove your contribution');host.append(el('p','Remove “'+n.title+'” from this production? The original source and other contributors’ items stay saved.'));
+    host.append(button('Remove from desk',()=>mutate('node_delete',{id:n.id,expected_revision:n.revision},{undo:{action:'node_restore',id:n.id}})),button('Keep item',()=>dialog.close()));
+  }
+  function editNode(n) {
+    if(n.kind==='email_filter'&&n.mine)return filterForm(n);
+    const f=el('form');open('Edit contribution').append(f);field(f,'Display title','title',n.title);field(f,'Production notes','note',n.note,'textarea',2000);
+    const shared=check(f,'Share read-only source preview with this production. Folder sharing includes current and future Knowledge items.','shared',n.shared);shared.disabled=!n.mine;
+    submit(f,'Save contribution',d=>mutate('node_edit',{id:n.id,expected_revision:n.revision,title:d.get('title'),note:d.get('note'),shared:shared.checked}));
+  }
+  function groupNode(n) {
+    const f=el('form');open('Add to folder, series or story').append(f);select(f,'Shared destination','folder',[['','Desk top level'],...data.nodes.filter(x=>x.id!==n.id&&!x.restricted&&['knowledge_folder','series','story'].includes(x.kind)).map(x=>[x.id,x.title])],n.folder_id||'');
+    f.append(el('p','This changes shared desk organization. Filing your own Knowledge item in your own Knowledge folder also updates your library. Other sources stay linked to their original libraries.','desk-form-note'));
+    submit(f,'Save shared destination',d=>mutate('node_group',{id:n.id,expected_revision:n.revision,folder_id:d.get('folder')||null}));
+  }
+  function connect() {
+    const f=el('form');open('Connect production items').append(f);const options=data.nodes.filter(n=>!n.restricted).map(n=>[n.id,n.title]),id=makeId();
+    select(f,'From item','from',options);select(f,'To item','to',options);field(f,'Relationship','label','Related to','text',120).required=true;
+    f.append(el('p','Relationships describe the production. They do not run calls, tasks or if/then automation.','desk-form-note'));
+    submit(f,'Connect items',d=>mutate('edge_add',{id,from_id:d.get('from'),to_id:d.get('to'),label:d.get('label')}));
+  }
+  async function inspect(n) {
+    if(n.kind==='email_filter')return filterHistory(n);
+    const host=open(n.title),version=openVersion;dialog.dataset.nodeId=n.id;host.append(el('p','Loading source…'));
+    try {
+      const d=await request(n.kind==='email'?'email_read':'node_read',{production_id:selected,id:n.id});if(!dialog.open||version!==openVersion)return;
+      host.replaceChildren();
+      if(n.kind==='email'){host.append(el('h3',d.message.subject),el('p',d.message.from),el('p',d.message.body,'desk-preview-text'));if(d.attachments.length)host.append(el('p','Attachments: '+d.attachments.join(', ')));if(n.source.url)host.append(link('Open email in Gmail',n.source.url,true));return;}
+      if(n.kind==='media'){const tag=n.source.media_type==='photo'?'img':n.source.media_type==='video'?'video':'audio',media=el(tag);media.className='desk-preview-media';media.src=n.source.preview_url;if(tag==='img')media.alt=n.title;else{media.controls=true;media.preload='metadata';}host.append(media);}
+      if(n.source.url)host.append(link(['music','playlist'].includes(n.kind)?'Open in VP3 Player':n.kind==='youtube'?'Open in YouTube':'Open original source',n.source.url,!!n.source.external));
+      const list=el('div');host.append(list);
+      const append=(detail)=>{for(const item of detail.items){const section=el('section');section.append(el('h3',item.title),el('p',item.text||'','desk-preview-text'));if(item.url)section.append(link('Open track',item.url));list.append(section);}if(detail.next)list.append(button('Load more source items',async e=>{const next=await request('node_read',{production_id:selected,id:n.id,after:detail.next});list.lastChild.remove();append(next.detail);}));};
+      append(d.detail);
+      const children=data.nodes.filter(x=>x.folder_id===n.id&&!x.restricted);if(children.length){host.append(el('h3','Attached on this desk'));for(const child of children)host.append(button(child.title,()=>inspect(child)));}
+      const edges=data.edges.filter(e=>e.from_id===n.id||e.to_id===n.id);if(edges.length){host.append(el('h3','Relationships'));for(const e of edges){const p=el('p',e.label+' · '+(data.nodes.find(x=>x.id===(e.from_id===n.id?e.to_id:e.from_id))?.title||'Unavailable item'));if(e.can_delete&&data.can_add)p.append(button('Remove relationship',()=>mutate('edge_delete',{id:e.id,expected_revision:e.revision},{undo:{action:'edge_restore',id:e.id}})));host.append(p);}}
+    }catch(e){if(dialog.open&&version===openVersion)host.replaceChildren(el('p',e.message));announce(e.message,true);}
+  }
+  async function filterForm(n=null) {
+    const f=el('form');open(n?'Edit email filter':'Create email filter').append(f);const cfg=n?.filter?.config || {},id=n?.id||makeId();
+    const connections=await request('choices',{production_id:selected,kind:'email_filter'});if(!dialog.open)return;
+    field(f,'Filter title','title',n?.title||'Production email').required=true;
+    const account=select(f,'Connected Gmail account','connection_id',connections.items.map(r=>[String(r.id),r.title]),n?.filter?.connection_id||connections.items[0]?.id||'');
+    field(f,'Exact email addresses (one per line)','addresses',(cfg.addresses||[]).join('\n'),'textarea',5100).required=true;
+    select(f,'Match addresses in','direction',[['from','From'],['to_cc','To or CC'],['any','From, To or CC']],cfg.direction||'from');
+    field(f,'Subject contains (optional)','subject',cfg.subject||'','text',120);field(f,'Gmail label (optional)','label',cfg.label||'','text',80);
+    field(f,'From date (UTC, inclusive)','after_date',cfg.after_date||'','date');field(f,'Before date (UTC, exclusive)','before_date',cfg.before_date||'','date');
+    const watch=check(f,'Automatically check this saved filter every 5 minutes while the Cloud agent worker and Gmail permissions allow it.','watch',cfg.watch||false);
+    const share=check(f,'Share matching emails with this production. Members can read matching message text. Clearing this withdraws references created by this filter.','share',cfg.share_matches||false);
+    f.append(el('p','Results stay private unless you enable sharing. Each check reads up to 25 provider results; use More results to continue. Gmail Inbox Review settings are preserved.','desk-form-note'));
+    submit(f,'Save email filter',d=>{if(!account.value){announce('Connect Gmail with read permission before adding a filter.',true);return;}
+      return mutate('filter_save',{id,expected_revision:n?.revision||0,title:d.get('title'),connection_id:Number(account.value),addresses:d.get('addresses').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean),direction:d.get('direction'),subject:d.get('subject'),label:d.get('label'),after_date:d.get('after_date'),before_date:d.get('before_date'),watch:watch.checked,share_matches:share.checked});});
+  }
+  function filterHistory(n) {
+    const host=open(n.title),f=n.filter;dialog.dataset.nodeId=n.id; if(!f){host.append(el('p','Only the filter owner can see its addresses and check history.'));return;}
+    host.append(el('p',f.config.addresses.join(', ')),el('p',(f.config.watch?'Automatic checks on':'Manual checks only')+' · '+(f.config.share_matches?'Matching emails are shared':'Results are private')));
+    const run=async previous=>{
+      if(busy)return;busy=true;const key='email:'+n.id+':'+(previous||'');if(!intents.has(key))intents.set(key,makeId());announce('Checking saved email filter…');
+      try{const result=await request('email_check',{production_id:selected,id:n.id,check_id:intents.get(key),...(previous?{previous_check:previous}:{})});intents.delete(key);dialog.close();await refresh();announce(result.state==='complete'?'Email check complete · '+result.count+(result.count===1?' match.':' matches.'):'Email check '+result.state+' · '+checkReason(result.reason),result.state!=='complete');}
+      catch(e){announce(e.message,true);host.append(el('p',e.message));}finally{busy=false;}
+    };
+    if(n.source.available&&data.can_add)host.append(button('Check now',()=>run('')));
+    if(data.can_add)host.append(button('Edit filter',()=>filterForm(n)),button('Stop automatic checks',()=>mutate('filter_pause',{id:n.id,expected_revision:n.revision})));
+    if(f.more&&n.source.available)host.append(button('More results',()=>run(f.check_id)));
+    for(const m of f.results){const item=el('section',undefined,'desk-email-match');item.append(el('h3',m.subject||'Email'),el('p',m.from),el('p',m.snippet));item.append(button('Add private email reference',()=>mutate('node_add',{id:makeId(),kind:'email',source_id:f.connection_id+':'+m.message_id,title:'',note:'',shared:false,folder_id:null})));host.append(item);}
+    host.append(el('h3','Result history (latest 20)'));if(!f.history.length)host.append(el('p','No checks yet. Saving a filter does not read email.'));
+    for(const r of f.history)host.append(el('p',new Date(r.created_epoch*1000).toLocaleString()+' · '+r.state+' · '+r.count+' matches'+(r.reason?' · '+checkReason(r.reason):'')+(r.current?'':' · Earlier filter revision')));
+  }
+  function team() {
+    const host=open('Production team');host.append(el('p','Owner / Producer manages the team. Editors organize shared content. Contributors add content. Viewers can read and arrange their own desk. Only the original contributor can remove a contribution.'));
+    host.append(el('p','Production owner · '+(data.production.owner_id===uid?'You':'Account '+data.production.owner_id)));
+    for(const m of data.members){const p=el('p',m.display_name+' · '+m.role);if(data.can_manage&&Number(m.user_id)!==uid)p.append(button('Remove member',()=>mutate('member_remove',{user_id:Number(m.user_id),expected_revision:Number(m.revision)})),button('Change role',()=>memberForm(m)));host.append(p);}
+    if(data.can_manage)host.append(button('Add member',()=>memberForm(null)));
+  }
+  function memberForm(member) {
+    const f=el('form');open(member?'Change member role':'Add production member').append(f);field(f,'Exact VP3 account email','email','','email').required=true;
+    select(f,'Role','role',[['contributor','Contributor'],['editor','Editor'],['viewer','Viewer'],...(data.role==='owner'?[['producer','Producer']]:[])],member?.role||'contributor');
+    f.append(el('p','Adding an existing account grants access to shared production content. No email invitation is sent.','desk-form-note'));
+    submit(f,'Save team member',d=>mutate('member_save',{email:d.get('email'),role:d.get('role'),expected_revision:Number(member?.revision||0)}));
+  }
+  function renderBottom() {
+    const host=$('desk-bottom');host.replaceChildren();const removed=el('details');removed.append(el('summary','Your removed contributions'));if(!data.removed.length)removed.append(el('p','No removed contributions.'));
+    for(const n of data.removed){const p=el('p',types[n.kind]+' · '+n.id.slice(0,8));if(data.can_add)p.append(button('Restore contribution',()=>mutate('node_restore',{id:n.id,expected_revision:Number(n.revision)})));removed.append(p);}host.append(removed);
+    const activity=el('details'),list=el('ol',undefined,'desk-history');activity.append(el('summary','Production activity'),list);host.append(activity);appendHistory(list,data.activity,data.activity_next);
+  }
+  function appendHistory(list,rows,next) {
+    for(const r of rows)list.append(el('li',new Date(Number(r.created_epoch)*1000).toLocaleString()+' · '+memberName(Number(r.user_id))+' · '+r.label.replaceAll('_',' ')));
+    if(next)list.append(button('Earlier activity',async()=>{try{const d=await request('read',{production_id:selected,activity_after:next});list.lastChild.remove();appendHistory(list,d.activity,d.activity_next);}catch(e){announce(e.message,true);}}));
+  }
+  let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(!drag)renderCards($('desk-tools').querySelector('input[type=search]')?.value||'');},120);});
+  const timer=setInterval(async()=>{
+    if(dead||busy||!selected||document.hidden||navigator.onLine===false)return;
+    try{const d=await request('read',{production_id:selected});
+      if(dialog.open&&dialog.dataset.nodeId){const n=d.nodes.find(n=>n.id===dialog.dataset.nodeId);if(!n||n.restricted||!n.source.available&&!(n.kind==='email_filter'&&n.mine)){dialog.close();announce('The source permission changed.');}}
+      if(!dirty&&!dialog.open&&!drag){data=d;positions=structuredClone(d.layout.positions);layoutRevision=d.layout.revision;render();}}
+    catch(e){announce(e.message,true);}
+  },15000);
+  window.addEventListener('pagehide',()=>{dead=true;clearInterval(timer);clearTimeout(resizeTimer);for(const c of requests)c.abort();clearDesk();},{once:true});
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+  void refresh().then(()=>{if(selected)announce('Desk ready. Your layout is private.');}).catch(e=>announce(e.message,true));
+})();

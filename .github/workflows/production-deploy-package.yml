@@ -52,6 +52,8 @@ jobs:
           {
             "release": "VP3 Cloud Production",
             "task_controls": "sidebar-manual-v1",
+            "task_followthrough": "daily-views-delivery-v2",
+            "task_followthrough_upgrade_note": "docs/TASK-DAILY-DEPLOY.txt",
             "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
             "task_controls_upgrade_note": "docs/TASK-CONTROLS-DEPLOY.txt",
             "mission_lifecycle_section": "A5C11",
@@ -106,6 +108,8 @@ jobs:
             "phone_owner_trip_upgrade_note": "docs/PHONE-TRIP-STATUS-DEPLOY.txt",
             "production_workspace": "manual-stories-phone-assignments-v1",
             "production_workspace_upgrade_note": "docs/PRODUCTIONS-DEPLOY.txt",
+            "production_desk": "shared-content-personal-layout-v1",
+            "production_desk_upgrade_note": "docs/PRODUCTION-DESK-DEPLOY.txt",
             "phone_media_review": "receipt-backed-owner-retakes-v1",
             "phone_media_review_upgrade_note": "docs/PHONE-MEDIA-REVIEW-DEPLOY.txt",
             "phone_shell": "chat-inbox-requests-settings-v1",
@@ -986,6 +990,9 @@ jobs:
                       phone-media-submission-v1.js includes/phone-media-submission-v1.php video-editor-workspace-v1.css \
                       productions.php productions-v1.js productions-v1.css api/productions-v1.php \
                       includes/production-workspace-v1.php phone-production-tasks-v1.js docs/PRODUCTIONS-DEPLOY.txt \
+                      production-desk.php production-desk-v1.js production-desk-v1.css production-desk-media-v1.php \
+                      api/production-desk-v1.php includes/production-desk-v1.php includes/production-desk-schema-v1.php \
+                      includes/production-desk-sources-v1.php includes/production-desk-email-v1.php docs/PRODUCTION-DESK-DEPLOY.txt \
                       includes/phone-media-review-v1.php phone-media-review-owner-v1.js phone-media-review-holder-v1.js \
                       phone-media-review-v1.css phone-media-drafts-v1.js phone-media-drafts-v1.css docs/PHONE-MEDIA-REVIEW-DEPLOY.txt \
                       includes/phone-project-routing-v1.php includes/video-project-state-v1.php video-project-sync-v1.js \
@@ -999,6 +1006,10 @@ jobs:
                       includes/phone-tracking-local-research-v1.php includes/phone-tracking-local-approval-v1.php includes/phone-tracking-local-offers-v1.php \
                       includes/phone-tracking-history-v1.php includes/phone-tracking-places-v1.php \
                       assets/phone-map/leaflet.js assets/phone-map/leaflet.css assets/phone-map/qr.js assets/phone-map/world.json; do
+            test -s "_deploy/$path"
+          done
+
+          for path in includes/task-daily-controls-v2.php includes/task-reminder-followthrough-v2.php task-reminder-open-v2.php docs/TASK-DAILY-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 
@@ -1096,6 +1107,12 @@ jobs:
             echo 'Development-only files leaked into the deploy package.' >&2
             exit 1
           fi
+
+          for file in VP3_LINKED_RELEASE.json github-release-coordination-v1.js api/github-release-coordination-v1.php includes/github-release-coordination-v1.php includes/github-release-coordination-schema-v1.php includes/github-release-compatibility-v1.php includes/homeserver-linked-release-v1.php docs/GITHUB-RELEASE-COORDINATION-DEPLOY.txt VP3_RELEASE_POLICY.json github-releases-v1.js github-releases-v1.css github-release-download-v1.php api/github-releases-v1.php includes/github-release-management-v1.php includes/github-release-package-v1.php includes/github-release-proof-v1.php includes/github-release-installation-v1.php includes/github-release-schema-v1.php docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt; do test -f "_deploy/$file"; done
+          python3 tools/github-release-manifest-v1.py --source . --directory _deploy \
+            --repository "$GITHUB_REPOSITORY" --commit "$VP3_RELEASE_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          python3 -m json.tool _deploy/VP3_RELEASE_MANIFEST.json >/dev/null
 
           (
             cd _deploy

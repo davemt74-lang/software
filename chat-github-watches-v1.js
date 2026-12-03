@@ -352,6 +352,7 @@
     const dependencies=button('Review dependencies and conflicts','dependencies-review',()=>{void openDependencies(group);});dependencies.disabled=entry.stale||!graph?.available||!ready();actions.append(dependencies);
     const sources = button('View reviewed sources','sources',() => { void window.VP3ChatSources?.openSavedGroup?.(group.source_group_id,group.source_revision); });sources.disabled = !ready();actions.append(sources);
     if (workspace) { const link = node('a','Manage watches and calls','vp3-gh-watch-link');link.href = workspace;actions.append(link); }host.append(actions);
+    if(group.available&&!entry.stale){const release=node('section');release.dataset.githubReleaseGroup=group.id;release.dataset.agentId=String(group.agent_id);release.dataset.conversationId=String(group.conversation_id);const open=node('button','Release packages','vp3-gh-watch-button');open.type='button';open.dataset.githubReleaseOpen='';open.setAttribute('aria-expanded','false');release.append(open);host.append(release);}
     if (entry.error) { const error = node('p',entry.error,'vp3-gh-watch-error');error.setAttribute('role','status');host.append(error); }
     if (focused) { const section = focused.watch ? [...host.querySelectorAll('[data-watch-id]')].find(item => item.dataset.watchId === focused.watch) : host;
       const target = focused.summary ? section?.querySelector('summary') : [...section?.querySelectorAll('[data-github-watch-action]') || []].find(item => item.dataset.githubWatchAction === focused.action);

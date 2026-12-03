@@ -152,7 +152,8 @@
         }
         article.append(ordered);
       }
-      const link = chatLink(project);if (link) article.append(link);groups.append(article);
+      const link = chatLink(project);if (link) article.append(link);
+      article.dataset.githubReleaseGroup=project.id;article.dataset.agentId=String(project.agent_id);article.dataset.conversationId=String(project.conversation_id);const release=node('button','Release packages','button');release.type='button';release.dataset.githubReleaseOpen='';release.setAttribute('aria-expanded','false');article.append(release);groups.append(article);
     }
     if (!data.groups.items.length) groups.append(node('p',data.groups.available ? 'No available original Chat groups on this page.' : 'Private Chat watch groups appear after you enable permitted GitHub Agent reading and save a group in Chat.'));
   }

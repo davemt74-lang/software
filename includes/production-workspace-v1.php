@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-tracking-v1.php';
+require_once __DIR__.'/production-desk-schema-v1.php';
 
 /** Manual production records. Installation is explicit; reading never schedules AI work. */
 function vp3_production_schema_v1(PDO $pdo,string $options): void
@@ -43,6 +44,7 @@ function vp3_production_schema_v1(PDO $pdo,string $options): void
         submission_id CHAR(32) PRIMARY KEY,task_id CHAR(32) NOT NULL,state VARCHAR(16) NOT NULL,
         FOREIGN KEY(task_id) REFERENCES vp3_production_tasks_v1(id) ON DELETE CASCADE
     )".$options);
+    vp3_desk_install_v1($pdo,$options);
 }
 
 function vp3_production_ready_v1(PDO $pdo): bool

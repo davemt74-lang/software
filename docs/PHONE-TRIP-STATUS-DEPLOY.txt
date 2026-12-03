@@ -45,6 +45,12 @@ VP3 Phone trip status controls
    seconds. Pausing GPS pauses the estimate. A provider outage leaves the map,
    distance, directions and standard trip alerts available.
 
+Trip acknowledgment is available after Database Upgrade. On the receiving
+phone, open Location and tap Got it on the current trip. Connected phones shows
+Acknowledged with the time for that phone, including on the last trip after it
+ends. Acknowledging works with the phone's GPS sharing off, including when the
+owner's updates are paused. Repeating the action keeps the original time.
+
 No new cron job is required. Existing enabled phone delivery, a registered
 subscription and device notification permission are needed for background
 alerts. A trip timeline can exist even when no notification could be queued.

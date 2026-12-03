@@ -45,6 +45,8 @@
   window.VP3PhoneOwnerLocationV1=request=>{
     const get=id=>document.getElementById('phone-owner-'+id),host=get('map');if(!host)return null;
     const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
+    const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
+    let ack=null;
     let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null;
     let routeRequest=null;
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
@@ -85,6 +87,24 @@
       if(!pin.ring)pin.ring=leaflet.circle(position,{className:key==='owner'?'phone-owner-accuracy':'phone-trip-'+key+'-accuracy',weight:1,fillOpacity:.12,interactive:false}).addTo(map);else pin.ring.setLatLng(position);
       pin.ring.setStyle({color:colour});pin.ring.setRadius(p.accuracy);pin.marker.bringToFront();
     }
+    function renderAcknowledgment(trip,point){
+      if(!acknowledgment)return;
+      const supported=trip&&Object.hasOwn(trip,'acknowledged_epoch');
+      if(!supported){ack=null;acknowledgment.hidden=true;return;}
+      if(ack?.ref!==trip.trip_ref)ack={ref:trip.trip_ref,epoch:0,pending:false,error:''};
+      if(Number.isSafeInteger(trip.acknowledged_epoch)&&trip.acknowledged_epoch>0)ack.epoch=trip.acknowledged_epoch;
+      const active=Boolean(point&&point.share_ref===trip.share_ref&&trip.state!=='ended');
+      const showButton=Boolean(active&&!ack.epoch&&request);
+      const focusStatus=ack.epoch&&document.activeElement===ackButton;
+      acknowledgment.hidden=!showButton&&!ack.epoch;
+      ackButton.hidden=!showButton;
+      ackButton.setAttribute('aria-disabled',String(!ready||ack.pending));
+      setText(ackButton,ack.pending?'Sending…':'Got it');
+      const message=ack.epoch?window.VP3PhoneTripStatusV1?.acknowledgment(ack.epoch)||'Acknowledged'
+        :!ready?'Reconnect to acknowledge this trip.':ack.error;
+      setText(ackStatus,message);
+      if(focusStatus)ackStatus.focus({preventScroll:true});
+    }
     function render(){
       const view=project(device,ready,now()),p=view.owner,phone=view.phone;
       const destination=view.destination;
@@ -94,6 +114,7 @@
       badge.hidden=!tripLabel;
       if(tripLabel)setText(badge,(paused?(ready?'Paused':'Offline')+' · ': '')+tripLabel+' · '+new Date(current.updated_epoch*1000).toLocaleTimeString());
       tripStatus?.render(get('trip-progress'),trip,{announce:false});
+      renderAcknowledgment(current,p);
       const phoneHealth=get('gps-health');
       phoneHealth.hidden=!device||!tripStatus;
       if(!phoneHealth.hidden)setText(phoneHealth,'This phone · '+tripStatus.gpsHealth(phone,ready,view.phoneFresh));
@@ -156,6 +177,19 @@
       void request('trip_eta',{trip_ref:ref}).catch(()=>{}).finally(()=>{attempt.pending=false;});
     }
     follow.addEventListener('click',()=>{following=true;lastPoint='';setText(follow,'Following trip');render();});
+    ackButton?.addEventListener('click',async event=>{
+      if(!event.isTrusted||document.hidden||!ready||!ack||ack.pending||ack.epoch||ackButton.hidden||!request)return;
+      const attempt=ack;
+      attempt.pending=true;attempt.error='';render();
+      try{
+        const result=await request('trip_acknowledge',{trip_ref:attempt.ref});
+        const receipt=result.trip_acknowledgment;
+        if(receipt?.trip_ref!==attempt.ref||!Number.isSafeInteger(receipt.acknowledged_epoch)||receipt.acknowledged_epoch<=0)throw Error('Trip acknowledgment unavailable');
+        attempt.epoch=receipt.acknowledged_epoch;
+      }catch(error){
+        attempt.error=error.status===409?'This trip ended or changed.':'Couldn’t confirm. Tap Got it to try again.';
+      }finally{attempt.pending=false;if(ack===attempt)render();}
+    });
     setInterval(()=>{if(!document.hidden)render();},1000);
     return {bind(d,name,available){if(device?.id!==d?.id){clearMap();following=true;setText(follow,'Following trip');}device=d;owner=name;ready=available;const server=d?.owner_location?.server_epoch;if(Number.isSafeInteger(server))offset=server-Math.floor(Date.now()/1000);render();},visible(){requestAnimationFrame(()=>{map?.invalidateSize();lastPoint='';render();});}};
   };
