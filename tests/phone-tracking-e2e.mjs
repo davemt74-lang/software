@@ -301,7 +301,7 @@ async function browserJourney(baseURL, owner, other) {
         visible: document.visibilityState,
         permission: await navigator.permissions?.query({ name:'geolocation' }).then(r => r.state).catch(() => 'unknown'),
         gps: document.querySelector('#phone-gps')?.textContent,
-        status: document.querySelector('#phone-status')?.textContent
+        status: document.querySelector('#phone-location-status')?.textContent || document.querySelector('#phone-status')?.textContent
       }));
       console.error('Handset diagnostics', JSON.stringify({ client, gpsRequests, observations, apiEvents,
         state: latest?.location_state, generation: latest?.generation }));
@@ -676,8 +676,9 @@ async function multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map
     assert.match((await fromChat('Start sharing from ' + name + '.')).answer, /requested/i);
   }
   for (const page of [phone, pixel]) {
+    await openPhoneLocation(page);
     await eventually('Holder missed its named start request', async () =>
-      /requested your location/i.test(await page.locator('#phone-status').innerText()));
+      /requested your location/i.test(await page.locator('#phone-location-status').innerText()));
   }
   const firstPoint = { ...gps, latitude: 33.44938 };
   await startWithFreshSensorReading(phone, handset, firstPoint);
