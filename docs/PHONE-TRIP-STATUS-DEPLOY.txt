@@ -75,3 +75,13 @@ and ending after arrival.
 - Before On my way, choose a two-, five-, or ten-minute end delay under After
   confirmed arrival. The original deadline can still end sharing sooner. Location
   shows the end time once arrival is confirmed.
+
+Run Database Upgrade to enable Request a pickup and I’m here. An approved phone
+can request a pickup from Location before a trip starts, using the same pin
+picker as Meet me here. The request expires after 15 minutes. It can be
+withdrawn by the phone or dismissed by the owner. In Connected phones, use
+On my way to pickup to start sharing with the pin as the trip destination.
+After starting, I’m here sends a manual arrival message and keeps the GPS-based
+trip state intact. The companion sees its timestamp in Location and can open
+Location from the phone notification. Repeated sends keep the original time
+for the same destination.

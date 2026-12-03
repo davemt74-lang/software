@@ -4,6 +4,7 @@
   const kinds={test:'Test',approval:'Connection approved',owner_notice:'Owner activity',private_chat:'Private reply',agent_request:'Information request',agent_item:'Agent update',location_visit:'Location update',owner_location:'Owner location',owner_arrival:'Account owner arrived',owner_trip:'Trip update',media_review:'Media review',capture_task:'Capture assignment'};
   const tripLabels={on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'};
   kinds.owner_trip_dest='Destination changed';
+  kinds.owner_trip_here='I’m here';
   const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
   window.VP3PhonePushHistoryV1=(host,history)=>{
     if(!host)return;

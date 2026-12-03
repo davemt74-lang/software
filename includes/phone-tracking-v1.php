@@ -545,6 +545,8 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
                 $receipt=vp3_phone_push_delivery_holder_v1($pdo,$row,$action,$input,$now);
             } elseif (in_array($action,['trip_pickup','trip_pickup_withdraw'],true)) {
                 $receipt=vp3_phone_trip_pickup_holder_v1($pdo,$row,$action,$input,$now);
+            } elseif (in_array($action,['pickup_request','pickup_request_withdraw'],true)) {
+                $receipt=vp3_phone_pickup_request_holder_v1($pdo,$row,$action,$input,$now);
             } elseif (in_array($action,['handoff_offer','handoff_cancel'],true)) {
                 $receipt=vp3_phone_handoff_holder_v1($pdo,$row,$action,$input,$now);
             } elseif ($action === 'save_communication_profile') {

@@ -51,9 +51,13 @@
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
     const now=()=>Math.floor(Date.now()/1000)+offset;
     const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
-    const activePickup=()=>{
-      const trip=device?.owner_location?.trip?.current,point=project(device,ready,now()).owner;
-      return trip?.plan&&point?.share_ref===trip.share_ref&&['on_my_way','nearby'].includes(trip.state)?trip:null;
+    const pickupContext=()=>{
+      const location=device?.owner_location,trip=location?.trip?.current,point=project(device,ready,now()).owner;
+      if(trip&&trip.state!=='ended'&&point?.share_ref===trip.share_ref){
+        if(!trip.plan||!['on_my_way','nearby'].includes(trip.state))return null;
+        return {key:trip.trip_ref+':'+trip.plan.destination_revision,trip,pending:trip.plan.pickup};
+      }
+      return location?.pickup_request_ready===true?{key:'request:'+device.id,trip:null,pending:location.pickup_request}:null;
     };
     const leaflet=window.L;
     if(leaflet){
@@ -107,6 +111,9 @@
       const change=get('trip-destination-change'),changed=current?.plan?.destination_changed_epoch;
       change.hidden=!changed||!p;
       if(!change.hidden)setText(change,'Destination changed · '+new Date(changed*1000).toLocaleTimeString());
+      const here=get('trip-here'),hereEpoch=current?.here_epoch;
+      here.hidden=!hereEpoch;
+      setText(here,hereEpoch?'I’m here · '+new Date(hereEpoch*1000).toLocaleTimeString():'');
       renderPickup();
       const phoneHealth=get('gps-health');
       phoneHealth.hidden=!device||!tripStatus;
@@ -160,15 +167,18 @@
     }
     function renderPickup(){
       const panel=get('trip-pickup');if(!panel)return;
-      const trip=activePickup(),key=trip?trip.trip_ref+':'+trip.plan.destination_revision:'';
+      const context=pickupContext(),key=context?.key||'';
       if(pickup?.key!==key){
         pickup=key?{key,draft:null,notice:'',choosing:false,busy:false}:null;
         pickupMarker?.remove();pickupMarker=null;
-        if(!key)panel.open=false;
+        panel.open=false;
       }
-      panel.hidden=!trip;
-      if(!trip)return;
-      const pending=trip.plan.pickup?.expires_epoch>now()?trip.plan.pickup:null;
+      panel.hidden=!context;
+      if(!context)return;
+      const pending=context.pending?.expires_epoch>now()?context.pending:null;
+      setText(get('pickup-title'),context.trip?'Meet me here':'Request a pickup');
+      setText(get('pickup-send'),context.trip?'Send pickup pin':'Send pickup request');
+      setText(get('pickup-withdraw'),context.trip?'Withdraw pickup pin':'Withdraw pickup request');
       const busy=!ready||pickup.busy;
       get('pickup-gps').disabled=busy||!navigator.geolocation;
       get('pickup-map').disabled=busy||!map;
@@ -176,7 +186,7 @@
       get('pickup-withdraw').hidden=!pending;get('pickup-withdraw').disabled=busy;
       const draft=pickup.draft;
       const message=pickup.notice||(draft?'Pin selected · '+draft.latitude.toFixed(5)+', '+draft.longitude.toFixed(5)
-        :pending?'Pickup pin sent. Waiting for the owner.':'Choose a one-time pickup pin for this trip.');
+        :pending?(context.trip?'Pickup pin sent. Waiting for the owner.':'Pickup requested. Waiting for the owner.'):'Choose a one-time pickup pin.');
       setText(get('pickup-status'),message);
     }
     function draftPickup(latitude,longitude,accuracy){
@@ -208,18 +218,23 @@
       },{enableHighAccuracy:true,maximumAge:0,timeout:10000});
     });
     async function submitPickup(event,withdraw){
-      const trip=activePickup(),attempt=pickup;
-      const pin=withdraw?trip?.plan?.pickup:attempt?.draft;
-      if(!event.isTrusted||!trip||!attempt||!pin||attempt.busy||!ready||document.hidden||!request)return;
+      const context=pickupContext(),attempt=pickup;
+      const pin=withdraw?context?.pending:attempt?.draft;
+      if(!event.isTrusted||!context||!attempt||!pin||attempt.busy||!ready||document.hidden||!request)return;
       attempt.busy=true;attempt.choosing=false;attempt.notice='Sending…';renderPickup();
       try{
-        const fields={trip_ref:trip.trip_ref,pickup_ref:pin.pickup_ref};
-        if(!withdraw)Object.assign(fields,pin,{destination_revision:trip.plan.destination_revision});
-        const result=await request(withdraw?'trip_pickup_withdraw':'trip_pickup',fields);
+        const fields={pickup_ref:pin.pickup_ref};
+        if(!withdraw)Object.assign(fields,pin);
+        if(context.trip){
+          fields.trip_ref=context.trip.trip_ref;
+          if(!withdraw)fields.destination_revision=context.trip.plan.destination_revision;
+        }
+        const action=context.trip?'trip_pickup':'pickup_request';
+        const result=await request(withdraw?action+'_withdraw':action,fields);
         if(pickup!==attempt)return;
-        if(result.owner_location?.trip?.current?.trip_ref===trip.trip_ref)device={...device,owner_location:result.owner_location};
+        if(result.owner_location)device={...device,owner_location:result.owner_location};
         attempt.draft=null;pickupMarker?.remove();pickupMarker=null;
-        attempt.notice=withdraw?'Pickup pin withdrawn.':'Pickup pin sent.';
+        attempt.notice=withdraw?(context.trip?'Pickup pin withdrawn.':'Pickup request withdrawn.'):'';
       }catch(error){
         if(pickup===attempt)attempt.notice=error.status===409?'This trip changed. Check Location and try again.':'Couldn’t confirm. Try the same action again.';
       }finally{attempt.busy=false;if(pickup===attempt)render();}
