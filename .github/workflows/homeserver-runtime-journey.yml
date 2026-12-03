@@ -53,7 +53,7 @@ jobs:
           media_entertainment = r'^(?:(?:includes|tests)/agent-media-(?:entertainment|similar-artists)[^/]*\.(?:php|mjs)|tests/chat-youtube-[^/]*\.mjs|tests/initiative-youtube-offer-e2e\.mjs|tests/fixtures/initiative-media-chat-http\.php)$'
           image_chat = r'^(?:(?:chat-canvas-media|chat-image-(?:composer|studio))-v1\.(?:js|css)|(?:api|includes|tests)/(?:agent-image-[^/]+|chat-image-[^/]+|chat-canvas-media-[^/]+)\.(?:php|mjs)|tests/fixtures/image-generation-v1\.php)$'
           media_picker = r'^(?:(?:media-library-picker|chat-media-commands)-v1\.(?:js|css)|chat-marketing-canvas-v1\.js|(?:api/media-library-v86|includes/media-(?:collections-v1|studio-v86))\.php|tests/media-library-(?:picker-browser|workspace-(?:api|browser))\.mjs|tests/chat-media-commands-browser\.mjs|includes/initiative-marketing-plans-v1\.php)$'
-          task_controls = r'^(?:task-(?:workspace|chat-actions|controls-voice)-v1\.(?:js|css)|(?:api|includes|tests)/agent-task-controls[^/]*\.(?:php|mjs)|tests/fixtures/task-controls-http-v1\.mjs)$'
+          task_controls = r'^(?:task-(?:workspace|chat-actions|controls-voice)-v1\.(?:js|css)|task-reminder-open-v2\.php|(?:includes|tests)/task-(?:daily|reminder)[^/]*\.(?:php|mjs)|(?:api|includes|tests)/agent-task-controls[^/]*\.(?:php|mjs)|tests/fixtures/task-(?:controls-http-v1|daily-page-v2)\.mjs)$'
           changed = diff.returncode != 0 or any(re.match(task_controls, p) or re.match(phone_test, p) or re.match(chat_recovery, p) or re.match(media_picker, p) or re.match(image_chat, p) or re.match(screen_reports, p) or re.match(media_entertainment, p) or re.match(meeting_actions, p) or re.match(working_ui, p) or re.match(ai_service, p) or re.match(research, p) or re.match(coding, p) or re.match(coding_controls, p) or re.match(activity_hub, p) or re.match(coordination, p) or re.match(pattern, p) or re.match(initiative, p) or re.match(workbench, p) or re.match(live, p) or re.match(connections, p) or re.match(gmail_first_review, p) or re.match(email_specialist, p) or re.match(development, p) for p in diff.stdout.splitlines())
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('changed=' + str(changed).lower() + '\n')
@@ -241,6 +241,7 @@ jobs:
           node tests/transcript-tools-browser.mjs
           node tests/task-notes-browser.mjs
           node tests/agent-task-controls-browser-v1.mjs
+          node tests/task-daily-browser-v2.mjs
           node tests/agent-eyes-listening-handoff-browser.mjs
       - name: Shared Agent Voice menu, greeting and movement
         run: |

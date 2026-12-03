@@ -21,8 +21,9 @@ Personal location sharing, history, saved-place permissions, arrival alerts and
 check-in/check-out controls are under **Your location & check-ins** below the map.
 
 Live updates require the owner's page to stay active. Closing or hiding that page
-stops its sensor loop and attempts to remove the share. If connectivity prevents
-cleanup, the phone labels updates older than 20 seconds as last known. The share
+stops its sensor loop. A trip pauses sharing while an ordinary Push location share
+attempts to remove the point. If connectivity prevents cleanup, the phone labels
+updates older than 20 seconds as last known. The share
 expires after five minutes without fresh updates. A selected time limit is also
 enforced by the server: updates cannot extend it, notification taps cannot resolve
 an elapsed share, and expired coordinates are removed on the next read. The phone
@@ -86,8 +87,8 @@ receiver GPS are both fresh and accurate, and their distance plus both accuracy
 margins is within 300 metres. **Arrived** uses the existing approach and dwell
 confirmation. It sends one trip alert instead of also sending the legacy arrival
 alert. **End trip** clears the owner share and records the terminal stage; duration
-expiry, abandoned updates, replacement and page closure record their own truthful
-ending reason. Starting together still requires a later real approach for Arrived.
+expiry, abandoned updates and replacement record their ending reason. Starting
+together still requires a later real approach for Arrived.
 
 Both the main panel and companion Location page show the last recorded trip state
 and time. Expand **Trip progress** for all four stages and the real notification

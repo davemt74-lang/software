@@ -19,7 +19,7 @@
       &&p.fix_at>0&&p.fix_at<=now+5&&p.updated_epoch<=now+5&&p.expires_epoch>now&&(p.ends_epoch??0)>=0&&(!(p.ends_epoch>0)||p.ends_epoch>now)?p:null;
     const phone=approved&&device.allow_location&&['live','stale'].includes(device.location_state)&&coordinates(device)
       &&Number.isSafeInteger(device.fix_at)&&device.fix_at>0&&device.fix_at<=now+5?device:null;
-    const ownerFresh=Boolean(owner&&connected&&now-owner.updated_epoch<=20&&now-owner.fix_at<60);
+    const ownerFresh=Boolean(owner&&connected&&!owner.paused&&now-owner.updated_epoch<=20&&now-owner.fix_at<60);
     const phoneFresh=Boolean(phone&&connected&&device.location_state==='live'&&now-phone.fix_at<60);
     return {owner,phone,ownerFresh,phoneFresh,distance:owner&&phone?distance(owner,phone):null};
   }
@@ -65,10 +65,15 @@
     }
     function render(){
       const view=project(device,ready,now()),p=view.owner,phone=view.phone;
-      const trip=device?.owner_location?.trip,current=trip?.current,badge=get('trip-state'),tripLabel=window.VP3PhoneTripStatusV1?.labels[current?.state];
+      const trip=device?.owner_location?.trip,current=trip?.current,badge=get('trip-state'),tripStatus=window.VP3PhoneTripStatusV1;
+      const paused=Boolean(p&&current?.state!=='ended'&&current&&!view.ownerFresh);
+      const tripLabel=tripStatus?.labels[current?.state];
       badge.hidden=!tripLabel;
-      if(tripLabel)setText(badge,tripLabel+' · '+new Date(current.updated_epoch*1000).toLocaleTimeString());
-      window.VP3PhoneTripStatusV1?.render(get('trip-progress'),trip,{announce:false});
+      if(tripLabel)setText(badge,(paused?(ready?'Paused':'Offline')+' · ': '')+tripLabel+' · '+new Date(current.updated_epoch*1000).toLocaleTimeString());
+      tripStatus?.render(get('trip-progress'),trip,{announce:false});
+      const phoneHealth=get('gps-health');
+      phoneHealth.hidden=!device||!tripStatus;
+      if(!phoneHealth.hidden)setText(phoneHealth,'This phone · '+tripStatus.gpsHealth(phone,ready,view.phoneFresh));
       follow.disabled=(!p&&!phone)||!map;
       setText(get('distance'),formatDistance(view.distance));
       setText(get('distance-label'),view.distance===null?'Distance apart':view.ownerFresh&&view.phoneFresh?'Live distance':'Last known distance');
@@ -87,7 +92,7 @@
       }
       directions.hidden=!p;
       if(p){
-        setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':' · Updates paused.'));
+        setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':ready?' · Updates paused.':' · Connection offline.'));
         setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
         const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',p.latitude+','+p.longitude);directions.href=target.href;
       }else{

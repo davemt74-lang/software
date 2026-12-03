@@ -22,7 +22,8 @@
   }
   function mount({host,scope,current,onChange = () => {}}) {
     let disposed = false, generation = 0, controller = null, dictation = null, busy = false, pending = null;
-    let collection = 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null;
+    let collection = 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null, dayView = 'all';
+    const selected = new Map();
     const root = el('section','','vp3-task-workspace'), status = el('p','','vp3-task-status'), body = el('div'), nav = el('nav','','vp3-task-toolbar');
     root.dataset.taskWorkspace = ''; status.setAttribute('role','status'); nav.setAttribute('aria-label','Tasks and lists controls');
     root.append(nav,status,body); host.replaceChildren(root);
@@ -37,16 +38,17 @@
       nav.append(button('+ Task',() => create('task')),button('+ List',() => create('list')));
     }
     async function command(target,payload,after) {
-      if (!live() || busy) return; busy = true; notice('Saving…');
+      if (!live() || busy) return; busy = true; controller?.abort(); ++generation; endVoice(); notice('Saving…');
       const base = {...payload,...(target?.id ? {kind:target.kind,id:target.id,revision:target.revision} : {})};
       const signature = JSON.stringify(base); if (!pending || pending.signature !== signature) pending = {signature,payload:{...base,request_id:requestId()}};
       root.setAttribute('aria-busy','true'); root.querySelectorAll('input,select,textarea,button').forEach(b => b.disabled = true);
       try {
         const data = await request(scope,pending.payload); if (!live()) return;
         pending = null; notice(data.message); window.VP3TaskNotes?.refresh?.();
-        if (payload.action === 'save' && data.record.kind === 'list') { collection = 'lists'; list = null; }
-        if (payload.action === 'save' && data.record.kind === 'task') collection = 'tasks';
-        window.dispatchEvent(new CustomEvent('vp3:task-record-changed',{detail:{kind:data.record.kind,id:data.record.id}})); onChange(data.record);
+        if (payload.action === 'save' && data.record?.kind === 'list') { collection = 'lists'; list = null; }
+        if (payload.action === 'save' && data.record?.kind === 'task') collection = 'tasks';
+        if (data.record) { window.dispatchEvent(new CustomEvent('vp3:task-record-changed',{detail:{kind:data.record.kind,id:data.record.id}})); onChange(data.record); }
+        if (payload.action === 'bulk') selected.clear();
         if (after) after(data.record); else { view = 'inventory'; await load(false,true); notice(data.message); }
       } catch (error) {
         if (!live()) return; notice(error.message);
@@ -56,10 +58,15 @@
     }
     function card(item) {
       const article = el('article','','vp3-task-entry'), actions = el('div','','vp3-task-toolbar'); article.dataset.taskRecord = item.kind + ':' + item.id;
+      if (item.kind !== 'reminder') {
+        const label = el('label','','vp3-task-selection'), checkbox = el('input'); checkbox.type = 'checkbox'; checkbox.setAttribute('aria-label','Select '+item.title); checkbox.checked = selected.has(item.kind+':'+item.id);
+        checkbox.addEventListener('change',() => { const key=item.kind+':'+item.id; if (checkbox.checked) { if (selected.size>=20) { checkbox.checked=false; notice('Select up to 20 items.'); return; } selected.set(key,item); } else selected.delete(key); updateSelection(); }); label.append(checkbox,el('span','Select')); article.append(label);
+      }
       article.append(el('strong',item.title),el('small',(item.archived_at ? 'Archived · ' : '') + item.status.replaceAll('_',' ') + ' · Priority ' + item.priority_rating + (item.priority_rating === 10 ? ' — Urgent' : '')));
       if (item.due_at) article.append(el('small','Due: ' + item.due_at));
       if (item.reminder) { const r = item.reminder; article.append(el('small','Reminder: ' + r.status + (r.next_at ? ' · ' + new Date(r.next_at).toLocaleString(undefined,{timeZone:r.timezone}) : '') + ' · ' + r.timezone + ' · ' + r.recurrence)); }
       const act = payload => command(item,payload);
+      if (item.reminder) actions.append(button('History & follow-ups',() => historyView(item)));
       if (item.archived_at) actions.append(button('Restore',() => act({action:'restore'})));
       else {
         if (item.kind === 'list') actions.append(button('Open list',() => { list = item; collection = 'tasks'; filter = 'active'; void load(); }),button('+ Add item',() => { list = item; create('task'); }));
@@ -83,6 +90,9 @@
       const form = el('form','','vp3-task-search'), input = el('input'); input.type = 'search'; input.value = search; input.placeholder = 'Search saved items'; input.setAttribute('aria-label','Search tasks and lists');
       const submit = el('button','Search'); submit.type = 'submit'; form.append(input,submit); form.addEventListener('submit',event => { event.preventDefault(); search = input.value.trim(); void load(); });
       controls.append(select,form); body.append(controls);
+      const dates = el('nav','','vp3-task-toolbar'); dates.setAttribute('aria-label','Daily task views');
+      for(const [key,label] of [['all','All dates'],['today','Today'],['overdue','Overdue'],['upcoming','Upcoming']]){const b=button(label,()=>{dayView=key;void load();});b.setAttribute('aria-pressed',String(dayView===key));dates.append(b);} body.append(dates,el('small','Dates shown in '+zone()));
+      const selection=el('div','','vp3-task-toolbar');selection.dataset.taskSelection='';body.append(selection);updateSelection();
       if (list) body.append(el('small',list.archived_at ? 'This list is archived. Restore it to add items. Its tasks keep their own state.' : 'List items use the same saved tasks as Chat.'));
       for (const item of items) body.append(card(item));
       if (!items.length) body.append(el('p','No matching saved items.'));
@@ -92,10 +102,64 @@
       if (!live()) return; endVoice(); view = 'inventory'; record = null; controller?.abort(); controller = new AbortController(); const token = ++generation;
       toolbar(); if (!keepStatus) notice('Loading saved items…');
       try {
-        const data = await request(scope,{action:'list',collection,filter,search,list_id:list?.id || 0,cursor:more ? cursor || '' : ''},controller.signal);
+        if(!more)selected.clear();
+        const data = await request(scope,{action:'list',collection,filter,search,list_id:list?.id || 0,cursor:more ? cursor || '' : '',day_view:dayView,timezone:zone()},controller.signal);
         if (!live() || token !== generation) return;
         items = more ? [...new Map([...items,...data.items].map(item => [item.kind+':'+item.id,item])).values()] : data.items; cursor = data.next_cursor; inventory(); if (!keepStatus) notice('');
       } catch (error) { if (live() && token === generation && error.name !== 'AbortError') { if ([401,403,419].includes(error.status)) body.replaceChildren(); notice(error.message); } }
+    }
+    function updateSelection(){
+      const host=body.querySelector('[data-task-selection]');if(!host)return;host.replaceChildren(el('span',selected.size+' selected'));
+      if(selected.size)host.append(button('Review selected',bulkView),button('Clear selection',()=>{selected.clear();inventory();}));
+    }
+    function bulkView(){
+      if(busy||!live()||!selected.size)return;endVoice();controller?.abort();++generation;view='bulk';toolbar();body.replaceChildren();
+      const rows=[...selected.values()],form=el('form','','vp3-task-editor');form.append(el('h3','Review '+rows.length+' selected items'));
+      for(const row of rows)form.append(el('p',row.title));
+      form.append(el('small','All selected changes are saved together. If an item changed, refresh the selection.'));
+      const op=field(form,'Bulk action','select');for(const [key,label] of [['complete','Complete tasks'],['archive','Archive'],['remind','Remind in days'],['priority','Set priority'],['add','Add to list'],...(list?[['move','Move from this list']]:[])]){const o=el('option',label);o.value=key;op.append(o);}
+      const days=field(form,'Days until reminders','select');for(let i=1;i<=30;i++){const o=el('option',String(i));o.value=String(i);days.append(o);}
+      const rating=field(form,'Selected priority (10 is urgent)','select');for(let i=1;i<=10;i++){const o=el('option',String(i));o.value=String(i);rating.append(o);}rating.value='5';
+      const destination=field(form,'Destination list','select'),lists=new Map();let next='',loading=false;
+      const more=button('Load more destination lists',async()=>{if(loading)return;loading=true;try{const data=await request(scope,{action:'list',collection:'lists',filter:'active',cursor:next});if(!live()||!form.isConnected)return;for(const r of data.items)if(!lists.has(r.id)){lists.set(r.id,r);const o=el('option',r.title);o.value=String(r.id);destination.append(o);}next=data.next_cursor||'';more.hidden=!next;}catch(e){notice(e.message);}finally{loading=false;}});form.append(more);
+      const update=()=>{days.parentElement.hidden=op.value!=='remind';rating.parentElement.hidden=op.value!=='priority';destination.parentElement.hidden=!['add','move'].includes(op.value);more.hidden=!['add','move'].includes(op.value)||(!next&&lists.size>0);if(['add','move'].includes(op.value)&&!lists.size)more.click();};op.addEventListener('change',update);update();
+      const save=el('button','Apply to selected');save.type='submit';form.append(save);body.append(form);
+      form.addEventListener('submit',event=>{event.preventDefault();const dest=lists.get(Number(destination.value));void command(null,{action:'bulk',operation:op.value,items:rows.map(r=>({kind:r.kind,id:r.id,revision:r.revision})),...(op.value==='remind'?{days:Number(days.value),timezone:zone()}:{}),...(op.value==='priority'?{priority_rating:Number(rating.value)}:{}),...(['add','move'].includes(op.value)?{destination_list_id:dest?.id||0,destination_revision:dest?.revision||''}:{}),...(op.value==='move'?{source_list_id:list.id,source_revision:list.revision}:{})});});
+    }
+    async function historyView(item,more=false,previous=null){
+      if(!live()||busy)return;endVoice();controller?.abort();controller=new AbortController();const token=++generation;view='history';record=item;toolbar();notice('Loading reminder history…');
+      try{
+        const data=await request(scope,{action:'history',kind:item.kind,id:item.id,cursor:more?previous.next_cursor:''},controller.signal);if(!live()||token!==generation)return;
+        record=data.record;data.events=more?[...previous.events,...data.events]:data.events;renderHistory(data);notice('');
+      }catch(error){if(live()&&token===generation&&error.name!=='AbortError')notice(error.message);}
+    }
+    function renderHistory(data){
+      body.replaceChildren(el('h3','Reminder history: '+record.title));
+      body.append(el('p','Chat and in-app notification saves are recorded separately from push acceptance, device-reported display, and opening.'));
+      const target=record;const controls=el('div','','vp3-task-toolbar');
+      const refresh=updated=>{busy=false;void historyView(updated||target);};
+      controls.append(button('Test reminder',()=>command(target,{action:'delivery_test'},refresh)),button('Refresh history',()=>historyView(target)));body.append(controls);
+      if(!data.events.length)body.append(el('p','No delivery recorded yet. Saving a schedule does not confirm delivery.'));
+      const labels={not_configured:'No device push reported',queued:'Push queued',retry:'Worker retry pending',push_accepted:'Push service accepted',device_reported_display:'Device reported display',opened:'Opened',acknowledged:'Acknowledged',completed:'Completed',dismissed:'Dismissed',source_changed:'Source changed',failed:'Push failed',expired:'Push expired',cancelled:'Push cancelled',uncertain:'Push outcome uncertain',saved:'Saved',pending:'Pending'};
+      for(const event of data.events){
+        const article=el('article','','vp3-task-entry');article.dataset.taskDelivery=event.event_ref||'legacy';article.append(el('strong',(event.kind==='test'?'Test':event.kind==='followup'?'Follow-up '+event.sequence:event.kind==='legacy'?'Earlier reminder':'Due reminder')+' · '+new Date(event.created_epoch*1000).toLocaleString()),el('p',labels[event.stage]||event.stage),el('small','Chat: '+(event.chat_saved?'saved':'not recorded')+' · In-app notification: '+(event.notification_saved?'saved':'not recorded')),el('small','Device display: '+(event.displayed_epoch?'reported':'not reported')+' · Opened: '+(event.opened_epoch?'reported':'not reported')));
+        if(event.event_ref&&!['source_changed','acknowledged','completed','dismissed'].includes(event.stage)){
+          const actions=el('div','','vp3-task-toolbar');actions.append(button('Acknowledge',()=>command(target,{action:'delivery_ack',event_ref:event.event_ref},refresh)));
+          if(!event.push_accepted_epoch&&!event.displayed_epoch&&!event.opened_epoch&&event.retry_count<3&&!['queued','retry','uncertain'].includes(event.stage))actions.append(button('Retry delivery',()=>command(target,{action:'delivery_retry',event_ref:event.event_ref},refresh)));article.append(actions);
+        }body.append(article);
+      }
+      if(data.next_cursor)body.append(button('Load more history',()=>historyView(target,true,data)));
+      const form=el('form','','vp3-task-editor'),rule=data.followup_rule;form.append(el('h3','Optional follow-ups'));
+      const enabled=field(form,'Follow up if unanswered','input','checkbox');enabled.checked=Boolean(Number(rule.enabled));
+      const delay=field(form,'Follow-up delay in minutes','input','number');delay.min='15';delay.max='10080';delay.value=String(rule.delay_minutes);
+      const attempts=field(form,'Maximum follow-ups','input','number');attempts.min='1';attempts.max='5';attempts.value=String(rule.max_attempts);
+      const start=field(form,'Quiet hours start','input','time');start.value=rule.quiet_start;const end=field(form,'Quiet hours end','input','time');end.value=rule.quiet_end;
+      form.append(el('small','Quiet hours use '+record.reminder.timezone+'. Equal start and end times disable quiet hours. Acknowledge, Done, or Dismiss stops follow-ups for this occurrence.'));
+      const save=el('button','Save follow-ups');save.type='submit';form.append(save);form.addEventListener('submit',event=>{event.preventDefault();void command(target,{action:'followup_rule',followup_rule:enabled.checked?{enabled:true,delay_minutes:Number(delay.value),max_attempts:Number(attempts.value),quiet_start:start.value,quiet_end:end.value}:{enabled:false,delay_minutes:Number(rule.delay_minutes),max_attempts:Number(rule.max_attempts),quiet_start:rule.quiet_start,quiet_end:rule.quiet_end}},refresh);});body.append(form);
+      const details=el('details'),summary=el('summary','Reminder worker status');details.append(summary,el('p',data.worker?'Last observed: '+new Date(data.worker.observed_epoch*1000).toLocaleString()+' · '+(data.worker.succeeded?'completed':'failed'):'Background reminder worker has not been observed. Configure the existing reminder cron.'));body.append(details);
+    }
+    async function openDelivery(ref){
+      if(!live()||busy)return;const token=++generation;try{const data=await request(scope,{action:'delivery_open',event_ref:ref});if(live()&&token===generation)await historyView(data.record);}catch(error){if(live()&&token===generation)notice(error.message);}
     }
     function field(form,label,tag = 'input',type = 'text') {
       const wrap = el('label',label), input = el(tag); input.setAttribute('aria-label',label); if (tag === 'input') input.type = type; wrap.append(input); form.append(wrap); return input;
@@ -170,7 +234,7 @@
     void load();
     const changed = () => { if (live() && !busy && view === 'inventory') void load(); };
     window.addEventListener('vp3:task-record-changed',changed);
-    return {create,dispose() { disposed = true; ++generation; controller?.abort(); endVoice(); window.removeEventListener('vp3:task-record-changed',changed); root.remove(); }};
+    return {create,openDelivery,dispose() { disposed = true; ++generation; controller?.abort(); endVoice(); window.removeEventListener('vp3:task-record-changed',changed); root.remove(); }};
   }
   window.VP3TaskWorkspaceV1 = Object.freeze({mount,request,daysControl});
 })();

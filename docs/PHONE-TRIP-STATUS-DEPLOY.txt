@@ -11,11 +11,17 @@ VP3 Phone trip status controls
    existing approach and ten-second dwell rules confirm Arrived. Initially
    being together does not manufacture an arrival.
 4. End trip stops owner sampling, erases the shared owner point and records
-   Trip ended. The phone's own GPS sharing remains independent. Expiry,
-   abandoned updates and closing/hiding the sender page also end the trip.
+   Trip ended. The phone's own GPS sharing remains independent. Expiry and
+   abandoned updates also end the trip.
 5. Location shows the latest trip state and its recorded time, plus a collapsible
    four-stage timeline. Notification history labels each queued trip status
    and keeps provider acceptance, reported display and opening distinct.
+6. Hiding or reloading the sender page pauses trip GPS. Return to Phone
+   Tracking, select the phone and press Resume trip to send a fresh GPS
+   reading. Resume keeps the trip, its timeline and its original deadline.
+   Resume is available until the earlier of the trip deadline and five
+   minutes after the last update. It does not send another trip alert.
+   Both views show GPS health, the last reading time and its accuracy.
 
 No new cron job is required. Existing enabled phone delivery, a registered
 subscription and device notification permission are needed for background

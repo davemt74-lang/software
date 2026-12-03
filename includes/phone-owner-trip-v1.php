@@ -42,9 +42,11 @@ function vp3_phone_owner_trip_event_row_v1(PDO $pdo,array $d,string $ref):?array
     $q=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_owner_trip_events_v1 WHERE owner_user_id=? AND device_id=? AND event_ref=? AND credential_hash=?',[(int)$d['owner_user_id'],$d['id'],$ref,$d['token_hash']]);$r=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $r?:null;
 }
 
-function vp3_phone_owner_trip_live_share_v1(?array $o,array $d,int $now):bool
+function vp3_phone_owner_trip_current_share_v1(?array $o,array $d,int $now,bool $allowPaused=false):bool
 {
-    return $o&&$o['state']==='active'&&hash_equals($d['token_hash'],$o['credential_hash'])&&(int)$o['expires_epoch']>$now&&((int)$o['ends_epoch']===0||(int)$o['ends_epoch']>$now);
+    return $o&&($o['state']==='active'||($allowPaused&&$o['state']==='paused'))
+        &&hash_equals($d['token_hash'],$o['credential_hash'])&&(int)$o['expires_epoch']>$now
+        &&((int)$o['ends_epoch']===0||(int)$o['ends_epoch']>$now);
 }
 
 function vp3_phone_owner_trip_near_v1(array $d,array $o,int $now):bool
@@ -121,7 +123,8 @@ function vp3_phone_owner_trip_source_v1(PDO $pdo,array $d,array $source,int $now
     if($e['state']==='ended')return $t['state']==='ended';
     if($e['state']!==$t['state'])return false;
     $o=vp3_phone_owner_location_row_v1($pdo,$d);
-    if(!vp3_phone_owner_trip_live_share_v1($o,$d,$now)||$o['share_ref']!==$t['share_ref'])return false;
+    // On my way records the owner's intent, which remains current during a paused share.
+    if(!vp3_phone_owner_trip_current_share_v1($o,$d,$now,$e['state']==='on_my_way')||$o['share_ref']!==$t['share_ref'])return false;
     return $e['state']==='on_my_way'||$e['state']==='nearby'&&(int)$e['generation']===(int)$d['generation']&&vp3_phone_owner_trip_near_v1($d,$o,$now);
 }
 

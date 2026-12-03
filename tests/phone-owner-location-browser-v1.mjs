@@ -188,7 +188,37 @@ try{
   await desktop.setGeolocation({latitude:33.45123,longitude:-112.07891,accuracy:8});
   await main.getByRole('button',{name:startLabel,exact:true}).click();await main.getByRole('button',{name:stopLabel,exact:true}).waitFor();
   await phone.locator('#phone-owner-details').filter({hasText:'33.45123'}).waitFor();
-  await main.reload();await phone.getByText(/No location is being shared/).waitFor();assert.equal(starts,2,'reloading never restarts an owner sensor session');
+  if(tripMode){
+    const before=(await phoneAPI(handset,'status')).device.owner_location;
+    pushFixture('dispatch');
+    await main.reload();
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Paused · On my way/}).waitFor();
+    await main.locator('[data-focus="'+firstId+'"]').click();
+    const resume=main.getByRole('button',{name:'Resume trip',exact:true});
+    await resume.waitFor();
+    await main.getByText(/Your GPS · Paused · Last GPS.*±8 m/).waitFor();
+    const fixesWhilePaused=fixes;
+    await handset.setOffline(true);
+    await phone.locator('#phone-owner-gps-health').filter({hasText:/This phone · Offline/}).waitFor();
+    await handset.setOffline(false);
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Paused · On my way/}).waitFor();
+    assert.equal(fixes,fixesWhilePaused,'reloading and reconnecting never silently restart owner GPS');
+    await desktop.setGeolocation({latitude:33.45140,longitude:-112.07891,accuracy:9});
+    await resume.click();
+    await phone.locator('#phone-owner-details').filter({hasText:'33.45140'}).waitFor();
+    await phone.getByText(/Live location from/).waitFor();
+    const after=(await phoneAPI(handset,'status')).device.owner_location;
+    assert.equal(after.point.ends_epoch,before.point.ends_epoch);
+    assert.equal(after.trip.current.trip_ref,before.trip.current.trip_ref);
+    assert.deepEqual(after.trip.current.timeline.map(e=>e.state),before.trip.current.timeline.map(e=>e.state));
+    assert.equal(pushFixture('dispatch').payloads.length,0,'resume adds no push event');
+    await main.getByRole('button',{name:stopLabel,exact:true}).click();
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
+    assert.equal(await resume.count(),0,'ended trips have no Resume control');
+  }else{
+    await main.reload();await phone.getByText(/No location is being shared/).waitFor();
+  }
+  assert.equal(starts,2,'reloading and recovery never start a replacement trip');
   assert.deepEqual(errors,[]);
-  console.log(tripMode?'PASS Real trip HTTP/browser: On my way, Nearby, verified Arrived, End trip, one mock-transport notification per state, authenticated Location taps, history, layouts and cleanup.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
+  console.log(tripMode?'PASS Real trip HTTP/browser: trip stages, one mock-transport notification per state, Location history, reload pause, offline GPS health and explicit resume with the same deadline.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
 }finally{if(browser)await browser.close();if(server)server.kill();rmSync(temp,{recursive:true,force:true});}
