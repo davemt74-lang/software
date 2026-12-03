@@ -170,6 +170,15 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 #phone-owner-map{height:58dvh;min-height:280px;max-height:640px;border-radius:1rem;background:#dfecee;z-index:0}
 #phone-owner-map .leaflet-control-attribution{font-size:10px}
 #phone-owner-map .leaflet-control-zoom a{color:#174c43}
+.phone-trip-map{position:relative}
+.phone-trip-stats{position:absolute;z-index:400;top:12px;left:54px;right:12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.3rem .6rem;padding:.65rem .75rem;background:rgba(255,255,255,.96);border:1px solid #d5e3dc;border-radius:.8rem;box-shadow:0 2px 8px #183f3512;pointer-events:none}
+.phone-trip-stats span{display:block;font-size:.72rem;color:#4c665c;line-height:1.3}
+.phone-trip-stats strong{display:block;font-size:1.12rem;line-height:1.5;color:#163e33;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.phone-trip-stats p{grid-column:1/-1;margin:0;font-size:.68rem;line-height:1.3;color:#536b62}
+.phone-trip-legend{position:absolute;z-index:400;bottom:28px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:.35rem .7rem;padding:.45rem .6rem;background:rgba(255,255,255,.96);border-radius:.65rem;font-size:.7rem;pointer-events:none}
+.phone-trip-legend span::before{content:'';display:inline-block;width:9px;height:9px;margin-right:.3rem;border-radius:50%;background:#087f69}
+.phone-trip-legend .phone-trip-phone::before{background:#2766d0}
+.phone-trip-legend .is-stale::before{background:#a07030}
 .phone-owner-city{color:#35574b;font-size:11px;white-space:nowrap;text-shadow:0 1px 2px #fff}
 .phone-owner-arrival{margin:.4rem 0 .7rem;padding:.65rem .75rem;border-radius:.65rem;background:#eef5f2;color:#36564d;font-size:.88rem;overflow-wrap:anywhere}
 .phone-owner-arrival.is-arrived{background:#dff4e9;color:#145c45;font-weight:650}

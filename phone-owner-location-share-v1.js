@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  window.VP3PhoneOwnerLocationShareV1=({request,allowed,onChange,onStatus})=>{
+  window.VP3PhoneOwnerLocationShareV1=({request,allowed,onChange,onStatus,now=()=>Math.floor(Date.now()/1000)})=>{
     const sessions=new Map(),attempts=new Map();let epoch=0,reading=false;
     const sample=()=>new Promise((resolve,reject)=>{
       if(!window.isSecureContext||!navigator.geolocation){reject(Error('Location is unavailable. Open this page over HTTPS in a browser with location access.'));return;}
@@ -10,13 +10,14 @@
         resolve(p);
       },error=>reject(Error(error.code===1?'Location access was denied. Allow location in your browser to share it.':'Could not get a fresh location. Check location access and try again.')),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
     });
-    async function start(device){
+    async function start(device,{durationMinutes=0}={}){
       const version=epoch;
       if(!allowed(device.id))return;
       onStatus('Getting your current location…');
       try{
         let body=attempts.get(device.id);
-        if(!body){body={device_id:device.id,generation:device.generation,request_id:crypto.randomUUID(),...await sample()};if(version!==epoch||!allowed(device.id))return;attempts.set(device.id,body);}
+        if(body&&body.duration_minutes!==durationMinutes){attempts.delete(device.id);body=null;}
+        if(!body){body={device_id:device.id,generation:device.generation,duration_minutes:durationMinutes,request_id:crypto.randomUUID(),...await sample()};if(version!==epoch||!allowed(device.id))return;attempts.set(device.id,body);}
         onStatus('Sharing your location with '+device.name+'…');
         const result=await request('push_location',body);
         if(version!==epoch||!allowed(device.id)){
@@ -27,7 +28,7 @@
         attempts.delete(device.id);
         const point=result.owner_location?.point;
         if(!point)throw Error('The sharing session has ended. Push your location again.');
-        sessions.set(device.id,{id:device.id,name:device.name,share_ref:point.share_ref,busy:false});
+        sessions.set(device.id,{id:device.id,name:device.name,share_ref:point.share_ref,ends_epoch:point.ends_epoch||0,busy:false});
         onChange(device.id,result.owner_location);
         onStatus(result.owner_location.notification?'Live location sharing started. Notification queued for '+device.name+'.':'Live location sharing started. A notification could not be queued; open Location on '+device.name+'.');
       }catch(error){
@@ -36,15 +37,16 @@
         onStatus(error.status?'Location sharing could not be confirmed. Retry Push location to check the same request.':error.message);
       }
     }
-    async function stop(device){
-      const ref=sessions.get(device.id)?.share_ref||device.owner_location?.point?.share_ref;
+    async function stop(device,expired=false){
+      const ref=sessions.get(device.id)?.share_ref||device.share_ref||device.owner_location?.point?.share_ref;
       sessions.delete(device.id);attempts.delete(device.id);
       if(!ref)return;
-      try{const result=await request('owner_location_stop',{device_id:device.id,share_ref:ref});onChange(device.id,result.owner_location);onStatus('Stopped sharing your location with '+device.name+'.');}
-      catch{onStatus('Updates stopped on this page. Retry Stop pushing location to confirm removal from the phone.');}
+      try{const result=await request('owner_location_stop',{device_id:device.id,share_ref:ref});onChange(device.id,result.owner_location);onStatus(expired?'Sharing time ended for '+device.name+'.':'Stopped sharing your location with '+device.name+'.');}
+      catch{onStatus(expired?'Sharing time ended. Updates stopped; the phone removes the shared location at its time limit.':'Updates stopped on this page. Retry Stop pushing location to confirm removal from the phone.');}
     }
     async function tick(){
       if(reading||document.hidden||!sessions.size)return;
+      for(const session of sessions.values())if(session.ends_epoch>0&&session.ends_epoch<=now())void stop(session,true);
       const targets=[...sessions.values()].filter(s=>allowed(s.id)&&!s.busy);
       if(!targets.length)return;
       const version=epoch;reading=true;
@@ -52,6 +54,7 @@
         const point=await sample();if(version!==epoch||document.hidden)return;
         await Promise.all(targets.map(async session=>{
           if(!allowed(session.id)||sessions.get(session.id)!==session)return;
+          if(session.ends_epoch>0&&session.ends_epoch<=now()){void stop(session,true);return;}
           session.busy=true;
           try{
             const result=await request('owner_location_fix',{device_id:session.id,share_ref:session.share_ref,...point});

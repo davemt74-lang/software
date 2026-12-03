@@ -83,6 +83,17 @@ require __DIR__.'/includes/member-header.php';
       <div id="phone-devices"></div>
       <article id="phone-detail" aria-label="Phone details" hidden>
         <div id="phone-detail-summary"></div>
+        <section id="phone-owner-trip-controls" class="phone-notification-panel" aria-label="Location sharing duration" hidden>
+          <label for="phone-owner-share-duration">Sharing duration</label>
+          <select id="phone-owner-share-duration">
+            <option value="15">15 minutes</option>
+            <option value="30" selected>30 minutes</option>
+            <option value="60">1 hour</option>
+            <option value="0">Until stopped</option>
+          </select>
+          <p id="phone-owner-trip-remaining" class="phone-detail-meta"></p>
+          <p class="phone-detail-meta">Applies when you press Push location. Keep this page active for live updates.</p>
+        </section>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
         <section id="phone-communication-profile" class="phone-connected-profile" aria-label="Connected user communication and activity" hidden></section>
         <div id="phone-dialer-owner-host"></div>

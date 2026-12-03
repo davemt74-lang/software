@@ -18,6 +18,8 @@
     if(typeof data.target_url==='string'&&/^(?:chat|phone-tracking|video-editor)\.php(?:\?[^#\r\n]*)?$/.test(data.target_url))location.assign(new URL(data.target_url,location.href).href);
   }).catch(()=>{status.textContent='This phone notification is no longer available.';});
   const summary = byId('phone-detail-summary');
+  const tripControls=byId('phone-owner-trip-controls'),shareDuration=byId('phone-owner-share-duration'),tripRemaining=byId('phone-owner-trip-remaining'),durationChoices=new Map();
+  shareDuration.addEventListener('change',()=>{const d=selected();if(d)durationChoices.set(d.id,Number(shareDuration.value));});
   const preferences = byId('phone-preferences');
   const intervalSelect = preferences.elements.update_interval_seconds;
   const accuracySelect = preferences.elements.accuracy_mode;
@@ -53,7 +55,7 @@
   let lastFollowPoint = '';
   const seconds = () => Math.floor(Date.now() / 1000) + clockDelta;
   const selected = () => devices.find(d => d.id === selectedId && d.status === 'approved');
-  const ownerShare=window.VP3PhoneOwnerLocationShareV1?.({request,
+  const ownerShare=window.VP3PhoneOwnerLocationShareV1?.({request,now:seconds,
     allowed:id=>available&&!document.hidden&&devices.some(d=>d.id===id&&d.status==='approved'),
     onChange:(id,value)=>{const d=devices.find(d=>d.id===id);if(d){d.owner_location=value;render();}},
     onStatus:message=>{status.textContent=message;}
@@ -443,6 +445,13 @@
 
   function renderDetail(d) {
     detail.hidden = !d;
+    tripControls.hidden=!d;
+    if(d){
+      if(shareDuration.dataset.deviceId!==d.id){shareDuration.value=String(durationChoices.get(d.id)??30);shareDuration.dataset.deviceId=d.id;}
+      shareDuration.disabled=writing||!available||d.owner_location?.ready===false;
+      const point=d.owner_location?.point;
+      tripRemaining.textContent=!point?'':point.ends_epoch>0?'Current share: '+(point.ends_epoch>seconds()?Math.ceil((point.ends_epoch-seconds())/60)+' min remaining · ends '+timestamp(point.ends_epoch):'sharing time ended.'):'Current share: until stopped.';
+    }
     pushOwner?.bind(d,!writing);
     renderPreferences(d);
     renderCommunication(d);
@@ -884,7 +893,7 @@
     if(action==='push_location'||action==='owner_location_stop'){
       if(!event.isTrusted||!available||document.hidden||!ownerShare)return;
       writing=true;revision++;render();
-      void (action==='push_location'?ownerShare.start(d):ownerShare.stop(d)).finally(()=>{writing=false;render();void refresh();});
+      void (action==='push_location'?ownerShare.start(d,{durationMinutes:Number(shareDuration.value)}):ownerShare.stop(d)).finally(()=>{writing=false;render();void refresh();});
     } else if (action === 'open_connected_call') {
       if(event.isTrusted&&window.VP3PhoneWorkspaceV1?.openConnectedPhone?.(d,event.target.closest('button'))!==true)status.textContent='Review the current connected phone and assigned line before calling.';
     } else if (action === 'open_stream') {

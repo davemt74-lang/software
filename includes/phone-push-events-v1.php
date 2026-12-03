@@ -47,7 +47,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     if($type==='owner_location'){
         if(!is_string($id)||preg_match('/^[a-f0-9]{32}$/D',$id)!==1||$revision!==1||!vp3_phone_owner_location_ready_v1($pdo))return null;
         $r=vp3_phone_owner_location_row_v1($pdo,$d);
-        return $r&&$r['share_ref']===$id&&$r['state']==='active'&&hash_equals($d['token_hash'],$r['credential_hash'])&&(int)$r['expires_epoch']>$now?['tab'=>'location']:null;
+        return $r&&$r['share_ref']===$id&&$r['state']==='active'&&hash_equals($d['token_hash'],$r['credential_hash'])&&(int)$r['expires_epoch']>$now&&((int)$r['ends_epoch']===0||(int)$r['ends_epoch']>$now)?['tab'=>'location']:null;
     }
     if($type==='owner_arrival')return vp3_phone_owner_arrival_source_v1($pdo,$d,$source,$now)?['tab'=>'location']:null;
     if($type==='agent_request'){

@@ -59,7 +59,7 @@ function vp3_phone_owner_arrival_state_v1(PDO $pdo,array $d):?array
 function vp3_phone_owner_arrival_inputs_v1(array $d,array $owner,int $now):bool
 {
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now||!$d['allow_location']||$d['location_state']!=='live'
-        ||$owner['state']!=='active'||(int)$owner['expires_epoch']<=$now||!hash_equals($d['token_hash'],$owner['credential_hash']))return false;
+        ||$owner['state']!=='active'||(int)$owner['expires_epoch']<=$now||((int)($owner['ends_epoch']??0)>0&&(int)$owner['ends_epoch']<=$now)||!hash_equals($d['token_hash'],$owner['credential_hash']))return false;
     foreach([$d,$owner] as $point){
         if($point['fix_at']===null||(int)$point['fix_at']<=$now-VP3_PHONE_OWNER_ARRIVAL_FRESH_V1||(int)$point['fix_at']>$now+5)return false;
         foreach(['latitude'=>[-90,90],'longitude'=>[-180,180],'accuracy'=>[0,50]] as $key=>$range){

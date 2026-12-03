@@ -35,6 +35,7 @@ try{
   await main.goto('/phone-tracking.php');await phone.goto('/phone-location.php');
   main.setDefaultTimeout(15000);phone.setDefaultTimeout(15000);
   await main.locator('[data-focus="'+firstId+'"]').click();
+  await main.locator('#phone-owner-share-duration').selectOption('15');
   await phone.getByRole('tab',{name:'Location',exact:true}).click();
   assert.equal(await phone.locator('#phone-owner-map').isVisible(),true);
   assert.equal(await phone.locator('#phone-connection #phone-checkins').count(),0);
@@ -47,6 +48,11 @@ try{
   assert.match(await phone.locator('#phone-owner-status').textContent(),/Live location from/);
   assert.equal(await phone.locator('#phone-owner-map .phone-owner-position,#phone-owner-map .phone-owner-accuracy').count(),2,'map shows owner marker and accuracy circle');
   assert.equal((await phoneAPI(handset,'status')).device.location_state,'off','receiving a location never requests handset GPS');
+  const tripPoint=(await phoneAPI(handset,'status')).device.owner_location.point;
+  assert.equal(tripPoint.ends_epoch-tripPoint.shared_epoch,900,'selected duration reaches the server');
+  assert.match(await phone.locator('#phone-owner-remaining').textContent(),/1[45]:\d\d left/,'phone shows the server time limit');
+  assert.equal(await phone.locator('#phone-owner-distance').textContent(),'—','missing phone location does not imply zero distance');
+  assert.equal(await phone.locator('#phone-owner-map .phone-trip-phone-position').count(),0,'receiving a trip never creates a phone GPS pin');
   assert.equal((await phoneAPI(second,'status')).device.owner_location.point,null,'unselected phone has no owner location');
   const started=Date.now();await desktop.setGeolocation({latitude:33.45123,longitude:-112.07891,accuracy:9});
   await phone.locator('#phone-owner-details').filter({hasText:'33.45123'}).waitFor();
@@ -67,6 +73,18 @@ try{
   await new Promise(r=>setTimeout(r,1100));
   await handset.setGeolocation({latitude:33.45,longitude:-112.07,accuracy:8});
   await phone.locator('#phone-location-status').filter({hasText:/received this phone/}).waitFor();
+  await phone.locator('#phone-owner-distance-label').filter({hasText:'Live distance'}).waitFor();
+  assert.equal(await phone.locator('#phone-owner-map .phone-trip-phone-position,#phone-owner-map .phone-trip-phone-accuracy').count(),2,'second consented location has its own pin and accuracy circle');
+  assert.equal(await phone.locator('#phone-owner-map .phone-trip-connection').count(),1,'straight-line guide connects the two locations');
+  const outsideDistance=await phone.locator('#phone-owner-distance').textContent();
+  assert.match(outsideDistance,/\d.*(?:ft|mi)/);
+  await phone.locator('#phone-owner-map').scrollIntoViewIfNeeded();
+  const mapBox=await phone.locator('#phone-owner-map').boundingBox();
+  await phone.mouse.move(mapBox.x+mapBox.width/2,mapBox.y+mapBox.height*.6);await phone.mouse.down();
+  await phone.mouse.move(mapBox.x+mapBox.width/2+60,mapBox.y+mapBox.height*.6+20,{steps:6});await phone.mouse.up();
+  await phone.getByRole('button',{name:'Fit trip',exact:true}).waitFor();
+  await phone.getByRole('button',{name:'Fit trip',exact:true}).click();
+  await phone.getByRole('button',{name:'Following trip',exact:true}).waitFor();
   // A fresh outside owner reading establishes direction. Keep both native
   // emulator streams live while the owner approaches and remains nearby.
   await desktop.setGeolocation({latitude:33.45124,longitude:-112.07892,accuracy:8});
@@ -81,6 +99,21 @@ try{
   }
   assert.ok(arrived,'fresh owner and receiver streams must confirm arrival within the live test window');
   await phone.locator('#phone-owner-arrival').filter({hasText:/arrived near your shared location/}).waitFor();
+  assert.notEqual(await phone.locator('#phone-owner-distance').textContent(),outsideDistance,'distance updates as owner approaches the phone');
+  const ownerPin=await phone.locator('#phone-owner-map .phone-owner-position').boundingBox(),phonePin=await phone.locator('#phone-owner-map .phone-trip-phone-position').boundingBox();
+  assert.ok(ownerPin.width>phonePin.width+3,'different pin sizes keep both colours visible when locations coincide');
+  assert.equal(await main.locator('#phone-owner-share-duration').inputValue(),'15','state polling preserves the duration selection');
+  const staleTrip=await phoneAPI(handset,'status');staleTrip.device.fix_at-=65;staleTrip.device.location_state='stale';
+  await phone.route(phoneRoute,route=>route.request().postDataJSON()?.action==='status'?route.fulfill({json:staleTrip}):route.continue());
+  await phone.evaluate(()=>window.dispatchEvent(new Event('online')));await phone.locator('#phone-owner-distance-label').filter({hasText:'Last known distance'}).waitFor();
+  assert.notEqual(await phone.locator('#phone-owner-distance').textContent(),'—','stale distance stays visible with an explicit label');
+  await phone.unroute(phoneRoute);await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
+  const endingTrip=await phoneAPI(handset,'status');endingTrip.device.owner_location.point.ends_epoch=endingTrip.device.owner_location.server_epoch+1;
+  await phone.route(phoneRoute,route=>route.request().postDataJSON()?.action==='status'?route.fulfill({json:endingTrip}):route.continue());
+  await phone.evaluate(()=>window.dispatchEvent(new Event('online')));await phone.getByText(/No location is being shared/).waitFor();
+  assert.equal(await phone.locator('#phone-owner-map .phone-owner-position').count(),0,'local time limit removes owner pin without waiting for a new server payload');
+  assert.equal(await phone.locator('#phone-owner-map .phone-trip-phone-position').count(),1,'local expiry keeps phone GPS independent');
+  await phone.unroute(phoneRoute);await phone.evaluate(()=>window.dispatchEvent(new Event('online')));await phone.getByText(/Live location from/).waitFor();
   await phone.evaluate(()=>{window.arrivalAnnouncements=0;new MutationObserver(()=>window.arrivalAnnouncements++).observe(document.getElementById('phone-owner-arrival'),{childList:true,characterData:true,subtree:true});});
   await new Promise(r=>setTimeout(r,1100));
   assert.equal(await phone.evaluate(()=>window.arrivalAnnouncements),0,'unchanged arrival confirmation is not repeatedly announced');
@@ -93,7 +126,10 @@ try{
   if(process.env.VP3_PHONE_SCREENSHOTS){mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});for(const width of [320,390,1280]){await phone.setViewportSize({width,height:844});await phone.getByRole('tab',{name:'Chat',exact:true}).click();await phone.getByRole('tab',{name:'Location',exact:true}).click();await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,'owner-location-'+width+'.png')});const geometry=await phone.evaluate(()=>({body:document.documentElement.scrollWidth,width:innerWidth,bottom:document.getElementById('phone-location').getBoundingClientRect().bottom,height:innerHeight}));assert.ok(geometry.body<=geometry.width+1&&geometry.bottom<=geometry.height+2,JSON.stringify(geometry));}}
   await main.getByRole('button',{name:'Stop pushing location',exact:true}).click();
   await phone.getByText(/No location is being shared/).waitFor();
-  assert.equal(await phone.locator('#phone-owner-map .leaflet-interactive').count(),0,'stopping removes both marker and accuracy');
+  assert.equal(await phone.locator('#phone-owner-map .phone-owner-position,#phone-owner-map .phone-owner-accuracy').count(),0,'stopping owner removes its pin and accuracy');
+  assert.equal(await phone.locator('#phone-owner-map .phone-trip-phone-position').count(),1,'independently consented phone pin remains');
+  assert.equal(await phone.locator('#phone-owner-distance').textContent(),'—');
+  assert.equal(await phone.locator('#phone-owner-map .phone-trip-connection').count(),0);
   const storage=await phone.evaluate(()=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]));assert.ok(!storage.includes('33.45123')&&!storage.includes('latitude'),'phone never caches owner coordinates in web storage');
   await desktop.setGeolocation({latitude:33.45123,longitude:-112.07891,accuracy:8});
   await main.getByRole('button',{name:'Push location',exact:true}).click();await main.getByRole('button',{name:'Stop pushing location',exact:true}).waitFor();

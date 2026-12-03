@@ -25,6 +25,7 @@ $pdo->exec("DELETE FROM vp3_phone_push_outbox_v1 WHERE source_type='approval'");
 $id=$a['device']['id'];$d=ppd_row($pdo,$a);
 $body=['request_id'=>bin2hex(random_bytes(16)),'device_id'=>$id,'generation'=>(int)$d['generation'],'latitude'=>33.44838,'longitude'=>-112.07404,'accuracy'=>8,'fix_at'=>$now];
 $push=fn(array $input)=>vp3_phone_owner_location_action_v1($pdo,1,'push_location',$input);
+foreach([null,'15',15.5,-1,5,61,false] as $invalid)ppd_reject(422,fn()=>$push($body+['duration_minutes'=>$invalid]),'invalid sharing duration rejected');
 ppd_reject(404,fn()=>vp3_phone_owner_location_action_v1($pdo,2,'push_location',$body),'another owner cannot share to this phone');
 ppd_reject(422,fn()=>$push(array_replace($body,['latitude'=>91])),'invalid coordinates rejected');
 ppd_reject(422,fn()=>$push(array_replace($body,['fix_at'=>$now-65])),'stale sensor readings rejected');
@@ -34,6 +35,12 @@ $pendingInvite=vp3_phone_owner_v1($pdo,1,'invite',['request_id'=>bin2hex(random_
 $pending=vp3_phone_device_v1($pdo,'','claim',['invite'=>$pendingInvite['invite'],'name'=>'Pending phone']);
 ppd_reject(403,fn()=>$push(array_replace($body,['device_id'=>$pending['device']['id'],'generation'=>1])),'pending phones cannot receive location shares');
 $result=$push($body);$point=$result['owner_location']['point'];$ref=$point['share_ref'];
+// An existing installation can upgrade in place, retaining its share and receipt.
+$pdo->exec('ALTER TABLE vp3_phone_owner_locations_v1 DROP COLUMN ends_epoch');
+unset(schema_metadata_state($pdo)->columns['vp3_phone_owner_locations_v1']);
+ppd_check(!vp3_phone_owner_location_ready_v1($pdo)&&!vp3_phone_owner_location_view_v1($pdo,$d,$now)['ready'],'unupgraded reads fail closed without installing columns');
+vp3_phone_owner_location_install_v1($pdo);vp3_phone_owner_location_install_v1($pdo);
+ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,$now)['point']===$point&&$point['ends_epoch']===0,'additive repeatable duration migration preserves an existing share');
 ppd_check($point['latitude']===33.44838&&$point['longitude']===-112.07404,'owner shares a fresh exact location');
 ppd_check($result['owner_location']['notification']['state']==='queued','share atomically queues a notification');
 $status=vp3_phone_device_v1($pdo,$a['token'],'status',[]);
@@ -71,6 +78,26 @@ ppd_reject(409,fn()=>vp3_phone_owner_location_action_v1($pdo,1,'owner_location_f
 ppd_check($push($body)['owner_location']['point']===null,'replaying an old start cannot resurrect a stopped share');
 $again=$push(array_replace($body,['request_id'=>bin2hex(random_bytes(16))]));
 ppd_check($again['owner_location']['point']['share_ref']!==$ref,'a new explicit share gets a new notification identity');
+foreach([0,15,30,60] as $minutes){
+    $timedBody=array_replace($body,['request_id'=>bin2hex(random_bytes(16)),'duration_minutes'=>$minutes,'fix_at'=>time()]);
+    $timed=$push($timedBody)['owner_location']['point'];
+    ppd_check($timed['ends_epoch']===($minutes?$timed['shared_epoch']+$minutes*60:0),'selected sharing duration is fixed by the server: '.$minutes);
+    ppd_check($push($timedBody)['duplicate'],'timed request replay preserves its exact share');
+    ppd_reject(409,fn()=>$push(array_replace($timedBody,['duration_minutes'=>$minutes===15?30:15])),'reused operation cannot change sharing duration');
+}
+$timedRef=$timed['share_ref'];
+$timedFix=array_replace($fix,['share_ref'=>$timedRef,'fix_at'=>time()]);
+ppd_reject(422,fn()=>vp3_phone_owner_location_action_v1($pdo,1,'owner_location_fix',$timedFix+['duration_minutes'=>0]),'movement cannot remove a sharing time limit');
+vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_locations_v1 SET ends_epoch=? WHERE owner_user_id=? AND device_id=?',[$nearEnd=time()+20,1,$id]);
+$renewed=vp3_phone_owner_location_action_v1($pdo,1,'owner_location_fix',$timedFix)['owner_location']['point'];
+ppd_check($renewed['ends_epoch']===$nearEnd&&$renewed['expires_epoch']===$nearEnd,'fresh updates cap their lease at the original time limit');
+$timedEvent=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_location' AND source_id=?",[$timedRef])->fetch(PDO::FETCH_ASSOC);
+$timedSource=vp3_phone_push_delivery_event_source_v1($timedEvent);
+vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_locations_v1 SET ends_epoch=?,expires_epoch=? WHERE owner_user_id=? AND device_id=?',[time()-1,time()+300,1,$id]);
+ppd_check(!vp3_phone_push_source_current_v1($pdo,$d,$timedSource,time()),'time limit independently invalidates notification resolution');
+ppd_reject(409,fn()=>vp3_phone_owner_location_action_v1($pdo,1,'owner_location_fix',$timedFix),'fresh GPS cannot extend or restart an elapsed trip');
+ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,time())['point']===null&&$pdo->query('SELECT latitude FROM vp3_phone_owner_locations_v1')->fetchColumn()===null,'time limit hides and erases coordinates even when the refresh lease is later');
+ppd_check($push($timedBody)['owner_location']['point']===null,'timed start replay cannot resurrect an expired trip');
 vp3_phone_owner_v1($pdo,1,'revoke',['device_id'=>$id,'request_id'=>bin2hex(random_bytes(16)),'generation'=>(int)$d['generation']]);
 ppd_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_owner_locations_v1')->fetchColumn()===0,'disconnect erases owner coordinates for that phone');
 echo "PHONE_OWNER_LOCATION_V1=PASS\n";

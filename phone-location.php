@@ -137,10 +137,18 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   </section>
   <section id="phone-location-page" role="tabpanel" aria-labelledby="phone-tab-location" hidden>
     <div class="phone-owner-map-card">
-      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Following owner</button></div>
+      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Following trip</button></div>
       <p id="phone-owner-status" role="status" aria-live="polite">Waiting for a shared location.</p>
       <p id="phone-owner-arrival" class="phone-owner-arrival" role="status" aria-live="polite" hidden></p>
-      <div id="phone-owner-map" role="region" aria-label="Account owner's shared location map"></div>
+      <div class="phone-trip-map">
+        <div id="phone-owner-map" role="region" aria-label="Trip map with shared location and this phone"></div>
+        <div class="phone-trip-stats" role="group" aria-label="Trip status">
+          <div><span id="phone-owner-distance-label">Distance apart</span><strong id="phone-owner-distance">—</strong></div>
+          <div><span>Sharing time</span><strong id="phone-owner-remaining">Not sharing</strong></div>
+          <p id="phone-owner-distance-note">Waiting for a shared location</p>
+        </div>
+        <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span></div>
+      </div>
       <p id="phone-owner-map-note" class="phone-install-note" hidden>Map imagery is unavailable. Shared coordinates and directions are shown below.</p>
       <p id="phone-owner-details" class="phone-install-note"></p>
       <a id="phone-owner-directions" class="phone-map-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Directions</a>
