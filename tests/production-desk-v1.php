@@ -26,6 +26,11 @@ if($mysql){$serverDsn=(string)getenv('VP3_TEST_MYSQL_DSN');if(!str_starts_with($
 $pdo=desk_connect_v1($dsn);desk_fixture_v1($pdo);$checks=0;
 function ok(bool $v,string $label):void {if(!$v)throw new LogicException($label);$GLOBALS['checks']++;echo 'PASS '.$label."\n";}
 function reject(callable $run,int $code,string $label):void {try{$run();}catch(RuntimeException $e){if($e->getCode()===$code){ok(true,$label);return;}throw $e;}throw new LogicException($label.' accepted');}
+ok(vp3_desk_mailboxes_v1('"vendor@example.test" <impostor@example.test>')===['impostor@example.test'],'quoted display-name addresses cannot impersonate the sender mailbox');
+ok(vp3_desk_mailboxes_v1('impostor@example.test (vendor@example.test)')===['impostor@example.test'],'comment addresses cannot become sender or recipient matches');
+ok(vp3_desk_mailboxes_v1('Team: "Camera, One" <one@example.test>, Two <two@example.test>;')===['one@example.test','two@example.test'],'recipient groups and quoted commas preserve their exact mailboxes');
+ok(vp3_desk_mailboxes_v1('"Display <vendor@example.test>" <impostor@example.test>')===['impostor@example.test'],'angle brackets inside display names are excluded');
+ok(vp3_desk_mailboxes_v1('"unterminated <vendor@example.test>')===[],'malformed address headers fail closed');
 $pid=str_repeat('a',32);$other=str_repeat('b',32);$id=static fn()=>bin2hex(random_bytes(16));$read=static fn(int $u)=>vp3_desk_call_v1($pdo,$u,'read',['production_id'=>$pid],static fn()=>true);
 $call=static function(int $u,string $a,array $f=[])use($pdo,$pid):array{return vp3_desk_call_v1($pdo,$u,$a,['production_id'=>$pid]+$f+(in_array($a,['read','list','choices','node_read'],true)?[]:['operation_id'=>bin2hex(random_bytes(16))]),static fn()=>true);};
 $node=static function(int $u,string $kind,string $source='',bool $shared=true,string $title='')use($call,$id):string{$ref=$id();$call($u,'node_add',['id'=>$ref,'kind'=>$kind,'source_id'=>$source,'shared'=>$shared,'title'=>$title,'note'=>'','folder_id'=>null]);return $ref;};
@@ -179,6 +184,14 @@ for($i=0;$i<45;$i++)vp3_desk_q_v1($pdo,"INSERT INTO knowledge_items(created_by_u
 $page=$call(1,'choices',['kind'=>'knowledge_item','search'=>'Paged note']);$page2=$call(1,'choices',['kind'=>'knowledge_item','search'=>'Paged note','after'=>$page['next']]);
 ok(count($page['items'])===30&&count($page2['items'])===15&&!$page2['next'],'source pickers page through owned records beyond the first 30');
 ok($call(2,'choices',['kind'=>'knowledge_item','search'=>'Paged note'])['items']===[],'source picker search cannot expose another accounts private records');
+$longFilter=$id();$call(1,'filter_save',array_replace($fields,['id'=>$longFilter,'expected_revision'=>0,'direction'=>'to_cc','watch'=>false]));
+$longRecipients=implode(',',array_map(static fn($i)=>'person'.$i.'@example.test',range(1,50))).',vendor@example.test';
+$longProvider=static function($method,$url)use($longRecipients):array{
+    if(str_contains($url,'/messages?'))return ['status'=>200,'json'=>['messages'=>[['id'=>'longmail']]]];
+    return ['status'=>200,'json'=>['id'=>'longmail','threadId'=>'longthread','internalDate'=>'1796364000000','snippet'=>'Bounded preview','payload'=>['headers'=>[['name'=>'From','value'=>'other@example.test'],['name'=>'To','value'=>$longRecipients],['name'=>'Subject','value'=>'Shoot location']]]]];
+};
+$longResult=vp3_desk_email_check_v1($pdo,1,['production_id'=>$pid,'id'=>$longFilter,'check_id'=>$id()],static fn()=>true,$longProvider);
+ok($longResult['state']==='complete'&&$longResult['count']===1,'recipient matching uses the complete header beyond the native 500-character presentation preview');
 $call(1,'member_remove',['user_id'=>2,'expected_revision'=>2]);
 reject(fn()=>$read(2),404,'member removal immediately withdraws production access');
 ok(vp3_desk_call_v1($pdo,2,'list',[],static fn()=>true)['productions']===[],'removed productions disappear from the former members home');

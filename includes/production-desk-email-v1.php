@@ -134,8 +134,30 @@ function vp3_desk_email_cached_v1(PDO $pdo, array $n): ?array
 }
 function vp3_desk_mailboxes_v1(string $header): array
 {
-    preg_match_all('/[A-Z0-9.!#$%&\'*+\/=?^_\x60{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?/i',$header,$m);
-    return array_values(array_unique(array_map('strtolower',array_filter($m[0],static fn($a)=>filter_var($a,FILTER_VALIDATE_EMAIL)!==false))));
+    $out=[];$token='';$address='';$quote=false;$escape=false;$comment=0;$angle=false;$seen=false;$closed=false;
+    $flush=static function()use(&$out,&$token,&$address,&$seen,&$closed):void{
+        $candidate=trim($seen?$address:$token);
+        if($candidate!==''&&filter_var($candidate,FILTER_VALIDATE_EMAIL))$out[]=strtolower($candidate);
+        $token=$address='';$seen=$closed=false;
+    };
+    for($i=0,$length=strlen($header);$i<$length;$i++){
+        $c=$header[$i];
+        if($escape){if(!$comment){if($angle)$address.=$c;else $token.=$c;}$escape=false;continue;}
+        if($c==='\\'&&($quote||$comment)){$escape=true;continue;}
+        if($comment){if($c==='('){if(++$comment>12)return [];}elseif($c===')')$comment--;continue;}
+        if(!$quote&&$c==='('){$comment=1;continue;}
+        if($c==='"'){$quote=!$quote;if($angle)$address.=$c;else $token.=$c;continue;}
+        if(!$quote){
+            if($c==='<'){if($angle||$seen||$closed)return [];$angle=$seen=true;continue;}
+            if($c==='>'){if(!$angle)return [];$angle=false;$closed=true;continue;}
+            if(!$angle&&($c===','||$c===';')){$flush();continue;}
+            if(!$angle&&$c===':'){if($seen||str_contains($token,'@'))return [];$token='';continue;}
+            if($closed&&!ctype_space($c))return [];
+        }
+        if($angle)$address.=$c;else $token.=$c;
+    }
+    if($quote||$escape||$comment||$angle)return [];
+    $flush();return array_values(array_unique($out));
 }
 /** Search terms are a provider prefilter. Exact addresses are verified again from headers. */
 function vp3_desk_filter_match_v1(array $c, array $m, string $cc): bool
@@ -214,9 +236,14 @@ function vp3_desk_email_check_v1(PDO $pdo, int $actor, array $in, callable $auth
             try {
                 $raw=agent_connection_gmail_api_v1($access,'/messages/'.rawurlencode($mid).'?'.agent_connection_gmail_metadata_query_v1().'&metadataHeaders=Cc',null,$http);
                 if (($raw['id']??'')!==$mid) throw new RuntimeException('Wrong email source.',502);
-                $m=agent_connection_gmail_message_v1($raw);$cc='';
-                foreach ($raw['payload']['headers']??[] as $h) if (strtolower((string)($h['name']??''))==='cc') $cc=(string)$h['value'];
-                if (vp3_desk_filter_match_v1($config,$m,$cc)) $messages[]=['message_id'=>$m['message_id'],'thread_id'=>$m['thread_id'],'subject'=>$m['subject'],'from'=>$m['from'],'to'=>$m['to'],'received_at_ms'=>$m['received_at_ms'],'snippet'=>$m['snippet']];
+                $m=agent_connection_gmail_message_v1($raw);$headers=['from'=>'','to'=>'','cc'=>''];
+                foreach ($raw['payload']['headers']??[] as $h) {
+                    $name=strtolower((string)($h['name']??''));
+                    if(array_key_exists($name,$headers)&&is_string($h['value']??null))$headers[$name].=($headers[$name]!==''?',':'').$h['value'];
+                }
+                // Match full headers; native presentation remains bounded to its existing preview limits.
+                $match=array_replace($m,['from'=>$headers['from'],'to'=>$headers['to']]);
+                if (vp3_desk_filter_match_v1($config,$match,$headers['cc'])) $messages[]=['message_id'=>$m['message_id'],'thread_id'=>$m['thread_id'],'subject'=>$m['subject'],'from'=>$m['from'],'to'=>$m['to'],'received_at_ms'=>$m['received_at_ms'],'snippet'=>$m['snippet']];
             } catch (AgentConnectionGmailExceptionV1 $e) { if ($e->getCode()!==404) throw $e; }
         }
     } catch (Throwable $e) {
