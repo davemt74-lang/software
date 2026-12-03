@@ -241,7 +241,7 @@ try{
     await main.getByRole('button',{name:'Favorite Studio',exact:true}).click();
     await main.getByRole('button',{name:'Remove favorite Studio',exact:true}).waitFor();
     await form.getByLabel('Destination name').fill('North gate');
-    await form.getByLabel('Latitude').fill('33.4525');
+    await form.getByLabel('Latitude').fill('33.4475');
     await form.getByLabel('Longitude').fill('-112.07');
     await form.getByRole('button',{name:'Save destination',exact:true}).click();
     await main.getByRole('button',{name:'Favorite North gate',exact:true}).waitFor();
