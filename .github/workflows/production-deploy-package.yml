@@ -108,6 +108,8 @@ jobs:
             "phone_owner_trip_upgrade_note": "docs/PHONE-TRIP-STATUS-DEPLOY.txt",
             "production_workspace": "manual-stories-phone-assignments-v1",
             "production_workspace_upgrade_note": "docs/PRODUCTIONS-DEPLOY.txt",
+            "production_desk": "shared-content-personal-layout-v1",
+            "production_desk_upgrade_note": "docs/PRODUCTION-DESK-DEPLOY.txt",
             "phone_media_review": "receipt-backed-owner-retakes-v1",
             "phone_media_review_upgrade_note": "docs/PHONE-MEDIA-REVIEW-DEPLOY.txt",
             "phone_shell": "chat-inbox-requests-settings-v1",
@@ -988,6 +990,9 @@ jobs:
                       phone-media-submission-v1.js includes/phone-media-submission-v1.php video-editor-workspace-v1.css \
                       productions.php productions-v1.js productions-v1.css api/productions-v1.php \
                       includes/production-workspace-v1.php phone-production-tasks-v1.js docs/PRODUCTIONS-DEPLOY.txt \
+                      production-desk.php production-desk-v1.js production-desk-v1.css production-desk-media-v1.php \
+                      api/production-desk-v1.php includes/production-desk-v1.php includes/production-desk-schema-v1.php \
+                      includes/production-desk-sources-v1.php includes/production-desk-email-v1.php docs/PRODUCTION-DESK-DEPLOY.txt \
                       includes/phone-media-review-v1.php phone-media-review-owner-v1.js phone-media-review-holder-v1.js \
                       phone-media-review-v1.css phone-media-drafts-v1.js phone-media-drafts-v1.css docs/PHONE-MEDIA-REVIEW-DEPLOY.txt \
                       includes/phone-project-routing-v1.php includes/video-project-state-v1.php video-project-sync-v1.js \
