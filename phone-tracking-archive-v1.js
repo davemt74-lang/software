@@ -2,7 +2,7 @@
 
 window.vp3PhoneArchiveV1 = function ({
   map, leaflet, byId, element, seconds, timestamp, request, selectDevice, selected,
-  available, writing, effectiveState, stopFollowing, write, onReadDenied
+  available, writing, effectiveState, stopFollowing, write, onReadDenied, onPlacesChanged=()=>{}
 }) {
   const panelNames = ['devices','history','places'];
   const tabs = panelNames.map(name => byId('phone-tab-'+name));
@@ -12,6 +12,7 @@ window.vp3PhoneArchiveV1 = function ({
   const duration = byId('phone-history-retention');
   const placeName = byId('phone-place-name');
   const placesList = byId('phone-places-list');
+  const destinationForm = byId('phone-destination-form');
   const historyList = byId('phone-history-points');
   const dialog = byId('phone-archive-dialog');
   const layers = map && leaflet.layerGroup().addTo(map);
@@ -27,6 +28,7 @@ window.vp3PhoneArchiveV1 = function ({
   let errorMessage = '', deleteTarget = null;
   let fitting = true;
   let busy = false;
+  let destinationsReady = false;
 
   function syncTabs() {
     panelNames.forEach((name,index) => {
@@ -49,6 +51,8 @@ window.vp3PhoneArchiveV1 = function ({
     errorMessage = '';
     points = [];
     places = [];
+    destinationsReady = false;
+    if (destinationForm) destinationForm.hidden = true;
     nextBefore = null;
     displayKey = '';
     layers?.clearLayers();
@@ -215,11 +219,15 @@ window.vp3PhoneArchiveV1 = function ({
     if (fitting && loaded && points.length) { fitting = false; fitLocations(points); }
   }
   function renderPlaces() {
-    const key = JSON.stringify([loaded,errorMessage,places]);
+    if (destinationForm) {
+      destinationForm.hidden = !destinationsReady;
+      destinationForm.querySelector('[type=submit]').disabled = busy || writing() || !available();
+    }
+    const key = JSON.stringify([loaded,errorMessage,places,destinationsReady,busy,writing()]);
     if (displayKey === key) return;
     displayKey = key;
     const focused = document.activeElement;
-    const focusId = placesList.contains(focused) ? focused.dataset.showPlace || focused.dataset.deletePlace : '';
+    const focusId = placesList.contains(focused) ? focused.dataset.showPlace || focused.dataset.deletePlace || focused.dataset.favoritePlace : '';
     const focusShow = focused?.hasAttribute('data-show-place');
     placesList.replaceChildren();
     layers?.clearLayers();
@@ -233,8 +241,17 @@ window.vp3PhoneArchiveV1 = function ({
       show.disabled = !map;
       show.setAttribute('aria-label','Show '+p.name+' on map');
       remove.setAttribute('aria-label','Delete '+p.name);
+      let favorite;
+      if (destinationsReady) {
+        favorite=element('button',p.favorite?'Remove favorite':'Favorite');
+        favorite.type='button';
+        favorite.dataset.favoritePlace=p.id;
+        favorite.setAttribute('aria-label',(p.favorite?'Remove favorite ':'Favorite ')+p.name);
+        favorite.disabled=busy||writing()||!available();
+        actions.append(favorite);
+      }
       actions.append(show,remove); row.append(label,actions); placesList.append(row);
-      if (focusId === p.id) (focusShow ? show : remove).focus({preventScroll:true});
+      if (focusId === p.id) (focusShow ? show : focused.dataset.favoritePlace && favorite ? favorite : remove).focus({preventScroll:true});
       if (layers) leaflet.marker(pointCoords(p),{
         title:p.name,alt:p.name,icon:leaflet.divIcon({className:'phone-place-marker',iconSize:[14,14],iconAnchor:[7,7]})
       }).bindTooltip(element('span',p.name)).addTo(layers);
@@ -257,6 +274,7 @@ window.vp3PhoneArchiveV1 = function ({
       } else {
         if (!Array.isArray(result.places)) throw new Error();
         places = result.places;
+        destinationsReady = result.destinations_ready === true;
       }
       loaded = true;
       errorMessage = '';
@@ -291,7 +309,9 @@ window.vp3PhoneArchiveV1 = function ({
     try {
       const result = await write(action,fields);
       if (!result || !available() || which !== panel || id !== selected()?.id) return;
+      if (which === 'places') onPlacesChanged();
       if (action === 'save_place') placeName.value = '';
+      if (action === 'save_destination') destinationForm?.reset();
       if (action === 'delete_history') olderThan = null;
       clearRead();
       feedback.textContent = message;
@@ -322,6 +342,20 @@ window.vp3PhoneArchiveV1 = function ({
     const d = selected(), name = placeName.value.trim();
     if (name && canSave(d)) void change('save_place',{device_id:d.id,generation:d.generation,name},'Saved '+name+'.');
   });
+  byId('phone-destination-map-center')?.addEventListener('click',()=>{
+    if (!map||!destinationForm) return;
+    const center=map.getCenter().wrap();
+    destinationForm.elements.latitude.value=center.lat.toFixed(6);
+    destinationForm.elements.longitude.value=center.lng.toFixed(6);
+  });
+  destinationForm?.addEventListener('submit',event=>{
+    event.preventDefault();
+    if (!event.isTrusted||!destinationsReady||!destinationForm.reportValidity()) return;
+    const {name,latitude,longitude,favorite}=destinationForm.elements;
+    void change('save_destination',{
+      name:name.value.trim(),latitude:latitude.valueAsNumber,longitude:longitude.valueAsNumber,favorite:favorite.checked
+    },'Saved '+name.value.trim()+'.');
+  });
   function confirmDelete(target,title,description) {
     if (busy || writing() || !available()) return;
     deleteTarget = target;
@@ -337,9 +371,11 @@ window.vp3PhoneArchiveV1 = function ({
   placesList.addEventListener('click',event => {
     const button = event.target.closest('button');
     if (!button) return;
-    const p = places.find(item => item.id === (button.dataset.showPlace || button.dataset.deletePlace));
+    const p = places.find(item => item.id === (button.dataset.showPlace || button.dataset.deletePlace || button.dataset.favoritePlace));
     if (!p) return;
-    if (button.dataset.showPlace) {
+    if (button.dataset.favoritePlace) {
+      if (event.isTrusted) void change('favorite_destination',{place_id:p.id,favorite:!p.favorite},p.favorite?'Removed from favorites.':'Added to favorites.');
+    } else if (button.dataset.showPlace) {
       fitLocations([p]);
       byId('phone-map').scrollIntoView({block:'center'});
     }

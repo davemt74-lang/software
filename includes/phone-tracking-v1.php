@@ -376,7 +376,7 @@ function vp3_phone_owner_v1(PDO $pdo, int $owner, string $action, array $input):
             $row = vp3_phone_row_v1($pdo,$owner,$id);
             $generation=(int)$row['generation'];
             vp3_phone_owner_transition_v1($row,$action,$input,$now);
-            if ($generation!==(int)$row['generation']) {vp3_phone_arrival_clear_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now);vp3_phone_owner_arrival_clear_v1($pdo,$row,true);}
+            if ($generation!==(int)$row['generation']) {vp3_phone_arrival_clear_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now);vp3_phone_owner_arrival_clear_v1($pdo,$row,true,null,true);}
             if ($action === 'revoke') {vp3_phone_owner_location_clear_v1($pdo,$row);vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
             if ($action === 'delete_history' || $action === 'revoke') {vp3_phone_history_delete_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now,true);}
             vp3_phone_save_row_v1($pdo,$row);
@@ -568,7 +568,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             } else {
                 vp3_phone_device_transition_v1($row,$action,$input,$now);
             }
-            if ($generation!==(int)$row['generation']) {vp3_phone_arrival_clear_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now);vp3_phone_owner_arrival_clear_v1($pdo,$row,true);}
+            if ($generation!==(int)$row['generation']) {vp3_phone_arrival_clear_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now);vp3_phone_owner_arrival_clear_v1($pdo,$row,true,null,true);}
             if ($action === 'disconnect') {vp3_phone_owner_location_clear_v1($pdo,$row);vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
             if ($action === 'fix' && ($previousFix === null || (int)$previousFix !== (int)$row['fix_at'])) {
                 vp3_phone_history_record_v1($pdo,$row,$input,$now);

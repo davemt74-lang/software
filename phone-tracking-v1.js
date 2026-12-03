@@ -19,6 +19,13 @@
   }).catch(()=>{status.textContent='This phone notification is no longer available.';});
   const summary = byId('phone-detail-summary');
   const tripControls=byId('phone-owner-trip-controls'),shareDuration=byId('phone-owner-share-duration'),tripRemaining=byId('phone-owner-trip-remaining'),durationChoices=new Map();
+  const destinationSelect=byId('phone-trip-destination'), destinationFeedback=byId('phone-trip-destination-feedback');
+  const destinationChoices=new Map();
+  let savedDestinations=null, destinationRead=null, renderedDestinations=null, destinationDeviceId='';
+  destinationSelect.addEventListener('change',()=>{
+    const device=selected();
+    if(device)destinationChoices.set(device.id,destinationSelect.value);
+  });
   shareDuration.addEventListener('change',()=>{const d=selected();if(d)durationChoices.set(d.id,Number(shareDuration.value));});
   const preferences = byId('phone-preferences');
   const intervalSelect = preferences.elements.update_interval_seconds;
@@ -110,8 +117,54 @@
     map, leaflet, byId, element, seconds, timestamp, request, selectDevice, selected,
     available:() => available && !document.hidden, writing:() => writing, effectiveState,
     stopFollowing:() => { followId = ''; }, write:writeArchive,
-    onReadDenied:reportFailure
+    onReadDenied:reportFailure,
+    onPlacesChanged:()=>{savedDestinations=null;destinationRead=null;void loadDestinations();}
   });
+  byId('phone-trip-manage-places').addEventListener('click',()=>archive.openPanel('places'));
+
+  async function loadDestinations(){
+    if(!available||document.hidden||savedDestinations||destinationRead)return;
+    const read={};
+    destinationRead=read;
+    try{
+      const result=await request('places');
+      if(destinationRead!==read||!available||document.hidden)return;
+      savedDestinations={ready:result.destinations_ready===true,places:Array.isArray(result.places)?result.places:[]};
+    }catch(error){
+      if(destinationRead===read&&[401,403,419].includes(error.status))reportFailure(error);
+    }finally{
+      if(destinationRead===read){destinationRead=null;render();}
+    }
+  }
+
+  function renderDestinationPicker(device){
+    const pick=destinationChoices.get(device.id)||'';
+    if(destinationDeviceId!==device.id||renderedDestinations!==savedDestinations){
+      destinationDeviceId=device.id;
+      renderedDestinations=savedDestinations;
+      destinationSelect.replaceChildren(new Option('Connected phone’s location',''));
+      for(const [favorite,label] of [[true,'Favorites'],[false,'Saved places']]){
+        const group=element('optgroup');group.label=label;
+        for(const place of savedDestinations?.places||[]){
+          if(place.favorite!==favorite)continue;
+          const option=new Option(place.name+(place.accuracy>50?' (low GPS accuracy)':''),place.id);
+          option.disabled=place.accuracy>50;
+          group.append(option);
+        }
+        if(group.children.length)destinationSelect.append(group);
+      }
+      if(pick&&![...destinationSelect.options].some(option=>option.value===pick)){
+        const unavailable=new Option('Saved destination unavailable',pick);
+        unavailable.disabled=true;
+        destinationSelect.append(unavailable);
+      }
+      destinationSelect.value=pick;
+    }
+    const active=device.owner_location?.trip?.current;
+    destinationSelect.disabled=writing||!available||!savedDestinations?.ready||Boolean(active&&active.state!=='ended');
+    const message=savedDestinations?.ready===false?'Run Database Upgrade to use saved destinations.':'';
+    if(destinationFeedback.textContent!==message)destinationFeedback.textContent=message;
+  }
   function drawCountryNames() {
     if (!labels) return;
     labels.clearLayers();
@@ -264,6 +317,7 @@
     selectedId = id;
     if (selected()) focusPoint(selected());
     render();
+    void loadDestinations();
   }
   function renderList(approved) {
     const signature = JSON.stringify([available, selectedId, approved.map(d => [d.id,d.name,d.role,connection(d),effectiveState(d),d.checkins])]);
@@ -449,6 +503,7 @@
     window.VP3PhoneTripStatusV1?.render(byId('phone-owner-trip-progress'),d?.owner_location?.trip);
     tripControls.hidden=!d;
     if(d){
+      renderDestinationPicker(d);
       if(shareDuration.dataset.deviceId!==d.id){shareDuration.value=String(durationChoices.get(d.id)??30);shareDuration.dataset.deviceId=d.id;}
       shareDuration.disabled=writing||!available||d.owner_location?.ready===false;
       const point=d.owner_location?.point;
@@ -686,6 +741,10 @@
   }
   function clearView() {
     ownerShare?.clear();
+    savedDestinations=null;
+    destinationRead=null;
+    destinationDeviceId='';
+    renderedDestinations=null;
     exchange?.clear();
     revision++;
     camera.close();
@@ -769,6 +828,7 @@
       }
       render();
       void archive.refresh();
+      if(selected())void loadDestinations();
     } catch (error) {
       if (revision === version && !document.hidden) reportFailure(error);
     } finally { reading = false; }
@@ -927,7 +987,14 @@
       if(action==='owner_trip_resume')operation=ownerShare.resumeTrip(d);
       else if(action==='owner_trip_end')operation=ownerShare.endTrip(d);
       else if(action==='owner_location_stop')operation=ownerShare.stop(d);
-      else operation=ownerShare.start(d,{durationMinutes:Number(shareDuration.value),trip:action==='owner_trip_start'});
+      else if(action==='owner_trip_start'&&destinationSelect.value&&
+          (!savedDestinations?.ready||destinationSelect.selectedOptions[0]?.disabled)){
+        status.textContent='Choose an available destination before starting the trip.';
+        operation=Promise.resolve();
+      }else operation=ownerShare.start(d,{
+        durationMinutes:Number(shareDuration.value),trip:action==='owner_trip_start',
+        destination:action==='owner_trip_start'?destinationSelect.value:''
+      });
       void operation.finally(()=>{writing=false;render();void refresh();});
     } else if (action === 'open_connected_call') {
       if(event.isTrusted&&window.VP3PhoneWorkspaceV1?.openConnectedPhone?.(d,event.target.closest('button'))!==true)status.textContent='Review the current connected phone and assigned line before calling.';

@@ -20,11 +20,15 @@
       host.dataset.tripLayout='1';host.classList.add('phone-trip-card');
       const add=(parent,tag,className)=>{const e=document.createElement(tag);e.className=className;parent.append(e);return e;};
       add(host,'h4','phone-trip-card-title');const state=add(host,'p','phone-trip-card-state');if(announce){state.setAttribute('role','status');state.setAttribute('aria-live','polite');}
+      add(host,'p','phone-trip-card-destination');
       add(host,'p','phone-trip-card-note');const details=add(host,'details','phone-trip-card-details');add(details,'summary','').textContent='Trip progress';add(details,'ol','phone-trip-timeline');
     }
     host.dataset.state=t.state;
     setText(host.querySelector('.phone-trip-card-title'),t.state==='ended'?'Last trip':'Trip status');
     setText(host.querySelector('.phone-trip-card-state'),labels[t.state]);
+    const destination=host.querySelector('.phone-trip-card-destination');
+    destination.hidden=!t.destination;
+    setText(destination,t.destination?.unavailable?'Destination removed':t.destination?.name||'');
     setText(host.querySelector('.phone-trip-card-note'),(reasons[t.ended_reason]||'Last trip update:')+' '+stamp(t.updated_epoch));
     const timeline=Array.isArray(t.timeline)?t.timeline:[],signature=JSON.stringify([timeline,t.state]);
     if(host.dataset.timeline===signature)return;host.dataset.timeline=signature;

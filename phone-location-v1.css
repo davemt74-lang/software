@@ -178,6 +178,8 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 .phone-trip-legend{position:absolute;z-index:400;bottom:28px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:.35rem .7rem;padding:.45rem .6rem;background:rgba(255,255,255,.96);border-radius:.65rem;font-size:.7rem;pointer-events:none}
 .phone-trip-legend span::before{content:'';display:inline-block;width:9px;height:9px;margin-right:.3rem;border-radius:50%;background:#087f69}
 .phone-trip-legend .phone-trip-phone::before{background:#2766d0}
+.phone-trip-legend .phone-trip-destination{overflow-wrap:anywhere;max-width:100%}
+.phone-trip-legend .phone-trip-destination::before{background:#823ab3}
 .phone-trip-legend .is-stale::before{background:#a07030}
 .phone-owner-city{color:#35574b;font-size:11px;white-space:nowrap;text-shadow:0 1px 2px #fff}
 .phone-owner-arrival{margin:.4rem 0 .7rem;padding:.65rem .75rem;border-radius:.65rem;background:#eef5f2;color:#36564d;font-size:.88rem;overflow-wrap:anywhere}
