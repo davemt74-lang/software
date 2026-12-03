@@ -972,7 +972,7 @@ jobs:
           for path in phone-tracking.php phone-location.php phone-tracking-v1.js phone-tracking-archive-v1.js phone-location-v1.js \
                       phone-owner-location-v1.js phone-owner-location-share-v1.js includes/phone-owner-location-v1.php \
                       includes/phone-owner-arrival-v1.php \
-                      includes/phone-owner-trip-v1.php includes/phone-trip-route-v1.php includes/phone-trip-controls-v1.php includes/phone-trip-meetup-v1.php phone-trip-status-v1.js phone-trip-status-v1.css docs/PHONE-TRIP-STATUS-DEPLOY.txt \
+                      includes/phone-owner-trip-v1.php includes/phone-trip-route-v1.php includes/phone-trip-controls-v1.php includes/phone-trip-meetup-v1.php includes/phone-trip-history-v1.php phone-trip-history-v1.js phone-trip-status-v1.js phone-trip-status-v1.css docs/PHONE-TRIP-STATUS-DEPLOY.txt \
                       api/phone-tracking-v1.php api/phone-location-v1.php includes/phone-tracking-v1.php includes/phone-transactions-v1.php \
                       includes/phone-camera-v1.php includes/phone-camera-chat-v1.php includes/phone-camera-http-v1.php includes/phone-camera-map-v1.php \
                       phone-agent-chat-v1.js includes/paired-phone-agent-v1.php includes/paired-phone-agent-model-v1.php \

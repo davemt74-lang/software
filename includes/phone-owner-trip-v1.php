@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/phone-trip-route-v1.php';
 require_once __DIR__.'/phone-trip-controls-v1.php';
 require_once __DIR__.'/phone-trip-meetup-v1.php';
+require_once __DIR__.'/phone-trip-history-v1.php';
 
 /** Trip receipts contain status and identity only. GPS remains in the existing share. */
 function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
@@ -35,6 +36,7 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
     vp3_phone_trip_route_install_v1($pdo,$options);
     vp3_phone_trip_controls_install_v1($pdo,$options);
     vp3_phone_trip_meetup_install_v1($pdo,$options);
+    vp3_phone_trip_history_install_v1($pdo,$options);
 }
 
 function vp3_phone_owner_trip_ready_v1(PDO $pdo):bool
@@ -107,7 +109,9 @@ function vp3_phone_owner_trip_transition_v1(PDO $pdo,array $d,array $t,string $s
     if(in_array($state,['arrived','ended'],true)&&schema_metadata_table_exists($pdo,'vp3_phone_trip_pickups_v1')){
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_pickups_v1 WHERE trip_ref=?'.($state==='arrived'?" AND state='pending'":''),[$t['trip_ref']]);
     }
-    vp3_phone_owner_trip_record_v1($pdo,$d,$t,$now,$arrival);return true;
+    vp3_phone_owner_trip_record_v1($pdo,$d,$t,$now,$arrival);
+    if($state==='ended')vp3_phone_trip_history_record_v1($pdo,$d,array_replace($t,['ended_epoch'=>$now,'ended_reason'=>$reason]),$now);
+    return true;
 }
 
 function vp3_phone_owner_trip_end_v1(PDO $pdo,array $d,string $share,int $now,string $reason):void
@@ -120,6 +124,8 @@ function vp3_phone_owner_trip_end_v1(PDO $pdo,array $d,string $share,int $now,st
 function vp3_phone_owner_trip_start_v1(PDO $pdo,array $d,array $o,int $now,?string $destination=null,?string $routeBase=null,int $autoEnd=0,?array $pickup=null):void
 {
     if(!vp3_phone_transaction_active_v1($pdo))throw new LogicException('Starting trips requires the device transaction.');
+    $previous=vp3_phone_owner_trip_row_v1($pdo,$d);
+    if($previous)vp3_phone_trip_history_record_v1($pdo,$d,$previous,$now);
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_trip_events_v1 WHERE owner_user_id=? AND device_id=? AND created_epoch<?',[(int)$d['owner_user_id'],$d['id'],$now-30*86400]);
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_trips_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
     $t=['trip_ref'=>bin2hex(random_bytes(16)),'share_ref'=>$o['share_ref'],'state'=>'on_my_way','revision'=>1];
@@ -196,7 +202,13 @@ function vp3_phone_owner_trip_view_v1(PDO $pdo,array $d,int $now):array
     if($destination!==null)$out['current']['destination']=$t['state']==='ended'&&isset($destination['name'])?['name'=>$destination['name']]:$destination;
     if(vp3_phone_trip_controls_ready_v1($pdo))$out['current']['plan']=vp3_phone_trip_plan_view_v1($pdo,$t,$controls,$now);
     $here=vp3_phone_trip_here_row_v1($pdo,$t['trip_ref'],(int)($controls['destination_revision']??0));
-    if($here)$out['current']['here_epoch']=(int)$here['created_epoch'];
+    if($here){
+        $out['current']['here_epoch']=(int)$here['created_epoch'];
+        if(array_key_exists('coming_out_epoch',$here)){
+            $out['current']['here_ref']=$here['event_ref'];
+            $out['current']['coming_out_epoch']=(int)$here['coming_out_epoch'];
+        }
+    }
     return $out;
 }
 

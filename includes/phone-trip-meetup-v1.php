@@ -14,10 +14,14 @@ function vp3_phone_trip_meetup_install_v1(PDO $pdo,string $options):void
     )".$options);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_trip_here_v1 (
         trip_ref CHAR(32) NOT NULL,destination_revision BIGINT NOT NULL,event_ref CHAR(32) NOT NULL,
-        created_epoch BIGINT NOT NULL,expires_epoch BIGINT NOT NULL,
+        created_epoch BIGINT NOT NULL,expires_epoch BIGINT NOT NULL,coming_out_epoch BIGINT NULL,
         PRIMARY KEY(trip_ref,destination_revision),UNIQUE(event_ref),
         FOREIGN KEY(trip_ref) REFERENCES vp3_phone_owner_trips_v1(trip_ref) ON DELETE CASCADE
     )".$options);
+    if(!schema_metadata_column_exists($pdo,'vp3_phone_trip_here_v1','coming_out_epoch')){
+        try{$pdo->exec('ALTER TABLE vp3_phone_trip_here_v1 ADD COLUMN coming_out_epoch BIGINT NULL');}
+        catch(PDOException $error){if(!schema_metadata_column_exists($pdo,'vp3_phone_trip_here_v1','coming_out_epoch'))throw $error;}
+    }
 }
 
 function vp3_phone_pickup_request_ready_v1(PDO $pdo):bool
@@ -101,6 +105,29 @@ function vp3_phone_trip_here_row_v1(PDO $pdo,string $ref,int $revision):?array
     if(!schema_metadata_table_exists($pdo,'vp3_phone_trip_here_v1'))return null;
     $q=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_trip_here_v1 WHERE trip_ref=? AND destination_revision=?',[$ref,$revision]);
     $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();return $row?:null;
+}
+
+function vp3_phone_trip_coming_out_holder_v1(PDO $pdo,array $d,array $input,int $now):bool
+{
+    if($d['device_status']!=='approved')throw new RuntimeException('Phone connection unavailable.',403);
+    $ref=$input['trip_ref']??null;$hereRef=$input['here_ref']??null;
+    if(count($input)!==2||!vp3_phone_trip_controls_ref_v1($ref)||!vp3_phone_trip_controls_ref_v1($hereRef))
+        throw new RuntimeException('Choose the current I’m here alert.',422);
+    if(!vp3_phone_owner_trip_ready_v1($pdo)||!vp3_phone_owner_location_ready_v1($pdo)
+        ||!schema_metadata_column_exists($pdo,'vp3_phone_trip_here_v1','coming_out_epoch'))
+        throw new RuntimeException('Run Database Upgrade to reply.',503);
+    $trip=vp3_phone_owner_trip_row_v1($pdo,$d);
+    if(!$trip||$trip['trip_ref']!==$ref||!hash_equals($d['token_hash'],$trip['credential_hash']))
+        throw new RuntimeException('This trip changed.',409);
+    $revision=(int)(vp3_phone_trip_controls_row_v1($pdo,$ref)['destination_revision']??0);
+    $here=vp3_phone_trip_here_row_v1($pdo,$ref,$revision);
+    if(!$here||$here['event_ref']!==$hereRef)throw new RuntimeException('This I’m here alert changed.',409);
+    if($here['coming_out_epoch']!==null)return false;
+    $share=vp3_phone_owner_location_row_v1($pdo,$d);
+    if(!vp3_phone_pickup_request_active_trip_v1($trip,$share,$d,$now))throw new RuntimeException('This trip has ended.',409);
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_here_v1 SET coming_out_epoch=? WHERE trip_ref=? AND destination_revision=? AND event_ref=?',
+        [$now,$ref,$revision,$hereRef]);
+    return true;
 }
 
 function vp3_phone_trip_here_source_v1(PDO $pdo,array $d,array $source,int $now):bool

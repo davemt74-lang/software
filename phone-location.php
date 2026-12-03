@@ -25,6 +25,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="assets/phone-map/leaflet.js" defer></script>
   <link rel="stylesheet" href="phone-location-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.css'), 0, 12) ?>">
   <link rel="stylesheet" href="phone-trip-status-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.css'), 0, 12) ?>">
+  <script src="phone-trip-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-trip-status-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-owner-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-owner-location-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-agent-workspace-v1.css?v=3">
@@ -152,6 +153,8 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       <p id="phone-owner-trip-state" class="phone-trip-badge" role="status" aria-live="polite" hidden></p>
       <p id="phone-owner-trip-destination-change" class="phone-install-note" role="status" hidden></p>
       <p id="phone-owner-trip-here" class="phone-install-note" role="status" hidden></p>
+      <button id="phone-owner-trip-reply" type="button" hidden>Coming out</button>
+      <p id="phone-owner-trip-reply-status" class="phone-install-note" role="status" hidden></p>
       <div class="phone-trip-map">
         <div id="phone-owner-map" role="region" aria-label="Trip map with shared location and this phone"></div>
         <div class="phone-trip-stats" role="group" aria-label="Trip status">
@@ -181,6 +184,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       </details>
       <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
     </div>
+    <details id="phone-trip-history" class="phone-card phone-trip-history" hidden><summary>Trip history</summary></details>
     <details id="phone-location-controls" class="phone-card">
       <summary>Your location &amp; check-ins</summary>
       <p id="phone-location-status" role="status" aria-live="polite"></p>

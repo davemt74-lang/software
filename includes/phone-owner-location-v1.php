@@ -74,6 +74,7 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
     $out['trip']['recovery_ready']=vp3_phone_owner_location_recovery_ready_v1($pdo);
     $out['trip']['controls_ready']=vp3_phone_trip_controls_ready_v1($pdo);
     $out['trip']['here_ready']=schema_metadata_table_exists($pdo,'vp3_phone_trip_here_v1');
+    $out['trip']['history_ready']=$out['trip']['ready']&&vp3_phone_trip_history_ready_v1($pdo);
     $out['pickup_request_ready']=$out['trip']['ready']&&vp3_phone_pickup_request_ready_v1($pdo);
     if($out['pickup_request_ready'])$out['pickup_request']=vp3_phone_pickup_request_view_v1($pdo,$d,$now);
     if(!$r||!in_array($r['state'],['active','paused'],true)||!hash_equals($d['token_hash'],$r['credential_hash'])||$ended)return $out;
@@ -96,6 +97,7 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
 function vp3_phone_owner_location_clear_v1(PDO $pdo,array $d):void
 {
     vp3_phone_pickup_request_clear_v1($pdo,$d);
+    vp3_phone_trip_history_clear_v1($pdo,$d);
     vp3_phone_owner_arrival_clear_v1($pdo,$d,true);
     vp3_phone_owner_trip_clear_v1($pdo,$d);
     if(vp3_phone_owner_location_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_locations_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);

@@ -336,6 +336,28 @@ try{
     assert.equal(acceptedPickup.trip.current.destination.latitude,pretrip.owner_location.pickup_request.latitude);
     assert.equal(acceptedPickup.trip.current.destination.longitude,pretrip.owner_location.pickup_request.longitude);
     assert.equal(acceptedPickup.trip.current.state,'on_my_way');
+    const call=main.locator('.phone-trip-call');
+    assert.equal(await call.count(),0,'trips hide the call icon when calling is unavailable');
+    await main.evaluate(()=>{
+      window.VP3PhoneWorkspaceV1={openConnectedPhone(device,button){
+        window.testTripCall={id:device.id,label:button.getAttribute('aria-label')};return true;
+      }};
+    });
+    let callEnabled=true;
+    const callStateRoute=/\/api\/phone-tracking-v1\.php\?action=state$/;
+    await main.route(callStateRoute,async route=>{
+      const response=await route.fetch(),data=await response.json();
+      const receiver=data.devices.find(device=>device.id===firstId);
+      receiver.communication={call_permission_saved:callEnabled,profile_id:'a'.repeat(32),revision:1,phone_revision:1};
+      receiver.agent_chat={agent_id:0,conversation_id:123};
+      await route.fulfill({response,json:data});
+    });
+    await call.waitFor();
+    await call.click();
+    assert.deepEqual(await main.evaluate(()=>window.testTripCall),{id:firstId,label:'Call phone'},'the trip icon opens the existing calling workspace for the paired phone');
+    callEnabled=false;
+    await call.waitFor({state:'detached'});
+    await main.unroute(callStateRoute);
     pushFixture('dispatch');
     await main.getByRole('button',{name:'I’m here',exact:true}).click();
     await phone.locator('#phone-owner-trip-here').filter({hasText:/^I’m here · .+/}).waitFor();
@@ -349,9 +371,24 @@ try{
     await phone.locator('#phone-owner-trip-here').filter({hasText:/^I’m here · .+/}).waitFor();
     const hereHistory=(await phoneAPI(handset,'status')).device.push.delivery.history.items;
     assert.ok(hereHistory.some(item=>item.kind==='owner_trip_here'&&item.stage==='opened'));
+    await phone.getByRole('button',{name:'Coming out',exact:true}).click();
+    await phone.locator('#phone-owner-trip-reply-status').filter({hasText:'Coming out sent'}).waitFor();
+    await main.locator('.phone-trip-card-coming-out').filter({hasText:'Coming out'}).waitFor();
+    assert.match(await phone.locator('#phone-owner-trip-state').textContent(),/^On my way/);
     await main.getByRole('button',{name:'End trip',exact:true}).click();
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
+    for(const page of [main,phone]){
+      const history=page.locator('#phone-trip-history');
+      await history.getByText('Trip history',{exact:true}).click();
+      const pickups=history.locator('details').filter({has:page.locator('summary').filter({hasText:/^Pickup pin/})});
+      await pickups.first().waitFor();
+      const reply=pickups.filter({has:page.getByText('Coming out',{exact:true})});
+      await reply.locator('summary').click();
+      await reply.getByText('I’m here',{exact:true}).waitFor();
+      await reply.getByText('Coming out',{exact:true}).waitFor();
+    }
+    assert.deepEqual((await phoneAPI(second,'trip_history')).trip_history.items,[]);
   }
   assert.deepEqual(errors,[]);
-  console.log(tripMode?'PASS Real trip HTTP/browser: trip controls, pre-trip pickup request, owner approval and manual I’m here notification with receiver GPS off.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
+  console.log(tripMode?'PASS Real trip HTTP/browser: trip controls, pickup, I’m here, Coming out, scoped trip history and permission-gated calling.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
 }finally{if(browser)await browser.close();if(server)server.kill();if(router)router.close();rmSync(temp,{recursive:true,force:true});}

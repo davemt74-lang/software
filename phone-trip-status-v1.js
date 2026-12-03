@@ -23,7 +23,11 @@
       add(host,'h4','phone-trip-card-title');const state=add(host,'p','phone-trip-card-state');if(announce){state.setAttribute('role','status');state.setAttribute('aria-live','polite');}
       add(host,'p','phone-trip-card-destination');
       add(host,'p','phone-trip-card-note');const details=add(host,'details','phone-trip-card-details');add(details,'summary','').textContent='Trip progress';add(details,'ol','phone-trip-timeline');
-      if(announce){const here=add(host,'p','phone-trip-card-here');here.setAttribute('role','status');here.hidden=true;details.before(here);}
+      if(announce){
+        for(const key of ['here','coming-out']){
+          const message=add(host,'p','phone-trip-card-'+key);message.setAttribute('role','status');message.hidden=true;details.before(message);
+        }
+      }
     }
     host.dataset.state=t.state;
     setText(host.querySelector('.phone-trip-card-title'),t.state==='ended'?'Last trip':'Trip status');
@@ -35,6 +39,8 @@
     setText(host.querySelector('.phone-trip-card-note'),autoEnd?'Sharing ends after arrival at '+autoEnd+'.':(reasons[t.ended_reason]||'Last trip update:')+' '+stamp(t.updated_epoch));
     const here=host.querySelector('.phone-trip-card-here');
     if(here){const time=stamp(t.here_epoch);here.hidden=!time;setText(here,time?'I’m here · '+time:'');}
+    const comingOut=host.querySelector('.phone-trip-card-coming-out');
+    if(comingOut){const time=stamp(t.coming_out_epoch);comingOut.hidden=!time;setText(comingOut,time?'Coming out · '+time:'');}
     const timeline=Array.isArray(t.timeline)?t.timeline:[],signature=JSON.stringify([timeline,t.state]);
     if(host.dataset.timeline===signature)return;host.dataset.timeline=signature;
     const list=host.querySelector('.phone-trip-timeline');list.replaceChildren();
