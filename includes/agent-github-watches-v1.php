@@ -360,8 +360,9 @@ function vp3_github_watch_preview_v1(PDO $pdo,?int $now=null):array
 }
 function vp3_github_watch_tick_v1(PDO $pdo,?int $clock=null,?callable $http=null,int $limit=10):array
 {
-    require_once __DIR__.'/github-release-management-v1.php';
-    try{vp3_github_release_cleanup_v1($pdo,$clock??time());}catch(Throwable){error_log('VP3 GitHub release retention maintenance deferred.');}
+    // Release maintenance is optional on installations whose additive upgrade has not run.
+    require_once __DIR__.'/github-release-schema-v1.php';
+    if(vp3_github_releases_ready_v1($pdo)){try{require_once __DIR__.'/github-release-management-v1.php';vp3_github_release_cleanup_v1($pdo,$clock??time());}catch(Throwable){error_log('VP3 GitHub release retention maintenance deferred.');}}
     $now=vp3_github_watch_clock_v1($clock);vp3_github_watch_require_v1($pdo);$limit=max(1,min(50,$limit));$started=microtime(true);
     $counts=['claimed'=>0,'updated'=>0,'blocked'=>0,'deferred'=>0,'superseded'=>0,'errors'=>0];
     $pdo->prepare('UPDATE agent_github_watch_worker_v1 SET last_started_epoch=CASE WHEN last_started_epoch<? THEN ? ELSE last_started_epoch END WHERE id=1')->execute([$now,$now]);
