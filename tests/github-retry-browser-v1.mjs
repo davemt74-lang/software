@@ -3,14 +3,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {githubWatchFixture} from './fixtures/chat-github-watches-browser-v1.mjs';
 const f=await githubWatchFixture({retries:true});
-const {chromium}=await import(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');let browser,checks=0;
+const {chromium}=await import(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');let browser,page,checks=0;
 const check=(value,label)=>{assert.ok(value,label);checks++;};
 try{
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
-  const page=await browser.newPage({viewport:{width:1180,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
+  page=await browser.newPage({viewport:{width:1180,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
   await page.goto(f.base+'/chat.php');await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady());
   const card=page.locator('[data-github-watch-card]');await card.waitFor();await card.locator('summary').first().click();
-  const reviewButton=page.getByRole('button',{name:'Review retry · PRIVATE_WORKFLOW',exact:true});await reviewButton.focus();await page.keyboard.press('Enter');
+  const reviewButton=page.getByRole('button',{name:'Review retry · PRIVATE_WORKFLOW',exact:true});
+  // Chat can report context ready while its initial restore still disables actions.
+  await page.waitForFunction(()=>document.querySelector('[data-github-watch-action="retry-review"]')?.disabled===false);
+  await reviewButton.focus();await page.waitForFunction(()=>document.activeElement?.dataset.githubWatchAction==='retry-review');await page.keyboard.press('Enter');
   const approve=page.getByRole('button',{name:'Approve retry of failed jobs',exact:true});await approve.waitFor();
   const dialog=page.locator('[data-github-watch-dialog]');
   check((await dialog.innerText()).includes('Attempt 1')&&(await dialog.innerText()).includes('Failed job 201'),'review displays the exact failed attempt and jobs');
@@ -43,4 +46,11 @@ try{
   check(await card.evaluate(el=>el.closest('[data-chat-message-id]')._vp3ChatGitHubWatches.members.every(member=>member.retries.length===0)),'access withdrawal clears retained retry receipt objects');
   check(errors.length===0,'actual Chat retry journey has no browser errors');
   console.log('GITHUB_RETRY_BROWSER_V1=PASS '+checks+' checks');
+}catch(error){
+  if(page){try{
+    const diagnostic=await page.evaluate(()=>{const r=window.STONEFELLOW_CHAT_CONTINUITY_V87;return {ready:r?.isReady?.(),busy:r?.isBusy?.(),restoring:r?.isRestoring?.(),conversation:r?.conversationId?.(),reviewButtonDisabled:document.querySelector('[data-github-watch-action="retry-review"]')?.disabled,dialogStatus:document.querySelector('[data-github-watch-dialog] [role="status"]')?.textContent?.slice(0,600)};});
+    console.error('GITHUB_RETRY_BROWSER_DIAGNOSTIC_V1='+JSON.stringify(diagnostic));
+    const directory=path.resolve('artifacts/chat-source-commands');await fs.mkdir(directory,{recursive:true});await page.screenshot({path:path.join(directory,'github-retry-failure.png'),fullPage:true});
+  }catch{}}
+  throw error;
 }finally{await browser?.close();await f.close();}
