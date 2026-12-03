@@ -333,7 +333,8 @@ try{
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'Pickup pin'}).waitFor();
     const acceptedPickup=(await phoneAPI(handset,'status')).device.owner_location;
     assert.equal(acceptedPickup.pickup_request,null);
-    assert.equal(acceptedPickup.trip.current.destination.latitude,33.45);
+    assert.equal(acceptedPickup.trip.current.destination.latitude,pretrip.owner_location.pickup_request.latitude);
+    assert.equal(acceptedPickup.trip.current.destination.longitude,pretrip.owner_location.pickup_request.longitude);
     assert.equal(acceptedPickup.trip.current.state,'on_my_way');
     pushFixture('dispatch');
     await main.getByRole('button',{name:'I’m here',exact:true}).click();
