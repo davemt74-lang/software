@@ -86,6 +86,7 @@ function vp3_phone_project_intent_v1(PDO $pdo,array $device,string $submission,i
 function vp3_phone_project_publish_v1(PDO $pdo,array $device,string $submission,int $asset,string $type,string $title,float $duration): array
 {
     $owner=(int)$device['owner_user_id'];
+    if(function_exists('vp3_phone_media_retake_publish_v1')&&($retake=vp3_phone_media_retake_publish_v1($pdo,$owner,$submission))!==null)return $retake;
     $q=$pdo->prepare('SELECT * FROM vp3_phone_project_deliveries_v1 WHERE submission_id=? AND owner_user_id=?');$q->execute([$submission,$owner]);$intent=$q->fetch(PDO::FETCH_ASSOC);
     if(!$intent)throw new RuntimeException('Phone destination receipt unavailable.',503);
     $route=vp3_phone_project_route_view_v1($pdo,$device);

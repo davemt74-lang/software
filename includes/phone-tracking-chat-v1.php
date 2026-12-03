@@ -724,6 +724,11 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         if (isset($markers[$assistant])) {
             $i=$markers[$assistant];
             $context=['source'=>'private_phone_tracking','actions'=>vp3_phone_chat_actions_v1($record['map_link'],$aid,$cid,$record['map_device_id'],$record['live_device'])];
+            if(in_array($record['map_link'],['phone_media','camera_clip'],true)){
+                try{$media=vp3_phone_media_review_source_v1($pdo,(int)$user['id'],(int)$record['map_device_id']);
+                    $context['media_review_v1']=['asset_id'=>(int)$media['asset']['id'],'agent_id'=>$aid,'conversation_id'=>$cid,'message_id'=>$assistant];
+                }catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404,409],true))throw $e;}
+            }
             if($record['map_link']==='phone_media'){
                 require_once __DIR__.'/agent-video-specialist-v1.php';
                 $receipt=vp3_video_specialist_receipt_v1($pdo,(int)$user['id'],$aid,$cid,$assistant);
