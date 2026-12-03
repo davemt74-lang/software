@@ -136,6 +136,7 @@
   let annotationGeometry = null;
   let specialistMode = false;
   let workspace = false;
+  let taskControlsView = null;
   let officeAllLoaded = false;
   let officeList = null;
   const officePages = new Map();
@@ -234,6 +235,7 @@
     engagementPages.clear();
   }
   function clear() {
+    taskControlsView?.dispose(); taskControlsView = null;
     stop();
     annotationGeometry?.disconnect();annotationGeometry = null;
     for (const value of annotationGmailCards.values()) window.VP3GmailCaptureChatV1?.dispose?.(value.host);
@@ -625,6 +627,7 @@
     host.style.setProperty('--specialist-top',`${top}px`);
   }
   function showWorkspace(expanded) {
+    if (!expanded) { taskControlsView?.dispose(); taskControlsView = null; }
     workspace = expanded;
     if (expanded) host.dataset.workspace = 'true';
     else delete host.dataset.workspace;
@@ -644,6 +647,7 @@
       stop();
       void read();
     }
+    if (family(selectedSpecialist) === 'tasks' && expanded && window.VP3TaskWorkspaceV1) mountTaskControls(scope(true));
     if (snapshot) render();
     else renderSpecialists();
     positionSpecialist();
@@ -1268,6 +1272,13 @@
     backButton = button('Back',() => specialistSettings ? closeSpecialistSettings() : showWorkspace(false));
     backButton.hidden = true;
     header.append(heading);
+    if (id === 'tasks' && window.VP3TaskWorkspaceV1) {
+      const add = button('+',event => {
+        if (!event.isTrusted || participant() || specialistScope !== signature(scope(true))) return;
+        showWorkspace(true); mountTaskControls(scope(true)); taskControlsView?.create('task');
+      });
+      add.setAttribute('aria-label','Create task or list'); add.title = 'Create task or list'; header.append(add);
+    }
     if (id === 'gmail' && typeof window.VP3EmailComposerV1?.openCompose === 'function') {
       const compose = button('+',async event => {
         if (!event.isTrusted || specialistScope !== signature(scope(true))) return;
@@ -3145,6 +3156,11 @@
     }
     return keys;
   }
+  function mountTaskControls(current) {
+    if (!taskControlsView && current && !participant()) taskControlsView = window.VP3TaskWorkspaceV1?.mount({host:sections,scope:current,
+      current:() => opened && officeWorkspace() && !participant() && signature(current) === signature(scope(true)),
+      onChange:() => { stop(); void read(); }});
+  }
   function renderOfficeCollection(current,data,source) {
     const id = source.id;
     const extra = officePages.get(id);
@@ -3678,6 +3694,7 @@
       return;
     }
     if (officeWorkspace()) {
+      if (window.VP3TaskWorkspaceV1 && !participant()) { mountTaskControls(current); return; }
       if (officeList) {
         const restoreBack = sections.querySelector('[data-office-inventory-back]') === document.activeElement;
         const back = button('Back to inventory',() => selectOfficeList(0));
@@ -3739,7 +3756,7 @@
       renderWorkspaceSources(current);
       const hasActivity = specialistsHost.childElementCount || coordinationHost.childElementCount || sections.childElementCount;
       status.textContent = hasActivity ? '' : 'No current activity to show.';
-      if (officeWorkspace() && !officeAllLoaded && !officeList) status.textContent = 'Loading saved tasks, lists and reminders…';
+      if (officeWorkspace() && !taskControlsView && !officeAllLoaded && !officeList) status.textContent = 'Loading saved tasks, lists and reminders…';
       positionSpecialist();
       return;
     }

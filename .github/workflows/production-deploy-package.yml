@@ -51,6 +51,9 @@ jobs:
           cat > _deploy/VP3_RELEASE.json <<EOF
           {
             "release": "VP3 Cloud Production",
+            "task_controls": "sidebar-manual-v1",
+            "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
+            "task_controls_upgrade_note": "docs/TASK-CONTROLS-DEPLOY.txt",
             "mission_lifecycle_section": "A5C11",
             "research_section": "R3",
             "capture_routing_section": "R4",
