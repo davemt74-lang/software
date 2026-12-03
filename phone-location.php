@@ -41,6 +41,9 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="phone-media-submission-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-submission-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-media-review-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-v1.css'), 0, 12) ?>">
   <script src="phone-production-tasks-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-production-tasks-v1.js'), 0, 12) ?>" defer></script>
+  <script src="voice-lease-v122.js?v=<?= substr(hash_file('sha256', __DIR__ . '/voice-lease-v122.js'), 0, 12) ?>" defer></script>
+  <script src="task-controls-voice-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/task-controls-voice-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-task-lists-v3.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-task-lists-v3.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-review-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-review-holder-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
   <script src="phone-agent-chat-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-agent-chat-v1.js'), 0, 12) ?>" defer></script>
@@ -213,6 +216,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   </section>
   <section id="phone-requests" role="tabpanel" aria-labelledby="phone-tab-requests" hidden>
     <div class="phone-card"><h1>Requests</h1><p id="phone-requests-status" role="status">Connect this phone to review information requests.</p>
+        <section id="phone-shared-task-lists" class="phone-shared-lists-v3" hidden></section>
         <section id="phone-production-requests" class="phone-media-review-list" hidden></section>
         <section id="phone-media-retake-requests" class="phone-media-review-list" hidden></section>
         <details id="phone-information" class="phone-permission" open hidden>

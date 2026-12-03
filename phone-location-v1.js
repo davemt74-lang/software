@@ -159,6 +159,7 @@
   const camera = window.VP3PhoneCameraHolder?.(request);
   const mediaSubmission = window.VP3PhoneMediaSubmissionV1?.({beforeCapture:()=>camera?.prepareCapture?.()});
   const productionTasks=window.VP3PhoneProductionTasksV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
+  const sharedTaskLists=window.VP3PhoneTaskListsV3?.({request});
   const mediaReviews=window.VP3PhoneMediaReviewsHolderV1?.({request,submission:mediaSubmission,openEditor:()=>chat?.openEditor?.()});
   const savedPlace = window.VP3PhoneSavedPlace?.(request);
   const ownerLocation = window.VP3PhoneOwnerLocationV1?.(request);
@@ -393,6 +394,7 @@
     chat?.bind(paired?.id || null, available && navigator.onLine !== false);
     chat?.setEditor({enabled:paired?.editor_access?.enabled===true});
     productionTasks?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
+    sharedTaskLists?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     mediaReviews?.bind(paired,secure&&available&&!initial&&!dead&&!pending&&navigator.onLine!==false);
     agentWorkspace?.bind(paired,secure&&available&&!initial&&!dead&&navigator.onLine!==false&&!queued&&!claim);
     const gps = Boolean(secure && navigator.geolocation);
