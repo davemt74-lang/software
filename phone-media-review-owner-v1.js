@@ -40,7 +40,7 @@
     if(!valid(s)||!s.view)return;stopVoice(s);const v=s.view;s.body.replaceChildren();s.status=make('p');s.status.role='status';
     s.body.append(make('strong',v.title),make('p',labels[v.state]||'Review unavailable'));
     const media=make(v.media_type==='photo'?'img':'video');media.src=v.media_url;if(v.media_type==='photo')media.alt='Submitted photo';else{media.controls=true;media.playsInline=true;media.preload='metadata';}s.body.append(media);
-    if(v.retake)s.body.append(make('p',v.retake.instructions),make('p','Retake: '+v.retake.state));
+    if(v.retake)s.body.append(make('p',v.retake.instructions),make('p','Retake: '+v.retake.state.replaceAll('_',' ')));
     s.actions=make('div');s.actions.className='phone-media-review-actions';s.body.append(s.actions);
     button(s,'Refresh review',()=>void load(s));
     if(v.state==='received')button(s,'Mark reviewed',()=>void act(s,'media_review_mark'));

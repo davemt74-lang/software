@@ -533,6 +533,7 @@ jobs:
         run: |
           php tests/phone-media-submission-v1.php
           php tests/phone-media-review-v1.php
+          php tests/phone-tracking-chat-v1.php
           node tests/chat-voice-dictation-v1.mjs
           php tests/phone-project-routing-v1.php
           php tests/agent-video-specialist-v1.php

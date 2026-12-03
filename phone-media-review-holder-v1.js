@@ -36,7 +36,7 @@
           if(!/^[a-f0-9]{32}$/.test(row.review_ref)||!labels[row.state])continue;
           const card=make('article');card.dataset.mediaReviewRef=row.review_ref;
           card.append(make('strong',row.title),make('p',labels[row.state]));
-          if(row.retake){card.append(make('p',row.retake.instructions),make('small','Retake '+row.retake.state+' · '+new Date(row.retake.expires_epoch*1000).toLocaleString()));}
+          if(row.retake){card.append(make('p',row.retake.instructions),make('small','Retake '+row.retake.state.replaceAll('_',' ')+' · '+new Date(row.retake.expires_epoch*1000).toLocaleString()));}
           const actions=make('div');actions.className='phone-media-review-actions';card.append(actions);
           const view=make('button','View this file');view.type='button';actions.append(view);
           view.onclick=async()=>{

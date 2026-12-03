@@ -44,16 +44,23 @@ function vp3_phone_media_review_ready_v1(PDO $pdo): bool
 /** A real private Chat receipt, its native phone source and the actual file must still agree. */
 function vp3_phone_media_review_source_v1(PDO $pdo,int $owner,int $asset): array
 {
+    foreach(['user_media_assets','vp3_phone_chat_turns_v1','chat_messages','chat_conversations'] as $table)
+        if(!schema_metadata_table_exists($pdo,$table))throw new RuntimeException('Submitted media unavailable.',404);
     $a=vp3_phone_sql_v1($pdo,'SELECT * FROM user_media_assets WHERE id=? AND user_id=?',[$asset,$owner])->fetch(PDO::FETCH_ASSOC);
-    if(!$a||!in_array($a['media_type'],['photo','video'],true)||!media_studio_asset_payload($a)['available'])
+    $root=realpath(media_studio_user_root($owner));
+    $path=$a?realpath(STONEFELLOW_ROOT.'/'.ltrim((string)$a['file_path'],'/')):false;
+    // Publication/cron callers need no web URL formatter or browser session.
+    if(!$a||!in_array($a['media_type'],['photo','video'],true)||!is_string($root)||!is_string($path)
+        ||!str_starts_with($path,$root.DIRECTORY_SEPARATOR)||!is_file($path)||filesize($path)<=0)
         throw new RuntimeException('Submitted media unavailable.',404);
     if($a['source']==='phone_companion'){
+        if(!schema_metadata_table_exists($pdo,'vp3_phone_media_submissions_v1'))throw new RuntimeException('Submitted media unavailable.',404);
         $s=vp3_phone_sql_v1($pdo,'SELECT id AS source_id,device_id,agent_id,conversation_id,receipt_id,signature FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND asset_id=?',[$owner,$asset])->fetch(PDO::FETCH_ASSOC);
         $link='phone_media';
     }elseif($a['source']==='phone_camera'){
-        $s=vp3_phone_sql_v1($pdo,"SELECT r.id AS source_id,s.device_id,s.agent_id,s.conversation_id,r.receipt_id,r.take_id AS signature
+        $s=schema_metadata_table_exists($pdo,'vp3_phone_camera_recordings_v1')&&schema_metadata_table_exists($pdo,'vp3_phone_camera_sessions_v1')?vp3_phone_sql_v1($pdo,"SELECT r.id AS source_id,s.device_id,s.agent_id,s.conversation_id,r.receipt_id,r.take_id AS signature
             FROM vp3_phone_camera_recordings_v1 r JOIN vp3_phone_camera_sessions_v1 s ON s.id=r.session_id
-            WHERE s.owner_user_id=? AND r.asset_id=? AND r.state='submitted'",[$owner,$asset])->fetch(PDO::FETCH_ASSOC);
+            WHERE s.owner_user_id=? AND r.asset_id=? AND r.state='submitted'",[$owner,$asset])->fetch(PDO::FETCH_ASSOC):false;
         $link='camera_clip';
         // The camera session may be cleaned up after submission. A source witness
         // frozen during native publication still requires the real private Chat
