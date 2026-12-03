@@ -79,3 +79,19 @@ return false;`);
     };
   } catch (error) { await close();throw error; }
 }
+
+// Capture the receipt being qualified after real responsive transitions settle.
+export async function showGitHubReceiptForScreenshot(page, receipt) {
+  await page.locator('#chatSidebar').evaluate(async sidebar => {
+    await Promise.all(sidebar.getAnimations().map(animation => animation.finished.catch(() => {})));
+  });
+  await receipt.evaluate(element => element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await receipt.evaluate(element => {
+    const r=element.getBoundingClientRect();
+    const x=Math.max(1,Math.min(innerWidth-1,r.left+r.width/2));
+    const y=Math.max(80,Math.min(innerHeight-100,r.top+r.height/2));
+    return r.width>0 && r.height>0 && r.top<innerHeight && r.bottom>80
+      && element.contains(document.elementFromPoint(x,y));
+  }), 'The actual release receipt must be visible and unobscured in its retained screenshot.');
+}
