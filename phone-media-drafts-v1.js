@@ -19,6 +19,8 @@
     &&hex(r.deviceId)&&Number.isSafeInteger(r.generation)&&r.generation>0&&r.scope.startsWith(r.deviceId+':')&&/^[a-f0-9]{32}:(?:[1-9][0-9]*|[a-f0-9]{64})$/.test(r.scope)&&r.key===r.scope+':'+r.kind+':'+r.id&&Number.isFinite(r.created)&&r.created<=now&&r.created+ttl>now
     &&['image/jpeg','image/png','image/webp','video/mp4','video/webm','video/quicktime'].includes(r.mime)&&typeof r.filename==='string'&&Array.from(r.filename).length<=190&&typeof r.mime==='string'
     &&(!Object.hasOwn(r,'retakeRef')||r.kind==='editor'&&hex(r.retakeRef))
+    &&(!Object.hasOwn(r,'assignmentRef')||r.kind==='editor'&&hex(r.assignmentRef)&&Number.isSafeInteger(r.assignmentVersion)&&r.assignmentVersion>0&&!r.retakeRef)
+    &&(!Object.hasOwn(r,'assignmentVersion')||Object.hasOwn(r,'assignmentRef'))
     &&(r.blob===null||r.blob instanceof Blob&&r.blob.size>0&&r.blob.size<=32*1024*1024);}
   async function transaction(expected,action,value){
     const db=await database();return new Promise((resolve,reject)=>{

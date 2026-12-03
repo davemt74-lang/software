@@ -54,16 +54,17 @@ try {
     if ($multipart && (int)($_SERVER['CONTENT_LENGTH']??0)>VP3_PHONE_RECORD_CHUNK_V1+16384) throw new RuntimeException('Recording chunk too large.',413);
     $mediaSubmission=($_GET['media_submit']??null)==='1';
     if ($mediaSubmission && !$multipart) throw new RuntimeException('Use a media file upload.',422);
-    $input = $multipart ? ['action'=>$mediaSubmission?'media_submit_chunk':'camera_record_chunk'] : (($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_attach_file']):vp3_phone_http_json_v1(['camera_offer','camera_map_offer','camera_chat_offer']));
+    $input = $multipart ? ['action'=>$mediaSubmission?'media_submit_chunk':'camera_record_chunk'] : (($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_attach_file']):vp3_phone_http_json_v1(['camera_offer','camera_map_offer','camera_chat_offer','production_question','production_decline']));
     $action = $input['action'] ?? null;
     unset($input['action']);
     $cameraAction = in_array($action, ['camera_status','camera_prepare','camera_start','camera_offer','camera_stop','camera_map_offer','camera_chat_offer'],true);
     $chatAction = in_array($action,['chat_status','chat_send'],true);
     $recordAction=in_array($action,['camera_record_accept','camera_record_review','camera_record_decline'],true);
     $mediaAction=in_array($action,['media_submit_discard','media_submit_status'],true);
+    $productionAction=in_array($action,['production_tasks','production_task_read','production_accept','production_decline','production_question'],true);
     $reviewAction=in_array($action,['media_review_list','media_review_read','media_review_file'],true);
     $handoffTargetAction=in_array($action,['handoff_claim','handoff_check','handoff_finish'],true);
-    if (!$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','start','fix','stop','denied','disconnect',
+    if (!$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','start','fix','stop','denied','disconnect',
         'accept_history','decline_history','stop_history','set_place_permission','location_checkin','location_checkout','checkin_label','checkin_forget',
         'accept_arrival','decline_arrival','stop_arrival','holder_save_place','save_communication_profile','information_list','information_accept','information_decline','information_ack','information_reply','information_attach_file','information_download','dialer_preferences','dialer_claim','dialer_handled','dialer_decline','managed_respond','native_dialthrough_issue','managed_recording_withdraw','handoff_offer','handoff_cancel','push_register','push_disable','push_test','push_resolve'], true)) {
         throw new RuntimeException('Unknown action.', 422);
@@ -77,6 +78,8 @@ try {
         $result=vp3_phone_handoff_target_v1($pdo,$token,$action,$input,time());
     } elseif ($multipart) {
         $result=$mediaSubmission ? vp3_phone_media_upload_v1($pdo,$token,$_POST,$_FILES) : vp3_phone_record_upload_v1($pdo,$token,$_POST,$_FILES);
+    } elseif ($productionAction) {
+        $result=vp3_production_holder_v1($pdo,$token,$action,$input);
     } elseif ($reviewAction) {
         $result=vp3_phone_media_review_holder_v1($pdo,$token,$action,$input);
         if($action==='media_review_file'){

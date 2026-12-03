@@ -1,0 +1,34 @@
+VP3 Productions, stories and capture assignments v1
+
+Upload/extract the full merged Cloud deployment package, run Database Upgrade,
+then reload VP3 and the companion app. No new cron job is required.
+
+Open Productions in the main workspace sidebar (also available from the Video
+Editor's menu). Create a production, optionally create stories, and link an
+existing saved editor project. Create a capture task, then Send assignment to an
+approved phone whose Editor uploads are enabled. Send assignment explicitly establishes its private Phone Chat if this
+legacy pairing has none. A story's linked project overrides the production default.
+
+The phone sees only its own assignments in Editor and Requests. It can accept,
+ask a question, decline, capture/choose media, review, then explicitly submit.
+The owner can Reply to phone on the same task; its reply is shared and notified.
+Submission saves private project media and the existing high-priority Video
+Specialist/Top of Mind receipt, even with the owner editor closed. It never
+appends or replaces timeline clips automatically. Review take in Chat uses the
+existing owner review/retake controls. Approval completes the capture task.
+
+Changing the general phone destination or production/story project affects
+future assignments, not an assignment already sent. Cancelling a task stops its
+pending upload/retakes and keeps accepted media. Archiving cancels unfinished
+tasks; restoring the production does not revive those cancelled assignments.
+
+Existing PWA notifications require configured phone-push-worker-v1.php --once,
+server delivery credentials, notification permission and a current subscription.
+This release reuses that queue and its delivery history. It does not bypass OS
+notification permission. Physical iPhone capture, background delivery and codec
+compatibility still need device testing after David uploads the release.
+
+Database Upgrade explicitly creates six vp3_production* tables. Ordinary reads
+and writes never create tables or run AI production/editing jobs. This phase
+provides manual planning/assignment/progress only; autonomous Production
+Specialist planning, advanced video edits and final export are later phases.

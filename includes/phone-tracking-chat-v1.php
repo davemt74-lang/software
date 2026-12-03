@@ -203,6 +203,7 @@ function vp3_phone_chat_authorize_v1(PDO $pdo,array $user,array $principal,array
 
 function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null): array
 {
+    if($mapLink==='production')return is_string($deviceId)&&preg_match('/^[a-f0-9]{32}$/D',$deviceId)?[['type'=>'open_url','label'=>'Open production task','url'=>url('/productions.php?task='.$deviceId)]]:[];
     if ($mapLink==='' || $mapLink==='localresult' || $mapLink==='voicemail') return [];
     if (in_array($mapLink,['camera_clip','phone_media'],true)) {
         $asset=filter_var($deviceId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -631,9 +632,10 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
     $cameraPending=vp3_phone_camera_pending_v1($pdo,$uid,$aid,$cid);
     $pairedPending=vp3_paired_phone_pending_v1($pdo,$uid,$aid,$cid);
     $recordPending=vp3_phone_record_pending_v1($pdo,$uid,$aid,$cid);
+    $productionPending=(bool)vp3_production_announcements_v1($pdo,$uid,$aid,$cid,false);
     $mediaPending=(bool)vp3_phone_media_announcements_v1($pdo,$uid,$aid,$cid,false);
     $informationPending=(bool)vp3_phone_information_announcements_v1($pdo,$uid,$aid,$cid,false);
-    if (!$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
+    if (!$productionPending && !$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
     vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
     $eligible=static function(int $offerId) use($pdo,$user,$principal,$input,$cid): bool {
         try {
@@ -665,6 +667,7 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
                 $updates[]=vp3_phone_chat_announcement_v1($row);
             }
         }
+        if($productionPending)$updates=array_merge($updates,vp3_production_announcements_v1($pdo,$uid,$aid,$cid,true));
         if ($informationPending) $updates=array_merge($updates,vp3_phone_information_announcements_v1($pdo,$uid,$aid,$cid,true));
         if ($pairedPending) $updates=array_merge($updates,vp3_paired_phone_owner_updates_v1($pdo,$uid,$aid,$cid));
         if ($cameraPending) $updates=array_merge($updates,vp3_phone_camera_chat_updates_v1($pdo,$uid,$aid,$cid));
