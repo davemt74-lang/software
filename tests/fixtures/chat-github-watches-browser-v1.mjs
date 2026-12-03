@@ -7,7 +7,8 @@ import {fileURLToPath} from 'node:url';
 import {localPort} from './phone-site-v1.mjs';
 
 const source = path.resolve(fileURLToPath(new URL('../..',import.meta.url)));
-export async function githubWatchFixture({repairs = false,retries = false,dependencies = false,dashboard = false,insights = false} = {}) {
+export async function githubWatchFixture({repairs = false,retries = false,dependencies = false,dashboard = false,insights = false,releases = false} = {}) {
+  if(releases){dashboard=true;dependencies=true;}
   if(insights){dashboard=true;dependencies=true;}
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'vp3-chat-github-http-'));
   const php = process.env.VP3_PHP_BINARY || process.env.PHP_BINARY || 'php';
@@ -20,36 +21,37 @@ export async function githubWatchFixture({repairs = false,retries = false,depend
   const close = async () => { if (server?.pid) { try { process.kill(-server.pid,'SIGTERM'); } catch {} } await fs.rm(root,{recursive:true,force:true}); };
   try {
     for (const directory of ['api','includes',...(dashboard?['admin']:[])]) await fs.mkdir(path.join(root,directory));
-    for (const name of ['chat-sources-v1.php','chat-github-watches-v1.php','chat-v236.php',...(dashboard?['github-project-dashboard-v1.php','admin-github-connection-status-v1.php']:[]),...(insights?['github-ci-insights-v1.php']:[])]) await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
+    for (const name of ['chat-sources-v1.php','chat-github-watches-v1.php','chat-v236.php',...(dashboard?['github-project-dashboard-v1.php','admin-github-connection-status-v1.php']:[]),...(insights?['github-ci-insights-v1.php']:[]),...(releases?['github-releases-v1.php']:[])]) await fs.copyFile(path.join(source,'api',name),path.join(root,'api',name));
     for (const entry of await fs.readdir(path.join(source,'includes'),{withFileTypes:true})) if (entry.isFile() && entry.name !== 'bootstrap.php')
       await fs.symlink(path.join(source,'includes',entry.name),path.join(root,'includes',entry.name));
     await fs.writeFile(path.join(root,'includes/bootstrap.php'),'<?php require getenv("VP3_CSG_HTTP_SOURCE")."/tests/fixtures/chat-github-watches-http-v1.php";');
+    if(releases)await fs.copyFile(path.join(source,'github-release-download-v1.php'),path.join(root,'github-release-download-v1.php'));
     if(dashboard){
       await fs.copyFile(path.join(source,'github-workspace.php'),path.join(root,'github-workspace.php'));
       // Page asset hashes resolve against the isolated root too.
-      for(const name of ['github-project-dashboard-v1.js','github-workspace-v1.js','github-ci-insights-v1.js'])await fs.symlink(path.join(source,name),path.join(root,name));
+      for(const name of ['github-project-dashboard-v1.js','github-workspace-v1.js','github-ci-insights-v1.js','github-releases-v1.js'])await fs.symlink(path.join(source,name),path.join(root,name));
       for(const name of ['github-connection-status.php','_header.php','_footer.php','admin-header-standard-v1.css','admin-agent-v1.css'])await fs.copyFile(path.join(source,'admin',name),path.join(root,'admin',name));
       await fs.appendFile(path.join(root,'includes/bootstrap.php'),'require_once getenv("VP3_CSG_HTTP_SOURCE")."/tests/fixtures/github-dashboard-shell-v1.php";');
     }
-    run('csg_http_fixture_seed(' + String(repairs) + ',' + String(retries) + ',' + String(dependencies) + ',' + String(insights) + ');');
+    run('csg_http_fixture_seed(' + String(repairs) + ',' + String(retries) + ',' + String(dependencies) + ',' + String(insights) + ',' + String(releases) + ');');
     await fs.writeFile(path.join(root,'session.php'),`<?php require __DIR__.'/includes/bootstrap.php';header('Content-Type: application/json');echo json_encode(['csrf'=>csrf_token(),'binding'=>vp3_catch_up_page_binding_v1(current_user())]);`);
     const composer = (await fs.readFile(path.join(source,'chat-legacy-v108.php'),'utf8')).match(/<form class="chat-composer" id="chatForm">[\s\S]*?<\/form>/)?.[0];
     assert.ok(composer,'Use the production Chat composer markup.');
     await fs.writeFile(path.join(root,'chat.php'),`<?php require __DIR__.'/includes/bootstrap.php';$user=current_user();$binding=vp3_catch_up_page_binding_v1($user);$cid=max(1,(int)($_GET['conversation_id']??11));
 $chat=['userId'=>1,'agentId'=>7,'csrf'=>csrf_token(),'endpoint'=>'/api/chat-v236.php?agent=7','initialView'=>'chat','initialConversationId'=>$cid,'workingAttentionBinding'=>$binding];
 $sources=['ownerKey'=>'1','agentId'=>7,'csrf'=>csrf_token(),'endpoint'=>'/api/chat-sources-v1.php','workingAttentionBinding'=>$binding];
-$watches=['ownerKey'=>'1','agentId'=>7,'csrf'=>csrf_token(),'endpoint'=>'/api/chat-github-watches-v1.php','workspaceUrl'=>'/github-workspace.php','workingAttentionBinding'=>$binding];
+$watches=['ownerKey'=>'1','agentId'=>7,'csrf'=>csrf_token(),'endpoint'=>'/api/chat-github-watches-v1.php','workspaceUrl'=>'/github-workspace.php','workingAttentionBinding'=>$binding,'releasesEndpoint'=>'/api/github-releases-v1.php'];
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GitHub Chat fixture</title>
-${['chat.css','chat-v97.css','chat-v100.css','chat-rail-controls-v132.css','agent-ui-v034.css','chat-tools.css','chat-source-commands-v1.css','chat-github-watches-v1.css'].map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}
+${['chat.css','chat-v97.css','chat-v100.css','chat-rail-controls-v132.css','agent-ui-v034.css','chat-tools.css','chat-source-commands-v1.css','chat-github-watches-v1.css','github-workspace-v1.css','github-releases-v1.css'].map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}
 <script>window.STONEFELLOW_CHAT=<?=json_encode($chat)?>;window.VP3_CHAT_SOURCES_V1=<?=json_encode($sources)?>;window.VP3_CHAT_GITHUB_WATCHES_V1=<?=json_encode($watches)?>;</script>
-${['chat.js','chat-tools.js','chat-source-commands-v1.js','chat-github-watches-v1.js'].map(name=>'<script defer src="/'+name+'"></script>').join('')}
+${['chat.js','chat-tools.js','chat-source-commands-v1.js','chat-github-watches-v1.js','github-releases-v1.js'].map(name=>'<script defer src="/'+name+'"></script>').join('')}
 </head><body><div class="chat-app"><aside class="chat-sidebar"><button id="newChatButton">New chat</button><div id="chatHistory"></div></aside><main class="chat-main"><header class="chat-topbar"><strong>VP3 Agent Chat</strong></header><section class="chat-thread" id="chatThread" data-view="chat"><div id="chatWelcome" hidden></div></section><div class="chat-composer-shell" id="chatComposerShell">${composer.replace('aria-label="Message Stonefellow"','aria-label="Chat draft"')}</div></main></div></body></html>`);
     await fs.writeFile(path.join(root,'ready.txt'),'ready');
     await fs.writeFile(path.join(root,'router.php'),`<?php
 $path=(string)parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(preg_match('~\\.(css|js)$~',$path)){$file=realpath(getenv('VP3_CSG_HTTP_SOURCE').$path);if($file&&str_starts_with($file,getenv('VP3_CSG_HTTP_SOURCE').'/')){header('Content-Type: '.(str_ends_with($file,'.css')?'text/css':'text/javascript'));readfile($file);return true;}}
 if($path==='/api/chat-v236.php'){$input=json_decode((string)file_get_contents('php://input'),true)?:[];if(($input['action']??'')==='activity'){require __DIR__.'/includes/bootstrap.php';$cid=(int)($input['conversation_id']??11);$q=db()->prepare('SELECT COALESCE(MAX(id),0) FROM chat_messages WHERE conversation_id=?');$q->execute([$cid]);header('Content-Type: application/json');echo json_encode(['ok'=>true,'updates'=>[],'latest_id'=>0,'unread_count'=>0,'conversation_id'=>$cid,'latest_message_id'=>(int)$q->fetchColumn()]);return true;}}
-if(str_starts_with($path,'/api/')&&!in_array($path,['/api/chat-sources-v1.php','/api/chat-github-watches-v1.php','/api/chat-v236.php',${dashboard?"'/api/github-project-dashboard-v1.php','/api/admin-github-connection-status-v1.php',":''}${insights?"'/api/github-ci-insights-v1.php',":''}],true)){header('Content-Type: application/json');echo '{"ok":true,"items":[],"unread":0,"agents":[]}';return true;}
+if(str_starts_with($path,'/api/')&&!in_array($path,['/api/chat-sources-v1.php','/api/chat-github-watches-v1.php','/api/chat-v236.php',${dashboard?"'/api/github-project-dashboard-v1.php','/api/admin-github-connection-status-v1.php',":''}${insights?"'/api/github-ci-insights-v1.php',":''}${releases?"'/api/github-releases-v1.php',":''}],true)){header('Content-Type: application/json');echo '{"ok":true,"items":[],"unread":0,"agents":[]}';return true;}
 return false;`);
     const port = await localPort(),base = 'http://127.0.0.1:' + port;
     server = spawn(php,['-d','display_errors=0','-d','opcache.enable_cli=0','-S','127.0.0.1:' + port,'-t',root,path.join(root,'router.php')],{env,detached:true,stdio:['ignore','ignore','pipe']});

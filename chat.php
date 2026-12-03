@@ -654,11 +654,12 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-source-co
     . '<script src="'.e(url('/chat-source-commands-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-source-commands-v1.js'),0,12))).'" defer></script>';
 $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-github-watches-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-github-watches-v1.css'),0,12))).'">'
     . '<script>window.VP3_CHAT_GITHUB_WATCHES_V1='.json_encode([
-        'endpoint'=>url('/api/chat-github-watches-v1.php'),'workspaceUrl'=>url('/github-workspace.php'),
+        'releasesEndpoint'=>url('/api/github-releases-v1.php'),'can_verify_installation'=>user_has_role('admin',$user,true)&&has_permission('admin.access',$user,true),'endpoint'=>url('/api/chat-github-watches-v1.php'),'workspaceUrl'=>url('/github-workspace.php'),
         'csrf'=>csrf_token(),'ownerKey'=>(string)$user['id'],'agentId'=>(int)($activeUserAgent['id']??0),
         'workingAttentionBinding'=>$workingAttentionBinding,
     ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
-    . '<script src="'.e(url('/chat-github-watches-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-github-watches-v1.js'),0,12))).'" defer></script>';
+    . '<script src="'.e(url('/chat-github-watches-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-github-watches-v1.js'),0,12))).'" defer></script>'
+    . '<link rel="stylesheet" href="'.e(url('/github-releases-v1.css')).'"><script src="'.e(url('/github-releases-v1.js?v='.substr(hash_file('sha256',__DIR__.'/github-releases-v1.js'),0,12))).'" defer></script>';
 $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-image-composer-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-image-composer-v1.css'),0,12))).'">'
     . '<script>window.VP3_IMAGE_COMPOSER_V1='.json_encode([
         'endpoint'=>url('/api/chat-canvas-media-v1.php'),

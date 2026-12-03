@@ -1081,6 +1081,12 @@ jobs:
             exit 1
           fi
 
+          for file in VP3_RELEASE_POLICY.json github-releases-v1.js github-releases-v1.css github-release-download-v1.php api/github-releases-v1.php includes/github-release-management-v1.php includes/github-release-package-v1.php includes/github-release-proof-v1.php includes/github-release-installation-v1.php includes/github-release-schema-v1.php docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt; do test -f "_deploy/$file"; done
+          python3 tools/github-release-manifest-v1.py --source . --directory _deploy \
+            --repository "$GITHUB_REPOSITORY" --commit "$VP3_RELEASE_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          python3 -m json.tool _deploy/VP3_RELEASE_MANIFEST.json >/dev/null
+
           (
             cd _deploy
             zip -q -r ../software-deploy.zip .

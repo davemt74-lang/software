@@ -90,6 +90,13 @@ on:
       - 'tests/github-dependencies-*'
       - 'github-project-dashboard-v1.*'
       - 'github-ci-insights-v1.js'
+      - 'github-release*'
+      - 'includes/github-release-*.php'
+      - 'api/github-releases-v1.php'
+      - 'tools/github-release-manifest-v1.py'
+      - 'VP3_RELEASE_POLICY.json'
+      - 'tests/github-release-*'
+      - 'tests/fixtures/github-release-*'
       - 'includes/github-ci-*.php'
       - 'api/github-ci-insights-v1.php'
       - 'tests/github-ci-insights-*'
@@ -213,6 +220,13 @@ on:
       - 'tests/github-dependencies-*'
       - 'github-project-dashboard-v1.*'
       - 'github-ci-insights-v1.js'
+      - 'github-release*'
+      - 'includes/github-release-*.php'
+      - 'api/github-releases-v1.php'
+      - 'tools/github-release-manifest-v1.py'
+      - 'VP3_RELEASE_POLICY.json'
+      - 'tests/github-release-*'
+      - 'tests/fixtures/github-release-*'
       - 'includes/github-ci-*.php'
       - 'api/github-ci-insights-v1.php'
       - 'tests/github-ci-insights-*'
@@ -279,7 +293,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip
           coverage: none
       - name: Review queue, draft lifecycle, private attachments, and styled content
         run: |
@@ -464,7 +478,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip
           coverage: none
       - name: Reviewed source groups, private provider boundaries and exact image inputs
         run: |
@@ -482,12 +496,19 @@ jobs:
           php tests/github-dependencies-native-v1.php
           php tests/github-project-dashboard-native-v1.php
           php tests/github-ci-insights-native-v1.php
+          python3 tests/github-release-manifest-v1.py
+          php tests/github-release-proof-v1.php
+          php tests/github-release-package-v1.php
+          php tests/github-release-download-v1.php
+          php tests/github-release-native-v1.php
+          php tests/github-release-installation-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-repair-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-repair-tracking-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-retry-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-dependencies-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-project-dashboard-native-v1.php
           VP3_TEST_MYSQL_DSN= php tests/github-ci-insights-native-v1.php
+          VP3_TEST_MYSQL_DSN= php tests/github-release-native-v1.php
           php tests/chat-image-references-v1.php
       - name: Existing capture and image contracts
         run: |
@@ -497,7 +518,7 @@ jobs:
           php tests/chat-image-studio-v1.php
       - name: PHP syntax
         run: |
-          for file in includes/github-ci-*.php api/github-ci-insights-v1.php includes/github-project-dashboard-v1.php includes/admin-github-connection-status-v1.php api/github-project-dashboard-v1.php api/admin-github-connection-status-v1.php github-workspace.php admin/github-connection-status.php includes/agent-github-repair*.php includes/agent-github-retr*.php includes/agent-development-v1.php includes/agent-github-investigation-v1.php includes/agent-github-watches-v1.php includes/agent-github-specialist-v1.php includes/agent-development-github-v1.php includes/agent-connection-github-v1.php connection-github.php includes/chat-sources*.php includes/chat-github-*.php includes/private-owner-chat-v1.php api/chat-github-watches-v1.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
+          for file in includes/github-release-*.php api/github-releases-v1.php github-release-download-v1.php includes/github-ci-*.php api/github-ci-insights-v1.php includes/github-project-dashboard-v1.php includes/admin-github-connection-status-v1.php api/github-project-dashboard-v1.php api/admin-github-connection-status-v1.php github-workspace.php admin/github-connection-status.php includes/agent-github-repair*.php includes/agent-github-retr*.php includes/agent-development-v1.php includes/agent-github-investigation-v1.php includes/agent-github-watches-v1.php includes/agent-github-specialist-v1.php includes/agent-development-github-v1.php includes/agent-connection-github-v1.php connection-github.php includes/chat-sources*.php includes/chat-github-*.php includes/private-owner-chat-v1.php api/chat-github-watches-v1.php includes/chat-image-composer-v1.php includes/agent-image-reference-v1.php includes/agent-image-provider-v1.php includes/agent-image-generation-v1.php api/chat-sources-v1.php api/chat-canvas-media-v1.php; do php -l "$file"; done
 
   source-browser:
     name: Source picker, Chat recovery and reference-photo journeys
@@ -527,7 +548,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo
+          extensions: pdo_mysql, pdo_sqlite, mbstring, dom, curl, fileinfo, zip
           coverage: none
       - uses: actions/setup-node@v4
         with:
@@ -552,6 +573,11 @@ jobs:
           node tests/github-project-dashboard-browser-v1.mjs
           node tests/github-ci-insights-http-v1.mjs
           node tests/github-ci-insights-browser-v1.mjs
+          node tests/github-release-http-v1.mjs
+          node tests/github-release-browser-v1.mjs
+          test -s artifacts/chat-source-commands/github-releases/release-receipt-1365.png
+          test -s artifacts/chat-source-commands/github-releases/release-receipt-320.png
+          test -s artifacts/chat-source-commands/github-releases/release-original-chat-320.png
           node tests/chat-browser-research-ui.mjs
           node tests/chat-image-composer-browser.mjs
           node tests/chat-image-studio-browser.mjs
