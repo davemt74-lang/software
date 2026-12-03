@@ -139,8 +139,10 @@ review_ok((int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColum
 $seen=[];for($i=0;$i<33;$i++){$pageTask=$taskCreate('Page task '.$i);$ownerCall('task_assign',$op($pageTask,1,['device_id'=>$binding['device_id']]));}
 $cursor='';do{$page=$holderCall('production_tasks',$cursor!==''?['before'=>$cursor]:[]);foreach($page['tasks'] as $item){if(isset($seen[$item['id']]))throw new LogicException('Duplicate paginated assignment');$seen[$item['id']]=true;}$cursor=$page['next'];}while($cursor!=='');
 review_ok(count($seen)===33,'holder pagination reads every current assignment once, beyond the first 30');
+$pastGrantPage=$holderCall('production_tasks',['before'=>$revokeId]);review_ok(is_array($pastGrantPage['tasks'])&&!in_array($revokeId,array_column($pastGrantPage['tasks'],'id'),true),'an older hidden grant can anchor its own phone page cursor without disclosing old task content');
 $missingProject=$taskCreate('Missing pinned project');$ownerCall('task_assign',$op($missingProject,1,['device_id'=>$binding['device_id']]));$holderCall('production_accept',['task_id'=>$missingProject,'operation_id'=>$id(),'expected_revision'=>2,'note'=>'']);vp3_phone_sql_v1($pdo,'DELETE FROM video_editor_projects WHERE id=?',[$elsewhere['project_id']]);$missingFields=$fields($missingProject,1,$png);$missingFields['editor_revision']=3;$missing=vp3_phone_media_chunk_v1($pdo,$phone['token'],$missingFields,$png);
 review_ok($missing['routing']['state']==='needs_review'&&$missing['routing']['reason']==='project_unavailable','deleted assigned project retains media for owner review without silently retargeting');
+$missingView=vp3_production_task_view_v1($pdo,1,vp3_production_row_v1($pdo,1,'task',$missingProject));review_ok($missingView['project_unavailable']&&$missingView['project_id']===0,'owner task status flags deleted project placement without a stale editor link');
 $ownerCall('production_save',$op($pid,4,['title'=>'Restored production','brief'=>'','project_id'=>0]));
 if($mysql){
     $raceTask=$taskCreate('Concurrent assignment');$raceFields=$op($raceTask,1,['device_id'=>$binding['device_id']]);

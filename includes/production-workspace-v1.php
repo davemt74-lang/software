@@ -109,8 +109,9 @@ function vp3_production_task_view_v1(PDO $pdo,int $owner,array $task,bool $holde
         'state'=>$state,'revision'=>(int)$task['revision'],'assignment_revision'=>(int)$task['assignment_revision'],
         'available'=>$available,'overdue'=>(int)$task['due_epoch']>0&&(int)$task['due_epoch']<time()&&!in_array($state,['completed','cancelled','declined'],true),
         'updated_epoch'=>(int)$task['updated_epoch'],'review'=>$review];
-    if(!$holder)$out+=['production_id'=>$task['production_id'],'story_id'=>$task['story_id'],'device_id'=>$task['device_id'],'phone_name'=>$phoneName,
-        'project_id'=>(int)$task['project_id'],'has_upload'=>$task['active_submission']!==null,'has_media'=>$task['root_asset_id']!==null];
+    $projectAvailable=(int)$task['project_id']<1||schema_metadata_table_exists($pdo,'video_editor_projects')&&vp3_video_project_row_v1($pdo,$owner,(int)$task['project_id'])!==null;
+    if(!$holder)$out+=['project_unavailable'=>!$projectAvailable,'production_id'=>$task['production_id'],'story_id'=>$task['story_id'],'device_id'=>$task['device_id'],'phone_name'=>$phoneName,
+        'project_id'=>$projectAvailable?(int)$task['project_id']:0,'has_upload'=>$task['active_submission']!==null,'has_media'=>$task['root_asset_id']!==null];
     return $out;
 }
 
@@ -119,7 +120,7 @@ function vp3_production_progress_v1(array $tasks): array
     $counts=['total'=>count($tasks),'completed'=>0,'cancelled'=>0,'submitted'=>0,'needs_attention'=>0];
     foreach($tasks as $t){if($t['state']==='completed')$counts['completed']++;elseif($t['state']==='cancelled')$counts['cancelled']++;
         elseif(in_array($t['state'],['submitted','retake_requested','retake_expired'],true))$counts['submitted']++;
-        if($t['overdue']||in_array($t['state'],['declined','retake_requested','retake_expired','media_unavailable'],true)||!$t['available']&&!in_array($t['state'],['draft','completed','cancelled'],true))$counts['needs_attention']++;}
+        if($t['state']!=='cancelled'&&($t['overdue']||!empty($t['project_unavailable'])||in_array($t['state'],['declined','retake_requested','retake_expired','media_unavailable'],true)||!$t['available']&&!in_array($t['state'],['draft','completed'],true)))$counts['needs_attention']++;}
     $counts['required']=$counts['total']-$counts['cancelled'];
     $counts['percent']=$counts['required']?intdiv(100*$counts['completed'],$counts['required']):0;
     return $counts;
@@ -130,8 +131,8 @@ function vp3_production_detail_v1(PDO $pdo,int $owner,string $id): array
     $p=vp3_production_row_v1($pdo,$owner,'production',$id);
     $tasks=[];foreach(vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_production_tasks_v1 WHERE owner_user_id=? AND production_id=? ORDER BY created_epoch,id',[$owner,$id])->fetchAll(PDO::FETCH_ASSOC) as $t)$tasks[]=vp3_production_task_view_v1($pdo,$owner,$t);
     $stories=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_production_stories_v1 WHERE owner_user_id=? AND production_id=? ORDER BY created_epoch,id',[$owner,$id])->fetchAll(PDO::FETCH_ASSOC);
-    foreach($stories as &$s){unset($s['owner_user_id']);$s['revision']=(int)$s['revision'];$s['project_id']=(int)$s['project_id'];$s['progress']=vp3_production_progress_v1(array_values(array_filter($tasks,static fn($t)=>$t['story_id']===$s['id'])));}unset($s);
-    unset($p['owner_user_id']);$p['revision']=(int)$p['revision'];$p['project_id']=(int)$p['project_id'];
+    foreach($stories as &$s){unset($s['owner_user_id']);$s['revision']=(int)$s['revision'];$s['project_id']=(int)$s['project_id'];$s['project_available']=$s['project_id']<1||schema_metadata_table_exists($pdo,'video_editor_projects')&&vp3_video_project_row_v1($pdo,$owner,$s['project_id'])!==null;$s['progress']=vp3_production_progress_v1(array_values(array_filter($tasks,static fn($t)=>$t['story_id']===$s['id'])));}unset($s);
+    unset($p['owner_user_id']);$p['revision']=(int)$p['revision'];$p['project_id']=(int)$p['project_id'];$p['project_available']=$p['project_id']<1||schema_metadata_table_exists($pdo,'video_editor_projects')&&vp3_video_project_row_v1($pdo,$owner,$p['project_id'])!==null;
     $events=vp3_phone_sql_v1($pdo,'SELECT e.task_id,e.label,e.note,e.created_epoch FROM vp3_production_events_v1 e JOIN vp3_production_tasks_v1 t ON t.id=e.task_id WHERE e.owner_user_id=? AND t.production_id=? ORDER BY e.created_epoch DESC,e.id DESC LIMIT 50',[$owner,$id])->fetchAll(PDO::FETCH_ASSOC);
     return ['production'=>$p,'stories'=>$stories,'tasks'=>$tasks,'progress'=>vp3_production_progress_v1($tasks),'recent_activity'=>$events];
 }
@@ -270,7 +271,7 @@ function vp3_production_holder_v1(PDO $pdo,string $token,string $action,array $i
         vp3_phone_generation_v1($d,$input);
         if(!vp3_phone_editor_view_v1($pdo,$d)['enabled'])throw new RuntimeException('Editor uploads are disabled for this phone.',403);
         if($read){$before=$input['before']??'';if($before!=='')vp3_phone_camera_id_v1($before);
-            $cursor=$before!==''?vp3_production_row_v1($pdo,$owner,'task',$before):null;if($cursor)vp3_production_task_grant_v1($pdo,$d,$cursor,false);
+            $cursor=$before!==''?vp3_production_row_v1($pdo,$owner,'task',$before):null;if($cursor&&($cursor['device_id']!==$d['id']||!hash_equals($cursor['credential_hash'],$d['token_hash'])))throw new RuntimeException('Capture assignment page unavailable.',404);
             $rows=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_production_tasks_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND state<>'draft'".($cursor?' AND (created_epoch<? OR (created_epoch=? AND id<?))':'')." ORDER BY created_epoch DESC,id DESC LIMIT 31",[$owner,$d['id'],$d['token_hash'],...($cursor?[(int)$cursor['created_epoch'],(int)$cursor['created_epoch'],$before]:[])])->fetchAll(PDO::FETCH_ASSOC);$more=count($rows)>30;$rows=array_slice($rows,0,30);$out=[];
             foreach($rows as $t)try{vp3_production_task_grant_v1($pdo,$d,$t,false);$out[]=vp3_production_task_view_v1($pdo,$owner,$t,true);}catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404,409],true))throw $e;}return ['tasks'=>$out,'next'=>$more?end($rows)['id']:''];}
         if($exact){$task=vp3_production_row_v1($pdo,$owner,'task',vp3_phone_camera_id_v1($input['task_id']));vp3_production_task_grant_v1($pdo,$d,$task,false);if($task['state']==='draft')throw new RuntimeException('Capture assignment unavailable.',404);return ['task'=>vp3_production_task_view_v1($pdo,$owner,$task,true)];}
