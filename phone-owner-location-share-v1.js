@@ -10,16 +10,17 @@
         resolve(p);
       },error=>reject(Error(error.code===1?'Location access was denied. Allow location in your browser to share it.':'Could not get a fresh location. Check location access and try again.')),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
     });
-    async function start(device,{durationMinutes=0}={}){
+    async function start(device,{durationMinutes=0,trip=false}={}){
       const version=epoch;
+      const action=trip?'owner_trip_start':'push_location';
       if(!allowed(device.id))return;
       onStatus('Getting your current location…');
       try{
-        let body=attempts.get(device.id);
-        if(body&&body.duration_minutes!==durationMinutes){attempts.delete(device.id);body=null;}
-        if(!body){body={device_id:device.id,generation:device.generation,duration_minutes:durationMinutes,request_id:crypto.randomUUID(),...await sample()};if(version!==epoch||!allowed(device.id))return;attempts.set(device.id,body);}
+        let attempt=attempts.get(device.id);
+        if(attempt&&(attempt.action!==action||attempt.body.duration_minutes!==durationMinutes)){attempts.delete(device.id);attempt=null;}
+        if(!attempt){const body={device_id:device.id,generation:device.generation,duration_minutes:durationMinutes,request_id:crypto.randomUUID(),...await sample()};if(version!==epoch||!allowed(device.id))return;attempt={action,body};attempts.set(device.id,attempt);}
         onStatus('Sharing your location with '+device.name+'…');
-        const result=await request('push_location',body);
+        const result=await request(action,attempt.body);
         if(version!==epoch||!allowed(device.id)){
           const ref=result.owner_location?.point?.share_ref;
           if(ref)void request('owner_location_stop',{device_id:device.id,share_ref:ref},true).catch(()=>{});
@@ -30,19 +31,20 @@
         if(!point)throw Error('The sharing session has ended. Push your location again.');
         sessions.set(device.id,{id:device.id,name:device.name,share_ref:point.share_ref,ends_epoch:point.ends_epoch||0,busy:false});
         onChange(device.id,result.owner_location);
-        onStatus(result.owner_location.notification?'Live location sharing started. Notification queued for '+device.name+'.':'Live location sharing started. A notification could not be queued; open Location on '+device.name+'.');
+        const started=trip?'Trip started.':'Live location sharing started.';
+        onStatus(result.owner_location.notification?started+' Notification queued for '+device.name+'.':started+' A notification could not be queued; open Location on '+device.name+'.');
       }catch(error){
         if(version!==epoch)return;
         if(error.status&&error.status<500)attempts.delete(device.id);
-        onStatus(error.status?'Location sharing could not be confirmed. Retry Push location to check the same request.':error.message);
+        onStatus(error.status?'Location sharing could not be confirmed. Retry '+(trip?'On my way':'Push location')+' to check the same request.':error.message);
       }
     }
-    async function stop(device,expired=false){
+    async function stop(device,expired=false,tripEnd=false){
       const ref=sessions.get(device.id)?.share_ref||device.share_ref||device.owner_location?.point?.share_ref;
       sessions.delete(device.id);attempts.delete(device.id);
       if(!ref)return;
-      try{const result=await request('owner_location_stop',{device_id:device.id,share_ref:ref});onChange(device.id,result.owner_location);onStatus(expired?'Sharing time ended for '+device.name+'.':'Stopped sharing your location with '+device.name+'.');}
-      catch{onStatus(expired?'Sharing time ended. Updates stopped; the phone removes the shared location at its time limit.':'Updates stopped on this page. Retry Stop pushing location to confirm removal from the phone.');}
+      try{const result=await request(tripEnd?'owner_trip_end':'owner_location_stop',{device_id:device.id,share_ref:ref});onChange(device.id,result.owner_location);onStatus(expired?'Sharing time ended for '+device.name+'.':tripEnd?'Trip ended for '+device.name+'.':'Stopped sharing your location with '+device.name+'.');}
+      catch{onStatus(expired?'Sharing time ended. Updates stopped; the phone removes the shared location at its time limit.':'Updates stopped on this page. Retry '+(tripEnd?'End trip':'Stop pushing location')+' to confirm removal from the phone.');}
     }
     async function tick(){
       if(reading||document.hidden||!sessions.size)return;
@@ -75,6 +77,6 @@
       for(const s of old)void request('owner_location_stop',{device_id:s.id,share_ref:s.share_ref},true).catch(()=>{});
     }
     setInterval(()=>void tick(),5000);
-    return {start,stop,clear,active:id=>sessions.has(id)};
+    return {start,stop,endTrip:device=>stop(device,false,true),clear,active:id=>sessions.has(id),pendingTrip:id=>attempts.get(id)?.action==='owner_trip_start'};
   };
 })();

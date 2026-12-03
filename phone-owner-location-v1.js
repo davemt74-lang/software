@@ -65,6 +65,10 @@
     }
     function render(){
       const view=project(device,ready,now()),p=view.owner,phone=view.phone;
+      const trip=device?.owner_location?.trip,current=trip?.current,badge=get('trip-state'),tripLabel=window.VP3PhoneTripStatusV1?.labels[current?.state];
+      badge.hidden=!tripLabel;
+      if(tripLabel)setText(badge,tripLabel+' · '+new Date(current.updated_epoch*1000).toLocaleTimeString());
+      window.VP3PhoneTripStatusV1?.render(get('trip-progress'),trip,{announce:false});
       follow.disabled=(!p&&!phone)||!map;
       setText(get('distance'),formatDistance(view.distance));
       setText(get('distance-label'),view.distance===null?'Distance apart':view.ownerFresh&&view.phoneFresh?'Live distance':'Last known distance');
@@ -76,7 +80,7 @@
       get('phone-legend').classList.toggle('is-stale',Boolean(phone&&!view.phoneFresh));
       if(arrival){
         const a=device?.owner_location?.arrival;
-        arrival.hidden=!a||!p&&!a.arrived_epoch;
+        arrival.hidden=Boolean(current)||!a||!p&&!a.arrived_epoch;
         const messages={phone_location_off:'Share your phone location to detect when '+(owner||'the account owner')+' arrives.',waiting_accuracy:'Arrival alerts are waiting for fresh, accurate locations from both devices.',watching:'Arrival detection on · Watching for '+(owner||'the account owner')+' to reach your shared location.',confirming:'Confirming arrival near your shared location…',already_nearby:(owner||'The account owner')+' is already nearby.'};
         setText(arrival,a?.arrived_epoch?(owner||'The account owner')+' arrived near your shared location at '+new Date(a.arrived_epoch*1000).toLocaleTimeString()+'.':a?.ready===false?'Run Database Upgrade to enable arrival alerts.':messages[a?.state]||'');
         arrival.classList.toggle('is-arrived',Boolean(a?.arrived_epoch));

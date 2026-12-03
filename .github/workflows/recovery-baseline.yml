@@ -438,10 +438,12 @@ jobs:
           php tests/phone-location-checkins-v1.php
           php tests/phone-owner-location-v1.php
           php tests/phone-owner-arrival-v1.php
+          php tests/phone-owner-trip-v1.php
           node tests/phone-owner-location-share-v1.mjs
           node tests/phone-trip-view-v1.mjs
           node tests/phone-shell-checkins-browser-v1.mjs
           node tests/phone-owner-location-browser-v1.mjs
+          node tests/phone-owner-trip-browser-v1.mjs
           node tests/phone-owner-reply-e2e.mjs
       - name: Exercise the tracking map and iPhone sharing page together
         env:

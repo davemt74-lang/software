@@ -77,3 +77,36 @@ node tests/phone-agent-chat-holder-v1.mjs
 node tests/phone-location-holder-browser-v1.mjs
 node tests/phone-tracking-e2e.mjs
 ```
+
+## Trip status controls
+
+**On my way** starts a new timed owner share and records the first trip stage.
+**Nearby** is recorded once when accepted owner GPS and independently shared
+receiver GPS are both fresh and accurate, and their distance plus both accuracy
+margins is within 300 metres. **Arrived** uses the existing approach and dwell
+confirmation. It sends one trip alert instead of also sending the legacy arrival
+alert. **End trip** clears the owner share and records the terminal stage; duration
+expiry, abandoned updates, replacement and page closure record their own truthful
+ending reason. Starting together still requires a later real approach for Arrived.
+
+Both the main panel and companion Location page show the last recorded trip state
+and time. Expand **Trip progress** for all four stages and the real notification
+outcomes. A stage is a recorded event, not a guarantee that GPS is still updating.
+The common notification history labels the trip states. When alerts are disabled
+or unavailable, the Location timeline still records the state and says no
+notification was queued. The phone's own GPS sharing is independent of End trip.
+
+Trip source changes, status receipts and notification enqueue share the existing
+account/device transaction. Lost start acknowledgements reuse their exact intent;
+repeat stops and readings cannot duplicate stages. A delayed Nearby alert must
+still match fresh proximity and the receiver's sharing generation. Confirmed
+arrival receipts retain their existing short lifetime and consent checks after
+ending; ended receipts do not require continued receiver GPS. New trips supersede
+old targets. Status storage contains no coordinates, and explicit revocation
+clears both current state and receipts. The explicit upgrade adds the new tables;
+reads never install them. See `PHONE-TRIP-STATUS-DEPLOY.txt` for deployment.
+
+```sh
+php tests/phone-owner-trip-v1.php
+node tests/phone-owner-trip-browser-v1.mjs
+```

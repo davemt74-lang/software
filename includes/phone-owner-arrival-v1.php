@@ -120,7 +120,7 @@ function vp3_phone_owner_arrival_observe_v1(PDO $pdo,array $d,array $owner,int $
     $ref=bin2hex(random_bytes(16));$expiry=$now+600;
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_owner_arrival_events_v1(arrival_ref,owner_user_id,device_id,share_ref,credential_hash,generation,visit_number,arrived_epoch,expires_epoch) VALUES(?,?,?,?,?,?,?,?,?)',
         [$ref,(int)$d['owner_user_id'],$d['id'],$owner['share_ref'],$d['token_hash'],(int)$d['generation'],$s['visit_number'],$now,$expiry]);
-    vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'owner_arrival','id'=>$ref,'revision'=>1,'expires_epoch'=>$expiry],$now);
+    if(!function_exists('vp3_phone_owner_trip_arrived_v1')||!vp3_phone_owner_trip_arrived_v1($pdo,$d,$owner,$ref,$now))vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'owner_arrival','id'=>$ref,'revision'=>1,'expires_epoch'=>$expiry],$now);
 }
 
 /** A confirmed arrival is a short-lived receipt, not ongoing GPS access. It can
@@ -140,10 +140,11 @@ function vp3_phone_owner_arrival_view_v1(PDO $pdo,array $d,int $now):array
     $out=['ready'=>vp3_phone_owner_arrival_ready_v1($pdo),'state'=>'waiting_owner','arrived_epoch'=>0,'radius_metres'=>VP3_PHONE_OWNER_ARRIVAL_ENTER_V1];
     if(!$out['ready']||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now)return $out;
     if(!$d['allow_location']||$d['location_state']!=='live'){$out['state']='phone_location_off';return $out;}
-    $q=vp3_phone_sql_v1($pdo,'SELECT arrived_epoch FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND generation=? AND expires_epoch>? ORDER BY arrived_epoch DESC,arrival_ref DESC LIMIT 1',[(int)$d['owner_user_id'],$d['id'],$d['token_hash'],(int)$d['generation'],$now]);
+    $owner=vp3_phone_owner_location_row_v1($pdo,$d);$where='';$args=[(int)$d['owner_user_id'],$d['id'],$d['token_hash'],(int)$d['generation'],$now];
+    if($owner&&$owner['state']==='active'){$where=' AND share_ref=?';$args[]=$owner['share_ref'];}
+    $q=vp3_phone_sql_v1($pdo,'SELECT arrived_epoch FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND generation=? AND expires_epoch>?'.$where.' ORDER BY arrived_epoch DESC,arrival_ref DESC LIMIT 1',$args);
     $out['arrived_epoch']=(int)$q->fetchColumn();$q->closeCursor();
     if($out['arrived_epoch']>0)$out['state']='arrived';
-    $owner=vp3_phone_owner_location_row_v1($pdo,$d);
     if(!$owner||$owner['state']!=='active'||(int)$owner['expires_epoch']<=$now)return $out;
     if(!vp3_phone_owner_arrival_inputs_v1($d,$owner,$now)){if(!$out['arrived_epoch'])$out['state']='waiting_accuracy';return $out;}
     $s=vp3_phone_owner_arrival_state_v1($pdo,$d);

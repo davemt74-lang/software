@@ -43,6 +43,8 @@ $asset = static function (string $path): string {
 <link rel="stylesheet" href="<?= e($asset('phone-managed-call-ui-v1.css')) ?>">
 <script defer src="<?= e($asset('phone-managed-call-ui-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-owner-location-share-v1.js')) ?>"></script>
+<link rel="stylesheet" href="<?= e($asset('phone-trip-status-v1.css')) ?>">
+<script defer src="<?= e($asset('phone-trip-status-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
@@ -92,8 +94,9 @@ require __DIR__.'/includes/member-header.php';
             <option value="0">Until stopped</option>
           </select>
           <p id="phone-owner-trip-remaining" class="phone-detail-meta"></p>
-          <p class="phone-detail-meta">Applies when you press Push location. Keep this page active for live updates.</p>
+          <p class="phone-detail-meta">Applies when you press Push location or On my way. Keep this page active for live updates.</p>
         </section>
+        <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
         <section id="phone-communication-profile" class="phone-connected-profile" aria-label="Connected user communication and activity" hidden></section>
         <div id="phone-dialer-owner-host"></div>
