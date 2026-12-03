@@ -17,8 +17,17 @@
     "Source picker, Chat recovery and reference-photo journeys"
   ],
   "packaging_rules": "vp3-cloud-rsync-v1",
-  "required_files": ["index.php", "chat.php", "includes/bootstrap.php", "upgrade.php", "VP3_RELEASE_POLICY.json"],
+  "required_files": [
+    "index.php",
+    "chat.php",
+    "includes/bootstrap.php",
+    "upgrade.php",
+    "VP3_RELEASE_POLICY.json"
+  ],
   "requires_database_upgrade": true,
-  "upgrade_notes": ["docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt"],
+  "upgrade_notes": [
+    "docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt",
+    "docs/PRODUCTION-DESK-DEPLOY.txt"
+  ],
   "database_rollback_verified": false
 }

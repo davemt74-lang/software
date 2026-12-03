@@ -21,7 +21,7 @@ if(vp3_production_ready_v1($pdo)&&is_string($task)&&preg_match('/^[a-f0-9]{32}$/
 <main class="chat-main">
 <?php $memberHeaderUser=$user;$memberHeaderTitle='Productions';$memberHeaderSubtitle='Stories, capture assignments and progress';$memberHeaderActions='';require __DIR__.'/includes/member-header.php'; ?>
 <section id="productions" class="production-workspace" data-endpoint="<?= e(url('/api/productions-v1.php')) ?>" data-binding="<?= e(vp3_catch_up_page_binding_v1($user)) ?>" data-csrf="<?= e(csrf_token()) ?>" data-production="<?= e($productionId) ?>" data-base="<?= e(url('/')) ?>">
-<div class="production-toolbar"><h1>Productions</h1><button type="button" id="production-new">+ Production</button><button type="button" id="production-refresh">Refresh progress</button><a href="<?= e(url('/video-editor.php')) ?>">Video editor</a><a href="<?= e(url('/phone-tracking.php')) ?>">Connected phones</a></div>
+<div class="production-toolbar"><h1>Productions</h1><button type="button" id="production-new">+ Production</button><button type="button" id="production-refresh">Refresh progress</button><a href="<?= e(url('/production-desk.php').($productionId!==''?'?production='.$productionId:'')) ?>">Production desk</a><a href="<?= e(url('/video-editor.php')) ?>">Video editor</a><a href="<?= e(url('/phone-tracking.php')) ?>">Connected phones</a></div>
 <p id="production-status" role="status" aria-live="polite"><?= vp3_production_ready_v1($pdo)?'Loading productions…':'Run Database Upgrade to create productions and capture assignments.' ?></p>
 <div id="production-list" class="production-list"></div><button type="button" id="production-more" hidden>Load more productions</button>
 <section id="production-detail" aria-label="Selected production"></section>
