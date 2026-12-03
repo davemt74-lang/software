@@ -98,4 +98,12 @@ $blocked=runControl(['action'=>'save','kind'=>'task','title'=>'Private reminder'
 $before=(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();$GLOBALS['denied']['brain:'.$blocked['id']]=true;
 reminder_tick_v1($pdo,1,new DateTimeImmutable($blocked['reminder']['next_at']));$q=$pdo->prepare('SELECT status FROM agent_reminders_v1 WHERE id=?');$q->execute([$blocked['reminder']['id']]);
 ck($q->fetchColumn()==='paused','revoked source access pauses linked reminder before delivery');unset($GLOBALS['denied']['brain:'.$blocked['id']]);
+
+$present=runControl(['action'=>'save','kind'=>'task','title'=>'Agent-specific presentation','request_id'=>'presentation-task','schedule'=>['days'=>1,'timezone'=>'America/Phoenix']])['record'];$at=new DateTimeImmutable($present['reminder']['next_at']);
+reminder_tick_v1($pdo,1,$at);
+ck(reminder_present_v1($pdo,1,['action'=>'claim','thread'=>'11'],$at)['item']===null,'another Agent cannot claim or delay a linked reminder presentation');
+$lease=reminder_present_v1($pdo,1,['action'=>'claim','thread'=>'10'],$at)['item'];ck($lease&&(int)$lease['reminder_id']===(int)$present['reminder']['id'],'originating Agent claims its linked reminder');
+$GLOBALS['denied']['brain:'.$present['id']]=true;
+$ack=reminder_present_v1($pdo,1,['action'=>'ack','id'=>(int)$lease['id'],'token'=>$lease['token']],$at);
+ck(!$ack['acknowledged'],'source revocation after claim fences presentation acknowledgement');unset($GLOBALS['denied']['brain:'.$present['id']]);
 echo "TASK_CONTROLS=PASS ($checks cases)\n";
