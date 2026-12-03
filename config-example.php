@@ -25,6 +25,8 @@ return [
         // Optional trusted OSRM base URL for opt-in companion driving estimates.
         // Example: 'https://routing.example.com'. An empty value disables ETA.
         'phone_route_osrm_url' => '',
+        // Optional operator-managed Overpass API interpreter for On the Way.
+        'phone_drive_overpass_url' => '',
 
         // Leave blank when the site lives at the domain root.
         // Example subfolder: '/vp3'

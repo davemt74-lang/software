@@ -91,3 +91,23 @@ After starting, I’m here sends a manual arrival message and keeps the GPS-base
 trip state intact. The companion sees its timestamp in Location and can open
 Location from the phone notification. Repeated sends keep the original time
 for the same destination.
+
+ON THE WAY
+After deploying, run Database Upgrade to install the trip discovery table.
+Configure the existing phone_route_osrm_url (or VP3_PHONE_ROUTE_OSRM_URL) with
+an OSRM driving service that supports Route and Table. Configure the new
+phone_drive_overpass_url (or VP3_PHONE_DRIVE_OVERPASS_URL) with an authorized
+Overpass interpreter endpoint, including its /api/interpreter path if needed.
+Use HTTPS outside local development. No external places endpoint is enabled
+by default. Operators should verify the endpoint is permitted for their traffic.
+
+Start an On my way trip on Connected phones, then turn on On the Way. The
+selected trip searches while the owner page and fresh GPS are available. With
+a destination, the companion can draw the planned route and offer stops ahead
+that add up to five minutes. For destinationless trips, fresh movement supplies
+a heading and no detour estimate is shown. Public map results use OpenStreetMap
+and hours are labeled as unverified unless the listing explicitly says 24/7.
+VP3 adds a published campaign product only when the location can be matched by
+name and complete street address plus locality. Offers stay linked to the public
+campaign. The owner gets one dinner invitation in VP3 Notifications per trip.
+Pause, end, or turn off discovery to clear the temporary map query results.

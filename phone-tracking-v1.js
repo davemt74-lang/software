@@ -25,6 +25,7 @@
   const changeDestination=byId('phone-trip-change-destination'),saveShortcut=byId('phone-trip-save-shortcut');
   const pickupPanel=byId('phone-trip-pickup-request'),shortcutPanel=byId('phone-trip-shortcuts'),shortcutList=byId('phone-trip-shortcut-list');
   const pickupRequestPanel=byId('phone-pickup-request');
+  const driveDiscovery=window.VP3PhoneDriveDiscoveryV1?.({host:byId('phone-drive-discovery'),request,refresh});
   const tripHistory=window.VP3PhoneTripHistoryV1?.({host:byId('phone-trip-history'),
     load:async(id,before)=>(await request('trip_history',{device_id:id,...(before?{before}:{})})).trip_history});
   let tripActionAttempt=null,shortcutSignature='';
@@ -617,6 +618,7 @@
     window.VP3PhoneTripStatusV1?.render(byId('phone-owner-trip-progress'),d?.owner_location?.trip);
     const tripState=d?.owner_location?.trip;
     tripHistory?.bind(d?.id,tripState?.history_ready===true,available,tripState?.current?.state==='ended'?tripState.current.trip_ref:null);
+    driveDiscovery?.bind(d,available&&!writing,seconds());
     renderTripExtras(d);
     tripControls.hidden=!d;
     if(d){
@@ -905,7 +907,7 @@
       opts.body = JSON.stringify({...fields, action, csrf_token:root.dataset.csrf, request_id:fields?.request_id||crypto.randomUUID()});
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(),['managed_reconcile','managed_end','managed_pilot_dispatch'].includes(action)?50000:action==='information_create_file'||action==='information_download'?30000:10000);
+    const timer = setTimeout(() => controller.abort(),['managed_reconcile','managed_end','managed_pilot_dispatch'].includes(action)?50000:action==='information_create_file'||action==='information_download'?30000:action==='drive_discovery_scan'?13000:10000);
     try {
       const response = await fetch(url,{...opts, signal:controller.signal});
       const data = await response.json();

@@ -154,6 +154,7 @@ function vp3_phone_trip_destination_owner_v1(PDO $pdo,int $owner,string $action,
             vp3_phone_sql_v1($pdo,"DELETE FROM vp3_phone_owner_trip_events_v1 WHERE trip_ref=? AND state='nearby'",[$ref]);
             vp3_phone_owner_arrival_clear_v1($pdo,$d,true,$trip['share_ref']);
             vp3_phone_trip_route_clear_v1($pdo,$ref,true);
+            vp3_phone_drive_clear_v1($pdo,$ref);
             $notice=vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'owner_trip_dest','id'=>$eventRef,'revision'=>$revision+1,'expires_epoch'=>$expires],$now);
         }
         vp3_phone_trip_control_record_v1($pdo,$d,$hash,$signature,$now);

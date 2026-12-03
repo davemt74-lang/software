@@ -20,3 +20,9 @@
 .phone-trip-history details+details{border-top:1px solid #d5e3dc}
 .phone-trip-history .phone-trip-timeline{margin-bottom:.75rem}
 .phone-trip-call{min-width:44px;font-size:1.15rem}
+.phone-drive-discovery h3{margin:0}
+.phone-drive-discovery button{min-height:44px;margin:.25rem .5rem .25rem 0}
+.phone-drive-discovery ul{list-style:none;padding:0;margin:.5rem 0}
+.phone-drive-discovery li{padding:.65rem 0;border-top:1px solid #d5e3dc;overflow-wrap:anywhere}
+.phone-drive-discovery li p{margin:.35rem 0}
+.phone-drive-discovery li a{display:inline-block;margin:.35rem .7rem .35rem 0}
