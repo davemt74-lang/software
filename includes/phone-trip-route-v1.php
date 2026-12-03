@@ -55,7 +55,7 @@ function vp3_phone_trip_route_inputs_v1(array $d,array $point,array $place,int $
 function vp3_phone_trip_route_view_v1(PDO $pdo,array $d,array $trip,array $point,int $now):?array
 {
     $place=$trip['destination']??null;
-    if(!isset($place['latitude'])||$trip['share_ref']!==$point['share_ref']||!in_array($trip['state'],['on_my_way','nearby'],true))return null;
+    if(!isset($place['latitude'])||!empty($place['pickup'])||$trip['share_ref']!==$point['share_ref']||!in_array($trip['state'],['on_my_way','nearby'],true))return null;
     $route=vp3_phone_trip_route_row_v1($pdo,$trip['trip_ref']);
     if(!$route)return null;
     $base=vp3_phone_trip_route_base_v1();

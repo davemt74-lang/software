@@ -10,7 +10,7 @@
         resolve(p);
       },error=>reject(Error(error.code===1?'Location access was denied. Allow location in your browser to share it.':'Could not get a fresh location. Check location access and try again.')),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
     });
-    async function start(device,{durationMinutes=0,trip=false,destination='',routeEta=false}={}){
+    async function start(device,{durationMinutes=0,trip=false,destination='',routeEta=false,autoEndMinutes=0,shortcut=''}={}){
       const version=epoch;
       const action=trip?'owner_trip_start':'push_location';
       if(!allowed(device.id))return;
@@ -18,12 +18,15 @@
       try{
         let attempt=attempts.get(device.id);
         if(attempt&&(attempt.action!==action||attempt.body.duration_minutes!==durationMinutes||
-            (attempt.body.destination_place_id||'')!==destination||Boolean(attempt.body.route_eta)!==routeEta)){attempts.delete(device.id);attempt=null;}
+            (attempt.body.destination_place_id||'')!==destination||Boolean(attempt.body.route_eta)!==routeEta||(attempt.body.shortcut_ref||'')!==shortcut
+            ||Number(attempt.body.auto_end_minutes||0)!==autoEndMinutes)){attempts.delete(device.id);attempt=null;}
         if(!attempt){
           const body={device_id:device.id,generation:device.generation,duration_minutes:durationMinutes,request_id:crypto.randomUUID(),...await sample()};
           if(version!==epoch||!allowed(device.id))return;
           if(trip&&destination)body.destination_place_id=destination;
           if(trip&&destination&&routeEta)body.route_eta=true;
+          if(trip&&autoEndMinutes>0)body.auto_end_minutes=autoEndMinutes;
+          if(trip&&shortcut)body.shortcut_ref=shortcut;
           attempt={action,body};attempts.set(device.id,attempt);
         }
         onStatus('Sharing your location with '+device.name+'…');
@@ -118,7 +121,11 @@
               device_id:session.id,share_ref:session.share_ref,...point,
               ...(session.publisher_ref?{publisher_ref:session.publisher_ref}:{})
             });
-            if(version===epoch&&sessions.get(session.id)===session&&allowed(session.id))onChange(session.id,result.owner_location);
+            if(version===epoch&&sessions.get(session.id)===session&&allowed(session.id)){
+              const deadline=result.owner_location?.point?.ends_epoch;
+              if(Number.isSafeInteger(deadline))session.ends_epoch=deadline;
+              onChange(session.id,result.owner_location);
+            }
           }catch(error){
             if(version===epoch&&sessions.get(session.id)===session){
               if(session.trip)interrupt(session);
@@ -144,6 +151,7 @@
       }
     }
     setInterval(()=>void tick(),5000);
-    return {start,stop,resumeTrip,endTrip:device=>stop(device,false,true),clear,active:id=>sessions.has(id),pendingTrip:id=>attempts.get(id)?.action==='owner_trip_start'};
+    return {start,stop,resumeTrip,endTrip:device=>stop(device,false,true),clear,active:id=>sessions.has(id),pendingTrip:id=>attempts.get(id)?.action==='owner_trip_start',
+      pendingShortcut:id=>attempts.get(id)?.body?.shortcut_ref||''};
   };
 })();

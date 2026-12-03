@@ -58,3 +58,20 @@ short-lived verified receipt and sends one alert, without a second legacy alert.
 The receiver stopping GPS invalidates proximity receipts; revocation or an
 installation change invalidates all old targets. Notifications open the
 current authorized Location page; push payloads contain opaque references only.
+
+Run Database Upgrade to enable destination changes, pickup pins, trip shortcuts,
+and ending after arrival.
+
+- Choose a different saved place on an active trip and press Change destination.
+  The same trip continues with updated distance, arrival detection, and a
+  Destination changed notification. An estimate already in progress is discarded.
+- In Location, open Meet me here. Choose a point on the map or request a single
+  GPS reading, then review and send the pin. The owner can use it or dismiss it.
+  An unaccepted pin expires after five minutes and can be withdrawn. Accepted
+  pickup coordinates are available for that trip only and are cleared when it ends.
+- In Connected phones, choose a saved destination and sharing duration and press
+  Save trip shortcut. Favorite trips starts the selected phone's saved trip with
+  fresh owner GPS. Removing a saved place also removes its shortcuts.
+- Before On my way, choose a two-, five-, or ten-minute end delay under After
+  confirmed arrival. The original deadline can still end sharing sooner. Location
+  shows the end time once arrival is confirmed.

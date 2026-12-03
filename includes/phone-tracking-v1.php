@@ -92,6 +92,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
     }
     vp3_phone_history_schema_v1($pdo,$options);
     vp3_phone_places_schema_v1($pdo);
+    vp3_phone_trip_shortcuts_install_v1($pdo,$options);
     vp3_phone_arrival_schema_v1($pdo,$options);
     vp3_phone_checkin_install_v1($pdo,$options);
     vp3_phone_owner_location_install_v1($pdo,$options);
@@ -542,6 +543,8 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
                 $receipt=vp3_phone_push_holder_v1($pdo,$row,$action,$input,$now);
             } elseif (in_array($action,['push_test','push_resolve'],true)) {
                 $receipt=vp3_phone_push_delivery_holder_v1($pdo,$row,$action,$input,$now);
+            } elseif (in_array($action,['trip_pickup','trip_pickup_withdraw'],true)) {
+                $receipt=vp3_phone_trip_pickup_holder_v1($pdo,$row,$action,$input,$now);
             } elseif (in_array($action,['handoff_offer','handoff_cancel'],true)) {
                 $receipt=vp3_phone_handoff_holder_v1($pdo,$row,$action,$input,$now);
             } elseif ($action === 'save_communication_profile') {

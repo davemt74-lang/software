@@ -10,3 +10,5 @@
 .phone-trip-card .phone-trip-timeline li[data-reached=false]{border-color:#c9d5cf;color:#718079;background:transparent}
 .phone-trip-badge{margin:.3rem 0 .6rem;font-size:.88rem;font-weight:700;color:#17654f}
 .phone-trip-card[data-state=ended]{background:#f5f6f5;color:#4f6058}
+.phone-trip-pickup-actions{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+.phone-trip-pickup-actions button{width:auto;min-height:44px}
