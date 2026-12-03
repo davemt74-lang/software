@@ -69,6 +69,7 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     }
     if($type==='owner_arrival')return vp3_phone_owner_arrival_source_v1($pdo,$d,$source,$now)?['tab'=>'location']:null;
     if($type==='owner_trip')return vp3_phone_owner_trip_source_v1($pdo,$d,$source,$now)?['tab'=>'location']:null;
+    if($type==='owner_trip_delay')return vp3_phone_trip_delay_source_minutes_v1($pdo,$d,$source,$now)!==null?['tab'=>'location']:null;
     if($type==='agent_request'){
         if(!is_string($id)||preg_match('/^[a-f0-9]{32}$/D',$id)!==1||!is_int($revision)||$revision<1
             ||!vp3_phone_communication_ready_v1($pdo)||!vp3_phone_information_ready_v1($pdo))return null;
@@ -85,6 +86,20 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
 
 function vp3_phone_push_source_current_v1(PDO $pdo,array $d,array $source,int $now):bool
 {return vp3_phone_push_source_target_v1($pdo,$d,$source,$now)!==null;}
+
+/** Only this preset can appear on the lock screen. It never marks the alert opened. */
+function vp3_phone_push_delay_preview_v1(PDO $pdo,array $d,array $input,int $now):array
+{
+    $ref=$input['event_ref']??null;
+    vp3_phone_push_delivery_need_v1(count($input)===1&&is_string($ref)&&preg_match('/^[a-f0-9]{32}$/D',$ref)===1);
+    $empty=['trip_delay_minutes'=>null];
+    if($d['device_status']!=='approved'||!vp3_phone_push_delivery_ready_v1($pdo))return $empty;
+    $hint=vp3_phone_push_delivery_event_v1($pdo,$ref);
+    if(!$hint||$hint['source_type']!=='owner_trip_delay'||$hint['device_id']!==$d['id']||(int)$hint['owner_user_id']!==(int)$d['owner_user_id'])return $empty;
+    try{[$event,$current]=vp3_phone_push_delivery_bound_event_v1($pdo,$d,$ref,$now);}
+    catch(RuntimeException $error){if($error->getCode()!==404)throw $error;return $empty;}
+    return ['trip_delay_minutes'=>vp3_phone_trip_delay_source_minutes_v1($pdo,$current,vp3_phone_push_delivery_event_source_v1($event),$now)];
+}
 
 /** Optional, atomic source hook. Missing upgrade/opt-in is a normal no-op.
  * An enabled queue write failure rolls back with its source, so retrying the

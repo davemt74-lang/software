@@ -97,6 +97,18 @@ require __DIR__.'/includes/member-header.php';
           <p class="phone-detail-meta">Applies when you press Push location or On my way. Keep this page active for live updates.</p>
         </section>
         <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
+        <details id="phone-owner-trip-delay" class="phone-notification-panel" hidden>
+          <summary>Running late</summary>
+          <form id="phone-owner-trip-delay-form">
+            <fieldset class="phone-trip-delay-options">
+              <legend>Send an estimated delay</legend>
+              <button type="submit" name="delay_minutes" value="5">5 minutes</button>
+              <button type="submit" name="delay_minutes" value="10">10 minutes</button>
+              <button type="submit" name="delay_minutes" value="15">15 minutes</button>
+            </fieldset>
+            <p id="phone-owner-trip-delay-feedback" class="phone-detail-meta" role="status"></p>
+          </form>
+        </details>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
         <section id="phone-communication-profile" class="phone-connected-profile" aria-label="Connected user communication and activity" hidden></section>
         <div id="phone-dialer-owner-host"></div>

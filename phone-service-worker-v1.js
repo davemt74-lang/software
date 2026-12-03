@@ -2,6 +2,7 @@
 'use strict';
 const phoneAppURL=new URL('./phone-location.php',self.location.href);
 const phoneReceiptURL=new URL('./api/phone-push-receipt-v1.php',self.location.href);
+const phonePreviewURL=new URL('./api/phone-location-v1.php',self.location.href);
 const phonePushRef=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
 const phoneReceiptToken=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value);
 const phonePushScope=()=>self.registration.scope===phoneAppURL.href&&phoneAppURL.origin===self.location.origin;
@@ -12,6 +13,18 @@ function phonePushPayload(event){
     if(!value||Array.isArray(value)||value.v!==1||Object.keys(value).some(key=>!['v','event_ref','receipt_token'].includes(key))||!phonePushRef(value.event_ref)||!phoneReceiptToken(value.receipt_token))return null;
     return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token};
   }catch(_error){return null;}
+}
+async function phonePushDelay(payload){
+  if(!payload)return null;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1000);
+  try{
+    const response=await fetch(phonePreviewURL.href,{method:'POST',credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal,
+      headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'push_preview',event_ref:payload.event_ref})});
+    if(!response.ok)return null;
+    const value=await response.json();
+    return value?.ok===true&&[5,10,15].includes(value.trip_delay_minutes)?value.trip_delay_minutes:null;
+  }catch(_error){return null;}
+  finally{clearTimeout(timer);}
 }
 async function phonePushDisplayed(payload){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
@@ -49,7 +62,10 @@ self.addEventListener('push',event=>{
   // Duplicate delivery uses the same tag instead of silently discarding a push.
   const options={body:'Open VP3 Phone to check your updates.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
     tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
-  event.waitUntil(Promise.resolve().then(()=>self.registration.showNotification('VP3 Phone',options)).then(()=>payload?phonePushDisplayed(payload):undefined));
+  event.waitUntil(phonePushDelay(payload).then(minutes=>{
+    if(minutes!==null)options.body='Running about '+minutes+' minutes late.';
+    return self.registration.showNotification(minutes===null?'VP3 Phone':'Running late',options);
+  }).then(()=>payload?phonePushDisplayed(payload):undefined));
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();const data=event.notification.data;

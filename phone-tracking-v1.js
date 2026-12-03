@@ -19,6 +19,9 @@
   }).catch(()=>{status.textContent='This phone notification is no longer available.';});
   const summary = byId('phone-detail-summary');
   const tripControls=byId('phone-owner-trip-controls'),shareDuration=byId('phone-owner-share-duration'),tripRemaining=byId('phone-owner-trip-remaining'),durationChoices=new Map();
+  const delayPanel=byId('phone-owner-trip-delay'),delayForm=byId('phone-owner-trip-delay-form'),delayFeedback=byId('phone-owner-trip-delay-feedback');
+  const delayOptions=delayForm.querySelector('fieldset');
+  let delayTripRef='',delayIntent=null;
   shareDuration.addEventListener('change',()=>{const d=selected();if(d)durationChoices.set(d.id,Number(shareDuration.value));});
   const preferences = byId('phone-preferences');
   const intervalSelect = preferences.elements.update_interval_seconds;
@@ -447,6 +450,14 @@
   function renderDetail(d) {
     detail.hidden = !d;
     window.VP3PhoneTripStatusV1?.render(byId('phone-owner-trip-progress'),d?.owner_location?.trip);
+    const delayTrip=d?.owner_location?.trip;
+    const nextDelayRef=delayTrip?.current?.trip_ref||'';
+    if(delayTripRef!==nextDelayRef){delayTripRef=nextDelayRef;delayPanel.open=false;delayFeedback.textContent='';}
+    const point=d?.owner_location?.point;
+    const canDelay=delayTrip?.delay_ready===true&&point&&point.share_ref===delayTrip.current?.share_ref&&point.expires_epoch>seconds()
+      &&(!point.ends_epoch||point.ends_epoch>seconds())&&['on_my_way','nearby'].includes(delayTrip.current.state);
+    delayPanel.hidden=!canDelay;
+    delayOptions.disabled=writing||!available;
     tripControls.hidden=!d;
     if(d){
       if(shareDuration.dataset.deviceId!==d.id){shareDuration.value=String(durationChoices.get(d.id)??30);shareDuration.dataset.deviceId=d.id;}
@@ -686,6 +697,7 @@
   }
   function clearView() {
     ownerShare?.clear();
+    delayIntent=null;
     exchange?.clear();
     revision++;
     camera.close();
@@ -915,6 +927,34 @@
     const device = devices.find(d => d.id === card.dataset.deviceId && d.status === 'pending');
     const fields = button.dataset.action === 'approve' ? {role:card.querySelector('select').value,allow_location:card.querySelector('input').checked} : {};
     void mutate(button.dataset.action, device, fields);
+  });
+  delayForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const device=selected(),trip=device?.owner_location?.trip?.current;
+    const minutes=Number(event.submitter?.value);
+    if(!event.isTrusted||document.hidden||!available||writing||delayPanel.hidden||!trip||![5,10,15].includes(minutes))return;
+    if(delayIntent?.trip_ref!==trip.trip_ref||delayIntent.delay_minutes!==minutes){
+      delayIntent={device_id:device.id,trip_ref:trip.trip_ref,delay_minutes:minutes,request_id:crypto.randomUUID()};
+    }
+    const intent=delayIntent;
+    writing=true;const version=++revision;delayFeedback.textContent='Sending update…';render();
+    try{
+      const {delay}=await request('owner_trip_delay',intent);
+      if(version!==revision)return;
+      if(!delay||delay.minutes!==minutes)throw Error('Missing delay receipt');
+      delayIntent=null;
+      const current=devices.find(d=>d.id===device.id)?.owner_location?.trip?.current;
+      if(current?.trip_ref===intent.trip_ref&&delay.revision>=(current.delay?.revision||0))current.delay=delay;
+      if(delayTripRef===intent.trip_ref){
+        delayFeedback.textContent=delay.notification?.state==='queued'?'Update saved. Notification queued for '+device.name+'.'
+          :delay.notification&&delay.notification.state!=='skipped'?'Update saved. See notification history for delivery.':'Update saved in Location. No notification was queued.';
+      }
+    }catch(error){
+      if(version!==revision)return;
+      if([401,403,419].includes(error.status)){reportFailure(error);return;}
+      if(error.status&&error.status<500)delayIntent=null;
+      if(delayTripRef===intent.trip_ref)delayFeedback.textContent=error.status&&error.status<500?error.message:'Couldn’t confirm the update. Choose the same delay to retry.';
+    }finally{writing=false;render();void refresh();}
   });
   detail.addEventListener('click', event => {
     const action = event.target.closest('button[data-action]')?.dataset.action;

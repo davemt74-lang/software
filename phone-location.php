@@ -150,6 +150,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       <p id="phone-owner-status" role="status" aria-live="polite">Waiting for a shared location.</p>
       <p id="phone-owner-arrival" class="phone-owner-arrival" role="status" aria-live="polite" hidden></p>
       <p id="phone-owner-trip-state" class="phone-trip-badge" role="status" aria-live="polite" hidden></p>
+      <p id="phone-owner-trip-delay" class="phone-trip-delay" role="status" hidden></p>
       <div class="phone-trip-map">
         <div id="phone-owner-map" role="region" aria-label="Trip map with shared location and this phone"></div>
         <div class="phone-trip-stats" role="group" aria-label="Trip status">

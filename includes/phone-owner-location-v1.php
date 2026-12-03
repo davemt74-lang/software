@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/phone-owner-arrival-v1.php';
 require_once __DIR__.'/phone-owner-trip-v1.php';
+require_once __DIR__.'/phone-owner-trip-delay-v1.php';
 
 /** Owner-to-phone sharing is independent of the phone holder's GPS permission. */
 const VP3_PHONE_OWNER_LOCATION_LEASE_V1 = 300;
@@ -30,6 +31,7 @@ function vp3_phone_owner_location_install_v1(PDO $pdo,string $options=''):void
         }
     }
     vp3_phone_owner_arrival_install_v1($pdo,$options);
+    vp3_phone_trip_delay_install_v1($pdo,$options);
     vp3_phone_owner_trip_install_v1($pdo,$options);
 }
 
@@ -72,6 +74,9 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
     $out['arrival']=vp3_phone_owner_arrival_view_v1($pdo,$d,$now);
     $out['trip']=vp3_phone_owner_trip_view_v1($pdo,$d,$now);
     $out['trip']['recovery_ready']=vp3_phone_owner_location_recovery_ready_v1($pdo);
+    $out['trip']['delay_ready']=schema_metadata_table_exists($pdo,'vp3_phone_trip_delays_v1');
+    if($out['trip']['delay_ready']&&$out['trip']['current']&&($delay=vp3_phone_trip_delay_latest_v1($pdo,$d,$out['trip']['current']['trip_ref'])))
+        $out['trip']['current']['delay']=vp3_phone_trip_delay_view_v1($pdo,$d,$delay);
     if(!$r||!in_array($r['state'],['active','paused'],true)||!hash_equals($d['token_hash'],$r['credential_hash'])||$ended)return $out;
     $out['point']=['share_ref'=>$r['share_ref'],'latitude'=>(float)$r['latitude'],'longitude'=>(float)$r['longitude'],
         'accuracy'=>(float)$r['accuracy'],'fix_at'=>(int)$r['fix_at'],'shared_epoch'=>(int)$r['shared_epoch'],
@@ -89,6 +94,7 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
 
 function vp3_phone_owner_location_clear_v1(PDO $pdo,array $d):void
 {
+    if(schema_metadata_table_exists($pdo,'vp3_phone_trip_delays_v1'))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_delays_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
     vp3_phone_owner_arrival_clear_v1($pdo,$d,true);
     vp3_phone_owner_trip_clear_v1($pdo,$d);
     if(vp3_phone_owner_location_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_locations_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
