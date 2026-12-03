@@ -76,6 +76,10 @@ $first=['production_id'=>$pid,'positions'=>$layout,'expected_revision'=>0,'opera
 $r=vp3_desk_call_v1($pdo,3,'layout_save',$first,static fn()=>true);$again=vp3_desk_call_v1($pdo,3,'layout_save',$first,static fn()=>true);
 ok($r['revision']===1&&$again['replayed'],'a lost layout response replays one durable save');
 ok($read(3)['layout']['positions']===$layout&&$read(1)['layout']['revision']===0,'each members arrangement is independent and durable');
+$largePosition=[$folder=>['x'=>12,'y'=>12+499*314,'w'=>300]];
+$call(1,'layout_save',['positions'=>$largePosition,'expected_revision'=>0]);
+ok($read(1)['layout']['positions']===$largePosition,'the final card of a 500-card single-column layout can be saved and reopened');
+reject(fn()=>$call(1,'layout_save',['positions'=>[$folder=>['x'=>12,'y'=>200001,'w'=>300]],'expected_revision'=>1]),422,'layout coordinates remain bounded beyond the supported desk capacity');
 ok($call(1,'node_read',['id'=>$memberNode])['node']['folder_id']===$folder,'drag saves cannot change shared folder assignments');
 reject(fn()=>$call(3,'layout_save',['positions'=>$layout,'expected_revision'=>0]),409,'an older device cannot overwrite a newer personal layout');
 reject(fn()=>$call(3,'layout_save',['positions'=>[$folder=>['x'=>4,'y'=>8,'w'=>300,'delete'=>true]],'expected_revision'=>1]),422,'layout payloads cannot delete or edit content');

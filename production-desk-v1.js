@@ -159,7 +159,7 @@
   function bindMove(handle,card,n,p,mobile) {
     handle.onkeydown=e=>{
       if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)||busy)return;e.preventDefault();const step=e.shiftKey?100:24;
-      const next={...p,x:Math.max(0,Math.min(p.x+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0),stage.clientWidth-p.w-12)),y:Math.max(0,Math.min(12000,p.y+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0)))};
+      const next={...p,x:Math.max(0,Math.min(p.x+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0),stage.clientWidth-p.w-12)),y:Math.max(0,Math.min(200000,p.y+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0)))};
       void savePosition(n,next).then(()=>cards.querySelector('[data-node-id="'+n.id+'"] .desk-drag')?.focus());
     };
     handle.onpointerdown=e=>{
@@ -167,7 +167,7 @@
     };
     handle.onpointermove=e=>{
       if(!drag||drag.pointer!==e.pointerId)return;
-      drag.next={...p,x:mobile?p.x:Math.max(0,Math.min(stage.clientWidth-p.w-12,p.x+e.clientX-drag.startX)),y:Math.max(0,Math.min(12000,p.y+e.clientY-drag.startY))};
+      drag.next={...p,x:mobile?p.x:Math.max(0,Math.min(stage.clientWidth-p.w-12,p.x+e.clientX-drag.startX)),y:Math.max(0,Math.min(200000,p.y+e.clientY-drag.startY))};
       if(!mobile){card.style.left=drag.next.x+'px';card.style.top=drag.next.y+'px';stage.style.height=Math.max(stage.clientHeight,drag.next.y+310)+'px';lines();}
       else card.style.transform='translateY('+(e.clientY-drag.startY)+'px)';
     };

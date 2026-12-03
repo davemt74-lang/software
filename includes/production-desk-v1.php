@@ -240,7 +240,8 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
             vp3_desk_id_v1($id);$n=vp3_desk_row_v1($pdo,$s,'nodes',$id);
             if ((int)$n['deleted']) continue;
             if (!is_array($pos)||array_diff(array_keys($pos),['x','y','w'])) throw new RuntimeException('Save only personal card positions and widths.',422);
-            $clean[$id]=['x'=>vp3_desk_int_v1($pos['x']??null,0,8000),'y'=>vp3_desk_int_v1($pos['y']??null,0,12000),'w'=>vp3_desk_int_v1($pos['w']??null,240,640)];
+            // Five hundred standard cards can form one 157,000px column.
+            $clean[$id]=['x'=>vp3_desk_int_v1($pos['x']??null,0,8000),'y'=>vp3_desk_int_v1($pos['y']??null,0,200000),'w'=>vp3_desk_int_v1($pos['w']??null,240,640)];
         }
         $old=vp3_desk_q_v1($pdo,'SELECT revision FROM vp3_desk_layouts_v1 WHERE production_id=? AND user_id=?',[$pid,$actor])->fetch(PDO::FETCH_ASSOC);
         vp3_desk_revision_v1($old?:['revision'=>0],$in['expected_revision']??null);$rev=(int)($old['revision']??0)+1;

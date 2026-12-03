@@ -76,6 +76,12 @@ try {
   await o.reload();await o.getByText('Desk ready. Your layout is private.',{exact:true}).waitFor();check((await call(owner,'read',{production_id:pid})).layout.positions[folderId].y===moved.positions[folderId].y,'arrangement survives a page reload');
   await o.getByRole('button',{name:'Move Shoot research',exact:true}).focus();await o.keyboard.press('ArrowDown');await o.getByText('Your arrangement is saved. Shared content was preserved.',{exact:true}).waitFor();
   check((await call(owner,'read',{production_id:pid})).layout.revision===2,'keyboard arrow controls save the same durable layout');
+  const tallLayout=(await call(owner,'read',{production_id:pid})).layout;
+  tallLayout.positions[folderId].y=12+499*314;
+  check((await call(owner,'layout_save',{production_id:pid,positions:tallLayout.positions,expected_revision:tallLayout.revision,operation_id:id()})).ok,'native HTTP accepts the final row of the supported 500-card layout');
+  await o.reload();await o.getByText('Desk ready. Your layout is private.',{exact:true}).waitFor();
+  check(await o.locator('[data-node-id="'+folderId+'"]').evaluate(n=>n.offsetTop===12+499*314&&n.closest('.desk-stage').scrollHeight>=n.offsetTop+n.offsetHeight),'actual Chrome reopens a tall saved desk without clipping the last card');
+  await o.getByRole('button',{name:'Tidy my layout'}).click();await o.getByText('Your cards are arranged. Shared content was preserved.',{exact:true}).waitFor();
   await m.locator('[data-node-id="'+memberNode.id+'"]').getByRole('button',{name:'Add to folder',exact:true}).click();await m.getByLabel('Shared destination').selectOption(folderId);await m.getByRole('button',{name:'Save shared destination'}).click();await m.getByText('In Shoot research',{exact:true}).waitFor();
   check((await call(owner,'node_read',{production_id:pid,id:memberNode.id})).node.folder_id===folderId,'explicit shared grouping is separate from personal drag positions');
   await o.getByRole('button',{name:'Refresh',exact:true}).click();await o.getByText('Desk refreshed.',{exact:true}).waitFor();await o.getByRole('button',{name:'Connect items',exact:true}).click();const live=await call(owner,'read',{production_id:pid});const story=live.nodes.find(n=>n.kind==='story');await o.getByLabel('From item').selectOption(story.id);await o.getByLabel('To item').selectOption(memberNode.id);await o.getByLabel('Relationship',{exact:true}).fill('Needs camera setup');await o.getByRole('button',{name:'Connect items',exact:true}).last().click();await o.getByText('Saved.',{exact:true}).waitFor();
