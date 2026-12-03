@@ -1238,6 +1238,7 @@ require __DIR__ . '/_header.php';
         </div>
         <label>Portable EXE<input type="file" name="portable_exe" accept=".exe,application/vnd.microsoft.portable-executable"></label>
         <label>Installer EXE<input type="file" name="installer_exe" accept=".exe,application/vnd.microsoft.portable-executable"></label>
+        <label>Certified release evidence (optional RELEASE.json)<input type="file" name="release_evidence" accept=".json,application/json"></label><p class="muted">Use the RELEASE.json from the same certified Windows distribution as the portable EXE. Source identity and protocol metadata will be published with this official release. Legacy uploads remain unverified for coordinated upgrades.</p>
         <label>Release notes<textarea name="release_notes" rows="5" maxlength="10000"><?= e((string)($_POST['action'] ?? '') === 'create' ? (string)($_POST['release_notes'] ?? '') : '') ?></textarea></label>
         <div class="admin-check-grid">
           <label><input type="checkbox" name="is_published" value="1" <?= (string)($_POST['action'] ?? '') !== 'create' || !empty($_POST['is_published'])?'checked':'' ?>> Publish immediately</label>
