@@ -69,6 +69,8 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     }
     if($type==='owner_arrival')return vp3_phone_owner_arrival_source_v1($pdo,$d,$source,$now)?['tab'=>'location']:null;
     if($type==='owner_trip')return vp3_phone_owner_trip_source_v1($pdo,$d,$source,$now)?['tab'=>'location']:null;
+    if($type==='owner_trip_dest')return vp3_phone_trip_destination_source_v1($pdo,$d,$source,$now)?['tab'=>'location']:null;
+    if($type==='owner_trip_here')return vp3_phone_trip_here_source_v1($pdo,$d,$source,$now)?['tab'=>'location']:null;
     if($type==='agent_request'){
         if(!is_string($id)||preg_match('/^[a-f0-9]{32}$/D',$id)!==1||!is_int($revision)||$revision<1
             ||!vp3_phone_communication_ready_v1($pdo)||!vp3_phone_information_ready_v1($pdo))return null;

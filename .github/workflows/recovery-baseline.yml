@@ -426,6 +426,8 @@ jobs:
           VP3_INVENTORY_BROWSER=webkit node tests/homeserver-model-inventory-browser-v1.mjs
 
       - name: Test account-bound Phone Tracking and phone consent
+        env:
+          VP3_PHONE_SCREENSHOTS: ${{ runner.temp }}/phone-tracking-screenshots
         run: |
           php tests/phone-tracking-domain-v1.php
           php tests/phone-camera-v1.php

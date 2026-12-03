@@ -26,4 +26,14 @@ view=project({...device,latitude:null},true,now);assert.equal(view.phone,null);a
 view=project({...device,fix_at:now+10},true,now);assert.equal(view.phone,null,'future sensor readings are rejected');
 view=project({...device,status:'revoked'},true,now);assert.equal(view.phone,null);assert.equal(view.owner,null,'revocation clears both trip pins');
 view=project({...device,owner_location:{point:{...point,longitude:'-112.07'}}},true,now);assert.equal(view.owner,null,'non-numeric shared coordinates are rejected');
+const current={share_ref:point.share_ref,state:'on_my_way',destination:{latitude:33.45,longitude:-112.07,accuracy:0},route_eta:{status:'estimated',arrival_epoch:now+615,valid_until:now+90,retry_epoch:now+30}};
+const routed=(changes={},connected=true,position=point)=>project({...device,allow_location:false,owner_location:{point:position,trip:{current:{...current,...changes}}}},connected,now);
+assert.equal(routed().route.label,'11 min','driving time remains available with receiver GPS off');
+assert.equal(routed().route.refresh,false,'an active route honors the retry deadline');
+assert.equal(routed({route_eta:{...current.route_eta,valid_until:now,retry_epoch:now}}).route.label,'Updating','expired estimates cannot read as live');
+assert.equal(routed({route_eta:{...current.route_eta,arrival_epoch:now}}).route.label,'Updating','a predicted arrival cannot act as confirmed arrival');
+assert.equal(routed({},false).route.label,'Paused','an offline phone cannot keep showing a live estimate');
+assert.equal(routed({},true,{...point,paused:true}).route.label,'Paused');
+assert.equal(routed({route_eta:{status:'unavailable',retry_epoch:now}}).route.refresh,true,'provider outages allow a retry');
+for(const changes of [{state:'arrived'},{state:'ended'},{destination:{unavailable:true}},{share_ref:'b'.repeat(32)}])assert.equal(routed(changes).route,null);
 console.log('PASS Trip view: known distances, date line, duration countdown, independent consent, freshness, expiry and missing-data states.');

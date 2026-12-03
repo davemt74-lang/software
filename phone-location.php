@@ -25,6 +25,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="assets/phone-map/leaflet.js" defer></script>
   <link rel="stylesheet" href="phone-location-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.css'), 0, 12) ?>">
   <link rel="stylesheet" href="phone-trip-status-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.css'), 0, 12) ?>">
+  <script src="phone-trip-history-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-history-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-trip-status-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-trip-status-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-owner-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-owner-location-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-agent-workspace-v1.css?v=3">
@@ -157,12 +158,20 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         <button id="phone-owner-trip-acknowledge" type="button" class="secondary">Got it</button>
         <p id="phone-owner-trip-acknowledgment-status" role="status" tabindex="-1"></p>
       </div>
+      <p id="phone-owner-trip-destination-change" class="phone-install-note" role="status" hidden></p>
+      <p id="phone-owner-trip-here" class="phone-install-note" role="status" hidden></p>
+      <button id="phone-owner-trip-reply" type="button" hidden>Coming out</button>
+      <p id="phone-owner-trip-reply-status" class="phone-install-note" role="status" hidden></p>
       <div class="phone-trip-map">
         <div id="phone-owner-map" role="region" aria-label="Trip map with shared location and this phone"></div>
         <div class="phone-trip-stats" role="group" aria-label="Trip status">
           <div><span id="phone-owner-distance-label">Distance apart</span><strong id="phone-owner-distance">—</strong></div>
           <div><span>Sharing time</span><strong id="phone-owner-remaining">Not sharing</strong></div>
           <p id="phone-owner-distance-note">Waiting for a shared location</p>
+          <div id="phone-owner-route" class="phone-trip-route" hidden>
+            <div><span>Driving ETA</span><strong id="phone-owner-route-value"></strong></div>
+            <span id="phone-owner-route-note"></span>
+          </div>
         </div>
         <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span><span id="phone-owner-destination-legend" class="phone-trip-destination" hidden></span></div>
       </div>
@@ -170,8 +179,19 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       <p id="phone-owner-details" class="phone-install-note"></p>
       <p id="phone-owner-gps-health" class="phone-install-note" hidden></p>
       <a id="phone-owner-directions" class="phone-map-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Directions</a>
+      <details id="phone-owner-trip-pickup" hidden>
+        <summary id="phone-owner-pickup-title">Meet me here</summary>
+        <div class="phone-trip-pickup-actions">
+          <button id="phone-owner-pickup-gps" class="secondary" type="button">Use my location</button>
+          <button id="phone-owner-pickup-map" class="secondary" type="button">Choose on map</button>
+          <button id="phone-owner-pickup-send" type="button" hidden>Send pickup pin</button>
+          <button id="phone-owner-pickup-withdraw" class="secondary" type="button" hidden>Withdraw pickup pin</button>
+        </div>
+        <p id="phone-owner-pickup-status" role="status" class="phone-install-note"></p>
+      </details>
       <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
     </div>
+    <details id="phone-trip-history" class="phone-card phone-trip-history" hidden><summary>Trip history</summary></details>
     <details id="phone-location-controls" class="phone-card">
       <summary>Your location &amp; check-ins</summary>
       <p id="phone-location-status" role="status" aria-live="polite"></p>

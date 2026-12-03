@@ -45,6 +45,7 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-owner-location-share-v1.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e($asset('phone-trip-status-v1.css')) ?>">
 <script defer src="<?= e($asset('phone-trip-status-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-trip-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
@@ -85,7 +86,7 @@ require __DIR__.'/includes/member-header.php';
       <div id="phone-devices"></div>
       <article id="phone-detail" aria-label="Phone details" hidden>
         <div id="phone-detail-summary"></div>
-        <section id="phone-owner-trip-controls" class="phone-notification-panel" aria-label="Location sharing duration" hidden>
+        <section id="phone-owner-trip-controls" class="phone-notification-panel" aria-label="Trip controls" hidden>
           <label for="phone-owner-share-duration">Sharing duration</label>
           <select id="phone-owner-share-duration">
             <option value="15">15 minutes</option>
@@ -97,12 +98,44 @@ require __DIR__.'/includes/member-header.php';
           <select id="phone-trip-destination">
             <option value="">Connected phone’s location</option>
           </select>
+          <button type="button" data-action="change_trip_destination" id="phone-trip-change-destination" hidden>Change destination</button>
+          <button type="button" data-action="save_trip_shortcut" id="phone-trip-save-shortcut" hidden>Save trip shortcut</button>
           <button type="button" id="phone-trip-manage-places">Manage saved places</button>
           <p id="phone-trip-destination-feedback" class="phone-detail-meta" role="status"></p>
+          <div id="phone-trip-eta-option" hidden>
+            <label><input type="checkbox" id="phone-trip-eta" aria-describedby="phone-trip-eta-privacy"> Share driving ETA</label>
+            <p class="phone-detail-meta" id="phone-trip-eta-privacy">The routing service receives your current location and destination to estimate arrival.</p>
+          </div>
+          <div id="phone-trip-auto-end-option" hidden>
+            <label for="phone-trip-auto-end">After confirmed arrival</label>
+            <select id="phone-trip-auto-end">
+              <option value="0">Keep current sharing limit</option>
+              <option value="2">End sharing after 2 minutes</option>
+              <option value="5">End sharing after 5 minutes</option>
+              <option value="10">End sharing after 10 minutes</option>
+            </select>
+          </div>
           <p id="phone-owner-trip-remaining" class="phone-detail-meta"></p>
           <p class="phone-detail-meta">Choose a destination for On my way. Keep this page active for live updates.</p>
         </section>
+        <section id="phone-trip-pickup-request" class="phone-notification-panel" aria-label="Pickup pin" hidden>
+          <p>Pickup pin suggested by this phone.</p>
+          <a id="phone-trip-pickup-preview" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">View pickup pin</a>
+          <button type="button" data-action="accept_trip_pickup">Use pickup pin</button>
+          <button type="button" data-action="dismiss_trip_pickup">Dismiss</button>
+        </section>
+        <section id="phone-pickup-request" class="phone-notification-panel" aria-label="Pickup request" hidden>
+          <h3>Pickup requested</h3>
+          <p id="phone-pickup-request-time" class="phone-detail-meta"></p>
+          <a id="phone-pickup-request-preview" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">View requested pickup pin</a>
+          <button type="button" data-action="start_pickup_request">On my way to pickup</button>
+          <button type="button" data-action="dismiss_pickup_request">Dismiss request</button>
+        </section>
+        <section id="phone-trip-shortcuts" class="phone-notification-panel" aria-label="Favorite trips" hidden>
+          <h3>Favorite trips</h3><ul id="phone-trip-shortcut-list"></ul>
+        </section>
         <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
+        <details id="phone-trip-history" class="phone-notification-panel phone-trip-history" hidden><summary>Trip history</summary></details>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
         <section id="phone-communication-profile" class="phone-connected-profile" aria-label="Connected user communication and activity" hidden></section>
         <div id="phone-dialer-owner-host"></div>

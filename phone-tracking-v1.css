@@ -198,6 +198,11 @@ body.phone-tracking-page.vp3-orb-has-bar {
 .phone-notification-panel > p { margin-top:8px; overflow-wrap:anywhere; }
 #phone-owner-trip-controls > label { display:block; margin-top:.5rem; }
 #phone-owner-trip-controls select { max-width:100%; }
+#phone-trip-shortcut-list { display:grid; gap:.4rem; list-style:none; margin:.5rem 0 0; padding:0; }
+#phone-trip-shortcut-list li { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+#phone-trip-shortcut-list button:first-child { text-align:left; overflow-wrap:anywhere; min-width:0; }
+#phone-trip-auto-end-option { margin-top:.45rem; }
+#phone-trip-auto-end-option label { display:block; }
 #phone-destination-form label:has(input[type=checkbox]) { display:flex; align-items:center; gap:.4rem; }
 .phone-notification-panel details { margin-top:12px; }
 .phone-notification-panel summary { cursor:pointer; font-weight:600; }
