@@ -66,6 +66,8 @@ reject_record(fn()=>$submit($input+$take+['index'=>1],$last),409);
 reject_record(fn()=>$submit(array_replace($input,['total_bytes'=>VP3_PHONE_RECORD_MAX_V1+1])+$take+['index'=>0],$first),413);
 reject_record(fn()=>$submit(array_replace($input,['mime_type'=>'application/pdf'])+$take+['index'=>0],$first),415);
 $one=$submit($input+$take+['index'=>0],$first);
+$progress=vp3_phone_record_holder_v1($pdo,$phone['token'],'review',$ids+$take+['resume'=>true]);
+check_record($progress['next_index']===1&&$progress['chunk_hashes']===[hash('sha256',$first)]&&!isset($progress['recording']['asset_id']),'Native recording recovery exposes only its exact accepted prefix');
 check_record($one['next_index']===1 && $submit($input+$take+['index'=>0],$first)===$one,'Chunk replay');
 reject_record(fn()=>$submit($input+$take+['index'=>0],str_repeat('X',$chunkSize)),409);
 $again=$holder('accept',$ids+$take);$newTake=['take_id'=>$again['take_id']];
@@ -84,6 +86,8 @@ $pdo->exec('DROP TRIGGER fail_receipt');
 $done=$submit($input+$newTake+['index'=>1],$last);
 check_record($done['recording']['state']==='submitted' && !isset($done['recording']['asset_id'],$done['recording']['file_url'])
     && $submit($input+$newTake+['index'=>1],$last)===$done && $holder('review',$ids+$newTake)===$done['recording'],'Lost final response safely recovered');
+$recovered=vp3_phone_record_holder_v1($pdo,$phone['token'],'review',$ids+$newTake+['resume'=>true]);
+check_record($recovered['recording']['state']==='submitted'&&$recovered['next_index']===2&&$recovered['chunk_hashes']===[hash('sha256',$first),hash('sha256',$last)],'Lost final recording reply reconciles its complete byte proof without another publish');
 check_record((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_editor'")->fetchColumn()===1,'One native owner notification for the accepted recording, including final-chunk replay.');
 $recordNotice=$pdo->query("SELECT * FROM vp3_phone_owner_notices_v1 WHERE kind='editor'")->fetch(PDO::FETCH_ASSOC);
 check_record(vp3_phone_owner_notice_source_v1($pdo,$recordNotice),'Recording alert revalidates its actual recording/session receipt join.');

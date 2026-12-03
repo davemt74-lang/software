@@ -140,7 +140,7 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
             $agent=(int)$thread['agent_id']; $cid=(int)$thread['conversation_id'];
             if (!vp3_phone_camera_scope_v1($pdo,$owner,$agent,$cid)) throw new RuntimeException('Private phone conversation unavailable.',403);
             // Expired partial uploads never accumulate indefinitely on shared hosts.
-            $expired=vp3_phone_sql_v1($pdo,'SELECT id FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND asset_id IS NULL AND expires_at<?',[$owner,time()])->fetchAll(PDO::FETCH_COLUMN);
+            $expired=vp3_phone_sql_v1($pdo,'SELECT id FROM vp3_phone_media_submissions_v1 WHERE owner_user_id=? AND asset_id IS NULL AND expires_at<=?',[$owner,time()])->fetchAll(PDO::FETCH_COLUMN);
             foreach ($expired as $old) {
                 vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_chunks_v1 WHERE submission_id=?',[$old]);
                 vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_submissions_v1 WHERE id=?',[$old]);
@@ -234,6 +234,48 @@ function vp3_phone_media_upload_v1(PDO $pdo,string $token,array $post,array $fil
     $chunk=file_get_contents($file['tmp_name'],false,null,0,VP3_PHONE_RECORD_CHUNK_V1+1);
     if (!is_string($chunk) || strlen($chunk)!==(int)$file['size']) throw new RuntimeException('Incomplete media chunk.',422);
     return vp3_phone_media_chunk_v1($pdo,$token,$post,$chunk);
+}
+
+/** Read a holder's own native receipt/progress; never grants owner media access. */
+function vp3_phone_media_status_v1(PDO $pdo,string $token,array $input): array
+{
+    if(array_diff(array_keys($input),['device_id','generation','submission_id','editor_revision','route_revision','total_bytes','mime_type','title','duration_seconds']))throw new RuntimeException('Invalid media fields.',422);
+    $id=vp3_phone_camera_id_v1($input['submission_id']??null);
+    if(!is_int($input['editor_revision']??null)||!is_int($input['route_revision']??null)||$input['route_revision']<0)throw new RuntimeException('Invalid media revision.',422);
+    $hint=vp3_phone_record_device_hint_v1($pdo,$token);
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$input,$id):array{
+        $owner=(int)$hint['owner_user_id'];vp3_phone_account_v1($pdo,$owner,true);
+        $device=vp3_phone_row_v1($pdo,$owner,$hint['id']);
+        if(($input['device_id']??null)!==$device['id']||!hash_equals($device['token_hash'],$hint['token_hash'])
+            ||$device['device_status']!=='approved'||(int)$device['expires_at']<=time())throw new RuntimeException('Phone unavailable.',403);
+        vp3_phone_generation_v1($device,$input);
+        if(!vp3_phone_editor_ready_v1($pdo))throw new RuntimeException('Upgrade required.',503);
+        $editor=vp3_phone_editor_view_v1($pdo,$device);
+        if(!$editor['enabled'])throw new RuntimeException('Editor uploads are disabled for this phone.',403);
+        if($editor['revision']!==$input['editor_revision'])throw new RuntimeException('Editor permission changed. Save a copy or discard this draft.',409);
+        require_once __DIR__.'/paired-phone-agent-v1.php';
+        $thread=vp3_paired_phone_thread_v1($pdo,$device);
+        if(!vp3_phone_camera_scope_v1($pdo,$owner,(int)$thread['agent_id'],(int)$thread['conversation_id']))throw new RuntimeException('Private phone conversation unavailable.',403);
+        $row=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_media_submissions_v1 WHERE id=?',[$id])->fetch(PDO::FETCH_ASSOC);
+        if($row&&((int)$row['owner_user_id']!==$owner||$row['device_id']!==$device['id']||(int)$row['generation']!==(int)$device['generation']
+            ||(int)$row['agent_id']!==(int)$thread['agent_id']||(int)$row['conversation_id']!==(int)$thread['conversation_id']))throw new RuntimeException('Phone submission changed.',409);
+        $size=filter_var($input['total_bytes']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>VP3_PHONE_RECORD_MAX_V1]]);
+        $duration=filter_var($input['duration_seconds']??null,FILTER_VALIDATE_FLOAT);$mime=$input['mime_type']??null;
+        if($size===false||!in_array($mime,['image/jpeg','image/png','image/webp','video/mp4','video/webm','video/quicktime'],true)
+            ||!is_string($input['title']??null)||$duration===false||!is_finite($duration)||$duration<0||$duration>86400)throw new RuntimeException('Invalid media descriptor.',422);
+        $title=trim(mb_substr($input['title'],0,190));if($title==='')$title='Phone '.(str_starts_with($mime,'image/')?'photo':'video');
+        if(str_starts_with($mime,'image/'))$duration=0;
+        $descriptor=[$device['id'],(int)$device['generation'],$editor['revision'],$size,$mime,$title,$duration];
+        $signature=hash('sha256',json_encode([...$descriptor,$input['route_revision']],JSON_THROW_ON_ERROR));
+        $legacy=hash('sha256',json_encode($descriptor,JSON_THROW_ON_ERROR));
+        if($row&&!hash_equals($row['signature'],$signature)&&!($input['route_revision']===0&&hash_equals($row['signature'],$legacy)))throw new RuntimeException('The saved file descriptor changed.',409);
+        $changed=$editor['destination']['revision']!==$input['route_revision'];
+        if(!$row||($row['asset_id']===null&&(int)$row['expires_at']<=time()))return ['next_index'=>0,'submitted'=>false,'stage'=>'not_started','chunk_hashes'=>[],'destination_changed'=>$changed];
+        $submitted=$row['asset_id']!==null;
+        return ['next_index'=>count(json_decode($row['hashes'],true,512,JSON_THROW_ON_ERROR)),'submitted'=>$submitted,
+            'stage'=>$submitted?'received':'uploading','chunk_hashes'=>json_decode($row['hashes'],true,512,JSON_THROW_ON_ERROR),'destination_changed'=>$changed]
+            +($submitted?['routing'=>vp3_phone_project_delivery_v1($pdo,$owner,$id)]:[]);
+    });
 }
 
 function vp3_phone_media_discard_v1(PDO $pdo,string $token,array $input): array

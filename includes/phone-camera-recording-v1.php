@@ -151,8 +151,9 @@ function vp3_phone_record_grant_v1(PDO $pdo,array $hint,array $input): array
 
 function vp3_phone_record_holder_v1(PDO $pdo,string $token,string $action,array $input): array
 {
-    if (!in_array($action,['accept','review','decline'],true) || array_diff(array_keys($input),['recording_id','session_id','take_id']))
+    if (!in_array($action,['accept','review','decline'],true) || array_diff(array_keys($input),['recording_id','session_id','take_id','resume']))
         throw new RuntimeException('Invalid recording action.',422);
+    if(isset($input['resume'])&&(!is_bool($input['resume'])||$action!=='review'))throw new RuntimeException('Invalid recording resume.',422);
     $hint=vp3_phone_record_device_hint_v1($pdo,$token);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$hint,$action,$input):array {
         $row=vp3_phone_record_grant_v1($pdo,$hint,$input);
@@ -166,7 +167,7 @@ function vp3_phone_record_holder_v1(PDO $pdo,string $token,string $action,array 
             vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_recordings_v1 SET take_id=?,prior_take_id=?,state='accepted',
                 total_bytes=0,mime_type=NULL,hashes=NULL WHERE id=?",[$row['take_id'],$take,$row['id']]);
         } elseif ($action==='review') {
-            if ($state==='submitted' && $take!==null && $take===$row['take_id']) return ['recording'=>vp3_phone_record_view_v1($row,true)];
+            if ($state==='submitted' && $take!==null && $take===$row['take_id']) return vp3_phone_record_resume_view_v1($row,$input);
             if ($take===null || $take!==$row['take_id'] || !in_array($state,['accepted','reviewing'],true)) throw new RuntimeException('Recording changed.',409);
             $row['state']='reviewing'; vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_recordings_v1 SET state='reviewing' WHERE id=?",[$row['id']]);
         } else {
@@ -174,8 +175,14 @@ function vp3_phone_record_holder_v1(PDO $pdo,string $token,string $action,array 
             vp3_phone_record_clean_v1($pdo,$row);
             $row['state']='declined'; vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_recordings_v1 SET state='declined',total_bytes=0,hashes=NULL WHERE id=?",[$row['id']]);
         }
-        return ['recording'=>vp3_phone_record_view_v1($row,true)];
+        return vp3_phone_record_resume_view_v1($row,$input);
     });
+}
+function vp3_phone_record_resume_view_v1(array $row,array $input):array
+{
+    $result=['recording'=>vp3_phone_record_view_v1($row,true)];
+    if(($input['resume']??false)===true){$hashes=json_decode((string)$row['hashes'],true)??[];$result+=['next_index'=>count($hashes),'chunk_hashes'=>$hashes];}
+    return $result;
 }
 
 /** Publish media and the private Chat receipt in the same transaction as the final chunk. */

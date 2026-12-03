@@ -29,7 +29,9 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <link rel="stylesheet" href="phone-camera-app-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-app-v1.css'), 0, 12) ?>">
   <script src="phone-camera-ice-v1.js?v=1" defer></script>
   <link rel="stylesheet" href="phone-recording-holder-v1.css?v=1">
-  <script src="phone-recording-holder-v1.js?v=1" defer></script>
+  <link rel="stylesheet" href="phone-media-drafts-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.css'), 0, 12) ?>">
+  <script src="phone-media-drafts-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-drafts-v1.js'), 0, 12) ?>" defer></script>
+  <script src="phone-recording-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-recording-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-camera-holder-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-camera-holder-v1.js'), 0, 12) ?>" defer></script>
   <script src="phone-media-submission-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-media-submission-v1.js'), 0, 12) ?>" defer></script>
   <link rel="stylesheet" href="phone-editor-v1.css?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-editor-v1.css'), 0, 12) ?>">
@@ -157,9 +159,11 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         </div>
         <p class="phone-install-note">When background delivery is enabled, alerts can notify you about private replies and information requests for this phone. Test status distinguishes push-service acceptance from an alert reported by this installation. Opening an alert checks your current connection and permissions.</p>
       </section>
+      <div id="phone-media-drafts" hidden></div>
+      <div id="phone-record-drafts" hidden></div>
       <section id="phone-record-retained" aria-labelledby="phone-record-retained-title" hidden>
         <h2 id="phone-record-retained-title">Recording on this phone</h2>
-        <p>Camera sharing ended. Save a copy before closing this page.</p>
+        <p>Camera sharing ended. Save a copy, or find completed takes in Saved camera takes on this phone.</p>
         <div id="phone-record-retained-list"></div>
       </section>
       <p id="phone-setup-help" class="phone-guide-footer">Need help getting started? <button id="phone-setup-guide" class="phone-guide-link" type="button" aria-label="Click here for iPhone setup and notifications">Click here</button></p>
