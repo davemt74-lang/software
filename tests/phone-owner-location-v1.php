@@ -68,7 +68,9 @@ $opened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'e
 ppd_check($opened['target']===['tab'=>'location']&&$opened['opened_epoch']>0,'authenticated tap resolves and records opened status');
 ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,$now)['notification']['opened_epoch']>0,'owner panel sees the real notification outcome');
 ppd_check(vp3_phone_notification_history_v1($pdo,$d,time(),true)['items'][0]['kind']==='owner_location','location alerts appear in the shared notification history');
-ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,$now+301)['point']===null,'abandoned share expires without fresh owner updates');
+$expires=(int)vp3_phone_owner_location_row_v1($pdo,$d)['expires_epoch'];
+ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,$expires-1)['point']!==null,'share remains active immediately before its saved expiry');
+ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,$expires)['point']===null,'abandoned share expires at its saved lease boundary without fresh owner updates');
 $stop=['device_id'=>$id,'share_ref'=>$ref,'request_id'=>bin2hex(random_bytes(16))];
 vp3_phone_owner_location_action_v1($pdo,1,'owner_location_stop',$stop);
 ppd_check(vp3_phone_device_v1($pdo,$a['token'],'status',[])['device']['owner_location']['point']===null,'stopping clears the point from the phone');
