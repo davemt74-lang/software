@@ -303,6 +303,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
         'schedule_history'=>vp3_operator_schedule_receipts_v1($pdo,$scope),
         'question_preparation_review'=>$preparations?reset($preparations):null,
         'operator_objectives_available'=>vp3_operator_objectives_ready_v1($pdo),
+        'notification_health'=>function_exists('vp3_phone_notification_health_v1')?vp3_phone_notification_health_v1($pdo,$scope['owner_user_id'],time()):['state'=>'unavailable'],
         'schedule_worker'=>function_exists('vp3_phone_worker_health_v1')?vp3_phone_worker_health_v1(true):['state'=>'never_seen'],
         'processing_worker'=>function_exists('vp3_phone_recording_worker_health_v1')?vp3_phone_recording_worker_health_v1():['state'=>'never_seen']];
 }

@@ -157,13 +157,14 @@ function vp3_phone_push_row_v1(PDO $pdo,array $d,bool $lock=false):?array
 }
 function vp3_phone_push_view_v1(PDO $pdo,array $d,int $now,bool $holder=true,?string $testKey=null):?array
 {
-    if(!vp3_phone_push_ready_v1($pdo)||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now)return null;
+    if(!vp3_phone_push_ready_v1($pdo)||!in_array($d['device_status'],['approved','pending'],true)||(int)$d['expires_at']<=$now)return null;
     $c=vp3_phone_push_config_v1($pdo);$s=vp3_phone_push_row_v1($pdo,$d);
     $valid=vp3_phone_push_config_valid_v1($c,vp3_phone_push_master_v1($testKey));
     $keyId=$valid?hash('sha256',$c['public_key']):'';
     $registered=$s&&$s['state']==='registered'&&is_string($s['credential_hash'])&&hash_equals($d['token_hash'],$s['credential_hash'])
         &&($s['expires_epoch']===null||(int)$s['expires_epoch']>$now)&&$valid&&$s['key_id']===$keyId;
-    $out=['revision'=>(int)($s['revision']??0),'state'=>$registered?'registered':(($s&&$s['state']==='registered')?'unavailable':'off'),
+    $preference=function_exists('vp3_phone_notification_preference_v1')?vp3_phone_notification_preference_v1($pdo,$d):['enabled'=>!$s||$s['state']!=='off'];
+    $out=['upgrade_required'=>!empty($preference['upgrade_required']),'default_enabled'=>(bool)$preference['enabled'],'pending_approval'=>$d['device_status']==='pending','revision'=>(int)($s['revision']??0),'state'=>$registered?'registered':(($s&&$s['state']==='registered')?'unavailable':'off'),
         'enrollment_enabled'=>$valid&&(int)$c['enrollment_enabled']===1,'delivery_ready'=>false,
         'registered_epoch'=>$registered?(int)$s['updated_epoch']:0];
     if($holder&&$valid){
@@ -188,13 +189,16 @@ function vp3_phone_push_revoke_v1(PDO $pdo,array $d,int $now):void
 function vp3_phone_push_holder_v1(PDO $pdo,array $d,string $action,array $input,int $now,?string $testKey=null):array
 {
     vp3_phone_push_need_v1(vp3_phone_push_ready_v1($pdo),503);
-    $fields=['device_id','subscription_revision','confirmed'];
+    $fields=['device_id','subscription_revision','confirmed','automatic'];
     if($action==='push_register')$fields=array_merge($fields,['key_id','subscription']);
     vp3_phone_push_need_v1(in_array($action,['push_register','push_disable'],true)&&!array_diff(array_keys($input),$fields)&&($input['confirmed']??null)===true);
-    vp3_phone_push_need_v1($d['device_status']==='approved'&&(int)$d['expires_at']>$now&&($input['device_id']??null)===$d['id'],403);
+    vp3_phone_push_need_v1(in_array($d['device_status'],['approved','pending'],true)&&(int)$d['expires_at']>$now&&($input['device_id']??null)===$d['id'],403);
     $s=vp3_phone_push_row_v1($pdo,$d,true);$rev=(int)($s['revision']??0);
     vp3_phone_push_need_v1(is_int($input['subscription_revision']??null)&&$input['subscription_revision']===$rev&&$rev<9007199254740990,409);
+    if(array_key_exists('automatic',$input))vp3_phone_push_need_v1($input['automatic']===true&&$action==='push_register');
+    if(($input['automatic']??false)&&function_exists('vp3_phone_notification_preference_v1'))vp3_phone_push_need_v1((bool)vp3_phone_notification_preference_v1($pdo,$d,true)['enabled'],409);
     if($action==='push_disable'){
+        if(function_exists('vp3_phone_notification_choice_v1'))vp3_phone_notification_choice_v1($pdo,$d,false);
         if(!$s){vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_push_subscriptions_v1(owner_user_id,device_id,revision,state,created_epoch,updated_epoch) VALUES(?,?,1,'off',?,?)",[(int)$d['owner_user_id'],$d['id'],$now,$now]);}
         elseif($s['state']==='off')vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_subscriptions_v1 SET revision=revision+1,updated_epoch=? WHERE owner_user_id=? AND device_id=?',[$now,(int)$d['owner_user_id'],$d['id']]);
         else vp3_phone_push_revoke_v1($pdo,$d,$now);
@@ -223,5 +227,7 @@ function vp3_phone_push_holder_v1(PDO $pdo,array $d,string $action,array $input,
         vp3_phone_push_need_v1($q->rowCount()===1,409);
     }
     if(function_exists('vp3_phone_push_delivery_cancel_device_v1'))vp3_phone_push_delivery_cancel_device_v1($pdo,$d,$now,'subscription_changed');
+    if(function_exists('vp3_phone_notification_choice_v1'))vp3_phone_notification_choice_v1($pdo,$d,true);
+    if($d['device_status']==='approved'&&function_exists('vp3_phone_notification_approval_v1'))vp3_phone_notification_approval_v1($pdo,$d,$now,null,$testKey);
     return ['push'=>vp3_phone_push_view_v1($pdo,$d,$now,true,$testKey)];
 }

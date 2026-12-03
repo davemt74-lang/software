@@ -286,6 +286,7 @@ jobs:
           php tests/phone-sqlite-transactions-v1.php
           php tests/notification-read-sync-v1.php
           php tests/phone-push-delivery-v1.php
+          php tests/phone-notification-audit-v1.php
           php tests/admin-agent-v1.php
           php tests/admin-dashboard-v1.php
           php tests/admin-agent-report-v1.php
@@ -440,6 +441,7 @@ jobs:
           VP3_TEST_MYSQL_PASS: fixture_password
         run: |
           php tests/phone-push-delivery-v1.php
+          php tests/phone-notification-audit-v1.php
           php tests/admin-agent-v1.php
           php tests/admin-dashboard-v1.php
           php tests/admin-agent-report-v1.php
@@ -498,6 +500,7 @@ jobs:
           node tests/github-admin-connect-browser-v2.mjs
           VP3_PHP_BINARY=php node tests/coding-canvas-github-http-v1.mjs
           node tests/phone-call-continuity-browser-v1.mjs
+          node tests/phone-push-owner-browser-v1.mjs
           node tests/canvas-phone-chat-browser-v1.mjs
       - uses: actions/upload-artifact@v4
         if: always()

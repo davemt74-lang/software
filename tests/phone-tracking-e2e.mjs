@@ -394,6 +394,7 @@ async function browserJourney(baseURL, owner, other) {
   });
   await phone.locator('#phone-tab-connection').click();
   const holderForm=phone.locator('#phone-communication-form');
+  await eventually('Phone has not received the saved owner grants',async()=>await holderForm.getByLabel('Allow information requests',{exact:true}).isEnabled());
   await holderForm.getByLabel('My personal phone number',{exact:true}).fill('+16025550129');
   await holderForm.getByRole('button',{name:'Save communication preferences',exact:true}).click();
   await eventually('Holder number did not save',async()=>{
@@ -740,6 +741,15 @@ async function multiPhoneJourney({ baseURL, desktop, outsider, owner, other, map
   assert.equal(await accuracy.inputValue(), 'balanced');
   await screenshot(map, 'owner-two-live-phones');
 
+  // The long consent/research journey can outlast Chromium's stationary mock
+  // sample. Supply fresh native positions before checking Chat's stop routing.
+  const beforeClarification=await state();
+  assert.ok(beforeClarification.every(d=>['live','stale'].includes(d.location_state)),'both sharing grants must still be open');
+  for(const [context,id] of [[handset,deviceId],[android,second.id]]){
+    const d=beforeClarification.find(d=>d.id===id);
+    await context.setGeolocation({latitude:d.latitude+0.000001,longitude:d.longitude,accuracy:d.accuracy});
+  }
+  await eventually('Fresh native readings must reach both phones before stop routing',async()=>(await state()).every(d=>d.location_state==='live'));
   assert.match((await fromChat('Stop sharing my location.')).answer, /which phone/i);
   assert.ok((await state()).every(d => d.location_state === 'live'));
   const key = randomUUID();

@@ -27,6 +27,8 @@ $firstFields=$make('image/png',$png);$first=$upload($firstFields,$png);
 expect_media($first['routing']['state']==='timeline_added'&&$first['routing']['project_id']===$pid
     &&count($read()['timeline'])===1&&$read()['timeline'][0]['id']==='phone-'.$firstFields['submission_id'],
     'a phone submission appends directly to the saved timeline while every editor is closed');
+    $noticeQuery=$pdo->prepare("SELECT target_url FROM vp3_phone_owner_notices_v1 WHERE kind='editor' AND source_ref=?");$noticeQuery->execute(['submission:'.$firstFields['submission_id']]);
+expect_media($noticeQuery->fetchColumn()==='video-editor.php?project='.$pid,'accepted closed-editor notification opens the exact saved project');
 $beforeAssets=(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn();
 expect_media($upload($firstFields,$png)===$first&&count($read()['timeline'])===1
     &&(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn()===$beforeAssets,

@@ -206,6 +206,7 @@ function vp3_phone_media_chunk_v1(PDO $pdo,string $token,array $input,string $ch
                     require_once __DIR__.'/agent-video-specialist-v1.php';
                     $receipt=vp3_video_specialist_receive_v1($pdo,$owner,$agent,$cid,$device['device_name'],$type,$title,$asset,$routing);
                     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_submissions_v1 SET asset_id=?,receipt_id=? WHERE id=?',[$asset,$receipt['assistant_message_id'],$id]);
+                    vp3_phone_owner_activity_notice_v1($pdo,$owner,$device['id'],'editor','submission:'.$id,vp3_phone_notification_editor_target_v1($pdo,$owner,$id,$asset),time());
                     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_media_chunks_v1 WHERE submission_id=?',[$id]);
                     if (!rename($part,$root.'/'.$filename)) throw new RuntimeException('Could not save media.',503);
                     $published=$root.'/'.$filename;

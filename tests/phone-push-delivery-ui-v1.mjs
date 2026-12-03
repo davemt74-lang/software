@@ -23,7 +23,7 @@ function setup(options={}){
  const makeSub=()=>({endpoint,options:{userVisibleOnly:true,applicationServerKey:Uint8Array.from(Buffer.from(options.wrongKey?'B'.repeat(87):publicKey,'base64url')).buffer},toJSON:()=>({endpoint,expirationTime:null,keys:{p256dh:publicKey,auth:Buffer.alloc(16,7).toString('base64url')}}),unsubscribe:async()=>{facts.unsubscribed++;facts.order.push('unsubscribe');sub=null;return true;}});
  let sub=options.local===false?null:makeSub();
  const app=new URL('./phone-location.php',location),script=new URL('./phone-service-worker-v1.js',location);
- const registration={scope:options.wrongScope?new URL('./',location).href:app.href,active:{scriptURL:options.wrongScript?new URL('./other-worker.js',location).href:script.href},pushManager:{getSubscription:async()=>{facts.inspections++;if(options.inspectGate)await options.inspectGate.promise;return sub;},subscribe:settings=>{assert.equal(facts.gesture,true,'subscribe starts inside the original trusted gesture');assert.equal(settings.userVisibleOnly,true);assert.deepEqual(Buffer.from(settings.applicationServerKey),Buffer.from(publicKey,'base64url'));facts.subscriptions++;permission='granted';sub=makeSub();return options.subscribeGate?options.subscribeGate.promise.then(()=>sub):Promise.resolve(sub);}}};
+ const registration={scope:options.wrongScope?new URL('./',location).href:app.href,active:{scriptURL:options.wrongScript?new URL('./other-worker.js',location).href:script.href},pushManager:{getSubscription:async()=>{facts.inspections++;if(options.inspectGate)await options.inspectGate.promise;return sub;},subscribe:settings=>{assert.equal(options.automatic===true||facts.gesture,true,'subscription requires granted automatic consent or the original trusted gesture');assert.equal(settings.userVisibleOnly,true);assert.deepEqual(Buffer.from(settings.applicationServerKey),Buffer.from(publicKey,'base64url'));facts.subscriptions++;permission='granted';sub=makeSub();return options.subscribeGate?options.subscribeGate.promise.then(()=>sub):Promise.resolve(sub);}}};
  const navigator={standalone:options.installed!==false,onLine:options.online!==false,serviceWorker:{getRegistration:async url=>{assert.equal(url,app.href);if(registrationError)throw Error('Registration lookup failed');return registration;}}};
  const Notification={get permission(){return permission;},requestPermission(){assert.equal(facts.gesture,true,'permission prompt starts in the trusted gesture');facts.permissionPrompts++;permission='granted';return Promise.resolve('granted');}};
  window.isSecureContext=options.secure!==false;window.matchMedia=()=>({matches:options.installed!==false});window.Notification=Notification;window.PushManager=function(){};
@@ -158,5 +158,39 @@ await test('worker activation can repair a previously unavailable registration w
  assert.equal(b.elements.get('phone-push-enable').disabled,true);
  b.registration.active.scriptURL='https://phone.test/vp3/phone-service-worker-v1.js';await b.window.emit('vp3:phone-pwa-worker-state');await flush();
  assert.equal(b.elements.get('phone-push-enable').disabled,false);assert.equal(b.facts.permissionPrompts,0);assert.equal(b.facts.subscriptions,0);await b.dispose();
+});
+await test('Connect requests OS permission synchronously from one trusted tap and polling never prompts',async()=>{
+ const b=setup({permission:'default',automatic:true,local:false,infoHidden:true});
+ const d=fixture();d.status='pending';d.push={...d.push,state:'off',revision:0,default_enabled:true};delete d.push.endpoint_hash;
+ b.bind(d);await flush();assert.equal(b.facts.permissionPrompts,0);
+ b.facts.gesture=true;b.controller.connectGesture({isTrusted:true});b.facts.gesture=false;
+ assert.equal(b.facts.permissionPrompts,1);await flush();assert.equal(b.calls.length,1);assert.equal(b.calls[0].action,'push_register');assert.equal(b.calls[0].automatic,true);
+ assert.equal(b.elements.get('phone-push-test').hidden,true,'pending enrollment cannot run a delivery test');await b.dispose();
+});
+await test('granted default-on connection reconciles without Info or a second VP3 enable tap',async()=>{
+ const b=setup({automatic:true,local:false,infoHidden:true});const d=fixture();d.push={...d.push,state:'off',revision:0,default_enabled:true};delete d.push.endpoint_hash;
+ b.bind(d);await flush();assert.equal(b.facts.permissionPrompts,0);assert.equal(b.facts.subscriptions,1);assert.equal(b.calls.length,1);assert.equal(b.calls[0].automatic,true);
+ b.bind(b.device);await flush();assert.equal(b.calls.length,1,'saved exact subscription is not re-enrolled');await b.dispose();
+});
+await test('saved Off and denied OS permission block automatic enrollment without another prompt',async()=>{
+ for(const permission of ['default','granted','denied'])for(const enabled of [false,true]){
+  if(permission==='granted'&&enabled)continue;
+  const b=setup({automatic:true,local:false,permission,infoHidden:true}),d=fixture();d.push={...d.push,state:'off',revision:0,default_enabled:enabled};delete d.push.endpoint_hash;
+  b.bind(d);await flush();assert.equal(b.calls.length,0);assert.equal(b.facts.permissionPrompts,0);await b.dispose();
+ }
+});
+await test('automatic subscription completion is fenced when connection changes during platform setup',async()=>{
+ const gate=defer(),b=setup({automatic:true,local:false,subscribeGate:gate}),d=fixture();d.push={...d.push,state:'off',revision:0,default_enabled:true};delete d.push.endpoint_hash;
+ b.bind(d);await flush();const changed=structuredClone(d);changed.id='f'.repeat(32);changed.status='revoked';b.bind(changed);gate.resolve();await flush();assert.equal(b.calls.length,0);await b.dispose();
+});
+await test('automatic setup failure does not loop on repeated state polls',async()=>{
+ const b=setup({automatic:true,local:false,request:()=>Promise.reject(Error('fixture unavailable'))}),d=fixture();d.push={...d.push,state:'off',revision:0,default_enabled:true};delete d.push.endpoint_hash;
+ b.bind(d);await flush();b.bind(d);await flush();await b.wake();await flush();assert.equal(b.calls.length,1);assert.match(b.elements.get('phone-push-feedback').textContent,/could not be confirmed/);await b.dispose();
+});
+await test('owner alerts resolve only an opaque owner notice target, not supplied URLs',async()=>{
+ const b=setup({url:'https://phone.test/vp3/phone-location.php?push_event='+eventRef,request:(_action,_body,{receipt})=>receipt({opened_epoch:Math.floor(Date.now()/1000),target:{tab:'owner',notice_ref:'b'.repeat(32)}})});
+ b.bind(fixture());await flush();assert.equal(b.resolved.length,1);assert.equal(b.resolved[0].target.tab,'owner');await b.dispose();
+ const bad=setup({url:'https://phone.test/vp3/phone-location.php?push_event='+eventRef,request:(_action,_body,{receipt})=>receipt({opened_epoch:Math.floor(Date.now()/1000),target:{tab:'owner',notice_ref:'b'.repeat(32),url:'https://evil.test'}})});
+ bad.bind(fixture());await flush();assert.equal(bad.resolved.length,0);assert.equal(bad.unavailable.length,1);await bad.dispose();
 });
 console.log('PHONE_PUSH_DELIVERY_UI_V1=PASS ('+checks+' cases; actual subscription UI, consent, stale results and authenticated tap targets)');

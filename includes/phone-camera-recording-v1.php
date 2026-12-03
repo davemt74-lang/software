@@ -136,7 +136,7 @@ function vp3_phone_record_grant_v1(PDO $pdo,array $hint,array $input): array
     $device=vp3_phone_row_v1($pdo,$owner,$hint['id']);
     if (!hash_equals($device['token_hash'],$hint['token_hash']) || $device['device_status']!=='approved' || (int)$device['expires_at']<=time())
         throw new RuntimeException('Phone unavailable.',403);
-    $row=vp3_phone_sql_v1($pdo,'SELECT r.*,s.owner_user_id,s.agent_id,s.conversation_id,s.state AS camera_state,s.expires_at,s.holder_seen,s.owner_seen
+    $row=vp3_phone_sql_v1($pdo,'SELECT r.*,s.owner_user_id,s.device_id,s.agent_id,s.conversation_id,s.state AS camera_state,s.expires_at,s.holder_seen,s.owner_seen
         FROM vp3_phone_camera_recordings_v1 r JOIN vp3_phone_camera_sessions_v1 s ON s.id=r.session_id
         WHERE s.owner_user_id=? AND s.device_id=? AND s.id=? AND r.id=?'.vp3_phone_lock_v1($pdo),
         [$owner,$device['id'],vp3_phone_camera_id_v1($input['session_id']??null),vp3_phone_camera_id_v1($input['recording_id']??null)])->fetch(PDO::FETCH_ASSOC);
@@ -209,6 +209,7 @@ function vp3_phone_record_publish_v1(PDO $pdo,array $row,int $parts,int $size,st
             vp3_phone_chat_label_v1(['name'=>$row['device_name']]).' submitted a camera recording.','camera_clip',null,null,(string)$asset);
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_camera_recordings_v1 SET state='submitted',asset_id=?,receipt_id=? WHERE id=?",
             [$asset,$receipt['assistant_message_id'],$row['id']]);
+        vp3_phone_owner_activity_notice_v1($pdo,$owner,$row['device_id'],'editor','recording:'.$row['id'],'chat.php?agent='.($row['agent_id']?:'system').'&conversation_id='.$row['conversation_id']);
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_record_chunks_v1 WHERE recording_id=?',[$row['id']]);
         if (!rename($part,$root.'/'.$filename)) throw new RuntimeException('Could not publish private video.',503);
     } finally {

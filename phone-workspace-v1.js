@@ -2554,6 +2554,7 @@
     }
     const preparation=state.question_preparation_review,summary=questionPreparationSummary(preparation);
     if(summary&&Number.isInteger(preparation.prepared_epoch)&&preparation.prepared_epoch>0){pairs.push(['Last call question preparation',summary+' · '+displayTime(new Date(preparation.prepared_epoch*1000).toISOString())]);}
+    if(state.notification_health){const health=state.notification_health;pairs.push(['PWA notifications',health.state||'Unavailable']);if(health.worker)pairs.push(['PWA notification worker',health.worker.state||'Unavailable']);if(health.latest_test)pairs.push(['Latest PWA test',health.latest_test.state+' · '+health.latest_test.attempts+' attempts'+(health.latest_test.last_code?' · '+health.latest_test.last_code:'')]);}
     if(state.schedule_worker)pairs.push(['Scheduled call worker',scheduleWorkerStatus(state.schedule_worker)]);
     const schedules=state.schedule_history;
     if(schedules?.coverage==='ready'&&Array.isArray(schedules.items)){

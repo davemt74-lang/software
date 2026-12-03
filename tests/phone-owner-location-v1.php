@@ -20,6 +20,8 @@ vp3_phone_push_delivery_configure_v1($pdo,['role'=>'admin'],['enabled'=>true,'re
 vp3_phone_push_delivery_heartbeat_v1($pdo,$now,['runtime'=>PHP_VERSION,'transport_ready'=>true,'code'=>'ready']);
 $a=ppd_make($pdo,1,'Selected phone');$b=ppd_make($pdo,1,'Other phone');$c=ppd_make($pdo,2,'Other account');
 ppd_subscribe($pdo,$a,$now,$key);
+// Approval alerts have their own audit suite; isolate the location-source transport.
+$pdo->exec("DELETE FROM vp3_phone_push_outbox_v1 WHERE source_type='approval'");
 $id=$a['device']['id'];$d=ppd_row($pdo,$a);
 $body=['request_id'=>bin2hex(random_bytes(16)),'device_id'=>$id,'generation'=>(int)$d['generation'],'latitude'=>33.44838,'longitude'=>-112.07404,'accuracy'=>8,'fix_at'=>$now];
 $push=fn(array $input)=>vp3_phone_owner_location_action_v1($pdo,1,'push_location',$input);
@@ -58,6 +60,7 @@ ppd_check(count($sent)===1&&array_keys($sent[0])===['v','event_ref','receipt_tok
 $opened=vp3_phone_device_v1($pdo,$a['token'],'push_resolve',['device_id'=>$id,'event_ref'=>$event['event_ref']]);
 ppd_check($opened['target']===['tab'=>'location']&&$opened['opened_epoch']>0,'authenticated tap resolves and records opened status');
 ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,$now)['notification']['opened_epoch']>0,'owner panel sees the real notification outcome');
+ppd_check(vp3_phone_notification_history_v1($pdo,$d,time(),true)['items'][0]['kind']==='owner_location','location alerts appear in the shared notification history');
 ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,$now+301)['point']===null,'abandoned share expires without fresh owner updates');
 $stop=['device_id'=>$id,'share_ref'=>$ref,'request_id'=>bin2hex(random_bytes(16))];
 vp3_phone_owner_location_action_v1($pdo,1,'owner_location_stop',$stop);

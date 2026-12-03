@@ -68,6 +68,15 @@ try {
       assert.equal(result.push.state,'registered');assert.equal(result.push.revision,1);assert.equal(result.push.delivery.ready,true);
     }
   });
+  await check('each approved companion gets one real HTTP approval notification with no private push content',async()=>{
+    const approvals=fixture('dispatch');assert.equal(approvals.payloads.length,3);
+    for(const phone of [a,b,c]){
+      const status=(await phoneCall(phone,'status')).result.device.push.delivery;
+      const saved=status.history.items.find(row=>row.kind==='approval');assert.ok(saved);assert.equal(saved.stage,'accepted');
+      const opened=(await phoneCall(phone,'push_resolve',{event_ref:saved.event_ref})).result;
+      assert.deepEqual(opened.target,{tab:'info'});noPrivateProjection(opened);
+    }
+  });
   const intent={action:'push_test',device_id:a.id,subscription_revision:1,confirmed:true,request_id:randomBytes(16).toString('hex')};
   let event,payload;
   await check('test enrollment requires holder authority exact scope confirmation and revision',async()=>{
@@ -82,7 +91,7 @@ try {
     event=(await ok(holder,intent,{cookie:a.cookie})).result;
     assert.match(event.event_ref,/^[a-f0-9]{32}$/);assert.equal(event.state,'queued');assert.equal(event.client_observed_epoch,0);assert.equal(event.opened_epoch,0);noPrivateProjection(event);
     assert.equal((await ok(holder,intent,{cookie:a.cookie})).result.event_ref,event.event_ref);
-    assert.equal(fixture('snapshot',{event_ref:event.event_ref}).count,1);
+    assert.equal(fixture('snapshot',{event_ref:event.event_ref}).count,4);
     assert.equal((await send(holder,{action:'push_resolve',device_id:a.id,event_ref:event.event_ref},{cookie:a.cookie})).status,404,'a queued event not yet dispatched cannot claim an open');
   });
   await check('synthetic worker dispatch produces only an opaque event and display capability',async()=>{
@@ -144,6 +153,25 @@ try {
     const off=(await phoneCall(a,'push_disable',{subscription_revision:1,confirmed:true})).result;assert.equal(off.push.state,'off');assert.equal(off.push.revision,2);
     assert.equal((await send(receiptPath,display(privatePayload))).status,404);assert.equal((await send(holder,{action:'push_resolve',device_id:a.id,event_ref:privatePayload.event_ref},{cookie:a.cookie})).status,404);
     const status=(await phoneCall(a,'status')).result;assert.equal(status.device.status,'approved');assert.equal(status.device.push.delivery.last_test,null);
+  });
+  await check('owner status and retained history require the real private owner session and binding',async()=>{
+    const endpoint=tracking+'?action=push_status&device_id='+a.id;
+    const response=await send(endpoint,undefined,{...ownerOptions(owner),method:'GET'});assert.equal(response.status,200);
+    assert.equal(response.result.device_id,a.id);assert.equal(response.result.enabled,false);assert.ok(response.result.history.items.some(row=>row.kind==='test'));
+    assert.equal((await send(endpoint,undefined,{...ownerOptions(other),method:'GET'})).status,404);
+    assert.equal((await send(endpoint,undefined,{method:'GET',cookie:a.cookie})).status,401);
+    assert.equal((await send(endpoint,undefined,{...ownerOptions(owner),method:'GET',headers:{'X-VP3-Working-Attention':'stale'}})).status,403);
+    noPrivateProjection(response.result);
+  });
+  await check('owner test action keeps CSRF, current revisions, strict fields and idempotency',async()=>{
+    const current=(await send(tracking+'?action=push_status&device_id='+b.id,undefined,{...ownerOptions(owner),method:'GET'})).result;
+    const fields={device_id:b.id,subscription_revision:current.subscription_revision,config_revision:current.delivery.revision,confirmed:true,request_id:randomBytes(16).toString('hex')};
+    assert.equal((await send(tracking,{action:'push_test_owner',...fields},ownerOptions(owner))).status,419);
+    assert.equal((await send(tracking,{action:'push_test_owner',csrf_token:owner.csrf,...fields,url:'/private'},ownerOptions(owner))).status,422);
+    const first=(await ownerCall(owner,'push_test_owner',fields)).result;
+    const repeated=(await ownerCall(owner,'push_test_owner',fields)).result;
+    assert.equal(first.test.event_ref,repeated.test.event_ref);assert.equal(first.history.items.filter(row=>row.kind==='test').length,1);
+    noPrivateProjection(first);
   });
   assert.equal(serverErrors,'','shipped endpoints must not emit PHP failures');
   console.log('PHONE_PUSH_HTTP_V1=PASS ('+checks+' cases; real HTTP auth, narrow capabilities, canonical private source, no live provider)');

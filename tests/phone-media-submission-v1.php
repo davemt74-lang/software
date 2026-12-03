@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
+require_once dirname(__DIR__).'/includes/notifications.php';
+if(!function_exists('db')){function db():PDO{return $GLOBALS['pdo'];}}
+if(!function_exists('table_exists')){function table_exists(string $name):bool{return schema_metadata_table_exists(db(),$name);}}
 function has_permission(string $permission,array $user): bool { return true; }
 function url(string $path): string { return '/vp3'.$path; }
 function expect_media(bool $ok,string $label): void { if (!$ok) throw new LogicException($label); echo "PASS $label\n"; }
@@ -23,6 +26,7 @@ $pdo->exec("PRAGMA foreign_keys=ON;
  INSERT INTO chat_conversations VALUES(8,1,NULL,NULL),(9,2,NULL,NULL),(10,1,NULL,NULL);
  CREATE TABLE chat_messages(id INTEGER PRIMARY KEY,user_id INTEGER,conversation_id INTEGER,role TEXT,message TEXT,context_json TEXT);
  CREATE TABLE user_media_assets(id INTEGER PRIMARY KEY,user_id INTEGER,media_type TEXT,mime_type TEXT,title TEXT,file_path TEXT,file_size INTEGER,duration_seconds REAL,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT)");
+$pdo->exec('CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
 vp3_phone_schema_v1($pdo);vp3_phone_chat_schema_v1($pdo);
 $pair=static function(int $owner,int $cid)use($pdo):array {
     $invite=vp3_phone_owner_v1($pdo,$owner,'invite',['request_id'=>bin2hex(random_bytes(16))]);
@@ -91,4 +95,5 @@ $next=array_replace($fields('video/webm',$video),['editor_revision'=>3]);$send($
 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_devices_v1 SET device_status='revoked' WHERE id=?",[$phone['device']['id']]);
 reject_media(fn()=>$send(array_replace($next,['index'=>1]),$last),403);
 expect_media((int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn()===2,'revocation stops finalization of an in-flight upload');
+expect_media((int)$pdo->query("SELECT COUNT(*) FROM notifications WHERE type='phone_editor'")->fetchColumn()===(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn(),'Each committed companion asset has one native owner notification across upload replay');
 echo "PHONE_MEDIA_SUBMISSION_V1=PASS\n";

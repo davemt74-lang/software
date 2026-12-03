@@ -204,6 +204,7 @@ function vp3_phone_push_delivery_view_v1(PDO $pdo,array $d,int $now,?string $tes
 {
     $s=vp3_phone_push_delivery_status_v1($pdo,$now,$testKey);
     $out=['state'=>$s['state'],'enabled'=>$s['enabled'],'ready'=>false,'worker'=>$s['worker'],'last_test'=>null];
+    if(function_exists('vp3_phone_notification_history_v1'))$out['history']=vp3_phone_notification_history_v1($pdo,$d,$now,true);
     if(!vp3_phone_push_delivery_ready_v1($pdo))return $out;
     $subscription=vp3_phone_push_row_v1($pdo,$d);$push=vp3_phone_push_config_v1($pdo);
     $valid=$d['device_status']==='approved'&&(int)$d['expires_at']>$now&&$subscription&&$subscription['state']==='registered'
@@ -223,8 +224,8 @@ function vp3_phone_push_delivery_source_v1(array $source,int $now):array
 {
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($source),['type','id','revision','expires_epoch','wake_revision','grant_id'])
         &&(!array_key_exists('wake_revision',$source)||($source['type']??null)==='agent_item'&&is_int($source['wake_revision'])&&$source['wake_revision']>0&&$source['wake_revision']<=9007199254740990)
-        &&(!array_key_exists('grant_id',$source)||($source['type']??null)==='agent_item'&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
-        &&in_array($source['type']??null,['test','private_chat','agent_request','agent_item','location_visit','owner_location'],true)
+        &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['agent_item','owner_notice'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
+        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','location_visit','owner_location'],true)
         &&is_string($source['id']??null)&&preg_match('/^[A-Za-z0-9._:-]{1,96}$/D',$source['id'])===1
         &&is_int($source['revision']??null)&&$source['revision']>0&&$source['revision']<=9007199254740990
         &&is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now&&$source['expires_epoch']<=$now+86400);
@@ -565,8 +566,8 @@ function vp3_phone_push_delivery_resolve_v1(PDO $pdo,array $d,string $eventRef,i
 function vp3_phone_push_delivery_prune_v1(PDO $pdo,int $now,int $limit=100):int
 {
     vp3_phone_push_delivery_need_v1($limit>=1&&$limit<=500);
-    $refs=vp3_phone_sql_v1($pdo,"SELECT event_ref FROM vp3_phone_push_outbox_v1 WHERE state IN ('accepted','failed','expired','cancelled','uncertain') AND expires_epoch<? ORDER BY expires_epoch,event_ref LIMIT ".$limit,[$now-7*86400])->fetchAll(PDO::FETCH_COLUMN);
+    $refs=vp3_phone_sql_v1($pdo,"SELECT event_ref FROM vp3_phone_push_outbox_v1 WHERE state IN ('accepted','failed','expired','cancelled','uncertain') AND expires_epoch<? ORDER BY expires_epoch,event_ref LIMIT ".$limit,[$now-30*86400])->fetchAll(PDO::FETCH_COLUMN);
     $deleted=0;
-    foreach($refs as $ref)$deleted+=vp3_phone_sql_v1($pdo,"DELETE FROM vp3_phone_push_outbox_v1 WHERE event_ref=? AND expires_epoch<? AND state IN ('accepted','failed','expired','cancelled','uncertain')",[$ref,$now-7*86400])->rowCount();
+    foreach($refs as $ref)$deleted+=vp3_phone_sql_v1($pdo,"DELETE FROM vp3_phone_push_outbox_v1 WHERE event_ref=? AND expires_epoch<? AND state IN ('accepted','failed','expired','cancelled','uncertain')",[$ref,$now-30*86400])->rowCount();
     return $deleted;
 }

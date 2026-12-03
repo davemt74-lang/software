@@ -15,20 +15,26 @@ $updates=vp3_agent_phone_shell_activity_v1($pdo,$user);
 phone_chat_test(count($updates)===1&&$updates[0]['conversation_id']===2,'signed-in owner receives connected phone activity while in Admin');
 phone_chat_test($updates[0]['message']==='Private words stay in the personal Chat.'&&$updates[0]['sender_name']==='Field phone'
     &&$updates[0]['reply']['device_id']===$id,'the owner receives the exact authorized phone message and native Reply target');
-$notice=$pdo->query('SELECT * FROM notifications')->fetch();
-phone_chat_test(!str_contains(json_encode($notice),'Private words'),'durable generic notification storage does not copy private message text');
+$notice=vp3_phone_sql_v1($pdo,"SELECT * FROM notifications WHERE user_id=? AND type='connected_phone_activity' AND source_type='phone_chat' AND source_id=?",[1,$updates[0]['message_id']])->fetch();
+$noticeCount=static fn(string $type):int=>(int)vp3_phone_sql_v1($pdo,'SELECT COUNT(*) FROM notifications WHERE user_id=? AND type=?',[1,$type])->fetchColumn();
+phone_chat_test(!str_contains(json_encode($pdo->query('SELECT * FROM notifications')->fetchAll()),'Private words'),'durable generic notification storage does not copy private message text');
 phone_chat_test((int)$pdo->query('SELECT COUNT(*) FROM chat_messages WHERE conversation_id<>2')->fetchColumn()===1,'personal phone activity does not create a post in another Chat or the Admin Agent');
-phone_chat_test(str_contains($notice['target_url'],'conversation_id=2')&&str_contains($notice['target_url'],'message_id='),'notice opens the exact native private Chat message');
+phone_chat_test($notice&&$notice['target_url']===url('/chat.php?agent=7&conversation_id=2&message_id='.$updates[0]['message_id']),'notice opens the exact native private Chat message');
 $messages=$pdo->query('SELECT * FROM chat_messages WHERE conversation_id=2')->fetchAll();
 $history=vp3_paired_phone_owner_history_v1($pdo,1,7,2,$messages,array_fill_keys(array_column($messages,'id'),true));
 phone_chat_test(str_contains(json_encode($history),'Private words'),'the original Chat marker still hydrates its actual private message after the Admin announcement');
-phone_chat_test(vp3_agent_phone_shell_activity_v1($pdo,$user)===$updates&&(int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===1,'a lost response or reload replays the same unread receipt without duplicate cards');
+$send($rid);
+phone_chat_test(vp3_agent_phone_shell_activity_v1($pdo,$user)===$updates&&$noticeCount('connected_phone_activity')===1&&$noticeCount('phone_response')===1
+    &&(int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===2,'a lost response or reload replays the same unread receipt without duplicate cards or native owner notices');
 $pdo->exec('UPDATE vp3_paired_phone_turns_v1 SET attempted_at=0');$send('a91619e0-e124-47a3-9669-431186a94954');
 $pdo->exec("CREATE TRIGGER fail_phone_notice BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT,'fixture notice failure'); END");
 try{vp3_agent_phone_shell_activity_v1($pdo,$user);throw new LogicException('Missing rollback');}catch(PDOException){}
-phone_chat_test((int)$pdo->query('SELECT announced_prompt FROM vp3_paired_phone_turns_v1 ORDER BY user_message_id DESC LIMIT 1')->fetchColumn()===0,'notification failure rolls back the native announcement flag');
+phone_chat_test((int)$pdo->query('SELECT announced_prompt FROM vp3_paired_phone_turns_v1 ORDER BY user_message_id DESC LIMIT 1')->fetchColumn()===0
+    &&$noticeCount('connected_phone_activity')===1&&$noticeCount('phone_response')===2
+    &&(int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===3,'notification failure rolls back the native announcement flag without losing the already committed owner notice');
 $pdo->exec('DROP TRIGGER fail_phone_notice');$retry=vp3_agent_phone_shell_activity_v1($pdo,$user);
-phone_chat_test(count($retry)===2&&(int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===2,'failed notification is retried once without losing the native Chat message');
+phone_chat_test(count($retry)===2&&$noticeCount('connected_phone_activity')===2&&$noticeCount('phone_response')===2
+    &&(int)$pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()===4,'failed notification is retried once without losing the native Chat message or duplicating the owner notice');
 $status=static fn()=>vp3_phone_device_v1($pdo,$phone['token'],'status',['device_id'=>$id])['device'];$d=$status();$p=$d['communication'];
 vp3_phone_communication_owner_v1($pdo,1,['device_id'=>$id,'generation'=>$d['generation'],'communication_revision'=>$p['revision'],'owner_calls'=>false,'owner_requests'=>true]);
 $d=$status();$p=$d['communication'];
