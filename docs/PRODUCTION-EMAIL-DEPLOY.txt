@@ -7,6 +7,7 @@ VP3 Production email picker and owner-controlled routing
    email opens your connected inbox chooser. Search reads message headers only.
    Preview opens one message. Choose an optional story, choose whether to share
    this email with the team, and use Add email to production.
+   Story routing preserves existing sharing; a newly linked story stays private.
 3. An open Gmail message also has Add to production in its existing reader.
    Select an owned production and optional story. This does not change or send
    the original email. Leaving Share unchecked keeps the contribution private.

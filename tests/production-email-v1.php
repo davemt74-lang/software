@@ -101,6 +101,8 @@ $story=bin2hex(random_bytes(16));vp3_desk_q_v1($pdo,'INSERT INTO vp3_production_
 yes(vp3_desk_email_destinations_v1($pdo,1,['production_id'=>$pid],$authority)['stories'][0]['id']===$story,'the destination picker uses canonical production stories');
 $storyInput=$input($reader('story'),['story_id'=>$story,'shared'=>true]);$storySaved=$attach($storyInput);$parent=$call(1,'node_read',['id'=>$storySaved['folder_id']]);
 yes($parent['node']['kind']==='story'&&$parent['node']['title']==='Native story','assigning to a native story creates its missing desk reference atomically');
+yes(!$parent['node']['shared'],'sharing an email never implicitly publishes a previously private native story');
+no(fn()=>$call(2,'node_read',['id'=>$storySaved['folder_id']]),404,'the newly linked private story is unavailable to teammates even when its selected email is shared');
 $call(1,'node_group',['id'=>$storySaved['id'],'expected_revision'=>1,'folder_id'=>null]);$movedReplay=$attach($storyInput);
 yes($movedReplay['replayed']&&$movedReplay['already_added']&&$movedReplay['folder_id']===null,'retrying an earlier assignment reports the current story without undoing later organization');
 no(fn()=>$attach($input($reader('wrong-story'),['story_id'=>str_repeat('f',32)])),409,'a missing or foreign story cannot be used as a destination');

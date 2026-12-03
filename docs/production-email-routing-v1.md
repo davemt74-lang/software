@@ -55,6 +55,9 @@ Read-only search and Preview do not create a contribution or a model job.
 Manual cards retain encrypted metadata and a live reference, not another stored
 email body. Team reads use the existing read-only email route. Only the original
 contributor can remove/restore the contribution, and removal never deletes mail.
+A newly linked canonical story card stays private: sharing an email never
+publishes another native source's title, brief or progress. Existing story-card
+sharing is preserved. The owner can explicitly share its card from the desk.
 An already-present email returns its existing visibility and story unchanged;
 the owner can edit that contribution separately. Retried receipts report current
 visibility and story without overwriting later edits. Removed references require

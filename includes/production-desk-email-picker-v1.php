@@ -186,7 +186,8 @@ function vp3_desk_email_attach_v1(PDO $pdo,int $actor,array $in,callable $author
                 foreach($parents as$n)if(vp3_desk_node_visible_v1($pdo,$s,$n)){$parent=$n['id'];break;}
                 if($parent===null){$parent=substr(hash('sha256','production-email-story:'.$pid.':'.$p['story']['id']),0,32);
                     if(vp3_desk_q_v1($pdo,'SELECT id FROM vp3_desk_nodes_v1 WHERE id=?',[$parent])->fetchColumn())throw new RuntimeException('Restore the story card before assigning this email.',409);
-                    vp3_desk_insert_node_v1($pdo,$s,['id'=>$parent,'kind'=>'story','source_id'=>$p['story']['id'],'source_owner_id'=>$actor,'source_grant'=>'','title'=>'','note'=>'','payload'=>[],'shared'=>true,'folder_id'=>null]);}
+                    // Selecting an email never grants access to the rest of a native story.
+                    vp3_desk_insert_node_v1($pdo,$s,['id'=>$parent,'kind'=>'story','source_id'=>$p['story']['id'],'source_owner_id'=>$actor,'source_grant'=>'','title'=>'','note'=>'','payload'=>[],'shared'=>false,'folder_id'=>null]);}
             }
             $id=substr(hash('sha256','production-email:'.$pid.':'.$source['connection'].':'.$source['grant'].':'.$source['message']),0,32);
             $metadata=ai_encrypt_secret(json_encode(vp3_desk_email_metadata_v1($m),JSON_THROW_ON_ERROR));if($metadata==='')throw new RuntimeException('Email metadata encryption is unavailable.',503);
