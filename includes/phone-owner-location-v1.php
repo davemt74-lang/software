@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/phone-owner-arrival-v1.php';
 
 /** Owner-to-phone sharing is independent of the phone holder's GPS permission. */
 const VP3_PHONE_OWNER_LOCATION_LEASE_V1 = 300;
@@ -8,6 +9,7 @@ const VP3_PHONE_OWNER_LOCATION_FRESH_V1 = 20;
 function vp3_phone_owner_location_install_v1(PDO $pdo,string $options=''):void
 {
     if(vp3_phone_transaction_active_v1($pdo))throw new LogicException('Install owner location sharing outside transactions.');
+    if($options===''&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$options=' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_owner_locations_v1 (
         owner_user_id INT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,
         share_ref CHAR(32) NOT NULL,credential_hash CHAR(64) NOT NULL,
@@ -16,6 +18,7 @@ function vp3_phone_owner_location_install_v1(PDO $pdo,string $options=''):void
         PRIMARY KEY(owner_user_id,device_id),UNIQUE(share_ref),
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
     )".$options);
+    vp3_phone_owner_arrival_install_v1($pdo,$options);
 }
 
 function vp3_phone_owner_location_ready_v1(PDO $pdo):bool
@@ -32,12 +35,14 @@ function vp3_phone_owner_location_row_v1(PDO $pdo,array $d):?array
 
 function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
 {
-    $out=['ready'=>vp3_phone_owner_location_ready_v1($pdo),'point'=>null,'fresh_seconds'=>VP3_PHONE_OWNER_LOCATION_FRESH_V1,'server_epoch'=>$now,'notification'=>null];
+    $out=['ready'=>vp3_phone_owner_location_ready_v1($pdo),'point'=>null,'fresh_seconds'=>VP3_PHONE_OWNER_LOCATION_FRESH_V1,'server_epoch'=>$now,'notification'=>null,'arrival'=>null];
     if(!$out['ready']||$d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)return $out;
+    $out['arrival']=vp3_phone_owner_arrival_view_v1($pdo,$d,$now);
     $r=vp3_phone_owner_location_row_v1($pdo,$d);
     if($r&&$r['state']==='active'&&(int)$r['expires_epoch']<=$now){
         vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_locations_v1 SET state='expired',latitude=NULL,longitude=NULL,accuracy=NULL,fix_at=NULL WHERE owner_user_id=? AND device_id=? AND expires_epoch<=?",[(int)$d['owner_user_id'],$d['id'],$now]);
+        vp3_phone_owner_arrival_clear_v1($pdo,$d,false,$r['share_ref']);
     }
     if(!$r||$r['state']!=='active'||!hash_equals($d['token_hash'],$r['credential_hash'])||(int)$r['expires_epoch']<=$now)return $out;
     $out['point']=['share_ref'=>$r['share_ref'],'latitude'=>(float)$r['latitude'],'longitude'=>(float)$r['longitude'],
@@ -53,6 +58,7 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
 
 function vp3_phone_owner_location_clear_v1(PDO $pdo,array $d):void
 {
+    vp3_phone_owner_arrival_clear_v1($pdo,$d,true);
     if(vp3_phone_owner_location_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_locations_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
 }
 
@@ -88,11 +94,13 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             if(($input['generation']??null)!==(int)$d['generation'])throw new RuntimeException('The phone changed. Refresh before sharing.',409);
         }elseif(!$r||!hash_equals($r['share_ref'],$input['share_ref'])||!hash_equals($d['token_hash'],$r['credential_hash']))throw new RuntimeException('Location sharing changed.',409);
         if($action==='owner_location_stop'){
+            vp3_phone_owner_arrival_clear_v1($pdo,$d);
             vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_locations_v1 SET state='stopped',latitude=NULL,longitude=NULL,accuracy=NULL,fix_at=NULL,updated_epoch=?,expires_epoch=? WHERE owner_user_id=? AND device_id=?",[$now,$now,$owner,$d['id']]);
         }else{
             if($input['fix_at']<=$now-60||$input['fix_at']>$now+5)throw new RuntimeException('Wait for a fresh location.',422);
             if($action==='owner_location_fix'&&($r['state']!=='active'||(int)$r['expires_epoch']<=$now))throw new RuntimeException('Location sharing ended. Push your location again.',409);
             if($action==='push_location'){
+                vp3_phone_owner_arrival_clear_v1($pdo,$d);
                 $share=bin2hex(random_bytes(16));
                 if($r)vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_locations_v1 WHERE owner_user_id=? AND device_id=?',[$owner,$d['id']]);
                 vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_owner_locations_v1(owner_user_id,device_id,share_ref,credential_hash,state,latitude,longitude,accuracy,fix_at,shared_epoch,updated_epoch,expires_epoch) VALUES(?,?,?,?,'active',?,?,?,?,?,?,?)",[$owner,$d['id'],$share,$d['token_hash'],$input['latitude'],$input['longitude'],$input['accuracy'],$input['fix_at'],$now,$now,$now+VP3_PHONE_OWNER_LOCATION_LEASE_V1]);
@@ -102,6 +110,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             }elseif($input['fix_at']>=(int)$r['fix_at']){
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_locations_v1 SET latitude=?,longitude=?,accuracy=?,fix_at=?,updated_epoch=?,expires_epoch=? WHERE owner_user_id=? AND device_id=?',[$input['latitude'],$input['longitude'],$input['accuracy'],$input['fix_at'],$now,$now+VP3_PHONE_OWNER_LOCATION_LEASE_V1,$owner,$d['id']]);
             }
+            vp3_phone_owner_arrival_observe_v1($pdo,$d,vp3_phone_owner_location_row_v1($pdo,$d),$now);
         }
         return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now),'duplicate'=>false];
     });

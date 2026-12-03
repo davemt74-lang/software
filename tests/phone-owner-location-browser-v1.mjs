@@ -19,7 +19,7 @@ try{
   for(let i=0;i<50;i++){try{if((await fetch(baseURL+'/health.txt')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
   const desktop=await browser.newContext({baseURL,viewport:{width:1280,height:900},permissions:['geolocation'],geolocation:{latitude:33.44838,longitude:-112.07404,accuracy:8}});
-  const handset=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const handset=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true,permissions:['geolocation'],geolocation:{latitude:33.45,longitude:-112.07,accuracy:8}});
   const second=await browser.newContext({baseURL});
   await desktop.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
   async function ownerAPI(action,values={}){
@@ -28,7 +28,7 @@ try{
     const data=await response.json();assert.equal(data.ok,true,JSON.stringify(data));return data;
   }
   async function phoneAPI(context,action,values={}){const response=await context.request.post('/api/phone-location-v1.php',{headers:{'X-VP3-Phone':'1'},data:{action,...values}});const data=await response.json();assert.equal(data.ok,true,JSON.stringify(data));return data;}
-  async function pair(context,name){const invite=await ownerAPI('invite');const {device}=await phoneAPI(context,'claim',{invite:invite.invite,name});await ownerAPI('approve',{device_id:device.id,generation:device.generation,role:'guest',allow_location:false});return device.id;}
+  async function pair(context,name){const invite=await ownerAPI('invite');const {device}=await phoneAPI(context,'claim',{invite:invite.invite,name});await ownerAPI('approve',{device_id:device.id,generation:device.generation,role:'guest',allow_location:true});return device.id;}
   const firstId=await pair(handset,'Location receiver');await pair(second,'Unselected receiver');
   const main=await desktop.newPage(),phone=await handset.newPage();
   for(const p of [main,phone])p.on('pageerror',error=>errors.push(error.message));
@@ -58,15 +58,45 @@ try{
   await phone.route(phoneRoute,route=>route.request().postDataJSON()?.action==='status'?route.fulfill({json:paused}):route.continue());
   await phone.evaluate(()=>window.dispatchEvent(new Event('online')));await phone.getByText(/Last known location from/).waitFor();
   await phone.unroute(phoneRoute);await phone.evaluate(()=>window.dispatchEvent(new Event('online')));await phone.getByText(/Live location from/).waitFor();
+  await phone.locator('#phone-location-controls summary').click();
+  const phoneStarted=phone.waitForResponse(response=>new URL(response.url()).pathname==='/api/phone-location-v1.php'&&response.request().postDataJSON()?.action==='start');
+  await phone.getByRole('button',{name:'Start sharing',exact:true}).click();
+  assert.equal((await (await phoneStarted).json()).ok,true);
+  // Refresh the native emulator's position after its sharing grant, rather than
+  // allowing an old cached sensor timestamp to stand in for a current reading.
+  await new Promise(r=>setTimeout(r,1100));
+  await handset.setGeolocation({latitude:33.45,longitude:-112.07,accuracy:8});
+  await phone.locator('#phone-location-status').filter({hasText:/received this phone/}).waitFor();
+  // A fresh outside owner reading establishes direction; then three real browser
+  // readings model the owner's approach and ten seconds spent near the receiver.
+  await desktop.setGeolocation({latitude:33.45124,longitude:-112.07892,accuracy:8});
+  await phone.locator('#phone-owner-details').filter({hasText:'33.45124'}).waitFor();
+  await desktop.setGeolocation({latitude:33.45001,longitude:-112.07001,accuracy:8});
+  await phone.locator('#phone-owner-arrival').filter({hasText:/Confirming arrival/}).waitFor();
+  await handset.setGeolocation({latitude:33.450001,longitude:-112.07,accuracy:8});
+  await new Promise(r=>setTimeout(r,5500));
+  await desktop.setGeolocation({latitude:33.45002,longitude:-112.07002,accuracy:8});
+  await phone.locator('#phone-owner-details').filter({hasText:'33.45002'}).waitFor();
+  await handset.setGeolocation({latitude:33.450002,longitude:-112.07,accuracy:8});
+  await new Promise(r=>setTimeout(r,5500));
+  await desktop.setGeolocation({latitude:33.45003,longitude:-112.07003,accuracy:8});
+  await phone.locator('#phone-owner-arrival').filter({hasText:/arrived near your shared location/}).waitFor();
+  await phone.evaluate(()=>{window.arrivalAnnouncements=0;new MutationObserver(()=>window.arrivalAnnouncements++).observe(document.getElementById('phone-owner-arrival'),{childList:true,characterData:true,subtree:true});});
+  await new Promise(r=>setTimeout(r,1100));
+  assert.equal(await phone.evaluate(()=>window.arrivalAnnouncements),0,'unchanged arrival confirmation is not repeatedly announced');
+  assert.ok((await phoneAPI(handset,'status')).device.owner_location.arrival.arrived_epoch>0,'native browser movement confirms owner arrival at the receiver');
+  assert.equal((await phoneAPI(second,'status')).device.owner_location.arrival.arrived_epoch,0,'another phone does not receive this arrival');
+  await phone.locator('#phone-location-controls summary').click();
   await phone.locator('#phone-owner-map').dispatchEvent('pointerdown');
   if(process.env.VP3_PHONE_SCREENSHOTS){mkdirSync(process.env.VP3_PHONE_SCREENSHOTS,{recursive:true});for(const width of [320,390,1280]){await phone.setViewportSize({width,height:844});await phone.getByRole('tab',{name:'Chat',exact:true}).click();await phone.getByRole('tab',{name:'Location',exact:true}).click();await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,'owner-location-'+width+'.png')});const geometry=await phone.evaluate(()=>({body:document.documentElement.scrollWidth,width:innerWidth,bottom:document.getElementById('phone-location').getBoundingClientRect().bottom,height:innerHeight}));assert.ok(geometry.body<=geometry.width+1&&geometry.bottom<=geometry.height+2,JSON.stringify(geometry));}}
   await main.getByRole('button',{name:'Stop pushing location',exact:true}).click();
   await phone.getByText(/No location is being shared/).waitFor();
   assert.equal(await phone.locator('#phone-owner-map .leaflet-interactive').count(),0,'stopping removes both marker and accuracy');
   const storage=await phone.evaluate(()=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]));assert.ok(!storage.includes('33.45123')&&!storage.includes('latitude'),'phone never caches owner coordinates in web storage');
+  await desktop.setGeolocation({latitude:33.45123,longitude:-112.07891,accuracy:8});
   await main.getByRole('button',{name:'Push location',exact:true}).click();await main.getByRole('button',{name:'Stop pushing location',exact:true}).waitFor();
   await phone.locator('#phone-owner-details').filter({hasText:'33.45123'}).waitFor();
   await main.reload();await phone.getByText(/No location is being shared/).waitFor();assert.equal(starts,2,'reloading never restarts an owner sensor session');
   assert.deepEqual(errors,[]);
-  console.log('PASS Real owner/phone HTTP, live map movement, scoped receiver, sensor independence, stop, page-close cleanup, and no silent restart.');
+  console.log('PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
 }finally{if(browser)await browser.close();if(server)server.kill();rmSync(temp,{recursive:true,force:true});}

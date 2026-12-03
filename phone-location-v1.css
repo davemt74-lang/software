@@ -171,6 +171,8 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 #phone-owner-map .leaflet-control-attribution{font-size:10px}
 #phone-owner-map .leaflet-control-zoom a{color:#174c43}
 .phone-owner-city{color:#35574b;font-size:11px;white-space:nowrap;text-shadow:0 1px 2px #fff}
+.phone-owner-arrival{margin:.4rem 0 .7rem;padding:.65rem .75rem;border-radius:.65rem;background:#eef5f2;color:#36564d;font-size:.88rem;overflow-wrap:anywhere}
+.phone-owner-arrival.is-arrived{background:#dff4e9;color:#145c45;font-weight:650}
 .phone-map-link{display:inline-flex;align-items:center;min-height:44px;padding:.55rem 1rem;border-radius:.65rem;color:#fff;background:#0a665b;text-decoration:none;font-weight:650}
 #phone-location-controls>summary{cursor:pointer;min-height:44px;font-weight:700;padding:.55rem 0}
 #phone-location-controls dl div{flex-wrap:wrap}
