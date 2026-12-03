@@ -97,4 +97,5 @@ $disconnected=vp3_github_state_v1($pdo,$owner);vp3_github_disconnect_v1($pdo,$ow
 $list=vp3_github_watches_state_v1($pdo,$owner,$now+517);gw_check(count($list['watches'])===50&&$list['watches'][0]['repository']==='','Owner can still manage redacted watches after disconnect');
 $last=$list['watches'][0];$last=vp3_github_watch_control_v1($pdo,$owner,$last['id'],$last['revision'],'stop',$now+518);
 gw_check($last['status']==='stopped','Disconnect does not prevent the owner from stopping a watch');
+gw_check(!function_exists('vp3_github_release_context_v1'),'Legacy watch monitoring does not load an uninstalled optional release graph');
 echo 'AGENT_GITHUB_WATCHES_V1=PASS ('.$checks.' cases; '.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).")\n";

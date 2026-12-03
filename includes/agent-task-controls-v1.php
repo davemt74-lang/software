@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/agent-task-lists-v1.php';
 require_once __DIR__.'/agent-task-controls-state-v1.php';
 require_once __DIR__.'/agent-reminders-v1.php';
+require_once __DIR__.'/task-daily-controls-v2.php';
 
 /** A Chat button is bound to a saved assistant post and its exact source. */
 function vp3_task_controls_post_v1(PDO $pdo,array $u,array $p,int $cid,int $mid,bool $current=true): array
@@ -87,11 +88,14 @@ function vp3_task_controls_record_v1(PDO $pdo,array $u,array $p,string $kind,int
     if($kind!=='reminder'){
         $q=$pdo->prepare('SELECT r.*,l.pause_reason FROM agent_task_reminder_links_v1 l JOIN agent_reminders_v1 r ON l.reminder_id=r.id AND l.owner_user_id=r.owner_user_id WHERE l.owner_user_id=? AND l.agent_scope_id=? AND l.kind=? AND l.record_id=?');$q->execute([$owner,$agent,$kind,$id]);$link=$q->fetch(PDO::FETCH_ASSOC)?:null;$r['reminder']=$link;
     }
-    $r['revision']=hash('sha256',json_encode([$row,$state,$r['lists']??[],$link],JSON_THROW_ON_ERROR));
+    $r['followup_rule']=$r['reminder']?vp3_task_daily_rule_v2($pdo,$owner,(int)$r['reminder']['id']):null;
+    $r['revision']=hash('sha256',json_encode([$row,$state,$r['lists']??[],$link,$r['followup_rule']],JSON_THROW_ON_ERROR));
     return $r;
 }
-function vp3_task_controls_inventory_v1(PDO $pdo,array $u,array $p,array $input): array
+function vp3_task_controls_inventory_v1(PDO $pdo,array $u,array $p,array $input,?DateTimeImmutable $now=null): array
 {
+    $now??=reminder_now_v1();$dayView=$input['day_view']??'all';$zone=reminder_zone_v1($input['timezone']??'UTC');
+    if(!in_array($dayView,['all','today','overdue','upcoming'],true))throw new InvalidArgumentException('Choose a daily task view.');
     $collection=$input['collection']??'tasks';$filter=$input['filter']??'active';$search=$input['search']??'';$cursor=$input['cursor']??'';$list=vp3_task_controls_id_v1($input['list_id']??0,true);
     if(!in_array($collection,['tasks','lists','reminders'],true)||!in_array($filter,['active','completed','archived','all'],true)||!is_string($search)||mb_strlen($search)>100||!is_string($cursor))throw new InvalidArgumentException('Invalid task view.');
     $kind=['tasks'=>'task','lists'=>'list','reminders'=>'reminder'][$collection];$owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);
@@ -113,6 +117,7 @@ function vp3_task_controls_inventory_v1(PDO $pdo,array $u,array $p,array $input)
         try{$r=vp3_task_controls_record_v1($pdo,$u,$p,$kind,(int)$row['id']);}catch(RuntimeException $e){if(in_array($e->getCode(),[403,404,409],true))continue;throw $e;}
         $closed=$kind==='task'?in_array($r['status'],['completed','cancelled'],true):($kind==='reminder'&&in_array($r['status'],['finished','cancelled'],true));
         if(($filter==='active'&&$closed)||($filter==='completed'&&!$closed))continue;
+        if(!vp3_task_daily_matches_v2($pdo,$r,$dayView,$zone,$now))continue;
         if($search!==''&&mb_stripos($r['title'].' '.$r['notes'],$search)===false)continue;
         unset($r['notes']);$items[]=$r;
     }
@@ -157,19 +162,20 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
 {
     vp3_task_controls_scope_v1($pdo,$u,$p,$cid);$now??=reminder_now_v1();$action=$input['action']??'';
     if(in_array($action,['post_read','post_execute'],true))return vp3_task_controls_post_request_v1($pdo,$u,$p,$cid,$input,$now);
-    if($action==='list')return ['ok'=>true,...vp3_task_controls_inventory_v1($pdo,$u,$p,$input)];
+    if($action==='list')return ['ok'=>true,...vp3_task_controls_inventory_v1($pdo,$u,$p,$input,$now)];
+    if(in_array($action,['history','delivery_open','delivery_test','delivery_retry','delivery_ack','followup_rule','bulk'],true))return vp3_task_daily_execute_v2($pdo,$u,$p,$cid,$input,$now);
     $kind=$input['kind']??'task';$id=vp3_task_controls_id_v1($input['id']??0,true);
     if(!in_array($kind,['task','list','reminder'],true))throw new InvalidArgumentException('Invalid item type.');
     if($action==='read')return ['ok'=>true,'record'=>vp3_task_controls_record_v1($pdo,$u,$p,$kind,$id)];
     if(!in_array($action,['save','archive','restore','status','remind','pause','resume','occurrence','confirm_list','cancel_list'],true))throw new InvalidArgumentException('Unknown task control.');
     $key=$input['request_id']??'';if(!is_string($key)||!preg_match('/\A[A-Za-z0-9:_-]{8,80}\z/D',$key))throw new InvalidArgumentException('A unique save request is required.');
     $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);$hash=hash('sha256',json_encode([$cid,$input],JSON_THROW_ON_ERROR));
-    $pdo->beginTransaction();
+    $ownTransaction=!$pdo->inTransaction();if($ownTransaction)$pdo->beginTransaction();
     try{
         if(!reminder_owner_lock_v1($pdo,$owner))throw new RuntimeException('Account unavailable.',403);
         vp3_task_controls_scope_v1($pdo,$u,$p,$cid);
         $q=$pdo->prepare('SELECT payload_hash,result_json FROM agent_task_control_requests_v1 WHERE owner_user_id=? AND agent_scope_id=? AND request_key=?');$q->execute([$owner,$agent,$key]);$prior=$q->fetch(PDO::FETCH_ASSOC);
-        if($prior){if(!hash_equals($prior['payload_hash'],$hash))throw new RuntimeException('This save request changed. Refresh the item.',409);$out=json_decode($prior['result_json'],true,32,JSON_THROW_ON_ERROR);if(!empty($out['record']))vp3_task_controls_record_v1($pdo,$u,$p,$out['record']['kind'],$out['record']['id']);$pdo->commit();return $out;}
+        if($prior){if(!hash_equals($prior['payload_hash'],$hash))throw new RuntimeException('This save request changed. Refresh the item.',409);$out=json_decode($prior['result_json'],true,32,JSON_THROW_ON_ERROR);if(!empty($out['record']))vp3_task_controls_record_v1($pdo,$u,$p,$out['record']['kind'],$out['record']['id']);if($ownTransaction)$pdo->commit();return $out;}
         if(isset($input['_source_message']))vp3_task_controls_post_v1($pdo,$u,$p,$cid,(int)$input['_source_message']);
         $record=$id?vp3_task_controls_record_v1($pdo,$u,$p,$kind,$id):null;
         if($record&&(!is_string($input['revision']??null)||!hash_equals($record['revision'],$input['revision'])))throw new RuntimeException('This item changed. Reload it before saving.',409);
@@ -253,6 +259,6 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
             $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now->format('Y-m-d H:i:s'),$cid,$owner]);
         }
         $pdo->prepare('INSERT INTO agent_task_control_requests_v1(owner_user_id,agent_scope_id,request_key,payload_hash,result_json,created_at) VALUES(?,?,?,?,?,?)')->execute([$owner,$agent,$key,$hash,json_encode($out,JSON_THROW_ON_ERROR),reminder_utc_v1($now)]);
-        $pdo->commit();return $out;
-    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();if($e instanceof PDOException&&str_contains(strtolower($e->getMessage()),'unique'))throw new RuntimeException('That name is already in use. Reload the list.',409);throw $e;}
+        if($ownTransaction)$pdo->commit();return $out;
+    }catch(Throwable $e){if($ownTransaction&&$pdo->inTransaction())$pdo->rollBack();if($e instanceof PDOException&&preg_match('/unique|duplicate/i',$e->getMessage()))throw new RuntimeException('That name is already in use. Reload the list.',409);throw $e;}
 }

@@ -106,7 +106,11 @@ places_test(!isset(vp3_phone_device_v1($db,$otherToken,'status',[])['places']),'
 $otherInput=['device_id'=>$other['id'],'generation'=>$other['generation']];
 $otherLive=vp3_phone_device_v1($db,$otherToken,'start',$otherInput)['device'];
 $otherInput['generation']=$otherLive['generation'];
-vp3_phone_device_v1($db,$otherToken,'fix',$otherInput+array_replace($fix,['latitude'=>42]));
+// A separate sharing session needs its own fresh capture after server startup.
+$otherStarted=(int)vp3_phone_sql_v1($db,'SELECT started_at FROM vp3_phone_devices_v1 WHERE id=?',[$other['id']])->fetchColumn();
+places_denied(422,fn()=>vp3_phone_device_v1($db,$otherToken,'fix',$otherInput+array_replace($fix,['fix_at'=>$otherStarted-1,'latitude'=>42])),
+    'a reading captured before this phone starts sharing is rejected');
+vp3_phone_device_v1($db,$otherToken,'fix',$otherInput+array_replace($fix,['fix_at'=>time(),'latitude'=>42]));
 vp3_phone_device_v1($db,$otherToken,'set_place_permission',$otherInput+['place_permission_version'=>1,'allow_saved_places'=>true]);
 $otherPlace=$places('save_place',$otherInput+['name'=>'Studio','request_id'=>$save['request_id']],12)['place'];
 places_test($otherPlace['id']!==$place['id'] && $otherPlace['latitude']===42.0 && $places('places',[],12)['places']===[$otherPlace],

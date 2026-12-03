@@ -98,7 +98,7 @@ function vp3_github_dashboard_groups_v1(PDO $pdo,array $actor,array $watches,?ar
         foreach($graph['nodes']??[] as $node)$nodes[]=['watch_id'=>$node['watch_id'],'label'=>$node['label'],'status'=>$node['status'],
             'reason'=>$node['reason'],'requires'=>$node['requires'],'blocking_dependencies'=>$node['blocking_dependencies']];
         $result['items'][]=['id'=>$row['id'],'count'=>(int)$row['member_count'],'created_epoch'=>(int)$row['created_epoch'],
-            'watch_ids'=>array_column($members,'watch_id'),'chat_url'=>url('/chat.php?agent='.(int)$row['agent_id'].'&conversation_id='.(int)$row['conversation_id']),
+            'agent_id'=>(int)$row['agent_id'],'conversation_id'=>(int)$row['conversation_id'],'watch_ids'=>array_column($members,'watch_id'),'chat_url'=>url('/chat.php?agent='.(int)$row['agent_id'].'&conversation_id='.(int)$row['conversation_id']),
             'dependencies'=>['available'=>!empty($graph['available']),'saved'=>!empty($graph['saved']),'reason'=>$graph['reason']??'unavailable',
                 'nodes'=>$nodes,'order'=>$graph['order']??[],'merge_authorized'=>false]];
         $result['scope_checks'][]=[$scope,$row,$marker,$generation];

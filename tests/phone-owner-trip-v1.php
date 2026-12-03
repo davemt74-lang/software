@@ -35,10 +35,26 @@ ppd_check(vp3_phone_device_v1($pdo,$b['token'],'status',[])['device']['owner_loc
 ppd_check(vp3_phone_device_v1($pdo,$c['token'],'status',[])['device']['owner_location']['trip']['current']===null,'another account cannot read the trip');
 $replay=$start($body);ppd_check($replay['duplicate']&&$replay['owner_location']['trip']['current']['trip_ref']===$t['trip_ref']&&$count()===1,'lost trip acknowledgement cannot duplicate the trip or notification');
 $onWay=$source($event('on_my_way'));ppd_check(vp3_phone_push_source_target_v1($pdo,$d,$onWay,$base)===['tab'=>'location'],'On my way opens the authenticated Location tab without receiver GPS');
+$ackInput=['trip_ref'=>$t['trip_ref']];
+$ack=fn(array $phone,array $input)=>vp3_phone_device_v1($pdo,$phone['token'],'trip_acknowledge',$input)['trip_acknowledgment'];
+ppd_check($t['acknowledged_epoch']===null,'a trip starts without an acknowledgment');
+ppd_reject(409,fn()=>$ack($b,$ackInput),'a different phone on the same account cannot acknowledge this trip');
+ppd_reject(409,fn()=>$ack($c,$ackInput),'a different account cannot acknowledge this trip');
+ppd_reject(422,fn()=>$ack($a,$ackInput+['acknowledged_epoch'=>1]),'a holder cannot supply the acknowledgment time');
+$acknowledged=$ack($a,$ackInput);
+$readBack=vp3_phone_owner_location_view_v1($pdo,$d,time());
+ppd_check($acknowledged['acknowledged_epoch']>=$t['started_epoch']&&$readBack['trip']['current']['acknowledged_epoch']===$acknowledged['acknowledged_epoch'],'the selected phone acknowledges without GPS and the owner sees the recorded time');
+ppd_check($count()===1&&$readBack['trip']['current']['timeline']===$t['timeline'],'acknowledgment does not add a trip stage or push event');
+$retry=vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$ackInput,$acknowledged):array{
+    vp3_phone_account_v1($pdo,(int)$d['owner_user_id'],true);
+    return vp3_phone_owner_trip_acknowledge_v1($pdo,$d,$ackInput,$acknowledged['acknowledged_epoch']+10);
+});
+ppd_check($retry===$acknowledged,'repeating the request later preserves its first timestamp');
 $sent=[];$clock=time();
 vp3_phone_push_delivery_run_v1($pdo,10,'vp3_phone_push_source_current_v1',static function(array $sub,array $vapid,string $payload)use(&$sent):array{$sent[]=json_decode($payload,true);return ppd_accepted();},$clock,$key,static fn():int=>$clock);
 ppd_check(count($sent)===1&&array_keys($sent[0])===['v','event_ref','receipt_token'],'trip transport uses only the existing opaque push envelope');
 $ended=$end($share)['owner_location'];ppd_check($ended['point']===null&&$ended['trip']['current']['state']==='ended'&&$count()===2,'End trip clears owner GPS and queues Trip ended');
+ppd_check($ended['trip']['current']['acknowledged_epoch']===$acknowledged['acknowledged_epoch']&&$ack($a,$ackInput)===$acknowledged,'an ended trip keeps its original acknowledgment and can confirm a retry');
 $end($share);ppd_check($count()===2,'retrying End trip cannot duplicate its notification');
 $firstEnded=$source($event('ended'));
 ppd_check(!vp3_phone_push_source_current_v1($pdo,$d,$onWay,time())&&vp3_phone_push_source_current_v1($pdo,$d,$firstEnded,time()),'ending cancels old intent but its ended receipt remains deliverable');
@@ -52,6 +68,8 @@ $pdo->exec('DROP TRIGGER trip_queue_failure');
 ppd_check($failed&&vp3_phone_owner_trip_row_v1($pdo,$d)===$before&&$count()===$beforeCount,'failed notification enqueue rolls back trip and sharing changes');
 $r=$start($body=array_replace($body,['request_id'=>bin2hex(random_bytes(16))]));$share=$r['owner_location']['point']['share_ref'];$trip=$r['owner_location']['trip']['current']['trip_ref'];
 ppd_check($trip!==$t['trip_ref']&&!vp3_phone_push_source_current_v1($pdo,$d,$firstEnded,time()),'a new explicit trip supersedes old delivery sources');
+ppd_reject(409,fn()=>$ack($a,$ackInput),'a delayed request cannot acknowledge the replacement trip');
+ppd_check($r['owner_location']['trip']['current']['acknowledged_epoch']===null,'a new trip cannot inherit an acknowledgment');
 $beforeCount=$count();vp3_phone_device_v1($pdo,$a['token'],'status',[]);vp3_phone_owner_v1($pdo,1,'state',[]);
 ppd_check($count()===$beforeCount&&vp3_phone_owner_trip_row_v1($pdo,$d)['state']==='on_my_way','polling cannot manufacture a trip stage');
 // Model independently accepted phone GPS, with explicit observation clocks.
@@ -86,6 +104,7 @@ ppd_check(array_column($view['timeline'],'state')===['on_my_way','nearby','arriv
 $history=vp3_phone_notification_history_v1($pdo,$d,$base+45,true)['items'];
 ppd_check(count(array_filter($history,static fn(array $i):bool=>($i['trip_ref']??null)===$trip&&in_array($i['trip_state']??null,['on_my_way','nearby','arrived'],true)))===3,'shared notification history identifies each real trip state');
 $end($share);$ended=vp3_phone_owner_location_view_v1($pdo,$d,$base+46)['trip']['current'];
+ppd_reject(409,fn()=>$ack($a,['trip_ref'=>$trip]),'a trip that ended without an acknowledgment cannot receive one later');
 ppd_check(array_column($ended['timeline'],'state')===['on_my_way','nearby','arrived','ended']&&$ended['ended_reason']==='completed','End trip completes the four-stage timeline');
 ppd_check(vp3_phone_push_source_current_v1($pdo,$d,$arrived,$base+46),'confirmed arrival can finish delivery after the trip ends');
 $endedSource=$source($event('ended'));ppd_check(vp3_phone_push_source_current_v1($pdo,array_replace($d,['allow_location'=>0,'location_state'=>'off']),$endedSource,$base+46),'Trip ended does not require continued receiver GPS');
@@ -102,12 +121,15 @@ $write=static function(string $action,array $fields=[])use($pdo,&$session):array
 $beforeCount=$count();
 $paused=$write('owner_trip_pause');
 ppd_check($paused['point']['paused']===true&&$paused['point']['expires_epoch']===$new['expires_epoch']&&$paused['trip']['current']['state']==='on_my_way'&&$count()===$beforeCount,'pause retains the last point, deadline and trip stage without a notification');
+$pausedAck=$ack($a,['trip_ref'=>$paused['trip']['current']['trip_ref']]);
+ppd_check($pausedAck['acknowledged_epoch']>0,'paused owner GPS still allows the phone to acknowledge');
 ppd_check(vp3_phone_push_source_current_v1($pdo,$d,$source($event('on_my_way')),time()),'pausing GPS preserves the current On my way notification');
 ppd_reject(409,fn()=>$write('owner_location_fix',$locationFields),'late active GPS cannot unpause a trip');
 $publisher=bin2hex(random_bytes(16));
 ppd_reject(422,fn()=>$write('owner_trip_resume',['fix_at'=>time()-25,'publisher_ref'=>$publisher]+$locationFields),'resume needs a current location');
 $resumed=$write('owner_trip_resume',['publisher_ref'=>$publisher]+$locationFields);
 ppd_check(!$resumed['point']['paused']&&$resumed['point']['share_ref']===$new['share_ref']&&$resumed['point']['ends_epoch']===$new['ends_epoch']&&$count()===$beforeCount,'resume restores GPS without replacing the trip, extending its deadline or duplicating a notification');
+ppd_check($resumed['trip']['current']['acknowledged_epoch']===$pausedAck['acknowledged_epoch'],'resume preserves the acknowledgment');
 ppd_check(!str_contains(json_encode(vp3_phone_device_v1($pdo,$a['token'],'status',[])),$publisher),'the publisher reference stays outside the receiver projection');
 ppd_reject(409,fn()=>$write('owner_trip_pause'),'a late pause from the earlier publisher cannot pause the resumed trip');
 ppd_reject(409,fn()=>$write('owner_location_fix',$locationFields),'the earlier publisher cannot post updates after resume');
@@ -122,6 +144,7 @@ $abandoned=$start(array_replace($body,['request_id'=>bin2hex(random_bytes(16))])
 $session['share_ref']=$abandoned['share_ref'];
 $write('owner_trip_pause');
 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_locations_v1 SET expires_epoch=? WHERE owner_user_id=1 AND device_id=?',[time()-1,$id]);
+ppd_reject(409,fn()=>$ack($a,['trip_ref'=>vp3_phone_owner_trip_row_v1($pdo,$d)['trip_ref']]),'an expired trip rejects acknowledgment before the next status poll');
 ppd_reject(409,fn()=>$write('owner_trip_resume',['publisher_ref'=>bin2hex(random_bytes(16))]+$locationFields),'resume cannot reopen a trip after its recovery window expired');
 ppd_check(vp3_phone_owner_location_view_v1($pdo,$d,time())['trip']['current']['ended_reason']==='updates_expired','abandoned updates end the trip truthfully');
 $abandoned=$start(array_replace($body,['request_id'=>bin2hex(random_bytes(16))]))['owner_location']['point'];
@@ -133,6 +156,13 @@ ppd_check(!str_contains($data,'latitude')&&!str_contains($data,'longitude')&&!st
 $unsubscribed=ppd_row($pdo,$b);
 $without=vp3_phone_owner_location_action_v1($pdo,1,'owner_trip_start',array_replace($body,['device_id'=>$b['device']['id'],'generation'=>(int)$unsubscribed['generation'],'request_id'=>bin2hex(random_bytes(16)),'fix_at'=>time()]))['owner_location'];
 ppd_check($without['trip']['current']['state']==='on_my_way'&&$without['trip']['current']['timeline'][0]['notification']===null,'without notifications the trip timeline remains truthful and available');
+$unsubscribedInput=['trip_ref'=>$without['trip']['current']['trip_ref']];
+$pdo->exec('ALTER TABLE vp3_phone_owner_trips_v1 DROP COLUMN acknowledged_epoch');
+unset(schema_metadata_state($pdo)->columns['vp3_phone_owner_trips_v1']);
+ppd_check(!array_key_exists('acknowledged_epoch',vp3_phone_owner_trip_view_v1($pdo,$unsubscribed,time())['current']),'an old schema still shows existing trips and hides the unavailable acknowledgment');
+ppd_reject(503,fn()=>$ack($b,$unsubscribedInput),'acknowledgment never installs a missing column during a live request');
+vp3_phone_owner_location_install_v1($pdo);
+ppd_check($ack($b,$unsubscribedInput)['acknowledged_epoch']>0,'the additive upgrade preserves the trip and enables acknowledgment without a push subscription');
 vp3_phone_owner_location_clear_v1($pdo,$unsubscribed);
 $saveDestination=['request_id'=>bin2hex(random_bytes(16)),'name'=>'Studio','latitude'=>33.45,'longitude'=>-112.07,'favorite'=>true];
 $destination=vp3_phone_places_owner_v1($pdo,1,'save_destination',$saveDestination)['place'];
@@ -145,6 +175,10 @@ $fixedIntent=array_replace($body,['request_id'=>bin2hex(random_bytes(16)),'fix_a
 ppd_reject(404,fn()=>$start(array_replace($fixedIntent,['destination_place_id'=>$otherPlace['id']])),'another account’s saved destination cannot be selected');
 $fixed=$start($fixedIntent)['owner_location'];
 ppd_check($fixed['trip']['current']['destination']['name']==='Studio'&&$start($fixedIntent)['duplicate'],'the exact selected destination is included in the trip receipt');
+$destinationAck=$ack($a,['trip_ref'=>$fixed['trip']['current']['trip_ref']]);
+$withAck=vp3_phone_owner_location_view_v1($pdo,$d,time())['trip']['current'];
+ppd_check($withAck['destination']===$fixed['trip']['current']['destination']&&$withAck['acknowledged_epoch']===$destinationAck['acknowledged_epoch'],
+    'saved destination and acknowledgment remain together in the same trip response');
 ppd_reject(409,fn()=>$start(array_replace($fixedIntent,['destination_place_id'=>$otherPlace['id']])),'a retried start cannot substitute a different destination');
 ppd_check(vp3_phone_device_v1($pdo,$b['token'],'status',[])['device']['owner_location']['trip']['current']===null,'the destination is not disclosed to another connected phone');
 $gpsOff=['allow_location'=>0,'location_state'=>'off','latitude'=>null,'longitude'=>null,'accuracy'=>null,'fix_at'=>null];

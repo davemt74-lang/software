@@ -78,6 +78,34 @@ try{
     const sent=pushFixture('dispatch');assert.equal(sent.payloads.length,1,'On my way dispatches one real queued trip event through the mock transport');
     assert.deepEqual(Object.keys(sent.payloads[0]),['v','event_ref','receipt_token']);
     assert.deepEqual((await phoneAPI(handset,'push_resolve',{device_id:firstId,event_ref:sent.payloads[0].event_ref})).target,{tab:'location'});
+    const gotIt=phone.getByRole('button',{name:'Got it',exact:true});
+    const confirmation=phone.locator('#phone-owner-trip-acknowledgment-status');
+    const ownerAck=main.locator('.phone-trip-card-acknowledgment');
+    const latest=(await phoneAPI(handset,'status')).device.owner_location.trip.current;
+    assert.equal(latest.acknowledged_epoch,null,'opening a notification alone does not acknowledge the trip');
+    const ackRoute='**/api/phone-location-v1.php',ackRequests=[];
+    await phone.route(ackRoute,async route=>{
+      const request=route.request().postDataJSON();
+      if(request?.action!=='trip_acknowledge')return route.continue();
+      ackRequests.push(request);
+      if(ackRequests.length===1)return route.fulfill({status:503,json:{ok:false,error:'Temporary test outage'}});
+      return route.continue();
+    });
+    await gotIt.click();
+    await confirmation.filter({hasText:'Tap Got it to try again'}).waitFor();
+    await gotIt.click();
+    await confirmation.filter({hasText:/^Acknowledged · .+/}).waitFor();
+    await ownerAck.filter({hasText:/^Acknowledged · .+/}).waitFor();
+    assert.equal(await gotIt.isVisible(),false);
+    assert.deepEqual(ackRequests,Array(2).fill({action:'trip_acknowledge',trip_ref:latest.trip_ref}));
+    await phone.unroute(ackRoute);
+    const accepted=(await phoneAPI(handset,'status')).device;
+    assert.equal(accepted.location_state,'off','acknowledging never enables receiver GPS');
+    const repeated=await phoneAPI(handset,'trip_acknowledge',{trip_ref:latest.trip_ref});
+    assert.equal(repeated.trip_acknowledgment.acknowledged_epoch,accepted.owner_location.trip.current.acknowledged_epoch);
+    assert.equal(pushFixture('dispatch').payloads.length,0,'acknowledgment does not duplicate a trip notification');
+  }else{
+    assert.equal(await phone.getByRole('button',{name:'Got it',exact:true}).isVisible(),false,'ordinary location sharing has no trip acknowledgment');
   }
   const started=Date.now();await desktop.setGeolocation({latitude:33.45123,longitude:-112.07891,accuracy:9});
   await phone.locator('#phone-owner-details').filter({hasText:'33.45123'}).waitFor();
@@ -166,6 +194,7 @@ try{
   assert.equal(await phone.locator('#phone-owner-map .phone-trip-connection').count(),0);
   if(tripMode){
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
+    assert.match(await phone.locator('#phone-owner-trip-acknowledgment-status').textContent(),/^Acknowledged · /,'acknowledgment remains visible after the trip ends');
     const sent=pushFixture('dispatch');assert.equal(sent.payloads.length,1,'End trip dispatches its terminal receipt without owner GPS');
     assert.deepEqual((await phoneAPI(handset,'push_resolve',{device_id:firstId,event_ref:sent.payloads[0].event_ref})).target,{tab:'location'});
     const history=(await phoneAPI(handset,'status')).device.push.delivery.history.items;
@@ -193,6 +222,7 @@ try{
     pushFixture('dispatch');
     await main.reload();
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Paused · On my way/}).waitFor();
+    await phone.getByRole('button',{name:'Got it',exact:true}).waitFor();
     await main.locator('[data-focus="'+firstId+'"]').click();
     const resume=main.getByRole('button',{name:'Resume trip',exact:true});
     await resume.waitFor();

@@ -1,0 +1,67 @@
+VP3 SECTION 10: PRIVATE GITHUB RELEASES
+
+Install only the official complete merged-main Cloud package. A feature-branch
+checkpoint or patch ZIP is not a production release. Keep the existing config.php,
+private directory and uploads. The established Production Deploy Package workflow
+excludes them; it now adds VP3_RELEASE_MANIFEST.json with exact Git source hashes.
+Do not overwrite or recreate the installation's encryption key.
+
+1. Back up the application, database, config and private/uploads directories.
+2. Extract the official complete Cloud ZIP at the existing application root.
+3. Run the normal authenticated Database Upgrade once. It installs the additive
+   agent_github_releases_v1 table and records the installed manifest only after
+   all canonical migrations report complete. An owner upload report does not
+   prove the migration ran. A legacy install without the new manifest remains
+   source-unverified, without blocking its normal upgrade.
+4. GitHub -> Overview -> original watch group -> Release packages, or the same
+   original private Chat card. Enable the owner's existing updates, Agent reading
+   and code-reading permissions; no App permission is changed automatically.
+5. Review merged release reads the current default branch, committed release
+   policy, selected exact merged PR heads and ancestry, complete checks/runs and
+   exact official artifact. Missing/pending/skipped/cancelled evidence blocks it.
+   Package producer must have finished for that exact default-branch SHA.
+6. Prepare / recover verifies the provider SHA-256, archive structure, all file
+   hashes, Git blobs and the complete eligible source set without extracting or
+   running archive code. Approve the exact package separately before download.
+   Expired or inaccessible artifacts need a new official producer and new review.
+7. Deployment/rollback proposals require separate handoff approval. Open native
+   Hosting or HomeServer settings to choose a destination and meet its existing
+   authority/backup/migration/rollback requirements. This feature does not deploy
+   or roll back, merge PRs, dispatch Actions, or change live hosting settings.
+8. Ordinary owners may record "I uploaded and extracted this package". That is
+   owner-reported. An installation administrator acting in their own private
+   release scope may explicitly compare this host's files and upgrade receipt.
+   A source/migration match is not a runtime health or database rollback proof.
+
+Requires PHP 8.1+ with PDO, cURL, mbstring and ZipArchive (PHP zip extension).
+Review/prepare/approve are explicit bounded requests (120-second credential lease;
+metadata clients each retain their existing 16-second budget; download <=45s).
+The UI may recover a finished request after delivery closes. Repeated request IDs
+reuse receipts; native credential leases prevent concurrent duplicate download.
+Opening history performs no provider reads/builds/models/deployments.
+
+Retains at most twenty nonexpired reviews per owner for seven days. Private
+packages use fixed digest filenames, restrictive modes and Apache deny rules.
+The existing GitHub worker removes at most ten expired receipts/payloads per tick
+after a one-day grace period. No new cron is introduced. Review existing storage
+capacity before retaining large packages (archive <=128MiB, contents <=256MiB).
+Release evidence is encrypted with the installation's existing private key.
+
+Main Admin: per-VP3-user connection status only. Private user release data does not
+appear there. Admin role cannot impersonate a release owner. Shared/public Chat,
+participants, changed grants and removed watch membership withdraw source access.
+
+CLOUD AND HOMESERVER ARE DISTINCT
+Cloud is a full_source_zip whose eligible committed source is independently
+verified. HomeServer portable/installer ZIP contracts require an actual PE payload;
+Cloud source cannot qualify as a HomeServer binary. This Cloud release does not
+change Otro's native producer, code signing or updater. Until that producer emits
+its reviewed policy/manifest contract, its packages remain unqualified here.
+Use existing HomeServer settings/updater for signed native release acceptance.
+
+ROLLBACK
+Keep the approved prior full ZIP and native Hosting release/backup receipts. The
+Cloud policy declares database_rollback_verified=false. Source-only rollback must
+never be presented as a verified database rollback. Use the native rollback plan
+and independent database recovery approval; this release UI only records a
+reviewed handoff proposal and never executes it.

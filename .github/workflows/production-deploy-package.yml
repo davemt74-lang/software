@@ -52,6 +52,8 @@ jobs:
           {
             "release": "VP3 Cloud Production",
             "task_controls": "sidebar-manual-v1",
+            "task_followthrough": "daily-views-delivery-v2",
+            "task_followthrough_upgrade_note": "docs/TASK-DAILY-DEPLOY.txt",
             "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
             "task_controls_upgrade_note": "docs/TASK-CONTROLS-DEPLOY.txt",
             "mission_lifecycle_section": "A5C11",
@@ -1002,6 +1004,10 @@ jobs:
             test -s "_deploy/$path"
           done
 
+          for path in includes/task-daily-controls-v2.php includes/task-reminder-followthrough-v2.php task-reminder-open-v2.php docs/TASK-DAILY-DEPLOY.txt; do
+            test -s "_deploy/$path"
+          done
+
           # Owner Phone Agent views share the exact native sources and actions.
           for path in api/phone-agent-workspace-v1.php \
                       includes/phone-agent-workspace-schema-v1.php includes/phone-agent-workspace-v1.php \
@@ -1096,6 +1102,12 @@ jobs:
             echo 'Development-only files leaked into the deploy package.' >&2
             exit 1
           fi
+
+          for file in VP3_RELEASE_POLICY.json github-releases-v1.js github-releases-v1.css github-release-download-v1.php api/github-releases-v1.php includes/github-release-management-v1.php includes/github-release-package-v1.php includes/github-release-proof-v1.php includes/github-release-installation-v1.php includes/github-release-schema-v1.php docs/GITHUB-RELEASE-MANAGEMENT-DEPLOY.txt; do test -f "_deploy/$file"; done
+          python3 tools/github-release-manifest-v1.py --source . --directory _deploy \
+            --repository "$GITHUB_REPOSITORY" --commit "$VP3_RELEASE_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          python3 -m json.tool _deploy/VP3_RELEASE_MANIFEST.json >/dev/null
 
           (
             cd _deploy

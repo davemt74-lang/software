@@ -12,6 +12,12 @@ function vp3_github_retry_post_v1(string $path,string $token,int $timeout):array
     file_put_contents($root.'/retry-writes.jsonl',json_encode(['path'=>$path],JSON_THROW_ON_ERROR)."\n",FILE_APPEND|LOCK_EX);
     return rr_post($path,$token,$timeout);
 }
+function vp3_github_release_download_http_v1(array $proof,string $token,string $target,callable $guard):void
+{
+    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/release-downloads.jsonl',json_encode(['artifact_id'=>$proof['artifact_id']])."\n",FILE_APPEND|LOCK_EX);
+    if(!empty(csg_http_fixture_state()['release_hold'])){$root=getenv('VP3_CSG_HTTP_ROOT');file_put_contents($root.'/release-entered','entered');$until=microtime(true)+8;while(!is_file($root.'/release-release')&&microtime(true)<$until)usleep(10000);}
+    r10_download($proof,$token,$target,$guard);
+}
 define('STONEFELLOW_ROOT',$fixtureRoot.'/host');
 require_once __DIR__.'/chat-sources-github-native-v1.php';
 $pdo=new CsgPDO('sqlite:'.$fixtureRoot.'/data.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
@@ -32,6 +38,14 @@ function csg_http_fixture_state():array
 function csg_http_fixture_load_state():void
 {
     $state=csg_http_fixture_state();$GLOBALS['csgPrStates']=$state['states']??[];$GLOBALS['csgHeads']=$state['heads']??[];
+    // Expose competing canonical reads after the real account lock. Deferred
+    // SQLite transactions must reserve their write before either snapshot is read.
+    if(!empty($state['owner_lock_pause'])){$paused=false;db()->beforeStatement=static function($sql,$params,$db)use(&$paused):void{
+        if(!$paused&&$db->inTransaction()&&preg_match('/\ASELECT \* FROM agent_github_(?:ci_insights|releases|linked_plans)_v1 /D',$sql)){$paused=true;usleep(150000);}
+    };}
+
+    $GLOBALS['csgReleaseMode']=!empty($state['releases']);
+    if($GLOBALS['csgReleaseMode']){require_once __DIR__.'/github-release-native-v1.php';$GLOBALS['r10Runs']=$state['release_runs'];$GLOBALS['r10Reads']=[];$GLOBALS['r10Mode']=$state['release_mode']??'normal';$GLOBALS['r10Downloads']=0;$GLOBALS['r10Hook']=static function(string $path):void{file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/release-reads.jsonl',json_encode(['path'=>$path])."\n",FILE_APPEND|LOCK_EX);};}
     $GLOBALS['csgCiMode']=!empty($state['ci']);
     if($GLOBALS['csgCiMode']){require_once __DIR__.'/github-ci-insights-native-v1.php';$GLOBALS['ciReads']=[];$GLOBALS['ciMode']=$state['ci_mode']??'normal';$GLOBALS['ciPrReads']=0;
         $GLOBALS['ciHook']=static function(string $path):void{file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/ci-reads.jsonl',json_encode(['path'=>$path])."\n",FILE_APPEND|LOCK_EX);if(!empty(csg_http_fixture_state()['ci_hold'])&&str_contains($path,'/actions/runs/102')&&empty($GLOBALS['ciHeld'])){$GLOBALS['ciHeld']=true;$root=getenv('VP3_CSG_HTTP_ROOT');file_put_contents($root.'/ci-entered','entered');$until=microtime(true)+8;while(!is_file($root.'/ci-release')&&microtime(true)<$until)usleep(10000);}};}
@@ -67,14 +81,15 @@ function csg_http_fixture_session(?int $owner=1):void
     if(session_status()!==PHP_SESSION_ACTIVE)session_start();
     if(!isset($_SESSION['user_id'])||isset($_SERVER['HTTP_X_TEST_USER']))csg_session($owner);
 }
-function csg_http_fixture_seed(bool $repairs=false,bool $retries=false,bool $dependencies=false,bool $insights=false):void
+function csg_http_fixture_seed(bool $repairs=false,bool $retries=false,bool $dependencies=false,bool $insights=false,bool $releases=false):void
 {
     csg_schema(db());csg_fixture(true);vp3_chat_github_watches_install_v1(db());
     if($repairs){require_once __DIR__.'/github-repair-native-v1.php';gr_fixture();}
     if($retries){require_once __DIR__.'/github-retry-native-v1.php';rr_fixture();}
     if($dependencies){require_once __DIR__.'/github-dependencies-native-v1.php';gd_fixture();}
     if($insights){require_once __DIR__.'/github-ci-insights-native-v1.php';ci_fixture();}
-    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode(['ci'=>$insights,'repairs'=>$repairs||$retries,'retries'=>$retries,'dependencies'=>$dependencies,'investigation'=>$repairs||$retries,'states'=>$dependencies?['17'=>'passed','18'=>'passed','19'=>'passed']:($repairs||$retries?['17'=>'failure']:[])],JSON_THROW_ON_ERROR));
+    if($releases){require_once __DIR__.'/github-release-native-v1.php';r10_service();}
+    file_put_contents(getenv('VP3_CSG_HTTP_ROOT').'/state.json',json_encode(['releases'=>$releases,'release_runs'=>$GLOBALS['r10Runs']??[],'ci'=>$insights,'repairs'=>$repairs||$retries,'retries'=>$retries,'dependencies'=>$dependencies,'investigation'=>$repairs||$retries,'states'=>$dependencies?['17'=>'passed','18'=>'passed','19'=>'passed']:($repairs||$retries?['17'=>'failure']:[])],JSON_THROW_ON_ERROR));
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
 }
 function csg_http_fixture_worker(string $outcome='failure'):array

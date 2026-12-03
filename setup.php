@@ -237,6 +237,8 @@ try {
                 $stmt->execute([$track['title'],$track['album'],$track['duration'],$track['description']??'',$track['genre']??'',$track['mood']??'',$track['energy']??'',$track['tempo_bpm']??null,$track['keywords']??'',$track['audio_path'],$track['cover_path'],$order+1,$track['visibility']??'public']);
             }
         }
+        require_once __DIR__.'/includes/github-release-installation-v1.php';
+        vp3_github_release_upgrade_receipt_v1($pdo,__DIR__);
         $complete = true;
     }
 } catch (Throwable $e) {

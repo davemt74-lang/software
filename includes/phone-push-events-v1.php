@@ -10,6 +10,10 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||!is_int($source['expires_epoch']??null)||$source['expires_epoch']<=$now)return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
+    if($type==='task_reminder'){
+        require_once __DIR__.'/task-reminder-followthrough-v2.php';
+        return vp3_task_daily_push_target_v2($pdo,$d,$source,$now);
+    }
     if($type==='capture_task'){
         if(!vp3_production_ready_v1($pdo)||!is_string($id)||preg_match('/^[a-f0-9]{32}$/D',$id)!==1||!is_int($revision))return null;
         try{$t=vp3_production_row_v1($pdo,(int)$d['owner_user_id'],'task',$id);vp3_production_task_grant_v1($pdo,$d,$t,false);return (int)$t['revision']===$revision?['tab'=>'editor','assignment_ref'=>$id]:null;}

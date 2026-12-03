@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
-const samples=new Map(),requests=[];let loseSave=true;
+const samples=new Map(),requests=[];let loseSave=true,listDelayMs=0;
 const allowed=new Set(['agent-eyes-core.js','agent-orb-adapter.js','agent-eyes.js','agent-live-context-v1.js','agent-motion-v1.js','agent-orb.css','agent-motion-v1.css',
  'modules/agent-motion-v1.js','modules/pinch/v1.7.0/gesture-engine.js','modules/pinch/v1.7.0/hand-actions.js','modules/pinch/v1.7.0/hand-poses.js','modules/pinch/v1.7.0/hand-swipes.js']);
 const server=http.createServer((req,res)=>{
@@ -19,7 +19,7 @@ const server=http.createServer((req,res)=>{
     if(loseSave){loseSave=false;res.statusCode=503;res.end(JSON.stringify({ok:false,error:'The response was interrupted.'}));return;}
     res.end(JSON.stringify({ok:true,saved:true,sample_id:body.sample.sample_id,duplicate}));return;
    }
-   if(body.action==='list'){res.end(JSON.stringify({ok:true,samples:[...samples].filter(([id])=>id.startsWith(scope)).map(([,s])=>({sample_id:s.sample_id,label:s.label,created_at:1}))}));return;}
+   if(body.action==='list'){const payload=JSON.stringify({ok:true,samples:[...samples].filter(([id])=>id.startsWith(scope)).map(([,s])=>({sample_id:s.sample_id,label:s.label,created_at:1}))});if(listDelayMs)setTimeout(()=>res.end(payload),listDelayMs);else res.end(payload);return;}
    if(body.action==='get'){res.end(JSON.stringify({ok:true,sample:samples.get(scope+body.sample_id)}));return;}
    if(body.action==='delete'){samples.delete(scope+body.sample_id);res.end(JSON.stringify({ok:true,deleted:true}));return;}
   });return;
@@ -97,8 +97,11 @@ try{
  const saved=requests.find(r=>r.action==='save');assert.equal(saved.conversation_id,42);assert.equal(saved.agent_id,7);assert.equal(saved.csrf_token,'fixture');assert.equal(saved.sample.topology,'hand21');assert.equal(saved.sample.frames[0].points.length,21);
  assert.deepEqual(Object.keys(saved.sample).sort(),['contract','sample_id','label','source','topology','coordinates','image_aspect','extractor','consent','frames'].sort());
  pass('an interrupted save keeps review data and retries one scoped sample id');
- await page.locator('[data-motion-refresh]').dblclick({delay:0});await page.waitForTimeout(150);
+ // Prove list readiness with a response slower than the old 150 ms assumption.
+ listDelayMs=250;await page.locator('[data-motion-refresh]').dblclick({delay:0});
+ await page.getByRole('button',{name:'Review',exact:true}).waitFor({state:'visible'});
  assert.equal(await page.getByRole('button',{name:'Review',exact:true}).count(),1);
+ listDelayMs=0;
  pass('rapid inbox refreshes render one current set of examples');
  await page.getByRole('button',{name:'Review',exact:true}).click();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().state==='review');
  assert.equal(await page.locator('[data-motion-save]').isDisabled(),true);await page.locator('[data-motion-replay]').click();await page.waitForTimeout(200);
