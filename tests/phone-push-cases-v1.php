@@ -50,7 +50,8 @@ function vp3_test_phone_push_v1(PDO $pdo,int $owner,int $other,callable $assert)
     $reject(422,fn()=>$act($a,'push_register',array_replace($args,['subscription'=>array_replace($sub,['keys'=>['p256dh'=>vp3_phone_push_b64_v1("\x04".str_repeat("\0",64)),'auth'=>$auth]])])),'invalid curve point rejected');
     $reject(422,fn()=>$act($a,'push_register',array_replace($args,['subscription'=>array_replace($sub,['expirationTime'=>$now*1000])])),'expired browser subscription rejected');
     $reject(422,fn()=>$act($a,'push_register',array_replace($args,['confirmed'=>false])),'explicit holder confirmation required');
-    $reject(403,fn()=>$act($pending,'push_register',array_replace($args,['device_id'=>$pending['device']['id']])),'pending pairing cannot enroll');
+    $pendingSaved=$act($pending,'push_register',array_replace($args,['device_id'=>$pending['device']['id'],'subscription'=>array_replace($sub,['endpoint'=>'https://web.push.apple.com/Qpending_'.bin2hex(random_bytes(16))])]))['push'];
+    $assert($pendingSaved['state']==='registered'&&$pendingSaved['pending_approval']&&!$pendingSaved['delivery_ready'],'pending pairing may enroll for its future approval without delivery authority');
     $reject(403,fn()=>$act($b,'push_register',$args),'another holder cannot target this device');
     $saved=$act($a,'push_register',$args)['push'];
     $assert($saved['state']==='registered'&&$saved['revision']===1&&!$saved['delivery_ready'],'save registers one device without claiming delivery');

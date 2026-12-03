@@ -41,12 +41,16 @@ function ppd_schema(PDO $pdo):void
 function ppd_row(PDO $pdo,array $device):array
 {return vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE id=?',[$device['device']['id']])->fetch(PDO::FETCH_ASSOC);}
 
-function ppd_make(PDO $pdo,int $owner,string $name):array
+function ppd_make(PDO $pdo,int $owner,string $name,bool $approvalAlerts=false):array
 {
     $cmd=static fn():array=>['request_id'=>bin2hex(random_bytes(16))];
     $invite=vp3_phone_owner_v1($pdo,$owner,'invite',$cmd())['invite'];
     $r=vp3_phone_device_v1($pdo,'','claim',['invite'=>$invite,'name'=>$name,'claim_key'=>bin2hex(random_bytes(32))]);
     $r['device']=vp3_phone_owner_v1($pdo,$owner,'approve',$cmd()+['device_id'=>$r['device']['id'],'generation'=>$r['device']['generation'],'role'=>'owner','allow_location'=>false])['device'];
+    // Transport/lease fixtures deliberately control their own source clock.
+    // Native approval lifecycle is exercised separately in phone-notification-audit-v1.php.
+    if(!$approvalAlerts&&function_exists('vp3_phone_notification_ready_v1')&&vp3_phone_notification_ready_v1($pdo))
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_notification_preferences_v1 SET approval_ref=NULL WHERE owner_user_id=? AND device_id=?',[$owner,$r['device']['id']]);
     return $r;
 }
 

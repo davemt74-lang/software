@@ -15,7 +15,10 @@ pas_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_agent_alerts_v1')->fe
 $send=static fn(int $at):array=>vp3_phone_push_delivery_run_v1($pdo,3,'vp3_phone_push_source_current_v1',
     static fn():array=>['state'=>'accepted','code'=>'provider_accepted','http_status'=>201,'retry_after'=>0,'dispatched'=>true],$at,null,static fn():int=>$at);
 pas_check($send($clock+22)['attempted']===1,'legacy queued alert still dispatches after migration');
-$future=$clock+8*86400;
+pas_check(vp3_phone_push_delivery_prune_v1($pdo,$clock+8*86400,100)===0
+    &&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_push_outbox_v1')->fetchColumn()===1,
+    'provider metadata remains available inside the 30-day notification history window');
+$future=$clock+32*86400;
 // Simulate normal authorized use retaining this same paired credential.
 $pdo->prepare('UPDATE vp3_phone_devices_v1 SET expires_at=? WHERE owner_user_id=1 AND id=?')->execute([$future+86400,$deviceId]);
 pas_check(vp3_phone_push_delivery_prune_v1($pdo,$future,100)===1,'provider outbox cleanup removes expired terminal metadata');

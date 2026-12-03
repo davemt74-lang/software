@@ -259,6 +259,7 @@ function vp3_phone_information_action_v1(PDO $pdo,array $d,string $action,array 
         WHERE owner_user_id=? AND device_id=? AND exchange_id=? AND version=?',
         [$next,$response,$next==='canceled'?'':$r['message'],$now,$holder?0:1,...$scope,$version]);
     vp3_phone_information_need_v1($q->rowCount()===1,409);
+    if($holder&&in_array($next,['accepted','declined','acknowledged','completed'],true))vp3_phone_owner_activity_notice_v1($pdo,(int)$d['owner_user_id'],$d['id'],'response',$r['exchange_id'].':'.($version+1),'phone-tracking.php?device_id='.$d['id'].'&profile=information',$now);
     if($file!==null)vp3_phone_file_store_v1($pdo,$scope,$file,$now);
     if(in_array($next,['canceled','declined'],true))vp3_phone_file_drop_v1($pdo,$scope);
     return vp3_phone_information_list_v1($pdo,$d,$p,$now);

@@ -188,6 +188,7 @@ function vp3_paired_phone_chat_v1(PDO $pdo,string $token,string $action,array $i
         vp3_phone_sql_v1($pdo,"INSERT INTO vp3_paired_phone_turns_v1 (device_id,owner_user_id,agent_id,conversation_id,request_id,message,
             user_message_id,state,lease_until,attempted_at) VALUES (?,?,?,?,?,?,?,'waiting',0,?)",
             [$id,$owner,$thread['agent_id'],$cid,$rid,$message,$marker,$now]);
+        vp3_phone_owner_activity_notice_v1($pdo,$owner,$id,'response','chat:'.$marker,'chat.php?agent='.($thread['agent_id']?:'system').'&conversation_id='.$cid,$now);
         return vp3_paired_phone_turns_v1($pdo,$id);
     });
 }

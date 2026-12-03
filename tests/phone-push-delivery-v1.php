@@ -290,7 +290,7 @@ try{
     for($i=0;$i<64;$i++)ppd_enqueue($pdo,$b,ppd_source($pdo,$b,$now),$now,$key);
     ppd_reject(429,fn()=>ppd_enqueue($pdo,$b,ppd_source($pdo,$b,$now),$now,$key),'pending outbox is bounded per device');
     vp3_phone_push_delivery_cancel_device_v1($pdo,ppd_row($pdo,$b),$now);
-    ppd_check(vp3_phone_push_delivery_prune_v1($pdo,$now+9*86400,3)===3,'retention cleanup is explicitly bounded and native-driver compatible');
+    ppd_check(vp3_phone_push_delivery_prune_v1($pdo,$now+32*86400,3)===3,'retention cleanup is explicitly bounded and native-driver compatible');
     $version=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?$pdo->query('SELECT VERSION()')->fetchColumn():$pdo->query('SELECT sqlite_version()')->fetchColumn();
     echo 'PASS '.$GLOBALS['ppd_checks'].' checks; driver='.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).'; version='.$version."\n";
 }finally{

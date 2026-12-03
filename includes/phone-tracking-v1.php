@@ -19,6 +19,7 @@ require_once __DIR__.'/phone-handoff-v1.php';
 require_once __DIR__.'/phone-push-subscriptions-v1.php';
 require_once __DIR__.'/phone-push-delivery-v1.php';
 require_once __DIR__.'/phone-push-events-v1.php';
+require_once __DIR__.'/phone-notification-audit-v1.php';
 require_once __DIR__.'/phone-agent-workspace-schema-v1.php';
 
 const VP3_PHONE_INVITE_SECONDS_V1 = 300;
@@ -100,6 +101,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
     vp3_phone_handoff_install_v1($pdo,$options);
     vp3_phone_push_install_v1($pdo,$options);
     vp3_phone_push_delivery_install_v1($pdo,$options);
+    vp3_phone_notification_install_v1($pdo,$options);
     vp3_phone_agent_workspace_install_v1($pdo);
     vp3_phone_agent_workspace_worker_install_v1($pdo);
     vp3_phone_agent_email_calls_install_v1($pdo);
@@ -197,6 +199,7 @@ function vp3_phone_public_v1(array $row, int $now): array
 function vp3_phone_holder_public_v1(PDO $pdo, array $row, int $now): array
 {
     $device=vp3_phone_public_v1($row,$now);
+    $device['push']=vp3_phone_push_view_v1($pdo,$row,$now);
     $device['editor_access']=vp3_phone_editor_view_v1($pdo,$row);
     $device['checkins']=vp3_phone_checkin_view_v1($pdo,$row,$now);
     $rules=$device['allow_location'] && in_array($device['location_state'],['waiting','live','stale'],true)
@@ -371,6 +374,8 @@ function vp3_phone_owner_v1(PDO $pdo, int $owner, string $action, array $input):
             if ($action === 'revoke') {vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
             if ($action === 'delete_history' || $action === 'revoke') {vp3_phone_history_delete_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now,true);}
             vp3_phone_save_row_v1($pdo,$row);
+            if($action==='approve')vp3_phone_notification_approval_v1($pdo,$row,$now,$hash);
+            if($action==='deny')vp3_phone_push_revoke_v1($pdo,$row,$now);
             $expiry = $row['expires_at'];
             $result = ['device'=>vp3_phone_public_v1($row,$now),'duplicate'=>false];
         }
@@ -581,7 +586,6 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         $public['dialer']=vp3_phone_dialer_view_v1($pdo,$row,$now,true);
         $public['managed_callback']=vp3_managed_ui_projection_v1($pdo,$row,$now,true);
         $public['handoff']=vp3_phone_handoff_view_v1($pdo,$row,$now);
-        $public['push']=vp3_phone_push_view_v1($pdo,$row,$now);
         return ['device'=>$public,'owner_name'=>$ownerName] + $receipt;
     });
     // Return no owner or device data, after committing the withdrawal.

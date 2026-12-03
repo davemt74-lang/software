@@ -10,6 +10,12 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||!is_int($source['expires_epoch']??null)||$source['expires_epoch']<=$now)return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
+    if($type==='owner_notice')return vp3_phone_owner_notice_current_v1($pdo,$d,$source,$now)?['tab'=>'owner','notice_ref'=>$id]:null;
+    if($type==='approval'){
+        if(!vp3_phone_notification_ready_v1($pdo))return null;
+        $p=vp3_phone_notification_preference_v1($pdo,$d);
+        return !empty($p['enabled'])&&($p['approval_ref']??null)===$id&&$revision===1&&is_string($p['credential_hash']??null)&&hash_equals($d['token_hash'],$p['credential_hash'])?['tab'=>'info']:null;
+    }
     if($type==='test')return is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)===1&&$revision===1?['tab'=>'info']:null;
     if($type==='agent_item'){
         require_once __DIR__.'/phone-agent-workspace-v1.php';

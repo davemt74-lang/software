@@ -42,6 +42,8 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-remote-dialer-v1.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e($asset('phone-managed-call-ui-v1.css')) ?>">
 <script defer src="<?= e($asset('phone-managed-call-ui-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
 </head>
 <body class="phone-tracking-page">
@@ -80,6 +82,7 @@ require __DIR__.'/includes/member-header.php';
       <div id="phone-devices"></div>
       <article id="phone-detail" aria-label="Phone details" hidden>
         <div id="phone-detail-summary"></div>
+        <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
         <section id="phone-communication-profile" class="phone-connected-profile" aria-label="Connected user communication and activity" hidden></section>
         <div id="phone-dialer-owner-host"></div>
         <form id="phone-preferences" hidden>

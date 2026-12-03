@@ -9,6 +9,9 @@ try{
   const page=await browser.newPage({viewport:{width:1180,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
   await page.goto(f.base+'/chat.php');await page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady());
   const card=page.locator('[data-github-watch-card]');await card.waitFor();const open=page.getByRole('button',{name:'Review dependencies and conflicts',exact:true});
+  // Chat continuity can be ready while its initial card read is still restoring.
+  // Keyboard focus does not auto-wait for an enabled control as click does.
+  await page.waitForFunction(()=>{const button=document.querySelector('[data-github-watch-action="dependencies-review"]');return Boolean(button&&!button.disabled);});
   await open.focus();await page.keyboard.press('Enter');const dialog=page.locator('[data-github-watch-dialog]'),save=page.getByRole('button',{name:'Save reviewed dependencies',exact:true});await save.waitFor();
   check(Number(f.scalar('SELECT COUNT(*) FROM chat_github_dependencies_v1'))===0,'opening a dependency review does not persist a plan');
   await page.keyboard.press('Escape');check(await open.evaluate(el=>el===document.activeElement),'dependency Escape restores the original Chat control');
@@ -37,4 +40,8 @@ try{
   check(await card.evaluate(el=>el.closest('[data-chat-message-id]')._vp3ChatGitHubWatches.dependencies.available===false),'access withdrawal clears the cached private dependency graph');
   check(errors.length===0,'actual dependency Chat journeys produce no browser errors');
   console.log('GITHUB_DEPENDENCIES_BROWSER_V1=PASS '+checks+' checks');
+}catch(error){
+  console.error('Dependency fixture PHP log:',f.logs);
+  if(browser){for(const page of browser.contexts().flatMap(context=>context.pages()))console.error('Dependency browser state:',await page.locator('body').innerText().catch(()=>''));}
+  throw error;
 }finally{await browser?.close();await f.close();}
