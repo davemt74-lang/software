@@ -161,6 +161,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       </div>
       <p id="phone-owner-map-note" class="phone-install-note" hidden>Map imagery is unavailable. Shared coordinates and directions are shown below.</p>
       <p id="phone-owner-details" class="phone-install-note"></p>
+      <p id="phone-owner-gps-health" class="phone-install-note" hidden></p>
       <a id="phone-owner-directions" class="phone-map-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Directions</a>
       <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
     </div>
