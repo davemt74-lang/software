@@ -110,4 +110,8 @@ and hours are labeled as unverified unless the listing explicitly says 24/7.
 VP3 adds a published campaign product only when the location can be matched by
 name and complete street address plus locality. Offers stay linked to the public
 campaign. The owner gets one dinner invitation in VP3 Notifications per trip.
+Call restaurant appears for a single valid phone number from the mapped
+location. On Connected Phones it opens the existing VP3 Phone drawer when
+available, with the restaurant name and number ready for review. On the
+companion it opens the device's own dialer.
 Pause, end, or turn off discovery to clear the temporary map query results.

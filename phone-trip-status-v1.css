@@ -26,3 +26,4 @@
 .phone-drive-discovery li{padding:.65rem 0;border-top:1px solid #d5e3dc;overflow-wrap:anywhere}
 .phone-drive-discovery li p{margin:.35rem 0}
 .phone-drive-discovery li a{display:inline-block;margin:.35rem .7rem .35rem 0}
+.phone-drive-discovery li .phone-drive-call{display:inline-flex;align-items:center;min-height:44px}

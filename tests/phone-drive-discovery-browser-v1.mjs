@@ -24,7 +24,7 @@ const provider=createServer(async (req,res)=>{
     let body='';
     for await(const part of req)body+=part;
     calls.at(-1).query=new URLSearchParams(body).get('data');
-    data={elements:[place(1,'Northside Tacos',-112.095,{opening_hours:'24/7'}),place(2,'Public Diner',-112.08),
+    data={elements:[place(1,'Northside Tacos',-112.095,{opening_hours:'24/7',phone:'+1 (602) 555-0137'}),place(2,'Public Diner',-112.08,{phone:'+16025550138#9'}),
       place(3,'Long Detour Grill',-112.07),place(4,'Already Passed',-112.20),place(5,'Private Kitchen',-112.09,{access:'private'}),
       {type:'way',id:6,center:{lat:33.45,lon:-112.09501},tags:{name:'Northside Tacos',amenity:'restaurant'}}]};
   }else if(target.pathname.startsWith('/route/v1/driving/')){
@@ -121,6 +121,30 @@ try{
   assert.match(await phonePanel.locator('li').filter({hasText:'Public Diner'}).innerText(),/Hours unverified/);
   assert.equal(await phonePanel.getByText('Long Detour Grill',{exact:true}).count(),0);
   assert.match(await phonePanel.getByRole('link',{name:'Directions to Public Diner'}).getAttribute('href'),/33\.45%2C-112\.08/);
+  const nativeCall=phonePanel.getByRole('link',{name:'Call Northside Tacos'});
+  assert.equal(await nativeCall.getAttribute('href'),'tel:+16025550137','the companion opens the system dialer with the exact listed number');
+  assert.equal(await phonePanel.getByRole('link',{name:'Call Public Diner'}).count(),0,'a noncallable listing still has directions');
+  await phone.evaluate(()=>{
+    window.nativeCallEvents=[];
+    document.addEventListener('click',event=>{
+      if(!event.target.closest('.phone-drive-call'))return;
+      window.nativeCallEvents.push({trusted:event.isTrusted,canceled:event.defaultPrevented});
+      event.preventDefault(); // Inspect the handoff without launching any external software.
+    });
+  });
+  await nativeCall.evaluate(link=>link.click());
+  await nativeCall.click();
+  assert.deepEqual(await phone.evaluate(()=>window.nativeCallEvents),[{trusted:false,canceled:true},{trusted:true,canceled:false}]);
+  await main.evaluate(()=>{
+    window.placeDialDraft=null;
+    window.VP3PhoneWorkspaceV1={openPlaceDialer(number,name,source){window.placeDialDraft={number,name,source:source.textContent};return true;}};
+  });
+  await ownerPanel.getByRole('button',{name:'Find dinner'}).click();
+  const ownerCall=ownerPanel.getByRole('link',{name:'Call Northside Tacos'});
+  await ownerCall.evaluate(link=>link.click());
+  assert.equal(await main.evaluate(()=>window.placeDialDraft),null,'synthetic card clicks do not open the owner dialer');
+  await ownerCall.click();
+  assert.deepEqual(await main.evaluate(()=>window.placeDialDraft),{number:'+16025550137',name:'Northside Tacos',source:'Call restaurant'});
   const mapCalls=calls.filter(call=>call.path==='/interpreter');
   assert.equal(mapCalls.length,1,'an active window triggers one map scan');
   assert.doesNotMatch(mapCalls[0].query,/-112\.1600/,'map search receives the ahead window, away from the live origin');
@@ -136,6 +160,7 @@ try{
 
   await ownerPanel.getByRole('button',{name:'Turn off discovery'}).click();
   await phonePanel.waitFor({state:'hidden'});
+  assert.equal(await phonePanel.locator('.phone-drive-call').count(),0);
   await phone.locator('.phone-trip-road-route').waitFor({state:'detached'});
   await main.getByRole('button',{name:'End trip',exact:true}).click();
   await ownerPanel.waitFor({state:'hidden'});

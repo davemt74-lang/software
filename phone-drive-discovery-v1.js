@@ -38,7 +38,7 @@
     let rendered=[];
     function renderStops(stops){
       // Keep links focused while only the ETA changes.
-      const ids=stops.map(stop=>JSON.stringify([stop.id,stop.name,stop.latitude,stop.longitude,stop.offer]));
+      const ids=stops.map(stop=>JSON.stringify([stop.id,stop.name,stop.latitude,stop.longitude,stop.offer,stop.phone]));
       if(ids.length!==rendered.length||ids.some((id,i)=>rendered[i]?.id!==id)){
         rendered=stops.map((stop,i)=>{
           const item=node('li'),timing=node('p'),maps=node('a','Directions');
@@ -47,6 +47,21 @@
           maps.href=target.href;maps.target='_blank';maps.rel='noopener noreferrer';maps.referrerPolicy='no-referrer';
           maps.setAttribute('aria-label','Directions to '+stop.name);
           item.append(node('strong',stop.name),timing,maps);
+          if(typeof stop.phone==='string'&&/^\+[1-9][0-9]{7,14}$/.test(stop.phone)){
+            const call=node('a','Call restaurant');
+            call.className='phone-drive-call';
+            call.href='tel:'+stop.phone;
+            call.setAttribute('aria-label','Call '+stop.name);
+            call.addEventListener('click',event=>{
+              if(!event.isTrusted){event.preventDefault();return;}
+              const drawer=owner?window.VP3PhoneWorkspaceV1:null;
+              if(typeof drawer?.openPlaceDialer==='function'){
+                event.preventDefault();
+                drawer.openPlaceDialer(stop.phone,stop.name,call);
+              }
+            });
+            item.append(call);
+          }
           const offerUrl=publicOffer(stop.offer);
           if(offerUrl){
             const offer=node('a','VP3 · '+stop.offer.title);offer.href=offerUrl;
@@ -89,7 +104,7 @@
       enabled=Boolean(active&&current.drive);
       available=Boolean(connected&&(trip?.drive_ready||enabled));
       host.hidden=!active||(!owner&&!enabled);
-      if(host.hidden)return;
+      if(host.hidden){renderStops([]);return;}
       const drive=current.drive;
       toggle.disabled=!available||changing;
       text(toggle,enabled?'Turn off discovery':'Turn on discovery');

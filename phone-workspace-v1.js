@@ -8,7 +8,7 @@
   try{if(parent!==window&&parent.location.origin===location.origin&&parent.VP3PhoneWorkspaceV1?.ownerId===Number(config.owner_id)){
     const shared=parent.VP3PhoneWorkspaceV1;
     window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:shared.ownerId,bindMessage:shared.bindMessage,open:shared.open,openHistory:shared.openHistory,openRecordings:shared.openRecordings,
-      openOwnerSetup:shared.openOwnerSetup,openConnectedPhone:shared.openConnectedPhone,close:shared.close,
+      openOwnerSetup:shared.openOwnerSetup,openConnectedPhone:shared.openConnectedPhone,openPlaceDialer:shared.openPlaceDialer,close:shared.close,
       operatorDiagnostics:shared.operatorDiagnostics,presentVoicemailReadout:shared.presentVoicemailReadout,contextChanged:()=>{},refresh:shared.refresh});
     document.addEventListener('click',event=>{if(event.target.closest?.('[data-phone-workspace-toggle]')){event.preventDefault();shared.open();}});
     window.dispatchEvent(new Event('vp3:phone-workspace-ready'));return;
@@ -40,7 +40,7 @@
   let state=null,authorized=true,disposed=false,opened=false,activeTab='connections',opener=null,fetching=null,deviceSession=null,active=null,callBusy=false,sdkPromise=null;
   let callEpoch=0,dialDraft='',recordThisCall=false,preparingTicket=null,setupPending=0,connectedDraft=null,voiceArm=null;
   let restoredGeneration=-1,autoRegisterAfter=0,callingRevisionFloor=0,callingSettingBusy=false;
-  let windowReview=null,deferredContext=null,callbarKeypad=false;
+  let windowReview=null,placeDialDraft=null,deferredContext=null,callbarKeypad=false;
   let viewScopeUnavailable=false;
   let pollTimer=0,keepCallError=false,statusText='Checking phone connections…',contactQuery='',initialState=true,stateError='',autoCallDraft=null,calendarDraft=null,phoneContactDraft=null,admissionDraft=null;
   const layer=node('div','vp3-phone-workspace');layer.hidden=true;
@@ -289,6 +289,7 @@
     clearGreeting();
     clearManagedReview();
     if(connectedDraft)connectedDraft.confirmed=false;
+    clearPlaceDialer();
     opened=false;layer.hidden=true;document.body.classList.remove('vp3-phone-open');
     document.querySelectorAll('[data-phone-workspace-toggle]').forEach(item=>item.setAttribute('aria-expanded','false'));
     renderCallBar();
@@ -417,12 +418,32 @@
     }
     if(!chatEligible()){host.append(node('p','vp3-phone-empty','Open an owner Chat conversation to make or accept a call.'));const link=node('a','vp3-phone-report','Open Chat');link.href=new URL('chat.php',new URL(config.urlbase||'/',location.origin)).href;host.append(link);}
     if(connectedDraft)renderConnectedDial(host,renderGeneration);
-    const dial=node('form','vp3-phone-dial'),dialLabel=node('label','vp3-phone-field','Dial a phone number'),input=node('input');input.type='tel';input.autocomplete='tel';input.placeholder='+16025550123';input.required=true;input.maxLength=20;input.pattern='\\+[1-9][0-9]{7,14}';input.setAttribute('aria-label','Phone number to call');input.dataset.phoneFocusKey='dial';input.value=dialDraft;input.addEventListener('input',()=>{dialDraft=input.value.slice(0,20);});dialLabel.append(input);
+    const draft=placeDialDraft;
+    const dial=node('form','vp3-phone-dial'),dialLabel=node('label','vp3-phone-field','Dial a phone number'),input=node('input');
+    input.type='tel';input.autocomplete='tel';input.placeholder='+16025550123';input.required=true;input.maxLength=20;
+    input.pattern='\\+[1-9][0-9]{7,14}';input.setAttribute('aria-label','Phone number to call');input.dataset.phoneFocusKey='dial';input.value=dialDraft;
+    const place=draft?node('strong',null,draft.name):null;
+    if(place){place.hidden=dialDraft!==draft.number;host.append(place);}
+    input.addEventListener('input',()=>{dialDraft=input.value.slice(0,20);if(place)place.hidden=dialDraft!==draft.number;});
+    dialLabel.append(input);
     const send=node('button','vp3-phone-button vp3-phone-primary',remoteView()?(remoteState().location==='page'?'Review in calling tab':'Review in Phone window'):'Call');send.type='submit';send.disabled=!canCall()||Boolean(active||callBusy||setupPending||pending.size||remoteState().attention);dial.append(dialLabel,send);
     if(enabled(selectedNumber()?.recording_enabled)&&state.recording_readiness?.ready!==false){
       const recordLabel=node('label','vp3-phone-check vp3-phone-record'),record=node('input');record.type='checkbox';record.checked=recordThisCall;record.dataset.phoneFocusKey='record-call';record.addEventListener('change',()=>{if(current(renderGeneration))recordThisCall=record.checked;});recordLabel.append(record,node('span',null,'Record this call'));dial.append(recordLabel,node('p','vp3-phone-empty vp3-phone-record','The person you call hears a recording notice. Your saved after-call settings control transcripts and reports.'));
     }
-    dial.addEventListener('submit',event=>{event.preventDefault();if(current(renderGeneration))void placeCall(input.value,{record:recordThisCall});});if(!connectedDraft)host.append(dial);
+    let confirmedNumber=null;
+    if(draft)send.addEventListener('click',event=>{
+      confirmedNumber=event.isTrusted&&!send.disabled&&input.validity.valid?input.value:null;
+    });
+    dial.addEventListener('submit',event=>{
+      event.preventDefault();
+      const confirmed=confirmedNumber===input.value;
+      confirmedNumber=null;
+      if(!current(renderGeneration)||draft&&(!confirmed||placeDialDraft!==draft||send.disabled))return;
+      const options={record:recordThisCall};
+      if(draft&&input.value===draft.number)options.placeName=draft.name;
+      void placeCall(input.value,options);
+    });
+    if(!connectedDraft)host.append(dial);
     if(document.getElementById('chatThread')){
       host.append(button('My phone in Chat',event=>{if(event.isTrusted){close();void openOwnerSetup();}}));
       const link=node('a','vp3-phone-report','Connected-phone calling');
@@ -453,6 +474,20 @@
     }
     host.append(card);
   }
+  function clearPlaceDialer(){
+    if(!placeDialDraft)return;
+    placeDialDraft=null;dialDraft='';recordThisCall=false;
+  }
+  function openPlaceDialer(number,name,source=document.activeElement){
+    if(!authorized||disposed||typeof number!=='string'||!/^\+[1-9][0-9]{7,14}$/.test(number)
+        ||typeof name!=='string'||!name.trim()||name.length>200)return false;
+    if(active||callBusy||setupPending||pending.size||remoteState().attention){
+      open(source);say('Finish the current phone call first.');return false;
+    }
+    connectedDraft=null;windowReview=null;recordThisCall=false;
+    placeDialDraft={number,name};dialDraft=number;
+    selectTab('connections');open(source);return true;
+  }
   function openConnectedPhone(device,source=document.activeElement){
     if(!authorized||disposed||!document.getElementById('phone-workspace'))return false;
     if(active||callBusy||setupPending||pending.size){open(source);say('Finish the current phone call first.');return false;}
@@ -460,6 +495,7 @@
     if(device?.status!=='approved'||!publicId(device.id)||p?.call_permission_saved!==true||!publicId(p.profile_id)
       ||!Number.isSafeInteger(p.revision)||p.revision<1||!Number.isSafeInteger(p.phone_revision)||p.phone_revision<1
       ||!Number.isSafeInteger(link?.conversation_id)||link.conversation_id<1||!Number.isSafeInteger(link.agent_id)||link.agent_id<0)return false;
+    clearPlaceDialer();
     contextChanged({conversation_id:link.conversation_id,agent_id:link.agent_id,ready:true});
     connectedDraft={device_id:device.id,profile_id:p.profile_id,profile_revision:p.revision,phone_revision:p.phone_revision,
       name:text(device.name||'connected phone').slice(0,80),masked:text(p.phone_masked||'Private number').slice(0,30),confirmed:false};
@@ -2420,6 +2456,7 @@
     if(remoteView()){
       const payload={scope:{agent_id:context.agent_id,conversation_id:context.conversation_id},kind:paired?'connected':ownerTest?'owner_test':'dial',to_number:destination,
         record:options.record===true,owner_phone_revision:ownerTest?options.ownerPhoneRevision:0,connected:paired?{...paired,confirmed:false}:null};
+      if(options.placeName)payload.place_name=options.placeName;
       const ok=continuity.review(payload);say(ok?(remoteState().location==='page'?'Review this call in the tab handling browser calls.':'Review this call in the Phone window.'):'Open the Phone window before calling.');return false;
     }
     if(active||callBusy||setupPending||pending.size){say('Finish the current call before starting another.');return;}
@@ -2480,6 +2517,7 @@
   function clearAudio(){for(const audio of [...audioNodes]){audio.pause();audio.removeAttribute('src');audio.load();if(!audio.isConnected)audioNodes.delete(audio);}}
 
   function revoke(global=false){
+    clearPlaceDialer();
     if(remoteView()&&!global){
       viewScopeUnavailable=true;generation++;for(const request of requests)request.abort();requests.clear();fetching=null;state=null;initialState=false;clearGreeting();clearAudio();
       for(const section of Object.values(sections))section.replaceChildren();renderCards();render();return;
@@ -2494,7 +2532,7 @@
     if(normalized.conversation_id===context.conversation_id&&normalized.agent_id===context.agent_id&&normalized.ready===context.ready){deferredContext=null;return;}
     if(windowOwner&&(active||pending.size||callBusy||setupPending)||continuity?.isOwner?.()&&(active||pending.size)){deferredContext=normalized;renderCallBar();return false;}
     deferredContext=null;
-    windowReview=null;viewScopeUnavailable=false;
+    windowReview=null;viewScopeUnavailable=false;clearPlaceDialer();
     clearGreeting();voicemailDraft=null;voicemailBusy=false;voicemailActions.clear();companionDrafts.clear();clearManagedReview();connectedDraft=null;clearOwnerSetup();generation++;requestSequence++;autoRegisterAfter=0;stateError='';for(const request of requests)request.abort();requests.clear();fetching=null;clearAudio();removeAnnouncements();stopDevice('Phone context changed.');state=null;context=normalized;dialDraft='';recordThisCall=false;contactQuery='';initialState=true;localStates.clear();policyDrafts.clear();contactDrafts.clear();autoCallDraft=null;calendarDraft=null;admissionDraft=null;phoneContactDraft=null;render();void refresh();
   }
   function dispose(){if(disposed)return;deferredContext=null;voicemailDraft=null;voicemailBusy=false;voicemailActions.clear();companionDrafts.clear();connectedDraft=null;clearOwnerSetup();generation++;stateError='';autoCallDraft=null;calendarDraft=null;admissionDraft=null;phoneContactDraft=null;contactDrafts.clear();for(const request of requests)request.abort();requests.clear();removeAnnouncements();stopDevice('Phone is closed.');clearAudio();disposed=true;clearInterval(pollTimer);close();state=null;for(const section of Object.values(sections))section.replaceChildren();renderCards();}
@@ -2608,15 +2646,17 @@
       typeof value.to_number!=='string'||value.to_number.length>32||typeof value.record!=='boolean')return false;
     if(value.kind!=='connected'&&!/^\+[1-9]\d{7,14}$/.test(value.to_number))return false;
     if(value.kind==='owner_test'&&(!Number.isSafeInteger(value.owner_phone_revision)||value.owner_phone_revision<1))return false;
+    if(value.place_name!==undefined&&(value.kind!=='dial'||typeof value.place_name!=='string'||!value.place_name.trim()||value.place_name.length>200))return false;
     const p=value.connected;
     if(value.kind==='connected'&&(!p||!publicId(p.device_id)||!publicId(p.profile_id)||!Number.isSafeInteger(p.profile_revision)||p.profile_revision<1||
       !Number.isSafeInteger(p.phone_revision)||p.phone_revision<1||typeof p.name!=='string'||p.name.length>80||typeof p.masked!=='string'||p.masked.length>30))return false;
     contextChanged({...value.scope,ready:true});windowReview=value;dialDraft=value.kind==='dial'?value.to_number:'';recordThisCall=value.record;
+    placeDialDraft=value.place_name?{number:value.to_number,name:value.place_name}:null;
     connectedDraft=value.kind==='connected'?{device_id:p.device_id,profile_id:p.profile_id,profile_revision:p.profile_revision,phone_revision:p.phone_revision,name:p.name,masked:p.masked,confirmed:false}:null;
     open();selectTab('connections');say('Review the destination and choose Call in this window.');render();return true;
   }
   const publicAccept=id=>remoteView()?continuity.control('answer',id):acceptCall(id),publicDecline=id=>remoteView()?continuity.control('decline',id):declineCall(id);
-  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,close,bindMessage,contextChanged,refresh,dispose,continuitySnapshot,continuityControl,continuityReview});
+  window.VP3PhoneWorkspaceV1=Object.freeze({ownerId:Number(config.owner_id),attention,acceptCall:publicAccept,declineCall:publicDecline,endCall:id=>{if(remoteView())return continuity.control('hangup',id);if(active?.info.public_id===id)endActive('Call ended.');},operatorDiagnostics,presentVoicemailReadout,open,openHistory,openRecordings,openOwnerSetup,openConnectedPhone,openPlaceDialer,close,bindMessage,contextChanged,refresh,dispose,continuitySnapshot,continuityControl,continuityReview});
   layer.id='vp3PhoneWorkspace';
   continuity?.attach(window.VP3PhoneWorkspaceV1);
   window.addEventListener('vp3:phone-continuity-changed',()=>{if(!disposed){render();window.dispatchEvent(new CustomEvent('vp3:phone-call-state',{detail:{busy:Boolean(remoteState().attention),source:'phone-window'}}));}});
