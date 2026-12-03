@@ -123,6 +123,13 @@ require __DIR__.'/includes/member-header.php';
           <button type="button" data-action="accept_trip_pickup">Use pickup pin</button>
           <button type="button" data-action="dismiss_trip_pickup">Dismiss</button>
         </section>
+        <section id="phone-pickup-request" class="phone-notification-panel" aria-label="Pickup request" hidden>
+          <h3>Pickup requested</h3>
+          <p id="phone-pickup-request-time" class="phone-detail-meta"></p>
+          <a id="phone-pickup-request-preview" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">View requested pickup pin</a>
+          <button type="button" data-action="start_pickup_request">On my way to pickup</button>
+          <button type="button" data-action="dismiss_pickup_request">Dismiss request</button>
+        </section>
         <section id="phone-trip-shortcuts" class="phone-notification-panel" aria-label="Favorite trips" hidden>
           <h3>Favorite trips</h3><ul id="phone-trip-shortcut-list"></ul>
         </section>

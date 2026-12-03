@@ -24,6 +24,7 @@
   const autoEnd=byId('phone-trip-auto-end'),autoEndOption=byId('phone-trip-auto-end-option');
   const changeDestination=byId('phone-trip-change-destination'),saveShortcut=byId('phone-trip-save-shortcut');
   const pickupPanel=byId('phone-trip-pickup-request'),shortcutPanel=byId('phone-trip-shortcuts'),shortcutList=byId('phone-trip-shortcut-list');
+  const pickupRequestPanel=byId('phone-pickup-request');
   let tripActionAttempt=null,shortcutSignature='';
   const destinationChoices=new Map(),etaChoices=new Map();
   let savedDestinations=null, destinationRead=null, renderedDestinations=null, destinationDeviceId='';
@@ -200,6 +201,16 @@
     }else byId('phone-trip-pickup-preview').removeAttribute('href');
     const favorites=savedDestinations?.shortcuts.filter(item=>item.device_id===device?.id)||[];
     const tripActive=Boolean(current&&current.state!=='ended');
+    const pickupRequest=location?.pickup_request,canPickup=!tripActive&&pickupRequest?.expires_epoch>seconds();
+    pickupRequestPanel.hidden=!canPickup;
+    const pickupPreview=byId('phone-pickup-request-preview');
+    if(canPickup){
+      const url=new URL('https://www.google.com/maps/search/');url.searchParams.set('api','1');url.searchParams.set('query',pickupRequest.latitude+','+pickupRequest.longitude);
+      pickupPreview.href=url.href;
+      byId('phone-pickup-request-time').textContent='Requested '+timestamp(pickupRequest.created_epoch)+' · expires '+timestamp(pickupRequest.expires_epoch);
+      pickupRequestPanel.querySelector('[data-action="start_pickup_request"]').disabled=writing||!available||!window.isSecureContext||!navigator.geolocation;
+      pickupRequestPanel.querySelector('[data-action="dismiss_pickup_request"]').disabled=writing||!available;
+    }else pickupPreview.removeAttribute('href');
     shortcutPanel.hidden=!favorites.length;
     const signature=JSON.stringify([favorites,tripActive,writing,available]);
     if(signature===shortcutSignature)return;
@@ -223,6 +234,12 @@
       Object.assign(target,{destination_place_id:destinationSelect.value,duration_minutes:Number(shareDuration.value)});
     }else if(action==='remove_trip_shortcut'){
       apiAction='owner_trip_remove_shortcut';delete target.device_id;target.shortcut_ref=shortcut;
+    }else if(action==='dismiss_pickup_request'){
+      apiAction='owner_pickup_request_dismiss';target.pickup_ref=device.owner_location?.pickup_request?.pickup_ref;
+      if(!target.pickup_ref)return;
+    }else if(action==='send_trip_here'){
+      if(!trip)return;
+      apiAction='owner_trip_here';target.trip_ref=trip.trip_ref;
     }else{
       if(!trip?.plan)return;
       apiAction=action==='dismiss_trip_pickup'?'owner_trip_dismiss_pickup':'owner_trip_change_destination';
@@ -242,7 +259,9 @@
       if(result.owner_location&&currentDevice)currentDevice.owner_location=result.owner_location;
       if(Array.isArray(result.trip_shortcuts)&&savedDestinations)savedDestinations={...savedDestinations,shortcuts:result.trip_shortcuts};
       status.textContent=action==='save_trip_shortcut'?'Trip shortcut saved.':action==='remove_trip_shortcut'?'Trip shortcut removed.'
-        :action==='dismiss_trip_pickup'?'Pickup pin dismissed.':result.notification?.state==='queued'?'Destination updated. Notification queued.':'Destination updated in Location.';
+        :action==='dismiss_pickup_request'?'Pickup request dismissed.':action==='dismiss_trip_pickup'?'Pickup pin dismissed.'
+        :action==='send_trip_here'?(result.notification?.state==='queued'?'I’m here saved. Notification queued.':'I’m here appears in Location.')
+        :result.notification?.state==='queued'?'Destination updated. Notification queued.':'Destination updated in Location.';
     }catch(error){
       if(version!==revision)return;
       if(error.status&&error.status<500)tripActionAttempt=null;
@@ -404,7 +423,7 @@
     void loadDestinations();
   }
   function renderList(approved) {
-    const signature = JSON.stringify([available, selectedId, approved.map(d => [d.id,d.name,d.role,connection(d),effectiveState(d),d.checkins])]);
+    const signature = JSON.stringify([available, selectedId, approved.map(d => [d.id,d.name,d.role,connection(d),effectiveState(d),d.checkins,d.owner_location?.pickup_request?.expires_epoch>seconds()])]);
     if (listSignature === signature) return;
     const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('[data-device-id]')?.dataset.deviceId : '';
     listSignature = signature;
@@ -422,6 +441,7 @@
       const heading = element('span',undefined,'phone-device-heading');
       heading.append(element('strong',d.name),element('span',roleLabels[d.role] || 'Device','phone-role'));
       button.append(heading, element('small', connection(d)+' · '+stateLabels[effectiveState(d)]));
+      if(d.owner_location?.pickup_request?.expires_epoch>seconds())button.append(element('small','Pickup requested'));
       const visit=d.checkins?.active;
       if(visit){const mins=Math.floor(visit.duration_seconds/60);button.append(element('small','Checked in'+(visit.label?' at '+visit.label:'')+' · '+Math.floor(mins/60)+'h '+mins%60+'m'));}
       else if(d.checkins?.recent?.[0]?.reason==='left_area')button.append(element('small','Automatically checked out after leaving.'));
@@ -646,6 +666,10 @@
         const resume=actionButton('owner_trip_resume','Resume trip','phone-primary');
         resume.disabled=writing||!available||trip.recovery_ready!==true||!window.isSecureContext||!navigator.geolocation;
         actions.append(resume);
+      }
+      if(trip.here_ready&&shared){
+        const here=actionButton('send_trip_here',trip.current.here_epoch?'I’m here posted':'I’m here');
+        here.disabled=writing||!available||Boolean(trip.current.here_epoch)||shared.expires_epoch<=seconds();actions.append(here);
       }
       const end=actionButton('owner_trip_end','End trip','phone-primary');end.disabled=writing||!available;actions.append(end);
     }
@@ -1067,31 +1091,34 @@
     const button=event.target.closest('button[data-action]'),action=button?.dataset.action;
     const d = selected();
     if (!d || !action || writing) return;
-    if(['change_trip_destination','accept_trip_pickup','dismiss_trip_pickup','save_trip_shortcut','remove_trip_shortcut'].includes(action)){
+    if(['change_trip_destination','accept_trip_pickup','dismiss_trip_pickup','save_trip_shortcut','remove_trip_shortcut','dismiss_pickup_request','send_trip_here'].includes(action)){
       if(event.isTrusted&&!button.disabled)void writeTripExtra(action,d,button.dataset.shortcut);
-    }else if(['push_location','owner_trip_start','owner_trip_end','owner_trip_resume','owner_location_stop','start_trip_shortcut'].includes(action)){
-      if(!event.isTrusted||!available||document.hidden||!ownerShare)return;
+    }else if(['push_location','owner_trip_start','owner_trip_end','owner_trip_resume','owner_location_stop','start_trip_shortcut','start_pickup_request'].includes(action)){
+      if(!event.isTrusted||!available||document.hidden||!ownerShare||button.disabled)return;
       if(action==='start_trip_shortcut'){
         const shortcut=savedDestinations?.shortcuts.find(item=>item.shortcut_ref===button.dataset.shortcut&&item.device_id===d.id);
         if(!shortcut||button.disabled)return;
         destinationChoices.set(d.id,shortcut.place_id);destinationSelect.value=shortcut.place_id;
         shareDuration.value=String(shortcut.duration_minutes);durationChoices.set(d.id,shortcut.duration_minutes);etaChoices.delete(d.id);
       }
-      const tripStart=action==='owner_trip_start'||action==='start_trip_shortcut';
+      const tripStart=action==='owner_trip_start'||action==='start_trip_shortcut'||action==='start_pickup_request';
+      const pickupRequest=action==='start_pickup_request'?d.owner_location?.pickup_request?.pickup_ref:
+        action==='owner_trip_start'?ownerShare.pendingPickup(d.id):'';
+      if(action==='start_pickup_request'&&!pickupRequest)return;
       writing=true;revision++;render();
       let operation;
       if(action==='owner_trip_resume')operation=ownerShare.resumeTrip(d);
       else if(action==='owner_trip_end')operation=ownerShare.endTrip(d);
       else if(action==='owner_location_stop')operation=ownerShare.stop(d);
-      else if(tripStart&&destinationSelect.value&&
+      else if(tripStart&&!pickupRequest&&destinationSelect.value&&
           (!savedDestinations?.ready||destinationSelect.selectedOptions[0]?.disabled)){
         status.textContent='Choose an available destination before starting the trip.';
         operation=Promise.resolve();
       }else operation=ownerShare.start(d,{
         durationMinutes:Number(shareDuration.value),trip:tripStart,
-        destination:tripStart?destinationSelect.value:'',autoEndMinutes:tripStart?Number(autoEnd.value):0,
-        routeEta:tripStart&&Boolean(destinationSelect.value)&&savedDestinations?.routeReady===true&&etaChoices.get(d.id)===true,
-        shortcut:action==='start_trip_shortcut'?button.dataset.shortcut:tripStart?ownerShare.pendingShortcut(d.id):''
+        destination:tripStart&&!pickupRequest?destinationSelect.value:'',autoEndMinutes:tripStart?Number(autoEnd.value):0,
+        routeEta:tripStart&&!pickupRequest&&Boolean(destinationSelect.value)&&savedDestinations?.routeReady===true&&etaChoices.get(d.id)===true,
+        shortcut:action==='start_trip_shortcut'?button.dataset.shortcut:tripStart&&!pickupRequest?ownerShare.pendingShortcut(d.id):'',pickupRequest
       });
       void operation.finally(()=>{if(tripStart&&!ownerShare.pendingTrip(d.id)){etaChoices.delete(d.id);autoEnd.value='0';}writing=false;render();void refresh();});
     } else if (action === 'open_connected_call') {

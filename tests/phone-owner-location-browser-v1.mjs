@@ -293,6 +293,8 @@ try{
     await main.getByRole('button',{name:'Use pickup pin',exact:true}).click();
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'Pickup pin'}).waitFor();
     assert.equal(await phone.locator('#phone-owner-route').isVisible(),false,'pickup location stays outside the route provider');
+    await desktop.setGeolocation({latitude:33.4551,longitude:-112.07,accuracy:8});
+    await phone.locator('#phone-owner-details').filter({hasText:'33.45510'}).waitFor(); // Seed the outside baseline for the new pickup pin.
     pushFixture('dispatch');
     for(let attempt=0;attempt<7;attempt++){
       await desktop.setGeolocation({latitude:33.45006+attempt*0.000001,longitude:-112.07,accuracy:8});
@@ -316,7 +318,39 @@ try{
     assert.notEqual(reopened.trip.current.trip_ref,tripRef);
     await main.getByRole('button',{name:'End trip',exact:true}).click();
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
+    pushFixture('dispatch');
+    await phone.getByText('Request a pickup',{exact:true}).click();
+    await phone.getByRole('button',{name:'Use my location',exact:true}).click();
+    await phone.getByRole('button',{name:'Send pickup request',exact:true}).click();
+    const acceptPickup=main.getByRole('button',{name:'On my way to pickup',exact:true});
+    await acceptPickup.waitFor();
+    const pretrip=(await phoneAPI(handset,'status')).device;
+    assert.equal(pretrip.owner_location.point,null,'the pickup request does not start owner sharing');
+    assert.equal(pretrip.location_state,'off','one-time pickup GPS does not enable receiver sharing');
+    assert.ok(pretrip.owner_location.pickup_request?.pickup_ref);
+    await main.locator('[data-focus="'+firstId+'"] small').filter({hasText:'Pickup requested'}).waitFor();
+    await acceptPickup.click();
+    await phone.locator('#phone-owner-destination-legend').filter({hasText:'Pickup pin'}).waitFor();
+    const acceptedPickup=(await phoneAPI(handset,'status')).device.owner_location;
+    assert.equal(acceptedPickup.pickup_request,null);
+    assert.equal(acceptedPickup.trip.current.destination.latitude,33.45);
+    assert.equal(acceptedPickup.trip.current.state,'on_my_way');
+    pushFixture('dispatch');
+    await main.getByRole('button',{name:'I’m here',exact:true}).click();
+    await phone.locator('#phone-owner-trip-here').filter({hasText:/^I’m here · .+/}).waitFor();
+    assert.match(await phone.locator('#phone-owner-trip-state').textContent(),/^On my way/,'the manual alert does not replace the automatic state');
+    const herePush=pushFixture('dispatch').payloads;
+    assert.equal(herePush.length,1,'manual presence dispatches one phone alert');
+    const opened=phone.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/phone-location-v1.php'
+      &&response.request().postDataJSON()?.action==='push_resolve');
+    await phone.goto('/phone-location.php?push_event='+herePush[0].event_ref);
+    assert.deepEqual((await (await opened).json()).target,{tab:'location'});
+    await phone.locator('#phone-owner-trip-here').filter({hasText:/^I’m here · .+/}).waitFor();
+    const hereHistory=(await phoneAPI(handset,'status')).device.push.delivery.history.items;
+    assert.ok(hereHistory.some(item=>item.kind==='owner_trip_here'&&item.stage==='opened'));
+    await main.getByRole('button',{name:'End trip',exact:true}).click();
+    await phone.locator('#phone-owner-trip-state').filter({hasText:/^Trip ended/}).waitFor();
   }
   assert.deepEqual(errors,[]);
-  console.log(tripMode?'PASS Real trip HTTP/browser: destination changes, pickup pin approval, favorite trip shortcuts, and the arrival deadline with receiver GPS off.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
+  console.log(tripMode?'PASS Real trip HTTP/browser: trip controls, pre-trip pickup request, owner approval and manual I’m here notification with receiver GPS off.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
 }finally{if(browser)await browser.close();if(server)server.kill();if(router)router.close();rmSync(temp,{recursive:true,force:true});}
