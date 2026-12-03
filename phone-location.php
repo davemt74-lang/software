@@ -6,7 +6,7 @@ header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Permissions-Policy: geolocation=(self), camera=(self), microphone=()');
-header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob:; media-src 'self' blob: mediastream:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' blob: https://tile.openstreetmap.org; media-src 'self' blob: mediastream:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
 ?>
 <!doctype html>
 <html lang="en">
@@ -21,7 +21,10 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <link rel="manifest" href="phone-app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/phone-pwa/icon-180.png">
   <script src="phone-pwa-v1.js?v=3" defer></script>
-  <link rel="stylesheet" href="phone-location-v1.css?v=17">
+  <link rel="stylesheet" href="assets/phone-map/leaflet.css">
+  <script src="assets/phone-map/leaflet.js" defer></script>
+  <link rel="stylesheet" href="phone-location-v1.css?v=18">
+  <script src="phone-owner-location-v1.js?v=1" defer></script>
   <link rel="stylesheet" href="phone-agent-workspace-v1.css?v=3">
   <link rel="stylesheet" href="agent-email-call-settings-v1.css?v=1">
   <link rel="stylesheet" href="phone-remote-dialer-v1.css?v=1">
@@ -42,7 +45,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
   <script src="phone-remote-dialer-v1.js?v=1" defer></script>
   <script src="phone-managed-call-ui-v1.js?v=5" defer></script>
   <script src="phone-handoff-v1.js?v=1" defer></script>
-  <script src="phone-push-subscriptions-v1.js?v=5" defer></script>
+  <script src="phone-push-subscriptions-v1.js?v=6" defer></script>
   <script src="phone-shell-v1.js?v=2" defer></script>
   <script src="phone-location-checkins-v1.js?v=1" defer></script>
   <script src="phone-location-v1.js?v=<?= substr(hash_file('sha256', __DIR__ . '/phone-location-v1.js'), 0, 12) ?>" defer></script>
@@ -67,6 +70,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         <button type="button" role="tab" id="phone-tab-chat" aria-controls="phone-chat" aria-selected="false" tabindex="-1">Chat</button>
         <button type="button" role="tab" id="phone-tab-agent" aria-controls="phone-agent" aria-selected="false" tabindex="-1" hidden>Inbox<span id="phone-agent-unread" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" aria-label="Requests" id="phone-tab-requests" aria-controls="phone-requests" aria-selected="false" tabindex="-1">Requests<span id="phone-requests-count" class="phone-agent-unread" hidden></span></button>
+        <button type="button" role="tab" id="phone-tab-location" aria-controls="phone-location-page" aria-selected="false" tabindex="-1">Location</button>
         <button type="button" role="tab" id="phone-tab-editor" aria-controls="phone-editor" aria-selected="false" tabindex="-1" hidden>Editor</button>
       </div>
       <?php require __DIR__.'/includes/phone-camera-app-view.php'; ?>
@@ -81,20 +85,8 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       <p id="phone-status" role="status" aria-live="polite">Checking your connection…</p>
       <dl id="phone-details" hidden>
         <div><dt>Shares with</dt><dd id="phone-owner"></dd></div>
-        <div><dt>Location</dt><dd id="phone-gps"></dd></div>
-        <div id="phone-preference-row" hidden><dt>Updates</dt><dd id="phone-preferences"></dd></div>
       </dl>
-      <section id="phone-checkins" class="phone-guide-section" aria-labelledby="phone-checkin-title" hidden>
-        <h2 id="phone-checkin-title">Location Specialist</h2>
-        <p id="phone-checkin-status" role="status"></p>
-        <label class="phone-checkin-choice"><input id="phone-checkin-learn" type="checkbox"> Let the Location Specialist learn from this check-in</label>
-        <div class="phone-permission-buttons"><button id="phone-checkin-start" type="button">Check In Location</button><button id="phone-checkin-stop" type="button" class="secondary" hidden>Check Out Location</button></div>
-        <p class="phone-install-note">Check-ins keep a location and visit times for 30 days. When accurate updates show you have left the 150 m area, VP3 checks you out and adds a notice here. A background alert also requires enabled notifications. Location updates can pause when the app is closed; checkout is confirmed when updates resume.</p>
-        <button id="phone-save-current-place" type="button" class="secondary" hidden>Save this location</button>
-        <div id="phone-checkin-patterns"></div>
-        <ul id="phone-checkin-recent" aria-label="Recent location visits"></ul>
-        <button id="phone-checkin-forget" type="button" class="text-button">Forget check-in learning</button>
-      </section>
+
       <section id="phone-agent-enrollment" class="phone-permission" aria-labelledby="phone-agent-enrollment-title" hidden></section>
       <form id="phone-pair-entry" hidden autocomplete="off">
         <label for="phone-pair-code">Pairing code</label>
@@ -109,34 +101,11 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         <button id="phone-pair-cancel" class="secondary" type="button" hidden>Use a different pairing code</button>
       </form>
       <div id="phone-controls" hidden>
-        <p id="phone-consent"></p>
-        <button type="button" id="phone-start" hidden>Start sharing</button>
-        <button type="button" id="phone-stop" hidden>Stop sharing</button>
-
         <div id="phone-dialer-settings-host"></div>
         <section id="phone-communication" class="phone-permission" aria-labelledby="phone-communication-title" hidden>
           <h2 id="phone-communication-title">Communication preferences</h2>
           <p id="phone-communication-feedback" role="status"></p>
           <form id="phone-communication-form"></form>
-        </section>
-        <section id="phone-history" class="phone-permission" aria-labelledby="phone-history-title" hidden>
-          <h2 id="phone-history-title">Location history</h2>
-          <p id="phone-history-status" role="status"></p>
-          <div class="phone-permission-buttons">
-            <button type="button" id="phone-history-accept" hidden>Save history</button>
-            <button type="button" id="phone-history-decline" class="secondary" hidden>Decline</button>
-            <button type="button" id="phone-history-stop" class="secondary" hidden>Stop saving history</button>
-          </div>
-        </section>
-        <section id="phone-places" class="phone-permission" aria-labelledby="phone-places-title" hidden>
-          <h2 id="phone-places-title">Saved places</h2>
-          <p id="phone-places-status" role="status"></p>
-          <button type="button" id="phone-places-allow" class="secondary" hidden>Allow saved places</button>
-          <button type="button" id="phone-places-stop" class="secondary" hidden>Stop allowing saved places</button>
-        </section>
-        <section id="phone-arrivals" class="phone-permission" aria-labelledby="phone-arrivals-title" hidden>
-          <h2 id="phone-arrivals-title">Arrival alerts</h2>
-          <ul id="phone-arrival-rules"></ul>
         </section>
         <button type="button" class="secondary" id="phone-retry" hidden>Check connection</button>
         <button type="button" class="text-button" id="phone-disconnect" hidden>Disconnect phone</button>
@@ -163,6 +132,57 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       <p id="phone-setup-help" class="phone-guide-footer">Need help getting started? <button id="phone-setup-guide" class="phone-guide-link" type="button" aria-label="Click here for iPhone setup and notifications">Click here</button></p>
       <noscript>Enable JavaScript to pair or manage this phone.</noscript>
     </div>
+  </section>
+  <section id="phone-location-page" role="tabpanel" aria-labelledby="phone-tab-location" hidden>
+    <div class="phone-owner-map-card">
+      <div class="phone-owner-map-heading"><h1>Location</h1><button id="phone-owner-follow" type="button" class="secondary" disabled>Following owner</button></div>
+      <p id="phone-owner-status" role="status" aria-live="polite">Waiting for a shared location.</p>
+      <div id="phone-owner-map" role="region" aria-label="Account owner's shared location map"></div>
+      <p id="phone-owner-map-note" class="phone-install-note" hidden>Map imagery is unavailable. Shared coordinates and directions are shown below.</p>
+      <p id="phone-owner-details" class="phone-install-note"></p>
+      <a id="phone-owner-directions" class="phone-map-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Directions</a>
+    </div>
+    <details id="phone-location-controls" class="phone-card">
+      <summary>Your location &amp; check-ins</summary>
+      <p id="phone-location-status" role="status" aria-live="polite"></p>
+      <dl>
+        <div><dt>Location</dt><dd id="phone-gps"></dd></div>
+        <div id="phone-preference-row" hidden><dt>Updates</dt><dd id="phone-preferences"></dd></div>
+      </dl>
+        <p id="phone-consent"></p>
+        <button type="button" id="phone-start" hidden>Start sharing</button>
+        <button type="button" id="phone-stop" hidden>Stop sharing</button>
+      <section id="phone-checkins" class="phone-guide-section" aria-labelledby="phone-checkin-title" hidden>
+        <h2 id="phone-checkin-title">Location Specialist</h2>
+        <p id="phone-checkin-status" role="status"></p>
+        <label class="phone-checkin-choice"><input id="phone-checkin-learn" type="checkbox"> Let the Location Specialist learn from this check-in</label>
+        <div class="phone-permission-buttons"><button id="phone-checkin-start" type="button">Check In Location</button><button id="phone-checkin-stop" type="button" class="secondary" hidden>Check Out Location</button></div>
+        <p class="phone-install-note">Check-ins keep a location and visit times for 30 days. When accurate updates show you have left the 150 m area, VP3 checks you out and adds a notice here. A background alert also requires enabled notifications. Location updates can pause when the app is closed; checkout is confirmed when updates resume.</p>
+        <button id="phone-save-current-place" type="button" class="secondary" hidden>Save this location</button>
+        <div id="phone-checkin-patterns"></div>
+        <ul id="phone-checkin-recent" aria-label="Recent location visits"></ul>
+        <button id="phone-checkin-forget" type="button" class="text-button">Forget check-in learning</button>
+      </section>
+        <section id="phone-history" class="phone-permission" aria-labelledby="phone-history-title" hidden>
+          <h2 id="phone-history-title">Location history</h2>
+          <p id="phone-history-status" role="status"></p>
+          <div class="phone-permission-buttons">
+            <button type="button" id="phone-history-accept" hidden>Save history</button>
+            <button type="button" id="phone-history-decline" class="secondary" hidden>Decline</button>
+            <button type="button" id="phone-history-stop" class="secondary" hidden>Stop saving history</button>
+          </div>
+        </section>
+        <section id="phone-places" class="phone-permission" aria-labelledby="phone-places-title" hidden>
+          <h2 id="phone-places-title">Saved places</h2>
+          <p id="phone-places-status" role="status"></p>
+          <button type="button" id="phone-places-allow" class="secondary" hidden>Allow saved places</button>
+          <button type="button" id="phone-places-stop" class="secondary" hidden>Stop allowing saved places</button>
+        </section>
+        <section id="phone-arrivals" class="phone-permission" aria-labelledby="phone-arrivals-title" hidden>
+          <h2 id="phone-arrivals-title">Arrival alerts</h2>
+          <ul id="phone-arrival-rules"></ul>
+        </section>
+    </details>
   </section>
   <section id="phone-requests" role="tabpanel" aria-labelledby="phone-tab-requests" hidden>
     <div class="phone-card"><h1>Requests</h1><p id="phone-requests-status" role="status">Connect this phone to review information requests.</p>

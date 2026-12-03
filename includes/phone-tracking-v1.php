@@ -9,6 +9,7 @@ require_once __DIR__.'/phone-tracking-history-v1.php';
 require_once __DIR__.'/phone-tracking-places-v1.php';
 require_once __DIR__.'/phone-tracking-arrivals-v1.php';
 require_once __DIR__.'/phone-location-checkins-v1.php';
+require_once __DIR__.'/phone-owner-location-v1.php';
 require_once __DIR__.'/phone-camera-v1.php';
 require_once __DIR__.'/phone-media-submission-v1.php';
 require_once __DIR__.'/phone-communication-profile-v1.php';
@@ -91,6 +92,7 @@ function vp3_phone_schema_v1(PDO $pdo): void
     vp3_phone_places_schema_v1($pdo);
     vp3_phone_arrival_schema_v1($pdo,$options);
     vp3_phone_checkin_install_v1($pdo,$options);
+    vp3_phone_owner_location_install_v1($pdo,$options);
     vp3_phone_camera_schema_v1($pdo,$options);
     vp3_phone_media_schema_v1($pdo,$options);
     vp3_phone_communication_install_v1($pdo,$options);
@@ -199,6 +201,7 @@ function vp3_phone_holder_public_v1(PDO $pdo, array $row, int $now): array
     $device=vp3_phone_public_v1($row,$now);
     $device['editor_access']=vp3_phone_editor_view_v1($pdo,$row);
     $device['checkins']=vp3_phone_checkin_view_v1($pdo,$row,$now);
+    $device['owner_location']=vp3_phone_owner_location_view_v1($pdo,$row,$now);
     $rules=$device['allow_location'] && in_array($device['location_state'],['waiting','live','stale'],true)
         ? vp3_phone_arrival_device_rules_v1($pdo,$row) : [];
     $device['arrival_rules']=array_map('vp3_phone_arrival_brief_v1',$rules);
@@ -321,7 +324,7 @@ function vp3_phone_owner_v1(PDO $pdo, int $owner, string $action, array $input):
             WHERE u.is_active=1 AND d.owner_user_id=? AND d.device_status IN ('pending','approved')
             AND d.expires_at>? ORDER BY d.created_at DESC,d.id LIMIT 32",
             [$owner,$now])->fetchAll(PDO::FETCH_ASSOC);
-        return ['devices'=>array_map(static fn(array $row): array => vp3_phone_public_v1($row,$now)+['checkins'=>vp3_phone_checkin_view_v1($pdo,$row,$now)], $rows),
+        return ['devices'=>array_map(static fn(array $row): array => vp3_phone_public_v1($row,$now)+['checkins'=>vp3_phone_checkin_view_v1($pdo,$row,$now),'owner_location'=>vp3_phone_owner_location_view_v1($pdo,$row,$now)], $rows),
             'server_time'=>$now,'stale_seconds'=>VP3_PHONE_FRESH_SECONDS_V1];
     }
     if (!in_array($action,['invite','approve','deny','request_start','stop','revoke','set_preferences','set_holder_place_access','request_history','stop_history','delete_history'],true)) throw new RuntimeException('Unknown phone action.', 422);
@@ -368,7 +371,7 @@ function vp3_phone_owner_v1(PDO $pdo, int $owner, string $action, array $input):
             $generation=(int)$row['generation'];
             vp3_phone_owner_transition_v1($row,$action,$input,$now);
             if ($generation!==(int)$row['generation']) {vp3_phone_arrival_clear_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now);}
-            if ($action === 'revoke') {vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
+            if ($action === 'revoke') {vp3_phone_owner_location_clear_v1($pdo,$row);vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
             if ($action === 'delete_history' || $action === 'revoke') {vp3_phone_history_delete_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now,true);}
             vp3_phone_save_row_v1($pdo,$row);
             $expiry = $row['expires_at'];
@@ -510,6 +513,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
                 vp3_phone_save_row_v1($pdo,$row);
             }
             vp3_phone_history_delete_v1($pdo,$row);
+            vp3_phone_owner_location_clear_v1($pdo,$row);
             vp3_phone_checkin_fence_v1($pdo,$row,$now,true);
             vp3_phone_arrival_clear_v1($pdo,$row);
             vp3_phone_camera_disconnect_v1($pdo,$row);
@@ -557,7 +561,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
                 vp3_phone_device_transition_v1($row,$action,$input,$now);
             }
             if ($generation!==(int)$row['generation']) {vp3_phone_arrival_clear_v1($pdo,$row);vp3_phone_checkin_fence_v1($pdo,$row,$now);}
-            if ($action === 'disconnect') {vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
+            if ($action === 'disconnect') {vp3_phone_owner_location_clear_v1($pdo,$row);vp3_phone_push_revoke_v1($pdo,$row,$now);vp3_phone_handoff_revoke_v1($pdo,$row);vp3_phone_camera_disconnect_v1($pdo,$row);vp3_phone_communication_delete_v1($pdo,$row);}
             if ($action === 'fix' && ($previousFix === null || (int)$previousFix !== (int)$row['fix_at'])) {
                 vp3_phone_history_record_v1($pdo,$row,$input,$now);
                 vp3_phone_arrival_fix_v1($pdo,$row,$input,$now);

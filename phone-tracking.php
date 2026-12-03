@@ -9,7 +9,7 @@ require_permission('account.access');
 $user = current_user();
 header('Cache-Control: private, no-store, max-age=0');
 header('Referrer-Policy: same-origin');
-header('Permissions-Policy: camera=(), microphone=(self), geolocation=()');
+header('Permissions-Policy: camera=(), microphone=(self), geolocation=(self)');
 
 $phoneChatParams = [];
 foreach (['agent' => '/^(?:system|0|[1-9][0-9]{0,18})$/D', 'conversation_id' => '/^[1-9][0-9]{0,18}$/D'] as $key => $pattern) {
@@ -42,6 +42,7 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-remote-dialer-v1.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e($asset('phone-managed-call-ui-v1.css')) ?>">
 <script defer src="<?= e($asset('phone-managed-call-ui-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-owner-location-share-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-tracking-v1.js')) ?>"></script>
 </head>
 <body class="phone-tracking-page">

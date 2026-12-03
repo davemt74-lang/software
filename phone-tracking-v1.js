@@ -48,6 +48,11 @@
   let lastFollowPoint = '';
   const seconds = () => Math.floor(Date.now() / 1000) + clockDelta;
   const selected = () => devices.find(d => d.id === selectedId && d.status === 'approved');
+  const ownerShare=window.VP3PhoneOwnerLocationShareV1?.({request,
+    allowed:id=>available&&!document.hidden&&devices.some(d=>d.id===id&&d.status==='approved'),
+    onChange:(id,value)=>{const d=devices.find(d=>d.id===id);if(d){d.owner_location=value;render();}},
+    onStatus:message=>{status.textContent=message;}
+  });
   function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -435,7 +440,7 @@
     detail.hidden = !d;
     renderPreferences(d);
     renderCommunication(d);
-    const signature = JSON.stringify(d ? [d.id,d.name,d.role,d.agent_chat,d.allow_location,d.holder_can_save_places,d.generation,d.latitude,d.longitude,d.accuracy,d.fix_at,d.expires_at,connection(d),effectiveState(d),followId,camera.liveCamera(d)?.session_id] : []);
+    const signature = JSON.stringify(d ? [d.id,d.name,d.role,d.agent_chat,d.allow_location,d.holder_can_save_places,d.generation,d.latitude,d.longitude,d.accuracy,d.fix_at,d.expires_at,connection(d),effectiveState(d),followId,camera.liveCamera(d)?.session_id,d.owner_location,ownerShare?.active(d.id),writing,available] : []);
     if (signature === detailSignature) return;
     detailSignature = signature;
     const focused = summary.contains(document.activeElement) ? document.activeElement.dataset.action : null;
@@ -473,6 +478,10 @@
       play.setAttribute('aria-haspopup','dialog');
       actions.append(play);
     }
+    const pushLocation=actionButton('push_location','Push location','phone-primary');
+    pushLocation.disabled=writing||!available||!window.isSecureContext||!navigator.geolocation||d.owner_location?.ready===false;
+    actions.append(pushLocation);
+    if(d.owner_location?.point){const stopLocation=actionButton('owner_location_stop','Stop pushing location');stopLocation.disabled=writing||!available;actions.append(stopLocation);}
     if (d.allow_location && !followStates.has(d.location_state)) actions.append(actionButton('request_start','Request sharing','phone-primary'));
     if (followStates.has(d.location_state)) actions.append(actionButton('stop','Stop sharing','phone-primary'));
     if (hasPoint(d)) {
@@ -486,6 +495,11 @@
     actions.append(placeAccess);
     actions.append(actionButton('revoke','Disconnect','phone-destructive'));
     summary.append(actions);
+    const shared=d.owner_location?.point,notice=d.owner_location?.notification;
+    let locationNotice=d.owner_location?.ready===false?'Run Database Upgrade to enable owner location sharing.':'Push location shares your location with this phone. Keep this page open for live updates.';
+    if(shared)locationNotice=(ownerShare?.active(d.id)?'Your location is updating about every 5 seconds.':'Your last shared location · live updates are paused.')+' Last reading: '+timestamp(shared.fix_at)+'.';
+    if(notice)locationNotice+=' '+(notice.opened_epoch?'Notification opened.':notice.client_observed_epoch?'Phone reported displaying the notification.':notice.provider_accepted_epoch?'Push service accepted the notification; display is unconfirmed.':['failed','cancelled','expired'].includes(notice.state)?'Notification '+notice.state+'.':'Notification queued; display is unconfirmed.');
+    summary.append(element('p',locationNotice,'phone-detail-meta'));
     if (focused) (Array.from(actions.children).find(b => b.dataset.action === focused) || actions.firstElementChild)?.focus({preventScroll:true});
   }
   function preferencesChanged(d) {
@@ -628,6 +642,7 @@
     }
   }
   function clearView() {
+    ownerShare?.clear();
     exchange?.clear();
     revision++;
     camera.close();
@@ -644,9 +659,9 @@
     map?.setView([22,0],1.75,{animate:false});
     render();
   }
-  async function request(action, fields) {
+  async function request(action, fields, keepalive=false) {
     const url = new URL(root.dataset.endpoint, location.href);
-    const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'X-VP3-Working-Attention':root.dataset.binding, Accept:'application/json'}};
+    const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',keepalive,headers:{'X-VP3-Working-Attention':root.dataset.binding, Accept:'application/json'}};
     if (['state','history','places','information_list'].includes(action)) {
       url.searchParams.set('action',action);
       for (const [key,value] of Object.entries(fields || {})) url.searchParams.set(key,value);
@@ -655,7 +670,7 @@
       opts.method = 'POST';
       if(action==='information_create_file')url.searchParams.set('information_file','1');
       opts.headers['Content-Type'] = 'application/json';
-      opts.body = JSON.stringify({...fields, action, csrf_token:root.dataset.csrf, request_id:crypto.randomUUID()});
+      opts.body = JSON.stringify({...fields, action, csrf_token:root.dataset.csrf, request_id:fields?.request_id||crypto.randomUUID()});
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(),['managed_reconcile','managed_end','managed_pilot_dispatch'].includes(action)?50000:action==='information_create_file'||action==='information_download'?30000:10000);
@@ -860,7 +875,11 @@
     const action = event.target.closest('button[data-action]')?.dataset.action;
     const d = selected();
     if (!d || !action || writing) return;
-    if (action === 'open_connected_call') {
+    if(action==='push_location'||action==='owner_location_stop'){
+      if(!event.isTrusted||!available||document.hidden||!ownerShare)return;
+      writing=true;revision++;render();
+      void (action==='push_location'?ownerShare.start(d):ownerShare.stop(d)).finally(()=>{writing=false;render();void refresh();});
+    } else if (action === 'open_connected_call') {
       if(event.isTrusted&&window.VP3PhoneWorkspaceV1?.openConnectedPhone?.(d,event.target.closest('button'))!==true)status.textContent='Review the current connected phone and assigned line before calling.';
     } else if (action === 'open_stream') {
       camera.open(d,false);

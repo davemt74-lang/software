@@ -12,7 +12,8 @@ window.VP3PhoneAgentChat = function (request, apps) {
   const agent = get('agent'), agentTab = get('tab-agent'), agentUnread = get('agent-unread');
   const home=get('home'),requests=get('requests');
   const editor=get('editor'),editorTab=get('tab-editor'),cameraEditor=get('camera-editor');
-  const tabItems = [['home',get('tab-home'),home],['chat',chatTab,chat],['agent',agentTab,agent],['requests',get('tab-requests'),requests],['editor',editorTab,editor],['connection',connectionTab,connection],
+  const locationPanel=get('location-page'),locationTab=get('tab-location');
+  const tabItems = [['home',get('tab-home'),home],['chat',chatTab,chat],['agent',agentTab,agent],['requests',get('tab-requests'),requests],['location',locationTab,locationPanel],['editor',editorTab,editor],['connection',connectionTab,connection],
     ...(!home&&infoTab?.getAttribute('role')==='tab'?[['info',infoTab,info]]:[])].filter(([,tab,panel])=>tab&&panel);
   let selectedTab = 'connection';
   let pushLandingPending = new URL(location.href).searchParams.has('push_event');
@@ -33,7 +34,7 @@ window.VP3PhoneAgentChat = function (request, apps) {
   }
   function selectTab(view) {
     if(!tabItems.some(([key])=>key===view)&&view!=='info')view='connection';
-    if(['home','requests'].includes(view)&&!deviceId)view='connection';
+    if(['home','requests','location'].includes(view)&&!deviceId)view='connection';
     if(view==='chat'&&!deviceId)view='connection';
     if(view==='agent'&&!deviceId)view='connection';
     if(view==='editor'&&(!deviceId||!editorEnabled))view=deviceId?'chat':'connection';
@@ -342,5 +343,5 @@ window.VP3PhoneAgentChat = function (request, apps) {
   }
   return {bind,setAgent,setEditor,selectedTab:()=>selectedTab,openEditor:()=>navigateTab('editor'),openAgent:()=>navigateTab('agent'),openInfo:openGuide,
     openHome:()=>navigateTab(chatLanding?'chat':home?'home':'connection'),openRequests:()=>navigateTab(requests?'requests':'connection'),
-    openChat:()=>navigateTab('chat'),openConnection:()=>navigateTab('connection'),openNotification};
+    openLocation:()=>navigateTab(locationPanel?'location':'connection'),openChat:()=>navigateTab('chat'),openConnection:()=>navigateTab('connection'),openNotification};
 };

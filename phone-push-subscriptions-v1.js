@@ -81,7 +81,7 @@
         if(document.hidden||!ready)return;
         pendingEvent=null;
         const receipt=testResult(result,expected);
-        if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','chat','requests','agent'].includes(result.target.tab))throw Error('Notification source unavailable');
+        if(!receipt||receipt.event_ref!==ref||receipt.opened_epoch<1||!result.target||!['info','phone','location','chat','requests','agent'].includes(result.target.tab))throw Error('Notification source unavailable');
         const target={tab:result.target.tab};
         const fields=target.tab==='chat'?['tab','request_id']:target.tab==='requests'?['tab','exchange_id']:target.tab==='agent'?['tab','item_ref']:['tab'];
         if(Object.keys(result.target).some(key=>!fields.includes(key)))throw Error('Invalid notification source');

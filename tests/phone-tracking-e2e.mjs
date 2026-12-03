@@ -236,8 +236,12 @@ async function verifyTwoPhoneRoutes(baseURL, apiOwner, owner, other) {
   }
 }
 
+async function openPhoneLocation(page){
+  await page.locator('#phone-tab-location').click();
+  if(!await page.locator('#phone-location-controls').evaluate(el=>el.open))await page.locator('#phone-location-controls summary').click();
+}
 async function startWithFreshSensorReading(page, context, reading) {
-  await page.locator('#phone-tab-connection').click();
+  await openPhoneLocation(page);
   const started = page.waitForResponse(response => new URL(response.url()).pathname === phoneEndpoint &&
     response.request().postDataJSON()?.action === 'start');
   await page.locator('#phone-start').click();
@@ -540,14 +544,16 @@ async function browserJourney(baseURL, owner, other) {
   assert.equal(gpsRequests, 0, 'Pairing and owner request must leave phone geolocation idle');
   assert.equal(await map.locator('#phone-map .phone-map-marker').count(), 0);
   await phone.locator('#phone-tab-connection').click();
+  await openPhoneLocation(phone);
   await phone.locator('#phone-start').waitFor();
   assert.match(await phone.locator('#phone-owner').innerText(), /Map Operator/);
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'iPhone page must fit its viewport');
   await verifyPhoneTabs(phone);
+  await openPhoneLocation(phone);
   await screenshot(phone, 'phone-before-consent');
   // The owner request advances the GPS generation; wait for the actual phone UI,
   // not just the independent HTTP test client, to observe that request.
-  await phone.getByText('The owner requested your location. Tap Start sharing to allow it.',{exact:true}).waitFor();
+  await phone.locator('#phone-location-status').filter({hasText:'The owner requested your location. Tap Start sharing to allow it.'}).waitFor();
   await startWithFreshSensorReading(phone, handset, gps);
   device = await requireLiveFix('No real browser geolocation fix reached the owner', gps);
   assert.deepEqual([device.latitude, device.longitude, device.accuracy], [gps.latitude, gps.longitude, gps.accuracy]);
@@ -888,6 +894,7 @@ async function historyAndPlacesJourney({ desktop, owner, map, handset, phone, an
   await openHistory();
   await map.locator('#phone-history-retention').selectOption('7');
   await map.locator('#phone-history-request').click();
+  await openPhoneLocation(phone);
   await phone.locator('#phone-history-accept').waitFor({state:'visible'});
   await phone.locator('#phone-history-accept').scrollIntoViewIfNeeded();
   await screenshot(phone, 'phone-history-consent');
@@ -1043,6 +1050,7 @@ async function verifyArrivalJourney({ ownerContext, owner, otherContext, other, 
   const consent = { device_id:selectedId, generation:start.generation, rule_id:rule.id, rule_version:rule.version };
   assert.equal((await phoneApi(guestPhone, 'accept_arrival', consent)).ok, false);
   if (handsetPage) {
+    await openPhoneLocation(handsetPage);
     const row = handsetPage.locator('#phone-arrivals [data-rule-id="' + rule.id + '"]');
     const accept = row.locator('[data-arrival-action="accept_arrival"]');
     await accept.waitFor({state:'visible'});
@@ -1124,6 +1132,7 @@ async function verifyLocalResearchJourney({ ownerContext, owner, otherContext, o
   assert.ok(rule && rule.place_name===place.name && rule.state==='requested');
   assert.deepEqual((await status(guestPhone)).arrival_rules,[]);
   if (handsetPage) {
+    await openPhoneLocation(handsetPage);
     const row = handsetPage.locator('#phone-arrivals [data-rule-id="'+rule.id+'"]');
     await row.locator('[data-arrival-action="accept_arrival"]').click();
     await row.locator('[data-arrival-action="stop_arrival"]').waitFor({state:'visible'});

@@ -160,4 +160,18 @@ button.phone-chat-retry { width: auto; min-height: 44px; margin-top: .3rem; colo
 .phone-settings-button{display:inline-grid;place-items:center;flex:none;width:42px;min-width:42px;height:42px;min-height:42px;margin:0;padding:9px;border:1px solid #cddbd6;border-radius:12px;background:#fff;color:#294b42}.phone-settings-button svg{width:23px;height:23px}.phone-settings-button[aria-expanded="true"]{background:#e6f1eb}.phone-brand-line>div:first-child{margin-right:auto}
 .phone-brand-line{gap:.5rem}.phone-brand-line>div:first-child{flex:1 1 auto;overflow:hidden;white-space:nowrap}.phone-brand-line .brand{flex:none}.phone-user-menu{flex:0 1 auto;max-width:44%}.phone-user-menu>summary{min-width:0;max-width:100%}.phone-user-menu>summary>span:first-child{min-width:0}
 #phone-location[data-tab]{grid-template-columns:minmax(0,1fr)}#phone-location>.phone-header{min-width:0;width:100%}.phone-header-inner{min-width:0;width:100%}
+#phone-location-page{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#phone-location-page[hidden]{display:none!important}
+.phone-owner-map-card{width:min(54rem,100%);margin:0 auto 1rem;background:#fff;padding:0 1rem 1rem}
+.phone-owner-map-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.phone-owner-map-heading h1{font-size:1.5rem;margin:.6rem 0}
+.phone-owner-map-heading button{width:auto;min-height:44px;padding:.5rem .7rem;font-size:.85rem}
+#phone-owner-status{font-size:.9rem;min-height:2.6em;margin:.25rem 0 .6rem}
+#phone-owner-map{height:58dvh;min-height:280px;max-height:640px;border-radius:1rem;background:#dfecee;z-index:0}
+#phone-owner-map .leaflet-control-attribution{font-size:10px}
+#phone-owner-map .leaflet-control-zoom a{color:#174c43}
+.phone-owner-city{color:#35574b;font-size:11px;white-space:nowrap;text-shadow:0 1px 2px #fff}
+.phone-map-link{display:inline-flex;align-items:center;min-height:44px;padding:.55rem 1rem;border-radius:.65rem;color:#fff;background:#0a665b;text-decoration:none;font-weight:650}
+#phone-location-controls>summary{cursor:pointer;min-height:44px;font-weight:700;padding:.55rem 0}
+#phone-location-controls dl div{flex-wrap:wrap}
 @media(max-width:360px){.phone-brand-line>div:first-child>span{display:none}.phone-brand-line .brand{border-right:0;padding-right:0}}
