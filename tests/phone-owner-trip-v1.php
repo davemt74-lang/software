@@ -346,6 +346,8 @@ if(function_exists('curl_init')){
     putenv('VP3_PHONE_ROUTE_OSRM_URL='.$provider);
     $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN path_json');
     $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN off_route_fixes');
+    $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN sharing_enabled');
+    $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN sharing_revision');
     unset(schema_metadata_state($pdo)->columns['vp3_phone_trip_routes_v1']);
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
     vp3_phone_trip_route_finish_v1($pdo,$claimRoute($clock),$d['token_hash'],$mainRoute);
@@ -354,6 +356,33 @@ if(function_exists('curl_init')){
     vp3_phone_owner_location_install_v1($pdo);
     ppd_check(schema_metadata_column_exists($pdo,'vp3_phone_trip_routes_v1','path_json')
         &&$routeStatus()['status']==='estimated','an additive route map upgrade preserves the existing consent and ETA');
+    $setRoute=fn(array $fields)=>vp3_phone_trip_route_owner_v1($pdo,1,$fields);
+    $disableRoute=['device_id'=>$id,'trip_ref'=>$routeRef,'enabled'=>false,'route_revision'=>0,'destination_revision'=>2,'request_id'=>bin2hex(random_bytes(16))];
+    ppd_reject(404,fn()=>vp3_phone_trip_route_owner_v1($pdo,2,$disableRoute),'another account cannot alter route sharing');
+    ppd_reject(422,fn()=>vp3_phone_device_v1($pdo,$a['token'],'owner_trip_route_set',$disableRoute),'a receiving phone cannot alter route sharing');
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
+    $flight=$claimRoute($clock);
+    $previousRouteNotices=$count();
+    putenv('VP3_PHONE_ROUTE_OSRM_URL=');
+    $stoppedRoute=$setRoute($disableRoute);
+    $stoppedLocation=$stoppedRoute['owner_location'];
+    ppd_check($stoppedLocation['point']['share_ref']===$withRoute['point']['share_ref']&&$stoppedLocation['trip']['current']['route_sharing']===
+        ['enabled'=>false,'revision'=>1,'can_enable'=>false]&&$routeStatus()===null&&$count()===$previousRouteNotices,
+        'the owner can revoke routing during a provider outage without ending GPS or sending an alert');
+    putenv('VP3_PHONE_ROUTE_OSRM_URL='.$provider);
+    vp3_phone_trip_route_finish_v1($pdo,$flight,$d['token_hash'],$mainRoute);
+    ppd_check($routeStatus()===null&&vp3_phone_trip_route_row_v1($pdo,$routeRef)['path_json']===null&&$claimRoute($clock+60)===null,
+        'revocation deletes route data, fences in-flight provider results and prevents new requests');
+    ppd_check($setRoute($disableRoute)['duplicate'],'repeating the same withdrawal does not change its revision');
+    ppd_reject(409,fn()=>$setRoute(array_replace($disableRoute,['enabled'=>true])),'a request identifier cannot switch the routing decision');
+    $enableRoute=array_replace($disableRoute,['enabled'=>true,'route_revision'=>1,'request_id'=>bin2hex(random_bytes(16))]);
+    ppd_reject(409,fn()=>$setRoute(array_replace($enableRoute,['destination_revision'=>1])),'the owner cannot consent to routing a different destination than the one shown');
+    $newConsent=$setRoute($enableRoute);
+    ppd_check($newConsent['owner_location']['trip']['current']['route_sharing']===['enabled'=>true,'revision'=>2,'can_enable'=>true]
+        &&$claimRoute($clock)===null,'opting in again preserves the existing request throttle');
+    ppd_check($setRoute($disableRoute)['duplicate']&&vp3_phone_trip_route_enabled_v1(vp3_phone_trip_route_row_v1($pdo,$routeRef)),
+        'an old withdrawal retry cannot undo newer consent');
+    ppd_reject(409,fn()=>$setRoute(array_replace($disableRoute,['request_id'=>bin2hex(random_bytes(16))])),'stale tabs cannot withdraw a newer explicit opt-in');
     vp3_phone_places_owner_v1($pdo,1,'delete_place',['place_id'=>$routePlace['id'],'request_id'=>bin2hex(random_bytes(16))]);
     ppd_check($routeStatus()===null&&vp3_phone_trip_route_row_v1($pdo,$routeRef)===null,'deleting a destination removes route consent and its cached estimate');
     putenv('VP3_PHONE_ROUTE_OSRM_URL');

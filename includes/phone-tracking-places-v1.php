@@ -143,7 +143,8 @@ function vp3_phone_places_owner_v1(PDO $pdo, int $owner, string $action, array $
             }
             if(!$duplicate&&schema_metadata_table_exists($pdo,'vp3_phone_trip_routes_v1')
                 &&schema_metadata_column_exists($pdo,'vp3_phone_owner_trips_v1','destination_place_id')){
-                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_routes_v1 WHERE trip_ref IN
+                $enabledRoute=vp3_phone_trip_route_controls_ready_v1($pdo)?'sharing_enabled=1 AND ':'';
+                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_routes_v1 WHERE '.$enabledRoute.'trip_ref IN
                     (SELECT trip_ref FROM vp3_phone_owner_trips_v1 WHERE owner_user_id=? AND destination_place_id=?)',[$owner,$placeId]);
             }
             $result = ['deleted'=>true,'duplicate'=>$duplicate];

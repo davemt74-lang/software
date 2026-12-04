@@ -109,6 +109,10 @@ require __DIR__.'/includes/member-header.php';
             <label><input type="checkbox" id="phone-trip-eta" aria-describedby="phone-trip-eta-privacy"> Share live route and driving ETA</label>
             <p class="phone-detail-meta" id="phone-trip-eta-privacy">The routing service receives your current location and saved destination to draw the route and estimate arrival on the paired phone.</p>
           </div>
+          <div id="phone-trip-route-controls" hidden>
+            <button id="phone-trip-route-toggle" type="button" data-action="set_trip_route" aria-describedby="phone-trip-route-control-help">Share route and ETA</button>
+            <p id="phone-trip-route-control-help" class="phone-detail-meta"></p>
+          </div>
           <div id="phone-trip-auto-end-option" hidden>
             <label for="phone-trip-auto-end">After confirmed arrival</label>
             <select id="phone-trip-auto-end">

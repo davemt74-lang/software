@@ -49,6 +49,12 @@ VP3 Phone trip status controls
    provider outage, the map, distance, directions and standard trip alerts
    remain available. Temporary pickup pins are excluded from the route provider.
 
+   During a saved-destination trip, use Share route and ETA or Stop sharing
+   route and ETA in Connected phones. Stopping clears the road line and ETA
+   from the paired phone and keeps the location share running. On the Way
+   discovery can continue recommending stops under its own setting. The
+   route controls are available after Database Upgrade.
+
 Trip acknowledgment is available after Database Upgrade. On the receiving
 phone, open Location and tap Got it on the current trip. Connected phones shows
 Acknowledged with the time for that phone, including on the last trip after it
