@@ -4,6 +4,7 @@ require_once __DIR__.'/production-workspace-v1.php';
 require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/production-desk-schema-v1.php';
 require_once __DIR__.'/production-desk-sources-v1.php';
+require_once __DIR__.'/production-desk-tasks-v1.php';
 
 const VP3_DESK_KINDS_V1 = ['series','story','knowledge_folder','knowledge_item','media','music','playlist','youtube','email','email_filter','canvas','task','task_list','contact','scheduled_call'];
 
@@ -100,6 +101,10 @@ function vp3_desk_node_view_v1(PDO $pdo, array $s, array $n): array
         'can_delete'=>$mine,'can_edit'=>$s['write']&&($mine||in_array($s['role'],['owner','producer','editor'],true)),
         'title'=>$visible&&$available?($n['title']?:$source['title']):($visible?'Source unavailable':'Private contribution'),
         'note'=>$visible&&$available?$n['note']:'','source'=>$source];
+    if ($n['kind']==='production_task') {
+        $out['folder_id']=$source['task']['story_id']??null;
+        $out['can_edit']=$mine&&$available&&$s['actor']===(int)$s['production']['owner_user_id']&&$s['production']['state']==='active';
+    }
     if ($mine&&$n['kind']==='email_filter') {
         $out['title']=$n['title'];$out['filter']=vp3_desk_filter_view_v1($pdo,$n);
         $out['email_owner_control']=$s['actor']===(int)$s['production']['owner_user_id'];
@@ -170,6 +175,9 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'layout_save'=>['positions','expected_revision'],
         'filter_save'=>['id','expected_revision','title','connection_id','addresses','direction','subject','label','after_date','before_date','watch','share_matches'],
         'filter_pause'=>['id','expected_revision'],
+        'task_create_from_email'=>['id','email_id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone'],
+        'task_edit'=>['id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone'],
+        'task_status'=>['id','expected_revision','completed'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
     $read=in_array($action,['list','read','choices','node_read'],true);
@@ -229,7 +237,10 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
         if ($action==='member_save') {
             if ($old) vp3_desk_q_v1($pdo,'UPDATE vp3_production_members_v1 SET role=?,revision=revision+1,joined_epoch=? WHERE production_id=? AND user_id=?',[$role,time(),$pid,$uid]);
             else vp3_desk_q_v1($pdo,'INSERT INTO vp3_production_members_v1(production_id,user_id,role,revision,joined_epoch) VALUES(?,?,?,?,?)',[$pid,$uid,$role,1,time()]);
-            if ($role==='viewer') vp3_desk_q_v1($pdo,'UPDATE vp3_desk_email_watch_v1 SET enabled=0,lease_id=?,lease_until=0 WHERE node_id IN (SELECT id FROM vp3_desk_nodes_v1 WHERE production_id=? AND contributor_id=?)',['',$pid,$uid]);
+            if ($role==='viewer') {
+                vp3_desk_q_v1($pdo,'UPDATE vp3_desk_email_watch_v1 SET enabled=0,lease_id=?,lease_until=0 WHERE node_id IN (SELECT id FROM vp3_desk_nodes_v1 WHERE production_id=? AND contributor_id=?)',['',$pid,$uid]);
+                vp3_desk_task_unassign_member_v1($pdo,$pid,$uid);
+            }
         } else {
             if (!$old||$old['role']==='removed') throw new RuntimeException('This member was already removed.',409);
             vp3_desk_q_v1($pdo,"UPDATE vp3_production_members_v1 SET role='removed',revision=revision+1 WHERE production_id=? AND user_id=?",[$pid,$uid]);
@@ -237,6 +248,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
             vp3_desk_q_v1($pdo,'DELETE FROM vp3_desk_layouts_v1 WHERE production_id=? AND user_id=?',[$pid,$uid]);
             vp3_desk_q_v1($pdo,'UPDATE vp3_desk_email_watch_v1 SET enabled=0,lease_id=?,lease_until=0 WHERE node_id IN (SELECT id FROM vp3_desk_nodes_v1 WHERE production_id=? AND contributor_id=?)',['',$pid,$uid]);
             vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET shared=0,revision=revision+1 WHERE production_id=? AND contributor_id=?',[$pid,$uid]);
+            vp3_desk_task_unassign_member_v1($pdo,$pid,$uid);
         }
         vp3_desk_event_v1($pdo,$s,$action==='member_save'?'team_updated':'member_removed','');
         return ['user_id'=>$uid];
@@ -260,6 +272,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
     }
     if ($action==='filter_save') return vp3_desk_filter_save_v1($pdo,$s,$in);
     if ($action==='filter_pause') return vp3_desk_filter_pause_v1($pdo,$s,$in);
+    if (in_array($action,['task_create_from_email','task_edit','task_status'],true)) return vp3_desk_task_mutate_v1($pdo,$s,$action,$in);
     if (in_array($action,['node_add','folder_create','series_create','story_create'],true)) {
         $id=vp3_desk_id_v1($in['id']??null);
         if (vp3_desk_q_v1($pdo,'SELECT 1 FROM vp3_desk_nodes_v1 WHERE id=?',[$id])->fetchColumn()) throw new RuntimeException('This contribution already exists.',409);
@@ -318,9 +331,11 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
             if ($restore && !vp3_desk_source_safe_v1($pdo,$s,$n)['available']) throw new RuntimeException('Restore the source permission before restoring this item.',409);
             vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET deleted=?,revision=revision+1,updated_epoch=? WHERE id=?',[(int)!$restore,time(),$n['id']]);
             if (!$restore) vp3_desk_q_v1($pdo,'UPDATE vp3_desk_email_watch_v1 SET enabled=0,lease_id=?,lease_until=0 WHERE node_id=?',['',$n['id']]);
+            if (!$restore && $n['kind']==='production_task') vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET reminder_epoch=0 WHERE node_id=? AND reminded_epoch=0',[$n['id']]);
             vp3_desk_event_v1($pdo,$s,$restore?'contribution_restored':'contribution_removed',$n['id']);
         } else {
             if ((int)$n['deleted']||!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Contribution unavailable.',404);
+            if ($n['kind']==='production_task') throw new RuntimeException('Use the production task controls to change this item.',403);
             if($n['kind']==='email_filter')vp3_desk_email_owner_v1($s);
             if (!$mine&&!in_array($s['role'],['owner','producer','editor'],true)) throw new RuntimeException('Only an editor or this contributor can change shared content.',403);
             if ($action==='node_edit') {
