@@ -35,6 +35,21 @@ function vp3_video_export_install_v1(PDO $pdo): void
         FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE".$index."
     )".$options);
     if (!$mysql) $pdo->exec('CREATE INDEX IF NOT EXISTS vp3_video_export_queue_v1 ON vp3_video_exports_v1(state,lease_until,updated_epoch)');
+    $chatIndexes = $mysql ? ', KEY vp3_video_export_chat_pending_v1(delivered,export_id),
+        KEY vp3_video_export_chat_feed_v1(conversation_id,agent_id,delivered,announced)' : '';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_video_export_chat_v1 (
+        export_id CHAR(32) NOT NULL PRIMARY KEY,
+        agent_id INT UNSIGNED NOT NULL,
+        conversation_id BIGINT UNSIGNED NOT NULL,
+        message_id BIGINT UNSIGNED NULL,
+        delivered SMALLINT NOT NULL DEFAULT 0,
+        announced SMALLINT NOT NULL DEFAULT 0,
+        FOREIGN KEY(export_id) REFERENCES vp3_video_exports_v1(id) ON DELETE CASCADE
+    ".$chatIndexes.")".$options);
+    if (!$mysql) {
+        $pdo->exec('CREATE INDEX IF NOT EXISTS vp3_video_export_chat_pending_v1 ON vp3_video_export_chat_v1(delivered,export_id)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS vp3_video_export_chat_feed_v1 ON vp3_video_export_chat_v1(conversation_id,agent_id,delivered,announced)');
+    }
 }
 
 function vp3_video_export_ready_v1(PDO $pdo): bool
@@ -127,9 +142,9 @@ function vp3_video_export_plan_v1(PDO $pdo, array $user, array $project): array
     return ['title'=>$project['title'],'width'=>$width,'height'=>$height,'fps'=>$fps,'frames'=>$frames,'clips'=>$clips,'inputs'=>$inputs];
 }
 
-function vp3_video_export_enqueue_v1(PDO $pdo, int $owner, int $projectId, string $revision, callable $authority): array
+function vp3_video_export_enqueue_v1(PDO $pdo, int $owner, int $projectId, string $revision, callable $authority, ?array $origin=null): array
 {
-    return vp3_phone_transaction_v1($pdo,static function() use ($pdo,$owner,$projectId,$revision,$authority): array {
+    return vp3_phone_transaction_v1($pdo,static function() use ($pdo,$owner,$projectId,$revision,$authority,$origin): array {
         $user = $authority(true);
         $row = vp3_video_project_row_v1($pdo,$owner,$projectId,true);
         if (!$row) throw new RuntimeException('Video project not found.',404);
@@ -139,21 +154,40 @@ function vp3_video_export_enqueue_v1(PDO $pdo, int $owner, int $projectId, strin
         $statement->execute([$owner,$projectId,$revision]);
         $job = $statement->fetch(PDO::FETCH_ASSOC);
         if ($job && ($job['state']==='queued' || $job['state']==='rendering' || vp3_video_export_asset_v1($job,$user))) {
+            if ($origin!==null) {
+                require_once __DIR__.'/video-export-chat-v1.php';
+                vp3_video_export_chat_attach_v1($pdo,$user,$job['id'],$origin);
+            }
             return ['export'=>vp3_video_export_public_v1($job,$user)];
         }
         $plan = json_encode(vp3_video_export_plan_v1($pdo,$user,$project),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         if ($job) {
             $id = $job['id'];
-            $sql = "UPDATE vp3_video_exports_v1 SET plan_json=?,state='queued',progress=0,attempts=0,lease_id=NULL,
-                lease_until=0,asset_id=NULL,error_message='',updated_epoch=? WHERE id=? AND owner_user_id=?";
-            $pdo->prepare($sql)->execute([$plan,time(),$id,$owner]);
+            vp3_video_export_requeue_v1($pdo,$job,$plan);
         } else {
             $id = bin2hex(random_bytes(16));
             $pdo->prepare("INSERT INTO vp3_video_exports_v1(id,owner_user_id,project_id,revision,plan_json,state,updated_epoch)
                 VALUES(?,?,?,?,?,'queued',?)")->execute([$id,$owner,$projectId,$revision,$plan,time()]);
         }
+        if ($origin!==null) {
+            require_once __DIR__.'/video-export-chat-v1.php';
+            vp3_video_export_chat_attach_v1($pdo,$user,$id,$origin);
+        }
         return ['export'=>['id'=>$id,'revision'=>$revision,'state'=>'queued','progress'=>0,'updated_at'=>time()]];
     });
+}
+
+/** Called under the export owner's write lock. */
+function vp3_video_export_requeue_v1(PDO $pdo, array $job, string $plan): array
+{
+    $now = time();
+    $pdo->prepare("UPDATE vp3_video_exports_v1 SET plan_json=?,state='queued',progress=0,attempts=0,lease_id=NULL,
+        lease_until=0,asset_id=NULL,error_message='',updated_epoch=? WHERE id=? AND owner_user_id=?")
+        ->execute([$plan,$now,$job['id'],$job['owner_user_id']]);
+    if (schema_metadata_table_exists($pdo,'vp3_video_export_chat_v1')) {
+        $pdo->prepare('UPDATE vp3_video_export_chat_v1 SET delivered=0,announced=1 WHERE export_id=?')->execute([$job['id']]);
+    }
+    return ['export'=>['id'=>$job['id'],'revision'=>$job['revision'],'state'=>'queued','progress'=>0,'updated_at'=>$now]];
 }
 
 function vp3_video_export_asset_v1(array $job, array $user): ?array

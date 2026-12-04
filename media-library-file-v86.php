@@ -29,7 +29,7 @@ $status = 200;
 
 header('Content-Type: ' . (string)$row['mime_type']);
 header('Accept-Ranges: bytes');
-header('Cache-Control: private, max-age=3600');
+header(($row['source']??null)==='video_export' ? 'Cache-Control: private, no-store' : 'Cache-Control: private, max-age=3600');
 header('X-Content-Type-Options: nosniff');
 header('Content-Disposition: inline; filename="media-' . $assetId . '.' . media_studio_extension_for_mime((string)$row['mime_type']) . '"');
 

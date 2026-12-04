@@ -5,6 +5,7 @@ if (PHP_SAPI!=='cli') { http_response_code(404);exit; }
 ini_set('display_errors','stderr');
 require __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/video-export-render-v1.php';
+require_once __DIR__.'/includes/video-export-chat-v1.php';
 
 $pdo=db();
 if (!$pdo||!vp3_video_export_ready_v1($pdo)) { fwrite(STDERR,"Run Database Upgrade for video export.\n");exit(1); }
@@ -37,6 +38,11 @@ try {
     vp3_video_export_worker_seen_v1($pdo,'unavailable');
     fwrite(STDERR,"The video export worker could not complete its run.\n");
 } finally {
+    try {
+        vp3_video_export_chat_flush_v1($pdo);
+    } catch (Throwable) {
+        fwrite(STDERR,"Chat export delivery will retry on the next worker run.\n");
+    }
     flock($lock,LOCK_UN);
     fclose($lock);
 }

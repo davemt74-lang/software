@@ -336,6 +336,14 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
             if($exactChat&&$cid>0){
                 require_once __DIR__.'/agent-video-specialist-v1.php';
                 $out['video_submissions']=vp3_top_of_mind_video_signals_v1($pdo,$live,$principal,$agentId,$cid);
+                if (function_exists('knowledge_retrieval_v162_owner_session') && knowledge_retrieval_v162_owner_session($live,$principal)) {
+                    require_once __DIR__.'/video-export-chat-v1.php';
+                    $exports=vp3_video_export_chat_updates_v1($pdo,$live,$agentId,$cid,false);
+                    $out['video_exports']=array_map(static function(array $export):array {
+                        unset($export['speech'],$export['actions']);
+                        return $export;
+                    },$exports);
+                }
             }
             $health=$out['state']==='ready'?vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)
                 :['state'=>$out['state'],'active_jobs'=>[]];
