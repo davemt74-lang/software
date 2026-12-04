@@ -587,9 +587,17 @@ try{
   await main.getByRole('button',{name:'End trip',exact:true}).click();
   await guestPanel.waitFor({state:'hidden'});
   assert.equal((await projectGuest(endLink)).status(),404,'ending the trip ends an otherwise-valid guest link');
-  await history.getByText('Trip history',{exact:true}).click();
-  await history.getByText(/East Market · /).first().click();
-  const restSummary=history.locator('section').filter({has:history.getByRole('heading',{name:'Restroom',exact:true})});
+  const historyQuery=new URLSearchParams({action:'trip_history',device_id:device.id});
+  const archived=(await data(await desktop.request.get('/api/phone-tracking-v1.php?'+historyQuery,{
+    headers:{'X-VP3-Working-Attention':owner.binding}
+  }))).trip_history.items.find(trip=>trip.trip_ref===searchContext.trip_ref);
+  const restroom=archived?.stops?.find(stop=>stop.name==='Restroom');
+  assert.equal(restroom?.outcome,'visited',JSON.stringify(archived));
+  assert.ok(restroom.parked_seconds>=20);
+  if(!await history.evaluate(details=>details.open))await history.locator(':scope > summary').click();
+  const recap=history.locator('details').filter({has:main.getByRole('heading',{name:'Restroom',exact:true,includeHidden:true})});
+  await recap.locator(':scope > summary').click();
+  const restSummary=recap.locator('section').filter({has:main.getByRole('heading',{name:'Restroom',exact:true})});
   await restSummary.getByText(/Visited · \d+ (?:sec|min) parked/).waitFor();
   await restSummary.getByRole('button',{name:'Save as favorite'}).click();
   await restSummary.getByText('Saved as a favorite.').waitFor();
@@ -604,7 +612,7 @@ try{
   }))).location_memory;
   assert.ok(memory.visits.some(visit=>visit.label==='Restroom'));
   assert.deepEqual(errors,[]);
-  console.log('PASS On the Way browser: bounded route searches, spoken options, confirmation, changed and over-limit detours, companion updates, trip opt-in, Location memory, GPS fallback and departure.');
+  console.log('PASS On the Way browser: spoken search and stop review, desktop and mobile guest links, guest revocation, ordered waypoints, GPS stop tracking, and explicit visit and favorite saves.');
 }finally{
   if(browser)await browser.close();
   if(app)app.kill();
