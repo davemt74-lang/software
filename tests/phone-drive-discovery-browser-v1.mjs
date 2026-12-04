@@ -231,12 +231,47 @@ try{
   await ownerPanel.getByRole('button',{name:'Turn on discovery'}).click();
   await ownerPanel.getByRole('button',{name:'Find dinner'}).click();
   const stopPanel=main.getByRole('region',{name:'Optional trip stop'});
+  const suggestions=stopPanel.locator('#phone-trip-stop-suggestion');
+  const suggestionNotices=()=>JSON.parse(db(`$pdo=new PDO('sqlite:'.$argv[1]);echo json_encode($pdo->query("SELECT * FROM notifications WHERE source_type='phone_trip_stop_suggestion'")->fetchAll(PDO::FETCH_ASSOC));`));
+  await phonePanel.getByRole('button',{name:'Find dinner'}).click();
+  const suggestTacos=phonePanel.getByRole('button',{name:'Suggest stop · Northside Tacos'});
+  const tacoInput=phone.waitForRequest(request=>request.method()==='POST'&&request.url().endsWith('/api/phone-location-v1.php')
+    &&request.postDataJSON().action==='trip_stop_suggest');
+  await suggestTacos.click();
+  const tacoSuggestion=(await tacoInput).postDataJSON();
+  delete tacoSuggestion.action;
+  await phonePanel.getByText('Suggested Northside Tacos · Waiting for the owner',{exact:true}).waitFor();
+  await suggestions.getByText(/Northside Tacos · \+ 3 min · Estimated arrival/).waitFor();
+  let active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  const stoppedRef=active.trip.current.trip_ref;
+  const tacoPreview=active.trip.current.stop_plan.suggestion.preview.ref;
+  assert.equal(active.trip.current.stop_plan.stop,null,'a suggestion cannot change the route');
+  assert.equal((await phoneAPI(unrelated,'trip_stop_suggest',tacoSuggestion)).status(),409,'a different paired phone cannot suggest for this trip');
+  assert.equal((await phoneAPI(handset,'trip_stop_suggest',{...tacoSuggestion,latitude:33.45})).status(),422,'the paired phone cannot supply its own coordinates');
+  assert.equal((await data(await phoneAPI(handset,'trip_stop_suggest',tacoSuggestion))).duplicate,true);
+  const stopNotices=suggestionNotices();
+  assert.equal(stopNotices.length,1,'an exact resend creates one owner notification');
+  assert.equal(Number(stopNotices[0].user_id),1);
+  assert.match(stopNotices[0].body,/Northside Tacos · \+ 3 min detour · Estimated arrival in 19 min/);
+  assert.match(stopNotices[0].target_url,new RegExp('device_id='+device.id+'#phone-trip-stop$'));
+  const reviewContext=await browser.newContext({baseURL});
+  await reviewContext.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
+  const review=await reviewContext.newPage();
+  await review.goto(stopNotices[0].target_url);
+  await review.getByText('Suggested by this phone',{exact:true}).waitFor();
+  await reviewContext.close();
+  await suggestions.getByRole('button',{name:'Dismiss',exact:true}).click();
+  await suggestions.waitFor({state:'hidden'});
+  const stale=await ownerAPI('owner_trip_stop_set',{device_id:device.id,trip_ref:stoppedRef,
+    stop_revision:tacoSuggestion.stop_revision,destination_revision:tacoSuggestion.destination_revision,preview_ref:tacoPreview});
+  assert.equal(stale.status(),409,'a dismissed suggestion cannot be approved from an old page');
+  assert.equal((await data(await phoneAPI(handset,'trip_stop_suggest',tacoSuggestion))).duplicate,true);
+  assert.equal(suggestionNotices().length,1);
   const previewStop=ownerPanel.getByRole('button',{name:'Preview stop · Northside Tacos'});
   await desktop.setGeolocation({...origin,latitude:33.4502});
   await previewStop.click();
   await stopPanel.getByText(/Northside Tacos · \+ 3 min · Estimated arrival/).waitFor();
-  let active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
-  const stoppedRef=active.trip.current.trip_ref;
+  active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
   assert.equal(active.trip.current.stop_plan.stop,null,'a preview never shares a stop');
   await stopPanel.getByRole('button',{name:'Add stop',exact:true}).click();
   await phone.locator('#phone-owner-trip-stop').filter({hasText:'Northside Tacos'}).waitFor();
@@ -270,10 +305,25 @@ try{
   assert.equal(active.trip.current.stop_plan.stop,null);
   assert.equal(active.trip.current.trip_ref,stoppedRef);
 
+  const favoriteInput={trip_ref:stoppedRef,stop_revision:active.trip.current.stop_plan.revision,
+    destination_revision:active.trip.current.plan.destination_revision,source_kind:'favorite',source_id:favorite.id,request_id:randomUUID()};
+  db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('UPDATE vp3_phone_trip_stops_v1 SET suggestion_retry=0');`);
+  assert.equal((await phoneAPI(handset,'trip_stop_suggest',favoriteInput)).status(),409,'private favorites cannot be suggested by ID');
   await stopPanel.getByLabel('Favorite destination for the stop').selectOption(favorite.id);
-  await stopPanel.getByRole('button',{name:'Preview favorite stop'}).click();
-  await stopPanel.getByText(/Coffee stop · \+ 3 min/).waitFor();
-  await stopPanel.getByRole('button',{name:'Add stop',exact:true}).click();
+  await stopPanel.getByRole('button',{name:'Share selected favorite with this phone'}).click();
+  await phonePanel.getByRole('button',{name:'Suggest favorite · Coffee stop'}).click();
+  await suggestions.getByText(/Coffee stop · \+ 3 min · Estimated arrival/).waitFor();
+  active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  assert.deepEqual(active.trip.current.stop_plan.shared_favorite,{id:favorite.id,name:favorite.name},'only the chosen favorite name and reference are shared');
+  const savedPreview=active.trip.current.stop_plan.suggestion.preview.ref;
+  db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec("UPDATE vp3_phone_trip_stops_v1 SET preview_retry=0,suggestion_json=json_set(suggestion_json,'$.review.expires_epoch',0)");`);
+  await suggestions.getByRole('button',{name:'Refresh estimate'}).click();
+  await suggestions.getByRole('button',{name:'Add stop',exact:true}).waitFor();
+  assert.equal((await ownerAPI('owner_trip_stop_set',{device_id:device.id,trip_ref:stoppedRef,
+    stop_revision:favoriteInput.stop_revision,destination_revision:favoriteInput.destination_revision,preview_ref:savedPreview})).status(),409,
+    'the owner can only accept the displayed, current review');
+  await suggestions.getByRole('button',{name:'Add stop',exact:true}).click();
+  assert.equal(suggestionNotices().length,2,'refreshing and accepting a suggestion does not notify again');
   await phone.locator('#phone-owner-trip-stop').filter({hasText:'Next stop · Coffee stop'}).waitFor();
   await desktop.setGeolocation({latitude:favorite.latitude,longitude:favorite.longitude,accuracy:6});
   await stopPanel.getByText('At Coffee stop',{exact:true}).waitFor({timeout:40000});

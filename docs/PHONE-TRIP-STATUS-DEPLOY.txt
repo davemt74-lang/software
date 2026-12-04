@@ -67,6 +67,15 @@ VP3 Phone trip status controls
    Skip stop are also available. Run Database Upgrade to enable automatic
    stop detection. Stop coordinates are kept for the active trip.
 
+   Run Database Upgrade to let the paired phone suggest a stop from On the
+   Way. The owner gets a VP3 notification with the detour and revised arrival
+   estimate. In Connected phones, choose Add stop or Dismiss. Refresh the
+   estimate if it expires before review. One suggestion can be pending at a
+   time, and an accepted suggestion uses the trip's single optional stop.
+   To make a saved favorite available, select it under Optional trip stop
+   and choose Share selected favorite with this phone. The selected favorite
+   is available on that paired phone for the trip, until sharing is withdrawn.
+
    To alert the paired phone when the ETA changes, enable Notify this phone
    about ETA changes in the active trip. Two fresh road estimates must put
    arrival at least five minutes earlier or later than the last baseline.

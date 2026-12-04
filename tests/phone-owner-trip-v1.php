@@ -422,6 +422,37 @@ if(function_exists('curl_init')){
     $skipped=$setStop($skipStop)['owner_location'];
     ppd_check($skipped['trip']['current']['stop_plan']['stop']===null&&$skipped['trip']['current']['stop_plan']['revision']===2
         &&$skipped['trip']['current']['destination']===$routeTrip['destination']&&$setStop($skipStop)['duplicate'],'skipping the waypoint is idempotent and continues the same trip');
+    foreach(['shared_favorite','suggestion_json','suggestion_retry'] as $column){
+        $pdo->exec("ALTER TABLE vp3_phone_trip_stops_v1 DROP COLUMN $column");
+        unset(schema_metadata_state($pdo)->columns['vp3_phone_trip_stops_v1'][$column]);
+    }
+    $favorite=vp3_phone_places_owner_v1($pdo,1,'save_destination',[
+        'request_id'=>bin2hex(random_bytes(16)),'name'=>'Shared cafe','latitude'=>33.46,'longitude'=>-112.074,'favorite'=>true])['place'];
+    $holderSuggestion=['trip_ref'=>$routeRef,'stop_revision'=>2,'destination_revision'=>2,
+        'source_kind'=>'favorite','source_id'=>$favorite['id'],'request_id'=>bin2hex(random_bytes(16))];
+    ppd_reject(503,fn()=>vp3_phone_device_v1($pdo,$a['token'],'trip_stop_suggest',$holderSuggestion),'an earlier stop schema still serves normal stops and requires an upgrade for suggestions');
+    vp3_phone_trip_stop_install_v1($pdo,$dsn?' ENGINE=InnoDB':'');
+    ppd_check((int)vp3_phone_trip_stop_row_v1($pdo,$routeRef)['revision']===2&&vp3_phone_trip_stop_suggestions_ready_v1($pdo),
+        'the additive suggestion migration preserves trip stop revisions');
+    ppd_reject(409,fn()=>vp3_phone_device_v1($pdo,$a['token'],'trip_stop_suggest',$holderSuggestion),'private owner favorites are unavailable to the phone');
+    $shareFavorite=['device_id'=>$id,'trip_ref'=>$routeRef,'destination_revision'=>2,'choice'=>'share_favorite',
+        'target_ref'=>$favorite['id'],'request_id'=>bin2hex(random_bytes(16))];
+    $editSuggestion=fn(array $input)=>vp3_phone_trip_stop_suggestion_owner_v1($pdo,1,$input);
+    ppd_reject(404,fn()=>vp3_phone_trip_stop_suggestion_owner_v1($pdo,2,$shareFavorite),'another account cannot share a favorite on the trip');
+    $favoriteView=$editSuggestion($shareFavorite)['owner_location']['trip']['current']['stop_plan'];
+    ppd_check($favoriteView['shared_favorite']===['id'=>$favorite['id'],'name'=>'Shared cafe']&&$editSuggestion($shareFavorite)['duplicate'],
+        'only the explicit favorite name and ID are projected for the trip');
+    $suggestionLease=vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$holderSuggestion):array{
+        vp3_phone_account_v1($pdo,1,true);
+        return vp3_phone_trip_stop_suggest_claim_v1($pdo,$d,$holderSuggestion,time());
+    });
+    ppd_check($suggestionLease['stop']['name']==='Shared cafe'&&vp3_phone_trip_stop_active_v1($pdo,$routeRef)===null,
+        'claiming a suggestion only reserves a route comparison');
+    ppd_reject(409,fn()=>vp3_phone_device_v1($pdo,$a['token'],'trip_stop_suggest',$holderSuggestion),'a concurrent send cannot start a second comparison');
+    $withdrawFavorite=$editSuggestion(array_replace($shareFavorite,['choice'=>'remove_favorite','request_id'=>bin2hex(random_bytes(16))]));
+    ppd_check($withdrawFavorite['owner_location']['trip']['current']['stop_plan']['shared_favorite']===null
+        &&vp3_phone_trip_stop_suggestion_v1(vp3_phone_trip_stop_row_v1($pdo,$routeRef),time())===null,
+        'withdrawing a shared favorite immediately fences its pending comparison');
     $setAlerts=fn(array $fields)=>vp3_phone_trip_route_owner_v1($pdo,1,$fields,true);
     $enableAlerts=array_replace($enableRoute,['route_revision'=>2,'request_id'=>bin2hex(random_bytes(16))]);
     $refreshEta=['device_id'=>$id,'trip_ref'=>$routeRef,'share_ref'=>$withRoute['point']['share_ref'],'publisher_ref'=>''];
