@@ -9,6 +9,7 @@
   const dialog = $('desk-dialog'), body = $('desk-dialog-body'), status = $('desk-status'), cards = $('desk-cards'), stage = $('desk-stage');
   const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',production_task:'Production task',contact:'Contact',scheduled_call:'Scheduled call'};
   let selected = root.dataset.production, data = null, busy = false, dirty = false, dead = false, serial = 0, openVersion = 0, positions = {}, layoutRevision = 0, drag = null, undo = null;
+  let taskQueue = null;
   const intents = new Map(), requests = new Set();
   const announce = (text, error = false) => { status.textContent = text; status.dataset.error = String(error); };
   function button(text, run, cls = '') { const b = el('button', text, cls); b.type = 'button'; b.onclick = () => void Promise.resolve().then(run).catch(e=>announce(e.message,true)); return b; }
@@ -31,10 +32,15 @@
     n.addEventListener('change', () => dirty = true); return n;
   }
   function open(title) {
+    taskQueue?.dispose(); taskQueue = null;
     openVersion++; body.querySelectorAll('video,audio').forEach(n=>n.pause()); delete dialog.dataset.nodeId; dirty = false;
     $('desk-dialog-title').textContent = title; body.replaceChildren(); if(!dialog.open)dialog.showModal(); return body;
   }
-  dialog.addEventListener('close', () => { body.querySelectorAll('video,audio').forEach(n => n.pause()); body.replaceChildren(); dirty = false; });
+  dialog.addEventListener('close', () => {
+    if(dialog.open)return;
+    taskQueue?.dispose(); taskQueue=null;
+    body.querySelectorAll('video,audio').forEach(n => n.pause()); body.replaceChildren(); dirty = false;
+  });
   async function request(action, fields = {}, endpoint = root.dataset.endpoint) {
     const controller = new AbortController(); requests.add(controller); const timeout = setTimeout(() => controller.abort(), action === 'email_check' ? 110000 : 35000);
     try {
@@ -79,6 +85,7 @@
     if (dead) return;
     $('desk-title').textContent = 'Production Home'; $('desk-layout-help').hidden = true; stage.hidden = true; $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren();
     const toolbar = $('desk-toolbar'); toolbar.replaceChildren(button('+ Production',createProduction,'desk-primary'),button('Refresh',async () => {try {await home();} catch(e) {announce(e.message,true);}}));
+    if (window.VP3ProductionTaskQueueV1) toolbar.append(button('My Production Tasks',()=>showTaskQueue()));
     const host = $('desk-home'); if (!after) {host.replaceChildren(el('p','Open a production to work with its shared stories, media and team.')); host.append(el('div',undefined,'desk-home-grid'));}
     host.querySelector('[data-more]')?.remove(); const grid = host.querySelector('.desk-home-grid');
     for (const p of d.productions) {
@@ -102,6 +109,7 @@
     const toolbar = $('desk-toolbar');toolbar.replaceChildren(button('Production Home',async () => {selected='';data=null;const u=new URL(location.href);u.searchParams.delete('production');history.replaceState(null,'',u);await home();}),button('Refresh',async()=>{try{await refresh();announce('Desk refreshed.');}catch(e){announce(e.message,true);}}));
     if (undo && data.production.state === 'active') toolbar.append(button('Undo removal',async()=>{const u=undo;const result=await mutate(u.action,{id:u.id,expected_revision:u.expected_revision});if(result){undo=null;render();}}));
     if (data.production.owner_id === uid) toolbar.append(link('Capture assignments',base+'productions.php?production='+selected));
+    if (data.production.owner_id === uid && window.VP3ProductionTaskQueueV1) toolbar.append(button('Team Tasks',()=>showTaskQueue(selected)));
     const tools = $('desk-tools'), row = el('div',undefined,'desk-tools-row'), actions = el('div',undefined,'desk-actions'); tools.replaceChildren(row);
     if (data.can_add) actions.append(button('+ Add item',addItem,'desk-primary'),button('+ Knowledge folder',()=>createGroup('folder_create','Knowledge folder'),'desk-quick'),button('+ Story',()=>createGroup('story_create','Story'),'desk-quick'),button('+ Series',()=>createGroup('series_create','Series'),'desk-quick'),button('Connect items',connect,'desk-quick'));
     actions.append(button('Team',team),button('Tidy my layout',tidy));
@@ -255,7 +263,24 @@
     const values=Object.fromEntries(formatter.formatToParts(epoch*1000).map(part=>[part.type,part.value]));
     return values.year+'-'+values.month+'-'+values.day+'T'+values.hour+':'+values.minute;
   }
-  function taskForm(email,task=null) {
+  function showTaskQueue(productionId='') {
+    const host=el('div');
+    open(productionId?'Team Tasks':'My Production Tasks').append(host);
+    const version=openVersion;
+    const current=()=>dialog.open&&version===openVersion&&(!productionId||selected===productionId);
+    taskQueue=window.VP3ProductionTaskQueueV1.mount({host,productionId,current,
+      onChange:()=>{if(productionId)void refresh().catch(error=>announce(error.message,true));},
+      edit:productionId?async item=>{
+        try {
+          const result=await request('node_read',{production_id:productionId,id:item.id});
+          if(!current())return;
+          if(!result.node?.can_edit||result.node.kind!=='production_task')throw Error('This task cannot be edited.');
+          taskForm(null,result.node,()=>showTaskQueue(productionId));
+        }catch(error){if(current())announce(error.message,true);}
+      }:null
+    });
+  }
+  function taskForm(email,task=null,returnToQueue=null) {
     const saved=task?.source.task;
     const timezone=saved?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
     const f=el('form'),id=task?.id||makeId();
@@ -276,11 +301,15 @@
     assignee.addEventListener('change',setReminder);setReminder();
     f.append(el('p','Times use '+timezone+'. A reminder sends an in-app notification to the assignee.','desk-form-note'));
     if(!task)f.append(el('p','The team can see the task title and instructions. The source email keeps its own sharing settings.','desk-form-note'));
-    submit(f,task?'Save task':'Create task',d=>mutate(task?'task_edit':'task_create_from_email',{
-      id,expected_revision:(task||email).revision,...(email?{email_id:email.id}:{}),
-      title:d.get('title'),note:d.get('note'),assignee_id:Number(assignee.value),due_local:d.get('due_local'),
-      reminder_local:reminder.value,timezone
-    },{message:task?'Production task updated.':'Production task created.'}));
+    if(returnToQueue)f.append(button('Back to Team Tasks',()=>{if(!busy)returnToQueue();}));
+    submit(f,task?'Save task':'Create task',async d=>{
+      const result=await mutate(task?'task_edit':'task_create_from_email',{
+        id,expected_revision:(task||email).revision,...(email?{email_id:email.id}:{}),
+        title:d.get('title'),note:d.get('note'),assignee_id:Number(assignee.value),due_local:d.get('due_local'),
+        reminder_local:reminder.value,timezone
+      },{message:task?'Production task updated.':'Production task created.'});
+      if(result&&returnToQueue)returnToQueue();
+    });
   }
   function taskDetails(host,node) {
     const task=node.source.task;
@@ -401,12 +430,12 @@
   void refresh().then(async()=>{
     if(!selected)return;
     announce('Desk ready. Your layout is private.');
-    const current=new URL(location.href),task=current.searchParams.get('task');
-    if(task){
-      current.searchParams.delete('task');history.replaceState(null,'',current);
-      const node=data.nodes.find(n=>n.id===task && n.kind==='production_task' && n.source.available && !n.restricted);
+    const current=new URL(location.href),task=current.searchParams.get('task'),source=current.searchParams.get('source');
+    if(task||source){
+      current.searchParams.delete('task');current.searchParams.delete('source');history.replaceState(null,'',current);
+      const node=data.nodes.find(n=>n.id===(task||source) && (task?n.kind==='production_task':['email','story'].includes(n.kind)) && n.source.available && !n.restricted);
       if(node)await inspect(node);
-      else announce('Production task unavailable.',true);
+      else announce(task?'Production task unavailable.':'Production source unavailable.',true);
     }
   }).catch(e=>announce(e.message,true));
 })();

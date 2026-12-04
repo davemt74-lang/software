@@ -5,6 +5,7 @@ require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/production-desk-schema-v1.php';
 require_once __DIR__.'/production-desk-sources-v1.php';
 require_once __DIR__.'/production-desk-tasks-v1.php';
+require_once __DIR__.'/production-task-queue-v1.php';
 
 const VP3_DESK_KINDS_V1 = ['series','story','knowledge_folder','knowledge_item','media','music','playlist','youtube','email','email_filter','canvas','task','task_list','contact','scheduled_call'];
 

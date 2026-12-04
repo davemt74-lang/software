@@ -1,0 +1,15 @@
+.vp3-production-task-queue {display:grid;gap:12px;margin:16px 0;min-width:0}
+.vp3-production-task-actions {display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.vp3-production-task-actions select {flex:1;min-width:0}
+.vp3-production-task-actions :is(button,select,a),.vp3-production-task-results>button {
+    font:inherit;color:inherit;min-height:40px;max-width:100%;border:1px solid #c6d0dd;border-radius:8px;
+    padding:7px 10px;background:transparent;
+}
+.vp3-production-task-actions a {display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:3px}
+.vp3-production-task-actions button:disabled,.vp3-production-task-results>button:disabled {opacity:.55}
+.vp3-production-task-queue p {margin:0;overflow-wrap:anywhere}
+.vp3-production-task-queue [role=status]:empty {display:none}
+.vp3-production-task-results {display:grid;gap:10px}
+.vp3-production-task-result {display:grid;gap:6px;padding:12px;border:1px solid #c6d0dd;border-radius:10px;min-width:0}
+.vp3-production-task-result h3 {font-size:1rem;line-height:1.3;margin:0;overflow-wrap:anywhere}
+.vp3-production-task-result p {font-size:.88rem}
