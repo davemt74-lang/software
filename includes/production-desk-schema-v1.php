@@ -13,6 +13,11 @@ function vp3_desk_task_handoffs_ready_v1(PDO $pdo): bool
         && schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1','progress_note');
 }
 
+function vp3_desk_task_history_ready_v1(PDO $pdo): bool
+{
+    return schema_metadata_table_exists($pdo,'vp3_desk_task_history_v1');
+}
+
 /** Explicit Database Upgrade only. Desk content is shared; layout belongs to a member. */
 function vp3_desk_install_v1(PDO $pdo, string $tail): void
 {
@@ -57,6 +62,10 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         label VARCHAR(40) NOT NULL, target_id CHAR(32) NOT NULL, event_number BIGINT NOT NULL, created_epoch BIGINT NOT NULL,
         FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE
     )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_task_history_v1 (
+        event_id CHAR(32) PRIMARY KEY, note VARCHAR(1000) NOT NULL,
+        FOREIGN KEY(event_id) REFERENCES vp3_desk_activity_v1(id) ON DELETE CASCADE
+    )".$tail);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_email_checks_v1 (
         id CHAR(32) PRIMARY KEY, node_id CHAR(32) NOT NULL, owner_user_id INT UNSIGNED NOT NULL,
         node_revision INT NOT NULL, check_number BIGINT NOT NULL, request_hash CHAR(64) NOT NULL,
@@ -82,11 +91,14 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
             $pdo->exec("ALTER TABLE vp3_desk_tasks_v1 ADD COLUMN $column $definition");
         }
     }
-    foreach (['vp3_desk_nodes_v1'=>['idx_desk_nodes_v1','production_id,deleted,created_epoch,id'],
-        'vp3_desk_activity_v1'=>['idx_desk_activity_v1','production_id,event_number,id'],
-        'vp3_desk_email_checks_v1'=>['idx_desk_checks_v1','node_id,check_number,id'],
-        'vp3_desk_email_watch_v1'=>['idx_desk_watch_v1','enabled,next_epoch'],
-        'vp3_desk_tasks_v1'=>['idx_desk_task_reminders_v1','reminded_epoch,reminder_epoch,assignee_id']] as $table=>[$name,$columns]) {
+    foreach ([
+        ['vp3_desk_nodes_v1','idx_desk_nodes_v1','production_id,deleted,created_epoch,id'],
+        ['vp3_desk_activity_v1','idx_desk_activity_v1','production_id,event_number,id'],
+        ['vp3_desk_activity_v1','idx_desk_task_history_v1','production_id,target_id,event_number'],
+        ['vp3_desk_email_checks_v1','idx_desk_checks_v1','node_id,check_number,id'],
+        ['vp3_desk_email_watch_v1','idx_desk_watch_v1','enabled,next_epoch'],
+        ['vp3_desk_tasks_v1','idx_desk_task_reminders_v1','reminded_epoch,reminder_epoch,assignee_id'],
+    ] as [$table,$name,$columns]) {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') $pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table ($columns)");
         else {
             $q=$pdo->prepare('SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?');

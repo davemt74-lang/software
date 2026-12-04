@@ -312,6 +312,66 @@ try{
   check(sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_blocked' AND user_id=1 AND is_read=1\")->fetchColumn();")==='1',
     'one blocker notice reaches the owner and opens the exact task with the assignee’s note');
   await ownerNotices.close();
+  const ownerHistory=ownerRow.locator('.vp3-production-task-history');
+  await ownerHistory.getByText('Task history',{exact:true}).click();
+  await ownerHistory.getByText(blockerNote,{exact:true}).waitFor();
+  const decision='Pick up the signed copy at <west desk>.';
+  await ownerHistory.getByLabel('Reply',{exact:true}).fill(decision);
+  const replyRetries=[];
+  await o.route('**/api/production-desk-v1.php',async route=>{
+    const payload=route.request().postDataJSON();
+    if(payload.action==='task_reply'){
+      replyRetries.push(payload);
+      if(replyRetries.length===1){await route.fetch();await route.abort();return;}
+    }
+    await route.continue();
+  });
+  await ownerHistory.getByRole('button',{name:'Send reply',exact:true}).click();
+  await ownerHistory.getByText('The reply could not be confirmed. Send it again to check.',{exact:true}).waitFor();
+  await ownerHistory.getByRole('button',{name:'Send reply',exact:true}).click();
+  await ownerHistory.getByText('Reply sent.',{exact:true}).waitFor();
+  await o.unroute('**/api/production-desk-v1.php');
+  check(replyRetries.length===2&&replyRetries[0].operation_id===replyRetries[1].operation_id&&
+    await ownerHistory.getByText(decision,{exact:true}).count()===1&&await ownerRow.isVisible(),
+    'the owner replies in Team Tasks and retrying a lost response leaves one dated message and keeps the task blocked');
+
+  await m.goto(origin+'/notifications.php');
+  await m.locator('.notification-row').getByText('Reply on production task',{exact:true}).click();
+  const linkedHistory=m.getByRole('dialog').locator('.vp3-production-task-history');
+  await m.getByRole('dialog').getByRole('heading',{name:queueTitle,exact:true}).waitFor();
+  await linkedHistory.getByText(decision,{exact:true}).waitFor();
+  check(await linkedHistory.locator('time[datetime]').count()>1&&
+    sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_reply' AND user_id=2 AND is_read=1\")->fetchColumn();")==='1',
+    'the reply notice opens the exact task and displays the dated discussion to the assignee');
+
+  await openMy();
+  const homeHistory=myRow.locator('.vp3-production-task-history');
+  await homeHistory.getByText('Task history',{exact:true}).click();
+  await homeHistory.getByText(decision,{exact:true}).waitFor();
+  const followUp='The copy is there. I still need the witness signature.';
+  await homeHistory.getByLabel('Reply',{exact:true}).fill(followUp);
+  await homeHistory.getByRole('button',{name:'Send reply',exact:true}).click();
+  await homeHistory.getByText('Reply sent.',{exact:true}).waitFor();
+  check(await homeHistory.getByText(followUp,{exact:true}).isVisible()&&
+    sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_reply' AND user_id=1\")->fetchColumn();")==='1',
+    'the assignee can reply from Production Home and the owner receives the follow-up notice');
+
+  const sidebarHistory=sidebarRow.locator('.vp3-production-task-history');
+  await sidebarHistory.getByText('Task history',{exact:true}).click();
+  await sidebarHistory.getByText(followUp,{exact:true}).waitFor();
+  check(await popup.evaluate(n=>n.scrollWidth<=n.clientWidth+1)&&
+    await sidebar.locator('#chatInput').inputValue()==='Unsaved Chat draft','Task history fits the mobile sidebar and keeps the Chat draft');
+  await sidebarHistory.getByRole('button',{name:'Resume work',exact:true}).click();
+  await popup.getByText('Production task resumed.',{exact:true}).waitFor();
+  await ownerQueue.getByRole('button',{name:'Refresh tasks',exact:true}).click();
+  await ownerRow.waitFor({state:'detached'});
+  await sidebarHistory.getByText('Task history',{exact:true}).click();
+  await sidebarHistory.getByText(followUp,{exact:true}).waitFor();
+  check((await call(owner,'node_read',{production_id:pid,id:queueTask})).node.source.task.progress==='in_progress'&&
+    await sidebarHistory.getByText('Work resumed',{exact:false}).isVisible()&&
+    await sidebarHistory.getByRole('button',{name:'Send reply',exact:true}).count()===0,
+    'resuming from the sidebar clears the Team Tasks blocker and retains its dated discussion');
+  await sidebar.screenshot({path:out+'/resumed-task-history.png',fullPage:true});
   await sidebar.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));
   await sidebar.locator('.vp3-production-task-queue').waitFor({state:'detached'});
   check(await sidebar.locator('[data-production-task-id]').count()===0,'the production queue closes when the Chat context changes');

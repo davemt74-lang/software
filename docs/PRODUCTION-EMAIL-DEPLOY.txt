@@ -52,6 +52,15 @@ Production task handoffs
   see that note. When an assignee flags a blocker, the production owner gets
   a notification and can find the task in the Blocked filter in Team Tasks.
 
+Resolving blockers
+- Run Database Upgrade to enable Task history and replies on existing tasks.
+- Open Task history on a blocked task in Team Tasks or My Production Tasks.
+  The owner and current assignee can reply. VP3 notifies the other person
+  and opens that task from the notice. Sending a reply keeps the task blocked.
+- The assignee can choose Resume work to move the task to In progress.
+  Task history keeps the dated replies and status changes, including the
+  latest progress note saved before this upgrade.
+
 Acceptance after upload:
 - Search/preview incoming mail in a production you own, then share one test email.
 - Add an already-open email to a production, including an optional story.

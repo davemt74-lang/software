@@ -65,11 +65,13 @@ function vp3_desk_revision_v1(array $r, mixed $rev): void
 {
     if (vp3_desk_int_v1($rev)!==(int)$r['revision']) throw new RuntimeException('This item changed. Refresh before saving.',409);
 }
-function vp3_desk_event_v1(PDO $pdo, array $s, string $label, string $target): void
+function vp3_desk_event_v1(PDO $pdo, array $s, string $label, string $target): string
 {
     $event_number=1+(int)vp3_desk_q_v1($pdo,'SELECT MAX(event_number) FROM vp3_desk_activity_v1 WHERE production_id=?',[$s['production']['id']])->fetchColumn();
+    $id=bin2hex(random_bytes(16));
     vp3_desk_q_v1($pdo,'INSERT INTO vp3_desk_activity_v1(id,production_id,user_id,label,target_id,event_number,created_epoch) VALUES(?,?,?,?,?,?,?)',
-        [bin2hex(random_bytes(16)),$s['production']['id'],$s['actor'],$label,$target,$event_number,time()]);
+        [$id,$s['production']['id'],$s['actor'],$label,$target,$event_number,time()]);
+    return $id;
 }
 function vp3_desk_parent_v1(PDO $pdo, array $s, ?string $parent, string $child): void
 {
@@ -137,7 +139,7 @@ function vp3_desk_read_v1(PDO $pdo, array $s, array $input): array
     if ($after!=='' && (!is_string($after)||!preg_match('/\A[0-9]{1,12}:[a-f0-9]{32}\z/D',$after))) throw new RuntimeException('Invalid history cursor.',422);
     $args=[$pid];$where='';
     if ($after!=='') { [$at,$ref]=explode(':',$after);$where=' AND (event_number<? OR (event_number=? AND id<?))';array_push($args,(int)$at,(int)$at,$ref); }
-    $events=vp3_desk_q_v1($pdo,'SELECT id,user_id,label,target_id,event_number,created_epoch FROM vp3_desk_activity_v1 WHERE production_id=?'.$where.' ORDER BY event_number DESC,id DESC LIMIT 51',$args)->fetchAll(PDO::FETCH_ASSOC);
+    $events=vp3_desk_q_v1($pdo,"SELECT id,user_id,label,target_id,event_number,created_epoch FROM vp3_desk_activity_v1 WHERE production_id=? AND label<>'task_reply'".$where.' ORDER BY event_number DESC,id DESC LIMIT 51',$args)->fetchAll(PDO::FETCH_ASSOC);
     $more=count($events)>50; $events=array_slice($events,0,50);$last=end($events);
     $removed=vp3_desk_q_v1($pdo,'SELECT id,kind,revision FROM vp3_desk_nodes_v1 WHERE production_id=? AND contributor_id=? AND deleted=1 ORDER BY updated_epoch DESC,id DESC LIMIT 30',[$pid,$s['actor']])->fetchAll(PDO::FETCH_ASSOC);
     $p=$s['production'];
@@ -180,9 +182,11 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'task_edit'=>['id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone'],
         'task_status'=>['id','expected_revision','completed'],
         'task_progress'=>['id','expected_revision','progress','note'],
+        'task_reply'=>['id','expected_revision','note'],
+        'task_history'=>['id','before'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
-    $read=in_array($action,['list','read','choices','node_read'],true);
+    $read=in_array($action,['list','read','choices','node_read','task_history'],true);
     if (array_diff(array_keys($input),array_merge($fields,['production_id'],$read?[]:['operation_id']))) throw new RuntimeException('Unsupported desk fields.',422);
     return vp3_desk_transaction_v1($pdo,static function() use($pdo,$actor,$action,$input,$authority,$read): array {
         $authority();vp3_desk_user_v1($pdo,$actor);
@@ -194,9 +198,10 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
             $more=count($rows)>30;$rows=array_slice($rows,0,30);
             return ['ok'=>true,'productions'=>$rows,'next'=>$more?end($rows)['id']:''];
         }
-        $s=vp3_desk_scope_v1($pdo,$actor,vp3_desk_id_v1($input['production_id']??null),!$read);
+        $s=vp3_desk_scope_v1($pdo,$actor,vp3_desk_id_v1($input['production_id']??null),!$read||$action==='task_history');
         if ($action==='read') return vp3_desk_read_v1($pdo,$s,$input);
         if ($action==='choices') return vp3_desk_choices_v1($pdo,$s,$input);
+        if ($action==='task_history') return vp3_desk_task_history_v1($pdo,$s,$input);
         if ($action==='node_read') {
             $n=vp3_desk_row_v1($pdo,$s,'nodes',vp3_desk_id_v1($input['id']??null));
             if (!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Contribution unavailable.',404);
@@ -274,7 +279,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
     }
     if ($action==='filter_save') return vp3_desk_filter_save_v1($pdo,$s,$in);
     if ($action==='filter_pause') return vp3_desk_filter_pause_v1($pdo,$s,$in);
-    if (in_array($action,['task_create_from_email','task_edit','task_status','task_progress'],true)) return vp3_desk_task_mutate_v1($pdo,$s,$action,$in);
+    if (in_array($action,['task_create_from_email','task_edit','task_status','task_progress','task_reply'],true)) return vp3_desk_task_mutate_v1($pdo,$s,$action,$in);
     if (in_array($action,['node_add','folder_create','series_create','story_create'],true)) {
         $id=vp3_desk_id_v1($in['id']??null);
         if (vp3_desk_q_v1($pdo,'SELECT 1 FROM vp3_desk_nodes_v1 WHERE id=?',[$id])->fetchColumn()) throw new RuntimeException('This contribution already exists.',409);
