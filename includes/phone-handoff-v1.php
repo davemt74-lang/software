@@ -120,6 +120,8 @@ function vp3_phone_handoff_owner_v1(PDO $pdo,array $user,string $action,array $i
 /** The next installation cannot carry over another holder's active grants. */
 function vp3_phone_handoff_reset_v1(PDO $pdo,array &$d,int $now):void
 {
+    vp3_phone_trip_history_clear_v1($pdo,$d);
+    if(vp3_phone_drive_schema_v1($pdo)&&($trip=vp3_phone_owner_trip_row_v1($pdo,$d)))vp3_phone_drive_clear_v1($pdo,$trip['trip_ref'],true);
     vp3_phone_push_revoke_v1($pdo,$d,$now);
     vp3_phone_end_location_v1($d,'off');
     $d['places_generation']=null;$d['place_permission_version']=(int)$d['place_permission_version']+1;

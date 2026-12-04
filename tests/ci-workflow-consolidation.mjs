@@ -78,6 +78,9 @@ for(const test of ['github-release-manifest-v1.py','github-release-proof-v1.php'
 assert.ok(gmail.includes('VP3_TEST_MYSQL_DSN= php tests/github-release-native-v1.php'),'Release receipts retain independent SQLite alongside native MySQL');
 assert.ok(gmail.includes('fileinfo, zip'),'Release qualification installs real ZipArchive');
 for(const file of ['release-receipt-1365.png','release-receipt-320.png','release-original-chat-320.png'])assert.ok(gmail.includes('test -s artifacts/chat-source-commands/github-releases/'+file),'Release browser evidence is mandatory: '+file);
+for(const test of ['github-release-compatibility-v1.php','github-release-coordination-native-v1.php','homeserver-linked-release-v1.php','github-release-coordination-http-v1.mjs','homeserver-linked-upload-http-v1.mjs','github-release-coordination-browser-v1.mjs'])assert.ok(gmail.includes('tests/'+test),'Section 11 keeps protocol, native, HTTP, publisher and browser acceptance: '+test);
+assert.ok(gmail.includes('VP3_TEST_MYSQL_DSN= php tests/github-release-coordination-native-v1.php'),'Section 11 retains SQLite plus MySQL');
+for(const file of ['linked-plan-1365.png','linked-plan-320.png','linked-original-chat-320.png'])assert.ok(gmail.includes('test -s artifacts/chat-source-commands/github-coordination/'+file),'Coordination screenshots remain mandatory: '+file);
 const deploy=fs.readFileSync(path.join(workflowDir,'production-deploy-package.yml'),'utf8');
 assert.ok(deploy.includes('python3 tools/github-release-manifest-v1.py'),'Established full Cloud producer binds payload to the exact Git tree');
 assert.ok(deploy.includes('VP3_RELEASE_POLICY.json'),'Established producer retains committed release policy');

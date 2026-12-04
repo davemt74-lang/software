@@ -1,0 +1,106 @@
+(() => {
+  'use strict';
+  const labels={
+    on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended',
+    destination_changed:'Destination changed',here:'I’m here',coming_out:'Coming out',
+    acknowledged:'Got it',running_late:'Running late'
+  };
+  const stamp=epoch=>new Date(epoch*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  function node(tag,text){
+    const element=document.createElement(tag);
+    if(text)element.textContent=text;
+    return element;
+  }
+  function entry(trip,remember){
+    const details=node('details'),summary=node('summary',trip.destination+' · '+stamp(trip.ended_epoch));
+    const timeline=node('ol');
+    timeline.className='phone-trip-timeline';
+    for(const event of trip.events){
+      if(!Object.hasOwn(labels,event.kind))continue;
+      const item=node('li');
+      item.dataset.reached='true';
+      const label=event.kind==='running_late'?labels[event.kind]+' · '+event.minutes+' min':labels[event.kind];
+      item.append(node('strong',label),node('span',stamp(event.epoch)));
+      timeline.append(item);
+    }
+    details.append(summary,timeline);
+    if(remember){
+      const control=node('button','Remember this trip'),notice=node('p');
+      control.type='button';notice.setAttribute('role','status');
+      control.addEventListener('click',async event=>{
+        if(!event.isTrusted)return;
+        control.disabled=true;
+        try{await remember(trip.trip_ref);notice.textContent='Saved to your private Location memory.';}
+        catch(error){notice.textContent=error.status===409?'This trip is no longer available.':error.status===503?'Run Database Upgrade to use Location memory.':'Couldn’t remember this trip.';}
+        finally{control.disabled=false;}
+      });
+      details.append(control,notice);
+    }
+    return details;
+  }
+  window.VP3PhoneTripHistoryV1=({host,load,remember})=>{
+    if(!host)return null;
+    const status=node('p'),list=node('div'),more=node('button','More trips');
+    status.setAttribute('role','status');
+    more.type='button';more.hidden=true;
+    host.append(status,list,more);
+    let scope='',online=false,lastEnded='',version=0,loading=false,loaded=false,failed=false,cursor=null;
+    function controls(){
+      more.disabled=!online||loading;
+      more.hidden=!cursor&&!failed;
+      more.textContent=failed?'Retry':'More trips';
+    }
+    async function refresh(){
+      if(!scope||!online||loading||(loaded&&!cursor))return;
+      const attempt=version,connection=scope;
+      loading=true;failed=false;controls();
+      status.textContent=loaded?'Loading more trips…':'Loading trip history…';
+      try{
+        const result=await load(scope,cursor);
+        if(attempt!==version)return;
+        const save=remember?tripRef=>{
+          if(attempt!==version||!online)return Promise.reject(Error('Trip history changed.'));
+          return remember(connection,tripRef);
+        }:null;
+        list.append(...result.items.map(trip=>entry(trip,save)));
+        cursor=result.next;loaded=true;
+        status.textContent=list.childElementCount?'Completed trips from the last 30 days.':'No completed trips in the last 30 days.';
+      }catch(error){
+        if(attempt!==version)return;
+        if([401,403].includes(error.status)){
+          list.replaceChildren();loaded=false;cursor=null;
+          status.textContent='Trip history is unavailable for this connection.';
+        }else{
+          failed=true;
+          status.textContent='Couldn’t load trip history.';
+        }
+      }finally{
+        if(attempt===version){loading=false;controls();}
+      }
+    }
+    function reset(){
+      version++;loading=false;loaded=false;failed=false;cursor=null;
+      list.replaceChildren();status.textContent='';
+    }
+    host.addEventListener('toggle',()=>{if(host.open&&!loaded&&!failed)void refresh();});
+    more.addEventListener('click',()=>void refresh());
+    return {bind(id,enabled,connected,ended){
+      const next=enabled?id||'':'';
+      const changed=next!==scope;
+      if(changed){
+        host.open=false;scope=next;lastEnded='';reset();
+      }
+      const newEnd=Boolean(ended&&ended!==lastEnded);
+      if(newEnd){
+        if(lastEnded||loaded||loading)reset();
+        lastEnded=ended;
+      }
+      host.hidden=!scope;
+      const wentOnline=connected&&!online;
+      online=connected;controls();
+      if(!host.open||!scope)return;
+      if(!online&&!loaded&&!loading)status.textContent='Reconnect to load trip history.';
+      if(!loaded&&!failed&&(wentOnline||newEnd))void refresh();
+    }};
+  };
+})();

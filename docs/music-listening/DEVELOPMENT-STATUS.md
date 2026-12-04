@@ -2,6 +2,12 @@
 
 ## Current state
 
+Production Desk v1 adds read-only music and playlist references through the
+canonical catalog readers and native Player links. Playlist sharing does not
+publish private tracks or create listening receipts. Its focused acceptance and
+release qualification are recorded in [the desk contract](../production-desk-v1.md)
+and the implementation PR.
+
 Shared footer media navigation is implemented in the active candidate. An
 already opened YouTube video retains its native playback identity, actual
 playhead and paused state through page loads, with fresh source authorization.

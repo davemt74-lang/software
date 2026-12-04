@@ -12,6 +12,20 @@
     return seconds?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+' left':'Ended';
   };
   const coordinates=p=>p&&[p.latitude,p.longitude,p.accuracy].every(Number.isFinite)&&Math.abs(p.latitude)<=90&&Math.abs(p.longitude)<=180&&p.accuracy>=0;
+  function routeView(trip,owner,destination,fresh,now){
+    const route=trip?.route_eta;
+    if(!route||!owner||!destination||trip.share_ref!==owner.share_ref||!['on_my_way','nearby'].includes(trip.state))return null;
+    if(!fresh||route.status==='waiting_location')return {label:'Paused',note:'Waiting for live GPS'};
+    const refresh=Number.isSafeInteger(route.retry_epoch)&&route.retry_epoch<=now;
+    if(route.status==='estimated'&&Number.isSafeInteger(route.arrival_epoch)&&Number.isSafeInteger(route.valid_until)&&route.valid_until>now&&route.arrival_epoch>now){
+      const seconds=route.arrival_epoch-now;
+      const minutes=Math.ceil(seconds/60),hours=Math.floor(minutes/60);
+      const duration=seconds<60?'Under 1 min':hours?`${hours} hr ${minutes%60} min`:`${minutes} min`;
+      return {label:duration,arrival:route.arrival_epoch,refresh};
+    }
+    return route.status==='unavailable'?{label:'Unavailable',note:'Route estimate will retry when available',refresh}
+      :{label:'Updating',note:'Estimating from road speeds',refresh};
+  }
   function project(device,connected,now){
     const p=device?.owner_location?.point,approved=device?.status==='approved';
     const owner=approved&&coordinates(p)&&/^[a-f0-9]{32}$/.test(p.share_ref||'')
@@ -21,16 +35,36 @@
       &&Number.isSafeInteger(device.fix_at)&&device.fix_at>0&&device.fix_at<=now+5?device:null;
     const ownerFresh=Boolean(owner&&connected&&!owner.paused&&now-owner.updated_epoch<=20&&now-owner.fix_at<60);
     const phoneFresh=Boolean(phone&&connected&&device.location_state==='live'&&now-phone.fix_at<60);
-    return {owner,phone,ownerFresh,phoneFresh,distance:owner&&phone?distance(owner,phone):null};
+    const trip=device?.owner_location?.trip?.current,chosenDestination=trip?.destination;
+    const destination=owner&&coordinates(chosenDestination)?chosenDestination:null;
+    const target=chosenDestination?destination:phone;
+    return {owner,phone,destination,ownerFresh,phoneFresh,distance:owner&&target?distance(owner,target):null,
+      route:routeView(trip,owner,destination,ownerFresh,now)};
   }
   window.VP3PhoneTripViewV1=Object.freeze({distance,formatDistance,remaining,project});
-  window.VP3PhoneOwnerLocationV1=()=>{
+  window.VP3PhoneOwnerLocationV1=request=>{
     const get=id=>document.getElementById('phone-owner-'+id),host=get('map');if(!host)return null;
     const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
-    let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null;
-    const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null}};
+    const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
+    let ack=null;
+    let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null,roadLine=null;
+    const replyButton=get('trip-reply'),replyStatus=get('trip-reply-status');
+    const history=window.VP3PhoneTripHistoryV1?.({host:document.getElementById('phone-trip-history'),
+      load:async(id,before)=>(await request('trip_history',before?{before}:{})).trip_history});
+    const discovery=window.VP3PhoneDriveDiscoveryV1?.({host:document.getElementById('phone-drive-discovery')});
+    let routeRequest=null,reply=null;
+    let pickup=null,pickupMarker=null;
+    const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
     const now=()=>Math.floor(Date.now()/1000)+offset;
     const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
+    const pickupContext=()=>{
+      const location=device?.owner_location,trip=location?.trip?.current,point=project(device,ready,now()).owner;
+      if(trip&&trip.state!=='ended'&&point?.share_ref===trip.share_ref){
+        if(!trip.plan||!['on_my_way','nearby'].includes(trip.state))return null;
+        return {key:trip.trip_ref+':'+trip.plan.destination_revision,trip,pending:trip.plan.pickup};
+      }
+      return location?.pickup_request_ready===true?{key:'request:'+device.id,trip:null,pending:location.pickup_request}:null;
+    };
     const leaflet=window.L;
     if(leaflet){
       map=leaflet.map(host,{scrollWheelZoom:false,minZoom:2,maxZoom:19}).setView([22,0],2);
@@ -38,6 +72,11 @@
       const tiles=leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'});
       tiles.on('tileerror',()=>void fallback(tiles));tiles.addTo(map);
       map.on('dragstart',()=>{following=false;setText(follow,'Fit trip');});
+      map.on('click',event=>{
+        if(!pickup?.choosing||get('trip-pickup').hidden||!get('trip-pickup').open||!ready)return;
+        pickup.choosing=false;
+        draftPickup(event.latlng.lat,event.latlng.lng,0);
+      });
     }
     async function fallback(tiles){
       if(localMap)return;localMap=true;get('map-note').hidden=false;
@@ -51,26 +90,66 @@
       }catch{/* Coordinates and directions remain available without imagery. */}
     }
     function clearPin(pin){pin.marker?.remove();pin.ring?.remove();pin.marker=null;pin.ring=null;}
-    function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;lastPoint='';}
+    function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;roadLine?.remove();roadLine=null;lastPoint='';}
     function updatePin(key,p,fresh){
       const pin=pins[key];if(!p){clearPin(pin);return;}
-      const position=[p.latitude,p.longitude],colour=fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
+      const position=[p.latitude,p.longitude];
+      const colour=key==='destination'?'#823ab3':fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
       if(!pin.marker){
-        pin.marker=leaflet.circleMarker(position,{className:key==='owner'?'phone-owner-position':'phone-trip-phone-position',radius:key==='owner'?11:7,color:'#fff',weight:2,fillOpacity:1}).addTo(map);
-        const label=document.createElement('span');label.textContent=key==='owner'?(owner||'Shared location'):'This phone';pin.marker.bindTooltip(label,{direction:'top'});
+        pin.marker=leaflet.circleMarker(position,{className:key==='owner'?'phone-owner-position':'phone-trip-'+key+'-position',radius:key==='owner'?11:7,color:'#fff',weight:2,fillOpacity:1}).addTo(map);
+        const label=document.createElement('span');
+        label.textContent=key==='destination'?p.name:key==='owner'?(owner||'Shared location'):'This phone';
+        pin.marker.bindTooltip(label,{direction:'top'});
       }else pin.marker.setLatLng(position);
       pin.marker.setStyle({fillColor:colour});
-      if(!pin.ring)pin.ring=leaflet.circle(position,{className:key==='owner'?'phone-owner-accuracy':'phone-trip-phone-accuracy',weight:1,fillOpacity:.12,interactive:false}).addTo(map);else pin.ring.setLatLng(position);
+      if(!pin.ring)pin.ring=leaflet.circle(position,{className:key==='owner'?'phone-owner-accuracy':'phone-trip-'+key+'-accuracy',weight:1,fillOpacity:.12,interactive:false}).addTo(map);else pin.ring.setLatLng(position);
       pin.ring.setStyle({color:colour});pin.ring.setRadius(p.accuracy);pin.marker.bringToFront();
+    }
+    function renderAcknowledgment(trip,point){
+      if(!acknowledgment)return;
+      const supported=trip&&Object.hasOwn(trip,'acknowledged_epoch');
+      if(!supported){ack=null;acknowledgment.hidden=true;return;}
+      if(ack?.ref!==trip.trip_ref)ack={ref:trip.trip_ref,epoch:0,pending:false,error:''};
+      if(Number.isSafeInteger(trip.acknowledged_epoch)&&trip.acknowledged_epoch>0)ack.epoch=trip.acknowledged_epoch;
+      const active=Boolean(point&&point.share_ref===trip.share_ref&&trip.state!=='ended');
+      const showButton=Boolean(active&&!ack.epoch&&request);
+      const focusStatus=ack.epoch&&document.activeElement===ackButton;
+      acknowledgment.hidden=!showButton&&!ack.epoch;
+      ackButton.hidden=!showButton;
+      ackButton.setAttribute('aria-disabled',String(!ready||ack.pending));
+      setText(ackButton,ack.pending?'Sending…':'Got it');
+      const message=ack.epoch?window.VP3PhoneTripStatusV1?.acknowledgment(ack.epoch)||'Acknowledged'
+        :!ready?'Reconnect to acknowledge this trip.':ack.error;
+      setText(ackStatus,message);
+      if(focusStatus)ackStatus.focus({preventScroll:true});
     }
     function render(){
       const view=project(device,ready,now()),p=view.owner,phone=view.phone;
+      const destination=view.destination;
       const trip=device?.owner_location?.trip,current=trip?.current,badge=get('trip-state'),tripStatus=window.VP3PhoneTripStatusV1;
       const paused=Boolean(p&&current?.state!=='ended'&&current&&!view.ownerFresh);
       const tripLabel=tripStatus?.labels[current?.state];
       badge.hidden=!tripLabel;
       if(tripLabel)setText(badge,(paused?(ready?'Paused':'Offline')+' · ': '')+tripLabel+' · '+new Date(current.updated_epoch*1000).toLocaleTimeString());
       tripStatus?.render(get('trip-progress'),trip,{announce:false});
+      renderAcknowledgment(current,p);
+      const change=get('trip-destination-change'),changed=current?.plan?.destination_changed_epoch;
+      change.hidden=!changed||!p;
+      if(!change.hidden)setText(change,'Destination changed · '+new Date(changed*1000).toLocaleTimeString());
+      const here=get('trip-here'),hereEpoch=current?.here_epoch;
+      here.hidden=!hereEpoch;
+      setText(here,hereEpoch?'I’m here · '+new Date(hereEpoch*1000).toLocaleTimeString():'');
+      const replyKey=current?.here_ref?device.id+':'+current.here_ref:null;
+      if(reply?.key!==replyKey)reply=replyKey?{key:replyKey,pending:false,message:'',epoch:0}:null;
+      const replyEpoch=current?.coming_out_epoch||reply?.epoch;
+      replyButton.hidden=!reply||!p||p.share_ref!==current?.share_ref||current.state==='ended'||Boolean(replyEpoch);
+      replyButton.disabled=!ready||Boolean(reply?.pending);
+      const message=replyEpoch?'Coming out sent · '+new Date(replyEpoch*1000).toLocaleTimeString():reply?.message||'';
+      replyStatus.hidden=!message;
+      setText(replyStatus,message);
+      history?.bind(device?.id,trip?.history_ready===true,ready,current?.state==='ended'?current.trip_ref:null);
+      discovery?.bind(device,ready,now());
+      renderPickup();
       const phoneHealth=get('gps-health');
       phoneHealth.hidden=!device||!tripStatus;
       if(!phoneHealth.hidden)setText(phoneHealth,'This phone · '+tripStatus.gpsHealth(phone,ready,view.phoneFresh));
@@ -79,11 +158,18 @@
       setText(delay,delayMessage);
       follow.disabled=(!p&&!phone)||!map;
       setText(get('distance'),formatDistance(view.distance));
-      setText(get('distance-label'),view.distance===null?'Distance apart':view.ownerFresh&&view.phoneFresh?'Live distance':'Last known distance');
-      setText(get('distance-note'),view.distance!==null?'Approximate · straight-line':!p?'Waiting for a shared location':!device?.allow_location?'Phone location permission is off':'Share this phone’s location to see distance');
+      const distanceFresh=view.ownerFresh&&(destination||view.phoneFresh);
+      const distanceLabel=destination?(distanceFresh?'Distance to destination':'Last known distance to destination'):
+        view.distance===null?'Distance apart':distanceFresh?'Live distance':'Last known distance';
+      setText(get('distance-label'),distanceLabel);
+      setText(get('distance-note'),view.distance!==null?'Approximate · straight-line':current?.destination?.unavailable?'Destination was removed':!p?'Waiting for a shared location':!device?.allow_location?'Phone location permission is off':'Share this phone’s location to see distance');
       setText(get('remaining'),remaining(p?p.ends_epoch??0:null,now()));
+      renderRoute(current,view.route);
       setText(get('owner-legend'),'Shared location · '+(p?(view.ownerFresh?'live':'paused'):'off'));
       setText(get('phone-legend'),'This phone · '+(phone?(view.phoneFresh?'live':'last known'):'not sharing'));
+      const destinationLegend=get('destination-legend');
+      destinationLegend.hidden=!destination;
+      setText(destinationLegend,destination?destination.name:'');
       get('owner-legend').classList.toggle('is-stale',Boolean(p&&!view.ownerFresh));
       get('phone-legend').classList.toggle('is-stale',Boolean(phone&&!view.phoneFresh));
       if(arrival){
@@ -97,23 +183,149 @@
       if(p){
         setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':ready?' · Updates paused.':' · Connection offline.'));
         setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
-        const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',p.latitude+','+p.longitude);directions.href=target.href;
+        const point=destination||p;
+        const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',point.latitude+','+point.longitude);directions.href=target.href;
+        setText(directions,destination?'Directions to destination':'Directions');
       }else{
         directions.removeAttribute('href');setText(details,'');setText(status,device?.owner_location?.ready===false?'The account owner needs to run Database Upgrade to share a location.':'No location is being shared. The account owner can use Push location on their connected phones panel.');
       }
+      const path=p&&ready&&Array.isArray(current?.drive?.path)?current.drive.path:[];
+      get('road-legend').hidden=!map||path.length<2;
       if(!map){get('map-note').hidden=false;return;}
-      const signature=JSON.stringify([p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,view.ownerFresh,view.phoneFresh]);
+      const signature=JSON.stringify([path,p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh]);
       if(lastPoint===signature)return;
       updatePin('owner',p,view.ownerFresh);updatePin('phone',phone,view.phoneFresh);
-      const positions=[p,phone].filter(Boolean).map(point=>[point.latitude,point.longitude]);
-      if(positions.length===2){
+      updatePin('destination',destination,true);
+      const positions=[p,destination||(!current?.destination?phone:null)].filter(Boolean).map(point=>[point.latitude,point.longitude]);
+      if(path.length>1){
+        if(!roadLine)roadLine=leaflet.polyline(path,{className:'phone-trip-road-route',color:'#127966',weight:5,interactive:false}).addTo(map);
+        else roadLine.setLatLngs(path);
+        roadLine.bringToBack();
+      }else{roadLine?.remove();roadLine=null;}
+      if(positions.length===2&&path.length<2){
         if(!connection)connection=leaflet.polyline(positions,{className:'phone-trip-connection',color:'#496c63',weight:2,dashArray:'6 8',interactive:false}).addTo(map);else connection.setLatLngs(positions);
         connection.bringToBack();
       }else{connection?.remove();connection=null;}
-      if(following&&positions.length&&map.getSize().x&&map.getSize().y)map.fitBounds(positions,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
+      const mapPoints=positions.length?positions:phone?[[phone.latitude,phone.longitude]]:[];
+      if(following&&mapPoints.length&&map.getSize().x&&map.getSize().y)map.fitBounds(mapPoints,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
       lastPoint=signature;
     }
+    function renderPickup(){
+      const panel=get('trip-pickup');if(!panel)return;
+      const context=pickupContext(),key=context?.key||'';
+      if(pickup?.key!==key){
+        pickup=key?{key,draft:null,notice:'',choosing:false,busy:false}:null;
+        pickupMarker?.remove();pickupMarker=null;
+        panel.open=false;
+      }
+      panel.hidden=!context;
+      if(!context)return;
+      const pending=context.pending?.expires_epoch>now()?context.pending:null;
+      setText(get('pickup-title'),context.trip?'Meet me here':'Request a pickup');
+      setText(get('pickup-send'),context.trip?'Send pickup pin':'Send pickup request');
+      setText(get('pickup-withdraw'),context.trip?'Withdraw pickup pin':'Withdraw pickup request');
+      const busy=!ready||pickup.busy;
+      get('pickup-gps').disabled=busy||!navigator.geolocation;
+      get('pickup-map').disabled=busy||!map;
+      get('pickup-send').hidden=!pickup.draft;get('pickup-send').disabled=busy;
+      get('pickup-withdraw').hidden=!pending;get('pickup-withdraw').disabled=busy;
+      const draft=pickup.draft;
+      const message=pickup.notice||(draft?'Pin selected · '+draft.latitude.toFixed(5)+', '+draft.longitude.toFixed(5)
+        :pending?(context.trip?'Pickup pin sent. Waiting for the owner.':'Pickup requested. Waiting for the owner.'):'Choose a one-time pickup pin.');
+      setText(get('pickup-status'),message);
+    }
+    function draftPickup(latitude,longitude,accuracy){
+      if(!pickup||!coordinates({latitude,longitude,accuracy})||accuracy>50){
+        if(pickup)pickup.notice='Choose a more accurate location or select a pin on the map.';
+        renderPickup();return;
+      }
+      pickup.draft={latitude,longitude,accuracy,pickup_ref:crypto.randomUUID().replaceAll('-','')};pickup.notice='';
+      if(map){
+        pickupMarker?.remove();pickupMarker=leaflet.circleMarker([latitude,longitude],{radius:7,color:'#823ab3',dashArray:'3 3',fillOpacity:.4,interactive:false}).addTo(map);
+      }
+      renderPickup();
+    }
+    get('pickup-map')?.addEventListener('click',event=>{
+      if(!event.isTrusted||!pickup||!ready||pickup.busy||document.hidden)return;
+      pickup.choosing=true;pickup.notice='Tap the map where you want to meet.';renderPickup();
+      host.scrollIntoView({block:'nearest'});
+    });
+    get('pickup-gps')?.addEventListener('click',event=>{
+      if(!event.isTrusted||!pickup||!ready||pickup.busy||document.hidden||!navigator.geolocation)return;
+      const attempt=pickup;attempt.choosing=false;attempt.busy=true;attempt.notice='Getting your location…';renderPickup();
+      navigator.geolocation.getCurrentPosition(position=>{
+        if(pickup!==attempt)return;
+        attempt.busy=false;
+        draftPickup(position.coords.latitude,position.coords.longitude,position.coords.accuracy);
+      },()=>{
+        if(pickup!==attempt)return;
+        attempt.busy=false;attempt.notice='Your location is unavailable. Choose a pin on the map.';renderPickup();
+      },{enableHighAccuracy:true,maximumAge:0,timeout:10000});
+    });
+    async function submitPickup(event,withdraw){
+      const context=pickupContext(),attempt=pickup;
+      const pin=withdraw?context?.pending:attempt?.draft;
+      if(!event.isTrusted||!context||!attempt||!pin||attempt.busy||!ready||document.hidden||!request)return;
+      attempt.busy=true;attempt.choosing=false;attempt.notice='Sending…';renderPickup();
+      try{
+        const fields={pickup_ref:pin.pickup_ref};
+        if(!withdraw)Object.assign(fields,pin);
+        if(context.trip){
+          fields.trip_ref=context.trip.trip_ref;
+          if(!withdraw)fields.destination_revision=context.trip.plan.destination_revision;
+        }
+        const action=context.trip?'trip_pickup':'pickup_request';
+        const result=await request(withdraw?action+'_withdraw':action,fields);
+        if(pickup!==attempt)return;
+        if(result.owner_location)device={...device,owner_location:result.owner_location};
+        attempt.draft=null;pickupMarker?.remove();pickupMarker=null;
+        attempt.notice=withdraw?(context.trip?'Pickup pin withdrawn.':'Pickup request withdrawn.'):'';
+      }catch(error){
+        if(pickup===attempt)attempt.notice=error.status===409?'This trip changed. Check Location and try again.':'Couldn’t confirm. Try the same action again.';
+      }finally{attempt.busy=false;if(pickup===attempt)render();}
+    }
+    replyButton.addEventListener('click',async event=>{
+      const attempt=reply,current=device?.owner_location?.trip?.current;
+      if(!event.isTrusted||!ready||document.hidden||replyButton.hidden||!attempt||attempt.pending||!current?.here_ref)return;
+      attempt.pending=true;attempt.message='Sending…';render();
+      try{
+        const result=await request('trip_coming_out',{trip_ref:current.trip_ref,here_ref:current.here_ref});
+        const updated=result.device?.owner_location?.trip?.current;
+        if(reply!==attempt)return;
+        if(result.device?.id!==device?.id||updated?.here_ref!==current.here_ref||!updated.coming_out_epoch)
+          throw new Error('Reply unavailable');
+        attempt.epoch=updated.coming_out_epoch;attempt.message='';
+      }catch(error){
+        if(reply===attempt)attempt.message=error.status===409?'This trip changed. Check Location before replying.':'Couldn’t confirm. Tap Coming out to try again.';
+      }finally{attempt.pending=false;if(reply===attempt)render();}
+    });
+    get('pickup-send')?.addEventListener('click',event=>void submitPickup(event,false));
+    get('pickup-withdraw')?.addEventListener('click',event=>void submitPickup(event,true));
+    function renderRoute(trip,route){
+      get('route').hidden=!route;
+      setText(get('route-value'),route?.label??'');
+      setText(get('route-note'),route?.arrival?'Around '+new Date(route.arrival*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+' · Road speeds':route?.note??'');
+      if(!request||!route?.refresh||document.hidden||document.getElementById('phone-location-page').hidden)return;
+      const ref=trip.trip_ref;
+      if(routeRequest?.ref===ref&&(routeRequest.pending||Date.now()-routeRequest.sent<10000))return;
+      const attempt={ref,sent:Date.now(),pending:true};
+      routeRequest=attempt;
+      void request('trip_eta',{trip_ref:ref}).catch(()=>{}).finally(()=>{attempt.pending=false;});
+    }
     follow.addEventListener('click',()=>{following=true;lastPoint='';setText(follow,'Following trip');render();});
+    ackButton?.addEventListener('click',async event=>{
+      if(!event.isTrusted||document.hidden||!ready||!ack||ack.pending||ack.epoch||ackButton.hidden||!request)return;
+      const attempt=ack;
+      attempt.pending=true;attempt.error='';render();
+      try{
+        const result=await request('trip_acknowledge',{trip_ref:attempt.ref});
+        const receipt=result.trip_acknowledgment;
+        if(receipt?.trip_ref!==attempt.ref||!Number.isSafeInteger(receipt.acknowledged_epoch)||receipt.acknowledged_epoch<=0)throw Error('Trip acknowledgment unavailable');
+        attempt.epoch=receipt.acknowledged_epoch;
+      }catch(error){
+        attempt.error=error.status===409?'This trip ended or changed.':'Couldn’t confirm. Tap Got it to try again.';
+      }finally{attempt.pending=false;if(ack===attempt)render();}
+    });
     setInterval(()=>{if(!document.hidden)render();},1000);
     return {bind(d,name,available){if(device?.id!==d?.id){clearMap();following=true;setText(follow,'Following trip');}device=d;owner=name;ready=available;const server=d?.owner_location?.server_epoch;if(Number.isSafeInteger(server))offset=server-Math.floor(Date.now()/1000);render();},visible(){requestAnimationFrame(()=>{map?.invalidateSize();lastPoint='';render();});}};
   };

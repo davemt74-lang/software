@@ -4,12 +4,34 @@
 .phone-trip-card .phone-trip-card-state{margin:0;font-size:1.1rem;font-weight:700}
 .phone-trip-card .phone-trip-card-note{margin:.3rem 0 0;font-size:.78rem;line-height:1.5;overflow-wrap:anywhere}
 .phone-trip-card details{margin-top:.55rem}.phone-trip-card summary{cursor:pointer;font-size:.85rem;min-height:36px;padding:.45rem 0;font-weight:650}
-.phone-trip-card .phone-trip-timeline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin:.5rem 0 0;padding:0;list-style:none}
-.phone-trip-card .phone-trip-timeline li{margin:0;padding:.5rem;border-left:3px solid #0a7f69;border-radius:0 .3rem .3rem 0;background:#fff;overflow-wrap:anywhere}
+.phone-trip-card .phone-trip-timeline,.phone-trip-history .phone-trip-timeline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin:.5rem 0 0;padding:0;list-style:none}
+.phone-trip-card .phone-trip-timeline li,.phone-trip-history .phone-trip-timeline li{margin:0;padding:.5rem;border-left:3px solid #0a7f69;border-radius:0 .3rem .3rem 0;background:#fff;overflow-wrap:anywhere}
 .phone-trip-timeline strong,.phone-trip-timeline span,.phone-trip-timeline small{display:block;font-size:.75rem;line-height:1.5}.phone-trip-timeline small{margin-top:.2rem;color:#536b62}
 .phone-trip-card .phone-trip-timeline li[data-reached=false]{border-color:#c9d5cf;color:#718079;background:transparent}
 .phone-trip-badge{margin:.3rem 0 .6rem;font-size:.88rem;font-weight:700;color:#17654f}
+.phone-trip-acknowledgment:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .65rem;margin:0 0 .6rem}
+.phone-trip-acknowledgment button{min-height:44px}
+.phone-trip-acknowledgment p,.phone-trip-card .phone-trip-card-acknowledgment{font-size:.82rem;margin:.25rem 0;overflow-wrap:anywhere}
+.phone-trip-acknowledgment p:empty{margin:0}
 .phone-trip-card[data-state=ended]{background:#f5f6f5;color:#4f6058}
 .phone-trip-delay{margin:.4rem 0 .6rem;color:#85531c;font-size:.85rem;overflow-wrap:anywhere}
 .phone-trip-delay-options{display:flex;flex-wrap:wrap;gap:.4rem;padding:0;margin:.45rem 0;border:0}
 .phone-trip-delay-options button{min-height:44px}
+.phone-trip-pickup-actions{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+.phone-trip-pickup-actions button{width:auto;min-height:44px}
+.phone-trip-history summary{cursor:pointer;min-height:36px;padding:.5rem 0;overflow-wrap:anywhere}
+.phone-trip-history details+details{border-top:1px solid #d5e3dc}
+.phone-trip-history .phone-trip-timeline{margin-bottom:.75rem}
+.phone-trip-call{min-width:44px;font-size:1.15rem}
+.phone-drive-discovery h3{margin:0}
+.phone-drive-discovery button{min-height:44px;margin:.25rem .5rem .25rem 0}
+.phone-drive-discovery ul{list-style:none;padding:0;margin:.5rem 0}
+.phone-drive-discovery li{padding:.65rem 0;border-top:1px solid #d5e3dc;overflow-wrap:anywhere}
+.phone-drive-discovery li p{margin:.35rem 0}
+.phone-drive-discovery li a{display:inline-block;margin:.35rem .7rem .35rem 0}
+.phone-drive-discovery li .phone-drive-call{display:inline-flex;align-items:center;min-height:44px}
+#phone-location-memory summary{cursor:pointer;font-weight:650;padding:.45rem 0;min-height:36px}
+#phone-location-memory ul{padding-inline-start:1.2rem}
+#phone-location-memory li{margin:.6rem 0;overflow-wrap:anywhere}
+.phone-memory-stop-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin:.25rem 0}
+.phone-memory-stop-actions button,.phone-trip-history details button{min-height:44px}

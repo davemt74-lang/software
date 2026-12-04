@@ -62,11 +62,12 @@ try {
     $recordAction=in_array($action,['camera_record_accept','camera_record_review','camera_record_decline'],true);
     $mediaAction=in_array($action,['media_submit_discard','media_submit_status'],true);
     $productionAction=in_array($action,['production_tasks','production_task_read','production_accept','production_decline','production_question'],true);
+    $taskListAction=in_array($action,['task_lists','task_list_read','task_list_check','task_list_add'],true);
     $reviewAction=in_array($action,['media_review_list','media_review_read','media_review_file'],true);
     $handoffTargetAction=in_array($action,['handoff_claim','handoff_check','handoff_finish'],true);
-    if (!$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','start','fix','stop','denied','disconnect','push_preview',
+    if (!$taskListAction && !$productionAction && !$reviewAction && !$mediaAction && !$handoffTargetAction && !$multipart && !$recordAction && !$chatAction && !$cameraAction && !in_array($action, ['claim','status','trip_eta','trip_history','trip_coming_out','trip_pickup','trip_pickup_withdraw','pickup_request','pickup_request_withdraw','start','fix','stop','denied','disconnect', 'push_preview',
         'accept_history','decline_history','stop_history','set_place_permission','location_checkin','location_checkout','checkin_label','checkin_forget',
-        'accept_arrival','decline_arrival','stop_arrival','holder_save_place','save_communication_profile','information_list','information_accept','information_decline','information_ack','information_reply','information_attach_file','information_download','dialer_preferences','dialer_claim','dialer_handled','dialer_decline','managed_respond','native_dialthrough_issue','managed_recording_withdraw','handoff_offer','handoff_cancel','push_register','push_disable','push_test','push_resolve'], true)) {
+        'accept_arrival','decline_arrival','stop_arrival','trip_acknowledge','holder_save_place','save_communication_profile','information_list','information_accept','information_decline','information_ack','information_reply','information_attach_file','information_download','dialer_preferences','dialer_claim','dialer_handled','dialer_decline','managed_respond','native_dialthrough_issue','managed_recording_withdraw','handoff_offer','handoff_cancel','push_register','push_disable','push_test','push_resolve'], true)) {
         throw new RuntimeException('Unknown action.', 422);
     }
     $pdo = db();
@@ -78,6 +79,10 @@ try {
         $result=vp3_phone_handoff_target_v1($pdo,$token,$action,$input,time());
     } elseif ($multipart) {
         $result=$mediaSubmission ? vp3_phone_media_upload_v1($pdo,$token,$_POST,$_FILES) : vp3_phone_record_upload_v1($pdo,$token,$_POST,$_FILES);
+    } elseif ($taskListAction) {
+        require_once dirname(__DIR__).'/includes/agent-task-controls-v1.php';
+        try { $result=vp3_task_phone_holder_v3($pdo,$token,$action,$input); }
+        catch(InvalidArgumentException $e) { throw new RuntimeException('Invalid shared list request.',422); }
     } elseif ($productionAction) {
         $result=vp3_production_holder_v1($pdo,$token,$action,$input);
     } elseif ($reviewAction) {

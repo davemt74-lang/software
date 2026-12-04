@@ -1,0 +1,53 @@
+VP3 Tasks & Lists: reusable templates, recurring routines, connected-phone lists
+
+Upload the full Cloud deployment ZIP, run upgrade.php once, then refresh.
+Five additive owner-scoped tables store templates, routines, created cycles,
+per-phone list grants, and real phone activity. Existing tasks, list membership,
+Chat, and reminder records remain canonical.
+
+All owner controls open inside the existing Tasks & Lists specialist popup.
+On a list choose Save as template. Review up to 50 non-archived items and name
+the snapshot. Completed source items become open in each fresh instance.
+Titles, notes, priorities and relative local due dates are preserved. Enabled
+reminders copy their local clock, zone, channels and repeat settings. Paused
+reminders stay disabled. Copies never reopen or modify earlier tasks.
+Use template creates a named list. Archive/Restore template controls new use;
+existing routines keep their saved snapshot. Current source permission is
+checked again on reads, use, receipt replay and worker dispatch.
+
+Choose Schedule routine on a template. Set the first future local date/time,
+IANA timezone, and daily, weekly, monthly or every 1-365 calendar days. Monthly
+routines keep their original day and clamp only shorter months. A missing DST
+clock moves forward by the gap; later dates reuse the original wall clock.
+Keep the existing cron/agent-reminders-v1.php entry. No new cron is needed.
+Only that CLI entry creates scheduled cycles. Each tick handles at most 20
+routines, creating one current cycle per due routine and advancing to a future
+time. Missed cycles do not create catch-up bursts. Each cycle's reminders run
+once; the routine manages repetition. Up to 50 routines can be active per owner.
+Pause/Resume preserves history; Resume selects the next future cycle. A source
+or save failure pauses the routine as Needs review. Review and explicitly
+resume it. Cycle history opens real saved lists, including completed items.
+
+On a list choose Share with phones. Select approved connected phones and save
+their permissions. View access shares the list name, item titles, completion,
+priorities and due dates. Check off and Add items are separate opt-ins for
+each phone. Private notes and other tasks/lists are excluded. New template
+instances and routine cycles start without phone grants; share each new list
+explicitly. Sharing one list does not grant owner Agent, Chat, or account access.
+
+The phone reads Shared lists in its existing Requests tab. Granted phones can
+check off/reopen items and, if allowed, add an item by text or dictation. All
+phones and the owner use the same saved tasks. Reads refresh while the list
+is visible; Refresh shared lists retrieves current state immediately. No list
+content is written to local storage and no offline writes are queued. Recent
+phone updates appear in the owner's sharing panel. This is an in-app list
+sharing flow; it does not enable device push or alter notification preferences.
+
+Revocation, device expiry/disconnect, credential rotation, source membership
+loss, list archive, owner/Agent deactivation and source policy changes fence
+subsequent reads/writes. A re-paired or moved phone must be explicitly shared
+again. Current source checks also precede write receipt replay. Retry a lost
+acknowledgement with the same reviewed values to avoid duplicate saves.
+
+Real microphone capture, installed cron operation, and multiple physical phone
+acceptance remain deployment tests. Automated tests use isolated fixtures only.

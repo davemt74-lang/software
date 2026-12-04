@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {execFileSync,spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {randomUUID} from 'node:crypto';
+import {localPort,preparePhoneSite} from './fixtures/phone-site-v1.mjs';
+
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const php=process.env.VP3_PHP_BINARY||'php',repo=fileURLToPath(new URL('..',import.meta.url));
+const temp=mkdtempSync(path.join(tmpdir(),'vp3-on-the-way-')),site=path.join(temp,'web'),sessions=path.join(temp,'sessions');
+const calls=[],errors=[];
+const place=(id,name,lon,extra={})=>({type:'node',id,lat:33.45,lon,tags:{name,amenity:'restaurant',...extra}});
+let app,browser;
+const provider=createServer(async (req,res)=>{
+  const target=new URL(req.url,'http://localhost');
+  const resources=target.pathname.split('/');
+  calls.push({path:target.pathname,headers:req.headers});
+  let data;
+  if(target.pathname==='/interpreter'){
+    let body='';
+    for await(const part of req)body+=part;
+    calls.at(-1).query=new URLSearchParams(body).get('data');
+    data={elements:[place(1,'Northside Tacos',-112.095,{opening_hours:'24/7',phone:'+1 (602) 555-0137',cuisine:'mexican'}),place(2,'Public Diner',-112.08,{phone:'+16025550138#9'}),
+      place(3,'Long Detour Grill',-112.07),place(4,'Already Passed',-112.20),place(5,'Private Kitchen',-112.09,{access:'private'}),
+      {type:'way',id:6,center:{lat:33.45,lon:-112.09501},tags:{name:'Northside Tacos',amenity:'restaurant'}}]};
+  }else if(target.pathname.startsWith('/route/v1/driving/')){
+    const [origin,dest]=resources.at(-1).split(';').map(c=>c.split(',').map(Number));
+    data={code:'Ok',routes:[{duration:960,geometry:{type:'LineString',coordinates:[origin,[-112.105,33.453],dest]}}]};
+  }else if(target.pathname.startsWith('/table/v1/driving/')){
+    const points=resources.at(-1).split(';').map(c=>Number(c.split(',')[0]));
+    const last=points.indexOf(-111.98);
+    const duration=(from,to)=>{
+      if(from===to)return 0;
+      if(!from){
+        if(to===last)return 920;
+        return Math.abs(points[to]+112.095)<0.00005?410:500;
+      }
+      if(to===last)return Math.abs(points[from]+112.07)<0.00005?850:600;
+      return 600;
+    };
+    data={code:'Ok',durations:points.map((_,i)=>points.map((_,j)=>duration(i,j)))};
+  }else{
+    res.writeHead(404).end();return;
+  }
+  res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(data));
+});
+
+try{
+  const [owner,other]=preparePhoneSite(repo,site,sessions,php),port=await localPort(),baseURL='http://127.0.0.1:'+port;
+  await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
+  const upstream='http://127.0.0.1:'+provider.address().port;
+  const db=(command)=>execFileSync(php,['-r',command,path.join(temp,'data.sqlite')],{encoding:'utf8'});
+  db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER
+  )');`);
+  app=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],
+    {env:{...process.env,VP3_PHONE_ROUTE_OSRM_URL:upstream,VP3_PHONE_DRIVE_OVERPASS_URL:upstream+'/interpreter'},stdio:['ignore','ignore','pipe']});
+  app.stderr.on('data',data=>{if(/Fatal error|Uncaught|Parse error/.test(String(data)))errors.push(String(data));});
+  for(let i=0;i<50;i++){try{if((await fetch(baseURL+'/health.txt')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
+  browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
+  const origin={latitude:33.45,longitude:-112.16,accuracy:6};
+  const desktop=await browser.newContext({baseURL,permissions:['geolocation'],geolocation:origin});
+  const handset=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const unrelated=await browser.newContext({baseURL});
+  await desktop.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
+  async function ownerAPI(action,values={},identity=owner){
+    return desktop.request.post('/api/phone-tracking-v1.php',{headers:{'X-VP3-Working-Attention':identity.binding},
+      data:{action,csrf_token:identity.csrf,request_id:randomUUID(),...values}});
+  }
+  async function phoneAPI(context,action,values={}){
+    return context.request.post('/api/phone-location-v1.php',{headers:{'X-VP3-Phone':'1'},data:{action,...values}});
+  }
+  async function data(response){const json=await response.json();assert.equal(json.ok,true,JSON.stringify(json));return json;}
+  async function pair(context,name){
+    const {invite}=await data(await ownerAPI('invite'));
+    const {device}=await data(await phoneAPI(context,'claim',{invite,name}));
+    return (await data(await ownerAPI('approve',{device_id:device.id,generation:device.generation,role:'guest',allow_location:true}))).device;
+  }
+  const device=await pair(handset,'Trip companion');
+  await pair(unrelated,'Different phone');
+  const destination=await data(await ownerAPI('save_destination',{name:'East Market',latitude:33.45,longitude:-111.98,favorite:false}));
+  assert.ok(destination.place?.id);
+  const main=await desktop.newPage(),phone=await handset.newPage();
+  for(const page of [main,phone]){
+    page.setDefaultTimeout(15000);
+    page.on('pageerror',error=>errors.push(error.message));
+  }
+  await main.goto('/phone-tracking.php');
+  await phone.goto('/phone-location.php');
+  await phone.getByRole('tab',{name:'Location',exact:true}).click();
+  await main.locator('[data-focus="'+device.id+'"]').click();
+  await main.getByLabel('Trip destination').selectOption({label:'East Market'});
+  await main.getByRole('button',{name:'On my way',exact:true}).click();
+  const ownerPanel=main.locator('#phone-drive-discovery'),phonePanel=phone.locator('#phone-drive-discovery');
+  await ownerPanel.getByRole('button',{name:'Turn on discovery'}).waitFor();
+  assert.equal(calls.length,0,'map research stays off until the owner opts in');
+  assert.equal(await phonePanel.isVisible(),false);
+  const first=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  const keys={device_id:device.id,trip_ref:first.trip.current.trip_ref};
+  assert.equal((await phoneAPI(handset,'drive_discovery_set',{...keys,enabled:true})).status(),422,'the holder cannot start discovery');
+  const otherContext=await browser.newContext({baseURL});
+  await otherContext.addCookies([{name:'PHPSESSID',value:other.session,url:baseURL}]);
+  const otherResponse=await otherContext.request.post('/api/phone-tracking-v1.php',{headers:{'X-VP3-Working-Attention':other.binding},
+    data:{action:'drive_discovery_scan',csrf_token:other.csrf,request_id:randomUUID(),...keys}});
+  assert.equal(otherResponse.status(),404);
+  await ownerPanel.getByRole('button',{name:'Turn on discovery'}).click();
+  await ownerPanel.getByText('I found 2 places to eat ahead.').waitFor();
+  await phonePanel.getByText('I found 2 places to eat ahead.').waitFor();
+  const road=phone.locator('.phone-trip-road-route');
+  await road.waitFor({state:'attached'});
+  assert.ok(await road.evaluate(path=>path.getTotalLength()>0&&!path.hasAttribute('stroke-dasharray')),'a solid road route is drawn');
+  await phone.locator('#phone-owner-road-legend').waitFor();
+  await phonePanel.getByRole('button',{name:'Find dinner'}).click();
+  assert.equal(await phonePanel.locator('li').count(),2);
+  await phonePanel.getByText('Northside Tacos',{exact:true}).waitFor();
+  assert.match(await phonePanel.locator('li').filter({hasText:'Northside Tacos'}).innerText(),/Listed as open 24 hours/);
+  assert.match(await phonePanel.locator('li').filter({hasText:'Public Diner'}).innerText(),/Hours unverified/);
+  assert.equal(await phonePanel.getByText('Long Detour Grill',{exact:true}).count(),0);
+  assert.match(await phonePanel.getByRole('link',{name:'Directions to Public Diner'}).getAttribute('href'),/33\.45%2C-112\.08/);
+  const nativeCall=phonePanel.getByRole('link',{name:'Call Northside Tacos'});
+  assert.equal(await nativeCall.getAttribute('href'),'tel:+16025550137','the companion opens the system dialer with the exact listed number');
+  assert.equal(await phonePanel.getByRole('link',{name:'Call Public Diner'}).count(),0,'a noncallable listing still has directions');
+  await phone.evaluate(()=>{
+    window.nativeCallEvents=[];
+    document.addEventListener('click',event=>{
+      if(!event.target.closest('.phone-drive-call'))return;
+      window.nativeCallEvents.push({trusted:event.isTrusted,canceled:event.defaultPrevented});
+      event.preventDefault(); // Inspect the handoff without launching any external software.
+    });
+  });
+  await nativeCall.evaluate(link=>link.click());
+  await nativeCall.click();
+  assert.deepEqual(await phone.evaluate(()=>window.nativeCallEvents),[{trusted:false,canceled:true},{trusted:true,canceled:false}]);
+  await main.evaluate(()=>{
+    window.placeDialDraft=null;
+    window.VP3PhoneWorkspaceV1={openPlaceDialer(number,name,source){window.placeDialDraft={number,name,source:source.textContent};return true;}};
+  });
+  await ownerPanel.getByRole('button',{name:'Find dinner'}).click();
+  const ownerCall=ownerPanel.getByRole('link',{name:'Call Northside Tacos'});
+  await ownerCall.evaluate(link=>link.click());
+  assert.equal(await main.evaluate(()=>window.placeDialDraft),null,'synthetic card clicks do not open the owner dialer');
+  await ownerCall.click();
+  assert.deepEqual(await main.evaluate(()=>window.placeDialDraft),{number:'+16025550137',name:'Northside Tacos',source:'Call restaurant'});
+  const memoryPanel=main.locator('#phone-location-memory');
+  await memoryPanel.getByText('Location memory',{exact:true}).click();
+  await memoryPanel.getByText('Private to your account.',{exact:true}).waitFor();
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0,'using the dialer does not confirm a stop');
+  assert.equal(await phonePanel.getByRole('button',{name:/Save this stop|More like this|We stopped here/}).count(),0,'companion cards have no owner memory controls');
+  assert.equal((await phoneAPI(handset,'location_memory_write',{choice:'save',...keys,stop_id:'node:1'})).status(),422);
+  const restaurant=ownerPanel.locator('li').filter({hasText:'Northside Tacos'});
+  const save=restaurant.getByRole('button',{name:/Save this stop/});
+  await save.evaluate(el=>el.click());
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Saved stops'}).count(),0,'synthetic clicks cannot teach memory');
+  await save.click();
+  await restaurant.getByText('Stop saved.',{exact:true}).waitFor();
+  await restaurant.getByRole('button',{name:/More like this/}).click();
+  await restaurant.getByText('Preference saved for future suggestions.',{exact:true}).waitFor();
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0);
+  await memoryPanel.getByRole('heading',{name:'Preferences'}).waitFor();
+  const mapCalls=calls.filter(call=>call.path==='/interpreter');
+  assert.equal(mapCalls.length,1,'an active window triggers one map scan');
+  assert.doesNotMatch(mapCalls[0].query,/-112\.1600/,'map search receives the ahead window, away from the live origin');
+  assert.ok(calls.every(call=>!call.headers.cookie),'provider requests carry no phone or owner credential');
+  assert.equal((await data(await phoneAPI(unrelated,'status'))).device.owner_location.trip.current,null);
+  assert.equal((await data(await ownerAPI('drive_discovery_scan',keys))).refreshed,false,'retries respect the scan lease');
+  const notices=JSON.parse(db(`$pdo=new PDO('sqlite:'.$argv[1]);
+    echo json_encode($pdo->query("SELECT user_id,title,target_url FROM notifications WHERE type='phone_drive_discovery'")->fetchAll(PDO::FETCH_ASSOC));`));
+  assert.equal(notices.length,1);
+  assert.equal(notices[0].user_id,1);
+  assert.equal(notices[0].title,'Find dinner on the way?');
+  assert.ok(notices[0].target_url.endsWith('#phone-drive-discovery'));
+
+  await ownerPanel.getByRole('button',{name:'Turn off discovery'}).click();
+  await phonePanel.waitFor({state:'hidden'});
+  assert.equal(await phonePanel.locator('.phone-drive-call').count(),0);
+  await phone.locator('.phone-trip-road-route').waitFor({state:'detached'});
+  await memoryPanel.getByRole('button',{name:'We stopped here',exact:true}).click();
+  await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).waitFor();
+  await main.getByRole('button',{name:'End trip',exact:true}).click();
+  await ownerPanel.waitFor({state:'hidden'});
+  const history=main.locator('#phone-trip-history');
+  await history.getByText('Trip history',{exact:true}).click();
+  await history.getByText(/East Market · /).click();
+  await history.getByRole('button',{name:'Remember this trip',exact:true}).click();
+  await history.getByText('Saved to your private Location memory.',{exact:true}).waitFor();
+  await memoryPanel.getByRole('heading',{name:'Remembered trips'}).waitFor();
+  await memoryPanel.getByRole('button',{name:/Forget confirmed visits entry/}).click();
+  await memoryPanel.getByText('Memory removed.',{exact:true}).waitFor();
+  assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0);
+  await memoryPanel.getByRole('heading',{name:'Saved stops'}).waitFor();
+
+  // Enable a trip with no fixed destination and establish motion from accepted fixes.
+  const epoch=Math.floor(Date.now()/1000);
+  const free=await data(await ownerAPI('owner_trip_start',{device_id:device.id,generation:device.generation,
+    duration_minutes:15,...origin,fix_at:epoch-4}));
+  const trip=free.owner_location.trip.current;
+  const freeKeys={device_id:device.id,trip_ref:trip.trip_ref};
+  const enabled=await data(await ownerAPI('drive_discovery_set',{...freeKeys,enabled:true}));
+  assert.equal(enabled.owner_location.trip.current.drive.state,'waiting_direction');
+  assert.equal((await data(await ownerAPI('drive_discovery_scan',freeKeys))).refreshed,false);
+  await data(await ownerAPI('owner_location_fix',{device_id:device.id,share_ref:trip.share_ref,
+    ...origin,longitude:-112.1593,fix_at:epoch+1}));
+  assert.equal((await data(await ownerAPI('drive_discovery_scan',freeKeys))).refreshed,true);
+  const fallback=(await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.drive;
+  assert.equal(fallback.mode,'direction');
+  assert.equal(fallback.path,undefined,'a direction estimate does not draw a planned road route');
+  assert.ok(fallback.stops.every(stop=>stop.detour_seconds===null),'no route means detour time stays unavailable');
+  await data(await ownerAPI('owner_trip_pause',{device_id:device.id,share_ref:trip.share_ref}));
+  assert.equal((await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.drive.state,'waiting_location');
+  assert.equal((await data(await ownerAPI('drive_discovery_scan',freeKeys))).refreshed,false);
+  assert.deepEqual(errors,[]);
+  console.log('PASS On the Way browser: trip opt-in, isolated providers, road route, dinner, detour ranking, opt-in Location memory, direction fallback, pause and end.');
+}finally{
+  if(browser)await browser.close();
+  if(app)app.kill();
+  provider.close();
+  rmSync(temp,{recursive:true,force:true});
+}

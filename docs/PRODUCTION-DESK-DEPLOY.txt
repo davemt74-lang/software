@@ -1,0 +1,39 @@
+VP3 Production Desk v1
+
+1. Upload/extract the complete merged Cloud package, preserving config.php,
+   private/, uploads/ and the existing private/ai-key.php.
+2. Run normal Database Upgrade. This creates eight additive desk tables alongside
+   retained production/story/capture tables. Opening a page does not run DDL.
+3. Open Workspace > Productions. Production Home lists owned/shared productions.
+   Open desk enters one; Capture assignments opens its retained phone workspace.
+4. Team > Add member grants an exact existing VP3 account access at the selected
+   role. No invitation email is sent.
+5. Add a source or create a Knowledge folder/story/series. Sources stay private
+   unless explicitly shared. Shared Knowledge folders include current and future
+   native contents. Folder creation also appears in the main Knowledge library.
+6. Use Move (pointer or arrow keys), Card size or Tidy my layout to arrange cards.
+   The arrangement belongs to this account. Add to folder edits shared grouping.
+   Only the original contributor can remove a contribution.
+7. Owner-controlled sender rules are private and automatic checks default off. Connect Gmail
+   with native read permission, save exact addresses and use Check now. Sharing
+   matches is a separate choice. Result history survives provider access loss.
+8. Optional automatic filters use the EXISTING Cloud agent worker cron:
+   /usr/local/bin/php '/home1/ywzyeite/public_html/agent-worker-v1910.php' --executor=cloud
+   Keep the installation's established worker options; do not add a duplicate
+   cron merely for this desk. Filters run at most once per five minutes. Paused
+   Gmail/specialist permissions still apply.
+
+Acceptance after upload:
+- Two accounts can see explicitly shared content; a nonmember cannot.
+- Rearranging one account leaves the other account's layout alone.
+- Create a desk folder and verify it in the main Knowledge library.
+- Preview shared media; remove the member and verify access stops.
+- Check a test email filter and inspect successful/failed result history.
+- Existing capture assignments and approved-take progress still work.
+
+This package does not deploy itself or make a carrier call. Storyboards, image
+generation, executable connections and autonomous planning are future work.
+Database rollback is not claimed. Retain backups before upgrading.
+
+Use docs/PRODUCTION-EMAIL-DEPLOY.txt for the owner inbox picker, exact-reader Add
+to production, private/team selection and earlier sender-rule transition.

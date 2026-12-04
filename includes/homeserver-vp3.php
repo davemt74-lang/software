@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/homeserver-linked-release-v1.php';
+
 const VP3_HOMESERVER_RELEASE_VERSION = '2.2';
 const VP3_HOMESERVER_STATUS_CACHE_SECONDS = 20;
 const VP3_HOMESERVER_MAX_EXE_BYTES = 536870912; // 512 MB
@@ -533,6 +535,7 @@ function homeserver_vp3_release_public(array $release): array
         'release_notes' => (string)($release['release_notes'] ?? ''),
         'published_at' => $release['published_at'] ?? null,
         'is_latest' => !empty($release['is_latest']),
+        'linked_release' => db() ? vp3_homeserver_linked_public_v1(db(),$release) : null,
         'portable' => $portable,
         'installer' => $installer,
     ];
@@ -638,6 +641,8 @@ function homeserver_vp3_create_release(array $input, array $files, int $createdB
             throw new RuntimeException('Database connection is unavailable.');
         }
         homeserver_vp3_ensure_schema($pdo);
+        $linkedEvidence=vp3_homeserver_linked_upload_v1($files['release_evidence']??[],(string)($portable['sha256']??''));
+        if($linkedEvidence&&!vp3_github_linked_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade before attaching linked release evidence.');
         $published = !empty($input['is_published']) ? 1 : 0;
         $latest = $published && !empty($input['is_latest']) ? 1 : 0;
         $pdo->beginTransaction();
@@ -659,6 +664,7 @@ function homeserver_vp3_create_release(array $input, array $files, int $createdB
             $published,$latest,$createdBy,$published,
         ]);
         $id = (int)$pdo->lastInsertId();
+        if($linkedEvidence)$pdo->prepare('INSERT INTO homeserver_linked_release_evidence_v1(release_id,evidence_json) VALUES(?,?)')->execute([$id,json_encode($linkedEvidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)]);
         $pdo->commit();
         return $id;
     } catch (Throwable $e) {

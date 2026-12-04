@@ -93,6 +93,8 @@ jobs:
           node tests/agent-task-controls-api-v1.mjs
           php tests/task-daily-controls-v2.php
           node tests/task-daily-api-v2.mjs
+          php tests/task-routines-phone-v3.php
+          node tests/task-routines-api-v3.mjs
           php tests/task-reminder-push-v2.php
           php tests/participant-updates-v1.php
           php tests/participant-conversation-v2.php
@@ -424,6 +426,8 @@ jobs:
           VP3_INVENTORY_BROWSER=webkit node tests/homeserver-model-inventory-browser-v1.mjs
 
       - name: Test account-bound Phone Tracking and phone consent
+        env:
+          VP3_PHONE_SCREENSHOTS: ${{ runner.temp }}/phone-tracking-screenshots
         run: |
           php tests/phone-tracking-domain-v1.php
           php tests/phone-camera-v1.php
@@ -444,6 +448,9 @@ jobs:
           php tests/phone-owner-location-v1.php
           php tests/phone-owner-arrival-v1.php
           php tests/phone-owner-trip-v1.php
+          php tests/phone-drive-discovery-v1.php
+          php tests/phone-location-memory-v1.php
+          node tests/phone-drive-discovery-browser-v1.mjs
           node tests/phone-owner-location-share-v1.mjs
           node tests/phone-trip-view-v1.mjs
           node tests/phone-shell-checkins-browser-v1.mjs

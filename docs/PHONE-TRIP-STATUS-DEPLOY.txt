@@ -22,6 +22,34 @@ VP3 Phone trip status controls
    Resume is available until the earlier of the trip deadline and five
    minutes after the last update. It does not send another trip alert.
    Both views show GPS health, the last reading time and its accuracy.
+7. In Saved places, enter a destination name and coordinates or use the
+   map center. Favorite a place to keep it at the top of the trip picker.
+   Choose a Trip destination before pressing On my way. The selected phone
+   shows the place, distance and directions. Arrival requires accurate
+   owner GPS and the usual approach and dwell, even if the receiving phone
+   has GPS sharing off. Deleting the saved place removes its pin and makes
+   pending proximity alerts for that destination unavailable.
+8. To offer driving estimates, configure a trusted OSRM car-routing service
+   that covers the trip region. Set VP3_PHONE_ROUTE_OSRM_URL for PHP or set
+   site.phone_route_osrm_url in config.php to its HTTPS base URL. HTTP is
+   accepted only for a router on the same machine at a loopback address.
+   Run upgrade.php for the optional route estimate storage. The feature is
+   off until a service is configured. Use a router you operate or are
+   authorized to use for private trip coordinates.
+9. Select a saved destination and check Share driving ETA before pressing
+   On my way. While the recipient is viewing Location, VP3 requests a road
+   estimate at most once per 30 seconds for that trip. The router receives
+   only the current owner position and destination, with no account or phone
+   identity attached. Estimates use the configured road profile's travel
+   speeds. The app stores only estimate times and expires results after 90
+   seconds. Pausing GPS pauses the estimate. A provider outage leaves the map,
+   distance, directions and standard trip alerts available.
+
+Trip acknowledgment is available after Database Upgrade. On the receiving
+phone, open Location and tap Got it on the current trip. Connected phones shows
+Acknowledged with the time for that phone, including on the last trip after it
+ends. Acknowledging works with the phone's GPS sharing off, including when the
+owner's updates are paused. Repeating the action keeps the original time.
 
 No new cron job is required. Existing enabled phone delivery, a registered
 subscription and device notification permission are needed for background
@@ -46,3 +74,74 @@ same update preserves its timestamp, and a newer update withdraws the older
 notification target. An updated service worker with an active paired session
 can show the preset minutes on the lock screen. The alert otherwise uses the
 generic VP3 Phone wording and still opens Location for a current update.
+Run Database Upgrade to enable destination changes, pickup pins, trip shortcuts,
+and ending after arrival.
+
+- Choose a different saved place on an active trip and press Change destination.
+  The same trip continues with updated distance, arrival detection, and a
+  Destination changed notification. An estimate already in progress is discarded.
+- In Location, open Meet me here. Choose a point on the map or request a single
+  GPS reading, then review and send the pin. The owner can use it or dismiss it.
+  An unaccepted pin expires after five minutes and can be withdrawn. Accepted
+  pickup coordinates are available for that trip only and are cleared when it ends.
+- In Connected phones, choose a saved destination and sharing duration and press
+  Save trip shortcut. Favorite trips starts the selected phone's saved trip with
+  fresh owner GPS. Removing a saved place also removes its shortcuts.
+- Before On my way, choose a two-, five-, or ten-minute end delay under After
+  confirmed arrival. The original deadline can still end sharing sooner. Location
+  shows the end time once arrival is confirmed.
+
+Run Database Upgrade to enable Request a pickup and I’m here. An approved phone
+can request a pickup from Location before a trip starts, using the same pin
+picker as Meet me here. The request expires after 15 minutes. It can be
+withdrawn by the phone or dismissed by the owner. In Connected phones, use
+On my way to pickup to start sharing with the pin as the trip destination.
+After starting, I’m here sends a manual arrival message and keeps the GPS-based
+trip state intact. The companion sees its timestamp in Location and can open
+Location from the phone notification. Repeated sends keep the original time
+for the same destination.
+
+ON THE WAY
+After deploying, run Database Upgrade to install the trip discovery table.
+Configure the existing phone_route_osrm_url (or VP3_PHONE_ROUTE_OSRM_URL) with
+an OSRM driving service that supports Route and Table. Configure the new
+phone_drive_overpass_url (or VP3_PHONE_DRIVE_OVERPASS_URL) with an authorized
+Overpass interpreter endpoint, including its /api/interpreter path if needed.
+Use HTTPS outside local development. No external places endpoint is enabled
+by default. Operators should verify the endpoint is permitted for their traffic.
+
+Start an On my way trip on Connected phones, then turn on On the Way. The
+selected trip searches while the owner page and fresh GPS are available. With
+a destination, the companion can draw the planned route and offer stops ahead
+that add up to five minutes. For destinationless trips, fresh movement supplies
+a heading and no detour estimate is shown. Public map results use OpenStreetMap
+and hours are labeled as unverified unless the listing explicitly says 24/7.
+VP3 adds a published campaign product only when the location can be matched by
+name and complete street address plus locality. Offers stay linked to the public
+campaign. The owner gets one dinner invitation in VP3 Notifications per trip.
+Call restaurant appears for a single valid phone number from the mapped
+location. On Connected Phones it opens the existing VP3 Phone drawer when
+available, with the restaurant name and number ready for review. On the
+companion it opens the device's own dialer.
+Pause, end, or turn off discovery to clear the temporary map query results.
+
+LOCATION SPECIALIST TRIP MEMORY
+Run Database Upgrade to install account-owned stops and private trip memories.
+On Connected Phones, Save this stop remembers the listed business. More like
+this adds a preference that can move similar eligible stops up in later
+On the Way results. We stopped here records an explicit visit. Saved stops can
+also be confirmed while the current trip continues after discovery is off.
+Remember this trip is available on an ended trip in Trip History.
+
+Location memory shows saved stops, preferences, confirmed visits and remembered
+trips with individual Forget controls. Confirmed visits and remembered trips
+follow the connected phone's 30-day Trip History and clear on disconnection or
+installation transfer. Owner-saved stops and preferences can be forgotten at
+any time. Memory records contain place labels and timestamps without GPS
+tracks or phone numbers. Opening Directions or the dialer occurs separately
+from these memory controls.
+
+In private Agent Chat try “Where did we stop last time?”, “Where did we stop on
+the way home last time?”, “Show my remembered trips” or “What stops have I
+saved?”. The answer reads the currently authorized memory. Forgetting a memory
+also removes it from previously displayed answers when Chat is reloaded.

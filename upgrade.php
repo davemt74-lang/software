@@ -30,6 +30,7 @@ require_once __DIR__ . '/includes/agent-github-retries-schema-v1.php';
 require_once __DIR__ . '/includes/chat-github-dependencies-schema-v1.php';
 require_once __DIR__ . '/includes/github-ci-insights-schema-v1.php';
 require_once __DIR__ . '/includes/github-release-schema-v1.php';
+require_once __DIR__ . '/includes/github-release-coordination-schema-v1.php';
 require_once __DIR__ . '/includes/github-release-installation-v1.php';
 require_once __DIR__ . '/includes/agent-github-webhooks-schema-v1.php';
 require_once __DIR__ . '/includes/agent-github-escalations-schema-v1.php';
@@ -346,6 +347,11 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_reminder_followup_rules_v2')
         && table_exists('agent_reminder_followup_state_v2')
         && table_exists('agent_reminder_worker_health_v2')
+        && table_exists('agent_task_templates_v3')
+        && table_exists('agent_task_routines_v3')
+        && table_exists('agent_task_cycles_v3')
+        && table_exists('agent_task_phone_shares_v3')
+        && table_exists('agent_task_phone_activity_v3')
         && table_exists('agent_participant_settings_v1')
         && table_exists('agent_participant_grants_v1')
         && table_exists('agent_participant_presence_v1')
@@ -468,10 +474,12 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_github_dependencies_ready_v1($schemaConnection)
         && vp3_github_ci_ready_v1($schemaConnection)
         && vp3_github_releases_ready_v1($schemaConnection)
+        && vp3_github_linked_ready_v1($schemaConnection)
         && vp3_phone_camera_ready_v1($schemaConnection)
         && vp3_phone_media_ready_v1($schemaConnection)
         && vp3_phone_media_review_ready_v1($schemaConnection)
         && vp3_production_ready_v1($schemaConnection)
+        && vp3_desk_ready_v1($schemaConnection)
         && vp3_phone_editor_ready_v1($schemaConnection)
         && vp3_phone_camera_map_ready_v1($schemaConnection)
         && vp3_phone_record_ready_v1($schemaConnection)
@@ -707,6 +715,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_task_controls_schema_v1($pdo);
             require_once __DIR__.'/includes/task-reminder-followthrough-v2.php';
             vp3_task_daily_schema_v2($pdo);
+            require_once __DIR__.'/includes/task-routines-v3.php';
+            vp3_task_routines_schema_v3($pdo);
+            require_once __DIR__.'/includes/task-list-phone-shares-v3.php';
+            vp3_task_phone_shares_schema_v3($pdo);
             require_once __DIR__.'/includes/participant-updates-v1.php';
             vp3_participant_updates_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-motion-training-v1.php';

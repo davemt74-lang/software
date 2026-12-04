@@ -18,7 +18,7 @@ const sql = query => execFileSync(php, ['-r', '$p=new PDO($argv[1]);$p->setAttri
 const scalar = query => JSON.parse(fixture('$q=$pdo->query(' + JSON.stringify(query) + ');echo json_encode($q->fetchColumn());'));
 try {
   for (const dir of ['api', 'includes']) await fs.mkdir(path.join(root, dir));
-  for (const name of ['github-workspace.php', 'github-workspace-v1.js', 'github-project-dashboard-v1.js', 'github-ci-insights-v1.js', 'github-releases-v1.js']) await fs.copyFile(path.join(source, name), path.join(root, name));
+  for (const name of ['github-workspace.php', 'github-workspace-v1.js', 'github-project-dashboard-v1.js', 'github-ci-insights-v1.js', 'github-releases-v1.js', 'github-release-coordination-v1.js']) await fs.copyFile(path.join(source, name), path.join(root, name));
   await fs.copyFile(path.join(source, 'api/agent-github-v1.php'), path.join(root, 'api/agent-github-v1.php'));
   await fs.writeFile(path.join(root, 'includes/bootstrap.php'), '<?php require getenv("VP3_PR_HTTP_SOURCE")."/tests/fixtures/agent-github-escalations-http-v1.php";');
   for (const name of ['agent-github-specialist-v1.php', 'agent-connection-github-v1.php', 'agent-github-watches-v1.php', 'agent-github-escalations-v1.php', 'agent-operator-owner-github-v1.php', 'main-sidebar.php', 'member-header.php']) {
