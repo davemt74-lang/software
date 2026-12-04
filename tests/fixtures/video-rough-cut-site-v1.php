@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || $argc !== 3) exit(1);
 require $argv[1].'/includes/bootstrap.php';
 require_once $argv[1].'/includes/agent-specialist-management-v1.php';
+require_once $argv[1].'/includes/video-export-v1.php';
 $pdo = db();
 if ($argv[2] === 'install') {
     $pdo->exec("UPDATE users SET role='admin' WHERE id=1");
@@ -20,6 +21,7 @@ if ($argv[2] === 'install') {
         $pdo->exec('CREATE TABLE '.$table.'(id INTEGER PRIMARY KEY)');
     }
     vp3_specialist_management_ensure_schema_v1($pdo);
+    vp3_video_export_install_v1($pdo);
 } else {
     $user = $pdo->query('SELECT * FROM users WHERE id=1')->fetch(PDO::FETCH_ASSOC);
     $state = vp3_specialist_management_state_v1($pdo,$user);

@@ -461,6 +461,11 @@ jobs:
           php tests/agent-github-watch-groups-race-v1.php
           php tests/phone-project-routing-mysql-v1.php
           php tests/phone-media-review-v1.php --mysql
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          php tests/video-export-v1.php --mysql
           php tests/production-workspace-v1.php --mysql
           php tests/production-desk-v1.php --mysql
           php tests/production-email-v1.php --mysql
@@ -507,7 +512,12 @@ jobs:
           node tests/phone-push-owner-browser-v1.mjs
           node tests/phone-media-drafts-browser-v1.mjs
           node tests/phone-media-review-browser-v1.mjs
-          node tests/video-rough-cut-browser-v1.mjs
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          php tests/video-export-v1.php
+          node tests/video-rough-cut-browser-v1.mjs --with-export
           node tests/production-workspace-browser-v1.mjs
           node tests/production-desk-browser-v1.mjs
           node tests/production-email-browser-v1.mjs

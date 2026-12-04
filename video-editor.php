@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__.'/includes/phone-project-routing-v1.php';
+require_once __DIR__.'/includes/agent-catch-up-v1.php';
 require_permission('chat.access');
 
 $conversationBuild='conversation-integration-v131-20260826';
@@ -136,6 +137,7 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
 <link rel="stylesheet" href="<?= e(url('/agent-proactive-v93.css?v=93')) ?>">
 <link rel="stylesheet" href="<?= e(url('/video-editor-v92.css?v=98')) ?>">
 <link rel="stylesheet" href="<?= e(url('/video-editor-v100.css?v=100')) ?>">
+<link rel="stylesheet" href="<?= e(url('/video-export-v1.css?v='.substr(hash_file('sha256',__DIR__.'/video-export-v1.css'),0,12))) ?>">
 <link rel="stylesheet" href="<?= e(url('/video-editor-workspace-v1.css?v='.substr(hash_file('sha256', __DIR__.'/video-editor-workspace-v1.css'), 0, 12))) ?>">
 <?php if ($phoneCamera !== null): ?>
 <link rel="stylesheet" href="<?= e(url('/phone-camera-editor-v1.css?v=3')) ?>">
@@ -174,6 +176,7 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
       <label class="video-project-picker-v92"><span>Recent Projects</span><select id="videoProjectPicker" aria-label="Recent video projects"><option value="">Choose project…</option><?php foreach ($projects as $item): ?><option value="<?= (int)$item['id'] ?>"><?= e((string)$item['title']) ?></option><?php endforeach; ?></select></label>
       <a class="video-header-button" href="<?= e(url('/productions.php')) ?>">Productions / stories</a>
       <button id="videoSaveAsProject" type="button">Save As</button>
+      <button id="videoRecentExports" type="button" aria-controls="videoExports">Recent exports</button>
 
       <div class="video-menu-divider-v92"></div>
       <label class="video-upload-button">+ Upload Media<input id="videoMenuMediaUpload" type="file" accept="image/*,video/*,audio/*" multiple hidden></label>
@@ -246,6 +249,7 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
 
           <div class="video-preview-controls">
             <button id="videoTimelinePlay" type="button">▶ Preview</button>
+            <button id="videoExportMp4" type="button" aria-controls="videoExports">Export MP4</button>
             <button id="videoTimelineStop" type="button">■ Stop</button>
             <span id="videoTimelineClock">0:00 / 0:00</span>
           </div>
@@ -323,6 +327,11 @@ if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
       </aside>
     </section>
     <div id="videoEditorStatus" class="video-editor-status" hidden role="status" aria-live="polite"></div>
+    <section id="videoExports" class="video-exports" role="dialog" aria-labelledby="videoExportsTitle" hidden>
+      <header><h2 id="videoExportsTitle">MP4 exports</h2><button id="videoExportsClose" type="button">Close</button></header>
+      <p id="videoExportStatus" role="status"></p>
+      <ul id="videoExportList" aria-label="Recent project exports"></ul>
+    </section>
     <div id="videoProjectConflict" class="video-project-conflict" role="status" hidden>
       <span>This project changed elsewhere. Your edits are kept in this tab.</span>
       <button id="videoLoadSaved" type="button">Load saved version</button>
@@ -338,6 +347,8 @@ window.STONEFELLOW_VIDEO_EDITOR = {
   projectRevision: <?= json_encode($project?vp3_video_project_revision_v1($project):'') ?>,
   projectMedia: <?= json_encode($projectMedia) ?>,
   saveEndpoint: <?= json_encode(url('/api/video-editor-v86.php')) ?>,
+  exportEndpoint: <?= json_encode(url('/api/video-export-v1.php')) ?>,
+  exportPageBinding: <?= json_encode(vp3_catch_up_page_binding_v1($user)) ?>,
   mediaEndpoint: <?= json_encode(url('/api/media-library-v86.php')) ?>,
   agentChatUrl: <?= json_encode(url('/chat.php?media=camera')) ?>,
   assets: <?= json_encode($assets,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>,
@@ -373,6 +384,7 @@ window.STONEFELLOW_AGENT_CONTEXT={
 };</script>
 <script>window.STONEFELLOW_ACTIVITY={endpoint:<?= json_encode(url('/api/agent-activity-v94.php')) ?>,csrf:<?= json_encode(csrf_token()) ?>,surface:'video',trackId:0,projectId:<?= (int)($project['id'] ?? 0) ?>,conversationId:<?= max(0,(int)($_GET['conversation_id'] ?? 0)) ?>,taskTitle:<?= json_encode('Video Editor · '.(string)($project['title'] ?? 'Untitled Video')) ?>,taskKey:<?= json_encode('video:'.(int)($project['id'] ?? 0)) ?>};</script>
 <script src="<?= e(url('/video-project-sync-v1.js?v='.substr(hash_file('sha256',__DIR__.'/video-project-sync-v1.js'),0,12))) ?>"></script>
+<script src="<?= e(url('/video-export-v1.js?v='.substr(hash_file('sha256',__DIR__.'/video-export-v1.js'),0,12))) ?>"></script>
 <script src="<?= e(url('/video-editor.js?v=' . substr((string) hash_file('sha256', __DIR__ . '/video-editor.js'), 0, 12))) ?>"></script>
 <?php if ($phoneCamera !== null): ?>
 <script src="<?= e(url('/phone-camera-ice-v1.js?v=1')) ?>"></script>

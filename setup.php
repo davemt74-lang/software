@@ -158,6 +158,8 @@ try {
     vp3_profile_owner_drafts_ensure_schema_v1($pdo);
     vp3_phone_schema_v1($pdo);
     vp3_phone_chat_schema_v1($pdo);
+    require_once __DIR__.'/includes/video-export-v1.php';
+    vp3_video_export_install_v1($pdo);
     vp3_profile_call_ensure_schema_pa3c($pdo);
     vp3_profile_call_activity_ensure_schema_pa3c($pdo);
     vp3_profile_speech_ensure_schema_pa4a($pdo);
