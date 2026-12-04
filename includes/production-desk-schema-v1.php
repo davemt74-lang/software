@@ -1,5 +1,11 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/schema-metadata.php';
+
+function vp3_desk_tasks_ready_v1(PDO $pdo): bool
+{
+    return schema_metadata_table_exists($pdo,'vp3_desk_tasks_v1');
+}
 
 /** Explicit Database Upgrade only. Desk content is shared; layout belongs to a member. */
 function vp3_desk_install_v1(PDO $pdo, string $tail): void
@@ -58,10 +64,17 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         lease_id CHAR(32) NOT NULL, lease_until BIGINT NOT NULL,
         FOREIGN KEY(node_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE
     )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_tasks_v1 (
+        node_id CHAR(32) PRIMARY KEY, assignee_id INT UNSIGNED NULL,
+        due_epoch BIGINT NOT NULL, timezone VARCHAR(80) NOT NULL,
+        reminder_epoch BIGINT NOT NULL, reminded_epoch BIGINT NOT NULL, completed_epoch BIGINT NOT NULL,
+        FOREIGN KEY(node_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE
+    )".$tail);
     foreach (['vp3_desk_nodes_v1'=>['idx_desk_nodes_v1','production_id,deleted,created_epoch,id'],
         'vp3_desk_activity_v1'=>['idx_desk_activity_v1','production_id,event_number,id'],
         'vp3_desk_email_checks_v1'=>['idx_desk_checks_v1','node_id,check_number,id'],
-        'vp3_desk_email_watch_v1'=>['idx_desk_watch_v1','enabled,next_epoch']] as $table=>[$name,$columns]) {
+        'vp3_desk_email_watch_v1'=>['idx_desk_watch_v1','enabled,next_epoch'],
+        'vp3_desk_tasks_v1'=>['idx_desk_task_reminders_v1','reminded_epoch,reminder_epoch,assignee_id']] as $table=>[$name,$columns]) {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') $pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table ($columns)");
         else {
             $q=$pdo->prepare('SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?');

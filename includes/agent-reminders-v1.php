@@ -5,6 +5,7 @@ require_once __DIR__.'/agent-tool-json-v1.php';
 require_once __DIR__.'/agent-conversation-intent-v1.php';
 require_once __DIR__.'/agent-task-controls-state-v1.php';
 require_once __DIR__.'/task-reminder-followthrough-v2.php';
+require_once __DIR__.'/schema-metadata.php';
 
 /** Personal reminders: one owner ledger, one occurrence per schedule, existing Chat/notifications delivery. */
 function reminder_schema_v1(PDO $pdo): void
@@ -253,6 +254,14 @@ function reminder_tick_v1(PDO $pdo,?int $owner=null,?DateTimeImmutable $now=null
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     }
     $GLOBALS['VP3_TASK_DAILY_FOLLOWUPS_V2']=vp3_task_daily_followup_tick_v2($pdo,$owner,$now,$limit);
+    if (schema_metadata_table_exists($pdo,'vp3_desk_tasks_v1')) {
+        require_once __DIR__.'/production-desk-v1.php';
+        try {
+            $count+=vp3_desk_task_reminders_v1($pdo,$owner,$now->getTimestamp(),$limit);
+        } catch (Throwable $error) {
+            error_log('Production task reminders could not be processed. '.get_class($error));
+        }
+    }
     return $count;
 }
 function reminder_state_v1(PDO $pdo,int $uid,string $thread): array

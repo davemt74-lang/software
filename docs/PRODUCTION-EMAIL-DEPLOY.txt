@@ -1,8 +1,7 @@
 VP3 Production email picker and owner-controlled routing
 
 1. Upload/extract the complete merged Cloud ZIP while preserving config.php,
-   private/ and uploads/. Run the normal Database Upgrade. This feature reuses
-   the Production Desk tables and requires no additional cron.
+   private/ and uploads/. Run the normal Database Upgrade.
 2. Open Workspace > Productions and a production you own. Add item > Add incoming
    email opens your connected inbox chooser. Search reads message headers only.
    Preview opens one message. Choose an optional story, choose whether to share
@@ -22,11 +21,27 @@ VP3 Production email picker and owner-controlled routing
    to change them. Removed messages require Restore from Removed contributions;
    sender rules and retries never recreate removed cards.
 
+Production follow-ups
+- Open a shared email as the production owner and choose Create task from
+  email. Enter the task title and instructions, choose an assignee, and set an
+  optional due time or one-time reminder. The task appears on the shared desk.
+- The task keeps links to the email and its story. Members can open each
+  source while they have access to it. The task title and instructions are
+  entered by the owner and visible to the production team.
+- The owner and current assignee can mark a task complete or reopen it.
+  Completion cancels a pending reminder. The owner can edit or reassign a task.
+- Database Upgrade installs the task records. Reminders use the existing
+  VP3 reminder clock and appear in the assignee's in-app notifications.
+  The existing cron/agent-reminders-v1.php schedule runs this clock with
+  browsers closed. A visible VP3 reminder poll can also deliver due reminders.
+
 Acceptance after upload:
 - Search/preview incoming mail in a production you own, then share one test email.
 - Add an already-open email to a production, including an optional story.
 - Verify a teammate can read that shared email but cannot search your inbox or
   manage sender rules, and cannot read an email you kept private.
 - Confirm owner-controlled sender-rule checks and their saved status history.
+- Create a task from a shared test email and assign it to a production member.
+  Verify the assignee's in-app reminder opens the task and they can complete it.
 
 No real provider mailbox, live host or carrier call is exercised by the package.

@@ -308,7 +308,9 @@ function vp3_desk_email_read_v1(PDO $pdo, int $actor, array $in, callable $autho
         $authority();$s=vp3_desk_scope_v1($pdo,$actor,$pid);$n=vp3_desk_row_v1($pdo,$s,'nodes',$id);
         if ((int)$n['revision']!==(int)$prepared['revision']||!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Email sharing changed while opening the source.',409);
         vp3_desk_email_grant_v1($pdo,$n);
-        return ['ok'=>true,'message'=>array_intersect_key($message,array_flip(['subject','from','to','body','received_at_ms','thread_id'])),'attachments'=>$attachments];
+        return ['ok'=>true,'message'=>array_intersect_key($message,array_flip(['subject','from','to','body','received_at_ms','thread_id'])),'attachments'=>$attachments,
+            'revision'=>(int)$n['revision'],'can_create_task'=>(int)$n['shared']&&$actor===(int)$s['production']['owner_user_id']
+                &&$s['production']['state']==='active'&&vp3_desk_tasks_ready_v1($pdo)];
     });
 }
 /** Opt-in filters join the existing Cloud agent worker; no new cron is required. */

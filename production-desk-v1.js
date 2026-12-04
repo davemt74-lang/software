@@ -7,7 +7,7 @@
   };
   const base = root.dataset.base, uid = Number(root.dataset.user), makeId = () => crypto.randomUUID().replaceAll('-', '');
   const dialog = $('desk-dialog'), body = $('desk-dialog-body'), status = $('desk-status'), cards = $('desk-cards'), stage = $('desk-stage');
-  const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',contact:'Contact',scheduled_call:'Scheduled call'};
+  const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',production_task:'Production task',contact:'Contact',scheduled_call:'Scheduled call'};
   let selected = root.dataset.production, data = null, busy = false, dirty = false, dead = false, serial = 0, openVersion = 0, positions = {}, layoutRevision = 0, drag = null, undo = null;
   const intents = new Map(), requests = new Set();
   const announce = (text, error = false) => { status.textContent = text; status.dataset.error = String(error); };
@@ -44,6 +44,7 @@
     } catch (e) {
       if ([401,403,404,419].includes(e.status) && action === 'read') clearDesk();
       if (e.name === 'AbortError') throw new Error('The response timed out. Retry the same action to confirm its saved result.');
+      if (action.startsWith('task_') && !e.status) throw new Error('The task response could not be confirmed. Retry the same action.');
       throw e;
     } finally { clearTimeout(timeout); requests.delete(controller); }
   }
@@ -123,11 +124,15 @@
       card.append(head,el('small',types[n.kind]+' · '+(n.mine?'You':memberName(n.contributor_id))+' · '+(n.shared?'Shared':'Private')),el('h2',n.title),el('p',n.source.summary || (n.source.available ? types[n.kind] : reason(n.source.reason))));
       if(n.folder_id) card.append(el('p','In '+(data.nodes.find(x=>x.id===n.folder_id)?.title || 'Unavailable folder'),'desk-folder-tag'));
       if(n.note)card.append(el('p',n.note));
+      if(n.source.task?.due_epoch)card.append(el('p','Due '+taskTime(n.source.task.due_epoch,n.source.task.timezone)));
       if(n.source.progress)card.append(el('p',n.source.progress.completed+' / '+n.source.progress.required+' required tasks approved'));
       if(n.source.review_state)card.append(el('p','Take review: '+n.source.review_state.replaceAll('_',' ')));
       const controls=el('div',undefined,'desk-card-actions');
       if(!n.restricted && (n.source.available||n.kind==='email_filter'&&n.mine))controls.append(button(n.kind==='email_filter'?'Filter & history':'Open',()=>inspect(n)));
-      if(n.can_edit && data.can_add && !n.restricted)controls.append(button('Edit',()=>editNode(n)),button('Add to folder',()=>groupNode(n)));
+      if(n.can_edit && data.can_add && !n.restricted) {
+        controls.append(button('Edit',()=>editNode(n)));
+        if(n.kind!=='production_task')controls.append(button('Add to folder',()=>groupNode(n)));
+      }
       controls.append(button('Card size',()=>resizeCard(n)));
       card.append(controls);cards.append(card);max=Math.max(max,p.y+310);bindMove(handle,card,n,p,mobile);
     }
@@ -193,7 +198,7 @@
   async function addItem() {
     const f=el('form');open('Add production item').append(f);
     const quick=el('div',undefined,'desk-actions');quick.append(button('Create Knowledge folder',()=>createGroup('folder_create','Knowledge folder')),button('Create story',()=>createGroup('story_create','Story')),button('Create series',()=>createGroup('series_create','Series')),button('Create relationship',connect));f.append(quick);
-    const id=makeId(), kind=select(f,'Item type','kind',Object.entries(types).filter(([k])=>!['series','email_filter','email'].includes(k)), 'media');
+    const id=makeId(), kind=select(f,'Item type','kind',Object.entries(types).filter(([k])=>!['series','email_filter','email','production_task'].includes(k)), 'media');
     const sourceHost=el('div'),extra=el('div');f.append(sourceHost);field(f,'Display title (optional)','title');field(f,'Production notes','note','','textarea',2000);
     const shared=check(f,'Share this source’s read-only preview with production members. Knowledge folder sharing includes its current and future items. Email sharing includes message text.','shared',false);f.append(extra);
     if(data.can_route_email)f.append(button('Add incoming email',()=>emailPicker()),button('Create email filter',()=>filterForm()));let generation=0,sourceSelect=null,urlInput=null;
@@ -225,6 +230,7 @@
   }
   function editNode(n) {
     if(n.kind==='email_filter'&&n.mine)return filterForm(n);
+    if(n.kind==='production_task')return taskForm(null,n);
     const f=el('form');open('Edit contribution').append(f);field(f,'Display title','title',n.title);field(f,'Production notes','note',n.note,'textarea',2000);
     const shared=check(f,'Share read-only source preview with this production. Folder sharing includes current and future Knowledge items.','shared',n.shared);shared.disabled=!n.mine;
     submit(f,'Save contribution',d=>mutate('node_edit',{id:n.id,expected_revision:n.revision,title:d.get('title'),note:d.get('note'),shared:shared.checked}));
@@ -240,13 +246,78 @@
     f.append(el('p','Relationships describe the production. They do not run calls, tasks or if/then automation.','desk-form-note'));
     submit(f,'Connect items',d=>mutate('edge_add',{id,from_id:d.get('from'),to_id:d.get('to'),label:d.get('label')}));
   }
+  function taskTime(epoch,timezone) {
+    return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:timezone}).format(epoch*1000)+' '+timezone;
+  }
+  function taskLocal(epoch,timezone) {
+    if(!epoch)return '';
+    const formatter=new Intl.DateTimeFormat('en-US',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:timezone});
+    const values=Object.fromEntries(formatter.formatToParts(epoch*1000).map(part=>[part.type,part.value]));
+    return values.year+'-'+values.month+'-'+values.day+'T'+values.hour+':'+values.minute;
+  }
+  function taskForm(email,task=null) {
+    const saved=task?.source.task;
+    const timezone=saved?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const f=el('form'),id=task?.id||makeId();
+    open(task?'Edit production task':'Create task from email').append(f);
+    dialog.dataset.nodeId=(task||email).id;
+    field(f,'Task title','title',task?.title||'').required=true;
+    field(f,'Instructions (optional)','note',task?.note||'','textarea',2000);
+    const options=[['0','Unassigned'],[String(uid),'You (owner)'],
+      ...data.members.filter(member=>['producer','editor','contributor'].includes(member.role))
+        .map(member=>[String(member.user_id),member.display_name||'Team member'])];
+    const assignee=select(f,'Assignee','assignee_id',options,saved?.assignee_id??uid);
+    field(f,'Due date and time (optional)','due_local',taskLocal(saved?.due_epoch,timezone),'datetime-local');
+    const reminder=field(f,'Remind assignee at (optional)','reminder_local',taskLocal(saved?.reminder_epoch,timezone),'datetime-local');
+    const setReminder=()=>{
+      reminder.disabled=assignee.value==='0'||Boolean(saved?.completed);
+      if(assignee.value==='0'||(saved?.completed&&Number(assignee.value)!==saved.assignee_id))reminder.value='';
+    };
+    assignee.addEventListener('change',setReminder);setReminder();
+    f.append(el('p','Times use '+timezone+'. A reminder sends an in-app notification to the assignee.','desk-form-note'));
+    if(!task)f.append(el('p','The team can see the task title and instructions. The source email keeps its own sharing settings.','desk-form-note'));
+    submit(f,task?'Save task':'Create task',d=>mutate(task?'task_edit':'task_create_from_email',{
+      id,expected_revision:(task||email).revision,...(email?{email_id:email.id}:{}),
+      title:d.get('title'),note:d.get('note'),assignee_id:Number(assignee.value),due_local:d.get('due_local'),
+      reminder_local:reminder.value,timezone
+    },{message:task?'Production task updated.':'Production task created.'}));
+  }
+  function taskDetails(host,node) {
+    const task=node.source.task;
+    host.append(el('p',node.source.summary));
+    if(node.note)host.append(el('p',node.note,'desk-preview-text'));
+    if(task.due_epoch)host.append(el('p','Due '+taskTime(task.due_epoch,task.timezone)));
+    if(task.reminded_epoch)host.append(el('p','Reminder sent '+taskTime(task.reminded_epoch,task.timezone)));
+    else if(task.reminder_epoch)host.append(el('p','Reminder set for '+taskTime(task.reminder_epoch,task.timezone)));
+    const actions=el('div',undefined,'desk-actions');
+    const email=data.nodes.find(n=>n.id===task.email_id);
+    const story=data.nodes.find(n=>n.id===task.story_id);
+    if(email)actions.append(button('Open source email',()=>inspect(email)));
+    else host.append(el('p','Source email unavailable.'));
+    if(story)actions.append(button('Open story',()=>inspect(story)));
+    if(node.can_edit)actions.append(button('Edit task',()=>taskForm(null,node)));
+    if(task.can_update)actions.append(button(task.completed?'Reopen task':'Mark complete',()=>mutate('task_status',{
+      id:node.id,expected_revision:node.revision,completed:!task.completed
+    },{message:task.completed?'Production task reopened.':'Production task completed.'}),'desk-primary'));
+    host.append(actions);
+  }
   async function inspect(n) {
     if(n.kind==='email_filter')return filterHistory(n);
     const host=open(n.title),version=openVersion;dialog.dataset.nodeId=n.id;host.append(el('p','Loading source…'));
     try {
       const d=await request(n.kind==='email'?'email_read':'node_read',{production_id:selected,id:n.id});if(!dialog.open||version!==openVersion)return;
       host.replaceChildren();
-      if(n.kind==='email'){host.append(el('h3',d.message.subject),el('p',d.message.from),el('p',d.message.body,'desk-preview-text'));if(d.attachments.length)host.append(el('p','Attachments: '+d.attachments.join(', ')));if(n.source.url)host.append(link('Open email in Gmail',n.source.url,true));return;}
+      if(n.kind==='email'){
+        host.append(el('h3',d.message.subject),el('p',d.message.from));
+        const actions=el('div',undefined,'desk-actions');
+        if(d.can_create_task)actions.append(button('Create task from email',()=>taskForm({...n,revision:d.revision}),'desk-primary'));
+        if(n.source.url)actions.append(link('Open email in Gmail',n.source.url,true));
+        for(const task of data.nodes.filter(x=>x.source.task?.email_id===n.id))actions.append(button(task.title,()=>inspect(task)));
+        host.append(actions,el('p',d.message.body,'desk-preview-text'));
+        if(d.attachments.length)host.append(el('p','Attachments: '+d.attachments.join(', ')));
+        return;
+      }
+      if(n.kind==='production_task'){taskDetails(host,d.node);return;}
       if(n.kind==='media'){const tag=n.source.media_type==='photo'?'img':n.source.media_type==='video'?'video':'audio',media=el(tag);media.className='desk-preview-media';media.src=n.source.preview_url;if(tag==='img')media.alt=n.title;else{media.controls=true;media.preload='metadata';}host.append(media);}
       if(n.source.url)host.append(link(['music','playlist'].includes(n.kind)?'Open in VP3 Player':n.kind==='youtube'?'Open in YouTube':'Open original source',n.source.url,!!n.source.external));
       const list=el('div');host.append(list);
@@ -327,5 +398,15 @@
   },15000);
   window.addEventListener('pagehide',()=>{dead=true;clearInterval(timer);clearTimeout(resizeTimer);for(const c of requests)c.abort();clearDesk();},{once:true});
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-  void refresh().then(()=>{if(selected)announce('Desk ready. Your layout is private.');}).catch(e=>announce(e.message,true));
+  void refresh().then(async()=>{
+    if(!selected)return;
+    announce('Desk ready. Your layout is private.');
+    const current=new URL(location.href),task=current.searchParams.get('task');
+    if(task){
+      current.searchParams.delete('task');history.replaceState(null,'',current);
+      const node=data.nodes.find(n=>n.id===task && n.kind==='production_task' && n.source.available && !n.restricted);
+      if(node)await inspect(node);
+      else announce('Production task unavailable.',true);
+    }
+  }).catch(e=>announce(e.message,true));
 })();
