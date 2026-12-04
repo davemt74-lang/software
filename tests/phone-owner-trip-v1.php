@@ -259,7 +259,7 @@ vp3_phone_owner_location_install_v1($pdo);vp3_phone_owner_location_install_v1($p
 ppd_check(vp3_phone_owner_location_recovery_ready_v1($pdo)&&vp3_phone_owner_location_view_v1($pdo,$d,time())['point']['share_ref']===$plain['owner_location']['point']['share_ref'],'recovery schema upgrade is repeatable and preserves earlier shares');
 if(function_exists('curl_init')){
     $routePlace=vp3_phone_places_owner_v1($pdo,1,'save_destination',array_replace($saveDestination,['request_id'=>bin2hex(random_bytes(16))]))['place'];
-    $routeIntent=array_replace($body,['request_id'=>bin2hex(random_bytes(16)),'fix_at'=>time(),'destination_place_id'=>$routePlace['id'],'route_eta'=>true]);
+    $routeIntent=array_replace($body,['request_id'=>bin2hex(random_bytes(16)),'fix_at'=>time()-8,'destination_place_id'=>$routePlace['id'],'route_eta'=>true]);
     $provider='https://routing.example.test';
     putenv('VP3_PHONE_ROUTE_OSRM_URL=http://remote.example.test');
     ppd_check(!vp3_phone_places_owner_v1($pdo,1,'places')['route_eta_ready'],'routing without a trusted HTTPS or loopback URL stays off');
@@ -285,9 +285,42 @@ if(function_exists('curl_init')){
     ppd_check($routeStatus()['status']==='unavailable','provider failure leaves an unavailable estimate through the retry interval');
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
     $routeClaim=$claimRoute($clock);
-    vp3_phone_trip_route_finish_v1($pdo,$routeClaim,$d['token_hash'],615);
+    $mainRoute=['seconds'=>615,'path'=>[
+        ['latitude'=>33.455,'longitude'=>-112.07],['latitude'=>33.4535,'longitude'=>-112.07],['latitude'=>33.45,'longitude'=>-112.07],
+    ]];
+    vp3_phone_trip_route_finish_v1($pdo,$routeClaim,$d['token_hash'],$mainRoute);
     $estimate=$routeStatus();
-    ppd_check($estimate['status']==='estimated'&&abs($estimate['arrival_epoch']-($clock+615))<3&&$estimate['valid_until']<$estimate['arrival_epoch'],'a road duration produces an absolute expiring estimate');
+    ppd_check($estimate['status']==='estimated'&&abs($estimate['arrival_epoch']-($clock+615))<3&&$estimate['valid_until']<$estimate['arrival_epoch']
+        &&$estimate['path']===[[33.455,-112.07],[33.4535,-112.07],[33.45,-112.07]],'the routed trip publishes an expiring ETA and geometry without discovery');
+    $routeFix=fn(int $offset,float $latitude,float $longitude,int $accuracy=8)=>vp3_phone_owner_location_action_v1($pdo,1,'owner_location_fix',[
+        'request_id'=>bin2hex(random_bytes(16)),
+        'device_id'=>$id,'share_ref'=>$withRoute['point']['share_ref'],'latitude'=>$latitude,'longitude'=>$longitude,
+        'accuracy'=>$accuracy,'fix_at'=>$routeIntent['fix_at']+$offset,
+    ]);
+    $routeFix(1,33.4534,-112.07);
+    ppd_check($routeStatus()['path']===[[33.4534,-112.07],[33.45,-112.07]],'the remaining road line drops the driven segment after an on-route owner fix');
+    $routeFix(2,33.4534,-112.0725);
+    $routeFix(2,33.4534,-112.0725);
+    ppd_check((int)vp3_phone_trip_route_row_v1($pdo,$routeRef)['off_route_fixes']===1,'a GPS retry counts as only one off-route fix');
+    $routeFix(3,33.4534,-112.0725,90);
+    ppd_check((int)vp3_phone_trip_route_row_v1($pdo,$routeRef)['off_route_fixes']===0,'an inaccurate reading breaks the consecutive detour streak');
+    $routeFix(4,33.4534,-112.0725);
+    $routeFix(5,33.4535,-112.0725);
+    ppd_check($routeStatus()['status']==='estimated','two consecutive accurate off-route fixes keep the route');
+    $routeFix(6,33.4536,-112.0725);
+    $rerouting=$routeStatus();
+    ppd_check($rerouting['status']==='rerouting'&&!isset($rerouting['path'],$rerouting['arrival_epoch'])&&$claimRoute($clock)===null,
+        'the third off-route fix invalidates route and ETA without bypassing the refresh throttle');
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
+    $detourClaim=$claimRoute($clock);
+    $detour=['seconds'=>780,'path'=>[
+        ['latitude'=>33.4536,'longitude'=>-112.0725],['latitude'=>33.452,'longitude'=>-112.071],['latitude'=>33.45,'longitude'=>-112.07],
+    ]];
+    vp3_phone_trip_route_finish_v1($pdo,$detourClaim,$d['token_hash'],$detour);
+    ppd_check($routeStatus()['path'][0]===[33.4536,-112.0725]&&(int)vp3_phone_trip_route_row_v1($pdo,$routeRef)['off_route_fixes']===0,
+        'a successful reroute starts at the newest owner fix and resets off-route evidence');
+    $dateline=vp3_phone_trip_route_match_v1([[0,179.9],[0,-179.9]],['latitude'=>0.001,'longitude'=>180]);
+    ppd_check($dateline['metres']>100&&$dateline['metres']<120&&abs($dateline['point'][1])===180.0,'route matching handles a road segment across the date line');
     $routeAck=vp3_phone_device_v1($pdo,$a['token'],'trip_acknowledge',$routeInput)['trip_acknowledgment'];
     $combined=vp3_phone_device_v1($pdo,$a['token'],'status',[])['device']['owner_location']['trip']['current'];
     ppd_check($combined['destination']===$routeTrip['destination']&&$combined['route_eta']['status']==='estimated'
@@ -298,7 +331,7 @@ if(function_exists('curl_init')){
     $routeAlternate=vp3_phone_places_owner_v1($pdo,1,'save_destination',array_replace($saveDestination,['name'=>'Route alternate','latitude'=>33.47,'request_id'=>bin2hex(random_bytes(16))]))['place'];
     $moveRoute=['device_id'=>$id,'trip_ref'=>$routeRef,'destination_revision'=>0,'destination_place_id'=>$routeAlternate['id'],'request_id'=>bin2hex(random_bytes(16))];
     vp3_phone_trip_destination_owner_v1($pdo,1,'owner_trip_change_destination',$moveRoute);
-    vp3_phone_trip_route_finish_v1($pdo,$late,$d['token_hash'],615);
+    vp3_phone_trip_route_finish_v1($pdo,$late,$d['token_hash'],$mainRoute);
     ppd_check($routeStatus()['status']!=='estimated','changing a destination fences the old in-flight drive estimate');
     vp3_phone_trip_destination_owner_v1($pdo,1,'owner_trip_change_destination',array_replace($moveRoute,['destination_revision'=>1,'destination_place_id'=>$routePlace['id'],'request_id'=>bin2hex(random_bytes(16))]));
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
@@ -306,11 +339,95 @@ if(function_exists('curl_init')){
     $editTrip=fn(string $action,array $fields=[])=>vp3_phone_owner_location_action_v1($pdo,1,$action,$fields+['device_id'=>$id,'share_ref'=>$withRoute['point']['share_ref'],'request_id'=>bin2hex(random_bytes(16))]);
     $editTrip('owner_trip_pause');
     $editTrip('owner_trip_resume',['publisher_ref'=>bin2hex(random_bytes(16)),'latitude'=>33.455,'longitude'=>-112.07,'accuracy'=>8,'fix_at'=>time()]);
-    vp3_phone_trip_route_finish_v1($pdo,$late,$d['token_hash'],615);
+    vp3_phone_trip_route_finish_v1($pdo,$late,$d['token_hash'],$mainRoute);
     ppd_check($routeStatus()['status']!=='estimated','pause and resume fence an in-flight route result');
     putenv('VP3_PHONE_ROUTE_OSRM_URL=https://different.example.test');
     ppd_check($routeStatus()===['status'=>'unavailable']&&$claimRoute($clock)===null,'existing consent cannot transfer coordinates to a different routing endpoint');
     putenv('VP3_PHONE_ROUTE_OSRM_URL='.$provider);
+    $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN path_json');
+    $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN off_route_fixes');
+    $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN sharing_enabled');
+    $pdo->exec('ALTER TABLE vp3_phone_trip_routes_v1 DROP COLUMN sharing_revision');
+    unset(schema_metadata_state($pdo)->columns['vp3_phone_trip_routes_v1']);
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
+    vp3_phone_trip_route_finish_v1($pdo,$claimRoute($clock),$d['token_hash'],$mainRoute);
+    ppd_check($routeStatus()['status']==='estimated'&&!isset($routeStatus()['path']),'the earlier database schema still serves ETA');
+    vp3_phone_owner_location_install_v1($pdo);
+    vp3_phone_owner_location_install_v1($pdo);
+    ppd_check(schema_metadata_column_exists($pdo,'vp3_phone_trip_routes_v1','path_json')
+        &&$routeStatus()['status']==='estimated','an additive route map upgrade preserves the existing consent and ETA');
+    $setRoute=fn(array $fields)=>vp3_phone_trip_route_owner_v1($pdo,1,$fields);
+    $disableRoute=['device_id'=>$id,'trip_ref'=>$routeRef,'enabled'=>false,'route_revision'=>0,'destination_revision'=>2,'request_id'=>bin2hex(random_bytes(16))];
+    ppd_reject(404,fn()=>vp3_phone_trip_route_owner_v1($pdo,2,$disableRoute),'another account cannot alter route sharing');
+    ppd_reject(422,fn()=>vp3_phone_device_v1($pdo,$a['token'],'owner_trip_route_set',$disableRoute),'a receiving phone cannot alter route sharing');
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
+    $flight=$claimRoute($clock);
+    $previousRouteNotices=$count();
+    putenv('VP3_PHONE_ROUTE_OSRM_URL=');
+    $stoppedRoute=$setRoute($disableRoute);
+    $stoppedLocation=$stoppedRoute['owner_location'];
+    ppd_check($stoppedLocation['point']['share_ref']===$withRoute['point']['share_ref']&&$stoppedLocation['trip']['current']['route_sharing']===
+        ['enabled'=>false,'revision'=>1,'can_enable'=>false]&&$routeStatus()===null&&$count()===$previousRouteNotices,
+        'the owner can revoke routing during a provider outage without ending GPS or sending an alert');
+    putenv('VP3_PHONE_ROUTE_OSRM_URL='.$provider);
+    vp3_phone_trip_route_finish_v1($pdo,$flight,$d['token_hash'],$mainRoute);
+    ppd_check($routeStatus()===null&&vp3_phone_trip_route_row_v1($pdo,$routeRef)['path_json']===null&&$claimRoute($clock+60)===null,
+        'revocation deletes route data, fences in-flight provider results and prevents new requests');
+    ppd_check($setRoute($disableRoute)['duplicate'],'repeating the same withdrawal does not change its revision');
+    ppd_reject(409,fn()=>$setRoute(array_replace($disableRoute,['enabled'=>true])),'a request identifier cannot switch the routing decision');
+    $enableRoute=array_replace($disableRoute,['enabled'=>true,'route_revision'=>1,'request_id'=>bin2hex(random_bytes(16))]);
+    ppd_reject(409,fn()=>$setRoute(array_replace($enableRoute,['destination_revision'=>1])),'the owner cannot consent to routing a different destination than the one shown');
+    $newConsent=$setRoute($enableRoute);
+    ppd_check($newConsent['owner_location']['trip']['current']['route_sharing']===['enabled'=>true,'revision'=>2,'can_enable'=>true,
+        'eta_alerts'=>['enabled'=>false,'can_enable'=>true]]
+        &&$claimRoute($clock)===null,'opting in again preserves the existing request throttle');
+    ppd_check($setRoute($disableRoute)['duplicate']&&vp3_phone_trip_route_enabled_v1(vp3_phone_trip_route_row_v1($pdo,$routeRef)),
+        'an old withdrawal retry cannot undo newer consent');
+    ppd_reject(409,fn()=>$setRoute(array_replace($disableRoute,['request_id'=>bin2hex(random_bytes(16))])),'stale tabs cannot withdraw a newer explicit opt-in');
+    $setAlerts=fn(array $fields)=>vp3_phone_trip_route_owner_v1($pdo,1,$fields,true);
+    $enableAlerts=array_replace($enableRoute,['route_revision'=>2,'request_id'=>bin2hex(random_bytes(16))]);
+    $refreshEta=['device_id'=>$id,'trip_ref'=>$routeRef,'share_ref'=>$withRoute['point']['share_ref'],'publisher_ref'=>''];
+    ppd_check(vp3_phone_trip_route_owner_refresh_v1($pdo,1,$refreshEta)===['refreshed'=>false],
+        'owner GPS cannot trigger provider refreshes without ETA alert consent');
+    ppd_reject(404,fn()=>vp3_phone_trip_route_owner_v1($pdo,2,$enableAlerts,true),'another account cannot enable ETA alerts');
+    ppd_reject(422,fn()=>vp3_phone_device_v1($pdo,$a['token'],'owner_trip_eta_alerts_set',$enableAlerts),'the receiving phone cannot enable automatic ETA alerts');
+    $alertConsent=$setAlerts($enableAlerts)['owner_location']['trip']['current']['route_sharing'];
+    ppd_check($alertConsent['eta_alerts']['enabled']&&$alertConsent['revision']===3&&$setAlerts($enableAlerts)['duplicate'],
+        'ETA notification consent is explicit and idempotent');
+    ppd_check(vp3_phone_trip_route_owner_refresh_v1($pdo,1,$refreshEta)===['refreshed'=>false],'a replaced GPS publisher cannot refresh the ETA');
+    $alertCount=fn()=>(int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_trip_eta'")->fetchColumn();
+    $estimatedArrival=$clock+1200;
+    $finishEta=static function(int $offset,?int $arrival)use($pdo,$clock,$id,$d,$claimRoute,$mainRoute):void{
+        $now=$clock+$offset;
+        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_locations_v1 SET fix_at=?,updated_epoch=?,expires_epoch=? WHERE owner_user_id=1 AND device_id=?',
+            [$now,$now,$now+300,$id]);
+        $claim=$claimRoute($now);
+        ppd_check($claim!==null&&$claimRoute($now)===null,'owner and holder share a single active route refresh lease');
+        vp3_phone_trip_route_finish_v1($pdo,$claim,$d['token_hash'],$arrival===null?null:array_replace($mainRoute,['seconds'=>$arrival-$now]),$now);
+    };
+    $finishEta(30,$estimatedArrival);$finishEta(60,$estimatedArrival+299);
+    ppd_check($alertCount()===0,'the initial ETA and a shift below five minutes are quiet');
+    $finishEta(90,$estimatedArrival+600);$finishEta(120,null);$finishEta(150,$estimatedArrival+600);
+    ppd_check($alertCount()===0,'a failed estimate breaks the confirmation streak');
+    $finishEta(180,$estimatedArrival-600);
+    ppd_check($alertCount()===0,'two shifts in opposite directions are not a confirmed change');
+    $finishEta(210,$estimatedArrival-605);
+    ppd_check($alertCount()===1,'two fresh estimates confirming an earlier arrival create one alert');
+    $etaOutbox=$pdo->query("SELECT * FROM vp3_phone_push_outbox_v1 WHERE source_type='owner_trip_eta'")->fetch(PDO::FETCH_ASSOC);
+    $etaSource=vp3_phone_push_delivery_event_source_v1($etaOutbox);
+    $etaNow=$clock+210;
+    ppd_check(vp3_phone_push_source_target_v1($pdo,$d,$etaSource,$etaNow)===['tab'=>'location']
+        &&vp3_phone_push_source_target_v1($pdo,$unsubscribed,$etaSource,$etaNow)===null,'the ETA source is restricted to the selected phone');
+    $etaHistory=array_values(array_filter(vp3_phone_notification_history_v1($pdo,$d,$etaNow,true)['items'],
+        static fn(array $item):bool=>$item['kind']==='owner_trip_eta'));
+    ppd_check(count($etaHistory)===1&&$etaHistory[0]['eta_arrival_epoch']===$estimatedArrival-605,'notification history records the new ETA');
+    $finishEta(240,$estimatedArrival-605);$finishEta(270,$estimatedArrival);$finishEta(300,$estimatedArrival);
+    ppd_check($alertCount()===1,'unchanged ETAs and repeated threshold crossings within ten minutes stay quiet');
+    $publisher=vp3_phone_owner_location_row_v1($pdo,$d)['publisher_ref'];
+    $pauseLocation=$editTrip('owner_trip_pause',['publisher_ref'=>$publisher])['owner_location'];
+    ppd_check($pauseLocation['trip']['current']['route_sharing']['eta_alerts']['enabled']
+        &&vp3_phone_push_source_target_v1($pdo,$d,$etaSource,$clock+300)===null
+        &&(int)vp3_phone_trip_route_row_v1($pdo,$routeRef)['eta_alert_baseline']===0,'pausing withdraws stale ETA notifications and clears the baseline while preserving opt-in');
     vp3_phone_places_owner_v1($pdo,1,'delete_place',['place_id'=>$routePlace['id'],'request_id'=>bin2hex(random_bytes(16))]);
     ppd_check($routeStatus()===null&&vp3_phone_trip_route_row_v1($pdo,$routeRef)===null,'deleting a destination removes route consent and its cached estimate');
     putenv('VP3_PHONE_ROUTE_OSRM_URL');
@@ -459,6 +576,7 @@ ppd_check($future['items']===[]&&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phon
 ppd_check(count($ownerPage()['items'])===1,'the last completed trip can migrate from the legacy current-trip row');
 vp3_phone_owner_v1($pdo,1,'revoke',['device_id'=>$id,'request_id'=>bin2hex(random_bytes(16)),'generation'=>(int)$d['generation']]);
 ppd_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_trip_delays_v1')->fetchColumn()===0,'disconnect removes retained trip delays');
+ppd_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_trip_eta_alerts_v1')->fetchColumn()===0,'disconnect removes retained ETA alert details');
 ppd_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_owner_trips_v1')->fetchColumn()===0&&(int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_owner_trip_events_v1')->fetchColumn()===0,'disconnect erases trip state and receipts');
 ppd_check((int)$pdo->query('SELECT COUNT(*) FROM vp3_phone_trip_history_v1')->fetchColumn()===0,'disconnect erases the archive');
 echo 'PHONE_OWNER_TRIP_V1=PASS ('.$pdo->getAttribute(PDO::ATTR_DRIVER_NAME).")\n";

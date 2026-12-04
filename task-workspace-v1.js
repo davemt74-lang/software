@@ -22,6 +22,7 @@
   }
   function mount({host,scope,current,onChange = () => {}}) {
     let disposed = false, generation = 0, controller = null, dictation = null, busy = false, pending = null;
+    let productionQueue = null;
     let collection = 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null, dayView = 'all';
     const selected = new Map();
     const root = el('section','','vp3-task-workspace'), status = el('p','','vp3-task-status'), body = el('div'), nav = el('nav','','vp3-task-toolbar');
@@ -31,11 +32,19 @@
     function endVoice() { dictation?.cancel(); dictation = null; }
     function notice(text) { if (live()) status.textContent = text; }
     function toolbar() {
+      if (view !== 'production') { productionQueue?.dispose(); productionQueue = null; }
       nav.replaceChildren();
       if (view !== 'inventory') { nav.append(button('Back',() => { endVoice(); view = 'inventory'; void load(); })); return; }
       if (list) nav.append(button('All lists',() => { list = null; collection = 'lists'; void load(); }),el('strong',list.title));
       else for (const [key,label] of [['tasks','Tasks'],['lists','Lists'],['reminders','Reminders']]) { const b = button(label,() => { collection = key; void load(); }); b.setAttribute('aria-pressed',String(collection === key)); nav.append(b); }
+      if (window.VP3ProductionTaskQueueV1) nav.append(button('My Production Tasks',showProductionTasks));
       nav.append(button('+ Task',() => create('task')),button('+ List',() => create('list')),button('Templates',() => catalogView('templates')),button('Routines',() => catalogView('routines')));
+    }
+    function showProductionTasks() {
+      if (!live() || busy) return;
+      endVoice();controller?.abort();++generation;notice('');
+      view = 'production';record = null;toolbar();
+      productionQueue = window.VP3ProductionTaskQueueV1.mount({host:body,newTab:true,current:()=>live()&&view==='production'});
     }
     async function command(target,payload,after) {
       if (!live() || busy) return; busy = true; controller?.abort(); ++generation; endVoice(); notice('Saving…');
@@ -356,7 +365,7 @@
     const changed = () => { if (live() && !busy && view === 'inventory') void load(); };
     window.addEventListener('vp3:task-record-changed',changed);
     const refreshTimer=setInterval(()=>{if(live()&&view==='inventory'&&list&&!busy&&!pending&&!dictation&&!document.hidden&&!selected.size&&items.length<=12&&!root.querySelector('input:focus,textarea:focus,select:focus'))void load(false,true);},15000);
-    return {create,openDelivery,dispose() { disposed = true; ++generation; clearInterval(refreshTimer); controller?.abort(); endVoice(); window.removeEventListener('vp3:task-record-changed',changed); root.remove(); }};
+    return {create,openDelivery,dispose() { disposed = true; ++generation; clearInterval(refreshTimer); controller?.abort(); productionQueue?.dispose(); endVoice(); window.removeEventListener('vp3:task-record-changed',changed); root.remove(); }};
   }
   window.VP3TaskWorkspaceV1 = Object.freeze({mount,request,daysControl});
 })();

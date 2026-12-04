@@ -24,6 +24,8 @@
   let delayTripRef='',delayIntent=null;
   const destinationSelect=byId('phone-trip-destination'), destinationFeedback=byId('phone-trip-destination-feedback');
   const etaOption=byId('phone-trip-eta-option'),etaInput=byId('phone-trip-eta');
+  const routeControls=byId('phone-trip-route-controls'),routeToggle=byId('phone-trip-route-toggle'),routeHelp=byId('phone-trip-route-control-help');
+  const etaAlerts=byId('phone-trip-eta-alerts'),etaAlertsToggle=byId('phone-trip-eta-alerts-toggle');
   const autoEnd=byId('phone-trip-auto-end'),autoEndOption=byId('phone-trip-auto-end-option');
   const changeDestination=byId('phone-trip-change-destination'),saveShortcut=byId('phone-trip-save-shortcut');
   const pickupPanel=byId('phone-trip-pickup-request'),shortcutPanel=byId('phone-trip-shortcuts'),shortcutList=byId('phone-trip-shortcut-list');
@@ -196,6 +198,21 @@
     etaOption.hidden=!savedDestinations?.routeReady||!validPick||tripActive;
     etaInput.disabled=destinationSelect.disabled;
     etaInput.checked=etaChoices.get(device.id)===true;
+    const sharing=active?.route_sharing;
+    routeControls.hidden=!active?.plan||!sharing||(!sharing.enabled&&!sharing.can_enable);
+    routeToggle.disabled=writing||!available||routeControls.hidden;
+    const routeLabel=sharing?.enabled?'Stop sharing route and ETA':'Share route and ETA';
+    if(routeToggle.textContent!==routeLabel)routeToggle.textContent=routeLabel;
+    const routeNote=sharing?.enabled
+      ?'Stops the road line and ETA on the paired phone. Your current position is still shared.'
+      :'The routing service receives your current location and saved destination.';
+    const routeMessage=routeNote+(active?.drive?' On the Way continues to use its own routing setting.':'');
+    if(routeHelp.textContent!==routeMessage)routeHelp.textContent=routeMessage;
+    const alert=sharing?.eta_alerts;
+    etaAlerts.hidden=!alert||(!alert.enabled&&!alert.can_enable);
+    etaAlertsToggle.disabled=writing||!available||etaAlerts.hidden;
+    const alertLabel=alert?.enabled?'Stop ETA change alerts':'Notify this phone about ETA changes';
+    if(etaAlertsToggle.textContent!==alertLabel)etaAlertsToggle.textContent=alertLabel;
     const message=savedDestinations?.ready===false?'Run Database Upgrade to use saved destinations.':'';
     if(destinationFeedback.textContent!==message)destinationFeedback.textContent=message;
   }
@@ -249,6 +266,13 @@
     }else if(action==='send_trip_here'){
       if(!trip)return;
       apiAction='owner_trip_here';target.trip_ref=trip.trip_ref;
+    }else if(action==='set_trip_route'||action==='set_trip_eta_alerts'){
+      const sharing=trip?.route_sharing;
+      const alerts=action==='set_trip_eta_alerts';
+      const setting=alerts?sharing?.eta_alerts:sharing;
+      if(!trip?.plan||!setting||(!setting.enabled&&!setting.can_enable))return;
+      apiAction=alerts?'owner_trip_eta_alerts_set':'owner_trip_route_set';
+      Object.assign(target,{trip_ref:trip.trip_ref,route_revision:sharing.revision,enabled:!setting.enabled});
     }else{
       if(!trip?.plan)return;
       apiAction=action==='dismiss_trip_pickup'?'owner_trip_dismiss_pickup':'owner_trip_change_destination';
@@ -270,6 +294,8 @@
       status.textContent=action==='save_trip_shortcut'?'Trip shortcut saved.':action==='remove_trip_shortcut'?'Trip shortcut removed.'
         :action==='dismiss_pickup_request'?'Pickup request dismissed.':action==='dismiss_trip_pickup'?'Pickup pin dismissed.'
         :action==='send_trip_here'?(result.notification?.state==='queued'?'I’m here saved. Notification queued.':'I’m here appears in Location.')
+        :action==='set_trip_route'?(target.enabled?'Route and ETA sharing is on.':'Route and ETA sharing stopped.')
+        :action==='set_trip_eta_alerts'?(target.enabled?'ETA change alerts are on for this trip.':'ETA change alerts are off.')
         :result.notification?.state==='queued'?'Destination updated. Notification queued.':'Destination updated in Location.';
     }catch(error){
       if(version!==revision)return;
@@ -1155,7 +1181,7 @@
     const button=event.target.closest('button[data-action]'),action=button?.dataset.action;
     const d = selected();
     if (!d || !action || writing) return;
-    if(['change_trip_destination','accept_trip_pickup','dismiss_trip_pickup','save_trip_shortcut','remove_trip_shortcut','dismiss_pickup_request','send_trip_here'].includes(action)){
+    if(['change_trip_destination','accept_trip_pickup','dismiss_trip_pickup','save_trip_shortcut','remove_trip_shortcut','dismiss_pickup_request','send_trip_here','set_trip_route','set_trip_eta_alerts'].includes(action)){
       if(event.isTrusted&&!button.disabled)void writeTripExtra(action,d,button.dataset.shortcut);
     }else if(['push_location','owner_trip_start','owner_trip_end','owner_trip_resume','owner_location_stop','start_trip_shortcut','start_pickup_request'].includes(action)){
       if(!event.isTrusted||!available||document.hidden||!ownerShare||button.disabled)return;

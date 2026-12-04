@@ -5,6 +5,7 @@ require_once __DIR__.'/phone-agent-workspace-v1.php';
 require_once __DIR__.'/production-desk-schema-v1.php';
 require_once __DIR__.'/production-desk-sources-v1.php';
 require_once __DIR__.'/production-desk-tasks-v1.php';
+require_once __DIR__.'/production-task-queue-v1.php';
 
 const VP3_DESK_KINDS_V1 = ['series','story','knowledge_folder','knowledge_item','media','music','playlist','youtube','email','email_filter','canvas','task','task_list','contact','scheduled_call'];
 
@@ -178,6 +179,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'task_create_from_email'=>['id','email_id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone'],
         'task_edit'=>['id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone'],
         'task_status'=>['id','expected_revision','completed'],
+        'task_progress'=>['id','expected_revision','progress','note'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
     $read=in_array($action,['list','read','choices','node_read'],true);
@@ -272,7 +274,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
     }
     if ($action==='filter_save') return vp3_desk_filter_save_v1($pdo,$s,$in);
     if ($action==='filter_pause') return vp3_desk_filter_pause_v1($pdo,$s,$in);
-    if (in_array($action,['task_create_from_email','task_edit','task_status'],true)) return vp3_desk_task_mutate_v1($pdo,$s,$action,$in);
+    if (in_array($action,['task_create_from_email','task_edit','task_status','task_progress'],true)) return vp3_desk_task_mutate_v1($pdo,$s,$action,$in);
     if (in_array($action,['node_add','folder_create','series_create','story_create'],true)) {
         $id=vp3_desk_id_v1($in['id']??null);
         if (vp3_desk_q_v1($pdo,'SELECT 1 FROM vp3_desk_nodes_v1 WHERE id=?',[$id])->fetchColumn()) throw new RuntimeException('This contribution already exists.',409);

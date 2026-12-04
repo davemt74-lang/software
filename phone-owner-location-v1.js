@@ -15,14 +15,15 @@
   function routeView(trip,owner,destination,fresh,now){
     const route=trip?.route_eta;
     if(!route||!owner||!destination||trip.share_ref!==owner.share_ref||!['on_my_way','nearby'].includes(trip.state))return null;
-    if(!fresh||route.status==='waiting_location')return {label:'Paused',note:'Waiting for live GPS'};
+    if(!fresh||route.status==='waiting_location')return {label:'Paused',note:'Last GPS · '+new Date(owner.fix_at*1000).toLocaleTimeString()};
     const refresh=Number.isSafeInteger(route.retry_epoch)&&route.retry_epoch<=now;
     if(route.status==='estimated'&&Number.isSafeInteger(route.arrival_epoch)&&Number.isSafeInteger(route.valid_until)&&route.valid_until>now&&route.arrival_epoch>now){
       const seconds=route.arrival_epoch-now;
       const minutes=Math.ceil(seconds/60),hours=Math.floor(minutes/60);
       const duration=seconds<60?'Under 1 min':hours?`${hours} hr ${minutes%60} min`:`${minutes} min`;
-      return {label:duration,arrival:route.arrival_epoch,refresh};
+      return {label:duration,arrival:route.arrival_epoch,refresh,path:Array.isArray(route.path)?route.path:undefined};
     }
+    if(route.status==='rerouting')return {label:'Rerouting',note:'Updating the route from the car’s current location',refresh,rerouting:true};
     return route.status==='unavailable'?{label:'Unavailable',note:'Route estimate will retry when available',refresh}
       :{label:'Updating',note:'Estimating from road speeds',refresh};
   }
@@ -45,6 +46,7 @@
   window.VP3PhoneOwnerLocationV1=request=>{
     const get=id=>document.getElementById('phone-owner-'+id),host=get('map');if(!host)return null;
     const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
+    const roadLegend=get('road-legend'),stats=get('route').parentElement;
     const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
     let ack=null;
     let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null,roadLine=null;
@@ -85,25 +87,36 @@
         leaflet.geoJSON(data,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillColor:'#edf0e6',fillOpacity:1}}).addTo(map);
         leaflet.geoJSON(data.regions,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillOpacity:0}}).addTo(map);
         for(const [lat,lng,name] of data.cities||[]){const label=document.createElement('span');label.textContent=name;leaflet.marker([lat,lng],{interactive:false,keyboard:false,icon:leaflet.divIcon({className:'phone-owner-city',html:label,iconSize:[100,18],iconAnchor:[-8,10]})}).addTo(map);}
-        tiles.remove();map.attributionControl.addAttribution('Natural Earth');map.setMaxZoom(9);
+        tiles.remove();map.attributionControl.addAttribution('Natural Earth');map.setMaxZoom(16);
         get('map-note').textContent='Street map tiles are unavailable. Showing the local area map.';lastPoint='';render();
       }catch{/* Coordinates and directions remain available without imagery. */}
     }
     function clearPin(pin){pin.marker?.remove();pin.ring?.remove();pin.marker=null;pin.ring=null;}
     function clearMap(){Object.values(pins).forEach(clearPin);connection?.remove();connection=null;roadLine?.remove();roadLine=null;lastPoint='';}
-    function updatePin(key,p,fresh){
+    function updatePin(key,p,fresh,car=false){
       const pin=pins[key];if(!p){clearPin(pin);return;}
       const position=[p.latitude,p.longitude];
       const colour=key==='destination'?'#823ab3':fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
+      if(pin.marker&&pin.car!==car){pin.marker.remove();pin.marker=null;}
       if(!pin.marker){
-        pin.marker=leaflet.circleMarker(position,{className:key==='owner'?'phone-owner-position':'phone-trip-'+key+'-position',radius:key==='owner'?11:7,color:'#fff',weight:2,fillOpacity:1}).addTo(map);
         const label=document.createElement('span');
         label.textContent=key==='destination'?p.name:key==='owner'?(owner||'Shared location'):'This phone';
+        if(car){
+          const icon=document.createElement('span');
+          icon.textContent='🚗';
+          icon.setAttribute('aria-hidden','true');
+          pin.marker=leaflet.marker(position,{title:label.textContent+' · Car',keyboard:false,zIndexOffset:100,
+            icon:leaflet.divIcon({className:'phone-owner-position phone-owner-car',html:icon,iconSize:[32,32],iconAnchor:[16,16]})}).addTo(map);
+        }else{
+          pin.marker=leaflet.circleMarker(position,{className:key==='owner'?'phone-owner-position':'phone-trip-'+key+'-position',radius:key==='owner'?11:7,color:'#fff',weight:2,fillOpacity:1}).addTo(map);
+        }
+        pin.car=car;
         pin.marker.bindTooltip(label,{direction:'top'});
       }else pin.marker.setLatLng(position);
-      pin.marker.setStyle({fillColor:colour});
+      if(car)pin.marker.getElement()?.classList.toggle('is-stale',!fresh);
+      else pin.marker.setStyle({fillColor:colour});
       if(!pin.ring)pin.ring=leaflet.circle(position,{className:key==='owner'?'phone-owner-accuracy':'phone-trip-'+key+'-accuracy',weight:1,fillOpacity:.12,interactive:false}).addTo(map);else pin.ring.setLatLng(position);
-      pin.ring.setStyle({color:colour});pin.ring.setRadius(p.accuracy);pin.marker.bringToFront();
+      pin.ring.setStyle({color:colour});pin.ring.setRadius(p.accuracy);pin.marker.bringToFront?.();
     }
     function renderAcknowledgment(trip,point){
       if(!acknowledgment)return;
@@ -181,7 +194,7 @@
       }
       directions.hidden=!p;
       if(p){
-        setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':ready?' · Updates paused.':' · Connection offline.'));
+        setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':(ready?' · Updates paused':' · Connection offline')+' · '+new Date(p.fix_at*1000).toLocaleTimeString()));
         setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
         const point=destination||p;
         const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',point.latitude+','+point.longitude);directions.href=target.href;
@@ -189,25 +202,37 @@
       }else{
         directions.removeAttribute('href');setText(details,'');setText(status,device?.owner_location?.ready===false?'The account owner needs to run Database Upgrade to share a location.':'No location is being shared. The account owner can use Push location on their connected phones panel.');
       }
-      const path=p&&ready&&Array.isArray(current?.drive?.path)?current.drive.path:[];
-      get('road-legend').hidden=!map||path.length<2;
+      const discoveryPath=Array.isArray(current?.drive?.path)?current.drive.path:[];
+      const path=view.ownerFresh&&!view.route?.rerouting?(view.route?.path??discoveryPath):[];
+      const car=Boolean(view.route||path.length>1);
+      roadLegend.hidden=!map||path.length<2;
+      setText(roadLegend,view.route?.path?'Remaining route':'Planned route');
       if(!map){get('map-note').hidden=false;return;}
-      const signature=JSON.stringify([path,p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh]);
+      const signature=JSON.stringify([path,p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh,car]);
       if(lastPoint===signature)return;
-      updatePin('owner',p,view.ownerFresh);updatePin('phone',phone,view.phoneFresh);
-      updatePin('destination',destination,true);
-      const positions=[p,destination||(!current?.destination?phone:null)].filter(Boolean).map(point=>[point.latitude,point.longitude]);
+      const mapLongitude=longitude=>p?p.longitude+(longitude-p.longitude+540)%360-180:longitude;
+      const mapPoint=point=>point?{...point,longitude:mapLongitude(point.longitude)}:null;
+      updatePin('owner',p,view.ownerFresh,car);updatePin('phone',mapPoint(phone),view.phoneFresh);
+      updatePin('destination',mapPoint(destination),true);
+      const positions=[p,destination||(!current?.destination?phone:null)].filter(Boolean).map(point=>[point.latitude,mapLongitude(point.longitude)]);
+      const routePoints=path.map(([latitude,longitude])=>[latitude,mapLongitude(longitude)]);
       if(path.length>1){
-        if(!roadLine)roadLine=leaflet.polyline(path,{className:'phone-trip-road-route',color:'#127966',weight:5,interactive:false}).addTo(map);
-        else roadLine.setLatLngs(path);
+        if(!roadLine)roadLine=leaflet.polyline(routePoints,{className:'phone-trip-road-route',color:'#127966',weight:5,interactive:false}).addTo(map);
+        else roadLine.setLatLngs(routePoints);
         roadLine.bringToBack();
       }else{roadLine?.remove();roadLine=null;}
       if(positions.length===2&&path.length<2){
         if(!connection)connection=leaflet.polyline(positions,{className:'phone-trip-connection',color:'#496c63',weight:2,dashArray:'6 8',interactive:false}).addTo(map);else connection.setLatLngs(positions);
         connection.bringToBack();
       }else{connection?.remove();connection=null;}
-      const mapPoints=positions.length?positions:phone?[[phone.latitude,phone.longitude]]:[];
-      if(following&&mapPoints.length&&map.getSize().x&&map.getSize().y)map.fitBounds(mapPoints,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
+      const mapPoints=positions.length?[...positions,...routePoints]:phone?[[phone.latitude,phone.longitude]]:[];
+      const mapSize=map.getSize();
+      if(following&&mapPoints.length&&mapSize.x&&mapSize.y){
+        const legend=roadLegend.parentElement;
+        const top=Math.min(mapSize.y*.48,stats.offsetTop+stats.offsetHeight+20);
+        const bottom=Math.min(mapSize.y*.32,mapSize.y-legend.offsetTop+20);
+        map.fitBounds(mapPoints,{paddingTopLeft:[24,top],paddingBottomRight:[24,bottom],maxZoom:localMap&&path.length<2?7:16,animate:false});
+      }
       lastPoint=signature;
     }
     function renderPickup(){

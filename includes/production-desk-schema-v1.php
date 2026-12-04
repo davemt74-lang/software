@@ -7,6 +7,12 @@ function vp3_desk_tasks_ready_v1(PDO $pdo): bool
     return schema_metadata_table_exists($pdo,'vp3_desk_tasks_v1');
 }
 
+function vp3_desk_task_handoffs_ready_v1(PDO $pdo): bool
+{
+    return schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1','progress_state')
+        && schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1','progress_note');
+}
+
 /** Explicit Database Upgrade only. Desk content is shared; layout belongs to a member. */
 function vp3_desk_install_v1(PDO $pdo, string $tail): void
 {
@@ -68,8 +74,14 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         node_id CHAR(32) PRIMARY KEY, assignee_id INT UNSIGNED NULL,
         due_epoch BIGINT NOT NULL, timezone VARCHAR(80) NOT NULL,
         reminder_epoch BIGINT NOT NULL, reminded_epoch BIGINT NOT NULL, completed_epoch BIGINT NOT NULL,
+        progress_state VARCHAR(16) NOT NULL DEFAULT 'open', progress_note VARCHAR(1000) NOT NULL DEFAULT '',
         FOREIGN KEY(node_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE
     )".$tail);
+    foreach (['progress_state'=>"VARCHAR(16) NOT NULL DEFAULT 'open'",'progress_note'=>"VARCHAR(1000) NOT NULL DEFAULT ''"] as $column=>$definition) {
+        if (!schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1',$column)) {
+            $pdo->exec("ALTER TABLE vp3_desk_tasks_v1 ADD COLUMN $column $definition");
+        }
+    }
     foreach (['vp3_desk_nodes_v1'=>['idx_desk_nodes_v1','production_id,deleted,created_epoch,id'],
         'vp3_desk_activity_v1'=>['idx_desk_activity_v1','production_id,event_number,id'],
         'vp3_desk_email_checks_v1'=>['idx_desk_checks_v1','node_id,check_number,id'],

@@ -12,7 +12,7 @@ try {
     $user=current_user();
     if (!$user) throw new RuntimeException('Sign in to open your productions.',401);
     if (!hash_equals(vp3_catch_up_page_binding_v1($user),(string)($_SERVER['HTTP_X_VP3_WORKING_ATTENTION']??''))) throw new RuntimeException('Your session changed. Refresh Production Desk.',403);
-    $in=vp3_phone_http_json_v1(['layout_save','node_edit','node_add','story_create','series_create','folder_create','filter_save']);
+    $in=vp3_phone_http_json_v1(['layout_save','node_edit','node_add','story_create','series_create','folder_create','filter_save','task_progress']);
     if (!is_string($in['csrf_token']??null)||!hash_equals(csrf_token(),$in['csrf_token'])) throw new RuntimeException('Your session expired. Refresh Production Desk.',419);
     $action=$in['action']??null;
     if (!is_string($action)) throw new RuntimeException('Choose a desk action.',422);
@@ -29,6 +29,7 @@ try {
         'email_picker'=>vp3_desk_email_picker_v1($pdo,(int)$user['id'],$in,$authority),
         'email_preview'=>vp3_desk_email_preview_v1($pdo,(int)$user['id'],$in,$authority),
         'email_attach'=>vp3_desk_email_attach_v1($pdo,(int)$user['id'],$in,$authority),
+        'task_queue'=>vp3_production_task_queue_v1($pdo,(int)$user['id'],$in,$authority),
         default=>vp3_desk_call_v1($pdo,(int)$user['id'],$action,$in,$authority)
     };
     vp3_phone_http_send_v1($result);

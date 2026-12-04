@@ -92,8 +92,13 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
     $out['point']['publisher_changed']=!empty($r['publisher_ref']);
     $trip=$out['trip']['current'];
     if($trip){
-        if(($route=vp3_phone_trip_route_view_v1($pdo,$d,$trip,$r,$now))!==null)$out['trip']['current']['route_eta']=$route;
-        if(($drive=vp3_phone_drive_view_v1($pdo,$d,$trip,$r,$now))!==null)$out['trip']['current']['drive']=$drive;
+        $route=vp3_phone_trip_route_view_v1($pdo,$d,$trip,$r,$now);
+        $out['trip']['current']+=$route;
+        if(($drive=vp3_phone_drive_view_v1($pdo,$d,$trip,$r,$now))!==null){
+            $sharing=$route['route_sharing']??null;
+            if($sharing&&!$sharing['enabled']&&$sharing['revision']>0)unset($drive['path']);
+            $out['trip']['current']['drive']=$drive;
+        }
     }
     if(vp3_phone_push_delivery_ready_v1($pdo)){
         $q=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_push_outbox_v1 WHERE owner_user_id=? AND device_id=? AND source_type='owner_location' AND source_id=? AND credential_hash=? ORDER BY created_epoch DESC LIMIT 1",[(int)$d['owner_user_id'],$d['id'],$r['share_ref'],$d['token_hash']]);
@@ -259,7 +264,10 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             $current=vp3_phone_owner_location_row_v1($pdo,$d);
             vp3_phone_owner_arrival_observe_v1($pdo,$d,$current,$now);
             if(!$start){
-                if($r&&$current)vp3_phone_drive_track_v1($pdo,$d,$r,$current,$now);
+                if($r&&$current){
+                    vp3_phone_drive_track_v1($pdo,$d,$r,$current,$now);
+                    vp3_phone_trip_route_track_v1($pdo,$d,$r,$current,$now);
+                }
                 vp3_phone_owner_trip_observe_v1($pdo,$d,$current,$now);
             }
         }

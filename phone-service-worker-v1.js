@@ -14,7 +14,7 @@ function phonePushPayload(event){
     return {v:1,event_ref:value.event_ref,receipt_token:value.receipt_token};
   }catch(_error){return null;}
 }
-async function phonePushDelay(payload){
+async function phonePushTripPreview(payload){
   if(!payload)return null;
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1000);
   try{
@@ -22,7 +22,16 @@ async function phonePushDelay(payload){
       headers:{'Content-Type':'application/json','X-VP3-Phone':'1'},body:JSON.stringify({action:'push_preview',event_ref:payload.event_ref})});
     if(!response.ok)return null;
     const value=await response.json();
-    return value?.ok===true&&[5,10,15].includes(value.trip_delay_minutes)?value.trip_delay_minutes:null;
+    if(value?.ok!==true)return null;
+    const minutes=value.trip_delay_minutes,arrival=value.trip_eta_arrival_epoch,now=Math.floor(Date.now()/1000);
+    if([5,10,15].includes(minutes))return {title:'Running late',body:'Running about '+minutes+' minutes late.'};
+    if(Number.isSafeInteger(arrival)&&arrival>now&&arrival<=now+7*86400+1){
+      const date=new Date(arrival*1000);
+      const sameDay=date.toDateString()===new Date().toDateString();
+      const format={hour:'numeric',minute:'2-digit',...(sameDay?{}:{weekday:'short',month:'short',day:'numeric'})};
+      return {title:'Arrival time changed',body:'New estimated arrival · '+date.toLocaleString([],format)};
+    }
+    return null;
   }catch(_error){return null;}
   finally{clearTimeout(timer);}
 }
@@ -62,9 +71,9 @@ self.addEventListener('push',event=>{
   // Duplicate delivery uses the same tag instead of silently discarding a push.
   const options={body:'Open VP3 Phone to check your updates.',icon:new URL('./assets/phone-pwa/icon-192.png',self.location.href).href,
     tag:payload?'vp3-phone-'+payload.event_ref:'vp3-phone-update',renotify:false,silent:false,data:payload?{v:1,event_ref:payload.event_ref}:null};
-  event.waitUntil(phonePushDelay(payload).then(minutes=>{
-    if(minutes!==null)options.body='Running about '+minutes+' minutes late.';
-    return self.registration.showNotification(minutes===null?'VP3 Phone':'Running late',options);
+  event.waitUntil(phonePushTripPreview(payload).then(preview=>{
+    if(preview)options.body=preview.body;
+    return self.registration.showNotification(preview?.title??'VP3 Phone',options);
   }).then(()=>payload?phonePushDisplayed(payload):undefined));
 });
 self.addEventListener('notificationclick',event=>{

@@ -26,6 +26,7 @@ try{
   execFileSync(php,['-r',"define('STONEFELLOW_ROOT',$argv[1]);require $argv[1].'/includes/ai-settings.php';$p=new PDO('sqlite:'.$argv[2]);$p->prepare(\"INSERT INTO agent_connections_v1 VALUES(1,1,'gmail','connected',1,0,0,?,?,?,?,'',?)\")->execute([str_repeat('c',64),hash('sha256','desk-browser-client'),'member1@example.test',ai_encrypt_secret('fixture-browser-token'),time()+3600]);",site,root+'/data.sqlite']);
   writeFileSync(site+'/production-email-provider-fixture.php',readFileSync(repo+'/tests/fixtures/production-email-browser-provider-v1.php'));
   writeFileSync(site+'/email-reader-fixture.php',readFileSync(repo+'/tests/fixtures/production-email-browser-page-v1.php'));
+  writeFileSync(site+'/task-sidebar-fixture.php',readFileSync(repo+'/tests/fixtures/production-task-sidebar-page-v1.php'));
   const api=site+'/api/production-desk-v1.php';let source=readFileSync(api,'utf8').replace('vp3_phone_http_headers_v1();',"require dirname(__DIR__).'/production-email-provider-fixture.php';\nvp3_phone_http_headers_v1();");
   for(const name of ['picker','preview','attach','check','read']){
     const before=`vp3_desk_email_${name}_v1($pdo,(int)$user['id'],$in,$authority)`;assert.ok(source.includes(before));source=source.replace(before,`vp3_desk_email_${name}_v1($pdo,(int)$user['id'],$in,$authority,$productionEmailHttp)`);
@@ -133,6 +134,11 @@ try{
   const task=taskNodes[0];
   check(task.source.task.email_id===mail.id&&task.source.task.story_id===story&&task.source.task.timezone==='America/Phoenix'&&task.source.task.assignee_id===2,'the task persists the exact email, story, assignee and local schedule');
   check(await o.locator('[data-node-id="'+task.id+'"] h2 em').count()===0,'the task title renders as literal text');
+  await m.goto(origin+'/notifications.php');
+  await m.locator('.notification-row').getByText('Production task assigned',{exact:true}).click();
+  await m.getByRole('dialog').getByRole('heading',{name:taskTitle,exact:true}).waitFor();
+  check(sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_assigned' AND user_id=2 AND is_read=1\")->fetchColumn();")==='1',
+    'the assigned member can open the exact task from one in-app assignment notice after a retried save');
   const elapsedMinute=Math.floor(Date.now()/60000)*60-60;
   sql("$p->exec(\"UPDATE vp3_desk_tasks_v1 SET reminder_epoch="+elapsedMinute+" WHERE node_id='"+task.id+"'\");");
   const reminderPoll=()=>fetch(origin+'/api/agent-reminders-v1.php',{
@@ -164,6 +170,152 @@ try{
   await o.getByText('Production task updated.',{exact:true}).waitFor();
   const updated=(await call(member,'node_read',{production_id:pid,id:task.id})).node;
   check(updated.note==='Use the west loading entrance.'&&updated.source.task.email_id===mail.id&&updated.source.task.completed,'editing the shared task preserves its source link and completion');
+
+  const queueTask=nonce(),queueTitle='Confirm permit pickup';
+  const queued=await call(owner,'task_create_from_email',{
+    production_id:pid,id:queueTask,email_id:mail.id,expected_revision:1,title:queueTitle,note:'Bring ID.',
+    assignee_id:0,due_local:'',reminder_local:'',timezone:'America/Phoenix',operation_id:nonce()
+  });
+  assert.equal(queued.status,200,JSON.stringify(queued));
+  check(await m.getByRole('button',{name:'Team Tasks',exact:true}).count()===0&&
+    (await call(member,'task_queue',{scope:'team',production_id:pid})).status===403,'Team Tasks is private to the owner in the browser and API');
+  await o.getByRole('button',{name:'Team Tasks',exact:true}).click();
+  const ownerQueue=o.getByRole('dialog'),ownerRow=ownerQueue.locator('[data-production-task-id="'+queueTask+'"]');
+  await ownerQueue.getByLabel('Production task filter',{exact:true}).selectOption('unassigned');
+  await ownerRow.getByRole('button',{name:'Edit assignment',exact:true}).click();
+  await o.getByLabel('Assignee',{exact:true}).selectOption('2');
+  await o.getByLabel('Due date and time (optional)',{exact:true}).fill(dueLocal);
+  await o.getByRole('button',{name:'Save task',exact:true}).click();
+  await ownerQueue.getByRole('heading',{name:'Team Tasks',exact:true}).waitFor();
+  await ownerRow.waitFor();
+  check((await call(member,'node_read',{production_id:pid,id:queueTask})).node.source.task.assignee_id===2&&
+    (await ownerRow.innerText()).includes('Due '),'the owner can assign and set a due time from the Team Tasks queue');
+  await ownerRow.getByRole('button',{name:'Edit assignment',exact:true}).click();
+  const currentDue=await o.getByLabel('Due date and time (optional)',{exact:true}).inputValue();
+  const laterDue=new Date(Date.parse(currentDue+'Z')+3600000).toISOString().slice(0,16);
+  await o.getByLabel('Due date and time (optional)',{exact:true}).fill(laterDue);
+  await o.getByRole('button',{name:'Save task',exact:true}).click();
+  await ownerQueue.getByRole('heading',{name:'Team Tasks',exact:true}).waitFor();
+  await ownerRow.waitFor();
+  await m.goto(origin+'/notifications.php');
+  await m.locator('.notification-row').getByText('Production task due date changed',{exact:true}).click();
+  await m.getByRole('dialog').getByRole('heading',{name:queueTitle,exact:true}).waitFor();
+  check(sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_due_changed' AND user_id=2 AND is_read=1\")->fetchColumn();")==='1',
+    'changing a deadline from Team Tasks opens the same task for the assignee through the new due-date notice');
+  await o.screenshot({path:out+'/team-tasks.png',fullPage:true});
+
+  await m.setViewportSize({width:390,height:844});
+  const openMy=async()=>{
+    await m.goto(origin+'/production-desk.php');
+    await m.getByRole('button',{name:'My Production Tasks',exact:true}).click();
+  };
+  await openMy();
+  const myRow=m.getByRole('dialog').locator('[data-production-task-id="'+queueTask+'"]');
+  await myRow.getByRole('link',{name:'Open story',exact:true}).click();
+  await m.getByRole('dialog').getByRole('heading',{name:'Arrival scene',exact:true}).waitFor();
+  await openMy();
+  await myRow.getByRole('link',{name:'Open email',exact:true}).click();
+  await m.getByText('Production email body <img src=x onerror=alert(1)> · first',{exact:true}).waitFor();
+  check(!new URL(m.url()).searchParams.has('source'),'the My Tasks source links open the exact email and story with native permissions');
+  await openMy();
+  await myRow.waitFor();
+  check(await m.getByRole('dialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'My Production Tasks fits the phone viewport');
+  await m.screenshot({path:out+'/my-production-tasks.png',fullPage:true});
+  const progressNote='Called the city permit office.';
+  await myRow.getByText('Update progress',{exact:true}).click();
+  await myRow.getByLabel('Progress',{exact:true}).selectOption('in_progress');
+  await myRow.getByLabel('Progress note (optional)',{exact:true}).fill(progressNote);
+  check(await m.getByRole('dialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'the progress form fits the Production Home phone layout');
+  await myRow.getByRole('button',{name:'Save progress',exact:true}).click();
+  await m.getByRole('dialog').getByText('Production task progress updated.',{exact:true}).waitFor();
+  await myRow.getByText(progressNote,{exact:true}).waitFor();
+  const startedTask=(await call(owner,'node_read',{production_id:pid,id:queueTask})).node.source.task;
+  check(startedTask.progress==='in_progress'&&startedTask.progress_note===progressNote,'Production Home saves the assignee’s progress and note to the shared task');
+  const statusRetries=[];
+  await m.route('**/api/production-desk-v1.php',async route=>{
+    const payload=route.request().postDataJSON();
+    if(payload.action==='task_status'){
+      statusRetries.push(payload);
+      if(statusRetries.length===1){await route.fetch();await route.abort();return;}
+    }
+    await route.continue();
+  });
+  await myRow.getByRole('button',{name:'Mark complete',exact:true}).click();
+  await m.getByRole('dialog').getByText('The task response could not be confirmed. Retry the same action.',{exact:true}).waitFor();
+  await myRow.getByRole('button',{name:'Mark complete',exact:true}).click();
+  await m.getByRole('dialog').getByText('Production task completed.',{exact:true}).waitFor();
+  await m.unroute('**/api/production-desk-v1.php');
+  check(statusRetries.length===2&&statusRetries[0].operation_id===statusRetries[1].operation_id&&
+    (await call(owner,'node_read',{production_id:pid,id:queueTask})).node.source.task.completed,'My Production Tasks completes the shared record and safely retries a lost response');
+  await ownerQueue.getByLabel('Production task filter',{exact:true}).selectOption('completed');await ownerRow.waitFor();
+
+  const sidebar=await mc.newPage();sidebar.setDefaultTimeout(12000);sidebar.on('pageerror',e=>errors.push(String(e)));
+  await sidebar.setViewportSize({width:390,height:844});
+  await sidebar.route('**/production-task-activity-fixture**',route=>route.fulfill({json:{ok:true,state:{
+    contract:'vp3.agent.activity.v1',owner_user_id:2,agent_id:7,conversation_id:10,working_attention_binding:member.binding,
+    observed_at:new Date().toISOString(),agent_name:'Agent',poll_seconds:30,coverage:{},
+    pages:Object.fromEntries(['tasks','lists','reminders'].map(id=>[id,{next_cursor:null}])),
+    sections:['tasks','lists','reminders'].map(id=>({id,label:id,items:[]}))
+  }}}));
+  await sidebar.route('**/production-task-controls-fixture**',route=>route.fulfill({json:{ok:true,items:[],next_cursor:''}}));
+  await sidebar.goto(origin+'/task-sidebar-fixture.php');await sidebar.getByRole('button',{name:'Tasks and Lists',exact:true}).click();
+  const popup=sidebar.locator('.vp3-chat-specialist-activity');
+  await popup.getByRole('button',{name:'Open workspace',exact:true}).click();
+  await popup.getByRole('button',{name:'My Production Tasks',exact:true}).click();
+  await popup.getByLabel('Production task filter',{exact:true}).selectOption('completed');
+  const sidebarRow=popup.locator('[data-production-task-id="'+queueTask+'"]');
+  const mailLink=sidebarRow.getByRole('link',{name:'Open email',exact:true});
+  check(await mailLink.getAttribute('target')==='_blank'&&await popup.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'the Tasks & Lists sidebar fits mobile and opens sources without replacing Chat');
+  await sidebar.screenshot({path:out+'/sidebar-production-tasks.png',fullPage:true});
+  const reopenResponse=sidebar.waitForResponse(response=>response.url().includes('/api/production-desk-v1.php')&&
+    response.request().postDataJSON()?.action==='task_status');
+  await sidebarRow.getByRole('button',{name:'Reopen task',exact:true}).click();
+  const reopened=await reopenResponse;
+  assert.equal(reopened.status(),200,await reopened.text());
+  await popup.getByText('Production task reopened.',{exact:true}).waitFor().catch(async error=>{
+    throw new Error(error.message+' · '+await popup.innerText({timeout:1000}).catch(()=> 'Sidebar closed')+' · '+errors.join(', '));
+  });
+  check(await sidebar.locator('#chatInput').inputValue()==='Unsaved Chat draft'&&
+    !(await call(owner,'node_read',{production_id:pid,id:queueTask})).node.source.task.completed,'sidebar actions update the shared task and preserve the Chat draft');
+  await popup.getByLabel('Production task filter',{exact:true}).selectOption('open');
+  const blockerNote='Waiting for <strong>signed permit</strong>.';
+  await sidebarRow.getByText('Update progress',{exact:true}).click();
+  await sidebarRow.getByLabel('Progress',{exact:true}).selectOption('blocked');
+  await sidebarRow.getByLabel('Progress note (optional)',{exact:true}).fill(blockerNote);
+  const progressRetries=[];
+  await sidebar.route('**/api/production-desk-v1.php',async route=>{
+    const payload=route.request().postDataJSON();
+    if(payload.action==='task_progress'){
+      progressRetries.push(payload);
+      if(progressRetries.length===1){await route.fetch();await route.abort();return;}
+    }
+    await route.continue();
+  });
+  await sidebarRow.getByRole('button',{name:'Save progress',exact:true}).click();
+  await popup.getByText('The task response could not be confirmed. Retry the same action.',{exact:true}).waitFor();
+  await sidebarRow.getByRole('button',{name:'Save progress',exact:true}).click();
+  await popup.getByText('Production task progress updated.',{exact:true}).waitFor();
+  await sidebar.unroute('**/api/production-desk-v1.php');
+  await sidebarRow.getByText(blockerNote,{exact:true}).waitFor();
+  check(progressRetries.length===2&&progressRetries[0].operation_id===progressRetries[1].operation_id&&
+    await sidebar.locator('#chatInput').inputValue()==='Unsaved Chat draft'&&await sidebarRow.locator('.vp3-production-task-note strong').count()===0,
+    'the sidebar saves a literal blocker note, retries the same operation, and preserves the Chat draft');
+  await ownerQueue.getByLabel('Production task filter',{exact:true}).selectOption('blocked');
+  await ownerRow.getByText(blockerNote,{exact:true}).waitFor();
+  check(await ownerQueue.locator('[data-production-task-id]').count()===1,'the Team Tasks Blocked filter shows the task and its note');
+  await o.screenshot({path:out+'/team-blocked-tasks.png',fullPage:true});
+  const ownerNotices=await oc.newPage();ownerNotices.setDefaultTimeout(12000);ownerNotices.on('pageerror',e=>errors.push(String(e)));
+  await ownerNotices.goto(origin+'/notifications.php');
+  await ownerNotices.locator('.notification-row').getByText('Production task blocked',{exact:true}).click();
+  await ownerNotices.getByRole('dialog').getByRole('heading',{name:queueTitle,exact:true}).waitFor();
+  await ownerNotices.getByRole('dialog').getByText(blockerNote,{exact:true}).waitFor();
+  check(sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_blocked' AND user_id=1 AND is_read=1\")->fetchColumn();")==='1',
+    'one blocker notice reaches the owner and opens the exact task with the assignee’s note');
+  await ownerNotices.close();
+  await sidebar.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));
+  await sidebar.locator('.vp3-production-task-queue').waitFor({state:'detached'});
+  check(await sidebar.locator('[data-production-task-id]').count()===0,'the production queue closes when the Chat context changes');
+  await o.getByRole('button',{name:'Close dialog',exact:true}).click();
 
   await o.setViewportSize({width:390,height:844});await openPicker();await o.getByRole('button',{name:'Search emails',exact:true}).click();await o.getByRole('button',{name:'Preview email',exact:true}).first().click();await o.getByText('Production email body <img src=x onerror=alert(1)> · first',{exact:true}).waitFor();
   check(await o.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the email picker fits the phone viewport without horizontal overflow');
