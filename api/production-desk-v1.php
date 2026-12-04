@@ -29,6 +29,7 @@ try {
         'email_picker'=>vp3_desk_email_picker_v1($pdo,(int)$user['id'],$in,$authority),
         'email_preview'=>vp3_desk_email_preview_v1($pdo,(int)$user['id'],$in,$authority),
         'email_attach'=>vp3_desk_email_attach_v1($pdo,(int)$user['id'],$in,$authority),
+        'task_queue'=>vp3_production_task_queue_v1($pdo,(int)$user['id'],$in,$authority),
         default=>vp3_desk_call_v1($pdo,(int)$user['id'],$action,$in,$authority)
     };
     vp3_phone_http_send_v1($result);

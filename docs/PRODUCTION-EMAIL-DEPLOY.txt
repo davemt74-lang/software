@@ -35,6 +35,14 @@ Production follow-ups
   The existing cron/agent-reminders-v1.php schedule runs this clock with
   browsers closed. A visible VP3 reminder poll can also deliver due reminders.
 
+Production task views
+- Open My Production Tasks from Production Home or the Tasks & Lists sidebar
+  workspace. Filter your assigned work by due time or completion. Open its
+  email or story while you have access and complete or reopen the task.
+- Open Team Tasks on a Production Desk you own. Filter overdue or unassigned
+  work and choose Edit assignment to change the assignee or due time.
+  Archived productions keep their tasks available to the owner for viewing.
+
 Acceptance after upload:
 - Search/preview incoming mail in a production you own, then share one test email.
 - Add an already-open email to a production, including an optional story.
