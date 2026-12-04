@@ -377,6 +377,58 @@ try{
   check(await sidebar.locator('[data-production-task-id]').count()===0,'the production queue closes when the Chat context changes');
   await o.getByRole('button',{name:'Close dialog',exact:true}).click();
 
+  await openCard(o,story);
+  const ownerReadiness=o.getByRole('region',{name:'Story readiness',exact:true});
+  await ownerReadiness.getByText('Not reviewed',{exact:true}).waitFor();
+  check(await ownerReadiness.getByText('1 open · 0 overdue · 0 blocked',{exact:true}).isVisible()&&
+    await ownerReadiness.getByText('Next due ',{exact:false}).isVisible(),
+    'the story details show the linked open work and its next deadline');
+
+  const readinessRetries=[];
+  await o.route('**/api/production-desk-v1.php',async route=>{
+    const payload=route.request().postDataJSON();
+    if(payload.action==='story_mark_ready'){
+      readinessRetries.push(payload);
+      if(readinessRetries.length===1){await route.fetch();await route.abort();return;}
+    }
+    await route.continue();
+  });
+  await ownerReadiness.getByRole('button',{name:'Mark Ready',exact:true}).click();
+  await ownerReadiness.getByText('The story response could not be confirmed. Retry the same action.',{exact:true}).waitFor();
+  await ownerReadiness.getByRole('button',{name:'Mark Ready',exact:true}).click();
+  await ownerReadiness.getByText('Ready',{exact:true}).waitFor();
+  await o.unroute('**/api/production-desk-v1.php');
+  const storyCard=o.locator('.desk-card[data-node-id="'+story+'"]');
+  check(readinessRetries.length===2&&readinessRetries[0].operation_id===readinessRetries[1].operation_id&&
+    await storyCard.locator('[data-readiness=ready]').count()===1,
+    'the owner marks the reviewed story Ready and a lost response replays the same review');
+
+  await m.goto(origin+'/production-desk.php?production='+pid+'&source='+story);
+  const memberReadiness=m.getByRole('region',{name:'Story readiness',exact:true});
+  await memberReadiness.getByText('Ready',{exact:true}).waitFor();
+  check(await memberReadiness.getByRole('button',{name:'Mark Ready',exact:true}).count()===0&&
+    await m.getByRole('dialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1)&&
+    (await call(member,'story_mark_ready',{production_id:pid,id:story,expected_revision:1,review_token:'a'.repeat(64),operation_id:nonce()})).status===403,
+    'a production member sees mobile readiness but cannot mark a story Ready in the browser or API');
+  await m.screenshot({path:out+'/story-readiness-phone.png',fullPage:true});
+  await memberReadiness.getByRole('button',{name:queueTitle,exact:true}).click();
+  await m.getByRole('dialog').getByRole('heading',{name:queueTitle,exact:true}).waitFor();
+  await m.getByRole('dialog').locator('.vp3-production-task-history').getByText(followUp,{exact:true}).waitFor();
+  check(await m.getByRole('dialog').getByRole('heading',{name:queueTitle,exact:true}).isVisible(),
+    'the story task link opens that exact task and its authorized blocker discussion');
+
+  await m.getByRole('dialog').getByText('Update progress',{exact:true}).click();
+  await m.getByRole('dialog').getByLabel('Progress',{exact:true}).selectOption('blocked');
+  await m.getByRole('dialog').getByLabel('Progress note (optional)',{exact:true}).fill('Recording access needs a second signature.');
+  await m.getByRole('dialog').getByRole('button',{name:'Save progress',exact:true}).click();
+  await m.getByText('Production task progress updated.',{exact:true}).waitFor();
+  await ownerReadiness.getByRole('button',{name:'Refresh readiness',exact:true}).click();
+  await ownerReadiness.getByText('Needs review',{exact:true}).waitFor();
+  check(await ownerReadiness.getByText('1 open · 0 overdue · 1 blocked',{exact:true}).isVisible()&&
+    await storyCard.locator('[data-readiness=needs_review]').count()===1,
+    'a newly blocked task moves the Ready story back to Needs review in both detail and card');
+  await o.getByRole('button',{name:'Close dialog',exact:true}).click();
+
   await o.setViewportSize({width:390,height:844});await openPicker();await o.getByRole('button',{name:'Search emails',exact:true}).click();await o.getByRole('button',{name:'Preview email',exact:true}).first().click();await o.getByText('Production email body <img src=x onerror=alert(1)> · first',{exact:true}).waitFor();
   check(await o.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the email picker fits the phone viewport without horizontal overflow');
   await o.screenshot({path:out+'/phone-picker.png',fullPage:true});

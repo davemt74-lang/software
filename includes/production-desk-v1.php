@@ -6,6 +6,7 @@ require_once __DIR__.'/production-desk-schema-v1.php';
 require_once __DIR__.'/production-desk-sources-v1.php';
 require_once __DIR__.'/production-desk-tasks-v1.php';
 require_once __DIR__.'/production-task-queue-v1.php';
+require_once __DIR__.'/production-story-readiness-v1.php';
 
 const VP3_DESK_KINDS_V1 = ['series','story','knowledge_folder','knowledge_item','media','music','playlist','youtube','email','email_filter','canvas','task','task_list','contact','scheduled_call'];
 
@@ -127,6 +128,9 @@ function vp3_desk_read_v1(PDO $pdo, array $s, array $input): array
     foreach (vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_nodes_v1 WHERE production_id=? AND deleted=0 ORDER BY created_epoch,id LIMIT 501',[$pid])->fetchAll(PDO::FETCH_ASSOC) as $n)
         $nodes[]=vp3_desk_node_view_v1($pdo,$s,$n);
     if (count($nodes)>500) throw new RuntimeException('Desk item limit exceeded.',409);
+    $stories=array_filter($nodes,static fn($n)=>$n['kind']==='story'&&$n['source']['available']);
+    $readiness=vp3_desk_story_readiness_v1($pdo,$s,array_column($stories,'id'));
+    foreach ($stories as $i=>$story) $nodes[$i]['readiness']=$readiness[$story['id']];
     $visible=[]; foreach ($nodes as $n) if (!$n['restricted']) $visible[$n['id']]=true;
     $edges=[];
     foreach (vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_edges_v1 WHERE production_id=? AND deleted=0 ORDER BY created_epoch,id',[$pid])->fetchAll(PDO::FETCH_ASSOC) as $e) {
@@ -139,7 +143,7 @@ function vp3_desk_read_v1(PDO $pdo, array $s, array $input): array
     if ($after!=='' && (!is_string($after)||!preg_match('/\A[0-9]{1,12}:[a-f0-9]{32}\z/D',$after))) throw new RuntimeException('Invalid history cursor.',422);
     $args=[$pid];$where='';
     if ($after!=='') { [$at,$ref]=explode(':',$after);$where=' AND (event_number<? OR (event_number=? AND id<?))';array_push($args,(int)$at,(int)$at,$ref); }
-    $events=vp3_desk_q_v1($pdo,"SELECT id,user_id,label,target_id,event_number,created_epoch FROM vp3_desk_activity_v1 WHERE production_id=? AND label<>'task_reply'".$where.' ORDER BY event_number DESC,id DESC LIMIT 51',$args)->fetchAll(PDO::FETCH_ASSOC);
+    $events=vp3_desk_q_v1($pdo,"SELECT id,user_id,label,target_id,event_number,created_epoch FROM vp3_desk_activity_v1 WHERE production_id=? AND label NOT IN ('task_reply','story_marked_ready','story_needs_review')".$where.' ORDER BY event_number DESC,id DESC LIMIT 51',$args)->fetchAll(PDO::FETCH_ASSOC);
     $more=count($events)>50; $events=array_slice($events,0,50);$last=end($events);
     $removed=vp3_desk_q_v1($pdo,'SELECT id,kind,revision FROM vp3_desk_nodes_v1 WHERE production_id=? AND contributor_id=? AND deleted=1 ORDER BY updated_epoch DESC,id DESC LIMIT 30',[$pid,$s['actor']])->fetchAll(PDO::FETCH_ASSOC);
     $p=$s['production'];
@@ -184,6 +188,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'task_progress'=>['id','expected_revision','progress','note'],
         'task_reply'=>['id','expected_revision','note'],
         'task_history'=>['id','before'],
+        'story_mark_ready'=>['id','expected_revision','review_token'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
     $read=in_array($action,['list','read','choices','node_read','task_history'],true);
@@ -205,7 +210,12 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         if ($action==='node_read') {
             $n=vp3_desk_row_v1($pdo,$s,'nodes',vp3_desk_id_v1($input['id']??null));
             if (!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Contribution unavailable.',404);
-            return ['ok'=>true,'node'=>vp3_desk_node_view_v1($pdo,$s,$n),'detail'=>$n['kind']==='email_filter'?['items'=>[],'next'=>'']:vp3_desk_source_detail_v1($pdo,$s,$n,$input['after']??'')];
+            $view=vp3_desk_node_view_v1($pdo,$s,$n);
+            $detail=$n['kind']==='email_filter'?['items'=>[],'next'=>'']:vp3_desk_source_detail_v1($pdo,$s,$n,$input['after']??'');
+            if ($n['kind']==='story'&&$view['source']['available']) {
+                $view['readiness']=vp3_desk_story_readiness_v1($pdo,$s,[$n['id']],true)[$n['id']];
+            }
+            return ['ok'=>true,'node'=>$view,'detail'=>$detail];
         }
         $op=vp3_desk_id_v1($input['operation_id']??null);$signature=hash('sha256',json_encode([$action,$input],JSON_THROW_ON_ERROR));
         $receipt=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_operations_v1 WHERE user_id=? AND operation_id=?',[$actor,$op])->fetch(PDO::FETCH_ASSOC);
@@ -225,6 +235,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
 function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): array
 {
     $pid=$s['production']['id'];$actor=$s['actor'];
+    if ($action==='story_mark_ready') return vp3_desk_mark_story_ready_v1($pdo,$s,$in);
     if (in_array($action,['member_save','member_remove'],true)) {
         if (!in_array($s['role'],['owner','producer'],true)) throw new RuntimeException('Only the producer can manage this team.',403);
         if ($action==='member_save') {
