@@ -161,6 +161,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         <p id="phone-owner-trip-acknowledgment-status" role="status" tabindex="-1"></p>
       </div>
       <p id="phone-owner-trip-destination-change" class="phone-install-note" role="status" hidden></p>
+      <p id="phone-owner-trip-stop" class="phone-install-note" role="status" hidden></p>
       <p id="phone-owner-trip-here" class="phone-install-note" role="status" hidden></p>
       <button id="phone-owner-trip-reply" type="button" hidden>Coming out</button>
       <p id="phone-owner-trip-reply-status" class="phone-install-note" role="status" hidden></p>
@@ -171,11 +172,11 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
           <div><span>Sharing time</span><strong id="phone-owner-remaining">Not sharing</strong></div>
           <p id="phone-owner-distance-note">Waiting for a shared location</p>
           <div id="phone-owner-route" class="phone-trip-route" hidden>
-            <div><span>Driving ETA</span><strong id="phone-owner-route-value"></strong></div>
+            <div><span id="phone-owner-route-label">Driving ETA</span><strong id="phone-owner-route-value"></strong></div>
             <span id="phone-owner-route-note"></span>
           </div>
         </div>
-        <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span><span id="phone-owner-destination-legend" class="phone-trip-destination" hidden></span><span id="phone-owner-road-legend" hidden>Planned route</span></div>
+        <div class="phone-trip-legend" aria-label="Map pins"><span id="phone-owner-owner-legend" class="phone-trip-owner">Shared location · off</span><span id="phone-owner-phone-legend" class="phone-trip-phone">This phone · not sharing</span><span id="phone-owner-stop-legend" class="phone-trip-stop" hidden></span><span id="phone-owner-destination-legend" class="phone-trip-destination" hidden></span><span id="phone-owner-road-legend" hidden>Planned route</span></div>
       </div>
       <p id="phone-owner-map-note" class="phone-install-note" hidden>Map imagery is unavailable. Shared coordinates and directions are shown below.</p>
       <p id="phone-owner-details" class="phone-install-note"></p>

@@ -146,6 +146,9 @@ function vp3_phone_places_owner_v1(PDO $pdo, int $owner, string $action, array $
                 $enabledRoute=vp3_phone_trip_route_controls_ready_v1($pdo)?'sharing_enabled=1 AND ':'';
                 vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_routes_v1 WHERE '.$enabledRoute.'trip_ref IN
                     (SELECT trip_ref FROM vp3_phone_owner_trips_v1 WHERE owner_user_id=? AND destination_place_id=?)',[$owner,$placeId]);
+                if(vp3_phone_trip_stop_ready_v1($pdo))
+                    vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_stops_v1 WHERE trip_ref IN
+                        (SELECT trip_ref FROM vp3_phone_owner_trips_v1 WHERE owner_user_id=? AND destination_place_id=?)',[$owner,$placeId]);
             }
             $result = ['deleted'=>true,'duplicate'=>$duplicate];
         }

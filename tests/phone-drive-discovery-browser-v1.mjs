@@ -28,8 +28,10 @@ const provider=createServer(async (req,res)=>{
       place(3,'Long Detour Grill',-112.07),place(4,'Already Passed',-112.20),place(5,'Private Kitchen',-112.09,{access:'private'}),
       {type:'way',id:6,center:{lat:33.45,lon:-112.09501},tags:{name:'Northside Tacos',amenity:'restaurant'}}]};
   }else if(target.pathname.startsWith('/route/v1/driving/')){
-    const [origin,dest]=resources.at(-1).split(';').map(c=>c.split(',').map(Number));
-    data={code:'Ok',routes:[{duration:960,geometry:{type:'LineString',coordinates:[origin,[-112.105,33.453],dest]}}]};
+    const points=resources.at(-1).split(';').map(c=>c.split(',').map(Number));
+    const [origin,dest]=points;
+    data={code:'Ok',routes:[{duration:points.length===3?1140:960,
+      geometry:{type:'LineString',coordinates:points.length===3?points:[origin,[-112.105,33.453],dest]}}]};
   }else if(target.pathname.startsWith('/table/v1/driving/')){
     const points=resources.at(-1).split(';').map(c=>Number(c.split(',')[0]));
     const last=points.indexOf(-111.98);
@@ -213,6 +215,57 @@ try{
   await memoryPanel.getByText('Memory removed.',{exact:true}).waitFor();
   assert.equal(await memoryPanel.getByRole('heading',{name:'Confirmed visits'}).count(),0);
   await memoryPanel.getByRole('heading',{name:'Saved stops'}).waitFor();
+
+  const favorite=(await data(await ownerAPI('save_destination',{name:'Coffee stop',latitude:33.451,longitude:-112.055,favorite:true}))).place;
+  await main.reload();
+  await main.locator('[data-focus="'+device.id+'"]').click();
+  await main.getByLabel('Trip destination').selectOption({label:'East Market'});
+  await main.getByRole('checkbox',{name:'Share live route and driving ETA'}).check();
+  await desktop.setGeolocation({...origin,latitude:33.4501});
+  await main.getByRole('button',{name:'On my way',exact:true}).click();
+  await ownerPanel.getByRole('button',{name:'Turn on discovery'}).click();
+  await ownerPanel.getByRole('button',{name:'Find dinner'}).click();
+  const stopPanel=main.getByRole('region',{name:'Optional trip stop'});
+  const previewStop=ownerPanel.getByRole('button',{name:'Preview stop · Northside Tacos'});
+  await desktop.setGeolocation({...origin,latitude:33.4502});
+  await previewStop.click();
+  await stopPanel.getByText(/Northside Tacos · \+ 3 min · Estimated arrival/).waitFor();
+  let active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  const stoppedRef=active.trip.current.trip_ref;
+  assert.equal(active.trip.current.stop_plan.stop,null,'a preview never shares a stop');
+  await stopPanel.getByRole('button',{name:'Add stop',exact:true}).click();
+  await phone.locator('#phone-owner-trip-stop').filter({hasText:'Northside Tacos'}).waitFor();
+  await phone.locator('.phone-trip-stop-position').waitFor({state:'attached'});
+  assert.equal(await phone.locator('.phone-trip-destination-position').count(),1);
+  assert.match(await phone.getByRole('link',{name:'Directions via stop'}).getAttribute('href'),/waypoints=33\.45%2C-112\.095/);
+  const routeKey={trip_ref:stoppedRef};
+  const allowRefresh=()=>db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec("UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=0 WHERE attempt_ref IS NULL");`);
+  allowRefresh();
+  await desktop.setGeolocation({...origin,latitude:33.4503});
+  await data(await phoneAPI(handset,'trip_eta',routeKey));
+  await phone.locator('#phone-owner-route-value').filter({hasText:/1[89] min/}).waitFor();
+  active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  assert.equal(active.trip.current.destination.name,'East Market');
+  assert.ok(active.trip.current.route_eta.path.some(([lat,lon])=>lat===33.45&&lon===-112.095));
+  assert.equal(active.trip.current.drive.state,'stop_planned');
+  assert.equal((await data(await phoneAPI(unrelated,'status'))).device.owner_location.trip.current,null);
+  await desktop.setGeolocation({latitude:33.45,longitude:-112.095,accuracy:6});
+  await stopPanel.getByRole('button',{name:'Continue to destination'}).waitFor();
+  assert.match(await phone.locator('#phone-owner-trip-state').textContent(),/^On my way/);
+  await stopPanel.getByRole('button',{name:'Continue to destination'}).click();
+  await phone.locator('.phone-trip-stop-position').waitFor({state:'detached'});
+  await stopPanel.getByLabel('Favorite destination for the stop').selectOption(favorite.id);
+  await stopPanel.getByRole('button',{name:'Preview favorite stop'}).click();
+  await stopPanel.getByText(/Coffee stop · \+ 3 min/).waitFor();
+  await stopPanel.getByRole('button',{name:'Add stop',exact:true}).click();
+  await phone.locator('#phone-owner-trip-stop').filter({hasText:'Coffee stop'}).waitFor();
+  await stopPanel.getByRole('button',{name:'Skip stop',exact:true}).click();
+  await phone.locator('#phone-owner-trip-stop').waitFor({state:'hidden'});
+  active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  assert.equal(active.trip.current.stop_plan.stop,null);
+  assert.equal(active.trip.current.trip_ref,stoppedRef);
+  await main.getByRole('button',{name:'End trip',exact:true}).click();
+  await ownerPanel.waitFor({state:'hidden'});
 
   // Enable a trip with no fixed destination and establish motion from accepted fixes.
   const epoch=Math.floor(Date.now()/1000);

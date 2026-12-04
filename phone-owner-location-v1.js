@@ -38,8 +38,10 @@
     const phoneFresh=Boolean(phone&&connected&&device.location_state==='live'&&now-phone.fix_at<60);
     const trip=device?.owner_location?.trip?.current,chosenDestination=trip?.destination;
     const destination=owner&&coordinates(chosenDestination)?chosenDestination:null;
+    const candidate=trip?.stop_plan?.stop;
+    const stop=owner&&destination&&candidate&&coordinates({...candidate,accuracy:0})?{...candidate,accuracy:0}:null;
     const target=chosenDestination?destination:phone;
-    return {owner,phone,destination,ownerFresh,phoneFresh,distance:owner&&target?distance(owner,target):null,
+    return {owner,phone,destination,stop,ownerFresh,phoneFresh,distance:owner&&target?distance(owner,target):null,
       route:routeView(trip,owner,destination,ownerFresh,now)};
   }
   window.VP3PhoneTripViewV1=Object.freeze({distance,formatDistance,remaining,project});
@@ -56,7 +58,7 @@
     const discovery=window.VP3PhoneDriveDiscoveryV1?.({host:document.getElementById('phone-drive-discovery')});
     let routeRequest=null,reply=null;
     let pickup=null,pickupMarker=null;
-    const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null}};
+    const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null},stop:{marker:null,ring:null}};
     const now=()=>Math.floor(Date.now()/1000)+offset;
     const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
     const pickupContext=()=>{
@@ -96,11 +98,11 @@
     function updatePin(key,p,fresh,car=false){
       const pin=pins[key];if(!p){clearPin(pin);return;}
       const position=[p.latitude,p.longitude];
-      const colour=key==='destination'?'#823ab3':fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
+      const colour=key==='stop'?'#c45622':key==='destination'?'#823ab3':fresh?(key==='owner'?'#087f69':'#2766d0'):'#a07030';
       if(pin.marker&&pin.car!==car){pin.marker.remove();pin.marker=null;}
       if(!pin.marker){
         const label=document.createElement('span');
-        label.textContent=key==='destination'?p.name:key==='owner'?(owner||'Shared location'):'This phone';
+        label.textContent=key==='stop'?'Stop · '+p.name:key==='destination'?p.name:key==='owner'?(owner||'Shared location'):'This phone';
         if(car){
           const icon=document.createElement('span');
           icon.textContent='🚗';
@@ -138,7 +140,7 @@
     }
     function render(){
       const view=project(device,ready,now()),p=view.owner,phone=view.phone;
-      const destination=view.destination;
+      const destination=view.destination,stop=view.stop;
       const trip=device?.owner_location?.trip,current=trip?.current,badge=get('trip-state'),tripStatus=window.VP3PhoneTripStatusV1;
       const paused=Boolean(p&&current?.state!=='ended'&&current&&!view.ownerFresh);
       const tripLabel=tripStatus?.labels[current?.state];
@@ -149,6 +151,9 @@
       const change=get('trip-destination-change'),changed=current?.plan?.destination_changed_epoch;
       change.hidden=!changed||!p;
       if(!change.hidden)setText(change,'Destination changed · '+new Date(changed*1000).toLocaleTimeString());
+      const stopStatus=get('trip-stop');
+      stopStatus.hidden=!stop;
+      setText(stopStatus,stop?'Next stop · '+stop.name:'');
       const here=get('trip-here'),hereEpoch=current?.here_epoch;
       here.hidden=!hereEpoch;
       setText(here,hereEpoch?'I’m here · '+new Date(hereEpoch*1000).toLocaleTimeString():'');
@@ -177,12 +182,16 @@
       setText(get('distance-label'),distanceLabel);
       setText(get('distance-note'),view.distance!==null?'Approximate · straight-line':current?.destination?.unavailable?'Destination was removed':!p?'Waiting for a shared location':!device?.allow_location?'Phone location permission is off':'Share this phone’s location to see distance');
       setText(get('remaining'),remaining(p?p.ends_epoch??0:null,now()));
+      setText(get('route-label'),stop?'ETA at destination':'Driving ETA');
       renderRoute(current,view.route);
       setText(get('owner-legend'),'Shared location · '+(p?(view.ownerFresh?'live':'paused'):'off'));
       setText(get('phone-legend'),'This phone · '+(phone?(view.phoneFresh?'live':'last known'):'not sharing'));
       const destinationLegend=get('destination-legend');
       destinationLegend.hidden=!destination;
       setText(destinationLegend,destination?destination.name:'');
+      const stopLegend=get('stop-legend');
+      stopLegend.hidden=!stop;
+      setText(stopLegend,stop?'Stop · '+stop.name:'');
       get('owner-legend').classList.toggle('is-stale',Boolean(p&&!view.ownerFresh));
       get('phone-legend').classList.toggle('is-stale',Boolean(phone&&!view.phoneFresh));
       if(arrival){
@@ -197,8 +206,10 @@
         setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':(ready?' · Updates paused':' · Connection offline')+' · '+new Date(p.fix_at*1000).toLocaleTimeString()));
         setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
         const point=destination||p;
-        const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',point.latitude+','+point.longitude);directions.href=target.href;
-        setText(directions,destination?'Directions to destination':'Directions');
+        const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',point.latitude+','+point.longitude);
+        if(stop)target.searchParams.set('waypoints',stop.latitude+','+stop.longitude);
+        directions.href=target.href;
+        setText(directions,stop?'Directions via stop':destination?'Directions to destination':'Directions');
       }else{
         directions.removeAttribute('href');setText(details,'');setText(status,device?.owner_location?.ready===false?'The account owner needs to run Database Upgrade to share a location.':'No location is being shared. The account owner can use Push location on their connected phones panel.');
       }
@@ -208,13 +219,14 @@
       roadLegend.hidden=!map||path.length<2;
       setText(roadLegend,view.route?.path?'Remaining route':'Planned route');
       if(!map){get('map-note').hidden=false;return;}
-      const signature=JSON.stringify([path,p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh,car]);
+      const signature=JSON.stringify([path,p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,stop,view.ownerFresh,view.phoneFresh,car]);
       if(lastPoint===signature)return;
       const mapLongitude=longitude=>p?p.longitude+(longitude-p.longitude+540)%360-180:longitude;
       const mapPoint=point=>point?{...point,longitude:mapLongitude(point.longitude)}:null;
       updatePin('owner',p,view.ownerFresh,car);updatePin('phone',mapPoint(phone),view.phoneFresh);
       updatePin('destination',mapPoint(destination),true);
-      const positions=[p,destination||(!current?.destination?phone:null)].filter(Boolean).map(point=>[point.latitude,mapLongitude(point.longitude)]);
+      updatePin('stop',mapPoint(stop),true);
+      const positions=[p,stop,destination||(!current?.destination?phone:null)].filter(Boolean).map(point=>[point.latitude,mapLongitude(point.longitude)]);
       const routePoints=path.map(([latitude,longitude])=>[latitude,mapLongitude(longitude)]);
       if(path.length>1){
         if(!roadLine)roadLine=leaflet.polyline(routePoints,{className:'phone-trip-road-route',color:'#127966',weight:5,interactive:false}).addTo(map);

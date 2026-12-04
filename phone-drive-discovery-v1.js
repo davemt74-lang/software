@@ -16,7 +16,8 @@
     searching:'Looking for places to eat ahead…',
     unavailable:'Discovery is temporarily unavailable.',
     ready:'Looking for places to eat ahead…',
-    empty:'No places to eat matched this stretch.'
+    empty:'No places to eat matched this stretch.',
+    stop_planned:'Continue to the destination or skip the current stop to see more suggestions.'
   };
   function publicOffer(value){
     if(!value?.title||!value.url)return null;
@@ -25,7 +26,7 @@
       return target.origin===location.origin&&/\/campaign\/[^/]+$/.test(target.pathname)?target.href:null;
     }catch{return null;}
   }
-  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh,remember})=>{
+  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh,remember,previewStop})=>{
     if(!host)return null;
     const owner=Boolean(request),title=node('h3','On the Way'),status=node('p'),toggle=action('Turn on discovery'),
       open=action('Find dinner'),list=node('ul'),source=node('a','© OpenStreetMap contributors');
@@ -36,9 +37,9 @@
     host.append(open,list,source);
     let scope='',fields=null,enabled=false,available=false,expanded=false,lastPoll=0,scanning=false,changing=false,error='';
     let rendered=[];
-    function renderStops(stops){
+    function renderStops(stops,canPlan=false){
       // Keep links focused while only the ETA changes.
-      const ids=stops.map(stop=>JSON.stringify([stop.id,stop.name,stop.latitude,stop.longitude,stop.offer,stop.phone]));
+      const ids=stops.map(stop=>JSON.stringify([stop.id,stop.name,stop.latitude,stop.longitude,stop.offer,stop.phone,canPlan]));
       if(ids.length!==rendered.length||ids.some((id,i)=>rendered[i]?.id!==id)){
         rendered=stops.map((stop,i)=>{
           const item=node('li'),timing=node('p'),maps=node('a','Directions');
@@ -47,6 +48,14 @@
           maps.href=target.href;maps.target='_blank';maps.rel='noopener noreferrer';maps.referrerPolicy='no-referrer';
           maps.setAttribute('aria-label','Directions to '+stop.name);
           item.append(node('strong',stop.name),timing,maps);
+          if(owner&&previewStop&&canPlan&&Number.isFinite(stop.detour_seconds)){
+            const preview=action('Preview stop');
+            preview.setAttribute('aria-label','Preview stop · '+stop.name);
+            preview.addEventListener('click',event=>{
+              if(event.isTrusted&&available&&fields)void previewStop('suggestion',stop.id);
+            });
+            item.append(preview);
+          }
           if(typeof stop.phone==='string'&&/^\+[1-9][0-9]{7,14}$/.test(stop.phone)){
             const call=node('a','Call restaurant');
             call.className='phone-drive-call';
@@ -136,10 +145,10 @@
       open.hidden=!count;
       const stops=count?drive.stops:[];
       source.hidden=!count;
-      renderStops(stops);
+      renderStops(stops,Boolean(current.stop_plan?.can_plan&&current.stop_plan.live));
       showResults();
       if(!owner||!enabled||!available||scanning||changing||document.hidden||Date.now()-lastPoll<16000
-          ||drive.retry_epoch>now||['waiting_direction','waiting_location'].includes(drive.state))return;
+          ||drive.retry_epoch>now||['waiting_direction','waiting_location','stop_planned'].includes(drive.state))return;
       const attempt=scope;
       scanning=true;lastPoll=Date.now();
       void request('drive_discovery_scan',fields).then(result=>{if(result.refreshed&&attempt===scope)return refresh();})

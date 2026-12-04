@@ -117,6 +117,18 @@ require __DIR__.'/includes/member-header.php';
               <p id="phone-trip-eta-alerts-help" class="phone-detail-meta">Sends a notification after two estimates confirm an arrival change of at least five minutes.</p>
             </div>
           </div>
+          <section id="phone-trip-stop" class="phone-notification-panel" aria-label="Optional trip stop" hidden>
+            <h3>Optional stop</h3>
+            <p id="phone-trip-stop-current" hidden></p>
+            <div id="phone-trip-stop-favorites" hidden>
+              <label for="phone-trip-stop-favorite">Favorite destination for the stop</label>
+              <select id="phone-trip-stop-favorite"><option value="">Choose a favorite</option></select>
+              <button type="button" id="phone-trip-stop-compare">Preview favorite stop</button>
+            </div>
+            <p id="phone-trip-stop-status" class="phone-detail-meta" role="status"></p>
+            <button type="button" id="phone-trip-stop-add" hidden>Add stop</button>
+            <button type="button" id="phone-trip-stop-remove" hidden>Skip stop</button>
+          </section>
           <div id="phone-trip-auto-end-option" hidden>
             <label for="phone-trip-auto-end">After confirmed arrival</label>
             <select id="phone-trip-auto-end">

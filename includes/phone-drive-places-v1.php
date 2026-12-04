@@ -54,10 +54,11 @@ function vp3_phone_drive_coord_v1(array $point):string
     return sprintf('%.5F,%.5F',$point['longitude'],$point['latitude']);
 }
 
-function vp3_phone_drive_route_v1(string $base,array $origin,array $destination,bool $allowEstimateOnly=false):?array
+function vp3_phone_drive_route_v1(string $base,array $origin,array $destination,bool $allowEstimateOnly=false,?array $via=null):?array
 {
-    $url=$base.'/route/v1/driving/'.vp3_phone_drive_coord_v1($origin).';'.vp3_phone_drive_coord_v1($destination)
-        .'?overview=simplified&geometries=geojson&steps=false&radiuses=150;150';
+    $points=$via?[$origin,$via,$destination]:[$origin,$destination];
+    $url=$base.'/route/v1/driving/'.implode(';',array_map('vp3_phone_drive_coord_v1',$points))
+        .'?overview=simplified&geometries=geojson&steps=false&radiuses='.implode(';',array_fill(0,count($points),'150'));
     $data=vp3_phone_drive_json_v1($url,null,2500);
     $route=$data['routes'][0]??null;
     if(($data['code']??null)!=='Ok'||!is_array($route)||!is_numeric($route['duration']??null)

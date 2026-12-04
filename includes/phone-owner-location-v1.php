@@ -94,6 +94,7 @@ function vp3_phone_owner_location_view_v1(PDO $pdo,array $d,int $now):array
     if($trip){
         $route=vp3_phone_trip_route_view_v1($pdo,$d,$trip,$r,$now);
         $out['trip']['current']+=$route;
+        if(($stop=vp3_phone_trip_stop_view_v1($pdo,$d,$trip,$r,$now))!==null)$out['trip']['current']['stop_plan']=$stop;
         if(($drive=vp3_phone_drive_view_v1($pdo,$d,$trip,$r,$now))!==null){
             $sharing=$route['route_sharing']??null;
             if($sharing&&!$sharing['enabled']&&$sharing['revision']>0)unset($drive['path']);
