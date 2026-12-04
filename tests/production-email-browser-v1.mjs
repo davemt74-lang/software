@@ -429,6 +429,53 @@ try{
     'a newly blocked task moves the Ready story back to Needs review in both detail and card');
   await o.getByRole('button',{name:'Close dialog',exact:true}).click();
 
+  await o.setViewportSize({width:390,height:844});
+  const reviewHome=o.getByRole('region',{name:'Story Review Queue',exact:true});
+  const reviewRow=reviewHome.locator('[data-story-id="'+story+'"]');
+  let failReviews=true;
+  await o.route('**/api/production-desk-v1.php',async route=>{
+    if(failReviews&&route.request().postDataJSON().action==='story_review_queue'){
+      failReviews=false;await route.fulfill({status:503,json:{ok:false,error:'Story reviews are temporarily unavailable.'}});return;
+    }
+    await route.continue();
+  });
+  await o.getByRole('button',{name:'Production Home',exact:true}).click();
+  await reviewHome.getByText('Story reviews are temporarily unavailable.',{exact:true}).waitFor();
+  await reviewHome.getByRole('button',{name:'Retry story reviews',exact:true}).click();
+  await reviewRow.getByRole('heading',{name:'Arrival scene',exact:true}).waitFor();
+  await o.unroute('**/api/production-desk-v1.php');
+  check(await reviewRow.getByText('Desert production',{exact:true}).isVisible()&&
+    await reviewRow.getByText('Task blocked · '+queueTitle,{exact:false}).isVisible()&&
+    await reviewRow.getByText('Next due ',{exact:false}).isVisible()&&
+    await o.evaluate(()=>document.querySelector('.desk-workspace').scrollWidth<=document.querySelector('.desk-workspace').clientWidth+1),
+    'Production Home recovers from a temporary review error and shows the exact blocker and deadline on a phone');
+  await o.screenshot({path:out+'/story-review-queue-phone.png',fullPage:true});
+
+  await m.goto(origin+'/production-desk.php');await m.getByText('Productions ready.',{exact:true}).waitFor();
+  const memberReviews=await call(member,'story_review_queue');
+  check(await m.getByRole('region',{name:'Story Review Queue',exact:true}).count()===0&&memberReviews.items.length===0&&
+    (await call(owner,'story_review_queue',{}, {'X-VP3-Working-Attention':'wrong'})).status===403,
+    'the review queue is scoped to owned productions and requires the current page binding');
+
+  await reviewRow.getByRole('link',{name:'Open task',exact:true}).click();
+  const queueDialog=o.getByRole('dialog');
+  await queueDialog.getByRole('heading',{name:queueTitle,exact:true}).waitFor();
+  await queueDialog.getByText('Recording access needs a second signature.',{exact:true}).first().waitFor();
+  check(await queueDialog.getAttribute('data-node-id')===queueTask,'Open task opens the exact blocker and its authorized history');
+  await o.getByRole('button',{name:'Close dialog',exact:true}).click();
+  await o.getByRole('button',{name:'Production Home',exact:true}).click();
+  await reviewRow.getByRole('link',{name:'Open story',exact:true}).click();
+  await ownerReadiness.getByText('Needs review',{exact:true}).waitFor();
+  check(await queueDialog.getAttribute('data-node-id')===story,'Open story opens the exact flagged story');
+  await ownerReadiness.getByRole('button',{name:'Mark Ready',exact:true}).click();
+  await ownerReadiness.getByText('Ready',{exact:true}).waitFor();
+  await o.getByRole('button',{name:'Close dialog',exact:true}).click();
+  await o.getByRole('button',{name:'Production Home',exact:true}).click();
+  await reviewHome.getByText('No stories need review.',{exact:true}).waitFor();
+  check(await reviewRow.count()===0,'marking the exact story Ready removes its row on return to Production Home');
+  await o.goto(origin+'/production-desk.php?production='+pid);
+  await o.getByText('Desk ready. Your layout is private.',{exact:true}).waitFor();
+
   await o.setViewportSize({width:390,height:844});await openPicker();await o.getByRole('button',{name:'Search emails',exact:true}).click();await o.getByRole('button',{name:'Preview email',exact:true}).first().click();await o.getByText('Production email body <img src=x onerror=alert(1)> · first',{exact:true}).waitFor();
   check(await o.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the email picker fits the phone viewport without horizontal overflow');
   await o.screenshot({path:out+'/phone-picker.png',fullPage:true});

@@ -167,7 +167,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
 {
     if (!vp3_desk_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade for Production Desk.',503);
     $fields=match($action) {
-        'list'=>['after'],
+        'list','story_review_queue'=>['after'],
         'read'=>['activity_after'],
         'choices'=>['kind','search','after'],
         'node_read'=>['id','after'],
@@ -191,10 +191,12 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'story_mark_ready'=>['id','expected_revision','review_token'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
-    $read=in_array($action,['list','read','choices','node_read','task_history'],true);
-    if (array_diff(array_keys($input),array_merge($fields,['production_id'],$read?[]:['operation_id']))) throw new RuntimeException('Unsupported desk fields.',422);
+    $read=in_array($action,['list','read','choices','node_read','task_history','story_review_queue'],true);
+    $scopeFields=$action==='story_review_queue'?[]:['production_id'];
+    if (array_diff(array_keys($input),array_merge($fields,$scopeFields,$read?[]:['operation_id']))) throw new RuntimeException('Unsupported desk fields.',422);
     return vp3_desk_transaction_v1($pdo,static function() use($pdo,$actor,$action,$input,$authority,$read): array {
         $authority();vp3_desk_user_v1($pdo,$actor);
+        if ($action==='story_review_queue') return vp3_desk_story_review_queue_v1($pdo,$actor,$input['after']??'');
         if ($action==='list') {
             $after=$input['after']??'';if ($after!=='') vp3_desk_id_v1($after);
             $rows=vp3_desk_q_v1($pdo,"SELECT p.id,p.title,p.brief,p.state,p.owner_user_id FROM vp3_productions_v1 p JOIN users u ON u.id=p.owner_user_id AND u.is_active=1

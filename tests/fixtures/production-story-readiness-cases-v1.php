@@ -12,6 +12,7 @@ $readiness=static fn(int $actor=1)=>$storyNode($actor)['readiness'];
 $storyReview=static fn(array $view,array $fields=[])=>[
     'id'=>$view['id'],'expected_revision'=>$view['revision'],'review_token'=>$view['readiness']['review_token'],
 ]+$fields;
+$queueReview=static fn(int $owner=1,array $fields=[])=>vp3_desk_call_v1($pdo,$owner,'story_review_queue',$fields,$authority);
 $storyTaskProgress=static fn(string $id,string $progress)=>$call(2,'task_progress',[
     'id'=>$id,'expected_revision'=>$taskView(2,$id)['revision'],'progress'=>$progress,'note'=>'Permit details for the owner.',
 ]);
@@ -55,10 +56,20 @@ $storyTaskComplete($done,false);
 $storyTaskComplete($done,true);
 yes($readiness()['state']==='needs_review'&&$readiness()['open_count']===3,
     'reopening linked work flags the story until the owner reviews it again even if the task closes first');
+$reopened=$queueReview()['items'][0];
+yes($reopened['story_id']===$readinessStory&&$reopened['task_id']===$done&&$reopened['task_title']==='Book the room'&&
+    $reopened['reason']==='reopened'&&$reopened['review_epoch']>0&&$reopened['overdue_count']===1&&$reopened['next_due_epoch']===$deadline,
+    'the queue identifies the exact reopened task after completion and uses the current deadline rollup');
 $call(1,'story_mark_ready',$storyReview($storyNode()));
+yes($queueReview()['items']===[],'a new Ready review clears the row');
 $storyTaskProgress($late,'blocked');
 $storyTaskProgress($late,'in_progress');
 yes($readiness()['state']==='needs_review'&&$readiness()['blocked_count']===0,'resolving a blocker keeps the story review flag');
+$storyTaskProgress($unscheduled,'blocked');
+$storyTaskProgress($unscheduled,'in_progress');
+$reviewRows=$queueReview()['items'];
+yes(count($reviewRows)===1&&$reviewRows[0]['task_id']===$late&&$reviewRows[0]['reason']==='blocked'&&
+    !str_contains(json_encode($reviewRows),'Permit details for the owner.'),'later blockers keep one story row with the original trigger and no discussion text');
 $call(1,'story_mark_ready',$storyReview($storyNode()));
 $setProgress(3,'blocked','A blocker on the other story.');
 yes($readiness()['state']==='ready','work on one story never invalidates a different story’s review');
@@ -77,10 +88,57 @@ yes($privateView()['readiness']['state']==='needs_review'&&!isset($memberCards[$
     'a blocker flags a private story for its owner without revealing its readiness or review activity to the assignee');
 no(fn()=>$call(2,'node_read',['id'=>$privateStory]),404,'a known private story cannot expose readiness through an exact read');
 yes(!str_contains(json_encode($readiness()),'Permit details for the owner.'),'story rollups never expose private task notes or replies');
+yes($queueReview(2)===['ok'=>true,'can_review'=>false,'items'=>[],'next'=>'']&&
+    $queueReview()['items'][0]['story_id']===$privateStory,'only the production owner receives the private story in the queue');
+no(fn()=>$queueReview(2,['production_id'=>$pid]),422,'a forged production filter cannot enter another owner’s review queue');
+no(fn()=>$queueReview(1,['after'=>'broken']),422,'the story review queue rejects malformed cursors');
+$authorityAllowed=false;
+no(fn()=>$queueReview(),403,'session authority is checked before reading the story review queue');
+$authorityAllowed=true;
+yes($GLOBALS['email_http_calls']===$noProvider+1,'story readiness and queue reads perform no provider work beyond the explicit fixture email attachment');
+
+$secondProduction=bin2hex(random_bytes(16));
+vp3_production_owner_v1($pdo,1,'production_save',['id'=>$secondProduction,'operation_id'=>bin2hex(random_bytes(16)),
+    'expected_revision'=>0,'title'=>'Second production','brief'=>'','project_id'=>0],$authority);
+$seedPastReview=static function(int $owner,string $production,int $due,string $title)use($pdo,$authority): string {
+    $id=bin2hex(random_bytes(16));
+    vp3_desk_call_v1($pdo,$owner,'story_create',['production_id'=>$production,'id'=>$id,'operation_id'=>bin2hex(random_bytes(16)),
+        'title'=>$title,'note'=>'','shared'=>false,'folder_id'=>null],$authority);
+    vp3_desk_transaction_v1($pdo,static function()use($pdo,$owner,$production,$id,$due):array {
+        $scope=vp3_desk_scope_v1($pdo,$owner,$production,true);
+        $task=bin2hex(random_bytes(16));
+        vp3_desk_insert_node_v1($pdo,$scope,['id'=>$task,'kind'=>'production_task','source_id'=>'','source_owner_id'=>$owner,
+            'source_grant'=>'','title'=>'Earlier linked task','note'=>'','payload'=>[],'shared'=>true,'folder_id'=>$id]);
+        vp3_desk_q_v1($pdo,"INSERT INTO vp3_desk_tasks_v1(node_id,assignee_id,due_epoch,timezone,reminder_epoch,reminded_epoch,completed_epoch)
+            VALUES(?,NULL,?,'UTC',0,0,0)",[$task,$due]);
+        vp3_desk_event_v1($pdo,$scope,'story_marked_ready',$id);
+        vp3_desk_event_v1($pdo,$scope,'task_progress_blocked',$task);
+        vp3_desk_event_v1($pdo,$scope,'story_needs_review',$id);
+        return [];
+    });
+    return $id;
+};
+$owner4Story=$seedPastReview(4,$other,0,'Another owner’s flagged story');
+$secondSoon=$seedPastReview(1,$secondProduction,$rightNow+900,'Next review by deadline');
+$secondLate=$seedPastReview(1,$secondProduction,$rightNow+1800,'Later deadline');
+$storyTaskProgress($late,'blocked');
+for($i=0;$i<24;$i++) $seedPastReview(1,$secondProduction,0,'Unscheduled review '.$i);
+$first=$queueReview();$next=$queueReview(1,['after'=>$first['next']]);
+$all=array_column([...$first['items'],...$next['items']],'story_id');
+yes(array_slice($all,0,3)===[$readinessStory,$secondSoon,$secondLate]&&$first['items'][1]['production_title']==='Second production',
+    'reviews are sorted across owned productions with overdue work first and upcoming deadlines next');
+yes(count($first['items'])===25&&count($all)===28&&count(array_unique($all))===28&&$next['next']===''&&
+    !in_array($owner4Story,$all,true)&&$queueReview(4)['items'][0]['story_id']===$owner4Story,
+    'paging handles tied deadlines without duplicates and isolates different owners');
+$call(1,'node_delete',['id'=>$privateTask,'expected_revision'=>$taskView(1,$privateTask)['revision']]);
+$removedReview=array_column([...$queueReview()['items'],...$queueReview(1,['after'=>$first['next']])['items']],null,'story_id')[$privateStory];
+yes($removedReview['reason']==='blocked'&&$removedReview['task_id']===null&&$removedReview['task_title']===null,
+    'a removed task keeps its story and recorded reason without an unavailable task link');
+$call(1,'story_mark_ready',$storyReview($storyNode()));
 
 $revision=(int)vp3_desk_q_v1($pdo,'SELECT revision FROM vp3_productions_v1 WHERE id=?',[$pid])->fetchColumn();
 $beforeArchive=$storyReview($storyNode());
 vp3_production_owner_v1($pdo,1,'production_archive',['id'=>$pid,'operation_id'=>bin2hex(random_bytes(16)),'expected_revision'=>$revision],$authority);
 yes($readiness()['state']==='ready'&&!isset($readiness()['review_token']),'archiving keeps story readiness readable with edits closed');
 no(fn()=>$call(1,'story_mark_ready',$beforeArchive),409,'archived productions reject readiness changes');
-yes($GLOBALS['email_http_calls']===$noProvider+1,'story readiness performs no provider work beyond the explicit fixture email attachment');
+yes(!in_array($pid,array_column($queueReview()['items'],'production_id'),true),'archiving a production removes its pending story reviews from the queue');
