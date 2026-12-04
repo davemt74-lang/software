@@ -112,6 +112,10 @@ require __DIR__.'/includes/member-header.php';
           <div id="phone-trip-route-controls" hidden>
             <button id="phone-trip-route-toggle" type="button" data-action="set_trip_route" aria-describedby="phone-trip-route-control-help">Share route and ETA</button>
             <p id="phone-trip-route-control-help" class="phone-detail-meta"></p>
+            <div id="phone-trip-eta-alerts" hidden>
+              <button id="phone-trip-eta-alerts-toggle" type="button" data-action="set_trip_eta_alerts" aria-describedby="phone-trip-eta-alerts-help">Notify this phone about ETA changes</button>
+              <p id="phone-trip-eta-alerts-help" class="phone-detail-meta">Sends a notification after two estimates confirm an arrival change of at least five minutes.</p>
+            </div>
           </div>
           <div id="phone-trip-auto-end-option" hidden>
             <label for="phone-trip-auto-end">After confirmed arrival</label>

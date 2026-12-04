@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-drive-places-v1.php';
+require_once __DIR__.'/phone-trip-eta-alerts-v1.php';
 
 const VP3_PHONE_ROUTE_REFRESH_V1 = 30;
 const VP3_PHONE_ROUTE_FRESH_V1 = 90;
@@ -15,10 +16,15 @@ function vp3_phone_trip_route_install_v1(PDO $pdo,string $options):void
         checked_epoch BIGINT NOT NULL DEFAULT 0, arrival_epoch BIGINT NOT NULL DEFAULT 0,
         path_json MEDIUMTEXT NULL, off_route_fixes INT NOT NULL DEFAULT 0,
         sharing_enabled SMALLINT NOT NULL DEFAULT 1, sharing_revision BIGINT NOT NULL DEFAULT 0,
+        eta_alert_enabled SMALLINT NOT NULL DEFAULT 0, eta_alert_baseline BIGINT NOT NULL DEFAULT 0,
+        eta_alert_candidate SMALLINT NOT NULL DEFAULT 0, eta_alert_last_epoch BIGINT NOT NULL DEFAULT 0, eta_alert_ref CHAR(32) NULL,
         FOREIGN KEY(trip_ref) REFERENCES vp3_phone_owner_trips_v1(trip_ref) ON DELETE CASCADE
     )".$options);
     foreach(['path_json'=>'MEDIUMTEXT NULL','off_route_fixes'=>'INT NOT NULL DEFAULT 0',
-             'sharing_enabled'=>'SMALLINT NOT NULL DEFAULT 1','sharing_revision'=>'BIGINT NOT NULL DEFAULT 0'] as $column=>$definition){
+             'sharing_enabled'=>'SMALLINT NOT NULL DEFAULT 1','sharing_revision'=>'BIGINT NOT NULL DEFAULT 0',
+             'eta_alert_enabled'=>'SMALLINT NOT NULL DEFAULT 0','eta_alert_baseline'=>'BIGINT NOT NULL DEFAULT 0',
+             'eta_alert_candidate'=>'SMALLINT NOT NULL DEFAULT 0','eta_alert_last_epoch'=>'BIGINT NOT NULL DEFAULT 0',
+             'eta_alert_ref'=>'CHAR(32) NULL'] as $column=>$definition){
         if(schema_metadata_column_exists($pdo,'vp3_phone_trip_routes_v1',$column))continue;
         try{$pdo->exec("ALTER TABLE vp3_phone_trip_routes_v1 ADD COLUMN $column $definition");}
         catch(PDOException $error){
@@ -60,6 +66,7 @@ function vp3_phone_trip_route_clear_v1(PDO $pdo,string $tripRef,bool $pause=fals
     $sql=$pause?'UPDATE vp3_phone_trip_routes_v1 SET attempt_ref=NULL,checked_epoch=0,arrival_epoch=0':'DELETE FROM vp3_phone_trip_routes_v1';
     if($pause&&schema_metadata_column_exists($pdo,'vp3_phone_trip_routes_v1','path_json'))$sql.=',path_json=NULL';
     if($pause&&schema_metadata_column_exists($pdo,'vp3_phone_trip_routes_v1','off_route_fixes'))$sql.=',off_route_fixes=0';
+    if($pause&&vp3_phone_trip_eta_alert_ready_v1($pdo))$sql.=',eta_alert_baseline=0,eta_alert_candidate=0,eta_alert_ref=NULL';
     vp3_phone_sql_v1($pdo,$sql.' WHERE trip_ref=?',[$tripRef]);
 }
 
@@ -144,6 +151,12 @@ function vp3_phone_trip_route_view_v1(PDO $pdo,array $d,array $trip,array $point
         $view['route_sharing']=['enabled'=>$enabled,'revision'=>(int)($route['sharing_revision']??0),
             'can_enable'=>$saved&&(float)$place['accuracy']<=50&&$base!==null];
     }
+    if($enabled&&isset($view['route_sharing'])&&vp3_phone_trip_eta_alert_ready_v1($pdo)){
+        $configured=$saved&&$base!==null&&hash_equals($route['provider_hash'],hash('sha256',$base));
+        $view['route_sharing']['eta_alerts']=['enabled'=>!empty($route['eta_alert_enabled']),'can_enable'=>$configured];
+        if(!empty($route['eta_alert_enabled'])&&$configured&&vp3_phone_trip_route_inputs_v1($d,$point,$place,$now))
+            $view['route_sharing']['eta_alerts']['refresh_epoch']=(int)$route['retry_epoch'];
+    }
     if($saved&&$enabled)$view['route_eta']=vp3_phone_trip_route_estimate_view_v1($d,$point,$place,$route,$base,$now);
     return $view;
 }
@@ -180,11 +193,11 @@ function vp3_phone_trip_route_context_v1(PDO $pdo,array $d,string $tripRef,strin
     $point=vp3_phone_owner_location_row_v1($pdo,$d);
     $place=vp3_phone_trip_destination_v1($pdo,(int)$d['owner_user_id'],$trip['destination_place_id']);
     if(!$point||$point['share_ref']!==$trip['share_ref']||!$place||!vp3_phone_trip_route_inputs_v1($d,$point,$place,$now))return null;
-    return ['route'=>$route,'point'=>$point,'place'=>$place];
+    return ['route'=>$route,'point'=>$point,'place'=>$place,'trip'=>$trip];
 }
 
 /** Revisions fence stale tabs. Exact retries preserve the result without reapplying consent. */
-function vp3_phone_trip_route_owner_v1(PDO $pdo,int $owner,array $input):array
+function vp3_phone_trip_route_owner_v1(PDO $pdo,int $owner,array $input,bool $etaAlerts=false):array
 {
     if($owner<1||function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)
         throw new RuntimeException('Account owner access required.',403);
@@ -199,8 +212,8 @@ function vp3_phone_trip_route_owner_v1(PDO $pdo,int $owner,array $input):array
         ||!is_string($request)||!preg_match('/^[A-Za-z0-9_.:-]{12,100}$/D',$request))
         throw new RuntimeException('Choose a route sharing setting for the active trip.',422);
     $hash=hash('sha256',$request);
-    $signature=hash('sha256',json_encode(['route_sharing',$device,$ref,$enabled,$revision,$destinationRevision],JSON_THROW_ON_ERROR));
-    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$device,$ref,$enabled,$revision,$destinationRevision,$hash,$signature):array{
+    $signature=hash('sha256',json_encode([$etaAlerts?'eta_alerts':'route_sharing',$device,$ref,$enabled,$revision,$destinationRevision],JSON_THROW_ON_ERROR));
+    return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$device,$ref,$enabled,$revision,$destinationRevision,$hash,$signature,$etaAlerts):array{
         vp3_phone_account_v1($pdo,$owner,true);
         $d=vp3_phone_row_v1($pdo,$owner,$device);
         $now=time();
@@ -211,7 +224,22 @@ function vp3_phone_trip_route_owner_v1(PDO $pdo,int $owner,array $input):array
         $route=vp3_phone_trip_route_row_v1($pdo,$ref);
         if((int)($route['sharing_revision']??0)!==$revision||(int)($controls['destination_revision']??0)!==$destinationRevision)
             throw new RuntimeException('The trip route changed. Review the current settings.',409);
-        if($enabled!==vp3_phone_trip_route_enabled_v1($route)){
+        if($etaAlerts){
+            if(!vp3_phone_trip_eta_alert_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to use ETA change alerts.',503);
+            if(!vp3_phone_trip_route_enabled_v1($route))throw new RuntimeException('Share a route before enabling ETA change alerts.',409);
+            if($enabled){
+                $place=vp3_phone_trip_target_v1($pdo,$d,$trip,$controls);
+                $base=vp3_phone_trip_route_base_v1();
+                if(!isset($place['latitude'])||!empty($place['pickup'])||(float)$place['accuracy']>50)
+                    throw new RuntimeException('Choose an accurate saved destination to send ETA alerts.',422);
+                if(!$base||!hash_equals($route['provider_hash'],hash('sha256',$base)))
+                    throw new RuntimeException('The driving route service is unavailable.',503);
+            }
+            if($enabled!==!empty($route['eta_alert_enabled'])){
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET eta_alert_enabled=?,sharing_revision=?,eta_alert_baseline=0,eta_alert_candidate=0,eta_alert_ref=NULL WHERE trip_ref=?',
+                    [$enabled?1:0,$revision+1,$ref]);
+            }
+        }elseif($enabled!==vp3_phone_trip_route_enabled_v1($route)){
             if($enabled){
                 $place=vp3_phone_trip_target_v1($pdo,$d,$trip,$controls);
                 if(!isset($place['latitude'])||!empty($place['pickup'])||(float)$place['accuracy']>50)
@@ -228,12 +256,41 @@ function vp3_phone_trip_route_owner_v1(PDO $pdo,int $owner,array $input):array
                 }
             }else{
                 vp3_phone_trip_route_clear_v1($pdo,$ref,true);
-                vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET sharing_enabled=0,sharing_revision=? WHERE trip_ref=?',[$revision+1,$ref]);
+                $alerts=vp3_phone_trip_eta_alert_ready_v1($pdo)?',eta_alert_enabled=0':'';
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET sharing_enabled=0,sharing_revision=?'.$alerts.' WHERE trip_ref=?',[$revision+1,$ref]);
             }
         }
         vp3_phone_trip_control_record_v1($pdo,$d,$hash,$signature,$now);
         return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now),'duplicate'=>false];
     });
+}
+
+/** An active owner GPS publisher can refresh an explicitly opted-in route without a recipient browser. */
+function vp3_phone_trip_route_owner_refresh_v1(PDO $pdo,int $owner,array $input):array
+{
+    if($owner<1||function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null)
+        throw new RuntimeException('Account owner access required.',403);
+    $id=$input['device_id']??null;
+    $tripRef=$input['trip_ref']??null;
+    $shareRef=$input['share_ref']??null;
+    $publisher=$input['publisher_ref']??null;
+    if(count($input)!==4||!vp3_phone_trip_controls_ref_v1($id)||!vp3_phone_trip_controls_ref_v1($tripRef)
+        ||!vp3_phone_trip_controls_ref_v1($shareRef)||($publisher!==''&&!vp3_phone_trip_controls_ref_v1($publisher)))
+        throw new RuntimeException('Choose the active trip.',422);
+    $result=vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$tripRef,$shareRef,$publisher):array{
+        vp3_phone_account_v1($pdo,$owner,true);
+        $d=vp3_phone_row_v1($pdo,$owner,$id);
+        $now=time();
+        $base=vp3_phone_trip_route_base_v1();
+        $context=$base?vp3_phone_trip_route_context_v1($pdo,$d,$tripRef,$base,$now):null;
+        if(empty($context['route']['eta_alert_enabled'])||!vp3_phone_trip_eta_alert_ready_v1($pdo)
+            ||$context['point']['share_ref']!==$shareRef||($context['point']['publisher_ref']??'')!==$publisher)return [];
+        $claim=vp3_phone_trip_route_lease_v1($pdo,$d,$context,$base,$now);
+        return $claim?['claim'=>$claim,'credential_hash'=>$d['token_hash']]:[];
+    });
+    if(!$result)return ['refreshed'=>false];
+    vp3_phone_trip_route_fetch_v1($pdo,$result['claim'],$result['credential_hash']);
+    return ['refreshed'=>true];
 }
 
 function vp3_phone_trip_route_claim_v1(PDO $pdo,array $d,array $input,int $now):?array
@@ -242,20 +299,32 @@ function vp3_phone_trip_route_claim_v1(PDO $pdo,array $d,array $input,int $now):
     if(count($input)!==1||!is_string($tripRef)||!preg_match('/^[a-f0-9]{32}$/D',$tripRef))throw new RuntimeException('Choose the active trip.',422);
     $base=vp3_phone_trip_route_base_v1();
     $context=$base?vp3_phone_trip_route_context_v1($pdo,$d,$tripRef,$base,$now):null;
-    if(!$context||(int)$context['route']['retry_epoch']>$now)return null;
+    return $context?vp3_phone_trip_route_lease_v1($pdo,$d,$context,$base,$now):null;
+}
+
+function vp3_phone_trip_route_lease_v1(PDO $pdo,array $d,array $context,string $base,int $now):?array
+{
+    if((int)$context['route']['retry_epoch']>$now)return null;
+    $tripRef=$context['trip']['trip_ref'];
     $attempt=bin2hex(random_bytes(16));
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET attempt_ref=?,retry_epoch=? WHERE trip_ref=?',[$attempt,$now+VP3_PHONE_ROUTE_REFRESH_V1,$tripRef]);
     return ['trip_ref'=>$tripRef,'attempt_ref'=>$attempt,'base'=>$base,'owner'=>(int)$d['owner_user_id'],'device_id'=>$d['id'],
         'point'=>$context['point'],'place'=>$context['place']];
 }
 
-/** The network call holds no database transaction. Revalidate before saving it. */
-function vp3_phone_trip_route_finish_v1(PDO $pdo,array $claim,string $credentialHash,?array $estimate):void
+function vp3_phone_trip_route_fetch_v1(PDO $pdo,array $claim,string $credentialHash):void
 {
-    vp3_phone_transaction_v1($pdo,static function()use($pdo,$claim,$credentialHash,$estimate):array{
+    $estimate=vp3_phone_drive_route_v1($claim['base'],$claim['point'],$claim['place'],true);
+    vp3_phone_trip_route_finish_v1($pdo,$claim,$credentialHash,$estimate);
+}
+
+/** The network call holds no database transaction. Revalidate before saving it. */
+function vp3_phone_trip_route_finish_v1(PDO $pdo,array $claim,string $credentialHash,?array $estimate,?int $clock=null):void
+{
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$claim,$credentialHash,$estimate,$clock):array{
         if(vp3_phone_authorized_owner_v1($pdo,$claim['owner'],true)===null)return [];
         $d=vp3_phone_row_v1($pdo,$claim['owner'],$claim['device_id']);
-        $now=time();
+        $now=$clock??time();
         if(!hash_equals($d['token_hash'],$credentialHash)||vp3_phone_trip_route_base_v1()!==$claim['base'])return [];
         $context=vp3_phone_trip_route_context_v1($pdo,$d,$claim['trip_ref'],$claim['base'],$now);
         if(($context['route']['attempt_ref']??null)!==$claim['attempt_ref'])return [];
@@ -267,7 +336,8 @@ function vp3_phone_trip_route_finish_v1(PDO $pdo,array $claim,string $credential
         $values=[];
         if($accepted){
             $sql.=',checked_epoch=?,arrival_epoch=?';
-            $values=[$now,$now+max(1,(int)ceil($estimate['seconds']))];
+            $arrival=$now+max(1,(int)ceil($estimate['seconds']));
+            $values=[$now,$arrival];
             if(array_key_exists('path_json',$route)){
                 $path=$estimate['path'];
                 $matchesEndpoints=$path&&vp3_phone_drive_distance_v1($path[0],$claim['point'])<=175
@@ -277,9 +347,10 @@ function vp3_phone_trip_route_finish_v1(PDO $pdo,array $claim,string $credential
                     ?json_encode(array_map(static fn(array $p):array=>[round($p['latitude'],5),round($p['longitude'],5)],$path),JSON_THROW_ON_ERROR):null;
             }
             if(isset($route['off_route_fixes']))$sql.=',off_route_fixes=0';
-        }
+        }elseif(!empty($route['eta_alert_candidate']))$sql.=',eta_alert_candidate=0';
         $values[]=$claim['trip_ref'];
         vp3_phone_sql_v1($pdo,$sql.' WHERE trip_ref=?',$values);
+        if($accepted)vp3_phone_trip_eta_alert_observe_v1($pdo,$d,$context,$arrival,$now);
         return [];
     });
 }

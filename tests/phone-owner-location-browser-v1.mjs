@@ -13,7 +13,9 @@ const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODUL
 const php=process.env.VP3_PHP_BINARY||process.env.PHP_BINARY||'php',repo=fileURLToPath(new URL('..',import.meta.url));
 const tripMode=process.env.VP3_PHONE_TRIP_STATUS==='1',startLabel=tripMode?'On my way':'Push location',stopLabel=tripMode?'End trip':'Stop pushing location';
 const temp=mkdtempSync(path.join(tmpdir(),tripMode?'vp3-phone-push-http-trip-':'vp3-owner-location-')),site=path.join(temp,'web'),sessions=path.join(temp,'sessions');
-const pushFixture=(action,values={})=>JSON.parse(execFileSync(php,[path.join(repo,'tests/phone-push-http-fixture-v1.php'),site,action,JSON.stringify(values)],{encoding:'utf8'}));
+let routeProvider='',routeDuration=615;
+const pushFixture=(action,values={})=>JSON.parse(execFileSync(php,[path.join(repo,'tests/phone-push-http-fixture-v1.php'),site,action,JSON.stringify(values)],
+  {encoding:'utf8',env:{...process.env,VP3_PHONE_ROUTE_OSRM_URL:routeProvider}}));
 let server,browser,router;const errors=[],routeCalls=[];
 try{
   const [owner,other]=preparePhoneSite(repo,site,sessions,php),port=await localPort(),baseURL='http://127.0.0.1:'+port;
@@ -26,11 +28,11 @@ try{
       const [origin,destination]=match[1].split(';').map(pair=>pair.split(',').map(Number));
       const mid=origin.map((coordinate,i)=>(coordinate+destination[i])/2);
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
-        code:'Ok',routes:[{duration:615,geometry:{type:'LineString',coordinates:[origin,mid,destination]}}],
+        code:'Ok',routes:[{duration:routeDuration,geometry:{type:'LineString',coordinates:[origin,mid,destination]}}],
       }));
     });
     await new Promise((resolve,reject)=>router.once('error',reject).listen(0,'127.0.0.1',resolve));
-    env.VP3_PHONE_ROUTE_OSRM_URL=`http://127.0.0.1:${router.address().port}`;
+    routeProvider=env.VP3_PHONE_ROUTE_OSRM_URL=`http://127.0.0.1:${router.address().port}`;
   }
   server=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],{stdio:['ignore','ignore','pipe'],env});
   server.stderr.on('data',data=>{if(/Fatal error|Uncaught|Parse error/.test(String(data)))errors.push(String(data));});
@@ -52,7 +54,7 @@ try{
     await phoneAPI(handset,'push_register',{device_id:firstId,subscription_revision:0,confirmed:true,key_id:pushConfig.key_id,subscription:{endpoint:'https://web.push.apple.com/Qhttp_fixture_'+firstId,expirationTime:null,keys:{p256dh:pushConfig.public_key,auth:randomBytes(16).toString('base64url')}}});
     pushFixture('dispatch'); // Isolate the trip journey from its approval alert.
   }
-  const main=await desktop.newPage(),phone=await handset.newPage();
+  const main=await desktop.newPage();let phone=await handset.newPage();
   for(const p of [main,phone])p.on('pageerror',error=>errors.push(error.message));
   await main.goto('/phone-tracking.php');await phone.goto('/phone-location.php');
   main.setDefaultTimeout(15000);phone.setDefaultTimeout(15000);
@@ -338,7 +340,7 @@ try{
     assert.equal(await phone.locator('.phone-trip-destination-position').count(),1);
     assert.match(await phone.getByRole('link',{name:'Directions to destination'}).getAttribute('href'),/33\.45%2C-112\.07/);
     await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
-    const car=phone.locator('.phone-owner-car'),road=phone.locator('.phone-trip-road-route');
+    const car=phone.locator('.phone-owner-car');let road=phone.locator('.phone-trip-road-route');
     await car.waitFor();
     await road.waitFor({state:'attached'});
     await phone.locator('#phone-owner-road-legend').filter({hasText:'Remaining route'}).waitFor();
@@ -395,6 +397,56 @@ try{
     await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
     await road.waitFor({state:'attached'});
     pushFixture('dispatch');
+
+    // Closing the companion means the owner page is the only possible source of route requests.
+    await phone.close();
+    const alerts=main.getByRole('button',{name:'Notify this phone about ETA changes',exact:true});
+    await alerts.click();
+    await main.getByRole('button',{name:'Stop ETA change alerts',exact:true}).waitFor();
+    async function refreshWithCompanionClosed(duration,latitude){
+      routeDuration=duration;
+      // Release the provider throttle in this isolated fixture. Leave the real GPS publisher,
+      // HTTP endpoint, route computation and two-sample notification logic in place.
+      execFileSync(php,['-r',`$db=new PDO('sqlite:'.$argv[1]);
+        $db->prepare('UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=0 WHERE trip_ref=? AND attempt_ref IS NULL')->execute([$argv[2]]);`,
+        path.join(temp,'data.sqlite'),tripRef]);
+      const routed=main.waitForResponse(response=>response.request().method()==='POST'&&response.request().postDataJSON()?.action==='owner_trip_eta_refresh',
+        {timeout:20000});
+      await desktop.setGeolocation({latitude,longitude:-112.07,accuracy:8});
+      const result=await (await routed).json();
+      assert.equal(result.ok,true);
+      assert.equal(result.refreshed,true);
+      assert.equal(handset.pages().length,0);
+    }
+    await refreshWithCompanionClosed(615,33.45392);
+    assert.deepEqual(pushFixture('dispatch').payloads,[],'the baseline is silent');
+    await refreshWithCompanionClosed(1060,33.45394);
+    assert.deepEqual(pushFixture('dispatch').payloads,[],'a single shifted estimate is silent');
+    await refreshWithCompanionClosed(1055,33.45396);
+    const etaPush=pushFixture('dispatch').payloads;
+    assert.equal(etaPush.length,1,'the second confirmed estimate notifies the phone with its page closed');
+    assert.deepEqual(Object.keys(etaPush[0]),['v','event_ref','receipt_token']);
+    const etaRef=etaPush[0].event_ref;
+    const etaPreview=await phoneAPI(handset,'push_preview',{event_ref:etaRef});
+    assert.ok(etaPreview.trip_eta_arrival_epoch>Math.floor(Date.now()/1000)+1000);
+    assert.equal((await phoneAPI(second,'push_preview',{event_ref:etaRef})).trip_eta_arrival_epoch,null);
+    phone=await handset.newPage();phone.setDefaultTimeout(15000);phone.on('pageerror',error=>errors.push(error.message));
+    road=phone.locator('.phone-trip-road-route');
+    const etaOpened=phone.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/phone-location-v1.php'
+      &&response.request().postDataJSON()?.action==='push_resolve');
+    await phone.goto('/phone-location.php?push_event='+etaRef);
+    assert.deepEqual((await (await etaOpened).json()).target,{tab:'location'});
+    await phone.getByRole('tab',{name:'Location',exact:true}).waitFor();
+    const etaRecord=(await phoneAPI(handset,'status')).device.push.delivery.history.items.find(item=>item.kind==='owner_trip_eta');
+    assert.equal(etaRecord?.stage,'opened');
+    assert.equal(etaRecord.eta_arrival_epoch,etaPreview.trip_eta_arrival_epoch);
+    await main.getByRole('button',{name:'Stop ETA change alerts',exact:true}).click();
+    await alerts.waitFor();
+    const withoutAlerts=(await phoneAPI(handset,'status')).device.owner_location;
+    assert.equal(withoutAlerts.trip.current.route_sharing.eta_alerts.enabled,false);
+    assert.equal(withoutAlerts.point.share_ref,progress.device.owner_location.point.share_ref);
+    assert.equal((await phoneAPI(handset,'push_preview',{event_ref:etaRef})).trip_eta_arrival_epoch,null,'a withdrawn alert cannot preview its ETA');
+
     await picker.selectOption({label:'North gate'});
     await main.getByRole('button',{name:'Change destination',exact:true}).click();
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'North gate'}).waitFor();
@@ -509,5 +561,5 @@ try{
     assert.deepEqual((await phoneAPI(second,'trip_history')).trip_history.items,[]);
   }
   assert.deepEqual(errors,[]);
-  console.log(tripMode?'PASS Real trip HTTP/browser: trip controls, pickup, I’m here, Coming out, scoped trip history and permission-gated calling.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
+  console.log(tripMode?'PASS Real trip HTTP/browser: closed-companion ETA alerts, trip controls, pickup, I’m here, Coming out, scoped history and permission-gated calling.':'PASS Real owner/phone HTTP, live map movement, owner arrival at the sharing receiver, scoped receipt, sensor independence, stop and page-close cleanup.');
 }finally{if(browser)await browser.close();if(server)server.kill();if(router)router.close();rmSync(temp,{recursive:true,force:true});}

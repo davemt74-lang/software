@@ -82,6 +82,13 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
         foreach(vp3_phone_sql_v1($pdo,"SELECT delay_ref,minutes FROM vp3_phone_trip_delays_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND delay_ref IN ($marks)",
             [(int)$d['owner_user_id'],$d['id'],$d['token_hash'],...$delayIds])->fetchAll(PDO::FETCH_ASSOC) as $delay)$delays[$delay['delay_ref']]=(int)$delay['minutes'];
     }
+    $etas=[];
+    $etaIds=array_column(array_filter($saved,static fn(array $e):bool=>$e['source_type']==='owner_trip_eta'),'source_id');
+    if($etaIds&&schema_metadata_table_exists($pdo,'vp3_phone_trip_eta_alerts_v1')){
+        $marks=implode(',',array_fill(0,count($etaIds),'?'));
+        foreach(vp3_phone_sql_v1($pdo,"SELECT alert_ref,arrival_epoch FROM vp3_phone_trip_eta_alerts_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND alert_ref IN ($marks)",
+            [(int)$d['owner_user_id'],$d['id'],$d['token_hash'],...$etaIds])->fetchAll(PDO::FETCH_ASSOC) as $eta)$etas[$eta['alert_ref']]=(int)$eta['arrival_epoch'];
+    }
     $codes=[''=>'','provider_accepted'=>'','provider_busy'=>'The push service is busy. Delivery will retry at the saved time.','provider_auth_failed'=>'The push service rejected server credentials. Check Admin → Phone.','subscription_expired'=>'The phone subscription expired. Reopen the installed phone app.','provider_outcome_unknown'=>'The push service outcome is unknown. No automatic resend.','transport_outcome_unknown'=>'The network outcome is unknown. No automatic resend.','push_transport_unavailable'=>'The notification transport is unavailable. Check Admin → Phone.','dispatch_preflight_unavailable'=>'The sender preflight could not complete. Delivery will retry.','vapid_cache_unavailable'=>'The sender authorization cache is unavailable. Check private storage permissions.','configuration_changed'=>'Notification settings changed.','device_changed'=>'The connection changed.',
         'subscription_changed'=>'The phone subscription changed.','permission_changed'=>'Notification permission changed.',
         'source_unavailable'=>'The original item is no longer available.','event_expired'=>'The notification expired.',
@@ -95,6 +102,7 @@ function vp3_phone_notification_history_v1(PDO $pdo,array $d,int $now,bool $hold
             if($trip){$row['trip_state']=$trip['state'];$row['trip_ref']=$trip['trip_ref'];}
         }
         if(isset($delays[$e['source_id']])&&$e['source_type']==='owner_trip_delay')$row['delay_minutes']=$delays[$e['source_id']];
+        if(isset($etas[$e['source_id']])&&$e['source_type']==='owner_trip_eta')$row['eta_arrival_epoch']=$etas[$e['source_id']];
         $row['stage']=match(true){
             in_array($row['state'],['failed','cancelled','expired'],true)=>$row['state'],
             $row['opened_epoch']>0=>'opened',$row['client_observed_epoch']>0=>'shown',

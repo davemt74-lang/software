@@ -37,6 +37,7 @@ try{
         $result=vp3_phone_push_delivery_run_v1($pdo,3,'vp3_phone_push_source_current_v1',$send,time());
         $result['reconciled']=$reconciled;
         $result['pruned']=vp3_phone_push_delivery_prune_v1($pdo,time(),100);
+        vp3_phone_trip_eta_alert_prune_v1($pdo,time());
         vp3_phone_push_delivery_heartbeat_v1($pdo,time(),$health);
         echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
         $exit=0;
