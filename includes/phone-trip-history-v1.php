@@ -59,6 +59,7 @@ function vp3_phone_trip_history_record_v1(PDO $pdo,array $d,array $trip,int $now
 
 function vp3_phone_trip_history_clear_v1(PDO $pdo,array $d):void
 {
+    vp3_phone_trip_stop_history_prune_v1($pdo,$d,true);
     vp3_location_memory_clear_v1($pdo,$d);
     vp3_phone_trip_eta_alert_clear_history_v1($pdo,$d);
     if(vp3_phone_trip_history_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_history_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
@@ -69,9 +70,10 @@ function vp3_phone_trip_history_prune_v1(PDO $pdo,array $d,int $now):void
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_history_v1 WHERE owner_user_id=? AND device_id=? AND ended_epoch<=?',
         [(int)$d['owner_user_id'],$d['id'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
     vp3_location_memory_prune_v1($pdo,$d);
+    vp3_phone_trip_stop_history_prune_v1($pdo,$d);
 }
 
-function vp3_phone_trip_history_page_v1(PDO $pdo,array $d,array $input,int $now):array
+function vp3_phone_trip_history_page_v1(PDO $pdo,array $d,array $input,int $now,bool $ownerView=false):array
 {
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now)throw new RuntimeException('Phone connection unavailable.',403);
     if(!vp3_phone_trip_history_ready_v1($pdo)||!vp3_phone_owner_trip_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to view trip history.',503);
@@ -90,8 +92,11 @@ function vp3_phone_trip_history_page_v1(PDO $pdo,array $d,array $input,int $now)
     $rows=vp3_phone_sql_v1($pdo,$sql.' ORDER BY ended_epoch DESC,trip_ref DESC LIMIT 11',$args)->fetchAll(PDO::FETCH_ASSOC);
     $next=null;
     if(count($rows)>10){array_pop($rows);$last=end($rows);$next=$last['ended_epoch'].':'.$last['trip_ref'];}
-    $items=array_map(static fn(array $r):array=>['trip_ref'=>$r['trip_ref'],'destination'=>$r['destination_label'],'started_epoch'=>(int)$r['started_epoch'],
-        'ended_epoch'=>(int)$r['ended_epoch'],'ended_reason'=>$r['ended_reason'],'events'=>json_decode($r['events_json'],true)?:[]],$rows);
+    $items=array_map(static function(array $r)use($pdo,$d,$ownerView):array{
+        $stops=vp3_phone_trip_stop_history_view_v1($pdo,$d,$r['trip_ref'],$ownerView);
+        return ['trip_ref'=>$r['trip_ref'],'destination'=>$r['destination_label'],'started_epoch'=>(int)$r['started_epoch'],
+            'ended_epoch'=>(int)$r['ended_epoch'],'ended_reason'=>$r['ended_reason'],'events'=>json_decode($r['events_json'],true)?:[]]+($stops?['stops'=>$stops]:[]);
+    },$rows);
     return ['items'=>$items,'next'=>$next];
 }
 
@@ -103,6 +108,6 @@ function vp3_phone_trip_history_owner_v1(PDO $pdo,int $owner,array $input):array
     if(!vp3_phone_trip_controls_ref_v1($device))throw new RuntimeException('Choose a connected phone.',422);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$device,$input):array{
         vp3_phone_account_v1($pdo,$owner,true);
-        return vp3_phone_trip_history_page_v1($pdo,vp3_phone_row_v1($pdo,$owner,$device),$input,time());
+        return vp3_phone_trip_history_page_v1($pdo,vp3_phone_row_v1($pdo,$owner,$device),$input,time(),true);
     });
 }

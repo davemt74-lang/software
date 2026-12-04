@@ -59,7 +59,7 @@ function vp3_phone_drive_coord_v1(array $point):string
 
 function vp3_phone_drive_route_v1(string $base,array $origin,array $destination,bool $allowEstimateOnly=false,?array $via=null):?array
 {
-    $points=$via?[$origin,$via,$destination]:[$origin,$destination];
+    $points=[$origin,...($via?(array_is_list($via)?$via:[$via]):[]),$destination];
     $url=$base.'/route/v1/driving/'.implode(';',array_map('vp3_phone_drive_coord_v1',$points))
         .'?overview=simplified&geometries=geojson&steps=false&radiuses='.implode(';',array_fill(0,count($points),'150'));
     $data=vp3_phone_drive_json_v1($url,null,2500);

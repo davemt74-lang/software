@@ -65,7 +65,28 @@ VP3 Phone trip status controls
    the waypoint, refreshes the ETA to the final destination and resumes
    discovery and final arrival detection. Continue to destination and
    Skip stop are also available. Run Database Upgrade to enable automatic
-   stop detection. Stop coordinates are kept for the active trip.
+   stop detection. The live GPS share remains scoped to the active trip.
+
+   Run Database Upgrade to add more than one stop. While a stop is active,
+   choose a saved favorite to preview and append another stop. The owner sees
+   the combined detour and destination ETA before adding it. Up to three
+   stops are planned at once. Remove an upcoming stop or skip the current
+   stop in Connected phones. After a confirmed stop and departure, the next
+   waypoint becomes active on both phones.
+
+   Completed Trip History includes stop outcomes and observed parking time.
+   When GPS has confirmed a stop, only the owner can choose Save as favorite
+   or Remember this visit. Recap actions use the selected place's coordinates,
+   and the archive keeps no GPS trail. A remembered visit appears in private
+   Location memory only after confirmation.
+
+   From Connected phones, with route sharing on, choose ETA only or
+   ETA + live map under Temporary trip link. Create the link, then use Copy
+   link on desktop or mobile. The recipient opens it in a browser without
+   pairing. Anyone with the link can see the detail you chose. End link
+   access at any time. Links also end on arrival, trip end, destination changes,
+   route sharing being turned off, or after eight hours. The owner's active
+   GPS publisher keeps the ETA fresh; guests never trigger routing requests.
 
    Run Database Upgrade to let the paired phone suggest a stop from On the
    Way. The owner gets a VP3 notification with the detour and revised arrival

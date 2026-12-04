@@ -119,9 +119,21 @@ require __DIR__.'/includes/member-header.php';
               <p id="phone-trip-eta-alerts-help" class="phone-detail-meta">Sends a notification after two estimates confirm an arrival change of at least five minutes.</p>
             </div>
           </div>
+          <section id="phone-trip-guest-controls" class="phone-notification-panel" aria-label="Temporary trip link" hidden>
+            <h3>Temporary trip link</h3>
+            <label for="phone-trip-guest-mode">Share with guests</label>
+            <select id="phone-trip-guest-mode"><option value="eta">ETA only</option><option value="map">ETA + live map</option></select>
+            <button type="button" id="phone-trip-guest-create">Create link</button>
+            <button type="button" id="phone-trip-guest-copy" hidden>Copy link</button>
+            <button type="button" id="phone-trip-guest-revoke" hidden>End link access</button>
+            <input type="url" id="phone-trip-guest-url" aria-label="Trip link to copy" readonly hidden>
+            <p class="phone-detail-meta" id="phone-trip-guest-note"></p>
+            <p id="phone-trip-guest-feedback" role="status"></p>
+          </section>
           <section id="phone-trip-stop" class="phone-notification-panel" aria-label="Optional trip stop" hidden>
-            <h3>Optional stop</h3>
+            <h3>Trip stops</h3>
             <p id="phone-trip-stop-current" hidden></p>
+            <ol id="phone-trip-stop-upcoming" aria-label="Upcoming stops" hidden></ol>
             <div id="phone-trip-stop-suggestion" hidden>
               <strong>Suggested by this phone</strong>
               <p id="phone-trip-stop-suggestion-detail"></p>

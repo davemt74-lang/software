@@ -331,7 +331,8 @@ function vp3_phone_owner_v1(PDO $pdo, int $owner, string $action, array $input):
             WHERE u.is_active=1 AND d.owner_user_id=? AND d.device_status IN ('pending','approved')
             AND d.expires_at>? ORDER BY d.created_at DESC,d.id LIMIT 32",
             [$owner,$now])->fetchAll(PDO::FETCH_ASSOC);
-        return ['devices'=>array_map(static fn(array $row): array => vp3_phone_public_v1($row,$now)+['checkins'=>vp3_phone_checkin_view_v1($pdo,$row,$now),'owner_location'=>vp3_phone_owner_location_view_v1($pdo,$row,$now)], $rows),
+        return ['devices'=>array_map(static fn(array $row): array => vp3_phone_public_v1($row,$now)+['checkins'=>vp3_phone_checkin_view_v1($pdo,$row,$now),
+            'owner_location'=>vp3_phone_owner_location_view_v1($pdo,$row,$now),'trip_guest'=>vp3_phone_trip_guest_owner_view_v1($pdo,$row,$now)], $rows),
             'server_time'=>$now,'stale_seconds'=>VP3_PHONE_FRESH_SECONDS_V1];
     }
     if (!in_array($action,['invite','approve','deny','request_start','stop','revoke','set_preferences','set_holder_place_access','request_history','stop_history','delete_history'],true)) throw new RuntimeException('Unknown phone action.', 422);

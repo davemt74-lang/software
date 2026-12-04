@@ -27,6 +27,11 @@
   const routeControls=byId('phone-trip-route-controls'),routeToggle=byId('phone-trip-route-toggle'),routeHelp=byId('phone-trip-route-control-help');
   const etaAlerts=byId('phone-trip-eta-alerts'),etaAlertsToggle=byId('phone-trip-eta-alerts-toggle');
   const stopHost=byId('phone-trip-stop'),stopCurrent=byId('phone-trip-stop-current'),stopFavorites=byId('phone-trip-stop-favorites');
+  const upcomingStops=byId('phone-trip-stop-upcoming');
+  const guestControls=byId('phone-trip-guest-controls'),guestMode=byId('phone-trip-guest-mode'),guestCreate=byId('phone-trip-guest-create');
+  const guestCopy=byId('phone-trip-guest-copy'),guestRevoke=byId('phone-trip-guest-revoke'),guestUrl=byId('phone-trip-guest-url');
+  const guestFeedback=byId('phone-trip-guest-feedback'),guestNote=byId('phone-trip-guest-note');
+  let guestScope='',guestWriting=false;
   const stopFavorite=byId('phone-trip-stop-favorite'),stopCompare=byId('phone-trip-stop-compare');
   const stopStatus=byId('phone-trip-stop-status'),stopAdd=byId('phone-trip-stop-add'),stopRemove=byId('phone-trip-stop-remove');
   const suggestedStop=byId('phone-trip-stop-suggestion'),suggestedDetail=byId('phone-trip-stop-suggestion-detail');
@@ -44,6 +49,11 @@
     addVoiceStop:(preview,current)=>setTripStop(true,false,{preview,current})});
   const tripHistory=window.VP3PhoneTripHistoryV1?.({host:byId('phone-trip-history'),
     remember:locationMemory?(device_id,trip_ref)=>locationMemory.write({choice:'remember',device_id,trip_ref}):null,
+    saveStop:async(device_id,trip_ref,stop_ref,choice)=>{
+      const result=await request('owner_trip_stop_remember',{device_id,trip_ref,stop_ref,choice});
+      if(choice==='favorite'){savedDestinations=null;destinationRead=null;void loadDestinations();}
+      return result;
+    },
     load:async(id,before)=>(await request('trip_history',{device_id:id,...(before?{before}:{})})).trip_history});
   let tripActionAttempt=null,shortcutSignature='';
   const destinationChoices=new Map(),etaChoices=new Map();
@@ -229,7 +239,8 @@
   function tripStopEstimate(preview){
     const eta=new Date(preview.arrival_epoch*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
     const detour=preview.detour_seconds?'+ '+Math.ceil(preview.detour_seconds/60)+' min':'Along the route';
-    return preview.name+' · '+detour+' · Estimated arrival '+eta;
+    const combined=preview.detour_seconds?`${detour} total detour`:'No extra drive time';
+    return preview.name+' · '+(preview.stop_count?`${preview.stop_count} stops · ${combined}`:detour)+' · Estimated arrival '+eta;
   }
   function renderTripStop(device){
     const trip=device?.owner_location?.trip?.current,plan=trip?.stop_plan;
@@ -251,7 +262,20 @@
     stopCurrent.hidden=!plan.stop;
     const stopLabel=plan.at_stop?(plan.live?'At ':'Last confirmed at '):'Next stop · ';
     stopCurrent.textContent=plan.stop?stopLabel+plan.stop.name:'';
-    stopFavorites.hidden=Boolean(plan.stop)||!favorites.length;
+    const upcoming=plan.upcoming??[];
+    const upcomingKey=JSON.stringify(upcoming.map(stop=>stop.name));
+    if(upcomingKey!==upcomingStops.dataset.names){
+      upcomingStops.dataset.names=upcomingKey;
+      upcomingStops.replaceChildren(...upcoming.map((stop,index)=>{
+        const row=element('li',stop.name),remove=element('button','Remove');remove.type='button';
+        remove.setAttribute('aria-label','Remove '+stop.name);
+        remove.addEventListener('click',event=>{if(event.isTrusted)void setTripStop(false,false,null,index);});
+        row.append(' ',remove);return row;
+      }));
+    }
+    upcomingStops.hidden=!upcoming.length;
+    for(const button of upcomingStops.querySelectorAll('button'))button.disabled=writing||!available;
+    stopFavorites.hidden=(Boolean(plan.stop)&&!plan.can_append)||!favorites.length;
     stopFavorite.disabled=writing||!available||!plan.live;
     stopCompare.disabled=stopFavorite.disabled||!stopFavorite.value;
     const shared=plan.shared_favorite,proposal=plan.suggestion;
@@ -271,9 +295,9 @@
     }else suggestedDetail.textContent='';
     stopRemove.hidden=!plan.stop;
     stopRemove.disabled=writing||!available;
-    stopRemove.textContent=plan.at_stop||plan.near_stop?'Continue to destination':'Skip stop';
+    stopRemove.textContent=plan.at_stop||plan.near_stop?(upcoming.length?'Continue to next stop':'Continue to destination'):'Skip stop';
     const valid=stopDraft&&stopDraft.expires_epoch>seconds();
-    stopAdd.hidden=!valid||Boolean(plan.stop);
+    stopAdd.hidden=!valid||Boolean(plan.stop&&!stopDraft?.stop_count);
     stopAdd.disabled=writing||!available||!plan.live;
     let message=stopMessage;
     if(valid&&!message)message=tripStopEstimate(stopDraft);
@@ -283,7 +307,7 @@
   }
   async function previewTripStop(sourceKind,sourceId,voice=null){
     const device=selected(),trip=device?.owner_location?.trip?.current,plan=trip?.stop_plan;
-    if(!available||document.hidden||writing||!plan?.can_plan||!plan.live||plan.stop||!sourceId||voice&&!voice.current()){
+    if(!available||document.hidden||writing||!plan?.can_plan||!plan.live||plan.stop&&!(plan.can_append&&sourceKind==='favorite')||!sourceId||voice&&!voice.current()){
       if(voice)throw Error('The route changed.');
       return;
     }
@@ -318,7 +342,7 @@
       void refresh();
     }
   }
-  async function setTripStop(add,proposed=false,voice=null){
+  async function setTripStop(add,proposed=false,voice=null,queueIndex=null){
     const device=selected(),trip=device?.owner_location?.trip?.current,plan=trip?.stop_plan;
     const addButton=proposed?suggestedAdd:stopAdd;
     const preview=voice?.preview??(proposed?plan?.suggestion?.preview:stopDraft);
@@ -328,9 +352,10 @@
       return;
     }
     const scope=stopScope,previewRef=add?preview.ref:null;
-    if(stopIntent?.preview_ref!==previewRef){
+    if(stopIntent?.preview_ref!==previewRef||(stopIntent?.queue_index??null)!==queueIndex){
       stopIntent={device_id:device.id,trip_ref:trip.trip_ref,stop_revision:plan.revision,
-        destination_revision:trip.plan.destination_revision,preview_ref:previewRef,request_id:crypto.randomUUID()};
+        destination_revision:trip.plan.destination_revision,preview_ref:previewRef,request_id:crypto.randomUUID(),
+        ...(queueIndex===null?{}:{queue_index:queueIndex})};
     }
     writing=true;const version=++revision;stopMessage='Updating the trip…';render();
     try{
@@ -338,7 +363,7 @@
       if(version!==revision||scope!==stopScope){if(voice)throw Error('The route changed.');return;}
       const current=devices.find(item=>item.id===device.id);
       if(current&&result.owner_location)current.owner_location=result.owner_location;
-      status.textContent=add?'Stop added to the trip.':'Trip continues to the final destination.';
+      status.textContent=queueIndex!==null?'Upcoming stop removed.':add?'Stop added to the trip.':result.owner_location?.trip?.current?.stop_plan?.stop?'Trip continues to the next stop.':'Trip continues to the final destination.';
     }catch(error){
       if(scope===stopScope){
         if(error.status&&error.status<500){
@@ -374,6 +399,45 @@
   shareStopFavorite.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('share_favorite',stopFavorite.value);});
   removeStopFavorite.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('remove_favorite',selected()?.owner_location?.trip?.current?.stop_plan?.shared_favorite?.id);});
   suggestedDismiss.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('dismiss',selected()?.owner_location?.trip?.current?.stop_plan?.suggestion?.ref);});
+
+  function renderTripGuest(device){
+    const guest=device?.trip_guest,trip=device?.owner_location?.trip?.current;
+    const active=guest&&trip?.trip_ref===guest.trip_ref&&trip.route_sharing?.enabled&&['on_my_way','nearby'].includes(trip.state);
+    const link=active&&guest.link?.expires_epoch>seconds()?guest.link:null;
+    guestControls.hidden=!active;
+    const next=active?[device.id,guest.trip_ref,link?.href].join(':'):'';
+    if(next!==guestScope){guestScope=next;guestFeedback.textContent='';guestUrl.hidden=true;guestMode.value=link?.mode??'eta';}
+    guestMode.disabled=guestCreate.disabled=guestRevoke.disabled=guestCopy.disabled=!available||writing||guestWriting;
+    guestCreate.textContent=link?'Replace link':'Create link';
+    guestCopy.hidden=guestRevoke.hidden=!link;
+    guestUrl.value=link?new URL(link.href,location.href).href:'';
+    guestNote.textContent=link?(link.mode==='map'?'ETA + live map':'ETA only')+' · Expires when the trip ends or at '+timestamp(link.expires_epoch)+'.'
+      :'Anyone with the link can view the detail you choose for this trip.';
+  }
+  async function changeTripGuest(mode){
+    const device=selected(),guest=device?.trip_guest;
+    if(guestControls.hidden||!guest||guestWriting||writing||!available)return;
+    guestWriting=true;renderTripGuest(device);
+    try{
+      const result=await request('owner_trip_guest_set',{device_id:device.id,trip_ref:guest.trip_ref,mode});
+      const current=devices.find(d=>d.id===device.id);
+      if(current&&current.owner_location?.trip?.current?.trip_ref===guest.trip_ref)current.trip_guest=result.trip_guest;
+      renderTripGuest(selected());
+      if(selected()?.id===device.id)guestFeedback.textContent=mode===null?'Link access ended.':'Trip link ready to copy.';
+    }catch(error){if(selected()?.id===device.id)guestFeedback.textContent=error.status?error.message:'Couldn’t update link access. Try again.';}
+    finally{guestWriting=false;renderTripGuest(selected());void refresh();}
+  }
+  guestCreate.addEventListener('click',event=>{if(event.isTrusted)void changeTripGuest(guestMode.value);});
+  guestRevoke.addEventListener('click',event=>{if(event.isTrusted)void changeTripGuest(null);});
+  guestCopy.addEventListener('click',async event=>{
+    if(!event.isTrusted||guestCopy.hidden||guestCopy.disabled||!guestUrl.value)return;
+    const scope=guestScope;
+    try{await navigator.clipboard.writeText(guestUrl.value);if(guestScope===scope)guestFeedback.textContent='Link copied.';}
+    catch{
+      if(guestScope!==scope)return;
+      guestUrl.hidden=false;guestUrl.focus();guestUrl.select();guestFeedback.textContent='Select and copy the trip link.';
+    }
+  });
   function renderTripExtras(device){
     const location=device?.owner_location,current=location?.trip?.current,point=location?.point,pin=current?.plan?.pickup;
     const availablePin=pin&&point&&point.expires_epoch>seconds()&&(!point.ends_epoch||point.ends_epoch>seconds())&&pin.expires_epoch>seconds();
@@ -819,6 +883,7 @@
     driveDiscovery?.bind(d,available,seconds(),writing);
     renderTripExtras(d);
     renderTripStop(d);
+    renderTripGuest(d);
     tripControls.hidden=!d;
     if(d){
       renderDestinationPicker(d);

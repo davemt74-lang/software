@@ -269,6 +269,26 @@ if(function_exists('curl_init')){
     ppd_reject(422,fn()=>$start(array_replace($routeIntent,['destination_place_id'=>null])),'route consent needs a saved destination');
     $withRoute=$start($routeIntent)['owner_location'];
     $routeTrip=$withRoute['trip']['current'];$routeRef=$routeTrip['trip_ref'];$routeInput=['trip_ref'=>$routeRef];
+    $guestIntent=['device_id'=>$id,'trip_ref'=>$routeRef,'mode'=>'eta','request_id'=>bin2hex(random_bytes(16))];
+    $guest=fn(array $input)=>vp3_phone_trip_guest_owner_v1($pdo,1,$input)['trip_guest']['link'];
+    ppd_reject(404,fn()=>vp3_phone_trip_guest_owner_v1($pdo,2,$guestIntent),'a different account cannot issue a link for the trip');
+    $etaLink=$guest($guestIntent);
+    $capability=fn(array $link)=>explode('#',$link['href'],2)[1];
+    $readGuest=fn(array $link,?int $now=null)=>vp3_phone_trip_guest_read_v1($pdo,$capability($link),$now??time());
+    $etaGuest=$readGuest($etaLink);
+    ppd_check($etaGuest['mode']==='eta'&&!isset($etaGuest['point'],$etaGuest['path'])&&$guest($guestIntent)===$etaLink,
+        'guest ETA projection contains no coordinates and a retried create preserves its link');
+    $etaClock=time();$arrival=$etaClock+600;
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET checked_epoch=?,arrival_epoch=? WHERE trip_ref=?',[$etaClock,$arrival,$routeRef]);
+    ppd_check($readGuest($etaLink,$etaClock)['arrival_epoch']===$arrival,'a guest sees the current cached ETA without requesting a route');
+    vp3_phone_trip_route_clear_v1($pdo,$routeRef,true);
+    ppd_check($readGuest($etaLink,$etaLink['expires_epoch'])===null,'guest access expires at the trip link deadline');
+    $mapLink=$guest(array_replace($guestIntent,['mode'=>'map','request_id'=>bin2hex(random_bytes(16))]));
+    ppd_check($readGuest($etaLink)===null&&$readGuest($mapLink)['point']===[33.455,-112.07],
+        'changing guest detail replaces the capability and shares the live point only in map mode');
+    $guest(array_replace($guestIntent,['mode'=>null,'request_id'=>bin2hex(random_bytes(16))]));
+    ppd_check($readGuest($mapLink)===null&&vp3_phone_trip_guest_owner_view_v1($pdo,$d,time())['link']===null,
+        'ending guest access revokes that capability immediately');
     $routeStatus=fn()=>vp3_phone_device_v1($pdo,$a['token'],'status',[])['device']['owner_location']['trip']['current']['route_eta']??null;
     $clock=time();
     $claimRoute=fn(int $now)=>vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$routeInput,$now):array{
@@ -544,6 +564,19 @@ if(function_exists('curl_init')){
     vp3_phone_trip_route_finish_v1($pdo,$directAfterStop,$d['token_hash'],$mainRoute,$clock+435);
     ppd_check(vp3_phone_trip_stop_progress_v1(vp3_phone_trip_stop_row_v1($pdo,$routeRef))===[]&&$alertCount()===1,
         'the accepted direct route closes the one-time refresh and a single estimate stays quiet');
+    $queuedPlace=['name'=>'Next cafe','latitude'=>33.46,'longitude'=>-112.070,'detour_seconds'=>120];
+    $visit=vp3_phone_trip_stop_history_add_v1($pdo,$d,$routeRef,$stopPlace,'node:17',$clock+430);
+    $next=vp3_phone_trip_stop_history_add_v1($pdo,$d,$routeRef,$queuedPlace,'node:18',$clock+440);
+    vp3_phone_trip_stop_history_park_v1($pdo,$visit['record_ref'],$clock+435);
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET stop_json=?,queue_json=?,progress_json=? WHERE trip_ref=?',
+        [json_encode($visit,JSON_THROW_ON_ERROR),json_encode([$next],JSON_THROW_ON_ERROR),'{"at_stop":true}',$routeRef]);
+    $driveFix(445,0.0050);
+    $promoted=$driveFix(455,0.0060);
+    ppd_check($promoted['stop_plan']['stop']===$queuedPlace&&$promoted['stop_plan']['upcoming']===[]&&!$promoted['stop_plan']['at_stop']
+        &&isset($promoted['route_eta']['departure_refresh_epoch']),'automatic departure promotes the next waypoint and clears the previous approach state');
+    $recap=vp3_phone_trip_stop_history_view_v1($pdo,$d,$routeRef,true);
+    ppd_check(count($recap)===2&&$recap[1]['outcome']==='visited'&&$recap[1]['parked_seconds']===20&&isset($recap[1]['ref']),
+        'the stop recap records observed parking and makes the confirmed visit available only to owner actions');
     $publisher=vp3_phone_owner_location_row_v1($pdo,$d)['publisher_ref'];
     $pauseLocation=$editTrip('owner_trip_pause',['publisher_ref'=>$publisher])['owner_location'];
     ppd_check($pauseLocation['trip']['current']['route_sharing']['eta_alerts']['enabled']
@@ -674,7 +707,16 @@ $history=fn(array $phone,array $page=[])=>vp3_phone_device_v1($pdo,$phone['token
 $ownerPage=fn(array $page=[])=>vp3_phone_trip_history_owner_v1($pdo,1,['device_id'=>$id]+$page);
 $archive=static fn(array $page)=>array_values(array_filter($page['items'],static fn(array $trip)=>$trip['trip_ref']===$startedRef))[0]??null;
 $page=$history($a);$tripSummary=$archive($page);
-ppd_check($page===$ownerPage()&&$tripSummary['destination']==='Pickup pin'
+$ownerHistory=$ownerPage();
+$ownerStopActions=[];
+foreach($ownerHistory['items'] as &$ownerTrip){
+    foreach($ownerTrip['stops']??[] as $i=>$archivedStop){
+        if(isset($archivedStop['ref']))$ownerStopActions[]=$archivedStop['ref'];
+        unset($ownerTrip['stops'][$i]['ref']);
+    }
+}
+unset($ownerTrip);
+ppd_check($ownerStopActions&&$page===$ownerHistory&&$tripSummary['destination']==='Pickup pin'
     &&array_keys($tripSummary)===['trip_ref','destination','started_epoch','ended_epoch','ended_reason','events']
     &&array_column($tripSummary['events'],'kind')===['on_my_way','here','coming_out','ended'],'both sides see the completed trip, quick replies and timestamps without pickup coordinates');
 ppd_check($history($b)['items']===[],'a separate paired phone has its own history');

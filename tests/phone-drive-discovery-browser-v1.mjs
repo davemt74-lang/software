@@ -35,8 +35,8 @@ const provider=createServer(async (req,res)=>{
   }else if(target.pathname.startsWith('/route/v1/driving/')){
     const points=resources.at(-1).split(';').map(c=>c.split(',').map(Number));
     const [origin,dest]=points;
-    data={code:'Ok',routes:[{duration:points.length===3?(stopDurations.get(points[1][0])??1140):960,
-      geometry:{type:'LineString',coordinates:points.length===3?points:[origin,[-112.105,33.453],dest]}}]};
+    data={code:'Ok',routes:[{duration:points.length>3?1380:points.length===3?(stopDurations.get(points[1][0])??1140):960,
+      geometry:{type:'LineString',coordinates:points.length>=3?points:[origin,[-112.105,33.453],dest]}}]};
   }else if(target.pathname.startsWith('/table/v1/driving/')){
     const points=resources.at(-1).split(';').map(c=>Number(c.split(',')[0]));
     const last=points.indexOf(-111.98);
@@ -71,7 +71,7 @@ try{
   for(let i=0;i<50;i++){try{if((await fetch(baseURL+'/health.txt')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
   const origin={latitude:33.45,longitude:-112.16,accuracy:6};
-  const desktop=await browser.newContext({baseURL,permissions:['geolocation'],geolocation:origin});
+  const desktop=await browser.newContext({baseURL,permissions:['geolocation','clipboard-read','clipboard-write'],geolocation:origin});
   await desktop.addInitScript(()=>{
     const gps=navigator.geolocation,getPosition=gps.getCurrentPosition.bind(gps);
     // Chromium's emulated position otherwise keeps the timestamp from setGeolocation.
@@ -248,6 +248,7 @@ try{
   await memoryPanel.getByRole('heading',{name:'Saved stops'}).waitFor();
 
   const favorite=(await data(await ownerAPI('save_destination',{name:'Coffee stop',latitude:33.451,longitude:-112.055,favorite:true}))).place;
+  const favoriteFuel=await data(await ownerAPI('save_destination',{name:'Market Fuel',latitude:33.45,longitude:-112.06,favorite:true}));
   await main.reload();
   await main.locator('[data-focus="'+device.id+'"]').click();
   await main.getByLabel('Trip destination').selectOption({label:'East Market'});
@@ -514,6 +515,94 @@ try{
   await speechIncludes('Restroom added. Estimated arrival at your destination');
   assert.equal((await currentStop()).name,'Restroom');
   await returned.locator('#phone-owner-trip-stop').filter({hasText:'Restroom'}).waitFor();
+  const guestPanel=main.getByRole('region',{name:'Temporary trip link'});
+  await guestPanel.getByRole('button',{name:'Create link',exact:true}).click();
+  await guestPanel.getByRole('button',{name:'Copy link',exact:true}).click();
+  await guestPanel.getByText('Link copied.',{exact:true}).waitFor();
+  const etaLink=await main.evaluate(()=>navigator.clipboard.readText());
+  assert.match(etaLink,/\/phone-trip-guest\.php#[a-f0-9]{32}\.[a-f0-9]{64}$/);
+  const guestContext=await browser.newContext({baseURL});
+  const guestPage=await guestContext.newPage();
+  guestPage.on('pageerror',error=>errors.push(error.message));
+  const projectGuest=async(link,context=guestContext)=>{
+    const target=new URL(link);
+    return context.request.post(target.pathname,{headers:{'X-VP3-Trip-Guest':'1'},data:{capability:target.hash.slice(1)}});
+  };
+  await guestPage.goto(etaLink);
+  await guestPage.getByText(/Live trip updates|Waiting for a route estimate/).waitFor();
+  const etaProjection=(await data(await projectGuest(etaLink))).trip;
+  assert.equal(etaProjection.mode,'eta');
+  assert.equal(Object.hasOwn(etaProjection,'point'),false);
+  assert.equal(Object.hasOwn(etaProjection,'path'),false);
+  assert.equal((await phoneAPI(handset,'status')).ok(),true);
+  assert.equal(JSON.stringify(await data(await phoneAPI(handset,'status'))).includes(etaLink.split('#')[1]),false,'guest capabilities stay on the owner UI');
+
+  await main.setViewportSize({width:390,height:844});
+  await guestPanel.getByLabel('Share with guests').selectOption('map');
+  await guestPanel.getByRole('button',{name:'Replace link',exact:true}).click();
+  await guestPanel.getByText(/ETA \+ live map · Expires/).waitFor();
+  await guestPanel.getByRole('button',{name:'Copy link',exact:true}).click();
+  await guestPanel.getByText('Link copied.',{exact:true}).waitFor();
+  const mapLink=await main.evaluate(()=>navigator.clipboard.readText());
+  assert.notEqual(mapLink,etaLink);
+  assert.equal((await projectGuest(etaLink)).status(),404,'replacing a link invalidates the previous capability');
+  await guestPage.goto(mapLink);
+  await guestPage.getByRole('region',{name:'Live trip map'}).waitFor();
+  assert.ok(Array.isArray((await data(await projectGuest(mapLink))).trip.point));
+  await guestPanel.getByRole('button',{name:'End link access',exact:true}).click();
+  await guestPage.getByText('This trip link has ended or is unavailable.').waitFor({timeout:15000});
+  assert.equal((await projectGuest(mapLink)).status(),404);
+  assert.equal(await guestPage.getByRole('region',{name:'Live trip map'}).count(),0);
+  await main.setViewportSize({width:1280,height:720});
+
+  const queued=stopPanel.getByRole('list',{name:'Upcoming stops'});
+  await stopPanel.getByLabel('Favorite destination for the stop').selectOption({label:'Coffee stop'});
+  await stopPanel.getByRole('button',{name:'Preview favorite stop'}).click();
+  await stopPanel.getByText(/Coffee stop · 2 stops · \+ 7 min total detour/).waitFor();
+  await stopPanel.getByRole('button',{name:'Add stop',exact:true}).click();
+  await queued.getByText('Coffee stop',{exact:false}).waitFor();
+  await returned.locator('#phone-owner-trip-upcoming').filter({hasText:'Coffee stop'}).waitFor();
+  const waypointUrl=await returned.getByRole('link',{name:'Directions via stop'}).getAttribute('href');
+  assert.match(waypointUrl,/waypoints=33\.45%2C-112\.089%7C33\.451%2C-112\.055/);
+
+  db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('UPDATE vp3_phone_trip_stops_v1 SET preview_retry=0');`);
+  await stopPanel.getByLabel('Favorite destination for the stop').selectOption(favoriteFuel.place.id);
+  await stopPanel.getByRole('button',{name:'Preview favorite stop'}).click();
+  await stopPanel.getByText(/Market Fuel · 3 stops · \+ 7 min total detour/).waitFor();
+  await stopPanel.getByRole('button',{name:'Add stop',exact:true}).click();
+  await queued.getByRole('button',{name:'Remove Market Fuel'}).click();
+  await queued.getByRole('button',{name:'Remove Market Fuel'}).waitFor({state:'hidden'});
+  assert.equal((await currentStop()).name,'Restroom','removing a later stop preserves the active waypoint');
+
+  // Confirm a real dwell at the first waypoint while the owner publisher is active.
+  await desktop.setGeolocation({latitude:33.45,longitude:-112.089,accuracy:6});
+  await stopPanel.getByText('At Restroom',{exact:true}).waitFor({timeout:40000});
+  await stopPanel.getByRole('button',{name:'Continue to next stop'}).click();
+  await returned.locator('#phone-owner-trip-stop').filter({hasText:'Next stop · Coffee stop'}).waitFor();
+  await guestPanel.getByRole('button',{name:'Create link',exact:true}).click();
+  await guestPanel.getByRole('button',{name:'Copy link',exact:true}).click();
+  await guestPanel.getByText('Link copied.',{exact:true}).waitFor();
+  const endLink=await main.evaluate(()=>navigator.clipboard.readText());
+  assert.ok((await projectGuest(endLink)).ok());
+  await main.getByRole('button',{name:'End trip',exact:true}).click();
+  await guestPanel.waitFor({state:'hidden'});
+  assert.equal((await projectGuest(endLink)).status(),404,'ending the trip ends an otherwise-valid guest link');
+  await history.getByText('Trip history',{exact:true}).click();
+  await history.getByText(/East Market · /).first().click();
+  const restSummary=history.locator('section').filter({has:history.getByRole('heading',{name:'Restroom',exact:true})});
+  await restSummary.getByText(/Visited · \d+ (?:sec|min) parked/).waitFor();
+  await restSummary.getByRole('button',{name:'Save as favorite'}).click();
+  await restSummary.getByText('Saved as a favorite.').waitFor();
+  await restSummary.getByRole('button',{name:'Remember this visit'}).click();
+  await restSummary.getByText('Saved to your private Location memory.').waitFor();
+  const stored=(await data(await desktop.request.get('/api/phone-tracking-v1.php?action=places',{
+    headers:{'X-VP3-Working-Attention':owner.binding}
+  }))).places;
+  assert.ok(stored.some(place=>place.name==='Restroom'&&place.favorite));
+  const memory=(await data(await desktop.request.get('/api/phone-tracking-v1.php?action=location_memory',{
+    headers:{'X-VP3-Working-Attention':owner.binding}
+  }))).location_memory;
+  assert.ok(memory.visits.some(visit=>visit.label==='Restroom'));
   assert.deepEqual(errors,[]);
   console.log('PASS On the Way browser: bounded route searches, spoken options, confirmation, changed and over-limit detours, companion updates, trip opt-in, Location memory, GPS fallback and departure.');
 }finally{

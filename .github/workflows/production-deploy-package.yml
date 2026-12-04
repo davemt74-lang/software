@@ -984,7 +984,7 @@ jobs:
           done
           test -f _deploy/upgrade.php
           # Phone Tracking must include both the owner and holder entry points.
-          for path in phone-tracking.php phone-location.php phone-tracking-v1.js phone-tracking-archive-v1.js phone-location-v1.js \
+          for path in phone-tracking.php phone-location.php phone-tracking-v1.js phone-tracking-archive-v1.js phone-location-v1.js phone-trip-guest.php phone-trip-guest-v1.js phone-trip-guest-v1.css includes/phone-trip-guest-v1.php includes/phone-trip-stop-history-v1.php \
                       phone-owner-location-v1.js phone-owner-location-share-v1.js includes/phone-owner-location-v1.php \
                       includes/phone-owner-arrival-v1.php \
                       includes/phone-owner-trip-v1.php includes/phone-owner-trip-delay-v1.php includes/phone-trip-route-v1.php includes/phone-trip-eta-alerts-v1.php includes/phone-trip-controls-v1.php includes/phone-trip-stop-v1.php includes/phone-trip-meetup-v1.php includes/phone-trip-history-v1.php includes/phone-drive-discovery-v1.php includes/phone-drive-places-v1.php includes/phone-location-memory-v1.php includes/phone-location-memory-chat-v1.php phone-location-memory-v1.js phone-drive-discovery-v1.js phone-trip-history-v1.js phone-trip-status-v1.js phone-trip-status-v1.css docs/PHONE-TRIP-STATUS-DEPLOY.txt \

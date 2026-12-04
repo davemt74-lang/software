@@ -1,0 +1,7 @@
+:root{font:16px/1.5 system-ui,sans-serif;color:#172c28;background:#edf2ef}
+body{margin:0}
+.trip-guest{max-width:660px;margin:0 auto;padding:clamp(1rem,5vw,2.5rem)}
+.trip-guest h1{margin:0;font-size:1.5rem}
+[data-trip-eta]{margin:.75rem 0 0;font-size:clamp(1.6rem,5vw,2.5rem);font-weight:650}
+[data-trip-message]{color:#435c53;margin:.5rem 0 1rem}
+[data-trip-map]{height:clamp(260px,55vh,500px);border-radius:12px;border:1px solid #c8d7ce;background:#e6eee9;overflow:hidden}
