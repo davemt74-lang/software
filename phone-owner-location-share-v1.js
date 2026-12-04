@@ -105,6 +105,16 @@
       try{const result=await request(tripEnd?'owner_trip_end':'owner_location_stop',{device_id:device.id,share_ref:ref});onChange(device.id,result.owner_location);onStatus(expired?'Sharing time ended for '+device.name+'.':tripEnd?'Trip ended for '+device.name+'.':'Stopped sharing your location with '+device.name+'.');}
       catch{onStatus(expired?'Sharing time ended. Updates stopped; the phone removes the shared location at its time limit.':'Updates stopped on this page. Retry '+(tripEnd?'End trip':'Stop pushing location')+' to confirm removal from the phone.');}
     }
+    function refreshEta(session,location){
+      const trip=location?.trip?.current,alerts=trip?.route_sharing?.eta_alerts;
+      const currentTime=now();
+      if(!alerts?.enabled||!Number.isSafeInteger(alerts.refresh_epoch)||alerts.refresh_epoch>currentTime
+          ||session.etaPending||currentTime-(session.etaRequestedAt??0)<10)return;
+      session.etaPending=true;session.etaRequestedAt=currentTime;
+      void request('owner_trip_eta_refresh',{
+        device_id:session.id,trip_ref:trip.trip_ref,share_ref:session.share_ref,publisher_ref:session.publisher_ref
+      }).catch(()=>{}).finally(()=>{session.etaPending=false;});
+    }
     async function tick(){
       if(reading||document.hidden||!sessions.size)return;
       for(const session of sessions.values())if(session.ends_epoch>0&&session.ends_epoch<=now())void stop(session,true);
@@ -126,6 +136,7 @@
               const deadline=result.owner_location?.point?.ends_epoch;
               if(Number.isSafeInteger(deadline))session.ends_epoch=deadline;
               onChange(session.id,result.owner_location);
+              if(session.trip)refreshEta(session,result.owner_location);
             }
           }catch(error){
             if(version===epoch&&sessions.get(session.id)===session){

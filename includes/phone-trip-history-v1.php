@@ -60,6 +60,7 @@ function vp3_phone_trip_history_record_v1(PDO $pdo,array $d,array $trip,int $now
 function vp3_phone_trip_history_clear_v1(PDO $pdo,array $d):void
 {
     vp3_location_memory_clear_v1($pdo,$d);
+    vp3_phone_trip_eta_alert_clear_history_v1($pdo,$d);
     if(vp3_phone_trip_history_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_history_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
 }
 

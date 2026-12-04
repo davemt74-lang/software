@@ -36,6 +36,7 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
     )".$options);
     vp3_phone_trip_route_install_v1($pdo,$options);
+    vp3_phone_trip_eta_alert_install_v1($pdo,$options);
     vp3_phone_trip_controls_install_v1($pdo,$options);
     vp3_phone_trip_meetup_install_v1($pdo,$options);
     vp3_phone_trip_history_install_v1($pdo,$options);

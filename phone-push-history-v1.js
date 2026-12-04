@@ -5,6 +5,7 @@
   const tripLabels={on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'};
   kinds.owner_trip_dest='Destination changed';
   kinds.owner_trip_here='I’m here';
+  kinds.owner_trip_eta='Arrival time changed';
   const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
   window.VP3PhonePushHistoryV1=(host,history)=>{
     if(!host)return;
@@ -24,6 +25,7 @@
         item.kind==='owner_trip'&&Object.hasOwn(tripLabels,item.trip_state)?tripLabels[item.trip_state]:kinds[item.kind]||'Notification';
       add(li,'strong',title+' · '+labels[item.stage]);
       const parts=['Requested '+stamp(item.created_epoch),'Attempts '+(Number.isSafeInteger(item.attempts)?item.attempts:0)];
+      if(item.kind==='owner_trip_eta'&&stamp(item.eta_arrival_epoch))parts.unshift('Estimated arrival '+stamp(item.eta_arrival_epoch));
       for(const [key,label] of [['send_started_epoch','Attempt started'],['provider_accepted_epoch','Service accepted'],['client_observed_epoch','Display reported'],['opened_epoch','Opened'],['retry_at','Next retry']])if(stamp(item[key]))parts.push(label+' '+stamp(item[key]));
       add(li,'p',parts.join(' · '));
       if(typeof item.reason==='string'&&item.reason)add(li,'p',item.reason);

@@ -45,6 +45,20 @@ await test('authenticated preview gives a fixed preset title and preserves the e
  assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});assert.doesNotMatch(JSON.stringify(b.shown),/Private name|\/admin/);
  await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
 });
+await test('a current ETA appears in the authenticated preview without changing push data or navigation',async()=>{
+ const arrival=Math.floor(Date.now()/1000)+600;
+ const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_eta_arrival_epoch:arrival,name:'Private name',url:'/admin'})})});
+ await b.push(payload).promise;
+ assert.equal(b.shown[0].title,'Arrival time changed');
+ assert.match(b.shown[0].body,/^New estimated arrival · \S/);
+ assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});
+ assert.doesNotMatch(JSON.stringify(b.shown),/Private name|\/admin/);
+ await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
+ for(const invalid of [String(arrival),arrival-1200,arrival+8*86400]){
+  const rejected=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_eta_arrival_epoch:invalid})})});
+  await rejected.push(payload).promise;assert.equal(rejected.shown[0].title,'VP3 Phone');
+ }
+});
 await test('preview timeout, unapproved details and missing sessions preserve a generic tappable alert',async()=>{
  const hung=setup({preview:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
  const pending=hung.push(payload);await flush();hung.expire(1000);await pending.promise;

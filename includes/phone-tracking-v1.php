@@ -531,7 +531,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
             vp3_phone_push_revoke_v1($pdo,$row,$now);
             return [];
         }
-        if($action==='push_preview')return vp3_phone_push_delay_preview_v1($pdo,$row,$input,$now);
+        if($action==='push_preview')return vp3_phone_push_trip_preview_v1($pdo,$row,$input,$now);
         if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
         if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];
         $receipt = [];
@@ -615,10 +615,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
     }
     if(array_key_exists('route_claim',$result)){
         $claim=$result['route_claim'];
-        if($claim){
-            $estimate=vp3_phone_drive_route_v1($claim['base'],$claim['point'],$claim['place'],true);
-            vp3_phone_trip_route_finish_v1($pdo,$claim,$hash,$estimate);
-        }
+        if($claim)vp3_phone_trip_route_fetch_v1($pdo,$claim,$hash);
         return ['refreshed'=>$claim!==null];
     }
     // Return no owner or device data, after committing the withdrawal.
