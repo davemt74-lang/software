@@ -719,6 +719,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_task_routines_schema_v3($pdo);
             require_once __DIR__.'/includes/task-list-phone-shares-v3.php';
             vp3_task_phone_shares_schema_v3($pdo);
+            require_once __DIR__.'/includes/task-list-followthrough-v4.php';
+            vp3_task_ft_schema_v4($pdo);
             require_once __DIR__.'/includes/participant-updates-v1.php';
             vp3_participant_updates_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-motion-training-v1.php';

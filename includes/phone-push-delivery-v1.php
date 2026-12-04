@@ -224,8 +224,8 @@ function vp3_phone_push_delivery_source_v1(array $source,int $now):array
 {
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($source),['type','id','revision','expires_epoch','wake_revision','grant_id'])
         &&(!array_key_exists('wake_revision',$source)||($source['type']??null)==='agent_item'&&is_int($source['wake_revision'])&&$source['wake_revision']>0&&$source['wake_revision']<=9007199254740990)
-        &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['agent_item','owner_notice','task_reminder'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
-        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','location_visit','owner_location','owner_arrival','owner_trip','owner_trip_dest','owner_trip_here','owner_trip_delay','media_review','capture_task','task_reminder'],true)
+        &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['agent_item','owner_notice','task_reminder','shared_list'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
+        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','location_visit','owner_location','owner_arrival','owner_trip','owner_trip_dest','owner_trip_here','owner_trip_delay','media_review','capture_task','task_reminder','shared_list'],true)
         &&is_string($source['id']??null)&&preg_match('/^[A-Za-z0-9._:-]{1,96}$/D',$source['id'])===1
         &&is_int($source['revision']??null)&&$source['revision']>0&&$source['revision']<=9007199254740990
         &&is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now&&$source['expires_epoch']<=$now+86400);
@@ -355,6 +355,10 @@ function vp3_phone_push_delivery_terminal_v1(PDO $pdo,array $e,string $state,str
 
 function vp3_phone_push_delivery_observe_source_v1(PDO $pdo,array $event):void
 {
+    if(($event['source_type']??'')==='shared_list'){
+        require_once __DIR__.'/agent-task-controls-v1.php';
+        vp3_task_ft_observe_push_v4($pdo,$event);return;
+    }
     if(($event['source_type']??'')!=='task_reminder')return;
     require_once __DIR__.'/task-reminder-followthrough-v2.php';
     vp3_task_daily_observe_push_v2($pdo,$event);

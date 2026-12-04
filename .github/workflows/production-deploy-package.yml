@@ -55,6 +55,8 @@ jobs:
             "task_followthrough": "daily-views-delivery-v2",
             "task_followthrough_upgrade_note": "docs/TASK-DAILY-DEPLOY.txt",
             "task_routines": "templates-calendar-cycles-v3",
+            "task_list_followthrough": "phone-assignment-quick-responses-v4",
+            "task_list_followthrough_upgrade_note": "docs/TASK-LIST-FOLLOWTHROUGH-DEPLOY.txt",
             "task_phone_lists": "explicit-current-credential-grants-v3",
             "task_routines_upgrade_note": "docs/TASK-ROUTINES-PHONES-DEPLOY.txt",
             "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
@@ -1019,7 +1021,7 @@ jobs:
           for path in includes/task-daily-controls-v2.php includes/task-reminder-followthrough-v2.php task-reminder-open-v2.php docs/TASK-DAILY-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
-          for path in includes/task-routines-v3.php includes/task-list-phone-shares-v3.php phone-task-lists-v3.js docs/TASK-ROUTINES-PHONES-DEPLOY.txt; do
+          for path in includes/task-list-followthrough-v4.php docs/TASK-LIST-FOLLOWTHROUGH-DEPLOY.txt includes/task-routines-v3.php includes/task-list-phone-shares-v3.php phone-task-lists-v3.js docs/TASK-ROUTINES-PHONES-DEPLOY.txt; do
             test -s "_deploy/$path"
           done
 

@@ -31,10 +31,10 @@
       saving=true;stopVoice();const token=++serial,ref=selected;
       const base={...fields(),share_ref:ref,share_revision:listData.share_revision,...payload},signature=JSON.stringify([action,base]);
       if(!intents.has(signature))intents.set(signature,crypto.randomUUID());status('Saving…');host.setAttribute('aria-busy','true');
-      const disabled=[...host.querySelectorAll('button,input')].map(n=>[n,n.disabled]);disabled.forEach(([n])=>n.disabled=true);
+      const disabled=[...host.querySelectorAll('button,input,select,textarea')].map(n=>[n,n.disabled]);disabled.forEach(([n])=>n.disabled=true);
       try{
         const data=await request(action,{...base,request_id:intents.get(signature)});if(token!==serial||!visible())return;
-        intents.delete(signature);if(action==='task_list_add')drafts.delete(ref);listData=data.list;render();status(data.message||'Saved.');
+        intents.delete(signature);if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+':reply:'+payload.task_id);listData=data.list;render();status(data.message||'Saved.');
       }catch(error){if(token!==serial||!visible())return;if([401,403,404,419].includes(error.status)){selected='';lists=[];listData=null;drafts.clear();intents.clear();frame();host.append(button('Refresh shared lists',()=>refresh(true)));}status(errorMessage(error,true));}
       finally{saving=false;if(token===serial){host.removeAttribute('aria-busy');disabled.forEach(([n,was])=>{if(n.isConnected)n.disabled=was;});}}
     }
@@ -48,11 +48,16 @@
         if(next)host.append(button('Load more shared lists',()=>refresh(true,true)));return;
       }
       if(!listData)return;host.append(el('h3',listData.name),el('p',listData.can_check?(listData.can_add?'You can check off and add items.':'You can check off items.'):(listData.can_add?'You can add items.':'View only.')));
+      if(listData.followthrough){
+        const pref=listData.followthrough.preferences,label=el('label'),input=el('input');input.type='checkbox';input.checked=!!Number(pref.enabled);input.setAttribute('aria-label','Notify me about this shared list');label.append(input,el('span','Notify me about this shared list'));
+        host.append(label,el('small',listData.followthrough.alerts_allowed?'List alerts are allowed. Push also requires this phone’s saved notification setup.':'The owner has not enabled alerts for this list. Your preference can be saved for later.'),button('Save list alert preference',()=>mutate('task_list_preferences',{enabled:input.checked,preference_revision:Number(pref.revision)})));
+      }
       if(!listData.items.length)host.append(el('p','No visible items on this page.'));
       for(const item of listData.items){
-        const row=el('article'),label=el('label'),input=el('input');input.type='checkbox';input.setAttribute('aria-label','Complete '+item.title);input.checked=['completed','cancelled'].includes(item.status);input.disabled=!listData.can_check;
+        const row=el('article'),label=el('label'),input=el('input');row.dataset.sharedTask=String(item.id);input.type='checkbox';input.setAttribute('aria-label','Complete '+item.title);input.checked=['completed','cancelled'].includes(item.status);input.disabled=!listData.can_check||item.followthrough&&!item.followthrough.can_respond;
         input.addEventListener('change',()=>{const done=input.checked;input.checked=['completed','cancelled'].includes(item.status);void mutate('task_list_check',{task_id:item.id,task_revision:item.revision,done});});
         label.append(input,el('span',item.title));row.append(label,el('small',item.status.replaceAll('_',' ')+' · Priority '+item.priority_rating+(item.due_at?' · Due '+item.due_at:'')));host.append(row);
+        if(item.followthrough)renderFollowthrough(row,item);
       }
       if(listData.next_cursor)host.append(button('Load more list items',()=>refresh(true,true)));
       if(listData.can_add){
@@ -64,12 +69,41 @@
         });form.append(dictate);const add=el('button','Add shared item');add.type='submit';form.append(add);form.addEventListener('submit',e=>{e.preventDefault();void mutate('task_list_add',{title:input.value,list_revision:listData.revision});});host.append(form);
       }
     }
-    const timer=setInterval(()=>{if(!host.querySelector('input:focus')&&(selected?(listData?.items.length||0)<=50:lists.length<=20))void refresh();},15000);
+    function renderFollowthrough(row,item){
+      const ft=item.followthrough,closed=['completed','cancelled'].includes(item.status),base={task_id:item.id,task_revision:item.revision,assignment_revision:ft.assignment_revision};
+      const names={unassigned:'Unassigned — available to a shared phone',this_phone:'Assigned to this phone',another_phone:'Assigned to another phone',unavailable:'Assigned phone unavailable — ask the owner to reassign'};
+      row.append(el('p',names[ft.assignment]+' · '+ft.response.replaceAll('_',' ')));
+      if(!closed&&ft.reminder&&ft.reminder.state!=='cancelled')row.append(el('p',(ft.reminder.state==='fired'?'Reminder due: ':'Your phone reminder: ')+new Date(ft.reminder.wake_epoch*1000).toLocaleString(undefined,{timeZone:ft.reminder.timezone})+' · '+ft.reminder.timezone));
+      if(!ft.can_respond||closed)return;
+      const actions=el('div');actions.className='phone-shared-list-actions';
+      const reply=(choice,text='')=>mutate('task_list_reply',{...base,choice,text});
+      if(ft.response!=='accepted'||ft.assignment!=='this_phone')actions.append(button('I’ll handle it',()=>reply('claim')));
+      actions.append(button('Done',()=>reply('done')),button('Blocked',()=>reply('blocked')));row.append(actions);
+      const reminder=el('div'),days=el('select');days.setAttribute('aria-label','Days until phone reminder for '+item.title);
+      for(let d=1;d<=30;d++){const o=el('option',String(d));o.value=String(d);days.append(o);}
+      reminder.className='phone-shared-list-actions';reminder.append(button('Remind me in',()=>mutate('task_list_remind',{...base,days:Number(days.value),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'})),days,el('span','days'));
+      if(ft.reminder&&ft.reminder.state!=='cancelled')reminder.append(button('Cancel my reminder',()=>mutate('task_list_reminder_cancel',base)));row.append(reminder);
+      const form=el('form'),label=el('label','Reply about '+item.title),text=el('textarea'),key=selected+':reply:'+item.id;text.maxLength=500;text.required=true;text.setAttribute('aria-label','Reply about '+item.title);text.value=drafts.get(key)||'';text.addEventListener('input',()=>drafts.set(key,text.value));label.append(text);form.append(label);
+      const mic=button('🎤 Voice reply',()=>{
+        if(voice){stopVoice();return;}mic.textContent='Stop voice reply';
+        voice=window.VP3TaskDictationV1?.capture({current:()=>visible()&&form.isConnected,onText:(value,final)=>{
+          text.value=value;drafts.set(key,value);if(!final)return;
+          const command=value.trim().toLowerCase().replace(/[.!?]+$/,'');
+          if(/^(?:i[’']?ll handle it|i will handle it|claim|i[’']?ve got it)$/.test(command))void reply('claim');
+          else if(/^(?:done|complete|completed)$/.test(command))void reply('done');
+          else if(/^blocked(?: because .+)?$/.test(command))void reply('blocked',value.replace(/^blocked(?: because)?\s*/i,''));
+          else {const match=command.match(/^remind me(?: in)? ([0-9]{1,2}) days?$/);if(match&&Number(match[1])>=1&&Number(match[1])<=30)void mutate('task_list_remind',{...base,days:Number(match[1]),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});else status('Voice reply is ready. Review it and choose Send reply.');}
+        },onStatus:status,onEnd:()=>{voice=null;mic.textContent='🎤 Voice reply';}});if(voice&&!voice.active)voice=null;
+      });
+      form.append(mic,el('small','Say “I’ll handle it”, “Done”, “Blocked”, or “Remind me in 3 days” to save that response. Other speech stays here for review.'));
+      const send=el('button','Send reply');send.type='submit';form.append(send);form.addEventListener('submit',event=>{event.preventDefault();void reply('reply',text.value);});row.append(form);
+    }
+    const timer=setInterval(()=>{if(!host.querySelector('input:focus,textarea:focus,select:focus')&&(selected?(listData?.items.length||0)<=50:lists.length<=20))void refresh();},15000);
     const tab=document.getElementById('phone-tab-requests');const open=()=>{if(enabled){stopVoice();frame();status('Checking current list access…');setTimeout(()=>void refresh(true),0);}};tab?.addEventListener('click',open);
     const navigation=event=>{if(event.target.closest?.('[role="tab"]'))queueMicrotask(()=>{if(!visible())stopVoice();});};
     document.addEventListener('click',navigation);document.addEventListener('keydown',navigation);
     const visibility=()=>{if(document.hidden){++serial;loading=false;stopVoice();frame();}else void refresh(true);};document.addEventListener('visibilitychange',visibility);
     const dispose=()=>{clearInterval(timer);tab?.removeEventListener('click',open);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('click',navigation);document.removeEventListener('keydown',navigation);clear();};window.addEventListener('pagehide',dispose,{once:true});
-    return {bind(d,active){const nextIdentity=d?.status==='approved'?[d.id,d.generation].join(':'):'';const nextEnabled=!!active&&!!nextIdentity;if(identity!==nextIdentity||enabled!==nextEnabled)clear();identity=nextIdentity;device=d;enabled=nextEnabled;host.hidden=!enabled;if(enabled){if(!host.children.length){frame();status('Open Requests to read shared lists.');}void refresh();}}};
+    return {async openNotification(ref,taskId){if(!visible()||typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref))return;if(saving){status('Finish the current save before opening another item.');return;}stopVoice();++serial;loading=false;selected=ref;listData=null;await refresh(true);const row=host.querySelector('[data-shared-task="'+Number(taskId)+'"]');if(row)row.scrollIntoView({block:'nearest'});else if(listData?.next_cursor)status('Use Load more list items to reach the requested item.');},bind(d,active){const nextIdentity=d?.status==='approved'?[d.id,d.generation].join(':'):'';const nextEnabled=!!active&&!!nextIdentity;if(identity!==nextIdentity||enabled!==nextEnabled)clear();identity=nextIdentity;device=d;enabled=nextEnabled;host.hidden=!enabled;if(enabled){if(!host.children.length){frame();status('Open Requests to read shared lists.');}void refresh();}}};
   };
 })();

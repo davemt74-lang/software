@@ -1,0 +1,52 @@
+VP3 shared-list follow-through
+
+Upload and extract the full Cloud deployment ZIP. Run Database Upgrade once,
+then refresh the owner Chat and connected phones. Five additive tables hold
+list settings, assignments, per-grant alert preferences, personal phone
+reminders, and activity/delivery receipts. Existing tasks and V3 list grants
+remain canonical. Keep the existing reminder cron and phone push worker.
+No worker, subscription or notification preference is enabled by this upgrade.
+
+Owner: open Tasks & Lists in the specialist sidebar popup. On a list choose
+Follow-through. Choose a current check-enabled connected phone for each item,
+or Unassigned to make it available to any check-enabled phone sharing the list.
+Assignments apply to this list; completing a canonical task also updates its
+other list memberships. Only the owner can hand an assigned item to another
+phone. Revoked, expired or re-paired phones show as unavailable until reviewed
+and explicitly assigned again. Template instances/routine cycles start private.
+
+In that same popup, choose whether to post specialist updates in the current
+private Chat, allow list alerts, and set the alert timezone and quiet hours.
+Equal quiet-hour times mean no quiet interval. These options start off.
+Chat updates use saved source-backed records without a provider/AI call.
+The Tasks specialist and Top of Mind summarize current completed, blocked,
+overdue and urgent work after current source and permission checks.
+
+Phone: Requests -> Shared lists. An assigned phone can choose I'll handle it,
+Done, Blocked, Send reply, or Remind me in 1-30 calendar days. The phone's
+personal reminder never changes the owner's reminder or another phone's.
+When due it remains visible in the shared list even without push. The existing
+reminder CLI creates bounded reminder/overdue/urgent events and Chat updates.
+Each phone separately opts into that list's alerts. Push also requires the
+existing registered subscription and enabled delivery configuration/worker.
+Enabling alerts does not send old assignments retroactively. Quiet hours defer
+new wakes; changed assignments, completion, revocation, membership/policy loss,
+credential rotation and opt-out fence obsolete queued wakes and opening.
+
+Voice reply uses the existing microphone lease. Recognized commands (I'll
+handle it, Done, Blocked, Remind me in 3 days) save the matching action. Other
+speech stays editable until Send reply. Capture stops on navigation or access
+loss. Text remains available when browser speech recognition is unavailable.
+All updates wait for a saved server response; interrupted acknowledgements
+can retry the same request without duplicate activity. No offline write queue
+or list-content local storage is used.
+
+Delivery history separates worker pending, push queued, provider accepted,
+device-reported display and opened. None implies the next stage. Opening a
+notification rechecks current source and phone authority and opens the granted
+list in Requests, without owner Chat/Agent/account access. Notification payloads
+remain opaque and contain no task titles, notes, replies or private endpoints.
+
+Deployment acceptance: test two physical phones, claim/assignment permissions,
+revocation, microphone capture, installed reminder cron and real phone push.
+Automated tests use isolated accounts, database and transport fixtures only.

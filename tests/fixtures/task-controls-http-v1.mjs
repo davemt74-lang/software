@@ -4,11 +4,12 @@ import path from 'node:path';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
 
-export async function taskControlsServer({phone=false}={}) {
+export async function taskControlsServer({phone=false,followthrough=false}={}) {
+  if(followthrough)phone=true;
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-task-controls-'));
   fs.mkdirSync(path.join(tmp,'includes'));fs.mkdirSync(path.join(tmp,'api'));
   if(phone)fs.cpSync('includes',path.join(tmp,'includes'),{recursive:true});
-  const dependencies=['task-routines-v3.php','task-list-phone-shares-v3.php','phone-transactions-v1.php','task-daily-controls-v2.php','task-reminder-followthrough-v2.php','agent-task-controls-v1.php','agent-task-controls-state-v1.php','agent-task-lists-v1.php','agent-tool-receipts-v1.php','agent-tool-json-v1.php','agent-conversation-intent-v1.php','agent-reminders-v1.php','agent-memory-scope-v410.php','agent-brain-v122.php','agent-memory-lifecycle-v123.php','agent-task-lifecycle-v123.php','agent-chat-boundary-v380.php'];
+  const dependencies=['task-list-followthrough-v4.php','task-routines-v3.php','task-list-phone-shares-v3.php','phone-transactions-v1.php','task-daily-controls-v2.php','task-reminder-followthrough-v2.php','agent-task-controls-v1.php','agent-task-controls-state-v1.php','agent-task-lists-v1.php','agent-tool-receipts-v1.php','agent-tool-json-v1.php','agent-conversation-intent-v1.php','agent-reminders-v1.php','agent-memory-scope-v410.php','agent-brain-v122.php','agent-memory-lifecycle-v123.php','agent-task-lifecycle-v123.php','agent-chat-boundary-v380.php'];
   for(const file of dependencies)fs.copyFileSync('includes/'+file,path.join(tmp,'includes',file));
   for(const file of ['knowledge-retrieval-v162.php','participant-updates-v1.php'])fs.writeFileSync(path.join(tmp,'includes',file),'<?php');
   fs.copyFileSync('api/agent-task-controls-v1.php',path.join(tmp,'api/agent-task-controls-v1.php'));
@@ -30,6 +31,7 @@ function vp3_participant_scope_v1(){return isset($_SERVER['HTTP_X_FIXTURE_PARTIC
     fs.copyFileSync('tests/fixtures/task-routines-state-v3.php',path.join(tmp,'includes/task-routines-fixture-v3.php'));
     bootstrap+="require_once __DIR__.'/phone-tracking-v1.php';require_once __DIR__.'/task-routines-fixture-v3.php';taskRoutinesFixtureV3($pdo);";
   }
+  if(followthrough)bootstrap+="vp3_task_ft_schema_v4($pdo);";
   fs.writeFileSync(path.join(tmp,'includes/bootstrap.php'),bootstrap);
   const server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve));
   const child=spawn(process.env.VP3_PHP_BINARY||'php',['-S',`127.0.0.1:${port}`,'-t',tmp],{stdio:['ignore','ignore','pipe']});let logs='';child.stderr.on('data',chunk=>logs+=chunk);

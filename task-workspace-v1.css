@@ -3,3 +3,6 @@
 .vp3-task-workspace :is(button,input,select,textarea){background:var(--vp3-activity-tint,#f3f6fa);color:#172437}.vp3-task-workspace :is(input,select,textarea){background:#fff}.vp3-task-workspace select option{background:#fff;color:#172437}.vp3-task-entry:has(strong)+.vp3-task-entry{margin-top:6px}@media(max-width:480px){.vp3-task-search{flex-basis:100%}}
 .vp3-task-selection{display:flex;align-items:center;gap:8px}.vp3-task-selection input[type=checkbox]{width:22px;height:22px;min-height:22px;padding:0}.vp3-task-editor label[hidden]{display:none}.vp3-task-workspace details{border-top:1px solid var(--vp3-activity-line,#d3deea);padding-top:10px}.vp3-chat-specialist-activity:has(.vp3-task-workspace) .vp3-agent-activity-header{position:sticky;top:0;z-index:3;background:var(--vp3-activity-bg,#fff);padding-block:6px}
 .vp3-task-editor legend{font-weight:600;overflow-wrap:anywhere}.vp3-task-editor :is(p,small){overflow-wrap:anywhere;margin:0}
+.vp3-task-workspace>div,.vp3-task-entry form{min-width:0}
+.vp3-task-toolbar select{min-width:0}
+.vp3-task-workspace :is(p,h3){overflow-wrap:anywhere}
