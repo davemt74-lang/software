@@ -46,6 +46,7 @@
   window.VP3PhoneOwnerLocationV1=request=>{
     const get=id=>document.getElementById('phone-owner-'+id),host=get('map');if(!host)return null;
     const status=get('status'),details=get('details'),follow=get('follow'),directions=get('directions'),arrival=get('arrival');
+    const roadLegend=get('road-legend'),stats=get('route').parentElement;
     const acknowledgment=get('trip-acknowledgment'),ackButton=get('trip-acknowledge'),ackStatus=get('trip-acknowledgment-status');
     let ack=null;
     let device=null,owner='',ready=false,map=null,following=true,lastPoint='',offset=0,localMap=false,connection=null,roadLine=null;
@@ -86,7 +87,7 @@
         leaflet.geoJSON(data,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillColor:'#edf0e6',fillOpacity:1}}).addTo(map);
         leaflet.geoJSON(data.regions,{interactive:false,pane:'tilePane',style:{color:'#a5bcae',weight:1,fillOpacity:0}}).addTo(map);
         for(const [lat,lng,name] of data.cities||[]){const label=document.createElement('span');label.textContent=name;leaflet.marker([lat,lng],{interactive:false,keyboard:false,icon:leaflet.divIcon({className:'phone-owner-city',html:label,iconSize:[100,18],iconAnchor:[-8,10]})}).addTo(map);}
-        tiles.remove();map.attributionControl.addAttribution('Natural Earth');map.setMaxZoom(9);
+        tiles.remove();map.attributionControl.addAttribution('Natural Earth');map.setMaxZoom(16);
         get('map-note').textContent='Street map tiles are unavailable. Showing the local area map.';lastPoint='';render();
       }catch{/* Coordinates and directions remain available without imagery. */}
     }
@@ -204,8 +205,8 @@
       const discoveryPath=Array.isArray(current?.drive?.path)?current.drive.path:[];
       const path=view.ownerFresh&&!view.route?.rerouting?(view.route?.path??discoveryPath):[];
       const car=Boolean(view.route||path.length>1);
-      get('road-legend').hidden=!map||path.length<2;
-      setText(get('road-legend'),view.route?.path?'Remaining route':'Planned route');
+      roadLegend.hidden=!map||path.length<2;
+      setText(roadLegend,view.route?.path?'Remaining route':'Planned route');
       if(!map){get('map-note').hidden=false;return;}
       const signature=JSON.stringify([path,p?.share_ref,p?.latitude,p?.longitude,p?.accuracy,phone?.latitude,phone?.longitude,phone?.accuracy,destination,view.ownerFresh,view.phoneFresh,car]);
       if(lastPoint===signature)return;
@@ -225,7 +226,13 @@
         connection.bringToBack();
       }else{connection?.remove();connection=null;}
       const mapPoints=positions.length?[...positions,...routePoints]:phone?[[phone.latitude,phone.longitude]]:[];
-      if(following&&mapPoints.length&&map.getSize().x&&map.getSize().y)map.fitBounds(mapPoints,{paddingTopLeft:[24,100],paddingBottomRight:[24,64],maxZoom:localMap?7:16,animate:false});
+      const mapSize=map.getSize();
+      if(following&&mapPoints.length&&mapSize.x&&mapSize.y){
+        const legend=roadLegend.parentElement;
+        const top=Math.min(mapSize.y*.48,stats.offsetTop+stats.offsetHeight+20);
+        const bottom=Math.min(mapSize.y*.32,mapSize.y-legend.offsetTop+20);
+        map.fitBounds(mapPoints,{paddingTopLeft:[24,top],paddingBottomRight:[24,bottom],maxZoom:localMap&&path.length<2?7:16,animate:false});
+      }
       lastPoint=signature;
     }
     function renderPickup(){

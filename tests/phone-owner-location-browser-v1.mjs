@@ -360,12 +360,23 @@ try{
         await phone.getByRole('tab',{name:'Chat',exact:true}).click();
         await phone.getByRole('tab',{name:'Location',exact:true}).click();
         await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
-        const geometry=await phone.evaluate(()=>({
-          body:document.documentElement.scrollWidth,width:innerWidth,
-          route:document.getElementById('phone-owner-route').getBoundingClientRect().toJSON()
-        }));
+        const geometry=await phone.evaluate(()=>{
+          const route=document.getElementById('phone-owner-route');
+          const value=document.createRange();
+          value.selectNodeContents(document.getElementById('phone-owner-route-value'));
+          return {
+            body:document.documentElement.scrollWidth,width:innerWidth,
+            route:route.getBoundingClientRect().toJSON(),etaLines:value.getClientRects().length,
+            stats:route.parentElement.getBoundingClientRect().toJSON(),
+            road:document.querySelector('.phone-trip-road-route').getBoundingClientRect().toJSON(),
+            legend:document.querySelector('.phone-trip-legend').getBoundingClientRect().toJSON()
+          };
+        });
         assert.ok(geometry.body<=width+1&&geometry.route.left>=0&&geometry.route.right<=width+1,
           'the actual driving estimate fits the receiving screen: '+JSON.stringify(geometry));
+        assert.equal(geometry.etaLines,1,'the driving time fits on one line');
+        assert.ok(geometry.road.height>45&&geometry.road.top>=geometry.stats.bottom&&geometry.road.bottom<=geometry.legend.top,
+          'the route is scaled below the trip stats and above the map legend: '+JSON.stringify(geometry));
         await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,'trip-eta-'+width+'.png')});
       }
       await phone.setViewportSize({width:390,height:844});
