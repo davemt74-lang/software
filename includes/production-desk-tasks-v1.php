@@ -252,6 +252,9 @@ function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in):
     vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET revision=revision+1,updated_epoch=? WHERE id=?',[$now,$id]);
     $eventId=vp3_desk_event_v1($pdo,$s,$event,$id);
     if ($historyNote!==null) vp3_desk_task_history_note_v1($pdo,$eventId,$historyNote);
+    if (in_array($event,['task_progress_blocked','task_reopened'],true)) {
+        vp3_desk_story_needs_review_v1($pdo,$s,$node['folder_id']);
+    }
     return ['id'=>$id,'revision'=>(int)$node['revision']+1];
 }
 

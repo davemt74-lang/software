@@ -31,6 +31,15 @@ Acceptance after upload:
 - Check a test email filter and inspect successful/failed result history.
 - Existing capture assignments and approved-take progress still work.
 
+Story Readiness
+- Each story card shows the status of its review, counts for linked open,
+  overdue and blocked production tasks, and the next upcoming due time.
+- Open the story to view task details and open the exact task. The existing
+  task permissions continue to control access to its blocker discussion.
+- The production owner can choose Mark Ready after reviewing the work.
+  Reopening or blocking a linked task flags the story as Needs review until
+  the owner reviews it again. Capture assignment progress remains on the card.
+
 This package does not deploy itself or make a carrier call. Storyboards, image
 generation, executable connections and autonomous planning are future work.
 Database rollback is not claimed. Retain backups before upgrading.

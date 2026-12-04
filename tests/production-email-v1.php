@@ -161,4 +161,5 @@ if($mysql){
 require __DIR__.'/fixtures/production-task-queue-cases-v1.php';
 require __DIR__.'/fixtures/production-task-handoffs-cases-v1.php';
 require __DIR__.'/fixtures/production-blocker-resolution-cases-v1.php';
+require __DIR__.'/fixtures/production-story-readiness-cases-v1.php';
 echo 'PRODUCTION_EMAIL_V1=PASS '.$checks.' checks '.($mysql?'MySQL':'SQLite')."\n";

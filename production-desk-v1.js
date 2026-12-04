@@ -10,6 +10,10 @@
   const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',production_task:'Production task',contact:'Contact',scheduled_call:'Scheduled call'};
   let selected = root.dataset.production, data = null, busy = false, dirty = false, dead = false, serial = 0, openVersion = 0, positions = {}, layoutRevision = 0, drag = null, undo = null;
   let taskQueue = null;
+  const readinessLabels = {not_reviewed:'Not reviewed',ready:'Ready',needs_review:'Needs review'};
+  const storyTaskLabels = {open:'Open',in_progress:'In progress',blocked:'Blocked',completed:'Completed'};
+  const readinessCounts = r => [r.open_count+' open',r.overdue_count+' overdue',r.blocked_count+' blocked'].join(' · ');
+  const storyDeadline = epoch => new Date(epoch*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
   const intents = new Map(), requests = new Set();
   const announce = (text, error = false) => { status.textContent = text; status.dataset.error = String(error); };
   function button(text, run, cls = '') { const b = el('button', text, cls); b.type = 'button'; b.onclick = () => void Promise.resolve().then(run).catch(e=>announce(e.message,true)); return b; }
@@ -51,6 +55,7 @@
       if ([401,403,404,419].includes(e.status) && action === 'read') clearDesk();
       if (e.name === 'AbortError') throw new Error('The response timed out. Retry the same action to confirm its saved result.');
       if (action.startsWith('task_') && !e.status) throw new Error('The task response could not be confirmed. Retry the same action.');
+      if (action === 'story_mark_ready' && !e.status) throw new Error('The story response could not be confirmed. Retry the same action.');
       throw e;
     } finally { clearTimeout(timeout); requests.delete(controller); }
   }
@@ -129,7 +134,14 @@
       const card = el('article',undefined,'desk-card');card.dataset.nodeId=n.id;card.dataset.kind=n.kind;card.dataset.restricted=String(n.restricted);card.style.left=p.x+'px';card.style.top=p.y+'px';card.style.width=p.w+'px';
       const head = el('div',undefined,'desk-card-head'), handle = button('Move',()=>{});handle.className='desk-drag';handle.setAttribute('aria-label','Move '+n.title);handle.title='Drag to arrange. Arrow keys move; Shift moves farther.';head.append(handle);
       if (n.can_delete && data.production.state==='active') {const x=button('×',()=>remove(n),'desk-remove');x.setAttribute('aria-label','Remove my contribution: '+n.title);head.append(x);}
-      card.append(head,el('small',types[n.kind]+' · '+(n.mine?'You':memberName(n.contributor_id))+' · '+(n.shared?'Shared':'Private')),el('h2',n.title),el('p',n.source.summary || (n.source.available ? types[n.kind] : reason(n.source.reason))));
+      card.append(head,el('small',types[n.kind]+' · '+(n.mine?'You':memberName(n.contributor_id))+' · '+(n.shared?'Shared':'Private')),el('h2',n.title));
+      if(n.readiness){
+        const meta=el('p',readinessLabels[n.readiness.state]+' · '+readinessCounts(n.readiness)+
+          (n.readiness.next_due_epoch?'\nNext due '+storyDeadline(n.readiness.next_due_epoch):''),'desk-story-card-readiness');
+        meta.dataset.readiness=n.readiness.state;
+        card.append(meta);
+      }
+      card.append(el('p',n.source.summary || (n.source.available ? types[n.kind] : reason(n.source.reason))));
       if(n.folder_id) card.append(el('p','In '+(data.nodes.find(x=>x.id===n.folder_id)?.title || 'Unavailable folder'),'desk-folder-tag'));
       if(n.note)card.append(el('p',n.note));
       if(n.source.task?.due_epoch)card.append(el('p','Due '+taskTime(n.source.task.due_epoch,n.source.task.timezone)));
@@ -340,6 +352,47 @@
     if(task.can_progress&&queue)host.append(queue.progressForm(task,values=>
       mutate('task_progress',{id:node.id,expected_revision:node.revision,...values},{message:'Production task progress updated.'})));
   }
+  function storyReadiness(host,node) {
+    const state=node.readiness,version=openVersion;
+    const section=el('section',undefined,'desk-story-readiness');
+    const heading=el('h3','Story readiness');
+    section.setAttribute('aria-label','Story readiness');
+    const label=el('strong',readinessLabels[state.state]);
+    label.dataset.readiness=state.state;
+    const actions=el('div',undefined,'desk-actions');
+    actions.append(button('Refresh readiness',async()=>{
+      if(busy)return;
+      await refresh();
+      if(dialog.open&&openVersion===version)await inspect(node);
+    }));
+    section.append(heading,label,el('p',readinessCounts(state)));
+    if(state.next_due_epoch)section.append(el('p','Next due '+storyDeadline(state.next_due_epoch)));
+    if(state.review_token&&state.state!=='ready'){
+      const form=el('form');
+      submit(form,'Mark Ready',async()=>{
+        const saved=await mutate('story_mark_ready',{id:node.id,expected_revision:node.revision,review_token:state.review_token},
+          {keepDialog:true,message:'Story marked Ready.'});
+        if(saved&&dialog.open&&openVersion===version)await inspect(node);
+      });
+      actions.append(form);
+    }
+    section.append(actions);
+    const active=el('ul',undefined,'desk-story-tasks');
+    const finished=el('ul',undefined,'desk-story-tasks');
+    for(const task of state.tasks){
+      const row=el('li');
+      row.append(button(task.title,()=>inspect({...task,kind:'production_task'})),el('p',
+        [storyTaskLabels[task.progress],...(task.overdue?['Overdue']:[]),...(task.due_epoch?['Due '+taskTime(task.due_epoch,task.timezone)]:[])].join(' · ')));
+      (task.progress==='completed'?finished:active).append(row);
+    }
+    section.append(active.childElementCount?active:el('p','No open production tasks.'));
+    if(finished.childElementCount){
+      const more=el('details');
+      more.append(el('summary','Completed production tasks'),finished);
+      section.append(more);
+    }
+    host.append(section);
+  }
   async function inspect(n) {
     if(n.kind==='email_filter')return filterHistory(n);
     const host=open(n.title),version=openVersion;dialog.dataset.nodeId=n.id;host.append(el('p','Loading source…'));
@@ -362,7 +415,9 @@
       const list=el('div');host.append(list);
       const append=(detail)=>{for(const item of detail.items){const section=el('section');section.append(el('h3',item.title),el('p',item.text||'','desk-preview-text'));if(item.url)section.append(link('Open track',item.url));list.append(section);}if(detail.next)list.append(button('Load more source items',async e=>{const next=await request('node_read',{production_id:selected,id:n.id,after:detail.next});list.lastChild.remove();append(next.detail);}));};
       append(d.detail);
-      const children=data.nodes.filter(x=>x.folder_id===n.id&&!x.restricted);if(children.length){host.append(el('h3','Attached on this desk'));for(const child of children)host.append(button(child.title,()=>inspect(child)));}
+      const shownTasks=new Set(d.node.readiness?.tasks.map(task=>task.id));
+      if(d.node.readiness)storyReadiness(host,d.node);
+      const children=data.nodes.filter(x=>x.folder_id===n.id&&!x.restricted&&!shownTasks.has(x.id));if(children.length){host.append(el('h3','Attached on this desk'));for(const child of children)host.append(button(child.title,()=>inspect(child)));}
       const edges=data.edges.filter(e=>e.from_id===n.id||e.to_id===n.id);if(edges.length){host.append(el('h3','Relationships'));for(const e of edges){const p=el('p',e.label+' · '+(data.nodes.find(x=>x.id===(e.from_id===n.id?e.to_id:e.from_id))?.title||'Unavailable item'));if(e.can_delete&&data.can_add)p.append(button('Remove relationship',()=>mutate('edge_delete',{id:e.id,expected_revision:e.revision},{undo:{action:'edge_restore',id:e.id}})));host.append(p);}}
     }catch(e){if(dialog.open&&version===openVersion)host.replaceChildren(el('p',e.message));announce(e.message,true);}
   }
