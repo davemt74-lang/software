@@ -451,7 +451,10 @@ try{
     await main.waitForFunction(()=>typeof window.replyToStopReview==='function');
     await main.evaluate(text=>window.replyToStopReview(text),value);
   }
-  const speechIncludes=pattern=>main.waitForFunction(value=>window.stopReviewSpeech.some(text=>new RegExp(value).test(text)),pattern);
+  const speechIncludes=async pattern=>{
+    try{await main.waitForFunction(value=>window.stopReviewSpeech.some(text=>new RegExp(value).test(text)),pattern);}
+    catch(error){throw new Error(`Expected '${pattern}' in ${JSON.stringify(await main.evaluate(()=>window.stopReviewSpeech))}`,{cause:error});}
+  };
   const currentStop=async()=> (await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.stop_plan.stop;
   await speechIncludes('Mile Marker Coffee is 12 minutes ahead and adds 3 minutes');
   await voiceReply('Don’t add it.');
