@@ -258,10 +258,10 @@ function vp3_phone_trip_stop_suggest_finish_v1(PDO $pdo,array $claim,string $cre
         if(($suggestion['ref']??null)!==$claim['suggestion']['ref'])return null;
         $context=vp3_phone_trip_stop_preview_context_v1($pdo,$d,$ref,$claim,$now);
         $favorite=vp3_phone_trip_stop_favorite_v1($pdo,$owner,$row['shared_favorite']??null);
-        if(!$estimate||!$context||!empty($row['stop_json'])||(int)$row['revision']!==$claim['stop_revision']
+        if(!$estimate||!empty($estimate['over_detour'])||!$context||!empty($row['stop_json'])||(int)$row['revision']!==$claim['stop_revision']
             ||!vp3_phone_trip_stop_suggestion_matches_v1($suggestion,$favorite)){
             vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET suggestion_json=NULL WHERE trip_ref=?',[$ref]);
-            return $estimate?null:['unavailable'=>true];
+            return !$estimate?['unavailable'=>true]:(!empty($estimate['over_detour'])?['over_detour'=>true]:null);
         }
         $suggestion['expires_epoch']=min($now+300,(int)$context['point']['ends_epoch']?:PHP_INT_MAX);
         $review=vp3_phone_trip_stop_build_review_v1($claim,$context,$estimate,$now,'proposed',$suggestion['ref']);
@@ -279,6 +279,7 @@ function vp3_phone_trip_stop_suggest_finish_v1(PDO $pdo,array $claim,string $cre
     });
     if($result===null)throw new RuntimeException('The trip changed while calculating the detour.',409);
     if(isset($result['unavailable']))throw new RuntimeException('Could not calculate the detour. Try again shortly.',503);
+    if(isset($result['over_detour']))throw new RuntimeException('This stop now exceeds the selected detour limit.',422);
     return $result;
 }
 
@@ -338,7 +339,8 @@ function vp3_phone_trip_stop_candidate_v1(PDO $pdo,array $d,array $trip,array $p
         foreach($drive['stops']??[] as $candidate){
             if($candidate['id']!==$id)continue;
             $position=vp3_phone_drive_point_v1($candidate['latitude'],$candidate['longitude']);
-            if($position)return ['name'=>$candidate['name']]+$position;
+            if($position)return ['name'=>$candidate['name']]+$position
+                +(isset($drive['search'])?['detour_limit'=>$drive['search']['detour_minutes']*60]:[]);
         }
     }
     throw new RuntimeException('This stop is no longer available. Choose another stop.',409);
@@ -433,6 +435,8 @@ function vp3_phone_trip_stop_estimate_v1(array $claim):?array
     $via=$direct?vp3_phone_drive_route_v1($claim['base'],$from,$to,false,$stop):null;
     if(!$via||!vp3_phone_trip_route_path_matches_v1($via['path'],$from,$to,$stop))return null;
     $stop['detour_seconds']=max(0,(int)ceil($via['seconds']-$direct['seconds']));
+    if(isset($stop['detour_limit'])&&$stop['detour_seconds']>$stop['detour_limit'])return ['over_detour'=>true];
+    unset($stop['detour_limit']);
     return ['stop'=>$stop,'seconds'=>(int)ceil($via['seconds'])];
 }
 
@@ -467,6 +471,7 @@ function vp3_phone_trip_stop_preview_finish_v1(PDO $pdo,int $owner,string $id,st
 {
     $estimate=vp3_phone_trip_stop_estimate_v1($claim);
     if(!$estimate)throw new RuntimeException('Could not calculate a route through this stop.',503);
+    if(!empty($estimate['over_detour']))throw new RuntimeException('This stop now exceeds the selected detour limit.',422);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$ref,$claim,$estimate):array{
         vp3_phone_account_v1($pdo,$owner,true);
         $d=vp3_phone_row_v1($pdo,$owner,$id);$now=time();

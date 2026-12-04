@@ -10,6 +10,8 @@
   };
   const text=(element,value)=>{if(element.textContent!==value)element.textContent=value;};
   const minutes=seconds=>Math.ceil(seconds/60);
+  const categories={dinner:'Dinner',coffee:'Coffee',fuel:'Fuel',restroom:'Restrooms'};
+  const defaults={category:'coffee',min_minutes:5,max_minutes:20,detour_minutes:5};
   const messages={
     waiting_location:'Waiting for fresh GPS.',
     waiting_direction:'Waiting for enough movement to find places ahead.',
@@ -19,6 +21,24 @@
     empty:'No places to eat matched this stretch.',
     stop_planned:'Continue to the destination or skip the current stop to see more suggestions.'
   };
+  function parseSearch(speech){
+    const numbers='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+    let phrase=speech.toLowerCase().replace(/(\d)\s*[-–—]\s*(?=\d)/g,'$1 to ').replace(/[^\w\s-]+/g,' ').replace(/-/g,' ').replace(/\s+/g,' ').trim();
+    phrase=phrase.replace(/\btwenty (one|two|three|four|five|six|seven|eight|nine)\b/g,(_,word)=>20+numbers.indexOf(word))
+      .replace(/\bthirty\b/g,'30').replace(new RegExp('\\b('+numbers.join('|')+')\\b','g'),word=>numbers.indexOf(word));
+    const match=phrase.match(/^(?:(?:find|look for|search for) )?(coffee(?: shops?)?|fuel|gas(?: stations?)?|restrooms?|bathrooms?|toilets?|dinner|restaurants?)\b/);
+    if(!match)return null;
+    const settings={...defaults,category:match[1].startsWith('coffee')?'coffee':/^(fuel|gas)/.test(match[1])?'fuel'
+      :/^(restroom|bathroom|toilet)/.test(match[1])?'restroom':'dinner'};
+    let rest=phrase.slice(match[0].length).trim();
+    rest=rest.replace(/^(?:(?:between|in) )?(\d+) (?:to|through|and) (\d+) minutes?(?: ahead| away)?\b/,
+      (_,min,max)=>{settings.min_minutes=Number(min);settings.max_minutes=Number(max);return '';}).trim();
+    rest=rest.replace(/^(?:with |and )?(?:(?:no more than|up to|maximum|max) )?(?:a )?(\d+) minutes? (?:of )?detour\b/,
+      (_,max)=>{settings.detour_minutes=Number(max);return '';}).trim();
+    if(rest&&!/^please$/.test(rest)||settings.min_minutes<5||settings.max_minutes>30||settings.max_minutes<=settings.min_minutes
+        ||settings.detour_minutes>10)return null;
+    return settings;
+  }
   function publicOffer(value){
     if(!value?.title||!value.url)return null;
     try{
@@ -34,6 +54,18 @@
     list.hidden=true;source.href='https://www.openstreetmap.org/copyright';source.target='_blank';source.rel='noopener noreferrer';
     source.hidden=true;host.append(title,status);
     if(owner)host.append(toggle);
+    const searchForm=node('form'),category=node('select'),searchButton=action('Search route'),voice=action('Say a stop search');
+    searchForm.className='phone-drive-search';searchForm.hidden=true;
+    const searchStatus=node('p');searchStatus.setAttribute('role','status');searchStatus.hidden=true;
+    function label(value,field){const control=node('label',value);control.append(field);return control;}
+    function number(min,max,value){
+      const input=node('input');input.type='number';input.min=min;input.max=max;input.value=value;input.required=true;return input;
+    }
+    const min=number(5,29,defaults.min_minutes),max=number(6,30,defaults.max_minutes),detour=number(0,10,defaults.detour_minutes);
+    for(const [value,title] of Object.entries(categories))category.append(new Option(title,value));
+    searchButton.type='submit';
+    searchForm.append(label('Stop type',category),label('From (min ahead)',min),label('To (min ahead)',max),label('Max detour (min)',detour),searchButton,voice);
+    if(owner)host.append(searchForm,searchStatus);
     host.append(open,list,source);
     const favorite=action('Suggest favorite'),suggestionStatus=node('p');
     if(suggestStop){
@@ -42,7 +74,43 @@
     }
     let scope='',fields=null,enabled=false,available=false,expanded=false,lastPoll=0,scanning=false,changing=false,error='';
     let stopPlan=null,suggesting=false,suggestionError='',suggestionIntent=null,sentUntil=0;
+    let search=null,searchKey='',destinationRevision=null,searching=false,dictation=null;
     let rendered=[];
+    function showSearchMessage(value){text(searchStatus,value);searchStatus.hidden=!value;}
+    function setSearchInputs(value){category.value=value.category;min.value=value.min_minutes;max.value=value.max_minutes;detour.value=value.detour_minutes;}
+    function searchControls(){
+      searchButton.disabled=category.disabled=min.disabled=max.disabled=detour.disabled=!available||changing||searching;
+      voice.disabled=!available||changing||searching;
+      text(voice,dictation?.active?'Stop listening':'Say a stop search');
+    }
+    async function submitSearch(settings){
+      if(!fields||!available||searchForm.hidden||searching||!enabled)return;
+      if(settings.min_minutes>=settings.max_minutes){showSearchMessage('The end of the time window must be later than the start.');return;}
+      const attempt=scope;searching=true;searchControls();showSearchMessage('Updating route search…');
+      try{
+        await request('drive_discovery_search',{...fields,destination_revision:destinationRevision,...settings});
+        if(attempt===scope){expanded=true;lastPoll=0;showSearchMessage('');}
+      }catch(error){
+        if(attempt===scope)showSearchMessage(error.status?error.message:'Couldn’t update the route search. Try again.');
+      }finally{searching=false;searchControls();await refresh();}
+    }
+    searchForm.addEventListener('submit',event=>{
+      event.preventDefault();if(!event.isTrusted)return;
+      void submitSearch({category:category.value,min_minutes:min.valueAsNumber,max_minutes:max.valueAsNumber,detour_minutes:detour.valueAsNumber});
+    });
+    voice.addEventListener('click',event=>{
+      if(!event.isTrusted||searchForm.hidden||!available)return;
+      if(dictation?.active){dictation.cancel();showSearchMessage('');return;}
+      const attempt=scope;
+      const current=()=>scope===attempt&&!searchForm.hidden&&available&&!document.hidden;
+      dictation=window.VP3TaskDictationV1?.capture({current,onStatus:showSearchMessage,onEnd:()=>{dictation=null;searchControls();},onText:(value,final)=>{
+        if(!final||!current())return;
+        const command=parseSearch(value);
+        if(!command){showSearchMessage('Try “Find coffee 10 to 20 minutes ahead, with up to a five-minute detour,” or use the filters.');return;}
+        setSearchInputs(command);void submitSearch(command);
+      }});
+      searchControls();
+    });
     function suggestionActions(now){
       const pending=stopPlan?.suggestion;
       if(pending)sentUntil=0;
@@ -67,6 +135,7 @@
         if(active===scope){sentUntil=Math.floor(Date.now()/1000)+10;suggestionIntent=null;}
       }catch(error){
         if(active===scope)suggestionError=error.status===409?'This stop is unavailable or a suggestion is awaiting review.'
+          :error.status===422&&kind==='suggestion'?'This stop no longer matches the route search.'
           :error.status===429?'Wait a moment before suggesting another stop.':'Couldn’t confirm the suggestion. Try again.';
       }finally{suggesting=false;if(active===scope)suggestionActions(Math.floor(Date.now()/1000));}
     }
@@ -98,7 +167,7 @@
             item.append(suggest);
           }
           if(typeof stop.phone==='string'&&/^\+[1-9][0-9]{7,14}$/.test(stop.phone)){
-            const call=node('a','Call restaurant');
+            const call=node('a',search&&search.category!=='dinner'?'Call place':'Call restaurant');
             call.className='phone-drive-call';
             call.href='tel:'+stop.phone;
             call.setAttribute('aria-label','Call '+stop.name);
@@ -144,12 +213,14 @@
       for(const [i,stop] of stops.entries()){
         const via=Number.isFinite(stop.detour_seconds)?(stop.detour_seconds?'+ '+minutes(stop.detour_seconds)+' min detour':'Along your route'):'';
         const hours=stop.hours==='24 hours'?'Listed as open 24 hours':'Hours unverified';
-        text(rendered[i].timing,[minutes(stop.eta_seconds)+' min away',via,hours].filter(Boolean).join(' · '));
+        const arrival=search&&Number.isSafeInteger(stop.arrival_epoch)&&stop.arrival_epoch>0
+          ?'Destination ETA '+new Date(stop.arrival_epoch*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
+        text(rendered[i].timing,[minutes(stop.eta_seconds)+' min away',via,arrival,hours].filter(Boolean).join(' · '));
       }
     }
     function showResults(){
       open.setAttribute('aria-expanded',String(expanded));
-      text(open,expanded?'Hide dinner options':'Find dinner');
+      text(open,search?(expanded?'Hide stops':'Show stops'):(expanded?'Hide dinner options':'Find dinner'));
       list.hidden=!expanded||open.hidden;
     }
     open.addEventListener('click',()=>{expanded=!expanded;showResults();});
@@ -169,6 +240,7 @@
       const next=active?device.id+':'+current.trip_ref+':'+(current.plan?.destination_revision??0):'';
       if(next!==scope){
         scope=next;lastPoll=0;expanded=false;error='';suggestionError='';suggestionIntent=null;sentUntil=0;renderStops([]);
+        searchKey='';dictation?.cancel();showSearchMessage('');setSearchInputs(defaults);
       }
       fields=active?{device_id:device.id,trip_ref:current.trip_ref}:null;
       stopPlan=current?.stop_plan;
@@ -176,12 +248,22 @@
       enabled=Boolean(active&&current.drive);
       available=Boolean(connected&&(trip?.drive_ready||enabled||stopPlan?.can_plan));
       host.hidden=!active||(!owner&&!enabled&&!stopPlan?.shared_favorite&&!stopPlan?.suggestion);
-      if(host.hidden){renderStops([]);return;}
+      if(host.hidden){searchForm.hidden=true;dictation?.cancel();renderStops([]);return;}
       const drive=current.drive;
+      destinationRevision=current.plan?.destination_revision;
+      search=drive?.search;
+      const applied=JSON.stringify(search??null);
+      if(applied!==searchKey){searchKey=applied;if(search)setSearchInputs(search);}
+      searchForm.hidden=!owner||!drive||!Object.hasOwn(drive,'search')||!Number.isSafeInteger(destinationRevision);
+      voice.hidden=!window.VP3TaskDictationV1||!(window.SpeechRecognition||window.webkitSpeechRecognition);
+      if(searchForm.hidden||!available)dictation?.cancel();
+      searchControls();
       toggle.disabled=!available||changing;
       text(toggle,enabled?'Turn off discovery':'Turn on discovery');
       const count=drive?.state==='found'?drive.count:0;
-      const statusText=count===1?'I found one place to eat ahead.':count>1?'I found '+count+' places to eat ahead.':'';
+      const statusText=search?(count?`${categories[search.category]} · ${Math.min(count,3)} ${count===1?'stop':'stops'} ahead`:drive.state==='empty'
+        ?'No stops matched your time window and detour.':['ready','searching'].includes(drive.state)?'Searching your route…':messages[drive.state])
+        :count===1?'I found one place to eat ahead.':count>1?'I found '+count+' places to eat ahead.':'';
       text(status,error||(enabled?statusText||messages[drive.state]||'':!owner?'':trip.drive_ready
         ?'Use live GPS with routing and OpenStreetMap to find places to eat ahead on this trip.'
         :'On the Way needs a routing and map places provider.'));

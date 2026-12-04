@@ -7,6 +7,9 @@ const VP3_DRIVE_MIN_LEAD_V1=270;
 const VP3_DRIVE_MAX_LEAD_V1=1080;
 const VP3_DRIVE_CORRIDOR_METRES_V1=650;
 const VP3_DRIVE_MAX_DETOUR_V1=300;
+const VP3_DRIVE_AMENITIES_V1=[
+    'dinner'=>['restaurant','fast_food'], 'coffee'=>['cafe'], 'fuel'=>['fuel'], 'restroom'=>['toilets'],
+];
 
 function vp3_phone_drive_overpass_v1():?string
 {
@@ -104,14 +107,13 @@ function vp3_phone_drive_lerp_v1(array $a,array $b,float $fraction):array
 }
 
 /** Sample the upcoming road section, with an estimated time at each sample. */
-function vp3_phone_drive_window_v1(array $route):array
+function vp3_phone_drive_window_v1(array $route,int $start=VP3_DRIVE_MIN_LEAD_V1,int $end=VP3_DRIVE_MAX_LEAD_V1):array
 {
     $path=$route['path'];$distances=[0.0];
     for($i=1;$i<count($path);$i++)$distances[]=$distances[$i-1]+vp3_phone_drive_distance_v1($path[$i-1],$path[$i]);
     $total=end($distances);
-    $finish=min((float)VP3_DRIVE_MAX_LEAD_V1,$route['seconds']);
-    if($total<=0||$finish<VP3_DRIVE_MIN_LEAD_V1)return [];
-    $start=VP3_DRIVE_MIN_LEAD_V1;
+    $finish=min((float)$end,$route['seconds']);
+    if($total<=0||$finish<$start)return [];
     $interval=max(12,($finish-$start)/24);
     $section=[];$segment=1;
     for($time=$start;$time<=$finish;$time=min($time+$interval,$finish)){
@@ -125,11 +127,12 @@ function vp3_phone_drive_window_v1(array $route):array
     return $section;
 }
 
-function vp3_phone_drive_map_places_v1(string $endpoint,array $section):?array
+function vp3_phone_drive_map_places_v1(string $endpoint,array $section,string $category='dinner'):?array
 {
     if(!$section)return [];
     $coordinates=implode(',',array_map(static fn(array $p):string=>sprintf('%.4F,%.4F',$p['latitude'],$p['longitude']),$section));
-    $query='[out:json][timeout:4];nwr["amenity"~"^(restaurant|fast_food)$"]["name"](around:'
+    $amenities=implode('|',VP3_DRIVE_AMENITIES_V1[$category]);
+    $query='[out:json][timeout:4];nwr["amenity"~"^('.$amenities.')$"]'.($category==='dinner'?'["name"]':'').'(around:'
         .VP3_DRIVE_CORRIDOR_METRES_V1.','.$coordinates.');out center 100;';
     $data=vp3_phone_drive_json_v1($endpoint,http_build_query(['data'=>$query]),4300);
     return is_array($data['elements']??null)&&!isset($data['remark'])?array_slice($data['elements'],0,100):null;
@@ -161,7 +164,7 @@ function vp3_phone_drive_listing_phone_v1(array $tags):?string
     return count($numbers)===1?array_key_first($numbers):null;
 }
 
-function vp3_phone_drive_candidates_v1(array $elements,array $section,array $origin,?float $heading):array
+function vp3_phone_drive_candidates_v1(array $elements,array $section,array $origin,?float $heading,string $category='dinner'):array
 {
     $candidates=[];
     foreach($elements as $element){
@@ -170,9 +173,18 @@ function vp3_phone_drive_candidates_v1(array $elements,array $section,array $ori
         $tags=$element['tags']??null;
         if(!is_array($tags))continue;
         $name=vp3_phone_drive_text_v1($tags['name']??null,100);
+        if($name===''){
+            $name=match($category){
+                'coffee'=>vp3_phone_drive_text_v1($tags['brand']??null,100)?:'Coffee shop',
+                'fuel'=>vp3_phone_drive_text_v1($tags['brand']??null,100)?:'Fuel station',
+                'restroom'=>'Restroom',default=>'',
+            };
+        }
         $type=$element['type']??null;$id=$element['id']??null;
         if(!$point||$name===''||!in_array($type,['node','way','relation'],true)||!is_int($id)||$id<1)continue;
-        if(!in_array($tags['amenity']??null,['restaurant','fast_food'],true)||($tags['access']??'')==='private')continue;
+        if(!in_array($tags['amenity']??null,VP3_DRIVE_AMENITIES_V1[$category],true)
+            ||in_array($tags['access']??'',['private','no','permit'],true)
+            ||$category==='restroom'&&($tags['access']??'')==='customers')continue;
         if($heading!==null&&vp3_phone_drive_bearing_gap_v1(vp3_phone_drive_bearing_v1($origin,$point),$heading)>35)continue;
         $nearby=INF;$lead=0;
         foreach($section as $sample){
@@ -207,15 +219,19 @@ function vp3_phone_drive_matrix_v1(string $base,array $origin,?array $destinatio
 }
 
 /** Compare the actual road-time via each place with the direct drive. */
-function vp3_phone_drive_rank_v1(array $candidates,array $matrix,bool $routed):array
+function vp3_phone_drive_rank_v1(array $candidates,array $matrix,bool $routed,?array $search=null):array
 {
     $ranked=[];$end=count($candidates)+1;
     $direct=$matrix[0][$end]??null;
+    $min=$search?$search['min_minutes']*60:VP3_DRIVE_MIN_LEAD_V1;
+    $max=$search?$search['max_minutes']*60:VP3_DRIVE_MAX_LEAD_V1+VP3_DRIVE_MAX_DETOUR_V1;
+    $detour=$search?$search['detour_minutes']*60:VP3_DRIVE_MAX_DETOUR_V1;
     foreach($candidates as $i=>$place){
         $row=$i+1;$there=$matrix[0][$row]??null;$rest=$matrix[$row][$end]??null;
-        if(!is_numeric($there)||$there<VP3_DRIVE_MIN_LEAD_V1||$there>VP3_DRIVE_MAX_LEAD_V1+VP3_DRIVE_MAX_DETOUR_V1)continue;
-        if($routed&&(!is_numeric($direct)||!is_numeric($rest)||$rest<0||$direct<0||$there+$rest-$direct>VP3_DRIVE_MAX_DETOUR_V1))continue;
-        $ranked[]=$place+['eta_seconds'=>(int)ceil($there),'detour_seconds'=>$routed?(int)max(0,ceil($there+$rest-$direct)):null];
+        if(!is_numeric($there)||$there<$min||$there>$max)continue;
+        if($routed&&(!is_numeric($direct)||!is_numeric($rest)||$rest<0||$direct<0||$there+$rest-$direct>$detour))continue;
+        $ranked[]=$place+['eta_seconds'=>(int)ceil($there),'detour_seconds'=>$routed?(int)max(0,ceil($there+$rest-$direct)):null]
+            +($routed?['arrival_seconds'=>(int)ceil($there+$rest)]:[]);
     }
     usort($ranked,static fn(array $a,array $b):int=>($a['detour_seconds']<=>$b['detour_seconds'])?:($a['eta_seconds']<=>$b['eta_seconds'])?:strcmp($a['id'],$b['id']));
     return $ranked;
