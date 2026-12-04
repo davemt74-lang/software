@@ -159,4 +159,5 @@ if($mysql){
     yes($r1['delivered']+$r2['delivered']===1&&$noticeCount()===$before+1,'concurrent real-SQL reminder ticks commit one assignee notification');
 }
 require __DIR__.'/fixtures/production-task-queue-cases-v1.php';
+require __DIR__.'/fixtures/production-task-handoffs-cases-v1.php';
 echo 'PRODUCTION_EMAIL_V1=PASS '.$checks.' checks '.($mysql?'MySQL':'SQLite')."\n";

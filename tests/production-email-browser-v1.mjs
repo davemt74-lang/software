@@ -134,6 +134,11 @@ try{
   const task=taskNodes[0];
   check(task.source.task.email_id===mail.id&&task.source.task.story_id===story&&task.source.task.timezone==='America/Phoenix'&&task.source.task.assignee_id===2,'the task persists the exact email, story, assignee and local schedule');
   check(await o.locator('[data-node-id="'+task.id+'"] h2 em').count()===0,'the task title renders as literal text');
+  await m.goto(origin+'/notifications.php');
+  await m.locator('.notification-row').getByText('Production task assigned',{exact:true}).click();
+  await m.getByRole('dialog').getByRole('heading',{name:taskTitle,exact:true}).waitFor();
+  check(sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_assigned' AND user_id=2 AND is_read=1\")->fetchColumn();")==='1',
+    'the assigned member can open the exact task from one in-app assignment notice after a retried save');
   const elapsedMinute=Math.floor(Date.now()/60000)*60-60;
   sql("$p->exec(\"UPDATE vp3_desk_tasks_v1 SET reminder_epoch="+elapsedMinute+" WHERE node_id='"+task.id+"'\");");
   const reminderPoll=()=>fetch(origin+'/api/agent-reminders-v1.php',{
@@ -185,6 +190,18 @@ try{
   await ownerRow.waitFor();
   check((await call(member,'node_read',{production_id:pid,id:queueTask})).node.source.task.assignee_id===2&&
     (await ownerRow.innerText()).includes('Due '),'the owner can assign and set a due time from the Team Tasks queue');
+  await ownerRow.getByRole('button',{name:'Edit assignment',exact:true}).click();
+  const currentDue=await o.getByLabel('Due date and time (optional)',{exact:true}).inputValue();
+  const laterDue=new Date(Date.parse(currentDue+'Z')+3600000).toISOString().slice(0,16);
+  await o.getByLabel('Due date and time (optional)',{exact:true}).fill(laterDue);
+  await o.getByRole('button',{name:'Save task',exact:true}).click();
+  await ownerQueue.getByRole('heading',{name:'Team Tasks',exact:true}).waitFor();
+  await ownerRow.waitFor();
+  await m.goto(origin+'/notifications.php');
+  await m.locator('.notification-row').getByText('Production task due date changed',{exact:true}).click();
+  await m.getByRole('dialog').getByRole('heading',{name:queueTitle,exact:true}).waitFor();
+  check(sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_due_changed' AND user_id=2 AND is_read=1\")->fetchColumn();")==='1',
+    'changing a deadline from Team Tasks opens the same task for the assignee through the new due-date notice');
   await o.screenshot({path:out+'/team-tasks.png',fullPage:true});
 
   await m.setViewportSize({width:390,height:844});
@@ -204,6 +221,16 @@ try{
   await myRow.waitFor();
   check(await m.getByRole('dialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'My Production Tasks fits the phone viewport');
   await m.screenshot({path:out+'/my-production-tasks.png',fullPage:true});
+  const progressNote='Called the city permit office.';
+  await myRow.getByText('Update progress',{exact:true}).click();
+  await myRow.getByLabel('Progress',{exact:true}).selectOption('in_progress');
+  await myRow.getByLabel('Progress note (optional)',{exact:true}).fill(progressNote);
+  check(await m.getByRole('dialog').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'the progress form fits the Production Home phone layout');
+  await myRow.getByRole('button',{name:'Save progress',exact:true}).click();
+  await m.getByRole('dialog').getByText('Production task progress updated.',{exact:true}).waitFor();
+  await myRow.getByText(progressNote,{exact:true}).waitFor();
+  const startedTask=(await call(owner,'node_read',{production_id:pid,id:queueTask})).node.source.task;
+  check(startedTask.progress==='in_progress'&&startedTask.progress_note===progressNote,'Production Home saves the assignee’s progress and note to the shared task');
   const statusRetries=[];
   await m.route('**/api/production-desk-v1.php',async route=>{
     const payload=route.request().postDataJSON();
@@ -250,6 +277,41 @@ try{
   });
   check(await sidebar.locator('#chatInput').inputValue()==='Unsaved Chat draft'&&
     !(await call(owner,'node_read',{production_id:pid,id:queueTask})).node.source.task.completed,'sidebar actions update the shared task and preserve the Chat draft');
+  await popup.getByLabel('Production task filter',{exact:true}).selectOption('open');
+  const blockerNote='Waiting for <strong>signed permit</strong>.';
+  await sidebarRow.getByText('Update progress',{exact:true}).click();
+  await sidebarRow.getByLabel('Progress',{exact:true}).selectOption('blocked');
+  await sidebarRow.getByLabel('Progress note (optional)',{exact:true}).fill(blockerNote);
+  const progressRetries=[];
+  await sidebar.route('**/api/production-desk-v1.php',async route=>{
+    const payload=route.request().postDataJSON();
+    if(payload.action==='task_progress'){
+      progressRetries.push(payload);
+      if(progressRetries.length===1){await route.fetch();await route.abort();return;}
+    }
+    await route.continue();
+  });
+  await sidebarRow.getByRole('button',{name:'Save progress',exact:true}).click();
+  await popup.getByText('The task response could not be confirmed. Retry the same action.',{exact:true}).waitFor();
+  await sidebarRow.getByRole('button',{name:'Save progress',exact:true}).click();
+  await popup.getByText('Production task progress updated.',{exact:true}).waitFor();
+  await sidebar.unroute('**/api/production-desk-v1.php');
+  await sidebarRow.getByText(blockerNote,{exact:true}).waitFor();
+  check(progressRetries.length===2&&progressRetries[0].operation_id===progressRetries[1].operation_id&&
+    await sidebar.locator('#chatInput').inputValue()==='Unsaved Chat draft'&&await sidebarRow.locator('.vp3-production-task-note strong').count()===0,
+    'the sidebar saves a literal blocker note, retries the same operation, and preserves the Chat draft');
+  await ownerQueue.getByLabel('Production task filter',{exact:true}).selectOption('blocked');
+  await ownerRow.getByText(blockerNote,{exact:true}).waitFor();
+  check(await ownerQueue.locator('[data-production-task-id]').count()===1,'the Team Tasks Blocked filter shows the task and its note');
+  await o.screenshot({path:out+'/team-blocked-tasks.png',fullPage:true});
+  const ownerNotices=await oc.newPage();ownerNotices.setDefaultTimeout(12000);ownerNotices.on('pageerror',e=>errors.push(String(e)));
+  await ownerNotices.goto(origin+'/notifications.php');
+  await ownerNotices.locator('.notification-row').getByText('Production task blocked',{exact:true}).click();
+  await ownerNotices.getByRole('dialog').getByRole('heading',{name:queueTitle,exact:true}).waitFor();
+  await ownerNotices.getByRole('dialog').getByText(blockerNote,{exact:true}).waitFor();
+  check(sql("echo $p->query(\"SELECT COUNT(*) FROM notifications WHERE type='production_task_blocked' AND user_id=1 AND is_read=1\")->fetchColumn();")==='1',
+    'one blocker notice reaches the owner and opens the exact task with the assignee’s note');
+  await ownerNotices.close();
   await sidebar.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));
   await sidebar.locator('.vp3-production-task-queue').waitFor({state:'detached'});
   check(await sidebar.locator('[data-production-task-id]').count()===0,'the production queue closes when the Chat context changes');
