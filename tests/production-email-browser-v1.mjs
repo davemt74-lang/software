@@ -15,6 +15,11 @@ const check=(v,label)=>{assert.ok(v,label);checks++;console.log('PASS '+label);}
 try{
   const [owner,member]=preparePhoneSite(repo,site,sessions,php);
   const sql=code=>execFileSync(php,['-r',"$p=new PDO('sqlite:'.$argv[1]);$p->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);"+code,root+'/data.sqlite'],{encoding:'utf8'});
+  const dbFile=site+'/includes/db.php',dbCode=readFileSync(dbFile,'utf8');
+  assert.ok(dbCode.includes('        );\n        return $pdo;'));
+  writeFileSync(dbFile,dbCode.replace('        );\n        return $pdo;', "        );\n        $pdo->sqliteCreateFunction('NOW', static fn()=>gmdate('Y-m-d H:i:s'));\n        return $pdo;"));
+  execFileSync(php,['-r',"require $argv[1].'/includes/agent-reminders-v1.php';$p=new PDO('sqlite:'.$argv[2]);reminder_schema_v1($p);",site,root+'/data.sqlite']);
+  sql("$p->exec('CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP,read_at TEXT)');");
   sql("$p->exec('CREATE TABLE agent_connections_v1(id INTEGER PRIMARY KEY,owner_user_id INTEGER,provider TEXT,status TEXT,read_enabled INTEGER,send_enabled INTEGER,followups_enabled INTEGER,authorization_key TEXT,client_fingerprint TEXT,account_email TEXT,access_token_enc TEXT,refresh_token_enc TEXT,access_expires_at INTEGER)');");
   writeFileSync(site+'/private/ai-key.php',"<?php return '"+Buffer.alloc(32,7).toString('base64')+"';");
   writeFileSync(site+'/config.php',"<?php return ['db'=>['dsn'=>'sqlite:'.dirname(__DIR__).'/data.sqlite'],'site'=>['name'=>'VP3 Test','base_path'=>''],'connections'=>['gmail'=>['client_id'=>'desk-browser-client','client_secret'=>'desk-browser-secret']]];");
@@ -36,7 +41,7 @@ try{
   check((await call(owner,'email_destinations',{}, {'X-VP3-Working-Attention':'wrong'})).status===403,'email actions require the current account page binding');
   check(providerCalls().length===0,'rejected HTTP requests perform no provider work');
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
-  const oc=await browser.newContext({viewport:{width:1440,height:1050}}),mc=await browser.newContext({viewport:{width:1440,height:1050}});
+  const oc=await browser.newContext({viewport:{width:1440,height:1050},timezoneId:'America/Phoenix'}),mc=await browser.newContext({viewport:{width:1440,height:1050}});
   await oc.addCookies([{name:'PHPSESSID',value:owner.session,url:origin}]);await mc.addCookies([{name:'PHPSESSID',value:member.session,url:origin}]);
   const o=await oc.newPage(),m=await mc.newPage();for(const p of [o,m]){p.setDefaultTimeout(12000);p.on('pageerror',e=>errors.push(String(e)));}
   await o.goto(origin+'/production-desk.php');await o.getByText('Create a production to begin.',{exact:true}).waitFor();
@@ -82,9 +87,87 @@ try{
   await reader.goto(origin+'/email-reader-fixture.php?message=stale');await reader.getByRole('button',{name:'Add to production',exact:true}).click();await reader.getByLabel('Production',{exact:true}).selectOption(pid);await reader.getByLabel('Story (optional)').selectOption('');writeFileSync(site+'/private/changed-message','stale');
   await reader.getByRole('button',{name:'Add email to production',exact:true}).click();await reader.getByText('The selected incoming email changed. Open it again before adding it.',{exact:true}).waitFor();check(!sql("echo $p->query(\"SELECT COUNT(*) FROM vp3_desk_nodes_v1 WHERE source_id='stale' AND kind='email'\")->fetchColumn();").includes('1'),'the reader cannot publish an email whose displayed content changed');rmSync(site+'/private/changed-message');
   const afterContext=providerCalls().length;await reader.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));check(await reader.getByRole('button',{name:'Add to production',exact:true}).count()===0&&providerCalls().length===afterContext,'changing Chat context disposes private production email controls without background work');
+
+  const out=repo+'/tests/artifacts/production-email';mkdirSync(out,{recursive:true});
+  await o.getByRole('button',{name:'Refresh',exact:true}).click();
+  const openCard=(page,id)=>page.locator('[data-node-id="'+id+'"]').getByRole('button',{name:'Open',exact:true}).click();
+  await openCard(o,privateMail.id);await o.getByRole('link',{name:'Open email in Gmail',exact:true}).waitFor();
+  check(await o.getByRole('button',{name:'Create task from email',exact:true}).count()===0,'the owner’s private email has no shared task action');
+  await o.getByRole('button',{name:'Close dialog'}).click();
+  await openCard(m,mail.id);await m.getByText('Production email body <img src=x onerror=alert(1)> · first',{exact:true}).waitFor();
+  check(await m.getByRole('button',{name:'Create task from email',exact:true}).count()===0,'teammates can read shared email and creation is reserved for the owner');
+  await m.getByRole('button',{name:'Close dialog'}).click();
+  await o.setViewportSize({width:390,height:844});await openCard(o,mail.id);
+  await o.getByRole('button',{name:'Create task from email',exact:true}).click();
+  const taskTitle='Confirm parking for <em>crew</em>',taskNote='Ask the location lead about the loading entrance.';
+  check(await o.getByLabel('Task title',{exact:true}).inputValue()===''&&await o.getByLabel('Instructions (optional)',{exact:true}).inputValue()==='','the task form does not copy the email into shared text fields');
+  const [remindLocal,dueLocal]=await o.evaluate(()=>[30,60].map(minutes=>{
+    const at=new Date(Date.now()+minutes*60000);
+    return new Date(at.getTime()-at.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }));
+  await o.getByLabel('Task title',{exact:true}).fill(taskTitle);
+  await o.getByLabel('Instructions (optional)',{exact:true}).fill(taskNote);
+  await o.getByLabel('Assignee',{exact:true}).selectOption('2');
+  await o.getByLabel('Due date and time (optional)',{exact:true}).fill(dueLocal);
+  await o.getByLabel('Remind assignee at (optional)',{exact:true}).fill(remindLocal);
+  check(await o.evaluate(()=>{
+    const dialog=document.querySelector('#desk-dialog');
+    return dialog.getBoundingClientRect().right<=innerWidth+1 && dialog.scrollWidth<=dialog.clientWidth+1;
+  }),'the task form fits the phone viewport with its date and time controls');
+  await o.screenshot({path:out+'/phone-task.png',fullPage:true});
+  const taskAttempts=[],callsBeforeTask=providerCalls().length;
+  await o.route('**/api/production-desk-v1.php',async route=>{
+    const payload=route.request().postDataJSON();
+    if(payload.action==='task_create_from_email'){
+      taskAttempts.push(payload);
+      if(taskAttempts.length===1){await route.fetch();await route.abort();return;}
+    }
+    await route.continue();
+  });
+  await o.getByRole('button',{name:'Create task',exact:true}).click();
+  await o.locator('[data-form-status]').getByText('The task response could not be confirmed. Retry the same action.',{exact:true}).waitFor();
+  await o.getByRole('button',{name:'Create task',exact:true}).click();
+  await o.getByText('Production task created.',{exact:true}).waitFor();await o.unroute('**/api/production-desk-v1.php');
+  const taskNodes=(await call(owner,'read',{production_id:pid})).nodes.filter(n=>n.kind==='production_task');
+  check(taskNodes.length===1&&taskAttempts.length===2&&taskAttempts[0].operation_id===taskAttempts[1].operation_id&&providerCalls().length===callsBeforeTask,'a lost save response retries one native task without reading Gmail again');
+  const task=taskNodes[0];
+  check(task.source.task.email_id===mail.id&&task.source.task.story_id===story&&task.source.task.timezone==='America/Phoenix'&&task.source.task.assignee_id===2,'the task persists the exact email, story, assignee and local schedule');
+  check(await o.locator('[data-node-id="'+task.id+'"] h2 em').count()===0,'the task title renders as literal text');
+  const elapsedMinute=Math.floor(Date.now()/60000)*60-60;
+  sql("$p->exec(\"UPDATE vp3_desk_tasks_v1 SET reminder_epoch="+elapsedMinute+" WHERE node_id='"+task.id+"'\");");
+  const reminderPoll=()=>fetch(origin+'/api/agent-reminders-v1.php',{
+    method:'POST',headers:{'Content-Type':'application/json',Cookie:'PHPSESSID='+member.session},
+    body:JSON.stringify({action:'claim',csrf_token:member.csrf,owner_key:'2'})
+  }).then(r=>r.json());
+  check((await reminderPoll()).ok&&(await reminderPoll()).ok,'the current assignee can deliver a due task reminder through the native clock');
+  const notices=JSON.parse(sql("echo json_encode($p->query(\"SELECT user_id FROM notifications WHERE type='production_task_reminder'\")->fetchAll(PDO::FETCH_ASSOC));"));
+  check(notices.length===1&&Number(notices[0].user_id)===2,'the browser and repeated polls deliver one notification to the assignee');
+  await m.goto(origin+'/notifications.php');
+  await m.locator('.notification-row').getByText('Production task reminder',{exact:true}).click();
+  await m.getByRole('dialog').getByRole('heading',{name:taskTitle,exact:true}).waitFor();
+  await m.getByRole('button',{name:'Open story',exact:true}).waitFor();
+  check(await m.getByRole('button',{name:'Open story',exact:true}).count()===1&&await m.getByRole('button',{name:'Edit task',exact:true}).count()===0&&
+    sql("echo $p->query(\"SELECT is_read FROM notifications WHERE type='production_task_reminder'\")->fetchColumn();")==='1','the native notification opens the exact task and is marked read');
+  await m.getByRole('button',{name:'Open source email',exact:true}).click();
+  await m.getByText('Production email body <img src=x onerror=alert(1)> · first',{exact:true}).waitFor();
+  await m.getByRole('dialog').getByRole('button',{name:taskTitle,exact:true}).click();
+  await m.getByRole('button',{name:'Mark complete',exact:true}).click();
+  await m.getByText('Production task completed.',{exact:true}).waitFor();
+  check((await call(owner,'node_read',{production_id:pid,id:task.id})).node.source.task.completed,'the assignee’s completion updates the same task for the owner');
+  await o.setViewportSize({width:1440,height:1050});
+  await openCard(o,task.id);
+  await o.getByRole('button',{name:'Edit task',exact:true}).click();
+  check(await o.getByLabel('Task title',{exact:true}).inputValue()===taskTitle&&await o.getByLabel('Assignee',{exact:true}).inputValue()==='2','the owner can reopen the persisted task in the editor');
+  await o.screenshot({path:out+'/desktop-task.png',fullPage:true});
+  await o.getByLabel('Instructions (optional)',{exact:true}).fill('Use the west loading entrance.');
+  await o.getByRole('button',{name:'Save task',exact:true}).click();
+  await o.getByText('Production task updated.',{exact:true}).waitFor();
+  const updated=(await call(member,'node_read',{production_id:pid,id:task.id})).node;
+  check(updated.note==='Use the west loading entrance.'&&updated.source.task.email_id===mail.id&&updated.source.task.completed,'editing the shared task preserves its source link and completion');
+
   await o.setViewportSize({width:390,height:844});await openPicker();await o.getByRole('button',{name:'Search emails',exact:true}).click();await o.getByRole('button',{name:'Preview email',exact:true}).first().click();await o.getByText('Production email body <img src=x onerror=alert(1)> · first',{exact:true}).waitFor();
   check(await o.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the email picker fits the phone viewport without horizontal overflow');
-  const out=repo+'/tests/artifacts/production-email';mkdirSync(out,{recursive:true});await o.screenshot({path:out+'/phone-picker.png',fullPage:true});
+  await o.screenshot({path:out+'/phone-picker.png',fullPage:true});
   await o.setViewportSize({width:1440,height:1050});await o.screenshot({path:out+'/desktop-picker.png',fullPage:true});await reader.goto(origin+'/email-reader-fixture.php');await reader.getByRole('button',{name:'Add to production',exact:true}).click();await reader.getByLabel('Production',{exact:true}).selectOption(pid);await reader.getByLabel('Story (optional)').selectOption(story);await reader.screenshot({path:out+'/reader-destination.png',fullPage:true});
   check(providerCalls().every(c=>c.method==='GET'&&!c.path.includes('/attachments')&&!c.path.includes('/send')),'all browser journeys used only fixed read-only Gmail message requests');
   check(errors.length===0&&serverErrors==='', 'native HTTP and actual Chrome complete without PHP or JavaScript errors');

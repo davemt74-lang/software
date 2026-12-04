@@ -256,6 +256,10 @@ function vp3_production_owner_v1(PDO $pdo,int $owner,string $action,array $input
             if($row['state']!=='active')throw new RuntimeException('Production already archived.',409);
             foreach(vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_production_tasks_v1 WHERE owner_user_id=? AND production_id=? AND state<>'cancelled'",[$owner,$id])->fetchAll(PDO::FETCH_ASSOC) as $task){if(vp3_production_task_view_v1($pdo,$owner,$task)['state']==='completed')continue;vp3_production_task_cancel_v1($pdo,$task);vp3_production_event_v1($pdo,vp3_production_row_v1($pdo,$owner,'task',$task['id']),'cancelled','Production archived.');vp3_production_push_v1($pdo,vp3_production_row_v1($pdo,$owner,'task',$task['id']));}
             vp3_phone_sql_v1($pdo,"UPDATE vp3_productions_v1 SET state='archived',revision=revision+1,updated_epoch=? WHERE id=?",[$now,$id]);
+            if (vp3_desk_tasks_ready_v1($pdo)) {
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET revision=revision+1,updated_epoch=? WHERE production_id=? AND id IN (SELECT node_id FROM vp3_desk_tasks_v1 WHERE reminder_epoch>0 AND reminded_epoch=0)',[$now,$id]);
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET reminder_epoch=0 WHERE reminder_epoch>0 AND reminded_epoch=0 AND node_id IN (SELECT id FROM vp3_desk_nodes_v1 WHERE production_id=?)',[$id]);
+            }
         }else vp3_phone_sql_v1($pdo,"UPDATE vp3_productions_v1 SET state='active',revision=revision+1,updated_epoch=? WHERE id=?",[$now,$id]);
         vp3_phone_sql_v1($pdo,'INSERT INTO vp3_production_operations_v1 VALUES(?,?,?,?,?,?,?)',[$op,$owner,'owner',$sig,$id,$action,$now]);
         return ['id'=>$id,'replayed'=>false];

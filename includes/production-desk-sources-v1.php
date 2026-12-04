@@ -87,6 +87,7 @@ function vp3_desk_source_v1(PDO $pdo, array $s, array $n): array
     $kind=$n['kind'];$owner=(int)$n['source_owner_id'];$mine=$owner===$s['actor'];
     if ($owner>0) vp3_desk_user_v1($pdo,$owner);
     if (!vp3_desk_contributor_v1($pdo,$s,$n)) return ['available'=>false,'reason'=>'contributor_unavailable'];
+    if ($kind==='production_task') return vp3_desk_task_view_v1($pdo,$s,$n);
     if ($kind==='series') return ['available'=>true,'title'=>$n['title'],'summary'=>'Series','url'=>''];
     if ($kind==='youtube') {
         $p=json_decode($n['payload_json'],true,512,JSON_THROW_ON_ERROR);
