@@ -16,6 +16,7 @@
     const route=trip?.route_eta;
     if(!route||!owner||!destination||trip.share_ref!==owner.share_ref||!['on_my_way','nearby'].includes(trip.state))return null;
     if(!fresh||route.status==='waiting_location')return {label:'Paused',note:'Last GPS · '+new Date(owner.fix_at*1000).toLocaleTimeString()};
+    if(route.status==='at_stop')return {label:'At stop',note:'Driving ETA resumes after departure',atStop:true};
     const refresh=Number.isSafeInteger(route.retry_epoch)&&route.retry_epoch<=now;
     if(route.status==='estimated'&&Number.isSafeInteger(route.arrival_epoch)&&Number.isSafeInteger(route.valid_until)&&route.valid_until>now&&route.arrival_epoch>now){
       const seconds=route.arrival_epoch-now;
@@ -153,7 +154,8 @@
       if(!change.hidden)setText(change,'Destination changed · '+new Date(changed*1000).toLocaleTimeString());
       const stopStatus=get('trip-stop');
       stopStatus.hidden=!stop;
-      setText(stopStatus,stop?'Next stop · '+stop.name:'');
+      const stopLabel=current?.stop_plan?.at_stop?(view.ownerFresh&&current.stop_plan.live?'At ':'Last confirmed at '):'Next stop · ';
+      setText(stopStatus,stop?stopLabel+stop.name:'');
       const here=get('trip-here'),hereEpoch=current?.here_epoch;
       here.hidden=!hereEpoch;
       setText(here,hereEpoch?'I’m here · '+new Date(hereEpoch*1000).toLocaleTimeString():'');
@@ -214,7 +216,7 @@
         directions.removeAttribute('href');setText(details,'');setText(status,device?.owner_location?.ready===false?'The account owner needs to run Database Upgrade to share a location.':'No location is being shared. The account owner can use Push location on their connected phones panel.');
       }
       const discoveryPath=Array.isArray(current?.drive?.path)?current.drive.path:[];
-      const path=view.ownerFresh&&!view.route?.rerouting?(view.route?.path??discoveryPath):[];
+      const path=view.ownerFresh&&!view.route?.rerouting&&!view.route?.atStop?(view.route?.path??discoveryPath):[];
       const car=Boolean(view.route||path.length>1);
       roadLegend.hidden=!map||path.length<2;
       setText(roadLegend,view.route?.path?'Remaining route':'Planned route');

@@ -59,10 +59,13 @@ VP3 Phone trip status controls
    Preview a favorite destination or a restaurant in On the Way. The
    preview shows the extra drive time and the revised final ETA before Add
    stop. The paired phone then shows the stop and final destination.
-   Choose Continue to destination when at the stop, or Skip stop earlier.
-   Final-destination arrival detection resumes when the stop is cleared.
-   Discovery resumes after the current stop. Database Upgrade installs
-   the stop controls. Stop coordinates are kept for the active trip.
+   With live GPS, a sustained stop appears as At [stop name] in Connected
+   phones and the paired phone's Location tab. VP3 pauses the driving ETA
+   and ETA alerts while parked. Once GPS confirms departure, VP3 clears
+   the waypoint, refreshes the ETA to the final destination and resumes
+   discovery and final arrival detection. Continue to destination and
+   Skip stop are also available. Run Database Upgrade to enable automatic
+   stop detection. Stop coordinates are kept for the active trip.
 
    To alert the paired phone when the ETA changes, enable Notify this phone
    about ETA changes in the active trip. Two fresh road estimates must put

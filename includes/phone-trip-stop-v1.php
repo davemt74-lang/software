@@ -1,14 +1,27 @@
 <?php
 declare(strict_types=1);
 
+const VP3_PHONE_STOP_ACCURACY_V1 = 35;
+const VP3_PHONE_STOP_RADIUS_V1 = 100;
+const VP3_PHONE_STOP_DEPARTURE_RADIUS_V1 = 180;
+const VP3_PHONE_STOP_DWELL_V1 = 20;
+const VP3_PHONE_STOP_DEPARTURE_SECONDS_V1 = 8;
+const VP3_PHONE_STOP_RESUME_WINDOW_V1 = 120;
+
 function vp3_phone_trip_stop_install_v1(PDO $pdo,string $options):void
 {
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_trip_stops_v1 (
         trip_ref CHAR(32) NOT NULL PRIMARY KEY, revision BIGINT NOT NULL DEFAULT 0,
         stop_json TEXT NULL, preview_ref CHAR(32) NULL, preview_json TEXT NULL,
-        preview_retry BIGINT NOT NULL DEFAULT 0,
+        preview_retry BIGINT NOT NULL DEFAULT 0, progress_json TEXT NULL,
         FOREIGN KEY(trip_ref) REFERENCES vp3_phone_owner_trips_v1(trip_ref) ON DELETE CASCADE
     )".$options);
+    if(!schema_metadata_column_exists($pdo,'vp3_phone_trip_stops_v1','progress_json')){
+        try{$pdo->exec('ALTER TABLE vp3_phone_trip_stops_v1 ADD COLUMN progress_json TEXT NULL');}
+        catch(PDOException $error){
+            if(!schema_metadata_column_exists($pdo,'vp3_phone_trip_stops_v1','progress_json'))throw $error;
+        }
+    }
 }
 
 function vp3_phone_trip_stop_ready_v1(PDO $pdo):bool
@@ -26,8 +39,97 @@ function vp3_phone_trip_stop_row_v1(PDO $pdo,string $ref):?array
 
 function vp3_phone_trip_stop_active_v1(PDO $pdo,string $ref):?array
 {
-    $row=vp3_phone_trip_stop_row_v1($pdo,$ref);
+    return vp3_phone_trip_stop_coordinates_v1(vp3_phone_trip_stop_row_v1($pdo,$ref));
+}
+
+function vp3_phone_trip_stop_coordinates_v1(?array $row):?array
+{
     return isset($row['stop_json'])?json_decode($row['stop_json'],true):null;
+}
+
+function vp3_phone_trip_stop_progress_v1(?array $row):array
+{
+    return isset($row['progress_json'])?json_decode($row['progress_json'],true)??[]:[];
+}
+
+function vp3_phone_trip_stop_resume_pending_v1(array $progress,int $now):bool
+{
+    return isset($progress['resume_epoch'])&&$progress['resume_epoch']+VP3_PHONE_STOP_RESUME_WINDOW_V1>$now;
+}
+
+function vp3_phone_trip_stop_progress_write_v1(PDO $pdo,string $ref,array $progress):void
+{
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET progress_json=? WHERE trip_ref=?',
+        [$progress?json_encode($progress,JSON_THROW_ON_ERROR):null,$ref]);
+}
+
+function vp3_phone_trip_stop_progress_pause_v1(PDO $pdo,string $ref):void
+{
+    $progress=vp3_phone_trip_stop_progress_v1(vp3_phone_trip_stop_row_v1($pdo,$ref));
+    if(!isset($progress['anchor']))return;
+    unset($progress['anchor'],$progress['samples']);
+    vp3_phone_trip_stop_progress_write_v1($pdo,$ref,$progress);
+}
+
+/** Accept only consecutive owner GPS fixes on the active trip, under the owner lock. */
+function vp3_phone_trip_stop_track_v1(PDO $pdo,array $d,array $previous,array $point,int $now):void
+{
+    $fix=(int)$point['fix_at'];
+    if($fix<=(int)$previous['fix_at']||!vp3_phone_owner_trip_ready_v1($pdo))return;
+    $trip=vp3_phone_owner_trip_row_v1($pdo,$d);
+    if(!$trip||$trip['share_ref']!==$point['share_ref']||!hash_equals($trip['credential_hash'],$d['token_hash'])
+        ||!in_array($trip['state'],['on_my_way','nearby'],true))return;
+    $ref=$trip['trip_ref'];
+    $row=vp3_phone_trip_stop_row_v1($pdo,$ref);
+    if(!isset($row['stop_json'])||!array_key_exists('progress_json',$row))return;
+    $stop=vp3_phone_trip_stop_coordinates_v1($row);
+    $progress=vp3_phone_trip_stop_progress_v1($row);
+    $before=$progress;
+    $parked=!empty($progress['at_stop']);
+    $accurate=vp3_phone_drive_point_current_v1($point,$d,$now)&&(float)$point['accuracy']<=VP3_PHONE_STOP_ACCURACY_V1;
+    $distance=$accurate?vp3_phone_drive_distance_v1($stop,$point):0;
+    $eligible=$accurate&&($parked?$distance-(float)$point['accuracy']>=VP3_PHONE_STOP_DEPARTURE_RADIUS_V1
+        :$distance+(float)$point['accuracy']<=VP3_PHONE_STOP_RADIUS_V1);
+    if(!$eligible){
+        if(isset($progress['anchor']))vp3_phone_trip_stop_progress_write_v1($pdo,$ref,$parked?['at_stop'=>true]:[]);
+        return;
+    }
+
+    $anchor=$fix-(int)$previous['fix_at']<=VP3_PHONE_OWNER_LOCATION_FRESH_V1?($progress['anchor']??null):null;
+    $movement=$anchor?vp3_phone_drive_distance_v1($anchor,$point):0;
+    $uncertainty=$anchor?(float)$anchor['accuracy']+(float)$point['accuracy']:0;
+    if(!$anchor||(!$parked&&$movement>max(12,min(25,$uncertainty/2)))){
+        $progress['anchor']=['latitude'=>(float)$point['latitude'],'longitude'=>(float)$point['longitude'],
+            'accuracy'=>(float)$point['accuracy'],'fix_at'=>$fix];
+        $progress['samples']=1;
+    }else{
+        $seconds=$fix-(int)$anchor['fix_at'];
+        if($parked&&$seconds>=VP3_PHONE_STOP_DEPARTURE_SECONDS_V1&&$movement>max(25,$uncertainty)){
+            vp3_phone_trip_stop_change_v1($pdo,$d,$trip,$point,$row,null,$now,['resume_epoch'=>$now]);
+            return;
+        }
+        if(!$parked&&++$progress['samples']>=3&&$seconds>=VP3_PHONE_STOP_DWELL_V1){
+            vp3_phone_trip_stop_progress_write_v1($pdo,$ref,['at_stop'=>true]);
+            vp3_phone_trip_route_clear_v1($pdo,$ref,true,true);
+            return;
+        }
+    }
+    if($progress!==$before)vp3_phone_trip_stop_progress_write_v1($pdo,$ref,$progress);
+}
+
+function vp3_phone_trip_stop_change_v1(PDO $pdo,array $d,array $trip,array $share,array $row,?array $stop,int $now,array $progress=[]):void
+{
+    $ref=$trip['trip_ref'];
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET revision=revision+1,stop_json=?,preview_ref=NULL,preview_json=NULL WHERE trip_ref=?',
+        [$stop?json_encode($stop,JSON_THROW_ON_ERROR):null,$ref]);
+    if(array_key_exists('progress_json',$row))vp3_phone_trip_stop_progress_write_v1($pdo,$ref,$progress);
+    vp3_phone_trip_route_clear_v1($pdo,$ref,true,true);
+    vp3_phone_drive_clear_v1($pdo,$ref);
+    vp3_phone_owner_arrival_clear_v1($pdo,$d,true,$share['share_ref']);
+    if($stop&&$trip['state']==='nearby'){
+        vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_trips_v1 SET state='on_my_way',updated_epoch=?,revision=revision+1 WHERE trip_ref=?",[$now,$ref]);
+        vp3_phone_sql_v1($pdo,"DELETE FROM vp3_phone_owner_trip_events_v1 WHERE trip_ref=? AND state='nearby'",[$ref]);
+    }
 }
 
 function vp3_phone_trip_stop_clear_v1(PDO $pdo,string $ref):void
@@ -40,13 +142,15 @@ function vp3_phone_trip_stop_view_v1(PDO $pdo,array $d,array $trip,array $point,
 {
     if(!vp3_phone_trip_stop_ready_v1($pdo)||!in_array($trip['state'],['on_my_way','nearby'],true))return null;
     $row=vp3_phone_trip_stop_row_v1($pdo,$trip['trip_ref']);
-    $stop=isset($row['stop_json'])?json_decode($row['stop_json'],true):null;
+    $stop=vp3_phone_trip_stop_coordinates_v1($row);
     $route=vp3_phone_trip_route_row_v1($pdo,$trip['trip_ref']);
     $base=vp3_phone_trip_route_base_v1();
     $canPlan=isset($trip['destination']['latitude'])&&empty($trip['destination']['pickup'])&&$base
         &&vp3_phone_trip_route_enabled_v1($route)&&hash_equals($route['provider_hash'],hash('sha256',$base));
     $live=vp3_phone_drive_point_current_v1($point,$d,$now);
+    $atStop=$stop&&!empty(vp3_phone_trip_stop_progress_v1($row)['at_stop']);
     return ['revision'=>(int)($row['revision']??0),'can_plan'=>(bool)$canPlan,'live'=>$live,'stop'=>$stop,
+        'at_stop'=>$atStop,
         'near_stop'=>$stop&&$live&&vp3_phone_drive_distance_v1($stop,$point)+(float)$point['accuracy']<=150];
 }
 
@@ -130,15 +234,7 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
             if(empty($row['stop_json']))throw new RuntimeException('There is no stop on this trip.',409);
             $stop=null;
         }
-        vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET revision=?,stop_json=?,preview_ref=NULL,preview_json=NULL WHERE trip_ref=?',
-            [$revision+1,$stop?json_encode($stop,JSON_THROW_ON_ERROR):null,$ref]);
-        vp3_phone_trip_route_clear_v1($pdo,$ref,true,true);
-        vp3_phone_drive_clear_v1($pdo,$ref);
-        vp3_phone_owner_arrival_clear_v1($pdo,$d,true,$share['share_ref']);
-        if($stop&&$trip['state']==='nearby'){
-            vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_trips_v1 SET state='on_my_way',updated_epoch=?,revision=revision+1 WHERE trip_ref=?",[$now,$ref]);
-            vp3_phone_sql_v1($pdo,"DELETE FROM vp3_phone_owner_trip_events_v1 WHERE trip_ref=? AND state='nearby'",[$ref]);
-        }
+        vp3_phone_trip_stop_change_v1($pdo,$d,$trip,$share,$row,$stop,$now);
         vp3_phone_trip_control_record_v1($pdo,$d,$hash,$signature,$now);
         return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now),'duplicate'=>false];
     });

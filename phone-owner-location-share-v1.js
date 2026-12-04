@@ -108,7 +108,8 @@
     function refreshEta(session,location){
       const trip=location?.trip?.current,alerts=trip?.route_sharing?.eta_alerts;
       const currentTime=now();
-      const refreshAt=trip?.stop_plan?.stop&&trip.stop_plan.live?trip.route_eta?.retry_epoch:alerts?.refresh_epoch;
+      const refreshAt=trip?.route_eta?.departure_refresh_epoch??(trip?.stop_plan?.stop&&trip.stop_plan.live
+        ?trip.route_eta?.retry_epoch:alerts?.refresh_epoch);
       if(!Number.isSafeInteger(refreshAt)||refreshAt>currentTime
           ||session.etaPending||currentTime-(session.etaRequestedAt??0)<10)return;
       session.etaPending=true;session.etaRequestedAt=currentTime;

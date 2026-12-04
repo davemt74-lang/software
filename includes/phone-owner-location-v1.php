@@ -216,6 +216,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             }
             if($pause){
                 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_locations_v1 SET state='paused' WHERE owner_user_id=? AND device_id=?",[$owner,$d['id']]);
+                vp3_phone_trip_stop_progress_pause_v1($pdo,$trip['trip_ref']);
                 vp3_phone_trip_route_clear_v1($pdo,$trip['trip_ref'],true);
                 vp3_phone_drive_clear_v1($pdo,$trip['trip_ref']);
                 vp3_phone_owner_arrival_clear_v1($pdo,$d,false,$r['share_ref']);
@@ -241,6 +242,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
                     throw new RuntimeException('Wait for a newer GPS reading before resuming.',409);
                 $lease=(int)$r['ends_epoch']>0?min($now+VP3_PHONE_OWNER_LOCATION_LEASE_V1,(int)$r['ends_epoch']):$now+VP3_PHONE_OWNER_LOCATION_LEASE_V1;
                 vp3_phone_owner_arrival_clear_v1($pdo,$d,false,$r['share_ref']);
+                vp3_phone_trip_stop_progress_pause_v1($pdo,$trip['trip_ref']);
                 vp3_phone_sql_v1($pdo,"UPDATE vp3_phone_owner_locations_v1 SET state='active',publisher_ref=?,latitude=?,longitude=?,accuracy=?,fix_at=?,updated_epoch=?,expires_epoch=? WHERE owner_user_id=? AND device_id=?",
                     [$publisher,$input['latitude'],$input['longitude'],$input['accuracy'],$input['fix_at'],$now,$lease,$owner,$d['id']]);
                 // Establish a new baseline without emitting a status or arrival on resume.
@@ -263,6 +265,7 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_locations_v1 SET latitude=?,longitude=?,accuracy=?,fix_at=?,updated_epoch=?,expires_epoch=? WHERE owner_user_id=? AND device_id=?',[$input['latitude'],$input['longitude'],$input['accuracy'],$input['fix_at'],$now,$lease,$owner,$d['id']]);
             }
             $current=vp3_phone_owner_location_row_v1($pdo,$d);
+            if(!$start&&$r&&$current)vp3_phone_trip_stop_track_v1($pdo,$d,$r,$current,$now);
             vp3_phone_owner_arrival_observe_v1($pdo,$d,$current,$now);
             if(!$start){
                 if($r&&$current){

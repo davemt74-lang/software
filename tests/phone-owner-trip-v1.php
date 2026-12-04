@@ -461,6 +461,58 @@ if(function_exists('curl_init')){
     ppd_check(count($etaHistory)===1&&$etaHistory[0]['eta_arrival_epoch']===$estimatedArrival-605,'notification history records the new ETA');
     $finishEta(240,$estimatedArrival-605);$finishEta(270,$estimatedArrival);$finishEta(300,$estimatedArrival);
     ppd_check($alertCount()===1,'unchanged ETAs and repeated threshold crossings within ten minutes stay quiet');
+    $pdo->exec('ALTER TABLE vp3_phone_trip_stops_v1 DROP COLUMN progress_json');
+    unset(schema_metadata_state($pdo)->columns['vp3_phone_trip_stops_v1']['progress_json']);
+    vp3_phone_trip_stop_install_v1($pdo,$dsn?' ENGINE=InnoDB':'');
+    ppd_check((int)vp3_phone_trip_stop_row_v1($pdo,$routeRef)['revision']===2,
+        'the stop detector migration preserves existing stop plans and revisions');
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET stop_json=?,revision=3 WHERE trip_ref=?',
+        [json_encode($stopPlace,JSON_THROW_ON_ERROR),$routeRef]);
+    $driveFix=static function(int $offset,float $latOffset=0,int $accuracy=6,?int $fixOffset=null)use($pdo,$d,$clock,$stopPlace):array{
+        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$clock,$stopPlace,$offset,$latOffset,$accuracy,$fixOffset):array{
+            vp3_phone_account_v1($pdo,1,true);
+            $now=$clock+$offset;
+            $previous=vp3_phone_owner_location_row_v1($pdo,$d);
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_locations_v1 SET latitude=?,longitude=?,accuracy=?,fix_at=?,updated_epoch=?,expires_epoch=? WHERE device_id=?',
+                [$stopPlace['latitude']+$latOffset,$stopPlace['longitude'],$accuracy,$clock+($fixOffset??$offset),$now,$now+300,$d['id']]);
+            vp3_phone_trip_stop_track_v1($pdo,$d,$previous,vp3_phone_owner_location_row_v1($pdo,$d),$now);
+            return vp3_phone_owner_location_view_v1($pdo,$d,$now)['trip']['current'];
+        });
+    };
+    $driveFix(305,-0.0006);$driveFix(315,-0.0003);
+    ppd_check(!$driveFix(325)['stop_plan']['at_stop'],'a slow drive through the waypoint keeps the stop pending');
+    $driveFix(335,0.00005);$driveFix(345,0,55);$driveFix(355);
+    ppd_check(!$driveFix(360,0,6,355)['stop_plan']['at_stop']&&!$driveFix(365)['stop_plan']['at_stop'],
+        'a poor-accuracy reading breaks the dwell and a replay cannot advance it');
+    $baseline=(int)vp3_phone_trip_route_row_v1($pdo,$routeRef)['eta_alert_baseline'];
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=0,checked_epoch=?,arrival_epoch=? WHERE trip_ref=?',
+        [$clock+365,$estimatedArrival-605,$routeRef]);
+    $viaInFlight=$claimRoute($clock+365);
+    ppd_check($viaInFlight['stop']===$stopPlace&&vp3_phone_trip_eta_alert_source_v1($pdo,$d,$etaSource,$clock+365)!==null,
+        'a pending waypoint can still have a current ETA and provider request');
+    $parked=$driveFix(375,0.00003);
+    vp3_phone_trip_route_finish_v1($pdo,$viaInFlight,$d['token_hash'],$mainRoute,$clock+375);
+    ppd_check($parked['stop_plan']['at_stop']&&$parked['route_eta']===['status'=>'at_stop']&&$parked['state']==='on_my_way',
+        'a sustained accurate stop appears without changing the final trip stage');
+    ppd_check($claimRoute($clock+375)===null&&$alertCount()===1&&vp3_phone_trip_eta_alert_source_v1($pdo,$d,$etaSource,$clock+375)===null
+        &&(int)vp3_phone_trip_route_row_v1($pdo,$routeRef)['eta_alert_baseline']===$baseline,
+        'parking fences route requests and queued ETA delivery while preserving the last alert baseline');
+    $driveFix(385,0.0025);$driveFix(395);
+    $driveFix(405,0.0025);
+    ppd_check($driveFix(415,0.0025)['stop_plan']['at_stop'],'a single jump or repeated stationary jump does not clear the stop');
+    vp3_phone_trip_stop_progress_pause_v1($pdo,$routeRef);
+    ppd_check($driveFix(425,0.0035)['stop_plan']['at_stop'],'a publisher break drops earlier departure evidence');
+    $departed=$driveFix(435,0.0045);
+    ppd_check($departed['stop_plan']['revision']===4&&$departed['stop_plan']['stop']===null
+        &&$departed['destination']===$routeTrip['destination']&&$departed['trip_ref']===$routeRef
+        &&isset($departed['route_eta']['departure_refresh_epoch']),'confirmed departure clears the waypoint and requests a fresh direct estimate');
+    ppd_check(!isset(vp3_phone_trip_stop_progress_v1(vp3_phone_trip_stop_row_v1($pdo,$routeRef))['anchor']),
+        'automatic departure discards the temporary GPS evidence');
+    $directAfterStop=$claimRoute($clock+435);
+    ppd_check($directAfterStop!==null&&$directAfterStop['stop']===null,'the next provider request routes straight to the final destination');
+    vp3_phone_trip_route_finish_v1($pdo,$directAfterStop,$d['token_hash'],$mainRoute,$clock+435);
+    ppd_check(vp3_phone_trip_stop_progress_v1(vp3_phone_trip_stop_row_v1($pdo,$routeRef))===[]&&$alertCount()===1,
+        'the accepted direct route closes the one-time refresh and a single estimate stays quiet');
     $publisher=vp3_phone_owner_location_row_v1($pdo,$d)['publisher_ref'];
     $pauseLocation=$editTrip('owner_trip_pause',['publisher_ref'=>$publisher])['owner_location'];
     ppd_check($pauseLocation['trip']['current']['route_sharing']['eta_alerts']['enabled']
