@@ -33,18 +33,26 @@ function vp3_desk_task_view_v1(PDO $pdo, array $s, array $node): array
     $complete=(int)$task['completed_epoch']>0;
     $active=$s['production']['state']==='active';
     $owner=$s['actor']===(int)$s['production']['owner_user_id'];
+    $assignee=$member&&(int)$member['id']===$s['actor'];
+    $canUpdate=$active&&($owner||$assignee);
+    $progress=$complete?'completed':($task['progress_state']??'open');
+    $stateLabel=match ($progress) {
+        'completed'=>'Complete','in_progress'=>'In progress','blocked'=>'Blocked',default=>'Open',
+    };
     $email=vp3_desk_task_source_v1($pdo,$s,$node['source_id'],'email');
     $story=vp3_desk_task_source_v1($pdo,$s,$node['folder_id'],'story');
     $name=$member ? ($member['display_name']?:'Team member') : '';
     return [
         'available'=>true,'title'=>$node['title'],'url'=>'',
-        'summary'=>($complete?'Complete':'Open').' · '.($name!==''?$name:'Unassigned'),
+        'summary'=>$stateLabel.' · '.($name!==''?$name:'Unassigned'),
         'task'=>[
             'assignee_id'=>(int)($member['id']??0),'assignee_name'=>$name,
             'due_epoch'=>(int)$task['due_epoch'],'timezone'=>$task['timezone'],
             'reminder_epoch'=>(int)$task['reminder_epoch'],'reminded_epoch'=>(int)$task['reminded_epoch'],
             'completed'=>$complete,'email_id'=>$email['id']??null,'story_id'=>$story['id']??null,
-            'can_update'=>$active&&($owner||($member&&(int)$member['id']===$s['actor'])),
+            'can_update'=>$canUpdate,'progress'=>$progress,
+            'progress_note'=>$owner||$assignee?($task['progress_note']??''):null,
+            'can_progress'=>$canUpdate&&!$complete&&isset($task['progress_state'],$task['progress_note']),
         ],
     ];
 }
@@ -63,6 +71,20 @@ function vp3_desk_task_time_v1(mixed $value, DateTimeZone $zone, int $now): int
     return $at->getTimestamp();
 }
 
+/** The action receipt, task revision and in-app notice commit together. */
+function vp3_desk_task_notice_v1(PDO $pdo, array $s, int $recipient, string $id, string $type): void
+{
+    if ($recipient<1 || $recipient===$s['actor'] || !schema_metadata_table_exists($pdo,'notifications')) return;
+    $title=match ($type) {
+        'production_task_assigned'=>'Production task assigned',
+        'production_task_due_changed'=>'Production task due date changed',
+        'production_task_blocked'=>'Production task blocked',
+    };
+    require_once __DIR__.'/notifications.php';
+    notification_create_locked($recipient,$type,$title,'Open the task to see its current details.',
+        url('/production-desk.php?production='.$s['production']['id'].'&task='.$id),'production_task');
+}
+
 /** The desk transaction already holds the production lock and operation receipt. */
 function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in): array
 {
@@ -79,14 +101,29 @@ function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in):
         $old=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_tasks_v1 WHERE node_id=?',[$id])->fetch(PDO::FETCH_ASSOC);
         if (!$old) throw new RuntimeException('Production task unavailable.',404);
     }
-    if ($action==='task_status') {
+    if (in_array($action,['task_status','task_progress'],true)) {
         if ($s['actor']!==$owner && ((int)$old['assignee_id']!==$s['actor'] || !vp3_desk_task_member_v1($pdo,$s,$s['actor']))) {
             throw new RuntimeException('Only the production owner or current assignee can update this task.',403);
         }
+    }
+    if ($action==='task_progress') {
+        if (!isset($old['progress_state'],$old['progress_note'])) throw new RuntimeException('Run Database Upgrade for task progress.',503);
+        if ((int)$old['completed_epoch']>0) throw new RuntimeException('Reopen this task before updating its progress.',409);
+        $progress=$in['progress']??null;
+        if (!in_array($progress,['open','in_progress','blocked'],true)) throw new RuntimeException('Choose a task progress status.',422);
+        $note=vp3_production_text_v1($in['note']??null,1000);
+        if ($progress===$old['progress_state'] && $note===$old['progress_note']) return ['id'=>$id,'revision'=>(int)$node['revision']];
+        vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET progress_state=?,progress_note=? WHERE node_id=?',[$progress,$note,$id]);
+        if ($progress==='blocked' && $old['progress_state']!=='blocked') {
+            vp3_desk_task_notice_v1($pdo,$s,$owner,$id,'production_task_blocked');
+        }
+        $event=$progress===$old['progress_state']?'task_progress_note_updated':'task_progress_'.$progress;
+    } elseif ($action==='task_status') {
         $complete=$in['completed']??null;
         if (!is_bool($complete)) throw new RuntimeException('Choose a task status.',422);
         if ($complete===((int)$old['completed_epoch']>0)) return ['id'=>$id,'revision'=>(int)$node['revision']];
-        vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET completed_epoch=?,reminder_epoch=? WHERE node_id=?',[
+        $reset=isset($old['progress_state'])?",progress_state='open'":'';
+        vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET completed_epoch=?,reminder_epoch=?'.$reset.' WHERE node_id=?',[
             $complete?$now:0,(int)$old['reminded_epoch']>0?(int)$old['reminder_epoch']:0,$id,
         ]);
         $event=$complete?'task_completed':'task_reopened';
@@ -128,11 +165,19 @@ function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in):
             ]);
             vp3_desk_q_v1($pdo,'INSERT INTO vp3_desk_tasks_v1(node_id,assignee_id,due_epoch,timezone,reminder_epoch,reminded_epoch,completed_epoch) VALUES(?,?,?,?,?,0,0)',
                 [$id,$assignee?:null,$due,$zone->getName(),$reminder]);
+            vp3_desk_task_notice_v1($pdo,$s,$assignee,$id,'production_task_assigned');
             return ['id'=>$id,'revision'=>1];
         }
         vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET assignee_id=?,due_epoch=?,timezone=?,reminder_epoch=?,reminded_epoch=? WHERE node_id=?',
             [$assignee?:null,$due,$zone->getName(),$reminder,$reminded,$id]);
         vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET title=?,note=? WHERE id=?',[$title,$note,$id]);
+        if (!(int)$old['completed_epoch']) {
+            if ($assignee!==(int)$old['assignee_id']) {
+                vp3_desk_task_notice_v1($pdo,$s,$assignee,$id,'production_task_assigned');
+            } elseif ($due!==(int)$old['due_epoch']) {
+                vp3_desk_task_notice_v1($pdo,$s,$assignee,$id,'production_task_due_changed');
+            }
+        }
         $event='task_updated';
     }
     vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET revision=revision+1,updated_epoch=? WHERE id=?',[$now,$id]);

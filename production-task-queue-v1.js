@@ -8,8 +8,10 @@
 
   const labels = {
     open: 'All open tasks', overdue: 'Overdue', today: 'Due today', upcoming: 'Upcoming',
-    unscheduled: 'No due date', unassigned: 'Unassigned', completed: 'Completed'
+    unscheduled: 'No due date', unassigned: 'Unassigned', blocked: 'Blocked', completed: 'Completed'
   };
+  const progressLabels = {open:'Open',in_progress:'In progress',blocked:'Blocked'};
+  let progressFormCount = 0;
   const el = (tag, text = '', cls = '') => {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -31,6 +33,37 @@
     if (newTab) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
     return link;
   }
+  function progressForm(task, save) {
+    const details = el('details','','vp3-production-task-progress');
+    details.append(el('summary','Update progress'));
+    const form = el('form');
+    const fieldPrefix = 'vp3-production-task-progress-'+(++progressFormCount);
+    const stateLabel = el('label','Progress');
+    const state = el('select');
+    state.id = fieldPrefix+'-state';
+    stateLabel.htmlFor = state.id;
+    for (const [value,label] of Object.entries(progressLabels)) state.append(new Option(label,value));
+    state.value = task.progress;
+    const noteLabel = el('label','Progress note (optional)');
+    const note = el('textarea');
+    note.id = fieldPrefix+'-note';
+    noteLabel.htmlFor = note.id;
+    note.maxLength = 1000;
+    note.rows = 3;
+    note.value = task.progress_note || '';
+    const submit = el('button','Save progress');
+    submit.type = 'submit';
+    const feedback = el('p');
+    feedback.dataset.formStatus = '';
+    feedback.setAttribute('role','status');
+    form.append(stateLabel,state,noteLabel,note,submit,feedback);
+    form.addEventListener('submit',event => {
+      event.preventDefault();
+      void save({progress:state.value,note:note.value});
+    });
+    details.append(form);
+    return details;
+  }
   function mount({host, productionId = '', current = () => true, edit = null, onChange = () => {}, newTab = false}) {
     const team = Boolean(productionId);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -40,7 +73,7 @@
     const filters = el('select');
     filters.setAttribute('aria-label','Production task filter');
     for (const [key,label] of Object.entries(labels)) {
-      if (team || key !== 'unassigned') filters.append(new Option(label,key));
+      if (key !== 'blocked' && (team || key !== 'unassigned')) filters.append(new Option(label,key));
     }
     const status = el('p');
     status.setAttribute('role','status');
@@ -68,7 +101,7 @@
     }
     function setBusy() {
       root.setAttribute('aria-busy',String(loading || writing));
-      for (const control of root.querySelectorAll('button,select')) control.disabled = loading || writing;
+      for (const control of root.querySelectorAll('button,select,textarea')) control.disabled = loading || writing;
     }
     function render() {
       list.replaceChildren();
@@ -76,15 +109,24 @@
         const card = el('article','','vp3-production-task-result');
         card.dataset.productionTaskId = item.id;
         card.append(el('h3',item.title));
-        card.append(el('p',[item.production_title,labels[item.bucket],...(team?[item.assignee_name || 'Unassigned']:[])].join(' · ')));
+        const subtitle = [item.production_title,labels[item.bucket]];
+        if (item.progress === 'in_progress' || item.progress === 'blocked') subtitle.push(progressLabels[item.progress]);
+        if (team) subtitle.push(item.assignee_name || 'Unassigned');
+        card.append(el('p',subtitle.join(' · ')));
         if (item.due_epoch) card.append(el('p','Due '+date.format(item.due_epoch*1000)));
+        if (item.progress_note) card.append(el('p',item.progress_note,'vp3-production-task-note'));
         const actions = el('div','','vp3-production-task-actions');
         actions.append(sourceLink('Open task',item.production_id,item.id,'task',newTab));
         if (item.email_id) actions.append(sourceLink('Open email',item.production_id,item.email_id,'source',newTab));
         if (item.story_id) actions.append(sourceLink('Open story',item.production_id,item.story_id,'source',newTab));
         if (item.can_edit && edit) actions.append(button('Edit assignment',() => edit(item)));
-        if (item.can_update) actions.append(button(item.bucket==='completed'?'Reopen task':'Mark complete',() => void update(item)));
+        if (item.can_update) {
+          const completed = item.bucket !== 'completed';
+          actions.append(button(completed?'Mark complete':'Reopen task',() => void update(item,'task_status',{completed},
+            completed?'Production task completed.':'Production task reopened.')));
+        }
         card.append(actions);
+        if (item.can_progress) card.append(progressForm(item, values => update(item,'task_progress',values,'Production task progress updated.')));
         list.append(card);
       }
       if (!items.length) list.append(el('p',cursor?'No matching tasks on this page.':'No matching production tasks.'));
@@ -108,6 +150,9 @@
           filter:filters.value,timezone:zone,cursor:more?cursor:''
         },active.signal);
         if (!live() || ticket !== serial) return;
+        if (team && result.supports_progress && !filters.querySelector('option[value=blocked]')) {
+          filters.add(new Option(labels.blocked,'blocked'),filters.querySelector('option[value=completed]'));
+        }
         items = more?[...new Map([...items,...result.items].map(item=>[item.id,item])).values()]:result.items;
         cursor = result.next_cursor;
         status.textContent = confirmation;
@@ -121,10 +166,10 @@
         if (live() && ticket === serial) { loading = false; setBusy(); }
       }
     }
-    async function update(item) {
+    async function update(item,action,values,confirmation) {
       if (!live() || writing || loading) return;
-      const completed = item.bucket !== 'completed';
-      const key = item.id+':'+item.revision+':'+completed;
+      const payload = {production_id:item.production_id,id:item.id,expected_revision:item.revision,...values};
+      const key = JSON.stringify([action,payload]);
       if (!pending.has(key)) pending.set(key,crypto.randomUUID().replaceAll('-',''));
       writing = true;
       status.textContent = 'Saving task…';
@@ -132,15 +177,12 @@
       controller = new AbortController();
       const active = controller, timer = setTimeout(() => active.abort(),25000);
       try {
-        await request('task_status',{
-          production_id:item.production_id,id:item.id,expected_revision:item.revision,
-          completed,operation_id:pending.get(key)
-        },active.signal);
+        await request(action,{...payload,operation_id:pending.get(key)},active.signal);
         if (!live()) return;
         pending.delete(key);
         writing = false;
         onChange();
-        await load(false,completed?'Production task completed.':'Production task reopened.');
+        await load(false,confirmation);
       } catch (error) {
         if (!live()) return;
         writing = false;
@@ -171,5 +213,5 @@
     void load();
     return {dispose};
   }
-  window.VP3ProductionTaskQueueV1 = Object.freeze({mount});
+  window.VP3ProductionTaskQueueV1 = Object.freeze({mount,progressForm});
 })();

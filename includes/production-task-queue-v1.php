@@ -10,7 +10,7 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
     $scope=$in['scope']??null;
     $filter=$in['filter']??'open';
     if (!in_array($scope,['mine','team'],true) ||
-        !in_array($filter,['open','overdue','today','upcoming','unscheduled','completed',...($scope==='team'?['unassigned']:[])],true)) {
+        !in_array($filter,['open','overdue','today','upcoming','unscheduled','completed',...($scope==='team'?['unassigned','blocked']:[])],true)) {
         throw new RuntimeException('Choose a production task view.',422);
     }
     if ($scope==='mine' && array_key_exists('production_id',$in)) throw new RuntimeException('Choose a team view to filter by production.',422);
@@ -28,6 +28,8 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
         vp3_desk_user_v1($pdo,$actor);
         $team=$production!==null?vp3_desk_scope_v1($pdo,$actor,$production):null;
         if ($team && $team['role']!=='owner') throw new RuntimeException('Only the production owner can open Team Tasks.',403);
+        $supportsProgress=vp3_desk_task_handoffs_ready_v1($pdo);
+        if ($filter==='blocked' && !$supportsProgress) throw new RuntimeException('Run Database Upgrade for task progress.',503);
 
         $key=hash('sha256',json_encode([$actor,$scope,$production,$filter,$zone->getName()],JSON_THROW_ON_ERROR));
         $now=time();
@@ -66,6 +68,7 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
             'today'=>' AND t.due_epoch>=? AND t.due_epoch<?',
             'upcoming'=>' AND t.due_epoch>=?',
             'unscheduled'=>' AND t.due_epoch=0',
+            'blocked'=>" AND t.progress_state='blocked'",
             default=>'',
         };
         $args=array_merge($args,match($filter) {
@@ -100,13 +103,17 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
             if (!$task || (!$team && $task['assignee_id']!==$actor)) continue;
             $due=$task['due_epoch'];
             $bucket=$task['completed']?'completed':($due===0?'unscheduled':($due<$asOf?'overdue':($due<$tomorrow?'today':'upcoming')));
-            if (!in_array($filter,['open','unassigned'],true) && $bucket!==$filter) continue;
-            if (($filter==='open'||$filter==='unassigned') && $task['completed']) continue;
+            if (match ($filter) {
+                'open','unassigned'=>$task['completed'],
+                'blocked'=>$task['progress']!=='blocked',
+                default=>$bucket!==$filter,
+            }) continue;
             if ($filter==='unassigned' && $task['assignee_id']!==0) continue;
             $items[]=[
                 'id'=>$view['id'],'title'=>$view['title'],'revision'=>$view['revision'],'production_id'=>$n['production_id'],
                 'production_title'=>$s['production']['title'],'bucket'=>$bucket,'can_edit'=>$view['can_edit'],
                 'assignee_name'=>$task['assignee_name'],'due_epoch'=>$due,'can_update'=>$task['can_update'],
+                'progress'=>$task['progress'],'progress_note'=>$task['progress_note'],'can_progress'=>$task['can_progress'],
                 'email_id'=>$task['email_id'],'story_id'=>$task['story_id'],
             ];
         }
@@ -116,6 +123,6 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
             if ($encrypted==='') throw new RuntimeException('Production task pagination is unavailable.',503);
             $next=bin2hex($encrypted);
         }
-        return ['ok'=>true,'items'=>$items,'next_cursor'=>$next];
+        return ['ok'=>true,'items'=>$items,'next_cursor'=>$next,'supports_progress'=>$supportsProgress];
     });
 }

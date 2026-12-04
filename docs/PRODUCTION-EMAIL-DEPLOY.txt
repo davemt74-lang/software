@@ -43,6 +43,15 @@ Production task views
   work and choose Edit assignment to change the assignee or due time.
   Archived productions keep their tasks available to the owner for viewing.
 
+Production task handoffs
+- Run Database Upgrade to enable progress and notes on existing tasks.
+- An open task sends the assignee a VP3 notification on assignment or a due
+  date change. Each notice opens the exact task. Scheduled reminders still work.
+- In either My Production Tasks view, choose Update progress to mark a task
+  In progress or Blocked and leave a note. The owner and current assignee can
+  see that note. When an assignee flags a blocker, the production owner gets
+  a notification and can find the task in the Blocked filter in Team Tasks.
+
 Acceptance after upload:
 - Search/preview incoming mail in a production you own, then share one test email.
 - Add an already-open email to a production, including an optional story.

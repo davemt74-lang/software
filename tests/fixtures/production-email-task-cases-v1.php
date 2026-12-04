@@ -64,7 +64,7 @@ yes($taskView(2,$taskId)['source']['task']['story_id']===$linkedMail['folder_id'
 reminder_schema_v1($pdo);
 yes(reminder_tick_v1($pdo,2,$noticeTime($taskWhen-1))===0&&reminder_tick_v1($pdo,1,$noticeTime($taskWhen))===0,'the existing reminder clock respects time and recipient scope');
 yes(reminder_tick_v1($pdo,2,$noticeTime($taskWhen))===1&&reminder_tick_v1($pdo,2,$noticeTime($taskWhen))===0&&$noticeCount()===1,'the due reminder is delivered once by the existing reminder clock');
-$notice=$pdo->query('SELECT * FROM notifications')->fetch(PDO::FETCH_ASSOC);
+$notice=$pdo->query("SELECT * FROM notifications WHERE type='production_task_reminder'")->fetch(PDO::FETCH_ASSOC);
 yes((int)$notice['user_id']===2&&$notice['target_url']==='/vp3/production-desk.php?production='.$pid.'&task='.$taskId&&!str_contains($notice['body'],'arrival details'),'the notification opens only the authorized task and carries no email or task content');
 
 $followup=$call(1,'task_create_from_email',$newTask($sharedTaskArgs));
