@@ -29,6 +29,10 @@
   const stopHost=byId('phone-trip-stop'),stopCurrent=byId('phone-trip-stop-current'),stopFavorites=byId('phone-trip-stop-favorites');
   const stopFavorite=byId('phone-trip-stop-favorite'),stopCompare=byId('phone-trip-stop-compare');
   const stopStatus=byId('phone-trip-stop-status'),stopAdd=byId('phone-trip-stop-add'),stopRemove=byId('phone-trip-stop-remove');
+  const suggestedStop=byId('phone-trip-stop-suggestion'),suggestedDetail=byId('phone-trip-stop-suggestion-detail');
+  const suggestedRefresh=byId('phone-trip-stop-suggestion-refresh'),suggestedAdd=byId('phone-trip-stop-suggestion-add');
+  const suggestedDismiss=byId('phone-trip-stop-suggestion-dismiss'),shareStopFavorite=byId('phone-trip-stop-share-favorite');
+  const sharedStopFavorite=byId('phone-trip-stop-shared-favorite'),removeStopFavorite=byId('phone-trip-stop-remove-favorite');
   let stopScope='',stopDraft=null,stopMessage='',stopIntent=null,stopFavoriteKey='';
   const autoEnd=byId('phone-trip-auto-end'),autoEndOption=byId('phone-trip-auto-end-option');
   const changeDestination=byId('phone-trip-change-destination'),saveShortcut=byId('phone-trip-save-shortcut');
@@ -220,6 +224,11 @@
     const message=savedDestinations?.ready===false?'Run Database Upgrade to use saved destinations.':'';
     if(destinationFeedback.textContent!==message)destinationFeedback.textContent=message;
   }
+  function tripStopEstimate(preview){
+    const eta=new Date(preview.arrival_epoch*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+    const detour=preview.detour_seconds?'+ '+Math.ceil(preview.detour_seconds/60)+' min':'Along the route';
+    return preview.name+' · '+detour+' · Estimated arrival '+eta;
+  }
   function renderTripStop(device){
     const trip=device?.owner_location?.trip?.current,plan=trip?.stop_plan;
     const scope=plan?[device.id,trip.trip_ref,trip.plan?.destination_revision,trip.route_sharing?.revision,plan.revision].join(':'):'';
@@ -243,6 +252,21 @@
     stopFavorites.hidden=Boolean(plan.stop)||!favorites.length;
     stopFavorite.disabled=writing||!available||!plan.live;
     stopCompare.disabled=stopFavorite.disabled||!stopFavorite.value;
+    const shared=plan.shared_favorite,proposal=plan.suggestion;
+    shareStopFavorite.hidden=!Object.hasOwn(plan,'shared_favorite');
+    shareStopFavorite.disabled=stopCompare.disabled||shared?.id===stopFavorite.value;
+    sharedStopFavorite.hidden=removeStopFavorite.hidden=!shared;
+    sharedStopFavorite.textContent=shared?'Shared for this trip · '+shared.name:'';
+    removeStopFavorite.disabled=writing||!available;
+    suggestedStop.hidden=!(proposal?.expires_epoch>seconds());
+    if(!suggestedStop.hidden){
+      const fresh=proposal.preview?.expires_epoch>seconds();
+      suggestedDetail.textContent=fresh?tripStopEstimate(proposal.preview):proposal.name+' · Refresh for a current ETA';
+      suggestedAdd.hidden=!fresh;
+      suggestedRefresh.hidden=fresh;
+      suggestedAdd.disabled=suggestedRefresh.disabled=writing||!available||!plan.live;
+      suggestedDismiss.disabled=writing||!available;
+    }else suggestedDetail.textContent='';
     stopRemove.hidden=!plan.stop;
     stopRemove.disabled=writing||!available;
     stopRemove.textContent=plan.at_stop||plan.near_stop?'Continue to destination':'Skip stop';
@@ -250,11 +274,7 @@
     stopAdd.hidden=!valid||Boolean(plan.stop);
     stopAdd.disabled=writing||!available||!plan.live;
     let message=stopMessage;
-    if(valid&&!message){
-      const eta=new Date(stopDraft.arrival_epoch*1000).toLocaleString([], {hour:'numeric',minute:'2-digit'});
-      const detour=stopDraft.detour_seconds?'+ '+Math.ceil(stopDraft.detour_seconds/60)+' min':'Along the route';
-      message=stopDraft.name+' · '+detour+' · Estimated arrival '+eta;
-    }
+    if(valid&&!message)message=tripStopEstimate(stopDraft);
     if(!message&&plan.at_stop)message='Driving ETA resumes after departure.';
     if(!message&&!plan.stop)message=!plan.live?'Waiting for fresh GPS.':stopDraft?'Preview this stop again for a current estimate.':'Choose a favorite or preview a suggestion in On the Way.';
     if(stopStatus.textContent!==message)stopStatus.textContent=message;
@@ -268,7 +288,13 @@
     try{
       const result=await request('owner_trip_stop_preview',{device_id:device.id,trip_ref:trip.trip_ref,
         destination_revision:trip.plan.destination_revision,stop_revision:plan.revision,source_kind:sourceKind,source_id:sourceId});
-      if(scope===stopScope){stopDraft=result.stop_preview;stopMessage='';}
+      if(scope===stopScope){
+        if(sourceKind==='proposed'){
+          const current=selected()?.owner_location?.trip?.current?.stop_plan?.suggestion;
+          if(current?.ref===sourceId)current.preview=result.stop_preview;
+        }else stopDraft=result.stop_preview;
+        stopMessage='';
+      }
     }catch(error){
       if(scope===stopScope)stopMessage=error.status?error.message:'Couldn’t calculate the detour. Try again.';
     }finally{
@@ -280,10 +306,12 @@
       void refresh();
     }
   }
-  async function setTripStop(add){
+  async function setTripStop(add,proposed=false){
     const device=selected(),trip=device?.owner_location?.trip?.current,plan=trip?.stop_plan;
-    if(!available||document.hidden||writing||!plan||(add?stopAdd.hidden||stopAdd.disabled:stopRemove.hidden))return;
-    const scope=stopScope,previewRef=add?stopDraft.ref:null;
+    const addButton=proposed?suggestedAdd:stopAdd;
+    const preview=proposed?plan?.suggestion?.preview:stopDraft;
+    if(!available||document.hidden||writing||!plan||(add?(addButton.hidden||addButton.disabled||!(preview?.expires_epoch>seconds())):stopRemove.hidden))return;
+    const scope=stopScope,previewRef=add?preview.ref:null;
     if(stopIntent?.preview_ref!==previewRef){
       stopIntent={device_id:device.id,trip_ref:trip.trip_ref,stop_revision:plan.revision,
         destination_revision:trip.plan.destination_revision,preview_ref:previewRef,request_id:crypto.randomUUID()};
@@ -297,7 +325,11 @@
       status.textContent=add?'Stop added to the trip.':'Trip continues to the final destination.';
     }catch(error){
       if(scope===stopScope){
-        if(error.status&&error.status<500){stopIntent=null;if(add)stopDraft=null;}
+        if(error.status&&error.status<500){
+          stopIntent=null;
+          if(proposed&&plan.suggestion?.preview?.ref===previewRef)plan.suggestion.preview=null;
+          else if(add)stopDraft=null;
+        }
         stopMessage=error.status&&error.status<500?error.message:'Couldn’t confirm the change. Try the same action again.';
       }
     }finally{writing=false;render();void refresh();}
@@ -306,6 +338,25 @@
   stopCompare.addEventListener('click',event=>{if(event.isTrusted)void previewTripStop('favorite',stopFavorite.value);});
   stopAdd.addEventListener('click',event=>{if(event.isTrusted)void setTripStop(true);});
   stopRemove.addEventListener('click',event=>{if(event.isTrusted)void setTripStop(false);});
+  suggestedAdd.addEventListener('click',event=>{if(event.isTrusted)void setTripStop(true,true);});
+  suggestedRefresh.addEventListener('click',event=>{if(event.isTrusted)void previewTripStop('proposed',selected()?.owner_location?.trip?.current?.stop_plan?.suggestion?.ref);});
+  async function changeStopSuggestion(choice,target){
+    const device=selected(),trip=device?.owner_location?.trip?.current;
+    if(writing||!available||!trip?.stop_plan||!target)return;
+    const scope=stopScope;writing=true;revision++;render();
+    try{
+      const result=await request('owner_trip_stop_suggestion',{device_id:device.id,trip_ref:trip.trip_ref,
+        destination_revision:trip.plan.destination_revision,choice,target_ref:target});
+      const current=devices.find(item=>item.id===device.id);
+      if(current&&result.owner_location)current.owner_location=result.owner_location;
+      if(scope===stopScope)stopMessage=choice==='dismiss'?'Stop suggestion dismissed.':choice==='share_favorite'?'Favorite shared for this trip.':'Favorite sharing stopped.';
+    }catch(error){
+      if(scope===stopScope)stopMessage=error.status?error.message:'Couldn’t update the suggestion. Try again.';
+    }finally{writing=false;render();void refresh();}
+  }
+  shareStopFavorite.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('share_favorite',stopFavorite.value);});
+  removeStopFavorite.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('remove_favorite',selected()?.owner_location?.trip?.current?.stop_plan?.shared_favorite?.id);});
+  suggestedDismiss.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('dismiss',selected()?.owner_location?.trip?.current?.stop_plan?.suggestion?.ref);});
   function renderTripExtras(device){
     const location=device?.owner_location,current=location?.trip?.current,point=location?.point,pin=current?.plan?.pickup;
     const availablePin=pin&&point&&point.expires_epoch>seconds()&&(!point.ends_epoch||point.ends_epoch>seconds())&&pin.expires_epoch>seconds();

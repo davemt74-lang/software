@@ -56,7 +56,8 @@
     const replyButton=get('trip-reply'),replyStatus=get('trip-reply-status');
     const history=window.VP3PhoneTripHistoryV1?.({host:document.getElementById('phone-trip-history'),
       load:async(id,before)=>(await request('trip_history',before?{before}:{})).trip_history});
-    const discovery=window.VP3PhoneDriveDiscoveryV1?.({host:document.getElementById('phone-drive-discovery')});
+    const discovery=window.VP3PhoneDriveDiscoveryV1?.({host:document.getElementById('phone-drive-discovery'),
+      suggestStop:request?fields=>request('trip_stop_suggest',fields):undefined});
     let routeRequest=null,reply=null;
     let pickup=null,pickupMarker=null;
     const pins={owner:{marker:null,ring:null},phone:{marker:null,ring:null},destination:{marker:null,ring:null},stop:{marker:null,ring:null}};

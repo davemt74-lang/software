@@ -534,6 +534,7 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         if($action==='push_preview')return vp3_phone_push_trip_preview_v1($pdo,$row,$input,$now);
         if($action==='trip_history')return ['trip_history'=>vp3_phone_trip_history_page_v1($pdo,$row,$input,$now)];
         if($action==='trip_eta')return ['route_claim'=>vp3_phone_trip_route_claim_v1($pdo,$row,$input,$now)];
+        if($action==='trip_stop_suggest')return ['stop_suggest_claim'=>vp3_phone_trip_stop_suggest_claim_v1($pdo,$row,$input,$now)];
         $receipt = [];
         $touch = (int)$row['last_seen_at'] < $now - 10;
         if ($action !== 'status') {
@@ -617,6 +618,10 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
         $claim=$result['route_claim'];
         if($claim)vp3_phone_trip_route_fetch_v1($pdo,$claim,$hash);
         return ['refreshed'=>$claim!==null];
+    }
+    if(array_key_exists('stop_suggest_claim',$result)){
+        $claim=$result['stop_suggest_claim'];
+        return $claim?vp3_phone_trip_stop_suggest_finish_v1($pdo,$claim,$hash):['duplicate'=>true];
     }
     // Return no owner or device data, after committing the withdrawal.
     return $result ?: throw new RuntimeException('Phone connection unavailable.',403);

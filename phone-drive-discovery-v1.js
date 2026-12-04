@@ -26,7 +26,7 @@
       return target.origin===location.origin&&/\/campaign\/[^/]+$/.test(target.pathname)?target.href:null;
     }catch{return null;}
   }
-  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh,remember,previewStop})=>{
+  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh,remember,previewStop,suggestStop})=>{
     if(!host)return null;
     const owner=Boolean(request),title=node('h3','On the Way'),status=node('p'),toggle=action('Turn on discovery'),
       open=action('Find dinner'),list=node('ul'),source=node('a','© OpenStreetMap contributors');
@@ -35,14 +35,49 @@
     source.hidden=true;host.append(title,status);
     if(owner)host.append(toggle);
     host.append(open,list,source);
+    const favorite=action('Suggest favorite'),suggestionStatus=node('p');
+    if(suggestStop){
+      favorite.hidden=true;suggestionStatus.setAttribute('role','status');
+      host.append(favorite,suggestionStatus);
+    }
     let scope='',fields=null,enabled=false,available=false,expanded=false,lastPoll=0,scanning=false,changing=false,error='';
+    let stopPlan=null,suggesting=false,suggestionError='',suggestionIntent=null,sentUntil=0;
     let rendered=[];
+    function suggestionActions(now){
+      const pending=stopPlan?.suggestion;
+      if(pending)sentUntil=0;
+      const shared=stopPlan?.shared_favorite;
+      const disabled=!available||!stopPlan?.can_suggest||Boolean(pending)||suggesting||sentUntil>now;
+      favorite.hidden=!shared;favorite.disabled=disabled;
+      if(shared)text(favorite,'Suggest favorite · '+shared.name);
+      for(const entry of rendered)if(entry.suggest)entry.suggest.disabled=disabled;
+      text(suggestionStatus,pending?'Suggested '+pending.name+' · Waiting for the owner':suggesting?'Calculating the detour…'
+        :sentUntil>now?'Suggestion sent.':suggestionError);
+    }
+    async function sendSuggestion(kind,id){
+      const now=Math.floor(Date.now()/1000);
+      if(!fields||!stopPlan?.can_suggest||!available||suggesting||sentUntil>now)return;
+      const active=scope;
+      const key=JSON.stringify([active,stopPlan.revision,kind,id]);
+      if(suggestionIntent?.key!==key)suggestionIntent={key,request:crypto.randomUUID()};
+      suggesting=true;suggestionError='';suggestionActions(now);
+      try{
+        await suggestStop({trip_ref:fields.trip_ref,destination_revision:fields.destination_revision,
+          stop_revision:stopPlan.revision,source_kind:kind,source_id:id,request_id:suggestionIntent.request});
+        if(active===scope){sentUntil=Math.floor(Date.now()/1000)+10;suggestionIntent=null;}
+      }catch(error){
+        if(active===scope)suggestionError=error.status===409?'This stop is unavailable or a suggestion is awaiting review.'
+          :error.status===429?'Wait a moment before suggesting another stop.':'Couldn’t confirm the suggestion. Try again.';
+      }finally{suggesting=false;if(active===scope)suggestionActions(Math.floor(Date.now()/1000));}
+    }
+    favorite.addEventListener('click',event=>{if(event.isTrusted&&stopPlan?.shared_favorite)void sendSuggestion('favorite',stopPlan.shared_favorite.id);});
     function renderStops(stops,canPlan=false){
       // Keep links focused while only the ETA changes.
       const ids=stops.map(stop=>JSON.stringify([stop.id,stop.name,stop.latitude,stop.longitude,stop.offer,stop.phone,canPlan]));
       if(ids.length!==rendered.length||ids.some((id,i)=>rendered[i]?.id!==id)){
         rendered=stops.map((stop,i)=>{
           const item=node('li'),timing=node('p'),maps=node('a','Directions');
+          let suggest=null;
           const target=new URL('https://www.google.com/maps/dir/');
           target.searchParams.set('api','1');target.searchParams.set('destination',stop.latitude+','+stop.longitude);
           maps.href=target.href;maps.target='_blank';maps.rel='noopener noreferrer';maps.referrerPolicy='no-referrer';
@@ -55,6 +90,12 @@
               if(event.isTrusted&&available&&fields)void previewStop('suggestion',stop.id);
             });
             item.append(preview);
+          }
+          if(suggestStop&&canPlan&&Number.isFinite(stop.detour_seconds)){
+            suggest=action('Suggest a stop');
+            suggest.setAttribute('aria-label','Suggest stop · '+stop.name);
+            suggest.addEventListener('click',event=>{if(event.isTrusted)void sendSuggestion('suggestion',stop.id);});
+            item.append(suggest);
           }
           if(typeof stop.phone==='string'&&/^\+[1-9][0-9]{7,14}$/.test(stop.phone)){
             const call=node('a','Call restaurant');
@@ -96,7 +137,7 @@
             }
             item.append(group,result);
           }
-          return {id:ids[i],item,timing};
+          return {id:ids[i],item,timing,suggest};
         });
         list.replaceChildren(...rendered.map(entry=>entry.item));
       }
@@ -127,25 +168,28 @@
       const active=Boolean(current&&['on_my_way','nearby'].includes(current.state)&&device.owner_location.point);
       const next=active?device.id+':'+current.trip_ref+':'+(current.plan?.destination_revision??0):'';
       if(next!==scope){
-        scope=next;lastPoll=0;expanded=false;error='';renderStops([]);
+        scope=next;lastPoll=0;expanded=false;error='';suggestionError='';suggestionIntent=null;sentUntil=0;renderStops([]);
       }
       fields=active?{device_id:device.id,trip_ref:current.trip_ref}:null;
+      stopPlan=current?.stop_plan;
+      if(suggestStop&&fields)fields.destination_revision=current.plan?.destination_revision;
       enabled=Boolean(active&&current.drive);
-      available=Boolean(connected&&(trip?.drive_ready||enabled));
-      host.hidden=!active||(!owner&&!enabled);
+      available=Boolean(connected&&(trip?.drive_ready||enabled||stopPlan?.can_plan));
+      host.hidden=!active||(!owner&&!enabled&&!stopPlan?.shared_favorite&&!stopPlan?.suggestion);
       if(host.hidden){renderStops([]);return;}
       const drive=current.drive;
       toggle.disabled=!available||changing;
       text(toggle,enabled?'Turn off discovery':'Turn on discovery');
       const count=drive?.state==='found'?drive.count:0;
       const statusText=count===1?'I found one place to eat ahead.':count>1?'I found '+count+' places to eat ahead.':'';
-      text(status,error||(enabled?statusText||messages[drive.state]||'':trip.drive_ready
+      text(status,error||(enabled?statusText||messages[drive.state]||'':!owner?'':trip.drive_ready
         ?'Use live GPS with routing and OpenStreetMap to find places to eat ahead on this trip.'
         :'On the Way needs a routing and map places provider.'));
       open.hidden=!count;
       const stops=count?drive.stops:[];
       source.hidden=!count;
-      renderStops(stops,Boolean(current.stop_plan?.can_plan&&current.stop_plan.live));
+      renderStops(stops,Boolean(stopPlan?.can_plan&&(owner?stopPlan.live:Object.hasOwn(stopPlan,'can_suggest'))));
+      if(suggestStop)suggestionActions(now);
       showResults();
       if(!owner||!enabled||!available||scanning||changing||document.hidden||Date.now()-lastPoll<16000
           ||drive.retry_epoch>now||['waiting_direction','waiting_location','stop_planned'].includes(drive.state))return;

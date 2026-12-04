@@ -120,10 +120,20 @@ require __DIR__.'/includes/member-header.php';
           <section id="phone-trip-stop" class="phone-notification-panel" aria-label="Optional trip stop" hidden>
             <h3>Optional stop</h3>
             <p id="phone-trip-stop-current" hidden></p>
+            <div id="phone-trip-stop-suggestion" hidden>
+              <strong>Suggested by this phone</strong>
+              <p id="phone-trip-stop-suggestion-detail"></p>
+              <button type="button" id="phone-trip-stop-suggestion-refresh">Refresh estimate</button>
+              <button type="button" id="phone-trip-stop-suggestion-add">Add stop</button>
+              <button type="button" id="phone-trip-stop-suggestion-dismiss">Dismiss</button>
+            </div>
             <div id="phone-trip-stop-favorites" hidden>
               <label for="phone-trip-stop-favorite">Favorite destination for the stop</label>
               <select id="phone-trip-stop-favorite"><option value="">Choose a favorite</option></select>
               <button type="button" id="phone-trip-stop-compare">Preview favorite stop</button>
+              <button type="button" id="phone-trip-stop-share-favorite" hidden>Share selected favorite with this phone</button>
+              <p id="phone-trip-stop-shared-favorite" hidden></p>
+              <button type="button" id="phone-trip-stop-remove-favorite" hidden>Stop sharing favorite</button>
             </div>
             <p id="phone-trip-stop-status" class="phone-detail-meta" role="status"></p>
             <button type="button" id="phone-trip-stop-add" hidden>Add stop</button>
