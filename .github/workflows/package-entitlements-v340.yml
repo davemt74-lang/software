@@ -507,6 +507,7 @@ jobs:
           node tests/phone-push-owner-browser-v1.mjs
           node tests/phone-media-drafts-browser-v1.mjs
           node tests/phone-media-review-browser-v1.mjs
+          node tests/video-rough-cut-browser-v1.mjs
           node tests/production-workspace-browser-v1.mjs
           node tests/production-desk-browser-v1.mjs
           node tests/production-email-browser-v1.mjs

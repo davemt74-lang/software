@@ -137,6 +137,7 @@
   let specialistMode = false;
   let workspace = false;
   let taskControlsView = null;
+  let videoRoughCutView = null;
   let officeAllLoaded = false;
   let officeList = null;
   const officePages = new Map();
@@ -236,6 +237,7 @@
   }
   function clear() {
     taskControlsView?.dispose(); taskControlsView = null;
+    videoRoughCutView?.dispose(); videoRoughCutView = null;
     stop();
     annotationGeometry?.disconnect();annotationGeometry = null;
     for (const value of annotationGmailCards.values()) window.VP3GmailCaptureChatV1?.dispose?.(value.host);
@@ -628,6 +630,7 @@
   }
   function showWorkspace(expanded) {
     if (!expanded) { taskControlsView?.dispose(); taskControlsView = null; }
+    if (!expanded) { videoRoughCutView?.dispose(); videoRoughCutView = null; }
     workspace = expanded;
     if (expanded) host.dataset.workspace = 'true';
     else delete host.dataset.workspace;
@@ -648,6 +651,8 @@
       void read();
     }
     if (family(selectedSpecialist) === 'tasks' && expanded && window.VP3TaskWorkspaceV1) mountTaskControls(scope(true));
+    if (family(selectedSpecialist) === 'video' && expanded) mountVideoRoughCut(scope(true));
+    if (!expanded && family(selectedSpecialist) === 'video') sections.replaceChildren();
     if (snapshot) render();
     else renderSpecialists();
     positionSpecialist();
@@ -1235,7 +1240,8 @@
     const profileWorkspace = id === 'profile' && window.VP3_PROFILE_WORKSPACE_V1?.endpoint && window.VP3ProfileWorkspaceV1?.mountWorkspace;
     const transcriptCanvas = id === 'transcripts' && typeof window.STONEFELLOW_TRANSCRIPTION_CANVAS?.open === 'function';
     workspaceButton = button(transcriptCanvas ? 'Open Transcription Intelligence'
-      : ['annotation','gmail','media','curiosity','coding','marketing','profile'].includes(id) ? 'Full report' : 'Open workspace',event => {
+      : id === 'video' && window.VP3VideoRoughCutV1 ? 'Draft a rough cut'
+        : ['annotation','gmail','media','curiosity','coding','marketing','profile'].includes(id) ? 'Full report' : 'Open workspace',event => {
       if (!transcriptCanvas) { showWorkspace(true); return; }
       openSavedTranscription(scope(),event);
     });
@@ -3161,6 +3167,14 @@
       current:() => opened && officeWorkspace() && !participant() && signature(current) === signature(scope(true)),
       onChange:() => { stop(); void read(); }});
   }
+  function mountVideoRoughCut(current) {
+    if (videoRoughCutView || !current || participant()) return;
+    videoRoughCutView = window.VP3VideoRoughCutV1?.mount({
+      host:sections, scope:current, csrf:window.STONEFELLOW_CHAT?.csrf || cfg.csrf,
+      current:() => opened && specialistMode && workspace && family(selectedSpecialist) === 'video'
+        && signature(current) === signature(scope(true)),
+    });
+  }
   function openTaskDelivery(ref) {
     if(typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref)||participant())return false;
     if(!(opened&&specialistMode&&family(selectedSpecialist)==='tasks')&&!openSpecialist('tasks',null,{label:'Tasks & Lists',fullReport:true}))return false;
@@ -3686,6 +3700,7 @@
   }
   function renderWorkspaceSources(current) {
     const specialist = family(selectedSpecialist);
+    if (specialist === 'video' && workspace && window.VP3VideoRoughCutV1) { mountVideoRoughCut(current); return; }
     if (specialist === 'operator') {renderOperatorHistory(current);return;}
     if (specialist === 'profile') {
       renderProfileWorkspace(current);
