@@ -99,3 +99,86 @@ function vp3_desk_story_needs_review_v1(PDO $pdo, array $s, ?string $story): voi
     $review=vp3_desk_story_reviews_v1($pdo,$s['production']['id'],[$story])[$story]??null;
     if (($review['label']??null)==='story_marked_ready') vp3_desk_event_v1($pdo,$s,'story_needs_review',$story);
 }
+
+/** Read pending reviews across the actor's active productions. */
+function vp3_desk_story_review_queue_v1(PDO $pdo, int $actor, mixed $after): array
+{
+    if (!is_string($after)) throw new RuntimeException('Choose a saved story review page.',422);
+    $at=time();$cursor=[];
+    if ($after!=='') {
+        if (!preg_match('/\A([0-9]{1,12}):([01]):([0-9]{1,12}):([a-f0-9]{32})\z/D',$after,$cursor)) {
+            throw new RuntimeException('Choose a saved story review page.',422);
+        }
+        if ((int)$cursor[1]>$at || (int)$cursor[1]<$at-900) throw new RuntimeException('Refresh Production Home before loading more reviews.',409);
+        $at=(int)$cursor[1];
+    }
+    $owned=(bool)vp3_desk_q_v1($pdo,"SELECT 1 FROM vp3_productions_v1 WHERE owner_user_id=? AND state='active' LIMIT 1",[$actor])->fetchColumn();
+    if (!$owned || !vp3_desk_tasks_ready_v1($pdo)) return ['ok'=>true,'can_review'=>$owned,'items'=>[],'next'=>''];
+
+    // A review flag follows its triggering task event in the same locked write, including on earlier builds.
+    $sql="SELECT q.* FROM (
+      SELECT p.id AS production_id,p.title AS production_title,n.id AS story_id,
+        COALESCE(NULLIF(n.title,''),s.title) AS story_title,n.contributor_id,n.source_owner_id,
+        review.created_epoch AS review_epoch,cause.label AS trigger_label,task.id AS task_id,task.title AS task_title,
+        COALESCE(d.overdue_count,0) AS overdue_count,COALESCE(d.next_due_epoch,0) AS next_due_epoch,
+        CASE WHEN d.overdue_count>0 THEN 0 ELSE 1 END AS overdue_order,
+        COALESCE(d.next_due_epoch,999999999999) AS deadline_order
+      FROM vp3_productions_v1 p JOIN vp3_desk_nodes_v1 n ON n.production_id=p.id AND n.kind='story' AND n.deleted=0
+      JOIN vp3_production_stories_v1 s ON s.id=n.source_id AND s.production_id=p.id AND s.owner_user_id=n.source_owner_id
+      JOIN vp3_desk_activity_v1 review ON review.id=(SELECT r.id FROM vp3_desk_activity_v1 r
+        WHERE r.production_id=p.id AND r.target_id=n.id AND r.label IN ('story_marked_ready','story_needs_review')
+        ORDER BY r.event_number DESC,r.id DESC LIMIT 1) AND review.label='story_needs_review'
+      LEFT JOIN vp3_desk_activity_v1 cause ON cause.production_id=p.id AND cause.event_number=review.event_number-1
+        AND cause.user_id=review.user_id AND cause.label IN ('task_progress_blocked','task_reopened')
+        AND EXISTS (SELECT 1 FROM vp3_desk_nodes_v1 original WHERE original.id=cause.target_id
+          AND original.production_id=p.id AND original.folder_id=n.id AND original.kind='production_task')
+      LEFT JOIN vp3_desk_nodes_v1 task ON task.id=cause.target_id AND task.production_id=p.id AND task.folder_id=n.id
+        AND task.kind='production_task' AND task.contributor_id=p.owner_user_id AND task.deleted=0 AND task.shared=1
+        AND EXISTS (SELECT 1 FROM vp3_desk_tasks_v1 t WHERE t.node_id=task.id)
+      LEFT JOIN (
+        SELECT child.production_id,child.folder_id,
+          SUM(CASE WHEN t.due_epoch>0 AND t.due_epoch<? THEN 1 ELSE 0 END) AS overdue_count,
+          MIN(CASE WHEN t.due_epoch>=? THEN t.due_epoch END) AS next_due_epoch
+        FROM vp3_desk_nodes_v1 child JOIN vp3_desk_tasks_v1 t ON t.node_id=child.id
+        JOIN vp3_productions_v1 parent ON parent.id=child.production_id
+        WHERE parent.owner_user_id=? AND parent.state='active' AND child.contributor_id=parent.owner_user_id
+          AND child.kind='production_task' AND child.deleted=0 AND child.shared=1 AND t.completed_epoch=0
+        GROUP BY child.production_id,child.folder_id
+      ) d ON d.production_id=p.id AND d.folder_id=n.id
+      WHERE p.owner_user_id=? AND p.state='active' AND (n.contributor_id=p.owner_user_id OR (n.shared=1 AND EXISTS (
+        SELECT 1 FROM vp3_production_members_v1 m JOIN users u ON u.id=m.user_id AND u.is_active=1
+        WHERE m.production_id=p.id AND m.user_id=n.contributor_id AND m.role IN ('producer','editor','contributor','viewer'))))
+    ) q";
+    $args=[$at,$at,$actor,$actor];
+    if ($cursor) {
+        $sql.=' WHERE q.overdue_order>CAST(? AS DECIMAL(18,0)) OR (q.overdue_order=CAST(? AS DECIMAL(18,0))
+            AND (q.deadline_order>CAST(? AS DECIMAL(18,0)) OR (q.deadline_order=CAST(? AS DECIMAL(18,0)) AND q.story_id>?)))';
+        array_push($args,(int)$cursor[2],(int)$cursor[2],(int)$cursor[3],(int)$cursor[3],$cursor[4]);
+    }
+    $rows=vp3_desk_q_v1($pdo,$sql.' ORDER BY q.overdue_order,q.deadline_order,q.story_id LIMIT 51',$args)->fetchAll(PDO::FETCH_ASSOC);
+    $items=[];$accounts=[$actor=>true];$last=null;
+    foreach ($rows as $row) {
+        if (count($items)===25) break;
+        $last=$row;
+        foreach ([(int)$row['contributor_id'],(int)$row['source_owner_id']] as $id) {
+            if (!array_key_exists($id,$accounts)) {
+                try { vp3_desk_user_v1($pdo,$id);$accounts[$id]=true; }
+                catch (RuntimeException $error) {
+                    if ($error instanceof PDOException || $error->getCode()!==403) throw $error;
+                    $accounts[$id]=false;
+                }
+            }
+            if (!$accounts[$id]) continue 2;
+        }
+        $items[]=[
+            'production_id'=>$row['production_id'],'production_title'=>$row['production_title'],
+            'story_id'=>$row['story_id'],'story_title'=>$row['story_title'],
+            'task_id'=>$row['task_id'],'task_title'=>$row['task_title'],
+            'reason'=>match($row['trigger_label']) {'task_progress_blocked'=>'blocked','task_reopened'=>'reopened',default=>null},
+            'review_epoch'=>(int)$row['review_epoch'],'overdue_count'=>(int)$row['overdue_count'],'next_due_epoch'=>(int)$row['next_due_epoch'],
+        ];
+    }
+    $next=$last&&(count($rows)===51||$last!==end($rows))
+        ?implode(':',[$at,$last['overdue_order'],$last['deadline_order'],$last['story_id']]):'';
+    return ['ok'=>true,'can_review'=>true,'items'=>$items,'next'=>$next];
+}

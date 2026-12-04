@@ -40,6 +40,14 @@ Story Readiness
   Reopening or blocking a linked task flags the story as Needs review until
   the owner reviews it again. Capture assignment progress remains on the card.
 
+Story Review Queue
+- Production Home lists stories flagged Needs review across your active owned
+  productions. Stories with overdue tasks come first, then the next upcoming
+  deadline. A row shows the task that triggered the review and what changed.
+- Open story and Open task use the same permissions as the Production Desk.
+  Mark Ready on the story to clear its review. If the task was removed, open
+  the story to review the remaining work. Earlier review flags are included.
+
 This package does not deploy itself or make a carrier call. Storyboards, image
 generation, executable connections and autonomous planning are future work.
 Database rollback is not claimed. Retain backups before upgrading.

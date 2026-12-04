@@ -52,14 +52,14 @@
         body:JSON.stringify({action, csrf_token:root.dataset.csrf, ...fields}), signal:controller.signal});
       const d = await r.json(); if (!r.ok || !d.ok) { const e = new Error(d.error || 'The saved result could not be verified.'); e.status = r.status; throw e; } return d;
     } catch (e) {
-      if ([401,403,404,419].includes(e.status) && action === 'read') clearDesk();
+      if ([401,403,404,419].includes(e.status) && ['read','list'].includes(action)) clearDesk();
       if (e.name === 'AbortError') throw new Error('The response timed out. Retry the same action to confirm its saved result.');
       if (action.startsWith('task_') && !e.status) throw new Error('The task response could not be confirmed. Retry the same action.');
       if (action === 'story_mark_ready' && !e.status) throw new Error('The story response could not be confirmed. Retry the same action.');
       throw e;
     } finally { clearTimeout(timeout); requests.delete(controller); }
   }
-  function clearDesk() { data = null; cards.replaceChildren(); $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren(); stage.hidden = true; if (dialog.open) dialog.close(); }
+  function clearDesk() { data = null; cards.replaceChildren(); $('desk-home').replaceChildren(); $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren(); stage.hidden = true; if (dialog.open) dialog.close(); }
   async function mutate(action, fields, options = {}) {
     if (busy || dead) return;
     const payload = {production_id:selected,...fields}, key = JSON.stringify([action,payload]);
@@ -85,13 +85,63 @@
     data = d; positions = structuredClone(d.layout.positions); layoutRevision = d.layout.revision; render();
     const u = new URL(location.href); u.searchParams.set('production',selected); history.replaceState(null,'',u);
   }
+  function storyReviewQueue() {
+    const region=el('section',undefined,'desk-story-review-queue');
+    const title='Story Review Queue';
+    region.setAttribute('aria-label',title);region.hidden=true;
+    const state=el('p');state.setAttribute('role','status');
+    const list=el('ol',undefined,'desk-review-list'),shown=new Set();
+    let next='',retryAt='',loading=false;
+    const more=button('Load more stories',()=>load(next));more.hidden=true;
+    const retry=button('Retry story reviews',()=>load(retryAt));retry.hidden=true;
+    region.append(el('h2',title),state,list,more,retry);
+
+    async function load(after='') {
+      if(loading||selected||dead)return;
+      loading=true;more.disabled=true;retry.hidden=true;
+      state.textContent='Loading story reviews…';
+      try {
+        const page=await request('story_review_queue',after?{after}:{});
+        if(!region.isConnected||selected||dead)return;
+        region.hidden=!page.can_review;
+        if(!after||!page.can_review){list.replaceChildren();shown.clear();}
+        for(const item of page.items){
+          if(shown.has(item.story_id))continue;
+          shown.add(item.story_id);
+          const row=el('li',undefined,'desk-review-item');row.dataset.storyId=item.story_id;
+          const details=el('div'),actions=el('div',undefined,'desk-actions');
+          const reason={blocked:'Task blocked',reopened:'Task reopened'}[item.reason];
+          const trigger=reason?reason+' · '+(item.task_title||'Task unavailable'):'Review requested';
+          const overdue=item.overdue_count?item.overdue_count+' overdue '+(item.overdue_count===1?'task':'tasks'):'';
+          const deadline=item.next_due_epoch?'Next due '+storyDeadline(item.next_due_epoch):'No upcoming deadline';
+          details.append(el('h3',item.story_title),el('p',item.production_title),
+            el('p',trigger+' · '+storyDeadline(item.review_epoch),'desk-review-trigger'),el('p',[overdue,deadline].filter(Boolean).join(' · ')));
+          const params=new URLSearchParams({production:item.production_id,source:item.story_id});
+          actions.append(link('Open story',base+'production-desk.php?'+params));
+          if(item.task_id){
+            params.delete('source');params.set('task',item.task_id);
+            actions.append(link('Open task',base+'production-desk.php?'+params));
+          }
+          row.append(details,actions);list.append(row);
+        }
+        next=page.next;more.hidden=!next;
+        state.textContent=shown.size||next?'':'No stories need review.';
+      }catch(e){
+        if(!region.isConnected||selected||dead)return;
+        if([401,403,419].includes(e.status)){list.replaceChildren();shown.clear();next='';}
+        region.hidden=false;more.hidden=true;retry.hidden=false;retryAt=e.status===409?'':after;
+        state.textContent=e.message;
+      }finally{loading=false;more.disabled=false;}
+    }
+    void load();return region;
+  }
   async function home(after = '') {
     const d = await request('list',after ? {after} : {});
-    if (dead) return;
+    if (dead||selected) return;
     $('desk-title').textContent = 'Production Home'; $('desk-layout-help').hidden = true; stage.hidden = true; $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren();
     const toolbar = $('desk-toolbar'); toolbar.replaceChildren(button('+ Production',createProduction,'desk-primary'),button('Refresh',async () => {try {await home();} catch(e) {announce(e.message,true);}}));
     if (window.VP3ProductionTaskQueueV1) toolbar.append(button('My Production Tasks',()=>showTaskQueue()));
-    const host = $('desk-home'); if (!after) {host.replaceChildren(el('p','Open a production to work with its shared stories, media and team.')); host.append(el('div',undefined,'desk-home-grid'));}
+    const host = $('desk-home'); if (!after) host.replaceChildren(storyReviewQueue(),el('p','Open a production to work with its shared stories, media and team.'),el('div',undefined,'desk-home-grid'));
     host.querySelector('[data-more]')?.remove(); const grid = host.querySelector('.desk-home-grid');
     for (const p of d.productions) {
       const card = el('article',undefined,'desk-production'); card.append(el('h2',p.title),el('p',p.brief),el('p',p.state === 'archived' ? 'Archived' : Number(p.owner_user_id) === uid ? 'Your production' : 'Shared with you'));
