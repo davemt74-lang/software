@@ -15,6 +15,7 @@ const temp=mkdtempSync(path.join(tmpdir(),'vp3-on-the-way-')),site=path.join(tem
 const calls=[],errors=[];
 const place=(id,name,lon,extra={})=>({type:'node',id,lat:33.45,lon,tags:{name,amenity:'restaurant',...extra}});
 let app,browser;
+const stopDurations=new Map();
 const provider=createServer(async (req,res)=>{
   const target=new URL(req.url,'http://localhost');
   const resources=target.pathname.split('/');
@@ -29,16 +30,17 @@ const provider=createServer(async (req,res)=>{
       {type:'way',id:6,center:{lat:33.45,lon:-112.09501},tags:{name:'Northside Tacos',amenity:'restaurant'}},
       place(7,'Mile Marker Coffee',-112.04,{amenity:'cafe'}),place(8,'Too Soon Coffee',-112.038,{amenity:'cafe'}),
       place(9,'Long Coffee Detour',-112.03,{amenity:'cafe'}),place(10,'Mesa Fuel',-112.09,{amenity:'fuel'}),
-      place(11,'',-112.089,{amenity:'toilets'}),place(12,'Members Only',-112.088,{amenity:'toilets',access:'customers'})]};
+      place(11,'',-112.089,{amenity:'toilets'}),place(12,'Members Only',-112.088,{amenity:'toilets',access:'customers'}),
+      place(13,'Desert Fuel',-112.083,{amenity:'fuel'})]};
   }else if(target.pathname.startsWith('/route/v1/driving/')){
     const points=resources.at(-1).split(';').map(c=>c.split(',').map(Number));
     const [origin,dest]=points;
-    data={code:'Ok',routes:[{duration:points.length===3?1140:960,
+    data={code:'Ok',routes:[{duration:points.length===3?(stopDurations.get(points[1][0])??1140):960,
       geometry:{type:'LineString',coordinates:points.length===3?points:[origin,[-112.105,33.453],dest]}}]};
   }else if(target.pathname.startsWith('/table/v1/driving/')){
     const points=resources.at(-1).split(';').map(c=>Number(c.split(',')[0]));
     const last=points.indexOf(-111.98);
-    const custom=new Map([[-112.04,[700,400]],[-112.038,[550,400]],[-112.03,[900,400]],[-112.09,[500,500]],[-112.089,[480,480]]]);
+    const custom=new Map([[-112.04,[700,400]],[-112.038,[550,400]],[-112.03,[900,400]],[-112.09,[500,500]],[-112.089,[480,480]],[-112.083,[540,480]]]);
     const duration=(from,to)=>{
       if(from===to)return 0;
       if(!from){
@@ -75,10 +77,24 @@ try{
     // Chromium's emulated position otherwise keeps the timestamp from setGeolocation.
     gps.getCurrentPosition=(success,failure,options)=>getPosition(position=>success({coords:position.coords,timestamp:Date.now()}),failure,options);
     window.SpeechRecognition ||= class {};
+    window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+    window.stopReviewSpeech=[];
+    let utterance=null;
+    Object.defineProperty(window,'speechSynthesis',{value:{get speaking(){return Boolean(utterance);},pending:false,
+      cancel(){utterance=null;},speak(item){
+        utterance=item;window.stopReviewSpeech.push(item.text);
+        queueMicrotask(()=>{if(utterance!==item)return;utterance=null;item.onend?.();});
+      }}});
     window.VP3TaskDictationV1={capture({onText,onEnd,current}){
       let active=true;
-      queueMicrotask(()=>{if(active&&current())onText(window.stopSearchSpeech,true);active=false;onEnd();});
-      return {get active(){return active;},cancel(){active=false;}};
+      const give=value=>{
+        if(!active)return;active=false;window.replyToStopReview=null;
+        if(window.speechSynthesis.speaking)throw Error('Capture opened before speech completed.');
+        if(current())onText(value,true);onEnd();
+      };
+      if(window.stopSearchSpeech){const query=window.stopSearchSpeech;window.stopSearchSpeech=null;queueMicrotask(()=>give(query));}
+      else window.replyToStopReview=give;
+      return {get active(){return active;},cancel(){if(active){active=false;window.replyToStopReview=null;onEnd();}}};
     }};
   });
   const handset=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -431,15 +447,53 @@ try{
   const returnedPanel=returned.locator('#phone-drive-discovery');
   await returnedPanel.getByRole('button',{name:'Show stops',exact:true}).click();
   await returnedPanel.getByRole('button',{name:'Suggest stop · Mile Marker Coffee'}).waitFor();
+  async function voiceReply(value){
+    await main.waitForFunction(()=>typeof window.replyToStopReview==='function');
+    await main.evaluate(text=>window.replyToStopReview(text),value);
+  }
+  const speechIncludes=pattern=>main.waitForFunction(value=>window.stopReviewSpeech.some(text=>new RegExp(value).test(text)),pattern);
+  const currentStop=async()=> (await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.stop_plan.stop;
+  await speechIncludes('Mile Marker Coffee is 12 minutes ahead and adds 3 minutes');
+  await voiceReply('Don’t add it.');
+  await ownerPanel.getByText(/Say “Add it,” “Next option,” or “Keep going.”/).waitFor();
+  assert.equal(await currentStop(),null,'an unrecognized or negated command cannot add a stop');
+  await ownerPanel.getByRole('button',{name:'Listen for a reply'}).click();
+  await voiceReply('Keep going.');
+  await speechIncludes('Continuing to your destination');
   await ownerPanel.getByRole('button',{name:'Preview stop · Mile Marker Coffee'}).click();
   await stopPanel.getByText(/Mile Marker Coffee · \+ 3 min · Estimated arrival/).waitFor();
 
+  db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('UPDATE vp3_phone_trip_stops_v1 SET preview_retry=0');`);
+  stopDurations.set(-112.04,1200);
+  await ownerPanel.getByRole('button',{name:'Hear stop options'}).click();
+  const reviewAttempt=main.waitForResponse(response=>response.url().endsWith('/api/phone-tracking-v1.php')
+    &&response.request().method()==='POST'&&response.request().postDataJSON().action==='owner_trip_stop_preview');
+  await voiceReply('Add it.');
+  const earlierVoicePreview=(await data(await reviewAttempt)).stop_preview;
+  await speechIncludes('The detour changed.*adds 4 minutes');
+  assert.equal(await currentStop(),null,'a larger detour requires another confirmation');
+  await voiceReply('Keep going.');
+  stopDurations.delete(-112.04);
+
   await ownerPanel.getByLabel('Stop type').selectOption('fuel');
   await ownerPanel.getByLabel('From (min ahead)').fill('5');
-  await ownerPanel.getByLabel('Max detour (min)').fill('2');
+  await ownerPanel.getByLabel('Max detour (min)').fill('3');
   await ownerPanel.getByRole('button',{name:'Search route',exact:true}).click();
   await ownerPanel.getByText('Mesa Fuel',{exact:true}).waitFor({timeout:30000});
   assert.equal(await ownerPanel.getByText('Mile Marker Coffee',{exact:true}).count(),0);
+  assert.equal((await ownerAPI('owner_trip_stop_set',{device_id:device.id,trip_ref:searchContext.trip_ref,
+    destination_revision:searchContext.plan.destination_revision,stop_revision:0,preview_ref:earlierVoicePreview.ref})).status(),409,
+    'an already-produced voice preview cannot be added after the trip search changes');
+  await ownerPanel.getByRole('button',{name:'Hear stop options'}).click();
+  await speechIncludes('Mesa Fuel is');
+  await voiceReply('Next option.');
+  await speechIncludes('Desert Fuel is');
+  stopDurations.set(-112.083,1250);
+  await voiceReply('Add it.');
+  await speechIncludes('This stop now exceeds your detour limit');
+  assert.equal(await currentStop(),null,'the fresh route estimate cannot bypass the detour cap');
+  await voiceReply('Keep going.');
+  stopDurations.delete(-112.083);
 
   await ownerPanel.getByLabel('Stop type').selectOption('restroom');
   await ownerPanel.getByLabel('Max detour (min)').fill('1');
@@ -447,8 +501,18 @@ try{
   await ownerPanel.getByText('Restroom',{exact:true}).waitFor({timeout:30000});
   assert.equal(await ownerPanel.getByText('Members Only',{exact:true}).count(),0);
   assert.ok(calls.some(call=>call.query?.includes('["amenity"~"^(toilets)$"]')));
+  assert.equal((await ownerAPI('owner_trip_stop_preview',{device_id:device.id,trip_ref:searchContext.trip_ref,
+    destination_revision:searchContext.plan.destination_revision,stop_revision:0,source_kind:'suggestion',source_id:'node:11',search_ref:custom.search_ref})).status(),409);
+  stopDurations.set(-112.089,995);
+  await ownerPanel.getByRole('button',{name:'Hear stop options'}).click();
+  await speechIncludes('Restroom is');
+  assert.equal(await currentStop(),null,'hearing a prompt alone cannot add the offered stop');
+  await voiceReply('Add it.');
+  await speechIncludes('Restroom added. Estimated arrival at your destination');
+  assert.equal((await currentStop()).name,'Restroom');
+  await returned.locator('#phone-owner-trip-stop').filter({hasText:'Restroom'}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('PASS On the Way browser: bounded route searches, spoken requests, companion results, trip opt-in, road route, dinner, stop approvals, Location memory, GPS fallback and departure.');
+  console.log('PASS On the Way browser: bounded route searches, spoken options, confirmation, changed and over-limit detours, companion updates, trip opt-in, Location memory, GPS fallback and departure.');
 }finally{
   if(browser)await browser.close();
   if(app)app.kill();

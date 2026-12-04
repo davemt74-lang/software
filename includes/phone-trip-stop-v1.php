@@ -354,16 +354,18 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
     $revision=$input['stop_revision']??null;$destination=$input['destination_revision']??null;
     $request=$input['request_id']??null;$preview=$input['preview_ref']??null;
     $kind=$input['source_kind']??null;$source=$input['source_id']??null;
+    $searchRef=$input['search_ref']??null;$boundSearch=array_key_exists('search_ref',$input);
     $compare=$action==='owner_trip_stop_preview';
     if(!vp3_phone_trip_controls_ref_v1($id)||!vp3_phone_trip_controls_ref_v1($ref)||!is_int($revision)||$revision<0
         ||!is_int($destination)||$destination<0||!is_string($request)||!preg_match('/^[A-Za-z0-9_.:-]{12,100}$/D',$request)
-        ||($compare?(count($input)!==7||!($kind==='proposed'?vp3_phone_trip_controls_ref_v1($source):vp3_phone_trip_stop_source_valid_v1($kind,$source)))
+        ||($boundSearch&&(!$compare||$kind!=='suggestion'||!is_string($searchRef)||!preg_match('/^[a-f0-9]{64}$/D',$searchRef)))
+        ||($compare?(count($input)!==($boundSearch?8:7)||!($kind==='proposed'?vp3_phone_trip_controls_ref_v1($source):vp3_phone_trip_stop_source_valid_v1($kind,$source)))
             :(count($input)!==6||!array_key_exists('preview_ref',$input)||($preview!==null&&!vp3_phone_trip_controls_ref_v1($preview)))))
         throw new RuntimeException('Choose the active trip and stop.',422);
     if(!vp3_phone_trip_stop_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to add a trip stop.',503);
     $hash=hash('sha256',$request);
     $signature=hash('sha256',json_encode([$action,$id,$ref,$revision,$destination,$preview],JSON_THROW_ON_ERROR));
-    $claim=vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$ref,$revision,$destination,$compare,$kind,$source,$preview,$hash,$signature):array{
+    $claim=vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$ref,$revision,$destination,$compare,$kind,$source,$preview,$hash,$signature,$searchRef):array{
         vp3_phone_account_v1($pdo,$owner,true);
         $d=vp3_phone_row_v1($pdo,$owner,$id);$now=time();
         [$trip,$share,$controls]=vp3_phone_trip_controls_active_v1($pdo,$d,$ref,$now);
@@ -378,6 +380,8 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
         if($compare){
             if(!$context)throw new RuntimeException('Share a route and wait for fresh GPS to preview the stop.',409);
             if(!empty($row['stop_json']))throw new RuntimeException('Finish or skip the current stop first.',409);
+            if($searchRef!==null&&$searchRef!==vp3_phone_drive_current_search_ref_v1($pdo,$ref))
+                throw new RuntimeException('The route search changed. Review the new options.',409);
             if((int)($row['preview_retry']??0)>$now)throw new RuntimeException('Wait a moment before previewing another stop.',429);
             if($kind==='proposed'){
                 $favorite=vp3_phone_trip_stop_favorite_v1($pdo,$owner,$row['shared_favorite']??null);
@@ -387,13 +391,14 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
             }else{
                 $stop=vp3_phone_trip_stop_candidate_v1($pdo,$d,$trip,$share,$context['place'],$kind,$source,$now);
             }
+            if($searchRef!==null)$stop['detour_limit']??=VP3_DRIVE_MAX_DETOUR_V1;
             if(vp3_phone_drive_distance_v1($stop,$context['place'])<75)
                 throw new RuntimeException('This stop is already at the final destination.',422);
             if(!$row)vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_trip_stops_v1(trip_ref) VALUES(?)',[$ref]);
             $attempt=bin2hex(random_bytes(16));
             vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET preview_ref=?,preview_json=NULL,preview_retry=? WHERE trip_ref=?',[$attempt,$now+6,$ref]);
             return ['attempt'=>$attempt,'credential'=>$d['token_hash'],'base'=>$base,'context'=>$context,'stop'=>$stop,
-                'destination_revision'=>$destination,'kind'=>$kind,'source'=>$source];
+                'destination_revision'=>$destination,'kind'=>$kind,'source'=>$source,'search_ref'=>$searchRef];
         }
         if($preview!==null){
             $review=($suggestion['review']['ref']??null)===$preview?$suggestion['review']
@@ -404,6 +409,9 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
                 ||!hash_equals($review['provider_hash'],$context['route']['provider_hash']))
                 throw new RuntimeException('Preview the stop again before adding it.',409);
             $stop=$review['stop'];
+            if(isset($review['search_ref'])&&($review['search_ref']!==vp3_phone_drive_current_search_ref_v1($pdo,$ref)
+                ||vp3_phone_drive_distance_v1($review['origin'],$context['point'])>300))
+                throw new RuntimeException('The route search or location changed. Review the current stop.',409);
             if($review['kind']==='favorite'){
                 $saved=vp3_phone_trip_stop_candidate_v1($pdo,$d,$trip,$share,$context['place'],'favorite',$review['source'],$now);
                 if(!vp3_phone_trip_stop_favorite_matches_v1($saved,$stop))
@@ -480,6 +488,11 @@ function vp3_phone_trip_stop_preview_finish_v1(PDO $pdo,int $owner,string $id,st
         if(!$context||!hash_equals($d['token_hash'],$claim['credential'])||($row['preview_ref']??null)!==$claim['attempt']||$row['stop_json']!==null)
             throw new RuntimeException('The trip changed while calculating the detour. Preview it again.',409);
         $review=vp3_phone_trip_stop_build_review_v1($claim,$context,$estimate,$now,$claim['kind'],$claim['source']);
+        if(isset($claim['search_ref'])){
+            if($claim['search_ref']!==vp3_phone_drive_current_search_ref_v1($pdo,$ref))
+                throw new RuntimeException('The route search changed. Review the new options.',409);
+            $review['search_ref']=$claim['search_ref'];
+        }
         if($claim['kind']==='proposed'){
             $suggestion=vp3_phone_trip_stop_suggestion_v1($row,$now);
             $favorite=vp3_phone_trip_stop_favorite_v1($pdo,$owner,$row['shared_favorite']??null);
