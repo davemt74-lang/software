@@ -11,6 +11,11 @@
     unscheduled: 'No due date', unassigned: 'Unassigned', blocked: 'Blocked', completed: 'Completed'
   };
   const progressLabels = {open:'Open',in_progress:'In progress',blocked:'Blocked'};
+  const eventLabels = {
+    contribution_added:'Task created',task_progress_open:'Marked open',task_progress_in_progress:'In progress',
+    task_progress_blocked:'Blocked',task_progress_note_updated:'Progress note updated',task_reply:'Reply',
+    task_resumed:'Work resumed',task_completed:'Completed',task_reopened:'Reopened'
+  };
   let progressFormCount = 0;
   const el = (tag, text = '', cls = '') => {
     const node = document.createElement(tag);
@@ -23,6 +28,14 @@
     control.type = 'button';
     control.addEventListener('click',handler);
     return control;
+  }
+  async function request(action, payload, signal) {
+    const response = await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal,
+      headers:{'Content-Type':'application/json','X-VP3-Working-Attention':cfg.binding},
+      body:JSON.stringify({action,csrf_token:cfg.csrf,...payload})});
+    const data = await response.json();
+    if (!response.ok || !data?.ok) throw Object.assign(Error(data?.error || 'This task request could not be verified.'),{status:response.status});
+    return data;
   }
   function sourceLink(label, production, id, parameter, newTab) {
     const link = el('a',label);
@@ -64,6 +77,126 @@
     details.append(form);
     return details;
   }
+
+  function taskHistory(task, {current, resume, expanded = false}) {
+    const details = el('details','','vp3-production-task-history');
+    const history = el('ol');
+    const status = el('p');
+    status.setAttribute('role','status');
+    const controls = el('div','','vp3-production-task-actions');
+    const form = el('form');
+    const label = el('label','Reply');
+    const reply = el('textarea');
+    reply.id = 'vp3-production-task-reply-'+(++progressFormCount);
+    label.htmlFor = reply.id;
+    reply.required = true;
+    reply.maxLength = 1000;
+    reply.rows = 3;
+    const send = el('button','Send reply');
+    send.type = 'submit';
+    const refresh = button('Refresh history',() => void loadHistory());
+    const older = button('Older updates',() => void loadHistory(true));
+    const resumeWork = button('Resume work',() => {
+      if (live() && !busy && page?.can_resume) void resume(page.revision);
+    });
+    controls.append(refresh,older,resumeWork);
+    form.append(label,reply,send);
+    details.append(el('summary','Task history'),status,history,controls,form);
+    const date = new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
+    const live = () => details.isConnected && current() && cfg === window.VP3_PRODUCTION_EMAIL_V1;
+    const target = {production_id:task.production_id,id:task.id};
+    let page = null, busy = false, retry = null;
+
+    function sync() {
+      form.hidden = !page?.can_reply;
+      older.hidden = !page?.before;
+      resumeWork.hidden = !resume || !page?.can_resume;
+      details.setAttribute('aria-busy',String(busy));
+      for (const control of [refresh,older,resumeWork,reply,send]) control.disabled = busy;
+    }
+    async function historyRequest(action, fields) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(),25000);
+      try {
+        return await request(action,{...target,...fields},controller.signal);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    function errorText(error, fallback) {
+      if ([401,403,404,419].includes(error.status)) {
+        page = null;
+        retry = null;
+        reply.value = '';
+        history.replaceChildren();
+      }
+      return error.status ? error.message : fallback;
+    }
+    async function loadHistory(more = false, confirmation = '') {
+      if (!live() || busy) return;
+      busy = true;
+      sync();
+      status.textContent = 'Loading task history…';
+      try {
+        const result = await historyRequest('task_history',{before:more?page.before:0});
+        if (!live()) return;
+        page = result;
+        if (!more) history.replaceChildren();
+        for (const item of result.items) {
+          const row = el('li');
+          const timestamp = el('time',date.format(item.at*1000));
+          timestamp.dateTime = new Date(item.at*1000).toISOString();
+          const caption = el('p',eventLabels[item.event]+' · '+item.author+' · ');
+          caption.append(timestamp);
+          row.append(caption);
+          if (item.note) row.append(el('p',item.note,'vp3-production-task-note'));
+          history.append(row);
+        }
+        status.textContent = confirmation || (history.childElementCount ? '' : 'No task updates yet.');
+      } catch (error) {
+        if (live()) status.textContent = errorText(error,'Could not load task history. Refresh to try again.');
+      } finally {
+        busy = false;
+        if (live()) sync();
+      }
+    }
+    form.addEventListener('submit',async event => {
+      event.preventDefault();
+      const note = reply.value.trim();
+      if (!live() || busy || !page?.can_reply || !note) return;
+      const values = {expected_revision:page.revision,note};
+      const key = JSON.stringify(values);
+      if (retry?.key !== key) retry = {key,id:crypto.randomUUID().replaceAll('-','')};
+      busy = true;
+      sync();
+      status.textContent = 'Sending reply…';
+      let refreshText = '';
+      try {
+        await historyRequest('task_reply',{...values,operation_id:retry.id});
+        if (!live()) return;
+        retry = null;
+        reply.value = '';
+        refreshText = 'Reply sent.';
+      } catch (error) {
+        if (!live()) return;
+        if (error.status === 409) {
+          retry = null;
+          refreshText = error.message;
+        } else {
+          status.textContent = errorText(error,'The reply could not be confirmed. Send it again to check.');
+        }
+      } finally {
+        busy = false;
+        if (live()) sync();
+      }
+      if (refreshText) await loadHistory(false,refreshText);
+    });
+    details.addEventListener('toggle',() => { if (details.open) void loadHistory(); });
+    details.open = expanded;
+    sync();
+    return details;
+  }
+
   function mount({host, productionId = '', current = () => true, edit = null, onChange = () => {}, newTab = false}) {
     const team = Boolean(productionId);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -91,14 +224,6 @@
         (chat?.workingAttentionBinding === undefined || chat.workingAttentionBinding === cfg.binding) &&
         !window.VP3ParticipantContinuity?.selectedContext?.();
     };
-    async function request(action, payload, signal) {
-      const response = await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal,
-        headers:{'Content-Type':'application/json','X-VP3-Working-Attention':cfg.binding},
-        body:JSON.stringify({action,csrf_token:cfg.csrf,...payload})});
-      const data = await response.json();
-      if (!response.ok || !data?.ok) throw Object.assign(Error(data?.error || 'This task request could not be verified.'),{status:response.status});
-      return data;
-    }
     function setBusy() {
       root.setAttribute('aria-busy',String(loading || writing));
       for (const control of root.querySelectorAll('button,select,textarea')) control.disabled = loading || writing;
@@ -127,6 +252,8 @@
         }
         card.append(actions);
         if (item.can_progress) card.append(progressForm(item, values => update(item,'task_progress',values,'Production task progress updated.')));
+        if (item.can_view_history) card.append(taskHistory(item,{current:live,resume:revision=>
+          update({...item,revision},'task_progress',{progress:'in_progress',note:''},'Production task resumed.')}));
         list.append(card);
       }
       if (!items.length) list.append(el('p',cursor?'No matching tasks on this page.':'No matching production tasks.'));
@@ -213,5 +340,5 @@
     void load();
     return {dispose};
   }
-  window.VP3ProductionTaskQueueV1 = Object.freeze({mount,progressForm});
+  window.VP3ProductionTaskQueueV1 = Object.freeze({mount,progressForm,taskHistory});
 })();

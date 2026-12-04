@@ -25,7 +25,7 @@ $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_buil
 $githubCiTables=['agent_github_ci_insights_v1','agent_github_releases_v1','agent_github_linked_plans_v1','homeserver_linked_release_evidence_v1'];
 $newTables=array_merge($newTables,$githubCallTables,$githubChatTables,$githubCiTables);
 $deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1'];
-$newTables=array_merge($newTables,$deviceTables,['vp3_desk_tasks_v1']);
+$newTables=array_merge($newTables,$deviceTables,['vp3_desk_tasks_v1','vp3_desk_task_history_v1']);
 $partialSpeech=[
     'partial-production-task-state'=>['vp3_desk_tasks_v1','progress_state'],
     'partial-production-task-note'=>['vp3_desk_tasks_v1','progress_note'],
@@ -342,7 +342,7 @@ $missingHardware=$missingHardware||in_array($mode,array_map(fn($table)=>'missing
 $missingGithubCalls=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCallTables),true);
 $missingGithubChat=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubChatTables),true);
 $missingGithubCi=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCiTables),true);
-$missingDeskTasks=$mode==='missing-vp3_desk_tasks_v1';
+$missingDeskTasks=in_array($mode,['missing-vp3_desk_tasks_v1','missing-vp3_desk_task_history_v1'],true);
 $missingTable=$missingDeskTasks||$missingGithubCi||$mode==='missing-phone_browser_account_settings_v1'||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
 $modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
 $fixture->exec('CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY)');
@@ -611,7 +611,7 @@ if($music){
     $needsConnection = $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
-    if($missingDeskTasks)check(!vp3_desk_tasks_ready_v1($fixture)&&vp3_desk_ready_v1($fixture),'Missing task storage must leave the existing desk installed and show the upgrade control');
+    if($missingDeskTasks)check(!table_exists(substr($mode,8))&&vp3_desk_ready_v1($fixture),'Missing task storage must leave the existing desk installed and show the upgrade control');
     if($missingGithubCalls)check(!vp3_github_escalations_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub escalation GET must report missing storage without installing it');
     if($missingGithubCi){$ready=match(substr($mode,8)){'agent_github_releases_v1'=>vp3_github_releases_ready_v1($fixture),'agent_github_linked_plans_v1','homeserver_linked_release_evidence_v1'=>vp3_github_linked_ready_v1($fixture),default=>vp3_github_ci_ready_v1($fixture)};check(!$ready&&!table_exists(substr($mode,8)),'CI/release GET must not install storage');}
     if($missingGithubChat)check(!vp3_chat_github_watches_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub Chat GET must report missing storage without installing it');

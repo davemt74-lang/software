@@ -329,8 +329,15 @@
       id:node.id,expected_revision:node.revision,completed:!task.completed
     },{message:task.completed?'Production task reopened.':'Production task completed.'}),'desk-primary'));
     host.append(actions);
-    if(task.progress_note)host.append(el('p',task.progress_note,'vp3-production-task-note'));
-    if(task.can_progress&&window.VP3ProductionTaskQueueV1)host.append(window.VP3ProductionTaskQueueV1.progressForm(task,values=>
+    const queue=window.VP3ProductionTaskQueueV1;
+    if(task.can_view_history&&queue){
+      const productionId=selected,version=openVersion;
+      host.append(queue.taskHistory({production_id:productionId,id:node.id},{
+        expanded:true,current:()=>dialog.open&&openVersion===version&&selected===productionId,
+        resume:revision=>mutate('task_progress',{id:node.id,expected_revision:revision,progress:'in_progress',note:''},{message:'Production task resumed.'})
+      }));
+    }else if(task.progress_note)host.append(el('p',task.progress_note,'vp3-production-task-note'));
+    if(task.can_progress&&queue)host.append(queue.progressForm(task,values=>
       mutate('task_progress',{id:node.id,expected_revision:node.revision,...values},{message:'Production task progress updated.'})));
   }
   async function inspect(n) {

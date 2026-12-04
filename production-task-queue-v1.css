@@ -25,3 +25,16 @@
 .vp3-production-task-progress textarea {width:100%;box-sizing:border-box;resize:vertical}
 .vp3-production-task-progress button {justify-self:start}
 .vp3-production-task-progress [role=status]:empty {display:none}
+.vp3-production-task-history {border-top:1px solid #c6d0dd;min-width:0;margin:6px 0 0;padding-top:6px}
+.vp3-production-task-history summary {cursor:pointer;padding:6px 0}
+.vp3-production-task-history ol {display:grid;gap:8px;margin:8px 0;padding:0;list-style:none}
+.vp3-production-task-history li {border-inline-start:2px solid #c6d0dd;padding:0 8px;overflow-wrap:anywhere}
+.vp3-production-task-history li p {margin:0 0 4px}
+.vp3-production-task-history form:not([hidden]) {display:grid;gap:6px;margin-top:10px}
+.vp3-production-task-history form :is(textarea,button) {
+    font:inherit;color:inherit;min-height:40px;max-width:100%;border:1px solid #c6d0dd;border-radius:8px;
+    padding:7px 10px;background:transparent;
+}
+.vp3-production-task-history textarea {width:100%;box-sizing:border-box;resize:vertical}
+.vp3-production-task-history form button {justify-self:start}
+.vp3-production-task-history [role=status]:empty {display:none}
