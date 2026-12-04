@@ -26,7 +26,12 @@ $githubCiTables=['agent_github_ci_insights_v1','agent_github_releases_v1','agent
 $newTables=array_merge($newTables,$githubCallTables,$githubChatTables,$githubCiTables);
 $sharedListTables=['agent_task_list_settings_v4','agent_task_list_assignments_v4','agent_task_list_phone_prefs_v4','agent_task_list_reminders_v4','agent_task_list_events_v4'];
 $newTables=array_merge($newTables,$sharedListTables);
+$newTables[]='vp3_video_rough_cut_saves_v1';
 require_once dirname(__DIR__).'/includes/task-list-followthrough-v4.php';
+$roughCutDdl=file_get_contents(dirname(__DIR__).'/includes/agent-video-rough-cut-v1.php');
+$roughCutStart=strpos($roughCutDdl,'function vp3_video_rough_cut_schema_v1(');
+$roughCutEnd=strpos($roughCutDdl,'function vp3_video_rough_cut_ready_v1(',$roughCutStart);
+eval(substr($roughCutDdl,$roughCutStart,$roughCutEnd-$roughCutStart));
 $deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1'];
 $newTables=array_merge($newTables,$deviceTables,['vp3_desk_tasks_v1','vp3_desk_task_history_v1']);
 $partialSpeech=[
@@ -134,6 +139,7 @@ foreach($musicTables as $table=>$column)foreach(['missing-get','missing-post','p
 $musicModes=array_merge(['music-ready-get','music-preserve-post'],array_keys($musicFaultModes));
 if (!isset($argv[1])) {
     $modes=array_merge(['post', 'already-ready', 'missing-db', 'csrf', 'get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],array_map(fn($table)=>'missing-'.$table,$newTables),array_keys($partialSpeech),$phoneContactModes,$operatorPolicyModes,$ownerPhoneModes,$musicModes);
+    $modes[]='missing-vp3_video_rough_cut_saves_v1';
     foreach ($modes as $mode) {
         $command = escapeshellarg(PHP_BINARY).(php_ini_loaded_file() ? ' -c '.escapeshellarg(php_ini_loaded_file()) : '').' '.escapeshellarg(__FILE__).' '.escapeshellarg($mode);
         passthru($command, $status);
@@ -282,7 +288,7 @@ $testDdl=file_get_contents(dirname(__DIR__).'/includes/phone-test-mode-v1.php');
 $testStart=strpos($testDdl,'function vp3_phone_test_ready_v1(');$testEnd=strpos($testDdl,'function vp3_phone_test_need_v1(',$testStart);
 eval(substr($testDdl,$testStart,$testEnd-$testStart));
 require_once dirname(__DIR__).'/includes/phone-browser-settings-v1.php';
-function vp3_phone_workspace_ensure_schema_v1(PDO $connection):void{vp3_phone_test_install_v1($connection);vp3_phone_browser_settings_install_v1($connection);$GLOBALS['calls'][]=__FUNCTION__;}
+function vp3_phone_workspace_ensure_schema_v1(PDO $connection):void{vp3_phone_test_install_v1($connection);vp3_phone_browser_settings_install_v1($connection);vp3_video_rough_cut_schema_v1($connection,'');$GLOBALS['calls'][]=__FUNCTION__;}
 require_once dirname(__DIR__).'/includes/production-desk-schema-v1.php';
 function vp3_phone_schema_v1(PDO $connection): void
 {
@@ -346,7 +352,8 @@ $missingGithubCalls=in_array($mode,array_map(fn($table)=>'missing-'.$table,$gith
 $missingGithubChat=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubChatTables),true);
 $missingGithubCi=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCiTables),true);
 $missingDeskTasks=in_array($mode,['missing-vp3_desk_tasks_v1','missing-vp3_desk_task_history_v1'],true);
-$missingTable=$missingDeskTasks||$missingGithubCi||$mode==='missing-phone_browser_account_settings_v1'||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
+$missingRoughCut=$mode==='missing-vp3_video_rough_cut_saves_v1';
+$missingTable=$missingRoughCut||$missingDeskTasks||$missingGithubCi||$mode==='missing-phone_browser_account_settings_v1'||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
 $modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
 $fixture->exec('CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY)');
 if($modern&&$mode!=='missing-ai-service-usage')$fixture->exec('ALTER TABLE ai_execution_ledger ADD COLUMN service_attempt_key TEXT');
@@ -365,7 +372,7 @@ if($modern && !in_array($mode,['owner-phone-old-get','owner-phone-old-post'],tru
     VP3OperatorOwnerPhoneV1::install($fixture);
     if($mode==='owner-phone-preserve-post')$fixture->exec("INSERT INTO phone_operator_owner_preferences_v1(owner_user_id,phone_e164,phone_revision,revision,updated_epoch) VALUES(1,'+16025550100',3,4,1800000000)");
 }
-if($modern){vp3_task_ft_schema_v4($fixture);vp3_phone_test_install_v1($fixture);vp3_motion_training_schema_v1($fixture);tv_schema_v1($fixture);reminder_schema_v1($fixture);if($mode!=='participants-only')vp3_task_lists_schema_v1($fixture);if($mode!=='lists-only')vp3_participant_updates_schema_v1($fixture);vp3_profile_handoff_ensure_schema_pa3($fixture);vp3_profile_call_ensure_schema_pa3c($fixture);vp3_profile_call_activity_ensure_schema_pa3c($fixture);vp3_profile_speech_ensure_schema_pa4a($fixture);profile_agent_ensure_schema($fixture);vp3_profile_attention_ensure_schema_pa4b($fixture);vp3_profile_projection_ensure_schema_pa4b($fixture);vp3_profile_event_clock_install_v1($fixture);}
+if($modern){vp3_video_rough_cut_schema_v1($fixture,'');vp3_task_ft_schema_v4($fixture);vp3_phone_test_install_v1($fixture);vp3_motion_training_schema_v1($fixture);tv_schema_v1($fixture);reminder_schema_v1($fixture);if($mode!=='participants-only')vp3_task_lists_schema_v1($fixture);if($mode!=='lists-only')vp3_participant_updates_schema_v1($fixture);vp3_profile_handoff_ensure_schema_pa3($fixture);vp3_profile_call_ensure_schema_pa3c($fixture);vp3_profile_call_activity_ensure_schema_pa3c($fixture);vp3_profile_speech_ensure_schema_pa4a($fixture);profile_agent_ensure_schema($fixture);vp3_profile_attention_ensure_schema_pa4b($fixture);vp3_profile_projection_ensure_schema_pa4b($fixture);vp3_profile_event_clock_install_v1($fixture);}
 if($modern){
     vp3_phone_schema_v1($fixture);
     vp3_github_escalations_install_v1($fixture);
@@ -544,6 +551,7 @@ if($music){
     foreach (['social_feed_schema_v1', 'knowledge_r6_ensure_schema', 'knowledge_r7_ensure_schema', 'knowledge_r8_ensure_schema', 'workspace_native_schema_v1', 'artist_music_v185_ensure_schema'] as $name) check(in_array($name, $calls, true), 'Upgrade did not reach '.$name);
     check(table_exists('tv_watching_state_v1') && table_exists('tv_watching_records_v1') && reminder_ready_v1($fixture) && $complete, 'Upgrade skipped TV/reminder storage');
     foreach($newTables as $table)check(table_exists($table),'Upgrade skipped required table '.$table);
+    check((int)$fixture->query('SELECT COUNT(*) FROM vp3_video_rough_cut_saves_v1')->fetchColumn()===0,'Upgrade must not create video drafts or save receipts');
     foreach($sharedListTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create phone grants, assignments, alerts, reminders or activity in '.$table);
     check(vp3_github_escalations_ready_v1($fixture),'Upgrade skipped real GitHub escalation storage');
     check(vp3_chat_github_watches_ready_v1($fixture),'Upgrade skipped real GitHub Chat watch storage');
@@ -612,7 +620,7 @@ if($music){
 } elseif ($mode === 'csrf') {
     check($error === 'Session expired. Please try again.' && $dbCalls === 0 && $calls === [], 'CSRF rejection allowed upgrade work');
 } else {
-    $needsConnection = $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
+    $needsConnection = $missingRoughCut || $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
     if($missingDeskTasks)check(!table_exists(substr($mode,8))&&vp3_desk_ready_v1($fixture),'Missing task storage must leave the existing desk installed and show the upgrade control');

@@ -15,8 +15,11 @@ function review_reject(callable $run,int $code,string $label): void{
 if(($argv[1]??'')==='--worker'){
     $input=json_decode((string)fgets(STDIN),true,512,JSON_THROW_ON_ERROR);define('STONEFELLOW_ROOT',$input['root']);$pdo=review_connect($input['dsn']);
     echo "READY\n";fflush(STDOUT);if(trim((string)fgets(STDIN))!=='GO')exit(2);
-    try{$result=$input['kind']==='upload'?vp3_phone_media_chunk_v1($pdo,$input['token'],$input['fields'],base64_decode($input['bytes'],true)):
-        vp3_phone_media_review_owner_v1($pdo,1,$input['action'],$input['fields'],static fn()=>true);
+    try{$result=match($input['kind']){
+        'upload'=>vp3_phone_media_chunk_v1($pdo,$input['token'],$input['fields'],base64_decode($input['bytes'],true)),
+        'rough-cut'=>vp3_video_rough_cut_save_v1($pdo,1,$input['project_id'],$input['fields'],static fn(bool $lock)=>vp3_phone_account_v1($pdo,1,$lock)),
+        default=>vp3_phone_media_review_owner_v1($pdo,1,$input['action'],$input['fields'],static fn()=>true),
+    };
         echo json_encode(['ok'=>true,'result'=>$result],JSON_THROW_ON_ERROR).PHP_EOL;
     }catch(Throwable $e){echo json_encode(['ok'=>false,'code'=>$e->getCode(),'error'=>$e->getMessage()],JSON_THROW_ON_ERROR).PHP_EOL;}exit;
 }
@@ -175,6 +178,87 @@ review_ok($offlineApproval['state']==='approved'&&(int)$pdo->query("SELECT COUNT
 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_devices_v1 SET token_hash=? WHERE owner_user_id=1 AND id=?',[hash('sha256','rotated'),$binding['device_id']]);
 review_ok(vp3_phone_push_source_target_v1($pdo,vp3_phone_row_v1($pdo,1,$binding['device_id']),['type'=>'media_review','id'=>$childView['review_ref'],'revision'=>1,'expires_epoch'=>time()+600],time())===null,'credential rotation invalidates queued review sources');
 
+$cutPhone = $pair(1,8);
+$cutBinding = ['device_id'=>$cutPhone['device']['id'],'generation'=>$cutPhone['device']['generation']];
+$cutSource = vp3_video_project_write_v1($pdo,1,0,'Interview',['width'=>1280,'height'=>720,'fps'=>24],[],'');
+$cutProject = $cutSource['project_id'];
+vp3_phone_project_owner_v1($pdo,1,$cutBinding+['expected_revision'=>0,'project_id'=>$cutProject,'auto_add'=>true]);
+$webm = file_get_contents(__DIR__.'/fixtures/phone-camera-recording-vp8.webm');
+$cutAssets = [];
+foreach (['Opening','Answer','Closing','Unreviewed'] as $title) {
+    $take = array_replace($fields($webm),$cutBinding,['mime_type'=>'video/webm','title'=>$title,'duration_seconds'=>1.0]);
+    vp3_phone_media_chunk_v1($pdo,$cutPhone['token'],$take,$webm);
+    $takeId = (int)vp3_phone_sql_v1($pdo,'SELECT asset_id FROM vp3_phone_media_submissions_v1 WHERE id=?',[$take['submission_id']])->fetchColumn();
+    $cutAssets[] = $takeId;
+    if ($title !== 'Unreviewed') $call('approve',$op($context($takeId),0));
+}
+$cutOriginal = vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$cutProject));
+$cutTimeline = $cutOriginal['timeline'];
+$cutTimeline[1] = array_replace($cutTimeline[1],['start'=>0,'duration'=>0.6,'trim_start'=>0.2,'trim_end'=>0.8]);
+$cutTimeline[0]['start'] = 1;
+$cutOriginal = vp3_video_project_write_v1($pdo,1,$cutProject,$cutOriginal['title'],$cutOriginal['settings'],$cutTimeline,$cutOriginal['revision']);
+$cutPreview = vp3_video_rough_cut_preview_v1($pdo,1,$cutProject);
+review_ok(array_column($cutPreview['takes'],'asset_id')===[$cutAssets[1],$cutAssets[0],$cutAssets[2]],
+    'rough cut takes use the saved order and exclude unapproved media');
+review_ok($cutPreview['takes'][0]['in_ms']===200&&$cutPreview['takes'][0]['out_ms']===800,
+    'rough cut suggestions inherit valid in and out points');
+review_ok(vp3_video_rough_cut_projects_v1($pdo,2,0)['projects']===[],'project selection stays private to its owner');
+review_reject(fn()=>vp3_video_rough_cut_preview_v1($pdo,2,$cutProject),404,'another owner cannot preview approved takes');
+
+$makeCut = static fn(array $takes):array=>[
+    'operation_id'=>bin2hex(random_bytes(16)),'project_revision'=>$cutOriginal['revision'],
+    'takes'=>array_map(static fn(array $take):array=>array_intersect_key($take,array_flip([
+        'asset_id','review_revision','duration_ms','in_ms','out_ms',
+    ])),$takes),
+];
+$cutInput = $makeCut($cutPreview['takes']);
+$cutAuthority = static fn(bool $lock)=>vp3_phone_account_v1($pdo,1,$lock);
+$saveCut = static fn(array $input)=>vp3_video_rough_cut_save_v1($pdo,1,$cutProject,$input,$cutAuthority);
+$duplicates = array_replace($cutInput,['takes'=>[$cutInput['takes'][0],$cutInput['takes'][0]]]);
+review_reject(fn()=>$saveCut($duplicates),422,'rough cut rejects repeated take IDs');
+$overflow = $cutInput;
+$overflow['takes'][0]['out_ms'] = $overflow['takes'][0]['duration_ms'] = 1200;
+review_reject(fn()=>$saveCut($overflow),422,'rough cut bounds out points to stored durations');
+review_reject(fn()=>$saveCut(array_replace($cutInput,['project_revision'=>str_repeat('0',64)])),409,
+    'rough cut rejects a stale source timeline');
+$unapproved = $cutInput;
+$unapproved['takes'][0]['asset_id'] = $cutAssets[3];
+review_reject(fn()=>$saveCut($unapproved),409,'a substituted unapproved take cannot enter a draft');
+vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_reviews_v1 SET revision=revision+1 WHERE asset_id=?',[$cutAssets[0]]);
+review_reject(fn()=>$saveCut($cutInput),409,'draft saves recheck approval revisions');
+vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_media_reviews_v1 SET revision=revision-1 WHERE asset_id=?',[$cutAssets[0]]);
+$receiptId = (int)$context($cutAssets[0])['message_id'];
+vp3_phone_sql_v1($pdo,"UPDATE chat_messages SET role='user' WHERE id=?",[$receiptId]);
+review_reject(fn()=>$saveCut($cutInput),409,'draft saves fence a take whose native approval source disappeared');
+vp3_phone_sql_v1($pdo,"UPDATE chat_messages SET role='assistant' WHERE id=?",[$receiptId]);
+if (!$mysql) {
+    $beforeDraft = (int)$pdo->query('SELECT COUNT(*) FROM video_editor_projects')->fetchColumn();
+    $pdo->exec("CREATE TRIGGER fail_rough_cut_receipt BEFORE INSERT ON vp3_video_rough_cut_saves_v1 BEGIN SELECT RAISE(ABORT,'fixture write failure'); END");
+    try {$saveCut($cutInput);throw new LogicException('The rough cut should have rolled back.');}
+    catch (PDOException $error) {review_ok(str_contains($error->getMessage(),'fixture write failure'),'draft receipt write failure reaches the caller');}
+    $pdo->exec('DROP TRIGGER fail_rough_cut_receipt');
+    review_ok((int)$pdo->query('SELECT COUNT(*) FROM video_editor_projects')->fetchColumn()===$beforeDraft,
+        'a failed receipt rolls back its new draft');
+}
+$chatCount = (int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn();
+$cutSaved = $saveCut($cutInput);
+$cutDraft = $cutSaved['draft']['id'];
+$cutSnapshot = vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$cutDraft));
+review_ok($cutDraft!==$cutProject&&array_column($cutSnapshot['timeline'],'source_id')===[$cutAssets[1],$cutAssets[0],$cutAssets[2]]
+    &&array_map('floatval',array_column($cutSnapshot['timeline'],'start'))===[0.0,0.6,1.6]
+    &&$cutSnapshot['settings']['fps']===24,'draft is a normal saved project with contiguous trimmed clips and inherited format');
+review_ok(vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$cutProject))===$cutOriginal
+    &&(int)$pdo->query('SELECT COUNT(*) FROM chat_messages')->fetchColumn()===$chatCount,
+    'rough cut saves never edit the source timeline or send Chat messages');
+review_ok($saveCut($cutInput)===array_replace($cutSaved,['replayed'=>true]),'lost-response rough cut retries return the existing draft');
+$retimed = $cutInput;
+$retimed['takes'][0]['in_ms'] += 50;
+review_reject(fn()=>$saveCut($retimed),409,'reusing the save operation with altered trims is rejected');
+if (!$mysql) {
+    vp3_phone_sql_v1($pdo,'DELETE FROM video_editor_projects WHERE user_id=? AND id=?',[1,$cutDraft]);
+    review_reject(fn()=>$saveCut($cutInput),409,'retrying a deleted draft cannot recreate it');
+}
+
 if($mysql){
     $race=static function(array $operations)use($dsn):array{
         $workers=[];try{foreach($operations as $operation){$pipes=[];$p=proc_open([PHP_BINARY,__FILE__,'--worker'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);if(!is_resource($p))throw new RuntimeException('Cannot start review writer.');$workers[]=[$p,$pipes];stream_set_timeout($pipes[1],20);fwrite($pipes[0],json_encode(['dsn'=>$dsn,'root'=>STONEFELLOW_ROOT]+$operation,JSON_THROW_ON_ERROR)."\n");fflush($pipes[0]);if(trim((string)fgets($pipes[1]))!=='READY')throw new RuntimeException('Writer did not reach barrier.');}
@@ -182,6 +266,11 @@ if($mysql){
             foreach($workers as [$p,$pipes]){$line=(string)fgets($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);if(proc_close($p)!==0||$err!=='')throw new RuntimeException('Concurrent writer failed: '.$err);$answers[]=json_decode($line,true,512,JSON_THROW_ON_ERROR);}return $answers;
         }finally{foreach($workers as [$p,$pipes]){if(is_resource($p))proc_terminate($p);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);}}
     };
+    $cutWorker = ['kind'=>'rough-cut','project_id'=>$cutProject,'fields'=>$makeCut($cutPreview['takes'])];
+    $cutRace = $race([$cutWorker,$cutWorker]);
+    review_ok($cutRace[0]['ok']&&$cutRace[1]['ok']&&$cutRace[0]['result']['draft']===$cutRace[1]['result']['draft']
+        &&$cutRace[0]['result']['replayed']!==$cutRace[1]['result']['replayed'],
+        'native MySQL competing identical rough cut saves commit one draft and replay once');
     $p=$pair(1,8);$b=['device_id'=>$p['device']['id'],'generation'=>$p['device']['generation']];$f=array_replace($fields($png),$b,['submission_id'=>bin2hex(random_bytes(16)),'route_revision'=>0]);vp3_phone_media_chunk_v1($pdo,$p['token'],$f,$png);
     $a=(int)vp3_phone_sql_v1($pdo,'SELECT asset_id FROM vp3_phone_media_submissions_v1 WHERE id=?',[$f['submission_id']])->fetchColumn();$c=$context($a);
     $one=['kind'=>'review','action'=>'media_review_retake','fields'=>$op($c,0,['instructions'=>'Concurrent request'])];

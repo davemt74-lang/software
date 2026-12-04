@@ -1,0 +1,26 @@
+VP3 Video Specialist rough cuts
+
+Upload and extract the full Cloud archive, run Database Upgrade, then reload
+Chat. The upgrade adds the private vp3_video_rough_cut_saves_v1 receipt table.
+Enable the Video Specialist in Specialist Management for an eligible account.
+
+Choose a saved project as a connected phone's Editor destination. Submit
+videos from the phone and approve each take in its private Chat card. In Chat,
+open the Video Specialist popup and select Draft a rough cut. Choose the
+source project, select takes, set their order and enter in/out times in seconds.
+
+The starting order follows the saved timeline, then receipt order for takes
+outside the timeline. A valid source trim carries into the draft. Other takes
+start with their full length. Preview a take to load its duration if needed.
+The current draft can hold up to 300 clips, matching the Video Editor limit.
+
+Save rough cut creates a new private editable project from the selected
+ranges. Choose Open draft in Video Editor to preview the assembled timeline
+and keep editing. The draft references the existing private media files.
+Save retries reuse the first draft for that exact request. Reload takes if
+the saved project or an approval changes during review.
+
+The first deployment check uses three real phone takes approved in Chat.
+Open the saved draft, preview all three clips, and confirm the editing controls
+are available. The suite covers real HTTP upload and approval, popup behavior,
+editor playback, revision conflicts, and native transaction races.

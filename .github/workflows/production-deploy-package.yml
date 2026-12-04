@@ -57,6 +57,8 @@ jobs:
             "task_routines": "templates-calendar-cycles-v3",
             "task_list_followthrough": "phone-assignment-quick-responses-v4",
             "task_list_followthrough_upgrade_note": "docs/TASK-LIST-FOLLOWTHROUGH-DEPLOY.txt",
+            "video_specialist_rough_cut": "approved-companion-takes-v1",
+            "video_specialist_rough_cut_upgrade_note": "docs/VIDEO-ROUGH-CUT-DEPLOY.txt",
             "task_phone_lists": "explicit-current-credential-grants-v3",
             "task_routines_upgrade_note": "docs/TASK-ROUTINES-PHONES-DEPLOY.txt",
             "task_reminders": "linked-recurring-and-calendar-days-1-30-v1",
@@ -1004,6 +1006,7 @@ jobs:
                       production-email-v1.js production-email-v1.css docs/PRODUCTION-EMAIL-DEPLOY.txt \
                       includes/phone-media-review-v1.php phone-media-review-owner-v1.js phone-media-review-holder-v1.js \
                       phone-media-review-v1.css phone-media-drafts-v1.js phone-media-drafts-v1.css docs/PHONE-MEDIA-REVIEW-DEPLOY.txt \
+                      includes/agent-video-rough-cut-v1.php api/video-rough-cut-v1.php video-rough-cut-v1.js video-rough-cut-v1.css docs/VIDEO-ROUGH-CUT-DEPLOY.txt \
                       includes/phone-project-routing-v1.php includes/video-project-state-v1.php video-project-sync-v1.js \
                       phone-editor-v1.css includes/phone-editor-app-view.php includes/agent-video-specialist-v1.php \
                       includes/phone-recording-media-v1.php \

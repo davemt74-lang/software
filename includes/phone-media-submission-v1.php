@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/media-studio-v86.php';
 require_once __DIR__.'/phone-project-routing-v1.php';
 require_once __DIR__.'/phone-media-review-v1.php';
+require_once __DIR__.'/agent-video-rough-cut-v1.php';
 
 /** Phone-initiated uploads use the pairing, independently of live camera sessions. */
 function vp3_phone_media_schema_v1(PDO $pdo,string $options): void
@@ -29,6 +30,7 @@ function vp3_phone_media_schema_v1(PDO $pdo,string $options): void
     )".$options);
     vp3_phone_project_routing_schema_v1($pdo,$options);
     vp3_phone_media_review_schema_v1($pdo,$options);
+    vp3_video_rough_cut_schema_v1($pdo,$options);
     vp3_production_schema_v1($pdo,$options);
 }
 

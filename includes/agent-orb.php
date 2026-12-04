@@ -55,6 +55,8 @@ try{if(function_exists('user_calendar_default_timezone_v1300')&&db() instanceof 
 <script src="<?= e(url('/task-controls-voice-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/task-controls-voice-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/task-workspace-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/task-workspace-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/task-chat-actions-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/task-chat-actions-v1.js'),0,12))) ?>" defer></script>
+<link rel="stylesheet" href="<?= e(url('/video-rough-cut-v1.css?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/video-rough-cut-v1.css'),0,12))) ?>">
+<script data-rough-cut-endpoint="<?= e(url('/api/video-rough-cut-v1.php')) ?>" src="<?= e(url('/video-rough-cut-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/video-rough-cut-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-activity-hub-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-activity-hub-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-top-of-mind-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-top-of-mind-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-orb-adapter.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-orb-adapter.js'),0,12))) ?>" defer></script>
