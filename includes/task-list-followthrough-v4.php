@@ -244,10 +244,11 @@ function vp3_task_ft_deliver_v4(PDO $pdo,array $candidate,DateTimeImmutable $now
     catch(RuntimeException $error){if($error instanceof PDOException)throw $error;$pdo->prepare("UPDATE agent_task_list_events_v4 SET owner_delivery=CASE WHEN owner_delivery='pending' THEN 'cancelled' ELSE owner_delivery END,notice_state=CASE WHEN notice_state='pending' THEN 'cancelled' ELSE notice_state END WHERE event_ref=?")->execute([$e['event_ref']]);return;}
     if($e['owner_delivery']==='pending'){
         $cid=(int)$e['conversation_id'];
-        if(!(int)$s['owner_updates']||$cid<1||$cid!==(int)$s['conversation_id'])$pdo->prepare("UPDATE agent_task_list_events_v4 SET owner_delivery='cancelled' WHERE event_ref=?")->execute([$e['event_ref']]);
+        $destination=(int)$s['owner_updates']&&$cid>0&&$cid===(int)$s['conversation_id'];
+        if($destination)try{vp3_task_controls_scope_v1($pdo,$u,$p,$cid);}catch(RuntimeException $error){if($error instanceof PDOException||!in_array($error->getCode(),[403,404,409],true))throw $error;$destination=false;}
+        if(!$destination)$pdo->prepare("UPDATE agent_task_list_events_v4 SET owner_delivery='cancelled' WHERE event_ref=?")->execute([$e['event_ref']]);
         else{
-            vp3_task_controls_scope_v1($pdo,$u,$p,$cid);
-            $context=['skip_brain_archive'=>true,'shared_list_followthrough_v4'=>['event_ref'=>$e['event_ref'],'kind'=>$e['kind'],'priority'=>$task['priority_rating']>=9||in_array($e['kind'],['blocked','overdue'],true)?'high':'normal','specialist'=>'tasks'],'tool_receipt'=>['capability'=>'tasks.manage','operation'=>'read','record_id'=>$task['id']],'sticky_notes'=>[['kind'=>'task_list','id'=>$list['id']]]];
+            $context=['skip_brain_archive'=>true,'shared_list_followthrough_v4'=>['event_ref'=>$e['event_ref'],'kind'=>$e['kind'],'priority'=>$task['priority_rating']>=9||$task['status']==='waiting'||in_array($e['kind'],['blocked','overdue'],true)?'high':'normal','specialist'=>'tasks'],'tool_receipt'=>['capability'=>'tasks.manage','operation'=>'read','record_id'=>$task['id']],'sticky_notes'=>[['kind'=>'task_list','id'=>$list['id']]]];
             $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,NULL,'assistant',?,?)")->execute([$cid,vp3_task_ft_text_v4($e,$task,$list),json_encode($context,JSON_THROW_ON_ERROR)]);$mid=(int)$pdo->lastInsertId();
             $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now->format('Y-m-d H:i:s'),$cid,(int)$u['id']]);
             $pdo->prepare("UPDATE agent_task_list_events_v4 SET owner_delivery='posted',owner_message_id=? WHERE event_ref=?")->execute([$mid,$e['event_ref']]);
@@ -325,11 +326,13 @@ function vp3_task_ft_summary_v4(PDO $pdo,array $scope,int $now): ?array
     try{vp3_task_controls_scope_v1($pdo,$scope['user'],$scope['principal'],max(0,$cid));}
     catch(RuntimeException $error){if($error instanceof PDOException||!in_array($error->getCode(),[403,404,409],true))throw $error;return null;}
     $q=$pdo->prepare("SELECT e.* FROM agent_task_list_events_v4 e JOIN agent_task_list_settings_v4 s ON s.owner_user_id=e.owner_user_id AND s.agent_scope_id=e.agent_scope_id AND s.list_id=e.list_id WHERE e.owner_user_id=? AND e.agent_scope_id=? AND e.conversation_id=? AND s.conversation_id=? AND s.owner_updates=1 AND e.owner_delivery IN ('pending','posted') AND e.created_epoch>? ORDER BY e.created_epoch DESC,e.event_ref DESC LIMIT 30");$q->execute([$owner,$agent,$cid,$cid,$now-86400]);
+    $best=null;
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $e)try{
-        [,,$list,$task]=vp3_task_ft_event_source_v4($pdo,$e,$now);$high=$task['priority_rating']>=9||in_array($e['kind'],['blocked','overdue'],true);
-        return ['priority'=>$high?2:1,'update'=>['specialist_id'=>'tasks','title'=>in_array($e['kind'],['blocked','overdue','urgent'],true)?'Shared list needs attention':'Shared list update','detail'=>vp3_task_ft_text_v4($e,$task,$list),'next_step'=>'Open Tasks & Lists → Follow-through to review assignments and responses.','event_ref'=>$e['event_ref'],'list_id'=>$list['id'],'task_id'=>$task['id']]];
+        [,,$list,$task]=vp3_task_ft_event_source_v4($pdo,$e,$now);$high=$task['priority_rating']>=9||$task['status']==='waiting'||in_array($e['kind'],['blocked','overdue'],true);
+        $item=['priority'=>$high?2:1,'update'=>['specialist_id'=>'tasks','title'=>$high?'Shared list needs attention':'Shared list update','detail'=>vp3_task_ft_text_v4($e,$task,$list),'next_step'=>'Open Tasks & Lists → Follow-through to review assignments and responses.','event_ref'=>$e['event_ref'],'list_id'=>$list['id'],'task_id'=>$task['id']]];
+        if($high)return $item;$best??=$item;
     }catch(RuntimeException $error){if($error instanceof PDOException)throw $error;if(!in_array($error->getCode(),[403,404,409],true))throw $error;}
-    return null;
+    return $best;
 }
 /** Transport states remain observations, not assumptions about device display. */
 function vp3_task_ft_observe_push_v4(PDO $pdo,array $e): void
