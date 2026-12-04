@@ -26,7 +26,10 @@ const provider=createServer(async (req,res)=>{
     calls.at(-1).query=new URLSearchParams(body).get('data');
     data={elements:[place(1,'Northside Tacos',-112.095,{opening_hours:'24/7',phone:'+1 (602) 555-0137',cuisine:'mexican'}),place(2,'Public Diner',-112.08,{phone:'+16025550138#9'}),
       place(3,'Long Detour Grill',-112.07),place(4,'Already Passed',-112.20),place(5,'Private Kitchen',-112.09,{access:'private'}),
-      {type:'way',id:6,center:{lat:33.45,lon:-112.09501},tags:{name:'Northside Tacos',amenity:'restaurant'}}]};
+      {type:'way',id:6,center:{lat:33.45,lon:-112.09501},tags:{name:'Northside Tacos',amenity:'restaurant'}},
+      place(7,'Mile Marker Coffee',-112.04,{amenity:'cafe'}),place(8,'Too Soon Coffee',-112.038,{amenity:'cafe'}),
+      place(9,'Long Coffee Detour',-112.03,{amenity:'cafe'}),place(10,'Mesa Fuel',-112.09,{amenity:'fuel'}),
+      place(11,'',-112.089,{amenity:'toilets'}),place(12,'Members Only',-112.088,{amenity:'toilets',access:'customers'})]};
   }else if(target.pathname.startsWith('/route/v1/driving/')){
     const points=resources.at(-1).split(';').map(c=>c.split(',').map(Number));
     const [origin,dest]=points;
@@ -35,13 +38,14 @@ const provider=createServer(async (req,res)=>{
   }else if(target.pathname.startsWith('/table/v1/driving/')){
     const points=resources.at(-1).split(';').map(c=>Number(c.split(',')[0]));
     const last=points.indexOf(-111.98);
+    const custom=new Map([[-112.04,[700,400]],[-112.038,[550,400]],[-112.03,[900,400]],[-112.09,[500,500]],[-112.089,[480,480]]]);
     const duration=(from,to)=>{
       if(from===to)return 0;
       if(!from){
         if(to===last)return 920;
-        return Math.abs(points[to]+112.095)<0.00005?410:500;
+        return custom.get(points[to])?.[0]??(Math.abs(points[to]+112.095)<0.00005?410:500);
       }
-      if(to===last)return Math.abs(points[from]+112.07)<0.00005?850:600;
+      if(to===last)return custom.get(points[from])?.[1]??(Math.abs(points[from]+112.07)<0.00005?850:600);
       return 600;
     };
     data={code:'Ok',durations:points.map((_,i)=>points.map((_,j)=>duration(i,j)))};
@@ -70,6 +74,12 @@ try{
     const gps=navigator.geolocation,getPosition=gps.getCurrentPosition.bind(gps);
     // Chromium's emulated position otherwise keeps the timestamp from setGeolocation.
     gps.getCurrentPosition=(success,failure,options)=>getPosition(position=>success({coords:position.coords,timestamp:Date.now()}),failure,options);
+    window.SpeechRecognition ||= class {};
+    window.VP3TaskDictationV1={capture({onText,onEnd,current}){
+      let active=true;
+      queueMicrotask(()=>{if(active&&current())onText(window.stopSearchSpeech,true);active=false;onEnd();});
+      return {get active(){return active;},cancel(){active=false;}};
+    }};
   });
   const handset=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const unrelated=await browser.newContext({baseURL});
@@ -388,8 +398,57 @@ try{
   await data(await ownerAPI('owner_trip_pause',{device_id:device.id,share_ref:trip.share_ref}));
   assert.equal((await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.drive.state,'waiting_location');
   assert.equal((await data(await ownerAPI('drive_discovery_scan',freeKeys))).refreshed,false);
+
+  await data(await ownerAPI('owner_trip_end',{device_id:device.id,share_ref:trip.share_ref}));
+  await desktop.setGeolocation(origin);
+  await main.getByLabel('Trip destination').selectOption({label:'East Market'});
+  await main.getByRole('checkbox',{name:'Share live route and driving ETA'}).check();
+  await main.getByRole('button',{name:'On my way',exact:true}).click();
+  await ownerPanel.getByRole('button',{name:'Turn on discovery'}).click();
+  const searchContext=(await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current;
+  const searchFields={device_id:device.id,trip_ref:searchContext.trip_ref,destination_revision:searchContext.plan.destination_revision,
+    category:'coffee',min_minutes:10,max_minutes:20,detour_minutes:5};
+  assert.equal((await ownerAPI('drive_discovery_search',{...searchFields,category:'fuel|restaurant'})).status(),422);
+  assert.equal((await ownerAPI('drive_discovery_search',{...searchFields,min_minutes:20,max_minutes:10})).status(),422);
+  assert.equal((await phoneAPI(handset,'drive_discovery_search',searchFields)).status(),422);
+  await main.evaluate(()=>{window.stopSearchSpeech='Find coffee ten to twenty minutes ahead, with no more than a five-minute detour.';});
+  const spoken=main.waitForRequest(req=>req.method()==='POST'&&req.url().endsWith('/api/phone-tracking-v1.php')&&req.postDataJSON().action==='drive_discovery_search');
+  await ownerPanel.getByRole('button',{name:'Say a stop search'}).click();
+  const spokenFields=(await spoken).postDataJSON();
+  for(const [key,value] of Object.entries(searchFields))assert.equal(spokenFields[key],value,key);
+  try{await ownerPanel.getByText('Mile Marker Coffee',{exact:true}).waitFor({timeout:30000});}
+  catch(error){
+    const current=(await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current;
+    throw new Error(JSON.stringify({status:await ownerPanel.innerText(),drive:current?.drive,providers:calls.slice(-8).map(call=>call.path)}),{cause:error});
+  }
+  const coffeeCard=ownerPanel.locator('li').filter({hasText:'Mile Marker Coffee'});
+  assert.match(await coffeeCard.innerText(),/\b12 min away · \+ 3 min detour · Destination ETA /);
+  assert.equal(await ownerPanel.locator('li').count(),1,'category, lead and detour are enforced against routed travel times');
+  const custom=(await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.drive;
+  assert.deepEqual(custom.search,{category:'coffee',min_minutes:10,max_minutes:20,detour_minutes:5});
+  assert.deepEqual(custom.stops.map(stop=>stop.name),['Mile Marker Coffee']);
+  assert.ok(calls.some(call=>call.query?.includes('["amenity"~"^(cafe)$"]')));
+  const returnedPanel=returned.locator('#phone-drive-discovery');
+  await returnedPanel.getByRole('button',{name:'Show stops',exact:true}).click();
+  await returnedPanel.getByRole('button',{name:'Suggest stop · Mile Marker Coffee'}).waitFor();
+  await ownerPanel.getByRole('button',{name:'Preview stop · Mile Marker Coffee'}).click();
+  await stopPanel.getByText(/Mile Marker Coffee · \+ 3 min · Estimated arrival/).waitFor();
+
+  await ownerPanel.getByLabel('Stop type').selectOption('fuel');
+  await ownerPanel.getByLabel('From (min ahead)').fill('5');
+  await ownerPanel.getByLabel('Max detour (min)').fill('2');
+  await ownerPanel.getByRole('button',{name:'Search route',exact:true}).click();
+  await ownerPanel.getByText('Mesa Fuel',{exact:true}).waitFor({timeout:30000});
+  assert.equal(await ownerPanel.getByText('Mile Marker Coffee',{exact:true}).count(),0);
+
+  await ownerPanel.getByLabel('Stop type').selectOption('restroom');
+  await ownerPanel.getByLabel('Max detour (min)').fill('1');
+  await ownerPanel.getByRole('button',{name:'Search route',exact:true}).click();
+  await ownerPanel.getByText('Restroom',{exact:true}).waitFor({timeout:30000});
+  assert.equal(await ownerPanel.getByText('Members Only',{exact:true}).count(),0);
+  assert.ok(calls.some(call=>call.query?.includes('["amenity"~"^(toilets)$"]')));
   assert.deepEqual(errors,[]);
-  console.log('PASS On the Way browser: trip opt-in, isolated providers, road route, dinner, detours, automatic stop and departure, Location memory, direction fallback, pause and end.');
+  console.log('PASS On the Way browser: bounded route searches, spoken requests, companion results, trip opt-in, road route, dinner, stop approvals, Location memory, GPS fallback and departure.');
 }finally{
   if(browser)await browser.close();
   if(app)app.kill();

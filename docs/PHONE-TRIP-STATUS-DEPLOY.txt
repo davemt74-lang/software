@@ -166,6 +166,17 @@ available, with the restaurant name and number ready for review. On the
 companion it opens the device's own dialer.
 Pause, end, or turn off discovery to clear the temporary map query results.
 
+Run Database Upgrade to enable Search route. With a selected destination and
+On the Way turned on, choose Dinner, Coffee, Fuel, or Restrooms. Set a time
+window from 5 to 30 minutes ahead and a maximum detour from 0 to 10 minutes.
+Where browser dictation is available, Say a stop search accepts requests such
+as “Find coffee ten to twenty minutes ahead, with no more than a five-minute
+detour.” The owner and companion see up to three results with the drive time to
+the stop, added drive time, and estimated arrival at the trip destination.
+Use Preview stop or Suggest a stop to review the route before adding it.
+Time and detour filters use the road route; they are available on trips with a
+destination. The dinner search by direction remains available on open trips.
+
 LOCATION SPECIALIST TRIP MEMORY
 Run Database Upgrade to install account-owned stops and private trip memories.
 On Connected Phones, Save this stop remembers the listed business. More like

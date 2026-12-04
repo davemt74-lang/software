@@ -30,6 +30,10 @@ $GLOBALS['ppd_db']=$pdo=ppd_connect($dsn?:'sqlite::memory:');
 ppd_schema($pdo);
 vp3_phone_owner_location_install_v1($pdo);
 ppd_check(vp3_phone_drive_schema_v1($pdo),'On the Way migration is repeatable');
+$pdo->exec('ALTER TABLE vp3_phone_drive_discovery_v1 DROP COLUMN search_json');
+unset(schema_metadata_state($pdo)->columns['vp3_phone_drive_discovery_v1']['search_json']);
+vp3_phone_drive_install_v1($pdo,$dsn?' ENGINE=InnoDB':'');
+ppd_check(schema_metadata_column_exists($pdo,'vp3_phone_drive_discovery_v1','search_json'),'existing discovery storage upgrades to optional route search settings');
 
 $origin=['latitude'=>33.45,'longitude'=>-112.16];
 $destination=['latitude'=>33.46,'longitude'=>-111.985];
@@ -62,6 +66,25 @@ ppd_check(count($ranked)===1&&$ranked[0]['id']==='node:1'&&$ranked[0]['detour_se
     'road times reject a late decision and a large detour');
 ppd_check(vp3_phone_drive_rank_v1($stops,[],true)===[]&&vp3_phone_drive_rank_v1($stops,$matrix,false)[0]['detour_seconds']===null,
     'unavailable roads give no speculative times and destinationless suggestions omit detours');
+$search=vp3_phone_drive_search_settings_v1(['category'=>'coffee','min_minutes'=>10,'max_minutes'=>20,'detour_minutes'=>5]);
+foreach([['category'=>'restaurant|fuel'],['min_minutes'=>0],['max_minutes'=>31],['detour_minutes'=>11],['min_minutes'=>'10']] as $invalid){
+    ppd_reject(422,fn()=>vp3_phone_drive_search_settings_v1(array_replace($search,$invalid)),'custom search rejects an invalid filter');
+}
+$bounded=vp3_phone_drive_window_v1(['path'=>$path,'seconds'=>960],600,1200);
+ppd_check($bounded[0]['seconds']===600&&end($bounded)['seconds']===960,'a custom search starts at its minimum lead and ends at the destination');
+$boundedPoi=static fn(int $id,array $tags):array=>array_replace($poi($id,'',$east),['tags'=>$tags]);
+$facilities=[$boundedPoi(21,['amenity'=>'cafe','brand'=>'Route Coffee']),$boundedPoi(22,['amenity'=>'fuel']),
+    $boundedPoi(23,['amenity'=>'toilets']),$boundedPoi(24,['amenity'=>'toilets','access'=>'customers','name'=>'Customers only']),
+    $boundedPoi(25,['amenity'=>'toilets','access'=>'private','name'=>'Private restroom'])];
+foreach(['coffee'=>'Route Coffee','fuel'=>'Fuel station','restroom'=>'Restroom'] as $kind=>$name){
+    $found=vp3_phone_drive_candidates_v1($facilities,[$east+['seconds'=>620]],$origin,90,$kind);
+    ppd_check(count($found)===1&&$found[0]['name']===$name,'category matching includes unnamed places and excludes restricted restrooms');
+}
+$boundedMatrix=[[0,700,599,1201,920],[0,0,0,0,400],[0,0,0,0,325],[0,0,0,0,0]];
+$eligible=vp3_phone_drive_rank_v1($stops,$boundedMatrix,true,$search);
+ppd_check(count($eligible)===1&&$eligible[0]['arrival_seconds']===1100&&$eligible[0]['detour_seconds']===180
+    &&vp3_phone_drive_rank_v1($stops,$boundedMatrix,true,array_replace($search,['detour_minutes'=>2]))===[],
+    'actual road travel time enforces both window edges and the detour cap, and supplies the revised ETA');
 
 $phoneCases=[
     [['contact:phone'=>'00 44 20 7946 0921'], '+442079460921'],
