@@ -259,7 +259,10 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             $current=vp3_phone_owner_location_row_v1($pdo,$d);
             vp3_phone_owner_arrival_observe_v1($pdo,$d,$current,$now);
             if(!$start){
-                if($r&&$current)vp3_phone_drive_track_v1($pdo,$d,$r,$current,$now);
+                if($r&&$current){
+                    vp3_phone_drive_track_v1($pdo,$d,$r,$current,$now);
+                    vp3_phone_trip_route_track_v1($pdo,$d,$r,$current,$now);
+                }
                 vp3_phone_owner_trip_observe_v1($pdo,$d,$current,$now);
             }
         }

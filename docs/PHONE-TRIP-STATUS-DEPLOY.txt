@@ -29,21 +29,25 @@ VP3 Phone trip status controls
    owner GPS and the usual approach and dwell, even if the receiving phone
    has GPS sharing off. Deleting the saved place removes its pin and makes
    pending proximity alerts for that destination unavailable.
-8. To offer driving estimates, configure a trusted OSRM car-routing service
+8. To show a live road route and driving ETA, configure a trusted OSRM routing service
    that covers the trip region. Set VP3_PHONE_ROUTE_OSRM_URL for PHP or set
    site.phone_route_osrm_url in config.php to its HTTPS base URL. HTTP is
    accepted only for a router on the same machine at a loopback address.
-   Run upgrade.php for the optional route estimate storage. The feature is
+   Run Database Upgrade for the temporary route storage. The feature is
    off until a service is configured. Use a router you operate or are
    authorized to use for private trip coordinates.
-9. Select a saved destination and check Share driving ETA before pressing
-   On my way. While the recipient is viewing Location, VP3 requests a road
-   estimate at most once per 30 seconds for that trip. The router receives
-   only the current owner position and destination, with no account or phone
-   identity attached. Estimates use the configured road profile's travel
-   speeds. The app stores only estimate times and expires results after 90
-   seconds. Pausing GPS pauses the estimate. A provider outage leaves the map,
-   distance, directions and standard trip alerts available.
+9. Select a saved destination and check Share live route and driving ETA
+   before pressing On my way. The paired phone's Location map shows the car,
+   remaining route and ETA with On the Way discovery off or on. VP3 requests
+   a route at most once per 30 seconds while the recipient is viewing Location.
+   The router receives the current owner position and saved destination.
+   Estimates use the configured road profile's travel speeds and expire after
+   90 seconds. Three consecutive accurate fixes off the road line trigger
+   rerouting. Paused or offline GPS shows the timestamped last known position.
+   The current route is discarded on pause, destination change, arrival or
+   trip end. It is never included in trip history or Location memory. During a
+   provider outage, the map, distance, directions and standard trip alerts
+   remain available. Temporary pickup pins are excluded from the route provider.
 
 Trip acknowledgment is available after Database Upgrade. On the receiving
 phone, open Location and tap Got it on the current trip. Connected phones shows
