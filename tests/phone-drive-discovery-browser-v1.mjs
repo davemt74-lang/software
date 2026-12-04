@@ -174,6 +174,27 @@ try{
   assert.equal(notices[0].title,'Find dinner on the way?');
   assert.ok(notices[0].target_url.endsWith('#phone-drive-discovery'));
 
+  const shareRoute=main.getByRole('button',{name:'Share route and ETA',exact:true});
+  const stopRoute=main.getByRole('button',{name:'Stop sharing route and ETA',exact:true});
+  assert.equal(first.trip.current.route_sharing.enabled,false,'the route starts disabled when the owner leaves its checkbox off');
+  await shareRoute.evaluate(button=>button.click());
+  assert.equal((await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.route_sharing.enabled,false,
+    'synthetic clicks cannot enable route sharing');
+  await shareRoute.click();
+  await stopRoute.waitFor();
+  await phone.locator('#phone-owner-route-value').filter({hasText:/\d+ min/}).waitFor();
+  await stopRoute.click();
+  await shareRoute.waitFor();
+  await phone.locator('#phone-owner-route').waitFor({state:'hidden'});
+  await road.waitFor({state:'detached'});
+  await desktop.setGeolocation({...origin,latitude:33.45012});
+  await phone.locator('#phone-owner-details').filter({hasText:'33.45012'}).waitFor();
+  const afterRoute=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  assert.equal(afterRoute.point.share_ref,first.point.share_ref,'the same GPS share stays active');
+  assert.equal(afterRoute.trip.current.route_eta,undefined);
+  assert.equal(afterRoute.trip.current.drive.path,undefined,'the discovery projection cannot expose a stopped route');
+  assert.equal(afterRoute.trip.current.drive.stops.length,2,'On the Way discoveries remain accessible');
+
   await ownerPanel.getByRole('button',{name:'Turn off discovery'}).click();
   await phonePanel.waitFor({state:'hidden'});
   assert.equal(await phonePanel.locator('.phone-drive-call').count(),0);

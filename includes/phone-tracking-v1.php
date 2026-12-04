@@ -616,8 +616,8 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
     if(array_key_exists('route_claim',$result)){
         $claim=$result['route_claim'];
         if($claim){
-            $duration=vp3_phone_trip_route_request_v1($claim['base'],$claim['point'],$claim['place']);
-            vp3_phone_trip_route_finish_v1($pdo,$claim,$hash,$duration);
+            $estimate=vp3_phone_drive_route_v1($claim['base'],$claim['point'],$claim['place'],true);
+            vp3_phone_trip_route_finish_v1($pdo,$claim,$hash,$estimate);
         }
         return ['refreshed'=>$claim!==null];
     }

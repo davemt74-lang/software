@@ -18,11 +18,16 @@ let server,browser,router;const errors=[],routeCalls=[];
 try{
   const [owner,other]=preparePhoneSite(repo,site,sessions,php),port=await localPort(),baseURL='http://127.0.0.1:'+port;
   const pushConfig=tripMode?pushFixture('setup'):null;
-  const env={...process.env,VP3_PHONE_ROUTE_OSRM_URL:''};
+  const env={...process.env,VP3_PHONE_ROUTE_OSRM_URL:'',VP3_PHONE_DRIVE_OVERPASS_URL:''};
   if(tripMode){
     router=createServer((req,res)=>{
       routeCalls.push({url:req.url,headers:req.headers});
-      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({code:'Ok',routes:[{duration:615}]}));
+      const match=new URL(req.url,'http://127.0.0.1').pathname.match(/\/route\/v1\/driving\/(.+)$/);
+      const [origin,destination]=match[1].split(';').map(pair=>pair.split(',').map(Number));
+      const mid=origin.map((coordinate,i)=>(coordinate+destination[i])/2);
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+        code:'Ok',routes:[{duration:615,geometry:{type:'LineString',coordinates:[origin,mid,destination]}}],
+      }));
     });
     await new Promise((resolve,reject)=>router.once('error',reject).listen(0,'127.0.0.1',resolve));
     env.VP3_PHONE_ROUTE_OSRM_URL=`http://127.0.0.1:${router.address().port}`;
@@ -315,7 +320,7 @@ try{
     const shortcut=main.getByRole('button',{name:'Studio · 15 min',exact:true});
     await shortcut.waitFor();
     await main.getByLabel('After confirmed arrival').selectOption('2');
-    const shareEta=main.getByRole('checkbox',{name:'Share driving ETA'});
+    const shareEta=main.getByRole('checkbox',{name:'Share live route and driving ETA'});
     assert.equal(await shareEta.isChecked(),false,'per-trip route consent is off by default');
     await shareEta.check();
     await phone.getByRole('tab',{name:'Chat',exact:true}).click();
@@ -333,8 +338,13 @@ try{
     assert.equal(await phone.locator('.phone-trip-destination-position').count(),1);
     assert.match(await phone.getByRole('link',{name:'Directions to destination'}).getAttribute('href'),/33\.45%2C-112\.07/);
     await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
+    const car=phone.locator('.phone-owner-car'),road=phone.locator('.phone-trip-road-route');
+    await car.waitFor();
+    await road.waitFor({state:'attached'});
+    await phone.locator('#phone-owner-road-legend').filter({hasText:'Remaining route'}).waitFor();
+    assert.ok(await road.evaluate(line=>line.getTotalLength()>0),'isolated OSRM draws the road line on the installed phone without discovery');
     assert.equal(routeCalls.length,1);
-    assert.match(routeCalls[0].url,/^\/route\/v1\/driving\/-112\.07000,33\.45500;-112\.07000,33\.45000\?overview=false&steps=false&radiuses=150;150$/);
+    assert.match(routeCalls[0].url,/^\/route\/v1\/driving\/-112\.07000,33\.45500;-112\.07000,33\.45000\?overview=simplified&geometries=geojson&steps=false&radiuses=150;150$/);
     assert.equal(routeCalls[0].headers.cookie,undefined,'no paired-device identity reaches the route service');
     assert.equal((await phoneAPI(handset,'trip_eta',{trip_ref:tripRef})).refreshed,false,'repeated reads share the per-trip request limit');
     await phone.getByRole('button',{name:'Got it',exact:true}).click();
@@ -350,16 +360,40 @@ try{
         await phone.getByRole('tab',{name:'Chat',exact:true}).click();
         await phone.getByRole('tab',{name:'Location',exact:true}).click();
         await phone.locator('#phone-owner-route-value').filter({hasText:/1[01] min/}).waitFor();
-        const geometry=await phone.evaluate(()=>({
-          body:document.documentElement.scrollWidth,width:innerWidth,
-          route:document.getElementById('phone-owner-route').getBoundingClientRect().toJSON()
-        }));
+        const geometry=await phone.evaluate(()=>{
+          const route=document.getElementById('phone-owner-route');
+          const value=document.createRange();
+          value.selectNodeContents(document.getElementById('phone-owner-route-value'));
+          return {
+            body:document.documentElement.scrollWidth,width:innerWidth,
+            route:route.getBoundingClientRect().toJSON(),etaLines:value.getClientRects().length,
+            stats:route.parentElement.getBoundingClientRect().toJSON(),
+            road:document.querySelector('.phone-trip-road-route').getBoundingClientRect().toJSON(),
+            legend:document.querySelector('.phone-trip-legend').getBoundingClientRect().toJSON()
+          };
+        });
         assert.ok(geometry.body<=width+1&&geometry.route.left>=0&&geometry.route.right<=width+1,
           'the actual driving estimate fits the receiving screen: '+JSON.stringify(geometry));
+        assert.equal(geometry.etaLines,1,'the driving time fits on one line');
+        assert.ok(geometry.road.height>45&&geometry.road.top>=geometry.stats.bottom&&geometry.road.bottom<=geometry.legend.top,
+          'the route is scaled below the trip stats and above the map legend: '+JSON.stringify(geometry));
         await phone.screenshot({path:path.join(process.env.VP3_PHONE_SCREENSHOTS,'trip-eta-'+width+'.png')});
       }
       await phone.setViewportSize({width:390,height:844});
     }
+    await desktop.setGeolocation({latitude:33.4539,longitude:-112.07,accuracy:8});
+    await phone.locator('#phone-owner-details').filter({hasText:'33.45390'}).waitFor();
+    const progress=await phoneAPI(handset,'status');
+    assert.deepEqual(progress.device.owner_location.trip.current.route_eta.path[0],[33.4539,-112.07],'the live GPS reading trims the route ahead');
+    progress.device.owner_location.point.updated_epoch-=30;
+    await phone.route(phoneRoute,route=>route.request().postDataJSON()?.action==='status'?route.fulfill({json:progress}):route.continue());
+    await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await phone.locator('#phone-owner-route-note').filter({hasText:/Last GPS · /}).waitFor();
+    await phone.locator('.phone-owner-car.is-stale').waitFor();
+    await road.waitFor({state:'detached'});
+    await phone.unroute(phoneRoute);
+    await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await road.waitFor({state:'attached'});
     pushFixture('dispatch');
     await picker.selectOption({label:'North gate'});
     await main.getByRole('button',{name:'Change destination',exact:true}).click();
@@ -377,6 +411,7 @@ try{
     await main.getByRole('button',{name:'Use pickup pin',exact:true}).click();
     await phone.locator('#phone-owner-destination-legend').filter({hasText:'Pickup pin'}).waitFor();
     assert.equal(await phone.locator('#phone-owner-route').isVisible(),false,'pickup location stays outside the route provider');
+    await road.waitFor({state:'detached'});
     await desktop.setGeolocation({latitude:33.4551,longitude:-112.07,accuracy:8});
     await phone.locator('#phone-owner-details').filter({hasText:'33.45510'}).waitFor(); // Seed the outside baseline for the new pickup pin.
     pushFixture('dispatch');

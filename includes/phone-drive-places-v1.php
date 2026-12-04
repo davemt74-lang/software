@@ -54,20 +54,22 @@ function vp3_phone_drive_coord_v1(array $point):string
     return sprintf('%.5F,%.5F',$point['longitude'],$point['latitude']);
 }
 
-function vp3_phone_drive_route_v1(string $base,array $origin,array $destination):?array
+function vp3_phone_drive_route_v1(string $base,array $origin,array $destination,bool $allowEstimateOnly=false):?array
 {
     $url=$base.'/route/v1/driving/'.vp3_phone_drive_coord_v1($origin).';'.vp3_phone_drive_coord_v1($destination)
         .'?overview=simplified&geometries=geojson&steps=false&radiuses=150;150';
     $data=vp3_phone_drive_json_v1($url,null,2500);
     $route=$data['routes'][0]??null;
-    if(($data['code']??null)!=='Ok'||!is_array($route)||!is_numeric($route['duration']??null)||$route['duration']<=0
-        ||$route['duration']>7*86400||($route['geometry']['type']??null)!=='LineString')return null;
+    if(($data['code']??null)!=='Ok'||!is_array($route)||!is_numeric($route['duration']??null)
+        ||$route['duration']<0||$route['duration']>7*86400||(!$allowEstimateOnly&&$route['duration']<=0))return null;
+    $estimate=$allowEstimateOnly?['seconds'=>(float)$route['duration'],'path'=>[]]:null;
+    if(($route['geometry']['type']??null)!=='LineString')return $estimate;
     $path=[];
     $coordinates=$route['geometry']['coordinates']??null;
-    if(!is_array($coordinates)||count($coordinates)<2||count($coordinates)>4096)return null;
+    if(!is_array($coordinates)||count($coordinates)<2||count($coordinates)>4096)return $estimate;
     foreach($coordinates as $coordinate){
         $point=is_array($coordinate)?vp3_phone_drive_point_v1($coordinate[1]??null,$coordinate[0]??null):null;
-        if(!$point)return null;
+        if(!$point)return $estimate;
         $path[]=$point;
     }
     return ['seconds'=>(float)$route['duration'],'path'=>$path];

@@ -34,6 +34,13 @@ assert.equal(routed({route_eta:{...current.route_eta,valid_until:now,retry_epoch
 assert.equal(routed({route_eta:{...current.route_eta,arrival_epoch:now}}).route.label,'Updating','a predicted arrival cannot act as confirmed arrival');
 assert.equal(routed({},false).route.label,'Paused','an offline phone cannot keep showing a live estimate');
 assert.equal(routed({},true,{...point,paused:true}).route.label,'Paused');
+assert.match(routed({},true,{...point,paused:true}).route.note,/Last GPS · /);
+const path=[[33.45,-112.07],[33.44,-112.06]];
+assert.equal(routed({route_eta:{...current.route_eta,path}}).route.path,path,'an active estimate exposes the remaining road line');
+assert.equal(routed({route_eta:{...current.route_eta,path}},false).route.path,undefined,'offline location does not present the line as current');
+const detour=routed({route_eta:{status:'rerouting',retry_epoch:now+5}}).route;
+assert.equal(detour.label,'Rerouting');
+assert.equal(detour.refresh,false,'rerouting observes the provider throttle');
 assert.equal(routed({route_eta:{status:'unavailable',retry_epoch:now}}).route.refresh,true,'provider outages allow a retry');
 for(const changes of [{state:'arrived'},{state:'ended'},{destination:{unavailable:true}},{share_ref:'b'.repeat(32)}])assert.equal(routed(changes).route,null);
 console.log('PASS Trip view: known distances, date line, duration countdown, independent consent, freshness, expiry and missing-data states.');
