@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {spawn, execFileSync} from 'node:child_process';
-import {appendFileSync, mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
+import {spawn, spawnSync, execFileSync} from 'node:child_process';
+import {appendFileSync, mkdtempSync, writeFileSync, readFileSync, renameSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
@@ -35,7 +35,9 @@ try {
       method:'POST', headers:{'Content-Type':'application/json',Cookie:'PHPSESSID='+owner.session,'X-VP3-Working-Attention':owner.binding,...headers},
       body:JSON.stringify({action,csrf_token:owner.csrf,...fields}),
     });
-    return {status:response.status,...await response.json()};
+    const body = await response.text();
+    try { return {status:response.status,...JSON.parse(body)}; }
+    catch { throw new Error(path+' '+action+' returned HTTP '+response.status+' without JSON: '+body.slice(0,500)+errors); }
   }
   const rough = (action,fields,headers) => ownerCall('/api/video-rough-cut-v1.php',action,fields,headers);
   const tracking = (action,fields) => ownerCall('/api/phone-tracking-v1.php',action,fields);
@@ -156,7 +158,7 @@ try {
   assert.deepEqual(rows("echo $db->query('SELECT timeline_json FROM video_editor_projects WHERE id=1')->fetchColumn();"),originalTimeline);
   await page.setViewportSize({width:1280,height:900});
   await popup.getByRole('link',{name:'Open draft in Video Editor'}).click();
-  await page.waitForURL(/\/video-editor\.php\?project=3$/);
+  await page.waitForURL(url => url.pathname.endsWith('/video-editor.php') && url.searchParams.get('project') === '3');
   await page.locator('.video-v90-clip').first().waitFor();
   const editorAssets = await page.locator('.video-v90-clip').count();
   check(editorAssets === 3,'the canonical Video Editor opens the saved draft with all three editable clips');
@@ -197,9 +199,13 @@ try {
     await pane.getByText('Queued',{exact:true}).waitFor();
     check(rows("echo $db->query(\"SELECT COUNT(*) FROM vp3_video_exports_v1 WHERE project_id=3 AND state='queued'\")->fetchColumn();")===1,
       'Export MP4 queues one job from the actual editor draft');
+    const runWorker = () => {
+      const result = spawnSync(php,['-d','session.save_path='+sessions,site+'/video-export-worker-v1.php'],{encoding:'utf8',timeout:120000});
+      assert.ok(result.stdout, result.error?.message||result.stderr);
+      return JSON.parse(result.stdout).state;
+    };
     await page.close();
-    const worker = JSON.parse(execFileSync(php,['-d','session.save_path='+sessions,site+'/video-export-worker-v1.php'],{encoding:'utf8',timeout:120000}));
-    check(worker.state==='ready','the CLI worker finishes the draft export with the editor closed');
+    check(runWorker()==='ready','the CLI worker finishes the draft export with the editor closed');
     const reopened = await context.newPage();
     reopened.on('pageerror',error=>pageErrors.push(error.message));
     await reopened.setViewportSize({width:1280,height:900});
@@ -217,8 +223,84 @@ try {
       &&Math.abs(Number(info.format.duration)-2.6)<0.05,'the reopened editor downloads a valid MP4 of the trimmed 2.6-second rough cut');
     check((await fetch(new URL(media,origin),{headers:{Cookie:'PHPSESSID='+outsider.session}})).status===404,
       'another signed-in account cannot download the completed MP4');
+    const privateMedia = await fetch(new URL(media,origin),{method:'HEAD',headers:{Cookie:'PHPSESSID='+owner.session}});
+    check(privateMedia.ok&&privateMedia.headers.get('cache-control')?.includes('no-store'),
+      'private export bytes are never reused from an earlier browser account’s cache');
     check(!pageErrors.length&&!errors,'export and reopen produce no PHP or script errors: '+pageErrors.join('; ')+errors);
     console.log(`VIDEO_EXPORT_BROWSER_V1=PASS (${checks-before} cases)`);
+
+    const deliveryStart = checks;
+    const conversation = Number(receipts[0].conversation_id);
+    const [receipt] = rows(`echo json_encode($db->query("SELECT c.*,j.asset_id FROM vp3_video_export_chat_v1 c JOIN vp3_video_exports_v1 j ON j.id=c.export_id WHERE project_id=3")->fetchAll());`);
+    check(receipt.delivered===1 && receipt.conversation_id===conversation && receipt.announced===0
+      && runWorker()==='idle', 'the closed-editor worker saves one completion card in the original private Chat');
+    const history = await ownerCall('/api/chat.php','load',{conversation_id:conversation,agent_context:{user_agent_id:0}});
+    check(history.ok&&history.messages.filter(message=>message.id===receipt.message_id).length===1,
+      'the real Chat history endpoint hydrates the same single export receipt');
+    const topOfMind = async cid => fetch(`${origin}/api/agent-top-of-mind-v1.php?scope=chat&agent_id=0&conversation_id=${cid}`,{
+      headers:{Cookie:'PHPSESSID='+owner.session,'X-VP3-Working-Attention':owner.binding},
+    }).then(response=>response.json());
+    const top = await topOfMind(conversation);
+    check(top.ok && top.state.video_exports.some(item=>item.message_id===receipt.message_id&&item.state==='ready')
+      && (await topOfMind(9)).state.video_exports.length===0,
+      'Top of Mind links the exact Chat receipt and excludes another thread');
+    writeFileSync(site+'/export-owner-chat.html',`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <link rel="stylesheet" href="chat.css">
+      <div class="chat-app"><aside class="chat-sidebar"><button id="newChatButton">New chat</button><div id="chatHistory"></div></aside>
+      <main class="chat-main"><header class="chat-topbar">Agent Chat</header><section class="chat-thread" id="chatThread"><div id="chatWelcome" hidden></div></section>
+      <div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer" id="chatForm"><textarea id="chatInput"></textarea>
+      <button id="sendChatButton">Send</button></form></div></main></div>
+      <script>window.STONEFELLOW_CHAT=${JSON.stringify({...chatConfig,endpoint:'/api/chat.php',initialView:'chat',initialConversationId:conversation})};</script>
+      <script src="chat.js"></script>`);
+    const chatPage = await context.newPage();
+    chatPage.on('pageerror',error=>pageErrors.push(error.message));
+    await chatPage.goto(origin+'/export-owner-chat.html');
+    const message = id => chatPage.locator(`[data-chat-message-id="${id}"][data-chat-message-role="assistant"]`);
+    const ready = message(receipt.message_id);
+    await ready.getByText('Export ready',{exact:false}).waitFor();
+    check((await ready.getByRole('link',{name:'Open project'}).getAttribute('href')).includes('project=3')
+      && (await ready.getByRole('link',{name:'Preview',exact:true}).getAttribute('href'))===media,
+      'normal Chat rendering exposes the private preview and exact saved project');
+    const [chatDownload] = await Promise.all([chatPage.waitForEvent('download'),ready.getByRole('link',{name:'Download MP4'}).click()]);
+    await chatDownload.saveAs(root+'/chat-download.mp4');
+    check(readFileSync(root+'/chat-download.mp4').equals(readFileSync(root+'/downloaded.mp4')),
+      'the Chat card downloads the exact verified 2.6-second cut');
+
+    await reopened.bringToFront();
+    await reopened.goto(origin+`/video-editor.php?project=3&agent=system&conversation_id=${conversation}`);
+    await reopened.locator('#videoMainMenuToggle').click();
+    await reopened.getByRole('textbox',{name:'Project title'}).fill('Retry this cut');
+    await reopened.locator('#videoMainMenuToggle').click();
+    await reopened.locator('#videoExportMp4').click();
+    await reopened.getByRole('dialog',{name:'MP4 exports'}).getByText('Queued',{exact:true}).waitFor();
+    await reopened.close();
+    const source = rows(`echo json_encode($db->query("SELECT file_path FROM user_media_assets WHERE id=${Number(receipts[0].asset_id)}")->fetchColumn());`);
+    renameSync(site+'/'+source,site+'/'+source+'.temporarily-missing');
+    assert.equal(runWorker(),'failed');
+    renameSync(site+'/'+source+'.temporarily-missing',site+'/'+source);
+    const [failure] = rows(`echo json_encode($db->query("SELECT c.* FROM vp3_video_export_chat_v1 c JOIN vp3_video_exports_v1 j ON j.id=c.export_id WHERE j.state='failed'")->fetchAll());`);
+    const denied = await ownerCall('/api/video-export-v1.php','retry',
+      {export_id:failure.export_id,message_id:failure.message_id,csrf_token:outsider.csrf},
+      {Cookie:'PHPSESSID='+outsider.session,'X-VP3-Working-Attention':outsider.binding});
+    check(denied.status===404,'a different signed-in owner cannot replay the failed card’s retry');
+    await chatPage.bringToFront();
+    await chatPage.reload();
+    const failedCard = message(failure.message_id);
+    const retry = failedCard.getByRole('button',{name:'Retry export'});
+    await retry.waitFor();
+    check(await failedCard.getByRole('link',{name:'Download MP4'}).count()===0
+      && (await failedCard.innerText()).includes('Export failed'),
+      'a failed worker presents the reason and Retry export without a download');
+    await retry.click();
+    await failedCard.locator('[data-video-export-status]').filter({hasText:'Retry queued.'}).waitFor();
+    check(runWorker()==='ready','one trusted Chat click requeues the original saved cut');
+    await chatPage.reload();
+    const recovered = rows(`echo json_encode($db->query("SELECT message_id FROM vp3_video_export_chat_v1 WHERE export_id='${failure.export_id}'")->fetchColumn());`);
+    await message(recovered).getByRole('link',{name:'Download MP4'}).waitFor();
+    check(recovered!==failure.message_id && await failedCard.getByRole('button',{name:'Retry export'}).count()===0
+      && runWorker()==='idle','one ready card follows the retry and the old failure is no longer actionable');
+    check(!pageErrors.length&&!errors,'Chat export delivery produced no PHP or script errors: '+pageErrors.join('; ')+errors);
+    console.log(`VIDEO_EXPORT_CHAT_BROWSER_V1=PASS (${checks-deliveryStart} cases)`);
   }
 } finally {
   await browser?.close();

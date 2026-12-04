@@ -129,7 +129,8 @@
         const request=new AbortController();
         const timeout=setTimeout(()=>request.abort(),15000);
         try {
-          const data=await post('enqueue',saved,request.signal);
+          const fields=cfg.exportChatOrigin?{...saved,chat_origin:cfg.exportChatOrigin}:saved;
+          const data=await post('enqueue',fields,request.signal);
           if(!panel.hidden)projects.replaceChildren(card(data.export));
           queued=true;
         } finally {clearTimeout(timeout);}

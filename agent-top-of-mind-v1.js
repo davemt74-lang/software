@@ -786,6 +786,23 @@
     return items.length?`<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="High priority video submissions" data-priority="high">
       <strong>High priority · Video Specialist</strong><small>Submitted media · delivered through Top of Mind</small><ul>${items.join('')}</ul></section>`:'';
   }
+  function renderVideoExports(current,exports){
+    if (!current?.hasChat || !Array.isArray(exports)) return '';
+    const labels={ready:'Export ready',failed:'Export failed',unavailable:'Export unavailable'};
+    const items=[];
+    for (const result of exports.slice(0,5)) {
+      if (result?.specialist!=='video' || result.coordinator!=='top_of_mind' || result.owner_user_id!==initialOwner
+        || result.agent_id!==current.agent || result.conversation_id!==current.cid || typeof result.title!=='string'
+        || !Number.isSafeInteger(result.message_id) || result.message_id<1 || !Object.hasOwn(labels,result.state)) continue;
+      const chat=safeUrl(result.chat_url);
+      if (!chat) continue;
+      const href=new URL(chat,location.origin);
+      if (!href.pathname.endsWith('/chat.php') || href.searchParams.get('agent')!==String(current.agent||'system')
+        || href.searchParams.get('conversation_id')!==String(current.cid) || href.searchParams.get('message_id')!==String(result.message_id)) continue;
+      items.push(`<li><strong>${esc(labels[result.state])}</strong><small>${esc(result.title)}</small>${sourceLink(current,result,'Open in Chat')}</li>`);
+    }
+    return items.length ? `<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="Video exports"><strong>Video exports</strong><ul>${items.join('')}</ul></section>` : '';
+  }
   function render(){
     if(!host?.isConnected)return;
     const current=scope();
@@ -815,6 +832,7 @@
       const groupedRuns=new Set();
       if(currentContext){
         markup+=renderVideoSubmissions(current,snapshot.video_submissions);
+        markup+=renderVideoExports(current,snapshot.video_exports);
         const coordination=snapshot.coordination;
         if(Object.hasOwn(coordinationLabels,coordination?.phase)&&!expiredLease(coordination.lease_expires_at)){
           specialists.delete('brainstorm');
