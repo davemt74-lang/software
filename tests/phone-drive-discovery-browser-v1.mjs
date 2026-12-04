@@ -66,6 +66,11 @@ try{
   browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined});
   const origin={latitude:33.45,longitude:-112.16,accuracy:6};
   const desktop=await browser.newContext({baseURL,permissions:['geolocation'],geolocation:origin});
+  await desktop.addInitScript(()=>{
+    const gps=navigator.geolocation,getPosition=gps.getCurrentPosition.bind(gps);
+    // Chromium's emulated position otherwise keeps the timestamp from setGeolocation.
+    gps.getCurrentPosition=(success,failure,options)=>getPosition(position=>success({coords:position.coords,timestamp:Date.now()}),failure,options);
+  });
   const handset=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const unrelated=await browser.newContext({baseURL});
   await desktop.addCookies([{name:'PHPSESSID',value:owner.session,url:baseURL}]);
@@ -264,6 +269,53 @@ try{
   active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
   assert.equal(active.trip.current.stop_plan.stop,null);
   assert.equal(active.trip.current.trip_ref,stoppedRef);
+
+  await stopPanel.getByLabel('Favorite destination for the stop').selectOption(favorite.id);
+  await stopPanel.getByRole('button',{name:'Preview favorite stop'}).click();
+  await stopPanel.getByText(/Coffee stop · \+ 3 min/).waitFor();
+  await stopPanel.getByRole('button',{name:'Add stop',exact:true}).click();
+  await phone.locator('#phone-owner-trip-stop').filter({hasText:'Next stop · Coffee stop'}).waitFor();
+  await desktop.setGeolocation({latitude:favorite.latitude,longitude:favorite.longitude,accuracy:6});
+  await stopPanel.getByText('At Coffee stop',{exact:true}).waitFor({timeout:40000});
+  await phone.locator('#phone-owner-trip-stop').filter({hasText:'At Coffee stop'}).waitFor();
+  await phone.locator('#phone-owner-route-value').filter({hasText:'At stop'}).waitFor();
+  await road.waitFor({state:'detached'});
+  assert.equal(await phone.locator('.phone-trip-stop-position').count(),1);
+  assert.equal(await phone.locator('.phone-trip-destination-position').count(),1);
+  assert.equal(await stopPanel.getByRole('button',{name:'Continue to destination'}).count(),1);
+  active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  assert.equal(active.trip.current.route_sharing.eta_alerts.enabled,false);
+  assert.equal(active.trip.current.route_eta.retry_epoch,undefined,'parked companion has no route request to refresh');
+
+  await phone.close();
+  allowRefresh();
+  await desktop.setGeolocation({latitude:favorite.latitude,longitude:favorite.longitude+0.003,accuracy:6});
+  await main.waitForResponse(response=>{
+    if(!response.url().endsWith('/api/phone-tracking-v1.php')||response.request().method()!=='POST')return false;
+    const update=response.request().postDataJSON();
+    return update.action==='owner_location_fix'&&update.longitude===favorite.longitude+0.003&&response.ok();
+  });
+  const away=await data(await phoneAPI(handset,'status'));
+  assert.equal(away.device.owner_location.trip.current.stop_plan.at_stop,true,'one away fix cannot clear a stop');
+  const directRefresh=main.waitForResponse(async response=>{
+    if(!response.url().endsWith('/api/phone-tracking-v1.php')||response.request().method()!=='POST')return false;
+    return response.request().postDataJSON().action==='owner_trip_eta_refresh'&&response.ok()&&(await response.json()).refreshed;
+  },{timeout:40000});
+  await desktop.setGeolocation({latitude:favorite.latitude,longitude:favorite.longitude+0.005,accuracy:6});
+  await directRefresh;
+  active=(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  assert.equal(active.trip.current.stop_plan.stop,null);
+  assert.equal(active.trip.current.trip_ref,stoppedRef);
+  assert.equal(active.trip.current.route_eta.status,'estimated');
+  assert.equal(active.trip.current.route_eta.departure_refresh_epoch,undefined,'accepted direct route ends departure refresh eligibility');
+  assert.equal(active.trip.current.route_eta.path.at(-1)[1],-111.98);
+  const returned=await handset.newPage();
+  returned.on('pageerror',error=>errors.push(error.message));
+  await returned.goto('/phone-location.php');
+  await returned.getByRole('tab',{name:'Location',exact:true}).click();
+  await returned.getByRole('link',{name:'Directions to destination',exact:true}).waitFor();
+  await returned.locator('.phone-trip-road-route').waitFor({state:'attached'});
+  assert.equal(await returned.locator('.phone-trip-stop-position').count(),0);
   await main.getByRole('button',{name:'End trip',exact:true}).click();
   await ownerPanel.waitFor({state:'hidden'});
 
@@ -287,7 +339,7 @@ try{
   assert.equal((await data(await phoneAPI(handset,'status'))).device.owner_location.trip.current.drive.state,'waiting_location');
   assert.equal((await data(await ownerAPI('drive_discovery_scan',freeKeys))).refreshed,false);
   assert.deepEqual(errors,[]);
-  console.log('PASS On the Way browser: trip opt-in, isolated providers, road route, dinner, detour ranking, opt-in Location memory, direction fallback, pause and end.');
+  console.log('PASS On the Way browser: trip opt-in, isolated providers, road route, dinner, detours, automatic stop and departure, Location memory, direction fallback, pause and end.');
 }finally{
   if(browser)await browser.close();
   if(app)app.kill();

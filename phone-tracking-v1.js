@@ -238,13 +238,14 @@
       if(favorites.some(place=>place.id===picked))stopFavorite.value=picked;
     }
     stopCurrent.hidden=!plan.stop;
-    stopCurrent.textContent=plan.stop?'Next stop · '+plan.stop.name:'';
+    const stopLabel=plan.at_stop?(plan.live?'At ':'Last confirmed at '):'Next stop · ';
+    stopCurrent.textContent=plan.stop?stopLabel+plan.stop.name:'';
     stopFavorites.hidden=Boolean(plan.stop)||!favorites.length;
     stopFavorite.disabled=writing||!available||!plan.live;
     stopCompare.disabled=stopFavorite.disabled||!stopFavorite.value;
     stopRemove.hidden=!plan.stop;
     stopRemove.disabled=writing||!available;
-    stopRemove.textContent=plan.near_stop?'Continue to destination':'Skip stop';
+    stopRemove.textContent=plan.at_stop||plan.near_stop?'Continue to destination':'Skip stop';
     const valid=stopDraft&&stopDraft.expires_epoch>seconds();
     stopAdd.hidden=!valid||Boolean(plan.stop);
     stopAdd.disabled=writing||!available||!plan.live;
@@ -254,6 +255,7 @@
       const detour=stopDraft.detour_seconds?'+ '+Math.ceil(stopDraft.detour_seconds/60)+' min':'Along the route';
       message=stopDraft.name+' · '+detour+' · Estimated arrival '+eta;
     }
+    if(!message&&plan.at_stop)message='Driving ETA resumes after departure.';
     if(!message&&!plan.stop)message=!plan.live?'Waiting for fresh GPS.':stopDraft?'Preview this stop again for a current estimate.':'Choose a favorite or preview a suggestion in On the Way.';
     if(stopStatus.textContent!==message)stopStatus.textContent=message;
   }
