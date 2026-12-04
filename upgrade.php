@@ -484,6 +484,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_phone_media_ready_v1($schemaConnection)
         && vp3_phone_media_review_ready_v1($schemaConnection)
         && table_exists('vp3_video_rough_cut_saves_v1')
+        && table_exists('vp3_video_exports_v1')
         && vp3_production_ready_v1($schemaConnection)
         && vp3_desk_ready_v1($schemaConnection)
         && vp3_desk_tasks_ready_v1($schemaConnection)
@@ -702,6 +703,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_profile_image_edit_install_v1($pdo);
             vp3_profile_owner_drafts_ensure_schema_v1($pdo);
             vp3_phone_schema_v1($pdo);
+            require_once __DIR__.'/includes/video-export-v1.php';
+            vp3_video_export_install_v1($pdo);
             vp3_phone_chat_schema_v1($pdo);
             vp3_profile_call_ensure_schema_pa3c($pdo);
             vp3_profile_call_activity_ensure_schema_pa3c($pdo);

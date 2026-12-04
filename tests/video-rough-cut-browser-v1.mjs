@@ -22,7 +22,7 @@ const rows = code => JSON.parse(execFileSync(php,['-r',
 const fixture = command => execFileSync(php,[repo+'/tests/fixtures/video-rough-cut-site-v1.php',site,command]);
 
 try {
-  const [owner] = preparePhoneSite(repo,site,sessions,php);
+  const [owner, outsider] = preparePhoneSite(repo,site,sessions,php);
   appendFileSync(site+'/includes/bootstrap.php',"\ndb()->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));\n");
   fixture('install');
   const origin = 'http://127.0.0.1:'+await localPort();
@@ -190,6 +190,36 @@ try {
     'real playback preserves all three clips in order even when the first trimmed take loads slowly');
   check(!pageErrors.length&&!errors,'rough cut flow produced no PHP or script errors: '+pageErrors.join('; ')+errors);
   console.log(`VIDEO_ROUGH_CUT_BROWSER_V1=PASS (${checks} cases)`);
+  if (process.argv.includes('--with-export')) {
+    const before = checks;
+    await page.locator('#videoExportMp4').click();
+    const pane = page.getByRole('dialog',{name:'MP4 exports'});
+    await pane.getByText('Queued',{exact:true}).waitFor();
+    check(rows("echo $db->query(\"SELECT COUNT(*) FROM vp3_video_exports_v1 WHERE project_id=3 AND state='queued'\")->fetchColumn();")===1,
+      'Export MP4 queues one job from the actual editor draft');
+    await page.close();
+    const worker = JSON.parse(execFileSync(php,['-d','session.save_path='+sessions,site+'/video-export-worker-v1.php'],{encoding:'utf8',timeout:120000}));
+    check(worker.state==='ready','the CLI worker finishes the draft export with the editor closed');
+    const reopened = await context.newPage();
+    reopened.on('pageerror',error=>pageErrors.push(error.message));
+    await reopened.setViewportSize({width:1280,height:900});
+    await reopened.goto(origin+'/video-editor.php?project=3');
+    await reopened.locator('#videoMainMenuToggle').click();
+    await reopened.getByRole('button',{name:'Recent exports'}).click();
+    const link = reopened.getByRole('link',{name:'Download MP4'});
+    const media = await link.getAttribute('href');
+    const [download] = await Promise.all([reopened.waitForEvent('download'),link.click()]);
+    await download.saveAs(root+'/downloaded.mp4');
+    const info = JSON.parse(execFileSync(process.env.VP3_VIDEO_FFPROBE||'ffprobe',[
+      '-v','error','-show_entries','stream=codec_name,nb_frames:format=duration','-of','json',root+'/downloaded.mp4',
+    ],{encoding:'utf8'}));
+    check(info.streams[0].codec_name==='h264'&&info.streams[1].codec_name==='aac'&&Number(info.streams[0].nb_frames)===78
+      &&Math.abs(Number(info.format.duration)-2.6)<0.05,'the reopened editor downloads a valid MP4 of the trimmed 2.6-second rough cut');
+    check((await fetch(new URL(media,origin),{headers:{Cookie:'PHPSESSID='+outsider.session}})).status===404,
+      'another signed-in account cannot download the completed MP4');
+    check(!pageErrors.length&&!errors,'export and reopen produce no PHP or script errors: '+pageErrors.join('; ')+errors);
+    console.log(`VIDEO_EXPORT_BROWSER_V1=PASS (${checks-before} cases)`);
+  }
 } finally {
   await browser?.close();
   server?.kill();

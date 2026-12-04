@@ -242,6 +242,19 @@
     read:currentProjectContent,apply:applyProjectContent,normalize:projectContent,setStatus,
     setProjectMedia:items=>{projectMedia=items;renderLibraries();}
   });
+  window.VP3VideoExportV1?.mount({
+    cfg, projectId:()=>projectId,
+    saveRevision:async()=>{
+      if(!timeline.length)throw new Error('Add at least one clip to the timeline before exporting.');
+      if(!projectSync||projectSync.isBlocked())throw new Error('Resolve the project save conflict before exporting.');
+      const deadline=Date.now()+16000;
+      while(projectSync.isSaving()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
+      if(projectSync.isSaving())throw new Error('The project is still saving. Wait for the saved status before exporting.');
+      if((!projectId||projectSync.isDirty())&&!await saveProject())throw new Error('Save the current project before exporting.');
+      if(!projectId||projectSync.isDirty()||!projectSync.revision())throw new Error('The project still has pending edits. Save before exporting.');
+      return {project_id:projectId,revision:projectSync.revision()};
+    },
+  });
   $('videoLibraryScope')?.addEventListener('change',event=>{libraryScope=event.target.value==='project'?'project':'all';renderLibraries();});
   renderAutoAdd();$('videoAutoAdd')?.addEventListener('click',()=>{autoAdd=!autoAdd;try{localStorage.setItem(autoAddKey,autoAdd?'1':'0');}catch{}renderAutoAdd();setStatus(autoAdd?'New uploads and unassigned phone media will be added here. Routed submissions follow their saved destination settings.':'Local auto-add is off. Phone submissions follow their saved destination settings.','success');});
   document.querySelectorAll('[data-media-filter]').forEach(button=>button.addEventListener('click',()=>{mediaFilter=button.dataset.mediaFilter;document.querySelectorAll('[data-media-filter]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));renderLibraries();}));

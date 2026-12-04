@@ -1,0 +1,37 @@
+VP3 Video Editor MP4 export
+
+Upload and extract the full Cloud archive and run Database Upgrade. The
+upgrade creates the private vp3_video_exports_v1 job table.
+
+Schedule the dedicated PHP CLI worker on the installation that can read the
+Cloud database and private media. For a once-a-minute cron entry use the
+host's PHP CLI path and the installation's absolute worker path.
+
+  * * * * * /path/to/php /path/to/vp3/video-export-worker-v1.php
+
+Each run processes at most one owner-requested export. A host lock and a
+database lease coordinate overlapping invocations and allow interrupted
+renders to retry on a later run. FFmpeg must provide libx264 and AAC encoders.
+The worker also uses FFprobe and PHP proc_open. Use VP3_VIDEO_FFMPEG and
+VP3_VIDEO_FFPROBE in the worker environment for custom absolute binary paths.
+VP3_VIDEO_EXPORT_TIME_LIMIT sets the per-export deadline in seconds.
+
+Open an editable rough cut or other saved Video Editor project. Choose
+Export MP4 in the timeline toolbar. The editor saves pending edits first.
+The queued job captures that project revision and renders its timeline,
+including trims, selected visual lanes, audio, gaps, frame size and frame rate.
+Use even width and height for the H.264 MP4. Inputs use the existing private
+library and playable local music tracks.
+
+The editor shows queued, rendering, ready and failed states. The render
+continues after leaving the editor. Reopen the saved project and use
+Studio menu > Recent exports to check progress or download the finished MP4.
+The completed file is also available in the owner's private media library.
+Click Export MP4 again on the same saved version to recover a lost response
+or retry a failed render. Source access is checked when queuing, rendering
+and publishing.
+
+To check the deployment, open a three-take rough cut, reorder the takes, trim one,
+click Export MP4, then close the editor. After the worker finishes, reopen
+Recent exports and play the downloaded file. Check the take order, trim,
+sound, resolution and frame rate.

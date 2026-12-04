@@ -106,5 +106,5 @@ window.VP3VideoProjectSyncV1 = ({cfg,getId,setId,read,apply,normalize,setStatus,
     accept(remote,true);setStatus('Loaded the saved project.','success');
   });
   saveCopy?.addEventListener('click',()=>void save(true));
-  return Object.freeze({save,refresh,isBlocked:()=>blocked,isSaving:()=>saving,isDirty:dirty,integrate});
+  return Object.freeze({save,refresh,isBlocked:()=>blocked,isSaving:()=>saving,isDirty:dirty,integrate,revision:()=>revision});
 };
