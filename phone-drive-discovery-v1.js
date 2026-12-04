@@ -46,7 +46,7 @@
       return target.origin===location.origin&&/\/campaign\/[^/]+$/.test(target.pathname)?target.href:null;
     }catch{return null;}
   }
-  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh,remember,previewStop,suggestStop})=>{
+  window.VP3PhoneDriveDiscoveryV1=({host,request,refresh,remember,previewStop,suggestStop,previewVoiceStop,addVoiceStop})=>{
     if(!host)return null;
     const owner=Boolean(request),title=node('h3','On the Way'),status=node('p'),toggle=action('Turn on discovery'),
       open=action('Find dinner'),list=node('ul'),source=node('a','© OpenStreetMap contributors');
@@ -66,6 +66,7 @@
     searchButton.type='submit';
     searchForm.append(label('Stop type',category),label('From (min ahead)',min),label('To (min ahead)',max),label('Max detour (min)',detour),searchButton,voice);
     if(owner)host.append(searchForm,searchStatus);
+    const review=owner&&previewVoiceStop&&addVoiceStop?window.VP3PhoneStopVoiceReviewV1?.({host,preview:previewVoiceStop,add:addVoiceStop}):null;
     host.append(open,list,source);
     const favorite=action('Suggest favorite'),suggestionStatus=node('p');
     if(suggestStop){
@@ -74,7 +75,7 @@
     }
     let scope='',fields=null,enabled=false,available=false,expanded=false,lastPoll=0,scanning=false,changing=false,error='';
     let stopPlan=null,suggesting=false,suggestionError='',suggestionIntent=null,sentUntil=0;
-    let search=null,searchKey='',destinationRevision=null,searching=false,dictation=null;
+    let search=null,searchKey='',destinationRevision=null,searching=false,dictation=null,spokenSearch=null;
     let rendered=[];
     function showSearchMessage(value){text(searchStatus,value);searchStatus.hidden=!value;}
     function setSearchInputs(value){category.value=value.category;min.value=value.min_minutes;max.value=value.max_minutes;detour.value=value.detour_minutes;}
@@ -83,13 +84,17 @@
       voice.disabled=!available||changing||searching;
       text(voice,dictation?.active?'Stop listening':'Say a stop search');
     }
-    async function submitSearch(settings){
+    async function submitSearch(settings,spoken=false){
       if(!fields||!available||searchForm.hidden||searching||!enabled)return;
       if(settings.min_minutes>=settings.max_minutes){showSearchMessage('The end of the time window must be later than the start.');return;}
+      review?.cancel();spokenSearch=null;
       const attempt=scope;searching=true;searchControls();showSearchMessage('Updating route search…');
       try{
         await request('drive_discovery_search',{...fields,destination_revision:destinationRevision,...settings});
-        if(attempt===scope){expanded=true;lastPoll=0;showSearchMessage('');}
+        if(attempt===scope){
+          expanded=true;lastPoll=0;showSearchMessage('');
+          if(spoken)spokenSearch={key:JSON.stringify(settings),until:Date.now()+45000};
+        }
       }catch(error){
         if(attempt===scope)showSearchMessage(error.status?error.message:'Couldn’t update the route search. Try again.');
       }finally{searching=false;searchControls();await refresh();}
@@ -101,13 +106,14 @@
     voice.addEventListener('click',event=>{
       if(!event.isTrusted||searchForm.hidden||!available)return;
       if(dictation?.active){dictation.cancel();showSearchMessage('');return;}
+      review?.cancel();spokenSearch=null;
       const attempt=scope;
       const current=()=>scope===attempt&&!searchForm.hidden&&available&&!document.hidden;
       dictation=window.VP3TaskDictationV1?.capture({current,onStatus:showSearchMessage,onEnd:()=>{dictation=null;searchControls();},onText:(value,final)=>{
         if(!final||!current())return;
         const command=parseSearch(value);
         if(!command){showSearchMessage('Try “Find coffee 10 to 20 minutes ahead, with up to a five-minute detour,” or use the filters.');return;}
-        setSearchInputs(command);void submitSearch(command);
+        setSearchInputs(command);void submitSearch(command,true);
       }});
       searchControls();
     });
@@ -234,21 +240,21 @@
         if(attempt===scope)error=err.status===409?'This trip changed.':'Couldn’t change discovery. Try again.';
       }finally{changing=false;await refresh();}
     });
-    return {bind(device,connected,now){
+    return {bind(device,connected,now,busy=false){
       const trip=device?.owner_location?.trip,current=trip?.current;
       const active=Boolean(current&&['on_my_way','nearby'].includes(current.state)&&device.owner_location.point);
       const next=active?device.id+':'+current.trip_ref+':'+(current.plan?.destination_revision??0):'';
       if(next!==scope){
         scope=next;lastPoll=0;expanded=false;error='';suggestionError='';suggestionIntent=null;sentUntil=0;renderStops([]);
-        searchKey='';dictation?.cancel();showSearchMessage('');setSearchInputs(defaults);
+        searchKey='';spokenSearch=null;dictation?.cancel();showSearchMessage('');setSearchInputs(defaults);
       }
       fields=active?{device_id:device.id,trip_ref:current.trip_ref}:null;
       stopPlan=current?.stop_plan;
       if(suggestStop&&fields)fields.destination_revision=current.plan?.destination_revision;
       enabled=Boolean(active&&current.drive);
-      available=Boolean(connected&&(trip?.drive_ready||enabled||stopPlan?.can_plan));
+      available=Boolean(connected&&!busy&&(trip?.drive_ready||enabled||stopPlan?.can_plan));
       host.hidden=!active||(!owner&&!enabled&&!stopPlan?.shared_favorite&&!stopPlan?.suggestion);
-      if(host.hidden){searchForm.hidden=true;dictation?.cancel();renderStops([]);return;}
+      if(host.hidden){searchForm.hidden=true;dictation?.cancel();review?.bind(null);renderStops([]);return;}
       const drive=current.drive;
       destinationRevision=current.plan?.destination_revision;
       search=drive?.search;
@@ -269,6 +275,15 @@
         :'On the Way needs a routing and map places provider.'));
       open.hidden=!count;
       const stops=count?drive.stops:[];
+      const routeScope=[scope,current.route_sharing?.revision].join(':');
+      const reviewLive=Boolean(connected&&stopPlan?.can_plan&&stopPlan.live&&!stopPlan.stop&&drive?.mode==='route'&&drive.search_ref);
+      review?.bind({routeScope,scope:[routeScope,stopPlan?.revision,drive?.search_ref].join(':'),live:reviewLive,
+        searchRef:drive?.search_ref,limit:(search?.detour_minutes??5)*60,added:Boolean(stopPlan?.stop),busy:busy||searching||changing,
+        options:stops.filter(stop=>Number.isFinite(stop.detour_seconds))});
+      if(spokenSearch){
+        if(Date.now()>spokenSearch.until||!connected||!enabled||stopPlan?.stop||!stopPlan?.can_plan)spokenSearch=null;
+        else if(applied===spokenSearch.key&&reviewLive&&stops.length&&review?.begin())spokenSearch=null;
+      }
       source.hidden=!count;
       renderStops(stops,Boolean(stopPlan?.can_plan&&(owner?stopPlan.live:Object.hasOwn(stopPlan,'can_suggest'))));
       if(suggestStop)suggestionActions(now);

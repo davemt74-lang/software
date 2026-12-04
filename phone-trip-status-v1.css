@@ -30,6 +30,7 @@
 .phone-drive-search input,.phone-drive-search select{font:inherit;min-height:44px;padding:.35rem;color:inherit}
 .phone-drive-search input{width:5.5rem}
 .phone-drive-search button{margin:0}
+.phone-drive-voice-review:not([hidden]){display:flex;flex-wrap:wrap;gap:.25rem}
 .phone-drive-discovery ul{list-style:none;padding:0;margin:.5rem 0}
 .phone-drive-discovery li{padding:.65rem 0;border-top:1px solid #d5e3dc;overflow-wrap:anywhere}
 .phone-drive-discovery li p{margin:.35rem 0}

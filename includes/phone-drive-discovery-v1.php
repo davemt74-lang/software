@@ -63,6 +63,16 @@ function vp3_phone_drive_target_hash_v1(?array $target):string
     return hash('sha256',json_encode(isset($target['latitude'])?[(float)$target['latitude'],(float)$target['longitude']]:[]));
 }
 
+function vp3_phone_drive_search_ref_v1(?array $scan):?string
+{
+    return !empty($scan['enabled'])?hash('sha256',$scan['search_json']??'dinner'):null;
+}
+
+function vp3_phone_drive_current_search_ref_v1(PDO $pdo,string $ref):?string
+{
+    return vp3_phone_drive_schema_v1($pdo)?vp3_phone_drive_search_ref_v1(vp3_phone_drive_row_v1($pdo,$ref)):null;
+}
+
 function vp3_phone_drive_search_settings_v1(array $input):array
 {
     $category=$input['category']??null;$min=$input['min_minutes']??null;
@@ -94,6 +104,7 @@ function vp3_phone_drive_view_v1(PDO $pdo,array $d,array $trip,array $point,int 
     $out['state']=$scan['attempt_ref']!==null?'searching':($scan['retry_epoch']>$now&&($scan['result_json']!==null||$scan['checked_epoch']>0)?'unavailable':'ready');
     if(!$valid)return $out;
     $out['mode']=$scan['scan_bearing']===null?'route':'direction';
+    if($out['mode']==='route')$out['search_ref']=vp3_phone_drive_search_ref_v1($scan);
     if($scan['route_json'])$out['path']=json_decode($scan['route_json'],true)?:[];
     if($scan['result_json']===null)return $out;
     $stops=[];

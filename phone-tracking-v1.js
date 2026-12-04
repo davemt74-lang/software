@@ -39,7 +39,9 @@
   const pickupPanel=byId('phone-trip-pickup-request'),shortcutPanel=byId('phone-trip-shortcuts'),shortcutList=byId('phone-trip-shortcut-list');
   const pickupRequestPanel=byId('phone-pickup-request');
   const locationMemory=window.VP3PhoneLocationMemoryV1?.({host:byId('phone-location-memory'),request});
-  const driveDiscovery=window.VP3PhoneDriveDiscoveryV1?.({host:byId('phone-drive-discovery'),request,refresh,remember:locationMemory?.write,previewStop:previewTripStop});
+  const driveDiscovery=window.VP3PhoneDriveDiscoveryV1?.({host:byId('phone-drive-discovery'),request,refresh,remember:locationMemory?.write,previewStop:previewTripStop,
+    previewVoiceStop:(id,searchRef,current)=>previewTripStop('suggestion',id,{searchRef,current}),
+    addVoiceStop:(preview,current)=>setTripStop(true,false,{preview,current})});
   const tripHistory=window.VP3PhoneTripHistoryV1?.({host:byId('phone-trip-history'),
     remember:locationMemory?(device_id,trip_ref)=>locationMemory.write({choice:'remember',device_id,trip_ref}):null,
     load:async(id,before)=>(await request('trip_history',{device_id:id,...(before?{before}:{})})).trip_history});
@@ -279,15 +281,24 @@
     if(!message&&!plan.stop)message=!plan.live?'Waiting for fresh GPS.':stopDraft?'Preview this stop again for a current estimate.':'Choose a favorite or preview a suggestion in On the Way.';
     if(stopStatus.textContent!==message)stopStatus.textContent=message;
   }
-  async function previewTripStop(sourceKind,sourceId){
+  async function previewTripStop(sourceKind,sourceId,voice=null){
     const device=selected(),trip=device?.owner_location?.trip?.current,plan=trip?.stop_plan;
-    if(!available||document.hidden||writing||!plan?.can_plan||!plan.live||plan.stop||!sourceId)return;
+    if(!available||document.hidden||writing||!plan?.can_plan||!plan.live||plan.stop||!sourceId||voice&&!voice.current()){
+      if(voice)throw Error('The route changed.');
+      return;
+    }
     const scope=stopScope;
-    stopDraft=null;stopIntent=null;stopMessage='Calculating detour…';writing=true;revision++;
+    stopDraft=null;stopIntent=null;stopMessage=voice?'':'Calculating detour…';
+    writing=true;revision++;
     render();
     try{
       const result=await request('owner_trip_stop_preview',{device_id:device.id,trip_ref:trip.trip_ref,
-        destination_revision:trip.plan.destination_revision,stop_revision:plan.revision,source_kind:sourceKind,source_id:sourceId});
+        destination_revision:trip.plan.destination_revision,stop_revision:plan.revision,source_kind:sourceKind,source_id:sourceId,
+        ...(voice?{search_ref:voice.searchRef}:{})});
+      if(voice){
+        if(scope!==stopScope||!voice.current())throw Error('The route changed.');
+        return result.stop_preview;
+      }
       if(scope===stopScope){
         if(sourceKind==='proposed'){
           const current=selected()?.owner_location?.trip?.current?.stop_plan?.suggestion;
@@ -296,21 +307,26 @@
         stopMessage='';
       }
     }catch(error){
+      if(voice)throw error;
       if(scope===stopScope)stopMessage=error.status?error.message:'Couldn’t calculate the detour. Try again.';
     }finally{
       writing=false;render();
-      if(scope===stopScope&&sourceKind==='suggestion'){
+      if(!voice&&scope===stopScope&&sourceKind==='suggestion'){
         stopHost.scrollIntoView({block:'nearest'});
         if(!stopAdd.hidden)stopAdd.focus({preventScroll:true});
       }
       void refresh();
     }
   }
-  async function setTripStop(add,proposed=false){
+  async function setTripStop(add,proposed=false,voice=null){
     const device=selected(),trip=device?.owner_location?.trip?.current,plan=trip?.stop_plan;
     const addButton=proposed?suggestedAdd:stopAdd;
-    const preview=proposed?plan?.suggestion?.preview:stopDraft;
-    if(!available||document.hidden||writing||!plan||(add?(addButton.hidden||addButton.disabled||!(preview?.expires_epoch>seconds())):stopRemove.hidden))return;
+    const preview=voice?.preview??(proposed?plan?.suggestion?.preview:stopDraft);
+    const addUnavailable=voice?!voice.current()||!plan?.can_plan||!plan.live||Boolean(plan.stop):addButton.hidden||addButton.disabled;
+    if(!available||document.hidden||writing||!plan||(add?(addUnavailable||!(preview?.expires_epoch>seconds())):stopRemove.hidden)){
+      if(voice)throw Error('The route changed.');
+      return;
+    }
     const scope=stopScope,previewRef=add?preview.ref:null;
     if(stopIntent?.preview_ref!==previewRef){
       stopIntent={device_id:device.id,trip_ref:trip.trip_ref,stop_revision:plan.revision,
@@ -319,7 +335,7 @@
     writing=true;const version=++revision;stopMessage='Updating the trip…';render();
     try{
       const result=await request('owner_trip_stop_set',stopIntent);
-      if(version!==revision||scope!==stopScope)return;
+      if(version!==revision||scope!==stopScope){if(voice)throw Error('The route changed.');return;}
       const current=devices.find(item=>item.id===device.id);
       if(current&&result.owner_location)current.owner_location=result.owner_location;
       status.textContent=add?'Stop added to the trip.':'Trip continues to the final destination.';
@@ -332,6 +348,7 @@
         }
         stopMessage=error.status&&error.status<500?error.message:'Couldn’t confirm the change. Try the same action again.';
       }
+      if(voice)throw error;
     }finally{writing=false;render();void refresh();}
   }
   stopFavorite.addEventListener('change',()=>{stopDraft=null;stopMessage='';stopIntent=null;renderTripStop(selected());});
@@ -799,7 +816,7 @@
     const tripState=d?.owner_location?.trip;
     tripHistory?.bind(d?.id,tripState?.history_ready===true,available,tripState?.current?.state==='ended'?tripState.current.trip_ref:null);
     locationMemory?.bind(d,available);
-    driveDiscovery?.bind(d,available&&!writing,seconds());
+    driveDiscovery?.bind(d,available,seconds(),writing);
     renderTripExtras(d);
     renderTripStop(d);
     tripControls.hidden=!d;

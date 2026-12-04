@@ -177,6 +177,14 @@ Use Preview stop or Suggest a stop to review the route before adding it.
 Time and detour filters use the road route; they are available on trips with a
 destination. The dinner search by direction remains available on open trips.
 
+With live route sharing and browser speech support, use Hear stop options to
+review the results aloud. A spoken search also starts a review when results
+arrive. Say “Add it,” “Next option,” or “Keep going” after the prompt. VP3
+checks the detour again before adding a stop. A higher spoken detour needs
+another confirmation, and a stop beyond the selected limit cannot be added
+through the review. The companion sees the selected waypoint and updated ETA.
+Reply buttons are available if speech is interrupted or times out.
+
 LOCATION SPECIALIST TRIP MEMORY
 Run Database Upgrade to install account-owned stops and private trip memories.
 On Connected Phones, Save this stop remembers the listed business. More like

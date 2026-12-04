@@ -90,7 +90,8 @@ function vp3_phone_http_error_v1(Throwable $error): void
         'The original timeline clip changed. Review it in the editor.', 'The original clip changed or is locked.',
         'The original clip needs review in the editor.',
         'Confirm the new video duration in the editor before replacing this clip.',
-        'Replacement duration needs review in the editor.'
+        'Replacement duration needs review in the editor.',
+        'This stop now exceeds the selected detour limit.'
     ],true)) $message=$error->getMessage();
     $result = ['ok'=>false, 'error'=>$message];
     // Only the explicit, public migration condition gets a machine-readable code.
