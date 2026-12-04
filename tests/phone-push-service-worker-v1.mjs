@@ -8,19 +8,24 @@ const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;
 const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 function setup(options={}){
  const base=options.base||'https://phone.test/vp3/',script=new URL('phone-service-worker-v1.js',base),app=new URL('phone-location.php',base);
- const handlers=new Map(),shown=[],requests=[],opened=[],timers=new Map(),facts={skip:0,claim:0,matches:0};
+ const handlers=new Map(),shown=[],requests=[],previews=[],opened=[],timers=new Map(),facts={skip:0,claim:0,matches:0};
  const self={location:script,registration:{scope:options.scope||app.href,showNotification:(title,data)=>{shown.push({title,...structuredClone(data)});return options.show?options.show(title,data):Promise.resolve();}},
   clients:{claim:async()=>{facts.claim++;},matchAll:async value=>{facts.matches++;assert.deepEqual(JSON.parse(JSON.stringify(value)),{type:'window',includeUncontrolled:true});return options.clients||[];},openWindow:async url=>{opened.push(url);return null;}},
   skipWaiting:async()=>{facts.skip++;},addEventListener:(name,fn)=>handlers.set(name,fn)};
  const sandbox={self,URL,JSON,Object,Array,Number,String,RegExp,Promise,AbortController,
-  fetch:async(url,request)=>{requests.push({url,request});return options.fetch?options.fetch(url,request):{ok:true,status:200};},
+  fetch:async(url,request)=>{
+    if(new URL(url).pathname.endsWith('/phone-location-v1.php')){
+      previews.push({url,request});return options.preview?options.preview(url,request):{ok:true,json:async()=>({ok:true,trip_delay_minutes:null})};
+    }
+    requests.push({url,request});return options.fetch?options.fetch(url,request):{ok:true,status:200};
+  },
   setTimeout:(fn,ms)=>{const id=Symbol('timeout');timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)};
  for(const key of ['caches','indexedDB','navigator','localStorage','sessionStorage'])Object.defineProperty(sandbox,key,{get(){throw Error('Forbidden background state or sensors: '+key);}});
  vm.runInNewContext(source,sandbox);
  const fire=(name,fields={})=>{const waits=[],event={...fields,waitUntil:promise=>waits.push(Promise.resolve(promise))};handlers.get(name)(event);return {event,promise:Promise.all(waits)};};
  const push=value=>fire('push',{data:value===undefined?undefined:{text:()=>typeof value==='string'?value:JSON.stringify(value)}});
  const click=(notification=shown.at(-1),action='')=>{let closed=0;const fired=fire('notificationclick',{action,notification:{...notification,close:()=>{closed++;}}});return {...fired,closed:()=>closed};};
- return {handlers,shown,requests,opened,facts,timers,app,fire,push,click,expire:()=>{for(const [id,timer] of [...timers]){timers.delete(id);assert.equal(timer.ms,5000);timer.fn();}}};
+ return {handlers,shown,requests,previews,opened,facts,timers,app,fire,push,click,expire:(ms=5000)=>{for(const [id,timer] of [...timers]){timers.delete(id);assert.equal(timer.ms,ms);timer.fn();}}};
 }
 let checks=0;async function test(name,fn){await fn();checks++;console.log('PASS '+name);}
 await test('installation lifecycle keeps the exact existing scope without fetch or background handlers',async()=>{
@@ -28,6 +33,25 @@ await test('installation lifecycle keeps the exact existing scope without fetch 
 });
 await test('valid push shows only fixed generic text and keeps receipt capability out of notification data',async()=>{
  const b=setup();await b.push(payload).promise;assert.equal(b.shown.length,1);const notification=b.shown[0];assert.equal(notification.title,'VP3 Phone');assert.equal(notification.body,'Open VP3 Phone to check your updates.');assert.equal(notification.silent,false);assert.equal(notification.renotify,false);assert.equal(notification.tag,'vp3-phone-'+reference);assert.deepEqual(notification.data,{v:1,event_ref:reference});assert.equal(notification.icon,'https://phone.test/vp3/assets/phone-pwa/icon-192.png');assert.equal(Object.hasOwn(notification,'actions'),false);assert.equal(JSON.stringify(notification).includes(token),false);
+});
+await test('authenticated preview gives a fixed preset title and preserves the existing tap',async()=>{
+ const b=setup({preview:()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:10,name:'Private name',url:'/admin'})})});
+ await b.push(payload).promise;
+ assert.equal(b.previews.length,1);const {url,request}=b.previews[0];
+ assert.equal(url,'https://phone.test/vp3/api/phone-location-v1.php');assert.equal(request.credentials,'same-origin');
+ assert.equal(request.redirect,'error');assert.equal(request.headers['X-VP3-Phone'],'1');
+ assert.deepEqual(JSON.parse(request.body),{action:'push_preview',event_ref:reference});
+ assert.equal(b.shown[0].title,'Running late');assert.equal(b.shown[0].body,'Running about 10 minutes late.');
+ assert.deepEqual(b.shown[0].data,{v:1,event_ref:reference});assert.doesNotMatch(JSON.stringify(b.shown),/Private name|\/admin/);
+ await b.click().promise;assert.deepEqual(b.opened,[b.app.href+'?push_event='+reference]);
+});
+await test('preview timeout, unapproved details and missing sessions preserve a generic tappable alert',async()=>{
+ const hung=setup({preview:(_url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true}))});
+ const pending=hung.push(payload);await flush();hung.expire(1000);await pending.promise;
+ assert.equal(hung.shown[0].title,'VP3 Phone');assert.deepEqual(hung.shown[0].data,{v:1,event_ref:reference});
+ for(const preview of [()=>({ok:false,status:401}),()=>({ok:true,json:async()=>({ok:true,trip_delay_minutes:60})})]){
+  const b=setup({preview});await b.push(payload).promise;assert.equal(b.shown[0].title,'VP3 Phone');assert.equal(b.requests.length,1);
+ }
 });
 await test('display receipt is a bounded credential-free POST to the fixed deployment-local endpoint',async()=>{
  const b=setup();await b.push(payload).promise;assert.equal(b.requests.length,1);const {url,request}=b.requests[0];assert.equal(url,'https://phone.test/vp3/api/phone-push-receipt-v1.php');assert.equal(request.method,'POST');assert.equal(request.credentials,'omit');assert.equal(request.mode,'same-origin');assert.equal(request.cache,'no-store');assert.equal(request.redirect,'error');assert.equal(request.referrerPolicy,'no-referrer');assert.equal(request.headers['X-VP3-Phone'],'1');assert.equal(request.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(request.body),{event_ref:reference,receipt_token:token,kind:'displayed'});assert.equal(b.timers.size,0);
@@ -46,7 +70,7 @@ await test('a hung receipt request aborts after its bounded lifetime',async()=>{
 });
 await test('missing malformed oversized and unknown payloads still display a generic alert without a capability or tap action',async()=>{
  const invalid=[undefined,'{',null,[],{},'x'.repeat(1025),{...payload,v:2},{...payload,event_ref:'../../admin.php'},{...payload,event_ref:'A'.repeat(32)},{...payload,receipt_token:'x'.repeat(43)},{...payload,url:'https://private.invalid/secret'},{...payload,device_id:'d'.repeat(32)},{...payload,title:'Private Chat text',body:'private transcript',actions:[{action:'call'}]}];
- for(const value of invalid){const b=setup();await b.push(value).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].title,'VP3 Phone');assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);assert.doesNotMatch(JSON.stringify(b.shown),/private transcript|private\.invalid|Private Chat text/);const click=b.click();await click.promise;assert.equal(click.closed(),1);assert.equal(b.opened.length,0);assert.equal(b.facts.matches,0);}
+ for(const value of invalid){const b=setup();await b.push(value).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].title,'VP3 Phone');assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);assert.equal(b.previews.length,0);assert.doesNotMatch(JSON.stringify(b.shown),/private transcript|private\.invalid|Private Chat text/);const click=b.click();await click.promise;assert.equal(click.closed(),1);assert.equal(b.opened.length,0);assert.equal(b.facts.matches,0);}
 });
 await test('unexpected worker scope displays a generic alert but cannot navigate or issue a receipt',async()=>{
  const b=setup({scope:'https://phone.test/'});await b.push(payload).promise;assert.equal(b.shown.length,1);assert.equal(b.shown[0].data,null);assert.equal(b.requests.length,0);await b.click({data:{v:1,event_ref:reference},tag:'vp3-phone-'+reference}).promise;assert.equal(b.opened.length,0);

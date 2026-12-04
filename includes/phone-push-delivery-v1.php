@@ -225,7 +225,7 @@ function vp3_phone_push_delivery_source_v1(array $source,int $now):array
     vp3_phone_push_delivery_need_v1(!array_diff(array_keys($source),['type','id','revision','expires_epoch','wake_revision','grant_id'])
         &&(!array_key_exists('wake_revision',$source)||($source['type']??null)==='agent_item'&&is_int($source['wake_revision'])&&$source['wake_revision']>0&&$source['wake_revision']<=9007199254740990)
         &&(!array_key_exists('grant_id',$source)||in_array($source['type']??null,['agent_item','owner_notice','task_reminder'],true)&&is_string($source['grant_id'])&&preg_match('/^[a-f0-9]{32}$/D',$source['grant_id'])===1)
-        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','location_visit','owner_location','owner_arrival','owner_trip','owner_trip_dest','owner_trip_here','media_review','capture_task','task_reminder'],true)
+        &&in_array($source['type']??null,['test','approval','owner_notice','private_chat','agent_request','agent_item','location_visit','owner_location','owner_arrival','owner_trip','owner_trip_dest','owner_trip_here','owner_trip_delay','media_review','capture_task','task_reminder'],true)
         &&is_string($source['id']??null)&&preg_match('/^[A-Za-z0-9._:-]{1,96}$/D',$source['id'])===1
         &&is_int($source['revision']??null)&&$source['revision']>0&&$source['revision']<=9007199254740990
         &&is_int($source['expires_epoch']??null)&&$source['expires_epoch']>$now&&$source['expires_epoch']<=$now+86400);
@@ -549,6 +549,18 @@ function vp3_phone_push_delivery_receipt_v1(PDO $pdo,array $input,int $now):arra
     });
 }
 
+/** Called with a holder transaction. A preview and a tap require the same receipt binding. */
+function vp3_phone_push_delivery_bound_event_v1(PDO $pdo,array $d,string $eventRef,int $now,?string $testKey=null):array
+{
+    $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now,$testKey);
+    $e=vp3_phone_push_delivery_event_v1($pdo,$eventRef,true);
+    vp3_phone_push_delivery_need_v1($e!==null&&(int)$e['owner_user_id']===(int)$d['owner_user_id']&&$e['device_id']===$d['id']
+        &&vp3_phone_push_delivery_bound_v1($e,$ctx)&&isset($d['token_hash'])&&hash_equals($d['token_hash'],$ctx['device']['token_hash'])
+        &&(int)$e['expires_epoch']>$now&&(int)$e['send_started_epoch']>0
+        &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true),404);
+    return [$e,$ctx['device']];
+}
+
 /** The API authenticates the holder first. Recheck the supplied credential and
  * current source, then record the tap; the caller maps source to a fixed UI tab.
  */
@@ -557,14 +569,9 @@ function vp3_phone_push_delivery_resolve_v1(PDO $pdo,array $d,string $eventRef,i
     vp3_phone_push_delivery_need_v1(vp3_phone_push_delivery_ready_v1($pdo),503);
     vp3_phone_push_delivery_need_v1(preg_match('/^[a-f0-9]{32}$/D',$eventRef)===1);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$eventRef,$now,$sourceCurrent,$testKey):array{
-        $ctx=vp3_phone_push_delivery_context_v1($pdo,(int)$d['owner_user_id'],$d['id'],$now,$testKey);
-        $e=vp3_phone_push_delivery_event_v1($pdo,$eventRef,true);
-        vp3_phone_push_delivery_need_v1($e!==null&&(int)$e['owner_user_id']===(int)$d['owner_user_id']&&$e['device_id']===$d['id']
-            &&vp3_phone_push_delivery_bound_v1($e,$ctx)&&isset($d['token_hash'])&&hash_equals($d['token_hash'],$ctx['device']['token_hash'])
-            &&(int)$e['expires_epoch']>$now&&(int)$e['send_started_epoch']>0
-            &&in_array($e['state'],['claimed','sending','accepted','uncertain','retry','failed'],true),404);
+        [$e,$current]=vp3_phone_push_delivery_bound_event_v1($pdo,$d,$eventRef,$now,$testKey);
         $source=vp3_phone_push_delivery_event_source_v1($e);
-        vp3_phone_push_delivery_need_v1($sourceCurrent($pdo,$ctx['device'],$source,$now)===true,404);
+        vp3_phone_push_delivery_need_v1($sourceCurrent($pdo,$current,$source,$now)===true,404);
         vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_push_outbox_v1 SET opened_epoch=CASE WHEN opened_epoch=0 THEN ? ELSE opened_epoch END,updated_epoch=? WHERE event_ref=?',[$now,$now,$e['event_ref']]);
         if(in_array($e['state'],['claimed','retry'],true))$e=vp3_phone_push_delivery_terminal_v1($pdo,$e,'uncertain','client_observed',$now);
         if(!(int)$e['opened_epoch'])$e['opened_epoch']=$now;

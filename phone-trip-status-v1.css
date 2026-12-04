@@ -14,6 +14,9 @@
 .phone-trip-acknowledgment p,.phone-trip-card .phone-trip-card-acknowledgment{font-size:.82rem;margin:.25rem 0;overflow-wrap:anywhere}
 .phone-trip-acknowledgment p:empty{margin:0}
 .phone-trip-card[data-state=ended]{background:#f5f6f5;color:#4f6058}
+.phone-trip-delay{margin:.4rem 0 .6rem;color:#85531c;font-size:.85rem;overflow-wrap:anywhere}
+.phone-trip-delay-options{display:flex;flex-wrap:wrap;gap:.4rem;padding:0;margin:.45rem 0;border:0}
+.phone-trip-delay-options button{min-height:44px}
 .phone-trip-pickup-actions{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
 .phone-trip-pickup-actions button{width:auto;min-height:44px}
 .phone-trip-history summary{cursor:pointer;min-height:36px;padding:.5rem 0;overflow-wrap:anywhere}

@@ -3,6 +3,10 @@
   const labels=Object.freeze({on_my_way:'On my way',nearby:'Nearby',arrived:'Arrived',ended:'Trip ended'});
   const reasons={completed:'Ended by the account owner.',sharing_stopped:'Location sharing stopped.',duration_ended:'Sharing time reached its limit.',updates_expired:'Location updates expired.',replaced:'A new location share replaced this trip.'};
   const stamp=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'';
+  function delayLabel(delay){
+    const time=stamp(delay?.created_epoch);
+    return time&&[5,10,15].includes(delay.minutes)?'Running about '+delay.minutes+' minutes late · '+time:'';
+  }
   reasons.arrival_auto_end='Sharing ended automatically after arrival.';
   const acknowledgment=epoch=>{const time=stamp(epoch);return time?'Acknowledged · '+time:'';};
   const setText=(e,text)=>{if(e.textContent!==text)e.textContent=text;};
@@ -24,6 +28,7 @@
       add(host,'h4','phone-trip-card-title');const state=add(host,'p','phone-trip-card-state');if(announce){state.setAttribute('role','status');state.setAttribute('aria-live','polite');}
       add(host,'p','phone-trip-card-destination');
       add(host,'p','phone-trip-card-note');const details=add(host,'details','phone-trip-card-details');add(details,'summary','').textContent='Trip progress';add(details,'ol','phone-trip-timeline');
+      if(announce){const late=add(host,'p','phone-trip-delay');late.setAttribute('role','status');late.hidden=true;details.before(late);}
       if(announce){const ack=add(host,'p','phone-trip-card-acknowledgment');ack.setAttribute('role','status');ack.hidden=true;details.before(ack);}
       if(announce){
         for(const key of ['here','coming-out']){
@@ -46,6 +51,8 @@
     const comingOut=host.querySelector('.phone-trip-card-coming-out');
     if(comingOut){const time=stamp(t.coming_out_epoch);comingOut.hidden=!time;setText(comingOut,time?'Coming out · '+time:'');}
     const timeline=Array.isArray(t.timeline)?t.timeline:[],signature=JSON.stringify([timeline,t.state]);
+    const late=host.querySelector('.phone-trip-delay');
+    if(late){const message=delayLabel(t.delay);late.hidden=!message;setText(late,message);}
     if(host.dataset.timeline===signature)return;host.dataset.timeline=signature;
     const list=host.querySelector('.phone-trip-timeline');list.replaceChildren();
     for(const [state,label] of Object.entries(labels)){
@@ -53,5 +60,5 @@
       title.textContent=label;li.dataset.reached=String(Boolean(item));time.textContent=item?stamp(item.epoch):t.state==='ended'?'Not recorded':'Not reached';notice.textContent=item?delivery(item.notification):'';li.append(title,time,notice);list.append(li);
     }
   }
-  window.VP3PhoneTripStatusV1=Object.freeze({labels,render,gpsHealth,acknowledgment});
+  window.VP3PhoneTripStatusV1=Object.freeze({labels,render,gpsHealth,acknowledgment,delayLabel});
 })();

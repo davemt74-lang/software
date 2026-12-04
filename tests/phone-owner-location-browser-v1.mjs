@@ -88,6 +88,36 @@ try{
     const sent=pushFixture('dispatch');assert.equal(sent.payloads.length,1,'On my way dispatches one real queued trip event through the mock transport');
     assert.deepEqual(Object.keys(sent.payloads[0]),['v','event_ref','receipt_token']);
     assert.deepEqual((await phoneAPI(handset,'push_resolve',{device_id:firstId,event_ref:sent.payloads[0].event_ref})).target,{tab:'location'});
+    const delayPanel=main.locator('#phone-owner-trip-delay');
+    await delayPanel.getByText('Running late',{exact:true}).click();
+    const delayButton=delayPanel.getByRole('button',{name:'10 minutes',exact:true}),delayRequests=[];
+    await main.route(ownerRoute,async route=>{
+      if(route.request().method()!=='POST'||route.request().postDataJSON()?.action!=='owner_trip_delay')return route.continue();
+      delayRequests.push(route.request().postDataJSON());
+      if(delayRequests.length===1){
+        assert.equal((await (await route.fetch()).json()).ok,true);
+        return route.fulfill({status:503,json:{ok:false,error:'Isolated lost delay receipt'}});
+      }
+      return route.continue();
+    });
+    await delayButton.click();
+    await delayPanel.getByText(/Choose the same delay to retry/).waitFor();
+    await delayButton.click();
+    await delayPanel.getByText(/Notification queued/).waitFor();
+    await main.unroute(ownerRoute);
+    assert.equal(delayRequests.length,2);assert.equal(delayRequests[0].request_id,delayRequests[1].request_id);
+    const lateAlert=pushFixture('dispatch').payloads;
+    assert.equal(lateAlert.length,1,'the identity of the update survives a lost response');
+    const eventRef=lateAlert[0].event_ref;
+    assert.equal((await phoneAPI(handset,'push_preview',{event_ref:eventRef})).trip_delay_minutes,10);
+    assert.equal((await phoneAPI(second,'push_preview',{event_ref:eventRef})).trip_delay_minutes,null);
+    const opened=phone.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/phone-location-v1.php'
+      &&response.request().postDataJSON()?.action==='push_resolve');
+    await phone.goto('/phone-location.php?push_event='+eventRef);
+    assert.deepEqual((await (await opened).json()).target,{tab:'location'});
+    await phone.locator('#phone-owner-trip-delay').filter({hasText:/^Running about 10 minutes late · .+/}).waitFor();
+    assert.equal((await phoneAPI(handset,'status')).device.location_state,'off','the installed phone can receive a delay without sharing GPS');
+    assert.ok((await phoneAPI(handset,'status')).device.push.delivery.history.items.some(item=>item.kind==='owner_trip_delay'&&item.delay_minutes===10&&item.stage==='opened'));
     const gotIt=phone.getByRole('button',{name:'Got it',exact:true});
     const confirmation=phone.locator('#phone-owner-trip-acknowledgment-status');
     const ownerAck=main.locator('.phone-trip-card-acknowledgment');
@@ -234,6 +264,7 @@ try{
     await phone.locator('#phone-owner-trip-state').filter({hasText:/^Paused · On my way/}).waitFor();
     await phone.getByRole('button',{name:'Got it',exact:true}).waitFor();
     await main.locator('[data-focus="'+firstId+'"]').click();
+    await main.locator('#phone-owner-trip-delay summary').waitFor();
     const resume=main.getByRole('button',{name:'Resume trip',exact:true});
     await resume.waitFor();
     await main.getByText(/Your GPS · Paused · Last GPS.*±8 m/).waitFor();

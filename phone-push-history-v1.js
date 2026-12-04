@@ -20,7 +20,9 @@
     for(const item of items){
       if(!/^[a-f0-9]{32}$/.test(item.event_ref||'')||!Object.hasOwn(labels,item.stage))continue;
       const li=add(list,'li','');
-      add(li,'strong',(item.kind==='owner_trip'&&Object.hasOwn(tripLabels,item.trip_state)?tripLabels[item.trip_state]:kinds[item.kind]||'Notification')+' · '+labels[item.stage]);
+      const title=item.kind==='owner_trip_delay'?([5,10,15].includes(item.delay_minutes)?'Running late · '+item.delay_minutes+' min':'Running late'):
+        item.kind==='owner_trip'&&Object.hasOwn(tripLabels,item.trip_state)?tripLabels[item.trip_state]:kinds[item.kind]||'Notification';
+      add(li,'strong',title+' · '+labels[item.stage]);
       const parts=['Requested '+stamp(item.created_epoch),'Attempts '+(Number.isSafeInteger(item.attempts)?item.attempts:0)];
       for(const [key,label] of [['send_started_epoch','Attempt started'],['provider_accepted_epoch','Service accepted'],['client_observed_epoch','Display reported'],['opened_epoch','Opened'],['retry_at','Next retry']])if(stamp(item[key]))parts.push(label+' '+stamp(item[key]));
       add(li,'p',parts.join(' · '));

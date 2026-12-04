@@ -65,6 +65,15 @@ The receiver stopping GPS invalidates proximity receipts; revocation or an
 installation change invalidates all old targets. Notifications open the
 current authorized Location page; push payloads contain opaque references only.
 
+Run Database Upgrade to enable Running late. In Connected phones, open
+Running late on the active trip and choose 5, 10, or 15 minutes. The selected
+phone receives an app notification, and Location shows the latest estimate
+with its timestamp. Updates work during a valid GPS pause and with receiver
+GPS off. The owner sees whether a notification was queued. A retry of the
+same update preserves its timestamp, and a newer update withdraws the older
+notification target. An updated service worker with an active paired session
+can show the preset minutes on the lock screen. The alert otherwise uses the
+generic VP3 Phone wording and still opens Location for a current update.
 Run Database Upgrade to enable destination changes, pickup pins, trip shortcuts,
 and ending after arrival.
 

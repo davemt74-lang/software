@@ -153,6 +153,9 @@
       const phoneHealth=get('gps-health');
       phoneHealth.hidden=!device||!tripStatus;
       if(!phoneHealth.hidden)setText(phoneHealth,'This phone · '+tripStatus.gpsHealth(phone,ready,view.phoneFresh));
+      const delay=get('trip-delay'),delayMessage=tripStatus?.delayLabel(current?.delay)||'';
+      delay.hidden=!delayMessage;
+      setText(delay,delayMessage);
       follow.disabled=(!p&&!phone)||!map;
       setText(get('distance'),formatDistance(view.distance));
       const distanceFresh=view.ownerFresh&&(destination||view.phoneFresh);

@@ -138,6 +138,18 @@ require __DIR__.'/includes/member-header.php';
           <h3>Favorite trips</h3><ul id="phone-trip-shortcut-list"></ul>
         </section>
         <section id="phone-owner-trip-progress" aria-label="Trip status" hidden></section>
+        <details id="phone-owner-trip-delay" class="phone-notification-panel" hidden>
+          <summary>Running late</summary>
+          <form id="phone-owner-trip-delay-form">
+            <fieldset class="phone-trip-delay-options">
+              <legend>Send an estimated delay</legend>
+              <button type="submit" name="delay_minutes" value="5">5 minutes</button>
+              <button type="submit" name="delay_minutes" value="10">10 minutes</button>
+              <button type="submit" name="delay_minutes" value="15">15 minutes</button>
+            </fieldset>
+            <p id="phone-owner-trip-delay-feedback" class="phone-detail-meta" role="status"></p>
+          </form>
+        </details>
         <section id="phone-drive-discovery" class="phone-notification-panel phone-drive-discovery" aria-label="On the Way" hidden></section>
         <details id="phone-trip-history" class="phone-notification-panel phone-trip-history" hidden><summary>Trip history</summary></details>
         <section id="phone-push-owner" class="phone-notification-panel" hidden></section>
