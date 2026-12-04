@@ -60,13 +60,16 @@ function vp3_phone_trip_route_enabled_v1(?array $route):bool
     return $route!==null&&(int)($route['sharing_enabled']??1)===1;
 }
 
-function vp3_phone_trip_route_clear_v1(PDO $pdo,string $tripRef,bool $pause=false):void
+function vp3_phone_trip_route_clear_v1(PDO $pdo,string $tripRef,bool $pause=false,bool $keepEtaBaseline=false):void
 {
     if(!schema_metadata_table_exists($pdo,'vp3_phone_trip_routes_v1'))return;
     $sql=$pause?'UPDATE vp3_phone_trip_routes_v1 SET attempt_ref=NULL,checked_epoch=0,arrival_epoch=0':'DELETE FROM vp3_phone_trip_routes_v1';
     if($pause&&schema_metadata_column_exists($pdo,'vp3_phone_trip_routes_v1','path_json'))$sql.=',path_json=NULL';
     if($pause&&schema_metadata_column_exists($pdo,'vp3_phone_trip_routes_v1','off_route_fixes'))$sql.=',off_route_fixes=0';
-    if($pause&&vp3_phone_trip_eta_alert_ready_v1($pdo))$sql.=',eta_alert_baseline=0,eta_alert_candidate=0,eta_alert_ref=NULL';
+    if($pause&&vp3_phone_trip_eta_alert_ready_v1($pdo)){
+        $sql.=',eta_alert_candidate=0,eta_alert_ref=NULL';
+        if(!$keepEtaBaseline)$sql.=',eta_alert_baseline=0';
+    }
     vp3_phone_sql_v1($pdo,$sql.' WHERE trip_ref=?',[$tripRef]);
 }
 
@@ -114,6 +117,14 @@ function vp3_phone_trip_route_path_v1(array $route):array
 {
     $path=isset($route['path_json'])?json_decode($route['path_json'],true):null;
     return is_array($path)&&count($path)>=2?$path:[];
+}
+
+function vp3_phone_trip_route_path_matches_v1(array $path,array $from,array $to,?array $via=null):bool
+{
+    if(!$path||vp3_phone_drive_distance_v1($path[0],$from)>175||vp3_phone_drive_distance_v1($path[count($path)-1],$to)>175)return false;
+    if(!$via)return true;
+    $positions=array_map(static fn(array $p):array=>[$p['latitude'],$p['longitude']],$path);
+    return vp3_phone_trip_route_match_v1($positions,$via)['metres']<=175;
 }
 
 /** Only distinct, accurate owner fixes count toward a detour. The normal provider throttle still applies. */
@@ -193,7 +204,7 @@ function vp3_phone_trip_route_context_v1(PDO $pdo,array $d,string $tripRef,strin
     $point=vp3_phone_owner_location_row_v1($pdo,$d);
     $place=vp3_phone_trip_destination_v1($pdo,(int)$d['owner_user_id'],$trip['destination_place_id']);
     if(!$point||$point['share_ref']!==$trip['share_ref']||!$place||!vp3_phone_trip_route_inputs_v1($d,$point,$place,$now))return null;
-    return ['route'=>$route,'point'=>$point,'place'=>$place,'trip'=>$trip];
+    return ['route'=>$route,'point'=>$point,'place'=>$place,'trip'=>$trip,'stop'=>vp3_phone_trip_stop_active_v1($pdo,$tripRef)];
 }
 
 /** Revisions fence stale tabs. Exact retries preserve the result without reapplying consent. */
@@ -256,6 +267,8 @@ function vp3_phone_trip_route_owner_v1(PDO $pdo,int $owner,array $input,bool $et
                 }
             }else{
                 vp3_phone_trip_route_clear_v1($pdo,$ref,true);
+                if(vp3_phone_trip_stop_active_v1($pdo,$ref))vp3_phone_drive_clear_v1($pdo,$ref);
+                vp3_phone_trip_stop_clear_v1($pdo,$ref);
                 $alerts=vp3_phone_trip_eta_alert_ready_v1($pdo)?',eta_alert_enabled=0':'';
                 vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET sharing_enabled=0,sharing_revision=?'.$alerts.' WHERE trip_ref=?',[$revision+1,$ref]);
             }
@@ -283,7 +296,7 @@ function vp3_phone_trip_route_owner_refresh_v1(PDO $pdo,int $owner,array $input)
         $now=time();
         $base=vp3_phone_trip_route_base_v1();
         $context=$base?vp3_phone_trip_route_context_v1($pdo,$d,$tripRef,$base,$now):null;
-        if(empty($context['route']['eta_alert_enabled'])||!vp3_phone_trip_eta_alert_ready_v1($pdo)
+        if(!$context||(!($context['stop']??null)&&(empty($context['route']['eta_alert_enabled'])||!vp3_phone_trip_eta_alert_ready_v1($pdo)))
             ||$context['point']['share_ref']!==$shareRef||($context['point']['publisher_ref']??'')!==$publisher)return [];
         $claim=vp3_phone_trip_route_lease_v1($pdo,$d,$context,$base,$now);
         return $claim?['claim'=>$claim,'credential_hash'=>$d['token_hash']]:[];
@@ -309,12 +322,12 @@ function vp3_phone_trip_route_lease_v1(PDO $pdo,array $d,array $context,string $
     $attempt=bin2hex(random_bytes(16));
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET attempt_ref=?,retry_epoch=? WHERE trip_ref=?',[$attempt,$now+VP3_PHONE_ROUTE_REFRESH_V1,$tripRef]);
     return ['trip_ref'=>$tripRef,'attempt_ref'=>$attempt,'base'=>$base,'owner'=>(int)$d['owner_user_id'],'device_id'=>$d['id'],
-        'point'=>$context['point'],'place'=>$context['place']];
+        'point'=>$context['point'],'place'=>$context['place'],'stop'=>$context['stop']];
 }
 
 function vp3_phone_trip_route_fetch_v1(PDO $pdo,array $claim,string $credentialHash):void
 {
-    $estimate=vp3_phone_drive_route_v1($claim['base'],$claim['point'],$claim['place'],true);
+    $estimate=vp3_phone_drive_route_v1($claim['base'],$claim['point'],$claim['place'],!$claim['stop'],$claim['stop']);
     vp3_phone_trip_route_finish_v1($pdo,$claim,$credentialHash,$estimate);
 }
 
@@ -331,7 +344,9 @@ function vp3_phone_trip_route_finish_v1(PDO $pdo,array $claim,string $credential
         $route=$context['route'];
         $moved=vp3_phone_owner_arrival_distance_v1((float)$claim['point']['latitude'],(float)$claim['point']['longitude'],
             (float)$context['point']['latitude'],(float)$context['point']['longitude']);
-        $accepted=$estimate!==null&&$moved<=150;
+        $path=$estimate['path']??[];
+        $matchesEndpoints=vp3_phone_trip_route_path_matches_v1($path,$claim['point'],$claim['place'],$claim['stop']??null);
+        $accepted=$estimate!==null&&$moved<=150&&(!$claim['stop']||$matchesEndpoints);
         $sql='UPDATE vp3_phone_trip_routes_v1 SET attempt_ref=NULL';
         $values=[];
         if($accepted){
@@ -339,9 +354,6 @@ function vp3_phone_trip_route_finish_v1(PDO $pdo,array $claim,string $credential
             $arrival=$now+max(1,(int)ceil($estimate['seconds']));
             $values=[$now,$arrival];
             if(array_key_exists('path_json',$route)){
-                $path=$estimate['path'];
-                $matchesEndpoints=$path&&vp3_phone_drive_distance_v1($path[0],$claim['point'])<=175
-                    &&vp3_phone_drive_distance_v1($path[count($path)-1],$claim['place'])<=175;
                 $sql.=',path_json=?';
                 $values[]=$matchesEndpoints
                     ?json_encode(array_map(static fn(array $p):array=>[round($p['latitude'],5),round($p['longitude'],5)],$path),JSON_THROW_ON_ERROR):null;

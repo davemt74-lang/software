@@ -82,6 +82,7 @@ function vp3_phone_owner_arrival_observe_v1(PDO $pdo,array $d,array $owner,int $
     if(!vp3_phone_owner_arrival_ready_v1($pdo))return;
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_owner_arrival_events_v1 WHERE owner_user_id=? AND device_id=? AND expires_epoch<=?',[(int)$d['owner_user_id'],$d['id'],$now]);
     $trip=vp3_phone_owner_trip_ready_v1($pdo)?vp3_phone_owner_trip_row_v1($pdo,$d):null;
+    if(($trip['share_ref']??null)===$owner['share_ref']&&vp3_phone_trip_stop_active_v1($pdo,$trip['trip_ref']))return;
     $destination=($trip['share_ref']??null)===$owner['share_ref']?vp3_phone_trip_target_v1($pdo,$d,$trip,vp3_phone_trip_controls_row_v1($pdo,$trip['trip_ref'])):null;
     if(($destination!==null&&!isset($destination['latitude']))||!vp3_phone_owner_arrival_inputs_v1($d,$owner,$now,$destination)){
         vp3_phone_owner_arrival_clear_v1($pdo,$d);return;

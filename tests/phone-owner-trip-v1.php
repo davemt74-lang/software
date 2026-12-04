@@ -384,6 +384,44 @@ if(function_exists('curl_init')){
     ppd_check($setRoute($disableRoute)['duplicate']&&vp3_phone_trip_route_enabled_v1(vp3_phone_trip_route_row_v1($pdo,$routeRef)),
         'an old withdrawal retry cannot undo newer consent');
     ppd_reject(409,fn()=>$setRoute(array_replace($disableRoute,['request_id'=>bin2hex(random_bytes(16))])),'stale tabs cannot withdraw a newer explicit opt-in');
+    $stopRef=bin2hex(random_bytes(16));
+    $stopInput=['device_id'=>$id,'trip_ref'=>$routeRef,'stop_revision'=>0,'destination_revision'=>2,
+        'preview_ref'=>$stopRef,'request_id'=>bin2hex(random_bytes(16))];
+    $setStop=fn(array $fields)=>vp3_phone_trip_stop_owner_v1($pdo,1,'owner_trip_stop_set',$fields);
+    ppd_reject(404,fn()=>vp3_phone_trip_stop_owner_v1($pdo,2,'owner_trip_stop_set',$stopInput),'another account cannot add an optional stop');
+    ppd_reject(422,fn()=>vp3_phone_device_v1($pdo,$a['token'],'owner_trip_stop_set',$stopInput),'the companion cannot add an owner stop');
+    ppd_reject(422,fn()=>$setStop($stopInput+['latitude'=>33.47]),'stop confirmation cannot supply coordinates');
+    ppd_reject(409,fn()=>$setStop($stopInput),'a stop requires a current preview');
+    $stopPlace=['name'=>'Test stop','latitude'=>33.46,'longitude'=>-112.074,'detour_seconds'=>180];
+    $review=['stop'=>$stopPlace,'expires_epoch'=>time()+60,'destination_revision'=>2,'route_revision'=>2,
+        'publisher'=>vp3_phone_owner_location_row_v1($pdo,$d)['publisher_ref'],'provider_hash'=>hash('sha256',$provider),'kind'=>'suggestion','source'=>'node:123'];
+    vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_trip_stops_v1(trip_ref,preview_ref,preview_json) VALUES(?,?,?)',
+        [$routeRef,$stopRef,json_encode($review,JSON_THROW_ON_ERROR)]);
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET retry_epoch=? WHERE trip_ref=?',[$clock,$routeRef]);
+    $oldRouteClaim=$claimRoute($clock);
+    $planned=$setStop($stopInput)['owner_location'];
+    vp3_phone_trip_route_finish_v1($pdo,$oldRouteClaim,$d['token_hash'],$mainRoute);
+    ppd_check($planned['trip']['current']['stop_plan']['stop']===$stopPlace
+        &&$planned['trip']['current']['destination']===$routeTrip['destination']&&$planned['point']['share_ref']===$withRoute['point']['share_ref']
+        &&$routeStatus()['status']!=='estimated','adding one waypoint preserves the destination and fences an in-flight direct route result');
+    ppd_check($setStop($stopInput)['duplicate'],'retrying the confirmation cannot add or replace the stop');
+    ppd_reject(409,fn()=>$setStop(array_replace($stopInput,['stop_revision'=>1,'request_id'=>bin2hex(random_bytes(16))])),
+        'a second stop cannot replace the active one');
+    $waypointRoute=vp3_phone_trip_route_context_v1($pdo,$d,$routeRef,$provider,time());
+    ppd_check($waypointRoute['stop']===$stopPlace&&!vp3_phone_trip_route_path_matches_v1($mainRoute['path'],$mainRoute['path'][0],$mainRoute['path'][2],$stopPlace),
+        'a route that bypasses the waypoint cannot be shown as the new route');
+    vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$waypointRoute):array{
+        vp3_phone_account_v1($pdo,1,true);
+        $now=time();$atDestination=array_replace($waypointRoute['point'],$waypointRoute['place'],['fix_at'=>$now]);
+        vp3_phone_owner_arrival_observe_v1($pdo,$d,$atDestination,$now);
+        vp3_phone_owner_trip_observe_v1($pdo,$d,$atDestination,$now);
+        return [];
+    });
+    ppd_check(vp3_phone_owner_trip_row_v1($pdo,$d)['state']==='on_my_way','final-destination proximity stays suspended while a stop is pending');
+    $skipStop=array_replace($stopInput,['stop_revision'=>1,'preview_ref'=>null,'request_id'=>bin2hex(random_bytes(16))]);
+    $skipped=$setStop($skipStop)['owner_location'];
+    ppd_check($skipped['trip']['current']['stop_plan']['stop']===null&&$skipped['trip']['current']['stop_plan']['revision']===2
+        &&$skipped['trip']['current']['destination']===$routeTrip['destination']&&$setStop($skipStop)['duplicate'],'skipping the waypoint is idempotent and continues the same trip');
     $setAlerts=fn(array $fields)=>vp3_phone_trip_route_owner_v1($pdo,1,$fields,true);
     $enableAlerts=array_replace($enableRoute,['route_revision'=>2,'request_id'=>bin2hex(random_bytes(16))]);
     $refreshEta=['device_id'=>$id,'trip_ref'=>$routeRef,'share_ref'=>$withRoute['point']['share_ref'],'publisher_ref'=>''];

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/phone-trip-route-v1.php';
+require_once __DIR__.'/phone-trip-stop-v1.php';
 require_once __DIR__.'/phone-trip-controls-v1.php';
 require_once __DIR__.'/phone-trip-meetup-v1.php';
 require_once __DIR__.'/phone-trip-history-v1.php';
@@ -36,6 +37,7 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
     )".$options);
     vp3_phone_trip_route_install_v1($pdo,$options);
+    vp3_phone_trip_stop_install_v1($pdo,$options);
     vp3_phone_trip_eta_alert_install_v1($pdo,$options);
     vp3_phone_trip_controls_install_v1($pdo,$options);
     vp3_phone_trip_meetup_install_v1($pdo,$options);
@@ -111,6 +113,7 @@ function vp3_phone_owner_trip_transition_v1(PDO $pdo,array $d,array $t,string $s
         [$state,$t['revision'],$now,$state==='ended'?$now:0,$reason,(int)$d['owner_user_id'],$d['id'],$t['trip_ref']]);
     if(in_array($state,['arrived','ended'],true)){
         vp3_phone_trip_route_clear_v1($pdo,$t['trip_ref']);
+        vp3_phone_trip_stop_clear_v1($pdo,$t['trip_ref']);
         vp3_phone_drive_clear_v1($pdo,$t['trip_ref'],true);
     }
     if($state==='arrived')vp3_phone_trip_schedule_auto_end_v1($pdo,$d,$t,$now);
@@ -154,7 +157,8 @@ function vp3_phone_owner_trip_observe_v1(PDO $pdo,array $d,array $o,int $now):vo
 {
     if(!vp3_phone_owner_trip_ready_v1($pdo))return;
     $t=vp3_phone_owner_trip_row_v1($pdo,$d);
-    if($t&&$t['share_ref']===$o['share_ref']&&$t['state']==='on_my_way'&&vp3_phone_owner_trip_near_v1($pdo,$d,$o,$t,$now))vp3_phone_owner_trip_transition_v1($pdo,$d,$t,'nearby',$now);
+    if($t&&$t['share_ref']===$o['share_ref']&&$t['state']==='on_my_way'&&!vp3_phone_trip_stop_active_v1($pdo,$t['trip_ref'])
+        &&vp3_phone_owner_trip_near_v1($pdo,$d,$o,$t,$now))vp3_phone_owner_trip_transition_v1($pdo,$d,$t,'nearby',$now);
 }
 
 /** Reuse the existing confirmed arrival; a trip must never send two arrival alerts. */

@@ -55,6 +55,15 @@ VP3 Phone trip status controls
    discovery can continue recommending stops under its own setting. The
    route controls are available after Database Upgrade.
 
+   Add one optional stop while sharing a route to a saved destination.
+   Preview a favorite destination or a restaurant in On the Way. The
+   preview shows the extra drive time and the revised final ETA before Add
+   stop. The paired phone then shows the stop and final destination.
+   Choose Continue to destination when at the stop, or Skip stop earlier.
+   Final-destination arrival detection resumes when the stop is cleared.
+   Discovery resumes after the current stop. Database Upgrade installs
+   the stop controls. Stop coordinates are kept for the active trip.
+
    To alert the paired phone when the ETA changes, enable Notify this phone
    about ETA changes in the active trip. Two fresh road estimates must put
    arrival at least five minutes earlier or later than the last baseline.

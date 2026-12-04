@@ -62,6 +62,7 @@ function vp3_phone_drive_view_v1(PDO $pdo,array $d,array $trip,array $point,int 
     if(!vp3_phone_drive_schema_v1($pdo)||!in_array($trip['state'],['on_my_way','nearby'],true)||$trip['share_ref']!==$point['share_ref'])return null;
     $scan=vp3_phone_drive_row_v1($pdo,$trip['trip_ref']);
     if(!$scan||!(int)$scan['enabled'])return null;
+    if(vp3_phone_trip_stop_active_v1($pdo,$trip['trip_ref']))return ['state'=>'stop_planned'];
     $out=['state'=>'waiting_location','retry_epoch'=>(int)$scan['retry_epoch']];
     if(!vp3_phone_drive_ready_v1($pdo))return array_replace($out,['state'=>'unavailable']);
     if(!vp3_phone_drive_point_current_v1($point,$d,$now))return $out;
@@ -135,7 +136,8 @@ function vp3_phone_drive_owner_v1(PDO $pdo,int $owner,string $action,array $inpu
             return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now)];
         }
         $routing=vp3_phone_trip_route_base_v1();$places=vp3_phone_drive_overpass_v1();
-        if(!$routing||!$places||!$scan||!(int)$scan['enabled']||(int)$scan['retry_epoch']>$now||!vp3_phone_drive_point_current_v1($point,$d,$now))return [];
+        if(!$routing||!$places||!$scan||!(int)$scan['enabled']||(int)$scan['retry_epoch']>$now
+            ||!vp3_phone_drive_point_current_v1($point,$d,$now)||vp3_phone_trip_stop_active_v1($pdo,$ref))return [];
         $controls=vp3_phone_trip_controls_row_v1($pdo,$ref);
         $destination=vp3_phone_trip_target_v1($pdo,$d,$trip,$controls);
         $destination=isset($destination['latitude'])?$destination:null;
