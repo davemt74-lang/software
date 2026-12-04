@@ -10,6 +10,10 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     if($d['device_status']!=='approved'||(int)$d['expires_at']<=$now
         ||!is_int($source['expires_epoch']??null)||$source['expires_epoch']<=$now)return null;
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
+    if($type==='shared_list'){
+        require_once __DIR__.'/agent-task-controls-v1.php';
+        return vp3_task_ft_push_target_v4($pdo,$d,$source,$now);
+    }
     if($type==='task_reminder'){
         require_once __DIR__.'/task-reminder-followthrough-v2.php';
         return vp3_task_daily_push_target_v2($pdo,$d,$source,$now);

@@ -75,7 +75,7 @@
       if (item.due_at) article.append(el('small','Due: ' + item.due_at));
       if (item.reminder) { const r = item.reminder; article.append(el('small','Reminder: ' + r.status + (r.next_at ? ' · ' + new Date(r.next_at).toLocaleString(undefined,{timeZone:r.timezone}) : '') + ' · ' + r.timezone + ' · ' + r.recurrence)); }
       const act = payload => command(item,payload);
-      if (item.kind === 'list') actions.append(button('Share with phones',() => shareView(item)));
+      if (item.kind === 'list') actions.append(button('Share with phones',() => shareView(item)),button('Follow-through',() => followthroughView(item)));
       if (item.reminder) actions.append(button('History & follow-ups',() => historyView(item)));
       if (item.archived_at) actions.append(button('Restore',() => act({action:'restore'})));
       else {
@@ -306,6 +306,39 @@
         if(!data.cycles.length)body.append(el('p','No checklist cycle has been created yet. The existing reminder cron creates scheduled cycles.'));
         for(const c of data.cycles){const row=el('article','','vp3-task-entry');row.append(el('strong',c.record.title),el('small',new Date(c.created_epoch*1000).toLocaleString()+(c.record.archived_at ? ' · Archived' : '')),button('Open cycle',()=>{list=c.record;collection='tasks';filter='all';dayView='all';void load();}));body.append(row);}
         if(data.next_cursor)body.append(button('Load more cycles',()=>routineHistory(r,true,data)));
+      }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
+    }
+    async function followthroughView(item,more=false,previous=null) {
+      if(!live()||busy)return;const token=extensionView('followthrough');
+      try {
+        const data=await request(scope,{action:'list_followthrough_read',id:item.id,cursor:more?previous.next_cursor:0},controller.signal);
+        if(!live()||token!==generation)return;
+        if(more)data.items=[...previous.items,...data.items];notice('');body.replaceChildren(el('h3','Shared-list follow-through: '+data.record.title));
+        body.append(el('p','Assign shared items, review phone responses, and choose optional updates. Phones must have check-off permission to receive an assignment.'),button('Share with phones',()=>shareView(data.record)),button('Refresh follow-through',()=>followthroughView(data.record)));
+        const settings=el('form','','vp3-task-editor'),s=data.settings;
+        const updates=field(settings,'Post specialist updates in this Chat','input','checkbox');updates.checked=!!Number(s.owner_updates);
+        const alerts=field(settings,'Allow phone alerts for this list','input','checkbox');alerts.checked=!!Number(s.alerts);
+        const timezone=field(settings,'List alert timezone');timezone.value=s.revision?s.timezone:zone();timezone.required=true;
+        const start=field(settings,'Quiet hours start','input','time'),end=field(settings,'Quiet hours end','input','time');start.value=s.quiet_start;end.value=s.quiet_end;
+        settings.append(el('small','Each phone also chooses whether to receive this list’s alerts and must already have notifications set up. Equal quiet-hour times disable quiet hours. Updates are saved without an AI call.'));
+        const save=el('button','Save follow-through settings');save.type='submit';settings.append(save);body.append(settings);
+        settings.addEventListener('submit',event=>{event.preventDefault();void command(data.record,{action:'list_followthrough_settings',settings_revision:Number(s.revision),settings:{owner_updates:updates.checked,alerts:alerts.checked,timezone:timezone.value,quiet_start:start.value,quiet_end:end.value}},async()=>{busy=false;await followthroughView(data.record);notice('List follow-through settings saved.');});});
+        if(!data.items.length)body.append(el('p','No visible items in this list.'));
+        for(const row of data.items){
+          const t=row.record,entry=el('article','','vp3-task-entry');entry.dataset.taskAssignment=String(t.id);
+          entry.append(el('strong',t.title),el('small',t.status.replaceAll('_',' ')+' · Priority '+t.priority_rating),el('p','Assigned: '+row.assignee+' · '+row.response.replaceAll('_',' ')));
+          const form=el('form','','vp3-task-toolbar'),select=el('select');select.setAttribute('aria-label','Assign '+t.title);
+          const unassigned=el('option','Unassigned — any shared phone can handle it');unassigned.value='';select.append(unassigned);
+          for(const d of data.phones){const o=el('option',d.name);o.value=d.ref;select.append(o);}
+          if(row.assignee_ref&&!data.phones.some(d=>d.ref===row.assignee_ref)){const o=el('option',row.assignee);o.value=row.assignee_ref;o.disabled=true;select.append(o);}
+          select.value=row.assignee_ref||'';const assign=el('button','Save assignment');assign.type='submit';assign.disabled=['completed','cancelled'].includes(t.status);form.append(select,assign);entry.append(form);body.append(entry);
+          form.addEventListener('submit',event=>{event.preventDefault();const d=data.phones.find(d=>d.ref===select.value);void command(data.record,{action:'list_assign',task_id:t.id,task_revision:t.revision,assignment_revision:row.assignment_revision,assignee_ref:select.value||null,share_revision:d?.revision||0},async()=>{busy=false;await followthroughView(data.record);notice('Assignment saved.');});});
+        }
+        if(data.next_cursor)body.append(button('Load more shared items',()=>followthroughView(data.record,true,data)));
+        body.append(el('h3','Responses and delivery history'),el('small','Queued, push accepted, device-reported display and opened are separate observations.'));
+        if(!data.events.length)body.append(el('p','No follow-through activity recorded yet.'));
+        const states={off:'Alerts off',pending:'Waiting for reminder worker',queued:'Push queued',push_accepted:'Push service accepted',device_reported_display:'Device reported display',opened:'Opened',not_configured:'Phone notifications not configured',unavailable:'Phone delivery unavailable',cancelled:'No longer current',skipped:'Queue capacity reached',retry:'Push retry pending'};
+        for(const e of data.events){const entry=el('article','','vp3-task-entry');entry.append(el('strong',e.title),el('p',e.phone+' · '+e.kind.replaceAll('_',' ')+(e.note?' · '+e.note:'')),el('small',new Date(e.created_epoch*1000).toLocaleString()+' · '+(states[e.notice_state]||e.notice_state.replaceAll('_',' '))+' · Chat '+e.owner_delivery));body.append(entry);}
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
     }
     async function shareView(item) {

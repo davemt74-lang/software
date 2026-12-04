@@ -6,6 +6,7 @@ require_once __DIR__.'/agent-reminders-v1.php';
 require_once __DIR__.'/task-daily-controls-v2.php';
 require_once __DIR__.'/task-routines-v3.php';
 require_once __DIR__.'/task-list-phone-shares-v3.php';
+require_once __DIR__.'/task-list-followthrough-v4.php';
 
 /** A Chat button is bound to a saved assistant post and its exact source. */
 function vp3_task_controls_post_v1(PDO $pdo,array $u,array $p,int $cid,int $mid,bool $current=true): array
@@ -167,6 +168,7 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
     if($action==='list')return ['ok'=>true,...vp3_task_controls_inventory_v1($pdo,$u,$p,$input,$now)];
     if(in_array($action,['template_preview','template_catalog','template_save','template_state','template_instantiate','routine_catalog','routine_save','routine_state','routine_history'],true))return vp3_task_routines_execute_v3($pdo,$u,$p,$cid,$input,$now);
     if(in_array($action,['share_read','share_save'],true))return vp3_task_phone_owner_execute_v3($pdo,$u,$p,$cid,$input,$now);
+    if(in_array($action,['list_followthrough_read','list_followthrough_settings','list_assign'],true))return vp3_task_ft_owner_v4($pdo,$u,$p,$cid,$input,$now);
     if(in_array($action,['history','delivery_open','delivery_test','delivery_retry','delivery_ack','followup_rule','bulk'],true))return vp3_task_daily_execute_v2($pdo,$u,$p,$cid,$input,$now);
     $kind=$input['kind']??'task';$id=vp3_task_controls_id_v1($input['id']??0,true);
     if(!in_array($kind,['task','list','reminder'],true))throw new InvalidArgumentException('Invalid item type.');

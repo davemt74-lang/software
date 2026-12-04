@@ -174,6 +174,9 @@ function vp3_agent_activity_summary_v1(PDO $pdo, array $scope, DateTimeImmutable
                 'detail'=>$detail,'next_step'=>'Open Image Studio in this Chat to review the job.']];
         break;
     }
+    require_once __DIR__.'/agent-task-controls-v1.php';
+    $sharedList=vp3_task_ft_summary_v4($pdo,$scope,$now->getTimestamp());
+    if($sharedList&&($latest['tasks']['priority']??-1)<=$sharedList['priority'])$latest['tasks']=$sharedList;
     uasort($latest, static fn(array $a,array $b): int => $b['priority'] <=> $a['priority']);
     $summary['updates'] = array_column($latest, 'update');
     $checks = [];
