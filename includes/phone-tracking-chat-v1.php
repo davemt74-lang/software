@@ -8,6 +8,7 @@ require_once __DIR__.'/phone-camera-chat-v1.php';
 require_once __DIR__.'/paired-phone-agent-v1.php';
 require_once __DIR__.'/paired-phone-chat-owner-v1.php';
 require_once __DIR__.'/phone-tracking-arrival-chat-v1.php';
+require_once __DIR__.'/phone-location-memory-chat-v1.php';
 require_once __DIR__.'/phone-tracking-arrival-delivery-v1.php';
 require_once __DIR__.'/phone-tracking-local-approval-v1.php';
 
@@ -79,6 +80,8 @@ function vp3_phone_chat_plan_v1(mixed $text): ?array
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '', " \t\r\n.!?");
     $text = preg_replace('/^(?:(?:can|could|would) you |please )+/iu', '', $text);
     $text = preg_replace('/,? please$/iu', '', $text);
+    $memory=$hasControls?null:vp3_location_memory_chat_plan_v1($text);
+    if($memory!==null)return $memory;
     $camera=vp3_phone_camera_chat_plan_v1($text);
     if ($camera!==null) return $camera;
     $local=vp3_phone_local_approval_plan_v1($text);
@@ -203,6 +206,7 @@ function vp3_phone_chat_authorize_v1(PDO $pdo,array $user,array $principal,array
 
 function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null): array
 {
+    if(vp3_location_memory_chat_kind_v1($mapLink)!==null)return [['type'=>'open_url','label'=>'Open Location memory','url'=>url('/phone-tracking.php#phone-location-memory')]];
     if($mapLink==='production')return is_string($deviceId)&&preg_match('/^[a-f0-9]{32}$/D',$deviceId)?[['type'=>'open_url','label'=>'Open production task','url'=>url('/productions.php?task='.$deviceId)]]:[];
     if ($mapLink==='' || $mapLink==='localresult' || $mapLink==='voicemail') return [];
     if (in_array($mapLink,['camera_clip','phone_media'],true)) {
@@ -227,11 +231,12 @@ function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $de
     return [['type'=>'open_url','label'=>$label,'url'=>url($path)]];
 }
 
-function vp3_phone_chat_result_v1(array $row,string $mode): array
+function vp3_phone_chat_result_v1(array $row,string $mode,?PDO $pdo=null): array
 {
     if($row['map_link']==='voicemail'){
         require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_read_result_v1(db(),$row,$mode);
     }
+    if(vp3_location_memory_chat_kind_v1($row['map_link'])!==null)$row['answer']=vp3_location_memory_chat_answer_v1($pdo??db(),$row,time());
     $aid=(int)$row['agent_id']; $cid=(int)$row['conversation_id'];
     return ['ok'=>true,'conversation_id'=>$cid,'agent_id'=>$aid,'user_message_id'=>(int)$row['user_message_id'],
         'assistant_message_id'=>(int)$row['assistant_message_id'],'answer'=>$row['answer'],
@@ -407,6 +412,7 @@ function vp3_phone_chat_execute_v1(PDO $pdo,int $uid,int $aid,int $cid,array $pl
     $action=$plan['action'];
     if (str_starts_with($action,'camera_')) return vp3_phone_camera_chat_turn_v1($pdo,$uid,$aid,$cid,$plan);
     if (str_starts_with($action,'arrival_')) return vp3_phone_arrival_chat_execute_v1($pdo,$uid,$aid,$cid,$plan);
+    if(vp3_location_memory_chat_kind_v1($action)!==null)return vp3_location_memory_chat_snapshot_v1($pdo,$uid,$plan,time());
     if ($action==='connect') return ['Open the phone QR code and scan it with the phone you want to connect. Then ask me to approve its name.','connect'];
     if ($action==='places') return ['Open Saved places on your tracking map to see your private places.','places'];
     $devices=vp3_phone_owner_v1($pdo,$uid,'state',[])['devices'];
@@ -509,6 +515,11 @@ function vp3_phone_chat_route_v1(PDO $pdo,array $user,array $principal,array $in
             return $plan;
         }
         if ($plan && str_starts_with($plan['action'],'local_')) return $plan;
+        if($plan&&vp3_location_memory_chat_kind_v1($plan['action'])!==null){
+            if(!$ownerPage)return null;
+            vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
+            return $plan;
+        }
         if ($ownerPage && $cid>0 && is_string($text) && trim($text)!=='' && mb_strlen($text)<=52) {
             // Check the pending question before commands: a holder can even name their phone "Stop sharing".
             // The normal short-message path only looks up the scoped question and exact receipt by index.
@@ -580,7 +591,7 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
             }
             vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,(int)$saved['conversation_id'],$authority);
             $pdo->commit();
-            return vp3_phone_chat_result_v1($saved,$mode);
+            return vp3_phone_chat_result_v1($saved,$mode,$pdo);
         }
         if (!$cid) {
             $conversation=vp3_agent_chat_create_conversation_v380($pdo,$user,$agent,'Phone tracking',artist_workspace_v181_scope_id($user));
@@ -608,7 +619,7 @@ function vp3_phone_chat_send_v1(PDO $pdo,array $user,?array $agent,array $princi
         }
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid,$authority);
         $pdo->commit();
-        $result=vp3_phone_chat_result_v1($saved,$mode);
+        $result=vp3_phone_chat_result_v1($saved,$mode,$pdo);
         // Voice already reads its direct reply. Only a newly completed typed action queues an announcement.
         if ($mode==='text' && !empty($turn['announce'])) {
             $result['phone_updates']=[vp3_phone_chat_announcement_v1($saved)];
@@ -752,6 +763,8 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 require_once __DIR__.'/agent-operator-phone-signals-v1.php';
                 try{$view=vp3_operator_phone_read_result_v1($pdo,$record,'text');$rows[$i]['message']=$view['answer'];$context['phone_v1']=json_decode((string)$rows[$i]['context_json'],true)['phone_v1']??[];}
                 catch(RuntimeException){$rows[$i]['message']='This voicemail is no longer available.';}
+            } elseif (vp3_location_memory_chat_kind_v1($record['map_link'])!==null) {
+                $rows[$i]['message']=vp3_location_memory_chat_answer_v1($pdo,$record,time());
             } elseif ($record['map_link']==='localresult') {
                 [$rows[$i]['message'],$context['sources']]=vp3_phone_local_history_v1($pdo,$record);
             } else {

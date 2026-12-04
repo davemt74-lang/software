@@ -46,6 +46,7 @@ $asset = static function (string $path): string {
 <link rel="stylesheet" href="<?= e($asset('phone-trip-status-v1.css')) ?>">
 <script defer src="<?= e($asset('phone-trip-status-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-trip-history-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-location-memory-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-drive-discovery-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
@@ -83,6 +84,7 @@ require __DIR__.'/includes/member-header.php';
   </div>
   <section class="phone-devices-section" role="tabpanel" id="phone-panel-devices" aria-labelledby="phone-tab-devices">
     <div class="phone-list-title"><h2 id="phone-devices-title">Connected phones</h2><button type="button" id="phone-review" hidden>Review requests</button></div>
+    <details id="phone-location-memory" class="phone-notification-panel" aria-label="Location memory"><summary>Location memory</summary></details>
     <div class="phone-devices-layout">
       <div id="phone-devices"></div>
       <article id="phone-detail" aria-label="Phone details" hidden>

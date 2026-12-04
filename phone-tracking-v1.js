@@ -25,8 +25,10 @@
   const changeDestination=byId('phone-trip-change-destination'),saveShortcut=byId('phone-trip-save-shortcut');
   const pickupPanel=byId('phone-trip-pickup-request'),shortcutPanel=byId('phone-trip-shortcuts'),shortcutList=byId('phone-trip-shortcut-list');
   const pickupRequestPanel=byId('phone-pickup-request');
-  const driveDiscovery=window.VP3PhoneDriveDiscoveryV1?.({host:byId('phone-drive-discovery'),request,refresh});
+  const locationMemory=window.VP3PhoneLocationMemoryV1?.({host:byId('phone-location-memory'),request});
+  const driveDiscovery=window.VP3PhoneDriveDiscoveryV1?.({host:byId('phone-drive-discovery'),request,refresh,remember:locationMemory?.write});
   const tripHistory=window.VP3PhoneTripHistoryV1?.({host:byId('phone-trip-history'),
+    remember:locationMemory?(device_id,trip_ref)=>locationMemory.write({choice:'remember',device_id,trip_ref}):null,
     load:async(id,before)=>(await request('trip_history',{device_id:id,...(before?{before}:{})})).trip_history});
   let tripActionAttempt=null,shortcutSignature='';
   const destinationChoices=new Map(),etaChoices=new Map();
@@ -618,6 +620,7 @@
     window.VP3PhoneTripStatusV1?.render(byId('phone-owner-trip-progress'),d?.owner_location?.trip);
     const tripState=d?.owner_location?.trip;
     tripHistory?.bind(d?.id,tripState?.history_ready===true,available,tripState?.current?.state==='ended'?tripState.current.trip_ref:null);
+    locationMemory?.bind(d,available);
     driveDiscovery?.bind(d,available&&!writing,seconds());
     renderTripExtras(d);
     tripControls.hidden=!d;
@@ -896,7 +899,7 @@
   async function request(action, fields, keepalive=false) {
     const url = new URL(root.dataset.endpoint, location.href);
     const opts = {credentials:'same-origin',cache:'no-store',redirect:'error',keepalive,headers:{'X-VP3-Working-Attention':root.dataset.binding, Accept:'application/json'}};
-    if (['state','history','trip_history','places','information_list','push_status','push_notice'].includes(action)) {
+    if (['state','history','trip_history','location_memory','places','information_list','push_status','push_notice'].includes(action)) {
       url.searchParams.set('action',action);
       for (const [key,value] of Object.entries(fields || {})) url.searchParams.set(key,value);
     }

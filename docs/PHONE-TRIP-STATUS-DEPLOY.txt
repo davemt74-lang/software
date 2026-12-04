@@ -110,4 +110,29 @@ and hours are labeled as unverified unless the listing explicitly says 24/7.
 VP3 adds a published campaign product only when the location can be matched by
 name and complete street address plus locality. Offers stay linked to the public
 campaign. The owner gets one dinner invitation in VP3 Notifications per trip.
+Call restaurant appears for a single valid phone number from the mapped
+location. On Connected Phones it opens the existing VP3 Phone drawer when
+available, with the restaurant name and number ready for review. On the
+companion it opens the device's own dialer.
 Pause, end, or turn off discovery to clear the temporary map query results.
+
+LOCATION SPECIALIST TRIP MEMORY
+Run Database Upgrade to install account-owned stops and private trip memories.
+On Connected Phones, Save this stop remembers the listed business. More like
+this adds a preference that can move similar eligible stops up in later
+On the Way results. We stopped here records an explicit visit. Saved stops can
+also be confirmed while the current trip continues after discovery is off.
+Remember this trip is available on an ended trip in Trip History.
+
+Location memory shows saved stops, preferences, confirmed visits and remembered
+trips with individual Forget controls. Confirmed visits and remembered trips
+follow the connected phone's 30-day Trip History and clear on disconnection or
+installation transfer. Owner-saved stops and preferences can be forgotten at
+any time. Memory records contain place labels and timestamps without GPS
+tracks or phone numbers. Opening Directions or the dialer occurs separately
+from these memory controls.
+
+In private Agent Chat try “Where did we stop last time?”, “Where did we stop on
+the way home last time?”, “Show my remembered trips” or “What stops have I
+saved?”. The answer reads the currently authorized memory. Forgetting a memory
+also removes it from previously displayed answers when Chat is reloaded.

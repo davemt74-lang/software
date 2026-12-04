@@ -59,6 +59,7 @@ function vp3_phone_trip_history_record_v1(PDO $pdo,array $d,array $trip,int $now
 
 function vp3_phone_trip_history_clear_v1(PDO $pdo,array $d):void
 {
+    vp3_location_memory_clear_v1($pdo,$d);
     if(vp3_phone_trip_history_ready_v1($pdo))vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_history_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
 }
 
@@ -66,6 +67,7 @@ function vp3_phone_trip_history_prune_v1(PDO $pdo,array $d,int $now):void
 {
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_history_v1 WHERE owner_user_id=? AND device_id=? AND ended_epoch<=?',
         [(int)$d['owner_user_id'],$d['id'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
+    vp3_location_memory_prune_v1($pdo,$d);
 }
 
 function vp3_phone_trip_history_page_v1(PDO $pdo,array $d,array $input,int $now):array

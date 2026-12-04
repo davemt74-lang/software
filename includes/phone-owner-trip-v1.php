@@ -5,6 +5,7 @@ require_once __DIR__.'/phone-trip-controls-v1.php';
 require_once __DIR__.'/phone-trip-meetup-v1.php';
 require_once __DIR__.'/phone-trip-history-v1.php';
 require_once __DIR__.'/phone-drive-discovery-v1.php';
+require_once __DIR__.'/phone-location-memory-v1.php';
 
 /** Trip receipts contain status and identity only. GPS remains in the existing share. */
 function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
@@ -39,6 +40,7 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
     vp3_phone_trip_meetup_install_v1($pdo,$options);
     vp3_phone_trip_history_install_v1($pdo,$options);
     vp3_phone_drive_install_v1($pdo,$options);
+    vp3_location_memory_install_v1($pdo,$options);
 }
 
 function vp3_phone_owner_trip_ready_v1(PDO $pdo):bool
