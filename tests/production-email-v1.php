@@ -35,6 +35,10 @@ function email_test_http($method,$url): array {
 if(($argv[1]??'')==='--worker'){
     $job=json_decode((string)fgets(STDIN),true,32,JSON_THROW_ON_ERROR);define('STONEFELLOW_ROOT',$job['root']);$pdo=email_test_db($job['dsn']);
     echo "READY\n";fflush(STDOUT);if(trim((string)fgets(STDIN))!=='GO')exit(2);
+    if(isset($job['reminder_at'])){
+        echo json_encode(['delivered'=>vp3_desk_task_reminders_v1($pdo,null,$job['reminder_at'],20)],JSON_THROW_ON_ERROR)."\n";
+        exit;
+    }
     $authority=static function()use($pdo,$job):bool{if(!empty($job['notify'])){$pdo->query('SELECT id FROM users WHERE id=1')->fetchColumn();echo "ENTERED\n";fflush(STDOUT);}return true;};
     try{$result=vp3_desk_email_attach_v1($pdo,1,$job['input'],$authority,'email_test_http');echo json_encode(['ok'=>true,'result'=>$result])."\n";}
     catch(Throwable $e){echo json_encode(['ok'=>false,'code'=>$e->getCode(),'error'=>$e->getMessage()])."\n";}exit;
@@ -140,12 +144,18 @@ yes(agent_connections_require_grant_v1($pdo,2,2,'read',str_repeat('e',64),false)
 $oldMail=bin2hex(random_bytes(16));vp3_desk_transaction_v1($pdo,static function()use($pdo,$scope,$oldMail){vp3_desk_insert_node_v1($pdo,$scope,['id'=>$oldMail,'kind'=>'email','source_id'=>'member-mail','source_owner_id'=>2,'source_grant'=>str_repeat('e',64),'title'=>'Earlier member mail','note'=>'private member details','payload'=>['connection_id'=>2],'shared'=>true,'folder_id'=>null]);return [];});
 $desk=$call(1,'read');$oldProjection=$desk['nodes'][array_search($oldMail,array_column($desk['nodes'],'id'),true)];yes(!$oldProjection['source']['available'],'an earlier contributor inbox is never transferred into owner-controlled production mail');
 $n=$GLOBALS['email_http_calls'];no(fn()=>vp3_desk_email_read_v1($pdo,1,['production_id'=>$pid,'id'=>$oldMail],$authority,'email_test_http'),404,'a legacy contributor email is fenced by the same native read route');yes($GLOBALS['email_http_calls']===$n,'legacy contribution denial happens before provider access');
+require __DIR__.'/fixtures/production-email-task-cases-v1.php';
 if($mysql){
-    $start=static function(array $in,bool $notify=false)use($dsn,$root):array{$proc=proc_open([PHP_BINARY,__FILE__,'--worker'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);if(!is_resource($proc))throw new LogicException('No concurrent worker.');stream_set_timeout($pipes[1],12);fwrite($pipes[0],json_encode(['dsn'=>$dsn,'root'=>$root,'input'=>$in,'notify'=>$notify])."\n");fflush($pipes[0]);if(trim((string)fgets($pipes[1]))!=='READY')throw new LogicException('Worker failed to start.');return [$proc,$pipes];};
+    $start=static function(array $in,bool $notify=false,?int $reminderAt=null)use($dsn,$root):array{$proc=proc_open([PHP_BINARY,__FILE__,'--worker'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);if(!is_resource($proc))throw new LogicException('No concurrent worker.');stream_set_timeout($pipes[1],12);fwrite($pipes[0],json_encode(['dsn'=>$dsn,'root'=>$root,'input'=>$in,'notify'=>$notify,'reminder_at'=>$reminderAt])."\n");fflush($pipes[0]);if(trim((string)fgets($pipes[1]))!=='READY')throw new LogicException('Worker failed to start.');return [$proc,$pipes];};
     $finish=static function(array $worker):array{[$proc,$pipes]=$worker;$line=fgets($pipes[1]);$error=stream_get_contents($pipes[2]);foreach($pipes as$p)fclose($p);if(proc_close($proc)!==0||!is_string($line))throw new LogicException('Worker failed: '.$error);return json_decode($line,true,32,JSON_THROW_ON_ERROR);};
     $source=$reader('concurrent');$w1=$start($input($source,['shared'=>true]));$w2=$start($input($source,['shared'=>true]));foreach([$w1,$w2]as$w){fwrite($w[1][0],"GO\n");fflush($w[1][0]);}$r1=$finish($w1);$r2=$finish($w2);
     yes($r1['ok']&&$r2['ok']&&$r1['result']['id']===$r2['result']['id'],'concurrent distinct assignment attempts create one canonical email reference');
     $source=$reader('wait-owner');$pdo->beginTransaction();vp3_desk_q_v1($pdo,'SELECT id FROM vp3_productions_v1 WHERE id=? FOR UPDATE',[$pid]);$w=$start($input($source),true);fwrite($w[1][0],"GO\n");fflush($w[1][0]);if(trim((string)fgets($w[1][1]))!=='ENTERED')throw new LogicException('Missing pre-lock read.');vp3_desk_q_v1($pdo,'UPDATE vp3_productions_v1 SET owner_user_id=4,revision=revision+1 WHERE id=?',[$pid]);$pdo->commit();$r=$finish($w);
     yes(!$r['ok']&&$r['code']===404,'an early snapshot cannot route mail after ownership changes while a writer waits');vp3_desk_q_v1($pdo,'UPDATE vp3_productions_v1 SET owner_user_id=1,revision=revision+1 WHERE id=?',[$pid]);
+    $call(1,'task_create_from_email',$newTask($sharedTaskArgs));$before=$noticeCount();
+    $w1=$start([],false,$taskWhen);$w2=$start([],false,$taskWhen);
+    foreach([$w1,$w2] as $w){fwrite($w[1][0],"GO\n");fflush($w[1][0]);}
+    $r1=$finish($w1);$r2=$finish($w2);
+    yes($r1['delivered']+$r2['delivered']===1&&$noticeCount()===$before+1,'concurrent real-SQL reminder ticks commit one assignee notification');
 }
 echo 'PRODUCTION_EMAIL_V1=PASS '.$checks.' checks '.($mysql?'MySQL':'SQLite')."\n";
