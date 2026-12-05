@@ -153,6 +153,7 @@ function vp3_desk_video_attach_v1(PDO $pdo,array $s,array $in): array
         (node_id,production_id,source_owner_id,project_id,story_id,export_id,asset_id,project_revision,version_number,review_state,created_epoch)
         VALUES (?,?,?,?,?,?,?,?,?,'pending',?)",
         [$id,$pid,$actor,(int)$job['project_id'],$storyId??'',$job['id'],(int)$asset['id'],$job['revision'],$version,time()]);
+    if ($shared) vp3_desk_video_revision_submitted_v1($pdo,$s,vp3_desk_video_row_v1($pdo,$id));
     return ['id'=>$id,'version'=>$version,'shared'=>$shared,'already_added'=>false];
 }
 
@@ -167,7 +168,15 @@ function vp3_desk_video_review_token_v1(PDO $pdo,array $v,array $node): string
 function vp3_desk_video_view_v1(PDO $pdo,array $s,array $n,array $v): array
 {
     $state=(bool)$n['shared']?$v['review_state']:'draft';
+    $revisionTask=null;
+    if (vp3_desk_video_revisions_ready_v1($pdo)&&($s['actor']===(int)$s['production']['owner_user_id']||$s['actor']===(int)$v['source_owner_id'])) {
+        $revisionTask=vp3_desk_q_v1($pdo,"SELECT r.task_id FROM vp3_desk_video_revision_tasks_v1 r
+            JOIN vp3_desk_nodes_v1 t ON t.id=r.task_id WHERE t.production_id=? AND t.deleted=0
+            AND (r.request_node_id=? OR r.submitted_node_id=? OR r.approved_node_id=?) ORDER BY t.updated_epoch DESC,t.id DESC LIMIT 1",
+            [$v['production_id'],$v['node_id'],$v['node_id'],$v['node_id']])->fetchColumn()?:null;
+    }
     return ['version'=>(int)$v['version_number'],'state'=>$state,'review_state'=>$v['review_state'],
+        'revision_task_id'=>$revisionTask,
         'story'=>$v['story_id']!==''?vp3_desk_video_story_v1($pdo,$s,$v['story_id']):null,
         'can_review'=>$s['actor']===(int)$s['production']['owner_user_id'] && $s['production']['state']==='active' && (bool)$n['shared']
             && in_array($v['review_state'],['pending','changes_requested'],true),
@@ -202,6 +211,7 @@ function vp3_desk_video_detail_v1(PDO $pdo,array $s,array $n,array $v): array
 function vp3_desk_video_review_v1(PDO $pdo,array $s,array $in): array
 {
     vp3_desk_video_need_v1($pdo);
+    if (!vp3_desk_video_revisions_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade for video revision assignments.',503);
     if ($s['actor']!==(int)$s['production']['owner_user_id']) throw new RuntimeException('Only the production owner can review a finished video.',403);
     $n=vp3_desk_row_v1($pdo,$s,'nodes',vp3_desk_id_v1($in['id']??null));
     $v=vp3_desk_video_row_v1($pdo,$n['id']);
@@ -232,7 +242,8 @@ function vp3_desk_video_review_v1(PDO $pdo,array $s,array $in): array
     $event=vp3_desk_event_v1($pdo,$s,$state==='approved'?'video_approved':'video_revision_requested',$n['id']);
     vp3_desk_q_v1($pdo,'INSERT INTO vp3_desk_video_reviews_v1(event_id,node_id,reviewer_id,decision,note,created_epoch) VALUES(?,?,?,?,?,?)',
         [$event,$n['id'],$s['actor'],$state,$note,$now]);
-    return ['id'=>$n['id'],'revision'=>(int)$n['revision']+1,'state'=>$state];
+    $task=$state==='changes_requested'?vp3_desk_video_revision_request_v1($pdo,$s,$n,$v,$event):vp3_desk_video_revision_approved_v1($pdo,$s,$v);
+    return ['id'=>$n['id'],'revision'=>(int)$n['revision']+1,'state'=>$state,'revision_task_id'=>$task];
 }
 
 function vp3_desk_video_submit_v1(PDO $pdo,array $s,array $in): array
@@ -246,5 +257,6 @@ function vp3_desk_video_submit_v1(PDO $pdo,array $s,array $in): array
     if (!vp3_desk_source_safe_v1($pdo,$s,$n)['available']) throw new RuntimeException('The exported video is unavailable.',409);
     vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET shared=1,revision=revision+1,updated_epoch=? WHERE id=?',[time(),$n['id']]);
     vp3_desk_event_v1($pdo,$s,'video_shared',$n['id']);
+    vp3_desk_video_revision_submitted_v1($pdo,$s,vp3_desk_video_row_v1($pdo,$n['id']));
     return ['id'=>$n['id'],'revision'=>(int)$n['revision']+1];
 }

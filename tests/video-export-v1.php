@@ -32,18 +32,21 @@ function video_export_connect(string $dsn): PDO {
     return $pdo;
 }
 
-if (in_array($argv[1]??'',['--claim','--deliver','--attach-production'],true)) {
+if (in_array($argv[1]??'',['--claim','--deliver','--attach-production','--revision-mutate','--revision-deliver'],true)) {
     $pdo=video_export_connect(trim((string)fgets(STDIN)));
-    if ($argv[1]==='--attach-production') {
+    if (in_array($argv[1],['--attach-production','--revision-mutate','--revision-deliver'],true)) {
         $command=json_decode((string)fgets(STDIN),true,32,JSON_THROW_ON_ERROR);
         define('STONEFELLOW_ROOT',$command['root']);
         require_once dirname(__DIR__).'/includes/production-desk-v1.php';
+        require_once dirname(__DIR__).'/includes/production-video-revision-chat-v1.php';
     }
     echo "READY\n";fflush(STDOUT);
     if (trim((string)fgets(STDIN))!=='GO') exit(1);
     $result = [];
     if ($argv[1]==='--claim') $result=vp3_video_export_claim_v1($pdo);
     elseif ($argv[1]==='--deliver') vp3_video_export_chat_flush_v1($pdo);
+    elseif ($argv[1]==='--revision-mutate') $result=vp3_desk_call_v1($pdo,$command['actor'],$command['action'],$command['input'],static fn()=>true);
+    elseif ($argv[1]==='--revision-deliver') vp3_desk_video_revision_chat_flush_v1($pdo);
     else $result=vp3_desk_call_v1($pdo,1,'video_attach',$command['input'],static fn()=>true);
     echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
     exit;

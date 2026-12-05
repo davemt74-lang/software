@@ -792,6 +792,9 @@ try{
       window.dispatchEvent(new Event('stonefellow:chat-context-changing'));
       return window.initiativeOrbJobs;
     }),[]);
+    // A fresh or late status read must not revive settings mounted for the
+    // context that has just been invalidated, even before the new ID settles.
+    await page.evaluate(()=>window.VP3_COGNITIVE_PRESENTATION.refresh(true));
     assert.equal(await settings.getByRole('button',{name:'Pause Initiative',exact:true}).count(),0);
     await page.evaluate(()=>window.cleanupInitiativeSettings());
     assert.equal(await settings.getByRole('heading').count(),0);

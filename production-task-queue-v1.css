@@ -38,3 +38,10 @@
 .vp3-production-task-history textarea {width:100%;box-sizing:border-box;resize:vertical}
 .vp3-production-task-history form button {justify-self:start}
 .vp3-production-task-history [role=status]:empty {display:none}
+.vp3-production-revision {display:grid;gap:8px;min-width:0;border-top:1px solid #c6d0dd;padding-top:8px;overflow-wrap:anywhere}
+.vp3-production-revision-fields,.vp3-production-revision form {display:grid;gap:8px;min-width:0;margin-top:8px}
+.vp3-production-revision label {display:grid;gap:4px;min-width:0}
+.vp3-production-revision :is(input,select,textarea,button) {box-sizing:border-box;max-width:100%;min-height:40px;border:1px solid #c6d0dd;border-radius:8px;padding:7px 10px;color:inherit;font:inherit;background:transparent}
+.vp3-production-revision textarea {width:100%;resize:vertical}
+.vp3-production-revision summary {cursor:pointer;padding:6px 0}
+.vp3-production-revision form button {justify-self:start}

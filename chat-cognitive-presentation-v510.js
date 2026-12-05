@@ -63,6 +63,7 @@
   let initiativeDebugKey = '';
   const initiativeSupersededRevisions = new Set();
   const initiativeSettingsViews = new Set();
+  let initiativeSettingsContext = 0;
   const greetingReasons = {
     agent_busy:'Your Agent is working.',
     source_unavailable:'A source couldn’t be checked.',
@@ -2113,7 +2114,8 @@
       || pageController.signal.aborted || !configurationMatches()) return null;
     const signal = pageController.signal;
     const conversation = liveConversation();
-    const current = () => !signal.aborted && !participantContext() && configurationMatches()
+    const context = initiativeSettingsContext;
+    const current = () => context === initiativeSettingsContext && !signal.aborted && !participantContext() && configurationMatches()
       && conversation === liveConversation();
     const section = document.createElement('section');
     const heading = document.createElement('h4');
@@ -3268,7 +3270,12 @@
     window.addEventListener('vp3:agent-core-context-error',acceptCoreContextError);
     const acceptedCoreContext = window.StonefellowAgentActivity?.coreContext?.();
     if (acceptedCoreContext) acceptCoreContext({detail:acceptedCoreContext});
-    window.addEventListener('stonefellow:chat-context-changing', clearLiveContext);
+    window.addEventListener('stonefellow:chat-context-changing', () => {
+      // A mounted settings panel belongs to its original Chat context. A
+      // late refresh of that conversation cannot restore its old controls.
+      initiativeSettingsContext++;
+      clearLiveContext();
+    });
     window.addEventListener('vp3:chat-context-ready', () => {
       clearLiveContext();
       showAwaitingInitiativeHealth();

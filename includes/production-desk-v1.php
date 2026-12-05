@@ -8,6 +8,7 @@ require_once __DIR__.'/production-desk-tasks-v1.php';
 require_once __DIR__.'/production-task-queue-v1.php';
 require_once __DIR__.'/production-story-readiness-v1.php';
 require_once __DIR__.'/production-desk-video-v1.php';
+require_once __DIR__.'/production-video-revisions-v1.php';
 
 const VP3_DESK_KINDS_V1 = ['series','story','knowledge_folder','knowledge_item','media','music','playlist','youtube','email','email_filter','canvas','task','task_list','contact','scheduled_call'];
 
@@ -111,7 +112,7 @@ function vp3_desk_node_view_v1(PDO $pdo, array $s, array $n): array
     }
     if ($n['kind']==='production_task') {
         $out['folder_id']=$source['task']['story_id']??null;
-        $out['can_edit']=$mine&&$available&&$s['actor']===(int)$s['production']['owner_user_id']&&$s['production']['state']==='active';
+        $out['can_edit']=$mine&&$available&&empty($source['task']['video_revision'])&&$s['actor']===(int)$s['production']['owner_user_id']&&$s['production']['state']==='active';
     }
     if ($mine&&$n['kind']==='email_filter') {
         $out['title']=$n['title'];$out['filter']=vp3_desk_filter_view_v1($pdo,$n);
@@ -197,6 +198,8 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'video_attach'=>['export_id','asset_id','message_id','story_id','shared'],
         'video_review'=>['id','expected_revision','review_token','decision','note'],
         'video_submit'=>['id','expected_revision'],
+        'video_revision_response'=>['id','expected_revision','command','days','note','timezone'],
+        'video_revision_settings'=>['id','expected_revision','priority','due_local','reminder_local','repeat_days','timezone'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
     $read=in_array($action,['list','read','choices','node_read','task_history','story_review_queue','video_destinations'],true);
@@ -240,13 +243,18 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
                 if (!$video) throw new RuntimeException('Video delivery unavailable.',404);
                 return ['ok'=>true,'replayed'=>true]+vp3_desk_video_attachment_v1($pdo,$s,$video,true);
             }
+            if (in_array($action,['video_revision_response','video_revision_settings'],true))
+                return ['ok'=>true,'replayed'=>true]+vp3_desk_video_revision_replay_v1($pdo,$s,json_decode($receipt['result_json'],true,512,JSON_THROW_ON_ERROR));
             return ['ok'=>true,'replayed'=>true]+json_decode($receipt['result_json'],true,512,JSON_THROW_ON_ERROR);
         }
         if ($s['production']['state']!=='active'&&$action!=='layout_save') throw new RuntimeException('This production is archived. Its desk is read-only.',409);
         if (!$s['write']&&!in_array($action,['layout_save','node_delete','edge_delete','filter_pause'],true)) throw new RuntimeException('Your production role allows viewing and personal arrangement.',403);
         $result=vp3_desk_mutate_v1($pdo,$s,$action,$input);
+        $stored=$result;
+        if (in_array($action,['video_revision_response','video_revision_settings'],true))
+            $stored['video_revision']=['request_event_id'=>$result['video_revision']['request_event_id']];
         vp3_desk_q_v1($pdo,'INSERT INTO vp3_desk_operations_v1(user_id,operation_id,production_id,signature,result_json,created_epoch) VALUES(?,?,?,?,?,?)',
-            [$actor,$op,$s['production']['id'],$signature,json_encode($result,JSON_THROW_ON_ERROR),time()]);
+            [$actor,$op,$s['production']['id'],$signature,json_encode($stored,JSON_THROW_ON_ERROR),time()]);
         return ['ok'=>true]+$result;
     });
 }
@@ -258,6 +266,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
     if ($action==='video_attach') return vp3_desk_video_attach_v1($pdo,$s,$in);
     if ($action==='video_review') return vp3_desk_video_review_v1($pdo,$s,$in);
     if ($action==='video_submit') return vp3_desk_video_submit_v1($pdo,$s,$in);
+    if (in_array($action,['video_revision_response','video_revision_settings'],true)) return vp3_desk_video_revision_mutate_v1($pdo,$s,$action,$in);
     if (in_array($action,['member_save','member_remove'],true)) {
         if (!in_array($s['role'],['owner','producer'],true)) throw new RuntimeException('Only the producer can manage this team.',403);
         if ($action==='member_save') {
@@ -367,12 +376,19 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
         if (in_array($action,['node_delete','node_restore'],true)) {
             if (!$mine) throw new RuntimeException('Only the contributor can remove or restore this contribution.',403);
             $restore=$action==='node_restore';
+            if ($restore && $n['kind']==='production_task' && ($revision=vp3_desk_video_revision_row_v1($pdo,$n['id']))) {
+                vp3_desk_video_revision_restore_guard_v1($pdo,$s,$revision);
+            }
             if ($restore && (int)vp3_desk_q_v1($pdo,'SELECT COUNT(*) FROM vp3_desk_nodes_v1 WHERE production_id=? AND deleted=0',[$pid])->fetchColumn()>=500) throw new RuntimeException('Desk item limit reached.',409);
             if ($restore && !vp3_desk_source_safe_v1($pdo,$s,$n)['available']) throw new RuntimeException('Restore the source permission before restoring this item.',409);
             vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET deleted=?,revision=revision+1,updated_epoch=? WHERE id=?',[(int)!$restore,time(),$n['id']]);
             if (!$restore) vp3_desk_q_v1($pdo,'UPDATE vp3_desk_email_watch_v1 SET enabled=0,lease_id=?,lease_until=0 WHERE node_id=?',['',$n['id']]);
             if (!$restore && $n['kind']==='production_task') vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET reminder_epoch=0 WHERE node_id=? AND reminded_epoch=0',[$n['id']]);
             vp3_desk_event_v1($pdo,$s,$restore?'contribution_restored':'contribution_removed',$n['id']);
+            if ($n['kind']==='media'&&($delivery=vp3_desk_video_row_v1($pdo,$n['id']))) {
+                if ($restore&&(bool)$n['shared']) vp3_desk_video_revision_submitted_v1($pdo,$s,$delivery);
+                elseif (!$restore) vp3_desk_video_revision_withdrawn_v1($pdo,$s,$delivery);
+            }
         } else {
             if ((int)$n['deleted']||!vp3_desk_node_visible_v1($pdo,$s,$n)) throw new RuntimeException('Contribution unavailable.',404);
             if ($n['kind']==='production_task') throw new RuntimeException('Use the production task controls to change this item.',403);
@@ -385,6 +401,10 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
                     && !vp3_desk_source_safe_v1($pdo,$s,$n)['available']) throw new RuntimeException('The exported video is unavailable.',409);
                 $title=vp3_production_text_v1($in['title']??null,190);$note=vp3_production_text_v1($in['note']??null,2000);
                 vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET title=?,note=?,shared=?,revision=revision+1,updated_epoch=? WHERE id=?',[$title,$note,(int)$shared,time(),$n['id']]);
+                if ($shared!==(bool)$n['shared']&&$n['kind']==='media'&&($delivery=vp3_desk_video_row_v1($pdo,$n['id']))) {
+                    if ($shared) vp3_desk_video_revision_submitted_v1($pdo,$s,$delivery);
+                    else vp3_desk_video_revision_withdrawn_v1($pdo,$s,$delivery);
+                }
             } else {
                 $folder=$in['folder_id']??null;if ($folder!==null) vp3_desk_id_v1($folder);vp3_desk_parent_v1($pdo,$s,$folder,$n['id']);
                 vp3_desk_place_knowledge_v1($pdo,$s,$n,$folder);

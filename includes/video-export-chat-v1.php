@@ -154,6 +154,36 @@ function vp3_video_export_chat_pending_v1(PDO $pdo, int $owner, int $agent, int 
     return (bool)$query->fetchColumn();
 }
 
+/** The existing Video Specialist polling lane handles both export and
+ * production-revision receipts; unrelated phone/location lanes stay independent. */
+function vp3_video_delivery_chat_pending_v1(PDO $pdo,int $owner,int $agent,int $conversation): bool
+{
+    require_once __DIR__.'/production-desk-schema-v1.php';
+    return vp3_video_export_chat_pending_v1($pdo,$owner,$agent,$conversation)
+        || vp3_desk_video_revision_chat_pending_v1($pdo,$owner,$agent,$conversation);
+}
+
+/** Prepare pending revision receipts before entering the foreground Chat transaction. */
+function vp3_video_delivery_chat_prepare_v1(PDO $pdo,int $owner,int $agent,int $conversation): void
+{
+    require_once __DIR__.'/production-desk-schema-v1.php';
+    if (!vp3_desk_video_revision_chat_pending_v1($pdo,$owner,$agent,$conversation)) return;
+    require_once __DIR__.'/production-video-revision-chat-v1.php';
+    vp3_desk_video_revision_chat_flush_v1($pdo,$owner,$agent,$conversation);
+}
+
+/** Claim each current receipt once using its original authority checks. */
+function vp3_video_delivery_chat_updates_v1(PDO $pdo,array $user,int $agent,int $conversation): array
+{
+    $updates=vp3_video_export_chat_updates_v1($pdo,$user,$agent,$conversation,true);
+    require_once __DIR__.'/production-desk-schema-v1.php';
+    if (vp3_desk_video_revision_chat_pending_v1($pdo,(int)$user['id'],$agent,$conversation)) {
+        require_once __DIR__.'/production-video-revision-chat-v1.php';
+        $updates=array_merge($updates,vp3_desk_video_revision_chat_updates_v1($pdo,$user,$agent,$conversation,true));
+    }
+    return $updates;
+}
+
 /** Top of Mind claims each terminal receipt once in its exact private Chat. */
 function vp3_video_export_chat_updates_v1(PDO $pdo, array $user, int $agent, int $conversation, bool $claim): array
 {

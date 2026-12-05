@@ -43,6 +43,12 @@ try {
     } catch (Throwable) {
         fwrite(STDERR,"Chat export delivery will retry on the next worker run.\n");
     }
+    try {
+        require_once __DIR__.'/includes/production-video-revision-chat-v1.php';
+        vp3_desk_video_revision_chat_flush_v1($pdo);
+    } catch (Throwable) {
+        fwrite(STDERR,"Production revision delivery will retry on the next worker run.\n");
+    }
     flock($lock,LOCK_UN);
     fclose($lock);
 }

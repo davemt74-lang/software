@@ -12,3 +12,10 @@
 .production-video-dialog a{font-weight:600;color:#1d4ed8;display:inline-block;padding:.5rem 0}
 .production-video-dialog :focus-visible{outline:3px solid #2563eb;outline-offset:2px}
 .production-video-dialog [hidden]{display:none!important}
+.production-video-revision-chat{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;width:100%}
+.production-video-revision-chat label{display:inline-flex;align-items:center;gap:4px;font:inherit}
+.production-video-revision-chat select,.production-video-revision-chat textarea{font:inherit;max-width:100%;min-height:40px;color:inherit;background:transparent;border:1px solid #c6d0dd;border-radius:8px;padding:6px}
+.production-video-revision-chat [data-revision-reply]{width:100%;display:grid;gap:6px;min-width:0}
+.production-video-revision-chat textarea{width:100%;box-sizing:border-box;resize:vertical}
+.production-video-revision-chat [data-revision-status]{font-size:.88rem;width:100%;overflow-wrap:anywhere}
+.production-video-revision-chat [hidden],.production-video-revision-chat [data-revision-status]:empty{display:none!important}

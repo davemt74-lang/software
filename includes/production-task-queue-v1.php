@@ -9,11 +9,11 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
     }
     $scope=$in['scope']??null;
     $filter=$in['filter']??'open';
-    if (!in_array($scope,['mine','team'],true) ||
+    if (!in_array($scope,['mine','team','managed_revisions'],true) ||
         !in_array($filter,['open','overdue','today','upcoming','unscheduled','completed',...($scope==='team'?['unassigned','blocked']:[])],true)) {
         throw new RuntimeException('Choose a production task view.',422);
     }
-    if ($scope==='mine' && array_key_exists('production_id',$in)) throw new RuntimeException('Choose a team view to filter by production.',422);
+    if ($scope!=='team' && array_key_exists('production_id',$in)) throw new RuntimeException('Choose a team view to filter by production.',422);
     $production=$scope==='team'?vp3_desk_id_v1($in['production_id']??null):null;
     require_once __DIR__.'/agent-reminders-v1.php';
     try {
@@ -57,6 +57,10 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
         if ($team) {
             $sql.=' AND p.id=?';
             $args[]=$production;
+        } elseif ($scope==='managed_revisions') {
+            if (!vp3_desk_video_revisions_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade for video revision assignments.',503);
+            $sql.=" AND p.owner_user_id=? AND p.state='active' AND EXISTS (SELECT 1 FROM vp3_desk_video_revision_tasks_v1 r WHERE r.task_id=n.id)";
+            $args=[$actor];
         } else {
             $sql.=" AND p.state='active' AND t.assignee_id=? AND (p.owner_user_id=? OR EXISTS (
                 SELECT 1 FROM vp3_production_members_v1 m WHERE m.production_id=p.id AND m.user_id=? AND m.role IN ('producer','editor','contributor')))";
@@ -100,7 +104,8 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
             }
             $view=vp3_desk_node_view_v1($pdo,$s,$n);
             $task=$view['source']['task']??null;
-            if (!$task || (!$team && $task['assignee_id']!==$actor)) continue;
+            if (!$task || ($scope==='mine' && $task['assignee_id']!==$actor)
+                || ($scope==='managed_revisions' && ($s['role']!=='owner'||!$task['video_revision']))) continue;
             $due=$task['due_epoch'];
             $bucket=$task['completed']?'completed':($due===0?'unscheduled':($due<$asOf?'overdue':($due<$tomorrow?'today':'upcoming')));
             if (match ($filter) {
@@ -116,6 +121,7 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
                 'progress'=>$task['progress'],'progress_note'=>$task['progress_note'],'can_progress'=>$task['can_progress'],
                 'can_view_history'=>$task['can_view_history'],
                 'email_id'=>$task['email_id'],'story_id'=>$task['story_id'],
+                'video_revision'=>$task['video_revision']??null,
             ];
         }
         $next='';
