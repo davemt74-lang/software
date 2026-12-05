@@ -607,6 +607,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             studio_participants_ensure_schema();
             require_once __DIR__.'/includes/participant-creative-photos-v1.php';
             vp3_participant_creative_install($pdo);
+            require_once __DIR__.'/includes/agent-eyes-photoshoot.php';
+            vp3_shoot_install($pdo);
             studio_voice_profile_ensure_schema();
             user_agent_system_ensure_schema_v236();
             vp3_chat_read_ensure_schema_v1($pdo);
