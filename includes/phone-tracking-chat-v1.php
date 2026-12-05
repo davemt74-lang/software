@@ -208,7 +208,7 @@ function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $de
 {
     if(vp3_location_memory_chat_kind_v1($mapLink)!==null)return [['type'=>'open_url','label'=>'Open Location memory','url'=>url('/phone-tracking.php#phone-location-memory')]];
     if($mapLink==='production')return is_string($deviceId)&&preg_match('/^[a-f0-9]{32}$/D',$deviceId)?[['type'=>'open_url','label'=>'Open production task','url'=>url('/productions.php?task='.$deviceId)]]:[];
-    if ($mapLink==='' || $mapLink==='localresult' || $mapLink==='voicemail' || $mapLink==='video_export') return [];
+    if ($mapLink==='' || $mapLink==='localresult' || $mapLink==='voicemail' || $mapLink==='video_export' || $mapLink==='video_revise') return [];
     if (in_array($mapLink,['camera_clip','phone_media'],true)) {
         $asset=filter_var($deviceId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         return $asset===false?[]:[['type'=>'open_url','label'=>$mapLink==='phone_media'?'Open submitted media':'Open submitted recording','url'=>media_studio_asset_url($asset)],
@@ -648,8 +648,11 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
     $informationPending=(bool)vp3_phone_information_announcements_v1($pdo,$uid,$aid,$cid,false);
     require_once __DIR__.'/video-export-chat-v1.php';
     $exportPending=vp3_video_export_chat_pending_v1($pdo,$uid,$aid,$cid);
-    if (!$exportPending && !$productionPending && !$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
+    require_once __DIR__.'/production-video-revision-chat-v1.php';
+    $revisionPending=vp3_desk_video_revision_chat_pending_v1($pdo,$uid,$aid,$cid);
+    if (!$revisionPending && !$exportPending && !$productionPending && !$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
     vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
+    if ($revisionPending) vp3_desk_video_revision_chat_flush_v1($pdo,$uid,$aid,$cid);
     $eligible=static function(int $offerId) use($pdo,$user,$principal,$input,$cid): bool {
         try {
             vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
@@ -687,6 +690,7 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
         if ($recordPending) $updates=array_merge($updates,vp3_phone_record_announcements_v1($pdo,$uid,$aid,$cid));
         if ($mediaPending) $updates=array_merge($updates,vp3_phone_media_announcements_v1($pdo,$uid,$aid,$cid,true));
         if ($exportPending) $updates=array_merge($updates,vp3_video_export_chat_updates_v1($pdo,$user,$aid,$cid,true));
+        if ($revisionPending) $updates=array_merge($updates,vp3_desk_video_revision_chat_updates_v1($pdo,$user,$aid,$cid,true));
         $updates=array_merge($updates,vp3_phone_arrival_deliver_v1($pdo,$user,$principal,$input,$cid));
         if ($localPending) $updates=array_merge($updates,vp3_phone_local_emit_v1($pdo,$user,$principal,$cid,$eligible));
         vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
@@ -765,6 +769,11 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                     $rows[$i]['message']=$result['speech'];
                     $context['actions']=$result['actions'];
                 }
+            } elseif ($record['map_link']==='video_revise') {
+                require_once __DIR__.'/production-video-revision-chat-v1.php';
+                $result=vp3_desk_video_revision_chat_result_v1($pdo,$user,$record);
+                $rows[$i]['message']=$result['speech']??'This production revision request is no longer available.';
+                $context['actions']=$result['actions']??[];
             }elseif($record['map_link']==='information'&&preg_match('/\A[a-f0-9]{32}\z/D',(string)$record['query_hash'])){
                 $reply=vp3_phone_information_chat_reply_v1($pdo,(int)$user['id'],$aid,$cid,(string)$record['map_device_id'],$record['query_hash']);
                 $rows[$i]['message']=$reply?$reply['speech']:'This connected-phone reply is unavailable.';

@@ -394,7 +394,7 @@
     const email=data.nodes.find(n=>n.id===task.email_id);
     const story=data.nodes.find(n=>n.id===task.story_id);
     if(email)actions.append(button('Open source email',()=>inspect(email)));
-    else host.append(el('p','Source email unavailable.'));
+    else if(!task.video_revision)host.append(el('p','Source email unavailable.'));
     if(story)actions.append(button('Open story',()=>inspect(story)));
     if(node.can_edit)actions.append(button('Edit task',()=>taskForm(null,node)));
     if(task.can_update)actions.append(button(task.completed?'Reopen task':'Mark complete',()=>mutate('task_status',{
@@ -402,6 +402,16 @@
     },{message:task.completed?'Production task reopened.':'Production task completed.'}),'desk-primary'));
     host.append(actions);
     const queue=window.VP3ProductionTaskQueueV1;
+    if(task.video_revision&&queue){
+      const productionId=selected,version=openVersion;
+      host.append(queue.revisionPanel({...task,id:node.id,production_id:productionId},{
+        current:()=>dialog.open&&openVersion===version&&selected===productionId,
+        save:async(action,values,message)=>{
+          const saved=await mutate(action,{id:node.id,expected_revision:node.revision,...values},{keepDialog:true,message});
+          if(saved&&dialog.open&&openVersion===version&&selected===productionId)await inspect(node);
+        }
+      }));
+    }
     if(task.can_view_history&&queue){
       const productionId=selected,version=openVersion;
       host.append(queue.taskHistory({production_id:productionId,id:node.id},{
@@ -465,6 +475,10 @@
     const download=link('Download MP4',n.source.preview_url);
     download.download='Video-version-'+video.version+'.mp4';actions.append(download);
     if(video.editor_url)actions.append(link('Open video project',video.editor_url));
+    if(video.revision_task_id){
+      const assignment=data.nodes.find(x=>x.id===video.revision_task_id);
+      if(assignment)actions.append(button('Open revision task',()=>inspect(assignment)));
+    }
     if(video.can_share)actions.append(button('Share for review',async()=>{
       const saved=await mutate('video_submit',{id:n.id,expected_revision:n.revision},{keepDialog:true,message:'Video shared with the production team.'});
       if(saved)await refreshReview();
@@ -478,7 +492,7 @@
         if(busy)return;
         if(decision==='request_revisions'&&!note.value.trim()){status.textContent='Enter the revisions needed.';note.focus();return;}
         const saved=await mutate('video_review',{id:n.id,expected_revision:n.revision,review_token:video.review_token,decision,note:note.value},
-          {keepDialog:true,message:decision==='approve'?'Finished video approved.':'Revision request saved.'});
+          {keepDialog:true,message:decision==='approve'?'Finished video approved.':'Revision requested and assigned in Tasks & Lists.'});
         if(saved)await refreshReview();
       };
       review.append(button('Approve',()=>decide('approve'),'desk-primary'),button('Request revisions',()=>decide('request_revisions')),status);

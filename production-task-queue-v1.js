@@ -14,7 +14,10 @@
   const eventLabels = {
     contribution_added:'Task created',task_progress_open:'Marked open',task_progress_in_progress:'In progress',
     task_progress_blocked:'Blocked',task_progress_note_updated:'Progress note updated',task_reply:'Reply',
-    task_resumed:'Work resumed',task_completed:'Completed',task_reopened:'Reopened'
+    task_resumed:'Work resumed',task_completed:'Completed',task_reopened:'Reopened',
+    video_revision_task_requested:'Revision requested',video_revision_task_submitted:'Replacement submitted',
+    video_revision_task_acknowledged:'Acknowledged',video_revision_task_reply:'Revision reply',
+    video_revision_task_settings:'Reminder or priority updated',video_revision_task_reminder:'Reminder delivered'
   };
   let progressFormCount = 0;
   const el = (tag, text = '', cls = '') => {
@@ -45,6 +48,78 @@
     link.href = href.href;
     if (newTab) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
     return link;
+  }
+  const revisionLabels={open:'Revisions requested',acknowledged:'Acknowledged',in_progress:'Revisions in progress',blocked:'Blocked',
+    awaiting_review:'Awaiting video approval',approved:'Approved and completed',unavailable:'Source or assignment unavailable'};
+  function revisionPanel(item,{save,current=()=>true,newTab=false}) {
+    const v=item.video_revision,section=el('section','','vp3-production-revision');
+    section.setAttribute('aria-label','Video revision');
+    section.append(el('strong',revisionLabels[v.state]||'Video revision'),el('p','Priority '+v.priority+'/10'+(v.priority===10?' · Urgent':'')));
+    if(!v.available){section.append(el('p','The source or assignment changed. Open the task to review its current availability.'));return section;}
+    const actions=el('div','','vp3-production-task-actions');
+    if(v.request_node_id)actions.append(sourceLink('Open reviewed cut (version '+v.requested_version+')',item.production_id,v.request_node_id,'source',newTab));
+    if(v.submitted_node_id)actions.append(sourceLink('Open submitted cut (version '+v.submitted_version+')',item.production_id,v.submitted_node_id,'source',newTab));
+    if(v.approved_node_id)actions.append(sourceLink('Open approved cut',item.production_id,v.approved_node_id,'source',newTab));
+    if(v.editor_url){
+      const href=new URL(v.editor_url,location.href);
+      if(href.origin===location.origin&&href.pathname.endsWith('/video-editor.php')){
+        const link=el('a','Open editor');link.href=href.href;if(newTab){link.target='_blank';link.rel='noopener noreferrer';}actions.append(link);
+      }
+    }
+    if(v.instructions)section.append(el('p',v.instructions,'vp3-production-task-note'));
+    section.append(actions);
+    const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:zone});
+    if(v.reminder_epoch) section.append(el('p','Reminder '+format.format(v.reminder_epoch*1000)+(v.repeat_days?' · Every '+v.repeat_days+' day(s)':'')));
+    if(v.can_respond){
+      if(!v.acknowledged)actions.append(button('Acknowledge',()=>save('video_revision_response',{command:'acknowledge'},'Revision acknowledged.')));
+      if(v.state!=='in_progress')actions.append(button('Start revisions',()=>save('video_revision_response',{command:'start'},'Revision work started.')));
+      const remind=el('div','','vp3-production-task-actions'),label=el('label','Remind in (days)'),days=el('select');
+      days.setAttribute('aria-label','Remind in days');
+      for(let i=1;i<=30;i++)days.append(new Option(String(i),String(i)));
+      label.append(days);remind.append(label,button('Remind me',()=>save('video_revision_response',{command:'remind',days:Number(days.value),timezone:zone},'Reminder saved.')));section.append(remind);
+      const reply=el('details');reply.append(el('summary','Reply to revision request'));
+      const form=el('form'),note=el('textarea'),status=el('p');note.maxLength=1000;note.rows=3;note.required=true;
+      note.setAttribute('aria-label','Revision reply');status.setAttribute('role','status');
+      const send=el('button','Send reply');send.type='submit';
+      form.append(note);
+      if(window.VP3TaskDictationV1)form.append(button('🎤 Dictate reply',()=>{
+        window.VP3TaskDictationV1.capture({current:()=>current()&&section.isConnected,onStatus:text=>status.textContent=text,
+          onText:(text,final)=>{if(final&&current()&&section.isConnected)note.value=text.slice(0,1000);}});
+      }));
+      form.append(send,status);form.addEventListener('submit',event=>{
+        event.preventDefault();if(current()&&note.value.trim())void save('video_revision_response',{command:'reply',note:note.value.trim()},'Reply saved.');
+      });reply.append(form);section.append(reply);
+    }
+    if(v.can_settings){
+      const details=el('details');details.append(el('summary','Revision priority and reminders'));
+      const form=el('form'),fields=el('div','','vp3-production-revision-fields');
+      const field=(label,control)=>{const wrapped=el('label',label);control.setAttribute('aria-label',label);wrapped.append(control);fields.append(wrapped);return control;};
+      const priority=field('Priority (10 is urgent)',el('select'));for(let i=1;i<=10;i++)priority.append(new Option(i===10?'10 — Urgent':String(i),String(i)));priority.value=String(v.priority);
+      const local=epoch=>{
+        if(!epoch)return '';
+        const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',
+          hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(epoch*1000).map(x=>[x.type,x.value]));
+        return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
+      };
+      let due=null,reminder=null,repeat=null;
+      if(v.can_due){due=field('Due date and time',el('input'));due.type='datetime-local';due.value=local(v.due_epoch);}
+      if(v.can_remind){
+        reminder=field('Reminder date and time',el('input'));reminder.type='datetime-local';reminder.value=local(v.reminder_epoch);
+        repeat=field('Recurring reminder',el('select'));repeat.append(new Option('Once','0'));
+        for(let i=1;i<=30;i++)repeat.append(new Option(i===1?'Daily':'Every '+i+' days',String(i)));
+        repeat.value=String(v.repeat_days);
+      }
+      const submit=el('button','Save revision settings');submit.type='submit';
+      form.append(fields,el('small','Times use '+zone+'. Reminders stop when a replacement is shared for approval.'),submit);
+      form.addEventListener('submit',event=>{
+        event.preventDefault();if(!current())return;
+        void save('video_revision_settings',{priority:Number(priority.value),timezone:zone,...(due?{due_local:due.value}:{}),
+          reminder_local:reminder?.value||'',repeat_days:Number(repeat?.value||0)},'Revision settings saved.');
+      });
+      details.append(form);section.append(details);
+    }
+    return section;
   }
   function progressForm(task, save) {
     const details = el('details','','vp3-production-task-progress');
@@ -204,6 +279,8 @@
     const root = el('section','','vp3-production-task-queue');
     const controls = el('div','','vp3-production-task-actions');
     const filters = el('select');
+    const scopeSelect=el('select');scopeSelect.setAttribute('aria-label','Production assignment view');
+    scopeSelect.append(new Option('My assignments','mine'),new Option('Revision tasks I manage','managed_revisions'));
     filters.setAttribute('aria-label','Production task filter');
     for (const [key,label] of Object.entries(labels)) {
       if (key !== 'blocked' && (team || key !== 'unassigned')) filters.append(new Option(label,key));
@@ -214,6 +291,7 @@
     let items = [], cursor = '', disposed = false, writing = false, loading = false, serial = 0, controller = null;
     const pending = new Map();
     const refresh = button('Refresh tasks',() => void load());
+    if(!team)controls.append(scopeSelect);
     controls.append(filters,refresh);
     root.append(controls,status,list);
     host.replaceChildren(root);
@@ -226,7 +304,7 @@
     };
     function setBusy() {
       root.setAttribute('aria-busy',String(loading || writing));
-      for (const control of root.querySelectorAll('button,select,textarea')) control.disabled = loading || writing;
+      for (const control of root.querySelectorAll('button,select,textarea,input')) control.disabled = loading || writing;
     }
     function render() {
       list.replaceChildren();
@@ -236,7 +314,7 @@
         card.append(el('h3',item.title));
         const subtitle = [item.production_title,labels[item.bucket]];
         if (item.progress === 'in_progress' || item.progress === 'blocked') subtitle.push(progressLabels[item.progress]);
-        if (team) subtitle.push(item.assignee_name || 'Unassigned');
+        if (team||scopeSelect.value==='managed_revisions') subtitle.push(item.assignee_name || 'Unassigned');
         card.append(el('p',subtitle.join(' · ')));
         if (item.due_epoch) card.append(el('p','Due '+date.format(item.due_epoch*1000)));
         if (item.progress_note) card.append(el('p',item.progress_note,'vp3-production-task-note'));
@@ -251,6 +329,8 @@
             completed?'Production task completed.':'Production task reopened.')));
         }
         card.append(actions);
+        if(item.video_revision)card.append(revisionPanel(item,{current:live,newTab,
+          save:(action,values,confirmation)=>update(item,action,values,confirmation)}));
         if (item.can_progress) card.append(progressForm(item, values => update(item,'task_progress',values,'Production task progress updated.')));
         if (item.can_view_history) card.append(taskHistory(item,{current:live,resume:revision=>
           update({...item,revision},'task_progress',{progress:'in_progress',note:''},'Production task resumed.')}));
@@ -273,7 +353,7 @@
       setBusy();
       try {
         const result = await request('task_queue',{
-          scope:team?'team':'mine',...(team?{production_id:productionId}:{}),
+          scope:team?'team':scopeSelect.value,...(team?{production_id:productionId}:{}),
           filter:filters.value,timezone:zone,cursor:more?cursor:''
         },active.signal);
         if (!live() || ticket !== serial) return;
@@ -337,8 +417,9 @@
     window.addEventListener('stonefellow:chat-context-changing',dispose);
     window.addEventListener('pagehide',dispose);
     filters.addEventListener('change',() => void load());
+    scopeSelect.addEventListener('change',()=>void load());
     void load();
     return {dispose};
   }
-  window.VP3ProductionTaskQueueV1 = Object.freeze({mount,progressForm,taskHistory});
+  window.VP3ProductionTaskQueueV1 = Object.freeze({mount,progressForm,taskHistory,revisionPanel});
 })();

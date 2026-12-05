@@ -945,6 +945,9 @@
         resume.disabled=writing||!available||trip.recovery_ready!==true||!window.isSecureContext||!navigator.geolocation;
         actions.append(resume);
       }
+      if(shared&&ownerShare?.active(d.id)&&trip.recovery_ready){
+        const pause=actionButton('owner_trip_pause','Pause trip');pause.disabled=writing||!available;actions.append(pause);
+      }
       if(trip.here_ready&&shared){
         const here=actionButton('send_trip_here',trip.current.here_epoch?'I’m here posted':'I’m here');
         here.disabled=writing||!available||Boolean(trip.current.here_epoch)||shared.expires_epoch<=seconds();actions.append(here);
@@ -984,10 +987,10 @@
       const health=window.VP3PhoneTripStatusV1?.gpsHealth;
       if(health){
         const phoneConnected=connection(d)==='Connected';
-        summary.append(element('p','Your GPS · '+health(shared,available,ownerLive),'phone-detail-meta'));
+        summary.append(element('p','Your GPS · '+health(shared,available,ownerLive,seconds()),'phone-detail-meta'));
         summary.append(element('p',d.name+' GPS · '+health(hasPoint(d)?d:null,phoneConnected,phoneConnected&&effectiveState(d)==='live'),'phone-detail-meta'));
       }
-      locationNotice=ownerLive?'Keep this page open for live updates.':tripActive?'Trip paused. Resume with a fresh GPS reading.':'Your last shared location · live updates are paused.';
+      locationNotice=ownerLive?'Keep this page open for live updates.':tripActive?(ownerShare?.active(d.id)?'Waiting for fresh GPS to continue this trip.':'Trip paused. Resume with a fresh GPS reading.'):'Your last shared location · live updates are paused.';
       if(tripActive&&trip.recovery_ready!==true)locationNotice+=' Run Database Upgrade to resume.';
     }
     if(notice)locationNotice+=' '+(notice.opened_epoch?'Notification opened.':notice.client_observed_epoch?'Phone reported displaying the notification.':notice.provider_accepted_epoch?'Push service accepted the notification; display is unconfirmed.':['failed','cancelled','expired'].includes(notice.state)?'Notification '+notice.state+'.':'Notification queued; display is unconfirmed.');
@@ -1134,8 +1137,8 @@
       byId('phone-expiry').textContent = 'Code expires in '+Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0');
     }
   }
-  function clearView() {
-    ownerShare?.clear();
+  function clearView(keepTrips=false) {
+    ownerShare?.clear(keepTrips);
     delayIntent=null;
     tripActionAttempt=null;
     savedDestinations=null;
@@ -1191,7 +1194,7 @@
     const authFailure=[401,403,404,419].includes(error.status);
     if(authFailure)resumeSelection=null;
     else if(selectedId)resumeSelection={id:selectedId,follow:followId===selectedId};
-    clearView();
+    clearView(!authFailure);
     status.textContent = userError(error);
     status.dataset.failure = '1';
     if (pairing.open) {
@@ -1213,6 +1216,7 @@
       available = true;
       if (status.dataset.failure) { status.textContent = ''; delete status.dataset.failure; }
       devices = value.devices;
+      ownerShare?.reconcile(devices);
       if(Array.isArray(value.agent_choices))workspaceAgents=value.agent_choices.filter(a=>Number.isSafeInteger(a.id)&&a.id>=0&&typeof a.name==='string');
       if(Array.isArray(value.editor_projects))editorProjects=value.editor_projects.filter(p=>Number.isSafeInteger(p.id)&&p.id>0&&typeof p.title==='string');
       if (resumeSelection) {
@@ -1407,7 +1411,7 @@
     if (!d || !action || writing) return;
     if(['change_trip_destination','accept_trip_pickup','dismiss_trip_pickup','save_trip_shortcut','remove_trip_shortcut','dismiss_pickup_request','send_trip_here','set_trip_route','set_trip_eta_alerts'].includes(action)){
       if(event.isTrusted&&!button.disabled)void writeTripExtra(action,d,button.dataset.shortcut);
-    }else if(['push_location','owner_trip_start','owner_trip_end','owner_trip_resume','owner_location_stop','start_trip_shortcut','start_pickup_request'].includes(action)){
+    }else if(['push_location','owner_trip_start','owner_trip_end','owner_trip_resume','owner_trip_pause','owner_location_stop','start_trip_shortcut','start_pickup_request'].includes(action)){
       if(!event.isTrusted||!available||document.hidden||!ownerShare||button.disabled)return;
       if(action==='start_trip_shortcut'){
         const shortcut=savedDestinations?.shortcuts.find(item=>item.shortcut_ref===button.dataset.shortcut&&item.device_id===d.id);
@@ -1422,6 +1426,7 @@
       writing=true;revision++;render();
       let operation;
       if(action==='owner_trip_resume')operation=ownerShare.resumeTrip(d);
+      else if(action==='owner_trip_pause')operation=ownerShare.pauseTrip(d);
       else if(action==='owner_trip_end')operation=ownerShare.endTrip(d);
       else if(action==='owner_location_stop')operation=ownerShare.stop(d);
       else if(tripStart&&!pickupRequest&&destinationSelect.value&&
@@ -1460,19 +1465,19 @@
     if (target) void mutate('revoke', target);
   });
   revokeDialog.addEventListener('close', () => { choiceToRevoke = null; });
-  function resetAndRefresh(shouldRefresh = true) {
-    clearView();
+  function resetAndRefresh(shouldRefresh = true,keepTrips=false) {
+    clearView(keepTrips);
     status.textContent = '';
     byId('phone-pair-status').textContent = '';
     if (pairing.open) pairing.close();
     if (streetDialog.open) streetDialog.close();
     if (shouldRefresh && !document.hidden) void refresh();
   }
-  window.addEventListener('pagehide', () => { resumeSelection = null; resetAndRefresh(false); });
-  window.addEventListener('pageshow', event => { if (event.persisted) resetAndRefresh(); });
+  window.addEventListener('pagehide', event => { resumeSelection = null; resetAndRefresh(false,event.persisted===true); });
+  window.addEventListener('pageshow', event => { if (event.persisted) resetAndRefresh(true,true); });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && selectedId) resumeSelection = {id:selectedId, follow:followId === selectedId};
-    resetAndRefresh();
+    resetAndRefresh(true,true);
   });
   window.addEventListener('offline', () => reportFailure(new Error()));
   window.addEventListener('online',refresh);

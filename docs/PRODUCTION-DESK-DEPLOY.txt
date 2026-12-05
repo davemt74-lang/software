@@ -70,6 +70,45 @@ Finished Video Delivery
 - Video approvals and story readiness are individually reviewed. The existing
   story-level Mark Ready control continues to record the owner's story review.
 
+Video Revision Follow-through
+- Run Database Upgrade to add revision assignments and pending Chat signals.
+  Upgrading does not send messages or create assignments for old review notes.
+  A producer can request revisions again on an existing changes-requested cut
+  to create its assignment.
+- Request revisions creates one native Production Task for the video contributor
+  and exact review decision. It begins at priority 5 without a deadline or a
+  scheduled reminder. Further requests in the same active contributor/project/
+  story lineage update the task rather than duplicate it.
+- In Tasks & Lists, open My Production Tasks. Contributors use My assignments;
+  production owners can choose Revision tasks I manage. The producer sets the
+  deadline; either assigned contributor or producer can set priority 1–10 and
+  a reminder. Choose a local date/time, Once or a repeat interval of 1–30 days,
+  or use Remind in (days). Reminders can continue past a deadline without
+  moving it. All scheduling controls remain in the existing task popup.
+- The contributor receives an actionable update in the original private Agent
+  Chat. Acknowledge, Start revisions and Remind me operate directly on the task;
+  the editor and task links open their exact sources. Click the microphone to
+  acknowledge, start, or say "Remind me in three days"; other dictated replies
+  are kept editable until Send reply. Typed replies use the same task history.
+  No microphone capture begins without the user's click. If the browser does
+  not support recognition, text and buttons remain available.
+- A later MP4 from the same contributor/project/story waits in private until
+  explicitly shared. Sharing it marks the linked task Awaiting video approval,
+  pauses further revision reminders, and notifies the production owner.
+  Approval closes the exact current task; an older cut cannot finish a newer
+  submission. The earlier approved MP4 and previous review history remain.
+- Withdrawal, membership changes and archived productions fence current
+  access; old Chat receipts do not contain private instructions. Completed
+  tasks can be archived or restored with their approval intact. Superseded
+  archived work cannot be reopened over a newer assignment.
+- Use the already configured video-export worker and native reminder clock.
+  The worker delivers pending private Chat updates even with the editor closed;
+  foreground private Chat polling can also deliver them. Unavailable originating
+  Chat scope is not replaced by a different conversation; the native task and
+  generic production notification remain the recovery path. There is no new
+  cron command. Verify the real microphone and scheduled worker on the deployed
+  host before relying on unattended alerts.
+
 This package does not deploy itself or make a carrier call. Storyboards, image
 generation, executable connections and autonomous planning are future work.
 Database rollback is not claimed. Retain backups before upgrading.

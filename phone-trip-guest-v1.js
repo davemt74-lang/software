@@ -5,10 +5,13 @@
   const message=root.querySelector('[data-trip-message]'),eta=root.querySelector('[data-trip-eta]'),mapHost=root.querySelector('[data-trip-map]');
   let capability='',generation=0,controller=null;
   let map=null,marker=null,line=null,timer=null,reading=false,closed=false;
+  let lastFix=0,clockDelta=0,expiryTimer=null,etaTimer=null;
+  const serverNow=()=>Math.floor(Date.now()/1000)+clockDelta;
+  const waiting=()=>[window.VP3PhoneTripStatusV1.gpsAge(lastFix,serverNow()),'Waiting for fresh GPS.'].filter(Boolean).join(' · ');
   const coordinates=value=>Array.isArray(value)&&value.length===2&&value.every(Number.isFinite)&&Math.abs(value[0])<=90&&Math.abs(value[1])<=180;
 
   function clearMap(){marker?.remove();line?.remove();marker=line=null;mapHost.hidden=true;}
-  function clear(messageText){eta.hidden=true;eta.textContent='';clearMap();message.textContent=messageText;}
+  function clear(messageText){clearTimeout(expiryTimer);clearTimeout(etaTimer);eta.hidden=true;eta.textContent='';clearMap();message.textContent=messageText;}
   function draw(point,path){
     if(!window.L||!coordinates(point)){clearMap();return;}
     mapHost.hidden=false;
@@ -42,12 +45,29 @@
       if(!response.ok)throw Error('Could not load trip');
       const {trip}=await response.json();
       if(attempt!==generation||document.hidden)return;
-      const hasEta=Number.isSafeInteger(trip?.arrival_epoch)&&trip.valid_until>trip.server_epoch;
+      clockDelta=trip.server_epoch-Math.floor(Date.now()/1000);
+      lastFix=trip.last_fix_epoch;
+      const live=trip.state==='live'&&trip.fresh_until>serverNow();
+      const hasEta=live&&Number.isSafeInteger(trip?.arrival_epoch)&&trip.valid_until>trip.server_epoch;
       eta.hidden=!hasEta;
       eta.textContent=hasEta?'ETA '+new Date(trip.arrival_epoch*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'';
-      message.textContent=trip?.state==='live'?(hasEta?'Live trip updates':'Waiting for a route estimate.'): 'Waiting for fresh GPS.';
-      if(trip?.mode==='map')draw(trip.point,trip.path);else clearMap();
-    }catch{if(attempt===generation)clear('Connection interrupted. Checking for trip updates…');}
+      message.textContent=live?(hasEta?'Live trip updates':'Waiting for a route estimate.'):waiting();
+      if(live&&trip?.mode==='map')draw(trip.point,trip.path);else clearMap();
+      clearTimeout(expiryTimer);
+      clearTimeout(etaTimer);
+      if(hasEta)etaTimer=setTimeout(()=>{
+        eta.hidden=true;eta.textContent='';
+        message.textContent='Waiting for a route estimate.';
+      },Math.max(0,trip.valid_until-serverNow())*1000);
+      if(live){
+        const expires=Math.min(trip.expires_epoch,trip.fresh_until);
+        expiryTimer=setTimeout(()=>{
+          if(attempt!==generation)return;
+          if(serverNow()>=trip.expires_epoch)clear('This trip link has ended or is unavailable.');
+          else clear(waiting());
+        },Math.max(0,expires-serverNow())*1000);
+      }
+    }catch{if(attempt===generation)clear(lastFix?waiting():'Connection interrupted. Checking for trip updates…');}
     finally{
       clearTimeout(timeout);
       if(attempt===generation){controller=null;reading=false;if(!closed&&!document.hidden)timer=setTimeout(refresh,5000);}
@@ -58,7 +78,7 @@
     if(document.hidden){if(!closed)clear('Checking for trip updates…');}else void refresh();
   });
   function openLink(){
-    generation++;clearTimeout(timer);controller?.abort();reading=false;
+    generation++;lastFix=0;clearTimeout(timer);controller?.abort();reading=false;
     capability=location.hash.slice(1);
     closed=!/^[a-f0-9]{32}\.[a-f0-9]{64}$/.test(capability);
     clear(closed?'This trip link has ended or is unavailable.':'Opening trip link…');

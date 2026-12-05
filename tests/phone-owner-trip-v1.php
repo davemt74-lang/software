@@ -281,6 +281,9 @@ if(function_exists('curl_init')){
     $etaClock=time();$arrival=$etaClock+600;
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_routes_v1 SET checked_epoch=?,arrival_epoch=? WHERE trip_ref=?',[$etaClock,$arrival,$routeRef]);
     ppd_check($readGuest($etaLink,$etaClock)['arrival_epoch']===$arrival,'a guest sees the current cached ETA without requesting a route');
+    $waiting=$readGuest($etaLink,$etaClock+21);
+    ppd_check($waiting['state']==='waiting'&&$waiting['arrival_epoch']===null&&$waiting['last_fix_epoch']===$withRoute['point']['fix_at']
+        &&!isset($waiting['point'])&&!isset($waiting['path']),'a stale ETA link shows only GPS timing and withholds the estimate and coordinates');
     vp3_phone_trip_route_clear_v1($pdo,$routeRef,true);
     ppd_check($readGuest($etaLink,$etaLink['expires_epoch'])===null,'guest access expires at the trip link deadline');
     $mapLink=$guest(array_replace($guestIntent,['mode'=>'map','request_id'=>bin2hex(random_bytes(16))]));

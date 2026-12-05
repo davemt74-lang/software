@@ -252,7 +252,12 @@ try {
       <div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer" id="chatForm"><textarea id="chatInput"></textarea>
       <button id="sendChatButton">Send</button></form></div></main></div>
       <script>window.STONEFELLOW_CHAT=${JSON.stringify({...chatConfig,endpoint:'/api/chat.php',initialView:'chat',initialConversationId:conversation})};</script>
-      <script src="production-video-v1.js"></script><script src="chat.js"></script>`);
+      <script>
+      window.fakeVoice={active:null,starts:0};
+      class FixtureRecognizer{start(){fakeVoice.active=this;fakeVoice.starts++;this.onstart?.();}abort(){this.onend?.();}stop(){this.onend?.();}}
+      window.SpeechRecognition=FixtureRecognizer;
+      window.emitRevisionVoice=text=>{const r=fakeVoice.active;r?.onresult?.({resultIndex:0,results:[Object.assign([{transcript:text}],{isFinal:true})]});r?.onend?.();};
+      </script><script src="task-controls-voice-v1.js"></script><script src="production-video-v1.js"></script><script src="chat.js"></script>`);
     const chatPage = await context.newPage();
     chatPage.on('pageerror',error=>pageErrors.push(error.message));
     await chatPage.goto(origin+'/export-owner-chat.html');
@@ -304,7 +309,7 @@ try {
     console.log(`VIDEO_EXPORT_CHAT_BROWSER_V1=PASS (${checks-deliveryStart} cases)`);
 
     const productionStart=checks,production='a'.repeat(32),story='b'.repeat(32);
-    const attachToProduction=async (messageId,shared)=>{
+    const attachToProduction=async (messageId,shared,storyId=story)=>{
       await chatPage.bringToFront();
       await message(messageId).getByRole('button',{name:'Add to Production',exact:true}).click();
       const picker=chatPage.getByRole('dialog',{name:'Add video to production'});
@@ -316,7 +321,7 @@ try {
           selects:[...document.querySelectorAll('.production-video-dialog select')].map(s=>({html:s.outerHTML,disabled:s.disabled}))
         })))+' '+pageErrors.join('; ')+errors);
       }
-      await picker.getByLabel('Story (optional)',{exact:true}).selectOption(story);
+      await picker.getByLabel('Story (optional)',{exact:true}).selectOption(storyId);
       assert.equal(await picker.getByLabel('Sharing',{exact:true}).inputValue(),'private');
       if(shared)await picker.getByLabel('Sharing',{exact:true}).selectOption('team');
       const bounds=await picker.boundingBox();
@@ -369,12 +374,106 @@ try {
     check(await contribution.getByRole('link',{name:'Open video project',exact:true}).count()===1
       && await contribution.getByRole('button',{name:'Approve',exact:true}).count()===0,
       'the contributor sees the request and editor link while owner approval remains owner-only');
+    const revisionStart=checks;
+    const revisionTask=rows(`echo json_encode($db->query("SELECT task_id FROM vp3_desk_video_revision_tasks_v1 WHERE request_node_id='${nextDelivery.saved}'")->fetchColumn());`);
+    const revisionInfo=async(uid=owner,id=revisionTask)=>(await ownerCall('/api/production-desk-v1.php','node_read',
+      {production_id:production,id,csrf_token:uid.csrf},{Cookie:'PHPSESSID='+uid.session,'X-VP3-Working-Attention':uid.binding})).node.source.task;
+    check(runWorker()==='idle'&&/^[a-f0-9]{32}$/.test(revisionTask),'the existing closed-editor worker delivers an assigned revision without another render');
+    const revisionMessage=rows(`echo json_encode($db->query("SELECT message_id FROM vp3_desk_video_revision_signals_v1 WHERE task_id='${revisionTask}'")->fetchColumn());`);
+    await chatPage.bringToFront();await chatPage.reload();
+    const revisionCard=message(revisionMessage);
+    await revisionCard.getByRole('button',{name:'Acknowledge',exact:true}).waitFor();
+    check((await revisionCard.innerText()).includes('Tighten the introduction.')
+      &&await revisionCard.getByRole('link',{name:'Open editor',exact:true}).count()===1,
+      'actual private Chat history shows the linked revision instructions and one-click actions');
+    await chatPage.locator('#chatInput').fill('Keep my unsent Chat draft');
+    await revisionCard.getByRole('button',{name:'Acknowledge',exact:true}).click();
+    await revisionCard.getByText('Revision acknowledged.',{exact:true}).waitFor();
+    check((await revisionInfo()).video_revision.state==='acknowledged'&&await chatPage.locator('#chatInput').inputValue()==='Keep my unsent Chat draft',
+      'acknowledgement writes the same production task without consuming an unrelated Chat draft');
+    await revisionCard.getByRole('button',{name:'🎤 Reply',exact:true}).click();
+    await chatPage.waitForFunction(()=>window.fakeVoice.starts===1);
+    await chatPage.evaluate(()=>window.emitRevisionVoice('Start revisions'));
+    await revisionCard.getByText('Revision work started.',{exact:true}).waitFor();
+    check((await revisionInfo()).progress==='in_progress','a simulated microphone reply starts the exact revision without a Chat round trip');
+    const remind=revisionCard.getByLabel('Remind in days',{exact:true});
+    check(await remind.locator('option').count()===30,'the Chat snooze selector contains exactly 1–30 days');
+    await remind.selectOption('30');
+    await revisionCard.getByRole('button',{name:'Remind me',exact:true}).click();
+    await revisionCard.getByText('Reminder saved for 30 day(s) from now.',{exact:true}).waitFor();
+    check((await revisionInfo()).video_revision.reminder_epoch>=Date.now()/1000+30*86400-90,'one click saves the selected relative reminder on the native task');
+    await revisionCard.getByRole('button',{name:'🎤 Reply',exact:true}).click();
+    await chatPage.waitForFunction(()=>window.fakeVoice.starts===2);
+    await chatPage.evaluate(()=>window.emitRevisionVoice('Remind me in three days'));
+    await revisionCard.getByText('Reminder saved for 3 day(s) from now.',{exact:true}).waitFor();
+    check((await revisionInfo()).video_revision.reminder_epoch<Date.now()/1000+3*86400+60,'the constrained spoken reminder uses the same native scheduling action');
+    await revisionCard.getByRole('button',{name:'🎤 Reply',exact:true}).click();
+    await chatPage.waitForFunction(()=>window.fakeVoice.starts===3);
+    await chatPage.evaluate(()=>window.emitRevisionVoice('I will send an updated introduction.'));
+    const replyInput=revisionCard.getByRole('textbox',{name:'Revision reply'});
+    await replyInput.waitFor();
+    check(await replyInput.inputValue()==='I will send an updated introduction.','unstructured speech remains an editable reply until the user sends it');
+    await revisionCard.getByRole('button',{name:'Send reply',exact:true}).click();
+    await revisionCard.getByText('Reply saved.',{exact:true}).waitFor();
+    check((await revisionInfo()).progress_note==='I will send an updated introduction.','sending dictated feedback updates the native task and its history');
+    writeFileSync(site+'/task-sidebar-fixture.php',readFileSync(repo+'/tests/fixtures/production-task-sidebar-page-v1.php'));
+    const openSidebar=async(ctx,account)=>{
+      const p=await ctx.newPage();p.on('pageerror',error=>pageErrors.push(error.message));p.setDefaultTimeout(12000);
+      await p.setViewportSize({width:390,height:844});
+      await p.route('**/production-task-activity-fixture**',route=>route.fulfill({json:{ok:true,state:{
+        contract:'vp3.agent.activity.v1',owner_user_id:account===owner?1:2,agent_id:7,conversation_id:10,working_attention_binding:account.binding,
+        observed_at:new Date().toISOString(),agent_name:'Agent',poll_seconds:30,coverage:{},
+        pages:Object.fromEntries(['tasks','lists','reminders'].map(id=>[id,{next_cursor:null}])),
+        sections:['tasks','lists','reminders'].map(id=>({id,label:id,items:[]}))
+      }}}));
+      await p.route('**/production-task-controls-fixture**',route=>route.fulfill({json:{ok:true,items:[],next_cursor:''}}));
+      await p.goto(origin+'/task-sidebar-fixture.php');await p.getByRole('button',{name:'Tasks and Lists',exact:true}).click();
+      const popup=p.locator('.vp3-chat-specialist-activity');
+      await popup.getByRole('button',{name:'Open workspace',exact:true}).click();
+      await popup.getByRole('button',{name:'My Production Tasks',exact:true}).click();
+      return {p,popup,row:id=>popup.locator('[data-production-task-id="'+id+'"]')};
+    };
+    const assigneeSidebar=await openSidebar(context,owner);
+    const assignedRow=assigneeSidebar.row(revisionTask);
+    await assignedRow.getByText('Revisions in progress',{exact:true}).waitFor();
+    check(await assignedRow.getByRole('button',{name:'Mark complete',exact:true}).count()===0
+      &&await assigneeSidebar.popup.evaluate(n=>n.scrollWidth<=n.clientWidth+1),
+      'the real mobile Tasks & Lists popup has the linked work and no premature completion control or horizontal overflow');
+    const ownerSidebar=await openSidebar(producerContext,outsider);
+    await ownerSidebar.popup.getByLabel('Production assignment view',{exact:true}).selectOption('managed_revisions');
+    const managedRow=ownerSidebar.row(revisionTask);
+    await managedRow.getByText('Revisions in progress',{exact:true}).waitFor();
+    await managedRow.getByText('Revision priority and reminders',{exact:true}).click();
+    const scheduled=await ownerSidebar.p.evaluate(()=>{
+      const local=ms=>{const d=new Date(ms),pad=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());};
+      return {due:local(Date.now()+7*86400000),reminder:local(Date.now()+86400000)};
+    });
+    await managedRow.getByLabel('Priority (10 is urgent)',{exact:true}).selectOption('10');
+    await managedRow.getByLabel('Due date and time',{exact:true}).fill(scheduled.due);
+    await managedRow.getByLabel('Reminder date and time',{exact:true}).fill(scheduled.reminder);
+    await managedRow.getByLabel('Recurring reminder',{exact:true}).selectOption('7');
+    await managedRow.getByRole('button',{name:'Save revision settings',exact:true}).click();
+    await ownerSidebar.popup.getByText('Revision settings saved.',{exact:true}).waitFor();
+    const configured=(await revisionInfo()).video_revision;
+    check(configured.priority===10&&configured.repeat_days===7&&configured.due_epoch>0&&configured.reminder_epoch>0,
+      'the owner edits the real deadline, urgent rating and recurring reminder from the same specialist popup');
+    await assigneeSidebar.popup.getByRole('button',{name:'Refresh tasks',exact:true}).click();
+    await assignedRow.getByText('Priority 10/10 · Urgent',{exact:true}).waitFor();
+    check(await assigneeSidebar.p.locator('#chatInput').inputValue()==='Unsaved Chat draft','the assignee sees the owner’s saved settings without replacing the sidebar’s Chat draft');
     await producer.bringToFront();
     await review.getByRole('button',{name:'Approve',exact:true}).click();
     await review.getByText('Version 2 · Approved',{exact:true}).first().waitFor();
     await review.getByText('Version 1 · Previously approved',{exact:true}).waitFor();
     check(await review.getByText('Tighten the introduction.',{exact:true}).count()===1,
       'the latest approval keeps the earlier cut and original revision instructions in history');
+    await assigneeSidebar.popup.getByLabel('Production task filter',{exact:true}).selectOption('completed');
+    await assignedRow.getByText('Approved and completed',{exact:true}).waitFor();
+    check((await revisionInfo()).completed&&!(await revisionInfo()).video_revision.reminder_epoch,
+      'owner approval completes the linked task in the existing sidebar and ends all scheduled revision reminders');
+    await chatPage.bringToFront();await chatPage.reload();
+    await revisionCard.getByText(/Video revision approved/).waitFor();
+    check(await revisionCard.locator('[data-video-revision-command]').count()===0,'the previous Chat receipt refreshes to approved rather than retaining stale response controls');
+    const revisionBrowserChecks=checks-revisionStart-1;
     await review.getByRole('button',{name:'Open version 1',exact:true}).click();
     await review.getByText('Version 1 · Previously approved',{exact:true}).first().waitFor();
     check((await review.getByRole('link',{name:'Download MP4',exact:true}).getAttribute('href')).includes(firstDelivery.saved),
@@ -384,6 +483,45 @@ try {
     await storyPanel.getByRole('heading',{name:'Finished videos',exact:true}).waitFor();
     check(await storyPanel.getByRole('button',{name:/Version 2 · Approved/}).count()===1,
       'the actual story inspector links the current approved cut');
+    const replacementStart=checks,revisionStory=op();
+    const madeStory=await ownerCall('/api/production-desk-v1.php','story_create',
+      {production_id:production,id:revisionStory,operation_id:op(),title:'Revision resubmission',note:'',shared:true,folder_id:null,csrf_token:outsider.csrf},
+      {Cookie:'PHPSESSID='+outsider.session,'X-VP3-Working-Attention':outsider.binding});
+    assert.equal(madeStory.ok,true,JSON.stringify(madeStory));
+    const originCut=await attachToProduction(receipt.message_id,true,revisionStory);
+    await chatPage.goto(origin+'/health.txt');
+    await producer.goto(originCut.href);
+    await review.getByRole('textbox',{name:'Review notes'}).fill('Replace this ending.');
+    await review.getByRole('button',{name:'Request revisions',exact:true}).click();
+    await review.getByText('Version 1 · Revisions requested',{exact:true}).first().waitFor();
+    const resubmitTask=rows(`echo json_encode($db->query("SELECT task_id FROM vp3_desk_video_revision_tasks_v1 WHERE request_node_id='${originCut.saved}'")->fetchColumn());`);
+    const foreground=await ownerCall('/api/chat.php','activity',{conversation_id:conversation,agent_context:{user_agent_id:0},phone_updates:true,after_id:0});
+    const currentSignal=rows(`echo json_encode($db->query("SELECT message_id FROM vp3_desk_video_revision_signals_v1 WHERE task_id='${resubmitTask}'")->fetchColumn());`);
+    const delivered=foreground.ok&&Number(currentSignal)>0&&foreground.phone_updates?.some(update=>Number(update.message_id)===Number(currentSignal));
+    assert.ok(delivered,JSON.stringify({status:foreground.status,ok:foreground.ok,signal:currentSignal,updates:foreground.phone_updates}));
+    check(delivered,'foreground private Chat polling can deliver the saved revision without waiting for the export worker');
+    await chatPage.goto(origin+'/export-owner-chat.html');
+    const draftCut=await attachToProduction(recovered,false,revisionStory);
+    check((await revisionInfo(owner,resubmitTask)).video_revision.state==='open','a second exported MP4 saved privately leaves the revision task open');
+    await contributor.goto(draftCut.href);
+    await contribution.getByRole('button',{name:'Share for review',exact:true}).click();
+    await contribution.getByText('Version 2 · Awaiting review',{exact:true}).first().waitFor();
+    await assigneeSidebar.popup.getByLabel('Production task filter',{exact:true}).selectOption('open');
+    const resubmitRow=assigneeSidebar.row(resubmitTask);
+    await resubmitRow.getByText('Awaiting video approval',{exact:true}).waitFor();
+    check((await resubmitRow.getByRole('link',{name:'Open submitted cut (version 2)',exact:true}).getAttribute('href')).includes(draftCut.saved),
+      'sharing a later export links its exact preview to the same task and awaits approval');
+    await producer.goto(originCut.href);await review.getByRole('button',{name:'Approve',exact:true}).click();
+    await review.getByText('Version 1 · Approved',{exact:true}).first().waitFor();
+    check(!(await revisionInfo(owner,resubmitTask)).completed,'approving the original cut cannot prematurely finish a later submission');
+    await producer.goto(draftCut.href);await review.getByRole('button',{name:'Approve',exact:true}).click();
+    await review.getByText('Version 2 · Approved',{exact:true}).first().waitFor();
+    await assigneeSidebar.popup.getByLabel('Production task filter',{exact:true}).selectOption('completed');
+    await resubmitRow.getByText('Approved and completed',{exact:true}).waitFor();
+    check((await revisionInfo(owner,resubmitTask)).video_revision.approved_node_id===draftCut.saved
+      &&await review.getByText('Version 1 · Previously approved',{exact:true}).count()===1,
+      'the actual revised-cut review completes exactly its linked task and retains the approved predecessor');
+    const replacementChecks=checks-replacementStart;
     const revoke=await ownerCall('/api/production-desk-v1.php','member_remove',
       {production_id:production,user_id:1,expected_revision:1,operation_id:op(),csrf_token:outsider.csrf},
       {Cookie:'PHPSESSID='+outsider.session,'X-VP3-Working-Attention':outsider.binding});
@@ -391,7 +529,8 @@ try {
       &&(await fetch(firstUrl,{headers:{Cookie:holderCookie}})).status===401,
       'revoking the contributor withdraws previously shared MP4 access and paired holders cannot read the desk');
     check(!pageErrors.length&&!errors,'production delivery and review produce no PHP or script errors: '+pageErrors.join('; ')+errors);
-    console.log(`PRODUCTION_VIDEO_DELIVERY_BROWSER_V1=PASS (${checks-productionStart} cases)`);
+    console.log(`PRODUCTION_VIDEO_DELIVERY_BROWSER_V1=PASS (${checks-productionStart-revisionBrowserChecks-replacementChecks} cases)`);
+    console.log(`PRODUCTION_VIDEO_REVISION_FOLLOWTHROUGH_BROWSER_V1=PASS (${revisionBrowserChecks+replacementChecks} cases)`);
   }
 } finally {
   await browser?.close();

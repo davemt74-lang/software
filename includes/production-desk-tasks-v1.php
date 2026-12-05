@@ -42,6 +42,8 @@ function vp3_desk_task_view_v1(PDO $pdo, array $s, array $node): array
     $email=vp3_desk_task_source_v1($pdo,$s,$node['source_id'],'email');
     $story=vp3_desk_task_source_v1($pdo,$s,$node['folder_id'],'story');
     $name=$member ? ($member['display_name']?:'Team member') : '';
+    $revision=vp3_desk_video_revision_row_v1($pdo,$node['id']);
+    $video=$revision?vp3_desk_video_revision_view_v1($pdo,$s,$node,$task,$revision):null;
     return [
         'available'=>true,'title'=>$node['title'],'url'=>'',
         'summary'=>$stateLabel.' · '.($name!==''?$name:'Unassigned'),
@@ -50,10 +52,11 @@ function vp3_desk_task_view_v1(PDO $pdo, array $s, array $node): array
             'due_epoch'=>(int)$task['due_epoch'],'timezone'=>$task['timezone'],
             'reminder_epoch'=>(int)$task['reminder_epoch'],'reminded_epoch'=>(int)$task['reminded_epoch'],
             'completed'=>$complete,'email_id'=>$email['id']??null,'story_id'=>$story['id']??null,
-            'can_update'=>$canUpdate,'progress'=>$progress,
-            'progress_note'=>$owner||$assignee?($task['progress_note']??''):null,
-            'can_progress'=>$canUpdate&&!$complete&&isset($task['progress_state'],$task['progress_note']),
-            'can_view_history'=>($owner||$assignee)&&vp3_desk_task_history_ready_v1($pdo),
+            'can_update'=>$canUpdate&&!$video,'progress'=>$progress,
+            'progress_note'=>($owner||$assignee)&&(!$video||$video['available'])?($task['progress_note']??''):null,
+            'can_progress'=>$canUpdate&&!$complete&&(!$video||$video['can_respond'])&&isset($task['progress_state'],$task['progress_note']),
+            'can_view_history'=>($owner||$assignee)&&(!$video||$video['available'])&&vp3_desk_task_history_ready_v1($pdo),
+            'video_revision'=>$video,
         ],
     ];
 }
@@ -85,6 +88,8 @@ function vp3_desk_task_history_v1(PDO $pdo, array $s, array $in): array
     $owner=$s['actor']===(int)$s['production']['owner_user_id'];
     $assignee=(int)$task['assignee_id']===$s['actor']&&vp3_desk_task_member_v1($pdo,$s,$s['actor'])!==null;
     if (!$owner&&!$assignee) throw new RuntimeException('Task history is available to the owner and current assignee.',403);
+    if (($r=vp3_desk_video_revision_row_v1($pdo,$id))&&!vp3_desk_video_revision_view_v1($pdo,$s,$node,$task,$r)['available'])
+        throw new RuntimeException('The source video is unavailable.',404);
     $activeBlocker=$s['production']['state']==='active'&&!(int)$task['completed_epoch']&&($task['progress_state']??null)==='blocked';
     $savedNote=$task['progress_note']??'';
     $legacy=$savedNote!==''?vp3_desk_task_last_progress_v1($pdo,$s,$id):false;
@@ -92,7 +97,9 @@ function vp3_desk_task_history_v1(PDO $pdo, array $s, array $in): array
         COALESCE(NULLIF(u.display_name,''),'Team member') AS author,h.note FROM vp3_desk_activity_v1 a
         LEFT JOIN users u ON u.id=a.user_id LEFT JOIN vp3_desk_task_history_v1 h ON h.event_id=a.id
         WHERE a.production_id=? AND a.target_id=? AND a.label IN (".VP3_DESK_PROGRESS_EVENTS_V1.",
-        'contribution_added','task_reply','task_completed','task_reopened')".
+        'contribution_added','task_reply','task_completed','task_reopened','video_revision_task_requested',
+        'video_revision_task_submitted','video_revision_task_acknowledged','video_revision_task_reply',
+        'video_revision_task_settings','video_revision_task_reminder')".
         ($before?' AND a.event_number<?':'').' ORDER BY a.event_number DESC LIMIT 21',
         [$s['production']['id'],$id,...($before?[$before]:[])])->fetchAll(PDO::FETCH_ASSOC);
     $more=count($history)>20;
@@ -149,6 +156,11 @@ function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in):
         vp3_desk_revision_v1($node,$in['expected_revision']??null);
         $old=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_tasks_v1 WHERE node_id=?',[$id])->fetch(PDO::FETCH_ASSOC);
         if (!$old) throw new RuntimeException('Production task unavailable.',404);
+        if ($r=vp3_desk_video_revision_row_v1($pdo,$id)) {
+            if (in_array($action,['task_status','task_edit'],true)) throw new RuntimeException('Use the linked video revision controls. Only video approval completes this task.',409);
+            if (!vp3_desk_video_revision_view_v1($pdo,$s,$node,$old,$r)['can_respond'])
+                throw new RuntimeException('This video revision is no longer awaiting work.',403);
+        }
     }
     if (in_array($action,['task_status','task_progress','task_reply'],true)) {
         if ($s['actor']!==$owner && ((int)$old['assignee_id']!==$s['actor'] || !vp3_desk_task_member_v1($pdo,$s,$s['actor']))) {
@@ -299,6 +311,8 @@ function vp3_desk_task_reminders_v1(PDO $pdo, ?int $owner, int $now, int $limit)
                 (int)$task['contributor_id']!==(int)$p['owner_user_id'] ||
                 (int)$task['assignee_id']!==$uid || (int)$task['reminded_epoch'] || (int)$task['completed_epoch'] ||
                 (int)$task['reminder_epoch']<=0 || (int)$task['reminder_epoch']>$now) return ['sent'=>false];
+            if ($revision=vp3_desk_video_revision_row_v1($pdo,$task['node_id']))
+                return ['sent'=>vp3_desk_video_revision_remind_v1($pdo,$scope,$task,$revision,$now)];
             notification_create_locked($uid,'production_task_reminder','Production task reminder','A production follow-up is ready to review.',
                 url('/production-desk.php?production='.$p['id'].'&task='.$task['node_id']),'production_task',null,gmdate(DATE_ATOM,$now));
             vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET reminded_epoch=? WHERE node_id=?',[$now,$task['node_id']]);

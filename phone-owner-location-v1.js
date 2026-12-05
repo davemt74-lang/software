@@ -209,7 +209,7 @@
       }
       directions.hidden=!p;
       if(p){
-        setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':(ready?' · Updates paused':' · Connection offline')+' · '+new Date(p.fix_at*1000).toLocaleTimeString()));
+        setText(status,(view.ownerFresh?'Live location from ':'Last known location from ')+(owner||'the account owner')+(view.ownerFresh?' · Updates about every 5 seconds.':(ready?' · Updates paused':' · Connection offline')+' · '+tripStatus.gpsAge(p.fix_at,now())));
         setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
         const point=destination||p;
         const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',point.latitude+','+point.longitude);

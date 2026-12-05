@@ -10,11 +10,16 @@
   reasons.arrival_auto_end='Sharing ended automatically after arrival.';
   const acknowledgment=epoch=>{const time=stamp(epoch);return time?'Acknowledged · '+time:'';};
   const setText=(e,text)=>{if(e.textContent!==text)e.textContent=text;};
-  function gpsHealth(point,connected,live){
+  function gpsAge(fix,now){
+    if(!Number.isSafeInteger(fix)||fix<=0)return '';
+    const seconds=Math.max(0,Math.floor(now)-fix);
+    return 'Last GPS update '+(seconds<60?seconds+' sec':Math.floor(seconds/60)+' min')+' ago';
+  }
+  function gpsHealth(point,connected,live,now=Date.now()/1000){
     const state=!connected?'Offline':live?'Live':point?'Paused':'Not sharing';
     const fix=stamp(point?.fix_at);
     const accuracy=Number.isFinite(point?.accuracy)?' · ±'+Math.round(point.accuracy)+' m':'';
-    return state+(fix?' · Last GPS '+fix+accuracy:'');
+    return state+(fix?' · '+(live?'Last GPS '+fix:gpsAge(point.fix_at,now))+accuracy:'');
   }
   const delivery=n=>!n?'No notification queued.':n.opened_epoch?'Notification opened.':n.client_observed_epoch?'Phone reported displaying the notification.':n.state==='uncertain'?'Send outcome uncertain · no automatic resend.':['failed','cancelled','expired'].includes(n.state)?'Notification '+n.state+'.':n.provider_accepted_epoch?'Push service accepted · display unconfirmed.':n.state==='retry'?'Delivery waiting to retry.':'Notification queued · display unconfirmed.';
   function render(host,trip,{announce=true}={}){
@@ -60,5 +65,5 @@
       title.textContent=label;li.dataset.reached=String(Boolean(item));time.textContent=item?stamp(item.epoch):t.state==='ended'?'Not recorded':'Not reached';notice.textContent=item?delivery(item.notification):'';li.append(title,time,notice);list.append(li);
     }
   }
-  window.VP3PhoneTripStatusV1=Object.freeze({labels,render,gpsHealth,acknowledgment,delayLabel});
+  window.VP3PhoneTripStatusV1=Object.freeze({labels,render,gpsHealth,gpsAge,acknowledgment,delayLabel});
 })();

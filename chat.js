@@ -1979,6 +1979,20 @@
 
   function agentActionHtml(action) {
     if (!action) return '';
+    if (action.type==='production_video_revision') {
+      if (!/^[a-f0-9]{32}$/.test(action.id)||!/^[a-f0-9]{32}$/.test(action.production_id)
+          ||!Number.isSafeInteger(action.revision)||action.revision<1||!Number.isSafeInteger(action.message_id)||action.message_id<1
+          ||action.agent_id!==initiativePage.agent||action.conversation_id!==conversationId) return '';
+      const options=Array.from({length:30},(_,i)=>'<option value="'+(i+1)+'">'+(i+1)+'</option>').join('');
+      const button=(kind,label,hidden=false)=>'<button type="button" class="chat-agent-action-button" data-video-revision-command="'+kind+'"'+(hidden?' hidden':'')+'>'+label+'</button>';
+      return '<span class="production-video-revision-chat" data-production-video-revision="'+action.id+'" data-production-id="'+action.production_id
+        +'" data-revision="'+action.revision+'" data-message-id="'+action.message_id+'">'
+        +button('acknowledge','Acknowledge',action.acknowledged===true)+button('start','Start revisions',action.in_progress===true)
+        +'<label>Remind in <select aria-label="Remind in days">'+options+'</select> days</label>'+button('remind','Remind me')
+        +button('text','Reply')+button('voice','🎤 Reply')
+        +'<span data-revision-reply hidden><textarea maxlength="1000" rows="3" aria-label="Revision reply"></textarea>'+button('reply','Send reply')+'</span>'
+        +'<span role="status" data-revision-status></span></span>';
+    }
     if (action.type==='video_export_production') {
       if (!/^[a-f0-9]{32}$/.test(action.export_id) || !Number.isSafeInteger(action.message_id) || action.message_id<1
         || !Number.isSafeInteger(action.asset_id) || action.asset_id<1 || action.agent_id!==initiativePage.agent
@@ -5967,6 +5981,18 @@
   }
 
   thread.addEventListener('click', event => {
+    const revisionControl=event.target.closest('[data-video-revision-command]');
+    if(revisionControl){
+      const panel=revisionControl.closest('[data-production-video-revision]');
+      const message=panel?.closest('[data-chat-message-role="assistant"]'),cid=Number(message?.dataset.chatConversationId),revision=chatRevision;
+      const current=()=>!!panel?.isConnected&&revision===chatRevision&&phoneChatForegroundV1(cid)
+        && !historyParticipant && Number(message?.dataset.chatMessageId)===Number(panel.dataset.messageId);
+      const api=codingCanvasLocalUrl(cfg.endpoint);
+      if(event.isTrusted&&current()&&api&&initiativePage.binding&&initiativePage.csrf)
+        window.VP3ProductionVideoV1?.respond({panel,control:revisionControl,endpoint:new URL('production-desk-v1.php',api),
+          binding:initiativePage.binding,csrf:initiativePage.csrf,current});
+      return;
+    }
     const delivery=event.target.closest('[data-production-video-export]');
     if (delivery) {
       const message=delivery.closest('[data-chat-message-role="assistant"]');
