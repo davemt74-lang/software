@@ -9,7 +9,7 @@
   const dialog = $('desk-dialog'), body = $('desk-dialog-body'), status = $('desk-status'), cards = $('desk-cards'), stage = $('desk-stage');
   const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',production_task:'Production task',contact:'Contact',scheduled_call:'Scheduled call'};
   let selected = root.dataset.production, data = null, busy = false, dirty = false, dead = false, serial = 0, openVersion = 0, positions = {}, layoutRevision = 0, drag = null, undo = null;
-  let taskQueue = null;
+  let taskQueue = null, reviewInbox = null;
   const readinessLabels = {not_reviewed:'Not reviewed',ready:'Ready',needs_review:'Needs review'};
   const videoLabels = {draft:'Private draft',pending:'Awaiting review',approved:'Approved',changes_requested:'Revisions requested',
     previously_approved:'Previously approved',unavailable:'Video unavailable'};
@@ -40,12 +40,14 @@
   }
   function open(title) {
     taskQueue?.dispose(); taskQueue = null;
+    reviewInbox?.dispose(); reviewInbox=null;
     openVersion++; body.querySelectorAll('video,audio').forEach(n=>n.pause()); delete dialog.dataset.nodeId; dirty = false;
     $('desk-dialog-title').textContent = title; body.replaceChildren(); if(!dialog.open)dialog.showModal(); return body;
   }
   dialog.addEventListener('close', () => {
     if(dialog.open)return;
     taskQueue?.dispose(); taskQueue=null;
+    reviewInbox?.dispose(); reviewInbox=null;
     body.querySelectorAll('video,audio').forEach(n => n.pause()); body.replaceChildren(); dirty = false;
   });
   async function request(action, fields = {}, endpoint = root.dataset.endpoint) {
@@ -144,6 +146,7 @@
     $('desk-title').textContent = 'Production Home'; $('desk-layout-help').hidden = true; stage.hidden = true; $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren();
     const toolbar = $('desk-toolbar'); toolbar.replaceChildren(button('+ Production',createProduction,'desk-primary'),button('Refresh',async () => {try {await home();} catch(e) {announce(e.message,true);}}));
     if (window.VP3ProductionTaskQueueV1) toolbar.append(button('My Production Tasks',()=>showTaskQueue()));
+    if (window.VP3ProductionReviewInboxV1) toolbar.append(button('Review Inbox',()=>showReviewInbox()));
     const host = $('desk-home'); if (!after) host.replaceChildren(storyReviewQueue(),el('p','Open a production to work with its shared stories, media and team.'),el('div',undefined,'desk-home-grid'));
     host.querySelector('[data-more]')?.remove(); const grid = host.querySelector('.desk-home-grid');
     for (const p of d.productions) {
@@ -168,6 +171,7 @@
     if (undo && data.production.state === 'active') toolbar.append(button('Undo removal',async()=>{const u=undo;const result=await mutate(u.action,{id:u.id,expected_revision:u.expected_revision});if(result){undo=null;render();}}));
     if (data.production.owner_id === uid) toolbar.append(link('Capture assignments',base+'productions.php?production='+selected));
     if (data.production.owner_id === uid && window.VP3ProductionTaskQueueV1) toolbar.append(button('Team Tasks',()=>showTaskQueue(selected)));
+    if (data.production.owner_id === uid && window.VP3ProductionReviewInboxV1) toolbar.append(button('Review Inbox',()=>showReviewInbox()));
     const reviews=data.nodes.filter(n=>n.video_delivery?.can_review&&n.video_delivery.state==='pending');
     if (reviews.length) toolbar.append(button('Review videos ('+reviews.length+')',()=>{
       const host=open('Finished videos awaiting review');
@@ -383,6 +387,11 @@
       if(result&&returnToQueue)returnToQueue();
     });
   }
+  function showReviewInbox(filter='pending') {
+    const host=open('Production Review Inbox'),version=openVersion;
+    reviewInbox=window.VP3ProductionReviewInboxV1?.mount({host,current:()=>!dead&&dialog.open&&openVersion===version,newTab:false,initialFilter:filter,
+      onChange:()=>{if(selected&&dialog.open&&openVersion===version)void refresh().catch(e=>announce(e.message,true));}});
+  }
   function taskDetails(host,node) {
     const task=node.source.task;
     host.append(el('p',node.source.summary));
@@ -394,7 +403,7 @@
     const email=data.nodes.find(n=>n.id===task.email_id);
     const story=data.nodes.find(n=>n.id===task.story_id);
     if(email)actions.append(button('Open source email',()=>inspect(email)));
-    else if(!task.video_revision)host.append(el('p','Source email unavailable.'));
+    else if(!task.video_revision&&!task.video_review)host.append(el('p','Source email unavailable.'));
     if(story)actions.append(button('Open story',()=>inspect(story)));
     if(node.can_edit)actions.append(button('Edit task',()=>taskForm(null,node)));
     if(task.can_update)actions.append(button(task.completed?'Reopen task':'Mark complete',()=>mutate('task_status',{
@@ -402,6 +411,13 @@
     },{message:task.completed?'Production task reopened.':'Production task completed.'}),'desk-primary'));
     host.append(actions);
     const queue=window.VP3ProductionTaskQueueV1;
+    if(task.video_review) {
+      const review=task.video_review;
+      host.append(el('p','Priority '+review.priority+'/10 · '+(review.completed?'Review decided':'Awaiting exact video review')));
+      const delivery=data.nodes.find(n=>n.id===review.delivery_id);
+      if(delivery)actions.append(button('Open exact video',()=>inspect(delivery)));
+      actions.append(button('Review Inbox',()=>showReviewInbox(review.state==='approved'?'ready':review.state==='changes_requested'?'revisions':'pending')));
+    }
     if(task.video_revision&&queue){
       const productionId=selected,version=openVersion;
       host.append(queue.revisionPanel({...task,id:node.id,production_id:productionId},{

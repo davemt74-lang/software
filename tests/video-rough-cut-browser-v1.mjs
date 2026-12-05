@@ -495,10 +495,10 @@ try {
     await review.getByRole('button',{name:'Request revisions',exact:true}).click();
     await review.getByText('Version 1 · Revisions requested',{exact:true}).first().waitFor();
     const resubmitTask=rows(`echo json_encode($db->query("SELECT task_id FROM vp3_desk_video_revision_tasks_v1 WHERE request_node_id='${originCut.saved}'")->fetchColumn());`);
-    const foreground=await ownerCall('/api/chat.php','activity',{conversation_id:conversation,agent_context:{user_agent_id:0},phone_updates:true,after_id:0});
+    const foreground=await ownerCall('/api/chat.php','activity',{conversation_id:conversation,agent_context:{user_agent_id:0},phone_updates:true,after_id:1});
     const currentSignal=rows(`echo json_encode($db->query("SELECT message_id FROM vp3_desk_video_revision_signals_v1 WHERE task_id='${resubmitTask}'")->fetchColumn());`);
     const delivered=foreground.ok&&Number(currentSignal)>0&&foreground.phone_updates?.some(update=>Number(update.message_id)===Number(currentSignal));
-    assert.ok(delivered,JSON.stringify({status:foreground.status,ok:foreground.ok,signal:currentSignal,updates:foreground.phone_updates}));
+    assert.ok(delivered,JSON.stringify({status:foreground.status,ok:foreground.ok,error:foreground.error,signal:currentSignal,updates:foreground.phone_updates}));
     check(delivered,'foreground private Chat polling can deliver the saved revision without waiting for the export worker');
     await chatPage.goto(origin+'/export-owner-chat.html');
     const draftCut=await attachToProduction(recovered,false,revisionStory);
@@ -522,6 +522,116 @@ try {
       &&await review.getByText('Version 1 · Previously approved',{exact:true}).count()===1,
       'the actual revised-cut review completes exactly its linked task and retains the approved predecessor');
     const replacementChecks=checks-replacementStart;
+    const inboxStart=checks,inboxStory=op();
+    const ownerDesk=(action,fields={})=>ownerCall('/api/production-desk-v1.php',action,{...fields,csrf_token:outsider.csrf},
+      {Cookie:'PHPSESSID='+outsider.session,'X-VP3-Working-Attention':outsider.binding});
+    assert.equal((await ownerDesk('story_create',{production_id:production,id:inboxStory,operation_id:op(),title:'Owner review inbox',note:'',shared:true,folder_id:null})).ok,true);
+    const inboxDraft=await attachToProduction(receipt.message_id,true,inboxStory);
+    const currentReview=async(id,filter='pending')=>(await ownerDesk('video_review_queue',{filter})).items.find(x=>x.id===id);
+    const ownerTask=(await currentReview(inboxDraft.saved)).review_work.task_id;
+    await ownerSidebar.popup.locator('[data-task-workspace]').getByRole('button',{name:'Back',exact:true}).click();
+    await ownerSidebar.popup.getByRole('button',{name:'Review Inbox',exact:true}).click();
+    const inbox=ownerSidebar.popup.locator('[data-production-review-inbox]'),inboxRow=id=>inbox.locator('[data-review-delivery="'+id+'"]');
+    let pendingCut=inboxRow(inboxDraft.saved);
+    await pendingCut.getByRole('button',{name:'Approve this cut',exact:true}).waitFor();
+    check(await pendingCut.getByRole('link',{name:'Open review task',exact:true}).count()===1
+      &&(await pendingCut.getByRole('link',{name:'Preview exact video',exact:true}).getAttribute('href')).includes(inboxDraft.saved)
+      &&await ownerSidebar.popup.evaluate(n=>n.scrollWidth<=n.clientWidth+1),
+      'owner Review Inbox opens inside the existing mobile Tasks & Lists popup with the exact preview and task');
+    await pendingCut.getByText('Review priority and reminders',{exact:true}).click();
+    await pendingCut.getByLabel('Priority (10 is urgent)',{exact:true}).selectOption('10');
+    await pendingCut.getByLabel('Review deadline',{exact:true}).fill(scheduled.due);
+    await pendingCut.getByLabel('Reminder date and time',{exact:true}).fill(scheduled.reminder);
+    await pendingCut.getByLabel('Recurring reminder',{exact:true}).selectOption('2');
+    await pendingCut.getByRole('button',{name:'Save review settings',exact:true}).click();
+    try{await inbox.getByText('Review settings saved.',{exact:true}).waitFor();}
+    catch(e){throw Error(e.message+' · '+await inbox.innerText()+' · '+pageErrors.join('; ')+errors);}
+    const reviewSettings=(await currentReview(inboxDraft.saved)).review_work;
+    check(reviewSettings.priority===10&&reviewSettings.repeat_days===2&&reviewSettings.task_id===ownerTask,
+      'priority, deadline and recurring date/time settings persist on the original native owner task');
+    await pendingCut.getByRole('button',{name:'Archive review task',exact:true}).click();
+    await pendingCut.getByRole('button',{name:'Restore review task',exact:true}).waitFor();
+    check(!(await currentReview(inboxDraft.saved)).review_work.reminder_epoch,'archiving review work cancels reminders but retains the cut');
+    await pendingCut.getByRole('button',{name:'Restore review task',exact:true}).click();
+    await pendingCut.getByRole('button',{name:'Remind in',exact:true}).waitFor();
+    const remindDays=pendingCut.getByLabel('Remind in days',{exact:true});
+    check(await remindDays.locator('option').count()===30,'the Review Inbox offers exactly thirty relative calendar-day choices');
+    await remindDays.selectOption('30');await pendingCut.getByRole('button',{name:'Remind in',exact:true}).click();
+    await inbox.getByText('Review reminder saved.',{exact:true}).waitFor();
+    check((await currentReview(inboxDraft.saved)).review_work.reminder_epoch>=Date.now()/1000+30*86400-90,'the selected relative reminder writes its actual scheduled time');
+    check(runWorker()==='idle','closed-editor worker delivers owner review signals without starting another export');
+    const ownerConversation=10;
+    const reviewerConfig={userId:2,agentId:0,workingAttentionBinding:outsider.binding,csrf:outsider.csrf,endpoint:'/api/chat.php',initialView:'chat',initialConversationId:ownerConversation};
+    writeFileSync(site+'/production-review-owner-chat.html',readFileSync(site+'/export-owner-chat.html','utf8')
+      .replace(/window\.STONEFELLOW_CHAT=.*?;<\/script>/,()=> 'window.STONEFELLOW_CHAT='+JSON.stringify(reviewerConfig)+';</script>')
+      .replace('<script src="chat.js">','<script src="production-review-inbox-v1.js"></script><script src="chat.js">')
+      .replace('<link rel="stylesheet" href="chat.css">','<link rel="stylesheet" href="chat.css"><link rel="stylesheet" href="production-review-inbox-v1.css">'));
+    const reviewChat=await producerContext.newPage();reviewChat.on('pageerror',error=>pageErrors.push(error.message));
+    await reviewChat.goto(origin+'/production-review-owner-chat.html');
+    const signalFor=id=>rows(`echo json_encode($db->query("SELECT message_id FROM vp3_desk_video_review_signals_v1 WHERE delivery_node_id='${id}' AND signal_kind='requested'")->fetchColumn());`);
+    const ownerCard=id=>reviewChat.locator('[data-chat-message-id="'+signalFor(id)+'"][data-chat-message-role="assistant"]');
+    const reviewCard=ownerCard(inboxDraft.saved);
+    await reviewCard.getByRole('button',{name:'Approve this cut',exact:true}).waitFor();
+    const reviewTop=await fetch(origin+'/api/agent-top-of-mind-v1.php?scope=chat&agent_id=0&conversation_id=10',{
+      headers:{Cookie:'PHPSESSID='+outsider.session,'X-VP3-Working-Attention':outsider.binding}}).then(r=>r.json());
+    check(reviewTop.ok&&reviewTop.state.production_video_reviews?.some(x=>x.message_id===signalFor(inboxDraft.saved)&&x.priority===10)
+      &&(await reviewCard.innerText()).includes('Priority 10/10'),'Top of Mind and native owner Chat identify the exact urgent review');
+    await reviewChat.locator('#chatInput').fill('Keep my private unsent draft');
+    await reviewCard.getByLabel('Remind in days',{exact:true}).selectOption('3');
+    await reviewCard.getByRole('button',{name:'Remind in',exact:true}).click();
+    await reviewCard.getByText('Review reminder saved for 3 day(s) from now.',{exact:true}).waitFor();
+    check((await currentReview(inboxDraft.saved)).review_work.reminder_epoch<Date.now()/1000+3*86400+60,'the native Chat quick reminder uses the same saved owner task');
+    await reviewCard.getByRole('button',{name:'🎤 Review by voice',exact:true}).click();
+    await reviewChat.waitForFunction(()=>window.fakeVoice.starts===1);
+    await reviewChat.evaluate(()=>window.emitRevisionVoice('Yes'));
+    const dictated=reviewCard.getByRole('textbox',{name:'Revision instructions',exact:true});
+    await dictated.waitFor();
+    check(await dictated.inputValue()==='Yes'&&!!(await currentReview(inboxDraft.saved)),'ambiguous spoken answers never silently approve a cut');
+    await reviewCard.getByRole('button',{name:'🎤 Review by voice',exact:true}).click();
+    await reviewChat.waitForFunction(()=>window.fakeVoice.starts===2);
+    await reviewChat.evaluate(()=>window.emitRevisionVoice('Please use a shorter closing scene.'));
+    await reviewCard.getByRole('button',{name:'Send revision request',exact:true}).click();
+    await reviewCard.getByText('Revisions requested. Contributor follow-through is linked.',{exact:true}).waitFor();
+    const revisionItem=await currentReview(inboxDraft.saved,'revisions');
+    check(revisionItem.review_work.completed&&revisionItem.revision_task_id&&await reviewChat.locator('#chatInput').inputValue()==='Keep my private unsent draft',
+      'one-click dictated revision feedback closes exact owner review, opens contributor work and preserves Chat draft');
+    const inboxReplacement=await attachToProduction(recovered,true,inboxStory);
+    check(runWorker()==='idle','a real shared replacement generates the next owner review');
+    await reviewChat.reload();const replacementCard=ownerCard(inboxReplacement.saved);
+    await replacementCard.getByRole('button',{name:'🎤 Review by voice',exact:true}).click();
+    await reviewChat.waitForFunction(()=>window.fakeVoice.starts===1);
+    await reviewChat.evaluate(()=>window.emitRevisionVoice('Approve this cut'));
+    await replacementCard.getByText('Approved. Prepare the delivery checklist in Review Inbox.',{exact:true}).waitFor();
+    check((await currentReview(inboxReplacement.saved,'ready')).review_work.completed&&(await revisionInfo(owner,revisionItem.revision_task_id)).completed,
+      'an explicit spoken approval completes the replacement review and contributor assignment');
+    await ownerSidebar.popup.getByRole('button',{name:'Approved delivery',exact:true}).click();
+    const approvedRow=inboxRow(inboxReplacement.saved);
+    await approvedRow.getByText('Approved — delivery preparation needed',{exact:true}).waitFor();
+    await approvedRow.getByLabel('I previewed this exact MP4',{exact:true}).check();
+    await approvedRow.getByLabel('Correct approved version confirmed',{exact:true}).check();
+    await approvedRow.getByLabel('Delivery destination confirmed',{exact:true}).check();
+    await approvedRow.getByLabel('Intended destination',{exact:true}).fill('Client delivery folder');
+    await approvedRow.getByRole('button',{name:'Save delivery checklist',exact:true}).click();
+    await approvedRow.getByText('Ready for delivery — not published',{exact:true}).waitFor();
+    check((await currentReview(inboxReplacement.saved,'ready')).review_work.checklist.ready,'approved checklist readiness is explicit and does not publish a file');
+    await producer.goto(origin+'/production-desk.php');
+    await producer.getByRole('button',{name:'Review Inbox',exact:true}).click();
+    await producer.getByRole('dialog').getByRole('button',{name:'Approved delivery',exact:true}).click();
+    await producer.locator('[data-review-delivery="'+inboxReplacement.saved+'"]').getByText('Ready for delivery — not published',{exact:true}).waitFor();
+    check(true,'Production Home opens the same saved review inbox and checklist');
+    await ownerSidebar.popup.getByRole('button',{name:'Close',exact:true}).click();
+    await ownerSidebar.p.getByRole('button',{name:'Video Specialist',exact:true}).click();
+    await ownerSidebar.popup.getByRole('button',{name:'Review Inbox',exact:true}).click();
+    const videoInbox=ownerSidebar.popup.locator('[data-production-review-inbox]');
+    await videoInbox.getByRole('button',{name:'Approved delivery',exact:true}).click();
+    await videoInbox.locator('[data-review-delivery="'+inboxReplacement.saved+'"]').getByText('Ready for delivery — not published',{exact:true}).waitFor();
+    check(await ownerSidebar.popup.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'Video Specialist opens the same approved checklist inside its mobile popup');
+
+    await assigneeSidebar.popup.locator('[data-task-workspace]').getByRole('button',{name:'Back',exact:true}).click();
+    await assigneeSidebar.popup.getByRole('button',{name:'Review Inbox',exact:true}).click();
+    await assigneeSidebar.popup.getByText('No matching video reviews.',{exact:true}).waitFor();
+    check(await assigneeSidebar.popup.locator('[data-review-delivery]').count()===0,'the contributor Review Inbox never exposes the production owner’s private queue');
+    const inboxChecks=checks-inboxStart;
     const revoke=await ownerCall('/api/production-desk-v1.php','member_remove',
       {production_id:production,user_id:1,expected_revision:1,operation_id:op(),csrf_token:outsider.csrf},
       {Cookie:'PHPSESSID='+outsider.session,'X-VP3-Working-Attention':outsider.binding});
@@ -529,8 +639,9 @@ try {
       &&(await fetch(firstUrl,{headers:{Cookie:holderCookie}})).status===401,
       'revoking the contributor withdraws previously shared MP4 access and paired holders cannot read the desk');
     check(!pageErrors.length&&!errors,'production delivery and review produce no PHP or script errors: '+pageErrors.join('; ')+errors);
-    console.log(`PRODUCTION_VIDEO_DELIVERY_BROWSER_V1=PASS (${checks-productionStart-revisionBrowserChecks-replacementChecks} cases)`);
+    console.log(`PRODUCTION_VIDEO_DELIVERY_BROWSER_V1=PASS (${checks-productionStart-revisionBrowserChecks-replacementChecks-inboxChecks} cases)`);
     console.log(`PRODUCTION_VIDEO_REVISION_FOLLOWTHROUGH_BROWSER_V1=PASS (${revisionBrowserChecks+replacementChecks} cases)`);
+    console.log(`PRODUCTION_VIDEO_REVIEW_INBOX_BROWSER_V1=PASS (${inboxChecks} cases)`);
   }
 } finally {
   await browser?.close();

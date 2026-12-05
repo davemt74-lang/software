@@ -49,6 +49,12 @@ try {
     } catch (Throwable) {
         fwrite(STDERR,"Production revision delivery will retry on the next worker run.\n");
     }
+    try {
+        require_once __DIR__.'/includes/production-video-review-chat-v1.php';
+        vp3_desk_video_review_chat_flush_v1($pdo);
+    } catch (Throwable) {
+        fwrite(STDERR,"Production review delivery will retry on the next worker run.\n");
+    }
     flock($lock,LOCK_UN);
     fclose($lock);
 }

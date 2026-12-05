@@ -121,7 +121,7 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
                 'progress'=>$task['progress'],'progress_note'=>$task['progress_note'],'can_progress'=>$task['can_progress'],
                 'can_view_history'=>$task['can_view_history'],
                 'email_id'=>$task['email_id'],'story_id'=>$task['story_id'],
-                'video_revision'=>$task['video_revision']??null,
+                'video_revision'=>$task['video_revision']??null,'video_review'=>$task['video_review']??null,
             ];
         }
         $next='';

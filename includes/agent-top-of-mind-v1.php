@@ -343,6 +343,19 @@ function vp3_top_of_mind_v1(PDO $pdo,array $user,int $agentId,int $conversationI
                         unset($export['speech'],$export['actions']);
                         return $export;
                     },$exports);
+                    require_once __DIR__.'/production-desk-schema-v1.php';
+                    if (vp3_desk_video_review_chat_receipts_v1($pdo,(int)$live['id'],$agentId,$cid)) {
+                        require_once __DIR__.'/production-video-review-chat-v1.php';
+                        $reviews=vp3_desk_video_review_chat_updates_v1($pdo,$live,$agentId,$cid,false);
+                        $unique=[];
+                        foreach ($reviews as $review) {
+                            $action=$review['actions'][2]??null;
+                            if (($action['type']??null)!=='production_video_review'||isset($unique[$action['id']])) continue;
+                            unset($review['speech'],$review['actions']);
+                            $unique[$action['id']]=$review;
+                        }
+                        $out['production_video_reviews']=array_values($unique);
+                    }
                 }
             }
             $health=$out['state']==='ready'?vp3_initiative_worker_health_v1($pdo,$live,$agentId,$cid)

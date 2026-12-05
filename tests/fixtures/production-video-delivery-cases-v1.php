@@ -103,12 +103,19 @@ video_export_reject(fn()=>$card(2,$secondNode),404,'withdrawing a video immediat
 video_export_check(count($card(2,$firstNode)['video_delivery']['versions'])===1,'version history excludes a withdrawn private version');
 $callProduction(1,'video_submit',['id'=>$secondNode,'expected_revision'=>$card(1,$secondNode)['revision']]);
 require __DIR__.'/production-video-revision-followthrough-cases-v1.php';
+require __DIR__.'/production-video-review-inbox-cases-v1.php';
 $callProduction(2,'member_remove',['user_id'=>1,'expected_revision'=>1]);
 video_export_reject(fn()=>$card(1,$secondNode),404,'membership revocation removes the contributor’s production access');
 video_export_reject(fn()=>$card(3,$firstNode),404,'membership revocation also withdraws the contributor’s earlier approved files');
-echo 'PRODUCTION_VIDEO_DELIVERY_'.($mysql?'MYSQL_':'')."V1=PASS (".($video_export_cases-$productionStart-$revisionChecks)." cases)\n";
+echo 'PRODUCTION_VIDEO_DELIVERY_'.($mysql?'MYSQL_':'')."V1=PASS (".($video_export_cases-$productionStart-$revisionChecks-$reviewInboxChecks)." cases)\n";
 video_export_check($revocationReceipt&&vp3_desk_video_revision_chat_result_v1($pdo,$owner,$revocationReceipt)['actions']===[]
     &&!$card(2,$revocationTask)['source']['task']['video_revision']['available']
     &&vp3_desk_task_reminders_v1($pdo,1,time()+2*86400,20)===0,
     'membership withdrawal removes revision actions and cancels reminder delivery');
 echo 'PRODUCTION_VIDEO_REVISION_FOLLOWTHROUGH_'.($mysql?'MYSQL_':'')."V1=PASS (".($revisionChecks+1)." cases)\n";
+
+video_export_check($reviewRevokeReceipt&&vp3_desk_video_review_chat_result_v1($pdo,$other,$reviewRevokeReceipt)['actions']===[]
+    &&!$queueItem(2,$reviewRevoke)&&!in_array($reviewRevokeTask,array_column($queue(2,'mine'),'id'),true)
+    &&(int)vp3_desk_q_v1($pdo,'SELECT reminder_epoch FROM vp3_desk_tasks_v1 WHERE node_id=?',[$reviewRevokeTask])->fetchColumn()===0,
+    'membership removal withdraws owner review actions, queue rows and recurring reminders');
+echo 'PRODUCTION_VIDEO_REVIEW_INBOX_'.($mysql?'MYSQL_':'')."V1=PASS (".($reviewInboxChecks+1)." cases)\n";

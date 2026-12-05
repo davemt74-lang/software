@@ -31,6 +31,33 @@ function vp3_desk_video_revisions_ready_v1(PDO $pdo): bool
         && schema_metadata_table_exists($pdo,'vp3_desk_video_revision_signals_v1');
 }
 
+function vp3_desk_video_review_work_ready_v1(PDO $pdo): bool
+{
+    return vp3_desk_video_revisions_ready_v1($pdo)
+        && schema_metadata_table_exists($pdo,'vp3_desk_video_review_work_v1')
+        && schema_metadata_table_exists($pdo,'vp3_desk_video_review_signals_v1');
+}
+
+/** A pending check stays lightweight on the shared video polling lane. */
+function vp3_desk_video_review_chat_pending_v1(PDO $pdo,int $owner,int $agent,int $conversation): bool
+{
+    if ($agent!==0||!vp3_desk_video_review_work_ready_v1($pdo)) return false;
+    $q=$pdo->prepare('SELECT 1 FROM vp3_desk_video_review_signals_v1
+        WHERE recipient_id=? AND (conversation_id=? OR conversation_id=0) AND announced=0
+        AND (delivered=0 OR message_id IS NOT NULL) LIMIT 1');
+    $q->execute([$owner,$conversation]);
+    return (bool)$q->fetchColumn();
+}
+
+function vp3_desk_video_review_chat_receipts_v1(PDO $pdo,int $owner,int $agent,int $conversation): bool
+{
+    if ($agent!==0||!vp3_desk_video_review_work_ready_v1($pdo)) return false;
+    $q=$pdo->prepare('SELECT 1 FROM vp3_desk_video_review_signals_v1 a JOIN vp3_desk_video_deliveries_v1 d ON d.node_id=a.delivery_node_id
+        WHERE a.recipient_id=? AND a.conversation_id=? AND a.delivered=1 AND a.message_id IS NOT NULL AND d.review_state=\'pending\' LIMIT 1');
+    $q->execute([$owner,$conversation]);
+    return (bool)$q->fetchColumn();
+}
+
 /** Cheap capability check: legacy and unrelated Phone Chat polls must not
  * load the full Desk service merely because its optional schema is installed. */
 function vp3_desk_video_revision_chat_pending_v1(PDO $pdo,int $owner,int $agent,int $conversation): bool
@@ -148,6 +175,25 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         FOREIGN KEY(event_id) REFERENCES vp3_desk_activity_v1(id) ON DELETE CASCADE,
         FOREIGN KEY(task_id) REFERENCES vp3_desk_video_revision_tasks_v1(task_id) ON DELETE CASCADE
     )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_video_review_work_v1 (
+        delivery_node_id CHAR(32) PRIMARY KEY, task_id CHAR(32) NULL UNIQUE,
+        priority SMALLINT NOT NULL DEFAULT 5, repeat_days SMALLINT NOT NULL DEFAULT 0,
+        decision_event_id CHAR(32) NULL,
+        preview_checked SMALLINT NOT NULL DEFAULT 0, version_checked SMALLINT NOT NULL DEFAULT 0,
+        destination_checked SMALLINT NOT NULL DEFAULT 0, destination_note VARCHAR(200) NOT NULL DEFAULT '',
+        checklist_ready SMALLINT NOT NULL DEFAULT 0, checklist_epoch BIGINT NOT NULL DEFAULT 0,
+        FOREIGN KEY(delivery_node_id) REFERENCES vp3_desk_video_deliveries_v1(node_id) ON DELETE CASCADE,
+        FOREIGN KEY(task_id) REFERENCES vp3_desk_tasks_v1(node_id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_video_review_signals_v1 (
+        event_id CHAR(32) PRIMARY KEY, delivery_node_id CHAR(32) NOT NULL,
+        recipient_id INT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+        signal_kind VARCHAR(16) NOT NULL, message_id BIGINT UNSIGNED NULL,
+        delivered SMALLINT NOT NULL DEFAULT 0, announced SMALLINT NOT NULL DEFAULT 0,
+        created_epoch BIGINT NOT NULL,
+        FOREIGN KEY(event_id) REFERENCES vp3_desk_activity_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(delivery_node_id) REFERENCES vp3_desk_video_review_work_v1(delivery_node_id) ON DELETE CASCADE
+    )".$tail);
     foreach (['progress_state'=>"VARCHAR(16) NOT NULL DEFAULT 'open'",'progress_note'=>"VARCHAR(1000) NOT NULL DEFAULT ''"] as $column=>$definition) {
         if (!schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1',$column)) {
             $pdo->exec("ALTER TABLE vp3_desk_tasks_v1 ADD COLUMN $column $definition");
@@ -164,6 +210,8 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         ['vp3_desk_video_revision_tasks_v1','idx_desk_video_revision_request_v1','request_node_id'],
         ['vp3_desk_video_revision_signals_v1','idx_desk_video_revision_pending_v1','delivered,created_epoch,event_id'],
         ['vp3_desk_video_revision_signals_v1','idx_desk_video_revision_chat_v1','recipient_id,agent_id,conversation_id,delivered,announced'],
+        ['vp3_desk_video_review_signals_v1','idx_desk_video_review_pending_v1','delivered,created_epoch,event_id'],
+        ['vp3_desk_video_review_signals_v1','idx_desk_video_review_chat_v1','recipient_id,conversation_id,delivered,announced'],
     ] as [$table,$name,$columns]) {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') $pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table ($columns)");
         else {

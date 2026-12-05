@@ -10,6 +10,9 @@ if ($argv[2] === 'install') {
     // Both fixtures can reach the export API so the test exercises its own owner boundary.
     $pdo->exec("UPDATE users SET role='admin' WHERE id IN (1,2)");
     $pdo->exec("INSERT INTO role_permissions VALUES ('admin','chat.access'),('admin','account.access'),('admin','agent_brain.access')");
+    // Owner review reminders use the real persisted notification feed.
+    $pdo->exec('CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP,read_at TEXT)');
+
     $pdo->exec('CREATE TABLE user_media_assets(id INTEGER PRIMARY KEY,user_id INTEGER,media_type TEXT,title TEXT,mime_type TEXT,file_path TEXT,file_size INTEGER,duration_seconds REAL,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT)');
     $pdo->exec('CREATE TABLE video_editor_projects(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,settings_json TEXT,timeline_json TEXT,created_at TEXT,updated_at TEXT)');
     $pdo->exec("INSERT INTO video_editor_projects VALUES(1,1,'Interview','{}','[]',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),

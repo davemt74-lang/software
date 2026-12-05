@@ -499,6 +499,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_desk_ready_v1($schemaConnection)
         && vp3_desk_video_ready_v1($schemaConnection)
         && vp3_desk_video_revisions_ready_v1($schemaConnection)
+        && vp3_desk_video_review_work_ready_v1($schemaConnection)
         && vp3_desk_tasks_ready_v1($schemaConnection)
         && vp3_desk_task_handoffs_ready_v1($schemaConnection)
         && vp3_desk_task_history_ready_v1($schemaConnection)
