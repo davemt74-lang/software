@@ -17,7 +17,8 @@
     task_resumed:'Work resumed',task_completed:'Completed',task_reopened:'Reopened',
     video_revision_task_requested:'Revision requested',video_revision_task_submitted:'Replacement submitted',
     video_revision_task_acknowledged:'Acknowledged',video_revision_task_reply:'Revision reply',
-    video_revision_task_settings:'Reminder or priority updated',video_revision_task_reminder:'Reminder delivered'
+    video_revision_task_settings:'Reminder or priority updated',video_revision_task_reminder:'Reminder delivered',
+    video_review_task_assigned:'Owner review assigned',video_review_task_settings:'Review priority or reminder updated',video_review_task_reminder:'Review reminder delivered'
   };
   let progressFormCount = 0;
   const el = (tag, text = '', cls = '') => {
@@ -329,6 +330,10 @@
             completed?'Production task completed.':'Production task reopened.')));
         }
         card.append(actions);
+        if(item.video_review){
+          card.append(el('p','Video review · Priority '+item.video_review.priority+'/10'+(item.video_review.priority===10?' — Urgent':'')));
+          actions.append(sourceLink('Open exact video',item.production_id,item.video_review.delivery_id,'source',newTab));
+        }
         if(item.video_revision)card.append(revisionPanel(item,{current:live,newTab,
           save:(action,values,confirmation)=>update(item,action,values,confirmation)}));
         if (item.can_progress) card.append(progressForm(item, values => update(item,'task_progress',values,'Production task progress updated.')));

@@ -153,7 +153,11 @@ function vp3_desk_video_attach_v1(PDO $pdo,array $s,array $in): array
         (node_id,production_id,source_owner_id,project_id,story_id,export_id,asset_id,project_revision,version_number,review_state,created_epoch)
         VALUES (?,?,?,?,?,?,?,?,?,'pending',?)",
         [$id,$pid,$actor,(int)$job['project_id'],$storyId??'',$job['id'],(int)$asset['id'],$job['revision'],$version,time()]);
-    if ($shared) vp3_desk_video_revision_submitted_v1($pdo,$s,vp3_desk_video_row_v1($pdo,$id));
+    if ($shared) {
+        $delivery=vp3_desk_video_row_v1($pdo,$id);
+        vp3_desk_video_revision_submitted_v1($pdo,$s,$delivery);
+        vp3_desk_video_review_work_shared_v1($pdo,$s,$delivery);
+    }
     return ['id'=>$id,'version'=>$version,'shared'=>$shared,'already_added'=>false];
 }
 
@@ -177,6 +181,7 @@ function vp3_desk_video_view_v1(PDO $pdo,array $s,array $n,array $v): array
     }
     return ['version'=>(int)$v['version_number'],'state'=>$state,'review_state'=>$v['review_state'],
         'revision_task_id'=>$revisionTask,
+        'review_work'=>vp3_desk_video_review_work_view_v1($pdo,$s,$v),
         'story'=>$v['story_id']!==''?vp3_desk_video_story_v1($pdo,$s,$v['story_id']):null,
         'can_review'=>$s['actor']===(int)$s['production']['owner_user_id'] && $s['production']['state']==='active' && (bool)$n['shared']
             && in_array($v['review_state'],['pending','changes_requested'],true),
@@ -215,8 +220,7 @@ function vp3_desk_video_review_v1(PDO $pdo,array $s,array $in): array
     if ($s['actor']!==(int)$s['production']['owner_user_id']) throw new RuntimeException('Only the production owner can review a finished video.',403);
     $n=vp3_desk_row_v1($pdo,$s,'nodes',vp3_desk_id_v1($in['id']??null));
     $v=vp3_desk_video_row_v1($pdo,$n['id']);
-    if (!$v || !$n['shared'] || !vp3_desk_node_visible_v1($pdo,$s,$n)
-        || !vp3_desk_source_safe_v1($pdo,$s,$n)['available']) throw new RuntimeException('Shared finished video unavailable.',404);
+    if (!$v || !vp3_desk_video_revision_source_v1($pdo,$s,$n['id'])) throw new RuntimeException('Shared finished video unavailable.',404);
     vp3_desk_revision_v1($n,$in['expected_revision']??null);
     $token=$in['review_token']??null;
     if (!is_string($token) || !hash_equals(vp3_desk_video_review_token_v1($pdo,$v,$n),$token)
@@ -243,7 +247,8 @@ function vp3_desk_video_review_v1(PDO $pdo,array $s,array $in): array
     vp3_desk_q_v1($pdo,'INSERT INTO vp3_desk_video_reviews_v1(event_id,node_id,reviewer_id,decision,note,created_epoch) VALUES(?,?,?,?,?,?)',
         [$event,$n['id'],$s['actor'],$state,$note,$now]);
     $task=$state==='changes_requested'?vp3_desk_video_revision_request_v1($pdo,$s,$n,$v,$event):vp3_desk_video_revision_approved_v1($pdo,$s,$v);
-    return ['id'=>$n['id'],'revision'=>(int)$n['revision']+1,'state'=>$state,'revision_task_id'=>$task];
+    $reviewTask=vp3_desk_video_review_work_decided_v1($pdo,$s,$v,$event);
+    return ['id'=>$n['id'],'revision'=>(int)$n['revision']+1,'state'=>$state,'revision_task_id'=>$task,'review_task_id'=>$reviewTask];
 }
 
 function vp3_desk_video_submit_v1(PDO $pdo,array $s,array $in): array
@@ -257,6 +262,8 @@ function vp3_desk_video_submit_v1(PDO $pdo,array $s,array $in): array
     if (!vp3_desk_source_safe_v1($pdo,$s,$n)['available']) throw new RuntimeException('The exported video is unavailable.',409);
     vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET shared=1,revision=revision+1,updated_epoch=? WHERE id=?',[time(),$n['id']]);
     vp3_desk_event_v1($pdo,$s,'video_shared',$n['id']);
-    vp3_desk_video_revision_submitted_v1($pdo,$s,vp3_desk_video_row_v1($pdo,$n['id']));
+    $delivery=vp3_desk_video_row_v1($pdo,$n['id']);
+    vp3_desk_video_revision_submitted_v1($pdo,$s,$delivery);
+    vp3_desk_video_review_work_shared_v1($pdo,$s,$delivery);
     return ['id'=>$n['id'],'revision'=>(int)$n['revision']+1];
 }

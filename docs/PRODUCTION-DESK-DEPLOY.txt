@@ -115,3 +115,43 @@ Database rollback is not claimed. Retain backups before upgrading.
 
 Use docs/PRODUCTION-EMAIL-DEPLOY.txt for the owner inbox picker, exact-reader Add
 to production, private/team selection and earlier sender-rule transition.
+
+Production Review Inbox (owner review and delivery readiness)
+--------------------------------------------------------------
+Open Review Inbox from Production Home, or inside Tasks & Lists / Video
+Specialist. It has Awaiting review, Revisions requested, and Approved delivery
+views across your active owned productions. Pending shared cuts are sorted
+by priority (10 is urgent), then deadline. Each item refers to the exact
+existing exported MP4, production and optional story. Private drafts create
+no owner review work; a pre-upgrade shared cut appears without a task until
+the owner saves review settings. The native review task can be archived or
+restored without changing the video's review status or silently rearming a
+reminder.
+
+Set priority, deadline, reminder date/time and recurrence, or Remind in
+1–30 calendar days. A recorded review decision completes the exact owner
+task and stops its reminders. Request revisions opens contributor work;
+approval of the linked replacement completes that revision assignment.
+A later successful approval does not delete earlier video versions.
+
+The Video Specialist's existing delivery lane sends a private system Agent
+Chat receipt for an explicitly shared cut and for due owner reminders.
+No private source text is stored in the raw receipt. Top of Mind references
+the active review in the exact owning Chat. Approve this cut, Request
+revisions, Remind in, and Review by voice operate on the existing review.
+Voice: say "Approve this cut" or "Remind me in three days" explicitly;
+other transcripts stay editable until revision instructions are submitted.
+The browser's speech recognizer and microphone permission are required for
+dictation; typing and one-click actions remain available without it.
+
+Approved delivery provides an owner-only checklist for the current approved
+version: previewed the exact MP4, confirmed the version, and confirmed a
+recorded intended destination. Ready means checklist complete only. It
+never publishes, uploads, emails, or shares the file externally.
+
+Deploy the full package and run Database Upgrade. The additive review work
+and signal tables create no assignments or send notices at upgrade time.
+The existing native task reminder clock and Video Export worker handle due
+work and private Chat delivery; no additional cron is required. Verify the
+worker and reminder clock on the actual host and microphone support on your
+device. No host settings are changed by this release.

@@ -137,7 +137,7 @@
   let specialistMode = false;
   let workspace = false;
   let taskControlsView = null;
-  let videoRoughCutView = null;
+  let videoRoughCutView = null, videoReviewView = null, videoWorkspaceRoot = null;
   let officeAllLoaded = false;
   let officeList = null;
   const officePages = new Map();
@@ -238,6 +238,7 @@
   function clear() {
     taskControlsView?.dispose(); taskControlsView = null;
     videoRoughCutView?.dispose(); videoRoughCutView = null;
+    videoReviewView?.dispose(); videoReviewView=null;videoWorkspaceRoot=null;
     stop();
     annotationGeometry?.disconnect();annotationGeometry = null;
     for (const value of annotationGmailCards.values()) window.VP3GmailCaptureChatV1?.dispose?.(value.host);
@@ -630,7 +631,7 @@
   }
   function showWorkspace(expanded) {
     if (!expanded) { taskControlsView?.dispose(); taskControlsView = null; }
-    if (!expanded) { videoRoughCutView?.dispose(); videoRoughCutView = null; }
+    if (!expanded) { videoRoughCutView?.dispose(); videoRoughCutView = null;videoReviewView?.dispose();videoReviewView=null;videoWorkspaceRoot=null; }
     workspace = expanded;
     if (expanded) host.dataset.workspace = 'true';
     else delete host.dataset.workspace;
@@ -3168,12 +3169,20 @@
       onChange:() => { stop(); void read(); }});
   }
   function mountVideoRoughCut(current) {
-    if (videoRoughCutView || !current || participant()) return;
-    videoRoughCutView = window.VP3VideoRoughCutV1?.mount({
-      host:sections, scope:current, csrf:window.STONEFELLOW_CHAT?.csrf || cfg.csrf,
-      current:() => opened && specialistMode && workspace && family(selectedSpecialist) === 'video'
-        && signature(current) === signature(scope(true)),
-    });
+    if (videoWorkspaceRoot?.isConnected || !current || participant()) return;
+    const live=()=>opened&&specialistMode&&workspace&&!participant()&&family(selectedSpecialist)==='video'&&signature(current)===signature(scope(true));
+    const root=node('section'),nav=node('nav','','vp3-video-review-nav'),body=node('div');
+    videoWorkspaceRoot=root;root.append(nav,body);sections.replaceChildren(root);
+    function switchTo(review){
+      if(!live())return;
+      videoRoughCutView?.dispose();videoRoughCutView=null;videoReviewView?.dispose();videoReviewView=null;
+      [...nav.querySelectorAll('button')].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===Number(review))));
+      if(review)videoReviewView=window.VP3ProductionReviewInboxV1?.mount({host:body,current:live,newTab:true});
+      else videoRoughCutView=window.VP3VideoRoughCutV1?.mount({host:body,scope:current,csrf:window.STONEFELLOW_CHAT?.csrf||cfg.csrf,current:live});
+    }
+    nav.append(button('Video workspace',()=>switchTo(false)));
+    if(window.VP3ProductionReviewInboxV1)nav.append(button('Review Inbox',()=>switchTo(true)));
+    switchTo(false);
   }
   function openTaskDelivery(ref) {
     if(typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref)||participant())return false;

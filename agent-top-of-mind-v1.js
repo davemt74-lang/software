@@ -803,6 +803,18 @@
     }
     return items.length ? `<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="Video exports"><strong>Video exports</strong><ul>${items.join('')}</ul></section>` : '';
   }
+  function renderProductionReviews(current,reviews){
+    if(!current?.hasChat||!Array.isArray(reviews))return '';
+    const items=[];
+    for(const review of reviews.slice(0,5)){
+      if(review?.state!=='pending'||review.specialist!=='video'||review.coordinator!=='top_of_mind'||review.owner_user_id!==initialOwner
+        ||review.agent_id!==current.agent||review.conversation_id!==current.cid||typeof review.title!=='string'
+        ||!Number.isSafeInteger(review.priority)||review.priority<1||review.priority>10||!Number.isSafeInteger(review.message_id)||review.message_id<1)continue;
+      const source=sourceLink(current,review,'Review in Chat');if(!source)continue;
+      items.push('<li><strong>'+esc(review.title)+'</strong><small>Priority '+review.priority+'/10'+(review.priority===10?' · Urgent':'')+'</small>'+source+'</li>');
+    }
+    return items.length?'<section class="agent-top-of-mind-context agent-top-of-mind-video" aria-label="Production video reviews"><strong>Video Specialist · Reviews awaiting you</strong><ul>'+items.join('')+'</ul></section>':'';
+  }
   function render(){
     if(!host?.isConnected)return;
     const current=scope();
@@ -833,6 +845,7 @@
       if(currentContext){
         markup+=renderVideoSubmissions(current,snapshot.video_submissions);
         markup+=renderVideoExports(current,snapshot.video_exports);
+        markup+=renderProductionReviews(current,snapshot.production_video_reviews);
         const coordination=snapshot.coordination;
         if(Object.hasOwn(coordinationLabels,coordination?.phase)&&!expiredLease(coordination.lease_expires_at)){
           specialists.delete('brainstorm');
