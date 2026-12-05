@@ -65,7 +65,14 @@ try{
   assert.equal(await page.evaluate(()=>acquired),1);
   assert.equal(await page.evaluate(()=>document.querySelector('.vp3-photo-drawer video').srcObject===document.querySelector('.vp3-eyes-panel video').srcObject),true);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  await drawer.locator('[data-shutter]').click();await icon.waitFor();await drawer.locator('[data-cancel]').click();
+  await drawer.locator('[data-shutter]').click();await icon.waitFor();
+  // Hit-test the painted shutter badge through the drawer without changing its layout or stacking order.
+  assert(await icon.evaluate(badge=>{
+    const before=badge.style.pointerEvents;badge.style.pointerEvents='auto';
+    const box=badge.getBoundingClientRect(), front=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+    badge.style.pointerEvents=before;return front===badge||badge.contains(front);
+  }));
+  await drawer.locator('[data-cancel]').click();
   await icon.waitFor({state:'detached'});assert(!calls.some(b=>b.action==='analyze'));
   assert.equal(await form('How do I look today?'),false);await page.waitForFunction(()=>synced.length===1);
   assert(calls.find(b=>b.action==='analyze').image.startsWith('data:image/jpeg;base64,'));

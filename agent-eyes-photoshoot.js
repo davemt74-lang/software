@@ -53,6 +53,7 @@
     function photoIcon(value) {
       const ball = document.querySelector('.vp3-orb-ball');
       if (!ball) return;
+      ball.closest('.vp3-orb-root')?.classList.toggle('vp3-orb-shooting',value);
       let icon = ball.querySelector('.vp3-photo-icon');
       if (value && !icon) {
         icon = document.createElement('span'); icon.className = 'vp3-photo-icon';

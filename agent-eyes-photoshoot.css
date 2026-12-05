@@ -12,3 +12,6 @@
 .vp3-photo-drawer button{cursor:pointer;border:1px solid #587374;background:#223940;color:#fff;border-radius:.45rem;padding:.55rem .8rem}
 .vp3-photo-drawer [data-shutter]{background:#a0eed1;color:#102322;font-weight:650}
 .vp3-photo-icon{position:absolute;inset:0;display:grid;place-items:center;border-radius:50%;background:#11242bd9;font-size:1.4rem;z-index:8;pointer-events:none}
+
+.vp3-orb-root.vp3-orb-shooting{z-index:2147483001;pointer-events:none}
+.vp3-orb-root.vp3-orb-shooting > :not(.vp3-orb-ball){visibility:hidden}
