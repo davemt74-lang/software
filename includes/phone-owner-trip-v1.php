@@ -5,6 +5,8 @@ require_once __DIR__.'/phone-trip-stop-v1.php';
 require_once __DIR__.'/phone-trip-controls-v1.php';
 require_once __DIR__.'/phone-trip-meetup-v1.php';
 require_once __DIR__.'/phone-trip-history-v1.php';
+require_once __DIR__.'/phone-trip-stop-history-v1.php';
+require_once __DIR__.'/phone-trip-guest-v1.php';
 require_once __DIR__.'/phone-drive-discovery-v1.php';
 require_once __DIR__.'/phone-location-memory-v1.php';
 
@@ -42,6 +44,8 @@ function vp3_phone_owner_trip_install_v1(PDO $pdo,string $options):void
     vp3_phone_trip_controls_install_v1($pdo,$options);
     vp3_phone_trip_meetup_install_v1($pdo,$options);
     vp3_phone_trip_history_install_v1($pdo,$options);
+    vp3_phone_trip_stop_history_install_v1($pdo,$options);
+    vp3_phone_trip_guest_install_v1($pdo,$options);
     vp3_phone_drive_install_v1($pdo,$options);
     vp3_location_memory_install_v1($pdo,$options);
 }
@@ -112,6 +116,7 @@ function vp3_phone_owner_trip_transition_v1(PDO $pdo,array $d,array $t,string $s
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_owner_trips_v1 SET state=?,revision=?,updated_epoch=?,ended_epoch=?,ended_reason=? WHERE owner_user_id=? AND device_id=? AND trip_ref=?',
         [$state,$t['revision'],$now,$state==='ended'?$now:0,$reason,(int)$d['owner_user_id'],$d['id'],$t['trip_ref']]);
     if(in_array($state,['arrived','ended'],true)){
+        vp3_phone_trip_guest_clear_v1($pdo,$t['trip_ref']);
         vp3_phone_trip_route_clear_v1($pdo,$t['trip_ref']);
         vp3_phone_trip_stop_clear_v1($pdo,$t['trip_ref']);
         vp3_phone_drive_clear_v1($pdo,$t['trip_ref'],true);

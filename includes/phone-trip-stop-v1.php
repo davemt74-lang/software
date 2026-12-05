@@ -7,6 +7,7 @@ const VP3_PHONE_STOP_DEPARTURE_RADIUS_V1 = 180;
 const VP3_PHONE_STOP_DWELL_V1 = 20;
 const VP3_PHONE_STOP_DEPARTURE_SECONDS_V1 = 8;
 const VP3_PHONE_STOP_RESUME_WINDOW_V1 = 120;
+const VP3_PHONE_STOP_MAX_V1 = 3;
 
 function vp3_phone_trip_stop_install_v1(PDO $pdo,string $options):void
 {
@@ -14,11 +15,11 @@ function vp3_phone_trip_stop_install_v1(PDO $pdo,string $options):void
         trip_ref CHAR(32) NOT NULL PRIMARY KEY, revision BIGINT NOT NULL DEFAULT 0,
         stop_json TEXT NULL, preview_ref CHAR(32) NULL, preview_json TEXT NULL,
         preview_retry BIGINT NOT NULL DEFAULT 0, progress_json TEXT NULL,
-        shared_favorite CHAR(32) NULL, suggestion_json TEXT NULL, suggestion_retry BIGINT NOT NULL DEFAULT 0,
+        shared_favorite CHAR(32) NULL, suggestion_json TEXT NULL, suggestion_retry BIGINT NOT NULL DEFAULT 0, queue_json TEXT NULL,
         FOREIGN KEY(trip_ref) REFERENCES vp3_phone_owner_trips_v1(trip_ref) ON DELETE CASCADE
     )".$options);
     foreach(['progress_json'=>'TEXT NULL','shared_favorite'=>'CHAR(32) NULL','suggestion_json'=>'TEXT NULL',
-        'suggestion_retry'=>'BIGINT NOT NULL DEFAULT 0'] as $column=>$definition){
+        'suggestion_retry'=>'BIGINT NOT NULL DEFAULT 0','queue_json'=>'TEXT NULL'] as $column=>$definition){
         if(schema_metadata_column_exists($pdo,'vp3_phone_trip_stops_v1',$column))continue;
         try{$pdo->exec("ALTER TABLE vp3_phone_trip_stops_v1 ADD COLUMN $column $definition");}
         catch(PDOException $error){
@@ -47,7 +48,20 @@ function vp3_phone_trip_stop_active_v1(PDO $pdo,string $ref):?array
 
 function vp3_phone_trip_stop_coordinates_v1(?array $row):?array
 {
-    return isset($row['stop_json'])?json_decode($row['stop_json'],true):null;
+    $stop=isset($row['stop_json'])?json_decode($row['stop_json'],true):null;
+    if($stop)unset($stop['record_ref']);
+    return $stop;
+}
+
+function vp3_phone_trip_stop_queue_v1(?array $row):array
+{
+    return isset($row['queue_json'])?json_decode($row['queue_json'],true)??[]:[];
+}
+
+function vp3_phone_trip_stop_itinerary_v1(?array $row):array
+{
+    $stop=vp3_phone_trip_stop_coordinates_v1($row);
+    return $stop?[$stop,...array_map(static fn(array $queued):array=>array_diff_key($queued,['record_ref'=>true]),vp3_phone_trip_stop_queue_v1($row))]:[];
 }
 
 function vp3_phone_trip_stop_progress_v1(?array $row):array
@@ -108,16 +122,28 @@ function vp3_phone_trip_stop_track_v1(PDO $pdo,array $d,array $previous,array $p
     }else{
         $seconds=$fix-(int)$anchor['fix_at'];
         if($parked&&$seconds>=VP3_PHONE_STOP_DEPARTURE_SECONDS_V1&&$movement>max(25,$uncertainty)){
-            vp3_phone_trip_stop_change_v1($pdo,$d,$trip,$point,$row,null,$now,['resume_epoch'=>$now]);
+            vp3_phone_trip_stop_advance_v1($pdo,$d,$trip,$point,$row,$now,true);
             return;
         }
         if(!$parked&&++$progress['samples']>=3&&$seconds>=VP3_PHONE_STOP_DWELL_V1){
+            vp3_phone_trip_stop_history_park_v1($pdo,json_decode($row['stop_json'],true)['record_ref']??null,min($now,(int)$anchor['fix_at']));
             vp3_phone_trip_stop_progress_write_v1($pdo,$ref,['at_stop'=>true]);
             vp3_phone_trip_route_clear_v1($pdo,$ref,true,true);
             return;
         }
     }
     if($progress!==$before)vp3_phone_trip_stop_progress_write_v1($pdo,$ref,$progress);
+}
+
+function vp3_phone_trip_stop_advance_v1(PDO $pdo,array $d,array $trip,array $share,array $row,int $now,bool $departed):void
+{
+    $stop=json_decode($row['stop_json'],true);
+    vp3_phone_trip_stop_history_finish_v1($pdo,$stop['record_ref']??null,$now,$departed);
+    $queue=vp3_phone_trip_stop_queue_v1($row);
+    $next=array_shift($queue);
+    if(array_key_exists('queue_json',$row))vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET queue_json=? WHERE trip_ref=?',
+        [$queue?json_encode($queue,JSON_THROW_ON_ERROR):null,$trip['trip_ref']]);
+    vp3_phone_trip_stop_change_v1($pdo,$d,$trip,$share,$row,$next,$now,$departed?['resume_epoch'=>$now]:[]);
 }
 
 function vp3_phone_trip_stop_change_v1(PDO $pdo,array $d,array $trip,array $share,array $row,?array $stop,int $now,array $progress=[]):void
@@ -138,6 +164,7 @@ function vp3_phone_trip_stop_change_v1(PDO $pdo,array $d,array $trip,array $shar
 
 function vp3_phone_trip_stop_clear_v1(PDO $pdo,string $ref):void
 {
+    vp3_phone_trip_stop_history_close_v1($pdo,$ref,time());
     if(vp3_phone_trip_stop_ready_v1($pdo))
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_stops_v1 WHERE trip_ref=?',[$ref]);
 }
@@ -156,6 +183,10 @@ function vp3_phone_trip_stop_view_v1(PDO $pdo,array $d,array $trip,array $point,
     $view=['revision'=>(int)($row['revision']??0),'can_plan'=>(bool)$canPlan,'live'=>$live,'stop'=>$stop,
         'at_stop'=>$atStop,
         'near_stop'=>$stop&&$live&&vp3_phone_drive_distance_v1($stop,$point)+(float)$point['accuracy']<=150];
+    if(schema_metadata_column_exists($pdo,'vp3_phone_trip_stops_v1','queue_json')){
+        $view['upcoming']=array_slice(vp3_phone_trip_stop_itinerary_v1($row),1);
+        $view['can_append']=$canPlan&&$stop&&count($view['upcoming'])<VP3_PHONE_STOP_MAX_V1-1;
+    }
     if($canPlan&&!$stop&&vp3_phone_trip_stop_suggestions_ready_v1($pdo)){
         $favorite=vp3_phone_trip_stop_favorite_v1($pdo,(int)$d['owner_user_id'],$row['shared_favorite']??null);
         $suggestion=vp3_phone_trip_stop_suggestion_v1($row,$now);
@@ -355,17 +386,19 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
     $request=$input['request_id']??null;$preview=$input['preview_ref']??null;
     $kind=$input['source_kind']??null;$source=$input['source_id']??null;
     $searchRef=$input['search_ref']??null;$boundSearch=array_key_exists('search_ref',$input);
+    $queueIndex=$input['queue_index']??null;$removeQueued=array_key_exists('queue_index',$input);
     $compare=$action==='owner_trip_stop_preview';
     if(!vp3_phone_trip_controls_ref_v1($id)||!vp3_phone_trip_controls_ref_v1($ref)||!is_int($revision)||$revision<0
         ||!is_int($destination)||$destination<0||!is_string($request)||!preg_match('/^[A-Za-z0-9_.:-]{12,100}$/D',$request)
         ||($boundSearch&&(!$compare||$kind!=='suggestion'||!is_string($searchRef)||!preg_match('/^[a-f0-9]{64}$/D',$searchRef)))
+        ||($removeQueued&&($compare||$preview!==null||!is_int($queueIndex)||$queueIndex<0||$queueIndex>=VP3_PHONE_STOP_MAX_V1-1))
         ||($compare?(count($input)!==($boundSearch?8:7)||!($kind==='proposed'?vp3_phone_trip_controls_ref_v1($source):vp3_phone_trip_stop_source_valid_v1($kind,$source)))
-            :(count($input)!==6||!array_key_exists('preview_ref',$input)||($preview!==null&&!vp3_phone_trip_controls_ref_v1($preview)))))
+            :(count($input)!==($removeQueued?7:6)||!array_key_exists('preview_ref',$input)||($preview!==null&&!vp3_phone_trip_controls_ref_v1($preview)))))
         throw new RuntimeException('Choose the active trip and stop.',422);
     if(!vp3_phone_trip_stop_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to add a trip stop.',503);
     $hash=hash('sha256',$request);
-    $signature=hash('sha256',json_encode([$action,$id,$ref,$revision,$destination,$preview],JSON_THROW_ON_ERROR));
-    $claim=vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$ref,$revision,$destination,$compare,$kind,$source,$preview,$hash,$signature,$searchRef):array{
+    $signature=hash('sha256',json_encode($removeQueued?[$action,$id,$ref,$revision,$destination,$preview,$queueIndex]:[$action,$id,$ref,$revision,$destination,$preview],JSON_THROW_ON_ERROR));
+    $claim=vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$id,$ref,$revision,$destination,$compare,$kind,$source,$preview,$hash,$signature,$searchRef,$queueIndex):array{
         vp3_phone_account_v1($pdo,$owner,true);
         $d=vp3_phone_row_v1($pdo,$owner,$id);$now=time();
         [$trip,$share,$controls]=vp3_phone_trip_controls_active_v1($pdo,$d,$ref,$now);
@@ -375,11 +408,13 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
         if((int)($row['revision']??0)!==$revision||(int)($controls['destination_revision']??0)!==$destination)
             throw new RuntimeException('The trip changed. Review the current route.',409);
         $base=vp3_phone_trip_route_base_v1();
-        $context=$base?vp3_phone_trip_route_context_v1($pdo,$d,$ref,$base,$now):null;
+        $append=!empty($row['stop_json'])&&($compare?$kind==='favorite':$preview!==null)&&array_key_exists('queue_json',$row);
+        $context=$base?vp3_phone_trip_route_context_v1($pdo,$d,$ref,$base,$now,$append):null;
         $suggestion=vp3_phone_trip_stop_suggestion_v1($row,$now);
         if($compare){
             if(!$context)throw new RuntimeException('Share a route and wait for fresh GPS to preview the stop.',409);
-            if(!empty($row['stop_json']))throw new RuntimeException('Finish or skip the current stop first.',409);
+            if(!empty($row['stop_json'])&&(!$append||count($context['stops'])>=VP3_PHONE_STOP_MAX_V1))
+                throw new RuntimeException('Choose a favorite to add another stop, up to three stops at a time.',409);
             if($searchRef!==null&&$searchRef!==vp3_phone_drive_current_search_ref_v1($pdo,$ref))
                 throw new RuntimeException('The route search changed. Review the new options.',409);
             if((int)($row['preview_retry']??0)>$now)throw new RuntimeException('Wait a moment before previewing another stop.',429);
@@ -394,16 +429,19 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
             if($searchRef!==null)$stop['detour_limit']??=VP3_DRIVE_MAX_DETOUR_V1;
             if(vp3_phone_drive_distance_v1($stop,$context['place'])<75)
                 throw new RuntimeException('This stop is already at the final destination.',422);
+            foreach($context['stops'] as $planned)if(vp3_phone_drive_distance_v1($stop,$planned)<75)
+                throw new RuntimeException('This stop is already in the itinerary.',409);
             if(!$row)vp3_phone_sql_v1($pdo,'INSERT INTO vp3_phone_trip_stops_v1(trip_ref) VALUES(?)',[$ref]);
             $attempt=bin2hex(random_bytes(16));
             vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET preview_ref=?,preview_json=NULL,preview_retry=? WHERE trip_ref=?',[$attempt,$now+6,$ref]);
             return ['attempt'=>$attempt,'credential'=>$d['token_hash'],'base'=>$base,'context'=>$context,'stop'=>$stop,
-                'destination_revision'=>$destination,'kind'=>$kind,'source'=>$source,'search_ref'=>$searchRef];
+                'destination_revision'=>$destination,'kind'=>$kind,'source'=>$source,'search_ref'=>$searchRef,'append'=>$append];
         }
         if($preview!==null){
             $review=($suggestion['review']['ref']??null)===$preview?$suggestion['review']
                 :((($row['preview_ref']??null)===$preview&&isset($row['preview_json']))?json_decode($row['preview_json'],true):null);
-            if(!$context||!$review||!empty($row['stop_json'])||$review['expires_epoch']<=$now
+            if(!$context||!$review||$append!==!empty($review['append'])||($append&&count($context['stops'])>=VP3_PHONE_STOP_MAX_V1)
+                ||(!$append&&!empty($row['stop_json']))||$review['expires_epoch']<=$now
                 ||$review['destination_revision']!==$destination||$review['route_revision']!==(int)($context['route']['sharing_revision']??0)
                 ||$review['publisher']!==($context['point']['publisher_ref']??'')
                 ||!hash_equals($review['provider_hash'],$context['route']['provider_hash']))
@@ -423,11 +461,26 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
                     ||vp3_phone_drive_distance_v1($review['origin'],$context['point'])>300)
                     throw new RuntimeException('The suggestion or route changed. Review the current stop.',409);
             }
+            $sourceRef=$review['kind']==='proposed'?($suggestion['source']??''):$review['source'];
+            $stop=vp3_phone_trip_stop_history_add_v1($pdo,$d,$ref,$stop,$sourceRef,$now);
+            if($append){
+                $queue=vp3_phone_trip_stop_queue_v1($row);$queue[]=$stop;
+                vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET revision=revision+1,queue_json=?,preview_ref=NULL,preview_json=NULL WHERE trip_ref=?',
+                    [json_encode($queue,JSON_THROW_ON_ERROR),$ref]);
+                vp3_phone_trip_route_clear_v1($pdo,$ref,true,true);
+            }else vp3_phone_trip_stop_change_v1($pdo,$d,$trip,$share,$row,$stop,$now);
+        }elseif($queueIndex!==null){
+            $queue=vp3_phone_trip_stop_queue_v1($row);
+            if(!isset($queue[$queueIndex]))throw new RuntimeException('Review the current list of stops.',409);
+            vp3_phone_trip_stop_history_finish_v1($pdo,$queue[$queueIndex]['record_ref']??null,$now,false);
+            array_splice($queue,$queueIndex,1);
+            vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET revision=revision+1,queue_json=?,preview_ref=NULL,preview_json=NULL WHERE trip_ref=?',
+                [$queue?json_encode($queue,JSON_THROW_ON_ERROR):null,$ref]);
+            vp3_phone_trip_route_clear_v1($pdo,$ref,true,true);
         }else{
             if(empty($row['stop_json']))throw new RuntimeException('There is no stop on this trip.',409);
-            $stop=null;
+            vp3_phone_trip_stop_advance_v1($pdo,$d,$trip,$share,$row,$now,!empty(vp3_phone_trip_stop_progress_v1($row)['at_stop']));
         }
-        vp3_phone_trip_stop_change_v1($pdo,$d,$trip,$share,$row,$stop,$now);
         vp3_phone_trip_control_record_v1($pdo,$d,$hash,$signature,$now);
         return ['owner_location'=>vp3_phone_owner_location_view_v1($pdo,$d,$now),'duplicate'=>false];
     });
@@ -440,8 +493,9 @@ function vp3_phone_trip_stop_estimate_v1(array $claim):?array
 {
     $from=$claim['context']['point'];$to=$claim['context']['place'];$stop=$claim['stop'];
     $direct=vp3_phone_drive_route_v1($claim['base'],$from,$to,true);
-    $via=$direct?vp3_phone_drive_route_v1($claim['base'],$from,$to,false,$stop):null;
-    if(!$via||!vp3_phone_trip_route_path_matches_v1($via['path'],$from,$to,$stop))return null;
+    $stops=!empty($claim['append'])?[...$claim['context']['stops'],$stop]:$stop;
+    $via=$direct?vp3_phone_drive_route_v1($claim['base'],$from,$to,false,$stops):null;
+    if(!$via||!vp3_phone_trip_route_path_matches_v1($via['path'],$from,$to,$stops))return null;
     $stop['detour_seconds']=max(0,(int)ceil($via['seconds']-$direct['seconds']));
     if(isset($stop['detour_limit'])&&$stop['detour_seconds']>$stop['detour_limit'])return ['over_detour'=>true];
     unset($stop['detour_limit']);
@@ -450,7 +504,7 @@ function vp3_phone_trip_stop_estimate_v1(array $claim):?array
 
 function vp3_phone_trip_stop_preview_context_v1(PDO $pdo,array $d,string $ref,array $claim,int $now):?array
 {
-    $context=vp3_phone_trip_route_base_v1()===$claim['base']?vp3_phone_trip_route_context_v1($pdo,$d,$ref,$claim['base'],$now):null;
+    $context=vp3_phone_trip_route_base_v1()===$claim['base']?vp3_phone_trip_route_context_v1($pdo,$d,$ref,$claim['base'],$now,!empty($claim['append'])):null;
     $controls=vp3_phone_trip_controls_row_v1($pdo,$ref);
     $expected=$claim['context'];
     if(!$context||(int)($controls['destination_revision']??0)!==$claim['destination_revision']
@@ -472,7 +526,8 @@ function vp3_phone_trip_stop_build_review_v1(array $claim,array $context,array $
 function vp3_phone_trip_stop_preview_view_v1(string $ref,array $review):array
 {
     return ['ref'=>$ref,'name'=>$review['stop']['name'],'detour_seconds'=>$review['stop']['detour_seconds'],
-        'arrival_epoch'=>$review['arrival_epoch'],'expires_epoch'=>$review['expires_epoch']];
+        'arrival_epoch'=>$review['arrival_epoch'],'expires_epoch'=>$review['expires_epoch']]
+        +(isset($review['stop_count'])?['stop_count'=>$review['stop_count']]:[]);
 }
 
 function vp3_phone_trip_stop_preview_finish_v1(PDO $pdo,int $owner,string $id,string $ref,array $claim):array
@@ -485,9 +540,11 @@ function vp3_phone_trip_stop_preview_finish_v1(PDO $pdo,int $owner,string $id,st
         $d=vp3_phone_row_v1($pdo,$owner,$id);$now=time();
         $row=vp3_phone_trip_stop_row_v1($pdo,$ref);
         $context=vp3_phone_trip_stop_preview_context_v1($pdo,$d,$ref,$claim,$now);
-        if(!$context||!hash_equals($d['token_hash'],$claim['credential'])||($row['preview_ref']??null)!==$claim['attempt']||$row['stop_json']!==null)
+        if(!$context||!hash_equals($d['token_hash'],$claim['credential'])||($row['preview_ref']??null)!==$claim['attempt']
+            ||!empty($claim['append'])!==($row['stop_json']!==null))
             throw new RuntimeException('The trip changed while calculating the detour. Preview it again.',409);
         $review=vp3_phone_trip_stop_build_review_v1($claim,$context,$estimate,$now,$claim['kind'],$claim['source']);
+        if(!empty($claim['append'])){$review['append']=true;$review['stop_count']=count($context['stops'])+1;}
         if(isset($claim['search_ref'])){
             if($claim['search_ref']!==vp3_phone_drive_current_search_ref_v1($pdo,$ref))
                 throw new RuntimeException('The route search changed. Review the new options.',409);

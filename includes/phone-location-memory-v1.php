@@ -160,6 +160,11 @@ function vp3_location_memory_write_v1(PDO $pdo,int $owner,array $input,int $now)
             if($kind==='preference')$cuisines=vp3_location_memory_cuisines_v1($listed['cuisines']??[]);
         }
     }
+    vp3_location_memory_store_v1($pdo,$owner,$d,$kind,$ref,$source,$label,$cuisines,$now);
+}
+
+function vp3_location_memory_store_v1(PDO $pdo,int $owner,array $d,string $kind,string $ref,string $source,string $label,array $cuisines,int $now):void
+{
     $tripBound=in_array($kind,['visit','summary'],true);
     $key=[$owner,$kind,$tripBound?$ref:'',$source];
     $exists=vp3_phone_sql_v1($pdo,'SELECT 1 FROM vp3_location_memory_v1 WHERE owner_user_id=? AND kind=? AND trip_ref=? AND source_ref=?',$key)->fetchColumn();
@@ -168,7 +173,7 @@ function vp3_location_memory_write_v1(PDO $pdo,int $owner,array $input,int $now)
         array_slice($key,0,3))->fetchColumn();
     if($count>=($kind==='visit'?10:100))throw new RuntimeException('Forget an older memory before adding another.',409);
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_location_memory_v1 (memory_ref,owner_user_id,kind,trip_ref,source_ref,device_id,credential_hash,label,cuisines_json,created_epoch)
-        VALUES (?,?,?,?,?,?,?,?,?,?)',[bin2hex(random_bytes(16)),...$key,$tripBound?$id:null,$tripBound?$d['token_hash']:null,$label,json_encode($cuisines,JSON_THROW_ON_ERROR),$now]);
+        VALUES (?,?,?,?,?,?,?,?,?,?)',[bin2hex(random_bytes(16)),...$key,$tripBound?$d['id']:null,$tripBound?$d['token_hash']:null,$label,json_encode($cuisines,JSON_THROW_ON_ERROR),$now]);
 }
 
 function vp3_location_memory_owner_v1(PDO $pdo,int $owner,string $action,array $input):array

@@ -39,6 +39,10 @@ $origin=['latitude'=>33.45,'longitude'=>-112.16];
 $destination=['latitude'=>33.46,'longitude'=>-111.985];
 $corner=['latitude'=>33.46,'longitude'=>-112.10];
 $path=[$origin,$corner,$destination];
+$laterPoint=['latitude'=>33.46,'longitude'=>-112.03];
+ppd_check(vp3_phone_trip_route_path_matches_v1($path,$origin,$destination,[$corner,$laterPoint])
+    &&!vp3_phone_trip_route_path_matches_v1($path,$origin,$destination,[$laterPoint,$corner]),
+    'an itinerary requires the provider path to reach its waypoints in order');
 $window=vp3_phone_drive_window_v1(['path'=>$path,'seconds'=>960]);
 ppd_check(count($window)>10&&count($window)<=26&&$window[0]['seconds']===VP3_DRIVE_MIN_LEAD_V1
     &&abs(end($window)['longitude']-$destination['longitude'])<0.0000001,'the search window samples the future road from the decision lead to the destination');

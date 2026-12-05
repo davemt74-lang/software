@@ -157,6 +157,9 @@
       stopStatus.hidden=!stop;
       const stopLabel=current?.stop_plan?.at_stop?(view.ownerFresh&&current.stop_plan.live?'At ':'Last confirmed at '):'Next stop · ';
       setText(stopStatus,stop?stopLabel+stop.name:'');
+      const upcoming=stop?(current?.stop_plan?.upcoming??[]):[];
+      const upcomingStatus=get('trip-upcoming');
+      if(upcomingStatus){upcomingStatus.hidden=!upcoming.length;setText(upcomingStatus,upcoming.length?'After that · '+upcoming.map(place=>place.name).join(' → '):'');}
       const here=get('trip-here'),hereEpoch=current?.here_epoch;
       here.hidden=!hereEpoch;
       setText(here,hereEpoch?'I’m here · '+new Date(hereEpoch*1000).toLocaleTimeString():'');
@@ -210,7 +213,7 @@
         setText(details,new Date(p.fix_at*1000).toLocaleString()+' · Accuracy ±'+Math.round(p.accuracy)+' m · '+p.latitude.toFixed(5)+', '+p.longitude.toFixed(5));
         const point=destination||p;
         const target=new URL('https://www.google.com/maps/dir/');target.searchParams.set('api','1');target.searchParams.set('destination',point.latitude+','+point.longitude);
-        if(stop)target.searchParams.set('waypoints',stop.latitude+','+stop.longitude);
+        if(stop)target.searchParams.set('waypoints',[stop,...upcoming].map(place=>place.latitude+','+place.longitude).join('|'));
         directions.href=target.href;
         setText(directions,stop?'Directions via stop':destination?'Directions to destination':'Directions');
       }else{

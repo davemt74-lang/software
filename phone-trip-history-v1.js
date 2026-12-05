@@ -11,7 +11,7 @@
     if(text)element.textContent=text;
     return element;
   }
-  function entry(trip,remember){
+  function entry(trip,remember,stopAction){
     const details=node('details'),summary=node('summary',trip.destination+' · '+stamp(trip.ended_epoch));
     const timeline=node('ol');
     timeline.className='phone-trip-timeline';
@@ -24,6 +24,27 @@
       timeline.append(item);
     }
     details.append(summary,timeline);
+    for(const stop of trip.stops??[]){
+      const section=node('section'),actions=node('div'),notice=node('p');
+      const confirmed=['stopped','visited'].includes(stop.outcome);
+      const label=confirmed?'Visited':stop.outcome==='skipped'?'Skipped':'Not reached';
+      const parked=Number.isSafeInteger(stop.parked_seconds)?' · '+(stop.parked_seconds<60?`${stop.parked_seconds} sec`:`${Math.floor(stop.parked_seconds/60)} min`)+' parked':'';
+      section.append(node('h4',stop.name),node('p',label+parked+' · '+stamp(stop.epoch)));
+      if(stopAction&&confirmed&&stop.ref){
+        notice.setAttribute('role','status');
+        for(const [choice,title,success] of [['favorite','Save as favorite','Saved as a favorite.'],['remember_visit','Remember this visit','Saved to your private Location memory.']]){
+          const control=node('button',title);control.type='button';
+          control.addEventListener('click',async event=>{
+            if(!event.isTrusted)return;
+            control.disabled=true;
+            try{await stopAction(trip.trip_ref,stop.ref,choice);notice.textContent=success;}
+            catch(error){notice.textContent=error.status===409?'This stop is no longer available.':'Couldn’t save this stop.';control.disabled=false;}
+          });actions.append(control);
+        }
+        section.append(actions,notice);
+      }
+      details.append(section);
+    }
     if(remember){
       const control=node('button','Remember this trip'),notice=node('p');
       control.type='button';notice.setAttribute('role','status');
@@ -38,7 +59,7 @@
     }
     return details;
   }
-  window.VP3PhoneTripHistoryV1=({host,load,remember})=>{
+  window.VP3PhoneTripHistoryV1=({host,load,remember,saveStop})=>{
     if(!host)return null;
     const status=node('p'),list=node('div'),more=node('button','More trips');
     status.setAttribute('role','status');
@@ -62,7 +83,11 @@
           if(attempt!==version||!online)return Promise.reject(Error('Trip history changed.'));
           return remember(connection,tripRef);
         }:null;
-        list.append(...result.items.map(trip=>entry(trip,save)));
+        const stopAction=saveStop?(tripRef,stopRef,choice)=>{
+          if(attempt!==version||!online)return Promise.reject(Error('Trip history changed.'));
+          return saveStop(connection,tripRef,stopRef,choice);
+        }:null;
+        list.append(...result.items.map(trip=>entry(trip,save,stopAction)));
         cursor=result.next;loaded=true;
         status.textContent=list.childElementCount?'Completed trips from the last 30 days.':'No completed trips in the last 30 days.';
       }catch(error){

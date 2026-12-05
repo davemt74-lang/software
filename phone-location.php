@@ -162,6 +162,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
       </div>
       <p id="phone-owner-trip-destination-change" class="phone-install-note" role="status" hidden></p>
       <p id="phone-owner-trip-stop" class="phone-install-note" role="status" hidden></p>
+      <p id="phone-owner-trip-upcoming" class="phone-install-note" hidden></p>
       <p id="phone-owner-trip-here" class="phone-install-note" role="status" hidden></p>
       <button id="phone-owner-trip-reply" type="button" hidden>Coming out</button>
       <p id="phone-owner-trip-reply-status" class="phone-install-note" role="status" hidden></p>
