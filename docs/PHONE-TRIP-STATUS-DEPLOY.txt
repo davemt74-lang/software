@@ -246,3 +246,8 @@ In private Agent Chat try “Where did we stop last time?”, “Where did we st
 the way home last time?”, “Show my remembered trips” or “What stops have I
 saved?”. The answer reads the currently authorized memory. Forgetting a memory
 also removes it from previously displayed answers when Chat is reloaded.
+
+Place-based lists
+Run Database Upgrade after extracting the full deploy package. In the Tasks & Lists popup, open Lists and select Attach to a place on an active personal list. Choose a saved place or a GPS-confirmed past stop, a trip connection, and Next visit or Every visit. Preview arrival shows the current unchecked items and leaves the visit setting intact.
+
+In private Agent Chat, try “When I get to Costco, show me my Costco list” or “Every time I get to Costco, show me my Costco list.” If several places or connections match, choose one in the popup. A confirmed return during an actively shared trip opens a checklist in the originating conversation. Checking an item completes the original task. An empty list stays quiet and keeps a next-visit attachment active. Use Remove attachment to stop future arrivals.

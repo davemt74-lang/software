@@ -5,7 +5,7 @@
   function bind(element,context,hooks) {
     if (!element || !hooks || bindings.has(element) || !window.VP3TaskWorkspaceV1) return;
     const receipt = context.tool_receipt;
-    if (!context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
+    if (!context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
       && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;
     if (!hooks.current()) return;
     const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
@@ -29,6 +29,36 @@
         if (!hooks.current()) return; notice(error.message);
         if ([401,403,404,409,419].includes(error.status)) box.querySelectorAll('button,select').forEach(b => b.remove());
       } finally { busy = false; if (hooks.current()) box.querySelectorAll('button').forEach(b => b.disabled = false); }
+    }
+    if(context.task_context?.place_list){
+      const checklist=document.createElement('div');box.prepend(checklist);
+      const read=()=>window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'place_list_items',message_id:hooks.messageId});
+      function render(items){
+        if(!hooks.current())return;
+        checklist.replaceChildren();
+        for(const item of items){
+          const label=document.createElement('label'),check=document.createElement('input');
+          check.type='checkbox';check.checked=item.done;check.disabled=item.done;
+          label.append(check,document.createTextNode(' '+item.title));checklist.append(label,document.createElement('br'));
+          check.addEventListener('change',async event=>{
+            if(!event.isTrusted||busy||!hooks.current())return;
+            busy=true;checklist.querySelectorAll('input').forEach(node=>node.disabled=true);
+            try{
+              const data=await window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'place_list_check',message_id:hooks.messageId,task_id:item.id,task_revision:item.revision,request_id:crypto.randomUUID()});
+              if(!hooks.current())return;render(data.items);notice('Checked off '+item.title+'.');
+              window.VP3TaskNotes?.refresh?.();window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));
+            }catch(e){
+              if(hooks.current()){
+                notice(e.message);
+                try{render((await read()).items);}catch{checklist.replaceChildren();}
+              }
+            }finally{busy=false;}
+          });
+        }
+        if(!items.length)notice('No items remain on this checklist.');
+      }
+      void read().then(data=>render(data.items)).catch(e=>notice(e.message));
+      return;
     }
     void (async () => {
       try {

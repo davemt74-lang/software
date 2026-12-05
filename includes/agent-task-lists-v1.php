@@ -13,6 +13,27 @@ function vp3_task_lists_schema_v1(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_items_v1(list_id BIGINT UNSIGNED NOT NULL,task_id BIGINT UNSIGNED NOT NULL,item_key VARCHAR(64) NOT NULL,created_at VARCHAR(20) NOT NULL,PRIMARY KEY(list_id,task_id),UNIQUE(list_id,item_key),FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE,FOREIGN KEY(task_id) REFERENCES agent_memory_items(id) ON DELETE CASCADE)$tail");
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_actions_v1(token VARCHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,agent_scope_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,action_json TEXT NOT NULL,status VARCHAR(16) NOT NULL,expires_at BIGINT NOT NULL,result_json TEXT NULL,FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE)$tail");
 }
+
+function vp3_task_place_list_schema_v1(PDO $pdo): void
+{
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $tail=$sqlite?'':' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_place_list_items_v1 (
+        message_id BIGINT UNSIGNED NOT NULL, task_id BIGINT UNSIGNED NOT NULL, PRIMARY KEY(message_id,task_id),
+        FOREIGN KEY(task_id) REFERENCES agent_memory_items(id) ON DELETE CASCADE,
+        FOREIGN KEY(message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+    )".$tail);
+    $index=$sqlite?'':'INDEX idx_place_list_fix(owner_user_id,device_id),';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_place_lists_v1 (
+        list_id BIGINT UNSIGNED PRIMARY KEY, owner_user_id INT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL,
+        source_key VARCHAR(40) NOT NULL, device_id CHAR(32) NOT NULL, credential_hash CHAR(64) NOT NULL,
+        frequency VARCHAR(8) NOT NULL, version CHAR(32) NOT NULL, share_ref CHAR(32) NOT NULL DEFAULT '',
+        publisher_ref CHAR(32) NOT NULL DEFAULT '', last_fix BIGINT NOT NULL DEFAULT 0,
+        saw_outside SMALLINT NOT NULL DEFAULT 0, inside_since BIGINT NOT NULL DEFAULT 0,
+        $index FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
+    )".$tail);
+    if($sqlite)$pdo->exec('CREATE INDEX IF NOT EXISTS idx_place_list_fix ON agent_place_lists_v1(owner_user_id,device_id)');
+}
 function vp3_task_lists_ready_v1(PDO $pdo): bool
 {
     foreach(['agent_task_lists_v1','agent_task_list_items_v1','agent_task_list_actions_v1'] as $t)if(!table_exists($t))return false;
