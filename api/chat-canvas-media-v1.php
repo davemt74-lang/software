@@ -19,7 +19,10 @@ try{
     $cid=$input['conversation_id']??null;$aid=$input['agent_id']??null;if(!is_int($cid)||$cid<1||!is_int($aid)||$aid<0)throw new InvalidArgumentException('Use the current conversation and Agent.');
     $agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$aid);$principal=vp3_agent_chat_principal_v380($user,$agent);$context=['conversation_id'=>$cid];
     $user=vp3_image_scope_v1($pdo,$user,$principal,$context);$action=$input['action']??'';
-    if($action==='reference'){
+    if(in_array($action,['try_on_portraits','try_on_portrait','try_on_generate'],true)){
+        require_once dirname(__DIR__).'/includes/agent-try-on-v1.php';
+        $result=vp3_try_on_action($pdo,$user,$principal,$context,$input);
+    }elseif($action==='reference'){
         $id=$input['asset_id']??null;
         if(!is_int($id)||$id<1||$id>9007199254740991)throw new InvalidArgumentException('Choose a valid base image.');
         require_once dirname(__DIR__).'/includes/agent-image-reference-v1.php';

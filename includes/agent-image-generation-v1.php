@@ -392,7 +392,7 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
         $icon=($config['mode']??null)==='canvas_icon';
         $canvasApp=($config['mode']??null)==='canvas_app';
         $callImage=($config['mode']??null)==='call_image';
-        $creative=($config['mode']??null)==='participant_creative';if($callImage||$creative)$edit=false;
+        $creative=($config['mode']??null)==='participant_creative';if($callImage||$creative||($config['mode']??'')==='try_on')$edit=false;
         $hash=hash('sha256',json_encode([$cid,$aid,$config],JSON_THROW_ON_ERROR));
         if($old){if(!hash_equals($old['request_hash'],$hash))throw new RuntimeException($turn===null?'This approval already has a different image request.':'This user turn already has a different image request.',409);$pdo->commit();return vp3_image_view_v1($pdo,$user,$old);}
         $conflict=vp3_image_active_conflict_v1($pdo,$user);
@@ -450,7 +450,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $canvasReference=($config['mode']??null)==='canvas_app'&&isset($config['reference']);
         $callReference=$callImage&&isset($config['reference']);
         $creative=($config['mode']??null)==='participant_creative';
-        $multipleReferences=($config['mode']??null)==='chat_references';
+        $tryOn=($config['mode']??null)==='try_on';
+        $multipleReferences=$tryOn||($config['mode']??null)==='chat_references';
         $reference=($config['mode']??null)==='chat_reference'||$multipleReferences||$ownerProfileReference||$canvasReference||$callReference||$creative;
         if($reference)$edit=true;
         $icon=($config['mode']??null)==='canvas_icon';
@@ -468,7 +469,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $route=vp3_image_route_v1($pdo,$user,$config);$target=$route['target'];$funding=$route['funding'];$policy=$route['policy'];
         if($edit){
             $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
-            if($creative){
+            if($tryOn){
+                require_once __DIR__.'/agent-try-on-v1.php';
+                $resolveSource='vp3_try_on_job_sources';
+            }elseif($creative){
                 require_once __DIR__.'/participant-creative-images-v1.php';
                 $resolveSource='vp3_participant_creative_job_source';
             }elseif($callReference){
@@ -565,7 +569,8 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             if($icon)$meta['canvas_id']=$config['canvas_icon']['id'];
             if($canvasApp)$meta['canvas_id']=$config['canvas_app']['id'];
             if($marketing)$meta['marketing_variant_id']=$config['marketing']['id'];
-            if($multipleReferences)$meta['reference_asset_ids']=array_column($config['references'],'asset_id');
+            if($tryOn)$meta['reference_asset_ids']=array_values(array_column(array_filter($config['references'],static fn($r)=>$r['kind']==='media'),'id'));
+            elseif($multipleReferences)$meta['reference_asset_ids']=array_column($config['references'],'asset_id');
             elseif($reference&&!$creative)$meta['reference_asset_id']=$config['reference']['asset_id'];
             $relative='private/user-media/'.(int)$user['id'].'/'.basename($createdFiles[$index]);
             $title=$count>1?mb_substr($config['title'],0,175).' · '.($index+1).' of '.$count:$config['title'];
@@ -580,6 +585,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             $pdo->prepare('INSERT INTO agent_image_generation_assets_v1(generation_id,owner_user_id,sequence_no,asset_id) VALUES(?,?,?,?)')->execute([$row['generation_id'],(int)$user['id'],$index+1,$asset]);
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
+        if($tryOn)vp3_try_on_deliver($pdo,$row,$assets[0]);
         if($creative)vp3_participant_creative_deliver($pdo,$row,$config,$assets[0]);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,$count===1?'Requested image saved in the private media library.':'Requested images saved in the private media library.',
             ['asset_id'=>$assets[0],'image_asset_ids'=>$assets,'image_count'=>$count,'generation_id'=>$row['generation_id'],'effect_state'=>'image_saved']

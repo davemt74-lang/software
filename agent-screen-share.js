@@ -410,6 +410,8 @@
       startButton.disabled=!supported()||starting||!!stream||!!pickerOwner;
       stopButton.disabled=!starting&&!stream;
       captureButton.disabled=!stream||starting||!!sharedAnalysis;
+      const tryOnButton=root.querySelector('[data-screen-tryon]');
+      if(tryOnButton)tryOnButton.disabled=!stream||starting;
       root.querySelector('[data-screen-save]').disabled=!stream||starting||!!controller;
       pinAudioButton.disabled=!canPinAudio();
       pinAudioButton.setAttribute('aria-pressed',String(pinnedAudio===source));
@@ -569,6 +571,10 @@
       root.innerHTML='<h3>Share screen with your agent</h3><p>Choose a browser tab, window or monitor. Shared frames are analyzed by your configured Cloud model. Captures and analyses are saved in your existing My Knowledge session folder. Audio is processed for transcription; recordings are not retained.</p><label>Session name<input data-screen-session-title maxlength="55" placeholder="Screen share"></label><div class="vp3-eyes-actions"><button type="button" data-screen-start>Share screen</button><button type="button" data-screen-stop disabled>Stop sharing</button><button type="button" data-screen-save disabled>Capture</button><button type="button" data-screen-capture disabled>Capture and analyze</button></div><label><input type="checkbox" data-screen-auto checked> Analyze shared frames automatically</label><label><input type="checkbox" data-screen-chat-context checked aria-describedby="vp3-screen-live-use-' + index + '"> Supply scene context to Agent Chat and proactive context</label><p id="vp3-screen-live-use-' + index + '">While this share is active, your Agent can use fresh scene descriptions and enabled tab transcripts or sound tags to understand what is happening and decide whether to engage.</p><label><input type="checkbox" data-screen-transcribe> Agent Ears · Transcribe tab audio</label><button type="button" data-screen-pin-audio aria-pressed="false" disabled>Keep Agent Ears here</button><p data-screen-audio-pin-status hidden></p><p data-screen-audio-status role="status">Select a Chrome tab with Share tab audio enabled. Uses your configured ElevenLabs speech service.</p><meter data-screen-audio-meter min="0" max="1" value="0" aria-label="Incoming tab audio level"></meter><label><input type="checkbox" data-screen-annotation-log> Annotation logging</label><p>Check sampled frames for visible captions and translations.</p><details data-screen-transcript-log open hidden><summary>Transcript and annotations</summary><p data-screen-transcript-status role="status"></p><button type="button" data-screen-transcript-earlier hidden>Load earlier entries</button><ol class="vp3-screen-transcript-entries"></ol></details><label><input type="checkbox" data-screen-brain> Send to Brain</label><label>Your note / intent<input data-screen-note maxlength="1000" placeholder="Why this matters or what to revisit"></label><p data-screen-status role="status">Screen sharing is off.</p><video muted playsinline hidden></video><img data-screen-preview hidden alt="Latest locally captured shared screen frame"><p>The selected share refreshes about every 5 seconds. Changed frames are analyzed at most every 30 seconds. Agent Ears follows the selected share unless pinned. Chat uses the selected share when its scene context switch is on. Compare by number or put a tab name in quotes. Try Compare Tab &quot;Movie&quot; with Tab 2.</p><details data-screen-history-panel><summary>Sharing sessions and capture history</summary><select data-screen-sessions aria-label="Sharing session"><option value="">Choose a sharing session</option></select><a data-screen-folder hidden>Open in My Knowledge</a><label><input type="checkbox" data-screen-delete-brain checked> Also remove this session’s Brain memories when deleting</label><button type="button" data-screen-delete>Delete session data</button><button type="button" data-screen-refresh>Refresh history</button><p data-screen-history-status role="status"></p><div data-screen-history></div></details>';
       host.append(root);video=root.querySelector('video');preview=root.querySelector('img');status=root.querySelector('[data-screen-status]');automatic=root.querySelector('[data-screen-auto]');startButton=root.querySelector('[data-screen-start]');stopButton=root.querySelector('[data-screen-stop]');captureButton=root.querySelector('[data-screen-capture]');
       root.querySelector('#vp3-screen-live-use-'+index).textContent='While sharing, your Agent can use current scene descriptions and enabled tab transcripts. If you start sharing from Agent Chat, the wrap-up appears there when you stop.';
+      if(window.VP3TryOn){
+        const button=document.createElement('button');button.type='button';button.dataset.screenTryon='';button.textContent='Try this on';button.disabled=true;
+        button.onclick=()=>window.VP3TryOn.fromScreen().catch(e=>say(e.message));captureButton.after(button);
+      }
       postReportButton=document.createElement('button');postReportButton.type='button';postReportButton.hidden=true;
       postReportButton.textContent='Post wrap-up to Chat';root.querySelector('[data-screen-refresh]').after(postReportButton);
       transcribe=root.querySelector('[data-screen-transcribe]');pinAudioButton=root.querySelector('[data-screen-pin-audio]');
@@ -681,6 +687,7 @@
         if(!root.querySelector('[data-screen-session-title]').value.trim())root.querySelector('[data-screen-session-title]').value='Email link';
         void start();return {ok:true,state:'permission_requested'};
       },
+      productFrame:()=>capture()?.image||null,
       busy:()=>starting||!!stream,
       name:()=>tabName?label+' · '+tabName:label,alias:()=>tabName,
       validPageUrl:syncPageUrl,
@@ -1106,7 +1113,7 @@
     openSharingControls();
     mountSources();return activateEmailShare();
   }
-  window.VP3AgentScreenShare=Object.freeze({context,contextForPrompt,liveContext,activateFromEmailLink,hasLiveContext:()=>shares.some(share=>share.contextAllowedActive()),loadSetupCommand,stop:stopAll,isActive:()=>shares.some(share=>share.active())});
+  window.VP3AgentScreenShare=Object.freeze({productFrame:()=>selected?.productFrame()||null,context,contextForPrompt,liveContext,activateFromEmailLink,hasLiveContext:()=>shares.some(share=>share.contextAllowedActive()),loadSetupCommand,stop:stopAll,isActive:()=>shares.some(share=>share.active())});
   window.addEventListener('vp3:screen-observation-reviewed',event=>{for(const share of shares)share.review(event.detail?.sessionId);});
   window.addEventListener('pagehide',stopAll);
   window.addEventListener('stonefellow:chat-context-changing',stopAll);

@@ -1,6 +1,6 @@
 /* Optional site presence; no page reading, model call or server save at injection time. */
 const VP3_ORB_V1='vp3-on-page-orb-v1';
-const VP3_ORB_ACTIONS_V1=new Set(['auto_review','auto_pause','chat','read_page','region','annotate','calendar','knowledge','curious','research','reminder','task','explain']);
+const VP3_ORB_ACTIONS_V1=new Set(['auto_review','auto_pause','chat','read_page','region','try_on','annotate','calendar','knowledge','curious','research','reminder','task','explain']);
 // This worker owns the pending key. Serialize its short storage mutations so
 // a cleanup based on an older read cannot remove a newer reviewed selection.
 let vp3OrbPendingTailV1=Promise.resolve();
@@ -61,7 +61,20 @@ async function vp3OrbOpenV1(action,tab,text='',opening=null,requireOrbGrant=fals
     if(!value?.text?.trim())throw Error('This page has no readable text. Select text or capture an area instead.');
     bound={document_id:read[0]?.documentId,capture:{available:true,source_url:tab.url,canonical_url:tab.url,title:Array.from(String(tab.title||'Webpage')).slice(0,190).join(''),selected_text:value.text,page_reading:{truncated:value.truncated===true},captured_at:new Date().toISOString()}};
   }else bound=await vp3OrbBoundCaptureV1(tab,text);
-  if(action!=='chat'&&action!=='region'&&!bound.capture.selected_text){const read=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{const root=document.querySelector('article,main,[role=main]')||document.body;const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let text='';while(walker.nextNode()&&text.length<6000){const node=walker.currentNode,p=node.parentElement;if(!p||p.closest('script,style,input,textarea,select,button,nav,header,footer,aside,[contenteditable],[aria-hidden=true]')||!p.getClientRects().length||getComputedStyle(p).visibility==='hidden')continue;text+=' '+node.textContent.trim();}return text.trim().slice(0,6000);}});if(read[0]?.documentId!==bound.document_id)throw Error('The page changed while reading.');bound.capture.selected_text=String(read[0]?.result||'').slice(0,6000);}
+  if(action!=='chat'&&action!=='region'&&action!=='try_on'&&!bound.capture.selected_text){const read=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{const root=document.querySelector('article,main,[role=main]')||document.body;const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let text='';while(walker.nextNode()&&text.length<6000){const node=walker.currentNode,p=node.parentElement;if(!p||p.closest('script,style,input,textarea,select,button,nav,header,footer,aside,[contenteditable],[aria-hidden=true]')||!p.getClientRects().length||getComputedStyle(p).visibility==='hidden')continue;text+=' '+node.textContent.trim();}return text.trim().slice(0,6000);}});if(read[0]?.documentId!==bound.document_id)throw Error('The page changed while reading.');bound.capture.selected_text=String(read[0]?.result||'').slice(0,6000);}
+  if(action==='try_on'){
+    const result=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+      const text=el=>(el?.innerText||el?.getAttribute('content')||'').trim().replace(/\s+/g,' ');
+      const root=document.querySelector('[itemtype$="/Product"],main,[role="main"]')||document.body;
+      const description=text(root.querySelector('[itemprop="description"]'))||text(document.querySelector('meta[property="og:description"],meta[name="description"]'));
+      const variants=[...root.querySelectorAll('select,[aria-checked="true"],[aria-pressed="true"]')].filter(el=>el.getClientRects().length)
+        .map(el=>el.selectedOptions?.[0]?.textContent||el.getAttribute('aria-label')||text(el)).map(v=>String(v||'').trim()).filter(Boolean).slice(0,4);
+      return [text(root.querySelector('h1'))||document.title,...variants,description].filter(Boolean).join(' · ').slice(0,500);
+    }});
+    if(result[0]?.documentId!==bound.document_id)throw Error('The product page changed. Select it again.');
+    bound.capture.selected_text=[bound.capture.selected_text,result[0].result].filter(Boolean).join(' · ').slice(0,500);
+    region=await vp3OrbRegionV1(tab,bound);if(!region)return {cancelled:true};
+  }
   if(action==='region'){region=await vp3OrbRegionV1(tab,bound);if(!region)return {cancelled:true};bound.capture.selected_text='';action='explain';}
   if(!await connectionStillCurrent(connection))throw Error('The connected account changed.');
   const pending={action,capture:bound.capture,region,tab_id:tab.id,document_id:bound.document_id,connection_key:await crypto.subtle.digest('SHA-256',new TextEncoder().encode(connection.base_url+'|'+connection.token)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')),created_at:Date.now(),request_id:crypto.randomUUID().replaceAll('-','')};
@@ -77,6 +90,35 @@ async function vp3OrbOpenV1(action,tab,text='',opening=null,requireOrbGrant=fals
   await chrome.alarms.create('vp3-orb-selection-expiry',{when:Date.now()+300000});chrome.runtime.sendMessage({type:'orb_pending_changed'}).catch(()=>{});return {opened:true};
 }
 async function vp3OrbConsumeV1(){const s=await chrome.storage.session.get(['pending_orb_action_v1']);const p=s.pending_orb_action_v1;if(!p)return null;if(Date.now()-p.created_at>300000||Date.now()<p.created_at){await vp3OrbPendingClearV1(p);return null;}const tab=await chrome.tabs.get(p.tab_id).catch(()=>null);if(!tab||tab.url!==p.capture?.source_url){await vp3OrbPendingClearV1(p);return null;}const identity=await chrome.scripting.executeScript({target:{tabId:p.tab_id},func:()=>location.href}).catch(()=>[]);if(!p.document_id||identity[0]?.documentId!==p.document_id){await vp3OrbPendingClearV1(p);return null;}const c=await connectionContext();const key=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(c.base_url+'|'+c.token)).then(b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join(''));if(key!==p.connection_key){await vp3OrbPendingClearV1(p);return null;}return vp3OrbPendingMutationV1(async()=>{const current=(await chrome.storage.session.get(['pending_orb_action_v1'])).pending_orb_action_v1;return vp3OrbPendingSameV1(current,p)?p:null;});}
+async function vp3OrbTryOnV1(message){
+  const pending=await vp3OrbConsumeV1(),connection=await connectionContext();
+  if(!pending?.region||pending.request_id!==message.request_id)throw Error('Select the product area again.');
+  const account=await currentAccount(),owner=Number(account.user?.id);
+  if(!owner||!await connectionStillCurrent(connection))throw Error('Reconnect your VP3 account.');
+  const agent=Number(message.agent_id||0),chat=Number(message.conversation_id||0);
+  if(!Number.isSafeInteger(agent)||agent<0||!Number.isSafeInteger(chat)||chat<0)throw Error('Choose a private Agent Chat.');
+  const url=new URL(connection.base_url+'/chat.php');url.searchParams.set('agent',agent?String(agent):'system');if(chat)url.searchParams.set('conversation_id',String(chat));
+  const target=await chrome.tabs.create({url:url.href});
+  for(let i=0;i<80;i++){
+    await new Promise(resolve=>setTimeout(resolve,250));
+    const tab=await chrome.tabs.get(target.id);if(tab.status!=='complete')continue;
+    if(!tab.url||new URL(tab.url).origin!==url.origin||new URL(tab.url).pathname!==url.pathname)throw Error('Sign in to the connected VP3 account and try again.');
+    const identity=await chrome.scripting.executeScript({target:{tabId:target.id},world:'MAIN',func:()=>({
+      owner:String(window.STONEFELLOW_CHAT?.userId||''),agent:Number(window.STONEFELLOW_CHAT?.agentId||0),
+      chat:Number(window.STONEFELLOW_CHAT_CONTINUITY_V87?.conversationId?.()||0),
+      ready:!!window.VP3TryOn&&!!window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady?.()
+    })});const page=identity[0];
+    if(!page?.result?.ready)continue;
+    if(page.result.owner!==String(owner)||page.result.agent!==agent||(chat&&page.result.chat!==chat))throw Error('Open the same signed-in VP3 account and Agent Chat.');
+    const fresh=await vp3OrbConsumeV1();
+    if(fresh?.request_id!==pending.request_id||!await connectionStillCurrent(connection))throw Error('The product selection changed.');
+    const result=await chrome.scripting.executeScript({target:{tabId:target.id,documentIds:[page.documentId]},world:'MAIN',
+      func:p=>window.VP3TryOn.fromCompanion(p),args:[{owner,agent,chat,image:fresh.region.data_url,details:fresh.capture.selected_text||fresh.capture.title}]});
+    if(!result[0]?.result)throw Error('Reopen the private Chat and try again.');
+    await vp3OrbPendingClearV1(fresh);return {opened:true};
+  }
+  throw Error('Open the updated VP3 Chat, then try again.');
+}
 async function vp3OrbMessageV1(message,sender,opening=null){const type=message?.type;
   if(/^orb_(boot|action|hide|position|auto_dirty)$/.test(type)&&sender?.tab&&vp3OrbSiteV1(sender.url)){
     const tab=await vp3OrbCurrentV1(sender);
@@ -90,6 +132,7 @@ async function vp3OrbMessageV1(message,sender,opening=null){const type=message?.
     return vp3OrbOpenV1(String(message.action||''),tab,String(message.text||'').slice(0,6000),opening,true);
   }
   if(!vp3OrbInternalV1(sender))throw Error('Webpages cannot use private Browser Companion commands.');
+  if(type==='orb_try_on')return vp3OrbTryOnV1(message);
   if(type==='orb_preferences')return vp3OrbPrefsV1();
   if(type==='orb_configure')return vp3OrbConfigureV1(message.preferences||{});
   if(type==='orb_show'){const tab=(await chrome.tabs.query({active:true,currentWindow:true}))[0];return vp3OrbShowV1(tab);}

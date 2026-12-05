@@ -1,0 +1,222 @@
+(() => {
+  'use strict';
+  const cfg=window.VP3_IMAGE_COMPOSER_V1, tools=document.querySelector('#chatToolsContent');
+  if(!cfg||!tools||window.VP3TryOn)return;
+  const dialog=document.createElement('dialog');dialog.className='vp3-try-on';dialog.setAttribute('aria-labelledby','vp3-try-title');
+  dialog.innerHTML=`<header><h2 id="vp3-try-title">Try this on</h2><button data-close aria-label="Close try-on">×</button></header>
+    <div class="try-pair"><section><h3>Product</h3><img data-product alt="Product to try on" hidden>
+    <div><button data-camera>Take product photo</button> <button data-upload>Upload product photo</button> <button data-screen>Use shared screen</button></div>
+    <input data-file type="file" accept="image/*" hidden><input data-native type="file" accept="image/*" capture="environment" hidden></section>
+    <section><h3>Your portrait</h3><img data-portrait alt="Portrait for this preview" hidden>
+    <label>Approved portrait<select data-grants><option value="">Choose a portrait</option></select></label>
+    <button data-load>Upload portrait</button> <button data-selfie>Take selfie</button><input data-face type="file" accept="image/*" hidden>
+    <input data-native-face type="file" accept="image/*" capture="user" hidden>
+    <label><input data-remember type="checkbox"> Reuse this portrait in this Chat</label></section></div>
+    <section data-camera-box hidden><video autoplay muted playsinline></video><button data-snap>Take photo</button> <button data-stop>Cancel camera</button></section>
+    <section data-crop hidden><p>Frame the product using the four edges, or drag across the image.</p>
+    <canvas aria-label="Frozen screen for selecting a product"></canvas><div data-edges></div><button data-use>Use selected area</button> <button data-discard>Cancel selection</button></section>
+    <label>Product details<input data-details maxlength="500" placeholder="For example, tortoiseshell frames with amber lenses"></label>
+    <p>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
+    <button data-generate>Generate preview</button><p role="status" data-status></p><img data-output alt="Generated try-on preview" hidden>`;
+  document.body.append(dialog);
+  const el=n=>dialog.querySelector('[data-'+n+']'),runtime=()=>window.STONEFELLOW_CHAT_CONTINUITY_V87;
+  const owner=String(cfg.ownerKey),agent=Number(cfg.agentId);
+  const chat=()=>Number(runtime()?.conversationId?.()||0);
+  const privateChat=()=>!window.VP3ParticipantContinuity?.selectedContext?.()&&String(window.STONEFELLOW_CHAT?.userId)===owner
+    &&Number(window.STONEFELLOW_CHAT?.agentId||0)===agent&&runtime()?.isReady?.()&&!runtime()?.isRestoring?.();
+  let session=null;
+  const say=text=>{el('status').textContent=text;};
+  function current(s){return s===session&&dialog.open&&privateChat()&&chat()===s.cid&&!s.controller.signal.aborted;}
+  function check(s){if(!current(s))throw new DOMException('Chat changed.','AbortError');}
+  const savedKey=s=>['vp3:try-on',owner,agent,s.cid].join(':');
+  function update(s){
+    if(!current(s))return;
+    for(const name of ['product','portrait']){
+      const img=el(name),url=s[name]?.preview;
+      img.hidden=!url;if(url)img.src=url;else img.removeAttribute('src');
+    }
+    el('generate').disabled=!s.product||!s.portrait||s.busy||!!s.frame||!!s.stream;
+    for(const button of dialog.querySelectorAll('button:not([data-close]):not([data-generate]),select,input'))button.disabled=s.busy;
+  }
+  function stopCamera(s){
+    ++s.cameraVersion;s.stream?.getTracks().forEach(t=>t.stop());s.stream=null;
+    dialog.querySelector('video').srcObject=null;el('camera-box').hidden=true;
+  }
+  function clearCrop(s){s.frame=null;el('crop').hidden=true;const c=dialog.querySelector('canvas');c.width=c.height=1;}
+  function reset(){
+    const s=session;if(!s)return;session=null;s.controller.abort();stopCamera(s);clearCrop(s);
+    for(const url of s.urls)URL.revokeObjectURL(url);
+    for(const n of ['product','portrait','output']){el(n).removeAttribute('src');el(n).hidden=true;}
+    el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
+    if(dialog.open)dialog.close();
+  }
+  async function api(s,action,more={}){
+    check(s);
+    const resp=await fetch(cfg.endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:s.controller.signal,
+      headers:{'Content-Type':'application/json','X-VP3-Working-Attention':cfg.workingAttentionBinding},
+      body:JSON.stringify({action,csrf_token:cfg.csrf,agent_id:agent,conversation_id:s.cid,...more})});
+    const data=await resp.json();check(s);if(!resp.ok||!data.ok)throw Error(data.error||'Image request failed.');return data;
+  }
+  async function getMedia(s,id){
+    const r=await api(s,'reference',{asset_id:id});
+    return {choice:{kind:'media',id,revision:r.reference.revision},preview:r.asset.url};
+  }
+  function showChoice(s,name,value){
+    check(s);s[name]=value;s.request=null;el('output').hidden=true;update(s);
+  }
+  async function setPortrait(s,choice){
+    const token=++s.portraitVersion;
+    let value;
+    if(choice.kind==='portrait')value={choice,preview:(await api(s,'try_on_portrait',{portrait:choice})).image};
+    else {value=await getMedia(s,choice.id);if(value.choice.revision!==choice.revision)throw Error('Your saved portrait changed. Choose it again.');}
+    if(token!==s.portraitVersion)return;showChoice(s,'portrait',value);
+  }
+  async function open(){
+    if(!privateChat())throw Error('Open your private Agent Chat first.');
+    const cid=chat()||await runtime().ensureConversation();if(!privateChat()||chat()!==cid||!cid)throw Error('Open a saved private Chat.');
+    if(session&&current(session))return session;
+    if(session?.awaitingShare&&session.cid===cid){session.awaitingShare=false;dialog.showModal();update(session);return session;}
+    reset();const s={cid,controller:new AbortController(),urls:[],cameraVersion:0,productVersion:0,portraitVersion:0,busy:false};
+    session=s;dialog.showModal();update(s);
+    const initial=s.portraitVersion;
+    try{
+      const {portraits}=await api(s,'try_on_portraits');s.grants=portraits.map(p=>({kind:'portrait',id:Number(p.id),revision:p.revision}));
+      portraits.forEach((p,i)=>el('grants').add(new Option(p.display_name,String(i))));
+      let saved;try{saved=JSON.parse(localStorage.getItem(savedKey(s)));}catch{}
+      if(saved&&s.portraitVersion===initial){
+        await setPortrait(s,saved);el('remember').checked=true;
+        const index=s.grants.findIndex(g=>g.id===saved.id&&g.kind===saved.kind&&g.revision===saved.revision);
+        if(index>=0)el('grants').value=String(index);
+      }
+    }catch(error){if(current(s))say(error.message);}
+    check(s);return s;
+  }
+  const trigger=document.createElement('button');trigger.type='button';trigger.textContent='Try this on';trigger.className='vp3-image-upload-button';
+  tools.prepend(trigger);
+  function act(fn){return async()=>{const s=session;try{await fn(s);}catch(e){if((!s||current(s))&&e.name!=='AbortError')say(e.message);}};}
+  trigger.onclick=act(open);el('close').onclick=reset;dialog.addEventListener('close',()=>{if(!dialog.open&&!session?.awaitingShare)reset();});
+  for(const evt of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','vp3:participant-task-context','pagehide'])window.addEventListener(evt,reset);
+  function canvasBlob(canvas){return new Promise((ok,no)=>canvas.toBlob(b=>b?ok(b):no(Error('Photo could not be read.')),'image/jpeg',.9));}
+  async function decode(url){const img=new Image();img.src=url;await img.decode();return img;}
+  function normalized(img){
+    const w=img.videoWidth||img.naturalWidth||img.width,h=img.videoHeight||img.naturalHeight||img.height;
+    if(!w||!h||w*h>65e6)throw Error('Choose a smaller image.');
+    const scale=Math.min(1,1400/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
+    const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);return c;
+  }
+  async function choose(s,name,file){
+    check(s);if(s.busy||!file)return;
+    const version=++s[name+'Version'];
+    if(!file.type.startsWith('image/')||file.type==='image/svg+xml'||file.size>20*1024*1024)throw Error('Choose a camera photo or screenshot up to 20 MB.');
+    const url=URL.createObjectURL(file);let blob;
+    try{blob=await canvasBlob(normalized(await decode(url)));}finally{URL.revokeObjectURL(url);}
+    check(s);if(s[name+'Version']!==version)return;
+    const preview=URL.createObjectURL(blob);s.urls.push(preview);
+    if(name==='portrait')el('grants').value='';
+    showChoice(s,name,{blob,preview});say('');
+  }
+  function fileInput(name,picker,button){
+    el(button).onclick=()=>el(picker).click();
+    el(picker).onchange=act(async s=>{const file=el(picker).files[0];el(picker).value='';await choose(s,name,file);});
+  }
+  fileInput('product','file','upload');fileInput('portrait','face','load');
+  for(const [picker,name] of [['native','product'],['native-face','portrait']])el(picker).onchange=act(async s=>{
+    const file=el(picker).files[0];el(picker).value='';await choose(s,name,file);
+  });
+  async function camera(s,name){
+    stopCamera(s);clearCrop(s);const version=s.cameraVersion;
+    if(!navigator.mediaDevices?.getUserMedia){el(name==='product'?'native':'native-face').click();return;}
+    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:name==='product'?'environment':'user'}}});
+    if(!current(s)||s.cameraVersion!==version||s.busy){stream.getTracks().forEach(t=>t.stop());return;}
+    s.stream=stream;s.cameraRole=name;const video=dialog.querySelector('video');video.srcObject=stream;el('camera-box').hidden=false;update(s);await video.play();
+  }
+  el('camera').onclick=act(s=>camera(s,'product'));el('selfie').onclick=act(s=>camera(s,'portrait'));
+  el('stop').onclick=()=>{stopCamera(session);update(session);};
+  el('snap').onclick=act(async s=>{const c=normalized(dialog.querySelector('video')),name=s.cameraRole;stopCamera(s);await choose(s,name,await canvasBlob(c));});
+  for(const ev of ['dragover','drop','paste'])dialog.addEventListener(ev,e=>{
+    const file=(e.dataTransfer||e.clipboardData)?.files?.[0];if(ev==='dragover'||file)e.preventDefault();
+    if(file)void act(s=>choose(s,'product',file))();
+  });
+  el('grants').onchange=act(async s=>{
+    s.portrait=null;++s.portraitVersion;update(s);
+    if(el('grants').value!=='')await setPortrait(s,s.grants[Number(el('grants').value)]);
+  });
+  el('remember').onchange=()=>{if(!el('remember').checked)localStorage.removeItem(savedKey(session));};
+  const cropCanvas=dialog.querySelector('canvas'),edges={};
+  for(const [name,v] of [['left',0],['top',0],['right',100],['bottom',100]]){
+    const label=document.createElement('label'),range=document.createElement('input');range.type='range';range.min='0';range.max='100';range.value=v;
+    label.append(name,range);el('edges').append(label);edges[name]=range;range.oninput=()=>draw(session);
+  }
+  function bounds(){
+    const x=Number(edges.left.value)/100,y=Number(edges.top.value)/100;
+    return [x,y,Number(edges.right.value)/100-x,Number(edges.bottom.value)/100-y];
+  }
+  function draw(s){
+    if(!s?.frame)return;
+    const c=cropCanvas,ctx=c.getContext('2d');ctx.drawImage(s.frame,0,0,c.width,c.height);
+    const [x,y,w,h]=bounds();ctx.strokeStyle='#00ffba';ctx.lineWidth=4;ctx.strokeRect(x*c.width,y*c.height,w*c.width,h*c.height);
+    el('use').disabled=w<=0||h<=0;
+  }
+  function point(e){const r=cropCanvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top].map((n,i)=>Math.min(100,Math.max(0,Math.round(100*n/(i?r.height:r.width)))));}
+  cropCanvas.onpointerdown=e=>{cropCanvas.setPointerCapture(e.pointerId);session.anchor=point(e);};
+  cropCanvas.onpointermove=e=>{if(!session?.anchor||!cropCanvas.hasPointerCapture(e.pointerId))return;const a=session.anchor,b=point(e);
+    [edges.left.value,edges.right.value]=[Math.min(a[0],b[0]),Math.max(a[0],b[0])];[edges.top.value,edges.bottom.value]=[Math.min(a[1],b[1]),Math.max(a[1],b[1])];draw(session);};
+  cropCanvas.onlostpointercapture=()=>{if(session)session.anchor=null;};
+  async function freeze(s){
+    const image=window.VP3AgentScreenShare?.productFrame?.();
+    if(!image){
+      if(!window.VP3AgentEyes?.open)throw Error('Start Agent Eyes screen sharing, then choose the product.');
+      stopCamera(s);s.awaitingShare=true;dialog.close();window.VP3AgentEyes.open('screen-sharing');return;
+    }
+    stopCamera(s);const img=await decode(image);check(s);s.frame=img;cropCanvas.width=img.width;cropCanvas.height=img.height;
+    edges.left.value=edges.top.value=0;edges.right.value=edges.bottom.value=100;el('crop').hidden=false;draw(s);update(s);
+  }
+  el('screen').onclick=act(freeze);el('discard').onclick=()=>{clearCrop(session);update(session);};
+  el('use').onclick=act(async s=>{
+    const img=s.frame,[x,y,w,h]=bounds();if(!img||w<=0||h<=0)return;
+    const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*img.width));c.height=Math.max(1,Math.round(h*img.height));
+    c.getContext('2d').drawImage(img,x*img.width,y*img.height,w*img.width,h*img.height,0,0,c.width,c.height);
+    clearCrop(s);await choose(s,'product',await canvasBlob(c));
+  });
+  async function upload(s,name){
+    const item=s[name];if(item.choice)return item.choice;
+    const post=async(action,fields)=>{
+      check(s);const form=new FormData();form.set('csrf_token',cfg.csrf);form.set('action',action);for(const [k,v] of Object.entries(fields))form.set(k,v);
+      const r=await fetch(cfg.uploadEndpoint,{method:'POST',headers:{'X-VP3-Media-Owner':owner},body:form,credentials:'same-origin',signal:s.controller.signal});
+      const data=await r.json();check(s);if(!r.ok||!data.ok)throw Error(data.error||'Photo upload failed.');return data;
+    };
+    const filename='Try-on '+name+'.jpg';
+    const {token,chunk_size}=await post('begin',{media_type:'photo',mime_type:'image/jpeg',title:filename,original_name:filename,source:'chat_image_reference'});
+    const size=Math.min(1024*1024,Number(chunk_size)||1024*1024),total=Math.ceil(item.blob.size/size);
+    for(let i=0;i<total;i++)await post('chunk',{token,index:String(i),total_chunks:String(total),chunk:item.blob.slice(i*size,(i+1)*size,'image/jpeg')});
+    const done=await post('finish',{token});item.choice=(await getMedia(s,done.asset.id)).choice;return item.choice;
+  }
+  el('details').oninput=()=>{if(session)session.request=null;};
+  el('generate').onclick=act(async s=>{
+    if(!current(s)||s.busy||!s.product||!s.portrait)return;
+    s.busy=true;update(s);s.request??=crypto.randomUUID().replaceAll('-','');
+    try{
+      say('Preparing both references…');const portrait=await upload(s,'portrait'),product=await upload(s,'product');
+      if(el('remember').checked){try{localStorage.setItem(savedKey(s),JSON.stringify(portrait));}catch{}}
+      let {generation}=await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim()});
+      while(['queued','generating','approved','executing'].includes(generation.status)){
+        say('Creating your preview. It will also appear in this Chat.');await new Promise(r=>setTimeout(r,1800));
+        generation=(await api(s,'tick',{generation_id:generation.id})).generation;
+      }
+      if(generation.status!=='completed'||!generation.asset?.available)throw Error(generation.message||'The preview did not complete. Check Image History.');
+      el('output').src=generation.asset.url;el('output').hidden=false;say('Preview saved in this Chat. Choose another product to compare.');
+      await runtime()?.syncConversation?.(s.cid);
+    }finally{if(current(s)){s.busy=false;update(s);}}
+  });
+  window.VP3TryOn=Object.freeze({open,fromScreen:async()=>freeze(await open()),fromCompanion:async payload=>{
+    if(!privateChat()||String(payload.owner)!==owner||Number(payload.agent)!==agent||(payload.chat&&Number(payload.chat)!==chat()))return false;
+    if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(payload.image)||payload.image.length>450000)return false;
+    const s=await open();if(s.busy)return false;
+    const file=await (await fetch(payload.image)).blob();await choose(s,'product',file);check(s);
+    el('details').value=String(payload.details||'').slice(0,500);return true;
+  }});
+  document.addEventListener('submit',e=>{
+    const input=document.querySelector('#chatInput');if(e.target.id!=='chatForm'||!/^\s*(?:\/tryon|try this on)[.!?]?\s*$/i.test(input?.value||''))return;
+    e.preventDefault();e.stopImmediatePropagation();input.value='';void act(open)();
+  },true);
+})();
