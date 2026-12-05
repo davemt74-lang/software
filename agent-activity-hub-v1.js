@@ -4112,7 +4112,7 @@
     if (event.key !== 'Escape' || event.defaultPrevented || !opened) return;
     event.preventDefault();
     if (specialistSettings) closeSpecialistSettings();
-    else if (specialistMode && workspace && !connectedSitesView && !imageStudioView && !profileView) showWorkspace(false);
+    else if (specialistMode && workspace && !connectedSitesView && !imageStudioView && !profileView && !productionView) showWorkspace(false);
     else close();
   });
   window.addEventListener('pagehide',() => { close(false); disposed = true; });

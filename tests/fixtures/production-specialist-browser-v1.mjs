@@ -34,6 +34,8 @@ export async function checkProductionSpecialist({origin,ownerContext,member,prod
     await popup.getByText('Production task created.',{exact:true}).waitFor();await page.unroute('**/api/production-desk-v1.php',lose);
     check(attempts.length===2&&attempts[0]===attempts[1]&&await popup.getByText('Confirm interview location',{exact:true}).count()===1,'dictated task, priority and recurring reminder survive a lost save with the same operation');
     check(await page.locator('#chatInput').inputValue()==='Unsaved Chat draft','Production controls preserve the main Chat draft');
+    await page.keyboard.press('Escape');await popup.waitFor({state:'detached'});
+    check(await page.locator('#chatInput').inputValue()==='Unsaved Chat draft','Escape closes the Production Specialist and preserves the main Chat draft');
     await page.goto(origin+'/production-desk.php?production='+pid);await page.setViewportSize({width:390,height:844});
     await page.getByRole('button',{name:'Production Specialist',exact:true}).click();
     const desk=page.locator('#desk-dialog .vp3-production-specialist');
