@@ -715,7 +715,8 @@ try{
     headers:{'X-VP3-Working-Attention':owner.binding}
   }))).location_memory;
   assert.ok(memory.visits.some(visit=>visit.label==='Restroom'));
-  await exercisePlaceLists({desktop,db,site,owner,ownerAPI,data,device,cid:replyChat,chatRead,stopRef:restroom.stop_ref});
+  assert.ok(restroom.ref);
+  await exercisePlaceLists({desktop,db,site,owner,ownerAPI,data,device,cid:replyChat,chatRead,stopRef:restroom.ref});
   assert.deepEqual(errors,[]);
   console.log('PASS On the Way browser: spoken search and stop review, desktop and mobile guest links, guest revocation, ordered waypoints, GPS stop tracking, explicit visit and favorite saves, past-stop Chat search, and one-time return reminders.');
 }finally{
