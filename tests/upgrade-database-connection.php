@@ -31,7 +31,6 @@ $newTables[]='vp3_video_exports_v1';
 $newTables[]='vp3_video_export_chat_v1';
 $tripTables=['vp3_phone_trip_guests_v1','vp3_phone_trip_stop_history_v1','vp3_trip_reply_settings_v1','vp3_trip_pickup_replies_v1','vp3_trip_stop_categories_v1','vp3_trip_place_reminders_v1'];
 $newTables=array_merge($newTables,$tripTables);
-require_once dirname(__DIR__).'/includes/trip-checklist-recap-v1.php';
 require_once dirname(__DIR__).'/includes/task-list-followthrough-v4.php';
 $roughCutDdl=file_get_contents(dirname(__DIR__).'/includes/agent-video-rough-cut-v1.php');
 $roughCutStart=strpos($roughCutDdl,'function vp3_video_rough_cut_schema_v1(');
