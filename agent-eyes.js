@@ -720,14 +720,19 @@
       const chat=sameIdentity(sessionWork?.identity,chatIdentity())&&(!sessionWork.conversation||sessionWork.conversation===readyConversation());
       liveView.update({active,fresh,chat,verified,rows,choices:fresh&&verified?profiles.map(p=>({id:String(p.id),name:p.name})):[]});
     }
+    function cancelVisitEnrollment(){
+      introduction=null;recognitionOffer=null;pendingEnrollment=false;
+      q('[data-eyes-consent]').checked=false;photoEnrollment?.abort();closeRecognitionTest();
+      window.VP3VoiceGuard?.cancelEnrollment?.();window.VP3VoiceEnrollment?.cancel?.();
+      window.VP3AgentOrb?.setIntroductionMode?.('');
+    }
     function correctLiveParticipant(track,expectedId,id){
       if(!freshLiveFrame()||!profilesVerified()||profilesUnavailable)return false;
       const row=currentRows.find(r=>r.track_id===track&&r.participant_id===expectedId);
       const profile=id?profiles.find(p=>String(p.id)===id):null;
       if(!row||(id&&!profile))return false;
       const event=core.correct(track,expectedId,profile);if(!event)return false;
-      introduction=null;recognitionOffer=null;stablePhoto=null;savedVisits.delete(track);
-      window.VP3AgentOrb?.setIntroductionMode?.('');
+      cancelVisitEnrollment();stablePhoto=null;savedVisits.delete(track);
       window.VP3ParticipantContinuity?.correctedTrack?.(expectedId);
       Object.assign(row,{participant_id:event.participant_id,display_name:event.display_name,identity_source:event.identity_source,match_reason:'dismissed'});
       log(event);draw(currentRows);return true;
@@ -767,7 +772,7 @@
       }
       if(!stream||enrolling||savingIntroduction||!introduction||Date.now()>introduction.expires||currentRows.length!==1||currentRows[0].track_id!==introduction.track)return false;
       const name=window.VP3EyesCore.explicitIntroductionName(text);if(!name)return false;
-      const token=generation,track=introduction.track;const current=()=>token===generation&&!!stream&&currentRows.length===1&&currentRows[0].track_id===track;
+      const token=generation,invitation=introduction,track=invitation.track;const current=()=>introduction===invitation&&token===generation&&!!stream&&currentRows.length===1&&currentRows[0].track_id===track;
       savingIntroduction=true;
       try{
         const profile=await adapter.introduceEyes({name,isCurrent:current});if(!current())return false;
@@ -1008,7 +1013,7 @@
     });
     const retry=setInterval(()=>void flush(),5000);
     window.addEventListener('pagehide',()=>{closeRecognitionTest();void stop();clearInterval(retry);clearTimeout(speakerTimer);window.removeEventListener('vp3:active-speaker',paintSpeaker);document.removeEventListener('visibilitychange',hide);},{once:true});
-    function rejectCurrent(){introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. Say “My name is” followed by your name.');}
+    function rejectCurrent(){cancelVisitEnrollment();if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. Say “My name is” followed by your name.');}
     async function refreshProfiles(){await loadProfiles({force:true});if(!enrolling&&!refreshing)savedPortraits();}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}
     function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight,frame_rate:stream.getVideoTracks()[0]?.getSettings?.().frameRate||30}:null;}

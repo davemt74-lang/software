@@ -30,6 +30,9 @@ const server=http.createServer((req,res)=>{
       liveSensoryContext:()=>({owner_user_id:1,agent_id:2,conversation_id:threadId}),
       loadEyesProfiles:async()=>{if(offline)throw Error('offline');return structuredClone(people);},
       loadVoiceProfiles:async()=>[{id:'7',voiceConsent:true,voiceEmbeddings:[vec(0),vec(0),vec(0)]}],
+      enrollEyes:async({isCurrent,signal})=>{await new Promise(r=>window.finishPhotoSave=r);
+        if(!isCurrent()||signal.aborted)throw Error('Capture cancelled.');
+        window.unexpectedPhotoSave=true;return {id:'7',saved:true,portraitsSaved:3};},
       recordEyes:async e=>{events.push(e);return {};},
       participantDetails:async id=>{reads.push(id);if(window.hold===id)await new Promise(r=>window.release=r);
         return {id,name:people.find(p=>p.id===id).name,note:'Note for '+id};},
@@ -131,6 +134,18 @@ try{
     await page.evaluate(()=>window.stall=true);await page.waitForFunction(()=>typeof nextFrame==='function');
     await waitText(rail,/Waiting for a fresh frame/);assert.equal(await people().count(),0);assert.equal(await detail.count(),0);
     await page.evaluate(()=>{stall=false;nextFrame();});await avatar('David Evans').waitFor();
+  });
+  await test('correcting a live identity cancels a pending photo write for the previous profile',async()=>{
+    await page.evaluate(()=>{faces=[makeFace(100,0)];VP3AgentEyes.open('participants');});
+    await page.waitForFunction(()=>document.querySelectorAll('.vp3-live-rail button').length===1);
+    await page.locator('[data-eyes-profile]').selectOption('7');await page.locator('[data-eyes-consent]').check();
+    await page.waitForFunction(()=>typeof finishPhotoSave==='function');await page.locator('[data-eyes-close]').click();
+    await avatar('David Evans').click();await detail.getByText('Correct identity',{exact:true}).click();
+    await detail.getByLabel('Identity for this camera visit').selectOption('9');await detail.getByRole('button',{name:'Apply to this visit'}).click();
+    await avatar('Jamie').waitFor();await page.evaluate(()=>finishPhotoSave());
+    await page.waitForFunction(()=>!document.querySelector('[data-eyes-enroll]').disabled);
+    assert.equal(await page.evaluate(()=>window.unexpectedPhotoSave===true),false);
+    assert.equal(await page.locator('[data-eyes-consent]').isChecked(),false);
   });
   await test('changing conversations removes local cards, profiles and media with no transcript entry',async()=>{
     await page.evaluate(()=>{threadId++;window.dispatchEvent(new Event('stonefellow:chat-context-changing'));});
