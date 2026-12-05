@@ -118,6 +118,26 @@ function vp3_past_stop_answer_v1(PDO $pdo,array $turn,int $now,?string &$stopRef
     return $answer.' To set a reminder, reply “Next time I’m here, remind me to …”.';
 }
 
+function vp3_trip_visit_progress_v1(array $d,array $point,array $r,int $now):?array
+{
+    $at=(int)$point['fix_at'];
+    $same=$r['share_ref']===$point['share_ref']&&$r['publisher_ref']===$point['publisher_ref'];
+    if($same&&$at<=(int)$r['last_fix'])return null;
+    $continuous=$same&&$at-(int)$r['last_fix']<=VP3_PHONE_OWNER_ARRIVAL_FRESH_V1;
+    $outside=$continuous&&(bool)$r['saw_outside'];
+    $since=$outside?(int)$r['inside_since']:0;
+    $state='armed';
+    if(vp3_phone_owner_arrival_inputs_v1($d,$point,$now,['latitude'=>$r['latitude'],'longitude'=>$r['longitude'],'accuracy'=>$r['accuracy']??0])){
+        $distance=vp3_phone_drive_distance_v1($point,$r);
+        if($distance-($point['accuracy']+($r['accuracy']??0))>=VP3_PHONE_OWNER_ARRIVAL_EXIT_V1){$outside=true;$since=0;}
+        elseif($outside&&$distance+($point['accuracy']+($r['accuracy']??0))<=VP3_PHONE_OWNER_ARRIVAL_ENTER_V1){
+            if(!$since)$since=$at;
+            elseif($at-$since>=VP3_PHONE_OWNER_ARRIVAL_DWELL_V1)$state='due';
+        }else $since=0;
+    }else{$outside=false;$since=0;}
+    return [$at,$outside,$since,$state];
+}
+
 /** Advance only on accepted owner trip fixes. Never request a location or save a trail. */
 function vp3_place_reminder_observe_v1(PDO $pdo,array $d,array $point,int $now):void
 {
@@ -132,21 +152,9 @@ function vp3_place_reminder_observe_v1(PDO $pdo,array $d,array $point,int $now):
     $trip=vp3_phone_owner_trip_row_v1($pdo,$d);
     if(($trip['share_ref']??null)!==$point['share_ref']||$trip['state']==='ended')return;
     foreach($rules as $r){
-        $at=(int)$point['fix_at'];
-        $same=$r['share_ref']===$point['share_ref']&&$r['publisher_ref']===$point['publisher_ref'];
-        if($same&&$at<=(int)$r['last_fix'])continue;
-        $continuous=$same&&$at-(int)$r['last_fix']<=VP3_PHONE_OWNER_ARRIVAL_FRESH_V1;
-        $outside=$continuous&&(bool)$r['saw_outside'];
-        $since=$outside?(int)$r['inside_since']:0;
-        $state='armed';
-        if(vp3_phone_owner_arrival_inputs_v1($d,$point,$now,['latitude'=>$r['latitude'],'longitude'=>$r['longitude'],'accuracy'=>0])){
-            $distance=vp3_phone_drive_distance_v1($point,$r);
-            if($distance-$point['accuracy']>=VP3_PHONE_OWNER_ARRIVAL_EXIT_V1){$outside=true;$since=0;}
-            elseif($outside&&$distance+$point['accuracy']<=VP3_PHONE_OWNER_ARRIVAL_ENTER_V1){
-                if(!$since)$since=$at;
-                elseif($at-$since>=VP3_PHONE_OWNER_ARRIVAL_DWELL_V1)$state='due';
-            }else $since=0;
-        }else{$outside=false;$since=0;}
+        $progress=vp3_trip_visit_progress_v1($d,$point,$r,$now);
+        if($progress===null)continue;
+        [$at,$outside,$since,$state]=$progress;
         if($state==='due'){
             $cid=(int)$r['conversation_id'];
             try{vp3_trip_pickup_private_chat_v1($pdo,$uid,$cid,true);}catch(Vp3PrivateOwnerChatExceptionV1){

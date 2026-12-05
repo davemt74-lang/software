@@ -76,6 +76,7 @@
       if (item.reminder) { const r = item.reminder; article.append(el('small','Reminder: ' + r.status + (r.next_at ? ' · ' + new Date(r.next_at).toLocaleString(undefined,{timeZone:r.timezone}) : '') + ' · ' + r.timezone + ' · ' + r.recurrence)); }
       const act = payload => command(item,payload);
       if (item.kind === 'list') actions.append(button('Share with phones',() => shareView(item)),button('Follow-through',() => followthroughView(item)));
+      if (item.kind==='list'&&!item.archived_at&&Number(scope.agent)===0) actions.append(button('Attach to a place',()=>placeView(item)));
       if (item.reminder) actions.append(button('History & follow-ups',() => historyView(item)));
       if (item.archived_at) actions.append(button('Restore',() => act({action:'restore'})));
       else {
@@ -339,6 +340,58 @@
         if(!data.events.length)body.append(el('p','No follow-through activity recorded yet.'));
         const states={off:'Alerts off',pending:'Waiting for reminder worker',queued:'Push queued',push_accepted:'Push service accepted',device_reported_display:'Device reported display',opened:'Opened',not_configured:'Phone notifications not configured',unavailable:'Phone delivery unavailable',cancelled:'No longer current',skipped:'Queue capacity reached',retry:'Push retry pending'};
         for(const e of data.events){const entry=el('article','','vp3-task-entry');entry.append(el('strong',e.title),el('p',e.phone+' · '+e.kind.replaceAll('_',' ')+(e.note?' · '+e.note:'')),el('small',new Date(e.created_epoch*1000).toLocaleString()+' · '+(states[e.notice_state]||e.notice_state.replaceAll('_',' '))+' · Chat '+e.owner_delivery));body.append(entry);}
+      }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
+    }
+    async function placeView(item) {
+      if(!live()||busy)return;
+      const token=extensionView('place');
+      try {
+        const data=await request(scope,{action:'place_list_read',id:item.id},controller.signal);
+        if(!live()||token!==generation)return;
+        notice('');
+        const form=el('form','','vp3-task-editor');
+        const rule=data.rule;
+        form.append(el('h3','Attach '+item.title+' to a place'));
+        const source=field(form,'Place','select'), device=field(form,'Trip connection','select'), mode=field(form,'Notify on','select');
+        const option=(host,value,label)=>{const o=el('option',label);o.value=value;host.append(o);};
+        option(source,'','Choose a place');
+        for(const [label,stops] of [['Saved places',false],['Confirmed past stops',true]]){
+          const group=el('optgroup');group.label=label;
+          for(const s of data.sources.filter(s=>Boolean(s.device)===stops))option(group,s.key,s.label);
+          if(group.children.length)source.append(group);
+        }
+        if(rule&&data.sources.some(s=>s.key===rule.source_key))source.value=rule.source_key;
+        option(mode,'next','Next visit');option(mode,'every','Every visit');
+        mode.value=rule?.frequency||'next';
+        const result=el('div');result.setAttribute('aria-live','polite');
+        const fields=()=>({source_key:source.value,device_id:device.value,frequency:mode.value,rule_version:rule?.version||''});
+        let previewVersion=0;
+        const preview=button('Preview arrival',async()=>{
+          const version=++previewVersion;
+          try{
+            const out=await request(scope,{action:'place_list_preview',id:item.id,source_key:source.value},controller.signal);
+            if(token!==generation||!live()||version!==previewVersion)return;
+            const ul=el('ul');for(const i of out.items)ul.append(el('li',i.title));
+            result.replaceChildren(el('strong','Preview at '+out.place),out.items.length?ul:el('p','No unchecked items. This arrival would stay quiet.'));
+          }catch(e){if(live()&&token===generation&&version===previewVersion)notice(e.message);}
+        });
+        const save=el('button','Save attachment');save.type='submit';
+        function update(){
+          ++previewVersion;result.replaceChildren();const prior=device.value||rule?.device_id;
+          const fixed=data.sources.find(s=>s.key===source.value)?.device;
+          device.replaceChildren();
+          if(!fixed&&data.devices.length!==1)option(device,'','Choose a trip connection');
+          for(const d of data.devices.filter(d=>!fixed||d.id===fixed))option(device,d.id,d.name);
+          if([...device.options].some(o=>o.value===prior))device.value=prior;
+          device.disabled=Boolean(fixed)||data.devices.length===1;
+          preview.disabled=!source.value;save.disabled=!source.value||!device.value;
+        }
+        source.addEventListener('change',update);
+        device.addEventListener('change',()=>{save.disabled=!source.value||!device.value;});
+        update();form.append(preview,save);
+        if(rule)form.append(button('Remove attachment',()=>void command(item,{action:'place_list_remove',rule_version:rule.version})));
+        form.addEventListener('submit',event=>{event.preventDefault();void command(item,{action:'place_list_save',...fields()});});
+        body.replaceChildren(form,result);
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
     }
     async function shareView(item) {

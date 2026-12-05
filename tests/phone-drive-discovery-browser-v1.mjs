@@ -9,6 +9,8 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {localPort,preparePhoneSite} from './fixtures/phone-site-v1.mjs';
 
+import {exercisePlaceLists} from './fixtures/place-lists-browser-v1.mjs';
+
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const php=process.env.VP3_PHP_BINARY||'php',repo=fileURLToPath(new URL('..',import.meta.url));
 const temp=mkdtempSync(path.join(tmpdir(),'vp3-on-the-way-')),site=path.join(temp,'web'),sessions=path.join(temp,'sessions');
@@ -713,6 +715,7 @@ try{
     headers:{'X-VP3-Working-Attention':owner.binding}
   }))).location_memory;
   assert.ok(memory.visits.some(visit=>visit.label==='Restroom'));
+  await exercisePlaceLists({desktop,db,site,owner,ownerAPI,data,device,cid:replyChat,chatRead,stopRef:restroom.stop_ref});
   assert.deepEqual(errors,[]);
   console.log('PASS On the Way browser: spoken search and stop review, desktop and mobile guest links, guest revocation, ordered waypoints, GPS stop tracking, explicit visit and favorite saves, past-stop Chat search, and one-time return reminders.');
 }finally{

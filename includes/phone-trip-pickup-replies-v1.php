@@ -38,6 +38,21 @@ function vp3_trip_pickup_private_chat_v1(PDO $pdo,int $owner,int $cid,bool $lock
     if(!empty($scope['conversation']['artist_workspace_id']))throw new Vp3PrivateOwnerChatExceptionV1('private_chat_required');
 }
 
+function vp3_phone_main_chat_v1(PDO $pdo,int $owner,string $title):int
+{
+    $sql='SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id IS NULL';
+    foreach(['artist_workspace_id','team_workspace_id','is_shared'] as $column){
+        if(schema_metadata_column_exists($pdo,'chat_conversations',$column))$sql.=" AND COALESCE($column,0)=0";
+    }
+    $cid=(int)vp3_phone_sql_v1($pdo,$sql.' ORDER BY updated_at DESC,id DESC LIMIT 1',[$owner])->fetchColumn();
+    if(!$cid){
+        require_once __DIR__.'/agent-chat-boundary-v380.php';
+        $cid=(int)vp3_agent_chat_create_conversation_v380($pdo,['id'=>$owner],null,$title)['id'];
+    }
+    vp3_trip_pickup_private_chat_v1($pdo,$owner,$cid,true);
+    return $cid;
+}
+
 function vp3_trip_pickup_configure_v1(PDO $pdo,int $owner,string $link,bool $allow):void
 {
     if(!vp3_trip_pickup_ready_v1($pdo))throw new RuntimeException('Upgrade required.',503);
@@ -47,16 +62,7 @@ function vp3_trip_pickup_configure_v1(PDO $pdo,int $owner,string $link,bool $all
     }
     if(vp3_trip_pickup_chat_id_v1($pdo,$link))return;
     if(!schema_metadata_table_exists($pdo,'vp3_phone_chat_turns_v1'))throw new RuntimeException('Upgrade required.',503);
-    $sql='SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id IS NULL';
-    foreach(['artist_workspace_id','team_workspace_id','is_shared'] as $column){
-        if(schema_metadata_column_exists($pdo,'chat_conversations',$column))$sql.=" AND COALESCE($column,0)=0";
-    }
-    $cid=(int)vp3_phone_sql_v1($pdo,$sql.' ORDER BY updated_at DESC,id DESC LIMIT 1',[$owner])->fetchColumn();
-    if(!$cid){
-        require_once __DIR__.'/agent-chat-boundary-v380.php';
-        $cid=(int)vp3_agent_chat_create_conversation_v380($pdo,['id'=>$owner],null,'Pickup replies')['id'];
-    }
-    vp3_trip_pickup_private_chat_v1($pdo,$owner,$cid,true);
+    $cid=vp3_phone_main_chat_v1($pdo,$owner,'Pickup replies');
     vp3_phone_sql_v1($pdo,'INSERT INTO vp3_trip_reply_settings_v1(link_ref,conversation_id) VALUES(?,?)',[$link,$cid]);
 }
 

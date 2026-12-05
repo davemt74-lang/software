@@ -164,6 +164,10 @@ function vp3_task_controls_link_schedule_v1(PDO $pdo,array $u,array $p,array $re
 function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array $input,?DateTimeImmutable $now=null): array
 {
     vp3_task_controls_scope_v1($pdo,$u,$p,$cid);$now??=reminder_now_v1();$action=$input['action']??'';
+    if(in_array($action,['place_list_read','place_list_preview','place_list_save','place_list_remove','place_list_items','place_list_check'],true)){
+        require_once __DIR__.'/task-place-lists-v1.php';
+        return vp3_place_lists_request_v1($pdo,$u,$p,$cid,$input);
+    }
     if(in_array($action,['post_read','post_execute'],true))return vp3_task_controls_post_request_v1($pdo,$u,$p,$cid,$input,$now);
     if($action==='list')return ['ok'=>true,...vp3_task_controls_inventory_v1($pdo,$u,$p,$input,$now)];
     if(in_array($action,['template_preview','template_catalog','template_save','template_state','template_instantiate','routine_catalog','routine_save','routine_state','routine_history'],true))return vp3_task_routines_execute_v3($pdo,$u,$p,$cid,$input,$now);
@@ -225,6 +229,8 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
         }elseif(in_array($action,['archive','restore'],true)){
             $state=['priority_rating'=>$record['priority_rating'],'archived_at'=>$action==='archive'?reminder_utc_v1($now):null];vp3_task_controls_set_state_v1($pdo,$owner,$agent,$kind,$id,$state);
             if($action==='archive'){
+                if($kind==='list'&&$agent===0&&table_exists('agent_place_lists_v1'))
+                    $pdo->prepare('DELETE FROM agent_place_lists_v1 WHERE owner_user_id=? AND list_id=?')->execute([$owner,$id]);
                 if($kind==='reminder'){$pdo->prepare("UPDATE agent_reminders_v1 SET status='paused',revision=revision+1 WHERE id=? AND owner_user_id=?")->execute([$id,$owner]);reminder_close_occurrences_v1($pdo,$owner,$id);}
                 else vp3_task_controls_pause_v1($pdo,$owner,$agent,$kind,$id,'archived');
             }

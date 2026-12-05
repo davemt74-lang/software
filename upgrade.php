@@ -340,6 +340,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_reminder_turns_v1')
         && table_exists('agent_reminder_context_v1')
         && table_exists('agent_task_lists_v1')
+        && table_exists('agent_place_lists_v1')
+        && table_exists('agent_place_list_items_v1')
         && table_exists('agent_task_list_items_v1')
         && table_exists('agent_task_list_actions_v1')
         && table_exists('agent_task_list_settings_v4')
@@ -734,6 +736,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             reminder_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-task-lists-v1.php';
             vp3_task_lists_schema_v1($pdo);
+            vp3_task_place_list_schema_v1($pdo);
             require_once __DIR__.'/includes/agent-task-controls-state-v1.php';
             vp3_task_controls_schema_v1($pdo);
             require_once __DIR__.'/includes/task-reminder-followthrough-v2.php';
