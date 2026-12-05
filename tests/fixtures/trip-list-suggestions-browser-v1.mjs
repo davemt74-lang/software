@@ -101,6 +101,6 @@ export async function exerciseTripListSuggestions({desktop,handset,db,site,owner
   await start(market.id);assert.match((await state()).list_offer.heading,/Groceries has 1 unchecked item/);await end();
   sql(" $pdo->prepare('DELETE FROM agent_task_list_items_v1 WHERE list_id=?')->execute([$argv[2]]);",String(groceries));
   await start(market.id);assert.ok(!(await state()).list_offer);await end();
-  await exerciseChecklistRecap({task,holder,desktop,page,ownerAPI,data,owner,device,state,choose,start,fix,end,sql});
+  await exerciseChecklistRecap({task,holder,desktop,handset,page,ownerAPI,data,owner,device,state,choose,start,fix,end,sql});
   console.log('PASS destination and confirmed-stop suggestions, all four choices, companion authorization, idempotent research interest and repeat visits.');
 }

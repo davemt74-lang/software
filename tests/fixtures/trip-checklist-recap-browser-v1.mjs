@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
-export async function exerciseChecklistRecap({task,holder,desktop,page,ownerAPI,data,owner,device,state,choose,start,fix,end,sql}){
+export async function exerciseChecklistRecap({task,holder,desktop,handset,page,ownerAPI,data,owner,device,state,choose,start,fix,end,sql}){
   const save=async(kind,title,fields={})=>(await data(await task('save',{kind,title,request_id:randomUUID(),...fields},8))).record;
   const list=await save('list','Corner Market');
   const items=[];
@@ -34,6 +34,8 @@ export async function exerciseChecklistRecap({task,holder,desktop,page,ownerAPI,
   const cid=offer.conversation_id;
   const shown=await data(await choose(offer,'now'));
   const mid=Number(new URL(shown.checklist_url,'https://example.org').searchParams.get('message_id'));
+  // Simulate a checklist already shown on a trip that spans the database upgrade.
+  sql("$pdo->prepare('DELETE FROM agent_trip_checklist_visits_v1 WHERE checklist_id=?')->execute([$argv[2]]);",String(mid));
   const milk=(await data(await task('place_list_items',{message_id:mid},cid))).items.find(i=>i.id===items[0].id);
   await data(await task('place_list_check',{message_id:mid,task_id:milk.id,task_revision:milk.revision,request_id:randomUUID()},cid));
   await phoneCheck(items[1].id);
@@ -51,10 +53,22 @@ export async function exerciseChecklistRecap({task,holder,desktop,page,ownerAPI,
     }while(cursor);
     return trips;
   }
-  const recap=(await history()).flatMap(trip=>trip.checklists??[]).find(card=>card.heading.startsWith('Corner Market'));
+  const trips=await history();
+  const recap=trips.flatMap(trip=>trip.checklists??[]).find(card=>card.heading.startsWith('Corner Market'));
   assert.match(recap.heading,/2 of 4/);assert.ok(recap.url);
+  await page.setViewportSize({width:390,height:844});
+  await page.addScriptTag({url:'/phone-trip-history-v1.js'});
+  await page.evaluate(({trips,device})=>{
+    const host=document.createElement('details');host.id='recap-history';document.body.append(host);
+    const view=window.VP3PhoneTripHistoryV1({host,load:async()=>({items:trips,next:null})});
+    view.bind(device,true,true);host.open=true;
+  },{trips,device:device.id});
+  const tripPanel=page.locator('#recap-history details').filter({has:page.getByText(recap.heading,{exact:true})}).first();
+  await tripPanel.locator('summary').click();
+  assert.equal(await tripPanel.getByRole('link',{name:'Review remaining items'}).getAttribute('href'),recap.url);
   const recapId=Number(new URL(recap.url,'https://example.org').searchParams.get('message_id'));
-  assert.ok(!(await holder('trip_history')).trip_history.items.some(trip=>trip.checklists));
+  const phoneHistory=await data(await handset.request.post('/api/phone-location-v1.php',{headers:{'X-VP3-Phone':'1'},data:{action:'trip_history'}}));
+  assert.ok(!phoneHistory.trip_history.items.some(trip=>trip.checklists));
   const ctx=await data(await desktop.request.post('/api/chat.php',{headers:{'X-VP3-Working-Attention':owner.binding},data:{action:'load',after_id:0,
     csrf_token:owner.csrf,conversation_id:cid,agent_context:{user_agent_id:0}}}));
   const record=ctx.messages.find(m=>Number(m.id)===recapId);assert.match(record.message,/2 of 4/);

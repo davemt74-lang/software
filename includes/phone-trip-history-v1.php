@@ -74,7 +74,7 @@ function vp3_phone_trip_history_prune_v1(PDO $pdo,array $d,int $now):void
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_history_v1 WHERE owner_user_id=? AND device_id=? AND ended_epoch<=?',
         [(int)$d['owner_user_id'],$d['id'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
     if(schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1'))
-        vp3_phone_sql_v1($pdo,'DELETE FROM agent_trip_checklist_visits_v1 WHERE owner_user_id=? AND device_id=? AND (CASE WHEN departed_epoch>0 THEN departed_epoch ELSE created_epoch END)<=?',[(int)$d['owner_user_id'],$d['id'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
+        vp3_phone_sql_v1($pdo,'DELETE FROM agent_trip_checklist_visits_v1 WHERE owner_user_id=? AND device_id=? AND ((departed_epoch>0 AND departed_epoch<=?) OR (departed_epoch=0 AND created_epoch<=?))',[(int)$d['owner_user_id'],$d['id'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400,$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
     vp3_location_memory_prune_v1($pdo,$d);
     vp3_phone_trip_stop_history_prune_v1($pdo,$d);
 }

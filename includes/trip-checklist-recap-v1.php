@@ -48,6 +48,24 @@ function vp3_checklist_recap_open_v1(PDO $pdo,array $d,array $trip,int $cid,int 
         [...$args,(int)$d['owner_user_id'],$d['id'],$d['token_hash'],$place,$mid,$now,(int)$arrived]);
 }
 
+/** Adopt an already-open checklist when an active trip straddles Database Upgrade. */
+function vp3_checklist_recap_restore_v1(PDO $pdo,array $d,array $trip,int $now):void
+{
+    $rows=vp3_phone_sql_v1($pdo,"SELECT o.*,t.answer FROM agent_trip_list_offers_v1 o
+        JOIN vp3_phone_chat_turns_v1 t ON t.assistant_message_id=o.list_message_id AND t.conversation_id=o.conversation_id
+            AND t.owner_user_id=o.owner_user_id AND t.map_link='placelist' AND t.agent_id=0
+        LEFT JOIN agent_trip_checklist_visits_v1 v ON v.trip_ref=o.trip_ref AND v.list_id=o.list_id AND v.source_key=o.source_key
+        WHERE o.trip_ref=? AND o.status='shown' AND o.owner_user_id=? AND o.device_id=? AND v.checklist_id IS NULL",
+        [$trip['trip_ref'],(int)$d['owner_user_id'],$d['id']])->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as $r){
+        $info=json_decode($r['answer'],true);
+        if(!isset($info['place'])||(int)($info['list']??0)!==(int)$r['list_id'])continue;
+        $dwell=vp3_phone_sql_v1($pdo,'SELECT 1 FROM agent_trip_list_dwell_v1 WHERE device_id=? AND trip_ref=? AND source_key=? AND last_fix-first_fix>=20 AND last_fix>=?',
+            [$d['id'],$trip['trip_ref'],$r['source_key'],$now-30])->fetchColumn();
+        vp3_checklist_recap_open_v1($pdo,$d,$trip,(int)$r['conversation_id'],(int)$r['list_id'],$r['source_key'],$info['place'],(int)$r['list_message_id'],$now,(bool)$dwell);
+    }
+}
+
 /** Called only on a confirmed dwell, including when a list was opened before driving. */
 function vp3_checklist_recap_arrival_v1(PDO $pdo,array $d,array $trip,array $place):void
 {

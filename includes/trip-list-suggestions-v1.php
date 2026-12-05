@@ -117,6 +117,7 @@ function vp3_trip_list_observe_v1(PDO $pdo,array $d,array $point,?array $previou
     $recaps=schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1');
     if($recaps){
         require_once __DIR__.'/trip-checklist-recap-v1.php';
+        vp3_checklist_recap_restore_v1($pdo,$d,$trip,$now);
         vp3_checklist_recap_departure_v1($pdo,$d,$trip,$point,$previous,$now);
     }
     $probe=vp3_phone_sql_v1($pdo,'SELECT * FROM agent_trip_list_dwell_v1 WHERE device_id=?',[$d['id']])->fetch(PDO::FETCH_ASSOC);
