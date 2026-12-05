@@ -117,7 +117,7 @@ function vp3_production_task_queue_v1(PDO $pdo, int $actor, array $in, callable 
             $items[]=[
                 'id'=>$view['id'],'title'=>$view['title'],'revision'=>$view['revision'],'production_id'=>$n['production_id'],
                 'production_title'=>$s['production']['title'],'bucket'=>$bucket,'can_edit'=>$view['can_edit'],
-                'assignee_name'=>$task['assignee_name'],'due_epoch'=>$due,'can_update'=>$task['can_update'],
+                'priority'=>$task['priority'],'repeat_days'=>$task['repeat_days'],'assignee_name'=>$task['assignee_name'],'due_epoch'=>$due,'can_update'=>$task['can_update'],
                 'progress'=>$task['progress'],'progress_note'=>$task['progress_note'],'can_progress'=>$task['can_progress'],
                 'can_view_history'=>$task['can_view_history'],
                 'email_id'=>$task['email_id'],'story_id'=>$task['story_id'],

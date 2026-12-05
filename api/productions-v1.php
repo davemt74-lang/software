@@ -11,7 +11,7 @@ try{
     if(($_SERVER['REQUEST_METHOD']??'')!=='POST'){header('Allow: POST');throw new RuntimeException('Use POST for Productions.',405);}
     $user=current_user();if(!$user)throw new RuntimeException('Sign in to manage productions.',401);
     if(!hash_equals(vp3_catch_up_page_binding_v1($user),(string)($_SERVER['HTTP_X_VP3_WORKING_ATTENTION']??'')))throw new RuntimeException('Session changed. Refresh Productions.',403);
-    $input=vp3_phone_http_json_v1(['production_save','story_save','task_save','task_reply']);
+    $input=vp3_phone_http_json_v1(['production_save','story_save','task_save','task_reply','shot_assign']);
     if(!is_string($input['csrf_token']??null)||!hash_equals(csrf_token(),$input['csrf_token']))throw new RuntimeException('Session expired. Refresh Productions.',419);
     $action=$input['action']??'';if(!is_string($action))throw new RuntimeException('Choose a production action.',422);
     unset($input['action'],$input['csrf_token']);$pdo=db();

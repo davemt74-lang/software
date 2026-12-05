@@ -122,6 +122,7 @@ $readyReview=$callProduction(2,'video_release_checklist',$checkInput);
 video_export_check($readyReview['ready']&&$callProduction(2,'video_release_checklist',$checkInput)['replayed']
     &&$queueItem(2,$reviewReplacement,'ready')['review_work']['checklist']['destination_note']==='Client handoff folder',
     'delivery readiness is explicit, version-specific, persisted and replay-safe');
+require __DIR__.'/production-delivery-receipt-cases-v1.php';
 $otherWork=$queueItem(2,$otherReview)['review_work'];
 // A second pending cut in the original production exercises withdrawal and final membership loss.
 $reviewRevoke=$callProduction(1,'video_attach',$second+['shared'=>true,'story_id'=>$revocationStory])['id'];

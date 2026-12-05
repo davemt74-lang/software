@@ -136,7 +136,7 @@
   let annotationGeometry = null;
   let specialistMode = false;
   let workspace = false;
-  let taskControlsView = null;
+  let taskControlsView = null, productionView = null;
   let videoRoughCutView = null, videoReviewView = null, videoWorkspaceRoot = null, videoReviewShortcut = null;
   let officeAllLoaded = false;
   let officeList = null;
@@ -236,6 +236,7 @@
     engagementPages.clear();
   }
   function clear() {
+    productionView?.dispose();productionView=null;
     taskControlsView?.dispose(); taskControlsView = null;
     videoRoughCutView?.dispose(); videoRoughCutView = null;
     videoReviewView?.dispose(); videoReviewView=null;videoWorkspaceRoot=null;videoReviewShortcut=null;
@@ -1333,7 +1334,14 @@
         if (element) annotationGeometry.observe(element);
     }
     if (gmailView) refreshGmailDraftButton(gmailView);
-    if (profileWorkspace) {
+    if (id==='production'&&window.VP3ProductionSpecialistV1&&!participant()) {
+      workspace=true;host.dataset.workspace='true';workspaceButton.hidden=true;backButton.hidden=true;
+      status.hidden=true;coordinationHost.hidden=true;specialistsHost.hidden=true;
+      const binding=specialistScope;
+      productionView=window.VP3ProductionSpecialistV1.mount({host:sections,productionId:selection?.productionId||'',
+        current:()=>opened&&selectedSpecialist===key&&!participant()&&binding===signature(scope(true))});
+      heading.focus({preventScroll:true});
+    } else if (profileWorkspace) {
       workspace = true;
       host.dataset.workspace = 'true';
       host.dataset.profileWorkspace = 'true';
@@ -1366,7 +1374,7 @@
       if (fullReport) showWorkspace(true);
       else heading.focus({preventScroll:true});
     }
-    if (!profileView) void read();
+    if (!profileView&&!productionView) void read();
     return true;
   }
   function specialistSnapshot() {
@@ -3720,6 +3728,7 @@
   }
   function renderWorkspaceSources(current) {
     const specialist = family(selectedSpecialist);
+    if (specialist==='production'&&productionView) return;
     if (specialist === 'video' && workspace && window.VP3VideoRoughCutV1) { mountVideoRoughCut(current); return; }
     if (specialist === 'operator') {renderOperatorHistory(current);return;}
     if (specialist === 'profile') {
@@ -3876,7 +3885,7 @@
     window.VP3AgentOrb?.positionActivity?.();
   }
   async function read() {
-    if (!visible() || controller || specialistSettings) return;
+    if (!visible() || controller || specialistSettings || productionView) return;
     if (imageStudioView || specialistMode && host?.dataset.imageStudio === 'true') { void imageStudioView?.refresh(); return; }
     if (connectedSitesView) { void connectedSitesView.refresh(); return; }
     if (profileView) { void profileView.refresh(); return; }

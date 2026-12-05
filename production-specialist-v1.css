@@ -1,0 +1,10 @@
+.vp3-production-specialist { display:grid; gap:.75rem; min-width:0; overflow-wrap:anywhere; }
+.vp3-production-specialist h2,.vp3-production-specialist h3,.vp3-production-specialist p { margin:.35rem 0; }
+.vp3-production-specialist label,.vp3-production-specialist form,.vp3-production-specialist fieldset { display:grid; gap:.4rem; min-width:0; }
+.vp3-production-specialist fieldset { margin:.5rem 0; padding:.7rem; border:1px solid currentColor; border-radius:.45rem; }
+.vp3-production-specialist input,.vp3-production-specialist textarea,.vp3-production-specialist select { box-sizing:border-box; max-width:100%; min-width:0; width:100%; font:inherit; }
+.vp3-production-specialist input[type=checkbox] { width:auto; justify-self:start; }
+.vp3-production-specialist .production-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.vp3-production-specialist article { padding:.65rem 0; border-bottom:1px solid color-mix(in srgb,currentColor 22%,transparent); }
+.vp3-production-specialist [role=status]:empty { display:none; }
+.vp3-production-specialist button { white-space:normal; max-width:100%; }

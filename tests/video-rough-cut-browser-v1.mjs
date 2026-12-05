@@ -631,6 +631,16 @@ try {
     await assigneeSidebar.popup.getByRole('button',{name:'Review Inbox',exact:true}).click();
     await assigneeSidebar.popup.getByText('No matching video reviews.',{exact:true}).waitFor();
     check(await assigneeSidebar.popup.locator('[data-review-delivery]').count()===0,'the contributor Review Inbox never exposes the production owner’s private queue');
+    const receiptCard=videoInbox.locator('[data-review-delivery="'+inboxReplacement.saved+'"]');
+    await receiptCard.getByText('Record delivery',{exact:true}).click();
+    await receiptCard.getByLabel('Delivered to',{exact:true}).fill('Client screening');
+    await receiptCard.getByLabel('Receipt link (optional)',{exact:true}).fill('https://example.test/proof');
+    await receiptCard.getByLabel('I delivered this exact cut',{exact:true}).check();
+    await receiptCard.getByRole('button',{name:'Save delivery record'}).click();
+    await receiptCard.getByText('1 delivery recorded',{exact:true}).waitFor();
+    await receiptCard.getByText('Delivery history',{exact:true}).click();
+    check(await receiptCard.getByRole('link',{name:'Receipt',exact:true}).getAttribute('href')==='https://example.test/proof',
+      'the specialist records an actual destination and opens the receipt on the exact approved cut');
     const inboxChecks=checks-inboxStart;
     const revoke=await ownerCall('/api/production-desk-v1.php','member_remove',
       {production_id:production,user_id:1,expected_revision:1,operation_id:op(),csrf_token:outsider.csrf},

@@ -100,6 +100,16 @@ sm_check($new['slots']['limit'] === 1 && $new['slots']['used'] === 0, 'package h
 sm_check(vp3_specialist_management_state_v1($pdo,sm_user(5))['slots']['limit'] === 0, 'new accounts never inherit legacy extra access from an unconfigured package');
 sm_check(sm_active(vp3_specialist_management_state_v1($pdo,sm_user(6))) === [], 'base specialist defaults do not manufacture Main AI entitlement');
 
+$pdo->exec('CREATE TABLE vp3_productions_v1(id TEXT PRIMARY KEY,owner_user_id INTEGER)');
+$pdo->exec('CREATE TABLE vp3_production_members_v1(production_id TEXT,user_id INTEGER,role TEXT)');
+$pdo->exec("INSERT INTO vp3_productions_v1 VALUES('field-shoot',4)");
+sm_check(sm_item(vp3_specialist_management_state_v1($pdo,sm_user(4)),'production')['rail_visible'] &&
+    sm_item(vp3_specialist_management_state_v1($pdo,sm_user(4)),'production')['activity_mode']==='on_request','production owners receive the on-demand included rail without consuming an extra slot');
+$pdo->exec("INSERT INTO vp3_production_members_v1 VALUES('field-shoot',5,'contributor')");
+sm_check(sm_item(vp3_specialist_management_state_v1($pdo,sm_user(5)),'production')['rail_visible'],'shared production membership exposes the on-demand specialist');
+sm_save(5,'production',['enabled'=>false]);
+sm_check(!sm_item(vp3_specialist_management_state_v1($pdo,sm_user(5)),'production')['rail_visible'],'explicitly disabling the Production Specialist survives membership discovery');
+$pdo->exec('DELETE FROM vp3_productions_v1');
 $renamed = sm_save(4,'email',['display_name'=>'June']);
 sm_check(sm_item($renamed,'gmail')['display_name'] === 'June' && sm_item($renamed,'gmail')['soul_role'] === 'email', 'email alias preserves canonical Gmail identity and Email Soul role');
 sm_check(sm_item($renamed,'gmail')['generation'] === 0 && $renamed['slots']['used'] === 0, 'renaming an inactive specialist does not consume a slot or restart its generation');

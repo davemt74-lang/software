@@ -314,6 +314,7 @@
         card.dataset.productionTaskId = item.id;
         card.append(el('h3',item.title));
         const subtitle = [item.production_title,labels[item.bucket]];
+        if(item.priority&&item.priority!==5)subtitle.push('Priority '+item.priority+'/10');
         if (item.progress === 'in_progress' || item.progress === 'blocked') subtitle.push(progressLabels[item.progress]);
         if (team||scopeSelect.value==='managed_revisions') subtitle.push(item.assignee_name || 'Unassigned');
         card.append(el('p',subtitle.join(' · ')));

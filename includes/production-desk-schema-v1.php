@@ -194,12 +194,19 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         FOREIGN KEY(event_id) REFERENCES vp3_desk_activity_v1(id) ON DELETE CASCADE,
         FOREIGN KEY(delivery_node_id) REFERENCES vp3_desk_video_review_work_v1(delivery_node_id) ON DELETE CASCADE
     )".$tail);
-    foreach (['progress_state'=>"VARCHAR(16) NOT NULL DEFAULT 'open'",'progress_note'=>"VARCHAR(1000) NOT NULL DEFAULT ''"] as $column=>$definition) {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_delivery_receipts_v1 (
+        id CHAR(32) PRIMARY KEY, delivery_node_id CHAR(32) NOT NULL, actor_id INT UNSIGNED NOT NULL,
+        destination VARCHAR(200) NOT NULL, delivered_epoch BIGINT NOT NULL, recorded_epoch BIGINT NOT NULL,
+        receipt_url VARCHAR(1000) NOT NULL,
+        FOREIGN KEY(delivery_node_id) REFERENCES vp3_desk_video_deliveries_v1(node_id) ON DELETE CASCADE
+    )".$tail);
+    foreach (['priority'=>'SMALLINT NOT NULL DEFAULT 5','repeat_days'=>'SMALLINT NOT NULL DEFAULT 0','progress_state'=>"VARCHAR(16) NOT NULL DEFAULT 'open'",'progress_note'=>"VARCHAR(1000) NOT NULL DEFAULT ''"] as $column=>$definition) {
         if (!schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1',$column)) {
             $pdo->exec("ALTER TABLE vp3_desk_tasks_v1 ADD COLUMN $column $definition");
         }
     }
     foreach ([
+        ['vp3_desk_delivery_receipts_v1','idx_desk_receipt_cut_v1','delivery_node_id,recorded_epoch,id'],
         ['vp3_desk_nodes_v1','idx_desk_nodes_v1','production_id,deleted,created_epoch,id'],
         ['vp3_desk_activity_v1','idx_desk_activity_v1','production_id,event_number,id'],
         ['vp3_desk_activity_v1','idx_desk_task_history_v1','production_id,target_id,event_number'],

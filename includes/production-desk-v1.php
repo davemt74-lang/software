@@ -10,6 +10,7 @@ require_once __DIR__.'/production-story-readiness-v1.php';
 require_once __DIR__.'/production-desk-video-v1.php';
 require_once __DIR__.'/production-video-revisions-v1.php';
 require_once __DIR__.'/production-video-review-work-v1.php';
+require_once __DIR__.'/production-specialist-v1.php';
 
 const VP3_DESK_KINDS_V1 = ['series','story','knowledge_folder','knowledge_item','media','music','playlist','youtube','email','email_filter','canvas','task','task_list','contact','scheduled_call'];
 
@@ -218,7 +219,10 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
     if (!vp3_desk_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade for Production Desk.',503);
     $fields=match($action) {
         'list','story_review_queue'=>['after'],
-        'video_review_queue'=>['filter','after'],
+        'video_review_queue'=>['filter','after','production_id','delivery_id'],
+        'specialist_briefing'=>['after'],
+        'delivery_history'=>['id','after'],
+        'video_record_delivery'=>['id','expected_revision','destination','delivered_epoch','receipt_url','confirmed'],
         'video_review_settings'=>['id','expected_revision','expected_task_revision','priority','due_local','reminder_local','repeat_days','timezone'],
         'video_review_remind'=>['id','expected_revision','expected_task_revision','days','timezone'],
         'video_release_checklist'=>['id','expected_revision','preview','version','destination','destination_note'],
@@ -237,8 +241,9 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'layout_save'=>['positions','expected_revision'],
         'filter_save'=>['id','expected_revision','title','connection_id','addresses','direction','subject','label','after_date','before_date','watch','share_matches'],
         'filter_pause'=>['id','expected_revision'],
+        'task_create'=>['id','story_id','title','note','assignee_id','due_local','reminder_local','timezone','priority','repeat_days'],
         'task_create_from_email'=>['id','email_id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone'],
-        'task_edit'=>['id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone'],
+        'task_edit'=>['id','expected_revision','title','note','assignee_id','due_local','reminder_local','timezone','priority','repeat_days'],
         'task_status'=>['id','expected_revision','completed'],
         'task_progress'=>['id','expected_revision','progress','note'],
         'task_reply'=>['id','expected_revision','note'],
@@ -252,11 +257,12 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'video_revision_settings'=>['id','expected_revision','priority','due_local','reminder_local','repeat_days','timezone'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
-    $read=in_array($action,['list','read','activity_page','choices','node_read','task_history','story_review_queue','video_review_queue','video_destinations'],true);
+    $read=in_array($action,['list','read','activity_page','specialist_briefing','delivery_history','choices','node_read','task_history','story_review_queue','video_review_queue','video_destinations'],true);
     $scopeFields=in_array($action,['story_review_queue','video_review_queue'],true)?[]:['production_id'];
     if (array_diff(array_keys($input),array_merge($fields,$scopeFields,$read?[]:['operation_id']))) throw new RuntimeException('Unsupported desk fields.',422);
     return vp3_desk_transaction_v1($pdo,static function() use($pdo,$actor,$action,$input,$authority,$read): array {
         $authority();vp3_desk_user_v1($pdo,$actor);
+        if ($action==='specialist_briefing') return vp3_production_specialist_briefing_v1($pdo,$actor,$input);
         if ($action==='video_destinations') return ['ok'=>true]+vp3_desk_video_destinations_v1($pdo,$actor,$input);
         if ($action==='video_review_queue') return vp3_desk_video_review_queue_v1($pdo,$actor,$input);
         if ($action==='story_review_queue') return vp3_desk_story_review_queue_v1($pdo,$actor,$input['after']??'');
@@ -272,6 +278,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         if ($action==='activity_page') return ['ok'=>true]+vp3_desk_activity_page_v1($pdo,$s['production']['id'],$input['activity_after']??'');
         if ($action==='read') return vp3_desk_read_v1($pdo,$s,$input);
         if ($action==='choices') return vp3_desk_choices_v1($pdo,$s,$input);
+        if ($action==='delivery_history') return vp3_production_delivery_history_v1($pdo,$s,$input);
         if ($action==='task_history') return vp3_desk_task_history_v1($pdo,$s,$input);
         if ($action==='node_read') {
             $n=vp3_desk_row_v1($pdo,$s,'nodes',vp3_desk_id_v1($input['id']??null));
@@ -289,6 +296,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         $receipt=vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_operations_v1 WHERE user_id=? AND operation_id=?',[$actor,$op])->fetch(PDO::FETCH_ASSOC);
         if ($receipt) {
             if (!hash_equals($signature,$receipt['signature'])||$receipt['production_id']!==$s['production']['id']) throw new RuntimeException('This saved action has different contents.',409);
+            if ($action==='video_record_delivery') return vp3_production_delivery_replay_v1($pdo,$s,json_decode($receipt['result_json'],true,512,JSON_THROW_ON_ERROR));
             if ($action==='video_attach') {
                 $saved=json_decode($receipt['result_json'],true,512,JSON_THROW_ON_ERROR);
                 $video=vp3_desk_video_row_v1($pdo,$saved['id']);
@@ -316,6 +324,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
 function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): array
 {
     $pid=$s['production']['id'];$actor=$s['actor'];
+    if ($action==='video_record_delivery') return vp3_production_record_delivery_v1($pdo,$s,$in);
     if ($action==='story_mark_ready') return vp3_desk_mark_story_ready_v1($pdo,$s,$in);
     if ($action==='video_attach') return vp3_desk_video_attach_v1($pdo,$s,$in);
     if ($action==='video_review') return vp3_desk_video_review_v1($pdo,$s,$in);
@@ -384,7 +393,7 @@ function vp3_desk_mutate_v1(PDO $pdo, array $s, string $action, array $in): arra
     }
     if ($action==='filter_save') return vp3_desk_filter_save_v1($pdo,$s,$in);
     if ($action==='filter_pause') return vp3_desk_filter_pause_v1($pdo,$s,$in);
-    if (in_array($action,['task_create_from_email','task_edit','task_status','task_progress','task_reply'],true)) return vp3_desk_task_mutate_v1($pdo,$s,$action,$in);
+    if (in_array($action,['task_create','task_create_from_email','task_edit','task_status','task_progress','task_reply'],true)) return vp3_desk_task_mutate_v1($pdo,$s,$action,$in);
     if (in_array($action,['node_add','folder_create','series_create','story_create'],true)) {
         $id=vp3_desk_id_v1($in['id']??null);
         if (vp3_desk_q_v1($pdo,'SELECT 1 FROM vp3_desk_nodes_v1 WHERE id=?',[$id])->fetchColumn()) throw new RuntimeException('This contribution already exists.',409);

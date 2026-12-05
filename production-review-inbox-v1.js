@@ -72,11 +72,11 @@
       reveal();note.value=text.slice(0,1000);status('Review your dictated instructions, then request revisions.');
     }});
   }
-  function mount({host,current=()=>true,newTab=true,onChange=()=>{},initialFilter='pending'}){
+  function mount({host,current=()=>true,newTab=true,onChange=()=>{},initialFilter='pending',productionId='',deliveryId=''}){
     const cfg=window.VP3_PRODUCTION_EMAIL_V1;
     const root=el('section','','vp3-production-review-inbox'),nav=el('nav','','vp3-review-actions'),status=el('p'),list=el('div','','vp3-review-results');
     status.setAttribute('role','status');nav.setAttribute('aria-label','Production review filters');
-    root.dataset.productionReviewInbox='';root.append(el('h2','Production Review Inbox'),el('p','Review shared finished videos across your productions. Approval never publishes or sends a file.'),nav,status,list);host.replaceChildren(root);
+    root.dataset.productionReviewInbox='';root.append(el('h2','Production Review Inbox'),el('p',productionId?'Review finished videos in this production.':'Review shared finished videos across your productions. Approval never publishes or sends a file.'),nav,status,list);host.replaceChildren(root);
     let disposed=false,filter=['pending','revisions','ready'].includes(initialFilter)?initialFilter:'pending',controller=null,serial=0,busy=false,writing=false,stale=false,items=[],cursor='',retry=null,capture=null;
     const live=()=>!disposed&&root.isConnected&&current()&&cfg===window.VP3_PRODUCTION_EMAIL_V1&&!window.VP3ParticipantContinuity?.selectedContext?.()&&
       (window.STONEFELLOW_CHAT?.userId===undefined||String(window.STONEFELLOW_CHAT.userId)===cfg?.ownerKey)&&
@@ -142,7 +142,7 @@
         if(w.task_id)article.append(button('Archive review task',()=>void save(item,{action:'node_delete',production_id:item.production_id,id:w.task_id,expected_revision:w.task_revision},'Review task archived. The video is still available for review.')));
       }
       if(w.checklist){
-        const c=w.checklist;article.append(el('strong',c.ready?'Ready for delivery — not published':'Approved — delivery preparation needed'));
+        const c=w.checklist;article.append(el('strong',w.delivery_count?w.delivery_count+(w.delivery_count===1?' delivery recorded':' deliveries recorded'):c.ready?'Ready for delivery — not published':'Approved — delivery preparation needed'));
         const form=el('form','','vp3-review-checklist');
         const check=(text,value)=>{const l=el('label'),n=el('input');n.type='checkbox';n.checked=value;l.append(n,document.createTextNode(text));form.append(l);return n;};
         const preview=check('I previewed this exact MP4',c.preview),version=check('Correct approved version confirmed',c.version),destination=check('Delivery destination confirmed',c.destination);
@@ -153,6 +153,23 @@
           void save(item,{action:'video_release_checklist',production_id:item.production_id,id:item.id,expected_revision:item.revision,
             preview:preview.checked,version:version.checked,destination:destination.checked,destination_note:note.value.trim()},'Delivery checklist saved. No file was sent.');
         });article.append(form);
+        if(c.can_edit){
+          const delivery=el('details');delivery.append(el('summary','Record delivery'));
+          const record=el('form'),target=field(record,'Delivered to',el('input')),when=field(record,'Delivered date and time',el('input')),receipt=field(record,'Receipt link (optional)',el('input'));
+          target.required=true;target.maxLength=200;target.value=c.destination_note||'';
+          when.type='datetime-local';when.required=true;when.value=local(Math.floor(Date.now()/1000),zone());
+          receipt.type='url';receipt.maxLength=1000;
+          const confirmed=field(record,'I delivered this exact cut',el('input'));confirmed.type='checkbox';confirmed.required=true;
+          const submit=el('button','Save delivery record');submit.type='submit';
+          record.append(el('small','Records a completed delivery. Enter one destination per record.'),submit);
+          record.addEventListener('submit',event=>{
+            event.preventDefault();if(!event.isTrusted||!record.reportValidity())return;
+            void save(item,{action:'video_record_delivery',production_id:item.production_id,id:item.id,expected_revision:item.revision,
+              destination:target.value.trim(),delivered_epoch:Math.floor(new Date(when.value).getTime()/1000),receipt_url:receipt.value.trim(),confirmed:confirmed.checked},'Delivery recorded.');
+          });
+          delivery.append(record);article.append(delivery);
+        }
+        if(window.VP3ProductionSpecialistV1)article.append(window.VP3ProductionSpecialistV1.receipts(item.production_id,item.id,live));
       }
       return article;
     }
@@ -167,7 +184,7 @@
       busy=true;toolbar();if(!more){items=[];cursor='';list.replaceChildren();}notice('Loading production reviews…');sync();
       try{
         if(!cfg?.binding||!cfg.csrf)throw Error('Review Inbox is unavailable in this session.');
-        const d=await request(cfg,{action:'video_review_queue',filter,...(more&&cursor?{after:cursor}:{})},active.signal);
+        const d=await request(cfg,{action:'video_review_queue',filter,...(productionId?{production_id:productionId}:{}),...(deliveryId?{delivery_id:deliveryId}:{}),...(more&&cursor?{after:cursor}:{})},active.signal);
         if(!live()||ticket!==serial)return;
         const seen=new Set(items.map(x=>x.id));items=items.concat((d.items||[]).filter(x=>!seen.has(x.id)));cursor=d.next||'';
         notice(confirmation||'');

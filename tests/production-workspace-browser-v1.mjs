@@ -68,6 +68,10 @@ try{
  sql("$p->exec('DELETE FROM video_editor_projects WHERE id=1');");await o.getByRole('button',{name:'Refresh progress',exact:true}).click();await o.getByText('Assigned editor project unavailable. Submitted media stays saved for owner review.',{exact:true}).waitFor();check(await o.getByRole('link',{name:'Open assigned editor project',exact:true}).count()===0,'deleted editor projects show retained-media review status without a stale link');
  await o.locator('#production-detail>details').first().locator('summary').click();await o.getByLabel('Production title',{exact:true}).fill('Unsaved title');await o.waitForTimeout(15500);check(await o.getByLabel('Production title',{exact:true}).inputValue()==='Unsaved title','automatic progress polling preserves unsaved form text');
  mkdirSync(repo+'/tests/artifacts/productions',{recursive:true});await o.screenshot({path:repo+'/tests/artifacts/productions/owner-mobile.png'});await p.screenshot({path:repo+'/tests/artifacts/productions/phone-editor.png'});await o.setViewportSize({width:1280,height:900});await o.screenshot({path:repo+'/tests/artifacts/productions/owner-desktop.png'});
+ writeFileSync(site+'/task-sidebar-fixture.php',readFileSync(repo+'/tests/fixtures/production-task-sidebar-page-v1.php'));
+ sql("$p->exec('CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP,read_at TEXT)');");
+ const {checkProductionSpecialist}=await import('./fixtures/production-specialist-browser-v1.mjs');
+ await checkProductionSpecialist({origin,ownerContext,production,call,holder,binding,id,check});
  check(pageErrors.length===0&&errors==='',`native PHP and actual Chrome have no runtime errors: ${pageErrors.join('; ')} ${errors}`);
  console.log('PRODUCTION_WORKSPACE_BROWSER_V1=PASS '+checks+' checks');
 }finally{await browser?.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}rmSync(root,{recursive:true,force:true});}
