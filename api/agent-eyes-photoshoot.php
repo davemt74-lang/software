@@ -8,8 +8,8 @@ header('Content-Type: application/json');
 header('Cache-Control: no-store');
 try{
     if($_SERVER['REQUEST_METHOD']!=='POST')throw new RuntimeException('POST required.',405);
-    $raw=file_get_contents('php://input',false,null,0,820001);
-    if(strlen((string)$raw)>820000)throw new RuntimeException('Photo is too large.',413);
+    $raw=file_get_contents('php://input',false,null,0,1220001);
+    if(strlen((string)$raw)>1220000)throw new RuntimeException('Photo is too large.',413);
     $in=json_decode((string)$raw,true);
     $user=current_user();
     if(!$user||!is_array($in)||($in['owner_user_id']??0)!==(int)$user['id']||!has_permission('chat.access',$user)

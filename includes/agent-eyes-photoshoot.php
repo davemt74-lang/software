@@ -51,13 +51,13 @@ function vp3_shoot_image(mixed $image): string
 function vp3_shoot_decision(string $answer,bool $planning): array
 {
     $r=json_decode(trim($answer),true);
-    $choices=$planning?['skip','ask','capture']:['quiet','say'];
+    $choices=$planning?['skip','ask','capture','offer_shoot']:['quiet','say'];
     if(!is_array($r)||!in_array($r['action']??null,$choices,true)||!is_string($r['message']??null))
         throw new RuntimeException('The camera model returned an unreadable decision. Try again.',502);
     $message=trim($r['message']);
-    if(in_array($r['action'],['ask','say'],true)&&($message===''||mb_strlen($message)>700))
+    if(in_array($r['action'],['ask','say','offer_shoot'],true)&&($message===''||mb_strlen($message)>700))
         throw new RuntimeException('The camera model returned an incomplete response.',502);
-    return ['action'=>$r['action'],'message'=>in_array($r['action'],['ask','say'],true)?$message:''];
+    return ['action'=>$r['action'],'message'=>in_array($r['action'],['ask','say','offer_shoot'],true)?$message:''];
 }
 
 function vp3_shoot_policy(PDO $db,array $user,int $agent,int $chat,bool $required): array
@@ -149,6 +149,68 @@ function vp3_shoot_account_reference(PDO $db,array $key,string $subject,bool $wi
     return $r?:null;
 }
 
+function vp3_shoot_guided_images(array $input): array
+{
+    $shots=$input['shots']??null;
+    if(!is_array($shots)||!array_is_list($shots)||count($shots)<1||count($shots)>3
+        ||!in_array($input['guided']??null,['coach','compare','finish'],true)
+        ||!is_string($input['question']??null)||trim($input['question'])===''||mb_strlen($input['question'])>400
+        ||($input['guided']==='compare'&&count($shots)<2))
+        throw new RuntimeException('Choose a goal and one to three shots from this shoot.',422);
+    return array_map('vp3_shoot_image',$shots);
+}
+
+function vp3_shoot_guided_decision(string $answer,int $count,string $stage): array
+{
+    $decision=json_decode(trim($answer),true);
+    $best=$decision['best_shot']??null;
+    $next=$decision['next']??null;
+    $message=$decision['message']??null;
+    if(!is_int($best)||$best<1||$best>$count||!in_array($next,['adjust','finish'],true)
+        ||!is_string($message)||trim($message)===''||mb_strlen($message)>700)
+        throw new RuntimeException('The model could not compare these shots. Try again.',502);
+    return ['action'=>$stage==='finish'?'say':'guide','message'=>trim($message),'best_shot'=>$best,'next'=>$next];
+}
+
+function vp3_shoot_feedback(PDO $db,array $key,array $input): array
+{
+    $id=$input['message_id']??null;
+    $vote=$input['vote']??null;
+    $note=$input['note']??null;
+    if(!is_int($id)||$id<1||(!in_array($vote,['useful','less'],true)&&$vote!==null)
+        ||($note!==null&&(!is_string($note)||mb_strlen($note)>400))||($note===null&&$vote===null))
+        throw new RuntimeException('Choose feedback for this result.',422);
+    $db->beginTransaction();
+    try{
+        $lock=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        $meta=vp3_shoot_query($db,"SELECT context_json FROM chat_messages WHERE id=? AND conversation_id=? AND role='assistant'".$lock,[$id,$key[2]])->fetchColumn();
+        $context=json_decode((string)$meta,true);
+        if(($context['source']??'')!=='agent_eyes_photoshoot'||($context['kind']??'')!=='result'
+            ||($context['agent_id']??null)!==$key[1]||($context['owner_id']??null)!==$key[0])
+            throw new RuntimeException('Open the photographer result in its original private Chat.',409);
+        if($vote!==null)$context['vote']=$vote;
+        if($note!==null)$context['preference']=trim($note);
+        vp3_shoot_query($db,'UPDATE chat_messages SET context_json=? WHERE conversation_id=? AND id=?',[json_encode($context,JSON_THROW_ON_ERROR),$key[2],$id]);
+        $db->commit();
+        return ['vote'=>$context['vote']??null,'preference'=>$context['preference']??''];
+    }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
+}
+
+function vp3_shoot_learned_feedback(PDO $db,array $key): array
+{
+    $json="CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END";
+    $rows=vp3_shoot_query($db,"SELECT message,context_json FROM chat_messages WHERE conversation_id=? AND role='assistant'
+        AND JSON_EXTRACT($json,'$.source')=? AND CAST(JSON_EXTRACT($json,'$.owner_id') AS SIGNED)=? AND CAST(JSON_EXTRACT($json,'$.agent_id') AS SIGNED)=?
+        AND (JSON_EXTRACT($json,'$.vote') IS NOT NULL OR JSON_EXTRACT($json,'$.preference') IS NOT NULL) ORDER BY id DESC LIMIT 5",
+        [$key[2],'agent_eyes_photoshoot',$key[0],$key[1]]);
+    $out=[];
+    foreach($rows as $row){
+        $ctx=json_decode($row['context_json'],true);
+        $out[]=['observation'=>mb_substr($row['message'],0,400),'rating'=>$ctx['vote']??null,'stated_preference'=>$ctx['preference']??''];
+    }
+    return $out;
+}
+
 function vp3_shoot_model(PDO $db,array $user,array $key,array $row,array $input,bool $planning,Closure $guard): array
 {
     [$owner,$agent,$chat]=$key;
@@ -165,7 +227,10 @@ function vp3_shoot_model(PDO $db,array $user,array $key,array $row,array $input,
     vp3_shoot_query($db,'UPDATE vp3_eyes_photoshoot SET sources=? WHERE owner_id=? AND agent_id=? AND chat_id=? AND device=? AND ticket=? AND revision=? AND phase=?',
         [json_encode($pins,JSON_THROW_ON_ERROR),...$key,$row['ticket'],$row['revision'],$planning?'planning':'analyzing']);
     $images=[];
-    if(!$planning){
+    $guided=$planning?null:($input['guided']??null);
+    if($guided!==null){
+        $images=vp3_shoot_guided_images($input);
+    }elseif(!$planning){
         $images[]=vp3_shoot_image($input['image']??null);
         if(!empty($input['reference']))$images[]=vp3_shoot_image($input['reference']);
         elseif(count(explode(':',$row['baseline_subject']))===4){
@@ -177,8 +242,10 @@ function vp3_shoot_model(PDO $db,array $user,array $key,array $row,array $input,
     $packet=['stage'=>$planning?'before capture':'after capture','mode'=>$row['mode'],'initiated_by'=>$auto?'agent':'user',
         'preference'=>$row['preference'],'user_request'=>mb_substr((string)($input['question']??''),0,400),
         'top_of_mind_and_specialists'=>$findings,'local_hour'=>max(0,min(23,(int)($input['hour']??12))),
-        'has_comparison'=>count($images)===2];
+        'photographer_feedback'=>vp3_shoot_learned_feedback($db,$key),
+        'has_comparison'=>$guided===null&&count($images)===2];
     $q=vp3_shoot_query($db,"SELECT MAX(created_at) FROM chat_messages WHERE conversation_id=? AND user_id=? AND role='user'",[$chat,$owner]);
+    if($guided!==null)$packet['guided_shoot']=['stage'=>$guided,'shot_numbers'=>range(1,count($images))];
     $last=$q->fetchColumn();$packet['minutes_since_owner_message']=$last?max(0,intdiv(time()-(int)strtotime($last.' UTC'),60)):null;
     $packet['camera_opportunity']=in_array($input['opportunity']??'', ['ongoing camera visit','first eligible glance this visit'],true)?$input['opportunity']:'requested session';
     $recent=vp3_shoot_query($db,"SELECT message FROM chat_messages WHERE conversation_id=? AND role='assistant' AND JSON_EXTRACT(CASE WHEN JSON_VALID(context_json) THEN context_json ELSE '{}' END,'$.source')=? AND created_at>=? ORDER BY id DESC LIMIT 2",
@@ -186,11 +253,12 @@ function vp3_shoot_model(PDO $db,array $user,array $key,array $row,array $input,
     $packet['recent_photographer_comments']=array_map(static fn($text)=>mb_substr($text,0,400),$recent->fetchAll(PDO::FETCH_COLUMN));
     $guard();
     $call=static fn()=>ai_generate_chat_response(json_encode($packet,JSON_THROW_ON_ERROR),[],[],$user,'main_ai',
-        ['surface'=>'eyes_photographer','before_camera_dispatch'=>$guard],$images);
+        ['surface'=>'eyes_photographer','before_camera_dispatch'=>$guard,'guided'=>$guided!==null],$images);
     $result=ai_v100_with_service_context(['service'=>$auto?'initiative':'conversation','stage'=>$planning?'camera_decision':'photo_observation',
         'agent_id'=>$agent,'conversation_id'=>$chat,'background'=>$auto,'job_key'=>'eyes:'.$row['ticket'].':'.($planning?'plan':'look')],$call);
     if(empty($result['ok']))throw new RuntimeException('Camera reasoning is unavailable. Check the AI service, vision model and allowance.',503);
-    return vp3_shoot_decision((string)($result['answer']??''),$planning);
+    $answer=(string)($result['answer']??'');
+    return $guided!==null?vp3_shoot_guided_decision($answer,count($images),$guided):vp3_shoot_decision($answer,$planning);
 }
 
 function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $access): array
@@ -214,6 +282,7 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
     $stale=static fn()=>new RuntimeException('This camera session changed. Reopen the photoshoot.',409);
     if($revision!==(int)$row['revision'])throw $stale();
     if(in_array($action,['remember_account','forget_account'],true))return vp3_shoot_account_change($db,$key,$in,$action==='remember_account');
+    if($action==='feedback')return vp3_shoot_feedback($db,$key,$in);
     if($action==='settings'){
         $mode=$in['mode']??'';$subject=$in['subject']??'';$minutes=$in['minutes']??0;
         if(!in_array($mode,['off','ask','occasional'],true)||!in_array($minutes,[15,30,60,120],true)
@@ -242,7 +311,7 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
         }
         if(!$auto)return ['action'=>'ready'];
     }elseif($action==='approve'){
-        if(!$write("phase='ready'",[],"AND ticket=? AND phase='offered' AND expires>?",[$ticket,$now]))throw $stale();
+        if(!$write("phase='ready',proactive=?",[$row['phase']==='guided_offered'?0:(int)$row['proactive']],"AND ticket=? AND phase IN ('offered','guided_offered') AND expires>?",[$ticket,$now]))throw $stale();
         return ['action'=>'ready'];
     }elseif($action==='analyze'){
         $baseline=$in['baseline_subject']??'';
@@ -253,19 +322,28 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
             $reference=vp3_shoot_account_reference($db,$key,$in['account_subject']);
             if($reference)$baseline=$in['account_subject'].':'.$reference['revision'];
         }
+        if(isset($in['guided'])){
+            if(!empty($row['proactive'])||!empty($in['reference'])||!empty($in['account_subject'])||$baseline!=='')throw $stale();
+            $subject=$in['subject']??'';
+            if(!is_string($subject)||!preg_match('/\A(?:profile:[1-9]\d{0,15}:[a-f0-9]{32}|visit:[a-zA-Z0-9:_-]{1,110})\z/D',$subject))
+                throw new RuntimeException('Frame the same person for each shot.',422);
+            $baseline=$subject;
+        }
         if(!$write("phase='analyzing',expires=?,baseline_subject=?",[$now+180,$baseline],"AND ticket=? AND phase='ready' AND expires>?",[$ticket,$now]))throw $stale();
     }elseif($action==='publish'){
         $db->beginTransaction();
         try{
-            if(!$write("phase='publishing'",[],"AND ticket=? AND phase IN ('reply','invitation') AND expires>?",[$ticket,$now]))throw $stale();
+            if(!$write("phase='publishing'",[],"AND ticket=? AND phase IN ('reply','invitation','guided_invite') AND expires>?",[$ticket,$now]))throw $stale();
             $r=$read();$access((bool)$r['proactive'],$r);
             vp3_shoot_subject_current($db,$key,$r);
+            $offered=$row['phase']!=='reply';
+            $context=['source'=>'agent_eyes_photoshoot','kind'=>$offered?'invitation':'result','owner_id'=>$key[0],'agent_id'=>$key[1]];
             vp3_shoot_query($db,"INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)",
-                [$key[2],$r['draft'],'{"source":"agent_eyes_photoshoot"}',gmdate('Y-m-d H:i:s')]);
+                [$key[2],$r['draft'],json_encode($context,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
+            $messageId=(int)$db->lastInsertId();
             vp3_shoot_query($db,'UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?',[gmdate('Y-m-d H:i:s'),$key[2],$key[0]]);
-            $offered=$row['phase']==='invitation';
-            $write("phase=?,draft=''",[$offered?'offered':'']);
-            $db->commit();return ['action'=>$offered?'offered':'posted'];
+            $write("phase=?,draft=''",[$row['phase']==='guided_invite'?'guided_offered':($offered?'offered':'')]);
+            $db->commit();return ['action'=>$offered?'offered':'posted','message_id'=>$messageId];
         }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
     }else throw new RuntimeException('Unknown photoshoot action.',422);
     $row=$read();$planning=$action==='plan';$phase=$planning?'planning':'analyzing';
@@ -275,9 +353,9 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
     };
     try{
         $guard();$out=$model($row,$in,$planning,$guard);$guard();
-        $next=match($out['action']){'capture'=>$row['mode']==='occasional'?'ready':'invitation','ask'=>'invitation','say'=>'reply',default=>''};
+        $next=match($out['action']){'capture'=>$row['mode']==='occasional'?'ready':'invitation','ask'=>'invitation','offer_shoot'=>'guided_invite','say'=>'reply',default=>''};
         $message=$out['message'];if($next==='invitation'&&$message==='')$message='May I take a photo for a camera check?';
         if(!$write('phase=?,draft=?,expires=?',[$next,$message,time()+120],'AND ticket=? AND phase=?',[$ticket,$phase]))throw $stale();
-        return ['action'=>$next?:'quiet','message'=>$message];
+        return ['action'=>$next?:($out['action']==='guide'?'guide':'quiet'),'message'=>$message]+array_intersect_key($out,['best_shot'=>true,'next'=>true]);
     }catch(Throwable $error){$write("phase='',draft=''",[],'AND ticket=? AND phase=?',[$ticket,$phase]);throw $error;}
 }
