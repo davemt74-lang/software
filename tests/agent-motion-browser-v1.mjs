@@ -45,7 +45,7 @@ try{
  const page=await browser.newPage({viewport:{width:1100,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture(mock)}));
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.VP3AgentEyes&&window.VP3AgentMotion);
- await page.evaluate(()=>VP3AgentEyes.toggle());assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);
+ await page.evaluate(()=>VP3AgentEyes.toggle());await page.getByRole('tab',{name:'Pinch navigation'}).click();assert.equal(await page.evaluate(()=>acquisitions),0);assert.equal(await page.locator('[data-motion-enabled]').isChecked(),false);
  await page.locator('[data-motion-enabled]').click();await page.waitForFunction(()=>!document.querySelector('[data-motion-enabled]').checked);assert.equal(await page.evaluate(()=>acquisitions),0);
  pass('initial load and enabling without a camera never request a sensor');
  await page.evaluate(()=>VP3AgentEyes.start());await page.locator('[data-motion-enabled]').check();
@@ -135,7 +135,7 @@ try{
  await page.evaluate(()=>{delete document.querySelector('.vp3-eyes-camera video').currentTime;return VP3AgentEyes.stop();});
  pass('a stalled camera clears gesture ownership and reports missing fresh frames');
  await page.reload();await page.waitForFunction(()=>window.VP3AgentMotion);await page.evaluate(()=>{failHandLoad=true;return VP3AgentEyes.start();});
- await page.evaluate(()=>VP3AgentEyes.toggle());await page.locator('[data-motion-enabled]').check();
+ await page.evaluate(()=>VP3AgentEyes.toggle());await page.getByRole('tab',{name:'Pinch navigation'}).click();await page.locator('[data-motion-enabled]').check();
  await page.waitForFunction(()=>VP3AgentMotion.diagnostics().pause_reason==='model_load_failed');
  assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().motion_model),'failed');assert.equal(await page.evaluate(()=>acquisitions),1);
  await page.evaluate(()=>failHandLoad=false);await page.locator('[data-motion-enabled]').check();
@@ -145,6 +145,7 @@ try{
  pass('a failed hand-model load can be retried explicitly using the same camera');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>VP3AgentEyes.toggle());
  if(await page.locator('.vp3-eyes-panel').isHidden())await page.evaluate(()=>VP3AgentEyes.toggle());
+ await page.getByRole('tab',{name:'Pinch navigation'}).click();
  await page.locator('[data-motion-training]').evaluate(e=>e.open=true);await page.locator('[data-motion-label]').scrollIntoViewIfNeeded();
  const layout=await page.locator('.vp3-eyes-panel').evaluate(e=>({width:e.getBoundingClientRect().width,scroll:e.scrollWidth,client:e.clientWidth}));
  assert.ok(layout.width<=390);assert.ok(layout.scroll<=layout.client+1);

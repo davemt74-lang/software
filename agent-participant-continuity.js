@@ -87,7 +87,8 @@
         active = value?.active === true;
       if(!active)rows.length=0;
       const next = JSON.stringify([active, rows]);
-      presence = { active, rows, at: Date.now() };
+      const at=Date.now(),observed=Date.parse(value?.observed_at||'');
+      presence = { active, rows, at: Number.isFinite(observed)?Math.min(at,observed):at };
       if (next !== signature) {
         signature = next;lastConfirmed=null;
         revision++;
@@ -107,7 +108,7 @@
             : 'Camera is off. Voice matching can still identify a speaker provisionally.',
         );
       }
-      if (!remote) signal('presence', { active, rows });
+      if (!remote) signal('presence', { active, rows, observed_at:new Date(presence.at).toISOString() });
     }
     function assessVoice(value, { notify = true } = {}) {
       const person = safePerson(value),
@@ -125,7 +126,7 @@
           );
         if (same.length > 1 || (named.length && same.length !== 1))
           reason = 'camera-voice-conflict';
-        else if (same.length === 1) reason = 'camera-and-voice';
+        else if (same.length === 1 && same[0].identity_source === 'local_visual_similarity') reason = 'camera-and-voice';
       }
       const accepted = ['voice', 'camera-and-voice'].includes(reason);
       if (notify) {
@@ -417,7 +418,7 @@
     );
     function mount() {
       if (mounted || embed) return;
-      const host = document.querySelector('.vp3-eyes-content');
+      const host = document.querySelector('[data-eyes-participant-details], .vp3-eyes-content:not(.vp3-eyes-tab-pane)');
       if (host) {
         host.append(panel);
         mounted = true;
@@ -490,6 +491,13 @@
       activeSpeaker,
       clearSpeaker,
       rejectCurrent,
+      correctedTrack(previousId) {
+        lastConfirmed=null;revision++;clearSpeaker();clearSelection();
+        if(previousId)rejected.set(String(previousId),Date.now()+120000);
+        window.VP3VoiceGuard?.clear();window.VP3ParticipantUpdates?.stop?.();
+        window.STONEFELLOW_CHAT_CONTINUITY?.participantChanged?.();
+        signal('invalidate',{});
+      },
       selectedContext,
       setSelection,
       clearSelection,

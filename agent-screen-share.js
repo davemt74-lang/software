@@ -514,7 +514,7 @@
         liveBinding=liveIdentity();
         if(!transcribe.checked)acquired.getAudioTracks().forEach(t=>t.stop());const track=acquired.getVideoTracks()[0];if(!track||track.readyState!=='live')throw Error('No shared display was selected.');
         if(index>0&&track.getSettings?.().displaySurface!=='browser')throw Error('Choose a browser tab for additional shares.');
-        stream=acquired;video.srcObject=stream;
+        stream=acquired;adapter.registerDisplayStream?.(stream);video.srcObject=stream;
         track.addEventListener('ended',()=>{if(token===generation)stop('Screen sharing ended. Select Share screen to start again.');},{once:true});
         track.addEventListener('mute',()=>{
           if(token!==generation)return;
@@ -815,7 +815,7 @@
 
   function mountSources(){
     if(embedded||shares.length)return;
-    const host=document.querySelector('.vp3-eyes-content');if(!host)return;
+    const host=document.querySelector('[data-eyes-pane="screen-sharing"], .vp3-eyes-content:not(.vp3-eyes-tab-pane)');if(!host)return;
     const bar=document.createElement('div');bar.className='vp3-screen-source-bar';
     const tabs=document.createElement('div');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Screen shares');
     const add=document.createElement('button');add.type='button';add.dataset.screenAddSource='';add.textContent='+';
@@ -1076,6 +1076,10 @@
     return {screen_observations:observations};
   }
   function stopAll(){for(const share of shares)share.stop();}
+  function openSharingControls(){
+    if(window.VP3AgentEyes?.open)window.VP3AgentEyes.open('screen-sharing');
+    else if(document.querySelector('.vp3-eyes-panel')?.hidden)window.VP3AgentEyes?.toggle?.();
+  }
   function loadSetupCommand(target){
     if(embedded){
       try{
@@ -1086,7 +1090,7 @@
       return setupUnavailable();
     }
     const result=loadLocalSetup(target);
-    if(result.ok&&document.querySelector('.vp3-eyes-panel')?.hidden)window.VP3AgentEyes?.toggle?.();
+    if(result.ok)openSharingControls();
     return result;
   }
   function activateFromEmailLink(event,scope){
@@ -1099,8 +1103,7 @@
       return {ok:false,reason:'unavailable'};
     }
     if(!supported())return {ok:false,reason:'unavailable'};
-    const panel=document.querySelector('.vp3-eyes-panel');
-    if(panel?.hidden)window.VP3AgentEyes?.toggle?.();
+    openSharingControls();
     mountSources();return activateEmailShare();
   }
   window.VP3AgentScreenShare=Object.freeze({context,contextForPrompt,liveContext,activateFromEmailLink,hasLiveContext:()=>shares.some(share=>share.contextAllowedActive()),loadSetupCommand,stop:stopAll,isActive:()=>shares.some(share=>share.active())});

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import http from 'node:http';import path from 'node:path';import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
-const writes=[],voiceConfigs=[];let consent=false,participantName='David',participantNote='';
+const writes=[],voiceConfigs=[];let consent=false,voiceConsent=false,participantName='David',participantNote='';
 const orbWrites=[],orbStyles=new Map();
 let rejectOrbSave=false;
-const profile=()=>({id:7,display_name:participantName,recognition_consent:consent,cloning_consent:true,recognition_scope:'private'});
+const profile=()=>({id:7,display_name:participantName,recognition_consent:false,local_visual_consent:consent,local_visual_consent_revision:consent?'a'.repeat(32):'',local_voice_consent:voiceConsent,local_voice_consent_revision:voiceConsent?'b'.repeat(32):'',cloning_consent:true,recognition_scope:'private'});
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/sub/api/participants.php'){
-    let body='';req.on('data',chunk=>body+=chunk);req.on('end',()=>{if(body){const data=JSON.parse(body);writes.push(data);if(data.action==='save_agent_details'){participantName=data.display_name;participantNote=data.conversation_note;}if(data.action==='allow_local_visual_recognition')consent=true;}res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,profiles:[profile()],participant:{id:'7',name:participantName,note:participantNote}}));});return;
+    let body='';req.on('data',chunk=>body+=chunk);req.on('end',()=>{let revision;if(body){const data=JSON.parse(body);writes.push(data);if(data.action==='save_agent_details'){participantName=data.display_name;participantNote=data.conversation_note;}if(data.action==='allow_local_visual_recognition'){consent=true;revision='a'.repeat(32);}if(data.action==='allow_local_voice_recognition'){voiceConsent=true;revision='b'.repeat(32);}}res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,consent_revision:revision,profiles:[profile()],participant:{id:'7',name:participantName,note:participantNote}}));});return;
   }
   if(url.pathname==='/sub/api/chat-settings-v237.php'){
     let body='';

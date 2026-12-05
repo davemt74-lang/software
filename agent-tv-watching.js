@@ -2,7 +2,8 @@
 (() => {
   'use strict';
   function boot(){
-    const adapter=window.VP3_ORB_ADAPTER,host=document.querySelector('.vp3-eyes-content');
+    const adapter=window.VP3_ORB_ADAPTER,screenPane=document.querySelector('[data-eyes-pane="screen-sharing"]');
+    const host=screenPane||document.querySelector('.vp3-eyes-content:not(.vp3-eyes-tab-pane)');
     if(!adapter?.tvRequest||!host||window.VP3TVWatching)return;
     let settings={enabled:false,share_screen:false},epoch=0,run='',starting=null,manual=null,tracks=[],busy=false,lastScan=0,retryAt=0,rows=[],historyToken=0,settingsEpoch=0,accountBinding='',autoAvailable=true,serverEpoch=0,dirty=false,refreshing=false,stops=0,editing=false;
     const panel=document.createElement('details');panel.className='vp3-tv-watching';
@@ -20,7 +21,7 @@
     const request=async(body,options={})=>{const result=await adapter.tvRequest(accountBinding&&body.action!=='status'?{...body,account_binding:accountBinding}:body,options);if(result.account_binding){if(accountBinding&&accountBinding!==result.account_binding){epoch++;historyToken++;settings={enabled:false,share_screen:false};run='';starting=null;busy=false;tracks=[];rows=[];dirty=false;refreshing=false;editorBusy();q('[data-tv-feed]').setAttribute('aria-busy','false');q('[data-tv-feed]').replaceChildren();q('[data-tv-interests]').replaceChildren();q('[data-tv-session]').replaceChildren();q('[data-tv-enabled]').checked=false;q('[data-tv-sharing]').checked=false;drawScreens([]);if(body.action==='start')void adapter.tvRequest({action:'stop',run_id:body.run_id}).catch(()=>{});serverEpoch=Number(result.settings?.epoch)||0;accountBinding=result.account_binding;say('Cloud account changed. Refresh TV settings before capturing more screen images.');throw Error('Cloud account changed.');}accountBinding=result.account_binding;}if(result.settings)serverEpoch=Math.max(serverEpoch,Number(result.settings.epoch)||0);return result;};
     function enabled(){return settings.enabled&&settings.share_screen;}
     function editorBusy(){for(const name of ['correct','forget'])q(`[data-tv-${name}]`).disabled=refreshing||stops>0||editing;}
-    async function stop(){stops++;editorBusy();epoch++;currentFrame=null;cancelFrameSave();const old=run;run='';starting=null;tracks=[];manual=null;busy=false;lastScan=0;retryAt=0;drawScreens([]);try{if(old)try{await request({action:'stop',run_id:old},{keepalive:true});}catch(_){}if(panel.open)await refresh();}finally{stops--;editorBusy();}}
+    async function stop(){stops++;editorBusy();epoch++;currentFrame=null;endSelection();cancelFrameSave();const old=run;run='';starting=null;tracks=[];manual=null;busy=false;lastScan=0;retryAt=0;drawScreens([]);try{if(old)try{await request({action:'stop',run_id:old},{keepalive:true});}catch(_){}if(panel.open)await refresh();}finally{stops--;editorBusy();}}
     async function ensureRun(){if(run)return run;if(starting)return starting;const token=epoch,id=crypto.randomUUID();starting=request({action:'start',run_id:id}).then(()=>{if(token!==epoch||!enabled()){void request({action:'stop',run_id:id}).catch(()=>{});throw Error('TV capture stopped.');}run=id;return id;}).finally(()=>{if(token===epoch)starting=null;});return starting;}
     function normalized(box,width,height){if(!Array.isArray(box)||box.length!==4||box.some(v=>!Number.isFinite(v))||!width||!height)return null;const [x,y,w,h]=box;return window.VP3EyesCore.box([Math.max(0,x/width),Math.max(0,y/height),Math.min(w/width,1-Math.max(0,x/width)),Math.min(h/height,1-Math.max(0,y/height))]);}
     function screenBoxes(objects,width,height){if(!enabled())return [];if(manual)return [manual.box];return (objects||[]).filter(o=>o?.label==='tv'&&o.score>=.5).slice(0,4).map(o=>normalized(o.box,width,height)).filter(Boolean);}
@@ -121,11 +122,31 @@
     async function saveSettings(){const change=++settingsEpoch,previous=settings;settings={enabled:false,share_screen:false};await stop();const next={enabled:q('[data-tv-enabled]').checked,share_screen:q('[data-tv-sharing]').checked,timezone:(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC').replace('Etc/Unknown','UTC')};try{const result=await request({action:'settings',...next,...(next.enabled?{expected_epoch:serverEpoch}:{})});if(change!==settingsEpoch)return;settings=result.settings;say(enabled()?'TV Watching enabled. Start the existing Eyes camera when ready.':'TV Watching is off. Saved history is still available.');}catch(error){if(change!==settingsEpoch)return;settings=previous;q('[data-tv-enabled]').checked=settings.enabled;q('[data-tv-sharing]').checked=settings.share_screen;say(error.message);}}
     async function edit(action){if(refreshing||stops||editing)return;const row=selectedRow();if(!row)return say('Select a saved TV session.');editing=true;editorBusy();try{await request({action,id:row.id,revision:row.revision,...(action==='correct'?{title:q('[data-tv-title]').value,episode:q('[data-tv-episode]').value,personal_viewing_confirmed:q('[data-tv-watched]').checked}:{})});dirty=false;await refresh();say(action==='forget'?'TV history removed. Derived patterns were recomputed.':'TV session corrected.');}catch(error){say(error.message);}finally{editing=false;editorBusy();}}
     const camera=document.querySelector('.vp3-eyes-camera'),layer=document.createElement('div');layer.className='vp3-eyes-tv-boxes';camera?.append(layer);let selecting=false,anchor=null;
+    const selection=document.createElement('div'),selectionStatus=document.createElement('p'),cancelSelection=document.createElement('button');
+    selection.className='vp3-eyes-tv-selection';selection.hidden=true;selectionStatus.setAttribute('role','status');
+    cancelSelection.type='button';cancelSelection.textContent='Cancel TV selection';selection.append(selectionStatus,cancelSelection);
+    camera?.after(selection);
+    function endSelection(){selecting=false;anchor=null;selection.hidden=true;camera?.classList.remove('vp3-tv-selecting');}
+    cancelSelection.addEventListener('click',()=>{endSelection();if(screenPane)window.VP3AgentEyes?.open?.('screen-sharing');});
+    window.addEventListener('vp3:eyes-tab-shown',event=>{if(selecting&&event.detail?.id!=='participants')endSelection();});
     function point(event){const r=camera.getBoundingClientRect();return [Math.max(0,Math.min(1,(event.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(event.clientY-r.top)/r.height))];}
     camera?.addEventListener('pointerdown',event=>{if(!selecting)return;event.preventDefault();anchor=point(event);camera.setPointerCapture(event.pointerId);});
-    camera?.addEventListener('pointerup',event=>{if(!selecting||!anchor)return;const end=point(event),left=Math.min(anchor[0],end[0]),y=Math.min(anchor[1],end[1]),w=Math.abs(anchor[0]-end[0]),h=Math.abs(anchor[1]-end[1]),mirrored=document.querySelector('[data-eyes-mirror]')?.checked!==false;selecting=false;anchor=null;camera.classList.remove('vp3-tv-selecting');if(w<.05||h<.05)return say('Drag a larger rectangle around the TV screen.');epoch++;const oldRun=run;run='';starting=null;busy=false;if(oldRun)void request({action:'stop',run_id:oldRun}).catch(()=>{});manual={id:crypto.randomUUID(),box:[mirrored?1-left-w:left,y,w,h]};tracks=[];lastScan=0;say('TV screen selected.');});
+    camera?.addEventListener('pointerup',event=>{
+      if(!selecting||!anchor)return;
+      const end=point(event),left=Math.min(anchor[0],end[0]),y=Math.min(anchor[1],end[1]),w=Math.abs(anchor[0]-end[0]),h=Math.abs(anchor[1]-end[1]),mirrored=document.querySelector('[data-eyes-mirror]')?.checked!==false;
+      anchor=null;
+      if(w<.05||h<.05){selectionStatus.textContent='Drag a larger rectangle around the TV screen.';return;}
+      endSelection();epoch++;const oldRun=run;run='';starting=null;busy=false;if(oldRun)void request({action:'stop',run_id:oldRun}).catch(()=>{});
+      manual={id:crypto.randomUUID(),box:[mirrored?1-left-w:left,y,w,h]};tracks=[];lastScan=0;say('TV screen selected.');
+      if(screenPane)window.VP3AgentEyes?.open?.('screen-sharing');
+    });
     q('[data-tv-save]').addEventListener('click',()=>void saveSettings());q('[data-tv-history]').addEventListener('click',()=>void refresh());q('[data-tv-session]').addEventListener('change',details);q('[data-tv-correct]').addEventListener('click',()=>void edit('correct'));q('[data-tv-forget]').addEventListener('click',()=>void edit('forget'));
-    q('[data-tv-select]').addEventListener('click',()=>{if(!window.VP3AgentEyes?.isActive())return say('Start the Eyes camera before selecting the TV screen.');selecting=true;camera.scrollIntoView({block:'center'});camera.classList.add('vp3-tv-selecting');say('Drag around the TV screen in the camera preview.');});
+    q('[data-tv-select]').addEventListener('click',()=>{
+      if(!camera||!window.VP3AgentEyes?.isActive())return say('Start the camera in Participants to select the TV screen.');
+      if(screenPane)window.VP3AgentEyes?.open?.('participants');
+      selecting=true;selection.hidden=false;selectionStatus.textContent='Drag around the TV screen in the camera preview.';
+      camera.scrollIntoView({block:'center'});camera.classList.add('vp3-tv-selecting');
+    });
     q('[data-tv-auto]').addEventListener('click',()=>{const old=tracks;manual=null;tracks=[];lastScan=0;autoAvailable=true;if(run)for(const t of old)void request({action:'screen_end',run_id:run,screen_id:t.id}).catch(()=>{});say('Automatic TV detection selected.');});
     q('[data-tv-check]').addEventListener('click',()=>{lastScan=0;for(const t of tracks)t.lastAttempt=0;if(!window.VP3AgentEyes?.isActive())say('Start the Eyes camera to identify what is playing now.');else if(!enabled())say('Enable TV Watching and screen sharing first.');else say('Waiting for the next clear TV observation…');});
     q('[data-tv-remember]').addEventListener('click',async()=>{try{await request({action:'preference',title:q('[data-tv-title]').value,preference:q('[data-tv-preference]').value});q('[data-tv-preference]').value='';say('Your explicit media preference was saved.');await refresh();}catch(error){say(error.message);}});
