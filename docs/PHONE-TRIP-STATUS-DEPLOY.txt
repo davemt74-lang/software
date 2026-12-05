@@ -88,7 +88,8 @@ VP3 Phone trip status controls
    Immediately after the answer, say "Next time I'm here, remind me to buy
    beans". While sharing a trip with the same phone, fresh owner GPS must show
    you outside the place and then inside for at least ten seconds. The Location
-   Specialist delivers once in the original private Chat. Say "Cancel my place
+   Specialist posts once in the original private Chat, even when it is closed.
+   A generic owner notification links to the message. Say "Cancel my place
    reminder" to remove it. Reminders expire with the source trip.
 
    Run Database Upgrade to enable pickup replies on new or existing guest links.

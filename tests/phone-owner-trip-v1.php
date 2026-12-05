@@ -653,7 +653,10 @@ if(isset($visit)){
     $at=time();
     $sample=static function(int $dt,float $offset,int $accuracy=5)use($pdo,$d,$point,$stopPlace,$at):void{
         $fix=array_replace($point,['latitude'=>$stopPlace['latitude']+$offset,'longitude'=>$stopPlace['longitude'],'accuracy'=>$accuracy,'fix_at'=>$at+$dt]);
-        vp3_place_reminder_observe_v1($pdo,$d,$fix,$at+$dt);
+        vp3_phone_transaction_v1($pdo,static function()use($pdo,$d,$fix,$at,$dt):array{
+            vp3_place_reminder_observe_v1($pdo,$d,$fix,$at+$dt);
+            return [];
+        });
     };
     $sample(0,0);$sample(11,0);
     ppd_check(!vp3_place_reminder_due_v1($pdo,1,0,20),'starting inside the place does not invent a return visit');
@@ -662,6 +665,12 @@ if(isset($visit)){
     $sample(31,0.005);$sample(36,0);$sample(36,0);$sample(45,0);
     ppd_check(!vp3_place_reminder_due_v1($pdo,1,0,20),'duplicate fixes and a short dwell do not trigger a reminder');
     $sample(47,0);
+    $sample(49,0);
+    $turns=$pdo->query("SELECT COUNT(*) FROM vp3_phone_chat_turns_v1 WHERE map_link='placealert' AND conversation_id=20")->fetchColumn();
+    $notices=$pdo->query("SELECT * FROM notifications WHERE type='place_reminder'")->fetchAll(PDO::FETCH_ASSOC);
+    ppd_check((int)$turns===1&&count($notices)===1&&(int)$notices[0]['user_id']===1&&!str_contains($notices[0]['body'],'beans')
+        &&str_contains($notices[0]['target_url'],'&message_id='),'arrival writes one private message and a generic owner notice while Chat is closed');
+
     ppd_check(count(vp3_place_reminder_due_v1($pdo,1,0,20))===1&&!vp3_place_reminder_due_v1($pdo,1,0,22),'a confirmed return is due only in the original conversation');
     $pdo->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=20');
     ppd_check(!vp3_place_reminder_deliver_v1($pdo,1,20),'a private reminder cannot deliver into a shared conversation');

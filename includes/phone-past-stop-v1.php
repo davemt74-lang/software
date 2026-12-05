@@ -82,7 +82,7 @@ function vp3_past_stop_turn_v1(PDO $pdo,int $uid,int $aid,int $cid,array $plan,i
         WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 1',[$uid,$cid])->fetch(PDO::FETCH_ASSOC);
     $ref=($last['map_link']??'')==='paststop'?$last['answer']:null;
     if($plan['action']==='stopcancel'){
-        $sql="SELECT reminder_ref FROM vp3_trip_place_reminders_v1 WHERE owner_user_id=? AND conversation_id=? AND state IN ('armed','due')";
+        $sql="SELECT reminder_ref FROM vp3_trip_place_reminders_v1 WHERE owner_user_id=? AND conversation_id=? AND state='armed'";
         $params=[$uid,$cid];
         if($ref){$sql.=' AND stop_ref=?';$params[]=$ref;}
         $ids=vp3_phone_sql_v1($pdo,$sql,$params)->fetchAll(PDO::FETCH_COLUMN);
@@ -94,7 +94,7 @@ function vp3_past_stop_turn_v1(PDO $pdo,int $uid,int $aid,int $cid,array $plan,i
     $stop=$ref?vp3_past_stop_rows_v1($pdo,$uid,$now,$ref)->fetch(PDO::FETCH_ASSOC):null;
     if(!$stop)return ['Find the past stop first, then send your reminder immediately after the result.',''];
     $note=$plan['target'];
-    $existing=vp3_phone_sql_v1($pdo,"SELECT reminder_ref,note FROM vp3_trip_place_reminders_v1 WHERE stop_ref=? AND conversation_id=? AND owner_user_id=? AND state IN ('armed','due')",[$ref,$cid,$uid])->fetch(PDO::FETCH_ASSOC);
+    $existing=vp3_phone_sql_v1($pdo,"SELECT reminder_ref,note FROM vp3_trip_place_reminders_v1 WHERE stop_ref=? AND conversation_id=? AND owner_user_id=? AND state='armed'",[$ref,$cid,$uid])->fetch(PDO::FETCH_ASSOC);
     if($existing&&$existing['note']!==$note)return ['A reminder is already set for this stop. Say “Cancel my place reminder” before replacing it.',''];
     if(!$existing)vp3_phone_sql_v1($pdo,"INSERT INTO vp3_trip_place_reminders_v1(reminder_ref,stop_ref,owner_user_id,conversation_id,note,state) VALUES(?,?,?,?,?,'armed')",
         [bin2hex(random_bytes(16)),$ref,$uid,$cid,$note]);
@@ -123,7 +123,7 @@ function vp3_place_reminder_observe_v1(PDO $pdo,array $d,array $point,int $now):
 {
     if(!vp3_past_stop_ready_v1($pdo))return;
     $uid=(int)$d['owner_user_id'];
-    $rules=vp3_phone_sql_v1($pdo,"SELECT r.*,s.latitude,s.longitude FROM vp3_trip_place_reminders_v1 r
+    $rules=vp3_phone_sql_v1($pdo,"SELECT r.*,s.name,s.latitude,s.longitude FROM vp3_trip_place_reminders_v1 r
         JOIN vp3_phone_trip_stop_history_v1 s ON s.stop_ref=r.stop_ref AND s.owner_user_id=r.owner_user_id
         JOIN vp3_phone_trip_history_v1 h ON h.trip_ref=s.trip_ref AND h.owner_user_id=s.owner_user_id AND h.credential_hash=s.credential_hash AND h.device_id=s.device_id
         WHERE r.owner_user_id=? AND r.state='armed' AND s.device_id=? AND s.credential_hash=? AND h.ended_epoch>?",
@@ -147,6 +147,19 @@ function vp3_place_reminder_observe_v1(PDO $pdo,array $d,array $point,int $now):
                 elseif($at-$since>=VP3_PHONE_OWNER_ARRIVAL_DWELL_V1)$state='due';
             }else $since=0;
         }else{$outside=false;$since=0;}
+        if($state==='due'){
+            $cid=(int)$r['conversation_id'];
+            try{vp3_trip_pickup_private_chat_v1($pdo,$uid,$cid,true);}catch(Vp3PrivateOwnerChatExceptionV1){
+                vp3_phone_sql_v1($pdo,'DELETE FROM vp3_trip_place_reminders_v1 WHERE reminder_ref=?',[$r['reminder_ref']]);
+                continue;
+            }
+            require_once __DIR__.'/phone-tracking-chat-v1.php';
+            $answer='Location Specialist · Reminder at '.vp3_location_memory_chat_label_v1($r['name']).': '.$r['note'];
+            $saved=vp3_phone_chat_store_v1($pdo,$uid,0,$cid,'',$answer,'placealert',null,$r['reminder_ref'],$d['id']);
+            require_once __DIR__.'/notifications.php';
+            notification_create_locked($uid,'place_reminder','Place reminder','Open your private Agent Chat to read your reminder.',
+                url('/chat.php?agent=system&conversation_id='.$cid.'&message_id='.$saved['assistant_message_id']),'place_reminder',(int)$saved['assistant_message_id']);
+        }
         vp3_phone_sql_v1($pdo,'UPDATE vp3_trip_place_reminders_v1 SET state=?,share_ref=?,publisher_ref=?,last_fix=?,saw_outside=?,inside_since=? WHERE reminder_ref=?',
             [$state,$point['share_ref'],$point['publisher_ref'],$at,(int)$outside,$since,$r['reminder_ref']]);
     }
@@ -166,9 +179,10 @@ function vp3_place_reminder_deliver_v1(PDO $pdo,int $owner,int $cid):array
         $stop=vp3_past_stop_rows_v1($pdo,$owner,time(),$r['stop_ref'])->fetch(PDO::FETCH_ASSOC);
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_trip_place_reminders_v1 WHERE reminder_ref=?',[$r['reminder_ref']]);
         if(!$stop)continue;
-        $answer='Location Specialist · Reminder at '.vp3_location_memory_chat_label_v1($stop['name']).': '.$r['note'];
-        $saved=vp3_phone_chat_store_v1($pdo,$owner,0,$cid,'',$answer,'placealert',null,null,$stop['device_id']);
-        $updates[]=vp3_phone_chat_announcement_v1($saved)+['specialist'=>'location'];
+        $saved=vp3_phone_sql_v1($pdo,"SELECT * FROM vp3_phone_chat_turns_v1 WHERE owner_user_id=? AND agent_id=0
+            AND conversation_id=? AND map_link='placealert' AND query_hash=? ORDER BY assistant_message_id DESC LIMIT 1",
+            [$owner,$cid,$r['reminder_ref']])->fetch(PDO::FETCH_ASSOC);
+        if($saved)$updates[]=vp3_phone_chat_announcement_v1($saved)+['specialist'=>'location'];
     }
     return $updates;
 }
