@@ -78,9 +78,10 @@ function vp3_trip_list_near_v1(PDO $pdo,array $d,array $point,int $now):?array
     foreach($rows as $r)$near[]=['key'=>'saved:'.$r['id']]+$r;
     // A previously confirmed stop can identify the venue even before the owner saves it.
     $stops=vp3_phone_sql_v1($pdo,"SELECT s.stop_ref,s.name,s.latitude,s.longitude FROM vp3_phone_trip_stop_history_v1 s
-        JOIN vp3_phone_trip_history_v1 h ON h.trip_ref=s.trip_ref AND h.owner_user_id=s.owner_user_id AND h.credential_hash=s.credential_hash
+        LEFT JOIN vp3_phone_trip_history_v1 h ON h.trip_ref=s.trip_ref AND h.owner_user_id=s.owner_user_id AND h.credential_hash=s.credential_hash
+        LEFT JOIN vp3_phone_owner_trips_v1 t ON t.trip_ref=s.trip_ref AND t.owner_user_id=s.owner_user_id AND t.device_id=s.device_id AND t.credential_hash=s.credential_hash
         WHERE s.owner_user_id=? AND s.latitude BETWEEN ? AND ? AND s.device_id=? AND s.credential_hash=?
-        AND h.ended_epoch>? AND s.parked_epoch>0 AND s.finished_epoch>=s.parked_epoch AND s.outcome IN ('visited','stopped') ORDER BY s.parked_epoch DESC",
+        AND s.parked_epoch>0 AND ((h.ended_epoch>? AND s.finished_epoch>=s.parked_epoch AND s.outcome IN ('visited','stopped')) OR t.state<>'ended') ORDER BY s.parked_epoch DESC",
         [...$args,$d['id'],$d['token_hash'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
     foreach($stops as $s)$near[]=['key'=>'stop:'.$s['stop_ref'],'accuracy'=>0]+$s;
     $candidates=[];
@@ -161,7 +162,7 @@ function vp3_trip_list_view_v1(PDO $pdo,int $uid,int $cid,int $mid):array
     $d=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_phone_devices_v1 WHERE owner_user_id=? AND id=?',[$uid,$r['device_id']])->fetch(PDO::FETCH_ASSOC);$trip=$d?vp3_phone_owner_trip_row_v1($pdo,$d):null;
     $loc=$d?vp3_phone_owner_location_row_v1($pdo,$d):null;
     if(!$d||$d['device_status']!=='approved'||(int)$d['expires_at']<=time()||!$trip||$trip['trip_ref']!==$r['trip_ref']||
-        $trip['state']==='ended'||!hash_equals($d['token_hash'],$trip['credential_hash'])||!$loc||$loc['state']!=='active'||(int)$loc['expires_epoch']<=time()||
+        $trip['state']==='ended'||!hash_equals($d['token_hash'],$trip['credential_hash'])||!$loc||$loc['share_ref']!==$trip['share_ref']||$loc['state']!=='active'||(int)$loc['expires_epoch']<=time()||
         ((int)$loc['ends_epoch']>0&&(int)$loc['ends_epoch']<=time()))return $inactive;
     $place=vp3_location_memory_chat_label_v1($source['name']);$label=vp3_location_memory_chat_label_v1($title);
     if($r['status']!=='offered')return ['active'=>false,'heading'=>match($r['status']){

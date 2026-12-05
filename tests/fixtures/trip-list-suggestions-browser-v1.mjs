@@ -62,7 +62,14 @@ export async function exerciseTripListSuggestions({desktop,handset,db,site,owner
   await end();await start(place.id);offer=(await state()).list_offer;await data(await choose(offer,'arrival'));
   assert.equal(cards(),previous+1);
   await fix(-22);assert.equal(cards(),previous+1);await fix(0);assert.equal(cards(),previous+2);
-  await end();await start(place.id);offer=(await state()).list_offer;await data(await choose(offer,'skip'));
+  await end();await start(place.id);offer=(await state()).list_offer;
+  const ownerPage=await desktop.newPage();
+  await ownerPage.setViewportSize({width:390,height:844});
+  await ownerPage.goto('/phone-tracking.php?profile=trip&device_id='+device.id);
+  const inline=ownerPage.getByRole('region',{name:'Suggested list'});
+  await inline.getByRole('button',{name:'Skip'}).click({timeout:10000});
+  await inline.waitFor({state:'hidden',timeout:10000});await ownerPage.close();
+  await data(await choose(offer,'skip'));
   await fix(-22);await fix(0);assert.ok(!(await state()).list_offer);assert.equal(cards(),previous+2);
   await end();await start();await fix(-22);assert.ok(!(await state()).list_offer);await fix(0);
   offer=(await state()).list_offer;assert.match(offer.heading,/stopped at Costco/);
@@ -77,8 +84,21 @@ export async function exerciseTripListSuggestions({desktop,handset,db,site,owner
   await data(await task('share_save',{id:list,revision:revoked.record.revision,request_id:randomUUID(),shares:[{device_id:device.id,
     fingerprint:g.fingerprint,enabled:false,can_check:false,can_add:false,expected_revision:g.revision}]},8));
   assert.equal((await holder('task_lists')).lists.some(r=>r.ref===sharedRef),false);
+  await start();
+  sql(`$stmt=$pdo->prepare("INSERT INTO vp3_phone_trip_stop_history_v1(stop_ref,trip_ref,owner_user_id,device_id,credential_hash,source_ref,name,latitude,longitude,added_epoch,outcome,parked_epoch)
+    SELECT ?,trip_ref,owner_user_id,device_id,credential_hash,'waypoint','Costco North',33.432,-112.092,?,'planned',? FROM vp3_phone_owner_trips_v1 WHERE device_id=?");
+    $stmt->execute([bin2hex(random_bytes(16)),time()-29,time()-24,$argv[2]]);`,device.id);
+  await fix(-22,33.432);await fix(0,33.432);
+  assert.match((await state()).list_offer.heading,/stopped at Costco North/);
+  await end();
   await start();await fix(-22);await fix(0,33.456);assert.ok(!(await state()).list_offer);await end();
   await data(await ownerAPI('save_destination',{name:'Adjacent venue',latitude:33.45104,longitude:-112.092,favorite:false}));
   await start();await fix(-22);await fix(0);assert.ok(!(await state()).list_offer);await end();
+  const groceries=Number(sql(`$pdo->prepare("INSERT INTO agent_task_lists_v1(owner_user_id,agent_scope_id,name,name_key,created_at) VALUES(1,0,'Groceries','groceries',CURRENT_TIMESTAMP)")->execute();
+    echo $id=$pdo->lastInsertId();$pdo->prepare("INSERT INTO agent_task_list_items_v1 VALUES(?,1,'test',CURRENT_TIMESTAMP)")->execute([$id]);`));
+  const market=(await data(await ownerAPI('save_destination',{name:"Fry's Food & Drug",latitude:33.51,longitude:-112.01,favorite:false}))).place;
+  await start(market.id);assert.match((await state()).list_offer.heading,/Groceries has 1 unchecked item/);await end();
+  sql(" $pdo->prepare('DELETE FROM agent_task_list_items_v1 WHERE list_id=?')->execute([$argv[2]]);",String(groceries));
+  await start(market.id);assert.ok(!(await state()).list_offer);await end();
   console.log('PASS destination and confirmed-stop suggestions, all four choices, companion authorization, idempotent research interest and repeat visits.');
 }

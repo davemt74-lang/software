@@ -20,7 +20,11 @@ function vp3_place_list_source_v1(PDO $pdo,int $uid,string $key,int $now):?array
     if(!preg_match('/^(saved|stop):([a-f0-9]{32})$/D',$key,$m))return null;
     if($m[1]==='stop'){
         $row=vp3_past_stop_rows_v1($pdo,$uid,$now,$m[2])->fetch(PDO::FETCH_ASSOC);
-        return $row?:null;
+        if($row)return $row;
+        return vp3_phone_sql_v1($pdo,"SELECT s.* FROM vp3_phone_trip_stop_history_v1 s
+            JOIN vp3_phone_owner_trips_v1 t ON t.trip_ref=s.trip_ref AND t.owner_user_id=s.owner_user_id AND t.device_id=s.device_id AND t.credential_hash=s.credential_hash
+            JOIN vp3_phone_devices_v1 d ON d.id=t.device_id AND d.owner_user_id=t.owner_user_id AND d.token_hash=t.credential_hash
+            WHERE s.owner_user_id=? AND s.stop_ref=? AND s.parked_epoch>0 AND t.state<>'ended' AND d.device_status='approved' AND d.expires_at>?",[$uid,$m[2],$now])->fetch(PDO::FETCH_ASSOC)?:null;
     }
     return vp3_phone_sql_v1($pdo,'SELECT name,latitude,longitude,accuracy FROM vp3_phone_places_v1 WHERE owner_user_id=? AND id=? AND accuracy<=50',[$uid,$m[2]])->fetch(PDO::FETCH_ASSOC)?:null;
 }

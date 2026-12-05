@@ -32,13 +32,15 @@ function vp3_task_place_list_schema_v1(PDO $pdo): void
         saw_outside SMALLINT NOT NULL DEFAULT 0, inside_since BIGINT NOT NULL DEFAULT 0,
         $index FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
     )".$tail);
+    $offerIndex=$sqlite?'':'INDEX idx_trip_list_owner_device(owner_user_id,device_id,status),';
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_list_offers_v1 (
         trip_ref CHAR(32) NOT NULL, list_id BIGINT UNSIGNED NOT NULL, source_key VARCHAR(40) NOT NULL,
         owner_user_id INT UNSIGNED NOT NULL, device_id CHAR(32) NOT NULL, conversation_id BIGINT NOT NULL,
         message_id BIGINT NULL UNIQUE, list_message_id BIGINT NULL, origin VARCHAR(12) NOT NULL, status VARCHAR(12) NOT NULL, choice VARCHAR(12) NOT NULL DEFAULT '',
         created_epoch BIGINT NOT NULL, PRIMARY KEY(trip_ref,list_id),
-        FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
+        $offerIndex FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
     )".$tail);
+    if($sqlite)$pdo->exec('CREATE INDEX IF NOT EXISTS idx_trip_list_owner_device ON agent_trip_list_offers_v1(owner_user_id,device_id,status)');
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_list_dwell_v1 (
         device_id CHAR(32) PRIMARY KEY, owner_user_id INT UNSIGNED NOT NULL, trip_ref CHAR(32) NOT NULL,
         source_key VARCHAR(40) NOT NULL, publisher_ref CHAR(32) NOT NULL, first_fix BIGINT NOT NULL,last_fix BIGINT NOT NULL, travel_metres DOUBLE NOT NULL DEFAULT 0,
