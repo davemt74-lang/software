@@ -25,7 +25,12 @@ declare(strict_types=1);
     vp3_desk_task_reminders_v1($pdo,2,$at,200);
     $next=$act(2,'node_read',['id'=>$node])['node']['source']['task']['reminder_epoch'];
     yes($next===$at+2*86400,'the manual recurring reminder advances by its configured interval');
-    $act(2,'task_progress',['id'=>$node,'expected_revision'=>1,'progress'=>'blocked','note'=>'Need venue contact','operation_id'=>$id()]);
+    $edit=['id'=>$node,'expected_revision'=>1,'operation_id'=>$id(),'title'=>$in['title'],'note'=>'Edited team instructions','assignee_id'=>2,'due_local'=>'',
+        'reminder_local'=>gmdate('Y-m-d\TH:i',$next),'timezone'=>'UTC','priority'=>9,'repeat_days'=>3];
+    $act(1,'task_edit',$edit);
+    $changed=$act(1,'node_read',['id'=>$node])['node']['source']['task'];
+    yes($changed['priority']===9&&$changed['repeat_days']===3&&$changed['story_id']===$story,'editing manual scheduling keeps the same task and attached story');
+    $act(2,'task_progress',['id'=>$node,'expected_revision'=>2,'progress'=>'blocked','note'=>'Need venue contact','operation_id'=>$id()]);
     $sn=$act(1,'node_read',['id'=>$story])['node'];
     $act(1,'story_mark_ready',['id'=>$story,'expected_revision'=>$sn['revision'],'review_token'=>$sn['readiness']['review_token'],'operation_id'=>$id()]);
     $native=$sn['video_story_id'];

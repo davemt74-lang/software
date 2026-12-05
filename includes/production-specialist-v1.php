@@ -26,7 +26,7 @@ function vp3_production_specialist_board_v1(PDO $pdo,array $s): array
             $v=$view['video_delivery'];
             if ($v['state']==='draft') continue;
             $cuts[]=$base+['story_id'=>$v['story']['node_id']??null,'state'=>$v['state'],'version'=>$v['version'],'deliveries'=>(int)($v['review_work']['delivery_count']??0),
-                'cut_group'=>hash('sha256',json_encode(vp3_desk_video_group_args_v1(vp3_desk_video_row_v1($pdo,$id)),JSON_THROW_ON_ERROR)),
+                'cut_group'=>$v['cut_group'],
                 'next_actor'=>match($v['state']) {'pending','approved'=>'Production owner','changes_requested'=>'Video contributor',default=>''},
                 'can_review'=>$owner&&$active&&in_array($v['state'],['pending','approved','changes_requested'],true)];
         }

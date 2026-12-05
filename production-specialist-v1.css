@@ -1,3 +1,8 @@
+.production-desk-page #desk-dialog:has(.vp3-production-specialist) {
+  position:fixed; inset:.5rem .5rem auto auto; margin:0; box-sizing:border-box;
+  width:min(34rem,calc(100% - 1rem)); max-width:calc(100% - 1rem); max-height:calc(100dvh - 1rem);
+}
+.vp3-production-specialist video { max-width:100%; }
 .vp3-production-specialist { display:grid; gap:.75rem; min-width:0; overflow-wrap:anywhere; }
 .vp3-production-specialist h2,.vp3-production-specialist h3,.vp3-production-specialist p { margin:.35rem 0; }
 .vp3-production-specialist label,.vp3-production-specialist form,.vp3-production-specialist fieldset { display:grid; gap:.4rem; min-width:0; }

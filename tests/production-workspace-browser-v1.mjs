@@ -71,7 +71,7 @@ try{
  writeFileSync(site+'/task-sidebar-fixture.php',readFileSync(repo+'/tests/fixtures/production-task-sidebar-page-v1.php'));
  sql("$p->exec('CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,is_read INTEGER DEFAULT 0,created_at TEXT DEFAULT CURRENT_TIMESTAMP,read_at TEXT)');");
  const {checkProductionSpecialist}=await import('./fixtures/production-specialist-browser-v1.mjs');
- await checkProductionSpecialist({origin,ownerContext,production,call,holder,binding,id,check});
+ await checkProductionSpecialist({origin,ownerContext,member:users[1],production,call,holder,binding,id,check});
  check(pageErrors.length===0&&errors==='',`native PHP and actual Chrome have no runtime errors: ${pageErrors.join('; ')} ${errors}`);
  console.log('PRODUCTION_WORKSPACE_BROWSER_V1=PASS '+checks+' checks');
 }finally{await browser?.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}rmSync(root,{recursive:true,force:true});}

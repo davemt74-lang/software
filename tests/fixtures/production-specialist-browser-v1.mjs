@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function checkProductionSpecialist({origin,ownerContext,production,call,holder,binding,id,check}){
+export async function checkProductionSpecialist({origin,ownerContext,member,production,call,holder,binding,id,check}){
   const pid=id(),story=id(),page=await ownerContext.newPage(),errors=[];
   page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
   const seed={id:pid,operation_id:id(),expected_revision:0,title:'Specialist browser shoot',brief:'Film the marquee. Interview the host.',project_id:0};
@@ -38,7 +38,7 @@ export async function checkProductionSpecialist({origin,ownerContext,production,
     await page.getByRole('button',{name:'Production Specialist',exact:true}).click();
     const desk=page.locator('#desk-dialog .vp3-production-specialist');
     await desk.getByRole('heading',{name:seed.title}).waitFor();
-    check(await desk.getByLabel('Production',{exact:true}).inputValue()===pid&&await desk.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'the mobile Desk opens the scoped specialist popup without horizontal overflow');
+    check(await desk.getByLabel('Production',{exact:true}).inputValue()===pid&&await desk.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&innerWidth-n.closest('dialog').getBoundingClientRect().right<=12),'the mobile Desk opens the scoped specialist popup without horizontal overflow');
     await desk.getByRole('button',{name:'Draft shot list from brief'}).click();await desk.getByLabel('Source brief').selectOption(story);
     await desk.getByLabel('Shot title').nth(1).waitFor();
     check(await desk.getByLabel('Shot title').first().inputValue()==='Record the entrance.','the editable draft comes from the selected saved story brief');
@@ -52,6 +52,34 @@ export async function checkProductionSpecialist({origin,ownerContext,production,
     check(after.length===1&&received.task.title==='Establish the entrance'&&received.task.story_title==='Venue interview','only the selected edited shot reaches the exact phone and story');
     await desk.getByRole('button',{name:'Back to briefing'}).click();
     await desk.getByText('0 / 1 required captures approved').waitFor();
+    const memberContext=await ownerContext.browser().newContext();
+    try{
+      await memberContext.addCookies([{name:'PHPSESSID',value:member.session,url:origin}]);
+      const m=await memberContext.newPage();m.setDefaultTimeout(10000);m.on('pageerror',e=>errors.push(e.message));
+      for(const [role,revision] of [['contributor',0],['viewer',1]]){
+        const saved=await call('/api/production-desk-v1.php','member_save',{production_id:pid,email:'member2@example.test',role,expected_revision:revision,operation_id:id()});
+        assert.equal(saved.ok,true);
+        if(role==='contributor')assert.equal((await call('/api/production-desk-v1.php','task_create',{production_id:pid,id:id(),operation_id:id(),story_id:story,
+          title:'Contributor handoff',note:'',assignee_id:2,due_local:'',reminder_local:'',priority:6,repeat_days:0,timezone:'UTC'})).ok,true);
+        for(const width of [1280,390]){
+          await m.setViewportSize({width,height:844});await m.goto(origin+'/production-desk.php?production='+pid);
+          await m.getByRole('button',{name:'Production Specialist',exact:true}).click();const cv=m.locator('#desk-dialog .vp3-production-specialist');
+          await cv.getByText(role+' · active',{exact:true}).waitFor();
+          assert.equal(await cv.getByRole('button',{name:'+ Production Task'}).count(),0);
+          assert.equal(await cv.getByText('Establish the entrance',{exact:true}).count(),0);
+          if(role==='contributor'){await cv.locator('article').filter({hasText:'Contributor handoff'}).getByRole('button',{name:'Open task'}).click();await cv.getByRole('button',{name:'Mark complete'}).waitFor();}
+          check(true,role+' sees the authorized specialist controls at '+width+' px');
+        }
+      }
+      assert.equal((await production('production_archive',{id:pid,operation_id:id(),expected_revision:1})).ok,true);
+      for(const width of [1280,390]){
+        await page.setViewportSize({width,height:844});await page.goto(origin+'/production-desk.php?production='+pid);
+        await page.getByRole('button',{name:'Production Specialist',exact:true}).click();
+        await desk.getByText('owner · archived',{exact:true}).waitFor();
+        check(await desk.getByRole('button',{name:'+ Production Task'}).count()===0&&await desk.getByRole('button',{name:'Request capture'}).count()===0,
+          'archived production is readable with owner mutations closed at '+width+' px');
+      }
+    }finally{await memberContext.close();}
     check(errors.length===0,'the specialist desktop and phone journeys have no browser runtime errors');
   }catch(e){console.error('Specialist state',await page.locator('body').innerText().then(x=>x.slice(-1200)),errors);throw e;}finally{await page.close();}
 }
