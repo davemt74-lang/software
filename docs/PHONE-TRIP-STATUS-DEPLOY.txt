@@ -81,6 +81,14 @@ VP3 Phone trip status controls
    and the archive keeps no GPS trail. A remembered visit appears in private
    Location memory only after confirmation.
 
+   Run Database Upgrade to enable pickup replies on new or existing guest links.
+   Allow pickup replies is off by default. Turn it on beside Copy link. A guest
+   can send I’m outside, Coming out or Give me 5 min. The owner sees the latest
+   Guest reply and Open in Agent Chat on the trip card. The Location Specialist
+   posts each changed status to the owner's private main Agent Chat even while
+   Chat is closed. Open the linked conversation to read it. Anyone with the
+   link can reply while enabled. Turning replies off keeps the ETA link working.
+
    From Connected phones, with route sharing on, choose ETA only or
    ETA + live map under Temporary trip link. Create the link, then use Copy
    link on desktop or mobile. The recipient opens it in a browser without

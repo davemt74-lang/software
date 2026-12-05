@@ -226,8 +226,8 @@ function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $de
     }
     $path='/phone-tracking.php?'.http_build_query(array_filter(['agent'=>$aid,'conversation_id'=>$cid,
         'connect'=>$mapLink==='connect'?1:null,'panel'=>in_array($mapLink,['history','places'],true)?$mapLink:null,
-        'device_id'=>$deviceId,'profile'=>$mapLink==='information'?'information':null],static fn($v)=>$v!==null));
-    $label=match($mapLink) {'connect'=>'Show phone QR code','history'=>'Open location history','places'=>'Open saved places','information'=>'Open phone information exchange',default=>'Open tracking map'};
+        'device_id'=>$deviceId,'profile'=>match($mapLink){'information'=>'information','pickup_reply'=>'trip',default=>null}],static fn($v)=>$v!==null));
+    $label=match($mapLink) {'connect'=>'Show phone QR code','history'=>'Open location history','places'=>'Open saved places','pickup_reply'=>'Open trip','information'=>'Open phone information exchange',default=>'Open tracking map'};
     return [['type'=>'open_url','label'=>$label,'url'=>url($path)]];
 }
 
@@ -648,7 +648,8 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
     $informationPending=(bool)vp3_phone_information_announcements_v1($pdo,$uid,$aid,$cid,false);
     require_once __DIR__.'/video-export-chat-v1.php';
     $exportPending=vp3_video_export_chat_pending_v1($pdo,$uid,$aid,$cid);
-    if (!$exportPending && !$productionPending && !$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
+    $pickupPending=vp3_location_pickup_pending_v1($pdo,$uid,$aid,$cid);
+    if (!$pickupPending && !$exportPending && !$productionPending && !$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
     vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
     $eligible=static function(int $offerId) use($pdo,$user,$principal,$input,$cid): bool {
         try {
@@ -680,6 +681,7 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
                 $updates[]=vp3_phone_chat_announcement_v1($row);
             }
         }
+        if($pickupPending)$updates=array_merge($updates,vp3_location_pickup_updates_v1($pdo,$uid,$cid));
         if($productionPending)$updates=array_merge($updates,vp3_production_announcements_v1($pdo,$uid,$aid,$cid,true));
         if ($informationPending) $updates=array_merge($updates,vp3_phone_information_announcements_v1($pdo,$uid,$aid,$cid,true));
         if ($pairedPending) $updates=array_merge($updates,vp3_paired_phone_owner_updates_v1($pdo,$uid,$aid,$cid));
@@ -758,6 +760,12 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                     $rows[$i]['message']='The submitted media is no longer available.';
                     $context['actions']=[];
                 }
+            } elseif ($record['map_link']==='pickup_reply') {
+                try{
+                    vp3_trip_pickup_private_chat_v1($pdo,(int)$user['id'],$cid,false);
+                    $rows[$i]['message']=$record['answer'];
+                    $context['specialist']='location';
+                }catch(Vp3PrivateOwnerChatExceptionV1){$context['actions']=[];}
             } elseif ($record['map_link']==='video_export') {
                 require_once __DIR__.'/video-export-chat-v1.php';
                 $result=vp3_video_export_chat_result_v1($pdo,$user,$record);

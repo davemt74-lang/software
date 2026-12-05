@@ -63,7 +63,7 @@ try{
   const upstream='http://127.0.0.1:'+provider.address().port;
   const db=(command)=>execFileSync(php,['-r',command,path.join(temp,'data.sqlite')],{encoding:'utf8'});
   db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('CREATE TABLE notifications (
-    id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER
+    id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP,is_read INTEGER DEFAULT 0
   )');`);
   app=spawn(php,['-d','session.save_path='+sessions,'-d','display_errors=0','-S','127.0.0.1:'+port,'-t',site],
     {env:{...process.env,VP3_PHONE_ROUTE_OSRM_URL:upstream,VP3_PHONE_DRIVE_OVERPASS_URL:upstream+'/interpreter'},stdio:['ignore','ignore','pipe']});
@@ -537,6 +537,40 @@ try{
   assert.equal((await phoneAPI(handset,'status')).ok(),true);
   assert.equal(JSON.stringify(await data(await phoneAPI(handset,'status'))).includes(etaLink.split('#')[1]),false,'guest capabilities stay on the owner UI');
 
+  const sendPickup=(link,choice,revision)=>guestContext.request.post(new URL(link).pathname,{
+    headers:{'X-VP3-Trip-Guest':'1'},data:{capability:new URL(link).hash.slice(1),choice,revision}
+  });
+  const allowPickup=guestPanel.getByLabel('Allow pickup replies');
+  assert.equal(await allowPickup.isChecked(),false);
+  assert.equal((await sendPickup(etaLink,'outside',0)).status(),403);
+  await allowPickup.check();
+  await guestPanel.getByText('Pickup replies enabled.').waitFor();
+  await guestPage.setViewportSize({width:390,height:844});
+  await guestPage.getByRole('button',{name:'I’m outside'}).click();
+  await guestPage.getByText('Sent · I’m outside').waitFor();
+  await guestPanel.getByText(/Guest reply · I’m outside/).waitFor();
+  assert.equal((await sendPickup(etaLink,'outside',0)).status(),200,'retry has no duplicate chat turn');
+  assert.equal((await sendPickup(etaLink,'five_minutes',0)).status(),409,'an older tab cannot overwrite a newer choice');
+  assert.equal((await sendPickup(etaLink,'free text',1)).status(),404);
+  const authorizedTrip=(await data(await projectGuest(etaLink))).trip;
+  assert.equal(authorizedTrip.reply_revision,1);
+  assert.equal(Object.hasOwn(authorizedTrip,'point'),false);
+  assert.equal(Object.hasOwn(authorizedTrip,'conversation_id'),false);
+  const chatLink=await guestPanel.getByRole('link',{name:'Open in Agent Chat'}).getAttribute('href');
+  const replyChat=Number(new URL(chatLink,baseURL).searchParams.get('conversation_id'));
+  const chatRead=async(action,fields={})=>data(await desktop.request.post('/api/chat.php',{
+    headers:{'X-VP3-Working-Attention':owner.binding},data:{action,after_id:1,csrf_token:owner.csrf,conversation_id:replyChat,agent_context:{user_agent_id:0},...fields}
+  }));
+  const updates=(await chatRead('activity',{phone_updates:true})).phone_updates;
+  assert.equal(updates.filter(x=>x.specialist==='location'&&x.speech.includes('Guest reply: I’m outside')).length,1);
+  assert.equal((await chatRead('activity',{phone_updates:true})).phone_updates.filter(x=>x.specialist==='location').length,0);
+  const thread=await chatRead('load');
+  assert.ok(thread.messages.some(m=>m.message==='Location Specialist · Guest reply: I’m outside'));
+  await allowPickup.uncheck();
+  await guestPanel.getByText('Pickup replies turned off.').waitFor();
+  assert.equal((await sendPickup(etaLink,'coming_out',1)).status(),403);
+  assert.ok((await projectGuest(etaLink)).ok(),'turning off replies keeps the ETA link working');
+
   await main.setViewportSize({width:390,height:844});
   await guestPanel.getByLabel('Share with guests').selectOption('map');
   await guestPanel.getByRole('button',{name:'Replace link',exact:true}).click();
@@ -545,6 +579,7 @@ try{
   await guestPanel.getByText('Link copied.',{exact:true}).waitFor();
   const mapLink=await main.evaluate(()=>navigator.clipboard.readText());
   assert.notEqual(mapLink,etaLink);
+  assert.equal((await sendPickup(etaLink,'coming_out',1)).status(),404);
   assert.equal((await projectGuest(etaLink)).status(),404,'replacing a link invalidates the previous capability');
   await guestPage.goto(mapLink);
   await guestPage.getByRole('region',{name:'Live trip map'}).waitFor();
@@ -623,6 +658,7 @@ try{
   await main.getByRole('button',{name:'End trip',exact:true}).click();
   await guestPanel.waitFor({state:'hidden'});
   assert.equal((await projectGuest(endLink)).status(),404,'ending the trip ends an otherwise-valid guest link');
+  assert.equal((await sendPickup(endLink,'outside',0)).status(),404,'an ended trip cannot accept guest replies');
   const historyQuery=new URLSearchParams({action:'trip_history',device_id:device.id});
   const archived=(await data(await desktop.request.get('/api/phone-tracking-v1.php?'+historyQuery,{
     headers:{'X-VP3-Working-Attention':owner.binding}
