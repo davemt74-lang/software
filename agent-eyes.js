@@ -1010,6 +1010,7 @@
       keepVisibleIdentities(person=>person.introduced||person.manual||String(person.id)!==id);renderLiveParticipants();showSampleStatus();
       try{
         await adapter.revokeLocalRecognition(id,'visual');
+        window.dispatchEvent(new CustomEvent('vp3:photographer-visual-revoked',{detail:{id}}));
         await loadProfiles({force:true});savedPortraits();enrollmentSay('Visual recognition turned off.');
       }catch(error){enrollmentSay(String(error.message||'Visual recognition could not be turned off.'));}
       finally{revokingVisual.delete(id);showSampleStatus();}

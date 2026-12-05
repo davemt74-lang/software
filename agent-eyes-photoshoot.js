@@ -11,9 +11,9 @@
       <div class="vp3-eyes-camera"><video muted autoplay playsinline aria-label="Live camera preview"></video></div>
       <p data-status role="status" aria-live="polite">Camera ready.</p>
       <label>What would you like feedback on?<input data-question maxlength="400" placeholder="How do I look today?"></label>
-      <p class="vp3-photo-note">The AI reviews each shot. Only its reply is saved to Chat.</p>
+      <p class="vp3-photo-note">The AI reviews each shot. You choose which photos to keep.</p>
       <div class="vp3-photo-actions"><button data-shutter>Take photo</button><button data-cancel hidden>Cancel shot</button></div>
-      <section data-review hidden><img alt="Last photo"><div class="vp3-photo-actions"><button data-download>Download photo</button><button data-remember>Use as comparison</button></div></section>
+      <section data-review hidden><img alt="Last photo"><div class="vp3-photo-actions"><button data-download>Download photo</button><button data-remember>Compare this session</button><button data-keep hidden>Remember this look on this device</button></div></section>
       <button data-forget hidden>Forget comparison</button>
       <details><summary>Photographer settings</summary>
       <label>Proactive photos<select data-mode><option value="off">Manual only</option><option value="ask">Ask before each photo</option><option value="occasional">Allow occasional photos</option></select></label>
@@ -35,6 +35,7 @@
     let previousVisit='', invited = false, openedCamera = false, nextCheck = 0, probing = false, returnTo = null;
     const context = () => window.VP3ParticipantContinuity?.selectedContext?.() ? null : adapter.liveSensoryContext();
     const scope = c => c ? [c.owner_user_id, c.agent_id, c.conversation_id].join(':') : '';
+    const referenceKey = key => 'vp3:photoshoot:comparison:'+key;
     const sync = c => {
       if (scope(context()) === scope(c)) return window.STONEFELLOW_CHAT_CONTINUITY_V87?.syncConversation?.(c.conversation_id);
     };
@@ -101,6 +102,13 @@
       const s = await request(c,'state');
       if (epoch !== generation || key !== scope(context())) throw Error('Chat changed.');
       settings = s; loadedFor = key;
+      if (!comparison || comparison.scope!==key) {
+        try {
+          const saved=JSON.parse(localStorage.getItem(referenceKey(key))||'null');
+          if(saved?.scope===key && /^profile:[1-9]\d*:[a-f0-9]{32}$/.test(saved.subject) && saved.image?.startsWith('data:image/jpeg;base64,'))comparison=saved;
+        } catch {}
+      }
+      find('forget').hidden=!comparison;
       find('mode').value = s.mode; find('minutes').value = String(s.minutes); find('preference').value = s.preference;
       controls(); return s;
     }
@@ -156,8 +164,9 @@
       photoIcon(false); status('Photo taken. Looking at the image…');
       last = {image, subject:src.subject, scope:scope(run.ctx)};
       drawer.querySelector('[data-review] img').src = image; find('review').hidden = false;
+      find('keep').hidden=!src.subject.startsWith('profile:');
       const reference = comparison?.subject === src.subject && comparison.scope === scope(run.ctx) ? comparison.image : '';
-      const answer = await call(run,'analyze',{image, reference, question:run.auto ? '' : find('question').value.trim()});
+      const answer = await call(run,'analyze',{image, reference, baseline_subject:reference && src.subject.startsWith('profile:') ? src.subject : '', question:run.auto ? '' : find('question').value.trim()});
       verify(run);
       if (answer.action === 'reply') {
         await call(run,'publish'); verify(run); status(answer.message); await sync(run.ctx);
@@ -215,7 +224,23 @@
     find('shutter').onclick=handle(manual); find('save').onclick=handle(save);
     find('download').onclick=()=>{if(last){const a=document.createElement('a');a.href=last.image;a.download='agent-eyes-photo.jpg';a.click();}};
     find('remember').onclick=()=>{if(last){comparison={...last};find('forget').hidden=false;status('Comparison kept for this Chat session.');}};
-    find('forget').onclick=()=>{comparison=null;find('forget').hidden=true;status('Comparison forgotten.');};
+    function forget(key) {
+      if(op)cancel();
+      localStorage.removeItem(referenceKey(key));comparison=null;find('forget').hidden=true;
+    }
+    find('keep').onclick=handle(()=>{
+      if(!last||last.scope!==scope(context())||source()?.subject!==last.subject||!last.subject.startsWith('profile:'))
+        throw Error('Keep the same recognized person in view to remember this look.');
+      localStorage.setItem(referenceKey(last.scope),JSON.stringify(last));
+      comparison={...last};find('forget').hidden=false;status('This photo will be used for comparisons with this person in this Chat until you forget it.');
+    });
+    find('forget').onclick=handle(()=>{forget(scope(context()));status('Comparison forgotten.');});
+    for(const name of ['vp3:participant-forgotten','vp3:photographer-visual-revoked'])window.addEventListener(name,e=>{
+      if(comparison?.subject.startsWith('profile:'+e.detail?.id+':'))forget(comparison.scope);
+    });
+    window.addEventListener('storage',e=>{
+      if(e.key===referenceKey(loadedFor)){cancel();comparison=null;loadedFor='';find('forget').hidden=true;}
+    });
     function command(text) {
       const t=text.trim().replace(/[.!?]+$/,'').toLowerCase();
       if(invited && /^(yes|yes please|allow this photo|take it|go ahead)$/.test(t))return handle(manual);

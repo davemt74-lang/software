@@ -9,7 +9,7 @@ function vp3_shoot_install(PDO $db): void
         minutes INTEGER NOT NULL DEFAULT 60, preference VARCHAR(400) NOT NULL DEFAULT '',
         revision INTEGER NOT NULL DEFAULT 0, next_at BIGINT NOT NULL DEFAULT 0,
         ticket CHAR(36) NOT NULL DEFAULT '', phase VARCHAR(16) NOT NULL DEFAULT '', expires BIGINT NOT NULL DEFAULT 0,
-        proactive INTEGER NOT NULL DEFAULT 0, sources VARCHAR(2200) NOT NULL DEFAULT '', draft VARCHAR(700) NOT NULL DEFAULT '',
+        proactive INTEGER NOT NULL DEFAULT 0, sources VARCHAR(2200) NOT NULL DEFAULT '', baseline_subject VARCHAR(120) NOT NULL DEFAULT '', draft VARCHAR(700) NOT NULL DEFAULT '',
         PRIMARY KEY(owner_id,agent_id,chat_id,device)
     )");
 }
@@ -66,10 +66,14 @@ function vp3_shoot_policy(PDO $db,array $user,int $agent,int $chat,bool $require
 
 function vp3_shoot_subject_current(PDO $db,array $key,array $row): void
 {
-    if(empty($row['proactive'])||$row['mode']!=='occasional'||!str_starts_with($row['subject'],'profile:'))return;
-    [, $id,$revision]=explode(':',$row['subject']);
-    $q=vp3_shoot_query($db,'SELECT local_visual_consent_revision FROM studio_participants WHERE owner_user_id=? AND id=? AND is_active=1 AND local_visual_consent=1',[$key[0],$id]);
-    if($q->fetchColumn()!==$revision)throw new RuntimeException('The participant’s camera permission changed.',409);
+    $subjects=[$row['baseline_subject']];
+    if(!empty($row['proactive'])&&$row['mode']==='occasional')$subjects[]=$row['subject'];
+    foreach(array_unique($subjects) as $subject){
+        if(!str_starts_with($subject,'profile:'))continue;
+        [, $id,$revision]=explode(':',$subject);
+        $q=vp3_shoot_query($db,'SELECT local_visual_consent_revision FROM studio_participants WHERE owner_user_id=? AND id=? AND is_active=1 AND local_visual_consent=1',[$key[0],$id]);
+        if($q->fetchColumn()!==$revision)throw new RuntimeException('The participant’s camera permission changed.',409);
+    }
 }
 
 function vp3_shoot_sources_current(PDO $db,array $user,array $key,array $row): void
@@ -147,24 +151,24 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
         if(!in_array($mode,['off','ask','occasional'],true)||!in_array($minutes,[15,30,60,120],true)
             ||!is_string($subject)||strlen($subject)>120||($mode==='occasional'&&!preg_match('/\A(?:profile:[1-9]\d*:[a-f0-9]{32}|visit:[a-zA-Z0-9:_-]{1,110})\z/',$subject)))
             throw new RuntimeException('Choose a mode and a single person for occasional photos.',422);
-        if(!$write("mode=?,subject=?,minutes=?,preference=?,revision=revision+1,phase='',draft='',sources='',ticket=''",[$mode,$subject,$minutes,mb_substr((string)($in['preference']??''),0,400)]))throw $stale();
+        if(!$write("mode=?,subject=?,minutes=?,preference=?,revision=revision+1,phase='',draft='',sources='',baseline_subject='',ticket=''",[$mode,$subject,$minutes,mb_substr((string)($in['preference']??''),0,400)]))throw $stale();
         return vp3_shoot_settings($read());
     }
     if(!vp3_shoot_uuid($ticket))throw $stale();
     if($action==='cancel'){
-        $write("phase='',draft='',expires=0",[],'AND ticket=?',[$ticket]);return [];
+        $write("phase='',draft='',expires=0,ticket=?",[$ticket],"AND (ticket=? OR phase='')",[$ticket]);return [];
     }
     if(in_array($action,['manual','plan'],true)){
         $auto=$action==='plan';
         if($auto){
             if($row['mode']==='off'||(int)$row['next_at']>$now)return ['action'=>'skip'];
             $access(true);
-            vp3_shoot_subject_current($db,$key,$row);
+            vp3_shoot_subject_current($db,$key,array_replace($row,['proactive'=>1,'baseline_subject'=>'']));
         }
         $condition="AND (phase='' OR expires<=?) AND ticket<>?".($auto?" AND next_at<=? AND mode<>'off'":'');
         $params=$auto?[$now,$ticket,$now]:[$now,$ticket];
         $phase=$auto?'planning':'ready';
-        if(!$write('ticket=?,phase=?,expires=?,proactive=?,sources=\'\',draft=\'\''.($auto?',next_at=?':''),
+        if(!$write('ticket=?,phase=?,expires=?,proactive=?,baseline_subject=\'\',sources=\'\',draft=\'\''.($auto?',next_at=?':''),
             array_merge([$ticket,$phase,$now+180,(int)$auto],$auto?[$now+60*(int)$row['minutes']]:[]),$condition,$params)){
             if($auto)return ['action'=>'skip'];throw $stale();
         }
@@ -173,7 +177,10 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
         if(!$write("phase='ready'",[],"AND ticket=? AND phase='offered' AND expires>?",[$ticket,$now]))throw $stale();
         return ['action'=>'ready'];
     }elseif($action==='analyze'){
-        if(!$write("phase='analyzing',expires=?",[$now+180],"AND ticket=? AND phase='ready' AND expires>?",[$ticket,$now]))throw $stale();
+        $baseline=$in['baseline_subject']??'';
+        if(!is_string($baseline)||($baseline!==''&&(!preg_match('/\Aprofile:[1-9]\d{0,15}:[a-f0-9]{32}\z/D',$baseline)||empty($in['reference']))))
+            throw new RuntimeException('Review the comparison photo again.',422);
+        if(!$write("phase='analyzing',expires=?,baseline_subject=?",[$now+180,$baseline],"AND ticket=? AND phase='ready' AND expires>?",[$ticket,$now]))throw $stale();
     }elseif($action==='publish'){
         $db->beginTransaction();
         try{

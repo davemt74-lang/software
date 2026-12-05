@@ -31,12 +31,12 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Content-Type','text/html;charset=utf-8');
   res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/agent-orb.css"><link rel="stylesheet" href="/agent-eyes-photoshoot.css">
   <main id="chatThread"></main><form id="chatForm"><input id="chatInput"></form><script>
-  window.acquired=0;window.synced=[];window.voices=[];window.faceCount=1;
+  window.seen=[];addEventListener('vp3:participant-presence',e=>{window.seen=e.detail.rows||[];});window.acquired=0;window.synced=[];window.voices=[];window.faceCount=1;
   window.STONEFELLOW_CHAT={userId:1,agentId:2};window.VP3_ORB_CONFIG={ownerKey:'1',csrf:'test',chatUrl:'/chat.php'};
   window.STONEFELLOW_CHAT_CONTINUITY=window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,agentId:()=>2,conversationId:()=>3,syncConversation:async id=>synced.push(id)};
   window.VP3_ORB_ADAPTER={ownerKey:'1',chatUrl:'/chat.php',state:()=>({state:'idle'}),isMainChat:()=>true,busy:()=>false,
     liveSensoryContext:()=>({owner_user_id:1,agent_id:2,conversation_id:3}),cameraAllowed:async()=>true,
-    recordEyes:async()=>({}),loadEyesProfiles:async()=>[],loadVoiceProfiles:async()=>[]};
+    recordEyes:async()=>({}),loadEyesProfiles:async()=>[{id:'7',name:'David',consentRevision:'a'.repeat(32),recognitionEnabled:true,embeddings:Array.from({length:3},()=>Array.from({length:32},(_,i)=>i===0?1:0))}],loadVoiceProfiles:async()=>[]};
   window.VP3VoiceGuard={clear(){},inviteIntroduction(){},wasVoiceTurn:()=>true,hasRecognizedTurn:()=>false};
   addEventListener('vp3:chat-route',e=>voices.push(e.detail.state));
   const cam=document.createElement('canvas');cam.width=640;cam.height=480;
@@ -57,6 +57,7 @@ try{
   const drawer=page.locator('.vp3-photo-drawer'),icon=page.locator('.vp3-photo-icon');
   assert.equal(await form('Start a photoshoot'),false);await drawer.waitFor();
   await page.waitForFunction(()=>window.VP3AgentEyes?.diagnostics?.().startup?.state==='ready'||document.querySelector('[data-eyes-status]')?.textContent.includes('Camera active'));
+  await page.waitForFunction(()=>seen.some(p=>String(p.participant_id)==='7'));
   assert.equal(await page.evaluate(()=>acquired),1);
   assert.equal(await page.evaluate(()=>document.querySelector('.vp3-photo-drawer video').srcObject===document.querySelector('.vp3-eyes-panel video').srcObject),true);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -87,6 +88,21 @@ try{
   const count=calls.filter(b=>b.action==='analyze').length;
   await drawer.locator('[data-shutter]').click();await icon.waitFor();await page.evaluate(()=>window.faceCount=2);
   await icon.waitFor({state:'detached'});assert.equal(calls.filter(b=>b.action==='analyze').length,count);
+  await drawer.locator('[data-stop]').click();await drawer.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>!window.VP3AgentEyes.isActive());
+  await page.evaluate(()=>window.faceCount=1);
+  await form('Start a photoshoot');await page.waitForFunction(()=>document.querySelector('[data-eyes-status]')?.textContent.includes('Camera active'));
+  await page.waitForFunction(()=>seen.some(p=>String(p.participant_id)==='7'));await drawer.locator('[data-shutter]').click();await drawer.locator('[data-keep]').waitFor();
+  await drawer.getByText('Photo checked. The agent chose to stay quiet.').waitFor();
+  await drawer.locator('[data-keep]').click();await drawer.getByText(/will be used for comparisons/).waitFor();
+  await page.reload();await page.waitForFunction(()=>window.VP3EyesShoot);
+  await form('Start a photoshoot');await drawer.locator('[data-forget]').waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-eyes-status]')?.textContent.includes('Camera active'));
+  await page.waitForFunction(()=>seen.some(p=>String(p.participant_id)==='7'));await drawer.locator('[data-shutter]').click();
+  await drawer.getByText('Photo checked. The agent chose to stay quiet.').waitFor();
+  const remembered=calls.filter(b=>b.action==='analyze').at(-1);
+  assert.equal(remembered.baseline_subject,'profile:7:'+ 'a'.repeat(32));assert(remembered.reference.startsWith('data:image/jpeg;base64,'));
+  await drawer.locator('[data-forget]').click();assert.equal(await page.evaluate(()=>localStorage.getItem('vp3:photoshoot:comparison:1:2:3')),null);
   await drawer.locator('[data-stop]').click();await drawer.waitFor({state:'hidden'});
   await page.waitForFunction(()=>!window.VP3AgentEyes.isActive());assert.deepEqual(errors,[]);
   console.log('Passed real Agent Eyes + orb submit, manual/voice, preview reuse, cancellation, comparison, ask/allow, quiet and bystander tests on mobile and desktop.');

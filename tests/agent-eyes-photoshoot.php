@@ -2,11 +2,20 @@
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/agent-eyes-photoshoot.php';
 
-$db=new PDO('sqlite::memory:');$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
+$dsn=getenv('VP3_PHOTOSHOOT_TEST_DSN');
+$db=$dsn?new PDO($dsn,(string)getenv('VP3_MYSQL_TEST_USER'),(string)getenv('VP3_MYSQL_TEST_PASSWORD')):new PDO('sqlite::memory:');
+$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
+$autoId='INTEGER PRIMARY KEY';
+if($dsn){
+    $schema='vp3_photo_test_'.bin2hex(random_bytes(8));
+    $db->exec("CREATE DATABASE $schema");$db->exec("USE $schema");
+    register_shutdown_function(static fn()=>$db->exec("DROP DATABASE $schema"));
+    $autoId='INTEGER PRIMARY KEY AUTO_INCREMENT';
+}
 vp3_shoot_install($db);vp3_shoot_install($db);
 $db->exec("CREATE TABLE chat_conversations(id INTEGER,user_id INTEGER,updated_at TEXT);
 INSERT INTO chat_conversations VALUES(3,1,'');
-CREATE TABLE chat_messages(id INTEGER PRIMARY KEY, conversation_id INTEGER,user_id INTEGER,role TEXT,message TEXT,context_json TEXT,created_at TEXT);
+CREATE TABLE chat_messages(id $autoId, conversation_id INTEGER,user_id INTEGER,role TEXT,message TEXT,context_json TEXT,created_at TEXT);
 CREATE TABLE studio_participants(id INTEGER,owner_user_id INTEGER,is_active INTEGER,local_visual_consent INTEGER,local_visual_consent_revision TEXT)");
 $key=[1,2,3,'00000000-0000-4000-8000-000000000001'];
 $ticket=fn()=>sprintf('10000000-0000-4000-8000-%012d',random_int(1,9999999));
@@ -87,4 +96,7 @@ $jpeg='data:image/jpeg;base64,'.base64_encode(file_get_contents(__DIR__.'/fixtur
 check($dispatch('analyze',['image'=>$jpeg,'reference'=>$jpeg,'question'=>'Which lighting works?'])['action']==='reply','real JPEG and comparison reach analysis');
 check($sentImages===[$jpeg,$jpeg]&&$packet['has_comparison']&&$packet['user_request']==='Which lighting works?'&&$meter['service']==='conversation'&&!$meter['background'],'foreground model gets ordered photos and original question');
 $dispatch('publish');check(!str_contains(json_encode($db->query('SELECT * FROM vp3_eyes_photoshoot')->fetchAll()),'data:image'),'no pixels retained in service records');
-echo "$checks total software checks passed\n";
+$next();$dispatch('manual');
+rejects(fn()=>$dispatch('analyze',['image'=>$jpeg,'reference'=>$jpeg,'baseline_subject'=>'profile:8:'.$visual]),'stored reference cannot be sent after profile consent is revoked');
+$next();$dispatch('cancel');rejects(fn()=>$dispatch('manual'),'cancel arriving before start prevents a late shot');
+echo "$checks total software checks passed on ".$db->getAttribute(PDO::ATTR_DRIVER_NAME)."\n";
