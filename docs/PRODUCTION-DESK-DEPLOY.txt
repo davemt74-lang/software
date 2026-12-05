@@ -48,6 +48,28 @@ Story Review Queue
   Mark Ready on the story to clear its review. If the task was removed, open
   the story to review the remaining work. Earlier review flags are included.
 
+Finished Video Delivery
+- Run Database Upgrade to add finished-video deliveries and review decisions.
+- In the private Agent Chat, choose Add to Production on a ready MP4. Select
+  an active production you can contribute to and optionally a visible story.
+  Private draft is the default. Choose Share with production team to submit
+  the exact exported file for review. A private draft can be shared later
+  using Share for review in its existing desk card.
+- Shared finished videos appear on the Production Desk and linked story.
+  The production owner's Review videos button opens the awaiting-review list.
+  Open a version to preview or download its MP4, approve it, or request
+  revisions with instructions. The contributor can open their source editor.
+- Each new exported asset from the same contributor/project/story has a new
+  numbered version. Earlier approved cuts remain current until the owner
+  approves a new submission. Version history keeps previous approvals and
+  review notes. Moving a desk card changes its grouping, and the original
+  delivery story remains attached to its version history.
+- Repeating the same delivery does not duplicate the video or change its
+  sharing. Existing source permissions control preview, download and review.
+  Only the contributor can share, withdraw or remove their own video.
+- Video approvals and story readiness are individually reviewed. The existing
+  story-level Mark Ready control continues to record the owner's story review.
+
 This package does not deploy itself or make a carrier call. Storyboards, image
 generation, executable connections and autonomous planning are future work.
 Database rollback is not claimed. Retain backups before upgrading.

@@ -734,6 +734,8 @@ $initiativeWorkbenchRuntime = ($profileWorkspaceRuntime === ''
     . '<script src="'.e(url('/chat-media-commands-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-media-commands-v1.js'),0,12))).'" defer></script>';
 require_once __DIR__.'/includes/production-email-view-v1.php';
 $initiativeWorkbenchRuntime .= vp3_production_email_runtime_v1($user,$workingAttentionBinding);
+$initiativeWorkbenchRuntime .= '<link rel="stylesheet" href="'.e(url('/production-video-v1.css?v='.substr(hash_file('sha256',__DIR__.'/production-video-v1.css'),0,12))).'">'
+    . '<script src="'.e(url('/production-video-v1.js?v='.substr(hash_file('sha256',__DIR__.'/production-video-v1.js'),0,12))).'" defer></script>';
 $initiativeWorkbenchRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-email-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-email-v1.css'),0,12))).'">'
     . '<link rel="stylesheet" href="'.e(url('/email-writing-preferences-v1.css?v='.substr(hash_file('sha256',__DIR__.'/email-writing-preferences-v1.css'),0,12))).'">'
     . '<link rel="stylesheet" href="'.e(url('/chat-email-composer-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-email-composer-v1.css'),0,12))).'">'

@@ -18,6 +18,12 @@ function vp3_desk_task_history_ready_v1(PDO $pdo): bool
     return schema_metadata_table_exists($pdo,'vp3_desk_task_history_v1');
 }
 
+function vp3_desk_video_ready_v1(PDO $pdo): bool
+{
+    return schema_metadata_table_exists($pdo,'vp3_desk_video_deliveries_v1')
+        && schema_metadata_table_exists($pdo,'vp3_desk_video_reviews_v1');
+}
+
 /** Explicit Database Upgrade only. Desk content is shared; layout belongs to a member. */
 function vp3_desk_install_v1(PDO $pdo, string $tail): void
 {
@@ -86,6 +92,25 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         progress_state VARCHAR(16) NOT NULL DEFAULT 'open', progress_note VARCHAR(1000) NOT NULL DEFAULT '',
         FOREIGN KEY(node_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE
     )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_video_deliveries_v1 (
+        node_id CHAR(32) PRIMARY KEY, production_id CHAR(32) NOT NULL,
+        source_owner_id INT UNSIGNED NOT NULL, project_id BIGINT UNSIGNED NOT NULL,
+        story_id CHAR(32) NOT NULL, export_id CHAR(32) NOT NULL,
+        asset_id BIGINT UNSIGNED NOT NULL, project_revision CHAR(64) NOT NULL,
+        version_number INT NOT NULL, review_state VARCHAR(24) NOT NULL,
+        reviewed_epoch BIGINT NOT NULL DEFAULT 0, created_epoch BIGINT NOT NULL,
+        UNIQUE(production_id,source_owner_id,project_id,story_id,version_number),
+        UNIQUE(production_id,source_owner_id,story_id,asset_id),
+        FOREIGN KEY(node_id) REFERENCES vp3_desk_nodes_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_desk_video_reviews_v1 (
+        event_id CHAR(32) PRIMARY KEY, node_id CHAR(32) NOT NULL,
+        reviewer_id INT UNSIGNED NOT NULL, decision VARCHAR(24) NOT NULL,
+        note VARCHAR(1000) NOT NULL, created_epoch BIGINT NOT NULL,
+        FOREIGN KEY(node_id) REFERENCES vp3_desk_video_deliveries_v1(node_id) ON DELETE CASCADE,
+        FOREIGN KEY(event_id) REFERENCES vp3_desk_activity_v1(id) ON DELETE CASCADE
+    )".$tail);
     foreach (['progress_state'=>"VARCHAR(16) NOT NULL DEFAULT 'open'",'progress_note'=>"VARCHAR(1000) NOT NULL DEFAULT ''"] as $column=>$definition) {
         if (!schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1',$column)) {
             $pdo->exec("ALTER TABLE vp3_desk_tasks_v1 ADD COLUMN $column $definition");
@@ -98,6 +123,7 @@ function vp3_desk_install_v1(PDO $pdo, string $tail): void
         ['vp3_desk_email_checks_v1','idx_desk_checks_v1','node_id,check_number,id'],
         ['vp3_desk_email_watch_v1','idx_desk_watch_v1','enabled,next_epoch'],
         ['vp3_desk_tasks_v1','idx_desk_task_reminders_v1','reminded_epoch,reminder_epoch,assignee_id'],
+        ['vp3_desk_video_reviews_v1','idx_desk_video_reviews_v1','node_id,created_epoch,event_id'],
     ] as [$table,$name,$columns]) {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') $pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table ($columns)");
         else {

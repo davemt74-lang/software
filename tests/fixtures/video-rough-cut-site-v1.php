@@ -23,6 +23,12 @@ if ($argv[2] === 'install') {
     }
     vp3_specialist_management_ensure_schema_v1($pdo);
     vp3_video_export_install_v1($pdo);
+    require_once $argv[1].'/includes/production-desk-v1.php';
+    $production=str_repeat('a',32);$story=str_repeat('b',32);
+    vp3_desk_q_v1($pdo,"INSERT INTO vp3_productions_v1 VALUES(?,2,'Interview production','',NULL,'active',1,1,1)",[$production]);
+    vp3_desk_q_v1($pdo,"INSERT INTO vp3_production_members_v1 VALUES(?,1,'contributor',1,1)",[$production]);
+    vp3_desk_call_v1($pdo,2,'story_create',['production_id'=>$production,'id'=>$story,'operation_id'=>str_repeat('c',32),
+        'title'=>'Interview story','note'=>'','shared'=>true,'folder_id'=>null],static fn()=>true);
 } else {
     $user = $pdo->query('SELECT * FROM users WHERE id=1')->fetch(PDO::FETCH_ASSOC);
     $state = vp3_specialist_management_state_v1($pdo,$user);

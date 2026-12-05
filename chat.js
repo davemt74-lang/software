@@ -1979,6 +1979,12 @@
 
   function agentActionHtml(action) {
     if (!action) return '';
+    if (action.type==='video_export_production') {
+      if (!/^[a-f0-9]{32}$/.test(action.export_id) || !Number.isSafeInteger(action.message_id) || action.message_id<1
+        || !Number.isSafeInteger(action.asset_id) || action.asset_id<1 || action.agent_id!==initiativePage.agent
+        || action.conversation_id!==conversationId) return '';
+      return `<button class="chat-agent-action-button" type="button" data-production-video-export="${action.export_id}" data-production-video-message="${action.message_id}" data-production-video-asset="${action.asset_id}">Add to Production</button>`;
+    }
     if (action.type==='video_export_preview' || action.type==='video_export_download') {
       const href=codingCanvasLocalUrl(action.url);
       if (!Number.isSafeInteger(action.asset_id) || action.asset_id<1 || !href?.pathname.endsWith('/media-library-file-v86.php')
@@ -5961,6 +5967,22 @@
   }
 
   thread.addEventListener('click', event => {
+    const delivery=event.target.closest('[data-production-video-export]');
+    if (delivery) {
+      const message=delivery.closest('[data-chat-message-role="assistant"]');
+      const cid=Number(message?.dataset.chatConversationId), receipt=Number(delivery.dataset.productionVideoMessage);
+      const exportId=delivery.dataset.productionVideoExport, asset=Number(delivery.dataset.productionVideoAsset);
+      const revision=chatRevision;
+      const current=()=>delivery.isConnected && revision===chatRevision && cid===conversationId && initiativeIdentityMatchesV1()
+        && !historyParticipant && !window.VP3ParticipantContinuity?.selectedContext?.();
+      const api=codingCanvasLocalUrl(cfg.endpoint);
+      if (event.isTrusted && api && current() && Number(message.dataset.chatMessageId)===receipt
+        && /^[a-f0-9]{32}$/.test(exportId) && Number.isSafeInteger(asset) && asset>0 && Number.isSafeInteger(receipt) && receipt>0) {
+        window.VP3ProductionVideoV1?.open({trigger:delivery,endpoint:new URL('production-desk-v1.php',api),
+          binding:initiativePage.binding,csrf:initiativePage.csrf,source:{export_id:exportId,asset_id:asset,message_id:receipt},current});
+      }
+      return;
+    }
     const retryExport=event.target.closest('[data-video-export-retry]');
     if (retryExport) {
       if (event.isTrusted) void retryVideoExportV1(retryExport);

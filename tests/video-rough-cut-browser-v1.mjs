@@ -246,12 +246,13 @@ try {
       'Top of Mind links the exact Chat receipt and excludes another thread');
     writeFileSync(site+'/export-owner-chat.html',`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
       <link rel="stylesheet" href="chat.css">
+      <link rel="stylesheet" href="production-video-v1.css">
       <div class="chat-app"><aside class="chat-sidebar"><button id="newChatButton">New chat</button><div id="chatHistory"></div></aside>
       <main class="chat-main"><header class="chat-topbar">Agent Chat</header><section class="chat-thread" id="chatThread"><div id="chatWelcome" hidden></div></section>
       <div class="chat-composer-shell" id="chatComposerShell"><form class="chat-composer" id="chatForm"><textarea id="chatInput"></textarea>
       <button id="sendChatButton">Send</button></form></div></main></div>
       <script>window.STONEFELLOW_CHAT=${JSON.stringify({...chatConfig,endpoint:'/api/chat.php',initialView:'chat',initialConversationId:conversation})};</script>
-      <script src="chat.js"></script>`);
+      <script src="production-video-v1.js"></script><script src="chat.js"></script>`);
     const chatPage = await context.newPage();
     chatPage.on('pageerror',error=>pageErrors.push(error.message));
     await chatPage.goto(origin+'/export-owner-chat.html');
@@ -301,6 +302,96 @@ try {
       && runWorker()==='idle','one ready card follows the retry and the old failure is no longer actionable');
     check(!pageErrors.length&&!errors,'Chat export delivery produced no PHP or script errors: '+pageErrors.join('; ')+errors);
     console.log(`VIDEO_EXPORT_CHAT_BROWSER_V1=PASS (${checks-deliveryStart} cases)`);
+
+    const productionStart=checks,production='a'.repeat(32),story='b'.repeat(32);
+    const attachToProduction=async (messageId,shared)=>{
+      await chatPage.bringToFront();
+      await message(messageId).getByRole('button',{name:'Add to Production',exact:true}).click();
+      const picker=chatPage.getByRole('dialog',{name:'Add video to production'});
+      try {
+        await picker.getByLabel('Production',{exact:true}).selectOption(production,{timeout:10000});
+      } catch (error) {
+        throw new Error(error.message+' '+JSON.stringify(await chatPage.evaluate(()=>({
+          module:!!window.VP3ProductionVideoV1,dialog:document.querySelector('.production-video-dialog')?.innerText,
+          selects:[...document.querySelectorAll('.production-video-dialog select')].map(s=>({html:s.outerHTML,disabled:s.disabled}))
+        })))+' '+pageErrors.join('; ')+errors);
+      }
+      await picker.getByLabel('Story (optional)',{exact:true}).selectOption(story);
+      assert.equal(await picker.getByLabel('Sharing',{exact:true}).inputValue(),'private');
+      if(shared)await picker.getByLabel('Sharing',{exact:true}).selectOption('team');
+      const bounds=await picker.boundingBox();
+      assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=391);
+      await picker.getByRole('button',{name:shared?'Share for review':'Save private draft',exact:true}).click();
+      const link=picker.getByRole('link',{name:'Open in Production Desk'});
+      await link.waitFor();
+      const destination=new URL(await link.getAttribute('href'),origin);
+      assert.equal(destination.searchParams.get('production'),production);
+      const saved=destination.searchParams.get('source');
+      await picker.getByRole('button',{name:'Close',exact:true}).click();
+      return {saved,href:destination.href};
+    };
+    await chatPage.setViewportSize({width:390,height:844});
+    const firstDelivery=await attachToProduction(receipt.message_id,false);
+    const firstUrl=origin+'/production-desk-media-v1.php?production='+production+'&node='+firstDelivery.saved;
+    check((await fetch(firstUrl,{headers:{Cookie:'PHPSESSID='+outsider.session}})).status===404,
+      'the real mobile Chat picker saves a private story-linked draft without exposing bytes to the producer');
+    const contributor=await context.newPage();
+    contributor.on('pageerror',error=>pageErrors.push(error.message));
+    await contributor.goto(firstDelivery.href);
+    const contribution=contributor.getByRole('dialog').getByRole('region',{name:'Finished video review'});
+    await contribution.getByText('Version 1 · Private draft',{exact:true}).first().waitFor();
+    await contribution.getByRole('button',{name:'Share for review',exact:true}).click();
+    await contribution.getByText('Version 1 · Awaiting review',{exact:true}).first().waitFor();
+    const producerContext=await browser.newContext({viewport:{width:1280,height:900}});
+    await producerContext.addCookies([{name:'PHPSESSID',value:outsider.session,url:origin}]);
+    const producer=await producerContext.newPage();producer.on('pageerror',error=>pageErrors.push(error.message));
+    await producer.goto(firstDelivery.href);
+    const review=producer.getByRole('dialog').getByRole('region',{name:'Finished video review'});
+    await review.getByRole('button',{name:'Approve',exact:true}).waitFor();
+    const [teamDownload]=await Promise.all([producer.waitForEvent('download'),review.getByRole('link',{name:'Download MP4',exact:true}).click()]);
+    await teamDownload.saveAs(root+'/production-approved-first.mp4');
+    check(readFileSync(root+'/production-approved-first.mp4').equals(readFileSync(root+'/chat-download.mp4')),
+      'sharing the private draft authorizes the production owner to download the exact rendered file');
+    await review.getByRole('button',{name:'Approve',exact:true}).click();
+    await review.getByText('Version 1 · Approved',{exact:true}).first().waitFor();
+    check(await review.getByRole('button',{name:'Approve',exact:true}).count()===0,
+      'the owner’s review approves version one through the real Production Desk');
+    const nextDelivery=await attachToProduction(recovered,true);
+    await producer.goto(nextDelivery.href);
+    await review.getByText('Version 2 · Awaiting review',{exact:true}).first().waitFor();
+    check(await review.getByText('Version 1 · Approved',{exact:true}).count()===1,
+      'version two awaits review while the earlier exported cut remains approved');
+    await review.getByRole('textbox',{name:'Review notes'}).fill('Tighten the introduction.');
+    await review.getByRole('button',{name:'Request revisions',exact:true}).click();
+    await review.getByText('Version 2 · Revisions requested',{exact:true}).first().waitFor();
+    await contributor.goto(nextDelivery.href);
+    await contribution.getByText('Tighten the introduction.',{exact:true}).waitFor();
+    check(await contribution.getByRole('link',{name:'Open video project',exact:true}).count()===1
+      && await contribution.getByRole('button',{name:'Approve',exact:true}).count()===0,
+      'the contributor sees the request and editor link while owner approval remains owner-only');
+    await producer.bringToFront();
+    await review.getByRole('button',{name:'Approve',exact:true}).click();
+    await review.getByText('Version 2 · Approved',{exact:true}).first().waitFor();
+    await review.getByText('Version 1 · Previously approved',{exact:true}).waitFor();
+    check(await review.getByText('Tighten the introduction.',{exact:true}).count()===1,
+      'the latest approval keeps the earlier cut and original revision instructions in history');
+    await review.getByRole('button',{name:'Open version 1',exact:true}).click();
+    await review.getByText('Version 1 · Previously approved',{exact:true}).first().waitFor();
+    check((await review.getByRole('link',{name:'Download MP4',exact:true}).getAttribute('href')).includes(firstDelivery.saved),
+      'the historical approved cut retains an independent authorized download');
+    await producer.goto(origin+'/production-desk.php?production='+production+'&source='+story);
+    const storyPanel=producer.getByRole('dialog');
+    await storyPanel.getByRole('heading',{name:'Finished videos',exact:true}).waitFor();
+    check(await storyPanel.getByRole('button',{name:/Version 2 · Approved/}).count()===1,
+      'the actual story inspector links the current approved cut');
+    const revoke=await ownerCall('/api/production-desk-v1.php','member_remove',
+      {production_id:production,user_id:1,expected_revision:1,operation_id:op(),csrf_token:outsider.csrf},
+      {Cookie:'PHPSESSID='+outsider.session,'X-VP3-Working-Attention':outsider.binding});
+    check(revoke.ok&&(await fetch(firstUrl,{headers:{Cookie:'PHPSESSID='+outsider.session}})).status===404
+      &&(await fetch(firstUrl,{headers:{Cookie:holderCookie}})).status===401,
+      'revoking the contributor withdraws previously shared MP4 access and paired holders cannot read the desk');
+    check(!pageErrors.length&&!errors,'production delivery and review produce no PHP or script errors: '+pageErrors.join('; ')+errors);
+    console.log(`PRODUCTION_VIDEO_DELIVERY_BROWSER_V1=PASS (${checks-productionStart} cases)`);
   }
 } finally {
   await browser?.close();
