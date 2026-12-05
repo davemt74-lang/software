@@ -617,7 +617,11 @@ try{
   db(`$pdo=new PDO('sqlite:'.$argv[1]);$lastFix=time()-120;
     $pdo->prepare('UPDATE vp3_phone_owner_locations_v1 SET fix_at=?,updated_epoch=? WHERE share_ref=?')
         ->execute([$lastFix,$lastFix,$argv[2]]);`,beforeGap.point.share_ref);
+  // Guest polling intentionally pauses in hidden tabs. Read the seeded outage on a visible guest page.
+  await guestPage.bringToFront();
+  await guestPage.reload();
   await guestPage.getByText(/Last GPS update 2 min ago/).waitFor();
+  await returned.bringToFront();
   await returned.getByText(/Last known location from.*Last GPS update 2 min ago/).first().waitFor();
   assert.equal(await guestPage.locator('[data-trip-eta]').isVisible(),false);
   const waitingTrip=(await data(await projectGuest(endLink))).trip;
@@ -626,6 +630,7 @@ try{
   assert.equal(Object.hasOwn(waitingTrip,'point'),false);
   await desktop.setGeolocation({latitude:33.45,longitude:-112.080,accuracy:6});
   await desktop.setOffline(false);
+  await guestPage.bringToFront();
   await guestPage.locator('[data-trip-eta]').waitFor({timeout:60000});
   await returned.getByText(/Live location from/).first().waitFor();
   const recovered=await locationState();
@@ -716,7 +721,7 @@ try{
   }))).location_memory;
   assert.ok(memory.visits.some(visit=>visit.label==='Restroom'));
   assert.ok(restroom.ref);
-  await exercisePlaceLists({desktop,db,site,owner,ownerAPI,data,device,cid:replyChat,chatRead,stopRef:restroom.ref});
+  await exercisePlaceLists({desktop,handset,db,site,owner,ownerAPI,data,device,cid:replyChat,chatRead,stopRef:restroom.ref});
   assert.deepEqual(errors,[]);
   console.log('PASS On the Way browser: spoken search and stop review, desktop and mobile guest links, guest revocation, ordered waypoints, GPS stop tracking, explicit visit and favorite saves, past-stop Chat search, and one-time return reminders.');
 }finally{

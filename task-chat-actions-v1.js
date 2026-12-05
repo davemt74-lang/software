@@ -5,7 +5,7 @@
   function bind(element,context,hooks) {
     if (!element || !hooks || bindings.has(element) || !window.VP3TaskWorkspaceV1) return;
     const receipt = context.tool_receipt;
-    if (!context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
+    if (!context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
       && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;
     if (!hooks.current()) return;
     const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
@@ -30,8 +30,30 @@
         if ([401,403,404,409,419].includes(error.status)) box.querySelectorAll('button,select').forEach(b => b.remove());
       } finally { busy = false; if (hooks.current()) box.querySelectorAll('button').forEach(b => b.disabled = false); }
     }
+    if(context.task_context?.trip_list_offer){
+      for(const [choice,label] of Object.entries({now:'Show now',arrival:'Show on arrival',always:'Always show here',skip:'Skip'})){
+        box.append(make(label,async()=>{
+          busy=true;const buttons=[...box.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
+          try{
+            const out=await window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'trip_list_choice',message_id:hooks.messageId,choice});
+            if(hooks.current()){
+              buttons.forEach(b=>b.remove());notice(out.message);
+              if(out.checklist_url){const link=document.createElement('a');link.href=out.checklist_url;link.textContent='Open checklist';box.append(link);}
+            }
+          }catch(e){if(hooks.current()){buttons.forEach(b=>b.disabled=[403,404,409].includes(e.status));notice(e.message);}}
+          finally{busy=false;}
+        }));
+      }
+      return;
+    }
     if(context.task_context?.place_list){
       const checklist=document.createElement('div');box.prepend(checklist);
+      const whole=make('Request list research',async()=>{
+        whole.disabled=true;
+        try{const out=await window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'research_interest',kind:'list',id:context.task_context.list_id});notice(out.message);}
+        catch(e){notice(e.message);whole.disabled=false;}
+      });
+      if(context.task_context.list_id)box.append(whole);
       const read=()=>window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'place_list_items',message_id:hooks.messageId});
       function render(items){
         if(!hooks.current())return;
@@ -39,7 +61,14 @@
         for(const item of items){
           const label=document.createElement('label'),check=document.createElement('input');
           check.type='checkbox';check.checked=item.done;check.disabled=item.done;
-          label.append(check,document.createTextNode(' '+item.title));checklist.append(label,document.createElement('br'));
+          label.append(check,document.createTextNode(' '+item.title));checklist.append(label);
+          const research=make('Request item research',async()=>{
+            research.disabled=true;
+            try{const out=await window.VP3TaskWorkspaceV1.request(hooks.scope,{action:'research_interest',kind:'task',id:item.id});notice(out.message);}
+            catch(e){notice(e.message);research.disabled=false;}
+          });
+          research.setAttribute('aria-label','Request research for '+item.title);
+          checklist.append(research,document.createElement('br'));
           check.addEventListener('change',async event=>{
             if(!event.isTrusted||busy||!hooks.current())return;
             busy=true;checklist.querySelectorAll('input').forEach(node=>node.disabled=true);

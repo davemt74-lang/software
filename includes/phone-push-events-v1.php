@@ -12,7 +12,10 @@ function vp3_phone_push_source_target_v1(PDO $pdo,array $d,array $source,int $no
     $type=$source['type']??null;$id=$source['id']??null;$revision=$source['revision']??null;
     if($type==='shared_list'){
         require_once __DIR__.'/agent-task-controls-v1.php';
-        return vp3_task_ft_push_target_v4($pdo,$d,$source,$now);
+        $target=vp3_task_ft_push_target_v4($pdo,$d,$source,$now);
+        if($target||!schema_metadata_table_exists($pdo,'agent_place_list_phone_v1'))return $target;
+        require_once __DIR__.'/trip-list-suggestions-v1.php';
+        return vp3_trip_list_push_target_v1($pdo,$d,$source,$now);
     }
     if($type==='task_reminder'){
         require_once __DIR__.'/task-reminder-followthrough-v2.php';

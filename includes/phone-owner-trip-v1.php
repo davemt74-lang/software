@@ -121,6 +121,8 @@ function vp3_phone_owner_trip_transition_v1(PDO $pdo,array $d,array $t,string $s
         vp3_phone_trip_stop_clear_v1($pdo,$t['trip_ref']);
         vp3_phone_drive_clear_v1($pdo,$t['trip_ref'],true);
     }
+    if($state==='ended'&&schema_metadata_table_exists($pdo,'agent_trip_list_dwell_v1'))
+        vp3_phone_sql_v1($pdo,'DELETE FROM agent_trip_list_dwell_v1 WHERE device_id=? AND trip_ref=?',[$d['id'],$t['trip_ref']]);
     if($state==='arrived')vp3_phone_trip_schedule_auto_end_v1($pdo,$d,$t,$now);
     if(in_array($state,['arrived','ended'],true)&&schema_metadata_table_exists($pdo,'vp3_phone_trip_pickups_v1')){
         vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_pickups_v1 WHERE trip_ref=?'.($state==='arrived'?" AND state='pending'":''),[$t['trip_ref']]);

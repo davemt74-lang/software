@@ -164,6 +164,10 @@ function vp3_task_controls_link_schedule_v1(PDO $pdo,array $u,array $p,array $re
 function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array $input,?DateTimeImmutable $now=null): array
 {
     vp3_task_controls_scope_v1($pdo,$u,$p,$cid);$now??=reminder_now_v1();$action=$input['action']??'';
+    if(in_array($action,['trip_list_choice','research_interest'],true)){
+        require_once __DIR__.'/trip-list-suggestions-v1.php';
+        return vp3_trip_list_request_v1($pdo,$u,$p,$cid,$input);
+    }
     if(in_array($action,['place_list_read','place_list_preview','place_list_save','place_list_remove','place_list_items','place_list_check'],true)){
         require_once __DIR__.'/task-place-lists-v1.php';
         return vp3_place_lists_request_v1($pdo,$u,$p,$cid,$input);

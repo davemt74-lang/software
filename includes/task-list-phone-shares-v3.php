@@ -98,6 +98,13 @@ function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $i
             $cursor=$input['cursor']??'';if($cursor!=='')vp3_task_ref_v3($cursor);
             $q=$pdo->prepare('SELECT share_ref FROM agent_task_phone_shares_v3 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND enabled=1'.($cursor!==''?' AND share_ref<?':'').' ORDER BY share_ref DESC LIMIT 21');$q->execute([$owner,$d['id'],$hash,...($cursor!==''?[$cursor]:[])]);$rows=$q->fetchAll(PDO::FETCH_COLUMN);$out=[];
             foreach(array_slice($rows,0,20) as $ref)try{[$g,$u,$p,$list]=vp3_task_phone_grant_v3($pdo,$d,$ref);$out[]=['ref'=>$ref,'name'=>$list['title'],'can_check'=>(bool)$g['can_check'],'can_add'=>(bool)$g['can_add']];}catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404],true))throw $e;}
+            if(schema_metadata_table_exists($pdo,'agent_place_list_phone_v1')){
+                foreach($out as &$entry){
+                    $notice=vp3_task_row_v3($pdo,'SELECT created_epoch FROM agent_place_list_phone_v1 WHERE share_ref=? AND owner_user_id=? AND created_epoch>?',[$entry['ref'],$owner,$now->getTimestamp()-3600]);
+                    if($notice)$entry['ready_epoch']=(int)$notice['created_epoch'];
+                }
+                unset($entry);
+            }
             return ['lists'=>$out,'next_cursor'=>count($rows)>20?$rows[19]:null];
         }
         [$g,$u,$p,$list]=vp3_task_phone_grant_v3($pdo,$d,vp3_task_ref_v3($input['share_ref']??null));

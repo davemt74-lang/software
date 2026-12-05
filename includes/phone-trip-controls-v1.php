@@ -157,6 +157,10 @@ function vp3_phone_trip_destination_owner_v1(PDO $pdo,int $owner,string $action,
             vp3_phone_trip_guest_clear_v1($pdo,$ref);
             vp3_phone_trip_stop_clear_v1($pdo,$ref);
             vp3_phone_drive_clear_v1($pdo,$ref);
+            if(schema_metadata_table_exists($pdo,'agent_trip_list_offers_v1')){
+                require_once __DIR__.'/trip-list-suggestions-v1.php';
+                vp3_trip_list_destination_v1($pdo,$d,array_replace($trip,['destination_place_id'=>$place]),$now);
+            }
             $notice=vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'owner_trip_dest','id'=>$eventRef,'revision'=>$revision+1,'expires_epoch'=>$expires],$now);
         }
         vp3_phone_trip_control_record_v1($pdo,$d,$hash,$signature,$now);

@@ -83,6 +83,8 @@
       if (item.reminder) { const r = item.reminder; article.append(el('small','Reminder: ' + r.status + (r.next_at ? ' · ' + new Date(r.next_at).toLocaleString(undefined,{timeZone:r.timezone}) : '') + ' · ' + r.timezone + ' · ' + r.recurrence)); }
       const act = payload => command(item,payload);
       if (item.kind === 'list') actions.append(button('Share with phones',() => shareView(item)),button('Follow-through',() => followthroughView(item)));
+      if (['task','list'].includes(item.kind)&&!item.archived_at&&Number(scope.agent)===0)
+        actions.append(button(item.kind==='list'?'Request list research':'Request item research',()=>act({action:'research_interest'})));
       if (item.kind==='list'&&!item.archived_at&&Number(scope.agent)===0) actions.append(button('Attach to a place',()=>placeView(item)));
       if (item.reminder) actions.append(button('History & follow-ups',() => historyView(item)));
       if (item.archived_at) actions.append(button('Restore',() => act({action:'restore'})));

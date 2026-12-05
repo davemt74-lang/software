@@ -401,7 +401,36 @@
   removeStopFavorite.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('remove_favorite',selected()?.owner_location?.trip?.current?.stop_plan?.shared_favorite?.id);});
   suggestedDismiss.addEventListener('click',event=>{if(event.isTrusted)void changeStopSuggestion('dismiss',selected()?.owner_location?.trip?.current?.stop_plan?.suggestion?.ref);});
 
+  const listPanel=byId('phone-trip-list-offer');
+  let displayedOffer=null,listSaving=false;
+  listPanel?.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-list-choice]'),offer=displayedOffer;
+    if(!button||!offer||listSaving)return;
+    listSaving=true;
+    const controls=[...listPanel.querySelectorAll('button')];controls.forEach(b=>b.disabled=true);
+    try{
+      const res=await fetch(root.dataset.taskApi,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'trip_list_choice',csrf_token:root.dataset.csrf,owner_key:root.dataset.listOwner,agent_id:0,
+          conversation_id:offer.conversation_id,message_id:offer.message_id,choice:button.dataset.listChoice})});
+      const value=await res.json();if(!res.ok||!value.ok)throw Error(value.error||'Refresh the trip and try again.');
+      if(displayedOffer?.message_id===offer.message_id){
+        byId('phone-status').textContent=value.message;
+        if(value.checklist_url){location.assign(value.checklist_url);return;}
+      }
+      await refresh();
+    }catch(e){if(displayedOffer?.message_id===offer.message_id)listPanel.querySelector('[role=status]').textContent=e.message;}
+    finally{listSaving=false;controls.forEach(b=>b.disabled=false);}
+  });
   function renderTripGuest(device){
+    if(listPanel){
+      const offer=device?.list_offer;
+      if(offer?.message_id!==displayedOffer?.message_id)listPanel.querySelector('[role=status]').textContent='';
+      displayedOffer=offer;listPanel.hidden=!offer;
+      listPanel.querySelector('[data-list-offer-heading]').textContent=offer?.heading||'';
+      const link=listPanel.querySelector('[data-list-offer-chat]');
+      if(offer)link.href='chat.php?agent=system&conversation_id='+offer.conversation_id+'&message_id='+offer.message_id;
+      else link.removeAttribute('href');
+    }
     const guest=device?.trip_guest,trip=device?.owner_location?.trip?.current;
     const active=guest&&trip?.trip_ref===guest.trip_ref&&trip.route_sharing?.enabled&&['on_my_way','nearby'].includes(trip.state);
     const link=active&&guest.link?.expires_epoch>seconds()?guest.link:null;

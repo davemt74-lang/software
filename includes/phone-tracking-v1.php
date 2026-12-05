@@ -332,7 +332,7 @@ function vp3_phone_owner_v1(PDO $pdo, int $owner, string $action, array $input):
             AND d.expires_at>? ORDER BY d.created_at DESC,d.id LIMIT 32",
             [$owner,$now])->fetchAll(PDO::FETCH_ASSOC);
         return ['devices'=>array_map(static fn(array $row): array => vp3_phone_public_v1($row,$now)+['checkins'=>vp3_phone_checkin_view_v1($pdo,$row,$now),
-            'owner_location'=>vp3_phone_owner_location_view_v1($pdo,$row,$now),'trip_guest'=>vp3_phone_trip_guest_owner_view_v1($pdo,$row,$now)], $rows),
+            'owner_location'=>vp3_phone_owner_location_view_v1($pdo,$row,$now),'trip_guest'=>vp3_phone_trip_guest_owner_view_v1($pdo,$row,$now)]+vp3_phone_owner_list_offer_summary_v1($pdo,$row), $rows),
             'server_time'=>$now,'stale_seconds'=>VP3_PHONE_FRESH_SECONDS_V1];
     }
     if (!in_array($action,['invite','approve','deny','request_start','stop','revoke','set_preferences','set_holder_place_access','request_history','stop_history','delete_history'],true)) throw new RuntimeException('Unknown phone action.', 422);
@@ -626,4 +626,19 @@ function vp3_phone_device_v1(PDO $pdo, string $token, string $action, array $inp
     }
     // Return no owner or device data, after committing the withdrawal.
     return $result ?: throw new RuntimeException('Phone connection unavailable.',403);
+}
+
+/** Only the signed-in owner state response can contain private list suggestions. */
+function vp3_phone_owner_list_offer_summary_v1(PDO $pdo,array $row):array
+{
+    if($row['device_status']!=='approved'||!schema_metadata_table_exists($pdo,'agent_trip_list_offers_v1'))return [];
+    $offer=vp3_phone_sql_v1($pdo,"SELECT o.message_id,o.conversation_id FROM agent_trip_list_offers_v1 o
+        JOIN vp3_phone_owner_trips_v1 t ON t.trip_ref=o.trip_ref AND t.state<>'ended'
+        WHERE o.owner_user_id=? AND o.device_id=? AND o.status='offered' ORDER BY o.created_epoch DESC,o.message_id DESC LIMIT 1",
+        [(int)$row['owner_user_id'],$row['id']])->fetch(PDO::FETCH_ASSOC);
+    if(!$offer)return [];
+    require_once __DIR__.'/trip-list-suggestions-v1.php';
+    $cid=(int)$offer['conversation_id'];$mid=(int)$offer['message_id'];
+    $v=vp3_trip_list_view_v1($pdo,(int)$row['owner_user_id'],$cid,$mid);
+    return $v['active']?['list_offer'=>['heading'=>$v['heading'],'conversation_id'=>$cid,'message_id'=>$mid]]:[];
 }
