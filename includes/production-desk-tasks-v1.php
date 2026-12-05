@@ -51,6 +51,7 @@ function vp3_desk_task_view_v1(PDO $pdo, array $s, array $node): array
         'available'=>true,'title'=>$node['title'],'url'=>'',
         'summary'=>$stateLabel.' · '.($name!==''?$name:'Unassigned'),
         'task'=>[
+            'priority'=>(int)($task['priority']??5),'repeat_days'=>(int)($task['repeat_days']??0),
             'assignee_id'=>(int)($member['id']??0),'assignee_name'=>$name,
             'due_epoch'=>(int)$task['due_epoch'],'timezone'=>$task['timezone'],
             'reminder_epoch'=>(int)$task['reminder_epoch'],'reminded_epoch'=>(int)$task['reminded_epoch'],
@@ -151,7 +152,7 @@ function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in):
 {
     if (!vp3_desk_tasks_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade for production tasks.',503);
     $owner=(int)$s['production']['owner_user_id'];
-    $creating=$action==='task_create_from_email';
+    $creating=in_array($action,['task_create','task_create_from_email'],true);
     $id=vp3_desk_id_v1($in['id']??null);
     $now=time();
     $old=null;
@@ -216,10 +217,13 @@ function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in):
         $event=$complete?'task_completed':'task_reopened';
     } else {
         if ($s['actor']!==$owner) throw new RuntimeException('Only the production owner can create or assign these tasks.',403);
-        if ($creating) {
+        $email=null;
+        if ($action==='task_create_from_email') {
             $email=vp3_desk_task_source_v1($pdo,$s,vp3_desk_id_v1($in['email_id']??null),'email');
             if (!$email) throw new RuntimeException('Share an available incoming email before creating a task from it.',409);
             vp3_desk_revision_v1($email,$in['expected_revision']??null);
+        }
+        if ($creating) {
             if (vp3_desk_q_v1($pdo,'SELECT 1 FROM vp3_desk_nodes_v1 WHERE id=?',[$id])->fetchColumn()) {
                 throw new RuntimeException('This task already exists.',409);
             }
@@ -243,20 +247,29 @@ function vp3_desk_task_mutate_v1(PDO $pdo, array $s, string $action, array $in):
         if ($reminder && !schema_metadata_table_exists($pdo,'notifications')) {
             throw new RuntimeException('Run Database Upgrade for task notifications.',503);
         }
+        $priority=vp3_desk_int_v1($in['priority']??(int)($old['priority']??5),1,10);
+        $repeat=vp3_desk_int_v1($in['repeat_days']??($reminder?(int)($old['repeat_days']??0):0),0,30);
+        if ($repeat&&!$reminder) throw new RuntimeException('Choose a reminder time before adding recurrence.',422);
+        $settings=$action==='task_create'||isset($in['priority'])||isset($in['repeat_days'])||!empty($old['repeat_days']);
+        if ($settings&&!schema_metadata_column_exists($pdo,'vp3_desk_tasks_v1','repeat_days')) throw new RuntimeException('Run Database Upgrade for manual production tasks.',503);
         $reminded=$sameReminder?(int)($old['reminded_epoch']??0):0;
         if ($creating) {
-            $story=vp3_desk_task_source_v1($pdo,$s,$email['folder_id'],'story');
+            $storyId=$email['folder_id']??($in['story_id']??null);
+            $story=vp3_desk_task_source_v1($pdo,$s,$storyId===null?null:vp3_desk_id_v1($storyId),'story');
+            if ($action==='task_create'&&$storyId!==null&&!$story) throw new RuntimeException('Choose a current story in this production.',422);
             vp3_desk_insert_node_v1($pdo,$s,[
-                'id'=>$id,'kind'=>'production_task','source_id'=>$email['id'],'source_owner_id'=>$owner,'source_grant'=>'',
+                'id'=>$id,'kind'=>'production_task','source_id'=>$email['id']??'','source_owner_id'=>$owner,'source_grant'=>'',
                 'title'=>$title,'note'=>$note,'payload'=>[],'shared'=>true,'folder_id'=>$story['id']??null,
             ]);
             vp3_desk_q_v1($pdo,'INSERT INTO vp3_desk_tasks_v1(node_id,assignee_id,due_epoch,timezone,reminder_epoch,reminded_epoch,completed_epoch) VALUES(?,?,?,?,?,0,0)',
                 [$id,$assignee?:null,$due,$zone->getName(),$reminder]);
+            if ($action==='task_create') vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET priority=?,repeat_days=? WHERE node_id=?',[$priority,$repeat,$id]);
             vp3_desk_task_notice_v1($pdo,$s,$assignee,$id,'production_task_assigned');
             return ['id'=>$id,'revision'=>1];
         }
         vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET assignee_id=?,due_epoch=?,timezone=?,reminder_epoch=?,reminded_epoch=? WHERE node_id=?',
             [$assignee?:null,$due,$zone->getName(),$reminder,$reminded,$id]);
+        if ($settings) vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET priority=?,repeat_days=? WHERE node_id=?',[$priority,$repeat,$id]);
         vp3_desk_q_v1($pdo,'UPDATE vp3_desk_nodes_v1 SET title=?,note=? WHERE id=?',[$title,$note,$id]);
         if (!(int)$old['completed_epoch']) {
             if ($assignee!==(int)$old['assignee_id']) {
@@ -323,7 +336,10 @@ function vp3_desk_task_reminders_v1(PDO $pdo, ?int $owner, int $now, int $limit)
                 return ['sent'=>vp3_desk_video_revision_remind_v1($pdo,$scope,$task,$revision,$now)];
             notification_create_locked($uid,'production_task_reminder','Production task reminder','A production follow-up is ready to review.',
                 url('/production-desk.php?production='.$p['id'].'&task='.$task['node_id']),'production_task',null,gmdate(DATE_ATOM,$now));
-            vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET reminded_epoch=? WHERE node_id=?',[$now,$task['node_id']]);
+            $next=vp3_desk_video_revision_next_v1((int)$task['reminder_epoch'],$now,$task['timezone'],(int)($task['repeat_days']??0));
+            if ($next&&(empty($task['due_epoch'])||$next<=(int)$task['due_epoch'])) {
+                vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET reminded_epoch=0,reminder_epoch=? WHERE node_id=?',[$next,$task['node_id']]);
+            } else vp3_desk_q_v1($pdo,'UPDATE vp3_desk_tasks_v1 SET reminded_epoch=? WHERE node_id=?',[$now,$task['node_id']]);
             return ['sent'=>true];
         });
         $count+=(int)$sent['sent'];

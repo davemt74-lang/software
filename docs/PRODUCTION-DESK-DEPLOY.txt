@@ -155,3 +155,18 @@ The existing native task reminder clock and Video Export worker handle due
 work and private Chat delivery; no additional cron is required. Verify the
 worker and reminder clock on the actual host and microphone support on your
 device. No host settings are changed by this release.
+
+Production Specialist
+Run Database Upgrade after installing this release. It adds priority and recurrence to
+production tasks and a delivery receipt table keyed to the exact finished cut.
+Open Production Specialist in the Chat sidebar or on a production's Desk. The rail
+includes it for accounts with productions, respects an explicit disable and uses no
+extra specialist slot. All my productions shows accessible productions in pages of three.
+Opening the briefing reads saved records on demand. It creates no provider requests,
+background jobs or additional Chat signals.
+Owners can assign a general team task, mark editorial review ready, and record actual
+delivery for a current approved cut. Each destination retains its own timestamp, actor
+and optional receipt link. Superseded versions retain their delivery history.
+A shot-list draft uses the selected saved brief. Edit the shots, include the ones
+needed and choose an approved phone with Editor uploads for each. Send selected capture
+requests creates each chosen assignment through the existing phone capture workflow.

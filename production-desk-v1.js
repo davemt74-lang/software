@@ -9,7 +9,7 @@
   const dialog = $('desk-dialog'), body = $('desk-dialog-body'), status = $('desk-status'), cards = $('desk-cards'), stage = $('desk-stage');
   const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',production_task:'Production task',contact:'Contact',scheduled_call:'Scheduled call'};
   let selected = root.dataset.production, data = null, busy = false, dirty = false, dead = false, serial = 0, openVersion = 0, positions = {}, layoutRevision = 0, drag = null, undo = null;
-  let taskQueue = null, reviewInbox = null, polling = false;
+  let taskQueue = null, reviewInbox = null, productionView = null, polling = false;
   let historyRows = [], historyCursor = '', historyExpanded = false;
   const currentRead = (pid, ticket) => !dead && pid === selected && ticket === serial;
   const readinessLabels = {not_reviewed:'Not reviewed',ready:'Ready',needs_review:'Needs review'};
@@ -42,12 +42,14 @@
   }
   function open(title) {
     taskQueue?.dispose(); taskQueue = null;
+    productionView?.dispose();productionView=null;
     reviewInbox?.dispose(); reviewInbox=null;
     openVersion++; body.querySelectorAll('video,audio').forEach(n=>n.pause()); delete dialog.dataset.nodeId; dirty = false;
     $('desk-dialog-title').textContent = title; body.replaceChildren(); if(!dialog.open)dialog.showModal(); return body;
   }
   dialog.addEventListener('close', () => {
     if(dialog.open)return;
+    productionView?.dispose();productionView=null;
     taskQueue?.dispose(); taskQueue=null;
     reviewInbox?.dispose(); reviewInbox=null;
     body.querySelectorAll('video,audio').forEach(n => n.pause()); body.replaceChildren(); dirty = false;
@@ -183,6 +185,7 @@
     if (!currentRead('',ticket)) return;
     $('desk-title').textContent = 'Production Home'; $('desk-layout-help').hidden = true; stage.hidden = true; $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren();
     const toolbar = $('desk-toolbar'); toolbar.replaceChildren(button('+ Production',createProduction,'desk-primary'),button('Refresh',async () => {try {await home();} catch(e) {announce(e.message,true);}}));
+    if (window.VP3ProductionSpecialistV1) toolbar.append(button('Production Specialist',showProductionSpecialist));
     if (window.VP3ProductionTaskQueueV1) toolbar.append(button('My Production Tasks',()=>showTaskQueue()));
     if (window.VP3ProductionReviewInboxV1) toolbar.append(button('Review Inbox',()=>showReviewInbox()));
     const host = $('desk-home'); if (!after) host.replaceChildren(storyReviewQueue(),el('p','Open a production to work with its shared stories, media and team.'),el('div',undefined,'desk-home-grid'));
@@ -209,6 +212,7 @@
     if (undo && data.production.state === 'active') toolbar.append(button('Undo removal',async()=>{const u=undo;const result=await mutate(u.action,{id:u.id,expected_revision:u.expected_revision});if(result){undo=null;render();}}));
     if (data.production.owner_id === uid) toolbar.append(link('Capture assignments',base+'productions.php?production='+selected));
     if (data.production.owner_id === uid && window.VP3ProductionTaskQueueV1) toolbar.append(button('Team Tasks',()=>showTaskQueue(selected)));
+    if (window.VP3ProductionSpecialistV1) toolbar.append(button('Production Specialist',showProductionSpecialist));
     if (data.production.owner_id === uid && window.VP3ProductionReviewInboxV1) toolbar.append(button('Review Inbox',()=>showReviewInbox()));
     const reviews=data.nodes.filter(n=>n.video_delivery?.can_review&&n.video_delivery.state==='pending');
     if (reviews.length) toolbar.append(button('Review videos ('+reviews.length+')',()=>{
@@ -236,7 +240,7 @@
       if (n.can_delete && data.production.state==='active') {const x=button('×',()=>remove(n),'desk-remove');x.setAttribute('aria-label','Remove my contribution: '+n.title);head.append(x);}
       card.append(head,el('small',(n.video_delivery?'Finished video':types[n.kind])+' · '+(n.mine?'You':memberName(n.contributor_id))+' · '+(n.shared?'Shared':'Private')),el('h2',n.title));
       if(n.readiness){
-        const meta=el('p',readinessLabels[n.readiness.state]+' · '+readinessCounts(n.readiness)+
+        const meta=el('p','Editorial review · '+readinessLabels[n.readiness.state]+' · '+readinessCounts(n.readiness)+
           (n.readiness.next_due_epoch?'\nNext due '+storyDeadline(n.readiness.next_due_epoch):''),'desk-story-card-readiness');
         meta.dataset.readiness=n.readiness.state;
         card.append(meta);
@@ -247,7 +251,7 @@
       if(n.folder_id) card.append(el('p','In '+(data.nodes.find(x=>x.id===n.folder_id)?.title || 'Unavailable folder'),'desk-folder-tag'));
       if(n.note)card.append(el('p',n.note));
       if(n.source.task?.due_epoch)card.append(el('p','Due '+taskTime(n.source.task.due_epoch,n.source.task.timezone)));
-      if(n.source.progress)card.append(el('p',n.source.progress.completed+' / '+n.source.progress.required+' required tasks approved'));
+      if(n.source.progress)card.append(el('p',n.source.progress.required?n.source.progress.completed+' / '+n.source.progress.required+' required captures approved':'No captures requested'));
       if(n.source.review_state)card.append(el('p','Take review: '+n.source.review_state.replaceAll('_',' ')));
       const controls=el('div',undefined,'desk-card-actions');
       if(!n.restricted && (n.source.available||n.kind==='email_filter'&&n.mine))controls.append(button(n.kind==='email_filter'?'Filter & history':'Open',()=>inspect(n)));
@@ -425,9 +429,14 @@
       if(result&&returnToQueue)returnToQueue();
     });
   }
+  function showProductionSpecialist() {
+    const host=open('Production Specialist'),version=openVersion;
+    productionView=window.VP3ProductionSpecialistV1.mount({host,productionId:selected,
+      current:()=>!dead&&dialog.open&&version===openVersion,onChange:()=>{if(selected)void refresh().catch(e=>announce(e.message,true));}});
+  }
   function showReviewInbox(filter='pending') {
     const host=open('Production Review Inbox'),version=openVersion;
-    reviewInbox=window.VP3ProductionReviewInboxV1?.mount({host,current:()=>!dead&&dialog.open&&openVersion===version,newTab:false,initialFilter:filter,
+    reviewInbox=window.VP3ProductionReviewInboxV1?.mount({host,current:()=>!dead&&dialog.open&&openVersion===version,newTab:false,productionId:selected,initialFilter:filter,
       onChange:()=>{if(selected&&dialog.open&&openVersion===version)void refresh().catch(e=>announce(e.message,true));}});
   }
   function taskDetails(host,node) {
@@ -489,7 +498,8 @@
       await refresh();
       if(dialog.open&&openVersion===version)await inspect(node);
     }));
-    section.append(heading,label,el('p',readinessCounts(state)));
+    section.append(heading,el('span','Editorial review · '),label,el('p',readinessCounts(state)));
+    if(node.source?.progress){const p=node.source.progress;section.append(el('p',p.required?p.completed+' / '+p.required+' required captures approved':'No captures requested'));}
     if(state.next_due_epoch)section.append(el('p','Next due '+storyDeadline(state.next_due_epoch)));
     if(state.review_token&&state.state!=='ready'){
       const form=el('form');
@@ -564,6 +574,7 @@
       }
       section.append(decisions);
     }
+    if(data.role==='owner'&&n.shared&&window.VP3ProductionSpecialistV1) section.append(window.VP3ProductionSpecialistV1.receipts(pid,n.id,()=>dialog.open&&version===openVersion&&selected===pid));
     section.append(el('h4','Version history'));
     const versions=el('ol',undefined,'desk-video-versions');
     for(const item of video.versions||[]){

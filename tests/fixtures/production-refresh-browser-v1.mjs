@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function checkDeskRefresh({browser,origin,owner,call,check,id}) {
+export async function checkDeskRefresh({browser,origin,owner,call,check,id,sql}) {
   const [first,second]=[id(),id()];
   for (const [pid,title] of [[first,'Refresh board A'],[second,'Refresh board B']]) {
     const res=await fetch(origin+'/api/productions-v1.php',{method:'POST',headers:{'Content-Type':'application/json',Cookie:'PHPSESSID='+owner.session,'X-VP3-Working-Attention':owner.binding},body:JSON.stringify({action:'production_save',csrf_token:owner.csrf,id:pid,expected_revision:0,operation_id:id(),title,brief:'',project_id:0})});
@@ -24,7 +24,21 @@ export async function checkDeskRefresh({browser,origin,owner,call,check,id}) {
       assert.equal((await call(owner,'series_create',{production_id:first,id:id(),title:'Changed '+width,note:'',shared:true,folder_id:null,operation_id:id()})).status,200);
       await page.evaluate(()=>window.checkDeskPoll());
       check(await search.evaluate(e=>e.value==='Interview'&&e===document.activeElement&&document.querySelector('#desk-bottom details:last-child').open),'a changed projection preserves the active controls at '+width+' px');
-      if(width!==1440)continue;
+      if(width!==1440){
+        const mediaId=id();
+        assert.equal((await call(owner,'node_add',{production_id:first,id:mediaId,kind:'media',source_id:'1',title:'',note:'',shared:true,folder_id:null,operation_id:id()})).status,200);
+        await search.fill('');await page.evaluate(()=>window.checkDeskPoll());
+        const card=page.locator('[data-node-id="'+mediaId+'"]');
+        await card.getByRole('button',{name:'Open',exact:true}).click();
+        await page.locator('#desk-dialog-body img').waitFor();
+        sql("$p->exec(\"UPDATE user_media_assets SET file_path='private/user-media/1/withdrawn.png' WHERE id=1\");");
+        try{
+          await page.evaluate(()=>window.checkDeskPoll());
+          check(!await page.locator('#desk-dialog').evaluate(n=>n.open)&&await card.getByText('Source unavailable',{exact:true}).count()>0,
+            'an unchanged desk with a withdrawn native media source immediately clears the open preview');
+        }finally{sql("$p->exec(\"UPDATE user_media_assets SET file_path='private/user-media/1/photo.png' WHERE id=1\");");}
+        continue;
+      }
       for(const destination of ['B','Home']){
         let release,held;
         const waiting=new Promise(r=>held=r),gate=new Promise(r=>release=r);

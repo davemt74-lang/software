@@ -184,8 +184,8 @@ function vp3_specialist_management_legacy_record_v1(PDO $pdo, array $user): arra
     $preferences = []; $access = []; $products = [];
     $policy = vp3_specialist_management_policy_v1($pdo,$user);
     foreach (vp3_specialist_catalog_v1() as $id=>$definition) {
-        $enabled = !in_array($id,['annotation','video'],true) && vp3_specialist_management_native_reason_v1($user, $definition, $products, $policy) === '';
-        $preferences[$id] = ['enabled'=>$enabled, 'display_name'=>'', 'activity_mode'=>in_array($id,['annotation','video'],true)?'on_request':'proactive', 'generation'=>0];
+        $enabled = !in_array($id,['annotation','video','production'],true) && vp3_specialist_management_native_reason_v1($user, $definition, $products, $policy) === '';
+        $preferences[$id] = ['enabled'=>$enabled, 'display_name'=>'', 'activity_mode'=>in_array($id,['annotation','video','production'],true)?'on_request':'proactive', 'generation'=>0];
         if ($definition['kind'] === 'extra' && $enabled) $access[$id] = true;
     }
     // An explicit old Media invitation opt-out is not turned back on by migration.
@@ -310,7 +310,18 @@ function vp3_specialist_management_record_v1(PDO $pdo, array $user, ?array $roll
         $record['revision'] = hash('sha256', VP3_SPECIALIST_MANAGEMENT_V1.'|'.(int)$user['id'].'|'.json_encode($record, JSON_THROW_ON_ERROR));
         $record['persisted'] = false; $record['created_epoch'] = time();
     }
-    return vp3_specialist_management_validate_record_v1($record);
+    $record=vp3_specialist_management_validate_record_v1($record);
+    if ($record['preferences']['production']['generation']===0) {
+        try {
+            $q=$pdo->prepare("SELECT 1 FROM vp3_productions_v1 p JOIN users u ON u.id=p.owner_user_id AND u.is_active=1
+                WHERE p.owner_user_id=? OR EXISTS(SELECT 1 FROM vp3_production_members_v1 m WHERE m.production_id=p.id AND m.user_id=? AND m.role<>'removed') LIMIT 1");
+            $q->execute([(int)$user['id'],(int)$user['id']]);
+            $record['preferences']['production']['enabled']=(bool)$q->fetchColumn();
+        } catch (PDOException $error) {
+            if (!vp3_specialist_management_missing_table_v1($pdo,$error)) throw $error;
+        }
+    }
+    return $record;
 }
 
 function vp3_specialist_management_admin_record_v1(PDO $pdo, string $scope, bool $lock = false): array
@@ -483,8 +494,9 @@ function vp3_specialist_management_update_v1(PDO $pdo, array $user, string $spec
                 }
             }
         }
-        if ($old !== $next) {
-            if ($old['enabled'] !== $next['enabled'] || $old['activity_mode'] !== $next['activity_mode']) {
+        $explicitProductionChoice=$id==='production'&&array_key_exists('enabled',$changes)&&$old['generation']===0;
+        if ($old !== $next || $explicitProductionChoice) {
+            if ($old['enabled'] !== $next['enabled'] || $old['activity_mode'] !== $next['activity_mode'] || $explicitProductionChoice) {
                 if ($old['generation'] >= PHP_INT_MAX - 1) throw new RuntimeException('Specialist preference history reached its limit.', 503);
                 $record['preferences'][$id]['generation']++;
             }

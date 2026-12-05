@@ -154,4 +154,5 @@ if($mysql){
     review_ok(count(array_filter($out,static fn($x)=>$x['ok']))===1&&count(array_filter($out,static fn($x)=>!$x['ok']&&$x['code']===409))===1,'native MySQL cancellation/final-publication race has one winner and one conflict');
 
 }
+require __DIR__.'/fixtures/production-shot-assignment-cases-v1.php';
 echo 'PRODUCTION_WORKSPACE_'.($mysql?'MYSQL_':'').'V1=PASS'.PHP_EOL;

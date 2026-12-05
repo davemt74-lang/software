@@ -116,7 +116,7 @@ try {
   check((await fetch(origin+media.source.preview_url,{headers:{Cookie:'PHPSESSID='+member.session}})).status===404,'member removal also revokes already known media URLs');
   await m.getByRole('button',{name:'Refresh',exact:true}).click();await m.waitForFunction(()=>document.querySelectorAll('.desk-card').length===0);check(await m.locator('#desk-stage').isHidden(),'a rejected refresh clears private desk content from the browser');
   const {checkDeskRefresh}=await import('./fixtures/production-refresh-browser-v1.mjs');
-  await checkDeskRefresh({browser,origin,owner,call,check,id});
+  await checkDeskRefresh({browser,origin,owner,call,check,id,sql});
   check(pageErrors.length===0&&errors==='', 'native PHP and actual Chrome finish without runtime errors: '+pageErrors.join('; ')+' '+errors);
   console.log('PRODUCTION_DESK_BROWSER_V1=PASS '+checks+' checks');
 } finally {await browser?.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}rmSync(root,{recursive:true,force:true});}

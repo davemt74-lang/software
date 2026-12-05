@@ -176,6 +176,7 @@ function vp3_production_owner_v1(PDO $pdo,int $owner,string $action,array $input
 {
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$owner,$action,$input,$authority):array{
         vp3_phone_account_v1($pdo,$owner,true);$authority();vp3_production_need_v1($pdo);
+        $perform=static function(string $action,array $input) use($pdo,$owner):array {
         if($action==='list'){
             if(array_diff(array_keys($input),['after']))throw new RuntimeException('Invalid production page.',422);
             $after=$input['after']??'';if($after!=='')vp3_phone_camera_id_v1($after);
@@ -263,6 +264,19 @@ function vp3_production_owner_v1(PDO $pdo,int $owner,string $action,array $input
         }else vp3_phone_sql_v1($pdo,"UPDATE vp3_productions_v1 SET state='active',revision=revision+1,updated_epoch=? WHERE id=?",[$now,$id]);
         vp3_phone_sql_v1($pdo,'INSERT INTO vp3_production_operations_v1 VALUES(?,?,?,?,?,?,?)',[$op,$owner,'owner',$sig,$id,$action,$now]);
         return ['id'=>$id,'replayed'=>false];
+        };
+        if ($action!=='shot_assign') return $perform($action,$input);
+        $fields=['id','operation_id','production_id','story_id','title','instructions','media_type','device_id'];
+        if (array_diff(array_keys($input),$fields)||array_diff($fields,array_keys($input))) throw new RuntimeException('Choose the shot, story and phone.',422);
+        $id=vp3_phone_camera_id_v1($input['id']);$op=vp3_phone_camera_id_v1($input['operation_id']);
+        $p=vp3_production_row_v1($pdo,$owner,'production',vp3_phone_camera_id_v1($input['production_id']));
+        if ($p['state']!=='active') throw new RuntimeException('This production is archived.',409);
+        $device=vp3_phone_row_v1($pdo,$owner,vp3_phone_camera_id_v1($input['device_id']));
+        if (!vp3_phone_editor_view_v1($pdo,$device)['enabled']) throw new RuntimeException('Enable Editor uploads for this phone before assigning.',409);
+        // Save and assign the exact shot in a single native transaction. A failed phone handoff leaves no draft or notice.
+        $perform('task_save',['id'=>$id,'expected_revision'=>0,'operation_id'=>substr(hash('sha256','shot-save:'.$op),0,32),
+            'production_id'=>$p['id'],'story_id'=>$input['story_id'],'title'=>$input['title'],'instructions'=>$input['instructions'],'media_type'=>$input['media_type'],'due_epoch'=>0]);
+        return $perform('task_assign',['id'=>$id,'expected_revision'=>1,'operation_id'=>substr(hash('sha256','shot-assign:'.$op),0,32),'device_id'=>$device['id']]);
     });
 }
 

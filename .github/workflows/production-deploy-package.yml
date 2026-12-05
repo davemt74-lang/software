@@ -1018,6 +1018,7 @@ jobs:
                       api/production-desk-v1.php includes/production-desk-v1.php includes/production-desk-schema-v1.php includes/production-desk-video-v1.php production-video-v1.js production-video-v1.css \
                       includes/production-video-revisions-v1.php includes/production-video-revision-chat-v1.php production-task-queue-v1.js production-task-queue-v1.css \
                       includes/production-video-review-work-v1.php includes/production-video-review-chat-v1.php production-review-inbox-v1.js production-review-inbox-v1.css \
+                      includes/production-specialist-v1.php production-specialist-v1.js production-specialist-v1.css \
                       includes/production-desk-sources-v1.php includes/production-desk-email-v1.php docs/PRODUCTION-DESK-DEPLOY.txt \
                       includes/production-desk-email-picker-v1.php includes/production-email-view-v1.php \
                       production-email-v1.js production-email-v1.css docs/PRODUCTION-EMAIL-DEPLOY.txt \

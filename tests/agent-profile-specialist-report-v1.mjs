@@ -136,7 +136,7 @@ const validatorBegin=script.indexOf('  function validState(data,current) {');
 const validatorEnd=script.indexOf('  async function act(',validatorBegin);
 assert.ok(readerBegin>0&&readerEnd>readerBegin&&validatorBegin>0&&validatorEnd>validatorBegin);
 Object.assign(context,{AbortController,generation:0,controller:null,timer:0,specialistSettings:null,imageStudioView:null,
-  connectedSitesView:null,profileView:null,host:{dataset:{}},specialistMode:true,selectedSpecialist:'profile',officeAllLoaded:false,
+  connectedSitesView:null,profileView:null,productionView:null,host:{dataset:{}},specialistMode:true,selectedSpecialist:'profile',officeAllLoaded:false,
   accessRejected:false,status:new Element('p'),verified:new Element('small'),renders:0,open:true,
   family:key=>key.split(':')[0],visible:()=>context.open,officeWorkspace:()=>false,
   setTimeout:()=>1,clearTimeout:()=>{},leaseCurrent:()=>true,
@@ -155,6 +155,11 @@ const response=current=>({ok:true,status:200,json:async()=>({ok:true,state:{
 }})});
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
 context.current={...state};context.snapshot=null;let gate=deferred();
+context.productionView={};
+let productionHubReads=0;context.requestActivity=()=>{productionHubReads++;return gate.promise;};
+await vm.runInContext('read()',context);
+check(productionHubReads===0,'a mounted Production popup owns its reads and leaves the shared activity transport idle');
+context.productionView=null;
 context.requestActivity=()=>gate.promise;
 let pending=vm.runInContext('read()',context);
 context.current={...state,cid:12};gate.resolve(response(state));await pending;

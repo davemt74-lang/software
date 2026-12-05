@@ -180,6 +180,7 @@ function vp3_desk_video_view_v1(PDO $pdo,array $s,array $n,array $v): array
             [$v['production_id'],$v['node_id'],$v['node_id'],$v['node_id']])->fetchColumn()?:null;
     }
     return ['version'=>(int)$v['version_number'],'state'=>$state,'review_state'=>$v['review_state'],
+        'cut_group'=>hash('sha256',json_encode(vp3_desk_video_group_args_v1($v),JSON_THROW_ON_ERROR)),
         'revision_task_id'=>$revisionTask,
         'review_work'=>vp3_desk_video_review_work_view_v1($pdo,$s,$v),
         'story'=>$v['story_id']!==''?vp3_desk_video_story_v1($pdo,$s,$v['story_id']):null,

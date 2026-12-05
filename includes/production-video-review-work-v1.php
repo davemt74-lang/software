@@ -123,7 +123,9 @@ function vp3_desk_video_review_work_view_v1(PDO $pdo,array $s,array $v): ?array
     $available=vp3_desk_video_revision_source_v1($pdo,$s,$v['node_id'])!==null;
     $pending=$available&&$v['review_state']==='pending';
     $active=$s['production']['state']==='active';
-    return ['available'=>$available,'delivery_id'=>$v['node_id'],'state'=>$available?$v['review_state']:'unavailable',
+    $deliveryCount=$available&&$v['review_state']==='approved'&&schema_metadata_table_exists($pdo,'vp3_desk_delivery_receipts_v1')
+        ?(int)vp3_desk_q_v1($pdo,'SELECT COUNT(*) FROM vp3_desk_delivery_receipts_v1 WHERE delivery_node_id=?',[$v['node_id']])->fetchColumn():0;
+    return ['available'=>$available,'delivery_count'=>$deliveryCount,'delivery_id'=>$v['node_id'],'state'=>$available?$v['review_state']:'unavailable',
         'task_id'=>$w['task_id'],'task_revision'=>(int)($t['revision']??0),'task_archived'=>(bool)($t['deleted']??false),
         'completed'=>(bool)($t['completed_epoch']??false),'priority'=>(int)$w['priority'],
         'due_epoch'=>$available?(int)($t['due_epoch']??0):0,'reminder_epoch'=>$pending?(int)($t['reminder_epoch']??0):0,
@@ -226,6 +228,12 @@ function vp3_desk_video_review_queue_v1(PDO $pdo,int $actor,array $in): array
         LEFT JOIN vp3_desk_video_review_work_v1 w ON w.delivery_node_id=d.node_id
         LEFT JOIN vp3_desk_tasks_v1 t ON t.node_id=w.task_id LEFT JOIN vp3_desk_nodes_v1 tn ON tn.id=t.node_id
         WHERE p.owner_user_id=? AND p.state='active' AND d.review_state=? AND n.shared=1 AND n.deleted=0";
+    if (isset($in['production_id'])) {
+        $scope=vp3_desk_scope_v1($pdo,$actor,vp3_desk_id_v1($in['production_id']));
+        if ($scope['role']!=='owner') throw new RuntimeException('Only the owner can open this Review Inbox.',403);
+        $sql.=' AND d.production_id=?';$args[]=$scope['production']['id'];
+    }
+    if (isset($in['delivery_id'])) {$sql.=' AND d.node_id=?';$args[]=vp3_desk_id_v1($in['delivery_id']);}
     if ($after!=='') {
         if (!is_string($after)||!preg_match('/\A([1-9]|10):([0-9]{1,12}):([a-f0-9]{32})\z/D',$after,$m)) throw new RuntimeException('Choose a saved review page.',422);
         $pr=(int)$m[1];$at=(int)$m[2];

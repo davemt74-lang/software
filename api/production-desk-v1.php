@@ -12,7 +12,7 @@ try {
     $user=current_user();
     if (!$user) throw new RuntimeException('Sign in to open your productions.',401);
     if (!hash_equals(vp3_catch_up_page_binding_v1($user),(string)($_SERVER['HTTP_X_VP3_WORKING_ATTENTION']??''))) throw new RuntimeException('Your session changed. Refresh Production Desk.',403);
-    $in=vp3_phone_http_json_v1(['layout_save','node_edit','node_add','story_create','series_create','folder_create','filter_save','task_progress','task_reply','video_review','video_release_checklist','video_revision_response']);
+    $in=vp3_phone_http_json_v1(['layout_save','node_edit','node_add','story_create','series_create','folder_create','filter_save','task_create','task_progress','task_reply','video_record_delivery','video_review','video_release_checklist','video_revision_response']);
     if (!is_string($in['csrf_token']??null)||!hash_equals(csrf_token(),$in['csrf_token'])) throw new RuntimeException('Your session expired. Refresh Production Desk.',419);
     $action=$in['action']??null;
     if (!is_string($action)) throw new RuntimeException('Choose a desk action.',422);

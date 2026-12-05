@@ -5,6 +5,7 @@ declare(strict_types=1);
 function vp3_specialist_catalog_v1(): array
 {
     $rows = [
+        'production'=>['Production Specialist', 'basic', false, 'Review production decisions, assign team tasks and plan captures on request.'],
         'tasks'=>['Tasks & Lists', 'basic', true, 'Track tasks, lists, reminders and the next useful follow-up.'],
         'planning'=>['Planning & Scheduling', 'basic', true, 'Organize plans and time using the calendar access you approve.'],
         'research'=>['Research', 'basic', true, 'Investigate questions and preserve findings with their sources.'],
@@ -34,7 +35,7 @@ function vp3_specialist_catalog_v1(): array
     foreach ($rows as $id=>[$label, $kind, $default, $description]) {
         $group = $kind === 'extra' ? ($id === 'app-suggestions' ? 'coding' : $id) : null;
         $catalog[$id] = ['id'=>$id, 'label'=>$label, 'kind'=>$kind, 'category'=>$kind,
-            'default_enabled'=>$default, 'default_activity_mode'=>$id==='video'?'on_request':'proactive',
+            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id,['video','production'],true)?'on_request':'proactive',
             'soul_role'=>$id === 'gmail' ? 'email' : $id,
             'slot_group'=>$group, 'uses_slot'=>$kind === 'extra', 'description'=>$description,
             'admin_only'=>$id === 'development',

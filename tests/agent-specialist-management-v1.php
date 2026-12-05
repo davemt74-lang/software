@@ -63,6 +63,8 @@ sm_check(!$legacy['ready'] && $legacy['origin'] === 'legacy', 'uninstalled stora
 sm_check(sm_item($legacy,'profile')['active'] && sm_item($legacy,'gmail')['active'], 'existing profile and authorized optional specialists are not reset to new-user defaults');
 sm_check(sm_item($legacy,'media')['activity_mode'] === 'on_request', 'an existing Media invitation opt-out is preserved');
 sm_check(!sm_item($legacy,'video')['enabled'] && sm_item($legacy,'video')['activity_mode']==='on_request', 'legacy accounts do not automatically enable the new Video add-on');
+require_once dirname(__DIR__).'/includes/agent-specialist-runtime-v1.php';
+sm_check(!vp3_specialist_runtime_access_v1($pdo,sm_user(1),'production',true)['allowed'], 'an older installation cannot schedule work for the new production specialist');
 sm_check($pdo->query('SELECT total_changes()')->fetchColumn() === $before, 'state and access lookup perform no writes');
 sm_reject(fn()=>vp3_specialist_management_update_v1($pdo,sm_user(1),'gmail',$legacy['revision'],['enabled'=>false]),503,'editing before explicit upgrade is unavailable');
 
@@ -100,6 +102,19 @@ sm_check($new['slots']['limit'] === 1 && $new['slots']['used'] === 0, 'package h
 sm_check(vp3_specialist_management_state_v1($pdo,sm_user(5))['slots']['limit'] === 0, 'new accounts never inherit legacy extra access from an unconfigured package');
 sm_check(sm_active(vp3_specialist_management_state_v1($pdo,sm_user(6))) === [], 'base specialist defaults do not manufacture Main AI entitlement');
 
+require_once dirname(__DIR__).'/includes/agent-specialist-operating-outline-v1.php';
+require_once dirname(__DIR__).'/includes/agent-specialist-starters-v1.php';
+sm_check(count(vp3_specialist_operating_outline_v1('production')['sequence'])===3 && vp3_casual_starter_specialist_v1('casual:starter-production')==='production', 'production has an operating outline and a registered introduction');
+$pdo->exec('CREATE TABLE vp3_productions_v1(id TEXT PRIMARY KEY,owner_user_id INTEGER)');
+$pdo->exec('CREATE TABLE vp3_production_members_v1(production_id TEXT,user_id INTEGER,role TEXT)');
+$pdo->exec("INSERT INTO vp3_productions_v1 VALUES('field-shoot',4)");
+sm_check(sm_item(vp3_specialist_management_state_v1($pdo,sm_user(4)),'production')['rail_visible'] &&
+    sm_item(vp3_specialist_management_state_v1($pdo,sm_user(4)),'production')['activity_mode']==='on_request','production owners receive the on-demand included rail without consuming an extra slot');
+$pdo->exec("INSERT INTO vp3_production_members_v1 VALUES('field-shoot',5,'contributor')");
+sm_check(sm_item(vp3_specialist_management_state_v1($pdo,sm_user(5)),'production')['rail_visible'],'shared production membership exposes the on-demand specialist');
+sm_save(5,'production',['enabled'=>false]);
+sm_check(!sm_item(vp3_specialist_management_state_v1($pdo,sm_user(5)),'production')['rail_visible'],'explicitly disabling the Production Specialist survives membership discovery');
+$pdo->exec('DELETE FROM vp3_productions_v1');
 $renamed = sm_save(4,'email',['display_name'=>'June']);
 sm_check(sm_item($renamed,'gmail')['display_name'] === 'June' && sm_item($renamed,'gmail')['soul_role'] === 'email', 'email alias preserves canonical Gmail identity and Email Soul role');
 sm_check(sm_item($renamed,'gmail')['generation'] === 0 && $renamed['slots']['used'] === 0, 'renaming an inactive specialist does not consume a slot or restart its generation');
