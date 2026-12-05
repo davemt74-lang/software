@@ -128,6 +128,8 @@ function vp3_desk_source_v1(PDO $pdo, array $s, array $n): array
         $out['url']=url('/chat.php?'.http_build_query($params,'','&',PHP_QUERY_RFC3986));
     }
     if ($kind==='media') {
+        $delivery=vp3_desk_video_row_v1($pdo,$n['id']);
+        if ($delivery && !vp3_desk_video_source_matches_v1($delivery,$n,$r)) return ['available'=>false,'reason'=>'media_file_unavailable'];
         $payload=media_studio_asset_payload($r);
         if (!$payload['available']) return ['available'=>false,'reason'=>'media_file_unavailable'];
         if (!media_studio_mime_allowed((string)$r['media_type'],(string)$r['mime_type'])) return ['available'=>false,'reason'=>'unsupported_media'];

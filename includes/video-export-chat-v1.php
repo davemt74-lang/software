@@ -119,6 +119,11 @@ function vp3_video_export_chat_result_v1(PDO $pdo, array $user, array $receipt):
         if ($asset) {
             $actions[] = ['type'=>'video_export_preview','asset_id'=>$asset['id'],'url'=>$asset['url']];
             $actions[] = ['type'=>'video_export_download','asset_id'=>$asset['id'],'url'=>$asset['url']];
+            require_once __DIR__.'/production-desk-schema-v1.php';
+            if (vp3_desk_ready_v1($pdo) && vp3_desk_video_ready_v1($pdo)) {
+                $actions[] = ['type'=>'video_export_production','export_id'=>$job['id'],'asset_id'=>$asset['id'],
+                    'message_id'=>$message,'agent_id'=>$agent,'conversation_id'=>$conversation];
+            }
         } else {
             $state = 'unavailable';
             $answer .= "\nThe exported MP4 is no longer available.";

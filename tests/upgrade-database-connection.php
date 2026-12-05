@@ -41,7 +41,7 @@ $videoExportStart=strpos($videoExportDdl,'function vp3_video_export_install_v1('
 $videoExportEnd=strpos($videoExportDdl,'function vp3_video_export_ready_v1(',$videoExportStart);
 eval(substr($videoExportDdl,$videoExportStart,$videoExportEnd-$videoExportStart));
 $deviceTables=['vp3_connected_devices_v1','vp3_device_pairings_v1','vp3_device_limits_v1','vp3_device_events_v1','vp3_device_commands_v1'];
-$newTables=array_merge($newTables,$deviceTables,['vp3_desk_tasks_v1','vp3_desk_task_history_v1']);
+$newTables=array_merge($newTables,$deviceTables,['vp3_desk_tasks_v1','vp3_desk_task_history_v1','vp3_desk_video_deliveries_v1','vp3_desk_video_reviews_v1']);
 $partialSpeech=[
     'partial-trip-stop-queue'=>['vp3_phone_trip_stops_v1','queue_json'],
     'partial-production-task-state'=>['vp3_desk_tasks_v1','progress_state'],
@@ -367,7 +367,7 @@ $missingHardware=$missingHardware||in_array($mode,array_map(fn($table)=>'missing
 $missingGithubCalls=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCallTables),true);
 $missingGithubChat=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubChatTables),true);
 $missingGithubCi=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCiTables),true);
-$missingDeskTasks=in_array($mode,['missing-vp3_desk_tasks_v1','missing-vp3_desk_task_history_v1'],true);
+$missingDeskTasks=in_array($mode,['missing-vp3_desk_tasks_v1','missing-vp3_desk_task_history_v1','missing-vp3_desk_video_deliveries_v1','missing-vp3_desk_video_reviews_v1'],true);
 $missingRoughCut=in_array($mode,['missing-vp3_video_rough_cut_saves_v1','missing-vp3_video_exports_v1','missing-vp3_video_export_chat_v1'],true);
 $missingTrip=in_array($mode,array_map(fn($table)=>'missing-'.$table,$tripTables),true);
 $missingTable=$missingTrip||$missingRoughCut||$missingDeskTasks||$missingGithubCi||$mode==='missing-phone_browser_account_settings_v1'||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
@@ -571,6 +571,9 @@ if($music){
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_video_rough_cut_saves_v1')->fetchColumn()===0,'Upgrade must not create video drafts or save receipts');
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_video_exports_v1')->fetchColumn()===0,'Upgrade must not queue video exports');
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_video_export_chat_v1')->fetchColumn()===0,'Upgrade must not post any export receipts to Chat');
+    check((int)$fixture->query('SELECT COUNT(*) FROM vp3_desk_video_deliveries_v1')->fetchColumn()===0
+        && (int)$fixture->query('SELECT COUNT(*) FROM vp3_desk_video_reviews_v1')->fetchColumn()===0,
+        'Upgrade must not share or review any exported video');
     foreach($sharedListTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create phone grants, assignments, alerts, reminders or activity in '.$table);
     check(vp3_github_escalations_ready_v1($fixture),'Upgrade skipped real GitHub escalation storage');
     check(vp3_chat_github_watches_ready_v1($fixture),'Upgrade skipped real GitHub Chat watch storage');
@@ -644,7 +647,7 @@ if($music){
     $needsConnection = $missingTrip || $missingRoughCut || $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
-    if($missingDeskTasks)check(!table_exists(substr($mode,8))&&vp3_desk_ready_v1($fixture),'Missing task storage must leave the existing desk installed and show the upgrade control');
+    if($missingDeskTasks)check(!table_exists(substr($mode,8))&&vp3_desk_ready_v1($fixture),'Missing follow-through storage must leave the existing desk installed and show the upgrade control');
     if($missingGithubCalls)check(!vp3_github_escalations_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub escalation GET must report missing storage without installing it');
     if($missingGithubCi){$ready=match(substr($mode,8)){'agent_github_releases_v1'=>vp3_github_releases_ready_v1($fixture),'agent_github_linked_plans_v1','homeserver_linked_release_evidence_v1'=>vp3_github_linked_ready_v1($fixture),default=>vp3_github_ci_ready_v1($fixture)};check(!$ready&&!table_exists(substr($mode,8)),'CI/release GET must not install storage');}
     if($missingGithubChat)check(!vp3_chat_github_watches_ready_v1($fixture)&&!table_exists(substr($mode,8)),'GitHub Chat GET must report missing storage without installing it');

@@ -32,18 +32,24 @@ function video_export_connect(string $dsn): PDO {
     return $pdo;
 }
 
-if (in_array($argv[1]??'',['--claim','--deliver'],true)) {
+if (in_array($argv[1]??'',['--claim','--deliver','--attach-production'],true)) {
     $pdo=video_export_connect(trim((string)fgets(STDIN)));
+    if ($argv[1]==='--attach-production') {
+        $command=json_decode((string)fgets(STDIN),true,32,JSON_THROW_ON_ERROR);
+        define('STONEFELLOW_ROOT',$command['root']);
+        require_once dirname(__DIR__).'/includes/production-desk-v1.php';
+    }
     echo "READY\n";fflush(STDOUT);
     if (trim((string)fgets(STDIN))!=='GO') exit(1);
     $result = [];
     if ($argv[1]==='--claim') $result=vp3_video_export_claim_v1($pdo);
-    else vp3_video_export_chat_flush_v1($pdo);
+    elseif ($argv[1]==='--deliver') vp3_video_export_chat_flush_v1($pdo);
+    else $result=vp3_desk_call_v1($pdo,1,'video_attach',$command['input'],static fn()=>true);
     echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
     exit;
 }
 
-function video_export_compete(string $dsn,string $mode): array
+function video_export_compete(string $dsn,string $mode,array $commands=[]): array
 {
     $writers=[];
     try {
@@ -53,7 +59,9 @@ function video_export_compete(string $dsn,string $mode): array
             if (!is_resource($process)) throw new RuntimeException('Could not start a competing MySQL worker.');
             $writers[]=[$process,$pipes];
             stream_set_timeout($pipes[1],20);
-            fwrite($pipes[0],$dsn.PHP_EOL);fflush($pipes[0]);
+            fwrite($pipes[0],$dsn.PHP_EOL);
+            if ($commands) fwrite($pipes[0],json_encode($commands[$i],JSON_THROW_ON_ERROR).PHP_EOL);
+            fflush($pipes[0]);
             if (trim((string)fgets($pipes[1]))!=='READY') throw new RuntimeException('MySQL worker did not start.');
         }
         foreach ($writers as [, $pipes]) {fwrite($pipes[0],"GO\n");fclose($pipes[0]);}
@@ -175,7 +183,7 @@ video_export_check(count($notices)===1&&$notices[0]['state']==='ready'
     && (int)$pdo->query("SELECT COUNT(*) FROM vp3_phone_chat_turns_v1 WHERE map_link='video_export'")->fetchColumn()===1
     && vp3_video_export_chat_updates_v1($pdo,$owner,0,11,false)===[],
     'worker replay and competing delivery preserve one result in the original private Chat');
-video_export_check(array_column($notices[0]['actions'],'type')===['video_export_preview','video_export_download','open_url']
+video_export_check(array_column($notices[0]['actions'],'type')===['video_export_preview','video_export_download','video_export_production','open_url']
     && $notices[0]['actions'][0]['asset_id']===$job['asset']['id']
     && vp3_video_export_chat_updates_v1($pdo,$other,0,8,false)===[],
     'ready actions target the exact private rendered asset and exclude another owner');
@@ -287,3 +295,5 @@ video_export_check($recovered['state']==='ready'&&$recovered['message_id']!==$me
 video_export_reject(fn()=>vp3_video_export_chat_retry_v1($pdo,$laterJob['id'],$message,$authority),404,
     'a superseded failure receipt cannot start another render');
 echo 'VIDEO_EXPORT_'.($mysql?'MYSQL_':'')."V1=PASS ({$video_export_cases} cases)\n";
+
+require __DIR__.'/fixtures/production-video-delivery-cases-v1.php';

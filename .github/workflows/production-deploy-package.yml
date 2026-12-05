@@ -119,6 +119,7 @@ jobs:
             "production_workspace": "manual-stories-phone-assignments-v1",
             "production_workspace_upgrade_note": "docs/PRODUCTIONS-DEPLOY.txt",
             "production_desk": "shared-content-personal-layout-v1",
+            "production_video_delivery": "private-drafts-owner-review-version-history-v1",
             "production_desk_upgrade_note": "docs/PRODUCTION-DESK-DEPLOY.txt",
             "production_email_routing": "owner-inbox-picker-and-reader-v1",
             "production_email_routing_upgrade_note": "docs/PRODUCTION-EMAIL-DEPLOY.txt",
@@ -1003,7 +1004,7 @@ jobs:
                       productions.php productions-v1.js productions-v1.css api/productions-v1.php \
                       includes/production-workspace-v1.php phone-production-tasks-v1.js docs/PRODUCTIONS-DEPLOY.txt \
                       production-desk.php production-desk-v1.js production-desk-v1.css production-desk-media-v1.php \
-                      api/production-desk-v1.php includes/production-desk-v1.php includes/production-desk-schema-v1.php \
+                      api/production-desk-v1.php includes/production-desk-v1.php includes/production-desk-schema-v1.php includes/production-desk-video-v1.php production-video-v1.js production-video-v1.css \
                       includes/production-desk-sources-v1.php includes/production-desk-email-v1.php docs/PRODUCTION-DESK-DEPLOY.txt \
                       includes/production-desk-email-picker-v1.php includes/production-email-view-v1.php \
                       production-email-v1.js production-email-v1.css docs/PRODUCTION-EMAIL-DEPLOY.txt \
