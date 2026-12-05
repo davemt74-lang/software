@@ -597,7 +597,7 @@ if(function_exists('curl_init')){
     ppd_check(vp3_phone_trip_stop_progress_v1(vp3_phone_trip_stop_row_v1($pdo,$routeRef))===[]&&$alertCount()===1,
         'the accepted direct route closes the one-time refresh and a single estimate stays quiet');
     $queuedPlace=['name'=>'Next cafe','latitude'=>33.46,'longitude'=>-112.070,'detour_seconds'=>120];
-    $visit=vp3_phone_trip_stop_history_add_v1($pdo,$d,$routeRef,$stopPlace,'node:17',$clock+430);
+    $visit=vp3_phone_trip_stop_history_add_v1($pdo,$d,$routeRef,$stopPlace+['history_category'=>'coffee'],'node:17',$clock+430);
     $next=vp3_phone_trip_stop_history_add_v1($pdo,$d,$routeRef,$queuedPlace,'node:18',$clock+440);
     vp3_phone_trip_stop_history_park_v1($pdo,$visit['record_ref'],$clock+435);
     vp3_phone_sql_v1($pdo,'UPDATE vp3_phone_trip_stops_v1 SET stop_json=?,queue_json=?,progress_json=? WHERE trip_ref=?',
@@ -631,6 +631,45 @@ ppd_check(vp3_phone_trip_shortcuts_v1($pdo,2)===[],'shortcuts are private to the
 $shortcutStart=array_replace($body,$shortcutInput,['fix_at'=>time(),'request_id'=>$nonce(),'shortcut_ref'=>$shortcut['shortcut_ref'],'auto_end_minutes'=>2]);
 ppd_reject(409,fn()=>$start(array_replace($shortcutStart,['duration_minutes'=>30])),'shortcut intent must match its saved duration');
 $planStart=$start($shortcutStart)['owner_location'];$planRef=$planStart['trip']['current']['trip_ref'];
+if(isset($visit)){
+    $found=vp3_past_stop_find_v1($pdo,1,'coffee',$base);
+    ppd_check(($found['stop_ref']??null)===$visit['record_ref']&&!str_contains($found['name'],'coffee'),'category search recognizes a confirmed venue independently of its name');
+    ppd_check(vp3_past_stop_find_v1($pdo,1,'Next cafe',$base)===null&&vp3_past_stop_find_v1($pdo,2,'coffee',$base)===null,'unvisited waypoints and other accounts never match');
+    $ask=static function(string $text)use($pdo):array{
+        $plan=vp3_phone_chat_plan_v1($text);
+        return vp3_phone_transaction_v1($pdo,static function()use($pdo,$plan,$text):array{
+            $turn=vp3_past_stop_turn_v1($pdo,1,0,20,$plan,time());
+            return vp3_phone_chat_store_v1($pdo,1,0,20,$text,$turn[0],$turn[1]?:'placecmd',null,null,$turn['device_id']??null);
+        });
+    };
+    $answer=$ask('Where did I stop for coffee last time?');
+    ppd_check($answer['answer']===$visit['record_ref']&&str_contains(vp3_past_stop_answer_v1($pdo,$answer,$base),'20 sec parked'),'Chat stores a reference and projects the recorded dwell');
+    ppd_check(vp3_past_stop_find_v1($pdo,1,'coffee',$base+31*86400)===null&&str_contains(vp3_past_stop_answer_v1($pdo,$answer,$base+31*86400),'no longer available'),'expired matches disappear from search and Chat');
+    ppd_check(str_contains($ask('Next time I’m here, remind me to buy beans')['answer'],'Reminder set'),'a follow-up arms the matched stop');
+    ppd_check(str_contains($ask('Cancel my place reminder')['answer'],'cancelled'),'cancel removes the pending reminder');
+    ppd_check(str_contains($ask('Next time I’m here, remind me to buy beans')['answer'],'Find the past stop first'),'unrelated intervening turns cannot bind here to an old search');
+    $ask('Find my last coffee stop');$ask('Next time I’m here, remind me to buy beans');
+    $point=vp3_phone_owner_location_row_v1($pdo,$d);
+    $at=time();
+    $sample=static function(int $dt,float $offset,int $accuracy=5)use($pdo,$d,$point,$stopPlace,$at):void{
+        $fix=array_replace($point,['latitude'=>$stopPlace['latitude']+$offset,'longitude'=>$stopPlace['longitude'],'accuracy'=>$accuracy,'fix_at'=>$at+$dt]);
+        vp3_place_reminder_observe_v1($pdo,$d,$fix,$at+$dt);
+    };
+    $sample(0,0);$sample(11,0);
+    ppd_check(!vp3_place_reminder_due_v1($pdo,1,0,20),'starting inside the place does not invent a return visit');
+    $sample(12,0.005);$sample(17,0);$sample(22,0,100);$sample(30,0);
+    ppd_check(!vp3_place_reminder_due_v1($pdo,1,0,20),'a poor fix interrupts arrival evidence');
+    $sample(31,0.005);$sample(36,0);$sample(36,0);$sample(45,0);
+    ppd_check(!vp3_place_reminder_due_v1($pdo,1,0,20),'duplicate fixes and a short dwell do not trigger a reminder');
+    $sample(47,0);
+    ppd_check(count(vp3_place_reminder_due_v1($pdo,1,0,20))===1&&!vp3_place_reminder_due_v1($pdo,1,0,22),'a confirmed return is due only in the original conversation');
+    $pdo->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=20');
+    ppd_check(!vp3_place_reminder_deliver_v1($pdo,1,20),'a private reminder cannot deliver into a shared conversation');
+    $pdo->exec('UPDATE chat_conversations SET is_shared=0 WHERE id=20');
+    $sent=vp3_phone_transaction_v1($pdo,fn()=>vp3_place_reminder_deliver_v1($pdo,1,20));
+    ppd_check(count($sent)===1&&str_contains($sent[0]['speech'],'buy beans')&&!vp3_place_reminder_due_v1($pdo,1,0,20),'the Location Specialist delivers the reminder once');
+}
+
 ppd_check($planStart['point']['ends_epoch']===0&&$planStart['trip']['current']['plan']['auto_end_minutes']===2&&$start($shortcutStart)['duplicate'],'shortcut starts one trip with the exact duration and opt-in arrival timer');
 ppd_reject(409,fn()=>$start(array_replace($shortcutStart,['request_id'=>$nonce()])),'another shortcut tap cannot replace an active trip');
 $read(33.464,55,$gpsOff);$read(33.461,60,$gpsOff);

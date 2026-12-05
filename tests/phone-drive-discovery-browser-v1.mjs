@@ -677,6 +677,17 @@ try{
   await restSummary.getByText('Saved as a favorite.').waitFor();
   await restSummary.getByRole('button',{name:'Remember this visit'}).click();
   await restSummary.getByText('Saved to your private Location memory.').waitFor();
+  const askStop=message=>chatRead('send',{message,idempotency_key:randomUUID(),input_mode:'text'});
+  const past=await askStop('Where did I stop for a restroom last time?');
+  assert.match(past.answer,/Restroom.*East Market.*GPS recorded/s);
+  const pastLink=past.actions.find(action=>action.label==='Open Trip History');
+  const historyPage=await desktop.newPage();
+  await historyPage.setViewportSize({width:390,height:844});
+  await historyPage.goto(new URL(pastLink.url,baseURL).href);
+  await historyPage.locator('#phone-trip-history details[open]').getByRole('heading',{name:'Restroom',exact:true}).waitFor();
+  await historyPage.close();
+  assert.match((await askStop('Next time I’m here, remind me to bring water')).answer,/Reminder set/);
+  assert.match((await askStop('Cancel my place reminder')).answer,/cancelled/);
   const stored=(await data(await desktop.request.get('/api/phone-tracking-v1.php?action=places',{
     headers:{'X-VP3-Working-Attention':owner.binding}
   }))).places;

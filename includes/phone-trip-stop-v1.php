@@ -370,7 +370,7 @@ function vp3_phone_trip_stop_candidate_v1(PDO $pdo,array $d,array $trip,array $p
         foreach($drive['stops']??[] as $candidate){
             if($candidate['id']!==$id)continue;
             $position=vp3_phone_drive_point_v1($candidate['latitude'],$candidate['longitude']);
-            if($position)return ['name'=>$candidate['name']]+$position
+            if($position)return ['name'=>$candidate['name'],'history_category'=>$drive['search']['category']??'dinner']+$position
                 +(isset($drive['search'])?['detour_limit'=>$drive['search']['detour_minutes']*60]:[]);
         }
     }

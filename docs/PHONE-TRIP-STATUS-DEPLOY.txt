@@ -81,6 +81,16 @@ VP3 Phone trip status controls
    and the archive keeps no GPS trail. A remembered visit appears in private
    Location memory only after confirmation.
 
+   In your private main Agent Chat, ask "Where did I stop for coffee last time?"
+   or "Find a past stop named Northside Tacos". The most recent GPS-confirmed
+   match in the 30-day Trip History includes its destination and recorded parking
+   time when departure was observed. Open Trip History goes to that trip.
+   Immediately after the answer, say "Next time I'm here, remind me to buy
+   beans". While sharing a trip with the same phone, fresh owner GPS must show
+   you outside the place and then inside for at least ten seconds. The Location
+   Specialist delivers once in the original private Chat. Say "Cancel my place
+   reminder" to remove it. Reminders expire with the source trip.
+
    Run Database Upgrade to enable pickup replies on new or existing guest links.
    Allow pickup replies is off by default. Turn it on beside Copy link. A guest
    can send I’m outside, Coming out or Give me 5 min. The owner sees the latest

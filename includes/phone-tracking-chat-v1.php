@@ -80,6 +80,8 @@ function vp3_phone_chat_plan_v1(mixed $text): ?array
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '', " \t\r\n.!?");
     $text = preg_replace('/^(?:(?:can|could|would) you |please )+/iu', '', $text);
     $text = preg_replace('/,? please$/iu', '', $text);
+    $pastStop=$hasControls?null:vp3_past_stop_plan_v1($text);
+    if($pastStop!==null)return $pastStop;
     $memory=$hasControls?null:vp3_location_memory_chat_plan_v1($text);
     if($memory!==null)return $memory;
     $camera=vp3_phone_camera_chat_plan_v1($text);
@@ -204,8 +206,10 @@ function vp3_phone_chat_authorize_v1(PDO $pdo,array $user,array $principal,array
     if (!has_permission('account.access',$live)) throw new RuntimeException('Phone tracking access changed.',403);
 }
 
-function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null): array
+function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null,?string $stopRef=null): array
 {
+    if($mapLink==='placecmd'||$mapLink==='placealert')return [];
+    if($mapLink==='paststop')return $deviceId&&vp3_phone_trip_controls_ref_v1($stopRef)?[['type'=>'open_url','label'=>'Open Trip History','url'=>url('/phone-tracking.php?profile=trip&device_id='.$deviceId.'&past_stop='.$stopRef.'#phone-trip-history')]]:[];
     if(vp3_location_memory_chat_kind_v1($mapLink)!==null)return [['type'=>'open_url','label'=>'Open Location memory','url'=>url('/phone-tracking.php#phone-location-memory')]];
     if($mapLink==='production')return is_string($deviceId)&&preg_match('/^[a-f0-9]{32}$/D',$deviceId)?[['type'=>'open_url','label'=>'Open production task','url'=>url('/productions.php?task='.$deviceId)]]:[];
     if ($mapLink==='' || $mapLink==='localresult' || $mapLink==='voicemail' || $mapLink==='video_export') return [];
@@ -233,6 +237,12 @@ function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $de
 
 function vp3_phone_chat_result_v1(array $row,string $mode,?PDO $pdo=null): array
 {
+    $stopRef=null;
+    if(in_array($row['map_link'],['paststop','placecmd','placealert'],true)){
+        $pdo??=db();
+        vp3_trip_pickup_private_chat_v1($pdo,(int)$row['owner_user_id'],(int)$row['conversation_id'],false);
+        if($row['map_link']==='paststop')$row['answer']=vp3_past_stop_answer_v1($pdo,$row,time(),$stopRef);
+    }
     if($row['map_link']==='voicemail'){
         require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_read_result_v1(db(),$row,$mode);
     }
@@ -241,7 +251,7 @@ function vp3_phone_chat_result_v1(array $row,string $mode,?PDO $pdo=null): array
     return ['ok'=>true,'conversation_id'=>$cid,'agent_id'=>$aid,'user_message_id'=>(int)$row['user_message_id'],
         'assistant_message_id'=>(int)$row['assistant_message_id'],'answer'=>$row['answer'],
         'phone_tracking_context'=>['owner_user_id'=>(int)$row['owner_user_id'],'agent_id'=>$aid,'conversation_id'=>$cid],
-        'sources'=>[],'actions'=>vp3_phone_chat_actions_v1($row['map_link'],$aid,$cid,$row['map_device_id']),'media'=>[],
+        'sources'=>[],'actions'=>vp3_phone_chat_actions_v1($row['map_link'],$aid,$cid,$row['map_device_id'],null,$stopRef),'media'=>[],
         'input_mode'=>$mode,'execution'=>['mode'=>'cloud','status'=>'completed']];
 }
 
@@ -410,6 +420,11 @@ function vp3_phone_chat_save_place_v1(PDO $pdo,int $uid,int $aid,int $cid,array 
 function vp3_phone_chat_execute_v1(PDO $pdo,int $uid,int $aid,int $cid,array $plan,string $key): array
 {
     $action=$plan['action'];
+    if(in_array($action,['paststop','stoparm','stopcancel'],true)){
+        $turn=vp3_past_stop_turn_v1($pdo,$uid,$aid,$cid,$plan,time());
+        if(!$turn[1])$turn[1]='placecmd';
+        return $turn;
+    }
     if (str_starts_with($action,'camera_')) return vp3_phone_camera_chat_turn_v1($pdo,$uid,$aid,$cid,$plan);
     if (str_starts_with($action,'arrival_')) return vp3_phone_arrival_chat_execute_v1($pdo,$uid,$aid,$cid,$plan);
     if(vp3_location_memory_chat_kind_v1($action)!==null)return vp3_location_memory_chat_snapshot_v1($pdo,$uid,$plan,time());
@@ -515,7 +530,7 @@ function vp3_phone_chat_route_v1(PDO $pdo,array $user,array $principal,array $in
             return $plan;
         }
         if ($plan && str_starts_with($plan['action'],'local_')) return $plan;
-        if($plan&&vp3_location_memory_chat_kind_v1($plan['action'])!==null){
+        if($plan&&(vp3_location_memory_chat_kind_v1($plan['action'])!==null||in_array($plan['action'],['paststop','stoparm','stopcancel'],true))){
             if(!$ownerPage)return null;
             vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
             return $plan;
@@ -649,7 +664,8 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
     require_once __DIR__.'/video-export-chat-v1.php';
     $exportPending=vp3_video_export_chat_pending_v1($pdo,$uid,$aid,$cid);
     $pickupPending=vp3_location_pickup_pending_v1($pdo,$uid,$aid,$cid);
-    if (!$pickupPending && !$exportPending && !$productionPending && !$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
+    $placePending=vp3_place_reminder_due_v1($pdo,$uid,$aid,$cid);
+    if (!$placePending && !$pickupPending && !$exportPending && !$productionPending && !$mediaPending && !$informationPending && !$recordPending && !$pairedPending && !$localPending && !$cameraPending && !vp3_phone_sql_v1($pdo,$sql,[$uid,$aid,$cid])->fetchColumn() && !vp3_phone_arrival_pending_v1($pdo,$uid,$aid,$cid)) return [];
     vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
     $eligible=static function(int $offerId) use($pdo,$user,$principal,$input,$cid): bool {
         try {
@@ -681,6 +697,7 @@ function vp3_phone_chat_updates_v1(PDO $pdo,array $user,array $principal,array $
                 $updates[]=vp3_phone_chat_announcement_v1($row);
             }
         }
+        if($placePending)$updates=array_merge($updates,vp3_place_reminder_deliver_v1($pdo,$uid,$cid));
         if($pickupPending)$updates=array_merge($updates,vp3_location_pickup_updates_v1($pdo,$uid,$cid));
         if($productionPending)$updates=array_merge($updates,vp3_production_announcements_v1($pdo,$uid,$aid,$cid,true));
         if ($informationPending) $updates=array_merge($updates,vp3_phone_information_announcements_v1($pdo,$uid,$aid,$cid,true));
@@ -739,6 +756,10 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         AND (t.assistant_message_id IN ($marks) OR t.user_message_id IN ($marks))",[...$params,(int)$user['id'],$aid,$cid,...$ids,...$ids]);
     foreach ($records->fetchAll(PDO::FETCH_ASSOC) as $record) {
         $assistant=(int)$record['assistant_message_id']; $author=(int)$record['user_message_id'];
+        if(in_array($record['map_link'],['paststop','placecmd','placealert'],true)){
+            try{vp3_trip_pickup_private_chat_v1($pdo,(int)$user['id'],$cid,false);}
+            catch(Vp3PrivateOwnerChatExceptionV1){continue;}
+        }
         if (isset($markers[$author])) $rows[$markers[$author]]['message']=$record['prompt'];
         if (isset($markers[$assistant])) {
             $i=$markers[$assistant];
@@ -760,6 +781,11 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                     $rows[$i]['message']='The submitted media is no longer available.';
                     $context['actions']=[];
                 }
+            } elseif(in_array($record['map_link'],['paststop','placecmd','placealert'],true)){
+                $stopRef=null;
+                $rows[$i]['message']=$record['map_link']==='paststop'?vp3_past_stop_answer_v1($pdo,$record,time(),$stopRef):$record['answer'];
+                $context['actions']=vp3_phone_chat_actions_v1($record['map_link'],$aid,$cid,$record['map_device_id'],null,$stopRef);
+                $context['specialist']='location';
             } elseif ($record['map_link']==='pickup_reply') {
                 try{
                     vp3_trip_pickup_private_chat_v1($pdo,(int)$user['id'],$cid,false);
