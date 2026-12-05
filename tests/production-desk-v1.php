@@ -234,4 +234,5 @@ $pdo->beginTransaction();$rejected=false;
 try {$read(1);}catch(LogicException){$rejected=true;}finally{$pdo->rollBack();}
 ok($rejected,'desk entrypoints reject a caller-owned unknown transaction snapshot');
 ok((int)$pdo->query("SELECT COUNT(*) FROM vp3_desk_activity_v1 WHERE label='contribution_removed'")->fetchColumn()>0,'contribution history remains durable after deletion, restoration and team changes');
+require __DIR__.'/fixtures/production-refresh-cases-v1.php';
 echo 'PRODUCTION_DESK_V1=PASS '.$checks.' checks'.($mysql?' MySQL':' SQLite')."\n";

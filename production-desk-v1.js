@@ -9,7 +9,9 @@
   const dialog = $('desk-dialog'), body = $('desk-dialog-body'), status = $('desk-status'), cards = $('desk-cards'), stage = $('desk-stage');
   const types = {series:'Series',story:'Story',knowledge_folder:'Knowledge folder',knowledge_item:'Knowledge item',media:'VP3 media',music:'VP3 music',playlist:'Music playlist',youtube:'YouTube',email:'Email',email_filter:'Email filter',canvas:'Canvas',task:'Task',task_list:'Task list',production_task:'Production task',contact:'Contact',scheduled_call:'Scheduled call'};
   let selected = root.dataset.production, data = null, busy = false, dirty = false, dead = false, serial = 0, openVersion = 0, positions = {}, layoutRevision = 0, drag = null, undo = null;
-  let taskQueue = null, reviewInbox = null;
+  let taskQueue = null, reviewInbox = null, polling = false;
+  let historyRows = [], historyCursor = '', historyExpanded = false;
+  const currentRead = (pid, ticket) => !dead && pid === selected && ticket === serial;
   const readinessLabels = {not_reviewed:'Not reviewed',ready:'Ready',needs_review:'Needs review'};
   const videoLabels = {draft:'Private draft',pending:'Awaiting review',approved:'Approved',changes_requested:'Revisions requested',
     previously_approved:'Previously approved',unavailable:'Video unavailable'};
@@ -51,20 +53,28 @@
     body.querySelectorAll('video,audio').forEach(n => n.pause()); body.replaceChildren(); dirty = false;
   });
   async function request(action, fields = {}, endpoint = root.dataset.endpoint) {
+    const pid=selected,ticket=serial;
     const controller = new AbortController(); requests.add(controller); const timeout = setTimeout(() => controller.abort(), action === 'email_check' ? 110000 : 35000);
     try {
       const r = await fetch(endpoint, {method:'POST', credentials:'same-origin', cache:'no-store', headers:{'Content-Type':'application/json','X-VP3-Working-Attention':root.dataset.binding},
         body:JSON.stringify({action, csrf_token:root.dataset.csrf, ...fields}), signal:controller.signal});
       const d = await r.json(); if (!r.ok || !d.ok) { const e = new Error(d.error || 'The saved result could not be verified.'); e.status = r.status; throw e; } return d;
     } catch (e) {
-      if ([401,403,404,419].includes(e.status) && ['read','list'].includes(action)) clearDesk();
+      if ([401,403,404,419].includes(e.status) && ['read','list','activity_page'].includes(action) && currentRead(pid,ticket)) clearDesk();
       if (e.name === 'AbortError') throw new Error('The response timed out. Retry the same action to confirm its saved result.');
       if (action.startsWith('task_') && !e.status) throw new Error('The task response could not be confirmed. Retry the same action.');
       if (action === 'story_mark_ready' && !e.status) throw new Error('The story response could not be confirmed. Retry the same action.');
       throw e;
     } finally { clearTimeout(timeout); requests.delete(controller); }
   }
-  function clearDesk() { data = null; cards.replaceChildren(); $('desk-home').replaceChildren(); $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren(); stage.hidden = true; if (dialog.open) dialog.close(); }
+  function selectProduction(pid) {
+    ++serial; selected=pid; undo=null; clearDesk();
+    const u=new URL(location.href); for(const key of ['task','source'])u.searchParams.delete(key);
+    if(pid)u.searchParams.set('production',pid);else u.searchParams.delete('production');
+    history.replaceState(null,'',u);
+  }
+  function clearDesk() { data = null; historyRows=[];historyCursor='';historyExpanded=false;
+    $('desk-title').textContent=selected?'Production Desk':'Production Home'; $('desk-toolbar').replaceChildren(); cards.replaceChildren(); $('desk-home').replaceChildren(); $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren(); stage.hidden = true; if (dialog.open) dialog.close(); }
   async function mutate(action, fields, options = {}) {
     if (busy || dead) return;
     const payload = {production_id:selected,...fields}, key = JSON.stringify([action,payload]);
@@ -84,11 +94,38 @@
     f.onsubmit = e => { e.preventDefault(); if (!busy && f.reportValidity()) void run(new FormData(f)); };
   }
   async function refresh() {
-    const s = ++serial;
-    if (!selected) return home();
-    const d = await request('read',{production_id:selected}); if (s !== serial || dead) return;
-    data = d; positions = structuredClone(d.layout.positions); layoutRevision = d.layout.revision; render();
-    const u = new URL(location.href); u.searchParams.set('production',selected); history.replaceState(null,'',u);
+    const pid=selected,ticket=++serial;
+    if (!pid) return home();
+    const d=await request('read',{production_id:pid});
+    if(currentRead(pid,ticket)) applyDesk(d);
+  }
+  function applyDesk(d) {
+    if(d.production.id!==selected)return;
+    if(dialog.open) {
+      const n=dialog.dataset.nodeId?d.nodes.find(n=>n.id===dialog.dataset.nodeId):null;
+      if((data&&data.role!==d.role)||(data&&data.production.state!==d.production.state)||
+        (dialog.dataset.nodeId&&(!n||n.restricted||(!n.source.available&&!(n.kind==='email_filter'&&n.mine))))) {
+        dialog.close();announce('The source or your production access changed.');
+      }
+    }
+    const search=$('desk-tools').querySelector('input[type=search]'), focused=document.activeElement;
+    const searchFocus=search&&focused===search, query=search?.value||'', range=searchFocus?[search.selectionStart,search.selectionEnd]:null;
+    const focusCard=focused?.closest('[data-node-id]')?.dataset.nodeId;
+    const focusLabel=focused?.getAttribute('aria-label')||focused?.textContent;
+    const restoreFocus=root.contains(focused)&&focused.matches('button,summary');
+    const expanded=[...$('desk-bottom').querySelectorAll('details')].map(e=>e.open);
+    if(!historyExpanded||!historyRows.length||!d.activity.some(r=>r.id===historyRows[0].id)){
+      historyRows=d.activity; historyCursor=d.activity_next; historyExpanded=false;
+    } else {
+      const seen=new Set(d.activity.map(r=>r.id));historyRows=d.activity.concat(historyRows.filter(r=>!seen.has(r.id)));
+    }
+    data=d; positions=structuredClone(d.layout.positions);layoutRevision=d.layout.revision;render(query);
+    $('desk-bottom').querySelectorAll('details').forEach((el,i)=>el.open=!!expanded[i]);
+    if(searchFocus){const next=$('desk-tools').querySelector('input[type=search]');next.focus({preventScroll:true});next.setSelectionRange(...range);}
+    else if(restoreFocus) {
+      const area=focusCard?cards.querySelector('[data-node-id="'+focusCard+'"]'):root;
+      [...(area?.querySelectorAll('button,summary')||[])].find(e=>(e.getAttribute('aria-label')||e.textContent)===focusLabel)?.focus({preventScroll:true});
+    }
   }
   function storyReviewQueue() {
     const region=el('section',undefined,'desk-story-review-queue');
@@ -141,8 +178,9 @@
     void load();return region;
   }
   async function home(after = '') {
+    const ticket=++serial;
     const d = await request('list',after ? {after} : {});
-    if (dead||selected) return;
+    if (!currentRead('',ticket)) return;
     $('desk-title').textContent = 'Production Home'; $('desk-layout-help').hidden = true; stage.hidden = true; $('desk-tools').replaceChildren(); $('desk-bottom').replaceChildren();
     const toolbar = $('desk-toolbar'); toolbar.replaceChildren(button('+ Production',createProduction,'desk-primary'),button('Refresh',async () => {try {await home();} catch(e) {announce(e.message,true);}}));
     if (window.VP3ProductionTaskQueueV1) toolbar.append(button('My Production Tasks',()=>showTaskQueue()));
@@ -151,7 +189,7 @@
     host.querySelector('[data-more]')?.remove(); const grid = host.querySelector('.desk-home-grid');
     for (const p of d.productions) {
       const card = el('article',undefined,'desk-production'); card.append(el('h2',p.title),el('p',p.brief),el('p',p.state === 'archived' ? 'Archived' : Number(p.owner_user_id) === uid ? 'Your production' : 'Shared with you'));
-      card.append(button('Open desk',async () => {selected = p.id;try {await refresh();announce('Desk ready. Your layout is private.');}catch(e){announce(e.message,true);}},'desk-primary')); grid.append(card);
+      card.append(button('Open desk',async () => {selectProduction(p.id);try {await refresh();announce('Desk ready. Your layout is private.');}catch(e){announce(e.message,true);}},'desk-primary')); grid.append(card);
     }
     if (!d.productions.length && !after) grid.append(el('p','Create a production to begin.'));
     if (d.next) {const more = button('Load more productions',() => home(d.next));more.dataset.more='';host.append(more);}
@@ -161,13 +199,13 @@
     const f = el('form'); open('Create production').append(f); const id = makeId(), operation = makeId();field(f,'Production title','title').required = true;field(f,'Production brief','brief','','textarea',2000);
     submit(f,'Create production',async d => {
       if (busy) return; busy = true;
-      try {const r = await request('production_save',{id,expected_revision:0,operation_id:operation,title:d.get('title'),brief:d.get('brief'),project_id:0},root.dataset.productionEndpoint);selected = r.id;dialog.close();await refresh();announce('Production created.');}
+      try {const r = await request('production_save',{id,expected_revision:0,operation_id:operation,title:d.get('title'),brief:d.get('brief'),project_id:0},root.dataset.productionEndpoint);selectProduction(r.id);await refresh();announce('Production created.');}
       catch(e){announce(e.message,true);f.querySelector('[data-form-status]').textContent=e.message;}finally{busy=false;}
     });
   }
-  function render() {
+  function render(query = $('desk-tools').querySelector('input[type=search]')?.value || '') {
     $('desk-home').replaceChildren(); $('desk-title').textContent = data.production.title; stage.hidden = false; $('desk-layout-help').hidden = false;
-    const toolbar = $('desk-toolbar');toolbar.replaceChildren(button('Production Home',async () => {selected='';data=null;const u=new URL(location.href);u.searchParams.delete('production');history.replaceState(null,'',u);await home();}),button('Refresh',async()=>{try{await refresh();announce('Desk refreshed.');}catch(e){announce(e.message,true);}}));
+    const toolbar = $('desk-toolbar');toolbar.replaceChildren(button('Production Home',async () => {selectProduction('');await home();}),button('Refresh',async()=>{try{await refresh();announce('Desk refreshed.');}catch(e){announce(e.message,true);}}));
     if (undo && data.production.state === 'active') toolbar.append(button('Undo removal',async()=>{const u=undo;const result=await mutate(u.action,{id:u.id,expected_revision:u.expected_revision});if(result){undo=null;render();}}));
     if (data.production.owner_id === uid) toolbar.append(link('Capture assignments',base+'productions.php?production='+selected));
     if (data.production.owner_id === uid && window.VP3ProductionTaskQueueV1) toolbar.append(button('Team Tasks',()=>showTaskQueue(selected)));
@@ -180,8 +218,8 @@
     const tools = $('desk-tools'), row = el('div',undefined,'desk-tools-row'), actions = el('div',undefined,'desk-actions'); tools.replaceChildren(row);
     if (data.can_add) actions.append(button('+ Add item',addItem,'desk-primary'),button('+ Knowledge folder',()=>createGroup('folder_create','Knowledge folder'),'desk-quick'),button('+ Story',()=>createGroup('story_create','Story'),'desk-quick'),button('+ Series',()=>createGroup('series_create','Series'),'desk-quick'),button('Connect items',connect,'desk-quick'));
     actions.append(button('Team',team),button('Tidy my layout',tidy));
-    const view = el('div',undefined,'desk-view-options'), search = el('input');search.type='search';search.placeholder='Find on this desk';search.setAttribute('aria-label','Find on this desk');search.oninput=()=>renderCards(search.value);
-    view.append(search);row.append(actions,view);renderCards();renderBottom();
+    const view = el('div',undefined,'desk-view-options'), search = el('input');search.type='search';search.placeholder='Find on this desk';search.setAttribute('aria-label','Find on this desk');search.value=query;search.oninput=()=>renderCards(search.value);
+    view.append(search);row.append(actions,view);renderCards(query);renderBottom();
   }
   function cardPosition(n,index,width) {
     const old = positions[n.id], w = Math.min(old?.w || 300, Math.max(240,width-24)), columns = Math.max(1,Math.floor((width-24)/324));
@@ -625,19 +663,33 @@
   function renderBottom() {
     const host=$('desk-bottom');host.replaceChildren();const removed=el('details');removed.append(el('summary','Your removed contributions'));if(!data.removed.length)removed.append(el('p','No removed contributions.'));
     for(const n of data.removed){const p=el('p',types[n.kind]+' · '+n.id.slice(0,8));if(data.can_add)p.append(button('Restore contribution',()=>mutate('node_restore',{id:n.id,expected_revision:Number(n.revision)})));removed.append(p);}host.append(removed);
-    const activity=el('details'),list=el('ol',undefined,'desk-history');activity.append(el('summary','Production activity'),list);host.append(activity);appendHistory(list,data.activity,data.activity_next);
+    const activity=el('details'),list=el('ol',undefined,'desk-history');activity.append(el('summary','Production activity'),list);host.append(activity);appendHistory(list,historyRows,historyCursor);
   }
   function appendHistory(list,rows,next) {
     for(const r of rows)list.append(el('li',new Date(Number(r.created_epoch)*1000).toLocaleString()+' · '+memberName(Number(r.user_id))+' · '+r.label.replaceAll('_',' ')));
-    if(next)list.append(button('Earlier activity',async()=>{try{const d=await request('read',{production_id:selected,activity_after:next});list.lastChild.remove();appendHistory(list,d.activity,d.activity_next);}catch(e){announce(e.message,true);}}));
+    if(next) {
+      const more=button('Earlier activity',async()=>{
+        more.disabled=true;const pid=selected,ticket=serial;
+        try{
+          const d=await request('activity_page',{production_id:pid,activity_after:next});
+          if(!currentRead(pid,ticket)||!more.isConnected)return;
+          const seen=new Set(historyRows.map(r=>r.id)), rows=d.activity.filter(r=>!seen.has(r.id));
+          historyRows.push(...rows);historyCursor=d.activity_next;historyExpanded=true;
+          more.remove();appendHistory(list,rows,historyCursor);
+        }finally{more.disabled=false;}
+      });
+      list.append(more);
+    }
   }
   let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(!drag)renderCards($('desk-tools').querySelector('input[type=search]')?.value||'');},120);});
   const timer=setInterval(async()=>{
-    if(dead||busy||!selected||document.hidden||navigator.onLine===false)return;
-    try{const d=await request('read',{production_id:selected});
-      if(dialog.open&&dialog.dataset.nodeId){const n=d.nodes.find(n=>n.id===dialog.dataset.nodeId);if(!n||n.restricted||!n.source.available&&!(n.kind==='email_filter'&&n.mine)){dialog.close();announce('The source permission changed.');}}
-      if(!dirty&&!dialog.open&&!drag){data=d;positions=structuredClone(d.layout.positions);layoutRevision=d.layout.revision;render();}}
-    catch(e){announce(e.message,true);}
+    if(dead||busy||polling||!selected||!data||document.hidden||navigator.onLine===false)return;
+    const pid=selected,ticket=serial;polling=true;
+    try{
+      const d=await request('read',{production_id:pid,if_snapshot:data.snapshot});
+      if(currentRead(pid,ticket)&&!busy&&!drag&&!d.unchanged)applyDesk(d);
+    }catch(e){if(currentRead(pid,ticket))announce(e.message,true);}
+    finally{polling=false;}
   },15000);
   window.addEventListener('pagehide',()=>{dead=true;clearInterval(timer);clearTimeout(resizeTimer);for(const c of requests)c.abort();clearDesk();},{once:true});
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});

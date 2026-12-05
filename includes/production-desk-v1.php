@@ -91,8 +91,10 @@ function vp3_desk_parent_v1(PDO $pdo, array $s, ?string $parent, string $child):
 /** A removed contributor cannot keep sharing private sources into a team. */
 function vp3_desk_contributor_v1(PDO $pdo, array $s, array $n): bool
 {
-    try { vp3_desk_scope_v1($pdo,(int)$n['contributor_id'],$s['production']['id']); return true; }
-    catch (RuntimeException) { return false; }
+    $id=(int)$n['contributor_id'];
+    if (isset($s['read_contributors'][$id])) return $s['read_contributors'][$id];
+    try { vp3_desk_scope_v1($pdo,$id,$s['production']['id']); return true; }
+    catch (RuntimeException $e) { if ($e instanceof PDOException||!in_array($e->getCode(),[403,404],true)) throw $e; return false; }
 }
 function vp3_desk_node_visible_v1(PDO $pdo, array $s, array $n): bool
 {
@@ -131,9 +133,35 @@ function vp3_desk_node_view_v1(PDO $pdo, array $s, array $n): array
 }
 function vp3_desk_read_v1(PDO $pdo, array $s, array $input): array
 {
-    $pid=$s['production']['id']; $nodes=[];
-    foreach (vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_nodes_v1 WHERE production_id=? AND deleted=0 ORDER BY created_epoch,id LIMIT 501',[$pid])->fetchAll(PDO::FETCH_ASSOC) as $n)
+    $pid=$s['production']['id'];
+    $known=$input['if_snapshot']??'';
+    if (!is_string($known)||($known!==''&&!preg_match('/\A[a-f0-9]{64}\z/D',$known))) throw new RuntimeException('Invalid desk snapshot.',422);
+    $members=vp3_desk_q_v1($pdo,"SELECT m.user_id,u.display_name,m.role,m.revision FROM vp3_production_members_v1 m JOIN users u ON u.id=m.user_id WHERE m.production_id=? AND u.is_active=1 AND m.role<>'removed' ORDER BY u.display_name,m.user_id",[$pid])->fetchAll(PDO::FETCH_ASSOC);
+    $layout=vp3_desk_q_v1($pdo,'SELECT revision,layout_json FROM vp3_desk_layouts_v1 WHERE production_id=? AND user_id=?',[$pid,$s['actor']])->fetch(PDO::FETCH_ASSOC);
+    $owner=(int)$s['production']['owner_user_id'];
+    $snapshot='';
+    // Owner-authored series and YouTube cards have no mutable external source.
+    // Every content mutation is recorded in the ordered desk history. For other
+    // kinds always revalidate the native record, including physical media files.
+    $external=vp3_desk_q_v1($pdo,"SELECT 1 FROM vp3_desk_nodes_v1 WHERE production_id=? AND deleted=0 AND (kind NOT IN ('series','youtube') OR contributor_id<>? OR source_owner_id<>?) LIMIT 1",[$pid,$owner,$owner])->fetchColumn();
+    if (!$external&&!isset($input['activity_after'])) {
+        $latest=vp3_desk_q_v1($pdo,'SELECT MAX(event_number) FROM vp3_desk_activity_v1 WHERE production_id=?',[$pid])->fetchColumn();
+        $snapshot=hash('sha256',json_encode([$s['actor'],$s['role'],$s['production'],$members,$layout['revision']??0,$latest],JSON_THROW_ON_ERROR));
+        if ($known===$snapshot) return ['ok'=>true,'unchanged'=>true,'snapshot'=>$snapshot];
+    }
+    $nodes=[];
+    $s['read_contributors']=[$owner=>true,$s['actor']=>true];
+    $s['read_accounts']=[$owner=>true,$s['actor']=>true];
+    foreach (vp3_desk_q_v1($pdo,'SELECT * FROM vp3_desk_nodes_v1 WHERE production_id=? AND deleted=0 ORDER BY created_epoch,id LIMIT 501',[$pid])->fetchAll(PDO::FETCH_ASSOC) as $n) {
+        $author=(int)$n['contributor_id'];
+        $source=(int)$n['source_owner_id'];
+        if (!isset($s['read_contributors'][$author])) $s['read_contributors'][$author]=vp3_desk_contributor_v1($pdo,$s,$n);
+        if ($source>0&&!isset($s['read_accounts'][$source])) {
+            try { vp3_desk_user_v1($pdo,$source); $s['read_accounts'][$source]=true; }
+            catch (RuntimeException $e) { if ($e instanceof PDOException||$e->getCode()!==403) throw $e; $s['read_accounts'][$source]=false; }
+        }
         $nodes[]=vp3_desk_node_view_v1($pdo,$s,$n);
+    }
     if (count($nodes)>500) throw new RuntimeException('Desk item limit exceeded.',409);
     $stories=array_filter($nodes,static fn($n)=>$n['kind']==='story'&&$n['source']['available']);
     $readiness=vp3_desk_story_readiness_v1($pdo,$s,array_column($stories,'id'));
@@ -144,22 +172,37 @@ function vp3_desk_read_v1(PDO $pdo, array $s, array $input): array
         if (isset($visible[$e['from_id']],$visible[$e['to_id']])) $edges[]=['id'=>$e['id'],'from_id'=>$e['from_id'],'to_id'=>$e['to_id'],'label'=>$e['label'],
             'revision'=>(int)$e['revision'],'can_delete'=>(int)$e['contributor_id']===$s['actor']];
     }
-    $layout=vp3_desk_q_v1($pdo,'SELECT revision,layout_json FROM vp3_desk_layouts_v1 WHERE production_id=? AND user_id=?',[$pid,$s['actor']])->fetch(PDO::FETCH_ASSOC);
-    $members=vp3_desk_q_v1($pdo,"SELECT m.user_id,u.display_name,m.role,m.revision FROM vp3_production_members_v1 m JOIN users u ON u.id=m.user_id WHERE m.production_id=? AND u.is_active=1 AND m.role<>'removed' ORDER BY u.display_name,m.user_id",[$pid])->fetchAll(PDO::FETCH_ASSOC);
-    $after=$input['activity_after']??'';
+    $history=vp3_desk_activity_page_v1($pdo,$pid,$input['activity_after']??'');
+    $removed=vp3_desk_q_v1($pdo,'SELECT id,kind,revision FROM vp3_desk_nodes_v1 WHERE production_id=? AND contributor_id=? AND deleted=1 ORDER BY updated_epoch DESC,id DESC LIMIT 30',[$pid,$s['actor']])->fetchAll(PDO::FETCH_ASSOC);
+    $p=$s['production'];
+    $view=['ok'=>true,'production'=>['id'=>$pid,'title'=>$p['title'],'brief'=>$p['brief'],'state'=>$p['state'],'owner_id'=>(int)$p['owner_user_id']],
+        'role'=>$s['role'],'can_add'=>$s['write']&&$p['state']==='active','can_manage'=>in_array($s['role'],['owner','producer'],true),
+        'can_route_email'=>$s['actor']===(int)$p['owner_user_id']&&$p['state']==='active',
+        'nodes'=>$nodes,'edges'=>$edges,'members'=>$members,'removed'=>$removed,
+        'layout'=>['revision'=>(int)($layout['revision']??0),'positions'=>$layout?json_decode($layout['layout_json'],true,512,JSON_THROW_ON_ERROR):(object)[]],
+    ]+$history;
+    if ($snapshot==='') {
+        $stable=$view;
+        foreach ($stable['nodes'] as &$node) {
+            if (empty($node['filter']['results'])) continue;
+            foreach ($node['filter']['results'] as &$result) if (isset($result['picker_ref'])) $result['picker_ref']=intdiv(time(),300);
+            unset($result);
+        }
+        unset($node);
+        $snapshot=hash('sha256',json_encode([$s['actor'],$stable],JSON_THROW_ON_ERROR));
+        if ($snapshot===$known) return ['ok'=>true,'unchanged'=>true,'snapshot'=>$snapshot];
+    }
+    return $view+['snapshot'=>$snapshot];
+}
+
+function vp3_desk_activity_page_v1(PDO $pdo,string $pid,mixed $after): array
+{
     if ($after!=='' && (!is_string($after)||!preg_match('/\A[0-9]{1,12}:[a-f0-9]{32}\z/D',$after))) throw new RuntimeException('Invalid history cursor.',422);
     $args=[$pid];$where='';
     if ($after!=='') { [$at,$ref]=explode(':',$after);$where=' AND (event_number<? OR (event_number=? AND id<?))';array_push($args,(int)$at,(int)$at,$ref); }
     $events=vp3_desk_q_v1($pdo,"SELECT id,user_id,label,target_id,event_number,created_epoch FROM vp3_desk_activity_v1 WHERE production_id=? AND label NOT IN ('task_reply','story_marked_ready','story_needs_review','video_approved','video_revision_requested')".$where.' ORDER BY event_number DESC,id DESC LIMIT 51',$args)->fetchAll(PDO::FETCH_ASSOC);
     $more=count($events)>50; $events=array_slice($events,0,50);$last=end($events);
-    $removed=vp3_desk_q_v1($pdo,'SELECT id,kind,revision FROM vp3_desk_nodes_v1 WHERE production_id=? AND contributor_id=? AND deleted=1 ORDER BY updated_epoch DESC,id DESC LIMIT 30',[$pid,$s['actor']])->fetchAll(PDO::FETCH_ASSOC);
-    $p=$s['production'];
-    return ['ok'=>true,'production'=>['id'=>$pid,'title'=>$p['title'],'brief'=>$p['brief'],'state'=>$p['state'],'owner_id'=>(int)$p['owner_user_id']],
-        'role'=>$s['role'],'can_add'=>$s['write']&&$p['state']==='active','can_manage'=>in_array($s['role'],['owner','producer'],true),
-        'can_route_email'=>$s['actor']===(int)$p['owner_user_id']&&$p['state']==='active',
-        'nodes'=>$nodes,'edges'=>$edges,'members'=>$members,'removed'=>$removed,
-        'layout'=>['revision'=>(int)($layout['revision']??0),'positions'=>$layout?json_decode($layout['layout_json'],true,512,JSON_THROW_ON_ERROR):(object)[]],
-        'activity'=>$events,'activity_next'=>$more?$last['event_number'].':'.$last['id']:''];
+    return ['activity'=>$events,'activity_next'=>$more?$last['event_number'].':'.$last['id']:''];
 }
 function vp3_desk_insert_node_v1(PDO $pdo, array $s, array $n): void
 {
@@ -179,7 +222,8 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'video_review_settings'=>['id','expected_revision','expected_task_revision','priority','due_local','reminder_local','repeat_days','timezone'],
         'video_review_remind'=>['id','expected_revision','expected_task_revision','days','timezone'],
         'video_release_checklist'=>['id','expected_revision','preview','version','destination','destination_note'],
-        'read'=>['activity_after'],
+        'read'=>['activity_after','if_snapshot'],
+        'activity_page'=>['activity_after'],
         'choices'=>['kind','search','after'],
         'node_read'=>['id','after'],
         'member_save'=>['email','role','expected_revision'],
@@ -208,7 +252,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
         'video_revision_settings'=>['id','expected_revision','priority','due_local','reminder_local','repeat_days','timezone'],
         default=>throw new RuntimeException('Unknown desk action.',422)
     };
-    $read=in_array($action,['list','read','choices','node_read','task_history','story_review_queue','video_review_queue','video_destinations'],true);
+    $read=in_array($action,['list','read','activity_page','choices','node_read','task_history','story_review_queue','video_review_queue','video_destinations'],true);
     $scopeFields=in_array($action,['story_review_queue','video_review_queue'],true)?[]:['production_id'];
     if (array_diff(array_keys($input),array_merge($fields,$scopeFields,$read?[]:['operation_id']))) throw new RuntimeException('Unsupported desk fields.',422);
     return vp3_desk_transaction_v1($pdo,static function() use($pdo,$actor,$action,$input,$authority,$read): array {
@@ -225,6 +269,7 @@ function vp3_desk_call_v1(PDO $pdo, int $actor, string $action, array $input, ca
             return ['ok'=>true,'productions'=>$rows,'next'=>$more?end($rows)['id']:''];
         }
         $s=vp3_desk_scope_v1($pdo,$actor,vp3_desk_id_v1($input['production_id']??null),!$read||$action==='task_history');
+        if ($action==='activity_page') return ['ok'=>true]+vp3_desk_activity_page_v1($pdo,$s['production']['id'],$input['activity_after']??'');
         if ($action==='read') return vp3_desk_read_v1($pdo,$s,$input);
         if ($action==='choices') return vp3_desk_choices_v1($pdo,$s,$input);
         if ($action==='task_history') return vp3_desk_task_history_v1($pdo,$s,$input);
