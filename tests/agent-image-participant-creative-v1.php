@@ -40,7 +40,8 @@ scope_check($permission['enabled']&&$permission['style']==='relevant'&&$permissi
 creative_denied(fn()=>$grant(),'an out-of-date tab cannot replace permission');
 $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
 $tick=static fn()=>vp3_initiative_schedule_media_images_v1($pdo,$one,$policy,$now);
-scope_check(vp3_participant_creative_schedule($pdo,$one,$policy,$now)==='no_opportunity','Relevant waits for an eligible topic');
+$pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message,created_at) VALUES(170,1,'user','An old film project','2000-01-01 00:00:00')");
+scope_check(vp3_participant_creative_schedule($pdo,$one,$policy,$now)==='no_opportunity','Relevant waits for current activity and ignores old Chat topics');
 $pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(171,1,'user','Pizza in another conversation'),(170,1,'user','Plan a film shoot with PRIVATE-NOTE-4192')");
 $mid=(int)$pdo->lastInsertId();
 $jobs=static fn()=>$pdo->query('SELECT * FROM agent_image_generations_v1 ORDER BY run_id DESC')->fetchAll();
@@ -66,6 +67,12 @@ $msg=$pdo->query("SELECT * FROM chat_messages WHERE role='assistant' AND context
 $asset=(int)$pdo->query('SELECT id FROM user_media_assets WHERE user_id=1')->fetchColumn();
 scope_check((int)$msg['conversation_id']===170&&json_decode($msg['context_json'],true)['canvas_media']['asset_ids']===[$asset]
     &&str_contains($msg['message'],'our Chat'),'the finished image is linked in the chosen conversation and credits its inspiration');
+require_once dirname(__DIR__).'/includes/cognitive-runtime-v500.php';
+require_once dirname(__DIR__).'/includes/agent-connection-gmail-inbox-chat-delivery-v1.php';
+require_once dirname(__DIR__).'/includes/agent-chat-runtime-v2160.php';
+$history=vp3_agent_chat_history_content_v2160($pdo,$one,17,170,[$msg]);
+scope_check(json_decode($history[0]['context_json'],true)['canvas_media']['asset_ids']===[$asset],
+    'the normal Chat history and live update reader returns the linked image');
 $pdo->exec('DELETE FROM vp3_participant_creative_photos_v1');$grant();
 scope_check(vp3_participant_creative_schedule($pdo,$one,$policy,$now)==='no_opportunity','recreating a grant cannot reset the account-wide daily limit');
 $attempt=static function()use($pdo,$tick,$jobs,$one){
@@ -87,6 +94,10 @@ $grant(['revision'=>$state()['revision']]);$claim=$attempt();
 $pdo->prepare('UPDATE chat_messages SET message=? WHERE id=?')->execute(['A changed idea',$mid]);
 $stopped=vp3_image_execute_v1($pdo,$one,$claim,$unexpected);
 scope_check(empty($stopped['ok'])&&$counters()===[1,1],'changing the selected idea invalidates its queued portrait');
+$grant(['revision'=>$state()['revision'],'style'=>'funny']);$claim=$attempt();
+scope_command($one,17,170,'off');
+$stopped=vp3_image_execute_v1($pdo,$one,$claim,$unexpected);
+scope_check(empty($stopped['ok'])&&$counters()===[1,1],'turning off Initiative stops an approved portrait before dispatch');
 studio_participants_set_local_consent($pdo,$one,21,'voice',false);
 scope_check($state()['enabled'],'voice permission changes leave a separately approved creative photo usable');
 studio_participants_set_local_consent($pdo,$one,21,'visual',false);

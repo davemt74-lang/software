@@ -54,7 +54,7 @@ function vp3_visual_finding(PDO $pdo,array $user,array $binding,DateTimeImmutabl
                     $eligible[$id]=$run;
                 }
                 $finding=vp3_top_of_mind_latest_finding_v1($pdo,$user,$binding,$eligible,$now->getTimestamp(),true);
-                if($finding!==null)$add($family,(string)$finding['run_id'],hash('sha256',$finding['text']),$finding['text'],'',0,'/agent-workflows.php?id='.$finding['run_id']);
+                if($finding!==null)$add($family,(string)$finding['run_id'],hash('sha256',$finding['text']),$finding['text'],'',0,url('/agent-workflows.php?id='.$finding['run_id']));
                 continue;
             }
             if(!vp3_specialist_runtime_access_v1($pdo,$user,$family,true)['allowed'])continue;

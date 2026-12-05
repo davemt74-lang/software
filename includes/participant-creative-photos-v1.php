@@ -94,7 +94,7 @@ function vp3_participant_creative_theme(string $text): ?string
     $themes=[
         'music|song|album|concert|guitar|piano'=>'a recording studio with instruments and warm stage lights',
         'recipe|pizza|cook|kitchen|restaurant|dinner'=>'a busy kitchen with colorful ingredients',
-        'film|video|shoot|production|cinema'=>'a film set with a camera and studio lighting',
+        'film|video|shoot|production|cinema|rehearsal|storyboard|documentary'=>'a film set with a camera and studio lighting',
         'workout|exercise|training|running|fitness'=>'a training studio with exercise equipment',
         'travel|trip|road|vacation|destination'=>'a scenic road with a hand-drawn travel map',
         'garden|flower|hike|mountain|forest'=>'a sunlit outdoor trail surrounded by greenery',
@@ -122,9 +122,9 @@ function vp3_participant_creative_plan(string $style,?string $scene,int $previou
     $direction=match($style){
         'funny'=>'Make a playful, good-natured illustrated portrait featuring '.$descriptions['funny'][$previous%3].'.',
         'serious'=>'Make a polished editorial portrait with '.$descriptions['serious'][$previous%3].'.',
-        'relevant'=>'Illustrate the subject taking part in a scene inspired by the current conversation.',
+        'relevant'=>'Illustrate the subject taking part in a scene inspired by current activity.',
     };
-    $title=match($style){'funny'=>'A little comic relief','serious'=>'An editorial portrait','relevant'=>'Inspired by our conversation'};
+    $title=match($style){'funny'=>'A little comic relief','serious'=>'An editorial portrait','relevant'=>'Inspired by your current activity'};
     return ['title'=>$title,'prompt'=>'Use the supplied portrait as the visual reference for the featured person. '.$direction.
         ($scene===null?'':' Set the scene in '.$scene.'.').' Keep the portrayal respectful. Make the result clearly creative artwork, without text or captions.',
         'size'=>'1024x1024','quality'=>'low','background'=>'opaque','count'=>1];

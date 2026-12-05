@@ -5,6 +5,7 @@ define('VP3_COORDINATION_PIPELINE_FIXTURE',true);
 require __DIR__.'/agent-coordination-pipeline-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-media-image-schedule-v1.php';
 require_once dirname(__DIR__).'/includes/agent-initiative-visual-findings-v1.php';
+require_once dirname(__DIR__).'/includes/participant-creative-images-v1.php';
 
 function get_tracks(): array { return []; }
 $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
@@ -66,6 +67,9 @@ $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
 $findings=vp3_visual_finding($pdo,$owner,$policy,$now);
 canvas_pipeline_check(array_key_first($findings)===$top&&$findings[$top]['subject']==='The rehearsal could use a film storyboard.',
     'the newest verified Top of Mind finding takes precedence over specialist findings');
+$inspiration=vp3_participant_creative_inspiration($pdo,$owner,$policy);
+canvas_pipeline_check($inspiration['family']==='top'&&$inspiration['ref']===$top&&str_contains($inspiration['scene'],'film set')
+    &&!str_contains(json_encode($inspiration),'The rehearsal could use'),'a relevant portrait takes its theme from the verified Top of Mind finding without copying the assessment text');
 canvas_pipeline_check(vp3_initiative_schedule_media_images_v1($pdo,$owner,$policy,$now)==='queued','Top of Mind independently queues a written concept');
 $topRun=coordination_fixture_runs('image.prepare',$top)[0];
 canvas_pipeline_check(vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($topRun['id']),static fn()=>throw new LogicException('Unexpected provider call'))['ok']
@@ -74,6 +78,8 @@ canvas_pipeline_check(vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_clai
 canvas_pipeline_check(vp3_visual_finding($pdo,$owner,$policy,$now->modify('+31 minutes'),[$top])===[],'an expired assessment cannot inspire a new concept');
 $pdo->prepare("UPDATE agent_workflow_receipts SET result_json='{}' WHERE run_id=? AND status='completed'")->execute([$id]);
 canvas_pipeline_check(vp3_visual_finding($pdo,$owner,$policy,$now,[$top])===[],'a mismatched completion receipt withdraws the finding');
+canvas_pipeline_check(vp3_participant_creative_inspiration($pdo,$owner,$policy,$inspiration)===null
+    &&vp3_participant_creative_inspiration($pdo,$owner,$policy)['family']==='tasks','a queued portrait cannot silently substitute another source, and fresh discovery can use the Tasks specialist');
 $pdo->exec("UPDATE agent_memory_items SET is_active=0 WHERE id=601");
 canvas_pipeline_check($onlyTask()===[],'removing the task withdraws its image inspiration');
 echo "Visual finding scheduler checks passed.\n";

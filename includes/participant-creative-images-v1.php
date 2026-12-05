@@ -7,11 +7,12 @@ require_once __DIR__.'/agent-image-reference-v1.php';
 require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
 
 /** Keep only the safe theme and exact source identity, then check it again before publication. */
-function vp3_participant_creative_inspiration(PDO $pdo,array $user,array $policy,?array $pinned=null): ?array
+function vp3_participant_creative_inspiration(PDO $pdo,array $user,array $policy,?array $pinned=null,?DateTimeImmutable $now=null): ?array
 {
     $owner=(int)$user['id'];$cid=(int)$policy['conversation_id'];
+    $now??=new DateTimeImmutable('now',new DateTimeZone('UTC'));
     if(($pinned['family']??'')!=='chat'){
-        $rows=vp3_visual_finding($pdo,$user,$policy,new DateTimeImmutable('now',new DateTimeZone('UTC')),$pinned===null?null:[$pinned['ref']]);
+        $rows=vp3_visual_finding($pdo,$user,$policy,$now,$pinned===null?null:[$pinned['ref']]);
         foreach($rows as $item){
             if($item['scene']===null)continue;
             $source=['family'=>$item['origin'],'ref'=>$item['ref'],'revision'=>$item['revision'],'scene'=>$item['scene']];
@@ -19,8 +20,9 @@ function vp3_participant_creative_inspiration(PDO $pdo,array $user,array $policy
         }
         if($pinned!==null)return null;
     }
-    $sql="SELECT id,message FROM chat_messages WHERE conversation_id=? AND user_id=? AND role='user'";
-    $params=[$cid,$owner];
+    $sql="SELECT id,message FROM chat_messages WHERE conversation_id=? AND user_id=? AND role='user'
+        AND created_at>? AND created_at<=?";
+    $params=[$cid,$owner,gmdate('Y-m-d H:i:s',$now->getTimestamp()-86400),gmdate('Y-m-d H:i:s',$now->getTimestamp())];
     if($pinned!==null){$sql.=' AND id=?';$params[]=$pinned['ref'];}
     $q=$pdo->prepare($sql.' ORDER BY id DESC LIMIT 5');$q->execute($params);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
@@ -59,7 +61,7 @@ function vp3_participant_creative_schedule(PDO $pdo,array $user,array $binding,D
     $user=vp3_initiative_access_v1($pdo,$user,$binding);$source=null;$searched=false;
     foreach($picks as $pick){
         if(!$searched&&in_array($pick['style'],['surprise','relevant'],true)){
-            $source=vp3_participant_creative_inspiration($pdo,$user,$binding);$searched=true;
+            $source=vp3_participant_creative_inspiration($pdo,$user,$binding,now:$now);$searched=true;
         }
         $context=in_array($pick['style'],['surprise','relevant'],true)?$source:null;
         $plan=vp3_participant_creative_plan($pick['style'],$context['scene']??null,(int)$pick['uses_count']);
