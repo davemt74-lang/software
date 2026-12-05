@@ -85,7 +85,11 @@ function vp3_desk_source_safe_v1(PDO $pdo, array $s, array $n): array
 function vp3_desk_source_v1(PDO $pdo, array $s, array $n): array
 {
     $kind=$n['kind'];$owner=(int)$n['source_owner_id'];$mine=$owner===$s['actor'];
-    if ($owner>0) vp3_desk_user_v1($pdo,$owner);
+    if ($owner>0) {
+        if (isset($s['read_accounts'][$owner])) {
+            if (!$s['read_accounts'][$owner]) return ['available'=>false,'reason'=>'source_permission_changed'];
+        } else vp3_desk_user_v1($pdo,$owner);
+    }
     if (!vp3_desk_contributor_v1($pdo,$s,$n)) return ['available'=>false,'reason'=>'contributor_unavailable'];
     if ($kind==='production_task') return vp3_desk_task_view_v1($pdo,$s,$n);
     if ($kind==='series') return ['available'=>true,'title'=>$n['title'],'summary'=>'Series','url'=>''];
