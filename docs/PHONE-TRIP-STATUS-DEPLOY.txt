@@ -251,3 +251,10 @@ Place-based lists
 Run Database Upgrade after extracting the full deploy package. In the Tasks & Lists popup, open Lists and select Attach to a place on an active personal list. Choose a saved place or a GPS-confirmed past stop, a trip connection, and Next visit or Every visit. Preview arrival shows the current unchecked items and leaves the visit setting intact.
 
 In private Agent Chat, try “When I get to Costco, show me my Costco list” or “Every time I get to Costco, show me my Costco list.” If several places or connections match, choose one in the popup. A confirmed return during an actively shared trip opens a checklist in the originating conversation. Checking an item completes the original task. An empty list stays quiet and keeps a next-visit attachment active. Use Remove attachment to stop future arrivals.
+
+Trip list suggestions
+After Database Upgrade, start a trip to a saved destination. Private Agent Chat offers one matching, nonempty personal list when a list name identifies the store or a supported store category. Equally strong matches stay quiet. During an active trip, fresh stationary GPS readings at one identifiable saved place or confirmed past stop can offer a list even without a named destination.
+
+Show now posts the checklist immediately. Show on arrival applies to the current trip. Always show here saves an every-visit attachment. Skip dismisses the list for the trip. Existing attachments take priority. The trip companion sees a ready list in Requests > Shared lists only with an active list share. Device push also requires enabled list alerts, phone preferences and configured notifications.
+
+Request list research or Request item research records interest for the selected record in private Agent Chat. Research tools and execution are reserved for a later release.

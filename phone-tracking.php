@@ -65,6 +65,7 @@ $memberHeaderTitle='Phone Tracking';
 require __DIR__.'/includes/member-header.php';
 ?>
 <div class="phone-workspace" id="phone-workspace" data-endpoint="<?= e(url('/api/phone-tracking-v1.php')) ?>"
+     data-task-api="<?= e(url('/api/agent-task-controls-v1.php')) ?>" data-list-owner="<?= (int)$user['id'] ?>"
      data-basemap="<?= e($asset('assets/phone-map/world.json')) ?>" data-csrf="<?= e(csrf_token()) ?>"
      data-binding="<?= e(vp3_catch_up_page_binding_v1($user)) ?>"
      <?php if (isset($phoneChatParams['agent'], $phoneChatParams['conversation_id'])): ?>
@@ -119,6 +120,15 @@ require __DIR__.'/includes/member-header.php';
               <p id="phone-trip-eta-alerts-help" class="phone-detail-meta">Sends a notification after two estimates confirm an arrival change of at least five minutes.</p>
             </div>
           </div>
+          <section id="phone-trip-list-offer" class="phone-notification-panel" aria-label="Suggested list" hidden>
+            <p data-list-offer-heading></p>
+            <button type="button" data-list-choice="now">Show now</button>
+            <button type="button" data-list-choice="arrival">Show on arrival</button>
+            <button type="button" data-list-choice="always">Always show here</button>
+            <button type="button" data-list-choice="skip">Skip</button>
+            <a data-list-offer-chat>Open in Agent Chat</a>
+            <p role="status"></p>
+          </section>
           <section id="phone-trip-guest-controls" class="phone-notification-panel" aria-label="Temporary trip link" hidden>
             <h3>Temporary trip link</h3>
             <label for="phone-trip-guest-mode">Share with guests</label>

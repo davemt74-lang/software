@@ -268,6 +268,10 @@ function vp3_phone_owner_location_action_v1(PDO $pdo,int $owner,string $action,a
             if(!$start&&$r&&$current)vp3_phone_trip_stop_track_v1($pdo,$d,$r,$current,$now);
             require_once __DIR__.'/task-place-lists-v1.php';
             vp3_place_lists_observe_v1($pdo,$d,$current,$now);
+            if(schema_metadata_table_exists($pdo,'agent_trip_list_offers_v1')){
+                require_once __DIR__.'/trip-list-suggestions-v1.php';
+                vp3_trip_list_observe_v1($pdo,$d,$current,$start?null:$r,$now,$start);
+            }
             vp3_place_reminder_observe_v1($pdo,$d,$current,$now);
             vp3_phone_owner_arrival_observe_v1($pdo,$d,$current,$now);
             if(!$start){

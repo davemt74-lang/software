@@ -1,7 +1,8 @@
+import {exerciseTripListSuggestions} from './trip-list-suggestions-browser-v1.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
-export async function exercisePlaceLists({desktop,db,site,owner,ownerAPI,data,device,cid,chatRead,stopRef}){
+export async function exercisePlaceLists({desktop,db,site,owner,ownerAPI,data,device,cid,chatRead,stopRef,handset}){
   const id=Number(db(`$pdo=new PDO('sqlite:'.$argv[1]);require $argv[2].'/includes/functions.php';
     require_once $argv[2].'/includes/agent-task-controls-v1.php';
     reminder_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);vp3_task_place_list_schema_v1($pdo);
@@ -79,6 +80,7 @@ export async function exercisePlaceLists({desktop,db,site,owner,ownerAPI,data,de
     await page.getByRole('button',{name:'Attach to a place'}).first().waitFor();
     assert.equal(await rule(),null);
   }
+  await exerciseTripListSuggestions({desktop,handset,db,site,owner,ownerAPI,data,device,list:id,place:saved,page});
   await page.close();
   console.log('PASS place lists: desktop preview, mobile attachment, every visit, private Chat check-off, empty arrival, next visit and replay isolation.');
 }

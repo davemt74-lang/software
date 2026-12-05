@@ -32,6 +32,28 @@ function vp3_task_place_list_schema_v1(PDO $pdo): void
         saw_outside SMALLINT NOT NULL DEFAULT 0, inside_since BIGINT NOT NULL DEFAULT 0,
         $index FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
     )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_list_offers_v1 (
+        trip_ref CHAR(32) NOT NULL, list_id BIGINT UNSIGNED NOT NULL, source_key VARCHAR(40) NOT NULL,
+        owner_user_id INT UNSIGNED NOT NULL, device_id CHAR(32) NOT NULL, conversation_id BIGINT NOT NULL,
+        message_id BIGINT NULL UNIQUE, list_message_id BIGINT NULL, origin VARCHAR(12) NOT NULL, status VARCHAR(12) NOT NULL, choice VARCHAR(12) NOT NULL DEFAULT '',
+        created_epoch BIGINT NOT NULL, PRIMARY KEY(trip_ref,list_id),
+        FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_list_dwell_v1 (
+        device_id CHAR(32) PRIMARY KEY, owner_user_id INT UNSIGNED NOT NULL, trip_ref CHAR(32) NOT NULL,
+        source_key VARCHAR(40) NOT NULL, publisher_ref CHAR(32) NOT NULL, first_fix BIGINT NOT NULL,last_fix BIGINT NOT NULL, travel_metres DOUBLE NOT NULL DEFAULT 0,
+        FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_place_list_phone_v1 (
+        share_ref CHAR(32) PRIMARY KEY,notice_ref CHAR(32) NOT NULL UNIQUE,created_epoch BIGINT NOT NULL,
+        setting_revision INT NOT NULL,preference_revision INT NOT NULL,owner_user_id INT UNSIGNED NOT NULL,
+        FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_research_interest_v1 (
+        owner_user_id INT UNSIGNED NOT NULL,kind VARCHAR(8) NOT NULL,record_id BIGINT NOT NULL,
+        conversation_id BIGINT NOT NULL,created_epoch BIGINT NOT NULL,PRIMARY KEY(owner_user_id,kind,record_id,conversation_id),
+        FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+    )".$tail);
     if($sqlite)$pdo->exec('CREATE INDEX IF NOT EXISTS idx_place_list_fix ON agent_place_lists_v1(owner_user_id,device_id)');
 }
 function vp3_task_lists_ready_v1(PDO $pdo): bool
