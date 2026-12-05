@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/agent-initiative-image-v1.php';
 require_once __DIR__.'/agent-initiative-specialist-evidence-v1.php';
 require_once __DIR__.'/agent-initiative-result-evidence-v1.php';
 require_once __DIR__.'/agent-top-of-mind-v1.php';
