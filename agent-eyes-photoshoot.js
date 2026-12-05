@@ -207,6 +207,7 @@
       show();
       if (!c) { status('Open a saved private Agent Chat to start a photoshoot.'); return; }
       if (op) return;
+      if(series?.done&&shootNow)clearPhoto();
       const generation = epoch;
       if (question&&!series?.binding) find('question').value = question;
       await load(c);

@@ -46,7 +46,7 @@ const server=http.createServer(async(req,res)=>{
   addEventListener('vp3:chat-route',e=>voices.push(e.detail.state));
   const cam=document.createElement('canvas');cam.width=640;cam.height=480;
   Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{acquired++;const s=cam.captureStream(25);
-    const draw=setInterval(()=>{if(!s.active)return clearInterval(draw);cam.getContext('2d').fillRect(0,0,640,480);},40);return s;}}});
+    const draw=setInterval(()=>{if(!s.active)return clearInterval(draw);const ctx=cam.getContext('2d');ctx.fillStyle=window.frameColor||'black';ctx.fillRect(0,0,640,480);},40);return s;}}});
   </script>`+scripts.map(s=>'<script data-camera-api="/shoot" src="/'+s+'"></script>').join(''));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -128,14 +128,19 @@ try{
   assert.equal(await form('Start a guided photoshoot for comparing glasses'),false);
   await drawer.locator('[data-series]').waitFor();
   const take=async()=>{await drawer.locator('[data-shutter]').click();await icon.waitFor();await drawer.locator('[data-status]').getByText(/You can finish/).waitFor();};
-  await take();await take();await take();
+  for(const color of ['teal','blue','green']){
+    await page.evaluate(color=>window.frameColor=color,color);await take();
+  }
   assert.equal(await drawer.locator('[data-strip] button').count(),3);
   assert(await drawer.locator('[data-shutter]').isHidden());
   const before=calls.filter(b=>b.guided==='coach').at(-1);
   assert.equal(before.shots.length,3);assert.equal(before.question,'comparing glasses');
   await drawer.locator('[data-strip] button').nth(1).click();
+  await page.evaluate(()=>window.frameColor='red');
   await drawer.locator('[data-retake]').click();await icon.waitFor();await drawer.locator('[data-status]').getByText(/You can finish/).waitFor();
   assert.equal(await drawer.locator('[data-strip] button').count(),3);
+  const after=calls.filter(b=>b.guided==='coach').at(-1).shots;
+  assert.equal(after[0],before.shots[0]);assert.notEqual(after[1],before.shots[1]);assert.equal(after[2],before.shots[2]);
   assert.equal(await form('Compare my shots'),false);await page.waitForFunction(()=>!document.querySelector('[data-compare]').disabled);
   assert(calls.some(b=>b.guided==='compare'&&b.shots.length===3));
   assert.equal(calls.filter(b=>b.action==='publish').length,postedBefore);
@@ -147,6 +152,16 @@ try{
   assert.equal(calls.filter(b=>b.action==='publish').length,postedBefore+1);
   assert.equal(calls.filter(b=>b.action==='feedback').at(-1).message_id,postedId);
   assert.equal(await drawer.locator('[data-strip] button[aria-pressed=true]').textContent(),'Shot 1');
+  assert.equal(await form('How do I look today?'),false);await icon.waitFor();
+  await drawer.getByText('Photo checked. The agent chose to stay quiet.').waitFor();
+  assert.equal(calls.filter(b=>b.action==='analyze').at(-1).guided,undefined);
+  planned='guided_invite';await drawer.locator('summary').click();await drawer.locator('[data-mode]').selectOption('ask');
+  await drawer.locator('[data-save]').click();await drawer.getByText(/Preferences saved/).waitFor();
+  const countBeforeOffer=calls.filter(b=>b.action==='analyze').length;
+  await drawer.locator('[data-close]').click();await drawer.getByRole('button',{name:'Start guided shoot'}).waitFor();
+  assert.equal(calls.filter(b=>b.action==='analyze').length,countBeforeOffer);
+  assert.equal(await form('Yes please'),false);await icon.waitFor();await drawer.getByText(/You can finish/).waitFor();
+  assert.equal(calls.filter(b=>b.guided==='coach').at(-1).shots.length,1);
   await drawer.locator('[data-stop]').click();await drawer.waitFor({state:'hidden'});
   await page.waitForFunction(()=>!window.VP3AgentEyes.isActive());assert.deepEqual(errors,[]);
   console.log('Passed real Agent Eyes + orb submit, manual/voice, preview reuse, cancellation, comparison, ask/allow, quiet and bystander tests on mobile and desktop.');
