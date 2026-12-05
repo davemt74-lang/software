@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const jpeg=fs.readFileSync('tests/fixtures/eyes-creative-portrait.jpg'), data='data:image/jpeg;base64,'+jpeg.toString('base64');
+let next=50;const calls=[],uploads=[];
+const server=http.createServer(async(req,res)=>{
+  const url=new URL(req.url,'http://local');
+  if(url.pathname==='/try.js'){res.setHeader('Content-Type','text/javascript');return res.end(fs.readFileSync('chat-try-on.js'));}
+  if(url.pathname==='/photo'){res.setHeader('Content-Type','image/jpeg');return res.end(jpeg);}
+  if(req.method==='POST'){
+    const chunks=[];for await(const c of req)chunks.push(c);const raw=Buffer.concat(chunks);
+    let out={};
+    if(url.pathname==='/upload'){
+      const body=await new Response(raw,{headers:{'Content-Type':req.headers['content-type']}}).formData();
+      const action=body.get('action');if(action==='begin')out={token:'t',chunk_size:1000000};
+      if(action==='chunk')uploads.push(Buffer.from(await body.get('chunk').arrayBuffer()));
+      if(action==='finish')out={asset:{id:++next}};
+    }else{
+      const b=JSON.parse(raw);calls.push(b);
+      assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
+      if(b.action==='try_on_portraits')out={portraits:[{id:5,revision:'r',display_name:'David'}]};
+      if(b.action==='try_on_portrait')out={image:data};
+      if(b.action==='reference')out={reference:{revision:'rev'+b.asset_id},asset:{id:b.asset_id,url:'/photo'}};
+      if(b.action==='try_on_generate')out={generation:{id:'job',status:'queued'}};
+      if(b.action==='tick')out={generation:{id:'job',status:'completed',asset:{available:true,url:'/photo'}}};
+    }
+    res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,...out}));
+  }
+  res.end(`<html><meta name="viewport" content="width=device-width,initial-scale=1"><body><div id="chatToolsContent"></div><form id="chatForm"><input id="chatInput"></form>
+  <script>window.STONEFELLOW_CHAT={userId:1,agentId:7};window.STONEFELLOW_CHAT_CONTINUITY_V87={conversationId:()=>11,isReady:()=>true,syncConversation:()=>{window.synced=true}};
+  window.VP3_IMAGE_COMPOSER_V1={ownerKey:'1',agentId:7,csrf:'token',workingAttentionBinding:'bind',endpoint:'/api',uploadEndpoint:'/upload'};
+  window.frame=document.createElement('canvas');frame.width=400;frame.height=200;const paint=frame.getContext('2d');paint.fillStyle='red';paint.fillRect(0,0,200,200);paint.fillStyle='blue';paint.fillRect(200,0,200,200);
+  window.VP3AgentScreenShare={productFrame:()=>frame.toDataURL('image/jpeg')};
+  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async opts=>{window.opts=opts;window.camera=frame.captureStream(20);setTimeout(()=>paint.fillRect(0,0,1,1),50);return camera}}});</script><script src="/try.js"></script></body></html>`);
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const browser=await chromium.launch({headless:true,...(process.env.VP3_CHROMIUM?{executablePath:process.env.VP3_CHROMIUM}:{}),args:['--no-sandbox']});
+try{
+  const page=await browser.newPage({viewport:{width:390,height:844}});page.setDefaultTimeout(10000);
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port);
+  const d=page.locator('dialog'),get=n=>d.locator('[data-'+n+']'),open=()=>page.getByRole('button',{name:'Try this on',exact:true}).click();
+  await open();await get('file').setInputFiles({name:'product.jpg',mimeType:'image/jpeg',buffer:jpeg});await get('product').waitFor();
+  await get('grants').selectOption('0');await get('portrait').waitFor();await get('remember').check();
+  await get('details').fill('Green frames');assert.equal(calls.filter(c=>c.action==='try_on_generate').length,0);
+  await get('generate').click();await get('output').waitFor();assert.equal(calls.find(c=>c.action==='try_on_generate').details,'Green frames');
+  await get('close').click();await open();await get('portrait').waitFor();assert(await get('remember').isChecked());
+  await get('screen').click();const range=d.locator('[data-edges] input').first();
+  await range.fill('50');await get('use').click();await get('product').waitFor();
+  assert.deepEqual(await get('product').evaluate(async e=>{await e.decode();return [e.naturalWidth,e.naturalHeight]}),[200,200]);
+  await get('generate').click();await get('output').waitFor();
+  assert.equal(uploads.length,2);assert.deepEqual(calls.filter(c=>c.action==='try_on_generate').at(-1).portrait,{id:5,kind:'portrait',revision:'r'});
+  await get('camera').click();await get('snap').waitFor();await page.waitForFunction(()=>document.querySelector('video').videoWidth===400);
+  assert.equal(await page.evaluate(()=>opts.video.facingMode.ideal),'environment');await get('snap').click();
+  await page.waitForFunction(()=>camera.getTracks().every(t=>t.readyState==='ended'));
+  await get('face').setInputFiles({name:'selfie.jpg',mimeType:'image/jpeg',buffer:jpeg});await get('portrait').waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-grants]').value==='');await get('generate').click();await get('output').waitFor();
+  assert.equal(calls.filter(c=>c.action==='try_on_generate').at(-1).portrait.kind,'media');
+  await get('close').click();
+  const payload={owner:1,agent:7,chat:11,image:data,details:'Amber lenses'};
+  assert.equal(await page.evaluate(p=>VP3TryOn.fromCompanion({...p,owner:9}),payload),false);
+  assert.equal(await page.evaluate(p=>VP3TryOn.fromCompanion(p),payload),true);assert.equal(await get('details').inputValue(),'Amber lenses');
+  assert.equal(await get('generate').isEnabled(),true);
+  await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));await d.waitFor({state:'hidden'});
+  assert.equal(await get('product').getAttribute('src'),null);assert.deepEqual(errors,[]);
+  console.log('Passed upload, approved and reused portraits, two-reference generation, one-time screen crop, camera and extension handoff journeys.');
+}finally{await browser.close();server.close();}

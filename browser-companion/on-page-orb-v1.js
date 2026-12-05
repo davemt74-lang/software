@@ -1,7 +1,7 @@
 /* The page sees only this launcher. Private Chat and review stay in Chrome's extension panel. */
 (() => {
   'use strict';
-  if(globalThis.__vp3OrbV1?.version==='22.25.0'){globalThis.__vp3OrbV1.refresh();return;}try{globalThis.__vp3OrbV1?.dispose();}catch{}document.getElementById('vp3-on-page-agent')?.remove();
+  if(globalThis.__vp3OrbV1?.version==='22.26.0'){globalThis.__vp3OrbV1.refresh();return;}try{globalThis.__vp3OrbV1?.dispose();}catch{}document.getElementById('vp3-on-page-agent')?.remove();
   const host=document.createElement('div');host.id='vp3-on-page-agent';
   const shadow=host.attachShadow({mode:'open'});let disposed=false,selection='',drag=null,dragged=false,position={x:1,y:1};
   const style=document.createElement('style');style.textContent=`
@@ -15,7 +15,7 @@
   const orb=document.createElement('button');orb.className='orb';orb.type='button';orb.textContent='VP3';orb.title='VP3 Agent · drag to move';orb.setAttribute('aria-label','Open VP3 Agent actions');orb.setAttribute('aria-expanded','false');
   const menu=document.createElement('div');menu.className='menu';menu.hidden=true;menu.setAttribute('role','menu');menu.setAttribute('aria-label','VP3 page actions');
   const heading=document.createElement('strong');heading.textContent='VP3 Agent';menu.append(heading);
-  const actions=[['auto_review','View page suggestions'],['auto_pause','Pause automatic reading'],['chat','Open Agent Chat'],['read_page','Read this page'],['region','Capture area'],['explain','Explain this'],['annotate','Annotate'],['calendar','Add to calendar'],['knowledge','Add to Knowledge'],['curious',"I'm curious"],['research','Research this'],['reminder','Set reminder'],['task','Add task']];
+  const actions=[['auto_review','View page suggestions'],['auto_pause','Pause automatic reading'],['chat','Open Agent Chat'],['read_page','Read this page'],['region','Capture area'],['try_on','Try this on'],['explain','Explain this'],['annotate','Annotate'],['calendar','Add to calendar'],['knowledge','Add to Knowledge'],['curious',"I'm curious"],['research','Research this'],['reminder','Set reminder'],['task','Add task']];
   async function send(message){try{const r=await chrome.runtime.sendMessage(message);if(!r?.ok)throw Error(r?.error||'Open Browser Companion to review this action.');return r.value;}catch(error){if(String(error?.message).includes('Extension context invalidated'))dispose();throw error;}}
   function trusted(event){return event?.isTrusted===true;}
   function close(focus=false){menu.hidden=true;orb.setAttribute('aria-expanded','false');if(focus)orb.focus();}
@@ -39,5 +39,5 @@
   const listener=(message,sender)=>{if(sender.id!==chrome.runtime.id||message?.type!=='vp3_orb_control')return;if(message.action==='automatic'){orb.dataset.suggestions=String(message.ready===true);menu.querySelector('[data-auto=auto_review]').hidden=message.ready!==true;menu.querySelector('[data-auto=auto_pause]').hidden=message.enabled!==true;}else if(message.action==='remove')dispose();else if(message.action==='busy')orb.dataset.busy=String(message.busy===true);else if(message.action==='conceal')host.style.setProperty('visibility',message.hidden?'hidden':'visible','important');};
   async function refresh(){try{const config=await send({type:'orb_boot'});if(!config?.show){dispose();return;}if(config.position&&Number.isFinite(config.position.x)&&Number.isFinite(config.position.y))position=config.position;if(!host.isConnected)document.documentElement.append(host);layout();}catch{dispose();}}
   function dispose(){if(disposed)return;disposed=true;host.remove();document.removeEventListener('pointerup',picked,true);document.removeEventListener('keyup',picked,true);document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',key,true);window.removeEventListener('resize',layout);chrome.runtime.onMessage.removeListener(listener);delete globalThis.__vp3OrbV1;selection='';drag=null;}
-  document.addEventListener('pointerup',picked,true);document.addEventListener('keyup',picked,true);document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);window.addEventListener('resize',layout);chrome.runtime.onMessage.addListener(listener);globalThis.__vp3OrbV1={version:'22.25.0',refresh,dispose};refresh();
+  document.addEventListener('pointerup',picked,true);document.addEventListener('keyup',picked,true);document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);window.addEventListener('resize',layout);chrome.runtime.onMessage.addListener(listener);globalThis.__vp3OrbV1={version:'22.26.0',refresh,dispose};refresh();
 })();

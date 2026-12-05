@@ -123,7 +123,7 @@ function vp3_image_provider_v1(array $config,array $user,?callable $transport=nu
     $key=$apiKey??ai_provider_api_key('openai');if($key==='')throw new RuntimeException('provider_unavailable');
     $count=vp3_image_count_v1($config);
     $profile=($config['mode']??'')==='profile_style_reference';
-    $chatReferences=($config['mode']??'')==='chat_references';
+    $chatReferences=in_array($config['mode']??'',['chat_references','try_on'],true);
     if(!$profile&&!$chatReferences&&$styleImages!==[])throw new RuntimeException('image_reference_changed');
     $canvasReference=($config['mode']??'')==='canvas_app'&&isset($config['reference']);
     $callReference=($config['mode']??'')==='call_image'&&isset($config['reference']);
