@@ -83,7 +83,7 @@
     function gestureCurrent(){const source=safe();return !!(enabled.checked&&source&&key(source.context)===activeKey&&source.capture_id===captureId&&performance.now()-lastGestureFrameAt<=250);}
     function performAction(action){
       if(action==='focus_chat'){const input=document.getElementById('chatInput');if(!input||input.disabled||input.readOnly)return false;window.VP3_ORB_ADAPTER.focusChat?.();return document.activeElement===input;}
-      if(action==='open_examples'){q('[data-motion-training]').open=true;q('[data-motion-training] summary').focus();q('[data-motion-training]').scrollIntoView({block:'nearest'});return true;}
+      if(action==='open_examples'){window.VP3AgentEyes?.open?.('pinch-navigation');q('[data-motion-training]').open=true;q('[data-motion-training] summary').focus();q('[data-motion-training]').scrollIntoView({block:'nearest'});return true;}
       if(action==='stop_agent'){const stop=window.VP3_ORB_ADAPTER?.stop;if(typeof stop!=='function')return false;window.VP3_ORB_ADAPTER.cancelResponseWindow?.();stop();return true;}
       if(action==='pause_pinch'){suspend('Pinch paused by gesture.','gesture_paused');return true;}
       if(action==='stop_camera'){const stop=window.VP3AgentEyes?.stop;if(typeof stop!=='function')return false;void stop();return true;}
