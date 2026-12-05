@@ -454,6 +454,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_profile_call_activity_schema_ready_pa3c($schemaConnection)
         && vp3_phone_schema_ready_v1($schemaConnection)
         && vp3_phone_trip_guest_ready_v1($schemaConnection)
+        && vp3_trip_pickup_ready_v1($schemaConnection)
         && vp3_phone_trip_stop_history_ready_v1($schemaConnection)
         && schema_metadata_column_exists($schemaConnection,'vp3_phone_trip_stops_v1','queue_json')
         && vp3_phone_communication_ready_v1($schemaConnection)

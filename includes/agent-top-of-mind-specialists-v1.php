@@ -610,6 +610,11 @@ function vp3_location_specialist_status_v1(PDO $pdo,array $user,array $principal
     $parts = [];
     if ($active) $parts[] = $active === 1 ? '1 active arrival alert.' : $active.' active arrival alerts.';
     if ($pending) $parts[] = $pending === 1 ? '1 alert awaits phone approval.' : $pending.' alerts await phone approval.';
+    require_once __DIR__.'/phone-trip-pickup-replies-v1.php';
+    if(vp3_location_pickup_pending_v1($pdo,(int)$user['id'],$agentId,$cid)){
+        $row['state']='active';$row['detail']='A guest pickup reply is waiting in this Chat.';
+        return $row;
+    }
     if ($parts) {
         $row['state'] = $pending ? 'awaiting_consent' : 'armed';
         $row['detail'] = implode(' ',$parts);

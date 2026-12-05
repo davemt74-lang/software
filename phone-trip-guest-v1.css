@@ -5,3 +5,6 @@ body{margin:0}
 [data-trip-eta]{margin:.75rem 0 0;font-size:clamp(1.6rem,5vw,2.5rem);font-weight:650}
 [data-trip-message]{color:#435c53;margin:.5rem 0 1rem}
 [data-trip-map]{height:clamp(260px,55vh,500px);border-radius:12px;border:1px solid #c8d7ce;background:#e6eee9;overflow:hidden}
+[data-pickup-replies] h2{font-size:1rem;margin:1rem 0 .4rem}
+[data-pickup-replies] button{font:inherit;min-height:44px;padding:.55rem .9rem;margin:0 .35rem .4rem 0;border:1px solid #497360;border-radius:8px;background:#fff;color:#124d39;cursor:pointer}
+[data-pickup-feedback]:empty{display:none}
