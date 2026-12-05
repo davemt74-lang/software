@@ -65,6 +65,9 @@
     status.setAttribute('role','status');
     more.type='button';more.hidden=true;
     host.append(status,list,more);
+    const params=new URLSearchParams(location.search);
+    let target=saveStop&&/^[a-f0-9]{32}$/.test(params.get('past_stop')||'')?params.get('past_stop'):null;
+    const targetDevice=params.get('device_id');
     let scope='',online=false,lastEnded='',version=0,loading=false,loaded=false,failed=false,cursor=null;
     function controls(){
       more.disabled=!online||loading;
@@ -87,7 +90,13 @@
           if(attempt!==version||!online)return Promise.reject(Error('Trip history changed.'));
           return saveStop(connection,tripRef,stopRef,choice);
         }:null;
-        list.append(...result.items.map(trip=>entry(trip,save,stopAction)));
+        for(const trip of result.items){
+          const card=entry(trip,save,stopAction);
+          list.append(card);
+          if(target&&scope===targetDevice&&trip.stops?.some(stop=>stop.ref===target)){
+            target=null;card.open=true;card.scrollIntoView({block:'center'});
+          }
+        }
         cursor=result.next;loaded=true;
         status.textContent=list.childElementCount?'Completed trips from the last 30 days.':'No completed trips in the last 30 days.';
       }catch(error){
@@ -100,7 +109,13 @@
           status.textContent='Couldn’t load trip history.';
         }
       }finally{
-        if(attempt===version){loading=false;controls();}
+        if(attempt===version){
+          loading=false;controls();
+          if(target&&scope===targetDevice&&host.open&&!failed&&online&&loaded){
+            if(cursor)void refresh();
+            else{target=null;status.textContent='That stop is no longer available in Trip History.';}
+          }
+        }
       }
     }
     function reset(){
@@ -121,6 +136,7 @@
         lastEnded=ended;
       }
       host.hidden=!scope;
+      if(changed&&target&&scope===targetDevice)host.open=true;
       const wentOnline=connected&&!online;
       online=connected;controls();
       if(!host.open||!scope)return;

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/phone-past-stop-v1.php';
+
 function vp3_phone_trip_stop_history_install_v1(PDO $pdo,string $options):void
 {
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_phone_trip_stop_history_v1 (
@@ -11,6 +13,7 @@ function vp3_phone_trip_stop_history_install_v1(PDO $pdo,string $options):void
         outcome VARCHAR(16) NOT NULL, favorite_id CHAR(32) NULL,
         FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
     )".$options);
+    vp3_past_stop_install_v1($pdo,$options);
 }
 
 function vp3_phone_trip_stop_history_ready_v1(PDO $pdo):bool
@@ -20,10 +23,14 @@ function vp3_phone_trip_stop_history_ready_v1(PDO $pdo):bool
 
 function vp3_phone_trip_stop_history_add_v1(PDO $pdo,array $d,string $ref,array $stop,string $source,int $now):array
 {
+    $category=$stop['history_category']??null;
+    unset($stop['history_category']);
     if(!vp3_phone_trip_stop_history_ready_v1($pdo))return $stop;
     $id=bin2hex(random_bytes(16));
     vp3_phone_sql_v1($pdo,"INSERT INTO vp3_phone_trip_stop_history_v1(stop_ref,trip_ref,owner_user_id,device_id,credential_hash,source_ref,name,latitude,longitude,added_epoch,outcome) VALUES(?,?,?,?,?,?,?,?,?,?,'planned')",
         [$id,$ref,(int)$d['owner_user_id'],$d['id'],$d['token_hash'],$source,$stop['name'],$stop['latitude'],$stop['longitude'],$now]);
+    if($category!==null&&isset(VP3_DRIVE_AMENITIES_V1[$category])&&vp3_past_stop_ready_v1($pdo))
+        vp3_phone_sql_v1($pdo,'INSERT INTO vp3_trip_stop_categories_v1(stop_ref,category) VALUES(?,?)',[$id,$category]);
     return $stop+['record_ref'=>$id];
 }
 
