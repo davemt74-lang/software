@@ -14,6 +14,40 @@ function vp3_task_lists_schema_v1(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_actions_v1(token VARCHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,agent_scope_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,action_json TEXT NOT NULL,status VARCHAR(16) NOT NULL,expires_at BIGINT NOT NULL,result_json TEXT NULL,FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE)$tail");
 }
 
+function vp3_checklist_recap_schema_v1(PDO $pdo,string $tail):void
+{
+    $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+    $index=$sqlite?'':'INDEX idx_trip_checklist_visit (trip_ref,source_key,departed_epoch),';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_checklist_visits_v1 (
+        checklist_id BIGINT UNSIGNED PRIMARY KEY, owner_user_id INT UNSIGNED NOT NULL, device_id CHAR(32) NOT NULL,
+        credential_hash CHAR(64) NOT NULL, trip_ref CHAR(32) NOT NULL, list_id BIGINT UNSIGNED NOT NULL,
+        conversation_id BIGINT UNSIGNED NOT NULL, source_key VARCHAR(40) NOT NULL, place_name VARCHAR(180) NOT NULL,
+        arrived SMALLINT NOT NULL DEFAULT 0, exit_since BIGINT NOT NULL DEFAULT 0, exit_last BIGINT NOT NULL DEFAULT 0, exit_publisher CHAR(32) NULL, departed_epoch BIGINT NOT NULL DEFAULT 0, created_epoch BIGINT NOT NULL,
+        total_items INT NOT NULL DEFAULT 0, pending_json TEXT NULL, recap_message_id BIGINT NULL UNIQUE,
+        $index FOREIGN KEY(checklist_id) REFERENCES chat_messages(id) ON DELETE CASCADE,
+        FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(owner_user_id,device_id) REFERENCES vp3_phone_devices_v1(owner_user_id,id) ON DELETE CASCADE
+    )".$tail);
+    if($sqlite)$pdo->exec('CREATE INDEX IF NOT EXISTS idx_trip_checklist_visit ON agent_trip_checklist_visits_v1(trip_ref,source_key,departed_epoch)');
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_checklist_returns_v1 (
+        device_id CHAR(32) NOT NULL, credential_hash CHAR(64) NOT NULL, source_key VARCHAR(40) NOT NULL,
+        list_id BIGINT UNSIGNED NOT NULL, task_id BIGINT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL,
+        checklist_id BIGINT UNSIGNED NOT NULL, delivered SMALLINT NOT NULL DEFAULT 0,
+        PRIMARY KEY(device_id,source_key,list_id,task_id),
+        FOREIGN KEY(device_id) REFERENCES vp3_phone_devices_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(list_id,task_id) REFERENCES agent_task_list_items_v1(list_id,task_id) ON DELETE CASCADE,
+        FOREIGN KEY(conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_research_questions_v1 (
+        owner_user_id INT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL, task_id BIGINT UNSIGNED NOT NULL,
+        question VARCHAR(240) NOT NULL, question_hash CHAR(64) NOT NULL,
+        PRIMARY KEY(conversation_id,task_id,question_hash),
+        FOREIGN KEY(conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY(task_id) REFERENCES agent_memory_items(id) ON DELETE CASCADE,
+        FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+    )".$tail);
+}
+
 function vp3_task_place_list_schema_v1(PDO $pdo): void
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -32,6 +66,7 @@ function vp3_task_place_list_schema_v1(PDO $pdo): void
         saw_outside SMALLINT NOT NULL DEFAULT 0, inside_since BIGINT NOT NULL DEFAULT 0,
         $index FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
     )".$tail);
+    vp3_checklist_recap_schema_v1($pdo,$tail);
     $offerIndex=$sqlite?'':'INDEX idx_trip_list_owner_device(owner_user_id,device_id,status),';
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_list_offers_v1 (
         trip_ref CHAR(32) NOT NULL, list_id BIGINT UNSIGNED NOT NULL, source_key VARCHAR(40) NOT NULL,

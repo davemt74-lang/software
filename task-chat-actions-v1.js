@@ -5,7 +5,7 @@
   function bind(element,context,hooks) {
     if (!element || !hooks || bindings.has(element) || !window.VP3TaskWorkspaceV1) return;
     const receipt = context.tool_receipt;
-    if (!context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
+    if (!context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
       && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;
     if (!hooks.current()) return;
     const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
@@ -29,6 +29,36 @@
         if (!hooks.current()) return; notice(error.message);
         if ([401,403,404,409,419].includes(error.status)) box.querySelectorAll('button,select').forEach(b => b.remove());
       } finally { busy = false; if (hooks.current()) box.querySelectorAll('button').forEach(b => b.disabled = false); }
+    }
+    if(context.task_context?.trip_checklist_recap){
+      const items=document.createElement('div');box.prepend(items);
+      const request=fields=>window.VP3TaskWorkspaceV1.request(hooks.scope,{message_id:hooks.messageId,...fields});
+      function render(rows){
+        if(!hooks.current())return;
+        items.replaceChildren();
+        for(const item of rows){
+          const group=document.createElement('fieldset'),title=document.createElement('legend');
+          title.textContent=item.title+(item.done?' · Done':'');group.append(title);items.append(group);
+          if(item.done)continue;
+          const question=document.createElement('input');question.type='text';question.maxLength=240;
+          question.setAttribute('aria-label','Research question for '+item.title);question.placeholder='Research question (optional)';
+          const save=async choice=>{
+            busy=true;group.disabled=true;
+            try{
+              const result=await request({action:'recap_item',choice,task_id:item.id,task_revision:item.revision,
+                request_id:crypto.randomUUID(),...(choice==='research'?{notes:question.value}:{})});
+              if(!hooks.current())return;
+              if(choice==='done'){render(result.items);window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));}
+              notice(result.message);
+            }catch(error){notice(error.message);}
+            finally{busy=false;group.disabled=false;}
+          };
+          group.append(make('Remind me next visit',()=>save('remind')),make('Mark done',()=>save('done')),question,make('Request research',()=>save('research')));
+        }
+        if(!rows.length)notice('No remaining items on this list.');
+      }
+      void request({action:'recap_read'}).then(r=>render(r.items)).catch(error=>notice(error.message));
+      return;
     }
     if(context.task_context?.trip_list_offer){
       for(const [choice,label] of Object.entries({now:'Show now',arrival:'Show on arrival',always:'Always show here',skip:'Skip'})){

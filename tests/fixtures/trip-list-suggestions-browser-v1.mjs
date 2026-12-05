@@ -1,3 +1,4 @@
+import {exerciseChecklistRecap} from './trip-checklist-recap-browser-v1.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -15,7 +16,7 @@ export async function exerciseTripListSuggestions({desktop,handset,db,site,owner
       latitude:33.471,longitude:-112.092,accuracy:3,fix_at:epoch-28,...dest&&{destination_place_id:dest}}))).owner_location.point.share_ref;
   }
   const end=async()=>data(await ownerAPI('owner_trip_end',{device_id:device.id,share_ref:share}));
-  const fix=async(t,lat=33.451,lon=-112.092)=>data(await ownerAPI('owner_location_fix',{device_id:device.id,share_ref:share,latitude:lat,longitude:lon,accuracy:3,fix_at:epoch+t}));
+  const fix=async(t,lat=33.451,lon=-112.092,base=epoch)=>data(await ownerAPI('owner_location_fix',{device_id:device.id,share_ref:share,latitude:lat,longitude:lon,accuracy:3,fix_at:base+t}));
   const choose=(offer,choice)=>task('trip_list_choice',{message_id:offer.message_id,choice},offer.conversation_id);
   const grants=(await data(await task('share_read',{id:list},8)));
   const phone=grants.devices.find(d=>d.id===device.id);
@@ -100,5 +101,6 @@ export async function exerciseTripListSuggestions({desktop,handset,db,site,owner
   await start(market.id);assert.match((await state()).list_offer.heading,/Groceries has 1 unchecked item/);await end();
   sql(" $pdo->prepare('DELETE FROM agent_task_list_items_v1 WHERE list_id=?')->execute([$argv[2]]);",String(groceries));
   await start(market.id);assert.ok(!(await state()).list_offer);await end();
+  await exerciseChecklistRecap({task,holder,desktop,handset,page,ownerAPI,data,owner,device,state,choose,start,fix,end,sql});
   console.log('PASS destination and confirmed-stop suggestions, all four choices, companion authorization, idempotent research interest and repeat visits.');
 }

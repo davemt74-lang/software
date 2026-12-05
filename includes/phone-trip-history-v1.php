@@ -59,6 +59,10 @@ function vp3_phone_trip_history_record_v1(PDO $pdo,array $d,array $trip,int $now
 
 function vp3_phone_trip_history_clear_v1(PDO $pdo,array $d):void
 {
+    if(schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1')){
+        vp3_phone_sql_v1($pdo,'DELETE FROM agent_trip_checklist_visits_v1 WHERE owner_user_id=? AND device_id=?',[(int)$d['owner_user_id'],$d['id']]);
+        vp3_phone_sql_v1($pdo,'DELETE FROM agent_trip_checklist_returns_v1 WHERE device_id=?',[$d['id']]);
+    }
     vp3_phone_trip_stop_history_prune_v1($pdo,$d,true);
     vp3_location_memory_clear_v1($pdo,$d);
     vp3_phone_trip_eta_alert_clear_history_v1($pdo,$d);
@@ -69,6 +73,8 @@ function vp3_phone_trip_history_prune_v1(PDO $pdo,array $d,int $now):void
 {
     vp3_phone_sql_v1($pdo,'DELETE FROM vp3_phone_trip_history_v1 WHERE owner_user_id=? AND device_id=? AND ended_epoch<=?',
         [(int)$d['owner_user_id'],$d['id'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
+    if(schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1'))
+        vp3_phone_sql_v1($pdo,'DELETE FROM agent_trip_checklist_visits_v1 WHERE owner_user_id=? AND device_id=? AND ((departed_epoch>0 AND departed_epoch<=?) OR (departed_epoch=0 AND created_epoch<=?))',[(int)$d['owner_user_id'],$d['id'],$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400,$now-VP3_PHONE_TRIP_HISTORY_DAYS_V1*86400]);
     vp3_location_memory_prune_v1($pdo,$d);
     vp3_phone_trip_stop_history_prune_v1($pdo,$d);
 }
@@ -94,7 +100,18 @@ function vp3_phone_trip_history_page_v1(PDO $pdo,array $d,array $input,int $now,
     if(count($rows)>10){array_pop($rows);$last=end($rows);$next=$last['ended_epoch'].':'.$last['trip_ref'];}
     $items=array_map(static function(array $r)use($pdo,$d,$ownerView):array{
         $stops=vp3_phone_trip_stop_history_view_v1($pdo,$d,$r['trip_ref'],$ownerView);
-        return ['trip_ref'=>$r['trip_ref'],'destination'=>$r['destination_label'],'started_epoch'=>(int)$r['started_epoch'],
+        $recaps=[];
+        if($ownerView&&schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1')){
+            require_once __DIR__.'/trip-checklist-recap-v1.php';
+            $rows=vp3_phone_sql_v1($pdo,'SELECT * FROM agent_trip_checklist_visits_v1 WHERE owner_user_id=? AND device_id=? AND credential_hash=? AND trip_ref=? AND departed_epoch>0 ORDER BY departed_epoch,checklist_id',[(int)$d['owner_user_id'],$d['id'],$d['token_hash'],$r['trip_ref']]);
+            foreach($rows->fetchAll(PDO::FETCH_ASSOC) as $v){
+                $cid=(int)$v['conversation_id'];
+                if(!vp3_checklist_recap_allowed_v1($pdo,(int)$d['owner_user_id'],$cid,(int)$v['list_id']))continue;
+                $recaps[]=['heading'=>vp3_checklist_recap_heading_v1($pdo,$v),'epoch'=>(int)$v['departed_epoch'],
+                    'url'=>$v['recap_message_id']?url('/chat.php?agent=system&conversation_id='.$cid.'&message_id='.(int)$v['recap_message_id']):null];
+            }
+        }
+        return ($recaps?['checklists'=>$recaps]:[])+['trip_ref'=>$r['trip_ref'],'destination'=>$r['destination_label'],'started_epoch'=>(int)$r['started_epoch'],
             'ended_epoch'=>(int)$r['ended_epoch'],'ended_reason'=>$r['ended_reason'],'events'=>json_decode($r['events_json'],true)?:[]]+($stops?['stops'=>$stops]:[]);
     },$rows);
     return ['items'=>$items,'next'=>$next];

@@ -164,6 +164,12 @@ function vp3_task_controls_link_schedule_v1(PDO $pdo,array $u,array $p,array $re
 function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array $input,?DateTimeImmutable $now=null): array
 {
     vp3_task_controls_scope_v1($pdo,$u,$p,$cid);$now??=reminder_now_v1();$action=$input['action']??'';
+    if(in_array($action,['recap_read','recap_item'],true)){
+        if(!schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1'))throw new RuntimeException('Run Database Upgrade for trip recaps.',503);
+        require_once __DIR__.'/trip-checklist-recap-v1.php';
+        require_once __DIR__.'/trip-list-suggestions-v1.php';
+        return vp3_checklist_recap_request_v1($pdo,$u,$p,$cid,$input);
+    }
     if(in_array($action,['trip_list_choice','research_interest'],true)){
         require_once __DIR__.'/trip-list-suggestions-v1.php';
         return vp3_trip_list_request_v1($pdo,$u,$p,$cid,$input);

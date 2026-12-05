@@ -45,6 +45,12 @@
       }
       details.append(section);
     }
+    for(const recap of trip.checklists??[]){
+      const section=node('section');
+      section.append(node('h4','Checklist recap'),node('p',recap.heading),node('span',stamp(recap.epoch)));
+      if(recap.url){const link=node('a','Review remaining items');link.href=recap.url;section.append(node('br'),link);}
+      details.append(section);
+    }
     if(remember){
       const control=node('button','Remember this trip'),notice=node('p');
       control.type='button';notice.setAttribute('role','status');
