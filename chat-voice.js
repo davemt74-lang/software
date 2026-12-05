@@ -1318,16 +1318,23 @@
       if(record.phase!=='listening')releaseProactivePost(record);
     }
   }
-  function beginEnrollmentCapture({pcmOnly=false,signal}={}){
+  function beginEnrollmentCapture({pcmOnly=false,resumeListening=false,signal}={}){
     if(draftDictation)return null;
-    if(pcmOnly&&(processing||speaking))return null;
+    if(pcmOnly&&(processing||speaking||textBusy||voiceSubmitPending||resumeListening&&enrollmentPcmOnly))return null;
     const keepListening=voiceOn&&!responseWindowOwned;
     clearTimeout(responseWindowTimer);clearTimeout(responseCleanupTimer);responseWindowOwned=false;greetingResponseWindow=false;responseWindowClosing=false;responseWindowUntil=0;
     if(pcmOnly){clearRestart();resetPendingFinal();stopRecognition('voice-enrollment',true);stopBarge('voice-enrollment');enrollmentPcmOnly=true;}
     if(!voiceOn){if(!enableVoice({persist:false,start:!pcmOnly})){enrollmentPcmOnly=false;return null;}}else if(!pcmOnly)startListening('voice-enrollment');
     // Guided recordings use the existing local PCM monitor without submitting
     // sample speech to the browser's transcription service.
-    let finished=false;const finish=()=>{if(finished)return;finished=true;clearTimeout(deadline);signal?.removeEventListener('abort',finish);if(!pcmOnly||!keepListening)enrollmentPcmOnly=false;if(!keepListening)disableVoice({persist:false});else if(!pcmOnly&&voiceOn)scheduleListening(160,'voice-enrollment-complete');};
+    let finished=false;
+    const finish=()=>{
+      if(finished)return;
+      finished=true;clearTimeout(deadline);signal?.removeEventListener('abort',finish);
+      if(!pcmOnly||!keepListening||resumeListening)enrollmentPcmOnly=false;
+      if(!keepListening)disableVoice({persist:false});
+      else if((!pcmOnly||resumeListening)&&voiceOn)scheduleListening(160,'voice-enrollment-complete');
+    };
     const deadline=setTimeout(()=>{window.VP3VoiceGuard?.cancelEnrollment();finish();},60000);
     signal?.addEventListener('abort',finish,{once:true});if(signal?.aborted){finish();return null;}
     if(pcmOnly)return (async()=>{

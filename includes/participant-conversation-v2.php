@@ -15,8 +15,8 @@ function vp3_participant_catalog_v2(PDO $pdo,array $u,array $p): array
 {
     vp3_task_list_authorize_v1($pdo,$u,$p,0);
     if(vp3_participant_scope_v1()!==null)throw new RuntimeException('The signed-in account owner manages participant setup.',403);
-    $q=$pdo->prepare('SELECT id,display_name,recognition_consent FROM studio_participants WHERE owner_user_id=? AND is_active=1 ORDER BY display_name,id LIMIT 100');$q->execute([(int)$u['id']]);$profiles=[];
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$profiles[]=['id'=>(int)$r['id'],'name'=>$r['display_name'],'recognition_consent'=>!empty($r['recognition_consent'])];
+    $q=$pdo->prepare('SELECT id,display_name,local_voice_consent,local_voice_consent_revision FROM studio_participants WHERE owner_user_id=? AND is_active=1 ORDER BY display_name,id LIMIT 100');$q->execute([(int)$u['id']]);$profiles=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$profiles[]=['id'=>(int)$r['id'],'name'=>$r['display_name'],'recognition_consent'=>(studio_participants_local_consent_revision($r,'voice')!=='')];
     $q=$pdo->prepare('SELECT id,name FROM agent_task_lists_v1 WHERE owner_user_id=? AND agent_scope_id=? ORDER BY name,id LIMIT 100');$q->execute([(int)$u['id'],vp3_task_list_agent_v1($p)]);$lists=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$lists[]=['id'=>(int)$r['id'],'name'=>$r['name']];
     return ['profiles'=>$profiles,'lists'=>$lists,'bounded'=>true];
@@ -62,7 +62,7 @@ function vp3_participant_review_v2(PDO $pdo,array $u,array $p,string $token,int 
     if($row['status']!=='prepared')return ['status'=>$row['status'],'result'=>json_decode((string)$row['result_json'],true)];
     $settings=vp3_participant_settings_v1($pdo,$u);if($settings['revision']!==$action['settings_revision'])throw new RuntimeException('Participant settings changed. Ask for a fresh review.',409);
     $choices=vp3_participant_catalog_v2($pdo,$u,$p);
-    if($action['participant_id']){$person=vp3_participant_owned_v1($pdo,$u,$action['participant_id']);$choices['profiles']=[['id'=>(int)$person['id'],'name'=>$person['display_name'],'recognition_consent'=>!empty($person['recognition_consent'])]];}
+    if($action['participant_id']){$person=vp3_participant_owned_v1($pdo,$u,$action['participant_id']);$choices['profiles']=[['id'=>(int)$person['id'],'name'=>$person['display_name'],'recognition_consent'=>(studio_participants_local_consent_revision($person,'voice')!=='')]];}
     if($action['list_id']){$q=$pdo->prepare('SELECT id,name FROM agent_task_lists_v1 WHERE id=? AND owner_user_id=? AND agent_scope_id=?');$q->execute([$action['list_id'],(int)$u['id'],vp3_task_list_agent_v1($p)]);$list=$q->fetch(PDO::FETCH_ASSOC);if(!$list)throw new RuntimeException('List unavailable.',403);$choices['lists']=[['id'=>(int)$list['id'],'name'=>$list['name']]];}
     $digest=hash('sha256',json_encode([$action,$choices,$settings],JSON_THROW_ON_ERROR));
     return ['status'=>'prepared','kind'=>$action['kind'],'participant_id'=>$action['participant_id'],'list_id'=>$action['list_id'],'access_modes'=>$action['access_mode']==='choose'?['read','edit']:[$action['access_mode']],'profiles'=>$choices['profiles'],'lists'=>$action['kind']==='share_list'?$choices['lists']:[],'revision'=>$digest,'enabled'=>$settings['enabled'],'expires_at'=>(int)$row['expires_at']];
@@ -86,14 +86,14 @@ function vp3_participant_confirm_v2(PDO $pdo,array $u,array $p,array $input): ar
             $pid=$input['participant_id']??0;if(!is_int($pid)||$pid<1||($action['participant_id']&&$pid!==$action['participant_id'])||!in_array($pid,array_column($review['profiles'],'id'),true))throw new RuntimeException('Choose the reviewed participant.',403);
             $q=$pdo->prepare('SELECT * FROM studio_participants WHERE id=? AND owner_user_id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$q->execute([$pid,(int)$u['id']]);$person=$q->fetch(PDO::FETCH_ASSOC);if(!$person||empty($person['is_active']))throw new RuntimeException('Participant changed. Ask again.',403);
             $reviewed=array_values(array_filter($review['profiles'],fn($r)=>$r['id']===$pid))[0];
-            if($person['display_name']!==$reviewed['name']||!empty($person['recognition_consent'])!==$reviewed['recognition_consent'])throw new RuntimeException('The participant changed after review. Reload the choices.',409);
+            if($person['display_name']!==$reviewed['name']||(studio_participants_local_consent_revision($person,'voice')!=='')!==$reviewed['recognition_consent'])throw new RuntimeException('The participant changed after review. Reload the choices.',409);
             $settings=vp3_participant_settings_v1($pdo,$u);
             if($action['kind']==='link_self'){
                 $changed=!$settings['enabled']||$settings['self_participant_id']!==$pid;
                 if(!$settings['revision'])$pdo->prepare('INSERT INTO agent_participant_settings_v1(owner_user_id) VALUES(?)')->execute([(int)$u['id']]);
                 if($changed)$pdo->prepare('UPDATE agent_participant_settings_v1 SET self_participant_id=?,enabled=1,revision=revision+1 WHERE owner_user_id=?')->execute([$pid,(int)$u['id']]);
                 $text='Linked “'.$person['display_name'].'” to your signed-in account for personal task conversations. Participant-aware voice tasks are enabled. Recognition remains provisional.';
-                if(empty($person['recognition_consent']))$text.=' Set up recognition with “Learn my voice” before using voice identification.';
+                if(studio_participants_local_consent_revision($person,'voice')==='')$text.=' Set up recognition with “Learn my voice” before using voice identification.';
             }else{
                 $lid=$input['list_id']??0;$mode=$input['access_mode']??'';
                 if(!is_int($lid)||$lid<1||($action['list_id']&&$action['list_id']!==$lid)||!in_array($lid,array_column($review['lists'],'id'),true)||!in_array($mode,$review['access_modes'],true))throw new RuntimeException('Choose the reviewed list and access level.',403);
@@ -123,8 +123,7 @@ function vp3_participant_confirm_v2(PDO $pdo,array $u,array $p,array $input): ar
 function vp3_participant_presence_chat_v2(PDO $pdo,array $u,array $p,?int $now=null): array
 {
     vp3_task_list_authorize_v1($pdo,$u,$p,0);$now??=time();$lines=[];
-    $q=$pdo->prepare('SELECT s.display_name,r.last_seen,r.last_heard FROM agent_participant_presence_v1 r JOIN studio_participants s ON s.id=r.participant_id AND s.owner_user_id=r.owner_user_id WHERE r.owner_user_id=? AND s.is_active=1 AND s.recognition_consent=1 AND (r.last_seen>=? OR r.last_heard>=?) ORDER BY r.last_activity DESC LIMIT 4');$q->execute([(int)$u['id'],$now-45,$now-90]);
-    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$e=[];if((int)$r['last_seen']>=$now-45)$e[]='seen '.gmdate('H:i:s',(int)$r['last_seen']).' UTC';if((int)$r['last_heard']>=$now-90)$e[]='heard '.gmdate('H:i:s',(int)$r['last_heard']).' UTC';$lines[]=$r['display_name'].' — '.implode('; ',$e);}
+    foreach(vp3_participant_presence_rows_v1($pdo,$u,$now-45,$now-90,4) as $r){$e=[];if((int)$r['last_seen']>=$now-45)$e[]='seen '.gmdate('H:i:s',(int)$r['last_seen']).' UTC';if((int)$r['last_heard']>=$now-90)$e[]='heard '.gmdate('H:i:s',(int)$r['last_heard']).' UTC';$lines[]=$r['display_name'].' — '.implode('; ',$e);}
     return vp3_participant_result_v2($lines?"Recent room observations:\n".implode("\n",$lines)."\nThese are provisional observations, not proof everyone is still present.":'No participants were seen in the last 45 seconds or heard in the last 90 seconds.','participants.read','presence',$lines?'read_complete':'no_matches',count($lines));
 }
 function vp3_participant_overview_v2(PDO $pdo,array $u,array $p,int $participant=0,?DateTimeImmutable $now=null): array

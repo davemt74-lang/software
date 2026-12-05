@@ -35,8 +35,8 @@ function followthrough_fixture_schema_v1(): void
         CREATE TABLE IF NOT EXISTS agent_activity_events(id INTEGER PRIMARY KEY,user_id INTEGER,surface TEXT,context_key TEXT,task_kind TEXT,
           task_title TEXT,previous_state TEXT,activity_state TEXT,reason TEXT,details_json TEXT,created_at TEXT);
         CREATE TABLE IF NOT EXISTS studio_participants(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,is_active INTEGER,
-          recognition_consent INTEGER,cloning_consent INTEGER,linked_user_id INTEGER,relationship_scope TEXT);
-        INSERT OR IGNORE INTO studio_participants VALUES(101,1,'Owner self',1,1,0,1,'self'),(102,1,'Guest participant',1,1,0,NULL,'guest');
+          recognition_consent INTEGER,cloning_consent INTEGER,linked_user_id INTEGER,relationship_scope TEXT,local_visual_consent INTEGER DEFAULT 0,local_visual_consent_revision CHAR(32) DEFAULT '',local_voice_consent INTEGER DEFAULT 0,local_voice_consent_revision CHAR(32) DEFAULT '');
+        INSERT OR IGNORE INTO studio_participants(id,owner_user_id,display_name,is_active,recognition_consent,cloning_consent,linked_user_id,relationship_scope) VALUES(101,1,'Owner self',1,1,0,1,'self'),(102,1,'Guest participant',1,1,0,NULL,'guest'); UPDATE studio_participants SET local_visual_consent=1, local_visual_consent_revision='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', local_voice_consent=1, local_voice_consent_revision='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE id IN (101,102);
         CREATE TABLE followthrough_fixture_calls(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT,payload TEXT)");
     vp3_participant_updates_schema_v1($pdo);
 }

@@ -214,6 +214,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && artist_listening_v172_schema_ready()
         && artist_listening_v237_schema_ready()
         && studio_participants_schema_ready()
+        && studio_participants_local_consent_ready()
         && studio_voice_profile_schema_ready()
         && user_agent_system_schema_ready_v236()
         && vp3_phone_schema_ready_v100()

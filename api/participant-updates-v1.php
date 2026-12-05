@@ -16,7 +16,7 @@ try{
     $agentId=$input['agent_id']??0;if(!is_int($agentId)||$agentId<0)throw new InvalidArgumentException('Invalid Agent.');
     $agent=$agentId?vp3_agent_chat_resolve_agent_v380($pdo,$u,$agentId):null;$p=vp3_agent_chat_principal_v380($u,$agent);
     $u=vp3_capability_live_user_v1($pdo,$u,$p,[],null);vp3_task_list_authorize_v1($pdo,$u,$p,0);
-    if(!vp3_participant_updates_ready_v1($pdo))throw new RuntimeException('Run upgrade.php to enable participant updates.',409);
+    if(!vp3_participant_updates_ready_v1($pdo)||!studio_participants_local_consent_ready())throw new RuntimeException('Run upgrade.php to enable participant updates.',409);
     $action=$input['action']??'';$id=$input['participant_id']??0;if(!is_int($id)||$id<0)throw new InvalidArgumentException('Invalid participant.');
     if(in_array($action,['review_setup','confirm_setup'],true)){
         $cid=$input['conversation_id']??0;$token=$input['token']??'';if(!is_int($cid)||$cid<1||!is_string($token))throw new InvalidArgumentException('Choose a participant setup card.');

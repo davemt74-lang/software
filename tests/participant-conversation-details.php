@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 $pdo=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
-$pdo->exec("CREATE TABLE studio_participants(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,is_active INTEGER,recognition_consent INTEGER,cloning_consent INTEGER,linked_user_id INTEGER,relationship_scope TEXT);
-INSERT INTO studio_participants VALUES(7,1,'David',1,1,1,101,'contact'),(8,2,'Other owner',1,1,0,102,'contact'),(9,1,'Inactive',0,1,0,NULL,'guest');
+$pdo->exec("CREATE TABLE studio_participants(id INTEGER PRIMARY KEY,owner_user_id INTEGER,display_name TEXT,is_active INTEGER,recognition_consent INTEGER,cloning_consent INTEGER,linked_user_id INTEGER,relationship_scope TEXT,local_visual_consent INTEGER DEFAULT 0,local_visual_consent_revision CHAR(32) DEFAULT '',local_voice_consent INTEGER DEFAULT 0,local_voice_consent_revision CHAR(32) DEFAULT '');
+INSERT INTO studio_participants(id,owner_user_id,display_name,is_active,recognition_consent,cloning_consent,linked_user_id,relationship_scope) VALUES(7,1,'David',1,1,1,101,'contact'),(8,2,'Other owner',1,1,0,102,'contact'),(9,1,'Inactive',0,1,0,NULL,'guest'); UPDATE studio_participants SET local_visual_consent=1, local_visual_consent_revision='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', local_voice_consent=1, local_voice_consent_revision='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE id IN (7,8,9);
 CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,agent INTEGER,subject TEXT,text TEXT,metadata TEXT,UNIQUE(owner,agent,subject))");
 require dirname(__DIR__).'/includes/agent-memory-scope-v410.php';
 function agent_brain_v122_memory(array $user,string $type,string $subject):?array{
@@ -33,7 +33,7 @@ check($pdo->query('SELECT display_name FROM studio_participants WHERE id=7')->fe
 check(vp3_agent_memory_scope_current_v410($user)===42,'failed memory update restores caller scope');
 vp3_participant_save_details($pdo,$user,['participant_id'=>7,'display_name'=>'David Evans','conversation_note'=>'']);check(vp3_participant_conversation_details($pdo,$user,7)['note']==='','forget note removes the note from subsequent Chat context');
 $p=vp3_voice_speaker_context($pdo,$user,['participant_id'=>7,'source'=>'local_voice_similarity','confidence'=>.95]);check($p['conversation_note']==='','old participant note cannot return after clearing');
-$pdo->exec('UPDATE studio_participants SET recognition_consent=0 WHERE id=7');
+$pdo->exec('UPDATE studio_participants SET local_voice_consent=0 WHERE id=7');
 $manual=vp3_voice_speaker_context($pdo,$user,['participant_id'=>7,'source'=>'manual_selection','display_name'=>'Forged','conversation_note'=>'Forged']);
 check($manual['display_name']==='David Evans'&&$manual['confidence']===null&&$manual['source']==='owner_selected_participant','manual typed selection uses canonical records without pretending to be biometric evidence');
 check(vp3_voice_speaker_context($pdo,$user,['participant_id'=>8,'source'=>'manual_selection'])===null,'manual selection cannot reach another owner');

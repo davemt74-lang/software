@@ -16,29 +16,89 @@
   })().catch(()=>{});
   const voiceReady=(async()=>{if(!window.StonefellowPremiumVoiceV122)await loadScript(cfg.voiceScript);await drawerReady;})().catch(()=>{});
 
-  async function api(url,body,keepalive=false,signal){const r=await fetch(url,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',keepalive,signal,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify({...body,csrf_token:cfg.csrf}):undefined});const data=await r.json();if(!r.ok||data.ok===false)throw Error(data.error||'Agent request failed.');return data;}
-  async function samples(mode,id,value,isCurrent=()=>true){
-    const db=await new Promise((resolve,reject)=>{const request=indexedDB.open(`vp3-eyes-local-${cfg.ownerKey}`,1);request.onupgradeneeded=()=>request.result.createObjectStore('samples',{keyPath:'id'});request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
-    try{return await new Promise((resolve,reject)=>{
-      if(mode!=='read'&&!isCurrent())return reject(Error('Enrollment stopped.'));
-      const tx=db.transaction('samples',mode==='read'?'readonly':'readwrite'),store=tx.objectStore('samples');let result;
-      const request=mode==='read'?store.getAll():mode==='remove'?store.delete(String(id)):mode==='update'?store.get(String(id)):store.put({id:String(id),...(Array.isArray(value)?{embeddings:value}:value)});
-      request.onsuccess=()=>{
-        if(mode!=='read'&&!isCurrent()){tx.abort();return;}
-        if(mode==='update'){
-          try{const next=value(request.result);if(!next){result={saved:false};return;}const put=store.put({...next,id:String(id)});put.onsuccess=()=>{if(!isCurrent())tx.abort();else result={saved:true,record:next};};}
-          catch(error){tx.abort();reject(error);}
-        }else result=request.result;
-      };
-      tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Local samples could not be saved.'));
-    });}finally{db.close();}
+  async function api(url,body,keepalive=false,signal){
+    const response=await fetch(url,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',keepalive,signal,
+      headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify({...body,csrf_token:cfg.csrf}):undefined});
+    const data=await response.json().catch(()=>null);
+    if(!response.ok||!data||data.ok===false)throw Object.assign(Error(data?.error||'Agent request failed.'),{status:response.status});
+    return data;
   }
-  async function saveTrainedLocal(id,vector,lib,isCurrent){
-    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(`vp3-eyes-local-${cfg.ownerKey}`,1);r.onupgradeneeded=()=>r.result.createObjectStore('samples',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
-    try{return await new Promise((resolve,reject)=>{const tx=db.transaction('samples','readwrite'),store=tx.objectStore('samples'),key='trained-voice:'+id,r=store.get(key);let profile;
-      r.onsuccess=()=>{if(!isCurrent()){tx.abort();return;}const previous=lib.cleanProfile(r.result?.profile);profile={feature:lib.FEATURE,revision:lib.REVISION,consentedAt:previous?.consentedAt||new Date().toISOString(),embeddings:[...(previous?.embeddings||[]),vector].slice(-lib.MAX_SAMPLES),rawAudioStored:false};const put=store.put({id:key,profile});put.onsuccess=()=>{if(!isCurrent())tx.abort();};};
-      tx.oncomplete=()=>resolve(profile);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Trained voice enrollment stopped.'));});}finally{db.close();}
+  function participantApi(body,signal){
+    const url=new URL(cfg.participantsEndpoint,location.href);
+    url.searchParams.set('owner_key',String(cfg.ownerKey));
+    return api(url,body,false,signal);
   }
+  function profileFor(data,id){
+    return data.profiles.find(p=>String(p.id)===String(id));
+  }
+  const consentRevision=(profile,modality)=>profile['local_'+modality+'_consent_revision']||'';
+  const activeConsent=(profile,modality)=>profile['local_'+modality+'_consent']===true&&!!consentRevision(profile,modality);
+  async function allowLocalConsent(profile,modality,expected,signal){
+    const result=await participantApi({action:'allow_local_'+modality+'_recognition',participant_id:Number(profile.id),
+      consent_confirmed:true,consent_revision:expected??consentRevision(profile,modality)},signal);
+    if(!/^[a-f0-9]{32}$/.test(result.consent_revision||''))throw Error('Participant consent could not be verified.');
+    return result.consent_revision;
+  }
+  const cancelled=()=>new DOMException('Enrollment stopped.','AbortError');
+  const alwaysCurrent=()=>true;
+
+  async function samples(mode,id,value,isCurrent=alwaysCurrent,signal){
+    const db=await new Promise((resolve,reject)=>{
+      const request=indexedDB.open('vp3-eyes-local-'+cfg.ownerKey,1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('samples',{keyPath:'id'});
+      request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+    });
+    const current=()=>!signal?.aborted&&isCurrent();
+    let abort;
+    try{
+      return await new Promise((resolve,reject)=>{
+        if(!current())return reject(cancelled());
+        const tx=db.transaction('samples',mode==='read'?'readonly':'readwrite'),store=tx.objectStore('samples');
+        let result,problem;
+        abort=()=>{try{tx.abort();}catch(error){if(error.name!=='InvalidStateError')throw error;}};
+        signal?.addEventListener('abort',abort,{once:true});
+        tx.oncomplete=()=>resolve(result);
+        tx.onerror=event=>reject(!current()?cancelled():event.target.error||tx.error||Error('Local samples could not be saved.'));
+        tx.onabort=()=>reject(problem||(!current()?cancelled():tx.error)||Error('Local samples could not be saved.'));
+        if(mode==='forgetVoice'){
+          const forgotten=crypto.randomUUID();
+          for(const key of ['voice:'+id,'trained-voice:'+id])store.put({id:key,forgotten});
+          return;
+        }
+        const request=mode==='read'?store.getAll():mode==='remove'?store.delete(String(id)):store.get(String(id));
+        request.onsuccess=()=>{
+          if(!current()){abort();return;}
+          if(mode!=='update'){result=request.result;return;}
+          try{
+            const next=value(request.result);
+            if(!next){result={saved:false};return;}
+            const put=store.put({...next,id:String(id)});
+            put.onsuccess=()=>{if(!current())abort();else result={saved:true,record:next};};
+          }catch(error){problem=error;abort();}
+        };
+      });
+    }finally{
+      if(abort)signal?.removeEventListener('abort',abort);
+      db.close();
+    }
+  }
+  async function updateVoiceRecord({id,consentRevision:expected,isCurrent=alwaysCurrent,signal},key,build){
+    const current=()=>!signal?.aborted&&isCurrent();
+    if(!current())throw cancelled();
+    const [local,data]=await Promise.all([samples('read',null,null,current,signal),participantApi(undefined,signal)]);
+    const profile=profileFor(data,id);
+    if(!profile||!current())throw cancelled();
+    const forgotten=local.find(row=>row.id===key)?.forgotten;
+    const revision=await allowLocalConsent(profile,'voice',expected,signal);
+    const saved=await samples('update',key,previous=>{
+      if(previous?.forgotten!==forgotten)return null;
+      return {...build(previous?.consentRevision===revision?previous:null),consentRevision:revision,forgotten};
+    },current,signal);
+    if(!saved?.saved)throw cancelled();
+    return {id:String(id),name:profile.display_name,consentRevision:revision,record:saved.record};
+  }
+
+  const displayStreams=new WeakSet();
   const recording=()=>Boolean(document.querySelector('[data-recording="true"],.is-recording,.chat-media-studio button.recording,[data-agent-state="recording"]'));
   const state=()=>{const current=window.VP3ConversationControls?.state().state||document.body.dataset.stonefellowAgentState;const pending=(!current||current==='idle')&&$('sendChatButton')?.disabled;return {state:audible||current==='speaking'?'speaking':preparing||pending?'thinking':current||'idle',recording:recording(),voiceEnabled:window.VP3ConversationControls?.isEnabled?.()??$('chatVoiceButton')?.getAttribute('aria-pressed')==='true'};};
   // Recognition is local. Only a ready, focused owner Chat can export coarse
@@ -85,59 +145,123 @@
       try{await voiceReady;if(epoch!==voiceEpoch||!isCurrent())return false;return await window.STONEFELLOW_NOTIFICATION_CENTER?.announceWhen(text,()=>epoch===voiceEpoch&&isCurrent());}
       finally{if(epoch===voiceEpoch)preparing=false;}
     },
-    cameraAllowed:async({allowHidden=false}={})=>(allowHidden||!document.hidden)&&!!window.isSecureContext&&!!navigator.mediaDevices?.getUserMedia&&!Array.from(document.querySelectorAll('video')).some(v=>!v.closest('.vp3-eyes-camera')&&v.srcObject?.active===true),
-    loadEyesProfiles:async()=>{
-      const [data,local]=await Promise.all([api(cfg.participantsEndpoint),samples('read')]);
-      return data.profiles.map(p=>({id:String(p.id),name:p.display_name,recognitionEnabled:p.recognition_consent===true,portraitRefreshEnabled:p.recognition_consent===true&&local.find(x=>x.id===String(p.id))?.portraitRefreshEnabled===true,portraitUpdatedAt:p.recognition_consent===true?(local.find(x=>x.id===String(p.id))?.portraitUpdatedAt||0):0,portraits:p.recognition_consent===true?window.VP3EyesCore.cleanPortraits(local.find(x=>x.id===String(p.id))?.portraits):[],embeddings:p.recognition_consent===true?(local.find(x=>x.id===String(p.id))?.embeddings||[]):[]}));
+    registerDisplayStream:stream=>displayStreams.add(stream),
+    cameraAllowed:async({allowHidden=false}={})=>(allowHidden||!document.hidden)&&!!window.isSecureContext&&!!navigator.mediaDevices?.getUserMedia
+      &&!Array.from(document.querySelectorAll('video')).some(video=>{
+        const stream=video.srcObject;
+        return !video.closest('.vp3-eyes-camera')&&!displayStreams.has(stream)
+          &&stream?.getVideoTracks?.().some(track=>track.readyState==='live'&&!track.getSettings?.()?.displaySurface);
+      }),
+    loadEyesProfiles:async({signal}={})=>{
+      const [data,local]=await Promise.all([participantApi(undefined,signal),samples('read',null,null,alwaysCurrent,signal)]);
+      return data.profiles.map(p=>{
+        const id=String(p.id),saved=local.find(row=>row.id===id);
+        const revision=consentRevision(p,'visual'),enabled=activeConsent(p,'visual');
+        const record=enabled&&saved?.consentRevision===revision?saved:null;
+        return {id,name:p.display_name,consentRevision:revision,recognitionEnabled:enabled,
+          portraitRefreshEnabled:record?.portraitRefreshEnabled===true,portraitUpdatedAt:record?.portraitUpdatedAt||0,
+          portraits:window.VP3EyesCore.cleanPortraits(record?.portraits),embeddings:record?.embeddings||[],
+          inactivePortraitCount:record?0:window.VP3EyesCore.cleanPortraits(saved?.portraits).length};
+      });
     },
-    introduceEyes:async({name,isCurrent=()=>true})=>{
-      const data=await api(cfg.participantsEndpoint);if(!isCurrent())throw Error('Introduction stopped.');
+    introduceEyes:async({name,isCurrent=alwaysCurrent})=>{
+      const data=await participantApi();if(!isCurrent())throw Error('Introduction stopped.');
       const existing=data.profiles.filter(p=>p.display_name.normalize('NFKC').toLocaleLowerCase()===name.normalize('NFKC').toLocaleLowerCase());
       if(existing.length>1)throw Error('More than one participant has that name. Choose the participant in Eyes.');
-      if(existing.length)return {id:String(existing[0].id),name:existing[0].display_name};
-      const created=await api(cfg.participantsEndpoint,{action:'save_profile',display_name:name,relationship:'guest'});
-      const p=created.profiles.find(p=>String(p.id)===String(created.participant_id));if(!p)throw Error('Participant name could not be saved.');return {id:String(p.id),name:p.display_name};
+      if(existing.length)return {id:String(existing[0].id),name:existing[0].display_name,consentRevision:consentRevision(existing[0],'voice')};
+      const created=await participantApi({action:'save_profile',display_name:name,relationship:'guest'});
+      const p=profileFor(created,created.participant_id);if(!p)throw Error('Participant name could not be saved.');
+      return {id:String(p.id),name:p.display_name,consentRevision:consentRevision(p,'voice')};
     },
-    enrollEyes:async({id,name,embeddings,portraits=[],portraitRefreshEnabled=false,isCurrent=()=>true})=>{
-      if(!isCurrent())throw Error('Enrollment stopped.');
-      let data=await api(cfg.participantsEndpoint);
-      if(!isCurrent())throw Error('Enrollment stopped.');
-      if(!id){const created=await api(cfg.participantsEndpoint,{action:'save_profile',display_name:name,relationship:'guest'});id=String(created.participant_id);data=created;}
-      const profile=data.profiles.find(p=>String(p.id)===String(id));if(!profile)throw Error('Participant unavailable.');
-      if(!isCurrent())throw Error('Enrollment stopped.');
-      await api(cfg.participantsEndpoint,{action:'allow_local_visual_recognition',participant_id:Number(id),consent_confirmed:true});
-      if(!isCurrent())throw Error('Enrollment stopped.');
+    enrollEyes:async({id,name,embeddings,portraits=[],portraitRefreshEnabled=false,consentRevision:expected,isCurrent=alwaysCurrent,signal})=>{
       const pictures=window.VP3EyesCore.cleanPortraits(portraits);
       if(pictures.length!==3)throw Error('Three valid photos are required. Please try again.');
-      const saved=await samples('update',id,previous=>({embeddings,portraits:window.VP3EyesCore.cleanPortraits([...(previous?.portraits||[]),...pictures]),portraitRefreshEnabled:portraitRefreshEnabled===true,portraitUpdatedAt:Date.now()}),isCurrent);if(!saved?.saved)throw Error('Photos were not saved. Please try again.');return {id,saved:true,portraitsSaved:pictures.length};
+      if(!isCurrent()||signal?.aborted)throw cancelled();
+      let data=await participantApi(undefined,signal);
+      if(!isCurrent())throw cancelled();
+      if(!id){
+        data=await participantApi({action:'save_profile',display_name:name,relationship:'guest'},signal);
+        id=String(data.participant_id);
+      }
+      const profile=profileFor(data,id);
+      if(!profile)throw Error('Participant unavailable.');
+      if(!isCurrent()||signal?.aborted)throw cancelled();
+      const revision=await allowLocalConsent(profile,'visual',expected,signal);
+      const saved=await samples('update',id,previous=>({consentRevision:revision,embeddings,
+        portraits:window.VP3EyesCore.cleanPortraits([...(previous?.consentRevision===revision?previous.portraits||[]:[]),...pictures]),
+        portraitRefreshEnabled:portraitRefreshEnabled===true,portraitUpdatedAt:Date.now()}),isCurrent,signal);
+      if(!saved?.saved)throw Error('Photos were not saved. Please try again.');
+      return {id,saved:true,portraitsSaved:pictures.length};
     },
     setEyesPhotoRefresh:async({id,enabled,isCurrent=()=>true})=>{
       const p=(await adapter.loadEyesProfiles()).find(p=>p.id===String(id));
       if(!p?.recognitionEnabled||!p.embeddings.length||!isCurrent())throw Error('Save local recognition samples first.');
-      await samples('update',id,previous=>previous?{...previous,portraitRefreshEnabled:enabled===true}:null,isCurrent);
+      await samples('update',id,previous=>previous?.consentRevision===p.consentRevision?{...previous,portraitRefreshEnabled:enabled===true}:null,isCurrent);
     },
-    refreshEyesPortrait:async({id,portrait,isCurrent=()=>true})=>{
+    refreshEyesPortrait:async({id,portrait,isCurrent=()=>true,signal})=>{
       // Refresh never grants consent or changes the original recognition embeddings.
-      const p=(await adapter.loadEyesProfiles()).find(p=>p.id===String(id));
+      const p=(await adapter.loadEyesProfiles({signal})).find(p=>p.id===String(id));
       if(!window.VP3EyesCore.portraitDue(p)||!isCurrent())return {saved:false};
       const pictures=window.VP3EyesCore.cleanPortraits([portrait]);if(pictures.length!==1)throw Error('No photo was captured.');
       return samples('update',id,previous=>{
-        if(!previous||!window.VP3EyesCore.portraitDue({...p,portraits:previous.portraits,portraitUpdatedAt:previous.portraitUpdatedAt,portraitRefreshEnabled:previous.portraitRefreshEnabled}))return null;
+        if(previous?.consentRevision!==p.consentRevision||!window.VP3EyesCore.portraitDue({...p,portraits:previous.portraits,portraitUpdatedAt:previous.portraitUpdatedAt,portraitRefreshEnabled:previous.portraitRefreshEnabled}))return null;
         return {...previous,portraits:window.VP3EyesCore.cleanPortraits([...(previous.portraits||[]),...pictures]),portraitUpdatedAt:Date.now()};
-      },isCurrent);
+      },isCurrent,signal);
     },
-    loadVoiceProfiles:async()=>{const [data,local]=await Promise.all([api(cfg.participantsEndpoint),samples('read')]);return data.profiles.map(p=>{const voice=local.find(v=>v.id==='voice:'+p.id);return {id:String(p.id),name:p.display_name,voiceTrainedProfile:p.recognition_consent===true?local.find(v=>v.id==='trained-voice:'+p.id)?.profile||null:null,voiceEmbeddings:voice?.embeddings||[],voiceRecognitionEnabled:p.recognition_consent===true&&!!voice,voiceProfileReady:p.recognition_consent===true&&(voice?.embeddings?.length||0)>=3};});},
-    saveTrainedVoiceProfile:async({id,embeddings,isCurrent=()=>true})=>{
-      const lib=await import(new URL('./voice-trained-core.js',new URL(cfg.trainedVoiceUrl,location.href)).href),vectors=embeddings.map(lib.unitVector);
-      if(vectors.length!==3||vectors.some(v=>!v)||!isCurrent())throw Error('Three accepted voice samples are required.');
-      const p=(await adapter.loadVoiceProfiles()).find(p=>p.id===String(id));if(!p||!isCurrent())throw Error('Participant is unavailable.');
-      await api(cfg.participantsEndpoint,{action:'allow_local_voice_recognition',participant_id:Number(id),consent_confirmed:true});if(!isCurrent())throw Error('Voice setup cancelled.');
-      const profile={feature:lib.FEATURE,revision:lib.REVISION,consentedAt:new Date().toISOString(),embeddings:vectors,rawAudioStored:false};
-      await samples('write','trained-voice:'+id,{profile},isCurrent);return {id:String(id),name:p.name,samples:3};
+    loadVoiceProfiles:async({signal}={})=>{
+      const [data,local]=await Promise.all([participantApi(undefined,signal),samples('read',null,null,alwaysCurrent,signal)]);
+      return data.profiles.map(p=>{
+        const id=String(p.id),revision=consentRevision(p,'voice'),enabled=activeConsent(p,'voice');
+        const voice=local.find(row=>row.id==='voice:'+id),trained=local.find(row=>row.id==='trained-voice:'+id);
+        const embeddings=enabled&&voice?.consentRevision===revision?voice.embeddings||[]:[];
+        return {id,name:p.display_name,consentRevision:revision,voiceConsent:enabled,voiceEmbeddings:embeddings,
+          voiceTrainedProfile:enabled&&trained?.consentRevision===revision?trained.profile||null:null,
+          voiceRecognitionEnabled:enabled&&embeddings.length>0,voiceProfileReady:enabled&&embeddings.length>=3};
+      });
     },
-    saveTrainedVoiceSample:async({id,embedding,isCurrent})=>{const lib=await import(new URL('./voice-trained-core.js',new URL(cfg.trainedVoiceUrl,location.href)).href),vector=lib.unitVector(embedding);const rows=await adapter.loadVoiceProfiles(),p=rows.find(p=>p.id===String(id));if(!vector||!p||!isCurrent())throw Error('Trained voice enrollment stopped.');await api(cfg.participantsEndpoint,{action:'allow_local_voice_recognition',participant_id:Number(id),consent_confirmed:true});if(!isCurrent())throw Error('Trained voice enrollment stopped.');const profile=await saveTrainedLocal(id,vector,lib,isCurrent);return {...p,voiceTrainedProfile:profile,voiceEmbeddings:profile.embeddings,voiceProfileReady:profile.embeddings.length>=lib.MIN_SAMPLES};},
-    saveVoiceSample:async({id,embedding,isCurrent})=>{const rows=await adapter.loadVoiceProfiles(),p=rows.find(p=>p.id===String(id));if(!p||!isCurrent())throw Error('Voice enrollment stopped.');await api(cfg.participantsEndpoint,{action:'allow_local_voice_recognition',participant_id:Number(id),consent_confirmed:true});if(!isCurrent())throw Error('Voice enrollment stopped.');const embeddings=[...p.voiceEmbeddings,embedding].slice(-5);await samples('write','voice:'+id,embeddings);return {...p,voiceEmbeddings:embeddings,voiceRecognitionEnabled:true,voiceProfileReady:embeddings.length>=3};},
-    forgetVoice:async id=>{await samples('remove','voice:'+id);await samples('remove','trained-voice:'+id);},
+    saveTrainedVoiceProfile:async request=>{
+      const lib=await import(new URL('./voice-trained-core.js',new URL(cfg.trainedVoiceUrl,location.href)).href);
+      const vectors=request.embeddings.map(lib.unitVector);
+      if(vectors.length!==3||vectors.some(v=>!v))throw Error('Three accepted voice samples are required.');
+      const {id,name,record}=await updateVoiceRecord(request,'trained-voice:'+request.id,previous=>{
+        const old=request.append?lib.cleanProfile(previous?.profile):null;
+        return {profile:{feature:lib.FEATURE,revision:lib.REVISION,consentedAt:new Date().toISOString(),
+          embeddings:[...(old?.embeddings||[]),...vectors].slice(-lib.MAX_SAMPLES),rawAudioStored:false}};
+      });
+      return {id,name,samples:record.profile.embeddings.length};
+    },
+    saveLightweightVoiceProfile:async request=>{
+      const lib=await import(new URL(cfg.voiceFeatureUrl,location.href).href);
+      const vectors=request.embeddings.map(lib.normalizeVoiceEmbedding);
+      const dimensions=vectors[0]?.length;
+      if(vectors.length!==3||vectors.some(vector=>!lib.validVoiceEmbedding(vector,dimensions)))
+        throw Error('Three compatible voice samples are required.');
+      const {id,name,record}=await updateVoiceRecord(request,'voice:'+request.id,previous=>{
+        const existing=request.append?(previous?.embeddings||[]).filter(vector=>lib.validVoiceEmbedding(vector,dimensions)&&lib.voiceCosine(vector,vector)>0):[];
+        return {embeddings:[...existing,...vectors].slice(-lib.VOICE_PROFILE_MAX_SAMPLES)};
+      });
+      return {id,name,samples:record.embeddings.length};
+    },
+    saveTrainedVoiceSample:async request=>{
+      const lib=await import(new URL('./voice-trained-core.js',new URL(cfg.trainedVoiceUrl,location.href)).href);
+      const vector=lib.unitVector(request.embedding);
+      if(!vector)throw Error('Trained voice sample is unavailable.');
+      const {id,name,consentRevision,record}=await updateVoiceRecord(request,'trained-voice:'+request.id,previous=>{
+        const saved=lib.cleanProfile(previous?.profile);
+        const profile={feature:lib.FEATURE,revision:lib.REVISION,consentedAt:saved?.consentedAt||new Date().toISOString(),
+          embeddings:[...(saved?.embeddings||[]),vector].slice(-lib.MAX_SAMPLES),rawAudioStored:false};
+        return {profile};
+      });
+      return {id,name,consentRevision,voiceTrainedProfile:record.profile,voiceEmbeddings:record.profile.embeddings,
+        voiceProfileReady:record.profile.embeddings.length>=lib.MIN_SAMPLES};
+    },
+    saveVoiceSample:async request=>{
+      const {id,name,consentRevision,record}=await updateVoiceRecord(request,'voice:'+request.id,previous=>
+        ({embeddings:[...(previous?.embeddings||[]),request.embedding].slice(-5)}));
+      return {id,name,consentRevision,voiceEmbeddings:record.embeddings,voiceRecognitionEnabled:true,voiceProfileReady:record.embeddings.length>=3};
+    },
+    revokeLocalRecognition:(id,modality)=>participantApi({action:'revoke_local_'+modality+'_recognition',participant_id:Number(id)}),
+    forgetVoice:id=>samples('forgetVoice',id),
     forgetEyes:id=>samples('remove',id),recordEyes:event=>api(cfg.eyesEndpoint,event,true),
   };
   if($('chatForm')&&$('chatThread'))adapter.attachChat=host=>{

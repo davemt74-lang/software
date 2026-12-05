@@ -6,12 +6,22 @@
     const pref='vp3:trained-voice:'+adapter.ownerKey;
     let enabled=false,lib=null,client=null,generation=0,barge=null,bargeBusy=false,installing=false,installAbort=null;
     try{enabled=localStorage.getItem(pref)==='enabled';}catch(_){}
-    const panel=document.createElement('details');panel.className='vp3-trained-voice';
-    panel.innerHTML='<summary>Trained voice profiles · optional</summary><p>124 MB model and runtime component. Processing stays on this device. Profiles require three clean phrases of at least three seconds each. Existing lightweight profiles are kept separately.</p><div class="vp3-eyes-actions"><button type="button" data-trained-install>Install and enable trained matching</button><button type="button" data-trained-disable>Disable trained matching</button></div><p data-trained-state role="status"></p>';
+    const panel=document.createElement('div');
+    panel.innerHTML='<p>Optional trained matching uses a 124 MB download and three clean phrases of at least three seconds each. Processing stays on this device.</p><div class="vp3-eyes-actions"><button type="button" data-trained-install>Install and enable trained matching</button><button type="button" data-trained-disable>Disable trained matching</button></div><p data-trained-state role="status"></p>';
     const progressListeners=new Set();const q=s=>panel.querySelector(s),say=text=>{q('[data-trained-state]').textContent=text;for(const fn of progressListeners)fn(String(text));};
     async function load(){if(!lib)lib=await import(adapter.trainedVoiceUrl);if(!client)client=lib.createTrainedVoiceClient({onProgress:say});return lib;}
     function clear(){generation++;barge=null;client?.cancelInference();}
-    const mount=()=>{const host=document.querySelector('.vp3-eyes-content');if(host&&!panel.isConnected)host.append(panel);};mount();
+    const mount=()=>{
+      if(panel.isConnected)return;
+      const settings=document.querySelector('[data-eyes-trained-voice]');
+      if(settings){settings.append(panel);return;}
+      const host=document.querySelector('.vp3-eyes-content:not(.vp3-eyes-tab-pane)');
+      if(!host)return;
+      const details=document.createElement('details'),summary=document.createElement('summary');
+      details.className='vp3-trained-voice';summary.textContent='Trained voice profiles · optional';
+      details.append(summary,panel);host.append(details);
+    };mount();
+    window.addEventListener('vp3:voice-guard-ready',mount);
     const timer=setInterval(mount,1000);
     async function enable({signal,isCurrent=()=>true,onProgress=()=>{}}={}){
       if(installing)throw Error('Voice model setup is already running.');

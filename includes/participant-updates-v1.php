@@ -27,7 +27,7 @@ function vp3_participant_settings_v1(PDO $pdo,array $u): array
 function vp3_participant_owned_v1(PDO $pdo,array $u,int $id,bool $recognition=false): array
 {
     try{$r=studio_participants_profile($pdo,$u,$id);}catch(Throwable $e){throw new RuntimeException('Participant is unavailable.',403);}
-    if(empty($r['is_active'])||($recognition&&empty($r['recognition_consent'])))throw new RuntimeException('Participant is unavailable or recognition consent was removed.',403);
+    if(empty($r['is_active'])||($recognition&&studio_participants_local_consent_revision($r,'voice')===''))throw new RuntimeException('Participant is unavailable or recognition consent was removed.',403);
     return $r;
 }
 function vp3_participant_scope_v1(): ?array {return $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']??null;}
@@ -37,8 +37,16 @@ function vp3_participant_scope_check_v1(PDO $pdo,array $u,array $p): ?array
     $settings=vp3_participant_settings_v1($pdo,$u);
     if((int)$s['owner']!==(int)$u['id']||(int)$s['agent']!==vp3_task_list_agent_v1($p)||!$settings['enabled']||(int)$s['revision']!==$settings['revision'])throw new RuntimeException('Participant permissions changed. Please ask again.',403);
     if($pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
-        $q=$pdo->prepare('SELECT * FROM studio_participants WHERE id=? AND owner_user_id=? FOR UPDATE');$q->execute([(int)$s['participant'],(int)$u['id']]);$profile=$q->fetch(PDO::FETCH_ASSOC);
-        if(!$profile||empty($profile['is_active'])||(!empty($s['recognition'])&&empty($profile['recognition_consent'])))throw new RuntimeException('Participant recognition access changed.',403);
+        $q=$pdo->prepare('SELECT * FROM studio_participants WHERE id=? AND owner_user_id=? FOR UPDATE');
+        try{
+            $q->execute([(int)$s['participant'],(int)$u['id']]);
+            $profile=$q->fetch(PDO::FETCH_ASSOC);
+        }catch(PDOException $e){
+            // MariaDB snapshot isolation rejects the stale locking read.
+            if((int)($e->errorInfo[1]??0)!==1020)throw $e;
+            throw new RuntimeException('Participant recognition access changed.',403,$e);
+        }
+        if(!$profile||empty($profile['is_active'])||(!empty($s['recognition'])&&studio_participants_local_consent_revision($profile,'voice')===''))throw new RuntimeException('Participant recognition access changed.',403);
     }else vp3_participant_owned_v1($pdo,$u,(int)$s['participant'],!empty($s['recognition']));return $s;
 }
 function vp3_participant_resource_v1(PDO $pdo,array $u,array $p,string $kind,int $id,bool $edit=false): bool
@@ -109,11 +117,11 @@ function vp3_participant_observed_v1(PDO $pdo,array $u,int $id,string $kind,?int
 {
     if(!vp3_participant_updates_ready_v1($pdo)||!vp3_participant_settings_v1($pdo,$u)['enabled'])return;
     if(!in_array($kind,['seen','heard'],true))throw new InvalidArgumentException('Invalid observation.');
-    vp3_participant_owned_v1($pdo,$u,$id,true);$now??=time();$uid=(int)$u['id'];
+    $modality=$kind==='seen'?'visual':'voice';$now??=time();$uid=(int)$u['id'];
     $ownTransaction=!$pdo->inTransaction();if($ownTransaction)$pdo->beginTransaction();
     try{
     $lock=$pdo->prepare('SELECT id FROM users WHERE id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$lock->execute([$uid]);
-    $profile=$pdo->prepare('SELECT * FROM studio_participants WHERE id=? AND owner_user_id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$profile->execute([$id,$uid]);$live=$profile->fetch(PDO::FETCH_ASSOC);if(!$live||empty($live['is_active'])||empty($live['recognition_consent']))throw new RuntimeException('Participant recognition access changed.',403);
+    $profile=$pdo->prepare('SELECT * FROM studio_participants WHERE id=? AND owner_user_id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));$profile->execute([$id,$uid]);$live=$profile->fetch(PDO::FETCH_ASSOC);if(!$live||empty($live['is_active'])||studio_participants_local_consent_revision($live,$modality)==='')throw new RuntimeException('Participant recognition access changed.',403);
     $q=$pdo->prepare('SELECT * FROM agent_participant_presence_v1 WHERE owner_user_id=? AND participant_id=?');$q->execute([$uid,$id]);$r=$q->fetch(PDO::FETCH_ASSOC);
     if(!$r){$pdo->prepare("INSERT INTO agent_participant_presence_v1(owner_user_id,participant_id,visit_id) VALUES(?,?,?)")->execute([$uid,$id,bin2hex(random_bytes(16))]);$r=['last_activity'=>0];}
     $new=$now-(int)$r['last_activity']>600;$field=$kind==='seen'?'last_seen':'last_heard';
@@ -134,24 +142,46 @@ function vp3_participant_heartbeat_v1(PDO $pdo,array $u,array $p,array $input,?i
         if($old!==false&&(int)$old>=$seq){$pdo->commit();return;}
         if($old===false)$pdo->prepare('INSERT INTO agent_participant_observers_v1(owner_user_id,session_id,sequence_no,updated_at) VALUES(?,?,?,?)')->execute([(int)$u['id'],$session,$seq,$now]);
         else $pdo->prepare('UPDATE agent_participant_observers_v1 SET sequence_no=?,updated_at=? WHERE owner_user_id=? AND session_id=?')->execute([$seq,$now,(int)$u['id'],$session]);
-        foreach(array_unique($ids) as $id){$profile=vp3_participant_owned_v1($pdo,$u,$id);if(!empty($profile['recognition_consent']))vp3_participant_observed_v1($pdo,$u,$id,'seen',$now);}
+        foreach(array_unique($ids) as $id){$profile=vp3_participant_owned_v1($pdo,$u,$id);if(studio_participants_local_consent_revision($profile,'visual')!=='')vp3_participant_observed_v1($pdo,$u,$id,'seen',$now);}
         $pdo->prepare('DELETE FROM agent_participant_observers_v1 WHERE owner_user_id=? AND updated_at<?')->execute([(int)$u['id'],$now-86400]);$pdo->commit();
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
 function vp3_participant_offer_v1(PDO $pdo,array $u,int $id,?array $ack=null,?int $now=null): ?array
 {
     $s=vp3_participant_settings_v1($pdo,$u);if(!$s['enabled']||!$s['offer_updates'])return null;
-    $person=vp3_participant_owned_v1($pdo,$u,$id,true);$now??=time();$uid=(int)$u['id'];
+    $person=vp3_participant_owned_v1($pdo,$u,$id);$now??=time();$uid=(int)$u['id'];
+    $visual=studio_participants_local_consent_revision($person,'visual')!=='';
+    $voice=studio_participants_local_consent_revision($person,'voice')!=='';
+    if(!$visual&&!$voice)return null;
     if($ack!==null){
         if(!is_string($ack['token']??null)||!is_string($ack['visit_id']??null))throw new InvalidArgumentException('Invalid update receipt.');
         $pdo->prepare('UPDATE agent_participant_presence_v1 SET offered_at=?,lease_until=0 WHERE owner_user_id=? AND participant_id=? AND visit_id=? AND offer_token=? AND lease_until>=? AND offered_at=0')->execute([$now,$uid,$id,$ack['visit_id'],$ack['token'],$now]);return null;
     }
-    $token=bin2hex(random_bytes(16));$q=$pdo->prepare('UPDATE agent_participant_presence_v1 SET offer_token=?,lease_until=? WHERE owner_user_id=? AND participant_id=? AND last_activity>=? AND offered_at=0 AND lease_until<?');$q->execute([$token,$now+45,$uid,$id,$now-90,$now]);if(!$q->rowCount())return null;
+    $token=bin2hex(random_bytes(16));
+    $q=$pdo->prepare('UPDATE agent_participant_presence_v1 SET offer_token=?,lease_until=?
+        WHERE owner_user_id=? AND participant_id=? AND offered_at=0 AND lease_until<?
+          AND EXISTS (SELECT 1 FROM studio_participants s WHERE s.id=agent_participant_presence_v1.participant_id
+            AND s.owner_user_id=agent_participant_presence_v1.owner_user_id AND s.is_active=1
+            AND ((s.local_visual_consent=1 AND agent_participant_presence_v1.last_seen>=?)
+              OR (s.local_voice_consent=1 AND agent_participant_presence_v1.last_heard>=?)))');
+    $q->execute([$token,$now+45,$uid,$id,$now,$now-90,$now-90]);if(!$q->rowCount())return null;
     $q=$pdo->prepare('SELECT visit_id FROM agent_participant_presence_v1 WHERE owner_user_id=? AND participant_id=? AND offer_token=?');$q->execute([$uid,$id,$token]);$visit=$q->fetchColumn();
     return $visit?['participant_id'=>$id,'name'=>$person['display_name'],'text'=>'I can show your shared task, list and reminder updates.','token'=>$token,'visit_id'=>$visit]:null;
 }
 
-function vp3_participant_presence_rows_v1(PDO $pdo,array $u): array
+function vp3_participant_presence_rows_v1(PDO $pdo,array $u,int $seenAfter=1,int $heardAfter=1,int $limit=100): array
 {
-    $q=$pdo->prepare('SELECT r.participant_id,r.last_seen,r.last_heard,r.last_activity FROM agent_participant_presence_v1 r JOIN studio_participants s ON s.id=r.participant_id AND s.owner_user_id=r.owner_user_id WHERE r.owner_user_id=? AND s.is_active=1 AND s.recognition_consent=1 ORDER BY r.last_activity DESC LIMIT 100');$q->execute([(int)$u['id']]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    $limit=max(1,min(100,$limit));
+    $q=$pdo->prepare("SELECT r.participant_id,s.display_name,
+        CASE WHEN s.local_visual_consent=1 THEN r.last_seen ELSE 0 END AS last_seen,
+        CASE WHEN s.local_voice_consent=1 THEN r.last_heard ELSE 0 END AS last_heard
+        FROM agent_participant_presence_v1 r
+        JOIN studio_participants s ON s.id=r.participant_id AND s.owner_user_id=r.owner_user_id
+        WHERE r.owner_user_id=? AND s.is_active=1
+          AND ((s.local_visual_consent=1 AND r.last_seen>=?) OR (s.local_voice_consent=1 AND r.last_heard>=?))
+        ORDER BY r.last_activity DESC LIMIT $limit");
+    $q->execute([(int)$u['id'],$seenAfter,$heardAfter]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as &$row)$row['last_activity']=max((int)$row['last_seen'],(int)$row['last_heard']);
+    return $rows;
 }

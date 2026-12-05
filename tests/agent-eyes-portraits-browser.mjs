@@ -10,7 +10,7 @@ const firstEyesReport=new Promise(resolve=>{confirmEyesReport=resolve;});
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://fixture');
  if(url.pathname==='/participants'||url.pathname==='/eyes'){
-  let body='';req.on('data',b=>body+=b);req.on('end',()=>{if(body){const data=JSON.parse(body);requests.push(data);if(data.event_type)confirmEyesReport(data);if(data.action==='allow_local_visual_recognition')consent=true;}res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,profiles:[{id:7,display_name:'David',recognition_consent:consent}]}));});return;
+  let body='';req.on('data',b=>body+=b);req.on('end',()=>{let revision;if(body){const data=JSON.parse(body);requests.push(data);if(data.event_type)confirmEyesReport(data);if(data.action==='allow_local_visual_recognition'){consent=true;revision='a'.repeat(32);}}res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,consent_revision:revision,profiles:[{id:7,display_name:'David',recognition_consent:true,local_visual_consent:consent,local_visual_consent_revision:consent?'a'.repeat(32):''}]}));});return;
  }
  if(url.pathname.endsWith('.js')||url.pathname.endsWith('.css')){res.setHeader('Content-Type',url.pathname.endsWith('.js')?'text/javascript':'text/css');res.end(fs.readFileSync(path.basename(url.pathname)));return;}
  res.setHeader('Content-Type','text/html');res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/agent-orb.css"><form id="chatForm"><textarea id="chatInput"></textarea><button id="sendChatButton">Send</button></form><script>

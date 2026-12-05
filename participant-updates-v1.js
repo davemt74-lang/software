@@ -111,7 +111,7 @@
   const timer=setInterval(()=>void poll(),5000);
   window.VP3ParticipantUpdates={
     mount:panel=>{if(!embed){panel.append(root);void load();}},
-    camera:value=>{const rows=Array.isArray(value?.rows)?value.rows.slice(0,4).sort((a,b)=>String(a.track_id).localeCompare(String(b.track_id))):[];const next=JSON.stringify([value?.active===true,rows.map(r=>[r.participant_id,r.track_id])]);const wasActive=cameraState.active;const old=JSON.stringify([cameraState.active,cameraState.rows.map(r=>[r.participant_id,r.track_id])]);cameraState={active:value?.active===true,rows,at:Date.now()};if(next!==old){if(value?.active===true&&!wasActive)paused=false;heardState=null;invalidate(participantId());}void poll();},
+    camera:value=>{const rows=Array.isArray(value?.rows)?value.rows.slice(0,4).map(row=>({track_id:row.track_id,participant_id:row.identity_source==='local_visual_similarity'?row.participant_id:''})).sort((a,b)=>String(a.track_id).localeCompare(String(b.track_id))):[];const next=JSON.stringify([value?.active===true,rows.map(r=>[r.participant_id,r.track_id])]);const wasActive=cameraState.active;const old=JSON.stringify([cameraState.active,cameraState.rows.map(r=>[r.participant_id,r.track_id])]);cameraState={active:value?.active===true,rows,at:Date.now()};if(next!==old){if(value?.active===true&&!wasActive)paused=false;heardState=null;invalidate(participantId());}void poll();},
     heard:value=>{const id=Number(value?.participant_id);if(!Number.isInteger(id)||id<1)return;paused=false;heardState={id,at:Date.now()};invalidate(id);void poll();},
     selected:value=>{if(settings?.enabled)invalidate(Number(value?.participant_id)||(paused?-1:participantId()));},
     // Scheduled owner reminder speech is paused while participant-aware mode is enabled.
