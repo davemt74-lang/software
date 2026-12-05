@@ -12,7 +12,7 @@ function vp3_initiative_image_refs_v1(array $evidence): array
         if(!empty($source['meeting_prep'])||trim((string)($source['title']??''))==='')return false;
         if($kind==='creative_starter')return in_array('image.prepare',$source['starter_tools']??[],true);
         if($kind==='specialist_finding')return ($source['specialist']??null)==='media';
-        return in_array($kind,['chat_history','task','open_task','task_list','song_history','artist_interest','topic_interest','specialist_result','youtube_play_analysis','media_image_play',
+        return in_array($kind,['chat_history','task','open_task','task_list','song_history','artist_interest','topic_interest','specialist_result','youtube_play_analysis','media_image_play','visual_finding',
             'product_content','curiosity_finding'],true);
     }));
 }
@@ -34,10 +34,11 @@ function vp3_initiative_image_prompt_valid_v1(mixed $prompt): bool
         &&preg_match('~https?://|www\.|[<>@]|[\p{Cc}\p{Cf}]|\b(?:[0-9][ -]?){7,}\b~iu',$prompt)===0;
 }
 
-function vp3_initiative_image_concept_draft_v1(string $prompt,?array $media=null): string
+function vp3_initiative_image_concept_draft_v1(string $prompt,?array $media=null,?string $origin=null): string
 {
     $intro=$media===null?'Here’s an image concept I prepared for you.'
         :'You played “'.$media['title'].'” '.($media['service']==='youtube'?'on YouTube':'in VP3 Music').'. Here’s an image concept inspired by it.';
+    if($origin!==null)$intro='Inspired by '.$origin.', I prepared this image concept for you.';
     return $intro."\n\n".$prompt
         ."\n\nUse Reply and say “Generate it with those details” to request the image through Image Generator.";
 }
@@ -48,11 +49,18 @@ function vp3_initiative_image_tool_result_v1(array $value): ?array
     $out=$value['output']??null;
     if(array_diff(array_keys($value),['draft','output','tool_receipt'])||isset($value['tool_receipt'])||!is_array($out)
         ||!in_array(array_keys($out),[['type','status','primary','source_revisions','prompt'],
-            ['type','status','primary','source_revisions','prompt','media']],true)
+            ['type','status','primary','source_revisions','prompt','media'],['type','status','primary','source_revisions','prompt','origin']],true)
         ||$out['type']!=='initiative_image_concept'||$out['status']!=='concept_ready'
         ||!is_string($out['primary'])||!is_array($out['source_revisions'])
         ||!isset($out['source_revisions'][$out['primary']])||count($out['source_revisions'])>5
         ||!vp3_initiative_image_prompt_valid_v1($out['prompt']))return null;
+    $origin=$out['origin']??null;
+    if(str_starts_with($out['primary'],'visual-idea:')||array_key_exists('origin',$out)){
+        require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
+        $family=explode(':',$out['primary'],3)[1]??'';
+        if(!str_starts_with($out['primary'],'visual-idea:')||count($out['source_revisions'])!==1||!is_string($origin)||
+            (VP3_VISUAL_ORIGINS[$family]??null)!==$origin)return null;
+    }
     $media=$out['media']??null;
     if(array_key_exists('media',$out)&&(!is_array($media)||array_keys($media)!==['service','title','format']
         ||!in_array($media['service'],['youtube','music'],true)||count($out['source_revisions'])!==1
@@ -65,7 +73,7 @@ function vp3_initiative_image_tool_result_v1(array $value): ?array
     }
     $normalized=['output'=>$out];
     if(array_key_exists('draft',$value)){
-        if($value['draft']!==vp3_initiative_image_concept_draft_v1($out['prompt'],$media))return null;
+        if($value['draft']!==vp3_initiative_image_concept_draft_v1($out['prompt'],$media,$origin))return null;
         $normalized=['draft'=>$value['draft']]+$normalized;
     }
     return $normalized;
@@ -105,6 +113,17 @@ function vp3_initiative_image_prepare_v1(array $job,array $evidence,?callable $i
         ||!in_array($primary,$refs,true)||count(array_unique($refs))!==count($refs)
         ||array_diff($refs,vp3_initiative_image_refs_v1($evidence))){
         throw new RuntimeException('The selected image concept sources changed.',409);
+    }
+    if(($evidence[$primary]['kind']??null)==='visual_finding'){
+        require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
+        if($refs!==[$primary]||!isset(VP3_VISUAL_ORIGINS[$evidence[$primary]['origin']]))throw new RuntimeException('The image inspiration changed.',409);
+        $source=$evidence[$primary];$origin=VP3_VISUAL_ORIGINS[$source['origin']];
+        $prompt='Create an original editorial illustration inspired by “'.$source['subject'].'”. '
+            .($source['scene']===null?'':'Set it in '.$source['scene'].'. ')
+            .'Use a clear focal point and a text-free composition.';
+        $result=['draft'=>vp3_initiative_image_concept_draft_v1($prompt,null,$origin),'output'=>['type'=>'initiative_image_concept',
+            'status'=>'concept_ready','primary'=>$primary,'source_revisions'=>[$primary=>$source['revision']],'prompt'=>$prompt,'origin'=>$origin]];
+        return vp3_initiative_image_tool_result_v1($result)??throw new RuntimeException('The image inspiration could not be verified.',409);
     }
     if(($evidence[$primary]['kind']??null)==='media_image_play'){
         if($refs!==[$primary])throw new RuntimeException('A listening concept requires its exact playback source.',409);

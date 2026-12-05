@@ -24,7 +24,7 @@
     }
     return reasonText[row.reason]||'Waiting for a confident match.';
   }
-  function mount({panelHost,adapter,correct,refreshProfiles,canAct}){
+  function mount({panelHost,adapter,correct,refreshProfiles,canAct,openCreative}){
     const form=document.getElementById('chatForm'),thread=document.getElementById('chatThread');
     const hasChat=!!(form&&thread&&adapter.isMainChat?.());
     let state={rows:[],choices:[]},selection=null,origin=null,request=0,savePending=false,choicesKey='';
@@ -52,7 +52,8 @@
     const correction=el('details'),correctionTitle=el('summary','Correct identity');
     correction.append(correctionTitle,field('Identity for this camera visit',choices),apply);
     const close=button('Close details',()=>clearDetails(true));
-    detail.append(title,why,sampleStatus,edit,correction,status,close);
+    const creative=button('Creative images',()=>{const row=selectedRow();if(row?.id&&canAct())openCreative?.(row.id);});
+    detail.append(title,why,sampleStatus,edit,creative,correction,status,close);
     function selectedRow(){
       return selection&&state.rows.find(row=>row.track===selection.track&&row.id===selection.id);
     }
@@ -92,7 +93,7 @@
       }
       clearDetails();origin=trigger;selection={track:row.track,id:row.id};
       detail.hidden=false;(inModal?panelHost:card).append(detail);
-      paintDetails(row);edit.hidden=!row.id;name.disabled=note.disabled=save.disabled=true;
+      paintDetails(row);edit.hidden=!row.id;creative.hidden=!row.id||!openCreative;name.disabled=note.disabled=save.disabled=true;
       title.focus();
       if(!row.id)return;
       const token=request;

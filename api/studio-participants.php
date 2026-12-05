@@ -163,6 +163,22 @@ try {
     if ($csrf === '' || !hash_equals(csrf_token(), $csrf)) studio_participants_json(false, ['error'=>'Session expired. Refresh and try again.'], 419);
     $action = trim((string)($input['action'] ?? ''));
 
+    if (in_array($action,['creative_photo_status','creative_photo_save'],true)) {
+        require_once dirname(__DIR__).'/includes/participant-creative-photos-v1.php';
+        require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
+        if (vp3_participant_scope_v1()!==null) studio_participants_json(false,['error'=>'Owner Chat required.'],403);
+        if (!table_exists('vp3_participant_creative_photos_v1')) studio_participants_json(false,['error'=>'Run Database Upgrade for creative photo permissions.'],503);
+        try {
+            $id=$input['participant_id']??null;
+            if (!is_int($id)||$id<1) throw new InvalidArgumentException('Choose a saved participant.');
+            $grant=$action==='creative_photo_status'?vp3_participant_creative_state($pdo,$user,$id):vp3_participant_creative_save($pdo,$user,$id,$input);
+            studio_participants_json(true,['permission'=>$grant]);
+        } catch (PDOException $e) {
+            studio_participants_json(false,['error'=>'Creative photo permissions are temporarily unavailable.'],503);
+        } catch (DomainException|InvalidArgumentException|RuntimeException $e) {
+            studio_participants_json(false,['error'=>$e->getMessage()],in_array($e->getCode(),[403,404,409,503],true)?$e->getCode():422);
+        }
+    }
     if ($action === 'save_agent_details') {
         studio_participants_json(true, ['participant'=>vp3_participant_save_details($pdo,$user,$input)]);
     }

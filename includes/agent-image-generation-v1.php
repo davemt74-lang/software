@@ -260,6 +260,7 @@ function vp3_image_view_v1(PDO $pdo,array $user,array $row): array
         'specialist_unavailable'=>'The specialist settings changed, so this image assignment stopped. Enable the specialist and start a fresh request to continue.',
         'image_storage_unavailable'=>'The generated image could not be saved in private storage. The request was not automatically retried.',
         'image_source_changed'=>'The selected screen capture changed or was removed. No edited image was saved.',
+        'participant_image_permission_changed'=>'The participant photo, inspiration or Chat permission changed. The creative image stopped.',
         'image_reference_changed'=>'An attached reference image changed or was removed. No new images were saved.',
         'marketing_source_changed'=>'The reviewed marketing variant or product photo changed. No image was saved.',
         'canvas_icon_source_changed'=>'The private Canvas or its icon changed before this image finished.',
@@ -384,13 +385,14 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
         $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
         $specialist=vp3_image_specialist_v1($config);
         if($specialist!==null){
-            $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,$specialist,false,$old?($saved['_specialist_management']??null):null,$old!==false);
+            $specialistState=vp3_specialist_runtime_assert_v1($pdo,$user,$specialist,($config['mode']??'')==='participant_creative',$old?($saved['_specialist_management']??null):null,$old!==false);
             if(!$old)$config['_specialist_management']=vp3_specialist_runtime_stamp_v1($specialistState);
             elseif(isset($saved['_specialist_management']))$config['_specialist_management']=$saved['_specialist_management'];
         }
         $icon=($config['mode']??null)==='canvas_icon';
         $canvasApp=($config['mode']??null)==='canvas_app';
-        $callImage=($config['mode']??null)==='call_image';if($callImage)$edit=false;
+        $callImage=($config['mode']??null)==='call_image';
+        $creative=($config['mode']??null)==='participant_creative';if($callImage||$creative)$edit=false;
         $hash=hash('sha256',json_encode([$cid,$aid,$config],JSON_THROW_ON_ERROR));
         if($old){if(!hash_equals($old['request_hash'],$hash))throw new RuntimeException($turn===null?'This approval already has a different image request.':'This user turn already has a different image request.',409);$pdo->commit();return vp3_image_view_v1($pdo,$user,$old);}
         $conflict=vp3_image_active_conflict_v1($pdo,$user);
@@ -399,12 +401,12 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
             throw $edit?new DomainException($error->getMessage(),409,$error):$error;
         }
         $title=mb_substr(($edit&&!$marketing&&!$icon&&!$canvasApp?'Edit capture: ':'Generate image: ').$config['title'],0,190);
-        $label=match(true){$callImage=>'Create requested image during live Agent conversation',$canvasApp=>'Create image for approved Canvas app',$icon=>'Create Canvas app icon',$marketing=>'Create marketing image',$edit=>'Edit selected screen capture',default=>'Generate requested image'};
-        $instruction=match(true){$canvasApp&&isset($config['canvas_app']['automatic'])=>'Create one image for the exact saved app and its owner-approved automatic trigger.',$canvasApp=>'Create one image for the exact saved app, permission and user interaction.',$icon=>'Create one private icon for the tested Canvas.',$marketing=>'Prepare one private image for the exact reviewed marketing variant.',$edit=>'Edit one reviewed capture with the frozen owner instruction.',default=>'Create one image from the frozen owner prompt.'};
+        $label=match(true){$creative=>'Create a private participant portrait',$callImage=>'Create requested image during live Agent conversation',$canvasApp=>'Create image for approved Canvas app',$icon=>'Create Canvas app icon',$marketing=>'Create marketing image',$edit=>'Edit selected screen capture',default=>'Generate requested image'};
+        $instruction=match(true){$creative=>'Use the participant portrait approved for this private Chat.',$canvasApp&&isset($config['canvas_app']['automatic'])=>'Create one image for the exact saved app and its owner-approved automatic trigger.',$canvasApp=>'Create one image for the exact saved app, permission and user interaction.',$icon=>'Create one private icon for the tested Canvas.',$marketing=>'Prepare one private image for the exact reviewed marketing variant.',$edit=>'Edit one reviewed capture with the frozen owner instruction.',default=>'Create one image from the frozen owner prompt.'};
         $pdo->prepare("INSERT INTO agent_workflow_runs(owner_user_id,agent_id,workflow_type,origin,source_kind,source_key,source_hash,dedupe_key,title,goal,decision_summary,status,risk_level,requires_approval,approval_status,execution_target,capability_key,max_attempts,retry_backoff_seconds,timeout_seconds,current_action_id) VALUES(?,?,'image_generation',?,'image_generation',?,?,?,?,?,?,'approved','low',0,'not_required','cloud','images.generate',1,60,300,NULL)")->execute([$uid,$aid?:null,$workspace?'media_library':'chat',$id,sha1($config['prompt']),$key,$title,$config['title'],'Explicit owner image request. One provider call; no automatic replay.']);$run=(int)$pdo->lastInsertId();
         $pdo->prepare("INSERT INTO agent_workflow_actions(run_id,owner_user_id,sequence_no,action_key,action_type,label,summary,status,requires_approval,execution_target,capability_key,max_attempts,timeout_seconds) VALUES(?,?,1,?,'execute',?,?,'queued',0,'cloud','images.generate',1,300)")->execute([$run,$uid,$id,$label,$instruction]);
         $pdo->prepare('INSERT INTO agent_image_generations_v1(generation_id,owner_user_id,agent_id,conversation_id,user_message_id,request_hash,run_id,config_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)')->execute([$id,$uid,$aid,$cid,$turn,$hash,$run,json_encode($config,JSON_THROW_ON_ERROR),gmdate('Y-m-d H:i:s')]);
-        $summary=match(true){$canvasApp=>'App image queued under the owner-enabled saved Canvas permission.',$icon=>'App icon queued for the tested owner Canvas.',$workspace=>'Image request approved in the owner Media Library.',$marketing=>'Marketing image queued for the exact owner-reviewed variant.',$edit=>'Image edit queued from the current owner Workbench approval.',default=>'Image request queued from the current owner Chat turn.'};
+        $summary=match(true){$creative=>'Creative portrait queued under the saved participant permission.',$canvasApp=>'App image queued under the owner-enabled saved Canvas permission.',$icon=>'App icon queued for the tested owner Canvas.',$workspace=>'Image request approved in the owner Media Library.',$marketing=>'Marketing image queued for the exact owner-reviewed variant.',$edit=>'Image edit queued from the current owner Workbench approval.',default=>'Image request queued from the current owner Chat turn.'};
         agent_workflow_event_v1400($pdo,$uid,$run,'image_requested','','approved','user',$summary,['generation_id'=>$id]);$pdo->commit();return vp3_image_view_v1($pdo,$user,vp3_image_row_v1($pdo,$user,$id));
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }
@@ -437,7 +439,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $user=vp3_image_authority_v1($pdo,$user,$row);if(!subscription_has_entitlement($user,'main_ai.access'))throw new RuntimeException('subscription_required');
         $config=json_decode($row['config_json'],true,16,JSON_THROW_ON_ERROR);
         $specialist=vp3_image_specialist_v1($config);
-        $specialistRuntime=$specialist!==null?Vp3SpecialistRuntimeV1::begin($pdo,$user,$specialist,false,$config['_specialist_management']??null,true):null;
+        $specialistRuntime=$specialist!==null?Vp3SpecialistRuntimeV1::begin($pdo,$user,$specialist,($config['mode']??'')==='participant_creative',$config['_specialist_management']??null,true):null;
         $callImage=($config['mode']??null)==='call_image';
         if($callImage){require_once __DIR__.'/call-images-v1.php';vp3_call_image_job_source_v1($pdo,$user,$row,$config);$edit=false;}
         $providerConfig=$config;
@@ -447,8 +449,9 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $ownerProfileReference=($config['mode']??null)==='profile_owner_reference';
         $canvasReference=($config['mode']??null)==='canvas_app'&&isset($config['reference']);
         $callReference=$callImage&&isset($config['reference']);
+        $creative=($config['mode']??null)==='participant_creative';
         $multipleReferences=($config['mode']??null)==='chat_references';
-        $reference=($config['mode']??null)==='chat_reference'||$multipleReferences||$ownerProfileReference||$canvasReference||$callReference;
+        $reference=($config['mode']??null)==='chat_reference'||$multipleReferences||$ownerProfileReference||$canvasReference||$callReference||$creative;
         if($reference)$edit=true;
         $icon=($config['mode']??null)==='canvas_icon';
         if($icon){
@@ -465,7 +468,10 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         $route=vp3_image_route_v1($pdo,$user,$config);$target=$route['target'];$funding=$route['funding'];$policy=$route['policy'];
         if($edit){
             $marketing=in_array($config['mode']??null,['marketing_scene','marketing_reference'],true);
-            if($callReference){
+            if($creative){
+                require_once __DIR__.'/participant-creative-images-v1.php';
+                $resolveSource='vp3_participant_creative_job_source';
+            }elseif($callReference){
                 $resolveSource='vp3_call_image_reference_job_source_v1';
             }elseif($ownerProfileReference){
                 require_once __DIR__.'/profile-image-owner-generation-v1.php';
@@ -560,7 +566,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             if($canvasApp)$meta['canvas_id']=$config['canvas_app']['id'];
             if($marketing)$meta['marketing_variant_id']=$config['marketing']['id'];
             if($multipleReferences)$meta['reference_asset_ids']=array_column($config['references'],'asset_id');
-            elseif($reference)$meta['reference_asset_id']=$config['reference']['asset_id'];
+            elseif($reference&&!$creative)$meta['reference_asset_id']=$config['reference']['asset_id'];
             $relative='private/user-media/'.(int)$user['id'].'/'.basename($createdFiles[$index]);
             $title=$count>1?mb_substr($config['title'],0,175).' · '.($index+1).' of '.$count:$config['title'];
             $pdo->prepare("INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,metadata_json,created_at,updated_at) VALUES(?,'photo',?,'image/png',?,?,0,'openai_image',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")->execute([(int)$user['id'],$title,$relative,strlen($image['bytes']),json_encode($meta,JSON_THROW_ON_ERROR)]);
@@ -574,6 +580,7 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             $pdo->prepare('INSERT INTO agent_image_generation_assets_v1(generation_id,owner_user_id,sequence_no,asset_id) VALUES(?,?,?,?)')->execute([$row['generation_id'],(int)$user['id'],$index+1,$asset]);
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
+        if($creative)vp3_participant_creative_deliver($pdo,$row,$config,$assets[0]);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,$count===1?'Requested image saved in the private media library.':'Requested images saved in the private media library.',
             ['asset_id'=>$assets[0],'image_asset_ids'=>$assets,'image_count'=>$count,'generation_id'=>$row['generation_id'],'effect_state'=>'image_saved']
                 +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[]),'',false);$pdo->commit();$committed=true;
@@ -601,11 +608,11 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             'provider_access_denied','provider_rate_limited','provider_request_rejected','provider_outcome_unconfirmed',
             'provider_image_unconfirmed','provider_usage_unconfirmed','image_too_large','image_storage_unavailable',
             'subscription_required','provider_unavailable','provider_route_changed','service_policy_denied','service_budget_exceeded',
-            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','call_image_permission_changed','specialist_unavailable','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
+            'service_usage_unavailable','quota_preflight_failed','execution_cancelled','call_image_permission_changed','participant_image_permission_changed','specialist_unavailable','image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed',
         ],true)?$e->getMessage():($sent?'provider_outcome_unconfirmed':'quota_preflight_failed');
         if($edit&&$e instanceof DomainException)$code=$e->getCode()===503?'provider_unavailable':($marketing?'marketing_source_changed':($reference?'image_reference_changed':'image_source_changed'));
         $providerRejected=in_array($code,['provider_access_denied','provider_rate_limited','provider_request_rejected'],true);
-        $knownFailure=$providerRejected||in_array($code,['image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed','call_image_permission_changed'],true);
+        $knownFailure=$providerRejected||in_array($code,['image_source_changed','image_reference_changed','marketing_source_changed','canvas_icon_source_changed','canvas_app_source_changed','call_image_permission_changed','participant_image_permission_changed'],true);
         try{$settleUsage(!$sent?'aborted':($reportedUsage!==[]||$knownFailure?'failed':'unknown'),$sent&&$providerRejected&&$reportedUsage===[]);}
         catch(Throwable $ignored){$code='service_usage_unavailable';}
         $pdo->prepare('UPDATE agent_image_generations_v1 SET error_code=? WHERE generation_id=? AND owner_user_id=?')->execute([$code,$row['generation_id'],(int)$user['id']]);
