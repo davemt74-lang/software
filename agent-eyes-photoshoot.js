@@ -13,13 +13,14 @@
       <label>What would you like feedback on?<input data-question maxlength="400" placeholder="How do I look today?"></label>
       <p class="vp3-photo-note">The AI reviews each shot. You choose which photos to keep.</p>
       <div class="vp3-photo-actions"><button data-shutter>Take photo</button><button data-cancel hidden>Cancel shot</button></div>
-      <section data-review hidden><img alt="Last photo"><div class="vp3-photo-actions"><button data-download>Download photo</button><button data-remember>Compare this session</button><button data-keep hidden>Remember this look on this device</button></div></section>
-      <button data-forget hidden>Forget comparison</button>
+      <section data-review hidden><img alt="Last photo"><div class="vp3-photo-actions"><button data-download>Download photo</button><button data-remember>Compare this session</button><button data-keep hidden>Remember on this device</button><button data-account-save hidden>Remember on my VP3 account</button></div></section>
+      <button data-forget hidden>Forget local comparison</button>
+      <div data-accounts></div>
       <details><summary>Photographer settings</summary>
       <label>Proactive photos<select data-mode><option value="off">Manual only</option><option value="ask">Ask before each photo</option><option value="occasional">Allow occasional photos</option></select></label>
       <label>Minimum time between camera decisions<select data-minutes><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
       <label>When should the agent speak?<textarea data-preference maxlength="400" placeholder="Mention changes. Give advice only when I ask."></textarea></label>
-      <p>Photos go to your configured AI provider. Occasional photos apply to the person currently in view. An unrecognized person’s permission lasts for this camera visit. Proactive modes use Initiative in this Chat.</p>
+      <p>Photos go to your configured AI provider. Occasional photos apply to the person currently in view. An unrecognized person’s permission lasts for this camera visit. Proactive modes use Initiative in this Chat. An account look is available to this person in this private Chat across your signed-in devices. A selected session or device comparison takes priority for that shot.</p>
       <button data-save>Save camera preferences</button></details><button data-stop>Stop camera</button>`;
     document.body.append(drawer);
     const find = name => drawer.querySelector('[data-' + name + ']');
@@ -59,6 +60,33 @@
         ball.append(icon);
       } else if (!value) icon?.remove();
     }
+    let accountLooks=[];
+    function renderLooks(looks) {
+      accountLooks=Array.isArray(looks)?looks:[];
+      const row=find('accounts');row.replaceChildren();
+      for(const look of accountLooks.filter(item=>item.saved)){
+        const button=document.createElement('button');button.type='button';
+        button.textContent='Forget account look for '+look.name;
+        button.onclick=handle(()=>changeLook(look.subject,false));row.append(button);
+      }
+    }
+    async function changeLook(subject,save) {
+      const c=context(),key=scope(c),selected=last;
+      if(!c||!settings||!subject?.startsWith('profile:'))throw Error('Open the same participant’s private Chat.');
+      if(save&&(!selected||selected.scope!==key||selected.subject!==subject||source()?.subject!==subject))
+        throw Error('Keep the same recognized participant in view before saving a reference.');
+      const existing=accountLooks.find(x=>x.subject===subject);
+      try {
+        const result=await request(c,save?'remember_account':'forget_account',{revision:settings.revision,subject,
+          expected_look:existing?.revision||'',...(save?{image:selected.image}:{})});
+        if(scope(context())!==key)return;
+        renderLooks(result.looks);
+        status(save?'Look saved to your account for this participant and Chat.':'Account look forgotten across your devices.');
+      } catch(error) {
+        if(scope(context())===key){loadedFor='';await load(c);}
+        throw error;
+      }
+    }
     function controls() {
       find('shutter').disabled = !!op && !invited;
       find('shutter').textContent = invited ? 'Allow this photo' : 'Take photo';
@@ -88,7 +116,7 @@
       if (returnTo?.isConnected) returnTo.focus();
     }
     function reset() {
-      hide(); comparison = null; find('forget').hidden = true; settings = null; loadedFor = ''; nextCheck = 0;
+      hide(); renderLooks([]); comparison = null; find('forget').hidden = true; settings = null; loadedFor = ''; nextCheck = 0;
     }
     function show() {
       if (drawer.hidden) { returnTo = document.activeElement; closeEyes(); drawer.hidden = false; find('close').focus(); }
@@ -101,7 +129,7 @@
       if (settings && key === loadedFor) return settings;
       const s = await request(c,'state');
       if (epoch !== generation || key !== scope(context())) throw Error('Chat changed.');
-      settings = s; loadedFor = key;
+      settings = s; loadedFor = key; renderLooks(s.looks);
       if (!comparison || comparison.scope!==key) {
         try {
           const saved=JSON.parse(localStorage.getItem(referenceKey(key))||'null');
@@ -164,9 +192,9 @@
       photoIcon(false); status('Photo taken. Looking at the image…');
       last = {image, subject:src.subject, scope:scope(run.ctx)};
       drawer.querySelector('[data-review] img').src = image; find('review').hidden = false;
-      find('keep').hidden=!src.subject.startsWith('profile:');
+      find('keep').hidden=find('account-save').hidden=!src.subject.startsWith('profile:');
       const reference = comparison?.subject === src.subject && comparison.scope === scope(run.ctx) ? comparison.image : '';
-      const answer = await call(run,'analyze',{image, reference, baseline_subject:reference && src.subject.startsWith('profile:') ? src.subject : '', question:run.auto ? '' : find('question').value.trim()});
+      const answer = await call(run,'analyze',{image, reference, baseline_subject:reference && src.subject.startsWith('profile:') ? src.subject : '', account_subject:!reference && src.subject.startsWith('profile:')?src.subject:'', question:run.auto ? '' : find('question').value.trim()});
       verify(run);
       if (answer.action === 'reply') {
         await call(run,'publish'); verify(run); status(answer.message); await sync(run.ctx);
@@ -228,6 +256,7 @@
       if(op)cancel();
       localStorage.removeItem(referenceKey(key));comparison=null;find('forget').hidden=true;
     }
+    find('account-save').onclick=handle(()=>changeLook(last?.subject,true));
     find('keep').onclick=handle(()=>{
       if(!last||last.scope!==scope(context())||source()?.subject!==last.subject||!last.subject.startsWith('profile:'))
         throw Error('Keep the same recognized person in view to remember this look.');

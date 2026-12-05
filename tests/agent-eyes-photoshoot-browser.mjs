@@ -7,7 +7,7 @@ const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODUL
 const scripts=['agent-eyes-core.js','agent-orb.js','agent-eyes-photoshoot.js','agent-eyes.js'];
 const assets=[...scripts,'agent-orb.css','agent-eyes-photoshoot.css'];
 const calls=[];
-let settings={mode:'off',minutes:60,revision:0,preference:'',subject:''};
+const devices=new Map();let looks=[];
 let planned='invitation',answer='reply',analyzed=false;
 const server=http.createServer(async(req,res)=>{
   const path=req.url.slice(1);
@@ -15,10 +15,13 @@ const server=http.createServer(async(req,res)=>{
     let input='';for await(const chunk of req)input+=chunk;
     const b=JSON.parse(input);calls.push(b);
     assert.equal(b.owner_user_id,1);assert.equal(b.agent_id,2);assert.equal(b.conversation_id,3);
+    let settings=devices.get(b.device)||{mode:'off',minutes:60,revision:0,preference:'',subject:''};
     let out={};
     switch(b.action){
-      case 'state':out=settings;break;
-      case 'settings':settings={...settings,...b,revision:settings.revision+1};out=settings;break;
+      case 'state':out={...settings,looks};break;
+      case 'remember_account':looks=[{subject:b.subject,revision:'b'.repeat(32),saved:true,name:'David'}];out={looks};break;
+      case 'forget_account':looks=[];out={looks};break;
+      case 'settings':settings={...settings,...b,revision:settings.revision+1};devices.set(b.device,settings);out=settings;break;
       case 'plan':analyzed=false;out={action:planned,message:'Would you like a photo?'};break;
       case 'manual':case 'approve':out={action:'ready'};break;
       case 'analyze':analyzed=true;out={action:answer,message:'The lighting is even.'};break;
@@ -50,7 +53,8 @@ try{
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(18000);
-  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'text/javascript',body:readyHumanFixture('export class Human {async load(){} async detect(){return {face:Array.from({length:window.faceCount},(_,i)=>({box:[90+i*190,80,130,140],embedding:Array.from({length:32},(_,n)=>n===0?1:0)})),object:[]};}}')}));
+  const models=r=>r.fulfill({contentType:'text/javascript',body:readyHumanFixture('export class Human {async load(){} async detect(){return {face:Array.from({length:window.faceCount},(_,i)=>({box:[90+i*190,80,130,140],embedding:Array.from({length:32},(_,n)=>n===0?1:0)})),object:[]};}}')});
+  await page.route('https://cdn.jsdelivr.net/**',models);
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.waitForFunction(()=>window.VP3EyesShoot);
   const form=async text=>page.evaluate(t=>{chatInput.value=t;return chatForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));},text);
@@ -95,6 +99,14 @@ try{
   await page.waitForFunction(()=>seen.some(p=>String(p.participant_id)==='7'));await drawer.locator('[data-shutter]').click();await drawer.locator('[data-keep]').waitFor();
   await drawer.getByText('Photo checked. The agent chose to stay quiet.').waitFor();
   await drawer.locator('[data-keep]').click();await drawer.getByText(/will be used for comparisons/).waitFor();
+  await drawer.locator('[data-account-save]').click();await drawer.getByText(/Look saved to your account/).waitFor();
+  const second=await browser.newContext(),other=await second.newPage();
+  await other.route('https://cdn.jsdelivr.net/**',models);await other.goto('http://127.0.0.1:'+server.address().port);await other.waitForFunction(()=>window.VP3EyesShoot);
+  await other.evaluate(()=>window.VP3EyesShoot.command('Start a photoshoot')());
+  assert.equal(await other.locator('[data-mode]').inputValue(),'off');
+  assert.equal(await other.locator('[data-forget]').isVisible(),false);
+  await other.getByRole('button',{name:'Forget account look for David'}).click();await other.getByText(/Account look forgotten/).waitFor();
+  assert.equal(looks.length,0);await second.close();await page.bringToFront();
   await page.reload();await page.waitForFunction(()=>window.VP3EyesShoot);
   await form('Start a photoshoot');await drawer.locator('[data-forget]').waitFor();
   await page.waitForFunction(()=>document.querySelector('[data-eyes-status]')?.textContent.includes('Camera active'));

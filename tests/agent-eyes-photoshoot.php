@@ -12,11 +12,12 @@ if($dsn){
     register_shutdown_function(static fn()=>$db->exec("DROP DATABASE $schema"));
     $autoId='INTEGER PRIMARY KEY AUTO_INCREMENT';
 }
-vp3_shoot_install($db);vp3_shoot_install($db);
+
 $db->exec("CREATE TABLE chat_conversations(id INTEGER,user_id INTEGER,updated_at TEXT);
 INSERT INTO chat_conversations VALUES(3,1,'');
 CREATE TABLE chat_messages(id $autoId, conversation_id INTEGER,user_id INTEGER,role TEXT,message TEXT,context_json TEXT,created_at TEXT);
-CREATE TABLE studio_participants(id INTEGER,owner_user_id INTEGER,is_active INTEGER,local_visual_consent INTEGER,local_visual_consent_revision TEXT)");
+CREATE TABLE studio_participants(id BIGINT UNSIGNED PRIMARY KEY,owner_user_id INTEGER,is_active INTEGER,local_visual_consent INTEGER,local_visual_consent_revision TEXT,display_name VARCHAR(120))");
+vp3_shoot_install($db);vp3_shoot_install($db);
 $key=[1,2,3,'00000000-0000-4000-8000-000000000001'];
 $ticket=fn()=>sprintf('10000000-0000-4000-8000-%012d',random_int(1,9999999));
 $rev=0;$id=$ticket();$plan='capture';$analysis='say';$calls=[];$hook=null;$allow=true;$checks=0;
@@ -59,7 +60,7 @@ $hook=fn()=>$run('cancel');rejects(fn()=>$run('analyze'),'cancel during provider
 $next();$run('manual');$run('analyze');$settings('off');rejects(fn()=>$run('publish'),'revocation after inference invalidates staged output');
 $next();$run('manual');$old=$key;$key[2]=4;rejects(fn()=>$run('analyze'),'ticket cannot cross conversations');$key=$old;
 $db->exec('UPDATE vp3_eyes_photoshoot SET expires=0');rejects(fn()=>$run('analyze'),'expired capture cannot send pixels');
-$next();$plan='capture';$visual=str_repeat('a',32);$db->exec("INSERT INTO studio_participants VALUES(8,1,1,1,'$visual')");
+$next();$plan='capture';$visual=str_repeat('a',32);$db->exec("INSERT INTO studio_participants VALUES(8,1,1,1,'$visual','David')");
 $settings('occasional','profile:8:'.$visual);$run('plan');$db->exec('UPDATE studio_participants SET local_visual_consent=0');
 rejects(fn()=>$run('analyze'),'revoked profile matching invalidates the durable person grant');
 rejects(fn()=>vp3_shoot_decision('I might take a picture',true),'malformed reasoning fails closed');
@@ -99,4 +100,27 @@ $dispatch('publish');check(!str_contains(json_encode($db->query('SELECT * FROM v
 $next();$dispatch('manual');
 rejects(fn()=>$dispatch('analyze',['image'=>$jpeg,'reference'=>$jpeg,'baseline_subject'=>'profile:8:'.$visual]),'stored reference cannot be sent after profile consent is revoked');
 $next();$dispatch('cancel');rejects(fn()=>$dispatch('manual'),'cancel arriving before start prevents a late shot');
+$db->exec("UPDATE studio_participants SET local_visual_consent=1 WHERE id=8");
+$subject='profile:8:'.$visual;
+$select=['subject'=>$subject,'expected_look'=>'','image'=>$jpeg];
+$saved=$dispatch('remember_account',$select)['looks'][0];
+check(vp3_shoot_account_reference($db,[2,2,3,$key[3]],$subject)===null&&vp3_shoot_account_reference($db,[1,2,11,$key[3]],$subject)===null
+    &&vp3_shoot_account_reference($db,[1,1,3,$key[3]],$subject)===null,'live account photo is isolated by owner, Agent and private Chat');
+check(vp3_shoot_account_reference($db,$key,'profile:9:'.$visual)===null,'a different participant cannot be used as the comparison');
+check($saved['saved']&&$saved['name']==='David'&&!isset($saved['photo']),'explicit account save returns metadata only');
+$firstDevice=$key;$key[3]=$ticket();
+$peer=static function($action,$args=[])use($db,&$key,$model,$access,&$id){
+    return vp3_shoot_action($db,$key,$args+['action'=>$action,'revision'=>0,'ticket'=>$id],
+        static fn($r,$in,$planning,$guard)=>vp3_shoot_model($db,['id'=>1],$key,$r,$in,$planning,$guard),$access);
+};
+check($peer('state')['mode']==='off'&&$peer('state')['looks'][0]['revision']===$saved['revision'],'second device sees account look and keeps its own camera permissions');
+$id=$ticket();$peer('manual');$peer('analyze',['image'=>$jpeg,'account_subject'=>$subject]);
+check($sentImages===[$jpeg,$jpeg]&&$packet['has_comparison'],'second device uses selected account reference without downloading it');
+$temporaryKey=$key;$key=$firstDevice;
+$dispatch('forget_account',['subject'=>$subject,'expected_look'=>$saved['revision']]);
+rejects(fn()=>$dispatch('remember_account',$select),'stale save cannot resurrect a forgotten account look');
+$key=$temporaryKey;rejects(fn()=>$peer('publish'),'forgetting on the first device blocks pending publication on the second');
+check(!$peer('state')['looks'][0]['saved'],'forget applies across devices');
+$id=$ticket();$peer('cancel');$key[2]=99;check(!$peer('state')['looks'],'other private Chat has no access to account look metadata');
+$key=$firstDevice;
 echo "$checks total software checks passed on ".$db->getAttribute(PDO::ATTR_DRIVER_NAME)."\n";

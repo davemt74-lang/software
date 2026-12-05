@@ -3,6 +3,13 @@ declare(strict_types=1);
 
 function vp3_shoot_install(PDO $db): void
 {
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_eyes_account_looks (
+        owner_id BIGINT NOT NULL, agent_id BIGINT NOT NULL, chat_id BIGINT NOT NULL,
+        participant_id BIGINT UNSIGNED NOT NULL, visual_revision CHAR(32) NOT NULL,
+        revision CHAR(32) NOT NULL, photo MEDIUMBLOB NULL,
+        PRIMARY KEY(owner_id,agent_id,chat_id,participant_id),
+        FOREIGN KEY(participant_id) REFERENCES studio_participants(id) ON DELETE CASCADE
+    )");
     $db->exec("CREATE TABLE IF NOT EXISTS vp3_eyes_photoshoot (
         owner_id BIGINT NOT NULL, agent_id BIGINT NOT NULL, chat_id BIGINT NOT NULL, device CHAR(36) NOT NULL,
         mode VARCHAR(12) NOT NULL DEFAULT 'off', subject VARCHAR(120) NOT NULL DEFAULT '',
@@ -72,6 +79,9 @@ function vp3_shoot_subject_current(PDO $db,array $key,array $row): void
         if(!str_starts_with($subject,'profile:'))continue;
         [, $id,$revision]=explode(':',$subject);
         $q=vp3_shoot_query($db,'SELECT local_visual_consent_revision FROM studio_participants WHERE owner_user_id=? AND id=? AND is_active=1 AND local_visual_consent=1',[$key[0],$id]);
+        $version=explode(':',$subject)[3]??'';
+        if($version!==''&&(vp3_shoot_account_reference($db,$key,$subject)['revision']??'')!==$version)
+            throw new RuntimeException('The account comparison changed. Take a new photo.',409);
         if($q->fetchColumn()!==$revision)throw new RuntimeException('The participant’s camera permission changed.',409);
     }
 }
@@ -85,6 +95,58 @@ function vp3_shoot_sources_current(PDO $db,array $user,array $key,array $row): v
     foreach($pins as $ref=>$revision){
         if(($current[$ref]['revision']??null)!==$revision)throw new RuntimeException('The source for this camera decision changed.',409);
     }
+}
+
+function vp3_shoot_looks(PDO $db,array $key): array
+{
+    $q=vp3_shoot_query($db,'SELECT l.participant_id,l.revision,l.visual_revision,l.photo IS NOT NULL AS saved,p.display_name
+        FROM vp3_eyes_account_looks l JOIN studio_participants p ON p.id=l.participant_id AND p.owner_user_id=l.owner_id
+        WHERE l.owner_id=? AND l.agent_id=? AND l.chat_id=? AND p.is_active=1 AND p.local_visual_consent=1
+        AND l.visual_revision=p.local_visual_consent_revision ORDER BY p.display_name,l.participant_id',array_slice($key,0,3));
+    $out=[];
+    foreach($q as $row)$out[]=['subject'=>'profile:'.$row['participant_id'].':'.$row['visual_revision'],
+        'revision'=>$row['revision'],'saved'=>(bool)$row['saved'],'name'=>$row['display_name']];
+    return $out;
+}
+
+function vp3_shoot_account_change(PDO $db,array $key,array $in,bool $save): array
+{
+    $subject=$in['subject']??'';
+    if(!is_string($subject)||!preg_match('/\Aprofile:([1-9]\d{0,15}):([a-f0-9]{32})\z/D',$subject,$parts))
+        throw new RuntimeException('Choose the recognized participant for this look.',422);
+    $expected=$in['expected_look']??null;
+    if(!is_string($expected)||($expected!==''&&!preg_match('/\A[a-f0-9]{32}\z/D',$expected)))
+        throw new RuntimeException('Refresh saved looks and try again.',409);
+    $image=$save?base64_decode(substr(vp3_shoot_image($in['image']??''),23),true):null;
+    $scope=[...array_slice($key,0,3),(int)$parts[1]];
+    $lock=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $where='owner_id=? AND agent_id=? AND chat_id=? AND participant_id=?';
+    $db->beginTransaction();
+    try{
+        $visual=vp3_shoot_query($db,'SELECT local_visual_consent_revision FROM studio_participants WHERE owner_user_id=? AND id=? AND is_active=1 AND local_visual_consent=1'.$lock,[$key[0],$parts[1]])->fetchColumn();
+        if($visual!==$parts[2])throw new RuntimeException('Participant permission changed.',409);
+        $row=vp3_shoot_query($db,"SELECT revision,visual_revision FROM vp3_eyes_account_looks WHERE $where".$lock,$scope)->fetch(PDO::FETCH_ASSOC);
+        $current=$row&&$row['visual_revision']===$visual?$row['revision']:'';
+        if($expected!==$current)throw new RuntimeException('This account look changed on another device. Review it again.',409);
+        $changes=[$visual,bin2hex(random_bytes(16)),$image,...$scope];
+        if($row)vp3_shoot_query($db,"UPDATE vp3_eyes_account_looks SET visual_revision=?,revision=?,photo=? WHERE $where",$changes);
+        elseif($save)vp3_shoot_query($db,'INSERT INTO vp3_eyes_account_looks(visual_revision,revision,photo,owner_id,agent_id,chat_id,participant_id) VALUES(?,?,?,?,?,?,?)',$changes);
+        $db->commit();
+    }catch(Throwable $error){if($db->inTransaction())$db->rollBack();throw $error;}
+    return ['looks'=>vp3_shoot_looks($db,$key)];
+}
+
+function vp3_shoot_account_reference(PDO $db,array $key,string $subject,bool $withPixels=false): ?array
+{
+    $parts=explode(':',$subject);
+    if(count($parts)<3||$parts[0]!=='profile'||!ctype_digit($parts[1])||!preg_match('/\A[a-f0-9]{32}\z/D',$parts[2]))return null;
+    $lock=$db->inTransaction()&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $fields=$withPixels?'l.revision,l.photo':'l.revision';
+    $r=vp3_shoot_query($db,"SELECT $fields FROM vp3_eyes_account_looks l JOIN studio_participants p ON p.id=l.participant_id AND p.owner_user_id=l.owner_id
+        WHERE l.owner_id=? AND l.agent_id=? AND l.chat_id=? AND l.participant_id=? AND l.visual_revision=? AND l.photo IS NOT NULL
+        AND p.is_active=1 AND p.local_visual_consent=1 AND p.local_visual_consent_revision=l.visual_revision".$lock,
+        [...array_slice($key,0,3),$parts[1],$parts[2]])->fetch(PDO::FETCH_ASSOC);
+    return $r?:null;
 }
 
 function vp3_shoot_model(PDO $db,array $user,array $key,array $row,array $input,bool $planning,Closure $guard): array
@@ -106,6 +168,11 @@ function vp3_shoot_model(PDO $db,array $user,array $key,array $row,array $input,
     if(!$planning){
         $images[]=vp3_shoot_image($input['image']??null);
         if(!empty($input['reference']))$images[]=vp3_shoot_image($input['reference']);
+        elseif(count(explode(':',$row['baseline_subject']))===4){
+            $reference=vp3_shoot_account_reference($db,$key,$row['baseline_subject'],true);
+            if(!$reference||!str_ends_with($row['baseline_subject'],':'.$reference['revision']))throw new RuntimeException('The account comparison changed.',409);
+            $images[]='data:image/jpeg;base64,'.base64_encode($reference['photo']);
+        }
     }
     $packet=['stage'=>$planning?'before capture':'after capture','mode'=>$row['mode'],'initiated_by'=>$auto?'agent':'user',
         'preference'=>$row['preference'],'user_request'=>mb_substr((string)($input['question']??''),0,400),
@@ -138,7 +205,7 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
         vp3_shoot_query($db,"$prefix INTO vp3_eyes_photoshoot(owner_id,agent_id,chat_id,device) VALUES(?,?,?,?)",$key);
         $row=$read();
     }
-    if($action==='state')return vp3_shoot_settings($row);
+    if($action==='state')return vp3_shoot_settings($row)+['looks'=>vp3_shoot_looks($db,$key)];
     $revision=$in['revision']??null;
     $write=static function(string $set,array $values,string $condition='',array $params=[])use($db,$where,$key,$revision):bool{
         return vp3_shoot_query($db,"UPDATE vp3_eyes_photoshoot SET $set WHERE $where AND revision=? $condition",
@@ -146,6 +213,7 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
     };
     $stale=static fn()=>new RuntimeException('This camera session changed. Reopen the photoshoot.',409);
     if($revision!==(int)$row['revision'])throw $stale();
+    if(in_array($action,['remember_account','forget_account'],true))return vp3_shoot_account_change($db,$key,$in,$action==='remember_account');
     if($action==='settings'){
         $mode=$in['mode']??'';$subject=$in['subject']??'';$minutes=$in['minutes']??0;
         if(!in_array($mode,['off','ask','occasional'],true)||!in_array($minutes,[15,30,60,120],true)
@@ -180,6 +248,11 @@ function vp3_shoot_action(PDO $db,array $key,array $in,Closure $model,Closure $a
         $baseline=$in['baseline_subject']??'';
         if(!is_string($baseline)||($baseline!==''&&(!preg_match('/\Aprofile:[1-9]\d{0,15}:[a-f0-9]{32}\z/D',$baseline)||empty($in['reference']))))
             throw new RuntimeException('Review the comparison photo again.',422);
+        if($baseline===''&&empty($in['reference'])&&is_string($in['account_subject']??null)
+            &&preg_match('/\Aprofile:[1-9]\d{0,15}:[a-f0-9]{32}\z/D',$in['account_subject'])){
+            $reference=vp3_shoot_account_reference($db,$key,$in['account_subject']);
+            if($reference)$baseline=$in['account_subject'].':'.$reference['revision'];
+        }
         if(!$write("phase='analyzing',expires=?,baseline_subject=?",[$now+180,$baseline],"AND ticket=? AND phase='ready' AND expires>?",[$ticket,$now]))throw $stale();
     }elseif($action==='publish'){
         $db->beginTransaction();
