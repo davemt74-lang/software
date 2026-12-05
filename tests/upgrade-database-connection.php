@@ -5,7 +5,7 @@ declare(strict_types=1);
 // Real PDO/SQLite and the production TV schema exercise the connection and readiness path.
 $githubCallTables=['agent_github_escalation_policies_v1','agent_github_incidents_v1','phone_agent_github_call_requests_v1'];
 $githubChatTables=['chat_github_watch_requests_v1','chat_github_watch_groups_v1','chat_github_watch_members_v1','chat_github_watch_outbox_v1'];
-$newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1','agent_motion_samples_v1','agent_task_lists_v1','agent_place_lists_v1','agent_place_list_items_v1','agent_trip_list_offers_v1','agent_trip_list_dwell_v1','agent_place_list_phone_v1','agent_task_research_interest_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1','profile_chat_attachments_v1',
+$newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_builds_v1','vp3_hardware_sdk_events_v1','agent_motion_samples_v1','agent_task_lists_v1','agent_place_lists_v1','agent_place_list_items_v1','agent_trip_checklist_visits_v1','agent_trip_checklist_returns_v1','agent_task_research_questions_v1','agent_trip_list_offers_v1','agent_trip_list_dwell_v1','agent_place_list_phone_v1','agent_task_research_interest_v1','agent_task_list_items_v1','agent_task_list_actions_v1','agent_participant_settings_v1','agent_participant_grants_v1','agent_participant_presence_v1','agent_participant_observers_v1','profile_chat_attachments_v1',
     'vp3_hardware_store_settings_v1','vp3_hardware_store_products_v1','vp3_hardware_store_carts_v1','vp3_hardware_store_orders_v1','vp3_hardware_store_events_v1','vp3_hardware_store_payments_v1','vp3_hardware_store_webhooks_v1',
     'vp3_hardware_owned_orders_v1','vp3_hardware_owned_units_v1','vp3_hardware_owned_events_v1',
     'profile_agent_handoff_owners_pa3','profile_agent_handoff_presence_pa3','profile_agent_handoff_conversations_pa3','profile_agent_handoff_turns_pa3','profile_agent_handoff_deliveries_pa3','profile_agent_handoff_operations_pa3',
@@ -31,6 +31,7 @@ $newTables[]='vp3_video_exports_v1';
 $newTables[]='vp3_video_export_chat_v1';
 $tripTables=['vp3_phone_trip_guests_v1','vp3_phone_trip_stop_history_v1','vp3_trip_reply_settings_v1','vp3_trip_pickup_replies_v1','vp3_trip_stop_categories_v1','vp3_trip_place_reminders_v1'];
 $newTables=array_merge($newTables,$tripTables);
+require_once dirname(__DIR__).'/includes/trip-checklist-recap-v1.php';
 require_once dirname(__DIR__).'/includes/task-list-followthrough-v4.php';
 $roughCutDdl=file_get_contents(dirname(__DIR__).'/includes/agent-video-rough-cut-v1.php');
 $roughCutStart=strpos($roughCutDdl,'function vp3_video_rough_cut_schema_v1(');

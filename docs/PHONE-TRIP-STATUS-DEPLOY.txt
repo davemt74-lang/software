@@ -258,3 +258,14 @@ After Database Upgrade, start a trip to a saved destination. Private Agent Chat 
 Show now posts the checklist immediately. Show on arrival applies to the current trip. Always show here saves an every-visit attachment. Skip dismisses the list for the trip. Existing attachments take priority. The trip companion sees a ready list in Requests > Shared lists only with an active list share. Device push also requires enabled list alerts, phone preferences and configured notifications.
 
 Request list research or Request item research records interest for the selected record in private Agent Chat. Ask “What research have I requested?” to see current requests in that conversation. Research tools and execution are reserved for a later release.
+
+Trip checklist recaps
+After Database Upgrade, a checklist opened before a stop or on arrival follows
+the original items through that visit. Confirmed departure saves the count in
+the owner's Trip History. Check-offs from authorized companions count too.
+If anything remains, the Location Specialist posts a private recap. Open it
+from Chat or Review remaining items in Trip History. Mark done updates the
+original task. Remind me next visit delivers once on a confirmed return to
+the same place. Request research saves an optional question on the item for
+“What research have I requested?” in that Chat. A completed checklist is
+recorded quietly. Ending a trip alone does not confirm departure.

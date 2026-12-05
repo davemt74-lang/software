@@ -114,6 +114,11 @@ function vp3_trip_list_observe_v1(PDO $pdo,array $d,array $point,?array $previou
     }
     $at=(int)$point['fix_at'];
     if(!$start&&$previous&&$previous['publisher_ref']===$point['publisher_ref']&&$at<=(int)$previous['fix_at'])return;
+    $recaps=schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1');
+    if($recaps){
+        require_once __DIR__.'/trip-checklist-recap-v1.php';
+        vp3_checklist_recap_departure_v1($pdo,$d,$trip,$point,$previous,$now);
+    }
     $probe=vp3_phone_sql_v1($pdo,'SELECT * FROM agent_trip_list_dwell_v1 WHERE device_id=?',[$d['id']])->fetch(PDO::FETCH_ASSOC);
     $place=null;
     if(vp3_phone_owner_arrival_inputs_v1($d,$point,$now,$point)&&$point['accuracy']<=25)
@@ -130,12 +135,13 @@ function vp3_trip_list_observe_v1(PDO $pdo,array $d,array $point,?array $previou
     }
     vp3_phone_sql_v1($pdo,'UPDATE agent_trip_list_dwell_v1 SET last_fix=?,travel_metres=? WHERE device_id=?',[$at,$travel,$d['id']]);
     if($at-(int)$probe['first_fix']<20)return;
+    if($recaps)vp3_checklist_recap_arrival_v1($pdo,$d,$trip,$place);
     $waiting=vp3_phone_sql_v1($pdo,"SELECT * FROM agent_trip_list_offers_v1 WHERE trip_ref=? AND source_key=? AND status='waiting'",[$trip['trip_ref'],$place['key']])->fetchAll(PDO::FETCH_ASSOC);
     foreach($waiting as $r){
         $cid=(int)$r['conversation_id'];$list=(int)$r['list_id'];
         try{vp3_place_list_scope_v1($pdo,$uid,$cid,true);}catch(RuntimeException $e){if($e->getCode()===403)continue;throw $e;}
         if(vp3_place_list_active_v1($pdo,$uid,$list)!==null&&($items=vp3_place_list_items_v1($pdo,$uid,$list)))
-            vp3_place_list_deliver_v1($pdo,$d,$trip,$cid,$list,$place['key'],$place['name'],$items,$now);
+            vp3_place_list_deliver_v1($pdo,$d,$trip,$cid,$list,$place['key'],$place['name'],$items,$now,true);
     }
     vp3_trip_list_offer_v1($pdo,$d,$trip,$place['key'],$place['name'],'stop',$now);
 }
@@ -210,7 +216,7 @@ function vp3_trip_list_request_v1(PDO $pdo,array $u,array $principal,int $cid,ar
         $arrived=vp3_phone_sql_v1($pdo,'SELECT 1 FROM agent_trip_list_dwell_v1 WHERE device_id=? AND trip_ref=? AND source_key=? AND last_fix-first_fix>=20 AND last_fix>?',
             [$d['id'],$r['trip_ref'],$key,$now-30])->fetchColumn();
         if($choice==='now'||($arrived&&$choice!=='skip')){
-            vp3_place_list_deliver_v1($pdo,$d,$v['trip'],$cid,$id,$key,$v['source']['name'],$v['items'],$now);
+            vp3_place_list_deliver_v1($pdo,$d,$v['trip'],$cid,$id,$key,$v['source']['name'],$v['items'],$now,(bool)$arrived);
             if($choice==='arrival')$labels[$choice]='You have arrived. Shown in Agent Chat.';
         }
         $card=vp3_phone_sql_v1($pdo,'SELECT list_message_id FROM agent_trip_list_offers_v1 WHERE message_id=?',[$mid])->fetchColumn();
@@ -264,7 +270,13 @@ function vp3_task_research_summary_v1(PDO $pdo,int $uid,int $cid):string
     foreach($requests->fetchAll(PDO::FETCH_ASSOC) as $r){
         try{$item=vp3_task_controls_record_v1($pdo,$u,['kind'=>'system'],$r['kind'],(int)$r['record_id']);}
         catch(RuntimeException $e){if(in_array($e->getCode(),[403,404,409],true))continue;throw $e;}
-        if($item['archived_at']===null)$titles[]=$r['kind'].' “'.vp3_location_memory_chat_label_v1($item['title']).'”';
+        if($item['archived_at']!==null)continue;
+        $label=$r['kind'].' “'.vp3_location_memory_chat_label_v1($item['title']).'”';
+        if($r['kind']==='task'&&schema_metadata_table_exists($pdo,'agent_task_research_questions_v1')){
+            $questions=vp3_phone_sql_v1($pdo,'SELECT question FROM agent_task_research_questions_v1 WHERE owner_user_id=? AND conversation_id=? AND task_id=? ORDER BY question',[$uid,$cid,$r['record_id']])->fetchAll(PDO::FETCH_COLUMN);
+            if($questions)$label.=' — '.implode(' · ',$questions);
+        }
+        $titles[]=$label;
         if(count($titles)===20)break;
     }
     return $titles?'Research requested in this Chat: '.implode(', ',$titles).'. Research tools are pending.':'No research requests on active lists or items in this Chat.';

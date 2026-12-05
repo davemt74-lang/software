@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-tool-receipts-v1.php';
 require_once __DIR__.'/agent-task-controls-state-v1.php';
+require_once __DIR__.'/trip-checklist-recap-v1.php';
 
 /** Lists contain references to canonical Brain tasks, never a second task payload. DDL runs only in upgrade. */
 function vp3_task_lists_schema_v1(PDO $pdo): void
@@ -32,6 +33,7 @@ function vp3_task_place_list_schema_v1(PDO $pdo): void
         saw_outside SMALLINT NOT NULL DEFAULT 0, inside_since BIGINT NOT NULL DEFAULT 0,
         $index FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE
     )".$tail);
+    vp3_checklist_recap_schema_v1($pdo,$tail);
     $offerIndex=$sqlite?'':'INDEX idx_trip_list_owner_device(owner_user_id,device_id,status),';
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_trip_list_offers_v1 (
         trip_ref CHAR(32) NOT NULL, list_id BIGINT UNSIGNED NOT NULL, source_key VARCHAR(40) NOT NULL,

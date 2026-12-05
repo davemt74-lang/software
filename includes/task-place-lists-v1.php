@@ -216,7 +216,7 @@ function vp3_place_lists_observe_v1(PDO $pdo,array $d,array $point,int $now):voi
             }
             $items=vp3_place_list_items_v1($pdo,$uid,$id);
             if($items){
-                vp3_place_list_deliver_v1($pdo,$d,$trip,$cid,$id,$r['source_key'],$source['name'],$items,$now);
+                vp3_place_list_deliver_v1($pdo,$d,$trip,$cid,$id,$r['source_key'],$source['name'],$items,$now,true);
                 if($r['frequency']==='next'){
                     vp3_phone_sql_v1($pdo,'DELETE FROM agent_place_lists_v1 WHERE list_id=?',[$id]);continue;
                 }
@@ -227,7 +227,7 @@ function vp3_place_lists_observe_v1(PDO $pdo,array $d,array $point,int $now):voi
     }
 }
 
-function vp3_place_list_deliver_v1(PDO $pdo,array $device,array $trip,int $cid,int $id,string $key,string $place,array $items,int $now):void
+function vp3_place_list_deliver_v1(PDO $pdo,array $device,array $trip,int $cid,int $id,string $key,string $place,array $items,int $now,bool $arrived=false):void
 {
     $uid=(int)$device['owner_user_id'];
     require_once __DIR__.'/phone-tracking-chat-v1.php';
@@ -238,6 +238,10 @@ function vp3_place_list_deliver_v1(PDO $pdo,array $device,array $trip,int $cid,i
     require_once __DIR__.'/notifications.php';
     notification_create_locked($uid,'place_list','Your place list is ready','Open the checklist in your private Agent Chat.',
         url('/chat.php?agent=system&conversation_id='.$cid.'&message_id='.$mid),'place_list',$mid);
+    if(schema_metadata_table_exists($pdo,'agent_trip_checklist_visits_v1')){
+        require_once __DIR__.'/trip-checklist-recap-v1.php';
+        vp3_checklist_recap_open_v1($pdo,$device,$trip,$cid,$id,$key,$place,$mid,$now,$arrived);
+    }
     if(schema_metadata_table_exists($pdo,'agent_trip_list_offers_v1')){
         require_once __DIR__.'/trip-list-suggestions-v1.php';
         vp3_trip_list_shown_v1($pdo,$device,$trip,$cid,$id,$key,$now,$mid);

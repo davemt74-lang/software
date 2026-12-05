@@ -212,7 +212,7 @@ function vp3_phone_chat_authorize_v1(PDO $pdo,array $user,array $principal,array
 
 function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null,?string $stopRef=null): array
 {
-    if(in_array($mapLink,['placecmd','placealert','placelist','listoffer','researchlist'],true))return [];
+    if(in_array($mapLink,['placecmd','placealert','placelist','listoffer','listrecap','researchlist'],true))return [];
     if($mapLink==='paststop')return $deviceId&&vp3_phone_trip_controls_ref_v1($stopRef)?[['type'=>'open_url','label'=>'Open Trip History','url'=>url('/phone-tracking.php?profile=trip&device_id='.$deviceId.'&past_stop='.$stopRef.'#phone-trip-history')]]:[];
     if(vp3_location_memory_chat_kind_v1($mapLink)!==null)return [['type'=>'open_url','label'=>'Open Location memory','url'=>url('/phone-tracking.php#phone-location-memory')]];
     if($mapLink==='production')return is_string($deviceId)&&preg_match('/^[a-f0-9]{32}$/D',$deviceId)?[['type'=>'open_url','label'=>'Open production task','url'=>url('/productions.php?task='.$deviceId)]]:[];
@@ -771,7 +771,7 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         AND (t.assistant_message_id IN ($marks) OR t.user_message_id IN ($marks))",[...$params,(int)$user['id'],$aid,$cid,...$ids,...$ids]);
     foreach ($records->fetchAll(PDO::FETCH_ASSOC) as $record) {
         $assistant=(int)$record['assistant_message_id']; $author=(int)$record['user_message_id'];
-        if(in_array($record['map_link'],['paststop','placecmd','placealert','placelist','listoffer','researchlist'],true)){
+        if(in_array($record['map_link'],['paststop','placecmd','placealert','placelist','listoffer','listrecap','researchlist'],true)){
             try{vp3_trip_pickup_private_chat_v1($pdo,(int)$user['id'],$cid,false);}
             catch(Vp3PrivateOwnerChatExceptionV1){continue;}
         }
@@ -800,6 +800,12 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 require_once __DIR__.'/trip-list-suggestions-v1.php';
                 try{$rows[$i]['message']=vp3_task_research_summary_v1($pdo,(int)$user['id'],$cid);}
                 catch(RuntimeException $e){if($e->getCode()!==403)throw $e;}
+            } elseif($record['map_link']==='listrecap'){
+                require_once __DIR__.'/trip-checklist-recap-v1.php';
+                $recap=vp3_checklist_recap_row_v1($pdo,(int)$user['id'],$cid,$assistant);
+                $rows[$i]['message']=$recap?'Location Specialist · '.vp3_checklist_recap_heading_v1($pdo,$recap):'This trip checklist recap is unavailable.';
+                if($recap)$context['task_context']=['trip_checklist_recap'=>true];
+                $context['specialist']='location';
             } elseif($record['map_link']==='listoffer'){
                 require_once __DIR__.'/trip-list-suggestions-v1.php';
                 $offer=vp3_trip_list_view_v1($pdo,(int)$user['id'],$cid,$assistant);
