@@ -85,6 +85,7 @@
     }
     function openRow(row,trigger,inModal){
       if(!canAct())return;
+      if(!inModal&&hasChat)thread.append(card);
       const same=selectedRow();
       if(same&&same.track===row.track&&same.id===row.id){
         origin=trigger;(inModal?panelHost:card).append(detail);title.focus();return;
@@ -155,6 +156,7 @@
     return {update(next){
       state=next;
       const visible=hasChat&&next.active&&next.chat;
+      if(visible&&rail.hidden)thread.append(card);
       rail.hidden=card.hidden=!visible;
       modal(next.rows);chat(visible?next.rows:[]);icons(visible?next.rows:[]);
       const count=next.rows.length,people=count===1?'1 participant':count+' participants';

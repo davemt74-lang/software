@@ -44,6 +44,7 @@
     function update(observations,profiles=[]){
       const at=now(),events=[],rows=[];frame++;
       for(const [key,t] of tracks)if(at-t.seen>=8000){if(t.arrived)events.push(event(t,'departure'));tracks.delete(key);}
+      const previousIdentities=new Map([...tracks.values()].map(t=>[t.id,[t.person?.id,t.person?.introduced,t.person?.manual]]));
       const inputs=(Array.isArray(observations)?observations:[]).slice(0,8).filter(o=>o&&box(o.box));
       const edges=[];
       for(const observation of inputs)for(const t of tracks.values()){
@@ -82,19 +83,22 @@
         const introduced=t.introducedId&&profiles.find(p=>String(p.id)===t.introducedId);
         const correction=t.correctedId&&profiles.find(p=>String(p.id)===t.correctedId);
         const resolved=correction?{id:String(correction.id),name:String(correction.name).slice(0,120),manual:true}:t.correctedId===''?null:person&&t.streak>=3?person:introduced?{id:String(introduced.id),name:String(introduced.name).slice(0,120),introduced:true}:null;
-        const changed=t.person?.id!==(resolved?.id);
         if(t.correctedId==='')t.reason='dismissed';
         t.seen=at;t.seenFrame=frame;t.box=bounds.slice();t.embedding=validEmbedding(observation.embedding)?observation.embedding.slice():null;t.person=resolved;tracks.set(t.id,t);rows.push(t);
         if(!t.arrived&&t.stableFrames>=3&&at-t.first>=3000){t.arrived=true;events.push(event(t,'arrival'));}
-        else if(t.arrived&&changed)events.push(event(t,'identity_changed'));
       }
       for(const t of tracks.values())if(t.seenFrame!==frame&&t.correctedId!==undefined){
         delete t.correctedId;t.person=null;t.candidate='';t.streak=0;
       }
       // Two tracks claiming one profile are both unidentified.
       const counts=new Map();for(const t of rows)if(t.person)counts.set(t.person.id,(counts.get(t.person.id)||0)+1);
-      for(const t of rows)if(t.person&&counts.get(t.person.id)>1){t.person=null;t.streak=0;t.reason='duplicate';}
-      // Rewrite pre-ambiguity event labels from the final frame decision.
+      for(const t of rows)if(t.person&&counts.get(t.person.id)>1){t.person=null;t.reason='duplicate';}
+      for(const t of rows){
+        const prior=previousIdentities.get(t.id);
+        if(t.arrived&&prior&&!events.some(e=>e.track_id===t.id&&e.event_type==='arrival')
+          &&(prior[0]!==t.person?.id||prior[1]!==t.person?.introduced||prior[2]!==t.person?.manual))events.push(event(t,'identity_changed'));
+      }
+      // Publish only the identity established for the complete frame.
       for(const e of events){const t=tracks.get(e.track_id);if(t)Object.assign(e,identity(t));}
       return {rows:rows.map(t=>({track_id:t.id,number:t.number,box:t.box.slice(),tracking_state:t.tracking,match_reason:t.person?'matched':t.reason,...identity(t)})),events};
     }

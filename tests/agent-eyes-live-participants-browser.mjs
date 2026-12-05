@@ -7,9 +7,9 @@ const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODUL
 const assets=['agent-orb.css','agent-eyes-core.js','agent-participant-continuity.js','agent-eyes-live-participants.js','agent-eyes.js'];
 const server=http.createServer((req,res)=>{
   const path=req.url.slice(1);
-  if(assets.includes(path)){res.setHeader('Content-Type',path.endsWith('css')?'text/css':'text/javascript');res.end(fs.readFileSync(path));return;}
+  if(assets.includes(path)){res.setHeader('Content-Type',path.endsWith('css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');res.end(fs.readFileSync(path));return;}
   if(path){res.writeHead(404);res.end();return;}
-  res.setHeader('Content-Type','text/html');
+  res.setHeader('Content-Type','text/html; charset=utf-8');
   res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/agent-orb.css">
     <main id="chatThread" class="chat-thread" data-view="chat"></main>
     <div id="chatComposerShell"><form id="chatForm"><textarea id="chatInput"></textarea></form></div>
@@ -35,12 +35,14 @@ const server=http.createServer((req,res)=>{
         return {id,name:people.find(p=>p.id===id).name,note:'Note for '+id};},
       saveParticipantDetails:async({id,name,note,isCurrent})=>{if(!isCurrent())throw Error('stale');writes.push({id,name,note});people.find(p=>p.id===id).name=name;return {id,name,note};}};
     window.addEventListener('vp3:participant-presence',e=>presence.push(e.detail));
-    Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{acquired++;return canvas.captureStream(25);}}});
+    Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{acquired++;const stream=canvas.captureStream(25);
+      const timer=setInterval(()=>{if(!stream.active)return clearInterval(timer);canvas.getContext('2d').fillRect(0,0,640,480);},40);return stream;}}});
     </script>${assets.filter(f=>f.endsWith('.js')).map(f=>'<script src="/'+f+'"></script>').join('')}`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 const page=await browser.newPage({viewport:{width:390,height:844}});
+page.setDefaultTimeout(12000);
 const errors=[];page.on('pageerror',error=>errors.push(error.message));
 let checks=0;
 const test=async(label,fn)=>{await fn();checks++;console.log('PASS '+label);};
@@ -118,6 +120,13 @@ try{
     await people().first().click();await waitText(detail,/profiles are unavailable/);
     await page.evaluate(async()=>{offline=false;await VP3AgentEyes.refreshProfiles();});await avatar('David Evans').waitFor();
   });
+  await test('visual revocation removes the portrait and edit target on the next verified roster read',async()=>{
+    await avatar('David Evans').click();await detail.getByLabel('Participant name').waitFor();
+    await page.evaluate(async()=>{people[0].recognitionEnabled=false;await VP3AgentEyes.refreshProfiles();});
+    assert.equal(await rail.locator('img[src]').count(),0);assert.equal(await detail.count(),0);
+    assert.equal(await page.evaluate(()=>VP3AgentEyes.isActive()),true);
+    await page.evaluate(async()=>{people[0].recognitionEnabled=true;await VP3AgentEyes.refreshProfiles();});await avatar('David Evans').waitFor();
+  });
   await test('a stalled detector removes stale participants and a fresh frame restores the notice',async()=>{
     await page.evaluate(()=>window.stall=true);await page.waitForFunction(()=>typeof nextFrame==='function');
     await waitText(rail,/Waiting for a fresh frame/);assert.equal(await people().count(),0);assert.equal(await detail.count(),0);
@@ -132,4 +141,9 @@ try{
     for(const forbidden of ['data:image','embeddings','Prefers morning shoots.','Note for'])assert.ok(!data.includes(forbidden));
   });
   assert.deepEqual(errors,[]);console.log('AGENT_EYES_LIVE_PARTICIPANTS_BROWSER=PASS ('+checks+' cases)');
+}catch(error){
+  console.error(await page.evaluate(()=>({status:document.querySelector('[data-eyes-status]')?.textContent,
+    tracks:document.querySelector('[data-eyes-people]')?.textContent,chat:document.querySelector('.vp3-live-rail')?.textContent,
+    focused:document.hasFocus(),startup:window.VP3AgentEyes?.diagnostics?.().startup,people:window.people.map(p=>p.name)})),errors);
+  throw error;
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

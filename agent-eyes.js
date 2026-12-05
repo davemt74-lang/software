@@ -296,6 +296,7 @@
       for(const node of [camera,peopleStatus,speakerStatus,legend])node.hidden=!active;
       if(!active)q('[data-eyes-recognition-status]').hidden=true;
       const root=document.querySelector('.vp3-orb-root');if(root)root.dataset.eyesActive=String(active);
+      if(active)renderLiveParticipants();
       const button=document.querySelector('[data-orb-eyes]');if(button){button.textContent=active?'Eyes on':'Eyes';button.setAttribute('aria-pressed',String(active));}
     }
 
@@ -701,7 +702,7 @@
       return cameraSourceActive()&&!document.hidden&&document.hasFocus();
     }
     function freshLiveFrame(){
-      return liveCameraVisible()&&liveFrameAt>0&&Date.now()-liveFrameAt<3500;
+      return liveCameraVisible()&&activeWork(sessionWork)&&liveFrameAt>0&&Date.now()-liveFrameAt<3500;
     }
     function renderLiveParticipants(){
       if(!liveView)return;
