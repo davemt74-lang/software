@@ -40,7 +40,8 @@ if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET'){http_response_code(405);exit;}
   <link rel="stylesheet" href="<?= e(url('/assets/phone-map/leaflet.css')) ?>">
   <link rel="stylesheet" href="<?= e(url('/phone-trip-guest-v1.css')) ?>">
   <script defer src="<?= e(url('/assets/phone-map/leaflet.js')) ?>"></script>
-  <script defer src="<?= e(url('/phone-trip-guest-v1.js')) ?>"></script>
+  <script defer src="<?= e(url('/phone-trip-status-v1.js')) ?>?v=<?= substr(hash_file('sha256',__DIR__.'/phone-trip-status-v1.js'),0,12) ?>"></script>
+  <script defer src="<?= e(url('/phone-trip-guest-v1.js')) ?>?v=<?= substr(hash_file('sha256',__DIR__.'/phone-trip-guest-v1.js'),0,12) ?>"></script>
 </head>
 <body>
   <main class="trip-guest" data-trip-view data-basemap="<?= e(url('/assets/phone-map/world.json')) ?>">

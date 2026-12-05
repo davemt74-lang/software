@@ -105,6 +105,7 @@ function vp3_phone_trip_guest_read_v1(PDO $pdo,mixed $capability,int $now):?arra
         $live=vp3_phone_drive_point_current_v1($point,$d,$now);
         $estimate=$live?vp3_phone_trip_route_estimate_view_v1($d,$point,$place,$route,$base,$now):[];
         $view=['mode'=>$row['mode'],'state'=>$live?'live':'waiting','expires_epoch'=>(int)$row['expires_epoch'],'server_epoch'=>$now,
+            'last_fix_epoch'=>(int)$point['fix_at'],'fresh_until'=>min((int)$point['fix_at'],(int)$point['updated_epoch'])+VP3_PHONE_OWNER_LOCATION_FRESH_V1+1,
             'arrival_epoch'=>$estimate['arrival_epoch']??null,'valid_until'=>$estimate['valid_until']??null];
         if($live&&$row['mode']==='map'){
             $view['point']=[(float)$point['latitude'],(float)$point['longitude']];

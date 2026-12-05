@@ -8,7 +8,7 @@
         const c=position.coords,p={latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy,fix_at:Math.floor(position.timestamp/1000)};
         if(![p.latitude,p.longitude,p.accuracy,p.fix_at].every(Number.isFinite)||Math.abs(p.latitude)>90||Math.abs(p.longitude)>180||p.accuracy<0||p.fix_at<=Math.floor(Date.now()/1000)-60){reject(Error('Waiting for a fresh location. Try again.'));return;}
         resolve(p);
-      },error=>reject(Error(error.code===1?'Location access was denied. Allow location in your browser to share it.':'Could not get a fresh location. Check location access and try again.')),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+      },error=>reject(Object.assign(Error(error.code===1?'Location access was denied. Allow location in your browser to share it.':'Could not get a fresh location. Check location access and try again.'),{denied:error.code===1})),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
     });
     async function start(device,{durationMinutes=0,trip=false,destination='',routeEta=false,autoEndMinutes=0,shortcut='',pickupRequest=''}={}){
       const version=epoch;
@@ -45,7 +45,7 @@
           onStatus('Trip paused. Select Resume trip to share a fresh location.');
           return;
         }
-        sessions.set(device.id,{id:device.id,name:device.name,share_ref:point.share_ref,ends_epoch:point.ends_epoch||0,busy:false,trip,publisher_ref:''});
+        sessions.set(device.id,{id:device.id,name:device.name,share_ref:point.share_ref,ends_epoch:point.ends_epoch||0,busy:false,trip,trip_ref:result.owner_location.trip?.current?.trip_ref,publisher_ref:''});
         onChange(device.id,result.owner_location);
         const started=trip?'Trip started.':'Live location sharing started.';
         onStatus(result.owner_location.notification?started+' Notification queued for '+device.name+'.':started+' A notification could not be queued; open Location on '+device.name+'.');
@@ -64,7 +64,7 @@
       const version=epoch;
       const session={
         id:device.id,name:device.name,share_ref:device.owner_location.point.share_ref,
-        ends_epoch:device.owner_location.point.ends_epoch||0,trip:true,busy:false,
+        trip_ref:device.owner_location.trip?.current?.trip_ref,ends_epoch:device.owner_location.point.ends_epoch||0,trip:true,busy:false,
         publisher_ref:crypto.randomUUID().replaceAll('-','')
       };
       onStatus('Getting fresh GPS to resume your trip…');
@@ -91,11 +91,31 @@
         if(version===epoch)onStatus(error.message||'Could not resume the trip. Try again.');
       }
     }
-    function interrupt(session){
-      if(sessions.get(session.id)!==session)return;
-      sessions.delete(session.id);
+    async function pauseTrip(device){
+      const session=sessions.get(device.id);
+      if(!session?.trip)return;
+      sessions.delete(device.id);
       onActivity();
-      void pause(session).catch(()=>{});
+      try{
+        const result=await pause(session);
+        if(allowed(device.id))onChange(device.id,result.owner_location);
+        onStatus('Trip paused. Select Resume trip to share again.');
+      }catch{onStatus('GPS stopped on this page. The server could not confirm the pause.');}
+    }
+    function reconcile(devices){
+      for(const session of sessions.values()){
+        if(!session.trip)continue;
+        const device=devices.find(device=>device.id===session.id);
+        const point=device?.owner_location?.point,trip=device?.owner_location?.trip?.current;
+        if(device?.status!=='approved'||!trip||trip.trip_ref!==session.trip_ref||
+            !['on_my_way','nearby','arrived'].includes(trip.state)||point?.share_ref!==session.share_ref||
+            point.paused||Boolean(point.publisher_changed)!==Boolean(session.publisher_ref)||
+            point.expires_epoch<=now()||(point.ends_epoch>0&&point.ends_epoch<=now())){
+          sessions.delete(session.id);
+        }else if(session.suspended){
+          session.suspended=false;
+        }
+      }
     }
     async function stop(device,expired=false,tripEnd=false){
       const ref=sessions.get(device.id)?.share_ref||device.share_ref||device.owner_location?.point?.share_ref
@@ -120,13 +140,13 @@
     async function tick(){
       if(reading||document.hidden||!sessions.size)return;
       for(const session of sessions.values())if(session.ends_epoch>0&&session.ends_epoch<=now())void stop(session,true);
-      const targets=[...sessions.values()].filter(s=>allowed(s.id)&&!s.busy);
+      const targets=[...sessions.values()].filter(s=>allowed(s.id)&&!s.busy&&!s.suspended);
       if(!targets.length)return;
       const version=epoch;reading=true;
       try{
         const point=await sample();if(version!==epoch||document.hidden)return;
         await Promise.all(targets.map(async session=>{
-          if(!allowed(session.id)||sessions.get(session.id)!==session)return;
+          if(!allowed(session.id)||session.suspended||sessions.get(session.id)!==session)return;
           if(session.ends_epoch>0&&session.ends_epoch<=now()){void stop(session,true);return;}
           session.busy=true;
           try{
@@ -142,30 +162,36 @@
             }
           }catch(error){
             if(version===epoch&&sessions.get(session.id)===session){
-              if(session.trip)interrupt(session);
-              else if([401,403,404,409,419].includes(error.status))sessions.delete(session.id);
+              if([401,403,404,409,419].includes(error.status))sessions.delete(session.id);
+              else if(session.trip)session.suspended=true;
               onStatus('Live location updates are paused for '+session.name+'. Check the connection and location access.');
             }
           }finally{session.busy=false;}
         }));
       }catch(error){
         if(version===epoch){
-          for(const session of targets)if(session.trip)interrupt(session);
+          for(const session of targets){
+            if(!session.trip||sessions.get(session.id)!==session)continue;
+            if(error.denied)void pauseTrip(session);
+            else session.suspended=true;
+          }
           onStatus(error.message);
         }
       }
       finally{reading=false;}
     }
-    function clear(){
+    function clear(keepTrips=false){
       epoch++;attempts.clear();
-      const old=[...sessions.values()];sessions.clear();
+      const old=[...sessions.values()];
       for(const s of old){
+        if(keepTrips&&s.trip&&s.trip_ref){s.suspended=true;continue;}
+        sessions.delete(s.id);
         const cleanup=s.trip?pause(s):request('owner_location_stop',{device_id:s.id,share_ref:s.share_ref},true);
         void cleanup.catch(()=>{});
       }
     }
     setInterval(()=>void tick(),5000);
-    return {start,stop,resumeTrip,endTrip:device=>stop(device,false,true),clear,active:id=>sessions.has(id),pendingTrip:id=>attempts.get(id)?.action==='owner_trip_start',
+    return {start,stop,pauseTrip,reconcile,resumeTrip,endTrip:device=>stop(device,false,true),clear,active:id=>sessions.has(id),pendingTrip:id=>attempts.get(id)?.action==='owner_trip_start',
       pendingShortcut:id=>attempts.get(id)?.body?.shortcut_ref||'',pendingPickup:id=>attempts.get(id)?.body?.pickup_request_ref||''};
   };
 })();

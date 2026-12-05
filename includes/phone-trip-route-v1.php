@@ -147,6 +147,10 @@ function vp3_phone_trip_route_track_v1(PDO $pdo,array $d,array $previous,array $
     if(!$trip||$trip['share_ref']!==$point['share_ref']||!hash_equals($trip['credential_hash'],$d['token_hash'])
         ||!in_array($trip['state'],['on_my_way','nearby'],true))return;
     $route=vp3_phone_trip_route_row_v1($pdo,$trip['trip_ref']);
+    if($route&&(int)$point['fix_at']-(int)$previous['fix_at']>VP3_PHONE_OWNER_LOCATION_FRESH_V1){
+        vp3_phone_trip_route_clear_v1($pdo,$trip['trip_ref'],true,true);
+        return;
+    }
     if(!isset($route['off_route_fixes'])||!($path=vp3_phone_trip_route_path_v1($route)))return;
     $previousCount=(int)$route['off_route_fixes'];
     $accurate=(float)$point['accuracy']<=50&&(int)$point['fix_at']>$now-VP3_PHONE_OWNER_LOCATION_FRESH_V1;
