@@ -47,6 +47,13 @@ $mid=(int)$pdo->lastInsertId();
 $jobs=static fn()=>$pdo->query('SELECT * FROM agent_image_generations_v1 ORDER BY run_id DESC')->fetchAll();
 $counters=static fn()=>[(int)$pdo->query('SELECT COUNT(*) FROM user_media_assets')->fetchColumn(),
     (int)$pdo->query("SELECT COUNT(*) FROM chat_messages WHERE role='assistant' AND context_json LIKE '%canvas_media%'")->fetchColumn()];
+$question=['source'=>'agent_initiative','initiative_output'=>['type'=>'initiative_coordination','state'=>'needs_owner',
+    'question'=>'Which location?','situation_id'=>hash('sha256','shoot location')],'initiative_work'=>['followthrough'=>['state'=>'open']]];
+$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(170,NULL,'assistant','Which location?',?)")
+    ->execute([json_encode($question,JSON_THROW_ON_ERROR)]);
+scope_check(vp3_participant_creative_schedule($pdo,$one,$policy,$now)==='no_opportunity'&&$counters()===[0,0],
+    'an unanswered specialist question pauses a new portrait before any image is queued or purchased');
+$pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(170,1,'user','Confirmed')");
 scope_check($tick()==='queued'&&count($jobs())===1,'a scheduled tick queues a portrait in the permitted Chat');
 $row=$jobs()[0];$config=json_decode($row['config_json'],true,32,JSON_THROW_ON_ERROR);
 scope_check($row['user_message_id']===null&&$config['creative']['inspiration']['family']==='chat'

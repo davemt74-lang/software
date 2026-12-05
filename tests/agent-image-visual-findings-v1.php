@@ -27,9 +27,22 @@ canvas_pipeline_check($run!==null&&$run['goal']['sources']===[$ref=>$task['revis
     'the queued job binds the report revision to the correct conversation and Agent');
 canvas_pipeline_check(vp3_initiative_schedule_media_images_v1($pdo,$owner,$policy,$now)==='already_handled',
     'repeated scheduler ticks do not create a second pending concept');
+// A specialist can ask a question after discovery and before the concept worker finishes.
+$question=['source'=>'agent_initiative','initiative_output'=>['type'=>'initiative_coordination','state'=>'needs_owner',
+    'question'=>'Who can confirm the rehearsal?','situation_id'=>hash('sha256','rehearsal decision')],
+    'initiative_work'=>['followthrough'=>['state'=>'open']]];
+$pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(11,NULL,'assistant',?,?)")
+    ->execute([$question['initiative_output']['question'],json_encode($question,JSON_THROW_ON_ERROR)]);
+canvas_pipeline_check(!vp3_initiative_suggestion_delivery_ready_v1($pdo,$owner,$run['goal']),
+    'an open specialist question takes precedence over a concept already in the queue');
 $executed=vp3_initiative_execute_v1($pdo,$owner,canvas_pipeline_claim($run['id']),static fn()=>throw new LogicException('Preparing a sourced concept requires no model call.'));
 canvas_pipeline_check(!empty($executed['ok']),'the production worker prepares a written concept from the exact Tasks report');
 $receipt=coordination_fixture_receipt($run['id']);$result=$receipt['initiative_tool_result'];
+canvas_pipeline_check($receipt['initiative_delivery']==='pending'&&empty($receipt['initiative_message_id']),
+    'the prepared concept stays private while the specialist is awaiting an answer');
+$pdo->exec("INSERT INTO chat_messages(conversation_id,user_id,role,message) VALUES(11,1,'user','I confirmed the rehearsal')");
+canvas_pipeline_check(vp3_initiative_suggestion_delivery_ready_v1($pdo,$owner,$run['goal']),
+    'the next owner turn releases the Chat for the sourced concept');
 canvas_pipeline_check($result['output']['origin']==='Tasks & Lists'&&str_contains($result['draft'],$task['subject'])
     &&!str_contains($result['draft'],'COORDINATION_TASK_PRIVATE_BODY')&&vp3_initiative_image_tool_result_v1($result)===$result,
     'the reviewable concept names the specialist and the actual subject without copying the private task body');

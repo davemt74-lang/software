@@ -1694,6 +1694,10 @@ function vp3_initiative_report_gate_v1(PDO $pdo,array $user,int $cid,?int $agent
 
 function vp3_initiative_suggestion_delivery_ready_v1(PDO $pdo,array $user,array $goal): bool
 {
+    if(($goal['tool']??'')==='image.prepare'&&str_starts_with($goal['primary']??'','visual-idea:')){
+        require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
+        return !vp3_visual_chat_waiting_for_owner_v1($pdo,$user,$goal['binding']);
+    }
     if(($goal['tool']??null)==='playlist.prepare'){
         require_once __DIR__.'/agent-media-entertainment-v1.php';
         return vp3_media_offer_gate_v1($pdo,$user,(int)$goal['binding']['conversation_id'])==='ready';

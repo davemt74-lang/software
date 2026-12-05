@@ -57,7 +57,7 @@ function vp3_participant_creative_schedule(PDO $pdo,array $user,array $binding,D
         AND p.is_active=1 AND p.local_visual_consent=1 AND p.local_visual_consent_revision=g.visual_revision
         ORDER BY g.last_queued_at,g.participant_id");
     $q->execute([$owner,$agent,$cid]);$picks=$q->fetchAll(PDO::FETCH_ASSOC);
-    if(!$picks)return 'no_opportunity';
+    if(!$picks||vp3_visual_chat_waiting_for_owner_v1($pdo,$user,$binding))return 'no_opportunity';
     $user=vp3_initiative_access_v1($pdo,$user,$binding);$source=null;$searched=false;
     foreach($picks as $pick){
         if(!$searched&&in_array($pick['style'],['surprise','relevant'],true)){
@@ -75,7 +75,8 @@ function vp3_participant_creative_schedule(PDO $pdo,array $user,array $binding,D
                     vp3_initiative_access_v1($pdo,$user,$binding);
                     vp3_image_reference_cloud_v1($pdo,$user,$agent);
                     $g=vp3_participant_creative_state($pdo,$user,$id,true);
-                    if(!$g['enabled']||$g['revision']!==$pick['revision']||!vp3_participant_creative_due($pdo,$owner,$now->getTimestamp()))
+                    if(!$g['enabled']||$g['revision']!==$pick['revision']||!vp3_participant_creative_due($pdo,$owner,$now->getTimestamp())
+                        ||vp3_visual_chat_waiting_for_owner_v1($pdo,$user,$binding))
                         throw new DomainException('Creative portrait already handled or permission changed.',409);
                     $pdo->prepare('UPDATE vp3_participant_creative_photos_v1 SET last_queued_at=?,uses_count=uses_count+1 WHERE owner_user_id=? AND participant_id=?')
                         ->execute([$now->getTimestamp(),$owner,$id]);

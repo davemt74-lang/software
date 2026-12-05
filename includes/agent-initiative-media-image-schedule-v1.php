@@ -32,7 +32,9 @@ function vp3_initiative_schedule_media_images_v1(PDO $pdo,array $user,array $bin
         $candidates=vp3_initiative_media_image_evidence_v1($pdo,$live,$principal,$cid,$now,null,$coverage);
         if(vp3_initiative_media_image_enabled_v1($pdo,$live,$agent)){
             require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
-            $candidates=vp3_visual_finding($pdo,$live,$binding,$now)+$candidates;
+            if(!vp3_visual_chat_waiting_for_owner_v1($pdo,$live,$binding)){
+                $candidates=vp3_visual_finding($pdo,$live,$binding,$now)+$candidates;
+            }
         }
         if(!$candidates)return ($coverage['media_images']??null)==='unavailable'?'failed':'no_opportunity';
 

@@ -11,6 +11,26 @@ const VP3_VISUAL_ORIGINS = [
     'media'=>'Media', 'research'=>'Research', 'transcripts'=>'Transcriptions',
 ];
 
+/** Leave an open specialist question as the next owner turn, even after a page reload. */
+function vp3_visual_chat_waiting_for_owner_v1(PDO $pdo,array $user,array $binding): bool
+{
+    require_once __DIR__.'/agent-initiative-followthrough-v1.php';
+    $owner=(int)$user['id'];
+    $cid=(int)$binding['conversation_id'];
+    $q=$pdo->prepare("SELECT m.context_json FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+        WHERE m.conversation_id=? AND c.user_id=? AND CAST(COALESCE(c.user_agent_id,0) AS CHAR)=? AND m.role='assistant'
+        AND m.id>COALESCE((SELECT MAX(u.id) FROM chat_messages u WHERE u.conversation_id=? AND u.user_id=? AND u.role='user'),0)
+        AND JSON_EXTRACT(CASE WHEN JSON_VALID(m.context_json) THEN m.context_json ELSE '{}' END,'$.initiative_work.followthrough.state')='open'
+        ORDER BY m.id DESC");
+    $q->execute([$cid,$owner,(string)vp3_initiative_binding_agent_v1($binding),$cid,$owner]);
+    while($row=$q->fetch(PDO::FETCH_ASSOC)){
+        $context=json_decode((string)$row['context_json'],true);
+        if(vp3_initiative_followthrough_coordination_question_v1($context)
+            ||vp3_initiative_followthrough_office_question_tool_v1($context)!==null)return true;
+    }
+    return false;
+}
+
 /** Read scoped reports for discovery or revalidate the exact references selected by a job. */
 function vp3_visual_finding(PDO $pdo,array $user,array $binding,DateTimeImmutable $now,?array $refs=null): array
 {
