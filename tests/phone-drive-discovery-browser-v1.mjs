@@ -61,7 +61,7 @@ try{
   const [owner,other]=preparePhoneSite(repo,site,sessions,php),port=await localPort(),baseURL='http://127.0.0.1:'+port;
   await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
   const upstream='http://127.0.0.1:'+provider.address().port;
-  const db=(command)=>execFileSync(php,['-r',command,path.join(temp,'data.sqlite')],{encoding:'utf8'});
+  const db=(command,...params)=>execFileSync(php,['-r',command,path.join(temp,'data.sqlite'),...params],{encoding:'utf8'});
   db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('CREATE TABLE notifications (
     id INTEGER PRIMARY KEY,user_id INTEGER,type TEXT,title TEXT,body TEXT,target_url TEXT,source_type TEXT,source_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP,is_read INTEGER DEFAULT 0
   )');`);
@@ -612,7 +612,9 @@ try{
   const beforeCount=historyCount();
   await desktop.setOffline(true);
   await main.getByText(/Connection unavailable. Phone information will refresh/).first().waitFor();
-  db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('UPDATE vp3_phone_owner_locations_v1 SET fix_at=fix_at-120,updated_epoch=updated_epoch-120');`);
+  db(`$pdo=new PDO('sqlite:'.$argv[1]);$lastFix=time()-120;
+    $pdo->prepare('UPDATE vp3_phone_owner_locations_v1 SET fix_at=?,updated_epoch=? WHERE share_ref=?')
+        ->execute([$lastFix,$lastFix,$argv[2]]);`,beforeGap.point.share_ref);
   await guestPage.getByText(/Last GPS update 2 min ago/).waitFor();
   await returned.getByText(/Last known location from.*Last GPS update 2 min ago/).first().waitFor();
   assert.equal(await guestPage.locator('[data-trip-eta]').isVisible(),false);
