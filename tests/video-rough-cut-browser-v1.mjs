@@ -619,8 +619,8 @@ try {
     await producer.getByRole('dialog').getByRole('button',{name:'Approved delivery',exact:true}).click();
     await producer.locator('[data-review-delivery="'+inboxReplacement.saved+'"]').getByText('Ready for delivery — not published',{exact:true}).waitFor();
     check(true,'Production Home opens the same saved review inbox and checklist');
+    await ownerSidebar.popup.getByRole('button',{name:'Close',exact:true}).click();
     await ownerSidebar.p.getByRole('button',{name:'Video Specialist',exact:true}).click();
-    await ownerSidebar.popup.getByRole('button',{name:'Open workspace',exact:true}).click();
     await ownerSidebar.popup.getByRole('button',{name:'Review Inbox',exact:true}).click();
     const videoInbox=ownerSidebar.popup.locator('[data-production-review-inbox]');
     await videoInbox.getByRole('button',{name:'Approved delivery',exact:true}).click();

@@ -23,3 +23,5 @@
 .production-video-review-chat textarea {font:inherit;width:100%;box-sizing:border-box;resize:vertical;color:inherit;background:transparent;border:1px solid #b7c4d2;border-radius:8px;padding:8px}
 .production-video-review-chat [data-review-status] {width:100%;overflow-wrap:anywhere;font-size:.88rem}
 .production-video-review-chat [hidden],.production-video-review-chat [data-review-status]:empty {display:none!important}
+
+.vp3-video-review-shortcut:not([hidden]) {margin:8px 0;min-height:40px;max-width:100%;box-sizing:border-box}

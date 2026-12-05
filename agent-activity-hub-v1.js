@@ -137,7 +137,7 @@
   let specialistMode = false;
   let workspace = false;
   let taskControlsView = null;
-  let videoRoughCutView = null, videoReviewView = null, videoWorkspaceRoot = null;
+  let videoRoughCutView = null, videoReviewView = null, videoWorkspaceRoot = null, videoReviewShortcut = null;
   let officeAllLoaded = false;
   let officeList = null;
   const officePages = new Map();
@@ -238,7 +238,7 @@
   function clear() {
     taskControlsView?.dispose(); taskControlsView = null;
     videoRoughCutView?.dispose(); videoRoughCutView = null;
-    videoReviewView?.dispose(); videoReviewView=null;videoWorkspaceRoot=null;
+    videoReviewView?.dispose(); videoReviewView=null;videoWorkspaceRoot=null;videoReviewShortcut=null;
     stop();
     annotationGeometry?.disconnect();annotationGeometry = null;
     for (const value of annotationGmailCards.values()) window.VP3GmailCaptureChatV1?.dispose?.(value.host);
@@ -629,13 +629,14 @@
     host.style.setProperty('--specialist-right',`${right}px`);
     host.style.setProperty('--specialist-top',`${top}px`);
   }
-  function showWorkspace(expanded) {
+  function showWorkspace(expanded,reviewFirst=false) {
     if (!expanded) { taskControlsView?.dispose(); taskControlsView = null; }
     if (!expanded) { videoRoughCutView?.dispose(); videoRoughCutView = null;videoReviewView?.dispose();videoReviewView=null;videoWorkspaceRoot=null; }
     workspace = expanded;
     if (expanded) host.dataset.workspace = 'true';
     else delete host.dataset.workspace;
     workspaceButton.hidden = expanded;
+    if(videoReviewShortcut)videoReviewShortcut.hidden=expanded;
     settingsButton.hidden = expanded || ['curiosity','profile'].includes(family(selectedSpecialist)) && !localUrl(cfg.coordinationRulesEndpoint);
     backButton.hidden = !expanded;
     if (family(selectedSpecialist) === 'tasks') {
@@ -652,7 +653,7 @@
       void read();
     }
     if (family(selectedSpecialist) === 'tasks' && expanded && window.VP3TaskWorkspaceV1) mountTaskControls(scope(true));
-    if (family(selectedSpecialist) === 'video' && expanded) mountVideoRoughCut(scope(true));
+    if (family(selectedSpecialist) === 'video' && expanded) mountVideoRoughCut(scope(true),reviewFirst);
     if (!expanded && family(selectedSpecialist) === 'video') sections.replaceChildren();
     if (snapshot) render();
     else renderSpecialists();
@@ -1310,7 +1311,17 @@
     sections = node('div','','vp3-agent-activity-sections');
     specialistContent = node('div');
     if (id === 'gmail') mountGmailMailbox(scope(true),header);
-    else { specialistContent.append(status,coordinationHost,specialistsHost,sections);host.append(header,specialistContent); }
+    else {
+      specialistContent.append(status,coordinationHost,specialistsHost);
+      if(id==='video'&&window.VP3ProductionReviewInboxV1){
+        videoReviewShortcut=button('Review Inbox',event=>{
+          if(event.isTrusted&&!participant()&&specialistScope===signature(scope(true)))showWorkspace(true,true);
+        });
+        videoReviewShortcut.className='vp3-video-review-shortcut';
+        specialistContent.append(videoReviewShortcut);
+      }
+      specialistContent.append(sections);host.append(header,specialistContent);
+    }
     document.body.append(host);
     specialistTrigger?.setAttribute('aria-controls',host.id);
     specialistTrigger?.setAttribute('aria-haspopup','dialog');
@@ -3168,7 +3179,7 @@
       current:() => opened && officeWorkspace() && !participant() && signature(current) === signature(scope(true)),
       onChange:() => { stop(); void read(); }});
   }
-  function mountVideoRoughCut(current) {
+  function mountVideoRoughCut(current,reviewFirst=false) {
     if (videoWorkspaceRoot?.isConnected || !current || participant()) return;
     const live=()=>opened&&specialistMode&&workspace&&!participant()&&family(selectedSpecialist)==='video'&&signature(current)===signature(scope(true));
     const root=node('section'),nav=node('nav','','vp3-video-review-nav'),body=node('div');
@@ -3182,7 +3193,7 @@
     }
     nav.append(button('Video workspace',()=>switchTo(false)));
     if(window.VP3ProductionReviewInboxV1)nav.append(button('Review Inbox',()=>switchTo(true)));
-    switchTo(false);
+    switchTo(reviewFirst&&!!window.VP3ProductionReviewInboxV1);
   }
   function openTaskDelivery(ref) {
     if(typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref)||participant())return false;
