@@ -54,8 +54,13 @@ function vp3_eyes_event(PDO $pdo,array $user,array $input): array
         $profile=studio_participants_profile($pdo,$user,$id);
         $manual=($input['identity_source']??'')==='manual_correction';
         $introduced=($input['identity_source']??'')==='self_introduction'||$manual;
-        if(empty($profile['is_active'])||(!$introduced&&empty($profile['recognition_consent'])))$id=0;
-        else{$name=(string)$profile['display_name'];$source=$manual?'owner_reported_correction':($introduced?'browser_reported_self_introduction':(($input['identity_source']??'')==='local_voice_similarity'?'browser_reported_local_voice_similarity':'browser_reported_visual_similarity'));}
+        $modality=match($input['identity_source']??''){
+            'local_voice_similarity'=>'voice',
+            'local_visual_similarity'=>'visual',
+            default=>null,
+        };
+        if(empty($profile['is_active'])||(!$introduced&&($modality===null||studio_participants_local_consent_revision($profile,$modality)==='')))$id=0;
+        else{$name=(string)$profile['display_name'];$source=$manual?'owner_reported_correction':($introduced?'browser_reported_self_introduction':($modality==='voice'?'browser_reported_local_voice_similarity':'browser_reported_visual_similarity'));}
     }
     $labels=['arrival'=>'arrived','departure'=>'left view','identity_changed'=>'participant attribution changed','greeting'=>'received an automatic greeting','voice_turn'=>'spoke in Agent chat','attribution_corrected'=>'had a conversational match dismissed','participant_updated'=>'participant details updated','recognition_forgotten'=>'local recognition samples removed'];
     $summary=$name.' · '.$labels[$type].'. '.($id>0?($source==='owner_reported_correction'?'Owner-reported participant correction; ':($source==='browser_reported_self_introduction'?'Self-introduced name for this camera visit; ':($source==='browser_reported_local_voice_similarity'?'Provisional local voice match; ':'Provisional local visual match; '))):'').'Browser-reported context; no authentication authority.';

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/schema-metadata.php';
+
 const STONEFELLOW_STUDIO_PARTICIPANTS = 'studio-participants-section5-20261004';
 const STUDIO_PARTICIPANT_PRESENCE_SECONDS = 300;
 const STONEFELLOW_PARTICIPANT_RECOGNITION_THRESHOLD = 0.82;
@@ -29,6 +31,10 @@ function studio_participants_ensure_schema(): void
             relationship_scope VARCHAR(30) NOT NULL DEFAULT 'guest',
             recognition_scope VARCHAR(30) NOT NULL DEFAULT 'private',
             recognition_consent TINYINT(1) NOT NULL DEFAULT 0,
+            local_visual_consent TINYINT(1) NOT NULL DEFAULT 0,
+            local_visual_consent_revision CHAR(32) NOT NULL DEFAULT '',
+            local_voice_consent TINYINT(1) NOT NULL DEFAULT 0,
+            local_voice_consent_revision CHAR(32) NOT NULL DEFAULT '',
             cloning_consent TINYINT(1) NOT NULL DEFAULT 0,
             is_active TINYINT(1) NOT NULL DEFAULT 1,
             consent_updated_at DATETIME NULL,
@@ -41,6 +47,8 @@ function studio_participants_ensure_schema(): void
             CONSTRAINT fk_studio_participant_linked FOREIGN KEY (linked_user_id) REFERENCES users(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+
+    studio_participants_ensure_local_consent($pdo);
 
     $pdo->exec(
         "CREATE TABLE IF NOT EXISTS studio_participant_voices (
@@ -102,6 +110,81 @@ function studio_participants_ensure_schema(): void
             CONSTRAINT fk_studio_session_participant FOREIGN KEY (participant_id) REFERENCES studio_participants(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+}
+
+const STUDIO_PARTICIPANT_LOCAL_CONSENT_COLUMNS = [
+    'local_visual_consent' => 'TINYINT(1) NOT NULL DEFAULT 0',
+    'local_visual_consent_revision' => "CHAR(32) NOT NULL DEFAULT ''",
+    'local_voice_consent' => 'TINYINT(1) NOT NULL DEFAULT 0',
+    'local_voice_consent_revision' => "CHAR(32) NOT NULL DEFAULT ''",
+];
+
+function studio_participants_local_consent_ready(): bool
+{
+    foreach (array_keys(STUDIO_PARTICIPANT_LOCAL_CONSENT_COLUMNS) as $name) {
+        if (!column_exists('studio_participants', $name)) return false;
+    }
+    return true;
+}
+
+// Shared legacy consent does not establish which local modality was authorized.
+function studio_participants_ensure_local_consent(PDO $pdo): void
+{
+    foreach (STUDIO_PARTICIPANT_LOCAL_CONSENT_COLUMNS as $name => $definition) {
+        if (!schema_metadata_column_exists($pdo, 'studio_participants', $name)) {
+            $pdo->exec("ALTER TABLE studio_participants ADD COLUMN $name $definition");
+        }
+    }
+}
+
+function studio_participants_local_consent_revision(array $profile, string $modality): string
+{
+    $column = match ($modality) {
+        'visual' => 'local_visual_consent',
+        'voice' => 'local_voice_consent',
+    };
+    return empty($profile[$column]) ? '' : (string)($profile[$column.'_revision'] ?? '');
+}
+
+function studio_participants_set_local_consent(PDO $pdo, array $user, int $id, string $modality, bool $enable, string $expectedRevision = ''): string
+{
+    $column = match ($modality) {
+        'visual' => 'local_visual_consent',
+        'voice' => 'local_voice_consent',
+    };
+    $revisionColumn = $column.'_revision';
+    $profile = studio_participants_profile($pdo, $user, $id);
+    if (empty($profile['is_active'])) throw new RuntimeException('Participant unavailable.');
+    if (!array_key_exists($revisionColumn, $profile)) throw new RuntimeException('Run Database Upgrade to enable separate visual and voice consent.', 503);
+    if ($enable && !hash_equals((string)$profile[$revisionColumn], $expectedRevision)) {
+        throw new RuntimeException('Participant consent changed. Check consent and try again.', 409);
+    }
+    if ($enable && !empty($profile[$column])) return $expectedRevision;
+
+    $revision = bin2hex(random_bytes(16));
+    $sql = "UPDATE studio_participants SET $column=?, $revisionColumn=? WHERE id=? AND owner_user_id=? AND is_active=1";
+    $params = [(int)$enable, $revision, $id, (int)$user['id']];
+    if ($enable) {
+        $sql .= " AND $revisionColumn=?";
+        $params[] = $expectedRevision;
+    }
+    $clearPhoto = $modality === 'visual' && !$enable && table_exists('vp3_participant_creative_photos_v1');
+    $ownTransaction = $clearPhoto && !$pdo->inTransaction();
+    if ($ownTransaction) $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        if (!$stmt->rowCount()) throw new RuntimeException('Participant consent changed. Check consent and try again.', 409);
+        if ($clearPhoto) {
+            require_once __DIR__.'/participant-creative-photos-v1.php';
+            vp3_participant_creative_clear($pdo,(int)$user['id'],$id);
+        }
+        if ($ownTransaction) $pdo->commit();
+        return $revision;
+    } catch (Throwable $error) {
+        if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        throw $error;
+    }
 }
 
 function studio_participants_clean_name(string $name): string
@@ -197,6 +280,10 @@ function studio_participants_list(PDO $pdo, array $user): array
             'relationship'=>(string)$row['relationship_scope'],
             'recognition_scope'=>(string)$row['recognition_scope'],
             'recognition_consent'=>!empty($row['recognition_consent']),
+            'local_visual_consent'=>!empty($row['local_visual_consent']),
+            'local_visual_consent_revision'=>(string)($row['local_visual_consent_revision'] ?? ''),
+            'local_voice_consent'=>!empty($row['local_voice_consent']),
+            'local_voice_consent_revision'=>(string)($row['local_voice_consent_revision'] ?? ''),
             'cloning_consent'=>!empty($row['cloning_consent']),
             'voice'=>[
                 'provider'=>(string)($row['provider'] ?? 'elevenlabs'),

@@ -6,7 +6,7 @@ require_once __DIR__.'/agent-coordination-work-v1.php';
 
 /** Project current reports into the same revision-bound evidence used by Initiative jobs. */
 function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $binding,DateTimeImmutable $now,
-    ?array $selectedRefs,array &$coverage,int $perSpecialist=2): array
+    ?array $selectedRefs,array &$coverage,int $perSpecialist=2,?string $specialistOnly=null): array
 {
     $prefix='specialist:';
     $nativeRefs=null;
@@ -23,7 +23,7 @@ function vp3_initiative_specialist_evidence_v1(PDO $pdo,array $user,array $bindi
     $settings=vp3_coordination_rules_v1($pdo,$user,vp3_initiative_binding_agent_v1($binding));
     $items=[];$coverageBySpecialist=[];
     foreach($nativeRefs===null?[null]:array_chunk(array_unique($nativeRefs),24) as $batch){
-        $snapshot=vp3_coordination_sources_v1($pdo,$user,$binding,$batch,$now);
+        $snapshot=vp3_coordination_sources_v1($pdo,$user,$binding,$batch,$now,specialistOnly:$specialistOnly);
         $items+=$snapshot['items'];
         foreach($snapshot['coverage'] as $specialist=>$state){
             if(($coverageBySpecialist[$specialist]??null)==='unavailable')continue;

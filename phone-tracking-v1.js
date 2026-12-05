@@ -31,6 +31,7 @@
   const guestControls=byId('phone-trip-guest-controls'),guestMode=byId('phone-trip-guest-mode'),guestCreate=byId('phone-trip-guest-create');
   const guestCopy=byId('phone-trip-guest-copy'),guestRevoke=byId('phone-trip-guest-revoke'),guestUrl=byId('phone-trip-guest-url');
   const guestFeedback=byId('phone-trip-guest-feedback'),guestNote=byId('phone-trip-guest-note');
+  const guestReplies=byId('phone-trip-guest-replies'),guestLastReply=byId('phone-trip-guest-last-reply'),guestChat=byId('phone-trip-guest-chat');
   let guestScope='',guestWriting=false;
   const stopFavorite=byId('phone-trip-stop-favorite'),stopCompare=byId('phone-trip-stop-compare');
   const stopStatus=byId('phone-trip-stop-status'),stopAdd=byId('phone-trip-stop-add'),stopRemove=byId('phone-trip-stop-remove');
@@ -406,27 +407,38 @@
     const link=active&&guest.link?.expires_epoch>seconds()?guest.link:null;
     guestControls.hidden=!active;
     const next=active?[device.id,guest.trip_ref,link?.href].join(':'):'';
-    if(next!==guestScope){guestScope=next;guestFeedback.textContent='';guestUrl.hidden=true;guestMode.value=link?.mode??'eta';}
+    if(next!==guestScope){guestScope=next;guestFeedback.textContent='';guestUrl.hidden=true;guestMode.value=link?.mode??'eta';guestReplies.checked=Boolean(link?.allow_replies);}
     guestMode.disabled=guestCreate.disabled=guestRevoke.disabled=guestCopy.disabled=!available||writing||guestWriting;
+    if(link&&!guestWriting)guestReplies.checked=link.allow_replies===true;
+    guestReplies.disabled=guestCreate.disabled||guest?.replies_ready!==true;
+    const last=active&&guest.last_reply;
+    guestLastReply.hidden=guestChat.hidden=!last;
+    guestLastReply.textContent=last?'Guest reply · '+last.label+' · '+timestamp(last.epoch):'';
+    if(last)guestChat.href='chat.php?agent=system&conversation_id='+encodeURIComponent(last.conversation_id)+'&message_id='+encodeURIComponent(last.message_id);
+    else guestChat.removeAttribute('href');
     guestCreate.textContent=link?'Replace link':'Create link';
     guestCopy.hidden=guestRevoke.hidden=!link;
     guestUrl.value=link?new URL(link.href,location.href).href:'';
     guestNote.textContent=link?(link.mode==='map'?'ETA + live map':'ETA only')+' · Expires when the trip ends or at '+timestamp(link.expires_epoch)+'.'
       :'Anyone with the link can view the detail you choose for this trip.';
   }
-  async function changeTripGuest(mode){
+  async function changeTripGuest(mode,toggle=false){
     const device=selected(),guest=device?.trip_guest;
     if(guestControls.hidden||!guest||guestWriting||writing||!available)return;
+    const allow=guestReplies.checked;
     guestWriting=true;renderTripGuest(device);
     try{
-      const result=await request('owner_trip_guest_set',{device_id:device.id,trip_ref:guest.trip_ref,mode});
+      const fields={device_id:device.id,trip_ref:guest.trip_ref};
+      const result=toggle?await request('owner_trip_guest_toggle',{...fields,link_ref:guest.link.link_ref,allow_replies:allow})
+        :await request('owner_trip_guest_set',{...fields,mode,allow_replies:mode!==null&&allow});
       const current=devices.find(d=>d.id===device.id);
       if(current&&current.owner_location?.trip?.current?.trip_ref===guest.trip_ref)current.trip_guest=result.trip_guest;
       renderTripGuest(selected());
-      if(selected()?.id===device.id)guestFeedback.textContent=mode===null?'Link access ended.':'Trip link ready to copy.';
+      if(selected()?.id===device.id)guestFeedback.textContent=toggle?(allow?'Pickup replies enabled.':'Pickup replies turned off.'):mode===null?'Link access ended.':'Trip link ready to copy.';
     }catch(error){if(selected()?.id===device.id)guestFeedback.textContent=error.status?error.message:'Couldn’t update link access. Try again.';}
     finally{guestWriting=false;renderTripGuest(selected());void refresh();}
   }
+  guestReplies.addEventListener('change',event=>{if(event.isTrusted&&selected()?.trip_guest?.link)void changeTripGuest(guestMode.value,true);});
   guestCreate.addEventListener('click',event=>{if(event.isTrusted)void changeTripGuest(guestMode.value);});
   guestRevoke.addEventListener('click',event=>{if(event.isTrusted)void changeTripGuest(null);});
   guestCopy.addEventListener('click',async event=>{

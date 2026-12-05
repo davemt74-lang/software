@@ -184,7 +184,7 @@ try{
  await page.evaluate(()=>fault='');await page.clock.resume();await start();assert.equal(await off(),false);
  pass('a stalled camera preview times out, releases its stream and supports explicit Retry');
 
- await fresh('');await start();await page.evaluate(()=>fault='hand_silent');await page.locator('[data-motion-enabled]').check();
+ await fresh('');await start();await page.getByRole('tab',{name:'Pinch navigation'}).click();await page.evaluate(()=>fault='hand_silent');await page.locator('[data-motion-enabled]').check();
  await page.waitForFunction(()=>!document.querySelector('[data-motion-enabled]').checked);
  assert.equal(await off(),false);assert.equal(await page.evaluate(()=>VP3AgentEyes.diagnostics().startup.failure.stage),'hand_models');
  await page.evaluate(()=>fault='');await page.locator('[data-motion-enabled]').check();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics?.inferred>0);

@@ -185,6 +185,8 @@ jobs:
           node tests/planning-specialist-settings-http.mjs
           node tests/gmail-inbox-initial-ui-browser.mjs
           node tests/agent-eyes-portraits-browser.mjs
+          node tests/agent-eyes-profile-improvement-browser.mjs
+          node tests/agent-eyes-live-participants-browser.mjs
           node tests/chat-voice-enrollment-browser.mjs
           node tests/activity-center-layout-browser.mjs
           node tests/agent-voice-guard-browser.mjs
@@ -895,6 +897,8 @@ jobs:
         run: |
           php tests/agent-image-generation-v1.php | tee artifacts/image-domain.log
           php tests/agent-image-runtime-storage-v1.php | tee artifacts/image-runtime-storage.log
+          php tests/agent-image-visual-findings-v1.php | tee artifacts/image-visual-findings.log
+          php tests/agent-image-participant-creative-v1.php | tee artifacts/image-participant-creative.log
           php tests/agent-image-transport-v1.php | tee artifacts/image-transport.log
           php tests/chat-image-composer-v1.php | tee artifacts/image-composer-domain.log
           node tests/chat-canvas-media-api.mjs | tee artifacts/image-media-api.log

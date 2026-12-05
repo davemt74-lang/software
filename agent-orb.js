@@ -730,7 +730,13 @@
         &&(data.shape==='orbit'||data.shape==='particle_face'))window.dispatchEvent(new CustomEvent('vp3:agent-orb-shape',{detail:{shape:data.shape}}));
       if(data.kind==='jobs'&&data.source!=='gmail_work'&&String(data.ownerKey)===String(adapter.ownerKey)&&frameJobsAllowed(data.activity_context))setJobs(data.source,data.jobs);
       if(data.kind==='voice-filter-status')window.dispatchEvent(new CustomEvent('vp3:voice-filter-remote-status',{detail:{message:String(data.message||'').slice(0,300)}}));
-      if(data.kind==='open-eyes-gallery'){const panel=document.querySelector('.vp3-eyes-panel');if(panel?.hidden)window.VP3AgentEyes?.toggle?.();document.querySelector('.vp3-eyes-portraits')?.scrollIntoView({block:'nearest'});}
+      if(data.kind==='open-eyes-gallery'){
+        if(window.VP3AgentEyes?.openGallery)window.VP3AgentEyes.openGallery();
+        else{
+          if(document.querySelector('.vp3-eyes-panel')?.hidden)window.VP3AgentEyes?.toggle?.();
+          document.querySelector('.vp3-eyes-portraits')?.scrollIntoView({block:'nearest'});
+        }
+      }
       if(data.kind==='user-turn')void Promise.resolve(window.VP3AgentEyes?.hear?.(String(data.text||'').slice(0,240),{voice:data.voice===true,known_voice:data.known_voice===true})).finally(()=>{if(typeof data.photoRoute==='string'&&data.photoRoute.length<=64)frame?.contentWindow?.postMessage({channel:'vp3-orb',kind:'photo-reply-complete',id:data.photoRoute},origin);}).catch(()=>{});
       if(data.kind==='ready'){if(pendingTools){pendingTools=false;command('tools');}if(pendingVoiceToggle){pendingVoiceToggle=false;command('voice-toggle');}frame.contentWindow.postMessage({channel:'vp3-orb',kind:'introduction-window',mode:introductionMode},origin);frame.contentWindow.postMessage({channel:'vp3-orb',kind:'participant-presence',value:window.VP3ParticipantContinuity?.snapshot()},origin);frame.contentWindow.postMessage({channel:'vp3-orb',kind:'participant-selection',value:window.VP3ParticipantContinuity?.selectedContext()},origin);}
       if(data.kind==='participant-selection')window.VP3ParticipantContinuity?.setSelection(data.value,true);

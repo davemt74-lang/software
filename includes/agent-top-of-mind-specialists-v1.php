@@ -610,6 +610,11 @@ function vp3_location_specialist_status_v1(PDO $pdo,array $user,array $principal
     $parts = [];
     if ($active) $parts[] = $active === 1 ? '1 active arrival alert.' : $active.' active arrival alerts.';
     if ($pending) $parts[] = $pending === 1 ? '1 alert awaits phone approval.' : $pending.' alerts await phone approval.';
+    require_once __DIR__.'/phone-trip-pickup-replies-v1.php';
+    if(vp3_location_pickup_pending_v1($pdo,(int)$user['id'],$agentId,$cid)){
+        $row['state']='active';$row['detail']='A guest pickup reply is waiting in this Chat.';
+        return $row;
+    }
     if ($parts) {
         $row['state'] = $pending ? 'awaiting_consent' : 'armed';
         $row['detail'] = implode(' ',$parts);
@@ -787,7 +792,7 @@ function vp3_top_of_mind_specialists_v1(PDO $pdo,array $user,array $principal,in
 }
 
 /** Recheck both the assessment's sources and its specialist reports before showing its private finding. */
-function vp3_top_of_mind_latest_finding_v1(PDO $pdo,array $user,array $policy,array $runs,int $now): ?array
+function vp3_top_of_mind_latest_finding_v1(PDO $pdo,array $user,array $policy,array $runs,int $now,bool $visualOnly=false): ?array
 {
     $eligible=array_filter($runs,static fn(array $run):bool=>$run['capability_key']==='initiative.plan'&&$run['status']==='completed');
     if(!$eligible)return null;
@@ -807,13 +812,13 @@ function vp3_top_of_mind_latest_finding_v1(PDO $pdo,array $user,array $policy,ar
         if(!is_array($goal['sources']??null)||!in_array($result['effect_state']??null,['assignments_queued','existing_assignments','idle'],true))continue;
         $toolResult=$result['initiative_tool_result']??null;
         if(!is_array($toolResult))continue;
-        $text=vp3_top_of_mind_finding_v1($pdo,$user,$policy,$goal,$toolResult,(string)$row['completed_at'],$now);
-        if($text!==null)return ['text'=>$text,'completed_at'=>vp3_top_of_mind_lease_time_v1($row['completed_at'])];
+        $text=vp3_top_of_mind_finding_v1($pdo,$user,$policy,$goal,$toolResult,(string)$row['completed_at'],$now,$visualOnly);
+        if($text!==null)return ['text'=>$text,'completed_at'=>vp3_top_of_mind_lease_time_v1($row['completed_at'])]+($visualOnly?['run_id'=>(int)$row['run_id']]:[]);
     }
     return null;
 }
 
-function vp3_top_of_mind_finding_v1(PDO $pdo,array $user,array $policy,array $goal,array $toolResult,string $updatedAt,int $now): ?string
+function vp3_top_of_mind_finding_v1(PDO $pdo,array $user,array $policy,array $goal,array $toolResult,string $updatedAt,int $now,bool $visualOnly=false): ?string
 {
     $finding=vp3_initiative_brainstorm_tool_result_v1($toolResult)['output']['finding']??null;
     $updated=vp3_top_of_mind_lease_time_v1($updatedAt);
@@ -824,8 +829,8 @@ function vp3_top_of_mind_finding_v1(PDO $pdo,array $user,array $policy,array $go
             $goal['canonical_sources']??[],vp3_initiative_binding_agent_v1($policy),$goal['capability_sources']??[]):[];
         $authority=[];
         $reportKey=$goal['report_only']??null;
-        $reports=is_string($reportKey)?vp3_initiative_specialist_report_only_v1($pdo,$user,$policy,$reportKey)
-            :vp3_initiative_specialist_reports_v1($pdo,$user,$policy,$evidence,$authority);
+        $reports=is_string($reportKey)?vp3_initiative_specialist_report_only_v1($pdo,$user,$policy,$reportKey,!$visualOnly)
+            :vp3_initiative_specialist_reports_v1($pdo,$user,$policy,$evidence,$authority,false,!$visualOnly,!$visualOnly);
         if(array_diff($finding['report_keys'],vp3_initiative_brainstorm_report_keys_v1($reports)))return null;
         if($authority)vp3_initiative_specialist_reports_current_v1($pdo,$user,$policy,$authority);
         vp3_initiative_access_v1($pdo,$user,$policy);

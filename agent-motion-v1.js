@@ -9,7 +9,7 @@
   const safe=()=>!document.hidden&&document.hasFocus()&&window.VP3AgentEyes?.motionSource?.();
   async function boot(){
     if(window.VP3AgentMotion||!window.VP3_ORB_ADAPTER)return;
-    const host=document.querySelector('.vp3-eyes-content');if(!host)return;
+    const host=document.querySelector('[data-eyes-pane="pinch-navigation"], .vp3-eyes-content:not(.vp3-eyes-tab-pane)');if(!host)return;
     const section=document.createElement('section');section.className='vp3-motion';section.setAttribute('aria-label','Pinch and motion training');
     section.innerHTML='<h3>Pinch &amp; motion examples</h3><label><input type="checkbox" data-motion-enabled> Enable Pinch hand controls</label><p>Uses the Agent Eyes camera. Show one hand. Point toward a motion button, pinch, then release to select it.</p><p data-motion-status role="status">Pinch is off.</p><details data-motion-training><summary>Personal motion examples</summary><p>Record a short hand motion, review the skeleton and save it privately. Saving an example does not train motion recognition yet.</p><label>Motion name<input type="text" data-motion-label maxlength="80" placeholder="For example: pinch and release"></label><label><input type="checkbox" data-motion-consent> I agree to record and save my hand landmarks to my personal training inbox.</label><div class="vp3-eyes-actions"><button type="button" data-motion-record data-motion-target="record" disabled>Record example</button><button type="button" data-motion-stop data-motion-target="stop" disabled>Stop &amp; review</button><button type="button" data-motion-replay data-motion-target="replay" disabled>Replay</button><button type="button" data-motion-discard data-motion-target="discard" disabled>Discard</button><button type="button" data-motion-save disabled>Save reviewed example</button></div><canvas data-motion-preview hidden width="320" height="240" aria-label="Recorded hand skeleton preview"></canvas><p data-motion-review role="status">No recording. Camera video is never saved.</p><button type="button" data-motion-refresh>Open personal training inbox</button><ul data-motion-inbox></ul></details>';
     host.append(section);
@@ -83,7 +83,7 @@
     function gestureCurrent(){const source=safe();return !!(enabled.checked&&source&&key(source.context)===activeKey&&source.capture_id===captureId&&performance.now()-lastGestureFrameAt<=250);}
     function performAction(action){
       if(action==='focus_chat'){const input=document.getElementById('chatInput');if(!input||input.disabled||input.readOnly)return false;window.VP3_ORB_ADAPTER.focusChat?.();return document.activeElement===input;}
-      if(action==='open_examples'){q('[data-motion-training]').open=true;q('[data-motion-training] summary').focus();q('[data-motion-training]').scrollIntoView({block:'nearest'});return true;}
+      if(action==='open_examples'){window.VP3AgentEyes?.open?.('pinch-navigation');q('[data-motion-training]').open=true;q('[data-motion-training] summary').focus();q('[data-motion-training]').scrollIntoView({block:'nearest'});return true;}
       if(action==='stop_agent'){const stop=window.VP3_ORB_ADAPTER?.stop;if(typeof stop!=='function')return false;window.VP3_ORB_ADAPTER.cancelResponseWindow?.();stop();return true;}
       if(action==='pause_pinch'){suspend('Pinch paused by gesture.','gesture_paused');return true;}
       if(action==='stop_camera'){const stop=window.VP3AgentEyes?.stop;if(typeof stop!=='function')return false;void stop();return true;}

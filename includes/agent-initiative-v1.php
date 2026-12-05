@@ -276,6 +276,13 @@ function vp3_initiative_evidence_scoped_v1(PDO $pdo,array $user,DateTimeImmutabl
         require_once __DIR__.'/agent-initiative-brainstorm-specialist-v1.php';
         $evidence+=vp3_brainstorm_evidence_v1($pdo,$user,$binding,$selectedRefs,$evidence,$coverage);
     }
+    if($selectedRefs!==null && array_filter($selectedRefs,static fn($ref)=>is_string($ref)&&str_starts_with($ref,'visual-idea:'))){
+        require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
+        require_once __DIR__.'/agent-initiative-media-image-source-v1.php';
+        if(vp3_initiative_media_image_enabled_v1($pdo,$user,$agentId)){
+            $evidence+=vp3_visual_finding($pdo,$user,$binding,$now,$selectedRefs);
+        }
+    }
     ksort($evidence);
     return $evidence;
 }
@@ -1687,6 +1694,10 @@ function vp3_initiative_report_gate_v1(PDO $pdo,array $user,int $cid,?int $agent
 
 function vp3_initiative_suggestion_delivery_ready_v1(PDO $pdo,array $user,array $goal): bool
 {
+    if(($goal['tool']??'')==='image.prepare'&&str_starts_with($goal['primary']??'','visual-idea:')){
+        require_once __DIR__.'/agent-initiative-visual-findings-v1.php';
+        return !vp3_visual_chat_waiting_for_owner_v1($pdo,$user,$goal['binding']);
+    }
     if(($goal['tool']??null)==='playlist.prepare'){
         require_once __DIR__.'/agent-media-entertainment-v1.php';
         return vp3_media_offer_gate_v1($pdo,$user,(int)$goal['binding']['conversation_id'])==='ready';

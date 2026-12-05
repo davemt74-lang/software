@@ -20,11 +20,19 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
         $input=vp3_phone_http_json_v1();
         $pdo=db();
         if(!$pdo)throw new RuntimeException('Trip temporarily unavailable.',503);
+        if(array_key_exists('choice',$input)){
+            if(count($input)!==3||!array_key_exists('revision',$input))throw new RuntimeException('Invalid reply.',422);
+            $reply=vp3_phone_trip_guest_read_v1($pdo,$input['capability']??null,time(),['choice'=>$input['choice'],'revision'=>$input['revision']]);
+            if(!$reply)throw new RuntimeException('Trip link unavailable.',404);
+            vp3_phone_http_send_v1($reply);
+            exit;
+        }
         $view=count($input)===1?vp3_phone_trip_guest_read_v1($pdo,$input['capability']??null,time()):null;
         if(!$view)throw new RuntimeException('Trip link unavailable.',404);
         vp3_phone_http_send_v1(['trip'=>$view]);
     }catch(Throwable $error){
-        http_response_code($error instanceof RuntimeException&&in_array($error->getCode(),[400,404,413,415,422],true)?404:503);
+        $status=$error instanceof RuntimeException&&!($error instanceof PDOException)?(int)$error->getCode():503;
+        http_response_code(in_array($status,[403,409,429],true)?$status:(in_array($status,[400,404,413,415,422],true)?404:503));
         echo '{"ok":false,"error":"Trip link unavailable."}';
     }
     exit;
@@ -48,6 +56,13 @@ if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET'){http_response_code(405);exit;}
     <h1>Shared trip</h1>
     <p data-trip-eta hidden></p>
     <p data-trip-message role="status">Opening trip link…</p>
+    <section data-pickup-replies aria-label="Pickup replies" hidden>
+      <h2>Pickup reply</h2>
+      <?php foreach(VP3_TRIP_PICKUP_LABELS_V1 as $choice=>$label): ?>
+      <button type="button" data-pickup-choice="<?= e($choice) ?>"><?= e($label) ?></button>
+      <?php endforeach; ?>
+    </section>
+    <p data-pickup-feedback role="status"></p>
     <section data-trip-map hidden aria-label="Live trip map"></section>
   </main>
 </body>

@@ -45,7 +45,7 @@ try{
  const page=await browser.newPage({viewport:{width:1200,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'text/javascript',body:readyHumanFixture(mock)}));
  const origin=`http://127.0.0.1:${server.address().port}`;
- const open=async(owner=1)=>{await page.goto(origin+'/?owner='+owner);await page.waitForFunction(()=>window.VP3AgentMotion&&window.VP3AgentEyes);await page.evaluate(()=>VP3AgentEyes.toggle());await page.locator('[data-motion-mappings] summary').click();await page.waitForFunction(()=>document.querySelectorAll('[data-gesture-trigger]').length===6);};
+ const open=async(owner=1)=>{await page.goto(origin+'/?owner='+owner);await page.waitForFunction(()=>window.VP3AgentMotion&&window.VP3AgentEyes);await page.evaluate(()=>VP3AgentEyes.toggle());await page.getByRole('tab',{name:'Pinch navigation'}).click();await page.locator('[data-motion-mappings] summary').click();await page.waitForFunction(()=>document.querySelectorAll('[data-gesture-trigger]').length===6);};
  const ready=async()=>{await page.evaluate(()=>VP3AgentEyes.start());await page.locator('[data-motion-enabled]').check();await page.waitForFunction(()=>VP3AgentMotion.diagnostics().metrics?.inferred>=5);};
  const mode=async value=>{await page.locator('[data-gesture-mode]').selectOption(value);await page.waitForFunction(v=>VP3AgentMotion.diagnostics().gesture_actions.mode===v,value);};
  // Frame counts alone do not prove a debounced pose: runner delays can reset
@@ -104,7 +104,7 @@ try{
  await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw Error('Storage blocked');};});await page.locator('[data-gesture-trigger=hold]').selectOption('pause_pinch');assert.match(await page.locator('[data-gesture-status]').innerText(),/browser storage is unavailable/);
  await page.locator('[data-gesture-reset]').click();assert.equal(await page.locator('[data-gesture-trigger=hold]').inputValue(),'stop_agent');
  pass('blocked browser storage retains usable local preferences and Reset');
- const bare=async()=>{await page.goto(origin);await page.waitForFunction(()=>window.VP3AgentMotion&&window.VP3AgentEyes);await page.evaluate(()=>VP3AgentEyes.toggle());await page.locator('[data-motion-mappings] summary').click();};
+ const bare=async()=>{await page.goto(origin);await page.waitForFunction(()=>window.VP3AgentMotion&&window.VP3AgentEyes);await page.evaluate(()=>VP3AgentEyes.toggle());await page.getByRole('tab',{name:'Pinch navigation'}).click();await page.locator('[data-motion-mappings] summary').click();};
  const reopen=async()=>{await page.locator('[data-motion-mappings] summary').click();await page.locator('[data-motion-mappings] summary').click();await page.waitForFunction(()=>document.querySelectorAll('[data-gesture-trigger]').length===6);};
  for(const asset of ['modules/agent-motion-v1.js','modules/pinch/v1.7.0/hand-poses.js']){
   const pattern='**/'+asset+'*';let blocked=true;
@@ -115,7 +115,7 @@ try{
  pass('blocked root and dependency ESM downloads recover by reopening, without refresh or sensors');
  let releaseModule,holding=true;const pattern='**/modules/agent-motion-v1.js*';
  await page.route(pattern,async route=>{if(holding)await new Promise(r=>releaseModule=r);return route.continue();});
- await page.goto(origin);await page.waitForFunction(()=>window.VP3AgentMotion);await page.clock.install();await page.evaluate(()=>VP3AgentEyes.toggle());await page.locator('[data-motion-mappings] summary').click();
+ await page.goto(origin);await page.waitForFunction(()=>window.VP3AgentMotion);await page.clock.install();await page.evaluate(()=>VP3AgentEyes.toggle());await page.getByRole('tab',{name:'Pinch navigation'}).click();await page.locator('[data-motion-mappings] summary').click();
  while(!releaseModule)await new Promise(r=>setTimeout(r,10));await page.clock.runFor(15010);
  await page.waitForFunction(()=>document.querySelector('[data-gesture-status]').textContent.includes('could not load'));
  holding=false;releaseModule();await page.clock.resume();await reopen();await page.unroute(pattern);

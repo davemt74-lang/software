@@ -214,6 +214,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && artist_listening_v172_schema_ready()
         && artist_listening_v237_schema_ready()
         && studio_participants_schema_ready()
+        && studio_participants_local_consent_ready()
+        && table_exists('vp3_participant_creative_photos_v1')
         && studio_voice_profile_schema_ready()
         && user_agent_system_schema_ready_v236()
         && vp3_phone_schema_ready_v100()
@@ -453,6 +455,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && vp3_profile_call_activity_schema_ready_pa3c($schemaConnection)
         && vp3_phone_schema_ready_v1($schemaConnection)
         && vp3_phone_trip_guest_ready_v1($schemaConnection)
+        && vp3_trip_pickup_ready_v1($schemaConnection)
         && vp3_phone_trip_stop_history_ready_v1($schemaConnection)
         && schema_metadata_column_exists($schemaConnection,'vp3_phone_trip_stops_v1','queue_json')
         && vp3_phone_communication_ready_v1($schemaConnection)
@@ -599,6 +602,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vp3_profile_image_catalog_install_v1($pdo);
             artist_listening_v237_ensure_schema();
             studio_participants_ensure_schema();
+            require_once __DIR__.'/includes/participant-creative-photos-v1.php';
+            vp3_participant_creative_install($pdo);
             studio_voice_profile_ensure_schema();
             user_agent_system_ensure_schema_v236();
             vp3_chat_read_ensure_schema_v1($pdo);

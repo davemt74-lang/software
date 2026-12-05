@@ -63,7 +63,7 @@ try{if(function_exists('user_calendar_default_timezone_v1300')&&db() instanceof 
 <script src="<?= e(url('/agent-live-context-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-live-context-v1.js'),0,12))) ?>" defer></script>
 <link rel="stylesheet" href="<?= e(url('/participant-updates-v1.css?v=3')) ?>">
 <script src="<?= e(url('/participant-updates-v1.js?v=2')) ?>" defer></script>
-<script src="<?= e(url('/participant-recovery-v1.js?v=1')) ?>" defer></script>
+<script src="<?= e(url('/participant-recovery-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/participant-recovery-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-participant-continuity.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-participant-continuity.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-orb.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-orb.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/chat-loading-progress-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/chat-loading-progress-v1.js'),0,12))) ?>" defer></script>
@@ -71,16 +71,19 @@ try{if(function_exists('user_calendar_default_timezone_v1300')&&db() instanceof 
 <link rel="stylesheet" href="<?= e(url('/agent-page-engagement-v1.css?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-page-engagement-v1.css'),0,12))) ?>">
 <script src="<?= e(url('/agent-page-engagement-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-page-engagement-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-orb-particles.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-orb-particles.js'),0,12))) ?>" defer></script>
+<script src="<?= e(url('/agent-eyes-profile-guide.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes-profile-guide.js'), 0, 12))) ?>" defer></script>
+<script src="<?= e(url('/agent-eyes-creative-photos.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes-creative-photos.js'), 0, 12))) ?>" defer></script>
+<script src="<?= e(url('/agent-eyes-live-participants.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes-live-participants.js'), 0, 12))) ?>" defer></script>
 <script src="<?= e(url('/agent-eyes.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes.js'), 0, 12))) ?>" defer></script>
 <link rel="stylesheet" href="<?= e(url('/agent-motion-v1.css?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-motion-v1.css'),0,12))) ?>">
 <script src="<?= e(url('/agent-motion-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-motion-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-screen-review-v1.js?v=1')) ?>" defer></script>
 <script src="<?= e(url('/agent-screen-watch-zone.js?v=2')) ?>" defer></script>
 <script src="<?= e(url('/agent-screen-share.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-screen-share.js'),0,12))) ?>" defer></script>
-<script src="<?= e(url('/agent-trained-voice.js?v=voice-learning-v1')) ?>" defer></script>
+<script src="<?= e(url('/agent-trained-voice.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-trained-voice.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-voice-guard.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-voice-guard.js'),0,12))) ?>" defer></script>
 
-<script src="<?= e(url('/agent-tv-watching.js?v=eyes-workbench-frame-v1')) ?>" defer></script>
+<script src="<?= e(url('/agent-tv-watching.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-tv-watching.js'),0,12))) ?>" defer></script>
 
 <script src="<?= e(url('/agent-orb-motion.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-orb-motion.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-welcome.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-welcome.js'),0,12))) ?>" defer></script>
@@ -90,6 +93,6 @@ try{if(function_exists('user_calendar_default_timezone_v1300')&&db() instanceof 
 <script src="<?= e(url('/agent-reminders.js?v=participant-updates-v1')) ?>" defer></script>
 
 <link rel="stylesheet" href="<?= e(url('/chat-voice-enrollment-v1.css?v=voice-learning-v1')) ?>">
-<script src="<?= e(url('/chat-voice-enrollment-v1.js?v=voice-learning-v1')) ?>" defer></script>
+<script src="<?= e(url('/chat-voice-enrollment-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/chat-voice-enrollment-v1.js'), 0, 12))) ?>" defer></script>
 
 <script src="<?= e(url('/chat-participant-setup-v2.js?v=1')) ?>" defer></script>

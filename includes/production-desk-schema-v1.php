@@ -31,6 +31,18 @@ function vp3_desk_video_revisions_ready_v1(PDO $pdo): bool
         && schema_metadata_table_exists($pdo,'vp3_desk_video_revision_signals_v1');
 }
 
+/** Cheap capability check: legacy and unrelated Phone Chat polls must not
+ * load the full Desk service merely because its optional schema is installed. */
+function vp3_desk_video_revision_chat_pending_v1(PDO $pdo,int $owner,int $agent,int $conversation): bool
+{
+    if (!vp3_desk_video_revisions_ready_v1($pdo)) return false;
+    $q=$pdo->prepare('SELECT 1 FROM vp3_desk_video_revision_signals_v1
+        WHERE recipient_id=? AND agent_id=? AND conversation_id=? AND announced=0
+        AND (delivered=0 OR message_id IS NOT NULL) LIMIT 1');
+    $q->execute([$owner,$agent,$conversation]);
+    return (bool)$q->fetchColumn();
+}
+
 /** Explicit Database Upgrade only. Desk content is shared; layout belongs to a member. */
 function vp3_desk_install_v1(PDO $pdo, string $tail): void
 {

@@ -93,10 +93,10 @@ function vp3_eyes_advance_visit(PDO $pdo,array $user,array $event,bool $duplicat
         $current=$pdo->prepare('SELECT * FROM studio_participants WHERE id=? AND owner_user_id=?'.($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
         $current->execute([$event['participant_id'],$owner]);
         $profile=$current->fetch(PDO::FETCH_ASSOC)?:[];
-        if(empty($profile['is_active'])||empty($profile['recognition_consent']))$profile=[];
+        if(empty($profile['is_active'])||studio_participants_local_consent_revision($profile,'visual')==='')$profile=[];
     }
     $matchId=(int)($profile['id']??0);
-    $consentRevision=(string)($profile['consent_updated_at']??'');
+    $consentRevision=studio_participants_local_consent_revision($profile,'visual');
     $correlationId=(string)($row['correlation_id']??'');
     if(!$visit){
         $visit=array_intersect_key($event,array_flip(['conversation_id','agent_namespace','track_id','capture_id']));
@@ -148,7 +148,7 @@ function vp3_eyes_visit(PDO $pdo,array $user,string $ref,int $conversationId,str
         $scope=vp3_eyes_conversation_context($pdo,$user,$conversationId);
         $profile=studio_participants_profile($pdo,$user,(int)$visit['participant_id']);
     }catch(RuntimeException $e){return null;}
-    if($scope['agent_namespace']!==$agentNamespace||empty($profile['is_active'])||empty($profile['recognition_consent'])
-        ||(string)($profile['consent_updated_at']??'')!==$visit['consent_revision'])return null;
+    if($scope['agent_namespace']!==$agentNamespace||empty($profile['is_active'])||studio_participants_local_consent_revision($profile,'visual')===''
+        ||studio_participants_local_consent_revision($profile,'visual')!==$visit['consent_revision'])return null;
     return vp3_eyes_visit_receipt($uuid,$visit)+['display_name'=>(string)$profile['display_name'],'authentication_authority'=>false];
 }

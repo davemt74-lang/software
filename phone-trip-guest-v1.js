@@ -6,12 +6,15 @@
   let capability='',generation=0,controller=null;
   let map=null,marker=null,line=null,timer=null,reading=false,closed=false;
   let lastFix=0,clockDelta=0,expiryTimer=null,etaTimer=null;
+  const replies=root.querySelector('[data-pickup-replies]'),feedback=root.querySelector('[data-pickup-feedback]');
+  const buttons=[...replies.querySelectorAll('button')];
+  let sending=false,replyRevision=0;
   const serverNow=()=>Math.floor(Date.now()/1000)+clockDelta;
   const waiting=()=>[window.VP3PhoneTripStatusV1.gpsAge(lastFix,serverNow()),'Waiting for fresh GPS.'].filter(Boolean).join(' · ');
   const coordinates=value=>Array.isArray(value)&&value.length===2&&value.every(Number.isFinite)&&Math.abs(value[0])<=90&&Math.abs(value[1])<=180;
 
   function clearMap(){marker?.remove();line?.remove();marker=line=null;mapHost.hidden=true;}
-  function clear(messageText){clearTimeout(expiryTimer);clearTimeout(etaTimer);eta.hidden=true;eta.textContent='';clearMap();message.textContent=messageText;}
+  function clear(messageText){replies.hidden=true;clearTimeout(expiryTimer);clearTimeout(etaTimer);eta.hidden=true;eta.textContent='';clearMap();message.textContent=messageText;}
   function draw(point,path){
     if(!window.L||!coordinates(point)){clearMap();return;}
     mapHost.hidden=false;
@@ -47,6 +50,8 @@
       if(attempt!==generation||document.hidden)return;
       clockDelta=trip.server_epoch-Math.floor(Date.now()/1000);
       lastFix=trip.last_fix_epoch;
+      replies.hidden=trip.allow_replies!==true;
+      replyRevision=trip.reply_revision;
       const live=trip.state==='live'&&trip.fresh_until>serverNow();
       const hasEta=live&&Number.isSafeInteger(trip?.arrival_epoch)&&trip.valid_until>trip.server_epoch;
       eta.hidden=!hasEta;
@@ -64,7 +69,7 @@
         expiryTimer=setTimeout(()=>{
           if(attempt!==generation)return;
           if(serverNow()>=trip.expires_epoch)clear('This trip link has ended or is unavailable.');
-          else clear(waiting());
+          else{eta.hidden=true;eta.textContent='';clearMap();message.textContent=waiting();}
         },Math.max(0,expires-serverNow())*1000);
       }
     }catch{if(attempt===generation)clear(lastFix?waiting():'Connection interrupted. Checking for trip updates…');}
@@ -73,12 +78,36 @@
       if(attempt===generation){controller=null;reading=false;if(!closed&&!document.hidden)timer=setTimeout(refresh,5000);}
     }
   }
+  replies.addEventListener('click',async event=>{
+    const button=event.target.closest('button[data-pickup-choice]');
+    if(!button||!event.isTrusted||sending||closed||replies.hidden||document.hidden)return;
+    const attempt=generation;
+    sending=true;buttons.forEach(b=>b.disabled=true);
+    feedback.textContent='Sending…';
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+    try{
+      const response=await fetch(location.pathname,{method:'POST',credentials:'omit',cache:'no-store',signal:controller.signal,
+        headers:{'Content-Type':'application/json','X-VP3-Trip-Guest':'1'},
+        body:JSON.stringify({capability,choice:button.dataset.pickupChoice,revision:replyRevision})});
+      const data=await response.json();
+      if(attempt!==generation)return;
+      if(data.ok&&data.sent)feedback.textContent='Sent · '+button.textContent;
+      else if(response.status===429)feedback.textContent='Wait a few seconds before changing your reply.';
+      else if(response.status===409)feedback.textContent='Pickup status changed. Choose again.';
+      else if(response.status===403||response.status===404){replies.hidden=true;feedback.textContent='Pickup replies are unavailable.';}
+      else throw Error();
+    }catch{if(attempt===generation)feedback.textContent='Couldn’t confirm your reply. Try again.';}
+    finally{
+      clearTimeout(timeout);
+      if(attempt===generation){sending=false;buttons.forEach(b=>b.disabled=false);clearTimeout(timer);void refresh();}
+    }
+  });
   document.addEventListener('visibilitychange',()=>{
     clearTimeout(timer);
     if(document.hidden){if(!closed)clear('Checking for trip updates…');}else void refresh();
   });
   function openLink(){
-    generation++;lastFix=0;clearTimeout(timer);controller?.abort();reading=false;
+    generation++;lastFix=0;sending=false;feedback.textContent='';buttons.forEach(b=>b.disabled=false);clearTimeout(timer);controller?.abort();reading=false;
     capability=location.hash.slice(1);
     closed=!/^[a-f0-9]{32}\.[a-f0-9]{64}$/.test(capability);
     clear(closed?'This trip link has ended or is unavailable.':'Opening trip link…');

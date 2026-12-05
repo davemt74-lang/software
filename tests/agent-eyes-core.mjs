@@ -40,6 +40,38 @@ test('two observations cannot steal the same previous track',()=>{const {tracker
 test('ambiguous crossing starts fresh tracks without transferring introduced names',()=>{const {tracker,tick}=setup();const first=tracker.update([{box:[.2,.3,.1,.2]}]).rows[0];tracker.introduce(first.track_id,{id:'7',name:'David'});tick(900);tracker.update([{box:[.2,.3,.1,.2]},{box:[.4,.3,.1,.2]}],[{...profile,embeddings:[]}]);tick(900);const rows=tracker.update([{box:[.29,.3,.1,.2]},{box:[.31,.3,.1,.2]}],[{...profile,embeddings:[]}]).rows;assert.ok(rows.every(r=>!r.participant_id));});
 test('distinct appearances keep IDs through a crossing',()=>{const {tracker,tick}=setup();const a=x=>({box:[x,.3,.1,.2],embedding:v}),b=x=>({box:[x,.3,.1,.2],embedding:v2});let rows=tracker.update([a(.2),b(.5)]).rows;const ids=rows.map(r=>r.track_id);for(const [x,y] of [[.3,.4],[.4,.3],[.5,.2]]){tick(900);rows=tracker.update([b(y),a(x)]).rows;assert.equal(rows[0].track_id,ids[1]);assert.equal(rows[1].track_id,ids[0]);}});
 test('predicted movement keeps an accelerating track within the bounded gate',()=>{const {tracker,tick}=setup();const a=x=>({box:[x,.2,.1,.2],embedding:v});const first=tracker.update([a(.1)]).rows[0];for(const x of [.2,.33,.49]){tick(900);assert.equal(tracker.update([a(x)]).rows[0].track_id,first.track_id);}});
+test('persistent duplicate claims explain the ambiguity without repeated identity events',()=>{
+ const {tracker,tick}=setup(),both=[observation,{box:[.7,.3,.2,.3],embedding:v}];
+ for(let i=0;i<8;i++){
+  const frame=tracker.update(both,[profile]);
+  if(i>=2)assert.ok(frame.rows.every(row=>row.participant_id===''&&row.match_reason==='duplicate'));
+  assert.ok(frame.events.every(e=>e.event_type!=='identity_changed'));tick(900);
+ }
+});
+test('unknown track numbers remain stable when two detections reorder',()=>{
+ const {tracker,tick}=setup(),left={box:[.1,.2,.15,.3]},right={box:[.7,.2,.15,.3]};
+ const rows=tracker.update([left,right]).rows;tick(900);
+ const next=tracker.update([right,left]).rows;
+ assert.deepEqual(Array.from(next,r=>r.number),[rows[1].number,rows[0].number]);assert.notEqual(rows[0].number,rows[1].number);
+});
+test('a missing frame requires matching appearance to reclaim a visit',()=>{
+ const {tracker,tick}=setup();const first=tracker.update([observation],[profile]).rows[0];
+ tick(900);tracker.update([]);tick(900);
+ const row=tracker.update([{box:observation.box}],[profile]).rows[0];assert.notEqual(row.track_id,first.track_id);
+ assert.equal(row.participant_id,'');assert.equal(row.match_reason,'no-descriptor');
+});
+test('per-person correction checks the visible track and expected identity, and ends on loss',()=>{
+ const {tracker,tick}=setup(),other={id:'8',name:'Jamie',recognitionEnabled:false,embeddings:[]};
+ const original=JSON.stringify([profile,other]);let row;
+ for(let i=0;i<4;i++){row=tracker.update([observation],[profile,other]).rows[0];tick(900);}
+ assert.equal(tracker.correct(row.track_id,'wrong',other),null);
+ const changed=tracker.correct(row.track_id,'7',other);assert.equal(changed.identity_source,'manual_correction');
+ assert.equal(changed.authentication_authority,false);tick(900);
+ assert.equal(tracker.update([observation],[profile,other]).rows[0].participant_id,'8');
+ tracker.update([]);assert.equal(tracker.correct(row.track_id,'8',profile),null);tick(900);
+ assert.notEqual(tracker.update([observation],[profile,other]).rows[0].participant_id,'8');
+ assert.equal(JSON.stringify([profile,other]),original);
+});
 test('brief detector gaps reacquire the same visit without duplicate arrival',()=>{const {tracker,tick}=setup();let row;for(let i=0;i<5;i++){row=tracker.update([observation],[profile]).rows[0];tick(900);}tracker.update([]);tick(2300);const update=tracker.update([observation],[profile]);assert.equal(update.rows[0].track_id,row.track_id);assert.equal(update.rows[0].tracking_state,'reacquired');assert.equal(update.events.length,0);});
 test('a long dropout starts a new track and cannot inherit an introduced identity',()=>{const {tracker,tick}=setup();const row=tracker.update([observation]).rows[0];tracker.introduce(row.track_id,{id:'7',name:'David'});tick(4500);const next=tracker.update([observation],[{...profile,embeddings:[]}]).rows[0];assert.notEqual(next.track_id,row.track_id);assert.equal(next.participant_id,'');});
 test('large size changes cannot transfer a track',()=>{const {tracker,tick}=setup();const old=tracker.update([{box:[.2,.2,.05,.05]}]).rows[0];tick(900);assert.notEqual(tracker.update([{box:[.15,.15,.2,.2]}]).rows[0].track_id,old.track_id);});

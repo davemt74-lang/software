@@ -289,6 +289,35 @@ if(function_exists('curl_init')){
     $mapLink=$guest(array_replace($guestIntent,['mode'=>'map','request_id'=>bin2hex(random_bytes(16))]));
     ppd_check($readGuest($etaLink)===null&&$readGuest($mapLink)['point']===[33.455,-112.07],
         'changing guest detail replaces the capability and shares the live point only in map mode');
+    require_once dirname(__DIR__).'/includes/phone-tracking-chat-v1.php';
+    $chatPk=$dsn?'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY':'INTEGER PRIMARY KEY';
+    $pdo->exec("CREATE TABLE chat_conversations(id $chatPk,user_id INT,user_agent_id INT,artist_workspace_id INT,is_shared INT,title VARCHAR(80),updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+    $pdo->exec("CREATE TABLE chat_messages(id $chatPk,conversation_id BIGINT UNSIGNED,user_id INT,role VARCHAR(16),message TEXT,context_json TEXT)");
+    $pdo->exec("INSERT INTO chat_conversations(id,user_id,title,is_shared) VALUES(20,1,'Personal',0),(21,2,'Other owner',0),(22,1,'Shared',1)");
+    vp3_phone_chat_schema_v1($pdo);
+    $toggle=['device_id'=>$id,'trip_ref'=>$routeRef,'link_ref'=>$mapLink['link_ref']];
+    $reply=fn($choice,$revision)=>vp3_phone_trip_guest_read_v1($pdo,$capability($mapLink),time(),compact('choice','revision'));
+    ppd_reject(403,fn()=>$reply('outside',0),'existing links start read-only');
+    ppd_reject(404,fn()=>vp3_phone_trip_guest_toggle_v1($pdo,2,$toggle+['allow_replies'=>true]),'another account cannot enable replies on this trip');
+    vp3_phone_trip_guest_toggle_v1($pdo,1,$toggle+['allow_replies'=>true]);
+    ppd_check($reply('five_minutes',0)['sent']&&$reply('five_minutes',0)['sent'],'link and retry acknowledge the same fixed guest choice');
+    ppd_check(vp3_location_pickup_pending_v1($pdo,1,0,20)&&!vp3_location_pickup_pending_v1($pdo,2,0,20)
+        &&!vp3_location_pickup_pending_v1($pdo,1,0,22)&&!vp3_location_pickup_pending_v1($pdo,1,3,20),'Location Specialist delivery targets only the owner’s private main Agent Chat');
+    ppd_reject(429,fn()=>$reply('coming_out',1),'rapid changes wait before adding a Chat turn');
+    ppd_reject(409,fn()=>$reply('coming_out',0),'a stale tab cannot overwrite a newer status');
+    ppd_reject(422,fn()=>$reply('arbitrary text',1),'only fixed guest replies enter Chat');
+    vp3_phone_sql_v1($pdo,'UPDATE vp3_trip_pickup_replies_v1 SET created_epoch=created_epoch-11 WHERE link_ref=?',[$mapLink['link_ref']]);
+    ppd_check($reply('coming_out',1)['sent'],'the guest can change their pickup status');
+    $ownerReply=vp3_phone_trip_guest_owner_view_v1($pdo,$d,time())['last_reply'];
+    ppd_check($ownerReply['label']==='Coming out'&&$ownerReply['conversation_id']===20,'owner trip card points to the same private Chat');
+    $pdo->exec('UPDATE chat_conversations SET is_shared=1 WHERE id=20');
+    ppd_reject(403,fn()=>$reply('outside',2),'a conversation changed to shared cannot receive guest text');
+    $pdo->exec('UPDATE chat_conversations SET is_shared=0 WHERE id=20');
+    vp3_phone_trip_guest_toggle_v1($pdo,1,$toggle+['allow_replies'=>false]);
+    ppd_reject(403,fn()=>$reply('outside',2),'turning replies off takes effect on an already-open guest page');
+    $updates=vp3_phone_transaction_v1($pdo,fn()=>vp3_location_pickup_updates_v1($pdo,1,20));
+    ppd_check(count($updates)===2&&$updates[0]['speech']==='Location Specialist · Guest reply: Give me 5 min'
+        &&$updates[1]['specialist']==='location'&&!vp3_location_pickup_pending_v1($pdo,1,0,20),'private reply receipts survive disabling and announce once in order');
     $guest(array_replace($guestIntent,['mode'=>null,'request_id'=>bin2hex(random_bytes(16))]));
     ppd_check($readGuest($mapLink)===null&&vp3_phone_trip_guest_owner_view_v1($pdo,$d,time())['link']===null,
         'ending guest access revokes that capability immediately');

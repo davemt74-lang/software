@@ -123,11 +123,14 @@ require __DIR__.'/includes/member-header.php';
             <h3>Temporary trip link</h3>
             <label for="phone-trip-guest-mode">Share with guests</label>
             <select id="phone-trip-guest-mode"><option value="eta">ETA only</option><option value="map">ETA + live map</option></select>
+            <label><input id="phone-trip-guest-replies" type="checkbox"> Allow pickup replies</label>
             <button type="button" id="phone-trip-guest-create">Create link</button>
             <button type="button" id="phone-trip-guest-copy" hidden>Copy link</button>
             <button type="button" id="phone-trip-guest-revoke" hidden>End link access</button>
             <input type="url" id="phone-trip-guest-url" aria-label="Trip link to copy" readonly hidden>
             <p class="phone-detail-meta" id="phone-trip-guest-note"></p>
+            <p id="phone-trip-guest-last-reply" hidden></p>
+            <a id="phone-trip-guest-chat" hidden>Open in Agent Chat</a>
             <p id="phone-trip-guest-feedback" role="status"></p>
           </section>
           <section id="phone-trip-stop" class="phone-notification-panel" aria-label="Optional trip stop" hidden>

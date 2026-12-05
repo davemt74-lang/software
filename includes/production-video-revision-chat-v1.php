@@ -4,14 +4,6 @@ require_once __DIR__.'/production-desk-v1.php';
 require_once __DIR__.'/private-owner-chat-v1.php';
 require_once __DIR__.'/phone-tracking-chat-v1.php';
 
-function vp3_desk_video_revision_chat_pending_v1(PDO $pdo,int $owner,int $agent,int $conversation): bool
-{
-    if (!vp3_desk_video_revisions_ready_v1($pdo)) return false;
-    return (bool)vp3_desk_q_v1($pdo,'SELECT 1 FROM vp3_desk_video_revision_signals_v1
-        WHERE recipient_id=? AND agent_id=? AND conversation_id=? AND announced=0
-        AND (delivered=0 OR message_id IS NOT NULL) LIMIT 1',[$owner,$agent,$conversation])->fetchColumn();
-}
-
 /** Deliver after the owner decision commits; never acquire the recipient's Chat
  * lock inside a different member's production mutation. */
 function vp3_desk_video_revision_chat_flush_v1(PDO $pdo,?int $owner=null,int $agent=0,int $conversation=0): void

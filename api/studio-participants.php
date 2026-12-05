@@ -122,6 +122,10 @@ function studio_participants_clone_voice(PDO $pdo, array $user, array $input): a
 
 $user = current_user();
 if (!$user || !has_permission('chat.access', $user)) studio_participants_json(false, ['error'=>'Studio participant access unavailable.'], 403);
+$expectedOwner = $_GET['owner_key'] ?? null;
+if ($expectedOwner !== null && (!is_string($expectedOwner) || $expectedOwner !== (string)$user['id'])) {
+    studio_participants_json(false, ['error'=>'Sign in to the original Agent Eyes account.'], 403);
+}
 $pdo = db();
 if (!$pdo) studio_participants_json(false, ['error'=>'Database unavailable.'], 503);
 try {
@@ -159,6 +163,22 @@ try {
     if ($csrf === '' || !hash_equals(csrf_token(), $csrf)) studio_participants_json(false, ['error'=>'Session expired. Refresh and try again.'], 419);
     $action = trim((string)($input['action'] ?? ''));
 
+    if (in_array($action,['creative_photo_status','creative_photo_save'],true)) {
+        require_once dirname(__DIR__).'/includes/participant-creative-photos-v1.php';
+        require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
+        if (vp3_participant_scope_v1()!==null) studio_participants_json(false,['error'=>'Owner Chat required.'],403);
+        if (!table_exists('vp3_participant_creative_photos_v1')) studio_participants_json(false,['error'=>'Run Database Upgrade for creative photo permissions.'],503);
+        try {
+            $id=$input['participant_id']??null;
+            if (!is_int($id)||$id<1) throw new InvalidArgumentException('Choose a saved participant.');
+            $grant=$action==='creative_photo_status'?vp3_participant_creative_state($pdo,$user,$id):vp3_participant_creative_save($pdo,$user,$id,$input);
+            studio_participants_json(true,['permission'=>$grant]);
+        } catch (PDOException $e) {
+            studio_participants_json(false,['error'=>'Creative photo permissions are temporarily unavailable.'],503);
+        } catch (DomainException|InvalidArgumentException|RuntimeException $e) {
+            studio_participants_json(false,['error'=>$e->getMessage()],in_array($e->getCode(),[403,404,409,503],true)?$e->getCode():422);
+        }
+    }
     if ($action === 'save_agent_details') {
         studio_participants_json(true, ['participant'=>vp3_participant_save_details($pdo,$user,$input)]);
     }
@@ -170,12 +190,22 @@ try {
         $profile = studio_participants_save_profile($pdo, $user, $input);
         studio_participants_json(true, ['participant_id'=>(int)$profile['id'],'profiles'=>studio_participants_list($pdo, $user)]);
     }
-    if ($action === 'allow_local_visual_recognition' || $action === 'allow_local_voice_recognition') {
-        if (($input['consent_confirmed'] ?? false) !== true) throw new RuntimeException('Participant consent is required.');
-        $participantId=max(0,(int)($input['participant_id']??0));
-        studio_participants_profile($pdo,$user,$participantId);
-        $pdo->prepare('UPDATE studio_participants SET recognition_consent=1,consent_updated_at=NOW() WHERE id=? AND owner_user_id=?')->execute([$participantId,(int)$user['id']]);
-        studio_participants_json(true,['profiles'=>studio_participants_list($pdo,$user)]);
+    $localConsent = match ($action) {
+        'allow_local_visual_recognition' => ['visual', true],
+        'allow_local_voice_recognition' => ['voice', true],
+        'revoke_local_visual_recognition' => ['visual', false],
+        'revoke_local_voice_recognition' => ['voice', false],
+        default => null,
+    };
+    if ($localConsent !== null) {
+        [$modality, $enable] = $localConsent;
+        $revision = $input['consent_revision'] ?? null;
+        if ($enable && (($input['consent_confirmed'] ?? false) !== true ||
+            !is_string($revision) || !preg_match('/^(?:[a-f0-9]{32})?$/D', $revision))) {
+            throw new RuntimeException('Current participant consent is required.');
+        }
+        $revision = studio_participants_set_local_consent($pdo, $user, (int)($input['participant_id'] ?? 0), $modality, $enable, $enable ? $revision : '');
+        studio_participants_json(true, ['consent_revision'=>$revision]);
     }
     if ($action === 'set_consent') {
         $profile = studio_participants_set_consent($pdo, $user, $input);
@@ -216,6 +246,7 @@ try {
     studio_participants_json(false, ['error'=>'Unsupported participant action.'], 422);
 } catch (Throwable $e) {
     $message = $e instanceof RuntimeException ? $e->getMessage() : 'Studio participant request failed.';
-    studio_participants_json(false, ['error'=>$message], $e instanceof RuntimeException ? 422 : 500);
+    $status = $e instanceof RuntimeException ? (in_array((int)$e->getCode(), [409, 503], true) ? (int)$e->getCode() : 422) : 500;
+    studio_participants_json(false, ['error'=>$message], $status);
 }
 

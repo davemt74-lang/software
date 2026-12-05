@@ -6,6 +6,7 @@
   const MODEL_ASSETS={participant_models:[['blazeface','blazeface.json'],['facemesh','facemesh.json'],['faceres','faceres.json']],hand_models:[['handtrack','handtrack.json'],['handskeleton','handlandmark-lite.json']]};
   const FACE_CONFIG={backend:'webgl',debug:false,modelBasePath:MODEL_BASE,face:{enabled:true,detector:{enabled:true,modelPath:'blazeface.json',maxDetected:8,minConfidence:.65},mesh:{enabled:true,modelPath:'facemesh.json'},description:{enabled:true,modelPath:'faceres.json'},iris:{enabled:false},emotion:{enabled:false},antispoof:{enabled:false},liveness:{enabled:false}},body:{enabled:false},hand:{enabled:false},object:{enabled:false},gesture:{enabled:false},segmentation:{enabled:false}};
   const HAND_CONFIG={hand:{enabled:true,landmarks:true,maxDetected:2,minConfidence:.65,skipFrames:0,skipTime:0,detector:{modelPath:'handtrack.json'},skeleton:{modelPath:'handlandmark-lite.json'}}};
+  const PROFILE_CHECK_MS=2500,PROFILE_MAX_AGE_MS=5000,PROFILE_TIMEOUT_MS=4000;
   const stageLabels={runtime:'Loading camera software…',backend:'Preparing camera processing…',participant_models:'Loading participant recognition models…',camera:'Waiting for camera permission…',video:'Starting camera preview…',inference:'Checking camera processing…',hand_models:'Loading hand controls…',ready:'Camera processing is ready.'};
   function startupError(stage,code,asset=null,status=null){return Object.assign(new Error(code),{eyesStage:stage,eyesCode:code,asset,status});}
   function startupMessage(error){
@@ -23,15 +24,118 @@
   async function boot(){
     const adapter=window.VP3_ORB_ADAPTER;if(!adapter||window.VP3AgentEyes||new URLSearchParams(location.search).get('orb_embed')==='1')return;
     const core=window.VP3EyesCore.create(),session=crypto.randomUUID();
-    let generation=0,stream=null,engine=null,timer=0,profiles=[],observations=[],currentRows=[],starting=false,enrolling=false,pendingEnrollment=false,pending=[],flushing=false,profileVersion=0,profileSignature='',introduction=null,savingIntroduction=false,recognitionOffer=null,refreshing=false,stablePhoto=null;const photoRetry=new Map();
+    let generation=0,stream=null,engine=null,timer=0,profiles=[],observations=[],currentRows=[],starting=false,enrolling=false,pendingEnrollment=false,pending=[],flushing=false,profileSignature='',introduction=null,savingIntroduction=false,recognitionOffer=null,refreshing=false,stablePhoto=null;const photoRetry=new Map();
     let presenceSequence=0,presenceBinding=null,presenceCaptureBinding=null,pendingCaptureBinding=null,captureId='',presenceObservedAt='',presenceTransition='unknown',presenceTransitionAt='',presenceObjectLabels=[],presenceObjectDetection=false;
-    let greetingRevision=0,previousDiagnostics='',latestProfileLoad=null,motionModelState='unloaded';
+    let greetingRevision=0,previousDiagnostics='',motionModelState='unloaded';
+    let profileLookup=null,profileCheckedAt=-Infinity,nextProfileCheck=0,profileFailures=0,profilesUnavailable=false,photoEnrollment=null;
+    const revokingVisual=new Set();
+    let creativePhotos=null,recognitionTest=null,liveView=null,liveFrameAt=0,liveExpiry=0;
     let HumanClass=null,runtimeAttempts=0,sessionWork=null,engineNeedsReset=false,backendReady=false,faceReady=false,pendingCamera=null,freshModels=false;
     let startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'},startupScope=null;
     const arrivedTracks=new Set(),savedVisits=new Map();
     const panel=document.createElement('section');panel.className='vp3-eyes-panel';panel.hidden=true;panel.setAttribute('aria-label','Agent Eyes');
-    panel.innerHTML='<header><strong>Agent Eyes</strong><button type="button" data-eyes-close aria-label="Close Agent Eyes">×</button></header><div class="vp3-eyes-content"><p data-eyes-status role="status">Camera is off.</p><div class="vp3-eyes-actions"><button type="button" data-eyes-start>Start camera</button><button type="button" data-eyes-stop disabled>Stop camera</button></div><div class="vp3-eyes-camera"><video muted playsinline></video><div class="vp3-eyes-boxes"></div></div><p data-eyes-people>No participants in view.</p><label><input type="checkbox" data-eyes-pause-hidden checked> Pause camera when this page is hidden</label><label><input type="checkbox" data-eyes-greetings checked> Greet arrivals automatically</label><details><summary>Introduce / recognize a participant</summary><p>A tracking ID is temporary. A local visual match is provisional and grants no account access.</p><label>Existing participant<select data-eyes-profile aria-label="Existing participant"></select></label><label>Or introduce someone<input type="text" data-eyes-name maxlength="120" placeholder="Participant name"></label><label><input type="checkbox" data-eyes-consent> This participant agrees to save local visual samples for recognition.</label><label><input type="checkbox" data-eyes-photo-refresh checked> Refresh saved photos weekly while this participant is clearly recognized</label><div class="vp3-eyes-actions"><button type="button" data-eyes-enroll>Take and save three photos</button><button type="button" data-eyes-forget>Forget local samples</button></div></details><details><summary>Recent Agent Eyes activity</summary><ol data-eyes-history></ol></details><p>Participant frames and visual samples stay in this browser. TV Watching has separate controls for cropped-screen sharing and account history.</p></div>';
-    document.body.append(panel);const q=s=>panel.querySelector(s),video=q('video'),status=q('[data-eyes-status]');
+    const sections=[
+      {id:'participants',label:'Participants',content:`
+        <p data-eyes-status role="status">Camera is off.</p>
+        <div class="vp3-eyes-actions"><button type="button" data-eyes-start>Start camera</button><button type="button" data-eyes-stop disabled>Stop camera</button></div>
+        <div class="vp3-eyes-camera" hidden><video muted playsinline></video><div class="vp3-eyes-boxes"></div></div>
+        <p data-eyes-people role="status" hidden>No participants in view.</p>
+        <p data-eyes-recognition-status role="status" hidden></p>
+        <div data-eyes-live-participants></div>
+        <label>Participant<select data-eyes-profile aria-label="Existing participant"></select></label>
+        <div class="vp3-eyes-actions"><button type="button" data-eyes-test aria-expanded="false" aria-controls="vp3-eyes-test-result">Test recognition</button></div>
+        <section class="vp3-eyes-group vp3-eyes-test" id="vp3-eyes-test-result" data-eyes-test-result aria-label="Recognition test" hidden>
+          <p data-eyes-test-profile></p>
+          <p data-eyes-test-face role="status"></p>
+          <p data-eyes-test-voice role="status"></p>
+          <div class="vp3-eyes-actions"><button type="button" data-eyes-test-mic hidden>Test voice</button><button type="button" data-eyes-improve-face hidden>Improve face recognition</button><button type="button" data-eyes-improve-voice hidden>Improve voice recognition</button><button type="button" data-eyes-test-close>Close test</button></div>
+          <div data-eyes-improvement hidden></div>
+        </section>
+        <section class="vp3-eyes-group" data-eyes-photos aria-labelledby="vp3-eyes-photos-heading">
+          <h3 id="vp3-eyes-photos-heading">Participant photos</h3>
+          <label>New participant name<input type="text" data-eyes-name maxlength="120"></label>
+          <label><input type="checkbox" data-eyes-consent> This participant agrees to save local visual samples for recognition.</label>
+          <div class="vp3-eyes-actions"><button type="button" data-eyes-enroll>Take and save three photos</button><button type="button" data-eyes-forget>Forget local samples</button><button type="button" data-eyes-revoke hidden>Turn off visual recognition</button></div>
+          <label><input type="checkbox" data-eyes-photo-refresh checked> Refresh saved photos weekly while this participant is clearly recognized</label>
+        </section>
+        <section class="vp3-eyes-group" data-eyes-creative>
+          <button type="button" data-creative-open hidden aria-expanded="false" aria-controls="vp3-creative-photo">Creative images</button>
+          <div id="vp3-creative-photo" data-creative-content hidden>
+            <h3 data-creative-name>Creative images</h3>
+            <img data-creative-preview hidden width="64" height="64" alt="Portrait selected for creative use">
+            <p data-creative-destination></p>
+            <p>With Initiative enabled for this Chat, VP3 can send this portrait to its image provider and share up to one creative image per day across your participants. VP3 can use a theme from Top of Mind, specialists or this Chat. Image generation uses your account’s image allowance.</p>
+            <label>Image style<select data-creative-style><option value="surprise">Surprise me</option><option value="funny">Funny</option><option value="serious">Serious</option><option value="relevant">Relevant to current activity</option></select></label>
+            <label><input type="checkbox" data-creative-agree> This participant agrees to use the pictured portrait for private AI images.</label>
+            <div class="vp3-eyes-actions"><button type="button" data-creative-save disabled>Allow creative images</button><button type="button" data-creative-revoke hidden>Turn off creative images</button></div>
+            <p data-creative-status role="status"></p>
+          </div>
+        </section>
+        <div data-eyes-voice></div>
+        <div data-eyes-participant-details></div>
+        <details class="vp3-eyes-group" data-eyes-camera-settings>
+          <summary>Camera settings and recent activity</summary>
+          <label><input type="checkbox" data-eyes-pause-hidden checked> Pause camera when this page is hidden</label>
+          <label><input type="checkbox" data-eyes-greetings checked> Greet arrivals automatically</label>
+          <ol data-eyes-history aria-label="Recent Agent Eyes activity"></ol>
+        </details>
+      `},
+      {id:'screen-sharing',label:'Screen sharing',content:'<p class="vp3-eyes-tab-fallback">Screen sharing controls are unavailable on this page.</p>'},
+      {id:'pinch-navigation',label:'Pinch navigation',content:'<p class="vp3-eyes-tab-fallback">Pinch navigation controls are unavailable on this page.</p>'},
+      {id:'reserved',label:'Reserved',content:'<p>Reserved for future Agent Eyes controls.</p>'}
+    ];
+    panel.innerHTML=`<div class="vp3-eyes-chrome">
+      <header><strong>Agent Eyes</strong><button type="button" data-eyes-close aria-label="Close Agent Eyes">×</button></header>
+      <div class="vp3-eyes-tabs" role="tablist" aria-label="Agent Eyes sections">
+        ${sections.map(({id,label},index)=>`<button type="button" role="tab" id="vp3-eyes-tab-${id}" data-eyes-tab="${id}"
+          aria-controls="vp3-eyes-pane-${id}" aria-selected="${index===0}" tabindex="${index===0?0:-1}">${label}</button>`).join('')}
+      </div></div>
+      ${sections.map(({id,content},index)=>`<div class="vp3-eyes-content vp3-eyes-tab-pane" role="tabpanel" id="vp3-eyes-pane-${id}"
+        data-eyes-pane="${id}" aria-labelledby="vp3-eyes-tab-${id}" tabindex="0"${index===0?'':' hidden'}>${content}</div>`).join('')}`;
+    document.body.append(panel);
+    const q=s=>panel.querySelector(s),camera=q('.vp3-eyes-camera'),video=camera.querySelector('video'),status=q('[data-eyes-status]'),peopleStatus=q('[data-eyes-people]');
+    const tabs=[...panel.querySelectorAll('[data-eyes-tab]')];
+    const panes=new Map([...panel.querySelectorAll('[data-eyes-pane]')].map(pane=>[pane.dataset.eyesPane,pane]));
+    let activeTab='participants',opener=null;
+    function tabShown(){
+      if(activeTab==='participants')void loadProfiles().then(savedPortraits).catch(()=>{});
+      window.dispatchEvent(new CustomEvent('vp3:eyes-tab-shown',{detail:{id:activeTab}}));
+    }
+    function selectTab(tab,focus=false){
+      const id=tab.dataset.eyesTab,changed=id!==activeTab;
+      const focused=document.activeElement;
+      const moveFocus=changed&&(panes.get(activeTab).contains(focused)||tabs.includes(focused));
+      activeTab=id;
+      for(const button of tabs){
+        const selected=button===tab;
+        button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;
+        panes.get(button.dataset.eyesTab).hidden=!selected;
+      }
+      if(changed){panel.scrollTop=0;if(id!=='participants'){closeRecognitionTest();creativePhotos?.close();}}
+      if(focus||moveFocus)tab.focus({preventScroll:true});
+      if(changed&&!panel.hidden)tabShown();
+    }
+    function open(id='participants',focus=false){
+      const tab=tabs.find(button=>button.dataset.eyesTab===id);if(!tab)return;
+      const wasHidden=panel.hidden,sameTab=id===activeTab;
+      if(wasHidden){opener=document.activeElement;panel.hidden=false;panel.scrollTop=0;}
+      selectTab(tab,focus);
+      if(wasHidden&&sameTab)tabShown();
+    }
+    function close(){
+      const returnFocus=panel.contains(document.activeElement);
+      panel.hidden=true;closeRecognitionTest();creativePhotos?.close();
+      if(returnFocus&&opener?.isConnected)opener.focus({preventScroll:true});
+      opener=null;
+    }
+    for(const [index,tab] of tabs.entries()){
+      tab.addEventListener('click',()=>selectTab(tab));
+      tab.addEventListener('keydown',event=>{
+        const next={ArrowLeft:(index+tabs.length-1)%tabs.length,ArrowRight:(index+1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+        if(!Number.isInteger(next))return;
+        event.preventDefault();selectTab(tabs[next],true);
+      });
+    }
     const startupStatus=document.createElement('p');startupStatus.dataset.eyesStartupStatus='';startupStatus.setAttribute('role','status');startupStatus.hidden=true;status.after(startupStatus);
     function startupChanged(){
       startupStatus.hidden=startup.state==='idle';
@@ -123,13 +227,14 @@
       if(adapter.isMainChat?.()===true&&startupScope&&(!sameIdentity(startupScope,chatIdentity())||(startupScope.conversation_id&&readyConversation()!==startupScope.conversation_id)))return null;
       return {...startup,failure:startup.failure?{...startup.failure}:null,last_failure:startup.last_failure?{...startup.last_failure}:null,runtime_version:RUNTIME_VERSION,participant_models:faceReady?'ready':'unavailable',hand_models:motionModelState,cache_mode:freshModels?'fresh_network':'browser_cache'};
     }
-    const speakerStatus=document.createElement('p');speakerStatus.dataset.eyesSpeaker='';speakerStatus.setAttribute('role','status');q('.vp3-eyes-camera').after(speakerStatus);
-    const legend=document.createElement('p');legend.textContent='Blue: tracked participant. Green: recent voice match (up to 3 seconds).';speakerStatus.after(legend);
+    const speakerStatus=document.createElement('p');speakerStatus.dataset.eyesSpeaker='';speakerStatus.setAttribute('role','status');speakerStatus.hidden=true;camera.after(speakerStatus);
+    const legend=document.createElement('p');legend.textContent='Blue: tracked participant. Green: recent voice match (up to 3 seconds).';legend.hidden=true;speakerStatus.after(legend);
     let speakerTimer=0;const boxNodes=new Map();
     function paintSpeaker(){
       clearTimeout(speakerTimer);const speaker=window.VP3ParticipantContinuity?.activeSpeaker?.(),track=window.VP3EyesCore.speakerTrack(currentRows,speaker);
-      for(const row of currentRows){const node=boxNodes.get(row.track_id);if(!node)continue;const active=row.track_id===track;node.classList.toggle('vp3-eyes-speaker',active);node.dataset.speaker=String(active);node.querySelector('span').textContent=(row.display_name?`${row.display_name} · provisional`:`Participant ${row.track_id.slice(-5)}`)+(active?' · voice match':'');}
+      for(const row of currentRows){const node=boxNodes.get(row.track_id);if(!node)continue;const active=row.track_id===track;node.classList.toggle('vp3-eyes-speaker',active);node.dataset.speaker=String(active);node.querySelector('span').textContent=(row.display_name?`${row.display_name} · provisional`:`Participant ${row.number}`)+(active?' · voice match':'');}
       const row=currentRows.find(r=>r.track_id===track);speakerStatus.textContent=row?`Recent speaker: ${row.display_name} · provisional.`:'No current speaker match.';
+      renderLiveParticipants();
       if(track)speakerTimer=setTimeout(paintSpeaker,Math.max(1,speaker.expires_at-Date.now()));
     }
     window.addEventListener('vp3:active-speaker',paintSpeaker);
@@ -139,25 +244,59 @@
     try{pauseHidden.checked=localStorage.getItem(pauseKey)!=='off';}catch(_){}
     const cameraAllowed=()=>adapter.cameraAllowed({allowHidden:!pauseHidden.checked});
     pauseHidden.addEventListener('change',()=>{try{localStorage.setItem(pauseKey,pauseHidden.checked?'on':'off');}catch(_){}if(pauseHidden.checked&&document.hidden)void stop('Camera stopped while this page is hidden.');});
-    const say=text=>{status.textContent=String(text);};
+    function setText(node,text){if(node.textContent!==text)node.textContent=text;}
+    const say=text=>setText(status,String(text));
     const history=q('[data-eyes-history]');
     const portraits=document.createElement('div');portraits.className='vp3-eyes-portraits';portraits.setAttribute('aria-label','Participant photo gallery');q('[data-eyes-enroll]').closest('.vp3-eyes-actions').after(portraits);
+    function openGallery(){
+      open('participants');
+      portraits.scrollIntoView({block:'center'});
+    }
     const enrollmentStatus=document.createElement('p');enrollmentStatus.dataset.eyesEnrollmentStatus='';enrollmentStatus.setAttribute('role','status');portraits.after(enrollmentStatus);const photoStatus=document.createElement('p');photoStatus.dataset.eyesPhotoStatus='';photoStatus.setAttribute('role','status');portraits.before(photoStatus);const enrollmentSay=text=>{enrollmentStatus.textContent=String(text);say(text);};
-    const sampleStatus=document.createElement('p');sampleStatus.dataset.eyesSampleStatus='';q('[data-eyes-profile]').closest('label').after(sampleStatus);
-    const localSamples=profile=>profile?.recognitionEnabled!==false&&(profile?.embeddings?.length||0)>=3;
+    const sampleStatus=document.createElement('p');sampleStatus.dataset.eyesSampleStatus='';q('#vp3-eyes-photos-heading').after(sampleStatus);
+    const localSamples=window.VP3EyesCore.hasVisualSamples;
     const photoEvent=(state,message)=>window.dispatchEvent(new CustomEvent('vp3:participant-photo-state',{detail:{state,message}}));
     function showPortraits(rows=[],preview=false){portraits.replaceChildren();const saved=window.VP3EyesCore.cleanPortraits(rows);for(const [i,row] of saved.entries()){const figure=document.createElement('figure'),img=document.createElement('img'),caption=document.createElement('figcaption');img.src=row.image;img.alt=`${preview?'Captured':'Saved'} participant photo ${i+1}`;img.width=80;img.height=80;caption.textContent=new Date(row.captured_at).toLocaleString();figure.append(img,caption);portraits.append(figure);}photoStatus.textContent=preview?`${saved.length} of 3 photos captured · Not saved yet` :saved.length?`${saved.length} saved photo${saved.length===1?'':'s'} · Last updated ${new Date(saved.at(-1).captured_at).toLocaleString()}`:'No saved photos on this device.';}
-    function savedPortraits(){const p=profiles.find(p=>String(p.id)===q('[data-eyes-profile]').value);showPortraits(p?.portraits||[]);q('[data-eyes-photo-refresh]').checked=p?p.portraitRefreshEnabled===true:true;showSampleStatus();}
+    function savedPortraits(){
+      creativePhotos?.refresh();
+      const p=profiles.find(p=>String(p.id)===q('[data-eyes-profile]').value);
+      showPortraits(p?.portraits||[]);
+      if(p?.inactivePortraitCount)setText(photoStatus,p.inactivePortraitCount+' stored photo'+(p.inactivePortraitCount===1?'':'s')+' · New visual enrollment required.');
+      q('[data-eyes-photo-refresh]').checked=p?p.portraitRefreshEnabled===true:true;
+      showSampleStatus();
+    }
     function showSampleStatus(){
       const profile=profiles.find(p=>String(p.id)===q('[data-eyes-profile]').value);
       let message='No visual recognition samples available in this browser.';
-      if(profile?.recognitionEnabled===false)message='Visual recognition consent is off.';
+      const revoke=q('[data-eyes-revoke]');
+      revoke.hidden=!adapter.revokeLocalRecognition||profile?.recognitionEnabled!==true;
+      revoke.disabled=revokingVisual.has(profile?.id);
+      if(profilesUnavailable)message='Participant profiles are temporarily unavailable.';
+      else if(profile?.recognitionEnabled===false)message='Visual recognition consent is off.';
       else if(localSamples(profile))message='This browser has visual recognition samples for this profile.';
       else if(profile)message='This saved profile has no usable visual recognition samples in this browser.';
       else if(profiles.some(localSamples))message='Choose a participant to check their local recognition samples.';
       if(sampleStatus.textContent!==message)sampleStatus.textContent=message;
     }
-    function portrait(face,source=video){const widthPx=source.videoWidth||source.width,heightPx=source.videoHeight||source.height;const [x,y,w,h]=face.box||[];if(!widthPx||!heightPx||![x,y,w,h].every(Number.isFinite)||w<64||h<64||x<0||y<0||x+w>widthPx||y+h>heightPx)throw Error('Wait for a clear camera frame before saving samples.');const left=Math.max(0,x-w*.2),top=Math.max(0,y-h*.2),width=Math.min(widthPx-left,w*1.4),height=Math.min(heightPx-top,h*1.4);const canvas=document.createElement('canvas');canvas.width=canvas.height=160;canvas.getContext('2d').drawImage(source,left,top,width,height,0,0,160,160);const image=canvas.toDataURL('image/jpeg',.72);if(image.length>65536)throw Error('Visual portrait exceeded its local size limit.');return {image,captured_at:new Date().toISOString()};}
+    function portrait(face,source=video,{checkLighting=false}={}){
+      const widthPx=source.videoWidth||source.width,heightPx=source.videoHeight||source.height;
+      const [x,y,w,h]=face.box||[];
+      if(!widthPx||!heightPx||![x,y,w,h].every(Number.isFinite)||w<64||h<64||x<0||y<0||x+w>widthPx||y+h>heightPx)
+        throw Error(checkLighting?'Move closer and keep your whole face inside the camera view.':'Wait for a clear camera frame before saving samples.');
+      const left=Math.max(0,x-w*.2),top=Math.max(0,y-h*.2);
+      const width=Math.min(widthPx-left,w*1.4),height=Math.min(heightPx-top,h*1.4);
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=160;
+      const ctx=canvas.getContext('2d');
+      ctx.drawImage(source,left,top,width,height,0,0,160,160);
+      if(checkLighting){
+        const lighting=window.VP3EyesProfileGuide.assessLighting(ctx.getImageData(36,36,88,88).data);
+        if(!lighting.ok)throw Error(lighting.message);
+      }
+      const image=canvas.toDataURL('image/jpeg',.72);
+      if(image.length>65536)throw Error('Visual portrait exceeded its local size limit.');
+      return {image,captured_at:new Date().toISOString()};
+    }
+
 
     const greetingKey=`vp3:eyes:greetings:${adapter.ownerKey}`;
     try{q('[data-eyes-greetings]').checked=localStorage.getItem(greetingKey)!=='off';}catch(_){}
@@ -165,9 +304,15 @@
     const contextUse=document.createElement('p');contextUse.textContent='While the camera is on in the active Chat, the Agent may use provisional arrivals, participant counts and already available local object labels as temporary context. Camera frames and recognition samples stay in this browser.';q('[data-eyes-greetings]').closest('label').after(contextUse);
     const greetingAllowed=()=>q('[data-eyes-greetings]').checked;
     q('[data-eyes-greetings]').addEventListener('change',()=>{greetingRevision++;try{localStorage.setItem(greetingKey,greetingAllowed()?'on':'off');}catch(_){}draw(currentRows);});
-    for(const selector of ['[data-eyes-profile]','[data-eyes-name]'])q(selector).addEventListener('input',()=>{q('[data-eyes-consent]').checked=false;pendingEnrollment=false;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');savedPortraits();});
+    for(const selector of ['[data-eyes-profile]','[data-eyes-name]'])q(selector).addEventListener('input',()=>{q('[data-eyes-consent]').checked=false;pendingEnrollment=false;photoEnrollment?.abort();recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');savedPortraits();});
     q('[data-eyes-photo-refresh]').addEventListener('change',async()=>{const id=q('[data-eyes-profile]').value,p=profiles.find(p=>String(p.id)===id),enabled=q('[data-eyes-photo-refresh]').checked;if(!p?.embeddings?.length)return;try{await adapter.setEyesPhotoRefresh({id,enabled,isCurrent:()=>q('[data-eyes-profile]').value===id});await loadProfiles();enrollmentSay(enabled?'Weekly photo refresh enabled for this participant.':'Automatic photo refresh disabled.');}catch(error){savedPortraits();enrollmentSay(String(error.message||'Photo preference could not be saved.'));}});
-    function cameraIndicator(active){const root=document.querySelector('.vp3-orb-root');if(root)root.dataset.eyesActive=String(active);const button=document.querySelector('[data-orb-eyes]');if(button){button.textContent=active?'Eyes on':'Eyes';button.setAttribute('aria-pressed',String(active));}}
+    function cameraIndicator(active){
+      for(const node of [camera,peopleStatus,speakerStatus,legend])node.hidden=!active;
+      if(!active)q('[data-eyes-recognition-status]').hidden=true;
+      const root=document.querySelector('.vp3-orb-root');if(root)root.dataset.eyesActive=String(active);
+      if(active)renderLiveParticipants();
+      const button=document.querySelector('[data-orb-eyes]');if(button){button.textContent=active?'Eyes on':'Eyes';button.setAttribute('aria-pressed',String(active));}
+    }
 
     const chatRuntime=()=>window.STONEFELLOW_CHAT_CONTINUITY_V87||window.STONEFELLOW_CHAT_CONTINUITY;
     function chatIdentity(){
@@ -256,22 +401,67 @@
       if(pending.length>100){pending.shift();say('Some earlier events could not be saved.');}
       const item=document.createElement('li');item.textContent=`${new Date().toLocaleTimeString()} · ${event.event_type.replaceAll('_',' ')} · ${event.display_name||'Unidentified participant'}`;history.prepend(item);while(history.children.length>40)history.lastChild.remove();void flush();
     }
-    function loadProfiles(){
-      const token=++profileVersion;
-      latestProfileLoad=adapter.loadEyesProfiles().then(rows=>{
-        if(token!==profileVersion)return latestProfileLoad;
-        profiles=rows;
-        const signature=JSON.stringify(rows.map(p=>[String(p.id),p.name]));
-        if(signature!==profileSignature){
-          profileSignature=signature;const select=q('[data-eyes-profile]'),selected=select.value;
-          select.replaceChildren(new Option('Choose participant',''),...profiles.map(profile=>new Option(profile.name,String(profile.id))));
-          select.value=selected;
+    const profilesVerified=()=>performance.now()-profileCheckedAt<PROFILE_MAX_AGE_MS;
+    function keepVisibleIdentities(keep){
+      core.keepIdentities(keep).forEach(event=>log(event));
+      let changed=false;
+      currentRows=currentRows.map(row=>{
+        if(!row.participant_id)return row;
+        if(keep({id:row.participant_id,introduced:row.identity_source==='self_introduction',manual:row.identity_source==='manual_correction'})){
+          const name=profiles.find(p=>String(p.id)===String(row.participant_id))?.name||row.display_name;
+          if(name!==row.display_name){changed=true;return {...row,display_name:name};}
+          return row;
         }
-        showSampleStatus();
+        savedVisits.delete(row.track_id);changed=true;
+        return {...row,participant_id:'',display_name:'',identity_source:'unidentified'};
       });
-      return latestProfileLoad;
+      if(changed)draw(currentRows);
+    }
+    function loadProfiles({force=false}={}){
+      if(profileLookup&&!force)return profileLookup.promise;
+      profileLookup?.controller.abort();
+      const controller=new AbortController(),request={controller,promise:null};
+      profileLookup=request;
+      let timeout;
+      const deadline=new Promise((_,reject)=>{
+        timeout=setTimeout(()=>{reject(Error('Participant lookup took too long.'));controller.abort();},PROFILE_TIMEOUT_MS);
+      });
+      request.promise=Promise.race([Promise.resolve().then(()=>adapter.loadEyesProfiles({signal:controller.signal})),deadline])
+        .then(rows=>{
+          if(profileLookup!==request)return profileLookup?.promise;
+          if(!Array.isArray(rows))throw Error('Participant lookup was unavailable.');
+          profiles=rows;creativePhotos?.refresh();profileCheckedAt=performance.now();nextProfileCheck=profileCheckedAt+PROFILE_CHECK_MS;
+          profileFailures=0;profilesUnavailable=false;
+          const signature=JSON.stringify(rows.map(p=>[String(p.id),p.name]));
+          if(signature!==profileSignature){
+            profileSignature=signature;const select=q('[data-eyes-profile]'),selected=select.value;
+            select.replaceChildren(new Option('Choose participant',''),...profiles.map(profile=>new Option(profile.name,String(profile.id))));
+            select.value=selected;
+          }
+          keepVisibleIdentities(({id,introduced,manual})=>profiles.some(p=>String(p.id)===String(id)
+            &&(introduced||manual||(!revokingVisual.has(String(id))&&localSamples(p)))));
+          if(!enrolling&&!refreshing)showSampleStatus();
+          showTrackingStatus(currentRows);renderLiveParticipants();
+        }).catch(error=>{
+          if(profileLookup!==request)return profileLookup?.promise;
+          profilesUnavailable=true;profileCheckedAt=-Infinity;
+          nextProfileCheck=performance.now()+Math.min(12000,1500*2**Math.min(profileFailures++,3));
+          keepVisibleIdentities(()=>false);
+          if([401,403,419].includes(error?.status)&&(stream||starting))void stop('Camera stopped because account access changed.');
+          showSampleStatus();showTrackingStatus(currentRows);renderLiveParticipants();
+          throw error;
+        }).finally(()=>{
+          clearTimeout(timeout);
+          if(profileLookup===request)profileLookup=null;
+        });
+      return request.promise;
+    }
+    function pollProfiles(){
+      if(!profileLookup&&performance.now()>=nextProfileCheck)void loadProfiles().catch(()=>{});
+      if(!profilesVerified())keepVisibleIdentities(()=>false);
     }
     function clearPresence(){
+      liveFrameAt=0;clearTimeout(liveExpiry);renderLiveParticipants();
       if(!presenceBinding)return;
       const context=presenceBinding;presenceBinding=null;presenceObservedAt='';
       window.dispatchEvent(new CustomEvent('vp3:participant-presence',{detail:{active:false,context_allowed:false,rows:[],context,observed_at:new Date().toISOString(),sequence:++presenceSequence,greetings_allowed:greetingAllowed(),last_event:'unknown'}}));
@@ -279,8 +469,294 @@
     }
     const cameraSourceActive=()=>!!stream&&(stream.getVideoTracks?.()||stream.getTracks?.()||[])
       .some(track=>track.readyState==='live'&&track.enabled!==false&&track.muted!==true);
+    function setTestStatus(kind,message){
+      setText(q(kind==='face'?'[data-eyes-test-face]':'[data-eyes-test-voice]'),kind==='face'?'Face · '+message:'Voice · '+message);
+    }
+    function syncTestActions(){
+      const run=recognitionTest,busy=!!run&&(run.voiceRunning||run.retesting||!!run.improvement);
+      for(const selector of ['[data-eyes-test-mic]','[data-eyes-improve-face]','[data-eyes-improve-voice]']){
+        const action=q(selector);action.hidden=!run;action.disabled=busy;
+      }
+    }
+    function finishImprovement(run){
+      const activity=run?.improvement;if(!activity)return;
+      run.improvement=null;
+      activity.abort.abort();
+      const host=q('[data-eyes-improvement]');
+      if(activity.kind==='voice')window.VP3VoiceEnrollment?.cancelWithin?.(host);
+      host.replaceChildren();host.hidden=true;
+      syncTestActions();
+    }
+    function improvementCurrent(run,activity){
+      return recognitionTest===run&&run.improvement===activity&&!activity.abort.signal.aborted
+        &&!panel.hidden&&activeTab==='participants'&&!document.hidden&&q('[data-eyes-profile]').value===run.id;
+    }
+    async function retestImprovement(run,kind){
+      if(recognitionTest!==run)return;
+      run.retesting=true;finishImprovement(run);
+      await loadProfiles({force:true}).catch(()=>{});
+      if(recognitionTest!==run||q('[data-eyes-profile]').value!==run.id)return;
+      if(profilesVerified())savedPortraits();
+      const current=await startRecognitionTest();
+      if(!current||recognitionTest!==current)return;
+      setText(q('[data-eyes-test-profile]'),'Updated profile · '+(profiles.find(p=>String(p.id)===current.id)?.name||'Participant'));
+      if(kind==='voice')void testSelectedVoice();
+    }
+    async function startProfileImprovement(kind){
+      const run=recognitionTest;
+      if(!run||run.improvement||run.voiceRunning||run.retesting)return;
+      if(enrolling||pendingEnrollment||refreshing||savingIntroduction){
+        setTestStatus(kind,'Wait for the current capture to finish, then try again.');return;
+      }
+      if(kind==='face'&&!window.VP3EyesProfileGuide||kind==='voice'&&!window.VP3VoiceEnrollment?.open){
+        setTestStatus(kind,'Reload Chat to open the guided recognition update.');return;
+      }
+      const activity={kind,abort:new AbortController(),trackId:''};
+      run.improvement=activity;
+      if(run.facePending)completeFaceTest(run,'Face check paused for profile improvement.');
+      setTestStatus(kind,'Preparing the guided profile update.');
+      introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');stablePhoto=null;
+      syncTestActions();
+      const host=q('[data-eyes-improvement]');host.hidden=false;
+      setText(host,'Checking the selected participant…');
+      const current=()=>improvementCurrent(run,activity);
+      await loadProfiles({force:true}).catch(()=>{});
+      if(!current())return;
+      const profile=profiles.find(p=>String(p.id)===run.id);
+      if(!profile||!profilesVerified()){
+        finishImprovement(run);setTestStatus(kind,'Participant profile unavailable. Try again after reconnecting.');return;
+      }
+      const cancel=()=>{if(!current())return;finishImprovement(run);setTestStatus(kind,'Profile improvement cancelled.');};
+      const saved=()=>{if(current())void retestImprovement(run,kind);};
+      if(kind==='voice'){
+        host.replaceChildren();
+        void window.VP3VoiceEnrollment.open(host,{participantId:run.id,onSaved:saved,onCancel:cancel,isCurrent:current});
+        return;
+      }
+      window.VP3EyesProfileGuide.open(host,{
+        participant:profile,signal:activity.abort.signal,onSaved:saved,onCancel:cancel,
+        capture:async(accepted,authorized)=>{
+          if(!current()||!authorized())throw Error('Photo improvement stopped.');
+          if(!cameraSourceActive()||!await cameraAllowed())throw Error('Start the camera above, then capture the photo.');
+          if(!current()||!authorized())throw Error('Photo improvement stopped.');
+          const token=generation,track=currentRows.length===1?currentRows[0].track_id:'';
+          if(!track)throw Error('Keep only the selected participant in camera view.');
+          if(!accepted.length)activity.trackId=track;
+          if(track!==activity.trackId)throw Error('The tracked participant changed. Retake the three photos.');
+          const frame=await detectFrame(true);
+          if(!current()||!authorized()||token!==generation||!cameraSourceActive())throw Error('Photo improvement stopped.');
+          const faces=roomFaces(frame);
+          if(faces.length!==1||currentRows.length!==1||currentRows[0].track_id!==track)throw Error('Keep only the selected participant in camera view.');
+          const face=faces[0],embedding=Array.from(face.embedding||[]);
+          if(!window.VP3EyesCore.validEmbedding(embedding))throw Error('Face detected. Face the camera and use clearer light.');
+          if(observations.length!==1||window.VP3EyesCore.similarity(embedding,observations[0].embedding)<.8||
+            accepted.some(sample=>window.VP3EyesCore.similarity(embedding,sample.embedding)<.8))
+            throw Error('Keep the same participant in view and turn only slightly.');
+          return {embedding,portrait:portrait(face,frame.portraitSource,{checkLighting:true})};
+        },
+        save:async(accepted,authorized)=>{
+          const token=generation;
+          const saving=()=>current()&&authorized()&&token===generation&&cameraSourceActive()&&currentRows.length===1&&currentRows[0].track_id===activity.trackId;
+          if(!saving()||!await cameraAllowed())throw Error('Return the selected participant to camera view before saving.');
+          const result=await adapter.enrollEyes({id:run.id,embeddings:accepted.map(sample=>sample.embedding),
+            portraits:accepted.map(sample=>sample.portrait),portraitRefreshEnabled:profiles.find(p=>String(p.id)===run.id)?.portraitRefreshEnabled===true,
+            consentRevision:profile.consentRevision,isCurrent:saving,signal:activity.abort.signal});
+          if(result?.saved===false)throw Error('Photos could not be saved. Try again.');
+          return result;
+        }
+      });
+    }
+    function closeRecognitionTest(){
+      const run=recognitionTest;recognitionTest=null;
+      if(run){clearTimeout(run.faceTimer);run.controller.abort();finishImprovement(run);}
+      q('[data-eyes-test]').setAttribute('aria-expanded','false');
+      q('[data-eyes-test-result]').hidden=true;
+    }
+    function completeFaceTest(run,message){
+      if(recognitionTest!==run)return;
+      clearTimeout(run.faceTimer);run.facePending=false;
+      setTestStatus('face',message);
+    }
+    function faceTestProfile(run){
+      if(!profilesVerified())return 'Participant profiles are unavailable. Try the check again after the connection recovers.';
+      const profile=profiles.find(person=>String(person.id)===run.id);
+      if(!profile)return 'This participant is unavailable.';
+      if(profile.recognitionEnabled===false||revokingVisual.has(run.id))return 'Allow local visual samples in Participant photos, then save three photos.';
+      if(!localSamples(profile))return 'Allow local visual samples, then select Take and save three photos.';
+      return '';
+    }
+    async function startRecognitionTest(){
+      closeRecognitionTest();
+      const id=q('[data-eyes-profile]').value,selected=profiles.find(person=>String(person.id)===id);
+      const result=q('[data-eyes-test-result]'),mic=q('[data-eyes-test-mic]');
+      result.hidden=false;q('[data-eyes-test]').setAttribute('aria-expanded','true');
+      mic.textContent='Test voice';syncTestActions();
+      setText(q('[data-eyes-test-profile]'),selected?'Testing '+selected.name:'Choose an existing participant above to run the test.');
+      setText(q('[data-eyes-test-face]'),'');setText(q('[data-eyes-test-voice]'),'');
+      if(!selected)return;
+      const run={id,controller:new AbortController(),facePending:true,faceAfter:Infinity,faceTimer:0,faceReason:'',trackId:'',candidate:'',streak:0,voiceRunning:false};
+      recognitionTest=run;syncTestActions();
+      setTestStatus('face','Checking saved photos…');
+      setTestStatus('voice','Select Test voice, then say a short phrase aloud.');
+      if(enrolling||pendingEnrollment||refreshing){completeFaceTest(run,'Wait for the photo capture to finish, then test again.');return run;}
+      await loadProfiles({force:true}).catch(()=>{});
+      if(recognitionTest!==run)return;
+      const unavailable=faceTestProfile(run);
+      if(unavailable){completeFaceTest(run,unavailable);return run;}
+      if(!run.facePending)return run;
+      run.faceAfter=performance.now();
+      setTestStatus('face',cameraSourceActive()?'Hold still with your face in view.':'Start the camera above to check the live match.');
+      return run;
+    }
+    function observeFaceTest(startedAt,availableProfiles){
+      const run=recognitionTest;
+      if(!run?.facePending||startedAt<run.faceAfter)return;
+      if(!run.faceTimer)run.faceTimer=setTimeout(()=>{
+        completeFaceTest(run,run.faceReason||'A stable match took too long. Try again with your face centered.');
+      },9000);
+      if(!profilesVerified()){
+        run.trackId='';run.candidate='';run.streak=0;
+        run.faceReason=profilesUnavailable?'Participant profiles are unavailable. Try again after they reconnect.':'Waiting for the current participant profiles.';
+        setTestStatus('face',run.faceReason);return;
+      }
+      const unavailable=faceTestProfile(run);
+      if(unavailable){completeFaceTest(run,unavailable);return;}
+      const [row]=currentRows,[observation]=observations;
+      let reason='';
+      if(currentRows.length>1||observations.length>1)reason='Keep only the test participant in camera view.';
+      else if(!row||!observation)reason='Move into camera view.';
+      else if(!window.VP3EyesCore.validEmbedding(observation.embedding))reason='Face detected. Face the camera in clearer light.';
+      else {
+        const profile=availableProfiles.find(person=>String(person.id)===run.id);
+        if(!window.VP3EyesCore.hasVisualSamples(profile,observation.embedding.length)){
+          completeFaceTest(run,'The saved samples need updating. Take and save three current photos.');return;
+        }
+        const match=window.VP3EyesCore.assessMatch(observation.embedding,availableProfiles);
+        if(match.person){
+          if(run.trackId===row.track_id&&run.candidate===match.person.id)run.streak++;
+          else{run.trackId=row.track_id;run.candidate=match.person.id;run.streak=1;}
+          if(run.streak>=3){
+            completeFaceTest(run,match.person.id===run.id?'Matched '+match.person.name+'.':'Matched '+match.person.name+' instead. Confirm who is in view.');
+            return;
+          }
+          run.faceReason='A stable match took too long. Hold still and try again.';
+          setTestStatus('face','Hold still. Checking '+run.streak+' of 3 observations…');return;
+        }
+        reason=match.reason==='ambiguous'?'More than one saved profile looks similar. Try better lighting.':'Face detected. Try clearer lighting or update this profile with three current photos.';
+      }
+      run.trackId='';run.candidate='';run.streak=0;run.faceReason=reason;
+      setTestStatus('face',reason);
+    }
+    const voiceTestMessages={
+      'filter-off':'Turn on Filter background noise in Voice settings to use local voice matching.',
+      busy:'Wait for Agent Voice or enrollment to finish, then try again.',
+      'microphone-unavailable':'Open Chat, turn on Agent Voice, and check microphone access.',
+      missing:'This participant is unavailable.',
+      'consent-off':'Allow local voice features and learn this participant’s voice in Voice profiles.',
+      'needs-profile':'Learn this participant’s voice on this device in Voice profiles.',
+      'needs-trained-profile':'Save a trained voice profile, or switch to the lightweight matcher in Voice settings.',
+      'trained-off':'Enable trained matching in Voice settings to test the saved trained profile.',
+      'profiles-unavailable':'Voice profiles are temporarily unavailable. Try again.',
+      'no-speech':'Speak clearly for the full check and verify the microphone input.',
+      'sample-quality':'Try a longer phrase in a quiet room.',
+      'consent-changed':'Voice enrollment changed during the test. Check Voice profiles and try again.',
+      'engine-changed':'Voice settings changed. Test again.',
+      'matcher-unavailable':'Voice matching is unavailable. Check Voice settings and try again.',
+      ambiguous:'More than one saved voice sounds similar. Try again alone in a quiet room.',
+      unrecognized:'The phrase did not match a saved voice. Try again or refresh the voice profile.',
+      timeout:'The voice check timed out. Check the microphone and try again.',
+      cancelled:'Voice check stopped.'
+    };
+    async function testSelectedVoice(){
+      const run=recognitionTest,button=q('[data-eyes-test-mic]');
+      if(!run||run.voiceRunning||run.improvement||run.retesting)return;
+      if(!window.VP3VoiceGuard?.testRecognition){setTestStatus('voice',voiceTestMessages['microphone-unavailable']);return;}
+      run.voiceRunning=true;syncTestActions();
+      setTestStatus('voice','Checking the saved voice profile…');
+      try{
+        const result=await window.VP3VoiceGuard.testRecognition({id:run.id,signal:run.controller.signal,onProgress:second=>{
+          if(recognitionTest===run)setTestStatus('voice',second<5?'Say a short phrase aloud · '+(second+1)+' of 5 seconds.':'Checking the voice match…');
+        }});
+        if(recognitionTest!==run)return;
+        const message=result.status==='matched'?'Matched '+result.name+'.':result.status==='different'
+          ?'Matched '+result.name+' instead. Confirm who is speaking.':result.message||voiceTestMessages[result.status]||voiceTestMessages['matcher-unavailable'];
+        setTestStatus('voice',message);
+      }catch(_){if(recognitionTest===run)setTestStatus('voice',voiceTestMessages['matcher-unavailable']);}
+      finally{
+        if(recognitionTest===run){run.voiceRunning=false;syncTestActions();button.textContent='Test voice again';}
+      }
+    }
+    q('[data-eyes-test]').addEventListener('click',()=>void startRecognitionTest());
+    q('[data-eyes-test-mic]').addEventListener('click',()=>void testSelectedVoice());
+    q('[data-eyes-improve-face]').addEventListener('click',()=>void startProfileImprovement('face'));
+    q('[data-eyes-improve-voice]').addEventListener('click',()=>void startProfileImprovement('voice'));
+
+    q('[data-eyes-test-close]').addEventListener('click',()=>{closeRecognitionTest();q('[data-eyes-test]').focus();});
+
+    function showTrackingStatus(rows){
+      const activity=cameraSourceActive()&&rows.length
+        ?'Tracking · '+rows.map(row=>row.display_name||'Unidentified participant').join(' · ')
+        :cameraSourceActive()?'No participants in view.':'Camera is paused.';
+      setText(peopleStatus,activity);
+      const node=q('[data-eyes-recognition-status]');
+      let message='';
+      if(cameraSourceActive()){
+        if(profilesUnavailable)message='Profile lookup unavailable. Retrying…';
+        else if(!profilesVerified())message='Checking participant profiles…';
+        else if(rows.some(row=>!row.participant_id)){
+          if(!profiles.some(localSamples))message='Save photos for a participant to enable visual identification on this device.';
+          else if(observations.some(row=>!window.VP3EyesCore.validEmbedding(row.embedding)))message='Face detected. Move into clearer light for identification.';
+          else message='Waiting for a confident visual match.';
+        }
+      }
+      node.hidden=!message;
+      setText(node,message);
+    }
+    function liveCameraVisible(){
+      return cameraSourceActive()&&!document.hidden&&document.hasFocus();
+    }
+    function freshLiveFrame(){
+      return liveCameraVisible()&&activeWork(sessionWork)&&liveFrameAt>0&&Date.now()-liveFrameAt<3500;
+    }
+    function renderLiveParticipants(){
+      if(!liveView)return;
+      const active=liveCameraVisible(),fresh=freshLiveFrame(),verified=profilesVerified()&&!profilesUnavailable;
+      const speaker=window.VP3ParticipantContinuity?.activeSpeaker?.();
+      const speaking=window.VP3EyesCore.speakerTrack(currentRows,speaker);
+      const rows=fresh?currentRows.map(row=>{
+        const profile=verified&&profiles.find(p=>String(p.id)===row.participant_id);
+        const id=profile?String(profile.id):'';
+        const photos=profile?.recognitionEnabled===true&&!revokingVisual.has(id)?profile.portraits||[]:[];
+        return {track:row.track_id,id,label:id?profile.name:'Participant '+row.number,
+          source:id?row.identity_source:'unidentified',reason:verified?row.match_reason:'lookup',
+          speaking:!!id&&row.track_id===speaking,photo:photos.at(-1)?.image||'',photoCount:photos.length};
+      }):[];
+      const chat=sameIdentity(sessionWork?.identity,chatIdentity())&&(!sessionWork.conversation||sessionWork.conversation===readyConversation());
+      liveView.update({active,fresh,chat,verified,rows,choices:fresh&&verified?profiles.map(p=>({id:String(p.id),name:p.name})):[]});
+    }
+    function cancelVisitEnrollment(){
+      introduction=null;recognitionOffer=null;pendingEnrollment=false;
+      q('[data-eyes-consent]').checked=false;photoEnrollment?.abort();closeRecognitionTest();
+      window.VP3VoiceGuard?.cancelEnrollment?.();window.VP3VoiceEnrollment?.cancel?.();
+      window.VP3AgentOrb?.setIntroductionMode?.('');
+    }
+    function correctLiveParticipant(track,expectedId,id){
+      if(!freshLiveFrame()||!profilesVerified()||profilesUnavailable)return false;
+      const row=currentRows.find(r=>r.track_id===track&&r.participant_id===expectedId);
+      const profile=id?profiles.find(p=>String(p.id)===id):null;
+      if(!row||(id&&!profile))return false;
+      const event=core.correct(track,expectedId,profile);if(!event)return false;
+      cancelVisitEnrollment();stablePhoto=null;savedVisits.delete(track);
+      window.VP3ParticipantContinuity?.correctedTrack?.(expectedId);
+      Object.assign(row,{participant_id:event.participant_id,display_name:event.display_name,identity_source:event.identity_source,match_reason:'dismissed'});
+      log(event);draw(currentRows);return true;
+    }
     function draw(rows,observedAt=''){
-      if(observedAt)presenceObservedAt=observedAt;
+      if(!cameraSourceActive()){rows=[];liveFrameAt=0;clearTimeout(liveExpiry);}
+      if(observedAt){
+        presenceObservedAt=observedAt;liveFrameAt=Date.parse(observedAt);
+        clearTimeout(liveExpiry);liveExpiry=setTimeout(renderLiveParticipants,Math.max(1,liveFrameAt+3500-Date.now()));
+      }
       const candidate=adapter.liveSensoryContext?.()||null,mainChat=adapter.isMainChat?.()===true;
       const context=!mainChat||sameChat(presenceCaptureBinding,candidate)?candidate:null;
       if(presenceBinding&&(!sameChat(presenceBinding,context)||!cameraSourceActive()))clearPresence();
@@ -297,7 +773,7 @@
       for(const [id,node] of boxNodes)if(!rows.some(r=>r.track_id===id)){node.remove();boxNodes.delete(id);}
       for(const row of rows){let b=boxNodes.get(row.track_id);if(!b){b=document.createElement('div');b.className='vp3-eyes-box';b.dataset.trackId=row.track_id;b.append(document.createElement('span'));boxNodes.set(row.track_id,b);q('.vp3-eyes-boxes').append(b);}const [x,y,w,h]=row.box;b.style.cssText=`left:${(mirrored?1-x-w:x)*100}%;top:${y*100}%;width:${w*100}%;height:${h*100}%`;b.dataset.tracking=row.tracking_state||'tracked';}
       paintSpeaker();
-      q('[data-eyes-people]').textContent=rows.length?rows.map(r=>r.display_name?`${r.display_name} (provisional)`:`Participant ${r.track_id.slice(-5)} · unidentified`).join(' · '):'No participants in view.';
+      showTrackingStatus(rows);
       publishDiagnostics();
     }
     async function hear(text,context={}){
@@ -309,12 +785,12 @@
         if(recognitionOffer.prompted&&answer==='accept'){q('[data-eyes-profile]').value=recognitionOffer.id;q('[data-eyes-photo-refresh]').checked=true;q('[data-eyes-consent]').checked=true;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');await enroll();return true;}
       }
       if(!stream||enrolling||savingIntroduction||!introduction||Date.now()>introduction.expires||currentRows.length!==1||currentRows[0].track_id!==introduction.track)return false;
-      const name=window.VP3EyesCore.introductionName(text,true);if(!name)return false;
-      const token=generation,track=introduction.track;const current=()=>token===generation&&!!stream&&currentRows.length===1&&currentRows[0].track_id===track;
+      const name=window.VP3EyesCore.explicitIntroductionName(text);if(!name)return false;
+      const token=generation,invitation=introduction,track=invitation.track;const current=()=>introduction===invitation&&token===generation&&!!stream&&currentRows.length===1&&currentRows[0].track_id===track;
       savingIntroduction=true;
       try{
         const profile=await adapter.introduceEyes({name,isCurrent:current});if(!current())return false;
-        await loadProfiles();if(!current())return false;
+        await loadProfiles({force:true});if(!current())return false;
         const event=core.introduce(track,profile);if(!event)return false;
         introduction=null;currentRows=currentRows.map(row=>({...row,participant_id:profile.id,display_name:profile.name,identity_source:'self_introduction'}));draw(currentRows);log(event);
         q('[data-eyes-profile]').value=String(profile.id);q('[data-eyes-name]').value='';q('[data-eyes-consent]').checked=false;
@@ -326,7 +802,9 @@
       finally{savingIntroduction=false;}
     }
     async function stop(reason='Camera is off.'){
-      sessionWork?.controller.abort();
+      sessionWork?.controller.abort();photoEnrollment?.abort();
+      if(recognitionTest?.improvement?.kind==='face'){finishImprovement(recognitionTest);setTestStatus('face',reason);}
+      if(recognitionTest?.facePending)completeFaceTest(recognitionTest,reason);
       if(startup.state==='loading')startup={...startup,state:'cancelled',failure:null,recovery_result:startup.recovery_result==='retrying'?'cancelled':startup.recovery_result};
       else if(startup.state==='ready')startup={...startup,state:'idle',stage:'off'};
       void window.VP3TVWatching?.stop();
@@ -359,13 +837,12 @@
         if(expectedChat&&(!sameIdentity(chatIdentity(),expectedChat)||(liveContext&&expectedChat.conversation_id&&!sameChat(liveContext,expectedChat))))return void stop('Camera stopped because the Chat context changed.');
         if(!await cameraAllowed())return void stop('Camera stopped by privacy or session settings.');
         if(token!==generation||!stream)return;
-        if(enrolling||refreshing){timer=setTimeout(()=>void scan(token),900);return;}
+        pollProfiles();
         bindRestoredChat(liveContext&&sameChat(liveContext,adapter.liveSensoryContext?.())?liveContext:null);
         failureMessage='The local face detector could not process the camera frame.';
-        const observedAt=new Date().toISOString(),result=firstResult||await detectFrame();if(token!==generation||!stream)return;if(enrolling||refreshing){timer=setTimeout(()=>void scan(token),900);return;}
-        // Check the current roster after inference before using any local samples.
-        failureMessage='Participant profiles or local samples could not be checked.';
-        await loadProfiles();if(token!==generation||!stream)return;
+        const observationStarted=performance.now(),observedAt=new Date().toISOString(),result=firstResult||await detectFrame();if(token!==generation||!stream)return;
+        // Roster I/O runs independently of the local tracking loop.
+        pollProfiles();
         failureMessage='Camera privacy settings could not be checked.';
         if(!await cameraAllowed())return void stop('Camera stopped by privacy settings.');
         if(token!==generation||!stream)return;
@@ -377,25 +854,29 @@
           .filter(item=>typeof item?.label==='string'&&/^[a-z][a-z0-9 _-]{0,63}$/i.test(item.label)&&Number.isFinite(item.score)&&item.score>=.5)
           .map(item=>item.label.toLowerCase()))].sort().slice(0,8):[];
         window.VP3TVWatching?.observe(result.object,video,()=>token===generation&&!!stream&&!document.hidden);
-        const update=core.update(observations,profiles);currentRows=update.rows;
+        const availableProfiles=profilesVerified()?profiles.filter(p=>!revokingVisual.has(String(p.id))):[];
+        const update=core.update(observations,availableProfiles);currentRows=update.rows;
+        const testing=recognitionTest?.facePending||recognitionTest?.voiceRunning||recognitionTest?.improvement||recognitionTest?.retesting;
+        observeFaceTest(observationStarted,availableProfiles);
         for(const row of currentRows){const visit=savedVisits.get(row.track_id);if(visit&&(row.identity_source!=='local_visual_similarity'||row.participant_id!==visit.participant_id))savedVisits.delete(row.track_id);}
         update.events.forEach(event=>log(event,observedAt));draw(update.rows,observedAt);if(pendingEnrollment&&q('[data-eyes-consent]').checked&&currentRows.length===1)void enroll();
-        if(adapter.isMainChat?.()===true&&!introduction&&currentRows.length===1&&!currentRows[0].participant_id
+        if(!recognitionTest?.improvement&&adapter.isMainChat?.()===true&&!introduction&&currentRows.length===1&&!currentRows[0].participant_id
           &&update.events.some(event=>event.event_type==='arrival'&&event.track_id===currentRows[0].track_id)){
           // An explicit self-introduction can still use the consented local flow;
           // being eligible does not speak, create a profile or grant recognition.
           introduction={track:currentRows[0].track_id,expires:Date.now()+90000};
         }
-        if(introduction&&(currentRows.length!==1||currentRows[0].track_id!==introduction.track||currentRows[0].participant_id)){introduction=null;window.VP3AgentOrb?.setIntroductionMode?.('');}
+        if(introduction&&(Date.now()>introduction.expires||currentRows.length!==1||currentRows[0].track_id!==introduction.track||currentRows[0].participant_id)){introduction=null;window.VP3AgentOrb?.setIntroductionMode?.('');}
         if(recognitionOffer&&(Date.now()>recognitionOffer.expires||currentRows.length!==1||currentRows[0].track_id!==recognitionOffer.track)){recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');}
         if(recognitionOffer&&!recognitionOffer.spoken&&!document.hidden&&!adapter.busy()){
           const offer=recognitionOffer;offer.spoken=true;window.VP3AgentOrb?.setIntroductionMode?.('visual-consent');window.VP3AgentOrb?.bubble(offer.message);
           void Promise.resolve(adapter.greet(offer.message,()=>recognitionOffer===offer&&token===generation&&!!stream)).catch(()=>{});
         }
-        if(!enrolling&&!savingIntroduction&&!recognitionOffer)void refreshPhoto(token,result);
+        if(testing)stablePhoto=null;
+        else if(profilesVerified()&&!enrolling&&!savingIntroduction&&!recognitionOffer)void refreshPhoto(token,result);
         // Owner Chat's one model-driven engagement loop decides if/how to greet.
         // Standalone surfaces retain their existing local introduction flow.
-        const greeting=adapter.isMainChat?.()!==true&&q('[data-eyes-greetings]').checked&&!document.hidden&&!enrolling&&!adapter.busy()?core.greeting():null;
+        const greeting=!testing&&adapter.isMainChat?.()!==true&&q('[data-eyes-greetings]').checked&&!document.hidden&&!enrolling&&!adapter.busy()?core.greeting():null;
         if(greeting){
           if(!greeting.participant_id){introduction={track:greeting.track_id,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');}
           // No approval click: show immediately and speak through the existing voice owner.
@@ -422,18 +903,20 @@
       if(refreshing||Date.now()-stablePhoto.since<3000||Date.now()-(photoRetry.get(p.id)||0)<60000)return;
       refreshing=true;photoRetry.set(p.id,Date.now());photoEvent('capturing','Capturing a weekly photo refresh…');
       let terminal=false;const finish=(state,message)=>{terminal=true;photoEvent(state,message);};
-      const current=()=>token===generation&&!!stream&&!document.hidden&&!enrolling&&currentRows.length===1&&currentRows[0].track_id===row.track_id&&currentRows[0].participant_id===p.id&&currentRows[0].identity_source==='local_visual_similarity';
+      const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),PROFILE_TIMEOUT_MS);
+      const current=()=>!controller.signal.aborted&&token===generation&&cameraSourceActive()&&profilesVerified()&&!document.hidden&&!enrolling&&currentRows.length===1&&currentRows[0].track_id===row.track_id&&currentRows[0].participant_id===p.id&&currentRows[0].identity_source==='local_visual_similarity';
       try{
         if(!await cameraAllowed()||!current())return;
         const fresh=await detectFrame(true),faces=roomFaces(fresh);if(!current()||faces.length!==1||!window.VP3EyesCore.refreshMatch(Array.from(faces[0].embedding||[]),profiles,p.id))return;
-        const picture=portrait(faces[0],fresh.portraitSource);const saved=await adapter.refreshEyesPortrait({id:p.id,portrait:picture,isCurrent:current});if(!current())return;
+        const picture=portrait(faces[0],fresh.portraitSource);const saved=await adapter.refreshEyesPortrait({id:p.id,portrait:picture,isCurrent:current,signal:controller.signal});if(!current())return;
         if(saved?.saved){finish('saved','A refreshed photo was saved to the gallery on this device.');await loadProfiles();if(!current())return;if(!q('[data-eyes-profile]').value)q('[data-eyes-profile]').value=p.id;if(q('[data-eyes-profile]').value===p.id)savedPortraits();enrollmentSay(`Updated ${p.name}’s saved photo. Next automatic refresh is in a week.`);}else finish('deferred','Photo refresh deferred. No new photo was saved.');
       }catch(error){if(current()){finish('failed',String(error.message||'Photo could not be saved. Will retry later.'));enrollmentSay(String(error.message||'Photo could not be saved. Will retry later.'));}}
-      finally{refreshing=false;if(!terminal&&!document.hidden)finish('deferred','Photo refresh stopped before confirmation. Check the gallery before retrying.');}
+      finally{clearTimeout(deadline);refreshing=false;if(!terminal&&!document.hidden)finish('deferred','Photo refresh stopped before confirmation. Check the gallery before retrying.');}
     }
     async function start(){
       if(starting||stream)return;if(document.hidden)return;
       starting=true;const token=++generation;q('[data-eyes-start]').disabled=true;q('[data-eyes-stop]').disabled=false;
+      profileCheckedAt=-Infinity;nextProfileCheck=0;
       captureId=crypto.randomUUID();presenceCaptureBinding=adapter.liveSensoryContext?.()||null;
       pendingCaptureBinding=!presenceCaptureBinding&&adapter.isMainChat?.()===true&&chatRuntime()?.isInitialRestorePending?.()===true?chatIdentity():null;
       startupScope=presenceCaptureBinding?{...presenceCaptureBinding}:chatIdentity();
@@ -456,7 +939,7 @@
         if(token!==generation){acquired.getTracks().forEach(t=>t.stop());return;}
         stream=acquired;acquired=null;lastMotionVideoTime=-1;cameraIndicator(true);for(const track of stream.getTracks()){
           track.addEventListener('ended',()=>{if(token===generation)void stop('Camera disconnected.');},{once:true});
-          track.addEventListener('mute',()=>{if(token===generation)clearPresence();});
+          track.addEventListener('mute',()=>{if(token===generation){clearPresence();draw([]);}});
         }video.srcObject=stream;await bounded(work,'video',()=>video.play(),10000);checkWork(work);
         const firstResult=await detectFrame();checkWork(work);
         starting=false;work.cameraStarted=true;startup={...startup,state:'ready',stage:'ready',failure:null,recovery_result:startup.last_failure?'recovered':'not_attempted'};startupChanged();
@@ -469,40 +952,83 @@
       if(enrolling||refreshing)return;pendingEnrollment=false;if(!stream||currentRows.length!==1||observations.length!==1)return enrollmentSay('Start the camera with exactly one participant in view.');
       if(!q('[data-eyes-consent]').checked)return enrollmentSay('The participant must agree to local recognition samples.');
       let id=q('[data-eyes-profile]').value;const name=q('[data-eyes-name]').value.trim();if(!id&&!name&&currentRows[0]?.participant_id){id=String(currentRows[0].participant_id);q('[data-eyes-profile]').value=id;}if(!id&&!name)return enrollmentSay('Choose a participant or enter their name.');
-      enrolling=true;const token=generation,track=currentRows[0].track_id,reference=observations[0].embedding,samples=[],pictures=[];photoEvent('capturing','Capturing photo 1 of 3…');enrollmentSay('Capturing visual sample 1 of 3…');q('[data-eyes-enroll]').disabled=true;
+      const reference=observations[0].embedding;
+      if(!window.VP3EyesCore.validEmbedding(reference))return enrollmentSay('Face detected. Move into clearer light before saving photos.');
+      enrolling=true;
+      const token=generation,track=currentRows[0].track_id,samples=[],pictures=[],controller=new AbortController();
+      const consentRevision=profiles.find(p=>String(p.id)===id)?.consentRevision;
+      const current=()=>!controller.signal.aborted&&token===generation&&cameraSourceActive()
+        &&q('[data-eyes-consent]').checked&&currentRows.length===1&&currentRows[0].track_id===track;
+      photoEnrollment=controller;
+      photoEvent('capturing','Capturing photo 1 of 3…');enrollmentSay('Capturing visual sample 1 of 3…');q('[data-eyes-enroll]').disabled=true;
       try{
         for(let i=0;i<3;i++){
           if(i)await new Promise(resolve=>setTimeout(resolve,700));
-          if(token!==generation||!stream||!q('[data-eyes-consent]').checked||!await cameraAllowed())throw Error('Enrollment stopped.');
-          const result=await detectFrame(true);
-          if(token!==generation||!stream||!q('[data-eyes-consent]').checked||roomFaces(result).length!==1||currentRows[0]?.track_id!==track||currentRows.length!==1)throw Error('Keep the same participant alone in view.');
-          const embedding=Array.from(roomFaces(result)[0].embedding||[]);if(window.VP3EyesCore.similarity(embedding,reference)<.8)throw Error('Keep the same participant alone in view.');if(window.VP3EyesCore.similarity(embedding,embedding)<.99)throw Error('Visual sample unavailable.');if(samples.length&&window.VP3EyesCore.similarity(embedding,samples[0])<.8)throw Error('Keep the same participant alone in view.');samples.push(embedding);pictures.push(portrait(roomFaces(result)[0],result.portraitSource));showPortraits(pictures,true);enrollmentSay(`Visual sample ${samples.length} of 3 captured…`);photoEvent('capturing',`Photo ${samples.length} of 3 captured. Not saved yet.`);
+          if(!current()||!await cameraAllowed())throw Error('Enrollment stopped.');
+          const result=await detectFrame(true),faces=roomFaces(result);
+          if(!current())throw Error('Enrollment stopped.');
+          if(faces.length!==1)throw Error('Keep one participant in view while taking photos.');
+          const embedding=Array.from(faces[0].embedding||[]);
+          if(!window.VP3EyesCore.validEmbedding(embedding))throw Error('A face is visible. Move into clearer light to save a recognition sample.');
+          if(window.VP3EyesCore.similarity(embedding,reference)<.8||
+            samples.length&&window.VP3EyesCore.similarity(embedding,samples[0])<.8)throw Error('Keep the same participant alone in view.');
+          samples.push(embedding);pictures.push(portrait(faces[0],result.portraitSource));showPortraits(pictures,true);
+          enrollmentSay('Visual sample '+samples.length+' of 3 captured…');photoEvent('capturing','Photo '+samples.length+' of 3 captured. Not saved yet.');
         }
-        if(token!==generation||!q('[data-eyes-consent]').checked)throw Error('Enrollment stopped.');
+        if(!current())throw Error('Enrollment stopped.');
         photoEvent('saving','Three photos captured. Saving to the local gallery…');
-        const saved=await adapter.enrollEyes({id,name,embeddings:samples,portraits:pictures,portraitRefreshEnabled:q('[data-eyes-photo-refresh]').checked,isCurrent:()=>token===generation&&!!stream&&q('[data-eyes-consent]').checked&&currentRows.length===1&&currentRows[0].track_id===track});if(saved?.saved===false)throw Error('Photos were not saved. Please try again.');await loadProfiles();if(token!==generation||!stream)return;if(saved?.id)q('[data-eyes-profile]').value=String(saved.id);savedPortraits();q('[data-eyes-consent]').checked=false;q('[data-eyes-name]').value='';const message='Three photos saved to the Agent Eyes gallery on this device.';enrollmentSay(message);photoEvent('saved',message);window.VP3AgentOrb?.bubble(message);
-      }catch(error){savedPortraits();const message=String(error.message||'Photos could not be saved.');enrollmentSay(message);photoEvent('failed',message);window.VP3AgentOrb?.bubble(message);}finally{enrolling=false;q('[data-eyes-enroll]').disabled=false;}
+        const saved=await adapter.enrollEyes({id,name,embeddings:samples,portraits:pictures,portraitRefreshEnabled:q('[data-eyes-photo-refresh]').checked,
+          consentRevision,isCurrent:current,signal:controller.signal});
+        if(saved?.saved===false)throw Error('Photos were not saved. Please try again.');
+        if(!current())return;
+        showPortraits(pictures);
+        const message='Three photos saved to the Agent Eyes gallery on this device.';
+        enrollmentSay(message);photoEvent('saved',message);window.VP3AgentOrb?.bubble(message);
+        await loadProfiles({force:true}).catch(()=>{});
+        if(!current())return;
+        if(saved?.id&&profiles.some(p=>String(p.id)===String(saved.id)))q('[data-eyes-profile]').value=String(saved.id);
+        if(profilesVerified())savedPortraits();
+        q('[data-eyes-consent]').checked=false;q('[data-eyes-name]').value='';
+      }catch(error){
+        if(token!==generation)return;
+        savedPortraits();
+        const message=String(error.message||'Photos could not be saved.');
+        enrollmentSay(message);photoEvent('failed',message);window.VP3AgentOrb?.bubble(message);
+      }finally{
+        if(photoEnrollment===controller)photoEnrollment=null;
+        enrolling=false;q('[data-eyes-enroll]').disabled=false;
+      }
     }
-    async function requestEnrollment(startCamera=false){if(!q('[data-eyes-consent]').checked)return enrollmentSay('The participant must agree to local recognition samples.');pendingEnrollment=true;if(!stream&&startCamera&&!starting)await start();if(stream&&currentRows.length===1&&!enrolling&&!refreshing)await enroll();else if(!enrolling){const message='Authorized. Waiting for the camera and one clear participant; choose a participant or enter a name.';enrollmentSay(message);photoEvent('waiting',message);}}
-    q('[data-eyes-consent]').addEventListener('change',()=>{pendingEnrollment=q('[data-eyes-consent]').checked;if(pendingEnrollment)void requestEnrollment();});
-    q('[data-eyes-profile]').addEventListener('change',savedPortraits);
-    q('[data-eyes-start]').addEventListener('click',()=>void start());q('[data-eyes-stop]').addEventListener('click',()=>void stop());q('[data-eyes-close]').addEventListener('click',()=>{panel.hidden=true;});q('[data-eyes-enroll]').addEventListener('click',()=>void requestEnrollment(true));
-    q('[data-eyes-forget]').addEventListener('click',async()=>{const id=q('[data-eyes-profile]').value;if(!id)return say('Choose a participant.');q('[data-eyes-consent]').checked=false;pendingEnrollment=false;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');try{await adapter.forgetEyes(id);window.dispatchEvent(new CustomEvent('vp3:participant-forgotten',{detail:{id,name:profiles.find(p=>String(p.id)===id)?.name||''}}));await loadProfiles();savedPortraits();const endedAt=new Date().toISOString();core.clear().forEach(event=>log(event,endedAt,true));currentRows=[];observations=[];introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');draw([]);window.VP3VoiceGuard?.clear();say('Local visual samples removed.');}catch(_){say('Local samples could not be removed.');}});
-    const hide=()=>{if(document.hidden&&pauseHidden.checked)void stop('Camera stopped while this page is hidden.');};document.addEventListener('visibilitychange',hide);
+    async function requestEnrollment(startCamera=false){if(!q('[data-eyes-consent]').checked)return enrollmentSay('The participant must agree to local recognition samples.');closeRecognitionTest();pendingEnrollment=true;if(!stream&&startCamera&&!starting)await start();if(stream&&currentRows.length===1&&!enrolling&&!refreshing)await enroll();else if(!enrolling){const message='Authorized. Waiting for the camera and one clear participant; choose a participant or enter a name.';enrollmentSay(message);photoEvent('waiting',message);}}
+    q('[data-eyes-consent]').addEventListener('change',()=>{pendingEnrollment=q('[data-eyes-consent]').checked;if(pendingEnrollment)void requestEnrollment();else photoEnrollment?.abort();});
+    q('[data-eyes-profile]').addEventListener('change',()=>{closeRecognitionTest();savedPortraits();});
+    q('[data-eyes-start]').addEventListener('click',()=>void start());q('[data-eyes-stop]').addEventListener('click',()=>void stop());q('[data-eyes-close]').addEventListener('click',close);q('[data-eyes-enroll]').addEventListener('click',()=>void requestEnrollment(true));
+    q('[data-eyes-forget]').addEventListener('click',async()=>{const id=q('[data-eyes-profile]').value;if(!id)return say('Choose a participant.');closeRecognitionTest();q('[data-eyes-consent]').checked=false;pendingEnrollment=false;photoEnrollment?.abort();recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');try{await adapter.forgetEyes(id);window.dispatchEvent(new CustomEvent('vp3:participant-forgotten',{detail:{id,name:profiles.find(p=>String(p.id)===id)?.name||''}}));await loadProfiles({force:true});savedPortraits();const endedAt=new Date().toISOString();core.clear().forEach(event=>log(event,endedAt,true));currentRows=[];observations=[];introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');draw([]);window.VP3VoiceGuard?.clear();say('Local visual samples removed.');}catch(_){say('Local samples could not be removed.');}});
+    q('[data-eyes-revoke]').addEventListener('click',async()=>{
+      const id=q('[data-eyes-profile]').value;if(!id||revokingVisual.has(id))return;
+      closeRecognitionTest();revokingVisual.add(id);pendingEnrollment=false;photoEnrollment?.abort();q('[data-eyes-consent]').checked=false;
+      keepVisibleIdentities(person=>person.introduced||person.manual||String(person.id)!==id);renderLiveParticipants();showSampleStatus();
+      try{
+        await adapter.revokeLocalRecognition(id,'visual');
+        await loadProfiles({force:true});savedPortraits();enrollmentSay('Visual recognition turned off.');
+      }catch(error){enrollmentSay(String(error.message||'Visual recognition could not be turned off.'));}
+      finally{revokingVisual.delete(id);showSampleStatus();}
+    });
+    const hide=()=>{if(document.hidden){closeRecognitionTest();if(pauseHidden.checked)void stop('Camera stopped while this page is hidden.');}};document.addEventListener('visibilitychange',hide);
     const clearHidden=()=>{if(document.hidden)clearPresence();};document.addEventListener('visibilitychange',clearHidden);
     window.addEventListener('blur',clearPresence);
     window.addEventListener('vp3:chat-context-ready',settleInitialCapture);
     window.addEventListener('stonefellow:chat-context-changing',event=>{
-      clearPresence();if(adapter.isMainChat?.()!==true)return;
+      creativePhotos?.close();closeRecognitionTest();clearPresence();if(adapter.isMainChat?.()!==true)return;
       if(event.detail?.initialRestore===true&&chatRuntime()?.isInitialRestorePending?.()===true&&sameIdentity(chatIdentity(),pendingCaptureBinding)&&!pendingCaptureBinding.conversation_id)return;
       startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'};startupScope=null;
       if(!stream&&!starting){startupChanged();return;}
       void stop('Camera stopped because the Chat context changed.');
     });
     const retry=setInterval(()=>void flush(),5000);
-    window.addEventListener('pagehide',()=>{void stop();clearInterval(retry);clearTimeout(speakerTimer);window.removeEventListener('vp3:active-speaker',paintSpeaker);document.removeEventListener('visibilitychange',hide);},{once:true});
-    function rejectCurrent(){introduction=null;recognitionOffer=null;window.VP3AgentOrb?.setIntroductionMode?.('');if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. What is your name?');}
-    async function refreshProfiles(){await loadProfiles();currentRows=currentRows.map(row=>{const p=profiles.find(p=>String(p.id)===String(row.participant_id));if(p&&(row.identity_source!=='local_visual_similarity'||localSamples(p)))return {...row,display_name:p.name};savedVisits.delete(row.track_id);return {...row,participant_id:'',display_name:'',identity_source:'unidentified'};});draw(currentRows);}
+    window.addEventListener('pagehide',()=>{closeRecognitionTest();void stop();clearInterval(retry);clearTimeout(speakerTimer);window.removeEventListener('vp3:active-speaker',paintSpeaker);document.removeEventListener('visibilitychange',hide);},{once:true});
+    function rejectCurrent(){cancelVisitEnrollment();if(!stream||currentRows.length!==1)return;const track=currentRows[0].track_id;const event=core.reject(track);currentRows=currentRows.map(row=>({...row,participant_id:'',display_name:'',identity_source:'unidentified'}));log(event);draw(currentRows);introduction={track,expires:Date.now()+90000};window.VP3AgentOrb?.setIntroductionMode?.('name');window.VP3AgentOrb?.bubble('Thanks for correcting me. Say “My name is” followed by your name.');}
+    async function refreshProfiles(){await loadProfiles({force:true});if(!enrolling&&!refreshing)savedPortraits();}
     function acceptsPhotoReply(text){return !!recognitionOffer&&recognitionOffer.prompted&&!!stream&&!enrolling&&!savingIntroduction&&Date.now()<recognitionOffer.expires&&currentRows.length===1&&currentRows[0].track_id===recognitionOffer.track&&!!window.VP3EyesCore.visualReply(text);}
     function motionSource(){const context=adapter.liveSensoryContext?.();return !starting&&!enrolling&&!refreshing&&cameraSourceActive()&&!document.hidden&&document.hasFocus()&&context&&sameChat(context,presenceCaptureBinding)?{capture_id:captureId,context:{...context},image_aspect:video.videoWidth/video.videoHeight,frame_rate:stream.getVideoTracks()[0]?.getSettings?.().frameRate||30}:null;}
     async function detectMotionFrame(){
@@ -525,7 +1051,16 @@
       });return next;
     }
     window.addEventListener('vp3:motion-observed',()=>draw(currentRows));
-    window.VP3AgentEyes={motionSource,detectMotionFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,toggle:()=>{panel.hidden=!panel.hidden;if(!panel.hidden)void loadProfiles().then(savedPortraits).catch(()=>say('Participant list unavailable.'));},stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
+    creativePhotos=window.VP3EyesCreativePhotos?.mount(q('[data-eyes-creative]'),adapter,
+      ()=>profiles.find(p=>String(p.id)===q('[data-eyes-profile]').value));
+    function openCreativePhoto(id){
+      if(!creativePhotos||!profiles.some(p=>String(p.id)===id))return;
+      open('participants');q('[data-eyes-profile]').value=id;closeRecognitionTest();savedPortraits();
+      void creativePhotos.open();q('[data-creative-open]').focus();q('[data-eyes-creative]').scrollIntoView({block:'nearest'});
+    }
+    liveView=window.VP3EyesLiveParticipants?.mount({panelHost:q('[data-eyes-live-participants]'),adapter,
+      correct:correctLiveParticipant,refreshProfiles,canAct:freshLiveFrame,openCreative:adapter.creativePhoto?openCreativePhoto:null});
+    window.VP3AgentEyes={motionSource,detectMotionFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();
 })();

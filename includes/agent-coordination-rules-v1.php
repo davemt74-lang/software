@@ -47,7 +47,7 @@ function vp3_coordination_rule_definitions_v1(): array
             'stoneward_repeat'=>['label'=>'A track you return to on Stonefellow','default'=>'ask','actions'=>['watch','ask']],
             'watched_finding'=>['label'=>'A useful follow-up from a watched video','default'=>'ask','actions'=>['watch','ask','report']],
             'listened_finding'=>['label'=>'A music discovery from repeated listening','default'=>'ask','actions'=>['watch','ask','report']],
-            'image_concept'=>['label'=>'A visual idea inspired by listening','default'=>'ask','actions'=>['watch','ask']],
+            'image_concept'=>['label'=>'An image concept from Top of Mind, specialist activity or listening','default'=>'ask','actions'=>['watch','ask']],
         ]],
         'canvas'=>['label'=>'Canvas Apps','triggers'=>[
             'waiting_owner'=>['label'=>'Waiting on you','default'=>'ask'],
