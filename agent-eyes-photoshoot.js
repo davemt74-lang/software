@@ -12,8 +12,13 @@
       <p data-status role="status" aria-live="polite">Camera ready.</p>
       <label>What would you like feedback on?<input data-question maxlength="400" placeholder="How do I look today?"></label>
       <p class="vp3-photo-note">The AI reviews each shot. You choose which photos to keep.</p>
-      <div class="vp3-photo-actions"><button data-shutter>Take photo</button><button data-cancel hidden>Cancel shot</button></div>
+      <div class="vp3-photo-actions"><button data-shutter>Take photo</button><button data-guided>Guided photoshoot</button><button data-cancel hidden>Cancel shot</button></div>
+      <section data-series hidden aria-label="Guided photoshoot"><div data-strip aria-label="Shots"></div>
+        <div class="vp3-photo-actions"><button data-retake>Retake selected</button><button data-compare>Compare shots</button><button data-finish>Finish shoot</button></div>
+      </section>
       <section data-review hidden><img alt="Last photo"><div class="vp3-photo-actions"><button data-download>Download photo</button><button data-remember>Compare this session</button><button data-keep hidden>Remember on this device</button><button data-account-save hidden>Remember on my VP3 account</button></div></section>
+      <section data-feedback hidden aria-label="Photographer feedback"><div class="vp3-photo-actions"><button data-useful aria-pressed="false">Useful</button><button data-less aria-pressed="false">Less of this</button></div>
+      <label>Preference for future shoots<input data-note maxlength="400" placeholder="Focus on lighting"></label><button data-learn>Remember this preference</button></section>
       <button data-forget hidden>Forget local comparison</button>
       <div data-accounts></div>
       <details><summary>Photographer settings</summary>
@@ -88,11 +93,66 @@
         throw error;
       }
     }
+    let series=null, resultId=0;
+    function showResult(id=0) {
+      resultId=id;
+      find('feedback').hidden=!id;
+      find('note').value='';
+      for(const vote of ['useful','less'])find(vote).setAttribute('aria-pressed','false');
+    }
+    function displayShot(shot) {
+      last=shot;
+      drawer.querySelector('[data-review] img').src=shot.image;
+      find('review').hidden=false;
+      find('keep').hidden=find('account-save').hidden=!shot.subject.startsWith('profile:');
+    }
+    function renderSeries() {
+      const strip=find('strip');
+      strip.replaceChildren();
+      find('series').hidden=!series;
+      if(!series)return;
+      series.shots.forEach((shot,i)=>{
+        const button=document.createElement('button'), img=document.createElement('img');
+        button.type='button';img.src=shot.image;img.alt='';
+        button.append(img,document.createTextNode('Shot '+(i+1)));
+        button.setAttribute('aria-pressed',String(i===series.selected));button.disabled=!!op;
+        button.onclick=()=>{series.selected=i;displayShot(shot);renderSeries();};
+        strip.append(button);
+      });
+    }
+    function initializeSeries(goal) {
+      clearPhoto();
+      find('question').value=goal.slice(0,400);
+      series={shots:[],selected:0,binding:null,goal:'',done:false};
+      controls();
+    }
+    async function startSeries(goal) {
+      if(op||series&&!series.done)return;
+      await open(goal);
+      if(drawer.hidden||!context()||!settings||op)return;
+      initializeSeries(goal||find('question').value);
+      status('Choose one goal, then take your first shot.');
+      find('question').focus();
+    }
+    function matchesSeries(src) {
+      const bind=series?.binding;
+      return !bind||(src&&src.visit===bind.visit&&src.subject===bind.subject&&scope(context())===bind.scope);
+    }
     function controls() {
       find('shutter').disabled = !!op && !invited;
       find('shutter').textContent = invited ? 'Allow this photo' : 'Take photo';
       find('cancel').hidden = !op;
       find('save').disabled = !settings;
+      const count=series?.shots.length||0;
+      find('question').readOnly=!!series?.binding;
+      find('shutter').hidden=!!series&&(count>=3||series.done);
+      if(series)find('shutter').textContent=count?'Take next shot':'Take first shot';
+      if(invited&&op?.guidedGoal)find('shutter').textContent='Start guided shoot';
+      find('guided').hidden=!!op||!!series&&!series.done;
+      find('guided').textContent=series?.done?'New guided shoot':'Guided photoshoot';
+      find('retake').disabled=find('finish').disabled=!!op||!count||series?.done;
+      find('compare').disabled=!!op||count<2||series?.done;
+      renderSeries();
     }
     function finish(run) {
       if (op !== run) return;
@@ -107,6 +167,7 @@
       status('Shot cancelled.');
     }
     function clearPhoto() {
+      series=null;showResult();controls();
       last = null; find('review').hidden = true;
       drawer.querySelector('[data-review] img').removeAttribute('src');
     }
@@ -146,8 +207,9 @@
       show();
       if (!c) { status('Open a saved private Agent Chat to start a photoshoot.'); return; }
       if (op) return;
+      if(series?.done&&shootNow)clearPhoto();
       const generation = epoch;
-      if (question) find('question').value = question;
+      if (question&&!series?.binding) find('question').value = question;
       await load(c);
       if (!active()) {
         openedCamera = true; status('Starting Agent Eyes…'); await start();
@@ -171,6 +233,7 @@
       if (op !== run || scope(run.ctx) !== scope(context()) || settings?.revision !== run.rev ||
           (needSubject && (!now || now.visit !== run.visit || now.subject !== run.subject)))
         throw Error('Shot stopped because the person, camera or Chat changed.');
+      if(run.guided&&!matchesSeries(now))throw Error('The person in this shoot changed. Start a new shoot.');
       if (run.auto && !invited && adapter.busy()) throw Error('Chat is busy. Shot skipped.');
       return now;
     }
@@ -178,6 +241,30 @@
     function fail(run,e) {
       if (op !== run) return;
       cancel(); status(e.message || 'Shot stopped.');
+    }
+    async function evaluateSeries(run,stage) {
+      verify(run);
+      const answer=await call(run,'analyze',{guided:stage,shots:series.shots.map(s=>s.image),
+        question:series.goal,subject:run.subject});
+      verify(run);
+      if(stage==='finish'){
+        if(answer.action!=='reply')throw Error('The final selection could not be reviewed. Try again.');
+        const post=await call(run,'publish');verify(run);
+        series.done=true;showResult(post.message_id);
+        await sync(run.ctx);verify(run);
+      }
+      if(Number.isInteger(answer.best_shot)&&series.shots[answer.best_shot-1]){
+        series.selected=answer.best_shot-1;displayShot(series.shots[series.selected]);
+      }
+      const hint=answer.next==='finish'&&stage!=='finish'?' You can finish this shoot now.':'';
+      status(answer.message+hint);finish(run);
+    }
+    async function reviewSeries(stage) {
+      if(!series||series.done||!series.shots.length||op)return;
+      if(!matchesSeries(source()))throw Error('Return to the same camera visit before comparing shots.');
+      const run=begin(context(),false);run.guided=true;
+      try{verify(run);await call(run,'manual');await evaluateSeries(run,stage);}
+      catch(error){fail(run,error);}
     }
     async function capture(run) {
       show(); photoIcon(true);
@@ -191,25 +278,41 @@
       canvas.getContext('2d').drawImage(frame,0,0,canvas.width,canvas.height);
       const image = canvas.toDataURL('image/jpeg',0.8);
       photoIcon(false); status('Photo taken. Looking at the image…');
-      last = {image, subject:src.subject, scope:scope(run.ctx)};
-      drawer.querySelector('[data-review] img').src = image; find('review').hidden = false;
-      find('keep').hidden=find('account-save').hidden=!src.subject.startsWith('profile:');
+      const shot={image,subject:src.subject,scope:scope(run.ctx)};
+      displayShot(shot);showResult();
+      if(run.guided){
+        const index=run.replace??series.shots.length;
+        series.shots[index]=shot;series.selected=index;controls();
+        await evaluateSeries(run,'coach');return;
+      }
       const reference = comparison?.subject === src.subject && comparison.scope === scope(run.ctx) ? comparison.image : '';
       const answer = await call(run,'analyze',{image, reference, baseline_subject:reference && src.subject.startsWith('profile:') ? src.subject : '', account_subject:!reference && src.subject.startsWith('profile:')?src.subject:'', question:run.auto ? '' : find('question').value.trim()});
       verify(run);
       if (answer.action === 'reply') {
-        await call(run,'publish'); verify(run); status(answer.message); await sync(run.ctx);
+        const post=await call(run,'publish'); verify(run);showResult(post.message_id); status(answer.message); await sync(run.ctx);
       } else status('Photo checked. The agent chose to stay quiet.');
       finish(run);
     }
-    async function manual() {
+    async function manual(replace=null) {
       const c = context();
       if (!c) throw Error('Open a saved private Chat.');
       if (!preview()) { await open('',true); return; }
       if (!source()) throw Error('Wait for one person to be clearly in view, then take the photo.');
+      if(invited&&op.guidedGoal)initializeSeries(op.guidedGoal);
+      if(series){
+        if(series.done)throw Error('Start a new guided shoot first.');
+        const src=source();
+        if(!matchesSeries(src)){clearPhoto();throw Error('The camera visit changed. Start a new shoot.');}
+        if(replace===null&&series.shots.length>=3)throw Error('Compare, finish, or retake a shot.');
+        const goal=find('question').value.trim();
+        if(!goal){find('question').focus();throw Error('Enter a goal for this shoot.');}
+        series.goal=goal;series.binding={scope:scope(c),subject:src.subject,visit:src.visit};
+      }
       const run = invited ? op : begin(c,false);
+      run.guided=!!series;run.replace=replace;
       try {
         verify(run); await call(run,invited?'approve':'manual');
+        if(run.guided)run.auto=false;
         invited = false; controls(); await capture(run);
       } catch(e) { fail(run,e); }
     }
@@ -223,7 +326,8 @@
         const run = begin(c,true);
         try {
           verify(run); const plan = await call(run,'plan',{opportunity:previousVisit===src.visit?'ongoing camera visit':'first eligible glance this visit'}); previousVisit=src.visit; verify(run);
-          if (plan.action==='invitation') {
+          if (plan.action==='invitation'||plan.action==='guided_invite') {
+            run.guidedGoal=plan.action==='guided_invite'?plan.message:'';
             await call(run,'publish'); verify(run); invited = true; show(); status(plan.message);
             await sync(c); controls();
             setTimeout(()=>{if(op===run && invited)cancel();},115000);
@@ -251,6 +355,20 @@
     find('close').onclick=hide; find('cancel').onclick=cancel;
     find('stop').onclick=()=>{openedCamera=false;hide();void stop();};
     find('shutter').onclick=handle(manual); find('save').onclick=handle(save);
+    find('guided').onclick=handle(()=>startSeries(find('question').value.trim()));
+    find('retake').onclick=handle(()=>manual(series.selected));
+    find('compare').onclick=handle(()=>reviewSeries('compare'));
+    find('finish').onclick=handle(()=>reviewSeries('finish'));
+    async function feedback(value) {
+      const c=context(), id=resultId;
+      if(!c||!id||!settings)return;
+      const out=await request(c,'feedback',{message_id:id,revision:settings.revision,...value});
+      if(scope(context())!==scope(c)||id!==resultId)return;
+      for(const vote of ['useful','less'])find(vote).setAttribute('aria-pressed',String(out.vote===vote));
+      status(value.note!==undefined?(out.preference?'Preference remembered for future camera decisions in this Chat.':'Preference cleared.'):'Feedback saved for future camera decisions in this Chat.');
+    }
+    for(const vote of ['useful','less'])find(vote).onclick=handle(()=>feedback({vote}));
+    find('learn').onclick=handle(()=>feedback({note:find('note').value.trim()}));
     find('download').onclick=()=>{if(last){const a=document.createElement('a');a.href=last.image;a.download='agent-eyes-photo.jpg';a.click();}};
     find('remember').onclick=()=>{if(last){comparison={...last};find('forget').hidden=false;status('Comparison kept for this Chat session.');}};
     function forget(key) {
@@ -266,6 +384,7 @@
     });
     find('forget').onclick=handle(()=>{forget(scope(context()));status('Comparison forgotten.');});
     for(const name of ['vp3:participant-forgotten','vp3:photographer-visual-revoked'])window.addEventListener(name,e=>{
+      if(series?.binding?.subject.startsWith('profile:'+e.detail?.id+':')){cancel();clearPhoto();}
       if(comparison?.subject.startsWith('profile:'+e.detail?.id+':'))forget(comparison.scope);
     });
     window.addEventListener('storage',e=>{
@@ -275,6 +394,14 @@
       const t=text.trim().replace(/[.!?]+$/,'').toLowerCase();
       if(invited && /^(yes|yes please|allow this photo|take it|go ahead)$/.test(t))return handle(manual);
       if(op && /^(no|no thanks|cancel (the )?(photo|shot)|stop photoshoot)$/.test(t))return cancel;
+      const guided=text.trim().match(/^(?:\/photoshoot\s+guided|(?:please )?(?:start|open|begin) (?:a |the |my )?guided photo\s?shoot)(?:\s*(?::| for | to | about )\s*(.+?))?[.!?]*$/i);
+      if(guided)return handle(()=>startSeries(guided[1]||''));
+      if(series&&!series.done){
+        if(/^(?:take (?:the |a )?(?:next |first )?(?:photo|shot)|next shot)$/.test(t))return handle(manual);
+        if(/^(?:compare (?:the |my )?(?:shots|photos))$/.test(t))return handle(()=>reviewSeries('compare'));
+        if(/^(?:retake (?:this |the selected )?(?:photo|shot))$/.test(t))return handle(()=>manual(series.selected));
+        if(/^(?:finish (?:the |my )?(?:shoot|photoshoot))$/.test(t))return handle(()=>reviewSeries('finish'));
+      }
       if(/^(?:please )?(?:open|start|begin) (?:a |the |my )?photo\s?shoot$/.test(t)||t==='/photoshoot')return handle(()=>open(''));
       if(/^(?:please |can you |could you )?(?:take|snap) (?:a |my )?(?:photo|picture)(?: of me)?(?: and (?:tell|show|check|see|analyze) .+)?$/.test(t)||/^how do i look(?: today| on camera)?$/.test(t))return handle(()=>open(text,true));
       return null;
@@ -283,7 +410,11 @@
     for(const event of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','vp3:participant-task-context'])
       window.addEventListener(event,reset);
     window.addEventListener('vp3:agent-eyes-stopped',()=>{if(op)cancel();video.srcObject=null;clearPhoto();});
-    window.addEventListener('blur',()=>{if(op)cancel();});
+    window.addEventListener('blur',()=>{if(op)cancel();if(series)clearPhoto();});
+    window.addEventListener('vp3:participant-presence',()=>{
+      const current=series?.binding&&source();
+      if(current&&!matchesSeries(current)){cancel();clearPhoto();status('Camera visit changed. Start a new shoot.');}
+    });
     document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
     const timer=setInterval(()=>void consider(),5000);
     window.addEventListener('pagehide',()=>{clearInterval(timer);reset();},{once:true});

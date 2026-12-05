@@ -77,6 +77,7 @@ jobs:
             "eyes_participants": "independent-local-consent-v1",
             "eyes_recognition_test": "current-camera-and-voice-v1",
             "eyes_profile_improvement": "review-before-save-v1",
+            "eyes_guided_photoshoots": "ordered-shots-feedback-v1",
             "eyes_photographer": "reasoned-camera-modes-v1",
             "eyes_creative_photos": "explicit-portrait-permission-v1",
             "image_concept_sources": "top-of-mind-and-specialists-v1",

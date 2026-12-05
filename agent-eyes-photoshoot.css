@@ -15,3 +15,7 @@
 
 .vp3-orb-root.vp3-orb-shooting{z-index:2147483001;pointer-events:none}
 .vp3-orb-root.vp3-orb-shooting > :not(.vp3-orb-ball){visibility:hidden}
+.vp3-photo-drawer [data-strip]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.75rem 0}
+.vp3-photo-drawer [data-strip] button{min-width:0;padding:.25rem}
+.vp3-photo-drawer [data-strip] img{width:100%;height:auto;aspect-ratio:4/3;object-fit:contain}
+.vp3-photo-drawer button[aria-pressed=true]{outline:2px solid #a0eed1;outline-offset:-2px}
