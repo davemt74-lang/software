@@ -12,7 +12,7 @@ export async function checkDeskRefresh({browser,origin,owner,call,check,id}) {
     try {
       await context.addCookies([{name:'PHPSESSID',value:owner.session,url:origin}]);
       await context.addInitScript(()=>{const schedule=window.setInterval;window.setInterval=(fn,ms,...args)=>{
-        if(ms===15000){window.checkDeskPoll=fn;return 0;}return schedule(fn,ms,...args);
+        if(ms===15000&&String(fn).includes('if_snapshot')){window.checkDeskPoll=fn;return 0;}return schedule(fn,ms,...args);
       };});
       const page=await context.newPage();await page.goto(origin+'/production-desk.php?production='+first);
       await page.locator('.desk-card').nth(1).waitFor();
@@ -35,7 +35,8 @@ export async function checkDeskRefresh({browser,origin,owner,call,check,id}) {
         // A saved change forces a real card response rather than a no-change result.
         await call(owner,'series_create',{production_id:first,id:id(),title:'Late '+destination,note:'',shared:true,folder_id:null,operation_id:id()});
         await page.route('**/api/production-desk-v1.php',route);
-        const inFlight=page.evaluate(()=>window.checkDeskPoll());await waiting;
+        const inFlight=page.evaluate(()=>window.checkDeskPoll());
+        await Promise.race([waiting,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('Conditional desk read was never intercepted')),9000);t.unref();})]);
         try {
           await page.getByRole('button',{name:'Production Home',exact:true}).click();
           await page.getByRole('heading',{name:'Production Home',exact:true}).waitFor();
