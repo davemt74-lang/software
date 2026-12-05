@@ -18,9 +18,9 @@ function vp3_specialist_runtime_access_v1(PDO $pdo,array $user,string $id,bool $
     $id=vp3_specialist_management_id_v1($id);
     if(vp3_specialist_management_rollout_v1($pdo)===null){
         $definition=vp3_specialist_catalog_v1()[$id];
-        // Video is new; legacy execution cannot auto-enable the editing add-on.
-        // Deterministic companion receipts are delivered independently of this slot.
-        if($id==='video')return $definition+['allowed'=>false,'active'=>false,'enabled'=>false,'ready'=>false,'reason'=>'owner_disabled',
+        // New production and video controls require their current management policy.
+        // Deterministic companion receipts are delivered independently of these controls.
+        if(in_array($id,['video','production'],true))return $definition+['allowed'=>false,'active'=>false,'enabled'=>false,'ready'=>false,'reason'=>'owner_disabled',
             'display_name'=>$definition['label'],'activity_mode'=>'on_request','generation'=>0,'global_generation'=>0,
             'account_generation'=>0,'entitlement_revision'=>'','management_mode'=>'legacy'];
         return $definition+['allowed'=>true,'active'=>true,'enabled'=>true,'ready'=>false,'reason'=>'legacy',
