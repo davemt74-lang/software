@@ -168,10 +168,23 @@ function studio_participants_set_local_consent(PDO $pdo, array $user, int $id, s
         $sql .= " AND $revisionColumn=?";
         $params[] = $expectedRevision;
     }
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute($params);
-    if (!$stmt->rowCount()) throw new RuntimeException('Participant consent changed. Check consent and try again.', 409);
-    return $revision;
+    $clearPhoto = $modality === 'visual' && !$enable && table_exists('vp3_participant_creative_photos_v1');
+    $ownTransaction = $clearPhoto && !$pdo->inTransaction();
+    if ($ownTransaction) $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        if (!$stmt->rowCount()) throw new RuntimeException('Participant consent changed. Check consent and try again.', 409);
+        if ($clearPhoto) {
+            require_once __DIR__.'/participant-creative-photos-v1.php';
+            vp3_participant_creative_clear($pdo,(int)$user['id'],$id);
+        }
+        if ($ownTransaction) $pdo->commit();
+        return $revision;
+    } catch (Throwable $error) {
+        if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        throw $error;
+    }
 }
 
 function studio_participants_clean_name(string $name): string

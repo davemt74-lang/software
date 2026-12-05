@@ -29,7 +29,7 @@
     let greetingRevision=0,previousDiagnostics='',motionModelState='unloaded';
     let profileLookup=null,profileCheckedAt=-Infinity,nextProfileCheck=0,profileFailures=0,profilesUnavailable=false,photoEnrollment=null;
     const revokingVisual=new Set();
-    let recognitionTest=null,liveView=null,liveFrameAt=0,liveExpiry=0;
+    let creativePhotos=null,recognitionTest=null,liveView=null,liveFrameAt=0,liveExpiry=0;
     let HumanClass=null,runtimeAttempts=0,sessionWork=null,engineNeedsReset=false,backendReady=false,faceReady=false,pendingCamera=null,freshModels=false;
     let startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'},startupScope=null;
     const arrivedTracks=new Set(),savedVisits=new Map();
@@ -57,6 +57,19 @@
           <label><input type="checkbox" data-eyes-consent> This participant agrees to save local visual samples for recognition.</label>
           <div class="vp3-eyes-actions"><button type="button" data-eyes-enroll>Take and save three photos</button><button type="button" data-eyes-forget>Forget local samples</button><button type="button" data-eyes-revoke hidden>Turn off visual recognition</button></div>
           <label><input type="checkbox" data-eyes-photo-refresh checked> Refresh saved photos weekly while this participant is clearly recognized</label>
+        </section>
+        <section class="vp3-eyes-group" data-eyes-creative>
+          <button type="button" data-creative-open hidden aria-expanded="false" aria-controls="vp3-creative-photo">Creative images</button>
+          <div id="vp3-creative-photo" data-creative-content hidden>
+            <h3 data-creative-name>Creative images</h3>
+            <img data-creative-preview hidden width="64" height="64" alt="Portrait selected for creative use">
+            <p data-creative-destination></p>
+            <p>With Initiative enabled for this Chat, VP3 can send this portrait to its image provider and share up to one creative image per day across your participants. VP3 can use a theme from Top of Mind, specialists or this Chat. Image generation uses your account’s image allowance.</p>
+            <label>Image style<select data-creative-style><option value="surprise">Surprise me</option><option value="funny">Funny</option><option value="serious">Serious</option><option value="relevant">Relevant to current activity</option></select></label>
+            <label><input type="checkbox" data-creative-agree> This participant agrees to use the pictured portrait for private AI images.</label>
+            <div class="vp3-eyes-actions"><button type="button" data-creative-save disabled>Allow creative images</button><button type="button" data-creative-revoke hidden>Turn off creative images</button></div>
+            <p data-creative-status role="status"></p>
+          </div>
         </section>
         <div data-eyes-voice></div>
         <div data-eyes-participant-details></div>
@@ -98,7 +111,7 @@
         button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;
         panes.get(button.dataset.eyesTab).hidden=!selected;
       }
-      if(changed){panel.scrollTop=0;if(id!=='participants')closeRecognitionTest();}
+      if(changed){panel.scrollTop=0;if(id!=='participants'){closeRecognitionTest();creativePhotos?.close();}}
       if(focus||moveFocus)tab.focus({preventScroll:true});
       if(changed&&!panel.hidden)tabShown();
     }
@@ -111,7 +124,7 @@
     }
     function close(){
       const returnFocus=panel.contains(document.activeElement);
-      panel.hidden=true;closeRecognitionTest();
+      panel.hidden=true;closeRecognitionTest();creativePhotos?.close();
       if(returnFocus&&opener?.isConnected)opener.focus({preventScroll:true});
       opener=null;
     }
@@ -245,6 +258,7 @@
     const photoEvent=(state,message)=>window.dispatchEvent(new CustomEvent('vp3:participant-photo-state',{detail:{state,message}}));
     function showPortraits(rows=[],preview=false){portraits.replaceChildren();const saved=window.VP3EyesCore.cleanPortraits(rows);for(const [i,row] of saved.entries()){const figure=document.createElement('figure'),img=document.createElement('img'),caption=document.createElement('figcaption');img.src=row.image;img.alt=`${preview?'Captured':'Saved'} participant photo ${i+1}`;img.width=80;img.height=80;caption.textContent=new Date(row.captured_at).toLocaleString();figure.append(img,caption);portraits.append(figure);}photoStatus.textContent=preview?`${saved.length} of 3 photos captured · Not saved yet` :saved.length?`${saved.length} saved photo${saved.length===1?'':'s'} · Last updated ${new Date(saved.at(-1).captured_at).toLocaleString()}`:'No saved photos on this device.';}
     function savedPortraits(){
+      creativePhotos?.refresh();
       const p=profiles.find(p=>String(p.id)===q('[data-eyes-profile]').value);
       showPortraits(p?.portraits||[]);
       if(p?.inactivePortraitCount)setText(photoStatus,p.inactivePortraitCount+' stored photo'+(p.inactivePortraitCount===1?'':'s')+' · New visual enrollment required.');
@@ -416,7 +430,7 @@
         .then(rows=>{
           if(profileLookup!==request)return profileLookup?.promise;
           if(!Array.isArray(rows))throw Error('Participant lookup was unavailable.');
-          profiles=rows;profileCheckedAt=performance.now();nextProfileCheck=profileCheckedAt+PROFILE_CHECK_MS;
+          profiles=rows;creativePhotos?.refresh();profileCheckedAt=performance.now();nextProfileCheck=profileCheckedAt+PROFILE_CHECK_MS;
           profileFailures=0;profilesUnavailable=false;
           const signature=JSON.stringify(rows.map(p=>[String(p.id),p.name]));
           if(signature!==profileSignature){
@@ -1005,7 +1019,7 @@
     window.addEventListener('blur',clearPresence);
     window.addEventListener('vp3:chat-context-ready',settleInitialCapture);
     window.addEventListener('stonefellow:chat-context-changing',event=>{
-      closeRecognitionTest();clearPresence();if(adapter.isMainChat?.()!==true)return;
+      creativePhotos?.close();closeRecognitionTest();clearPresence();if(adapter.isMainChat?.()!==true)return;
       if(event.detail?.initialRestore===true&&chatRuntime()?.isInitialRestorePending?.()===true&&sameIdentity(chatIdentity(),pendingCaptureBinding)&&!pendingCaptureBinding.conversation_id)return;
       startup={version:'eyes-startup-v1',state:'idle',stage:'off',attempt:0,failure:null,last_failure:null,recovery_result:'not_attempted'};startupScope=null;
       if(!stream&&!starting){startupChanged();return;}
@@ -1037,8 +1051,15 @@
       });return next;
     }
     window.addEventListener('vp3:motion-observed',()=>draw(currentRows));
+    creativePhotos=window.VP3EyesCreativePhotos?.mount(q('[data-eyes-creative]'),adapter,
+      ()=>profiles.find(p=>String(p.id)===q('[data-eyes-profile]').value));
+    function openCreativePhoto(id){
+      if(!creativePhotos||!profiles.some(p=>String(p.id)===id))return;
+      open('participants');q('[data-eyes-profile]').value=id;closeRecognitionTest();savedPortraits();
+      void creativePhotos.open();q('[data-creative-open]').focus();q('[data-eyes-creative]').scrollIntoView({block:'nearest'});
+    }
     liveView=window.VP3EyesLiveParticipants?.mount({panelHost:q('[data-eyes-live-participants]'),adapter,
-      correct:correctLiveParticipant,refreshProfiles,canAct:freshLiveFrame});
+      correct:correctLiveParticipant,refreshProfiles,canAct:freshLiveFrame,openCreative:adapter.creativePhoto?openCreativePhoto:null});
     window.VP3AgentEyes={motionSource,detectMotionFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();

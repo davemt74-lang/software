@@ -4,7 +4,7 @@ import http from 'node:http';
 import {createRequire} from 'node:module';
 import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
-const assets=['agent-orb.css','agent-eyes-core.js','agent-participant-continuity.js','agent-eyes-live-participants.js','agent-eyes.js'];
+const assets=['agent-orb.css','agent-eyes-core.js','agent-eyes-creative-photos.js','agent-participant-continuity.js','agent-eyes-live-participants.js','agent-eyes.js'];
 const server=http.createServer((req,res)=>{
   const path=req.url.slice(1);
   if(assets.includes(path)){res.setHeader('Content-Type',path.endsWith('css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');res.end(fs.readFileSync(path));return;}
@@ -20,7 +20,7 @@ const server=http.createServer((req,res)=>{
     const vec=i=>Array.from({length:32},(_,n)=>n===i?1:0);
     window.makeFace=(x,i)=>({box:[x,120,105,150],embedding:i===null?null:vec(i)});
     const photo={image:canvas.toDataURL('image/jpeg'),captured_at:new Date().toISOString()};
-    window.people=[{id:'7',name:'David',recognitionEnabled:true,embeddings:[vec(0),vec(0),vec(0)],portraits:[photo]},
+    window.people=[{id:'7',name:'David',consentRevision:'current',recognitionEnabled:true,embeddings:[vec(0),vec(0),vec(0)],portraits:[photo]},
       {id:'8',name:'Alex',recognitionEnabled:true,embeddings:[vec(1),vec(1),vec(1)],portraits:[]},
       {id:'9',name:'Jamie',recognitionEnabled:false,embeddings:[],portraits:[]}];
     window.faces=[makeFace(100,0),makeFace(410,1)];
@@ -34,6 +34,10 @@ const server=http.createServer((req,res)=>{
         if(!isCurrent()||signal.aborted)throw Error('Capture cancelled.');
         window.unexpectedPhotoSave=true;return {id:'7',saved:true,portraitsSaved:3};},
       recordEyes:async e=>{events.push(e);return {};},
+      creativePhoto:async(id,data)=>{
+        window.photoCalls??=[];photoCalls.push({id,data});
+        if(!('allow' in data))return window.photoGrant||{enabled:false,revision:'',style:'surprise'};
+        return window.photoGrant={enabled:data.allow,revision:'next',style:data.style||'surprise',conversation_id:threadId};},
       participantDetails:async id=>{reads.push(id);if(window.hold===id)await new Promise(r=>window.release=r);
         return {id,name:people.find(p=>p.id===id).name,note:'Note for '+id};},
       saveParticipantDetails:async({id,name,note,isCurrent})=>{if(!isCurrent())throw Error('stale');writes.push({id,name,note});people.find(p=>p.id===id).name=name;return {id,name,note};}};
@@ -93,6 +97,29 @@ try{
     await detail.getByRole('button',{name:'Save changes'}).click();await waitText(detail,/Participant details saved/);
     assert.deepEqual(await page.evaluate(()=>writes),[{id:'7',name:'David Evans',note:'Prefers morning shoots.'}]);
     assert.equal(await page.evaluate(()=>people[0].embeddings.length),3);await avatar('David Evans').waitFor();
+  });
+  await test('the participant card opens the exact reviewed portrait with separate, unchecked creative permission',async()=>{
+    await detail.getByRole('button',{name:'Creative images'}).click();
+    const area=page.locator('[data-creative-content]'),agree=area.getByRole('checkbox');
+    await area.getByText('Creative images are off for this participant.').waitFor();
+    assert.equal(await area.getByRole('heading').innerText(),'Creative images for David Evans');
+    assert.equal(await agree.isChecked(),false);
+    assert.equal(await area.getByRole('button',{name:'Allow creative images'}).isEnabled(),false);
+    assert.ok((await area.locator('img').getAttribute('src')).startsWith('data:image/jpeg;base64,'));
+    assert.ok(await page.evaluate(()=>photoCalls.every(call=>!('photo' in call.data))));
+    await area.getByRole('combobox').selectOption('funny');await agree.check();
+    await area.getByRole('button',{name:'Allow creative images'}).click();await area.getByText('Enabled for Chat #3.').waitFor();
+    const payload=await page.evaluate(()=>photoCalls.at(-1));
+    assert.equal(payload.id,'7');assert.equal(payload.data.style,'funny');assert.equal(payload.data.conversation_id,3);
+    assert.equal(payload.data.participant_agrees,true);assert.equal(payload.data.photo,await area.locator('img').getAttribute('src'));
+    assert.equal(await agree.isChecked(),false);
+    await area.getByRole('button',{name:'Turn off creative images'}).click();await area.getByText('Creative images are off for this participant.').waitFor();
+    assert.deepEqual(await page.evaluate(()=>photoCalls.at(-1).data),{allow:false,revision:'next'});
+    await page.locator('[data-eyes-profile]').selectOption('8');assert.equal(await area.isVisible(),false);
+    await page.locator('[data-creative-open]').click();
+    await area.getByText(/A saved face photo on this device is needed/).waitFor();
+    assert.equal(await area.locator('img').isVisible(),false);await agree.check();assert.equal(await area.getByRole('button',{name:'Allow creative images'}).isEnabled(),false);
+    await page.getByRole('button',{name:'Close Agent Eyes'}).click();
   });
   await test('switching people ignores a late response from the previous profile',async()=>{
     await detail.getByRole('button',{name:'Close details'}).click();

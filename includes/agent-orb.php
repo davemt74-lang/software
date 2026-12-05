@@ -72,6 +72,7 @@ try{if(function_exists('user_calendar_default_timezone_v1300')&&db() instanceof 
 <script src="<?= e(url('/agent-page-engagement-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-page-engagement-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-orb-particles.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-orb-particles.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/agent-eyes-profile-guide.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes-profile-guide.js'), 0, 12))) ?>" defer></script>
+<script src="<?= e(url('/agent-eyes-creative-photos.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes-creative-photos.js'), 0, 12))) ?>" defer></script>
 <script src="<?= e(url('/agent-eyes-live-participants.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes-live-participants.js'), 0, 12))) ?>" defer></script>
 <script src="<?= e(url('/agent-eyes.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-eyes.js'), 0, 12))) ?>" defer></script>
 <link rel="stylesheet" href="<?= e(url('/agent-motion-v1.css?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/agent-motion-v1.css'),0,12))) ?>">

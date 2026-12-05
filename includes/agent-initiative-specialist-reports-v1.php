@@ -90,37 +90,39 @@ function vp3_initiative_specialist_research_reports_v1(PDO $pdo,array $user,arra
 }
 
 /** Private planning context only. This reads bounded facts and never schedules, delivers, or grants a tool. */
-function vp3_initiative_specialist_reports_v1(PDO $pdo,array $user,array $binding,array $evidence,array &$authority,bool $completedOnly=false,bool $includeBrainstorm=true): array
+function vp3_initiative_specialist_reports_v1(PDO $pdo,array $user,array $binding,array $evidence,array &$authority,bool $completedOnly=false,bool $includeBrainstorm=true,bool $includeMail=true): array
 {
     $reports=[];$authority=['research'=>[],'gmail'=>null,'tasks'=>[],'report_keys'=>[],'brainstorm'=>null];$now=time();
     try{$reports=vp3_initiative_specialist_research_reports_v1($pdo,$user,$binding,$evidence,$now,$authority['research'],$authority['report_keys'],$completedOnly);}
     catch(RuntimeException|JsonException $error){$authority['research']=[];$authority['report_keys']=[];}
-    try{
-        $scope=vp3_initiative_specialist_gmail_scope_v1($pdo,$user,$binding);
-        if($scope!==null){
-            $monitor=agent_connection_gmail_inbox_background_view_v1($pdo,$scope,null,new DateTimeImmutable('@'.$now),false);
-            $report=['specialist'=>'email','state'=>$monitor['state'],'last_checked_at'=>$monitor['last_checked_at']];
-            // Read scan totals directly. Do not load subject, body, sender or thread records for Initiative.
-            $scan=agent_email_matters_scan_status_v1($pdo,$scope);
-            if(($scan['at']??null)!==null){
-                $report['latest_completed_scan']=['at'=>$scan['at'],'from'=>$scan['from'],'new'=>$scan['total'],
-                    'important'=>$scan['important'],'replies'=>$scan['replies']];
+    if($includeMail){
+        try{
+            $scope=vp3_initiative_specialist_gmail_scope_v1($pdo,$user,$binding);
+            if($scope!==null){
+                $monitor=agent_connection_gmail_inbox_background_view_v1($pdo,$scope,null,new DateTimeImmutable('@'.$now),false);
+                $report=['specialist'=>'email','state'=>$monitor['state'],'last_checked_at'=>$monitor['last_checked_at']];
+                // Read scan totals directly. Do not load subject, body, sender or thread records for Initiative.
+                $scan=agent_email_matters_scan_status_v1($pdo,$scope);
+                if(($scan['at']??null)!==null){
+                    $report['latest_completed_scan']=['at'=>$scan['at'],'from'=>$scan['from'],'new'=>$scan['total'],
+                        'important'=>$scan['important'],'replies'=>$scan['replies']];
+                }
+                $authority['gmail']=vp3_initiative_specialist_gmail_authority_v1($scope);
+                $scannedAt=strtotime($report['latest_completed_scan']['at']??'');
+                if(($scan['total']??0)>0&&$scannedAt!==false&&$scannedAt>=$now-1800&&$scannedAt<=$now){
+                    $key=hash('sha256',json_encode(['email',$authority['gmail'],$report['latest_completed_scan']],JSON_THROW_ON_ERROR));
+                    $authority['report_keys'][$key]=$report;
+                }
+                $reports[]=$report;
             }
-            $authority['gmail']=vp3_initiative_specialist_gmail_authority_v1($scope);
-            $scannedAt=strtotime($report['latest_completed_scan']['at']??'');
-            if(($scan['total']??0)>0&&$scannedAt!==false&&$scannedAt>=$now-1800&&$scannedAt<=$now){
-                $key=hash('sha256',json_encode(['email',$authority['gmail'],$report['latest_completed_scan']],JSON_THROW_ON_ERROR));
-                $authority['report_keys'][$key]=$report;
-            }
-            $reports[]=$report;
+        }catch(RuntimeException|JsonException $error){}
+        require_once __DIR__.'/agent-curiosity-gmail-draft-v1.php';
+        $drafts=vp3_curiosity_gmail_progress_v1($pdo,$user,$binding);
+        if($drafts){
+            $authority['curiosity_reply_drafts']=$drafts;
+            $reports=array_merge($reports,array_values($drafts));
+            foreach($drafts as $report)$authority['report_keys'][hash('sha256',json_encode($report,JSON_THROW_ON_ERROR))]=$report;
         }
-    }catch(RuntimeException|JsonException $error){}
-    require_once __DIR__.'/agent-curiosity-gmail-draft-v1.php';
-    $drafts=vp3_curiosity_gmail_progress_v1($pdo,$user,$binding);
-    if($drafts){
-        $authority['curiosity_reply_drafts']=$drafts;
-        $reports=array_merge($reports,array_values($drafts));
-        foreach($drafts as $report)$authority['report_keys'][hash('sha256',json_encode($report,JSON_THROW_ON_ERROR))]=$report;
     }
     if(!$completedOnly){
         require_once __DIR__.'/agent-initiative-task-reports-v1.php';
@@ -154,10 +156,10 @@ function vp3_initiative_specialist_reports_v1(PDO $pdo,array $user,array $bindin
 }
 
 /** Only the exact fresh, meaningful report can back an assessment with no dispatchable evidence. */
-function vp3_initiative_specialist_report_only_v1(PDO $pdo,array $user,array $binding,string $reportKey): array
+function vp3_initiative_specialist_report_only_v1(PDO $pdo,array $user,array $binding,string $reportKey,bool $includeMail=true): array
 {
     $authority=[];
-    vp3_initiative_specialist_reports_v1($pdo,$user,$binding,[],$authority,true);
+    vp3_initiative_specialist_reports_v1($pdo,$user,$binding,[],$authority,true,$includeMail,$includeMail);
     if(!isset($authority['report_keys'][$reportKey]))throw new Vp3InitiativeSourcesChangedV1();
     return [$authority['report_keys'][$reportKey]];
 }
