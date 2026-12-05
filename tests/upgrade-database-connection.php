@@ -28,6 +28,7 @@ $sharedListTables=['agent_task_list_settings_v4','agent_task_list_assignments_v4
 $newTables=array_merge($newTables,$sharedListTables);
 $newTables[]='vp3_video_rough_cut_saves_v1';
 $newTables[]='vp3_video_exports_v1';
+$newTables[]='vp3_video_export_chat_v1';
 $tripTables=['vp3_phone_trip_guests_v1','vp3_phone_trip_stop_history_v1'];
 $newTables=array_merge($newTables,$tripTables);
 require_once dirname(__DIR__).'/includes/task-list-followthrough-v4.php';
@@ -367,7 +368,7 @@ $missingGithubCalls=in_array($mode,array_map(fn($table)=>'missing-'.$table,$gith
 $missingGithubChat=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubChatTables),true);
 $missingGithubCi=in_array($mode,array_map(fn($table)=>'missing-'.$table,$githubCiTables),true);
 $missingDeskTasks=in_array($mode,['missing-vp3_desk_tasks_v1','missing-vp3_desk_task_history_v1'],true);
-$missingRoughCut=in_array($mode,['missing-vp3_video_rough_cut_saves_v1','missing-vp3_video_exports_v1'],true);
+$missingRoughCut=in_array($mode,['missing-vp3_video_rough_cut_saves_v1','missing-vp3_video_exports_v1','missing-vp3_video_export_chat_v1'],true);
 $missingTrip=in_array($mode,array_map(fn($table)=>'missing-'.$table,$tripTables),true);
 $missingTable=$missingTrip||$missingRoughCut||$missingDeskTasks||$missingGithubCi||$mode==='missing-phone_browser_account_settings_v1'||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
 $modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
@@ -569,6 +570,7 @@ if($music){
     foreach($newTables as $table)check(table_exists($table),'Upgrade skipped required table '.$table);
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_video_rough_cut_saves_v1')->fetchColumn()===0,'Upgrade must not create video drafts or save receipts');
     check((int)$fixture->query('SELECT COUNT(*) FROM vp3_video_exports_v1')->fetchColumn()===0,'Upgrade must not queue video exports');
+    check((int)$fixture->query('SELECT COUNT(*) FROM vp3_video_export_chat_v1')->fetchColumn()===0,'Upgrade must not post any export receipts to Chat');
     foreach($sharedListTables as $table)check((int)$fixture->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'Upgrade must not create phone grants, assignments, alerts, reminders or activity in '.$table);
     check(vp3_github_escalations_ready_v1($fixture),'Upgrade skipped real GitHub escalation storage');
     check(vp3_chat_github_watches_ready_v1($fixture),'Upgrade skipped real GitHub Chat watch storage');

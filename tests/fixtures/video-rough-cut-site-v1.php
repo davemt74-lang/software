@@ -7,7 +7,8 @@ require_once $argv[1].'/includes/agent-specialist-management-v1.php';
 require_once $argv[1].'/includes/video-export-v1.php';
 $pdo = db();
 if ($argv[2] === 'install') {
-    $pdo->exec("UPDATE users SET role='admin' WHERE id=1");
+    // Both fixtures can reach the export API so the test exercises its own owner boundary.
+    $pdo->exec("UPDATE users SET role='admin' WHERE id IN (1,2)");
     $pdo->exec("INSERT INTO role_permissions VALUES ('admin','chat.access'),('admin','account.access'),('admin','agent_brain.access')");
     $pdo->exec('CREATE TABLE user_media_assets(id INTEGER PRIMARY KEY,user_id INTEGER,media_type TEXT,title TEXT,mime_type TEXT,file_path TEXT,file_size INTEGER,duration_seconds REAL,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT)');
     $pdo->exec('CREATE TABLE video_editor_projects(id INTEGER PRIMARY KEY,user_id INTEGER,title TEXT,settings_json TEXT,timeline_json TEXT,created_at TEXT,updated_at TEXT)');

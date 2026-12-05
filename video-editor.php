@@ -118,6 +118,22 @@ $videoReturnUrl = $explicitVideoReturn !== '' ? $explicitVideoReturn : ($referre
 if ($videoReturnUrl !== '') $_SESSION[$videoReturnSessionKey] = $videoReturnUrl;
 elseif (!empty($_SESSION[$videoReturnSessionKey])) $videoReturnUrl = $videoResolveReturn((string)$_SESSION[$videoReturnSessionKey]);
 if ($videoReturnUrl === '') $videoReturnUrl = $videoReturnFallback;
+$exportOrigin = null;
+$originQuery = $_GET;
+$currentReturn = $explicitVideoReturn ?: $referrerVideoReturn;
+if (!isset($originQuery['conversation_id']) && str_ends_with((string)parse_url($currentReturn,PHP_URL_PATH),'/chat.php')) {
+    parse_str((string)parse_url($currentReturn,PHP_URL_QUERY),$originQuery);
+}
+$originConversation = filter_var($originQuery['conversation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+$originAgent = $originQuery['agent']??'system';
+$originAgent = $originAgent==='system' ? 0 : filter_var($originAgent,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+if ($pdo && $originConversation!==false && $originAgent!==false) {
+    require_once __DIR__.'/includes/private-owner-chat-v1.php';
+    try {
+        vp3_private_owner_chat_scope_v1($pdo,$user,$originAgent,$originConversation);
+        $exportOrigin = ['agent_id'=>$originAgent,'conversation_id'=>$originConversation];
+    } catch (Vp3PrivateOwnerChatExceptionV1) { /* Standalone exports use a private Main Agent Chat. */ }
+}
 ?>
 <!doctype html>
 <html lang="en">
@@ -349,6 +365,7 @@ window.STONEFELLOW_VIDEO_EDITOR = {
   saveEndpoint: <?= json_encode(url('/api/video-editor-v86.php')) ?>,
   exportEndpoint: <?= json_encode(url('/api/video-export-v1.php')) ?>,
   exportPageBinding: <?= json_encode(vp3_catch_up_page_binding_v1($user)) ?>,
+  exportChatOrigin: <?= json_encode($exportOrigin) ?>,
   mediaEndpoint: <?= json_encode(url('/api/media-library-v86.php')) ?>,
   agentChatUrl: <?= json_encode(url('/chat.php?media=camera')) ?>,
   assets: <?= json_encode($assets,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>,

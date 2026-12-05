@@ -1,7 +1,7 @@
 VP3 Video Editor MP4 export
 
 Upload and extract the full Cloud archive and run Database Upgrade. The
-upgrade creates the private vp3_video_exports_v1 job table.
+upgrade creates the private export queue and its Chat delivery table.
 
 Schedule the dedicated PHP CLI worker on the installation that can read the
 Cloud database and private media. For a once-a-minute cron entry use the
@@ -27,11 +27,19 @@ The editor shows queued, rendering, ready and failed states. The render
 continues after leaving the editor. Reopen the saved project and use
 Studio menu > Recent exports to check progress or download the finished MP4.
 The completed file is also available in the owner's private media library.
+The Video Specialist posts the result in the original private Agent Chat.
+Exports opened directly from the editor use the latest private Main Agent
+Chat, or a new Video exports chat if there is none. Top of Mind links to
+the saved card. Ready cards have Preview, Download MP4 and Open project.
+Failed cards explain the outcome and can retry the same saved cut when the
+project and its sources are still current. Older exports remain in Recent
+exports. Choosing Export MP4 again on the same saved version can attach
+its existing export to Chat.
 Click Export MP4 again on the same saved version to recover a lost response
 or retry a failed render. Source access is checked when queuing, rendering
 and publishing.
 
 To check the deployment, open a three-take rough cut, reorder the takes, trim one,
-click Export MP4, then close the editor. After the worker finishes, reopen
-Recent exports and play the downloaded file. Check the take order, trim,
+click Export MP4, then close the editor. After the worker finishes, open the
+original Chat and play the file from its Export ready card. Check the take order, trim,
 sound, resolution and frame rate.

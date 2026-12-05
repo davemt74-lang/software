@@ -1683,6 +1683,13 @@
     if (!raw) return raw;
     try {
       const target = new URL(raw, window.location.origin);
+      if (target.origin === window.location.origin && target.pathname.endsWith('/video-editor.php')
+        && !target.searchParams.has('conversation_id') && conversationId>0 && !historyParticipant
+        && !window.VP3ParticipantContinuity?.selectedContext?.()) {
+        target.searchParams.set('agent',String(cfg.agentId||'system'));
+        target.searchParams.set('conversation_id',String(conversationId));
+        return `${target.pathname}${target.search}${target.hash}`;
+      }
       if (target.origin !== window.location.origin || !target.pathname.endsWith('/admin/stems.php')) {
         return raw;
       }
@@ -1972,6 +1979,18 @@
 
   function agentActionHtml(action) {
     if (!action) return '';
+    if (action.type==='video_export_preview' || action.type==='video_export_download') {
+      const href=codingCanvasLocalUrl(action.url);
+      if (!Number.isSafeInteger(action.asset_id) || action.asset_id<1 || !href?.pathname.endsWith('/media-library-file-v86.php')
+        || href.searchParams.get('id')!==String(action.asset_id)) return '';
+      const options=action.type==='video_export_preview' ? 'target="_blank" rel="noopener noreferrer"' : 'download="Video export.mp4"';
+      return `<a class="chat-agent-action" href="${escapeHtml(href.href)}" ${options}>${action.type==='video_export_preview'?'Preview':'Download MP4'}</a>`;
+    }
+    if (action.type==='video_export_retry') {
+      if (!/^[a-f0-9]{32}$/.test(action.export_id) || !Number.isSafeInteger(action.message_id) || action.message_id<1
+        || action.agent_id!==initiativePage.agent || action.conversation_id!==conversationId) return '';
+      return `<button class="chat-agent-action-button" type="button" data-video-export-retry="${action.export_id}" data-video-export-message="${action.message_id}">Retry export</button><span role="status" data-video-export-status></span>`;
+    }
     if (action.type === 'specialist_example' && /^[a-z-]{1,30}$/.test(action.specialist || '')
       && typeof action.label === 'string' && action.label.trim() && action.label.length <= 80) {
       return `<button class="chat-agent-action-button" type="button" data-chat-specialist-example="${escapeHtml(action.specialist)}">${escapeHtml(action.label)}</button>`;
@@ -5905,7 +5924,48 @@
     }
   }
 
+  async function retryVideoExportV1(button) {
+    const message=button.closest('[data-chat-message-role="assistant"]');
+    const id=button.dataset.videoExportRetry;
+    const receipt=Number(button.dataset.videoExportMessage);
+    const cid=Number(message?.dataset.chatConversationId);
+    const revision=chatRevision;
+    const current=()=>button.isConnected && revision===chatRevision && cid===conversationId && initiativeIdentityMatchesV1()
+      && !historyParticipant && !window.VP3ParticipantContinuity?.selectedContext?.();
+    const apiUrl=codingCanvasLocalUrl(cfg.endpoint);
+    if (button.disabled || !apiUrl || !/\/api\/chat(?:-v236)?\.php$/.test(apiUrl.pathname) || !initiativePage.binding
+      || !current() || !phoneChatForegroundV1(cid)
+      || Number(message.dataset.chatMessageId)!==receipt || !/^[a-f0-9]{32}$/.test(id)) return;
+    const status=button.nextElementSibling;
+    button.disabled=true;
+    if (status) status.textContent='Queuing retry…';
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),15000);
+    let queued=false;
+    try {
+      const response=await fetch(new URL('video-export-v1.php',apiUrl),{method:'POST',credentials:'same-origin',signal:controller.signal,
+        headers:{'Content-Type':'application/json','X-VP3-Working-Attention':initiativePage.binding},
+        body:JSON.stringify({action:'retry',export_id:id,message_id:receipt,csrf_token:initiativePage.csrf})});
+      const result=await response.json();
+      if (!response.ok || !result.ok || result.export?.id!==id || !['queued','rendering'].includes(result.export.state)) {
+        throw new Error(result.error||'The retry could not be confirmed.');
+      }
+      queued=true;
+      if (current() && status) status.textContent='Retry queued. The result will appear here.';
+    } catch (error) {
+      if (current() && status) status.textContent=error.name==='AbortError'?'Retry status could not be confirmed. Try again.':error.message;
+    } finally {
+      clearTimeout(timeout);
+      if (!queued && button.isConnected) button.disabled=false;
+    }
+  }
+
   thread.addEventListener('click', event => {
+    const retryExport=event.target.closest('[data-video-export-retry]');
+    if (retryExport) {
+      if (event.isTrusted) void retryVideoExportV1(retryExport);
+      return;
+    }
     const example = event.target.closest('[data-chat-specialist-example]');
     if (example) {
       if (!event.isTrusted || !initiativeIdentityMatchesV1()

@@ -270,8 +270,13 @@
       await call('save', pendingSave, data => {
         const url = localUrl(data.draft?.editor_url, '/video-editor.php');
         if (!url) throw new Error('Invalid editor link');
+        const editor = new URL(url);
+        if (scope.cid>0) {
+          editor.searchParams.set('agent',String(scope.agent||'system'));
+          editor.searchParams.set('conversation_id',String(scope.cid));
+        }
         pendingSave = null;
-        draft.href = url;
+        draft.href = editor.href;
         draft.hidden = false;
         status.textContent = 'Rough cut saved.';
         draft.focus({preventScroll:true});
