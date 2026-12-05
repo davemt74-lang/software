@@ -279,6 +279,15 @@
     const userTurn=event=>{
       if(event.target?.id!=='chatForm')return;
       const input=$('chatInput'),text=String(input?.value||'').slice(0,240),context={voice:window.VP3VoiceGuard?.wasVoiceTurn?.(text)===true,known_voice:window.VP3VoiceGuard?.hasRecognizedTurn?.(text)===true};
+      const shoot=!embed&&window.VP3EyesShoot?.command(text);
+      if(shoot){
+        event.preventDefault();event.stopImmediatePropagation();
+        if(input){input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}
+        const id=context.voice?crypto.randomUUID():'';
+        if(id)photoRouteEvent(id,'started');
+        void Promise.resolve(shoot()).finally(()=>{if(id)photoRouteEvent(id,'handled');}).catch(()=>{});
+        return;
+      }
       const photoReply=embed?introductionMode==='visual-consent'&&!!window.VP3EyesCore.visualReply(text):window.VP3AgentEyes?.acceptsPhotoReply?.(text);
       const routeId=photoReply&&context.voice?crypto.randomUUID():'';
       if(photoReply){event.preventDefault();event.stopImmediatePropagation();if(input){input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}if(routeId){photoRoute=routeId;photoRouteEvent(routeId,'started');}}

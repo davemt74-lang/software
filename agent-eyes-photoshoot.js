@@ -1,0 +1,238 @@
+(() => {
+  'use strict';
+  const endpoint = document.currentScript?.dataset.cameraApi;
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  function mount({adapter, source, snapshot, start, stop, preview, active, launch, closeEyes}) {
+    const drawer = document.createElement('aside');
+    drawer.className = 'vp3-photo-drawer';
+    drawer.hidden = true;
+    drawer.setAttribute('aria-label', 'Agent Eyes photoshoot');
+    drawer.innerHTML = `<header><h2>Photoshoot</h2><button data-close aria-label="Close photoshoot">×</button></header>
+      <div class="vp3-eyes-camera"><video muted autoplay playsinline aria-label="Live camera preview"></video></div>
+      <p data-status role="status" aria-live="polite">Camera ready.</p>
+      <label>What would you like feedback on?<input data-question maxlength="400" placeholder="How do I look today?"></label>
+      <p class="vp3-photo-note">The AI reviews each shot. Only its reply is saved to Chat.</p>
+      <div class="vp3-photo-actions"><button data-shutter>Take photo</button><button data-cancel hidden>Cancel shot</button></div>
+      <section data-review hidden><img alt="Last photo"><div class="vp3-photo-actions"><button data-download>Download photo</button><button data-remember>Use as comparison</button></div></section>
+      <button data-forget hidden>Forget comparison</button>
+      <details><summary>Photographer settings</summary>
+      <label>Proactive photos<select data-mode><option value="off">Manual only</option><option value="ask">Ask before each photo</option><option value="occasional">Allow occasional photos</option></select></label>
+      <label>Minimum time between camera decisions<select data-minutes><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
+      <label>When should the agent speak?<textarea data-preference maxlength="400" placeholder="Mention changes. Give advice only when I ask."></textarea></label>
+      <p>Photos go to your configured AI provider. Occasional photos apply to the person currently in view. An unrecognized person’s permission lasts for this camera visit. Proactive modes use Initiative in this Chat.</p>
+      <button data-save>Save camera preferences</button></details><button data-stop>Stop camera</button>`;
+    document.body.append(drawer);
+    const find = name => drawer.querySelector('[data-' + name + ']');
+    const video = drawer.querySelector('video');
+    const status = text => { find('status').textContent = text; };
+    const deviceKey = 'vp3:photoshoot:device:' + adapter.ownerKey;
+    let device;
+    try {
+      device = localStorage.getItem(deviceKey) || crypto.randomUUID();
+      localStorage.setItem(deviceKey, device);
+    } catch { device = crypto.randomUUID(); }
+    let op = null, settings = null, loadedFor = '', epoch = 0, last = null, comparison = null;
+    let previousVisit='', invited = false, openedCamera = false, nextCheck = 0, probing = false, returnTo = null;
+    const context = () => window.VP3ParticipantContinuity?.selectedContext?.() ? null : adapter.liveSensoryContext();
+    const scope = c => c ? [c.owner_user_id, c.agent_id, c.conversation_id].join(':') : '';
+    const sync = c => {
+      if (scope(context()) === scope(c)) return window.STONEFELLOW_CHAT_CONTINUITY_V87?.syncConversation?.(c.conversation_id);
+    };
+    async function request(c, action, args = {}, signal) {
+      const response = await fetch(endpoint, {method:'POST', credentials:'same-origin', cache:'no-store', signal,
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({...args, ...c, device, action, csrf:window.VP3_ORB_CONFIG.csrf})});
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        if(response.status===409 && action!=='cancel')loadedFor='';
+        throw Error(data.error || 'Camera service unavailable.');
+      }
+      return data;
+    }
+    function photoIcon(value) {
+      const ball = document.querySelector('.vp3-orb-ball');
+      if (!ball) return;
+      let icon = ball.querySelector('.vp3-photo-icon');
+      if (value && !icon) {
+        icon = document.createElement('span'); icon.className = 'vp3-photo-icon';
+        icon.textContent = '📷'; icon.setAttribute('role','img'); icon.setAttribute('aria-label','Taking a photo');
+        ball.append(icon);
+      } else if (!value) icon?.remove();
+    }
+    function controls() {
+      find('shutter').disabled = !!op && !invited;
+      find('shutter').textContent = invited ? 'Allow this photo' : 'Take photo';
+      find('cancel').hidden = !op;
+      find('save').disabled = !settings;
+    }
+    function finish(run) {
+      if (op !== run) return;
+      op = null; invited = false; photoIcon(false); controls();
+    }
+    function cancel() {
+      const run = op;
+      if (run) {
+        run.controller.abort(); finish(run);
+        void request(run.ctx,'cancel',{ticket:run.ticket, revision:run.rev}).catch(()=>{});
+      }
+      status('Shot cancelled.');
+    }
+    function clearPhoto() {
+      last = null; find('review').hidden = true;
+      drawer.querySelector('[data-review] img').removeAttribute('src');
+    }
+    function hide() {
+      epoch++; cancel(); clearPhoto();
+      drawer.hidden = true; video.srcObject = null;
+      if (openedCamera) { openedCamera = false; void stop(); }
+      if (returnTo?.isConnected) returnTo.focus();
+    }
+    function reset() {
+      hide(); comparison = null; find('forget').hidden = true; settings = null; loadedFor = ''; nextCheck = 0;
+    }
+    function show() {
+      if (drawer.hidden) { returnTo = document.activeElement; closeEyes(); drawer.hidden = false; find('close').focus(); }
+      if (video.srcObject !== preview()) video.srcObject = preview();
+      if (video.srcObject) void video.play().catch(()=>{});
+      controls();
+    }
+    async function load(c) {
+      const key = scope(c), generation = epoch;
+      if (settings && key === loadedFor) return settings;
+      const s = await request(c,'state');
+      if (epoch !== generation || key !== scope(context())) throw Error('Chat changed.');
+      settings = s; loadedFor = key;
+      find('mode').value = s.mode; find('minutes').value = String(s.minutes); find('preference').value = s.preference;
+      controls(); return s;
+    }
+    async function open(question, shootNow = false) {
+      const c = context();
+      show();
+      if (!c) { status('Open a saved private Agent Chat to start a photoshoot.'); return; }
+      if (op) return;
+      const generation = epoch;
+      if (question) find('question').value = question;
+      await load(c);
+      if (!active()) {
+        openedCamera = true; status('Starting Agent Eyes…'); await start();
+      }
+      if (epoch !== generation || scope(c) !== scope(context())) return;
+      show();
+      status(preview() ? 'Frame one person in the preview.' : 'Camera unavailable. Check Agent Eyes or try again.');
+      if (shootNow && preview()) {
+        for (let i=0;i<15 && !source() && generation===epoch;i++) await wait(200);
+        if (generation===epoch) await manual();
+      }
+    }
+    function begin(c, auto) {
+      if (op || !settings) throw Error('Finish the current shot first.');
+      const run = {ctx:c, rev:settings.revision, ticket:crypto.randomUUID(), controller:new AbortController(),
+        visit:source()?.visit, subject:source()?.subject, auto};
+      op = run; controls(); return run;
+    }
+    function verify(run, needSubject = true) {
+      const now = source();
+      if (op !== run || scope(run.ctx) !== scope(context()) || settings?.revision !== run.rev ||
+          (needSubject && (!now || now.visit !== run.visit || now.subject !== run.subject)))
+        throw Error('Shot stopped because the person, camera or Chat changed.');
+      if (run.auto && !invited && adapter.busy()) throw Error('Chat is busy. Shot skipped.');
+      return now;
+    }
+    const call = (r,a,body={}) => request(r.ctx,a,{...body, revision:r.rev,ticket:r.ticket,hour:new Date().getHours()},r.controller.signal);
+    function fail(run,e) {
+      if (op !== run) return;
+      cancel(); status(e.message || 'Shot stopped.');
+    }
+    async function capture(run) {
+      show(); photoIcon(true);
+      for (let count = 3; count > 0; count--) {
+        verify(run); status('Taking photo in ' + count + '…'); await wait(1000);
+      }
+      const src = verify(run);
+      const frame = await snapshot(src); verify(run);
+      const canvas = document.createElement('canvas'), ratio = Math.min(1, 800 / Math.max(frame.width, frame.height));
+      canvas.width = Math.round(frame.width * ratio); canvas.height = Math.round(frame.height * ratio);
+      canvas.getContext('2d').drawImage(frame,0,0,canvas.width,canvas.height);
+      const image = canvas.toDataURL('image/jpeg',0.8);
+      photoIcon(false); status('Photo taken. Looking at the image…');
+      last = {image, subject:src.subject, scope:scope(run.ctx)};
+      drawer.querySelector('[data-review] img').src = image; find('review').hidden = false;
+      const reference = comparison?.subject === src.subject && comparison.scope === scope(run.ctx) ? comparison.image : '';
+      const answer = await call(run,'analyze',{image, reference, question:run.auto ? '' : find('question').value.trim()});
+      verify(run);
+      if (answer.action === 'reply') {
+        await call(run,'publish'); verify(run); status(answer.message); await sync(run.ctx);
+      } else status('Photo checked. The agent chose to stay quiet.');
+      finish(run);
+    }
+    async function manual() {
+      const c = context();
+      if (!c) throw Error('Open a saved private Chat.');
+      if (!preview()) { await open('',true); return; }
+      if (!source()) throw Error('Wait for one person to be clearly in view, then take the photo.');
+      const run = invited ? op : begin(c,false);
+      try {
+        verify(run); await call(run,invited?'approve':'manual');
+        invited = false; controls(); await capture(run);
+      } catch(e) { fail(run,e); }
+    }
+    async function consider() {
+      const c = context(), src = source();
+      if (probing || !c || !src || op || !drawer.hidden || adapter.busy() || Date.now()<nextCheck) return;
+      probing = true; nextCheck = Date.now()+20000;
+      try {
+        const s = await load(c);
+        if (s.mode==='off' || (s.mode==='occasional' && s.subject!==src.subject) || op || !drawer.hidden) return;
+        const run = begin(c,true);
+        try {
+          verify(run); const plan = await call(run,'plan',{opportunity:previousVisit===src.visit?'ongoing camera visit':'first eligible glance this visit'}); previousVisit=src.visit; verify(run);
+          if (plan.action==='invitation') {
+            await call(run,'publish'); verify(run); invited = true; show(); status(plan.message);
+            await sync(c); controls();
+            setTimeout(()=>{if(op===run && invited)cancel();},115000);
+          } else if (plan.action==='ready' && s.mode==='occasional' && source()?.subject===s.subject) {
+            await capture(run);
+          } else finish(run);
+        } catch(e) { fail(run,e); }
+      } catch(e) { if(!drawer.hidden)status(e.message); }
+      finally { probing=false; }
+    }
+    async function save() {
+      const c = context(); if (!c || !settings) return;
+      const mode = find('mode').value, subject = source()?.subject || '';
+      if(mode==='occasional' && !subject)throw Error('Frame one person before granting occasional photos.');
+      cancel();
+      const s = await request(c,'settings',{revision:settings.revision,mode,subject,minutes:Number(find('minutes').value),
+        preference:find('preference').value.trim()});
+      if(scope(c)!==scope(context()))return;
+      settings=s;nextCheck=0;
+      if(mode!=='off')openedCamera=false;
+      status(mode==='off'?'Manual photos only.':'Preferences saved. Close this panel to allow proactive decisions while Agent Eyes is active.');controls();
+    }
+    const handle = fn => () => Promise.resolve().then(fn).catch(e=>status(e.message));
+    launch.addEventListener('click',handle(()=>open('')));
+    find('close').onclick=hide; find('cancel').onclick=cancel;
+    find('stop').onclick=()=>{openedCamera=false;hide();void stop();};
+    find('shutter').onclick=handle(manual); find('save').onclick=handle(save);
+    find('download').onclick=()=>{if(last){const a=document.createElement('a');a.href=last.image;a.download='agent-eyes-photo.jpg';a.click();}};
+    find('remember').onclick=()=>{if(last){comparison={...last};find('forget').hidden=false;status('Comparison kept for this Chat session.');}};
+    find('forget').onclick=()=>{comparison=null;find('forget').hidden=true;status('Comparison forgotten.');};
+    function command(text) {
+      const t=text.trim().replace(/[.!?]+$/,'').toLowerCase();
+      if(invited && /^(yes|yes please|allow this photo|take it|go ahead)$/.test(t))return handle(manual);
+      if(op && /^(no|no thanks|cancel (the )?(photo|shot)|stop photoshoot)$/.test(t))return cancel;
+      if(/^(?:please )?(?:open|start|begin) (?:a |the |my )?photo\s?shoot$/.test(t)||t==='/photoshoot')return handle(()=>open(''));
+      if(/^(?:please |can you |could you )?(?:take|snap) (?:a |my )?(?:photo|picture)(?: of me)?(?: and (?:tell|show|check|see|analyze) .+)?$/.test(t)||/^how do i look(?: today| on camera)?$/.test(t))return handle(()=>open(text,true));
+      return null;
+    }
+    drawer.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();hide();}});
+    for(const event of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','vp3:participant-task-context'])
+      window.addEventListener(event,reset);
+    window.addEventListener('vp3:agent-eyes-stopped',()=>{if(op)cancel();video.srcObject=null;clearPhoto();});
+    window.addEventListener('blur',()=>{if(op)cancel();});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
+    const timer=setInterval(()=>void consider(),5000);
+    window.addEventListener('pagehide',()=>{clearInterval(timer);reset();},{once:true});
+    return {command};
+  }
+  window.VP3Photographer = {mount};
+})();

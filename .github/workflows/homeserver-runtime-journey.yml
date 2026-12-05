@@ -897,6 +897,8 @@ jobs:
         run: |
           php tests/agent-image-generation-v1.php | tee artifacts/image-domain.log
           php tests/agent-image-runtime-storage-v1.php | tee artifacts/image-runtime-storage.log
+          php tests/agent-eyes-photoshoot.php
+          node tests/agent-eyes-photoshoot-browser.mjs
           php tests/agent-image-visual-findings-v1.php | tee artifacts/image-visual-findings.log
           php tests/agent-image-participant-creative-v1.php | tee artifacts/image-participant-creative.log
           php tests/agent-image-transport-v1.php | tee artifacts/image-transport.log

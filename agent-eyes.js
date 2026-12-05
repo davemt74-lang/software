@@ -41,7 +41,7 @@
         <div class="vp3-eyes-camera" hidden><video muted playsinline></video><div class="vp3-eyes-boxes"></div></div>
         <p data-eyes-people role="status" hidden>No participants in view.</p>
         <p data-eyes-recognition-status role="status" hidden></p>
-        <div data-eyes-live-participants></div>
+        <div data-eyes-live-participants></div><button type="button" data-eyes-shoot hidden>Open photoshoot</button>
         <label>Participant<select data-eyes-profile aria-label="Existing participant"></select></label>
         <div class="vp3-eyes-actions"><button type="button" data-eyes-test aria-expanded="false" aria-controls="vp3-eyes-test-result">Test recognition</button></div>
         <section class="vp3-eyes-group vp3-eyes-test" id="vp3-eyes-test-result" data-eyes-test-result aria-label="Recognition test" hidden>
@@ -1060,6 +1060,28 @@
     }
     liveView=window.VP3EyesLiveParticipants?.mount({panelHost:q('[data-eyes-live-participants]'),adapter,
       correct:correctLiveParticipant,refreshProfiles,canAct:freshLiveFrame,openCreative:adapter.creativePhoto?openCreativePhoto:null});
+    if(adapter.isMainChat?.()&&window.VP3Photographer){
+      const launch=q('[data-eyes-shoot]');launch.hidden=false;
+      const source=()=>{
+        if(!motionSource()||recognitionTest||!freshLiveFrame()||currentRows.length!==1||observations.length!==1)return null;
+        const row=currentRows[0],profile=profiles.find(p=>String(p.id)===String(row.participant_id));
+        const matched=row.identity_source==='local_visual_similarity'&&profilesVerified()&&!profilesUnavailable
+          &&profile?.consentRevision&&localSamples(profile)&&!revokingVisual.has(String(profile.id));
+        return {video,visit:'visit:'+captureId+':'+row.track_id,subject:matched?'profile:'+profile.id+':'+profile.consentRevision:'visit:'+captureId+':'+row.track_id};
+      };
+      async function snapshot(expected){
+        const anchor=observations[0]?.embedding;
+        if(!anchor||!await cameraAllowed()||source()?.visit!==expected.visit)throw Error('Camera or participant changed.');
+        const frame=await detectFrame(true), faces=roomFaces(frame), current=source();
+        const bytes=Array.from(faces[0]?.embedding||[]);
+        if(!current||current.visit!==expected.visit||current.subject!==expected.subject||frame.face?.length!==1||faces.length!==1
+            ||!window.VP3EyesCore.validEmbedding(bytes)||window.VP3EyesCore.similarity(bytes,anchor)<.8)
+          throw Error('Keep the same person clearly in view and try again.');
+        return frame.portraitSource;
+      }
+      window.VP3EyesShoot=window.VP3Photographer.mount({adapter,source,snapshot,start,stop,preview:()=>stream,active:()=>!!stream||starting,
+        launch,closeEyes:close});
+    }
     window.VP3AgentEyes={motionSource,detectMotionFrame,acceptsPhotoReply,start,rejectCurrent,refreshProfiles,diagnostics,open,openGallery,toggle:()=>panel.hidden?open('participants',true):close(),stop,hear,expectingIntroduction:()=>!!stream&&!!introduction&&Date.now()<introduction.expires&&currentRows.length===1&&currentRows[0].track_id===introduction.track,isActive:()=>!!stream};
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>void boot(),{once:true});else void boot();

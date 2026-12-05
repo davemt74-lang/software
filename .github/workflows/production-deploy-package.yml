@@ -77,6 +77,7 @@ jobs:
             "eyes_participants": "independent-local-consent-v1",
             "eyes_recognition_test": "current-camera-and-voice-v1",
             "eyes_profile_improvement": "review-before-save-v1",
+            "eyes_photographer": "reasoned-camera-modes-v1",
             "eyes_creative_photos": "explicit-portrait-permission-v1",
             "image_concept_sources": "top-of-mind-and-specialists-v1",
             "eyes_live_participants": "chat-avatars-and-visit-corrections-v1",
@@ -1066,6 +1067,7 @@ jobs:
           done
           grep -q 'workspace_calls' _deploy/api/phone-location-v1.php
           grep -q 'voice_review' _deploy/includes/phone-agent-workspace-native-v1.php
+          for file in agent-eyes-photoshoot.js agent-eyes-photoshoot.css api/agent-eyes-photoshoot.php includes/agent-eyes-photoshoot.php; do test -s "_deploy/$file"; done
           test -s _deploy/agent-eyes-creative-photos.js
           test -s _deploy/includes/agent-initiative-visual-findings-v1.php
           test -s _deploy/includes/participant-creative-images-v1.php

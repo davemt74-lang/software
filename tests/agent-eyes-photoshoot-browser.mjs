@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import {createRequire} from 'node:module';
+import {readyHumanFixture} from './helpers/human-ready-fixture-v1.mjs';
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const scripts=['agent-eyes-core.js','agent-orb.js','agent-eyes-photoshoot.js','agent-eyes.js'];
+const assets=[...scripts,'agent-orb.css','agent-eyes-photoshoot.css'];
+const calls=[];
+let settings={mode:'off',minutes:60,revision:0,preference:'',subject:''};
+let planned='invitation',answer='reply',analyzed=false;
+const server=http.createServer(async(req,res)=>{
+  const path=req.url.slice(1);
+  if(path==='shoot'){
+    let input='';for await(const chunk of req)input+=chunk;
+    const b=JSON.parse(input);calls.push(b);
+    assert.equal(b.owner_user_id,1);assert.equal(b.agent_id,2);assert.equal(b.conversation_id,3);
+    let out={};
+    switch(b.action){
+      case 'state':out=settings;break;
+      case 'settings':settings={...settings,...b,revision:settings.revision+1};out=settings;break;
+      case 'plan':analyzed=false;out={action:planned,message:'Would you like a photo?'};break;
+      case 'manual':case 'approve':out={action:'ready'};break;
+      case 'analyze':analyzed=true;out={action:answer,message:'The lighting is even.'};break;
+      case 'publish':out={action:analyzed?'posted':'offered'};break;
+    }
+    res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...out,ok:true}));return;
+  }
+  if(assets.includes(path)){res.setHeader('Content-Type',path.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(path));return;}
+  if(path){res.writeHead(404);res.end();return;}
+  res.setHeader('Content-Type','text/html;charset=utf-8');
+  res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/agent-orb.css"><link rel="stylesheet" href="/agent-eyes-photoshoot.css">
+  <main id="chatThread"></main><form id="chatForm"><input id="chatInput"></form><script>
+  window.acquired=0;window.synced=[];window.voices=[];window.faceCount=1;
+  window.STONEFELLOW_CHAT={userId:1,agentId:2};window.VP3_ORB_CONFIG={ownerKey:'1',csrf:'test',chatUrl:'/chat.php'};
+  window.STONEFELLOW_CHAT_CONTINUITY=window.STONEFELLOW_CHAT_CONTINUITY_V87={isReady:()=>true,isRestoring:()=>false,agentId:()=>2,conversationId:()=>3,syncConversation:async id=>synced.push(id)};
+  window.VP3_ORB_ADAPTER={ownerKey:'1',chatUrl:'/chat.php',state:()=>({state:'idle'}),isMainChat:()=>true,busy:()=>false,
+    liveSensoryContext:()=>({owner_user_id:1,agent_id:2,conversation_id:3}),cameraAllowed:async()=>true,
+    recordEyes:async()=>({}),loadEyesProfiles:async()=>[],loadVoiceProfiles:async()=>[]};
+  window.VP3VoiceGuard={clear(){},inviteIntroduction(){},wasVoiceTurn:()=>true,hasRecognizedTurn:()=>false};
+  addEventListener('vp3:chat-route',e=>voices.push(e.detail.state));
+  const cam=document.createElement('canvas');cam.width=640;cam.height=480;
+  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{acquired++;const s=cam.captureStream(25);
+    const draw=setInterval(()=>{if(!s.active)return clearInterval(draw);cam.getContext('2d').fillRect(0,0,640,480);},40);return s;}}});
+  </script>`+scripts.map(s=>'<script data-camera-api="/shoot" src="/'+s+'"></script>').join(''));
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const browser=await chromium.launch({headless:true,...(process.env.VP3_CHROMIUM?{executablePath:process.env.VP3_CHROMIUM}:{}),args:['--no-sandbox']});
+try{
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(18000);
+  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'text/javascript',body:readyHumanFixture('export class Human {async load(){} async detect(){return {face:Array.from({length:window.faceCount},(_,i)=>({box:[90+i*190,80,130,140],embedding:Array.from({length:32},(_,n)=>n===0?1:0)})),object:[]};}}')}));
+  await page.goto('http://127.0.0.1:'+server.address().port);
+  await page.waitForFunction(()=>window.VP3EyesShoot);
+  const form=async text=>page.evaluate(t=>{chatInput.value=t;return chatForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));},text);
+  const drawer=page.locator('.vp3-photo-drawer'),icon=page.locator('.vp3-photo-icon');
+  assert.equal(await form('Start a photoshoot'),false);await drawer.waitFor();
+  await page.waitForFunction(()=>window.VP3AgentEyes?.diagnostics?.().startup?.state==='ready'||document.querySelector('[data-eyes-status]')?.textContent.includes('Camera active'));
+  assert.equal(await page.evaluate(()=>acquired),1);
+  assert.equal(await page.evaluate(()=>document.querySelector('.vp3-photo-drawer video').srcObject===document.querySelector('.vp3-eyes-panel video').srcObject),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await drawer.locator('[data-shutter]').click();await icon.waitFor();await drawer.locator('[data-cancel]').click();
+  await icon.waitFor({state:'detached'});assert(!calls.some(b=>b.action==='analyze'));
+  assert.equal(await form('How do I look today?'),false);await page.waitForFunction(()=>synced.length===1);
+  assert(calls.find(b=>b.action==='analyze').image.startsWith('data:image/jpeg;base64,'));
+  assert.equal(calls.find(b=>b.action==='analyze').question,'How do I look today?');
+  assert.deepEqual(await page.evaluate(()=>voices.slice(-2)),['started','handled']);
+  await drawer.locator('[data-remember]').click();
+  await drawer.locator('[data-shutter]').click();await page.waitForFunction(()=>synced.length===2);
+  assert(calls.filter(b=>b.action==='analyze').at(-1).reference.startsWith('data:image/jpeg;base64,'));
+  await drawer.locator('[data-forget]').click();
+  await drawer.locator('summary').click();await drawer.locator('[data-mode]').selectOption('ask');
+  await drawer.locator('[data-save]').click();await drawer.getByText(/Preferences saved/).waitFor();
+  await drawer.locator('[data-close]').click();const prior=calls.filter(b=>b.action==='analyze').length;
+  await drawer.getByRole('button',{name:'Allow this photo'}).waitFor();
+  assert.equal(calls.filter(b=>b.action==='analyze').length,prior);
+  assert.equal(await form('Yes please'),false);await page.waitForFunction(()=>synced.length===4);
+  await page.setViewportSize({width:1280,height:800});
+  await drawer.locator('[data-mode]').selectOption('occasional');await drawer.locator('[data-save]').click();
+  await drawer.getByText(/Preferences saved/).waitFor();planned='ready';answer='quiet';
+  const messages=calls.filter(b=>b.action==='publish').length;
+  await drawer.locator('[data-close]').click();await icon.waitFor();
+  await drawer.getByText('Photo checked. The agent chose to stay quiet.').waitFor();
+  assert.equal(calls.filter(b=>b.action==='publish').length,messages);
+  assert.equal(await page.evaluate(()=>acquired),1);
+  const count=calls.filter(b=>b.action==='analyze').length;
+  await drawer.locator('[data-shutter]').click();await icon.waitFor();await page.evaluate(()=>window.faceCount=2);
+  await icon.waitFor({state:'detached'});assert.equal(calls.filter(b=>b.action==='analyze').length,count);
+  await drawer.locator('[data-stop]').click();await drawer.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>!window.VP3AgentEyes.isActive());assert.deepEqual(errors,[]);
+  console.log('Passed real Agent Eyes + orb submit, manual/voice, preview reuse, cancellation, comparison, ask/allow, quiet and bystander tests on mobile and desktop.');
+}finally{await browser.close();server.close();}
