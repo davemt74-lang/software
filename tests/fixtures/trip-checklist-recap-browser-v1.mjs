@@ -24,6 +24,11 @@ export async function exerciseChecklistRecap({task,holder,desktop,handset,page,o
   }
   const observed=()=>Number(sql(`echo $pdo->query("SELECT count(*) FROM vp3_phone_chat_turns_v1 WHERE map_link='listrecap'")->fetchColumn();`));
   const before=observed();
+  // Start the simulated GPS sequence after UI setup so the first sample remains fresh on a busy runner.
+  const gpsSequence=()=>{
+    const base=Math.floor(Date.now()/1000);
+    return (delta,latitude)=>fix(delta,latitude,-112.092,base);
+  };
   await start(place.id);
   let offer=(await state()).list_offer;await data(await choose(offer,'now'));
   await fix(-14,33.48);await fix(-4,33.49);await end();
@@ -39,10 +44,12 @@ export async function exerciseChecklistRecap({task,holder,desktop,handset,page,o
   const milk=(await data(await task('place_list_items',{message_id:mid},cid))).items.find(i=>i.id===items[0].id);
   await data(await task('place_list_check',{message_id:mid,task_id:milk.id,task_revision:milk.revision,request_id:randomUUID()},cid));
   await phoneCheck(items[1].id);
-  await fix(-26,33.53);await fix(-6,33.53);
-  await fix(-5,33.54);assert.equal(observed(),before);
-  await fix(4,33.55);assert.equal(observed(),before+1);
-  await fix(4,33.55);assert.equal(observed(),before+1);
+  let point=gpsSequence();
+  await point(-25,33.53);await point(-5,33.53);
+  assert.equal(Number(sql("$q=$pdo->prepare('SELECT arrived FROM agent_trip_checklist_visits_v1 WHERE checklist_id=?');$q->execute([$argv[2]]);echo $q->fetchColumn();",String(mid))),1,'restored checklist must register the GPS-confirmed visit');
+  await point(-4,33.54);assert.equal(observed(),before);
+  await point(4,33.55);assert.equal(observed(),before+1);
+  await point(4,33.55);assert.equal(observed(),before+1);
   await end();
   async function history(){
     const trips=[];let cursor='';
@@ -96,10 +103,11 @@ export async function exerciseChecklistRecap({task,holder,desktop,handset,page,o
   const original=reminders();
   await start(place.id);
   offer=(await state()).list_offer;await data(await choose(offer,'arrival'));
-  await fix(-26,33.53);assert.equal(reminders(),original);
-  await fix(-6,33.53);await fix(-6,33.53);assert.equal(reminders(),original+1);
+  point=gpsSequence();
+  await point(-25,33.53);assert.equal(reminders(),original);
+  await point(-5,33.53);await point(-5,33.53);assert.equal(reminders(),original+1);
   await phoneCheck(items[2].id);
-  await fix(-5,33.54);await fix(4,33.55);await end();assert.equal(observed(),before+1);
+  await point(-4,33.54);await point(4,33.55);await end();assert.equal(observed(),before+1);
   assert.ok((await history()).some(trip=>trip.checklists?.some(c=>c.heading.includes('1 of 1')&&c.url===null)));
   console.log('PASS verified departure, owner and companion check-offs, frozen history, private actions, next-visit delivery, research question and quiet completion.');
 }
