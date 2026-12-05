@@ -688,6 +688,23 @@ try{
   await historyPage.close();
   assert.match((await askStop('Next time I’m here, remind me to bring water')).answer,/Reminder set/);
   assert.match((await askStop('Cancel my place reminder')).answer,/cancelled/);
+  await askStop('Find my last restroom stop');
+  await askStop('Next time I’m here, remind me to bring water');
+  const visitTime=Math.floor(Date.now()/1000);
+  const returning=(await data(await ownerAPI('owner_trip_start',{
+    device_id:device.id,generation:device.generation,duration_minutes:15,
+    latitude:33.46,longitude:-112.089,accuracy:5,fix_at:visitTime-17
+  }))).owner_location.point;
+  for(const offset of [-12,0]){
+    await data(await ownerAPI('owner_location_fix',{device_id:device.id,share_ref:returning.share_ref,
+      latitude:33.45,longitude:-112.089,accuracy:5,fix_at:visitTime+offset}));
+  }
+  const delivered=(await chatRead('load')).messages.filter(m=>m.message?.includes('Reminder at Restroom: bring water'));
+  assert.equal(delivered.length,1,'the private message exists before any Chat activity poll');
+  const announcements=async()=>(await chatRead('activity',{phone_updates:true})).phone_updates.filter(m=>m.speech.includes('bring water'));
+  assert.equal((await announcements()).length,1);
+  assert.equal((await announcements()).length,0);
+  await data(await ownerAPI('owner_trip_end',{device_id:device.id,share_ref:returning.share_ref}));
   const stored=(await data(await desktop.request.get('/api/phone-tracking-v1.php?action=places',{
     headers:{'X-VP3-Working-Attention':owner.binding}
   }))).places;
@@ -697,7 +714,7 @@ try{
   }))).location_memory;
   assert.ok(memory.visits.some(visit=>visit.label==='Restroom'));
   assert.deepEqual(errors,[]);
-  console.log('PASS On the Way browser: spoken search and stop review, desktop and mobile guest links, guest revocation, ordered waypoints, GPS stop tracking, and explicit visit and favorite saves.');
+  console.log('PASS On the Way browser: spoken search and stop review, desktop and mobile guest links, guest revocation, ordered waypoints, GPS stop tracking, explicit visit and favorite saves, past-stop Chat search, and one-time return reminders.');
 }finally{
   if(browser)await browser.close();
   if(app)app.kill();
