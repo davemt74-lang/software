@@ -16,12 +16,13 @@ VP3 Phone trip status controls
 5. Location shows the latest trip state and its recorded time, plus a collapsible
    four-stage timeline. Notification history labels each queued trip status
    and keeps provider acceptance, reported display and opening distinct.
-6. Hiding or reloading the sender page pauses trip GPS. Return to Phone
-   Tracking, select the phone and press Resume trip to send a fresh GPS
-   reading. Resume keeps the trip, its timeline and its original deadline.
-   Resume is available until the earlier of the trip deadline and five
-   minutes after the last update. It does not send another trip alert.
-   Both views show GPS health, the last reading time and its accuracy.
+6. Locking the screen or losing signal interrupts GPS. When the original
+   sender page returns, it checks that the same trip and location share are
+   active before publishing again. The phone and guest link show the age
+   of the last fix while waiting. A gap alone cannot confirm a stop.
+   Pause trip stops publishing until you choose Resume trip. Reloading or
+   closing the sender page also requires a manual resume. The original
+   trip deadline and five-minute expiry after the last fix still apply.
 7. In Saved places, enter a destination name and coordinates or use the
    map center. Favorite a place to keep it at the top of the trip picker.
    Choose a Trip destination before pressing On my way. The selected phone

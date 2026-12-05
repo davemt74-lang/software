@@ -96,4 +96,61 @@ function fixture(){
   assert.equal(f.calls.at(-1).body.publisher_ref,publisher,'late cleanup can pause only its own resumed publisher');
   assert.equal(f.calls.at(-1).keepalive,true);
 }
+const tripRef='b'.repeat(32);
+const activeLocation={point:{...point,expires_epoch:Math.floor(Date.now()/1000)+300},
+  trip:{current:{trip_ref:tripRef,state:'on_my_way'}}};
+async function activeTrip(){
+  const f=fixture();
+  f.setHandler(async()=>({owner_location:activeLocation}));
+  const start=f.api.start(device,{trip:true});f.sensors.shift().ok(position);await start;
+  return f;
+}
+const state=location=>[{...device,status:'approved',owner_location:location}];
+{
+  const f=await activeTrip();
+  f.timers[0]();
+  f.scope.document.hidden=true;
+  f.api.clear(true);
+  f.sensors.shift().ok(position);await flush();
+  f.scope.document.hidden=false;
+  f.timers[0]();
+  assert.equal(f.sensors.length,0,'returning to the tab waits for current server authority');
+  assert.deepEqual(f.calls.map(c=>c.action),['owner_trip_start'],'a hidden tab sends no late fix or explicit pause');
+  f.api.reconcile(state(activeLocation));f.timers[0]();
+  f.sensors.shift().ok({...position,timestamp:Date.now()-10000});await flush();
+  assert.equal(f.calls.length,1,'a cached fix predating recovery cannot resume a trip');
+  f.timers[0]();f.sensors.shift().ok({...position,timestamp:Date.now()});await flush();
+  assert.equal(f.calls.at(-1).action,'owner_location_fix');
+  assert.equal(f.calls.at(-1).body.share_ref,point.share_ref,'the existing share continues without a new start or resume claim');
+}
+{
+  const f=await activeTrip();
+  f.timers[0]();const frozen=f.sensors.shift();
+  f.api.clear(true);f.api.reconcile(state(activeLocation));f.timers[0]();
+  const fresh=f.sensors.shift();assert.ok(fresh,'a frozen GPS callback cannot block the returning page');
+  frozen.ok(position);await flush();f.timers[0]();
+  assert.equal(f.sensors.length,0,'a late callback cannot unlock a newer in-flight sample');
+  fresh.ok({...position,timestamp:Date.now()});await flush();
+  assert.equal(f.calls.filter(c=>c.action==='owner_location_fix').length,1);
+}
+for(const location of [
+  {...activeLocation,point:{...activeLocation.point,paused:true}},
+  {...activeLocation,point:{...activeLocation.point,publisher_changed:true}},
+  {...activeLocation,point:{...activeLocation.point,expires_epoch:1}},
+  {...activeLocation,point:{...activeLocation.point,share_ref:'other'}},
+  {...activeLocation,trip:{current:{state:'ended',trip_ref:tripRef}}},
+  {...activeLocation,trip:{current:{state:'on_my_way',trip_ref:'replacement'}}},
+  {point:null,trip:{current:null}}
+]){
+  const f=await activeTrip();f.api.clear(true);f.api.reconcile(state(location));
+  f.timers[0]();await flush();
+  assert.equal(f.sensors.length,0,'a paused, changed, revoked or expired trip cannot restart the sensor');
+  assert.equal(f.api.active(device.id),false);
+}
+{
+  const f=await activeTrip();f.timers[0]();f.sensors.shift().fail({code:1});await flush();
+  f.api.reconcile(state(activeLocation));f.timers[0]();
+  assert.equal(f.calls.at(-1).action,'owner_trip_pause');
+  assert.equal(f.sensors.length,0,'denied permission requires an explicit restart');
+}
 console.log('PASS Owner location and trips: lifecycle races, exact intent retry, recovery, End trip and sensor cutoff at expiry.');

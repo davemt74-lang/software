@@ -565,6 +565,46 @@ try{
   const waypointUrl=await returned.getByRole('link',{name:'Directions via stop'}).getAttribute('href');
   assert.match(waypointUrl,/waypoints=33\.45%2C-112\.089%7C33\.451%2C-112\.055/);
 
+  // Keep both waypoints and the same guest capability across a publisher outage.
+  await guestPanel.getByRole('button',{name:'Create link',exact:true}).click();
+  await guestPanel.getByRole('button',{name:'Copy link',exact:true}).click();
+  await guestPanel.getByText('Link copied.',{exact:true}).waitFor();
+  const endLink=await main.evaluate(()=>navigator.clipboard.readText());
+  await guestPage.goto(endLink);
+  const locationState=async()=>(await data(await phoneAPI(handset,'status'))).device.owner_location;
+  const beforeGap=await locationState();
+  const historyCount=()=>db(`$pdo=new PDO('sqlite:'.$argv[1]);echo $pdo->query('SELECT COUNT(*) FROM vp3_phone_trip_history_v1')->fetchColumn();`);
+  const beforeCount=historyCount();
+  await desktop.setOffline(true);
+  await main.getByText(/Connection unavailable. Phone information will refresh/).first().waitFor();
+  db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('UPDATE vp3_phone_owner_locations_v1 SET fix_at=fix_at-120,updated_epoch=updated_epoch-120');`);
+  await guestPage.getByText(/Last GPS update 2 min ago/).waitFor();
+  await returned.getByText(/Last known location from.*Last GPS update 2 min ago/).first().waitFor();
+  assert.equal(await guestPage.locator('[data-trip-eta]').isVisible(),false);
+  const waitingTrip=(await data(await projectGuest(endLink))).trip;
+  assert.equal(waitingTrip.state,'waiting');
+  assert.equal(waitingTrip.arrival_epoch,null);
+  assert.equal(Object.hasOwn(waitingTrip,'point'),false);
+  await desktop.setGeolocation({latitude:33.45,longitude:-112.080,accuracy:6});
+  await desktop.setOffline(false);
+  await guestPage.locator('[data-trip-eta]').waitFor({timeout:60000});
+  await returned.getByText(/Live location from/).first().waitFor();
+  const recovered=await locationState();
+  assert.equal(recovered.trip.current.trip_ref,beforeGap.trip.current.trip_ref);
+  assert.equal(recovered.point.share_ref,beforeGap.point.share_ref);
+  assert.equal(recovered.trip.current.stop_plan.stop.name,'Restroom');
+  assert.equal(recovered.trip.current.stop_plan.at_stop,false);
+  assert.deepEqual(recovered.trip.current.stop_plan.upcoming,beforeGap.trip.current.stop_plan.upcoming);
+  assert.equal(historyCount(),beforeCount);
+  await main.getByRole('button',{name:'Pause trip',exact:true}).click();
+  await main.getByRole('button',{name:'Resume trip',exact:true}).waitFor();
+  await desktop.setOffline(true);
+  await desktop.setOffline(false);
+  await main.getByRole('button',{name:'Resume trip',exact:true}).waitFor();
+  assert.equal((await locationState()).point.paused,true,'reconnecting keeps a deliberately paused trip paused');
+  await main.getByRole('button',{name:'Resume trip',exact:true}).click();
+  await main.getByRole('button',{name:'Pause trip',exact:true}).waitFor();
+
   db(`$pdo=new PDO('sqlite:'.$argv[1]);$pdo->exec('UPDATE vp3_phone_trip_stops_v1 SET preview_retry=0');`);
   await stopPanel.getByLabel('Favorite destination for the stop').selectOption(favoriteFuel.place.id);
   await stopPanel.getByRole('button',{name:'Preview favorite stop'}).click();
@@ -579,10 +619,6 @@ try{
   await stopPanel.getByText('At Restroom',{exact:true}).waitFor({timeout:40000});
   await stopPanel.getByRole('button',{name:'Continue to next stop'}).click();
   await returned.locator('#phone-owner-trip-stop').filter({hasText:'Next stop · Coffee stop'}).waitFor();
-  await guestPanel.getByRole('button',{name:'Create link',exact:true}).click();
-  await guestPanel.getByRole('button',{name:'Copy link',exact:true}).click();
-  await guestPanel.getByText('Link copied.',{exact:true}).waitFor();
-  const endLink=await main.evaluate(()=>navigator.clipboard.readText());
   assert.ok((await projectGuest(endLink)).ok());
   await main.getByRole('button',{name:'End trip',exact:true}).click();
   await guestPanel.waitFor({state:'hidden'});
