@@ -114,6 +114,7 @@
           sessions.delete(session.id);
         }else if(session.suspended){
           session.suspended=false;
+          session.recoveredAfter=Math.floor(Date.now()/1000);
         }
       }
     }
@@ -147,6 +148,7 @@
         const point=await sample();if(version!==epoch||document.hidden)return;
         await Promise.all(targets.map(async session=>{
           if(!allowed(session.id)||session.suspended||sessions.get(session.id)!==session)return;
+          if(session.recoveredAfter&&point.fix_at<session.recoveredAfter)return;
           if(session.ends_epoch>0&&session.ends_epoch<=now()){void stop(session,true);return;}
           session.busy=true;
           try{
@@ -155,6 +157,7 @@
               ...(session.publisher_ref?{publisher_ref:session.publisher_ref}:{})
             });
             if(version===epoch&&sessions.get(session.id)===session&&allowed(session.id)){
+              delete session.recoveredAfter;
               const deadline=result.owner_location?.point?.ends_epoch;
               if(Number.isSafeInteger(deadline))session.ends_epoch=deadline;
               onChange(session.id,result.owner_location);
@@ -178,13 +181,16 @@
           onStatus(error.message);
         }
       }
-      finally{reading=false;}
+      finally{if(version===epoch)reading=false;}
     }
     function clear(keepTrips=false){
-      epoch++;attempts.clear();
+      epoch++;reading=false;attempts.clear();
       const old=[...sessions.values()];
       for(const s of old){
-        if(keepTrips&&s.trip&&s.trip_ref){s.suspended=true;continue;}
+        if(keepTrips&&s.trip&&s.trip_ref){
+          sessions.set(s.id,{...s,suspended:true,busy:false,etaPending:false});
+          continue;
+        }
         sessions.delete(s.id);
         const cleanup=s.trip?pause(s):request('owner_location_stop',{device_id:s.id,share_ref:s.share_ref},true);
         void cleanup.catch(()=>{});

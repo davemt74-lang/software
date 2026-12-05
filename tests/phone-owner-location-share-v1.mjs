@@ -116,9 +116,22 @@ const state=location=>[{...device,status:'approved',owner_location:location}];
   f.timers[0]();
   assert.equal(f.sensors.length,0,'returning to the tab waits for current server authority');
   assert.deepEqual(f.calls.map(c=>c.action),['owner_trip_start'],'a hidden tab sends no late fix or explicit pause');
-  f.api.reconcile(state(activeLocation));f.timers[0]();f.sensors.shift().ok(position);await flush();
+  f.api.reconcile(state(activeLocation));f.timers[0]();
+  f.sensors.shift().ok({...position,timestamp:Date.now()-10000});await flush();
+  assert.equal(f.calls.length,1,'a cached fix predating recovery cannot resume a trip');
+  f.timers[0]();f.sensors.shift().ok({...position,timestamp:Date.now()});await flush();
   assert.equal(f.calls.at(-1).action,'owner_location_fix');
   assert.equal(f.calls.at(-1).body.share_ref,point.share_ref,'the existing share continues without a new start or resume claim');
+}
+{
+  const f=await activeTrip();
+  f.timers[0]();const frozen=f.sensors.shift();
+  f.api.clear(true);f.api.reconcile(state(activeLocation));f.timers[0]();
+  const fresh=f.sensors.shift();assert.ok(fresh,'a frozen GPS callback cannot block the returning page');
+  frozen.ok(position);await flush();f.timers[0]();
+  assert.equal(f.sensors.length,0,'a late callback cannot unlock a newer in-flight sample');
+  fresh.ok({...position,timestamp:Date.now()});await flush();
+  assert.equal(f.calls.filter(c=>c.action==='owner_location_fix').length,1);
 }
 for(const location of [
   {...activeLocation,point:{...activeLocation.point,paused:true}},
