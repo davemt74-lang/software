@@ -15,10 +15,7 @@ const VP3_AGENT_MEMORY_SCOPE_VERSION_V410=410;
 function vp3_agent_memory_scope_index_exists_v410(PDO $pdo,string $table,string $index): bool
 {
     try{
-        $sql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
-            ? "SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name=? AND name=?"
-            : 'SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=? LIMIT 1';
-        $stmt=$pdo->prepare($sql);
+        $stmt=$pdo->prepare('SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=? LIMIT 1');
         $stmt->execute([$table,$index]);
         return (bool)$stmt->fetchColumn();
     }catch(Throwable $e){return false;}

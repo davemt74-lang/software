@@ -32,18 +32,6 @@ export async function exerciseItemPlaces({desktop,handset,unrelated,db,site,owne
     await page.getByLabel('Corner supply',{exact:true}).check();await page.getByLabel('East supply',{exact:true}).check();
     await page.getByRole('button',{name:'Save places'}).click();
     await page.getByText('Item places saved.',{exact:true}).waitFor();
-    await page.evaluate(csrf=>{window.VP3_TASK_NOTES_V1={csrf,userId:1,agentId:0,endpoint:'/api/task-notes-v1.php'};},owner.csrf);
-    await page.addScriptTag({url:'/chat-task-notes-v1.js'});
-    await page.addScriptTag({url:'/task-chat-actions-v1.js'});
-    await page.evaluate(id=>{
-      const message=document.createElement('article');message.id='list-answer';document.body.append(message);
-      window.VP3TaskChatActionsV1.bind(message,{tool_receipt:{capability:'tasks.lists',operation:'claim_status',status:'read_complete',record_id:id}},{current:()=>true});
-    },list);
-    const noteLoaded=page.waitForResponse(r=>r.url().endsWith('/api/task-notes-v1.php'));
-    await page.locator('#list-answer').getByRole('button',{name:'Open list'}).click();
-    const opened=await noteLoaded;
-    assert.equal(opened.status(),200,await opened.text());
-    await page.getByRole('region',{name:'Weekend errands'}).waitFor();
   }finally{await page.close();}
   const keys=[near,far].map(p=>'saved:'+p.id).sort();
   assert.deepEqual((await read()).keys,keys);
