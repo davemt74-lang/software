@@ -12,7 +12,7 @@
       return;
     }
     const receipt = context.tool_receipt;
-    if (!context.task_context?.shared_list_id && !context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
+    if (!context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
       && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;
     if (!hooks.current()) return;
     const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
@@ -22,8 +22,8 @@
     const state = {dispose() { box.remove(); }}; bindings.set(element,state);
     const notice = text => { if (hooks.current()) status.textContent = text; };
     const make = (label,fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click',event => { if (event.isTrusted && !busy && hooks.current()) fn(); }); return b; };
-    const sharedListId=context.task_context?.shared_list_id;
-    if(Number.isSafeInteger(sharedListId)&&sharedListId>0){
+    const sharedListId=receipt?.record_id;
+    if(receipt?.capability==='tasks.lists'&&receipt.status==='read_complete'&&['remaining','claim_status'].includes(receipt.operation)&&Number.isSafeInteger(sharedListId)&&sharedListId>0){
       box.append(make('Open list',()=>window.VP3TaskNotes?.open({kind:'task_list',id:sharedListId})));
       return;
     }

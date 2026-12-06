@@ -96,7 +96,7 @@ $ask=static function(string $text)use($pdo,$u,$p){
     return vp3_capability_chat_v1($pdo,$u,$p,$text,['conversation_id'=>10],null,[],static fn()=>throw new RuntimeException('List questions must read the checklist.'));
 };
 $reply=$ask('Who’s getting the milk?');
-ck(str_contains($reply['answer'],'Kitchen claimed')&&$reply['task_context']['shared_list_id']===$list['id'],'Chat names the live claimant and opens the exact list');
+ck(str_contains($reply['answer'],'Kitchen claimed')&&$reply['tool_receipt']['record_id']===$list['id'],'Chat names the live claimant and opens the exact list');
 ftPhone('a','task_list_reply',ftInput($my,$milk['id'],['choice'=>'release']));
 ck(str_contains($ask('Who is getting milk on the Grocery list?')['answer'],'Nobody has claimed'),'Chat reads a released claim immediately');
 $remaining=$ask('What’s left on the grocery list?');

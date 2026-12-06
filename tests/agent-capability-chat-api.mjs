@@ -309,6 +309,8 @@ try{
   check(t.data.tool_receipt?.changes_applied&&!t.data.answer.includes('Create it'),'existing named list accepts a new item through '+endpoint);
   t=await post(endpoint,'Add pizza dough to my '+name+' list',{...named,conversation_id:cid},listHeaders);
   check(!t.data.tool_receipt?.changes_applied&&t.data.answer.includes('already'),'repeated add does not duplicate a task through '+endpoint);
+  t=await post(endpoint,'What’s left on the '+name+' list?',{...named,conversation_id:cid},listHeaders);
+  check(t.data.tool_receipt?.record_id===note.id&&t.data.tool_receipt.operation==='remaining'&&t.data.answer.includes('pizza dough')&&!t.data.tool_receipt.changes_applied,'remaining-items question opens the exact list through '+endpoint);
   t=await post(endpoint,'Show '+name+' list',{...named,conversation_id:cid},listHeaders);
   check(t.data.sticky_notes?.[0]?.id===note.id&&!t.data.tool_receipt.changes_applied,'show named list returns a current authorized note reference through '+endpoint);
   n=await fetch(base+'/api/task-notes-v1.php',{method:'POST',headers:{'Content-Type':'application/json',...listHeaders},body:JSON.stringify({csrf_token:'fixture',agent_id:8,note})});nd=await n.json();check(n.status===404&&!nd.ok&&!JSON.stringify(nd).includes('shower'),'sticky API rejects another Agent list through '+endpoint);

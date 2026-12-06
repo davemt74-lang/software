@@ -139,7 +139,7 @@
       const send=el('button','Send reply');send.type='submit';form.append(send);form.addEventListener('submit',event=>{event.preventDefault();void reply('reply',text.value);});row.append(form);
     }
     const timer=setInterval(()=>{if(!host.querySelector('input:focus,textarea:focus,select:focus')&&(selected||lists.length<=20))void refresh();},15000);
-    const tab=document.getElementById('phone-lists')?null:document.getElementById('phone-tab-requests');const open=()=>{if(enabled&&!saving){stopVoice();void refresh(true);}};tab?.addEventListener('click',open);
+    const tab=document.getElementById('phone-lists')?null:document.getElementById('phone-tab-requests');const open=()=>{if(enabled&&!saving){stopVoice();if(!selected)selected=lastList();frame();status('Checking current list access…');void refresh(true);}};tab?.addEventListener('click',open);
     const navigation=event=>{if(event.target.closest?.('[role="tab"]'))queueMicrotask(()=>{if(!visible())stopVoice();});};
     document.addEventListener('click',navigation);document.addEventListener('keydown',navigation);
     const visibility=()=>{if(document.hidden){++serial;loading=false;stopVoice();frame();}else void refresh(true);};document.addEventListener('visibilitychange',visibility);

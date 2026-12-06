@@ -69,7 +69,5 @@ function vp3_shared_list_answer_v1(PDO $pdo,array $user,array $principal,int $ci
             }
         }
     }
-    $result=vp3_task_list_result_v1($answer,'show','read_complete',$id,min(20,count($rows)));
-    $result['task_context']=['shared_list_id'=>$id];
-    return $result;
+    return vp3_task_list_result_v1($answer,$kind==='remaining'?'remaining':'claim_status','read_complete',$id,min(20,count($rows)));
 }
