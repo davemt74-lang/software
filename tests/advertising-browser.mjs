@@ -75,7 +75,7 @@ try{
   const clip=await band.request.get(await band.locator('audio').getAttribute('src').then(p=>origin+p));
   assert.equal(clip.status(),200);assert.equal(clip.headers()['content-type'],'audio/mpeg');
   assert((await clip.body()).length<frame.length*1200);
-  assert.equal((await band.goto(origin+'/admin/advertising.php')).status(),403);
+  assert.equal((await band.request.get(origin+'/admin/advertising.php')).status(),403);
   await admin.goto(origin+'/admin/advertising.php');
   await admin.getByLabel('Find brand, owner, product or keyword').fill('Studio Cafe');
   await admin.getByRole('button',{name:'Search campaigns'}).click();
