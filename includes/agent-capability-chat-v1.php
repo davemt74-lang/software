@@ -363,6 +363,18 @@ function vp3_capability_chat_v1(PDO $pdo,array $user,array $principal,string $qu
     require_once __DIR__.'/agent-operator-followthrough-v1.php';
     $callFollowthrough=vp3_operator_followthrough_chat_v1($pdo,$user,$principal,$query,$context,$model,$authority);
     if(!empty($callFollowthrough['handled']))return $callFollowthrough;
+    require_once __DIR__.'/shared-list-chat-v1.php';
+    if(($question=vp3_shared_list_question_v1($query))!==null){
+        try{
+            $live=vp3_capability_live_user_v1($pdo,$user,$principal,$context,$authority);
+            $result=vp3_shared_list_answer_v1($pdo,$live,$principal,(int)($context['conversation_id']??0),$question);
+            vp3_capability_live_user_v1($pdo,$live,$principal,$context,$authority);
+            // An unqualified “who is handling ...” can refer to something outside Tasks.
+            if($question[0]!=='claim'||$question[1]!==''||$result['tool_receipt']['status']!=='no_matches')return $result;
+        }catch(Throwable $error){
+            return vp3_task_list_result_v1('I couldn’t read that checklist in this conversation.','show',$error->getCode()===403?'blocked':'failed');
+        }
+    }
     if(($initiative=vp3_initiative_command_v1($query))!==null){
         require_once __DIR__.'/agent-initiative-v1.php';
         return vp3_initiative_chat_v1($pdo,$user,$principal,$context,$initiative,$authority);

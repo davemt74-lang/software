@@ -22,7 +22,12 @@ Chat updates use saved source-backed records without a provider/AI call.
 The Tasks specialist and Top of Mind summarize current completed, blocked,
 overdue and urgent work after current source and permission checks.
 
-Phone: Requests -> Shared lists. Choose I'll get this on an available item.
+Phone: open Lists. The last list opens again after its grant is checked.
+My items shows your open assignments. Available shows open, unassigned items.
+All items includes completed rows. Arrival matches stay first in each view.
+Use All shared lists to switch. In owner Agent Chat ask “What’s left on the
+grocery list?” or “Who’s getting the milk?” and tap Open list.
+ Choose I'll get this on an available item.
 The first claim wins. Shared phones see the claiming phone's display name.
 Release claim returns the item to the list and cancels its personal reminder.
 The other phone can then claim or check off the item. Each phone needs its own
@@ -54,7 +59,7 @@ or list-content local storage is used.
 Delivery history separates worker pending, push queued, provider accepted,
 device-reported display and opened. None implies the next stage. Opening a
 notification rechecks current source and phone authority and opens the granted
-list in Requests, without owner Chat/Agent/account access. Notification payloads
+list in Lists, without owner Chat/Agent/account access. Notification payloads
 remain opaque and contain no task titles, notes, replies or private endpoints.
 
 Deployment acceptance: test two physical phones, claim/assignment permissions,

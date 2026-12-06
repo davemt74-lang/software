@@ -453,7 +453,7 @@
         if(data.more_devices)form.append(el('p','Showing the first 100 phones. Changes apply only to the phones reviewed here.'));
         form.append(button('Refresh phone permissions',()=>shareView(item)));const save=el('button','Save phone sharing');save.type='submit';save.disabled=!rows.length;form.append(save);body.append(form);
         form.addEventListener('submit',e=>{e.preventDefault();const shares=rows.filter(({d,enabled,check,add})=>enabled.checked!==d.enabled||enabled.checked&&(check.checked!==d.can_check||add.checked!==d.can_add)).map(({d,enabled,check,add})=>({device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled:enabled.checked,can_check:enabled.checked&&check.checked,can_add:enabled.checked&&add.checked}));if(!shares.length){notice('No phone permissions changed.');return;}if(shares.length>20){notice('Save up to 20 phone permission changes at a time.');return;}
-          void command(data.record,{action:'share_save',shares},async()=>{busy=false;await shareView(item);notice('Phone permissions saved. Shared lists appear in the phone’s Requests tab.');});});
+          void command(data.record,{action:'share_save',shares},async()=>{busy=false;await shareView(item);notice('Phone permissions saved. Shared lists appear in the phone’s Lists tab.');});});
         body.append(el('h3','Recent phone updates'));if(!data.activity.length)body.append(el('p','No phone changes recorded yet.'));
         for(const e of data.activity)body.append(el('p',e.phone+' · '+e.operation+' · '+e.title+' · '+new Date(e.created_epoch*1000).toLocaleString()));
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
