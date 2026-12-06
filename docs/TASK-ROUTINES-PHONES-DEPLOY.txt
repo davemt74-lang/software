@@ -35,7 +35,7 @@ each phone. Private notes and other tasks/lists are excluded. New template
 instances and routine cycles start without phone grants; share each new list
 explicitly. Sharing one list does not grant owner Agent, Chat, or account access.
 
-The phone reads Shared lists in its existing Requests tab. Granted phones can
+On the phone, open Lists or use the shortcut in Requests. Granted phones can
 check off/reopen items and, if allowed, add an item by text or dictation. All
 phones and the owner use the same saved tasks. Reads refresh while the list
 is visible; Refresh shared lists retrieves current state immediately. No list
