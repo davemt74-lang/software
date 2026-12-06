@@ -8,8 +8,26 @@ $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
 if(!table_exists('vp3_ad_campaigns_v1'))redirect(url('/upgrade.php'));
-try{vp3_specialist_runtime_assert_v1($db,$user,'advertising');}
-catch(Vp3SpecialistUnavailableV1){http_response_code(403);exit('Enable Advertising Specialist in your specialist settings.');}
+$access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
+if(!$access['allowed']){
+    if($access['reason']!=='user_disabled'){
+        http_response_code(403);
+        exit('Advertising Specialist is unavailable for this account.');
+    }
+    $enableError='';
+    if($_SERVER['REQUEST_METHOD']==='POST'&&($_POST['action']??'')==='enable'){
+        if(!verify_csrf()){http_response_code(403);exit('Refresh the page and try again.');}
+        try{
+            vp3_specialist_management_update_v1($db,$user,'advertising',(string)($_POST['revision']??''),['enabled'=>true,'activity_mode'=>'on_request']);
+            redirect(url('/advertising.php'));
+        }catch(Throwable){http_response_code(409);$enableError='Specialist settings changed. Reopen Advertising Specialist and try again.';}
+    }
+    ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising Specialist · VP3</title>
+    <link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body><main><a href="<?=e(url('/chat.php'))?>">Agent Chat</a><h1>Advertising Specialist</h1>
+    <p>Create product campaigns and test which ads match a shopper’s photo.</p><?php if($enableError):?><p role="alert"><?=e($enableError)?></p><?php endif;?>
+    <form method="post"><?=csrf_field()?><input type="hidden" name="action" value="enable"><input type="hidden" name="revision" value="<?=e($access['revision'])?>">
+    <button>Enable Advertising Specialist</button></form></main></body></html><?php exit;
+}
 
 $id=(string)($_GET['id']??$_POST['id']??'');$row=null;$error='';$test=null;
 if($id!==''){

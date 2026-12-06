@@ -184,8 +184,8 @@ function vp3_specialist_management_legacy_record_v1(PDO $pdo, array $user): arra
     $preferences = []; $access = []; $products = [];
     $policy = vp3_specialist_management_policy_v1($pdo,$user);
     foreach (vp3_specialist_catalog_v1() as $id=>$definition) {
-        $enabled = !in_array($id,['annotation','video','production'],true) && vp3_specialist_management_native_reason_v1($user, $definition, $products, $policy) === '';
-        $preferences[$id] = ['enabled'=>$enabled, 'display_name'=>'', 'activity_mode'=>in_array($id,['annotation','video','production'],true)?'on_request':'proactive', 'generation'=>0];
+        $enabled = !in_array($id,['annotation','video','production','advertising'],true) && vp3_specialist_management_native_reason_v1($user, $definition, $products, $policy) === '';
+        $preferences[$id] = ['enabled'=>$enabled, 'display_name'=>'', 'activity_mode'=>in_array($id,['annotation','video','production','advertising'],true)?'on_request':'proactive', 'generation'=>0];
         if ($definition['kind'] === 'extra' && $enabled) $access[$id] = true;
     }
     // An explicit old Media invitation opt-out is not turned back on by migration.
