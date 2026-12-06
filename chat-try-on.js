@@ -24,7 +24,7 @@
     <option value="eyewear">Sunglasses keywords</option><option value="none">Ceramic bowl with no matching ad</option>
     <option value="details">Use the product details I entered</option><option value="brand">Simulate a known catalog product</option></select></label>
     <p>Each sample ad includes product keywords, campaign artwork and an affiliate link. Photo analysis reads the product image. The other scenarios simulate a match.</p>
-    <button data-match>Preview ad match</button><p data-reason role="status"></p><img data-creative alt="Selected sample campaign" hidden>
+    <button data-match>Preview ad match</button><p data-observation hidden></p><p data-keywords hidden></p><p data-reason role="status"></p><img data-creative alt="Selected sample campaign" hidden>
     <a data-destination hidden target="_blank" rel="noopener"></a>
     <label data-personal-label><input data-personal type="checkbox"> Use my portrait in this test ad</label>
     <p>Matching uses no ad funds. Personalizing a matched ad runs one additional image generation.</p></details>
@@ -206,11 +206,18 @@
   }
   function clearMatch(){
     el('destination').hidden=true;el('destination').removeAttribute('href');
+    for(const field of ['observation','keywords']){el(field).textContent='';el(field).hidden=true;}
     el('reason').textContent='';el('creative').hidden=true;el('creative').removeAttribute('src');
   }
   function showMatch(match){
     const prefix=match.campaign?match.campaign.brand+' · '+match.campaign.product+'. ':'';
-    el('reason').textContent=prefix+match.reason+' Keywords: '+(match.keywords.join(', ')||'none')+'.';
+    const description=el('observation'),keywords=el('keywords');
+    description.hidden=!match.description;
+    description.textContent=match.description?'What the agent sees: '+match.description:'';
+    const terms=match.advertising_keywords??match.keywords;
+    keywords.hidden=!terms.length;
+    keywords.textContent=terms.length?'Advertising keywords: '+terms.join(', '):'';
+    el('reason').textContent=prefix+match.reason;
     const link=el('destination'),destination=match.campaign?.affiliate_url;
     link.hidden=!destination;
     if(destination){link.href=destination;link.textContent='Shop '+match.campaign.product+' at '+match.campaign.brand;}

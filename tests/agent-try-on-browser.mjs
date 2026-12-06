@@ -26,6 +26,7 @@ const server=http.createServer(async(req,res)=>{
       if(b.action==='try_on_generate')out={generation:{id:'job',status:'queued'}};
       if(['try_on_ad_preview','try_on_ad_result'].includes(b.action)){
         out={match:{winner:'mesa',campaign:{brand:'Mesa Field',product:'Field overshirt',affiliate_url:'/assets/try-on-samples/mesa.html?ref=vp3-demo&campaign=mesa'},keywords:['shirt'],creative:'/photo',reason:'Matched on shirt.'}};
+        if(b.scenario==='photo'||b.action==='try_on_ad_result')Object.assign(out.match,{description:'An olive overshirt with chest pockets.',advertising_keywords:['overshirt','olive','chest pockets']});
         if(b.action==='try_on_ad_result'&&calls.filter(c=>c.action==='try_on_generate').at(-1)?.test_ad?.likeness)out.generation={id:'ad',status:'queued'};
       }
       if(b.action==='tick')out={generation:{id:'job',status:'completed',asset:{available:true,url:'/photo'}}};
@@ -51,6 +52,8 @@ try{
   assert.equal(await get('load').innerText(),'Add photo');
   assert.equal(await get('details').inputValue(),'');assert.equal(calls.filter(c=>c.action==='try_on_generate').length,0);
   await get('generate').click();await get('output').waitFor();assert.equal(calls.find(c=>c.action==='try_on_generate').details,'');
+  assert.equal(await get('observation').textContent(),'What the agent sees: An olive overshirt with chest pockets.');
+  assert.equal(await get('keywords').textContent(),'Advertising keywords: overshirt, olive, chest pockets');
   const analysis=calls.find(c=>c.action==='try_on_ad_preview');assert.equal(analysis.scenario,'photo');assert.deepEqual(analysis.product,calls.find(c=>c.action==='try_on_generate').product);assert(!('portrait' in analysis));
   await get('close').click();await open();await get('portrait').waitFor();assert(await get('remember').isChecked());
   await get('screen').click();const range=d.locator('[data-edges] input').first();

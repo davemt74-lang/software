@@ -50,10 +50,10 @@ function vp3_try_on_job_sources(PDO $db,array $user,array $row,array $config,boo
     return $images;
 }
 
-/** Session entries contain product keywords only. Scope includes the exact selected pixels. */
+/** Keep cached product observations scoped to this Chat and the selected pixels. */
 function vp3_try_on_photo_key(array $user,int $agent,int $chat,array $ref): string
 {
-    return implode(':',[$user['id'],$agent,$chat,$ref['id'],$ref['revision'],$ref['sha256']]);
+    return implode(':',['description-v1',$user['id'],$agent,$chat,$ref['id'],$ref['revision'],$ref['sha256']]);
 }
 
 function vp3_try_on_photo_match(PDO $db,array $user,array $principal,array $context,array $choice,?Closure $analyze): array
@@ -71,15 +71,19 @@ function vp3_try_on_photo_match(PDO $db,array $user,array $principal,array $cont
     $image='data:'.$ref['mime_type'].';base64,'.base64_encode($ref['bytes']);
     $analyze??=static fn($photo)=>ai_v100_with_service_context([
         'service'=>'conversation','stage'=>'product_keywords','agent_id'=>$agent,'conversation_id'=>$chat,'background'=>false
-    ],static fn()=>ai_generate_chat_response('Describe the visible product as keywords.',[],[],$user,'main_ai',
+    ],static fn()=>ai_generate_chat_response('Describe the visible product, then select advertising keywords from that description.',[],[],$user,'main_ai',
         ['surface'=>'try_on_product','before_product_dispatch'=>$guard],[$photo]));
     try{
         $result=$analyze($image);
         $data=!empty($result['ok'])?json_decode((string)($result['answer']??''),true):null;
+        $description=$data['description']??null;
+        if(!is_string($description)||trim($description)===''||mb_strlen($description)>300)throw new UnexpectedValueException();
         $words=$data['keywords']??null;
-        if(!is_array($words)||!array_is_list($words)||count($words)>12)throw new UnexpectedValueException();
+        if(!is_array($words)||!array_is_list($words)||count($words)>8)throw new UnexpectedValueException();
         foreach($words as $term)if(!is_string($term)||!preg_match('/\A[a-zA-Z][a-zA-Z -]{0,39}\z/D',$term))throw new UnexpectedValueException();
         $match=vp3_sample_ads_match('photo',implode(' ',$words));
+        $match['description']=trim($description);
+        $match['advertising_keywords']=array_values(array_unique(array_map(static fn($term)=>strtolower(trim($term)),$words)));
         $match['analysis']='complete';
     }catch(Throwable){
         $match=vp3_sample_ads_match('photo','');
