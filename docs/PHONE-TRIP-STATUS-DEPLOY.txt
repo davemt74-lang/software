@@ -269,3 +269,19 @@ original task. Remind me next visit delivers once on a confirmed return to
 the same place. Request research saves an optional question on the item for
 “What research have I requested?” in that Chat. A completed checklist is
 recorded quietly. Ending a trip alone does not confirm departure.
+
+Route errands
+
+In private Agent Chat, ask “Find errands on my route,” or use the button in the
+owner’s On the Way panel. Start a trip to a saved destination with route and ETA
+sharing enabled. VP3 checks places attached to unfinished lists and items marked
+“Remind me next visit” for that trip connection. It ranks up to three options
+by total extra driving time, including any stops already planned. The active
+route search supplies the detour limit, which defaults to five minutes.
+
+Review one stop at a time by voice or touch. Adding a stop refreshes the road
+estimate. A higher quoted detour needs another confirmation. A stop over the
+limit leaves the itinerary intact. On confirmed arrival, private Agent Chat
+gets the checklist and the paired phone can open it if that list is shared
+with that phone. Push follows the existing list and phone notification settings.
+This release uses the existing place-list, return-reminder and trip tables.

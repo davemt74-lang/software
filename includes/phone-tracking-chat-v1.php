@@ -81,6 +81,7 @@ function vp3_phone_chat_plan_v1(mixed $text): ?array
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '', " \t\r\n.!?");
     $text = preg_replace('/^(?:(?:can|could|would) you |please )+/iu', '', $text);
     $text = preg_replace('/,? please$/iu', '', $text);
+    if(!$hasControls&&preg_match('/^(?:find (?:my )?errands (?:on|along) my route|what errands can i (?:do|run) on (?:my route|the way)|anything i can (?:knock out|pick up) on the way(?: home)?)$/iu',$text))return ['action'=>'routeerrands'];
     if(!$hasControls&&preg_match('/^(?:what (?:list or item |task |list |item )?research (?:have i requested|is pending)|(?:show|list) my (?:list |task |item )?research requests)$/iu',$text))
         return ['action'=>'researchlist'];
     if(!$hasControls&&($list=vp3_place_list_chat_plan_v1($text))!==null)return $list;
@@ -212,7 +213,7 @@ function vp3_phone_chat_authorize_v1(PDO $pdo,array $user,array $principal,array
 
 function vp3_phone_chat_actions_v1(string $mapLink,int $aid,int $cid,?string $deviceId=null,?string $sourceDevice=null,?string $stopRef=null): array
 {
-    if(in_array($mapLink,['placecmd','placealert','placelist','listoffer','listrecap','researchlist'],true))return [];
+    if(in_array($mapLink,['placecmd','placealert','placelist','listoffer','listrecap','researchlist','routeerrands'],true))return [];
     if($mapLink==='paststop')return $deviceId&&vp3_phone_trip_controls_ref_v1($stopRef)?[['type'=>'open_url','label'=>'Open Trip History','url'=>url('/phone-tracking.php?profile=trip&device_id='.$deviceId.'&past_stop='.$stopRef.'#phone-trip-history')]]:[];
     if(vp3_location_memory_chat_kind_v1($mapLink)!==null)return [['type'=>'open_url','label'=>'Open Location memory','url'=>url('/phone-tracking.php#phone-location-memory')]];
     if($mapLink==='production')return is_string($deviceId)&&preg_match('/^[a-f0-9]{32}$/D',$deviceId)?[['type'=>'open_url','label'=>'Open production task','url'=>url('/productions.php?task='.$deviceId)]]:[];
@@ -247,6 +248,14 @@ function vp3_phone_chat_result_v1(array $row,string $mode,?PDO $pdo=null): array
         vp3_trip_pickup_private_chat_v1($pdo,(int)$row['owner_user_id'],(int)$row['conversation_id'],false);
         if($row['map_link']==='paststop')$row['answer']=vp3_past_stop_answer_v1($pdo,$row,time(),$stopRef);
     }
+    $extra=[];
+    if($row['map_link']==='routeerrands'){
+        require_once __DIR__.'/phone-route-errands-v1.php';
+        $model=vp3_route_errand_choices_v1($pdo??db(),(int)$row['owner_user_id'],null,null,(int)$row['conversation_id']);
+        $first=$model['options'][0]??null;
+        $row['answer']=$first?$first['name'].' · '.$first['reason'].' Estimated detour: '.ceil($first['detour_seconds']/60).' min. '.$model['message']:$model['message'];
+        $extra=['task_context'=>['route_errands'=>$model]];
+    }
     if($row['map_link']==='researchlist'){
         require_once __DIR__.'/trip-list-suggestions-v1.php';
         $row['answer']=vp3_task_research_summary_v1($pdo??db(),(int)$row['owner_user_id'],(int)$row['conversation_id']);
@@ -256,7 +265,7 @@ function vp3_phone_chat_result_v1(array $row,string $mode,?PDO $pdo=null): array
     }
     if(vp3_location_memory_chat_kind_v1($row['map_link'])!==null)$row['answer']=vp3_location_memory_chat_answer_v1($pdo??db(),$row,time());
     $aid=(int)$row['agent_id']; $cid=(int)$row['conversation_id'];
-    return ['ok'=>true,'conversation_id'=>$cid,'agent_id'=>$aid,'user_message_id'=>(int)$row['user_message_id'],
+    return $extra+['ok'=>true,'conversation_id'=>$cid,'agent_id'=>$aid,'user_message_id'=>(int)$row['user_message_id'],
         'assistant_message_id'=>(int)$row['assistant_message_id'],'answer'=>$row['answer'],
         'phone_tracking_context'=>['owner_user_id'=>(int)$row['owner_user_id'],'agent_id'=>$aid,'conversation_id'=>$cid],
         'sources'=>[],'actions'=>vp3_phone_chat_actions_v1($row['map_link'],$aid,$cid,$row['map_device_id'],null,$stopRef),'media'=>[],
@@ -428,6 +437,11 @@ function vp3_phone_chat_save_place_v1(PDO $pdo,int $uid,int $aid,int $cid,array 
 function vp3_phone_chat_execute_v1(PDO $pdo,int $uid,int $aid,int $cid,array $plan,string $key): array
 {
     $action=$plan['action'];
+    if($action==='routeerrands'){
+        if($aid!==0)throw new RuntimeException('Open your private main Agent Chat to find errands.',403);
+        vp3_place_list_scope_v1($pdo,$uid,$cid,true);
+        return ['Find errands on your current route.','routeerrands'];
+    }
     if($action==='researchlist'){
         if($aid!==0)throw new RuntimeException('Open private main Agent Chat for research requests.',403);
         require_once __DIR__.'/trip-list-suggestions-v1.php';
@@ -544,7 +558,7 @@ function vp3_phone_chat_route_v1(PDO $pdo,array $user,array $principal,array $in
             return $plan;
         }
         if ($plan && str_starts_with($plan['action'],'local_')) return $plan;
-        if($plan&&(vp3_location_memory_chat_kind_v1($plan['action'])!==null||in_array($plan['action'],['researchlist','attachlist','paststop','stoparm','stopcancel'],true))){
+        if($plan&&(vp3_location_memory_chat_kind_v1($plan['action'])!==null||in_array($plan['action'],['routeerrands','researchlist','attachlist','paststop','stoparm','stopcancel'],true))){
             if(!$ownerPage)return null;
             vp3_phone_chat_authorize_v1($pdo,$user,$principal,$input,$cid);
             return $plan;
@@ -771,7 +785,7 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
         AND (t.assistant_message_id IN ($marks) OR t.user_message_id IN ($marks))",[...$params,(int)$user['id'],$aid,$cid,...$ids,...$ids]);
     foreach ($records->fetchAll(PDO::FETCH_ASSOC) as $record) {
         $assistant=(int)$record['assistant_message_id']; $author=(int)$record['user_message_id'];
-        if(in_array($record['map_link'],['paststop','placecmd','placealert','placelist','listoffer','listrecap','researchlist'],true)){
+        if(in_array($record['map_link'],['paststop','placecmd','placealert','placelist','listoffer','listrecap','researchlist','routeerrands'],true)){
             try{vp3_trip_pickup_private_chat_v1($pdo,(int)$user['id'],$cid,false);}
             catch(Vp3PrivateOwnerChatExceptionV1){continue;}
         }
@@ -800,6 +814,9 @@ function vp3_phone_chat_history_v1(PDO $pdo,array $user,int $aid,int $cid,array 
                 require_once __DIR__.'/trip-list-suggestions-v1.php';
                 try{$rows[$i]['message']=vp3_task_research_summary_v1($pdo,(int)$user['id'],$cid);}
                 catch(RuntimeException $e){if($e->getCode()!==403)throw $e;}
+            } elseif($record['map_link']==='routeerrands'){
+                $rows[$i]['message']='Find errands on your current route.';
+                $context['task_context']=['route_errands'=>true];$context['specialist']='location';
             } elseif($record['map_link']==='listrecap'){
                 require_once __DIR__.'/trip-checklist-recap-v1.php';
                 $recap=vp3_checklist_recap_row_v1($pdo,(int)$user['id'],$cid,$assistant);

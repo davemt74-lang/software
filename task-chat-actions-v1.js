@@ -4,6 +4,13 @@
   const bindings = new WeakMap();
   function bind(element,context,hooks) {
     if (!element || !hooks || bindings.has(element) || !window.VP3TaskWorkspaceV1) return;
+    if(context.task_context?.route_errands && hooks.current() && window.VP3RouteErrandsV1){
+      const host=document.createElement('div');host.className='vp3-task-chat-actions';
+      (element.querySelector('.message-body')||element).append(host);
+      const review=window.VP3RouteErrandsV1({host,current:hooks.current,initial:context.task_context.route_errands});
+      bindings.set(element,{dispose(){review.reset();host.remove();}});
+      return;
+    }
     const receipt = context.tool_receipt;
     if (!context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
       && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;

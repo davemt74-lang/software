@@ -49,6 +49,7 @@ $asset = static function (string $path): string {
 <script defer src="<?= e($asset('phone-trip-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-location-memory-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-stop-voice-review-v1.js')) ?>"></script>
+<script defer src="<?= e($asset('phone-route-errands-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-drive-discovery-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-history-v1.js')) ?>"></script>
 <script defer src="<?= e($asset('phone-push-owner-v1.js')) ?>"></script>
