@@ -50,7 +50,7 @@ $call('try_on_likeness',['enabled'=>true,'version'=>$grant['version'],'portrait'
 $j=$campaignJob(true);$tick($j,$render);$child=$result($j)['generation'];
 $personal=$tick($child,static function($url,$body)use($photos,$design,$render){
     expectTry($body['images'][0]['image_url']==='data:image/png;base64,'.$photos[1]['b64_json']&&$body['images'][1]['image_url']==='data:image/jpeg;base64,'.base64_encode($design),'personalized worker receives approved shopper portrait and winning advertiser artwork');
-    expectTry(str_contains($body['prompt'],'Warm window light'),'campaign likeness directions reach the image edit request');
+    expectTry(str_contains($body['prompt'],'Warm window light')&&str_contains($body['prompt'],'holding or using'),'campaign likeness directions support products beyond clothing');
     return $render();
 });
 $list=$cards();$content=json_decode(end($list)['context_json'],true);

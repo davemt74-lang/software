@@ -25,8 +25,8 @@
     <option value="photo">Analyze my product photo</option><option value="striped">Navy striped shirt</option><option value="competing">Shirt with no other details</option>
     <option value="eyewear">Sunglasses keywords</option><option value="none">Ceramic bowl with no matching ad</option>
     <option value="details">Use the product details I entered</option><option value="brand">Simulate a known catalog product</option></select></label>
-    <p>Each sample ad includes product keywords, campaign artwork and an affiliate link. Photo analysis reads the product image. The other scenarios simulate a match.</p>
-    <button data-match>Preview ad match</button><p data-observation hidden></p><p data-keywords hidden></p><p data-reason role="status"></p><img data-creative alt="Selected sample campaign" hidden>
+    <p>Photo analysis compares your product with published campaigns. The other scenarios use sample ads.</p>
+    <button data-match>Preview ad match</button><p data-observation hidden></p><p data-keywords hidden></p><p data-reason role="status"></p><img data-creative alt="Selected campaign artwork" hidden>
     <a data-destination hidden target="_blank" rel="noopener"></a>
     <p>Matching uses no ad funds. Personalizing a matched ad runs one additional image generation.</p></details>
     <p>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
@@ -294,7 +294,7 @@
           showMatch(placement.match);
           let ad=placement.generation;
           while(ad&&['queued','generating','approved','executing'].includes(ad.status)){
-            say('Try-on saved. Creating your personalized test ad…');
+            say('Try-on saved. Creating your personalized ad…');
             await new Promise(r=>setTimeout(r,1800));
             ad=(await api(s,'tick',{generation_id:ad.id})).generation;
           }

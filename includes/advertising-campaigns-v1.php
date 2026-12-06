@@ -46,6 +46,12 @@ function vp3_ad_image_type(string $bytes): string
     $im=strlen($bytes)<=2097152?@getimagesizefromstring($bytes):false;
     if(!$im||!in_array($im['mime'],['image/jpeg','image/png','image/webp'],true)||max($im[0],$im[1])>4096||min($im[0],$im[1])<1)
         throw new InvalidArgumentException('Choose a JPEG, PNG or WebP ad image up to 2 MB and 4096 pixels per side.');
+    $complete=match($im['mime']){
+        'image/jpeg'=>str_ends_with($bytes,"\xff\xd9"),
+        'image/png'=>str_ends_with($bytes,hex2bin('0000000049454e44ae426082')),
+        'image/webp'=>strlen($bytes)>12&&unpack('V',substr($bytes,4,4))[1]===strlen($bytes)-8
+    };
+    if(!$complete)throw new InvalidArgumentException('The ad image is incomplete.');
     return $im['mime'];
 }
 
