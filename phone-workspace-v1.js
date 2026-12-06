@@ -377,6 +377,18 @@
     select.value=String(state.selected_number_id||'');select.disabled=Boolean(stateError||active||callBusy||setupPending||pending.size||remoteState().attention);
     select.addEventListener('change',async()=>{const g=renderGeneration;if(!current(g))return;const id=Number(select.value);select.disabled=true;try{await api('select_number',{number_id:id},'POST',g);if(!current(g))return;clearGreeting();voicemailDraft=null;stopDevice('Phone number changed. Enable calls for this number.');await refresh();}catch(error){if(current(g))say(error.message);}finally{if(current(g))render();}});
     label.append(select);host.append(label);
+    const names=state.caller_names;
+    if(names?.available){
+      const label=node('label','vp3-phone-check'),toggle=node('input');toggle.type='checkbox';toggle.checked=names.enabled===true;
+      toggle.addEventListener('change',async()=>{
+        if(!current(renderGeneration))return;
+        toggle.disabled=true;
+        try{await api('set_caller_names',{enabled:toggle.checked,revision:names.revision},'POST',renderGeneration);}
+        catch(error){if(current(renderGeneration))say(error.phonePublicMessage||'Could not save the caller name setting.');}
+        finally{if(current(renderGeneration))await refresh();}
+      });
+      label.append(toggle,node('span',null,'Speak saved caller names when Agent Voice is on'));host.append(label);
+    }
     const remoteRegistered=remoteView()&&remoteState().registered;
     const connection=node('div','vp3-phone-connection');connection.append(node('strong',null,remoteRegistered?(remoteState().location==='page'?'Another tab is ready for incoming calls':'Calling window ready for incoming calls'):deviceSession?.phase==='registered'?'Browser ready for incoming calls':deviceSession?'Connecting browser…':'Browser calls are off'));
     const accountCalling=state.browser_calling?.available===true;
@@ -424,6 +436,8 @@
     input.pattern='\\+[1-9][0-9]{7,14}';input.setAttribute('aria-label','Phone number to call');input.dataset.phoneFocusKey='dial';input.value=dialDraft;
     const place=draft?node('strong',null,draft.name):null;
     if(place){place.hidden=dialDraft!==draft.number;host.append(place);}
+    if(draft?.callback)renderCallbackPreparation(host,draft.preparation);
+    if(draft?.callback)input.readOnly=true;
     input.addEventListener('input',()=>{dialDraft=input.value.slice(0,20);if(place)place.hidden=dialDraft!==draft.number;});
     dialLabel.append(input);
     const send=node('button','vp3-phone-button vp3-phone-primary',remoteView()?(remoteState().location==='page'?'Review in calling tab':'Review in Phone window'):'Call');send.type='submit';send.disabled=!canCall()||Boolean(active||callBusy||setupPending||pending.size||remoteState().attention);dial.append(dialLabel,send);
@@ -440,6 +454,8 @@
       confirmedNumber=null;
       if(!current(renderGeneration)||draft&&(!confirmed||placeDialDraft!==draft||send.disabled))return;
       const options={record:recordThisCall};
+      if(draft?.callback&&Number(selectedNumber()?.id)!==draft.callback.number_id){say('Select the original phone line to return this call.');return;}
+      if(draft?.callback)options.callbackLine=draft.callback.number_id;
       if(draft&&input.value===draft.number)options.placeName=draft.name;
       void placeCall(input.value,options);
     });
@@ -1134,6 +1150,7 @@
   }
   function renderContactScheduleForm(host,draft,g){
     const schedule=draft.schedule,form=node('form','vp3-phone-schedule-form');form.setAttribute('aria-label','Scheduled call');
+    renderCallbackPreparation(form,schedule.preparation);
     const operatorLabel=node('label','vp3-phone-check'),operator=node('input');operator.type='checkbox';operator.checked=schedule.operator_call;operator.disabled=draft.saving||Boolean(schedule.recovery);operator.dataset.phoneFocusKey='contact-schedule-operator';
     operator.addEventListener('change',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule.operator_call=operator.checked;render();}});
     operatorLabel.append(operator,node('span',null,'Operator makes this call'));form.append(operatorLabel);
@@ -1164,7 +1181,7 @@
       input.addEventListener('input',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule[key]=type==='number'?Number(input.value):input.value;queuePreview();}});label.append(input);form.append(label);
     }
     const repeatLabel=node('label','vp3-phone-field','Repeat'),repeat=node('select');repeat.setAttribute('aria-label','Repeat');repeat.dataset.phoneFocusKey='contact-schedule-recurrence';
-    for(const [value,title] of [['none','One time'],['daily','Every day'],['weekly','Every week']]){const option=node('option',null,title);option.value=value;repeat.append(option);}repeat.value=schedule.recurrence;repeat.disabled=draft.saving||Boolean(schedule.recovery);
+    for(const [value,title] of [['none','One time'],['daily','Every day'],['weekly','Every week']]){const option=node('option',null,title);option.value=value;repeat.append(option);}repeat.value=schedule.recurrence;repeat.disabled=draft.saving||Boolean(schedule.recovery||schedule.returnAnchor);
     repeat.addEventListener('change',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving){schedule.recurrence=repeat.value;queuePreview();}});repeatLabel.append(repeat);form.append(repeatLabel);
     const notesLabel=node('label','vp3-phone-field','Call notes and objectives'),notes=node('textarea');notes.rows=4;notes.maxLength=2000;notes.value=schedule.objectives;notes.disabled=draft.saving;notes.dataset.phoneFocusKey='contact-schedule-objectives';notes.addEventListener('input',()=>{if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule&&!draft.saving)schedule.objectives=notes.value;});notesLabel.append(notes);form.append(notesLabel);
     form.append(node('p','vp3-phone-empty','Repeats keep the same local time and objectives. Calendar conflicts are checked for the next 90 days. Saving schedules future work; it does not place a call now.'));
@@ -1179,13 +1196,14 @@
     let previewTimer;
     const showPreview=()=>{
       const valid=schedule.preview?.key===previewKey()&&Array.isArray(schedule.preview.items)&&schedule.preview.items.length>0;
+      if(!schedule.time){preview.replaceChildren(node('p','vp3-phone-meta','Choose the exact callback time.'));save.disabled=true;return;}
       preview.replaceChildren(node('strong',null,schedule.recurrence==='none'?'Next call':'Next 3 calls'));
       if(valid){const list=node('ol');for(const item of schedule.preview.items)list.append(node('li',null,item.label));preview.append(list,node('p','vp3-phone-meta',schedule.timezone));}
       else preview.append(node('p','vp3-phone-meta',schedule.previewError||'Checking call times…'));
       save.disabled=!valid||draft.saving||draft.dirty||Boolean(stateError)||!positive(state?.selected_number_id);
     };
     async function readPreview(){
-      clearTimeout(previewTimer);if(!live()||draft.saving)return;
+      clearTimeout(previewTimer);if(!live()||draft.saving||!schedule.time)return;
       const key=previewKey(),request={};schedule.previewRequest=request;schedule.previewError='';previewButton.disabled=true;showPreview();
       try{
         const result=await api('phone_contact_schedule_preview',previewValues(),'GET',g),model=result.preview;
@@ -1201,11 +1219,13 @@
       draft.saving=true;schedule.feedback='';render();
       try{const payload={contact_id:draft.id,contact_revision:draft.model.revision,number_id:Number(state.selected_number_id),
           event_id:schedule.event_id,expected_revision:schedule.expected_revision,mutation_id:schedule.mutation_id,date:schedule.date,time:schedule.time,timezone:schedule.timezone,recurrence:schedule.recurrence,duration_minutes:schedule.duration_minutes,objectives:schedule.objectives,operator_call:schedule.operator_call,assignment_revision:schedule.assignment_revision,confirmed:true};
+        if(schedule.callbackLine&&Number(state.selected_number_id)!==schedule.callbackLine)throw phoneError('Select the original phone line to schedule this callback.');
+        if(schedule.returnAnchor)payload.return_anchor=schedule.returnAnchor;
         if(schedule.recovery){for(const key of ['event_id','expected_revision','mutation_id','recurrence','operator_call','assignment_revision'])delete payload[key];Object.assign(payload,{source_event_id:schedule.recovery.event_id,source_start_epoch:schedule.recovery.start_epoch,source_revision:schedule.recovery.revision});}
         const result=await api(schedule.recovery?'recover_phone_contact_schedule':'save_phone_contact_schedule',payload,'POST',g);
         if(!current(g)||phoneContactDraft!==draft)return;const saved=phoneScheduleModel(result.schedule);if(!saved||result.execution_enabled!==false)throw phoneError('The schedule save could not be confirmed. Reload before trying again.');
         if(saved.operator_assignment!==(schedule.operator_call?'assigned':'off'))throw phoneError('The Operator setting could not be confirmed. Reload the saved schedule before retrying.');
-        say(schedule.operator_call?'Operator call and Calendar schedule saved.':'Call reminder saved to Calendar.');await loadPhoneContact(draft);
+        say(schedule.operator_call?'Operator call and Calendar schedule saved.':'Call reminder saved to Calendar.');await loadPhoneContact(draft);if(schedule.returnAnchor&&current(g))await refresh();
       }catch(error){if(current(g)&&phoneContactDraft===draft&&draft.schedule===schedule)schedule.feedback=error.phonePublicMessage||'The schedule could not be saved. Retry when connected.';}
       finally{if(current(g)&&phoneContactDraft===draft){draft.saving=false;render();}}
     });host.append(form);if(schedule.preview?.key!==previewKey()&&!draft.saving)queuePreview();
@@ -1214,9 +1234,83 @@
     return publicId(info?.public_id)&&info.transport_kind!=='managed_callback'&&info.state==='completed'&&
       state?.operator_objectives_available===true&&context.ready&&Number(info.conversation_id)===context.conversation_id;
   }
+  function renderCallbackPreparation(host,prep){
+    if(!prep)return;
+    if(prep.recorded_at)host.append(node('strong',null,'Last saved voicemail · '+displayTime(prep.recorded_at)));
+    if(voicemailKey(prep.voicemail_id)){
+      const audio=node('audio');audio.controls=true;audio.preload='none';audio.dataset.phoneRecordingKey=prep.voicemail_id;
+      const url=new URL('api/phone-recording-audio-v1.php',new URL(config.urlbase||'/',location.origin));url.searchParams.set('id',prep.voicemail_id);
+      audio.src=url.href;audio.setAttribute('aria-label','Play last voicemail');audioNodes.add(audio);host.append(audio);
+    }
+    if(prep.quote)host.append(node('blockquote',null,prep.quote));
+    for(const item of prep.followups||[])host.append(node('p',null,(item.reviewed?'Reviewed follow-up · ':'Open question · ')+item.text));
+    if(safeUrl(prep.report_url)){const link=node('a','vp3-phone-report','Open call report');link.href=safeUrl(prep.report_url);host.append(link);}
+  }
+  function callbackDate(prep,timezone){
+    if(!prep?.recorded_at||!prep.quote||!/\b(call me|call us|call back|return my call|give me a call)\b/i.test(prep.quote))return '';
+    const days=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+    const words=prep.quote.toLowerCase().match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|tomorrow|today)\b/g)||[];
+    if(words.length!==1||/\b(next|last|except|not|instead|or)\b/i.test(prep.quote))return '';
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(prep.recorded_at)).map(p=>[p.type,p.value]));
+    const date=new Date(parts.year+'-'+parts.month+'-'+parts.day+'T12:00:00Z'),word=words[0];
+    const offset=word==='today'?0:word==='tomorrow'?1:(days.indexOf(word)-date.getUTCDay()+7)%7;
+    date.setUTCDate(date.getUTCDate()+offset);
+    const result=date.toISOString().slice(0,10);
+    return result>=nextCallMinute(timezone).date?result:'';
+  }
+  function returnActions(host,call,group,g){
+    const contact=callerContact(call),line=Number(call.number_id),peer=call.peer_e164;
+    if(!/^\+[1-9]\d{7,14}$/.test(peer||''))return;
+    const sameLine=()=>Number(selectedNumber()?.id)===line;
+    const available=()=>current(g)&&!stateError&&sameLine()&&!active&&!callBusy&&!setupPending&&!pending.size&&!remoteState().attention;
+    if(!sameLine())host.append(node('p','vp3-phone-meta','Select the original phone line in Connections to call back.'));
+    async function preparation(){
+      if(!group)return null;
+      return (await api('callback_preparation',{anchor:group.anchor,number_id:line},'GET',g)).preparation;
+    }
+    const review=button('Call back',async()=>{
+      if(!available())return;
+      if(!openPlaceDialer(peer,contact?.name||peer,review))return;
+      const draft=placeDialDraft;draft.callback={number_id:line};
+      try{const prep=await preparation();if(current(g)&&draft===placeDialDraft)draft.preparation=prep;}
+      catch(error){if(current(g)&&draft===placeDialDraft)say(error.phonePublicMessage||'Callback preparation is unavailable.');}
+      finally{if(current(g)&&draft===placeDialDraft)render();}
+    });review.disabled=!available();host.append(review);
+    if(group?.scheduled_event_id){
+      const link=node('a','vp3-phone-report','Callback scheduled · '+displayTime(group.scheduled_at));
+      link.href=new URL('calendar-event.php?id='+Number(group.scheduled_event_id),new URL(config.urlbase||'/',location.origin)).href;
+      host.append(link);return;
+    }
+    if(!contact)return;
+    const schedule=button('Schedule callback',async()=>{
+      if(!available()||phoneContactDraft?.dirty||phoneContactDraft?.schedule||phoneContactDraft?.saving)return;
+      open(schedule);
+      const loading=openPhoneContact(contact.id),draft=phoneContactDraft;
+      if(!draft||draft.id!==contact.id)return;
+      try{
+        const [prep]=await Promise.all([preparation(),loading]);
+        if(!available()||phoneContactDraft!==draft||!draft.schedules?.available||!draft.model)return;
+        if(draft.model.phone!==peer){say('The caller used a different number from the contact’s primary phone. Review the contact first.');return;}
+        draft.schedule=newContactSchedule();
+        Object.assign(draft.schedule,{callbackLine:line,returnAnchor:group?.anchor,preparation:prep,operator_call:false,time:'',
+          date:callbackDate(prep,draft.schedule.timezone)||draft.schedule.date,objectives:prep?.quote?'Caller said “'+prep.quote+'”':'Return call to '+contact.name+'.'});
+        render();
+      }catch(error){if(current(g))say(error.phonePublicMessage||'Could not open the callback schedule.');}
+    });schedule.disabled=!available();host.append(schedule);
+  }
   function renderCalls(){
-    const host=sections.calls;if(!state?.calls.length){host.replaceChildren();listEmpty(host,state?'No recent calls.':'Recent calls are unavailable.');return;}
-    const renderGeneration=generation,contents=[];for(const call of state.calls){if((call.transport_kind==='managed_callback'&&Number(call.conversation_id)===context.conversation_id)||agendaReviewAvailable(call)||questionPreparationSummary(call.question_preparation)){contents.push(callCard(call));continue;}const row=node('article','vp3-phone-row'),details=node('div','vp3-phone-row-copy'),contact=callerContact(call);details.append(node('strong',null,contact?.name||callPeerName(call)));if(contact)details.append(node('span',null,call.peer_e164));details.append(node('span',null,[displayState(localStates.get(call.public_id)||call.state),displayTime(call.created_at)].filter(Boolean).join(' · ')));const callback=button('Call back',()=>{if(current(renderGeneration))void placeCall(call.peer_e164);});callback.disabled=!canCall()||Boolean(active||callBusy||setupPending||pending.size)||!/^\+[1-9]\d{7,14}$/.test(call.peer_e164||'');row.append(details,callback);contents.push(row);}replacePhoneContent(host,...contents);
+    const host=sections.calls;if(!state||(!state.calls.length&&!state.calls_to_return?.length)){host.replaceChildren();listEmpty(host,state?'No recent calls.':'Recent calls are unavailable.');return;}
+    const renderGeneration=generation,contents=[];
+    if(state.calls_to_return?.length){
+      const group=node('section','vp3-phone-return-list');group.append(node('h3',null,'Calls to return'));
+      for(const item of state.calls_to_return){
+        const row=node('article','vp3-phone-row'),details=node('div','vp3-phone-row-copy');
+        details.append(node('strong',null,callerContact(item)?.name||item.peer_e164),node('span',null,item.attempts===1?'1 incoming call to return':item.attempts+' incoming calls to return'));
+        const actions=node('div','vp3-phone-actions');returnActions(actions,item,item,renderGeneration);row.append(details,actions);group.append(row);
+      }
+      contents.push(group,node('h3',null,'Recent calls'));
+    }
+    for(const call of state.calls){if((call.transport_kind==='managed_callback'&&Number(call.conversation_id)===context.conversation_id)||agendaReviewAvailable(call)||questionPreparationSummary(call.question_preparation)){contents.push(callCard(call));continue;}const row=node('article','vp3-phone-row'),details=node('div','vp3-phone-row-copy'),contact=callerContact(call);details.append(node('strong',null,contact?.name||callPeerName(call)));if(contact)details.append(node('span',null,call.peer_e164));details.append(node('span',null,[displayState(localStates.get(call.public_id)||call.state),displayTime(call.created_at)].filter(Boolean).join(' · ')));const callback=button('Call back',()=>{if(current(renderGeneration))void placeCall(call.peer_e164);});callback.disabled=!canCall()||Boolean(active||callBusy||setupPending||pending.size)||!/^\+[1-9]\d{7,14}$/.test(call.peer_e164||'');row.append(details,callback);contents.push(row);}replacePhoneContent(host,...contents);
   }
   function voicemailCard(voicemail){
     const renderGeneration=generation;
@@ -2139,10 +2233,16 @@
     const recording=(state?.voicemails||[]).find(voicemail=>callKey(voicemail.call_id)===id);
     if(info.incoming_choice)addDetail('Incoming call action',({agent:'Send to Agent',voicemail:'Send to voicemail',answer:'Answer'})[info.incoming_choice]);
     if(recording&&safeUrl(recording.audio_url))addDetail('Recording','Available');else if(info.recording_enabled===true)addDetail('Recording','Requested');
+    if(info.saved_report){const report=node('details','vp3-phone-call-report');report.append(node('summary',null,'Call summary and follow-ups'),node('p','vp3-phone-meta','Saved Operator report · Review before acting'),node('p','vp3-phone-transcript',info.saved_report));card.append(report);}
     if(recording?.transcript||safeUrl(recording?.transcript_url))addDetail('Transcript','Available');
     if(safeUrl(recording?.report_url))addDetail('Call report','Available');
     card.append(details);renderQuestionPreparation(card,info.question_preparation);renderCallResearch(card,info,entry,renderGeneration);renderCallCompanion(card,info,renderGeneration);if(recording)appendRecording(card,recording,renderGeneration,true);
     const actions=node('div','vp3-phone-actions');
+    if(terminal&&incoming&&!info.connected_phone){
+      const group=state?.calls_to_return?.find(item=>item.public_id===id||info.return_state==='outstanding'&&item.number_id===info.number_id&&item.peer_e164===info.peer_e164);
+      if(info.return_state==='returned')card.append(node('p','vp3-phone-meta','Call returned · Outbound connection confirmed'));
+      if(group||Number(info.conversation_id)===context.conversation_id&&context.conversation_id>0)returnActions(actions,info,group,renderGeneration);
+    }
     if(contact&&(incoming||outgoing)){
       const emailButton=button('Send Email',async()=>{
         if(!current(renderGeneration)||emailButton.disabled)return;
@@ -2478,6 +2578,7 @@
       const payload={scope:{agent_id:context.agent_id,conversation_id:context.conversation_id},kind:paired?'connected':ownerTest?'owner_test':'dial',to_number:destination,
         record:options.record===true,owner_phone_revision:ownerTest?options.ownerPhoneRevision:0,connected:paired?{...paired,confirmed:false}:null};
       if(options.placeName)payload.place_name=options.placeName;
+      if(options.callbackLine)payload.callback_line=options.callbackLine;
       const ok=continuity.review(payload);say(ok?(remoteState().location==='page'?'Review this call in the tab handling browser calls.':'Review this call in the Phone window.'):'Open the Phone window before calling.');return false;
     }
     if(active||callBusy||setupPending||pending.size){say('Finish the current call before starting another.');return;}
@@ -2486,6 +2587,7 @@
     const g=generation,operation=++callEpoch;clearAudio();callBusy=true;signalCallState();let entry=null,ticket=null,setupOwned=false,receipt=null;
     try{
       ticket=captureTicket();preparingTicket=ticket;const session=await enableDevice();if(!current(g)||operation!==callEpoch||!sessionCurrent(session)){ticket.release();return;}
+      if(options.callbackLine&&session.numberId!==options.callbackLine)throw phoneError('Select the original phone line before calling back.');
       const callScope={conversation_id:context.conversation_id,agent_id:context.agent_id};setupPending++;setupOwned=true;
       const prepared=await api(paired?'prepare_connected_call':ownerTest?'prepare_owner_test':'prepare_call',paired?{number_id:session.numberId,device_id:paired.device_id,profile_id:paired.profile_id,profile_revision:paired.profile_revision,phone_revision:paired.phone_revision,confirmed:true}:ownerTest?{number_id:session.numberId,phone_revision:options.ownerPhoneRevision,confirmed:true}:{number_id:session.numberId,to_number:destination,recording_enabled:Boolean(options.record===true&&enabled(selectedNumber()?.recording_enabled)&&state.recording_readiness?.ready!==false)},'POST',g);
       receipt=publicId(prepared.call?.public_id)?{info:prepared.call,scope:callScope,prepared:true}:null;
@@ -2668,11 +2770,12 @@
     if(value.kind!=='connected'&&!/^\+[1-9]\d{7,14}$/.test(value.to_number))return false;
     if(value.kind==='owner_test'&&(!Number.isSafeInteger(value.owner_phone_revision)||value.owner_phone_revision<1))return false;
     if(value.place_name!==undefined&&(value.kind!=='dial'||typeof value.place_name!=='string'||!value.place_name.trim()||value.place_name.length>200))return false;
+    if(value.callback_line!==undefined&&(value.kind!=='dial'||!value.place_name||!positive(value.callback_line)))return false;
     const p=value.connected;
     if(value.kind==='connected'&&(!p||!publicId(p.device_id)||!publicId(p.profile_id)||!Number.isSafeInteger(p.profile_revision)||p.profile_revision<1||
       !Number.isSafeInteger(p.phone_revision)||p.phone_revision<1||typeof p.name!=='string'||p.name.length>80||typeof p.masked!=='string'||p.masked.length>30))return false;
     contextChanged({...value.scope,ready:true});windowReview=value;dialDraft=value.kind==='dial'?value.to_number:'';recordThisCall=value.record;
-    placeDialDraft=value.place_name?{number:value.to_number,name:value.place_name}:null;
+    placeDialDraft=value.place_name?{number:value.to_number,name:value.place_name,...(value.callback_line?{callback:{number_id:value.callback_line}}:{})}:null;
     connectedDraft=value.kind==='connected'?{device_id:p.device_id,profile_id:p.profile_id,profile_revision:p.profile_revision,phone_revision:p.phone_revision,name:p.name,masked:p.masked,confirmed:false}:null;
     open();selectTab('connections');say('Review the destination and choose Call in this window.');render();return true;
   }

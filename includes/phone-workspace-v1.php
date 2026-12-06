@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/phone-transactions-v1.php';
+require_once __DIR__.'/phone-call-returns-v1.php';
 
 /** Owner phone workspace. A subscription alone never grants an assigned number. */
 require_once __DIR__.'/phone-cloud-v100.php';
@@ -82,6 +83,7 @@ function vp3_phone_workspace_ensure_schema_v1(PDO $pdo): void
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_numbers_v1(phone_number_id BIGINT PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,browser_enabled SMALLINT NOT NULL DEFAULT 0,recording_enabled SMALLINT NOT NULL DEFAULT 0)'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_presence_v1(owner_user_id BIGINT PRIMARY KEY,last_epoch BIGINT NOT NULL,conversation_id BIGINT NULL,chat_agent_id BIGINT NOT NULL DEFAULT 0)'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_deliveries_v1(owner_user_id BIGINT NOT NULL,event_key VARCHAR(150) NOT NULL,chat_message_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,chat_agent_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,event_key))'.$suffix);
+    vp3_phone_return_settings_install_v1($pdo,$suffix);
     require_once __DIR__.'/agent-phone-shell-v1.php';
     vp3_agent_phone_shell_install_v1($pdo);
     require_once __DIR__.'/phone-test-mode-v1.php';
@@ -249,7 +251,9 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
         $sql="SELECT r.id,r.call_id,r.created_at,r.duration_seconds,c.caller_e164,c.agent_id FROM phone_voice_recordings_v130 r JOIN phone_voice_calls_v130 c ON c.id=r.call_id AND c.owner_user_id=r.owner_user_id WHERE r.owner_user_id=? AND r.recording_status='completed'";$args=[$scope['owner_user_id']];if($scope['agent_id']>0){$sql.=' AND c.agent_id=?';$args[]=$scope['agent_id'];}$q=$pdo->prepare($sql.' ORDER BY r.id DESC LIMIT 50');$q->execute($args);
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$voicemails[]=['id'=>(int)$r['id'],'call_id'=>'legacy-'.(int)$r['call_id'],'peer_e164'=>(string)$r['caller_e164'],'audio_url'=>url('/api/phone-voice-audio-v130.php?id='.(int)$r['id']),'transcript'=>'','report_url'=>'','created_at'=>(string)$r['created_at'],'duration_seconds'=>(int)$r['duration_seconds'],'read'=>false];
     }
-    $peers=array_column(array_merge($calls,$voicemails,$active?[$active]:[]),'peer_e164');
+    $cardStates=[];
+    $returns=vp3_phone_returns_v1($pdo,$scope,$numbers,array_column($calls,'public_id'),$cardStates);
+    $peers=array_column(array_merge($returns,$calls,$voicemails,$active?[$active]:[]),'peer_e164');
     $known=vp3_phone_caller_contacts_lookup_v1($pdo,$scope['owner_user_id'],$peers);$firstCalls=vp3_phone_workspace_caller_first_v1($pdo,$scope,$peers);
     $identity=static function(array $row)use($known,$firstCalls):array{
         $peer=(string)($row['peer_e164']??'');$contact=$known[$peer]??null;$created=(string)($row['created_at']??'');$prior=false;
@@ -260,8 +264,11 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
         }
         return $row+['contact_id'=>(int)($contact['id']??0),'contact_name'=>(string)($contact['name']??''),'caller_familiar'=>$prior];
     };
+    $reports=vp3_phone_card_reports_v1($pdo,$scope,$calls,$voicemails);
     $preparations=vp3_operator_question_receipts_v1($pdo,$scope,time());
-    $calls=array_map(static function(array $call)use($identity,$preparations):array{
+    $calls=array_map(static function(array $call)use($identity,$preparations,$cardStates,$reports):array{
+        if(isset($reports[$call['public_id']]))$call['saved_report']=$reports[$call['public_id']];
+        if(isset($cardStates[$call['public_id']]))$call['return_state']=$cardStates[$call['public_id']];
         $call=$identity($call);if(isset($preparations[$call['public_id']]))$call['question_preparation']=$preparations[$call['public_id']];return $call;
     },$calls);$callByRef=array_column($calls,null,'call_id');
     $voicemails=array_map(static function(array $row)use($identity,$callByRef):array{$row=$identity($row);if(isset($callByRef[$row['call_id']??'']))$row['caller_familiar']=$callByRef[$row['call_id']]['caller_familiar'];return $row;},$voicemails);if($active)$active=$identity($active);
@@ -293,7 +300,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
             $trace[]=['call_id'=>$phone['call_id'],'message_id'=>(int)$delivery['chat_message_id'],'browser_route'=>$phone['browser_route']??''];
         }
     }
-    return ['numbers'=>$numbers,'browser_calling'=>vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']),'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
+    return ['calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'numbers'=>$numbers,'browser_calling'=>vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']),'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
         'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
         'companion_cards'=>vp3_phone_companion_cards_v1($pdo,$scope,$calls),'operator_trace'=>$trace,'operator_live'=>$liveCaption,'voicemail_settings'=>$selected>0?vp3_phone_voicemail_settings_v1($pdo,$scope,$selected):['available'=>false],
         'operator_admission_available'=>$scope['conversation_id']>0&&vp3_operator_admission_schema_ready_v1($pdo)&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),
@@ -399,6 +406,7 @@ function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
         require_once __DIR__.'/agent-operator-phone-signals-v1.php';return vp3_operator_phone_signal_action_v1($pdo,$scope,$input);
     }
     if(in_array($action,['owner_phone_settings','save_owner_phone','save_owner_call_preferences','confirm_owner_test'],true))return vp3_owner_phone_chat_action_v1($pdo,$scope,$input);
+    if($action==='callback_preparation')return ['preparation'=>vp3_phone_callback_preparation_v1($pdo,$scope,$input)];
     if($action==='managed_review'){
         require_once __DIR__.'/agent-operator-managed-intelligence-v1.php';
         if(array_diff(array_keys($input),['action','call_id','agent_id','conversation_id']))vp3_phone_workspace_error_v1('invalid_phone_request',422,'Choose an existing managed call.');
@@ -433,6 +441,7 @@ function vp3_phone_workspace_action_v1(PDO $pdo,array $user,array $input): array
         return $action==='save_phone_contact_schedule'?vp3_phone_contact_schedule_save_v1($pdo,$scope,$input,time()):vp3_phone_contact_schedule_cancel_v1($pdo,$scope,$input,time());
     }
     if(in_array($action,['save_voicemail_settings','use_default_voicemail_greeting','transcribe_voicemail','delete_voicemail','post_voicemail'],true))return vp3_phone_voicemail_action_v1($pdo,$scope,$input);
+    if($action==='set_caller_names')return ['caller_names'=>vp3_phone_caller_names_save_v1($pdo,$scope,$input)];
     if($action==='set_browser_calling')return ['browser_calling'=>vp3_phone_browser_settings_save_v1($pdo,$scope['user'],$input)];
     if($action==='save_auto_call_policy')return vp3_operator_auto_call_save_v1($pdo,$scope,$input);
     if(in_array($action,['operator_admission_preview','save_operator_consent'],true)){
@@ -472,12 +481,12 @@ function vp3_phone_workspace_request_v1(PDO $pdo,?array $user,string $method,arr
     $action=$input['action']??($method==='GET'?'state':'');if(!is_string($action))vp3_phone_workspace_error_v1('invalid_phone_request',422,'Choose a supported phone action.');$input['action']=$action;
     if($method==='GET'){
         if($action==='state')return ['state'=>vp3_phone_workspace_state_v1($pdo,$user,$input)];
-        if(in_array($action,['recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','operator_objectives_review','phone_contact_detail','phone_contact_schedule_preview'],true))return vp3_phone_workspace_action_v1($pdo,$user,$input);
+        if(in_array($action,['recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','callback_preparation','operator_objectives_review','phone_contact_detail','phone_contact_schedule_preview'],true))return vp3_phone_workspace_action_v1($pdo,$user,$input);
         vp3_phone_workspace_error_v1('method_not_allowed',405,'This phone action requires POST.');
     }
     if($method!=='POST')vp3_phone_workspace_error_v1('method_not_allowed',405,'Use GET or POST for Phone.');
     if($csrf===''||!is_string($input['csrf_token']??null)||!hash_equals($csrf,$input['csrf_token']))vp3_phone_workspace_error_v1('csrf_failed',403,'Refresh this page before changing Phone.');
-    if(in_array($action,['state','recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','operator_objectives_review','phone_contact_detail','phone_contact_schedule_preview'],true))vp3_phone_workspace_error_v1('method_not_allowed',405,'This phone action requires GET.');
+    if(in_array($action,['state','recording_policy','operator_calendar_preview','operator_admission_preview','owner_phone_settings','managed_review','callback_preparation','operator_objectives_review','phone_contact_detail','phone_contact_schedule_preview'],true))vp3_phone_workspace_error_v1('method_not_allowed',405,'This phone action requires GET.');
     return vp3_phone_workspace_action_v1($pdo,$user,$input);
 }
 /** Existing Chat activity delivers each incoming call once into its validated current principal. */

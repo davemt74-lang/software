@@ -485,4 +485,15 @@ await test('an old in-flight state cannot re-enable registration after a newer c
  gate.resolve({ok:true,status:200,json:async()=>({ok:true,state:old})});await request;await flush();
  assert.equal(b.facts.registers,1);assert.ok(b.findButton('Turn on browser calls'));assert.equal(b.facts.microphones,0);b.window.VP3PhoneWorkspaceV1.dispose();
 });
+await test('return queue opens a reviewed schedule with the caller quote and requires an exact time',async()=>{
+ const b=contactFixture({respond:({body,reply})=>body.action==='callback_preparation'?reply({preparation:{quote:'Call me Friday after two',recorded_at:'2099-12-01T12:00:00Z',followups:[]}}):null});
+ b.state.calls_to_return=[{public_id:'e'.repeat(32),anchor:11,number_id:1,peer_e164:'+16025550177',attempts:2}];
+ await flush();await b.window.VP3PhoneWorkspaceV1.refresh();b.toggle.click();b.findButton('Recent calls').click();
+ assert.match(b.document.querySelector('.vp3-phone-return-list').textContent,/2 incoming calls to return/);
+ b.findButton('Schedule callback').click();await flush();await flush();
+ assert.match(b.field('contact-schedule-objectives').value,/Call me Friday after two/);
+ assert.equal(b.field('contact-schedule-date').value,'2099-12-04');
+ assert.equal(b.field('contact-schedule-time').value,'');assert.equal(b.field('contact-schedule-operator').checked,false);
+ assert.equal(b.calls.some(r=>['prepare_call','save_phone_contact_schedule'].includes(r.action)),false);b.window.VP3PhoneWorkspaceV1.dispose();
+});
 console.log('PHONE_WORKSPACE_DOM=PASS ('+count+' cases)');
