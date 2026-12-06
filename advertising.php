@@ -7,7 +7,7 @@ require_permission('chat.access');
 $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
-if(!table_exists('vp3_ad_campaigns_v1'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_ad_holds'))redirect(url('/upgrade.php'));
 $access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
 if(!$access['allowed']){
     if($access['reason']!=='user_disabled'){
@@ -71,12 +71,12 @@ $form=['id'=>$row['id']??bin2hex(random_bytes(16)),'revision'=>$row['revision']?
     'category'=>$row['category']??'','keywords'=>implode(', ',array_slice($brief['keywords']??[],1)),
     'ppr'=>number_format(($row['ppr']??0)/100,2,'.',''),'ppc'=>number_format(($row['ppc']??0)/100,2,'.',''),
     'status'=>$row['status']??'draft','product_id'=>$row['product_id']??'','likeness_instructions'=>$brief['instructions']??'']+$brief;
-if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url'],'') as $k=>$_)
+if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url','affiliate_subid'],'') as $k=>$_)
     if(isset($_POST[$k])&&is_string($_POST[$k]))$form[$k]=$_POST[$k];
 $v=static fn($k)=>e((string)($form[$k]??''));
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising Specialist · VP3</title>
 <link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body>
-<header><a href="<?=e(url('/commerce.php'))?>">VP3 Commerce</a><a href="<?=e(url('/chat.php'))?>">Agent Chat</a></header>
+<header><a href="<?=e(url('/ad-partners.php'))?>">Music partnerships</a><a href="<?=e(url('/commerce.php'))?>">VP3 Commerce</a><a href="<?=e(url('/chat.php'))?>">Agent Chat</a></header>
 <main><h1>Advertising Specialist</h1><div class="layout"><nav aria-label="Your campaigns"><a class="new" href="<?=e(url('/advertising.php'))?>">+ New campaign</a>
 <?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'].' · '.ucfirst($item['status']))?></small></a><?php endforeach;?></nav>
 <div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
@@ -88,7 +88,8 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <section id="catalog"><label>VP3 product<select name="product_id"><option value="">Select a product</option><?php foreach($products as $p):?><option data-description="<?=e($p['description'])?>" value="<?=(int)$p['id']?>" <?=(int)$form['product_id']===(int)$p['id']?'selected':''?>><?=e($p['title'])?></option><?php endforeach;?></select></label><p id="catalog-description"></p></section>
 <section id="external"><label>Product name<input name="product" maxlength="190" value="<?=$v('product')?>"></label>
 <label>Store product URL<input name="product_url" type="url" value="<?=$v('product_url')?>"></label><label>Product description<textarea name="description" maxlength="1000"><?=$v('description')?></textarea></label></section>
-<label>Affiliate link<input name="affiliate_url" type="url" maxlength="2000" required value="<?=$v('affiliate_url')?>"></label></fieldset>
+<label>Affiliate link<input name="affiliate_url" type="url" maxlength="2000" required value="<?=$v('affiliate_url')?>"></label>
+<label>Affiliate network click-ID parameter (optional)<input name="affiliate_subid" maxlength="40" placeholder="subid" value="<?=$v('affiliate_subid')?>"></label><small>Use the parameter your network returns on commission statements.</small></fieldset>
 <fieldset><legend>Ad creative</legend><?php if($row):?><img id="current-image" src="<?=e(url('/advertising-image.php?creative='.vp3_ad_key($row)))?>" alt="Saved brand artwork"><?php endif;?>
 <label><?=$row?'Replace brand image':'Brand image'?><input name="artwork" type="file" accept="image/jpeg,image/webp,image/png" <?=$row?'':'required'?>></label><small>JPEG, PNG or WebP, up to 2 MB.</small>
 <label>Likeness instructions<textarea name="likeness_instructions" maxlength="1000" placeholder="Describe the scene, styling and lighting for a personalized ad."><?=$v('likeness_instructions')?></textarea></label></fieldset>
@@ -99,7 +100,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <small>The primary term qualifies a campaign. More matching terms win, followed by PPR and then PPC. Bids rank placements. This release does not debit ad spend.</small></fieldset>
 <div class="save"><label>Campaign status<select name="status"><?php foreach(['draft'=>'Draft','active'=>'Published','paused'=>'Paused'] as $k=>$name):?><option value="<?=$k?>" <?=$k===$form['status']?'selected':''?>><?=$name?></option><?php endforeach;?></select></label>
 <button>Save campaign</button></div></form>
-<?php if($row):?><section class="test"><h2>Test with a product photo</h2><p>Compare this saved campaign with published campaigns. The photo goes to your configured vision service.</p>
+<?php if($row):?><section class="test"><a href="<?=e(url('/ad-partners.php?campaign='.$id))?>">Choose a music partner</a><h2>Test with a product photo</h2><p>Compare this saved campaign with published campaigns. The photo goes to your configured vision service.</p>
 <form method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="action" value="test"><input type="hidden" name="id" value="<?=e($id)?>">
 <label>Product photograph<input type="file" accept="image/jpeg,image/png,image/webp" name="test_photo" required></label><button>Test match</button></form>
 <?php if($test):?><div role="status"><p><?=e($test['description']??$test['reason'])?></p><p>Advertising keywords · <?=e(implode(', ',$test['advertising_keywords']??[]))?></p>

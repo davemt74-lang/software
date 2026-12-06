@@ -57,7 +57,7 @@ $input['product']=$product;$input['portrait']=$choices[1];$input['details']='';
 $campaignJob=static fn($personal)=>$run(array_replace($input,['request'=>bin2hex(random_bytes(16)),'test_ad'=>['scenario'=>'photo','likeness'=>$personal]]));
 $beforeCards=count($cards());$j=$campaignJob(false);$tick($j,$render);$result($j);$result($j);
 $list=$cards();$content=json_decode(end($list)['context_json'],true);
-expectTry(count($list)===$beforeCards+1&&$content['canvas_media']['asset_ids']===[$content['creative_asset']]&&$content['actions'][0]['url']===$ext['affiliate_url'],'one brand artwork and affiliate link are delivered once across retries');
+expectTry(count($list)===$beforeCards+1&&$content['canvas_media']['asset_ids']===[$content['creative_asset']]&&ad_visit($pdo,1,basename(explode('?p=',$content['actions'][0]['url'])[1]),true)===$ext['affiliate_url'],'one brand artwork and affiliate link are delivered once across retries');
 $grant=$call('try_on_portraits')['likeness'];
 $call('try_on_likeness',['enabled'=>true,'version'=>$grant['version'],'portrait'=>$choices[1]]);
 $j=$campaignJob(true);$tick($j,$render);$child=$result($j)['generation'];
@@ -67,7 +67,7 @@ $personal=$tick($child,static function($url,$body)use($photos,$design,$render){
     return $render();
 });
 $list=$cards();$content=json_decode(end($list)['context_json'],true);
-expectTry($personal['status']==='completed'&&$content['canvas_media']['asset_ids']===[$personal['asset']['id']]&&$content['actions'][0]['url']===$ext['affiliate_url'],'personalized card contains exactly one render and the advertiser affiliate URL');
+expectTry($personal['status']==='completed'&&$content['canvas_media']['asset_ids']===[$personal['asset']['id']]&&ad_visit($pdo,1,basename(explode('?p=',$content['actions'][0]['url'])[1]),true)===$ext['affiliate_url'],'personalized card contains exactly one render and the advertiser affiliate URL');
 $j=$campaignJob(true);$tick($j,$render);$child=$result($j)['generation'];$count=count($cards());
 vp3_ad_save($pdo,2,$rev,null);
 expectTry(vp3_ad_live($pdo,$key)===null,'paused or superseded artwork cannot be fetched by a shopper');

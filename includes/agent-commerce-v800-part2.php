@@ -89,6 +89,13 @@ function agent_commerce_create_order_v800(PDO $pdo,array $product,array $input):
     $payer=mb_strimwidth(strtolower(trim((string)($input['payer_email']??''))),0,190,'');
     $workspace=(int)($product['workspace_owner_user_id']??0)?:null;
     $metadata=is_array($input['metadata']??null)?$input['metadata']:[];
+    unset($metadata['ad_placement']);
+    if(!empty($_SESSION['vp3_ad_checkout_click'])&&function_exists('current_user')&&table_exists('vp3_ad_placements')){
+        require_once __DIR__.'/ad-operations.php';
+        $viewer=(int)(current_user()['id']??0);
+        $attribution=ad_checkout_attribution($pdo,$viewer,$ownerId,$productId,(string)$_SESSION['vp3_ad_checkout_click']);
+        if($attribution!==null)$metadata['ad_placement']=$attribution;
+    }
     if(isset($metadata['product_promotion_click_v1'])){
         // The attribution window uses UTC even if the database session timestamps use local time.
         $metadata['product_promotion_order_utc_v1']=agent_commerce_time_pa2();

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 session_start();
+if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',dirname(__DIR__));
 require_once __DIR__.'/functions.php';
 require_once __DIR__.'/agent-commerce-v800-part2.php';
 require_once __DIR__.'/advertising-campaigns-v1.php';
@@ -8,7 +9,11 @@ function db(): PDO{
     static $db=null;
     if(!$db){
         $db=new PDO('sqlite:'.getenv('ADVERTISING_WEB_DB'),null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
-        $db->exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,is_active INTEGER);INSERT OR IGNORE INTO users VALUES(1,1);
+        $db->exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,is_active INTEGER,display_name TEXT);INSERT OR IGNORE INTO users VALUES(1,1,'Studio Cafe'),(2,1,'Cafe Band'),(3,1,'Shopper'),(9,1,'Admin');
+        CREATE TABLE IF NOT EXISTS artist_workspaces_v181(id INTEGER PRIMARY KEY,artist_user_id INTEGER,workspace_name TEXT);
+        CREATE TABLE IF NOT EXISTS artist_catalog_tracks_v181(id INTEGER PRIMARY KEY,workspace_id INTEGER,title TEXT,audio_path TEXT,visibility TEXT,is_published INTEGER);
+        INSERT OR IGNORE INTO artist_workspaces_v181 VALUES(42,2,'Cafe Band');
+        INSERT OR IGNORE INTO artist_catalog_tracks_v181 VALUES(71,42,'Cafe Session','morning.mp3','public',1);
         CREATE TABLE IF NOT EXISTS agent_commerce_products_v800(id INTEGER PRIMARY KEY,owner_user_id INTEGER,is_active INTEGER,title TEXT,description TEXT);
         INSERT OR IGNORE INTO agent_commerce_products_v800 VALUES(23,1,1,'Studio Espresso Cup','Ceramic espresso cup with saucer');");
         vp3_ad_install($db);
@@ -16,8 +21,10 @@ function db(): PDO{
     return $db;
 }
 function table_exists($table):bool{$q=db()->prepare('SELECT 1 FROM sqlite_master WHERE type=? AND name=?');$q->execute(['table',$table]);return (bool)$q->fetchColumn();}
-function current_user():array{return ['id'=>1,'is_active'=>1];}
-function require_permission($permission):void{if($permission!=='chat.access')throw new LogicException('unexpected permission');}
+function current_user():array{return ['id'=>(int)($_SERVER['HTTP_X_FIXTURE_OWNER']??1),'is_active'=>1];}
+function require_permission($permission):void{if($permission==='users.manage'&&current_user()['id']!==9){http_response_code(403);exit;}}
+function require_login():void{}
+function subscription_is_internal_admin($user):bool{return $user['id']===9;}
 function vp3_agent_runtime_plan_v420(...$args):array{return ['route'=>'vp3_cloud','cloud'=>['ready'=>true],'blocked'=>false];}
 function ai_v100_with_service_context(array $context,callable $run):mixed{return $run();}
 function ai_generate_chat_response($question,$history,$context,$user,$scope,$control,$images):array{

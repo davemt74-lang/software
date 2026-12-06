@@ -50,3 +50,23 @@ try {
 } catch (DomainException $e) {
     verify($e->getCode()===409,'MySQL rejects stale campaign edits');
 }
+
+require_once dirname(__DIR__).'/includes/ad-payouts.php';
+$db->exec("INSERT INTO users VALUES(18,1),(19,1)");
+$campaign['revision']=2;$campaign['status']='active';vp3_ad_save($db,17,$campaign,null);
+ad_moderate($db,17,$campaign['id'],3,true,'Review image');
+verify(vp3_ad_live($db,'ad-'.$campaign['id'].'-4')===null,'MySQL platform hold overrides published state');
+ad_moderate($db,17,$campaign['id'],4,false,'Reviewed');
+$live=vp3_ad_live($db,'ad-'.$campaign['id'].'-5');
+$row=['owner_user_id'=>18,'generation_id'=>ad_id()];
+$placement=ad_tx($db,fn()=>ad_record_delivery($db,$live,$row,['advertising_keywords'=>['cup']],false));
+parse_str(parse_url($placement['url'],PHP_URL_QUERY),$query);
+ad_visit($db,18,$query['p'],true);ad_visit($db,18,$query['p'],true);
+verify((int)$db->query('SELECT COUNT(*) FROM vp3_ad_events')->fetchColumn()===2,'MySQL repeat click has a single billable receipt');
+ad_query($db,'UPDATE vp3_ad_placements SET artist=19,affiliate_bp=3500 WHERE id=?',[$query['p']]);
+ad_conversion($db,17,$query['p'],'merchant-order-229',1000,false);
+ad_conversion($db,17,$query['p'],'merchant-order-229',222,true,'refund-1');
+verify(ad_balance($db,19)===272,'MySQL partial refund uses cumulative cent rounding');
+$request=ad_id();
+ad_reserve($db,17,19,$request,'manual',272,'external-229');ad_reserve($db,17,19,$request,'manual',272,'external-229');
+verify(ad_balance($db,19)===0&&(int)$db->query('SELECT COUNT(*) FROM vp3_ad_payouts')->fetchColumn()===1,'MySQL retains one settled payment and exact residual balance');

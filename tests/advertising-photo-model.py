@@ -38,4 +38,4 @@ env = dict(os.environ, VP3_AD_PHOTO_MODEL_RUN='1', VP3_AD_PHOTO_OBSERVATION=json
     'description': 'The photographed product is identified as ' + ', '.join(observations) + '.',
     'keywords': keywords,
 }))
-subprocess.run(['php', 'tests/advertising-campaigns-v1.php'], check=True, env=env)
+subprocess.run(['php', 'tests/ad-operations.php'], check=True, env=env)

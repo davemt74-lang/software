@@ -1979,6 +1979,12 @@
 
   function agentActionHtml(action) {
     if (!action) return '';
+    if (action.type === 'open_url' && typeof action.url === 'string') {
+      const clip = codingCanvasLocalUrl(action.url);
+      if (clip?.pathname.endsWith('/ad-clip.php') && /^[a-f0-9]{32}$/.test(clip.searchParams.get('p') || '')) {
+        return '<audio controls preload="none" aria-label="'+escapeHtml(action.label || 'Sponsored music excerpt')+'" src="'+escapeHtml(clip.href)+'"></audio>';
+      }
+    }
     if (action.type==='production_video_review') {
       if(!/^[a-f0-9]{32}$/.test(action.id)||!/^[a-f0-9]{32}$/.test(action.production_id)||!/^[a-f0-9]{64}$/.test(action.review_token)
         ||!Number.isSafeInteger(action.revision)||action.revision<1||!Number.isSafeInteger(action.task_revision)||action.task_revision<0

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ad-operations.php';
 
 /** Brand-submitted creatives live separately from private shopper portraits. */
 function vp3_ad_install(PDO $db): void
@@ -10,6 +11,7 @@ function vp3_ad_install(PDO $db): void
         status VARCHAR(12) NOT NULL, category VARCHAR(80) NOT NULL, product_id BIGINT NULL,
         brief TEXT NOT NULL, ppr INT NOT NULL, ppc INT NOT NULL, mime VARCHAR(32) NOT NULL,
         artwork MEDIUMBLOB NOT NULL, updated_at DATETIME NOT NULL $index)");
+    ad_ops_install($db);
 }
 
 function vp3_ad_field(array $input,string $key,int $max,bool $required=true): string
@@ -68,7 +70,9 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
     $terms=array_values(array_unique(array_filter(array_merge([$category],$terms),'strlen')));
     if($category===''||count($terms)>24||max(array_map('mb_strlen',$terms))>80)throw new InvalidArgumentException('Choose a product keyword and up to 23 related terms.');
     $ppr=vp3_ad_cents(vp3_ad_field($input,'ppr',10));$ppc=vp3_ad_cents(vp3_ad_field($input,'ppc',10));
-    $affiliate=vp3_ad_url($input,'affiliate_url');$instructions=vp3_ad_field($input,'likeness_instructions',1000,false);
+    $affiliate=vp3_ad_url($input,'affiliate_url');
+    $subid=vp3_ad_field($input,'affiliate_subid',40,false);
+    ad_affiliate_destination($affiliate,$subid,'preview');$instructions=vp3_ad_field($input,'likeness_instructions',1000,false);
     $productId=null;$productUrl='';
     if(($input['source']??'')==='vp3'){
         $productId=(int)($input['product_id']??0);
@@ -80,7 +84,7 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
         $productUrl=vp3_ad_url($input,'product_url');
     }else throw new InvalidArgumentException('Choose VP3 or external product.');
     $brief=json_encode(['brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
-        'affiliate_url'=>$affiliate,'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
+        'affiliate_url'=>$affiliate,'affiliate_subid'=>$subid,'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
     $now=gmdate('Y-m-d H:i:s');
     if(!$rev){
         $q=$db->prepare('INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)');
@@ -116,7 +120,7 @@ function vp3_ad_live_sql(): string
 {
     return " FROM vp3_ad_campaigns_v1 c JOIN users u ON u.id=c.owner_user_id AND u.is_active=1
         LEFT JOIN agent_commerce_products_v800 p ON p.id=c.product_id AND p.owner_user_id=c.owner_user_id
-        WHERE c.status='active' AND (c.product_id IS NULL OR p.is_active=1)";
+        WHERE c.status='active' AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=c.id) AND (c.product_id IS NULL OR p.is_active=1)";
 }
 
 function vp3_ad_key(array $row): string{return 'ad-'.$row['id'].'-'.$row['revision'];}
@@ -124,7 +128,7 @@ function vp3_ad_key(array $row): string{return 'ad-'.$row['id'].'-'.$row['revisi
 function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?array
 {
     if(!preg_match('/\Aad-([a-f0-9]{32})-([1-9][0-9]*)\z/D',$key,$parts))return null;
-    $q=$db->prepare('SELECT c.brief,c.mime'.($pixels?',c.artwork':'').vp3_ad_live_sql() .' AND c.id=? AND c.revision=?'.($lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q=$db->prepare('SELECT c.id,c.owner_user_id,c.product_id,c.revision,c.ppr,c.ppc,c.brief,c.mime'.($pixels?',c.artwork':'').vp3_ad_live_sql() .' AND c.id=? AND c.revision=?'.($lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
     $q->execute([$parts[1],$parts[2]]);$row=$q->fetch(PDO::FETCH_ASSOC);
     return $row?json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR)+$row:null;
 }
