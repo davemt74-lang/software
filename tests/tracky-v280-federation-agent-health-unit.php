@@ -66,6 +66,29 @@ $normalized=tracky_v280_fah_normalize($bad);
 $officeBad=array_values(array_filter($normalized['sites'],static fn($r)=>$r['site_id']===$office))[0];
 fah_expect($officeBad['recovery_complete']===false,'Cloud accepted recovered without current authoritative freshness');
 
+$inconsistent=$n;
+$inconsistent['sites'][1]['trust']=$inconsistent['sites'][0]['trust'];
+$inconsistent['sites'][1]['fresh']=true;
+$inconsistent['agent_context']['sites'][0]['state']='current';
+$inconsistent['agent_context']['sites'][0]['fresh']=true;
+$inconsistent['agent_context']['sites'][0]['recovery_complete']=true;
+$inconsistent['agent_context']['sites'][0]['trust']=$inconsistent['sites'][0]['trust'];
+$shown=tracky_v280_fah_read_projection($inconsistent);
+fah_same($shown['sites'][0],$n['sites'][0],'unrelated current site is preserved');
+fah_same($shown['sites'][1]['fresh'],false,'recovering site is never shown as fresh');
+fah_same($shown['agent_context']['sites'][0]['trust']['agent_use'],'qualified_stale','Agent cannot promote a pending site');
+fah_same($shown['agent_context']['sites'][0]['recovery_complete'],false,'Agent summary respects the origin site');
+
+$historyOnly=$input;
+$historyOnly['events']=[];
+fah_same(tracky_v280_fah_normalize($historyOnly),tracky_v280_fah_normalize($input),'empty event queue preserves history');
+foreach(['events'=>[['event_type'=>'site_recovered']],'cloud_can_mark_recovered'=>true] as $key=>$value){
+    $rejected=false;
+    try{tracky_v280_fah_normalize(array_merge($input,[$key=>$value]));}
+    catch(RuntimeException){$rejected=true;}
+    fah_expect($rejected,'Cloud accepted an unsupported health field: '.$key);
+}
+
 $cap=tracky_v280_fah_public_capability();
 fah_expect($cap['recovery_requires_authoritative_reconciliation']===true,'recovery gate capability');
 fah_expect($cap['connectivity_returned_is_not_recovery']===true,'connectivity rule capability');
