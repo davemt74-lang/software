@@ -170,3 +170,18 @@ and optional receipt link. Superseded versions retain their delivery history.
 A shot-list draft uses the selected saved brief. Edit the shots, include the ones
 needed and choose an approved phone with Editor uploads for each. Send selected capture
 requests creates each chosen assignment through the existing phone capture workflow.
+
+Story shot lists and rough cuts
+Run Database Upgrade once. Open a story on the Production Desk and choose Shot
+list. Owners can add, reorder and save planned shots before choosing a phone.
+Reopening shows the saved plan and current native capture status. Older capture
+assignments appear after planned shots until the owner saves a different order.
+Select the shots and a phone for each, then choose Send selected capture requests.
+Reload saved list to see accepted footage, review decisions and retake progress.
+
+Draft rough cut from this story opens the Video Specialist's editor. Enable the
+Video Specialist for this owner to use it. Current approved phone videos appear
+in saved shot order, including approved replacements and library-only footage.
+Choose the takes, adjust order or trims and save. Open draft in Video Editor
+opens the new private project. The original project and shot plan retain their
+own order. Photos and shots awaiting approval stay on the shot list.

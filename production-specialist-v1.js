@@ -50,7 +50,7 @@
     }
     panel.ontoggle=()=>{if(panel.open&&!loaded)void load();};return panel;
   }
-  function mount({host,productionId='',current=()=>true,onChange=()=>{}}){
+  function mount({host,productionId='',initialStory='',initialView='shots',current=()=>true,onChange=()=>{}}){
     const config=cfg(),root=el('section'),nav=el('div'),body=el('div'),status=el('p');
     root.className='vp3-production-specialist';root.setAttribute('aria-label','Production specialist workspace');
     status.setAttribute('role','status');root.append(nav,status,body);host.replaceChildren(root);
@@ -98,9 +98,9 @@
       const key=JSON.stringify([action,fields]);if(!intentions.has(key))intentions.set(key,nonce());
       writing=true;root.inert=true;
       try{
-        await api(action,{...fields,operation_id:intentions.get(key)},active.signal,capture);
+        const result=await api(action,{...fields,operation_id:intentions.get(key)},active.signal,capture);
         if(!valid(t))return false;
-        intentions.delete(key);onChange();tell(success);return true;
+        intentions.delete(key);onChange();tell(success);return result;
       }catch(e){report(e,t);return false;}
       finally{writing=false;root.inert=false;}
     }
@@ -174,7 +174,8 @@
         }));
         for(const task of b.tasks.filter(x=>x.story_id===s.id))body.append(button(task.title,()=>taskPanel(b,task)));
         for(const c of s.cuts)body.append(button('Open '+c.title+' · v'+c.version,()=>cutPanel(b,c)));
-        if(b.can_manage)body.append(button('Draft shot list from brief',()=>shotForm(b,s)));
+        if(b.role==='owner')body.append(button('Shot list',()=>shotPlan(b,s)));
+        if(b.can_manage)body.append(button('Draft rough cut from this story',()=>storyRoughCut(b,s)));
       }catch(e){report(e,t);}
     }
     async function capturePanel(b,task){
@@ -191,6 +192,103 @@
           }));
         }
       }catch(e){report(e,t);}
+    }
+    async function shotPlan(b,story){
+      const t=start('Shot list · '+story.title),scope={production_id:b.id,story_id:story.native_id};
+      const list=el('div'),controls=el('div'),summary=el('p');
+      const fields=r=>({id:r.id,title:r.title.trim(),instructions:r.instructions.trim(),media_type:r.media_type,device_id:r.device_id||null});
+      let rows=[],phones=[],token='',saved=false,baseline='';
+      const editable=b.can_manage;
+      const states={planned:'Not sent',draft:'Not sent',assigned:'Awaiting footage',accepted:'Accepted by phone',submitted:'Awaiting review',
+        completed:'Approved',retake_requested:'Retake requested',retake_expired:'Retake expired',declined:'Declined',cancelled:'Cancelled',media_unavailable:'Media unavailable'};
+      function add(title='',instructions='',selected=false){
+        rows.push({id:nonce(),title,instructions,media_type:'video',device_id:null,state:'planned',selected});
+      }
+      function fromBrief(){
+        const present=new Set(rows.flatMap(r=>[r.title,r.instructions]));
+        for(const line of (story.brief||'').split(/\n+|(?<=[.!?])\s+/u).map(x=>x.replace(/^[•*\-\s]+/u,'').trim()).filter(Boolean)){
+          if(!present.has(line)&&rows.length<100){add(line.slice(0,190),line,true);present.add(line);}
+        }
+      }
+      function loadState(result){
+        saved=result.saved;token=result.token;rows=result.shots.map(r=>({...r,selected:false}));
+        baseline=JSON.stringify(rows.map(fields));
+      }
+      function render(){
+        list.replaceChildren();const count=rows.filter(r=>r.state==='completed').length;
+        summary.textContent=rows.length?rows.length+' shots · '+count+' approved':'No shots planned yet.';
+        rows.forEach((r,index)=>{
+          const row=el('fieldset'),legend=el('legend','Shot '+(index+1)+' · '+(states[r.state]||label(r.state)));row.append(legend);
+          if(editable&&!r.sent){
+            const pick=field(row,'Include this shot',el('input'));pick.type='checkbox';pick.checked=!!r.selected;
+            pick.onchange=()=>{r.selected=pick.checked;};
+          }
+          if(editable&&!r.native){
+            const title=field(row,'Shot title',el('input'));title.maxLength=190;title.value=r.title;title.oninput=()=>{r.title=title.value;};
+            const note=field(row,'Shot instructions',el('textarea'));note.maxLength=2000;note.value=r.instructions;note.oninput=()=>{r.instructions=note.value;};
+            const type=select(row,'Media type',[['video','Video'],['photo','Photo']]);type.value=r.media_type;type.onchange=()=>{r.media_type=type.value;};
+          }else row.append(el('strong',r.title),el('p',r.instructions),el('p',label(r.media_type)));
+          if(editable&&!r.sent){
+            const options=[['','Choose a phone'],...phones.map(p=>[p.id,p.name])];
+            if(r.device_id&&!phones.some(p=>p.id===r.device_id))options.push([r.device_id,'Previously selected phone · unavailable']);
+            const phone=select(row,'Connected phone',options);phone.value=r.device_id||'';phone.onchange=()=>{r.device_id=phone.value||null;};
+          }else if(r.phone_name)row.append(el('p',r.phone_name));
+          if(r.sent)row.append(button('Open capture',()=>capturePanel(b,r)));
+          if(editable){
+            const move=offset=>{rows.splice(index,1);rows.splice(index+offset,0,r);render();list.children[index+offset].querySelector('button')?.focus();};
+            const up=button('Move up',()=>move(-1)),down=button('Move down',()=>move(1));up.disabled=index===0;down.disabled=index===rows.length-1;
+            const order=actions(up,down);
+            if(!r.native)order.append(button('Remove shot',()=>{rows.splice(index,1);render();}));
+            row.append(order);
+          }
+          list.append(row);
+        });
+      }
+      async function persist(){
+        const shots=rows.map(fields);
+        if(shots.some(r=>!r.title)){tell('Enter a title for each shot before saving.');return false;}
+        if(saved&&JSON.stringify(shots)===baseline)return true;
+        const result=await write(t,'shot_list_save',{...scope,token,shots},'Shot list saved.',true);
+        if(!result)return false;
+        const selected=new Set(rows.filter(r=>r.selected).map(r=>r.id));
+        loadState(result);
+        for(const r of rows)r.selected=selected.has(r.id)&&!r.sent;
+        render();
+        if(baseline!==JSON.stringify(shots)){tell('The saved list has since changed. Review it before sending.');return false;}
+        return true;
+      }
+      async function send(){
+        const targets=rows.filter(r=>r.selected&&!r.sent);
+        if(!targets.length){tell('Select at least one unsent shot.');return;}
+        if(targets.some(r=>!r.device_id)){tell('Choose a connected phone for each selected shot.');return;}
+        if(!await persist()||!valid(t))return;
+        const ids=targets.map(r=>r.id);
+        const result=await write(t,'shot_list_send',{...scope,token,ids},ids.length+' capture request(s) sent.',true);
+        if(result){loadState(result);render();}
+      }
+      try{
+        const [result,choices]=await Promise.all([api('shot_list_read',scope,active.signal,true),editable?api('choices',{},active.signal,true):{phones:[]}]);
+        if(!valid(t))return;
+        phones=choices.phones.filter(p=>p.ready);loadState(result);
+        if(!saved&&!rows.length&&editable)fromBrief();
+        body.append(summary,list,controls);
+        if(editable){
+          controls.append(actions(button('Add shot',()=>{if(rows.length>=100){tell('A story can have up to 100 shots.');return;}add();render();list.lastElementChild?.querySelector('input[aria-label="Shot title"]')?.focus();}),
+            button('Add from brief',()=>{fromBrief();render();}),button('Save shot list',persist),button('Send selected capture requests',send)));
+        }
+        controls.append(button('Reload saved list',()=>shotPlan(b,story)));
+        if(editable)controls.append(button('Draft rough cut from this story',async()=>{
+          if(await persist()&&valid(t))storyRoughCut(b,story);
+        }));
+        render();
+      }catch(e){report(e,t);}
+    }
+    function storyRoughCut(b,story){
+      const t=start('Draft rough cut · '+story.title),host=el('div');
+      body.append(button('Back to shot list',()=>shotPlan(b,story)),host);
+      nested=window.VP3VideoRoughCutV1?.mount({host,scope:{binding:config.binding},csrf:config.csrf,current:()=>valid(t),
+        story:{production_id:b.id,story_id:story.native_id,title:story.title}});
+      if(!nested)tell('Reload this page to open the Video Specialist rough-cut editor.');
     }
     function shotForm(b,story=null,manual=false){
       const t=start(manual?'Request capture':'Draft shot list from brief'),form=el('form');
@@ -216,7 +314,11 @@
       void api('choices',{},active.signal,true).then(d=>{
         if(!valid(t))return;phones=d.phones.filter(x=>x.ready);source.disabled=false;draft();if(!phones.length)tell('Enable Editor uploads on a connected phone to send a capture request.');
       }).catch(e=>report(e,t));
-      source.onchange=draft;
+      source.onchange=()=>{
+        const selected=b.capture_stories.find(s=>s.id===source.value);
+        if(!manual&&selected){void shotPlan(b,selected);return;}
+        draft();
+      };
       form.onsubmit=async e=>{
         e.preventDefault();if(!e.isTrusted||writing||!valid(t))return;
         const selected=rows.filter(r=>r.pick.checked&&!r.sent);
@@ -271,6 +373,12 @@
         const d=await api('specialist_briefing',{...(pid?{production_id:pid}:{}),...(after?{after}:{})},active.signal);
         if(!valid(t))return;body.querySelector('[data-more-boards]')?.remove();
         for(const b of d.boards)body.append(board(b));picker.value=pid;
+        if(initialStory){
+          const id=initialStory;initialStory='';
+          const board=d.boards.find(b=>b.id===pid&&b.role==='owner');
+          const story=board?.capture_stories.find(s=>s.id===id||s.native_id===id);
+          if(story){if(initialView==='cut'&&board.can_manage)storyRoughCut(board,story);else void shotPlan(board,story);return;}
+        }
         if(!d.boards.length&&!after)body.append(el('p','No productions are available.'));
         if(d.next){const more=button('More production briefings',()=>briefing('',d.next));more.dataset.moreBoards='';body.append(more);}
         tell(message);

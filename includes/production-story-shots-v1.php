@@ -1,0 +1,139 @@
+<?php
+declare(strict_types=1);
+
+/** A plan keeps its own order. The native capture task owns dispatch, progress and take review. */
+function vp3_story_shot_schema_v1(PDO $pdo, string $options): void
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_story_shot_lists_v1 (
+        story_id CHAR(32) PRIMARY KEY, revision INT NOT NULL,
+        FOREIGN KEY(story_id) REFERENCES vp3_production_stories_v1(id) ON DELETE CASCADE
+    )".$options);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_story_shots_v1 (
+        id CHAR(32) PRIMARY KEY, story_id CHAR(32) NOT NULL, position_index INT NOT NULL,
+        title VARCHAR(190) NOT NULL, instructions TEXT NOT NULL, media_type VARCHAR(8) NOT NULL,
+        device_id CHAR(32) NULL, UNIQUE(story_id,position_index),
+        FOREIGN KEY(story_id) REFERENCES vp3_story_shot_lists_v1(story_id) ON DELETE CASCADE
+    )".$options);
+}
+
+function vp3_story_shot_scope_v1(PDO $pdo,int $owner,array $input,bool $write): array
+{
+    $production=vp3_production_row_v1($pdo,$owner,'production',vp3_phone_camera_id_v1($input['production_id']??null));
+    $story=vp3_production_row_v1($pdo,$owner,'story',vp3_phone_camera_id_v1($input['story_id']??null));
+    if ($story['production_id']!==$production['id']) throw new RuntimeException('Story unavailable in this production.',404);
+    if ($write && $production['state']!=='active') throw new RuntimeException('Restore this production before editing its shot list.',409);
+    if (!schema_metadata_table_exists($pdo,'vp3_story_shots_v1')) throw new RuntimeException('Run Database Upgrade for story shot lists.',503);
+    return [$production,$story];
+}
+
+function vp3_story_shot_fields_v1(array $row): array
+{
+    return ['id'=>$row['id'],'title'=>$row['title'],'instructions'=>$row['instructions'],'media_type'=>$row['media_type'],'device_id'=>$row['device_id']];
+}
+
+function vp3_story_shot_state_v1(PDO $pdo,int $owner,array $story): array
+{
+    $sid=$story['id'];
+    $revision=(int)vp3_phone_sql_v1($pdo,'SELECT revision FROM vp3_story_shot_lists_v1 WHERE story_id=?',[$sid])->fetchColumn();
+    $plans=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_story_shots_v1 WHERE story_id=? ORDER BY position_index',[$sid])->fetchAll(PDO::FETCH_ASSOC);
+    $tasks=vp3_phone_sql_v1($pdo,'SELECT * FROM vp3_production_tasks_v1 WHERE owner_user_id=? AND production_id=? AND story_id=? ORDER BY created_epoch,id',
+        [$owner,$story['production_id'],$sid])->fetchAll(PDO::FETCH_ASSOC);
+    $tasks=array_column($tasks,null,'id');
+    $rows=[];
+    foreach ($plans as $plan) $rows[$plan['id']]=vp3_story_shot_fields_v1($plan);
+    // Earlier releases created native assignments directly. Append them in their original creation order.
+    foreach ($tasks as $id=>$task) {
+        $fields=vp3_story_shot_fields_v1($task);
+        if ($task['state']==='draft') $fields['device_id']=$rows[$id]['device_id']??null;
+        $rows[$id]=$fields;
+    }
+    $token=hash('sha256',json_encode([$sid,$revision,array_values($rows),array_keys($tasks)],JSON_THROW_ON_ERROR));
+    return ['revision'=>$revision,'token'=>$token,'rows'=>$rows,'tasks'=>$tasks];
+}
+
+function vp3_story_shot_view_v1(PDO $pdo,int $owner,array $story,array $state): array
+{
+    $rows=[];
+    foreach ($state['rows'] as $id=>$fields) {
+        $task=$state['tasks'][$id]??null;
+        $view=$task?vp3_production_task_view_v1($pdo,$owner,$task):null;
+        $rows[]=$fields+['state'=>$view['state']??'planned','native'=>(bool)$task,'sent'=>$task && $task['state']!=='draft',
+            'phone_name'=>$view['phone_name']??'','available'=>$view['available']??false];
+    }
+    return ['saved'=>$state['revision']>0,'token'=>$state['token'],'shots'=>$rows];
+}
+
+function vp3_story_shot_save_v1(PDO $pdo,int $owner,array $story,array $state,mixed $input): void
+{
+    if (!is_array($input)||!array_is_list($input)||count($input)>100) throw new RuntimeException('Choose up to 100 shots per story.',422);
+    $rows=[];
+    foreach ($input as $shot) {
+        if (!is_array($shot)) throw new RuntimeException('Invalid shot.',422);
+        $id=vp3_phone_camera_id_v1($shot['id']??null);
+        if (isset($rows[$id])) throw new RuntimeException('Each shot may appear once.',422);
+        $row=['id'=>$id,'title'=>vp3_production_text_v1($shot['title']??null,190,true),
+            'instructions'=>vp3_production_text_v1($shot['instructions']??'',2000),'media_type'=>$shot['media_type']??null,
+            'device_id'=>isset($shot['device_id'])?vp3_phone_camera_id_v1($shot['device_id']):null];
+        if (!in_array($row['media_type'],['photo','video'],true)) throw new RuntimeException('Choose photo or video for each shot.',422);
+        $task=$state['tasks'][$id]??null;
+        if ($task) {
+            $native=vp3_story_shot_fields_v1($task);
+            if ($task['state']==='draft') $native['device_id']=$row['device_id'];
+            if ($row!==$native) throw new RuntimeException('This capture already has native instructions. Reopen the shot list.',409);
+        }
+        if ($row['device_id'] && $row['device_id']!==($state['rows'][$id]['device_id']??null)) vp3_phone_row_v1($pdo,$owner,$row['device_id']);
+        $rows[$id]=$row;
+    }
+    if (array_diff_key($state['tasks'],$rows)) throw new RuntimeException('Keep tracked capture requests in the story.',409);
+    if ($state['revision'] && $state['rows']===$rows) return;
+    $sid=$story['id'];
+    if ($rows) {
+        $marks=implode(',',array_fill(0,count($rows),'?'));
+        foreach (['vp3_story_shots_v1','vp3_production_tasks_v1'] as $table) {
+            if (vp3_phone_sql_v1($pdo,"SELECT 1 FROM $table WHERE id IN ($marks) AND (story_id<>? OR story_id IS NULL) LIMIT 1",
+                [...array_keys($rows),$sid])->fetchColumn()) throw new RuntimeException('A shot identity is already in use.',409);
+        }
+    }
+    if ($state['revision']) vp3_phone_sql_v1($pdo,'UPDATE vp3_story_shot_lists_v1 SET revision=revision+1 WHERE story_id=?',[$sid]);
+    else vp3_phone_sql_v1($pdo,'INSERT INTO vp3_story_shot_lists_v1(story_id,revision) VALUES(?,1)',[$sid]);
+    vp3_phone_sql_v1($pdo,'DELETE FROM vp3_story_shots_v1 WHERE story_id=?',[$sid]);
+    $insert=$pdo->prepare('INSERT INTO vp3_story_shots_v1(story_id,position_index,id,title,instructions,media_type,device_id) VALUES(?,?,?,?,?,?,?)');
+    foreach (array_values($rows) as $position=>$row) $insert->execute([$sid,$position,...array_values($row)]);
+}
+
+function vp3_story_shot_send_v1(array $story,array $state,mixed $ids,string $operation,callable $perform): void
+{
+    if (!is_array($ids)||!array_is_list($ids)||!$ids||count($ids)>100) throw new RuntimeException('Select the shots to send.',422);
+    $seen=[];
+    foreach ($ids as $id) {
+        $id=vp3_phone_camera_id_v1($id);
+        $r=$state['rows'][$id]??null;$task=$state['tasks'][$id]??null;
+        if (isset($seen[$id])||!$r||!$r['device_id']||($task && $task['state']!=='draft')) throw new RuntimeException('Choose unsent shots with a connected phone.',409);
+        $seen[$id]=true;
+        if (!$task) $perform('task_save',['id'=>$id,'expected_revision'=>0,'operation_id'=>substr(hash('sha256',$operation.$id.'save'),0,32),
+            'production_id'=>$story['production_id'],'story_id'=>$story['id'],'title'=>$r['title'],'instructions'=>$r['instructions']?:$r['title'],
+            'media_type'=>$r['media_type'],'due_epoch'=>0]);
+        $perform('task_assign',['id'=>$id,'expected_revision'=>(int)($task['revision']??1),'operation_id'=>substr(hash('sha256',$operation.$id.'send'),0,32),'device_id'=>$r['device_id']]);
+    }
+}
+
+function vp3_story_shot_action_v1(PDO $pdo,int $owner,string $action,array $input,callable $perform): array
+{
+    [, $story]=vp3_story_shot_scope_v1($pdo,$owner,$input,$action!=='shot_list_read');
+    $state=vp3_story_shot_state_v1($pdo,$owner,$story);
+    if ($action==='shot_list_read') return vp3_story_shot_view_v1($pdo,$owner,$story,$state);
+    $op=vp3_phone_camera_id_v1($input['operation_id']??null);
+    $hash=hash('sha256',json_encode([$action,$input],JSON_THROW_ON_ERROR));
+    $prior=vp3_phone_sql_v1($pdo,'SELECT owner_user_id,signature FROM vp3_production_operations_v1 WHERE operation_id=?',[$op])->fetch(PDO::FETCH_ASSOC);
+    if ($prior) {
+        if ((int)$prior['owner_user_id']!==$owner||!hash_equals($prior['signature'],$hash)) throw new RuntimeException('The shot list request changed.',409);
+    } else {
+        if ($state['token']!==($input['token']??null)) throw new RuntimeException('The shot list changed. Reload it to see the latest version.',409);
+        if ($action==='shot_list_save') vp3_story_shot_save_v1($pdo,$owner,$story,$state,$input['shots']??null);
+        else vp3_story_shot_send_v1($story,$state,$input['ids']??null,$op,$perform);
+        vp3_phone_sql_v1($pdo,'INSERT INTO vp3_production_operations_v1(operation_id,owner_user_id,actor,signature,entity_id,action,created_epoch) VALUES(?,?,?,?,?,?,?)',
+            [$op,$owner,'owner',$hash,$story['id'],$action,time()]);
+        $state=vp3_story_shot_state_v1($pdo,$owner,$story);
+    }
+    return vp3_story_shot_view_v1($pdo,$owner,$story,$state)+['replayed'=>(bool)$prior];
+}

@@ -26,16 +26,17 @@ function vp3_phone_http_transport_v1(): void
     }
 }
 
-function vp3_phone_http_json_v1(array $largeActions=[]): array
+function vp3_phone_http_json_v1(array $largeActions=[],array $actionLimits=[]): array
 {
     $type = strtolower(trim(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''), 2)[0]));
     if ($type !== 'application/json') throw new RuntimeException('Use a JSON request.', 415);
-    $limit = $largeActions ? 65536 : 4096;
+    $limit = max([$largeActions ? 65536 : 4096,...array_values($actionLimits)]);
     $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
     if ($raw === false || strlen($raw) > $limit) throw new RuntimeException('Request too large.', 413);
     $object = json_decode($raw, true, 6);
     if (!is_array($object) || !str_starts_with(ltrim($raw), '{')) throw new RuntimeException('Invalid request.', 422);
-    if (strlen($raw) > 4096 && !in_array($object['action'] ?? null,$largeActions,true)) {
+    $action = is_string($object['action']??null) ? $object['action'] : '';
+    if (strlen($raw) > ($actionLimits[$action] ?? (in_array($action,$largeActions,true) ? 65536 : 4096))) {
         throw new RuntimeException('Request too large.', 413);
     }
     return $object;

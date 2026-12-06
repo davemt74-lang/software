@@ -503,6 +503,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('vp3_video_exports_v1')
         && table_exists('vp3_video_export_chat_v1')
         && vp3_production_ready_v1($schemaConnection)
+        && schema_metadata_table_exists($schemaConnection,'vp3_story_shots_v1')
         && vp3_desk_ready_v1($schemaConnection)
         && vp3_desk_video_ready_v1($schemaConnection)
         && vp3_desk_video_revisions_ready_v1($schemaConnection)

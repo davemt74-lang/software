@@ -13,6 +13,8 @@ $pid=is_string($_GET['production']??null)&&preg_match('/\A[a-f0-9]{32}\z/D',$_GE
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VP3 · Production Home</title>
 <link rel="stylesheet" href="<?= e(url('/chat.css?v=82')) ?>"><link rel="stylesheet" href="<?= e(url('/production-desk-v1.css?v='.substr(hash_file('sha256',__DIR__.'/production-desk-v1.css'),0,12))) ?>">
 <?= vp3_production_email_runtime_v1($user,vp3_catch_up_page_binding_v1($user)) ?>
+<link rel="stylesheet" href="<?= e(url('/video-rough-cut-v1.css?v='.substr(hash_file('sha256',__DIR__.'/video-rough-cut-v1.css'),0,12))) ?>">
+<script data-rough-cut-endpoint="<?= e(url('/api/video-rough-cut-v1.php')) ?>" src="<?= e(url('/video-rough-cut-v1.js?v='.substr(hash_file('sha256',__DIR__.'/video-rough-cut-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/task-controls-voice-v1.js?v='.substr(hash_file('sha256',__DIR__.'/task-controls-voice-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/production-desk-v1.js?v='.substr(hash_file('sha256',__DIR__.'/production-desk-v1.js'),0,12))) ?>" defer></script></head>
 <body class="production-desk-page"><div class="chat-app">

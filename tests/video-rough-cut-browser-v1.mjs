@@ -653,6 +653,9 @@ try {
     console.log(`PRODUCTION_VIDEO_REVISION_FOLLOWTHROUGH_BROWSER_V1=PASS (${revisionBrowserChecks+replacementChecks} cases)`);
     console.log(`PRODUCTION_VIDEO_REVIEW_INBOX_BROWSER_V1=PASS (${inboxChecks} cases)`);
   }
+  const {checkStoryCut}=await import('./fixtures/production-story-cut-browser-v1.mjs');
+  await checkStoryCut({context,origin,owner,ownerCall,tracking,holderCookie,binding,video,op,check});
+  check(!errors,'story planning and video handoff complete without PHP errors: '+errors);
 } finally {
   await browser?.close();
   server?.kill();

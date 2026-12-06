@@ -1,0 +1,80 @@
+<?php
+declare(strict_types=1);
+
+(static function() use ($pdo,$id,$op,$ownerCall,$binding,$holderCall,$fields,$phone,$review,$reviewFields,$png,$mysql,&$race): void {
+    $pid=$id();$sid=$id();$otherStory=$id();
+    $ownerCall('production_save',$op($pid,0,['title'=>'Interview','brief'=>'','project_id'=>0]));
+    foreach ([$sid,$otherStory] as $story) $ownerCall('story_save',$op($story,0,['production_id'=>$pid,'title'=>'Interview sequence','brief'=>'','project_id'=>0]));
+    $scope=['production_id'=>$pid,'story_id'=>$sid];
+    $read=static fn()=>$ownerCall('shot_list_read',$scope);
+    $save=static fn($token,$rows)=>$scope+['operation_id'=>$id(),'token'=>$token,'shots'=>$rows];
+    $send=static fn($token,$ids)=>$scope+['operation_id'=>$id(),'token'=>$token,'ids'=>$ids];
+    $start=$read();
+    $shots=array_map(static fn($title)=>['id'=>$id(),'title'=>$title,'instructions'=>'Frame '.$title,'media_type'=>'video','device_id'=>null],
+        ['Wide','Interview','Poster','Reaction','Closing']);
+    $shots[2]['media_type']='photo';
+    $first=$save($start['token'],$shots);
+    $stored=$ownerCall('shot_list_save',$first);$reopened=$read();
+    review_ok($stored['saved'] && $reopened===$read() && array_column($reopened['shots'],'title')===array_column($shots,'title'),'five ordered shots reopen from storage with no phone selected');
+    review_ok(!$ownerCall('detail',['id'=>$pid])['tasks'] && $ownerCall('shot_list_save',$first)['replayed'],'saving or retrying the plan dispatches zero capture assignments');
+    $shots=[$shots[1],$shots[0],$shots[2],$shots[3],$shots[4]];
+    foreach ([0,1,2,3] as $n) $shots[$n]['device_id']=$binding['device_id'];
+    $plan=$ownerCall('shot_list_save',$save($stored['token'],$shots));
+    review_reject(fn()=>$ownerCall('shot_list_save',$save($stored['token'],array_slice($shots,1))),409,'stale edits from another device cannot overwrite the saved order');
+    $bad=$send($plan['token'],[$shots[0]['id'],$shots[4]['id']]);
+    review_reject(fn()=>$ownerCall('shot_list_send',$bad),409,'a batch with a missing phone rolls back earlier assignments');
+    review_ok(!$ownerCall('detail',['id'=>$pid])['tasks'],'a partially failed send leaves all five shots unsent');
+    $dispatch=$send($plan['token'],array_column(array_slice($shots,0,2),'id'));
+    $sent=$ownerCall('shot_list_send',$dispatch);
+    review_ok($ownerCall('shot_list_send',$dispatch)['replayed'] && count($ownerCall('detail',['id'=>$pid])['tasks'])===2
+        && array_column($read()['shots'],'state')===['assigned','assigned','planned','planned','planned'],'a lost batch response leaves five shots in order and exactly two assignments');
+    review_reject(fn()=>$ownerCall('shot_list_save',$save($sent['token'],array_slice($shots,1))),409,'sent shots cannot be removed from their capture history');
+    review_reject(fn()=>vp3_production_owner_v1($pdo,2,'shot_list_read',$scope,static fn()=>true),404,'another account cannot read the private shot plan');
+    $video=file_get_contents(dirname(__DIR__).'/fixtures/phone-camera-recording-vp8.webm');
+    $upload=static function($shot,$bytes,$mime,$retake=null) use ($holderCall,$id,$fields,$phone,$pdo) {
+        if (!$retake) $holderCall('production_accept',['task_id'=>$shot['id'],'operation_id'=>$id(),'expected_revision'=>2,'note'=>'']);
+        $in=array_replace($fields($shot['id'],1,$bytes),['editor_revision'=>3,'mime_type'=>$mime,'title'=>$shot['title'].' take','duration_seconds'=>1]);
+        if ($retake) { unset($in['assignment_ref'],$in['assignment_revision']);$in['retake_request_ref']=$retake; }
+        vp3_phone_media_chunk_v1($pdo,$phone['token'],$in,$bytes);
+        return vp3_production_task_view_v1($pdo,1,vp3_production_row_v1($pdo,1,'task',$shot['id']))['review'];
+    };
+    $wide=$upload($shots[1],$video,'video/webm');$review('approve',$reviewFields($wide,0));
+    $interview=$upload($shots[0],$video,'video/webm');$retry=$review('retake',$reviewFields($interview,0,['instructions'=>'Repeat the answer.']));
+    review_ok(array_column($read()['shots'],'state')===['retake_requested','completed','planned','planned','planned'],'reopening shows a live retake request and an approved take beside the three unsent shots');
+    $replacement=$upload($shots[0],$video,'video/webm',$retry['retake']['request_ref']);$review('approve',$reviewFields($replacement,0));
+    $ownerCall('shot_list_send',$send($read()['token'],[$shots[2]['id'],$shots[3]['id']]));
+    $photo=$upload($shots[2],$png,'image/png');$review('approve',$reviewFields($photo,0));
+    $upload($shots[3],$video,'video/webm');
+    $preview=vp3_video_rough_cut_story_preview_v1($pdo,1,$scope);
+    review_ok(array_column($preview['takes'],'asset_id')===[$replacement['asset_id'],$wide['asset_id']]
+        && $preview['project']['id']===0,'a story with no editor project proposes only current approved videos in shot order, across uploads and retakes');
+    $keys=array_flip(['asset_id','review_revision','duration_ms','in_ms','out_ms']);
+    $input=['project_revision'=>$preview['project']['revision'],'operation_id'=>$id(),'takes'=>array_map(static fn($r)=>array_intersect_key($r,$keys),$preview['takes'])];
+    $cut=static fn($in,$which)=>vp3_video_rough_cut_save_v1($pdo,1,0,$in,static fn()=>true,$which);
+    $otherScope=array_replace($scope,['story_id'=>$otherStory]);
+    review_ok(!vp3_video_rough_cut_story_preview_v1($pdo,1,$otherScope)['takes'],'approved takes from one story do not appear in a neighboring story');
+    $foreignInput=array_replace($input,['project_revision'=>vp3_video_rough_cut_story_preview_v1($pdo,1,$otherScope)['project']['revision']]);
+    review_reject(fn()=>$cut($foreignInput,$otherScope),409,'a story cannot save selections copied from another story');
+    $draft=$cut($input,$scope);$again=$cut($input,$scope);
+    $timeline=vp3_video_project_snapshot_v1(vp3_video_project_row_v1($pdo,1,$draft['draft']['id']))['timeline'];
+    review_ok($again['replayed'] && $again['draft']===$draft['draft'] && array_column($timeline,'source_id')===array_column($preview['takes'],'asset_id')
+        && array_column($timeline,'start')===[0,1],'retry opens the same editable draft with the selected shot sequence on its native timeline');
+    $newOrder=[$shots[1],$shots[0],...array_slice($shots,2)];
+    $ownerCall('shot_list_save',$save($read()['token'],$newOrder));
+    review_reject(fn()=>$cut(array_replace($input,['operation_id'=>$id()]),$scope),409,'a reordered story requires a new preview before creating another draft');
+    $legacy=$id();
+    $ownerCall('shot_assign',['id'=>$legacy,'operation_id'=>$id(),'production_id'=>$pid,'story_id'=>$sid,'title'=>'Legacy shot','instructions'=>'Existing capture','media_type'=>'video','device_id'=>$binding['device_id']]);
+    $withLegacy=$read();
+    review_ok(end($withLegacy['shots'])['id']===$legacy && count($withLegacy['shots'])===6,'preexisting or independently assigned story captures join the list once');
+    if ($mysql) {
+        $stale=$save($withLegacy['token'],array_map('vp3_story_shot_fields_v1',$withLegacy['shots']));
+        $stale['shots'][4]['title']='Changed on another device';
+        $jobs=[['kind'=>'owner','action'=>'shot_list_save','fields'=>$stale],['kind'=>'owner','action'=>'shot_list_save','fields'=>$stale]];
+        $out=$race($jobs);
+        review_ok($out[0]['ok']&&$out[1]['ok']&&$out[0]['result']['replayed']!==$out[1]['result']['replayed'],'concurrent database saves produce one write and one replay');
+    }
+    $ownerCall('production_archive',$op($pid,1));
+    review_ok(count($read()['shots'])===6,'archived shooting plans retain the ordered history');
+    review_reject(fn()=>$ownerCall('shot_list_send',$dispatch),409,'an archived production cannot dispatch or replay a send');
+    review_reject(fn()=>vp3_video_rough_cut_story_preview_v1($pdo,1,$scope),409,'an archived story cannot open a new rough cut');
+})();

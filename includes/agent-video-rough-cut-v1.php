@@ -59,20 +59,24 @@ function vp3_video_rough_cut_candidates_v1(PDO $pdo, int $owner, int $project, a
     $takes = [];
     foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $id = (int)$row['asset_id'];
-        try {
-            $source = vp3_phone_media_review_source_v1($pdo,$owner,$id);
-        } catch (RuntimeException $error) {
-            if ($error->getCode() !== 404) throw $error;
-            continue;
-        }
-        if (!hash_equals((string)$row['source_binding'],$source['binding'])) continue;
-        $takes[$id] = [
-            'asset_id'=>$id, 'review_revision'=>(int)$row['revision'], 'receipt_id'=>(int)$row['receipt_id'],
-            'title'=>(string)$source['asset']['title'],
-            'duration_ms'=>vp3_video_rough_cut_ms_v1($source['asset']['duration_seconds']),
-        ];
+        $take = vp3_video_rough_cut_candidate_v1($pdo,$owner,$id,$row);
+        if ($take) $takes[$id]=$take;
     }
     return $takes;
+}
+
+function vp3_video_rough_cut_candidate_v1(PDO $pdo,int $owner,int $asset,array $review): ?array
+{
+    try {
+        $source=vp3_phone_media_review_source_v1($pdo,$owner,$asset);
+    } catch (RuntimeException $error) {
+        if ($error->getCode()!==404) throw $error;
+        return null;
+    }
+    if (!hash_equals((string)$review['source_binding'],$source['binding'])
+        || $source['asset']['source']!=='phone_companion' || $source['asset']['media_type']!=='video') return null;
+    return ['asset_id'=>$asset,'review_revision'=>(int)$review['revision'],'receipt_id'=>(int)$source['receipt_id'],
+        'title'=>(string)$source['asset']['title'],'duration_ms'=>vp3_video_rough_cut_ms_v1($source['asset']['duration_seconds'])];
 }
 
 function vp3_video_rough_cut_ms_v1(mixed $seconds): int
@@ -87,6 +91,44 @@ function vp3_video_rough_cut_preview_v1(PDO $pdo, int $owner, int $projectId): a
     if (!$row) throw new RuntimeException('Video project not found.',404);
     $project = vp3_video_project_snapshot_v1($row);
     $takes = vp3_video_rough_cut_candidates_v1($pdo,$owner,$projectId);
+    return vp3_video_rough_cut_prepare_v1($project,$takes,false);
+}
+
+/** Find the current approved video for each shot, including takes routed only to the owner's library. */
+function vp3_video_rough_cut_story_context_v1(PDO $pdo,int $owner,array $scope,bool $lock=false): array
+{
+    require_once __DIR__.'/production-workspace-v1.php';
+    [$production,$story]=vp3_story_shot_scope_v1($pdo,$owner,$scope,true);
+    $plan=vp3_story_shot_state_v1($pdo,$owner,$story);
+    $sourceId=(int)($story['project_id']??$production['project_id']??0);
+    $row=$sourceId?vp3_video_project_row_v1($pdo,$owner,$sourceId,$lock):null;
+    $project=$row?vp3_video_project_snapshot_v1($row):['project_id'=>0,'revision'=>'','timeline'=>[],'settings'=>[]];
+    $takes=[];
+    foreach ($plan['rows'] as $id=>$shot) {
+        $task=$plan['tasks'][$id]??null;
+        if (!$task || $task['state']==='cancelled' || $task['media_type']!=='video' || !$task['latest_asset_id']) continue;
+        $asset=(int)$task['latest_asset_id'];
+        $review=vp3_phone_media_review_row_v1($pdo,$owner,$asset);
+        if (!$review || $review['state']!=='approved' || (int)$review['root_asset_id']!==(int)$task['root_asset_id']) continue;
+        $take=vp3_video_rough_cut_candidate_v1($pdo,$owner,$asset,$review);
+        if (!$take) continue;
+        $take['shot_title']=$shot['title'];
+        $takes[$asset]=$take;
+    }
+    $project['title']=$story['title'];
+    $project['revision']=hash('sha256',json_encode([$production['id'],$story['id'],$story['title'],$plan['token'],
+        $project['project_id'],$project['revision'],array_values($takes)],JSON_THROW_ON_ERROR));
+    return [$project,$takes];
+}
+
+function vp3_video_rough_cut_story_preview_v1(PDO $pdo,int $owner,array $scope): array
+{
+    [$project,$takes]=vp3_video_rough_cut_story_context_v1($pdo,$owner,$scope);
+    return vp3_video_rough_cut_prepare_v1($project,$takes,true);
+}
+
+function vp3_video_rough_cut_prepare_v1(array $project,array $takes,bool $shotOrder): array
+{
     $positions = [];
     foreach ($project['timeline'] as $index => $clip) {
         if (!is_array($clip) || ($clip['source_kind']??null) !== 'asset') continue;
@@ -97,7 +139,7 @@ function vp3_video_rough_cut_preview_v1(PDO $pdo, int $owner, int $projectId): a
             $positions[$id] = ['position'=>$position,'clip'=>$clip];
         }
     }
-    usort($takes,static function(array $a,array $b) use ($positions): int {
+    if (!$shotOrder) usort($takes,static function(array $a,array $b) use ($positions): int {
         $ap = $positions[$a['asset_id']]['position']??[PHP_INT_MAX,$a['receipt_id']];
         $bp = $positions[$b['asset_id']]['position']??[PHP_INT_MAX,$b['receipt_id']];
         return ($ap <=> $bp) ?: ($a['asset_id'] <=> $b['asset_id']);
@@ -116,7 +158,7 @@ function vp3_video_rough_cut_preview_v1(PDO $pdo, int $owner, int $projectId): a
         unset($take['receipt_id']);
     }
     unset($take);
-    return ['project'=>['id'=>$projectId,'title'=>$project['title'],'revision'=>$project['revision']],'takes'=>$takes];
+    return ['project'=>['id'=>$project['project_id'],'title'=>$project['title'],'revision'=>$project['revision']],'takes'=>array_values($takes)];
 }
 
 function vp3_video_rough_cut_selection_v1(mixed $value): array
@@ -148,7 +190,7 @@ function vp3_video_rough_cut_result_v1(array $project, bool $replayed): array
         'editor_url'=>url('/video-editor.php?project='.$project['project_id'])],'replayed'=>$replayed];
 }
 
-function vp3_video_rough_cut_save_v1(PDO $pdo, int $owner, int $projectId, array $input, callable $authority): array
+function vp3_video_rough_cut_save_v1(PDO $pdo, int $owner, int $projectId, array $input, callable $authority, ?array $storyScope=null): array
 {
     $revision = $input['project_revision']??null;
     $operation = $input['operation_id']??null;
@@ -157,10 +199,15 @@ function vp3_video_rough_cut_save_v1(PDO $pdo, int $owner, int $projectId, array
         throw new RuntimeException('Reload the project before saving a draft.',422);
     }
     $selected = vp3_video_rough_cut_selection_v1($input['takes']??null);
-    $hash = hash('sha256',json_encode([$projectId,$revision,array_values($selected)],JSON_THROW_ON_ERROR));
+    $identity=[$projectId,$revision,array_values($selected)];
+    if ($storyScope!==null) $identity[]=$storyScope;
+    $hash = hash('sha256',json_encode($identity,JSON_THROW_ON_ERROR));
 
-    return vp3_phone_transaction_v1($pdo,static function() use ($pdo,$owner,$projectId,$revision,$operation,$selected,$hash,$authority): array {
+    return vp3_phone_transaction_v1($pdo,static function() use ($pdo,$owner,$projectId,$revision,$operation,$selected,$hash,$authority,$storyScope): array {
         $authority(true);
+        if ($storyScope!==null) {
+            [$project,$current]=vp3_video_rough_cut_story_context_v1($pdo,$owner,$storyScope,true);
+        }
         $receipt = $pdo->prepare('SELECT request_hash,draft_project_id FROM vp3_video_rough_cut_saves_v1 WHERE owner_user_id=? AND operation_id=?');
         $receipt->execute([$owner,$operation]);
         $prior = $receipt->fetch(PDO::FETCH_ASSOC);
@@ -170,12 +217,14 @@ function vp3_video_rough_cut_save_v1(PDO $pdo, int $owner, int $projectId, array
             if (!$draft) throw new RuntimeException('The saved draft was deleted. Reload the project to start another.',409);
             return vp3_video_rough_cut_result_v1(vp3_video_project_snapshot_v1($draft),true);
         }
-        $row = vp3_video_project_row_v1($pdo,$owner,$projectId,true);
-        if (!$row) throw new RuntimeException('Video project not found.',404);
-        $project = vp3_video_project_snapshot_v1($row);
-        if (!hash_equals($project['revision'],$revision)) throw new RuntimeException('The source project changed. Reload its approved takes.',409);
-
-        $current = vp3_video_rough_cut_candidates_v1($pdo,$owner,$projectId,array_keys($selected));
+        if ($storyScope===null) {
+            $row = vp3_video_project_row_v1($pdo,$owner,$projectId,true);
+            if (!$row) throw new RuntimeException('Video project not found.',404);
+            $project = vp3_video_project_snapshot_v1($row);
+            $current = vp3_video_rough_cut_candidates_v1($pdo,$owner,$projectId,array_keys($selected));
+        }
+        if (!hash_equals($project['revision'],$revision)) throw new RuntimeException(
+            $storyScope===null?'The source project changed. Reload its approved takes.':'The shot order or approved takes changed. Reload the story.',409);
         $timeline = [];
         $start = 0;
         foreach ($selected as $id => $take) {
