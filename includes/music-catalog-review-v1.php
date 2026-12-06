@@ -58,7 +58,8 @@ function music_catalog_review_scope_v1(PDO $pdo,array $user,int $workspaceId,boo
     $suffix=$lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
     $q=$pdo->prepare('SELECT * FROM users WHERE id=? AND is_active=1'.$suffix);$q->execute([$owner]);$live=$q->fetch(PDO::FETCH_ASSOC);
     $q=$pdo->prepare('SELECT * FROM artist_workspaces_v181 WHERE id=?'.$suffix);$q->execute([$workspaceId]);$workspace=$q->fetch(PDO::FETCH_ASSOC);
-    if(!$live||!$workspace||!music_workspace_resources_v330_workspace_enabled($pdo,$workspaceId))throw new RuntimeException('This Music Workspace is unavailable with current access.',403);
+    if(!$live||!function_exists('has_permission')||!has_permission('account.access',$live))throw new RuntimeException('Account access is unavailable.',403);
+    if(!$workspace||!music_workspace_resources_v330_workspace_enabled($pdo,$workspaceId))throw new RuntimeException('This Music Workspace is unavailable with current access.',403);
     if($lock){
         $q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.$suffix);$q->execute([(int)$workspace['artist_user_id']]);if(!$q->fetchColumn())throw new RuntimeException('Workspace owner access changed.',403);
         $q=$pdo->prepare('SELECT team_role FROM artist_team_members WHERE artist_user_id=? AND member_user_id=?'.$suffix);$q->execute([(int)$workspace['artist_user_id'],$owner]);$q->fetchAll();
@@ -70,6 +71,17 @@ function music_catalog_review_scope_v1(PDO $pdo,array $user,int $workspaceId,boo
 
 function music_catalog_review_response_v1(array $scope,array $body): array
 {return ['ok'=>true,'protocol'=>MUSIC_CATALOG_REVIEW_PROTOCOL_V1,'owner_user_id'=>$scope['owner_user_id'],'workspace'=>$scope['workspace']]+$body;}
+
+/** Keep the canonical workspace/plan/metadata locks while letting the final
+ * guard observe separately committed role, plugin and entitlement changes.
+ * SET TRANSACTION affects this transaction only, never other catalog writers or
+ * the connection's default isolation. Callers must own the entire transaction. */
+function music_catalog_review_transaction_v1(PDO $pdo,int $workspaceId,callable $write): mixed
+{
+    if($pdo->inTransaction())throw new RuntimeException('Open a review outside an existing transaction.',409);
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    return music_catalog_transaction($pdo,$workspaceId,$write);
+}
 
 function music_catalog_review_ids_v1(mixed $ids): array
 {
@@ -171,6 +183,22 @@ function music_catalog_review_item_v1(PDO $pdo,int $workspaceId,array $facts,arr
         'state'=>$state,'readiness'=>$readiness,'findings'=>$findings,'credits'=>$credits,'editor_url'=>music_catalog_review_editor_v1($workspaceId,$id,'',$archived,$filters)];
 }
 
+/** Recheck only the rows actually disclosed, after the bounded collection is
+ * complete. A changed source or projection asks for a fresh read; it is not an
+ * account-denial claim and does not rescan the catalog or alter saved receipts. */
+function music_catalog_review_current_items_v1(PDO $pdo,int $workspaceId,array $collected,array $filters=[]): void
+{
+    clearstatcache(true);
+    foreach($collected as $read){
+        $catalog=music_song_metadata_v1_catalog($pdo,$workspaceId,(int)$read['facts']['catalog']['id']);
+        if(!$catalog)throw new RuntimeException('A catalog source changed while this review was read. Refresh the review.',409);
+        $facts=music_catalog_review_facts_v1($pdo,$workspaceId,$catalog);
+        if(music_catalog_review_encode_v1(music_catalog_review_fence_v1($facts))!==music_catalog_review_encode_v1(music_catalog_review_fence_v1($read['facts']))
+            ||music_catalog_review_encode_v1(music_catalog_review_item_v1($pdo,$workspaceId,$facts,$filters))!==music_catalog_review_encode_v1($read['item']))
+            throw new RuntimeException('A catalog source changed while this review was read. Refresh the review.',409);
+    }
+}
+
 function music_catalog_review_list_v1(PDO $pdo,array $user,int $workspaceId,array $input=[]): array
 {
     if($pdo->inTransaction())throw new RuntimeException('Open catalog review outside an existing transaction.',409);
@@ -179,10 +207,10 @@ function music_catalog_review_list_v1(PDO $pdo,array $user,int $workspaceId,arra
     if($filters['state']!=='all')$where.=$filters['state']==='active'?' AND r.archived_at IS NULL':' AND r.archived_at IS NOT NULL';
     if($filters['query']!==''){$needle='%'.str_replace(['!','%','_'],['!!','!%','!_'],$filters['query']).'%';$where.=" AND (t.title LIKE ? ESCAPE '!' OR t.album LIKE ? ESCAPE '!')";$args[]=$needle;$args[]=$needle;}
     $q=$pdo->prepare('SELECT t.* FROM artist_catalog_tracks_v181 t LEFT JOIN music_recordings_v1 r ON r.workspace_id=t.workspace_id AND r.catalog_track_id=t.id WHERE '.$where.' ORDER BY t.id LIMIT 401');$q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
-    $items=[];$scanned=0;$last=$filters['after'];
-    foreach($rows as $catalog){if($scanned>=400||count($items)>=25)break;++$scanned;$last=(int)$catalog['id'];$item=music_catalog_review_item_v1($pdo,$workspaceId,music_catalog_review_facts_v1($pdo,$workspaceId,$catalog),$filters);
-        if($filters['issue']==='all'||in_array($filters['issue'],array_column($item['findings'],'category'),true))$items[]=$item;}
-    $more=$scanned<count($rows);$scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId);
+    $items=[];$collected=[];$scanned=0;$last=$filters['after'];
+    foreach($rows as $catalog){if($scanned>=400||count($items)>=25)break;++$scanned;$last=(int)$catalog['id'];$facts=music_catalog_review_facts_v1($pdo,$workspaceId,$catalog);$item=music_catalog_review_item_v1($pdo,$workspaceId,$facts,$filters);
+        if($filters['issue']==='all'||in_array($filters['issue'],array_column($item['findings'],'category'),true)){$items[]=$item;$collected[]=['facts'=>$facts,'item'=>$item];}}
+    $more=$scanned<count($rows);music_catalog_review_current_items_v1($pdo,$workspaceId,$collected,$filters);$scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId);
     return music_catalog_review_response_v1($scope,['filters'=>$filters,'items'=>$items,'pagination'=>['next_after'=>$more?$last:null,'has_more'=>$more,'scanned'=>$scanned,'returned'=>count($items)]]);
 }
 
@@ -201,6 +229,10 @@ function music_catalog_review_parties_v1(PDO $pdo,array $user,int $workspaceId,a
     if($query!==''){$needle='%'.str_replace(['!','%','_'],['!!','!%','!_'],$query).'%';$where.=" AND (name LIKE ? ESCAPE '!' OR ipi LIKE ? ESCAPE '!' OR pro LIKE ? ESCAPE '!')";array_push($args,$needle,$needle,$needle);}
     $q=$pdo->prepare('SELECT party_id,name,ipi,pro FROM music_parties_v1 WHERE '.$where.' ORDER BY name,party_id LIMIT 26');$q->execute($args);$items=$q->fetchAll(PDO::FETCH_ASSOC);$more=count($items)>25;$items=array_slice($items,0,25);$next=null;
     if($more){$last=$items[count($items)-1];$next=rtrim(strtr(base64_encode(json_encode(['name'=>$last['name'],'party_id'=>$last['party_id']],JSON_THROW_ON_ERROR)),'+/','-_'),'=');}
+    foreach($items as $item){
+        $current=music_catalog_review_party_v1($pdo,$workspaceId,$item['party_id']);
+        if(music_catalog_review_encode_v1($current)!==music_catalog_review_encode_v1($item))throw new RuntimeException('A contributor changed while this search was read. Search again.',409);
+    }
     $scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId);return music_catalog_review_response_v1($scope,['items'=>$items,'pagination'=>['next_after'=>$next,'has_more'=>$more,'returned'=>count($items)]]);
 }
 
@@ -358,7 +390,7 @@ function music_catalog_review_preview_v1(PDO $pdo,array $user,int $workspaceId,a
     if($pdo->inTransaction())throw new RuntimeException('Open a review outside an existing transaction.',409);
     $scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId);$request=music_catalog_review_request_v1($input);$key=hash('sha256',$request['request_id']);
     $body=music_catalog_review_encode_v1($request);$hash=hash('sha256',$body);
-    $result=music_catalog_transaction($pdo,$workspaceId,function()use($pdo,$user,$workspaceId,$request,$key,$body,$hash):array{
+    $result=music_catalog_review_transaction_v1($pdo,$workspaceId,function()use($pdo,$user,$workspaceId,$request,$key,$body,$hash):array{
         $scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId,true);
         $q=$pdo->prepare('SELECT id,request_hash,plan_hash FROM music_catalog_review_plans_v1 WHERE workspace_id=? AND user_id=? AND request_key=?');$q->execute([$workspaceId,$scope['owner_user_id'],$key]);$prior=$q->fetch(PDO::FETCH_ASSOC);
         if($prior){if(!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This preview request already belongs to different reviewed changes.',409);return ['id'=>$prior['id'],'hash'=>$prior['plan_hash'],'replayed'=>true];}
@@ -366,6 +398,7 @@ function music_catalog_review_preview_v1(PDO $pdo,array $user,int $workspaceId,a
         if(strlen($json)>1048576)throw new RuntimeException('This review is too large. Select fewer compositions.',422);$planHash=hash('sha256',$json);
         $pdo->prepare('INSERT INTO music_catalog_review_plans_v1(id,workspace_id,user_id,request_key,request_hash,request_json,plan_json,plan_hash,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
             ->execute([$id,$workspaceId,$scope['owner_user_id'],$key,$hash,$body,$json,$planHash,gmdate('Y-m-d H:i:s'),$expires]);
+        music_catalog_review_scope_v1($pdo,$user,$workspaceId,true);
         return ['id'=>$id,'hash'=>$planHash,'replayed'=>false];
     });
     $scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId);$saved=music_catalog_review_saved_v1($pdo,$scope,$result['id'],$result['hash']);$view=music_catalog_review_plan_view_v1($pdo,$scope,$saved);
@@ -377,13 +410,14 @@ function music_catalog_review_read_v1(PDO $pdo,array $user,int $workspaceId,arra
     if($pdo->inTransaction())throw new RuntimeException('Open a review outside an existing transaction.',409);
     $scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId);
     if(array_key_exists('catalog_track_ids',$input)){
-        music_catalog_review_fields_v1($input,['catalog_track_ids']);$ids=music_catalog_review_ids_v1($input['catalog_track_ids']);$items=[];$options=[];$unavailable=[];
+        music_catalog_review_fields_v1($input,['catalog_track_ids']);$ids=music_catalog_review_ids_v1($input['catalog_track_ids']);$items=[];$collected=[];$options=[];$unavailable=[];
         foreach($ids as $id){
             $catalog=music_song_metadata_v1_catalog($pdo,$workspaceId,$id);if(!$catalog){$unavailable[]=$id;continue;}
-            $item=music_catalog_review_item_v1($pdo,$workspaceId,music_catalog_review_facts_v1($pdo,$workspaceId,$catalog));$items[]=$item;
+            $facts=music_catalog_review_facts_v1($pdo,$workspaceId,$catalog);$item=music_catalog_review_item_v1($pdo,$workspaceId,$facts);$items[]=$item;$collected[]=['facts'=>$facts,'item'=>$item];
             foreach($item['credits'] as $group=>$credits)foreach($credits as $credit){$key=$group."\0".$credit['party_id']."\0".$credit['role'];
                 if(!isset($options[$key]))$options[$key]=['group'=>$group]+$credit+['catalog_track_ids'=>[]];$options[$key]['catalog_track_ids'][]=$id;}
         }
+        music_catalog_review_current_items_v1($pdo,$workspaceId,$collected);
         $body=['selection'=>['items'=>$items,'unavailable_catalog_track_ids'=>$unavailable,'source_options'=>array_values($options)]];
     }else{
         music_catalog_review_fields_v1($input,['preview_id','plan_hash']);if(!is_string($input['preview_id']??null)||!is_string($input['plan_hash']??null))throw new RuntimeException('Choose the exact saved review.',422);
@@ -414,7 +448,7 @@ function music_catalog_review_commit_v1(PDO $pdo,array $user,int $workspaceId,st
 {
     if($pdo->inTransaction())throw new RuntimeException('Commit a review outside an existing transaction.',409);
     music_catalog_review_scope_v1($pdo,$user,$workspaceId);
-    $result=music_catalog_transaction($pdo,$workspaceId,function()use($pdo,$user,$workspaceId,$previewId,$planHash):array{
+    $result=music_catalog_review_transaction_v1($pdo,$workspaceId,function()use($pdo,$user,$workspaceId,$previewId,$planHash):array{
         $scope=music_catalog_review_scope_v1($pdo,$user,$workspaceId,true);$saved=music_catalog_review_saved_v1($pdo,$scope,$previewId,$planHash,true);$row=$saved['row'];$stored=$saved['stored'];$plan=$stored['plan'];
         if($row['committed_at']!==null)return ['receipt'=>music_catalog_review_decode_v1((string)$row['receipt_json']),'replayed'=>true];
         if((int)$row['expires_at']<time())throw new RuntimeException('This review expired. Keep the draft and preview it again.',410);

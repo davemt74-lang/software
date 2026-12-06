@@ -7,6 +7,7 @@ if (!defined('STONEFELLOW_ROOT')) define('STONEFELLOW_ROOT', sys_get_temp_dir().
 require_once __DIR__.'/music-song-metadata-v1.php';
 require_once dirname(__DIR__).'/includes/music-catalog-review-v1.php';
 require_once __DIR__.'/fixtures/music-catalog-review-v1.php';
+$GLOBALS['musicSongTestPermissionResolver']??=static fn(string $permission,?array $user):bool=>$user!==null&&in_array($permission,['account.access','chat.access'],true);
 
 class MusicCatalogReviewTestStatement extends PDOStatement
 {

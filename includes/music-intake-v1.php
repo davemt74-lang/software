@@ -59,7 +59,7 @@ function music_intake_scope_v1(PDO $pdo,array $user,int $workspaceId,bool $lock=
     $suffix=$lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
     $q=$pdo->prepare('SELECT * FROM users WHERE id=? AND is_active=1'.$suffix);$q->execute([$id]);$live=$q->fetch(PDO::FETCH_ASSOC);
     $q=$pdo->prepare('SELECT * FROM artist_workspaces_v181 WHERE id=?'.$suffix);$q->execute([$workspaceId]);$workspace=$q->fetch(PDO::FETCH_ASSOC);
-    if(!$live||!$workspace||!music_workspace_resources_v330_workspace_enabled($pdo,$workspaceId))throw new RuntimeException('This Music Workspace is unavailable with current access.',403);
+    if(!$live||!has_permission('account.access',$live)||!$workspace||!music_workspace_resources_v330_workspace_enabled($pdo,$workspaceId))throw new RuntimeException('This Music Workspace is unavailable with current access.',403);
     if($lock){$q=$pdo->prepare('SELECT id FROM users WHERE id=? AND is_active=1'.$suffix);$q->execute([(int)$workspace['artist_user_id']]);if(!$q->fetchColumn())throw new RuntimeException('Workspace owner access changed.',403);
         $q=$pdo->prepare('SELECT team_role FROM artist_team_members WHERE artist_user_id=? AND member_user_id=?'.$suffix);$q->execute([(int)$workspace['artist_user_id'],$id]);$q->fetchAll();}
     music_song_metadata_v1_require_manager($pdo,$workspaceId,$live);
@@ -69,6 +69,21 @@ function music_intake_scope_v1(PDO $pdo,array $user,int $workspaceId,bool $lock=
 
 function music_intake_response_v1(array $scope,array $body): array
 {return ['ok'=>true,'protocol'=>MUSIC_INTAKE_PROTOCOL_V1,'owner_user_id'=>$scope['owner_user_id'],'workspace'=>$scope['workspace']]+$body;}
+
+/** Keep canonical workspace serialization, but observe independently committed
+ * access changes at the final guard instead of an earlier InnoDB read snapshot.
+ * This isolation applies only to this owned intake transaction. */
+function music_intake_transaction_v1(PDO $pdo,int $workspaceId,array $user,callable $write): mixed
+{
+    if($pdo->inTransaction())throw new RuntimeException('Use intake outside another uncommitted transaction.',409);
+    if($workspaceId<1)throw new RuntimeException('Music Workspace is required.',422);
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    return music_catalog_transaction($pdo,$workspaceId,function()use($pdo,$workspaceId,$user,$write):mixed{
+        $result=$write();
+        music_intake_scope_v1($pdo,$user,$workspaceId,true);
+        return $result;
+    });
+}
 
 function music_intake_limits_v1(): array
 {
@@ -295,7 +310,7 @@ function music_intake_receive_v1(PDO $pdo,array $scope,array $row,mixed $lock,st
 {
     music_intake_assert_lock_v1($lock,$row);
     if(!in_array($key,['master','artwork'],true)||$index<0||!is_resource($incoming)||get_resource_type($incoming)!=='stream')throw new RuntimeException('Choose the original file and chunk.',422);
-    return music_catalog_transaction($pdo,$scope['workspace']['id'],function()use($pdo,$scope,$row,$lock,$key,$index,$incoming):array{
+    return music_intake_transaction_v1($pdo,$scope['workspace']['id'],$scope['user'],function()use($pdo,$scope,$row,$lock,$key,$index,$incoming):array{
         $scope=music_intake_scope_v1($pdo,$scope['user'],$scope['workspace']['id'],true);$row=music_intake_row_v1($pdo,$scope,$row['session_id'],true);$row=music_intake_reconcile_v1($pdo,$scope,$row,$lock);
         if((int)$row['expires_at']<=time()||in_array($row['status'],['cancelled','expired','committed'],true))throw new RuntimeException('This upload no longer accepts file bytes. Read its saved result.',410);
         if($row['fault']!==null)throw new RuntimeException('Saved upload bytes are unavailable. Cancel this item and start again.',409);
@@ -384,6 +399,13 @@ final class MusicIntakeVerifiedAssetsV1
         return $scope['user'];
     }
 
+    public function transaction(PDO $pdo,int $workspaceId,callable $write): mixed
+    {
+        music_intake_assert_lock_v1($this->lock,$this->row);
+        if($pdo!==$this->pdo||$workspaceId!==$this->scope['workspace']['id'])throw new RuntimeException('Use the original intake workspace transaction.',409);
+        return music_intake_transaction_v1($pdo,$workspaceId,$this->scope['user'],$write);
+    }
+
     public function store(string $key): string
     {
         music_intake_assert_lock_v1($this->lock,$this->row);if(!isset($this->state[$key]))return '';
@@ -439,7 +461,7 @@ function music_intake_start_v1(PDO $pdo,array $scope,array $input): array
     $manifest=music_intake_manifest_v1($input,array_replace($limits,['chunk_bytes'=>$requestChunk,'master_max_bytes'=>1024*1024*1024,'artwork_max_bytes'=>32*1024*1024,'project_max_bytes'=>8*1024*1024*1024]));
     $json=music_intake_encode_v1($manifest);$hash=hash('sha256',$json);$wid=$scope['workspace']['id'];
     music_intake_cleanup_v1($pdo,$scope['user'],$wid);
-    return music_catalog_transaction($pdo,$wid,function()use($pdo,$scope,$manifest,$json,$hash,$limits,$wid):array{
+    return music_intake_transaction_v1($pdo,$wid,$scope['user'],function()use($pdo,$scope,$manifest,$json,$hash,$limits,$wid):array{
         $scope=music_intake_scope_v1($pdo,$scope['user'],$wid,true);
         $q=$pdo->prepare('SELECT session_id,manifest_hash FROM music_intake_sessions_v1 WHERE workspace_id=? AND user_id=? AND item_id=?');$q->execute([$wid,$scope['owner_user_id'],$manifest['item_id']]);$prior=$q->fetch(PDO::FETCH_ASSOC);
         if($prior){if(!hash_equals($prior['manifest_hash'],$hash))throw new RuntimeException('This item identifier already belongs to different song or file content. Keep the original item or start a new one.',409);return ['row'=>music_intake_row_v1($pdo,$scope,$prior['session_id']),'replayed'=>true];}
@@ -497,7 +519,7 @@ function music_intake_action_v1(PDO $pdo,array $user,int $workspaceId,string $ac
                 $row=music_intake_row_v1($pdo,$scope,$row['session_id']);music_intake_clean_locked_v1($pdo,$scope,$row,$lock);
             }
         }elseif(in_array($action,['pause','resume','cancel'],true)){
-            $result=music_catalog_transaction($pdo,$workspaceId,function()use($pdo,$user,$workspaceId,$scope,$row,$lock,$action):array{
+            $result=music_intake_transaction_v1($pdo,$workspaceId,$user,function()use($pdo,$user,$workspaceId,$scope,$row,$lock,$action):array{
                 $scope=music_intake_scope_v1($pdo,$user,$workspaceId,true);$row=music_intake_row_v1($pdo,$scope,$row['session_id'],true);
                 if(in_array($row['status'],['committed','cancelled','expired'],true)){
                     if($action==='resume'&&$row['status']!=='committed')throw new RuntimeException('This intake item is closed. Start a new item to upload files again.',410);

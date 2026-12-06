@@ -19,6 +19,7 @@ function user_agent_resource_catalog_v236(): array
         'knowledge'=>['label'=>'Knowledge Base','description'=>'Notes, documents and retained user knowledge.'],
         'track'=>['label'=>'Songs & Tracks','description'=>'Published music, lyrics, descriptions and song metadata.'],
         'album'=>['label'=>'Albums','description'=>'Album releases, artwork and release information.'],
+        'music_performance'=>['label'=>'Music performance reports','description'=>'Allow my Agents to read listening reports for Music Workspaces I can currently manage. Workspace access is checked separately.'],
         'show'=>['label'=>'Shows','description'=>'Show dates, venues, tickets and live-event information.'],
         'photo'=>['label'=>'Photos','description'=>'Profile and artist media library photos.'],
         'post'=>['label'=>'Posts','description'=>'Artist updates, social posts and attached media.'],
