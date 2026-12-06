@@ -4,7 +4,7 @@ import http from 'node:http';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
 const jpeg=fs.readFileSync('tests/fixtures/eyes-creative-portrait.jpg'), data='data:image/jpeg;base64,'+jpeg.toString('base64');
-let next=50;const calls=[],uploads=[];
+let likeness={version:'',portrait:null};let next=50;const calls=[],uploads=[];
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local');
   if(url.pathname==='/try.js'){res.setHeader('Content-Type','text/javascript');return res.end(fs.readFileSync('chat-try-on.js'));}
@@ -20,7 +20,8 @@ const server=http.createServer(async(req,res)=>{
     }else{
       const b=JSON.parse(raw);calls.push(b);
       assert.equal(b.conversation_id,11);assert.equal(b.agent_id,7);
-      if(b.action==='try_on_portraits')out={portraits:[{id:5,revision:'r',display_name:'David'}]};
+      if(b.action==='try_on_portraits')out={likeness,portraits:[{id:5,revision:'r',display_name:'David'}]};
+      if(b.action==='try_on_likeness'){likeness={version:'v',portrait:b.enabled?b.portrait:null};out={likeness};}
       if(b.action==='try_on_portrait')out={image:data};
       if(b.action==='reference')out={reference:{revision:'rev'+b.asset_id},asset:{id:b.asset_id,url:'/photo'}};
       if(b.action==='try_on_generate')out={generation:{id:'job',status:'queued'}};
@@ -84,7 +85,7 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('sponsored test ad saved'));
   assert.deepEqual(calls.filter(c=>c.action==='try_on_generate').at(-1).test_ad,{scenario:'competing',likeness:true});
   assert(calls.some(c=>c.action==='tick'&&c.generation_id==='ad'));
-  assert.equal(await get('personal').isChecked(),false);
+  assert.equal(await get('personal').isChecked(),true);
   await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));await d.waitFor({state:'hidden'});
   assert.equal(await get('product').getAttribute('src'),null);assert.deepEqual(errors,[]);
   console.log('Passed upload, approved and reused portraits, two-reference generation, one-time screen crop, camera and extension handoff journeys.');

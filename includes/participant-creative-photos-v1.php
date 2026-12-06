@@ -5,6 +5,10 @@ const VP3_PARTICIPANT_IMAGE_STYLES = ['surprise', 'funny', 'serious', 'relevant'
 
 function vp3_participant_creative_install(PDO $pdo): void
 {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_ad_likeness_v1 (
+        owner_user_id INT UNSIGNED PRIMARY KEY, kind VARCHAR(12) NOT NULL,
+        portrait_id BIGINT NOT NULL, portrait_revision VARCHAR(96) NOT NULL, version CHAR(32) NOT NULL
+    )");
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_participant_creative_photos_v1 (
         owner_user_id INT UNSIGNED NOT NULL, participant_id BIGINT UNSIGNED NOT NULL,
         agent_id BIGINT NOT NULL DEFAULT 0, conversation_id BIGINT NOT NULL DEFAULT 0,

@@ -631,6 +631,13 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
         catch(Throwable $ignored){$code='service_usage_unavailable';}
         $pdo->prepare('UPDATE agent_image_generations_v1 SET error_code=? WHERE generation_id=? AND owner_user_id=?')->execute([$code,$row['generation_id'],(int)$user['id']]);
         $receipt=null;if(agent_worker_cloud_active_row_v1910($pdo,$user,$claim))$receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,false,'Image result was not confirmed; no automatic provider replay.',['effect_state'=>'unconfirmed'],$code,false);
+        if(isset($config['ad_delivery'])){
+            try{
+                $parent=vp3_image_row_v1($pdo,$user,$config['ad_delivery']['parent']);
+                vp3_image_authority_v1($pdo,$user,$parent);
+                vp3_sample_ads_card($pdo,$parent,['winner'=>$config['ad_delivery']['campaign']]);
+            }catch(Throwable){/* The parent result can recover the brand card. */}
+        }
         if($callImage){try{vp3_call_image_reconcile_v1($pdo,$user,$row);}catch(Throwable){}}
         return ['ok'=>false,'reason'=>$code,'receipt'=>$receipt];
     }finally{if($reservation>0)subscription_ai_release_reservation($reservation);if(!$committed)foreach($createdFiles as $file)if(is_file($file))@unlink($file);}
