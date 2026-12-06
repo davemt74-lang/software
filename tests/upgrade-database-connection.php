@@ -457,6 +457,7 @@ foreach([
     ['phone_operator_occurrences_v1','idx_operator_dispatch_v1',['state','start_epoch','owner_user_id','event_id','end_epoch']],
     ['phone_recording_jobs_v1','idx_phone_recording_call_jobs_v1',['owner_user_id','origin_kind','call_id','id']],
 ] as [$table,$index,$columns]){
+    if($operatorPolicies&&$table!=='phone_recording_jobs_v1')continue; // This mode runs the real Operator installer.
     $fixture->exec('CREATE TABLE IF NOT EXISTS '.$table.' ('.implode(',',$columns).')');
     schema_metadata_ensure_index($fixture,$table,$index,$columns);
 }
