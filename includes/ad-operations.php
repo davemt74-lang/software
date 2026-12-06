@@ -16,6 +16,7 @@ function ad_ops_install(PDO $db): void
     $indexes=['deals'=>'campaign,status','placements'=>'campaign,created_at','events'=>'artist,cleared','payouts'=>'artist,status','audit'=>'campaign,created_at'];
     foreach($tables as $name=>$columns){
         $index=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'&&isset($indexes[$name])?', INDEX lookup_'.$name.'('.$indexes[$name].')':'';
+        if($name==='events'&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$index.=', INDEX by_placement(placement,kind), INDEX by_campaign(campaign,created_at), INDEX by_reference(campaign,kind,reference)';
         $db->exec("CREATE TABLE IF NOT EXISTS vp3_ad_$name ($columns$index)");
     }
 }

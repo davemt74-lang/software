@@ -20,6 +20,13 @@ function verify(bool $result, string $label): void
     if (!$result) throw new RuntimeException($label);
     echo "PASS $label\n";
 }
+if(($argv[1]??'')==='--competing-payout'){
+    require_once dirname(__DIR__).'/includes/ad-payouts.php';
+    echo "ready\n";flush();fgets(STDIN);
+    try{ad_reserve($db,17,19,ad_id(),'manual',700,$argv[2]);echo 'paid';}
+    catch(DomainException $e){if($e->getMessage()!=='Amount exceeds cleared artist earnings.')throw $e;echo 'insufficient';}
+    exit;
+}
 $db->exec('CREATE TABLE users(id INT PRIMARY KEY,is_active TINYINT NOT NULL)');
 $db->exec('CREATE TABLE agent_commerce_products_v800(id BIGINT PRIMARY KEY,owner_user_id INT,is_active TINYINT)');
 $db->exec('INSERT INTO users VALUES(17,1)');
@@ -70,3 +77,19 @@ verify(ad_balance($db,19)===272,'MySQL partial refund uses cumulative cent round
 $request=ad_id();
 ad_reserve($db,17,19,$request,'manual',272,'external-229');ad_reserve($db,17,19,$request,'manual',272,'external-229');
 verify(ad_balance($db,19)===0&&(int)$db->query('SELECT COUNT(*) FROM vp3_ad_payouts')->fetchColumn()===1,'MySQL retains one settled payment and exact residual balance');
+
+ad_conversion($db,17,$query['p'],'second-settlement',2000,false);
+$workers=[];
+foreach(['payment-A','payment-B'] as $ref){
+    $proc=proc_open([PHP_BINARY,__FILE__,'--competing-payout',$ref],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if(!is_resource($proc)||trim(fgets($pipes[1]))!=='ready')throw new RuntimeException('Payment worker did not start');
+    $workers[]=[$proc,$pipes];
+}
+foreach($workers as [$proc,$pipes]){fwrite($pipes[0],"go\n");fclose($pipes[0]);}
+$out=[];
+foreach($workers as [$proc,$pipes]){
+    $out[]=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+    if(proc_close($proc)!==0)throw new RuntimeException($err);
+}
+sort($out);
+verify($out===['insufficient','paid']&&ad_balance($db,19)===0,'independent MySQL administrators cannot pay the same artist balance twice');

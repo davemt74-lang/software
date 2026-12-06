@@ -94,4 +94,7 @@ ad_connect($pdo,3,'test','https://vp3.example/ad-partners.php',$api);
 
 ad_admin_end_deal($pdo,22,$newDeal,1,'Rights review');
 denyTry(fn()=>ad_deal_action($pdo,3,$newDeal,1,'accept'),'administrative withdrawal cannot be bypassed with a stale artist response');
+$pdo->exec("UPDATE vp3_ad_campaigns_v1 SET status='paused'");
+$inactive=vp3_ad_rank($pdo,['winner'=>'northline','analysis'=>'complete','advertising_keywords'=>['shirt']]);
+expectTry($inactive['winner']===null,'withdrawn commercial inventory does not revive sample placements in the shopper flow');
 unlink(STONEFELLOW_ROOT.'/test-artist.mp3');

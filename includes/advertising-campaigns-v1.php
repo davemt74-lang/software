@@ -127,7 +127,7 @@ function vp3_ad_key(array $row): string{return 'ad-'.$row['id'].'-'.$row['revisi
 
 function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?array
 {
-    if(!preg_match('/\Aad-([a-f0-9]{32})-([1-9][0-9]*)\z/D',$key,$parts))return null;
+    if(!preg_match('/\Aad-([a-f0-9]{32})-([1-9][0-9]*)\z/D',$key,$parts)||!table_exists('vp3_ad_holds'))return null;
     $q=$db->prepare('SELECT c.id,c.owner_user_id,c.product_id,c.revision,c.ppr,c.ppc,c.brief,c.mime'.($pixels?',c.artwork':'').vp3_ad_live_sql() .' AND c.id=? AND c.revision=?'.($lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
     $q->execute([$parts[1],$parts[2]]);$row=$q->fetch(PDO::FETCH_ASSOC);
     return $row?json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR)+$row:null;
@@ -136,6 +136,7 @@ function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?
 function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null): array
 {
     if(($match['analysis']??'')!=='complete'||!table_exists('vp3_ad_campaigns_v1'))return $match;
+    if(!table_exists('vp3_ad_holds'))return array_replace($match,['winner'=>null,'eligible'=>[],'reason'=>'Advertising is awaiting Database Upgrade.']);
     $terms=vp3_ad_observed_terms($match['advertising_keywords']??[]);
     if(!$terms)return $match;
     $q=$db->prepare('SELECT c.id,c.revision,c.brief,c.category,c.ppr,c.ppc'.vp3_ad_live_sql().' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')');
@@ -149,7 +150,7 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null): array
             'ppr'=>(int)$row['ppr'],'ppc'=>(int)$row['ppc'],'ad'=>$ad];
     }
     if(!$eligible){
-        if(!$testCampaign&&!$db->query('SELECT 1'.vp3_ad_live_sql().' LIMIT 1')->fetchColumn())return $match;
+        if(!$testCampaign&&!$db->query('SELECT 1 FROM vp3_ad_campaigns_v1 LIMIT 1')->fetchColumn())return $match;
         $match['winner']=null;$match['eligible']=[];$match['reason']='No published campaign targets a product keyword observed in this photo.';
         return $match;
     }
