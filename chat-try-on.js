@@ -17,7 +17,7 @@
     <section data-crop hidden><p>Frame the product using the four edges, or drag across the image.</p>
     <canvas aria-label="Frozen screen for selecting a product"></canvas><div data-edges></div><button data-use>Use selected area</button> <button data-discard>Cancel selection</button></section>
     <label>Product details (optional)<input data-details maxlength="500" placeholder="Add a detail you want in the try-on"></label>
-    <label><input data-placement type="checkbox" checked> Match my product photo to sample ads and show a match in Chat</label>
+    <label><input data-placement type="checkbox" checked> Match my product photo to sponsored products and show a match in Chat</label>
     <label data-personal-label><input data-personal type="checkbox"> Use my likeness in direct-to-me ads with this portrait</label>
     <button data-revoke hidden>Turn off saved ad likeness permission</button>
     <details data-testing><summary>Sponsored ad testing</summary>
@@ -25,8 +25,8 @@
     <option value="photo">Analyze my product photo</option><option value="striped">Navy striped shirt</option><option value="competing">Shirt with no other details</option>
     <option value="eyewear">Sunglasses keywords</option><option value="none">Ceramic bowl with no matching ad</option>
     <option value="details">Use the product details I entered</option><option value="brand">Simulate a known catalog product</option></select></label>
-    <p>Each sample ad includes product keywords, campaign artwork and an affiliate link. Photo analysis reads the product image. The other scenarios simulate a match.</p>
-    <button data-match>Preview ad match</button><p data-observation hidden></p><p data-keywords hidden></p><p data-reason role="status"></p><img data-creative alt="Selected sample campaign" hidden>
+    <p>Photo analysis compares your product with published campaigns. The other scenarios use sample ads.</p>
+    <button data-match>Preview ad match</button><p data-observation hidden></p><p data-keywords hidden></p><p data-reason role="status"></p><img data-creative alt="Selected campaign artwork" hidden>
     <a data-destination hidden target="_blank" rel="noopener"></a>
     <p>Matching uses no ad funds. Personalizing a matched ad runs one additional image generation.</p></details>
     <p>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
@@ -111,6 +111,8 @@
   }
   const trigger=document.createElement('button');trigger.type='button';trigger.textContent='Try this on';trigger.className='vp3-image-upload-button';
   tools.prepend(trigger);
+  const campaigns=document.createElement('a');campaigns.textContent='Advertising Specialist';
+  campaigns.href=new URL('advertising.php',location.href).href;tools.append(campaigns);
   function act(fn){return async()=>{const s=session;try{await fn(s);}catch(e){if((!s||current(s))&&e.name!=='AbortError')say(e.message);}};}
   trigger.onclick=act(open);el('close').onclick=reset;dialog.addEventListener('close',()=>{if(!dialog.open&&!session?.awaitingShare)reset();});
   for(const evt of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','vp3:participant-task-context','pagehide'])window.addEventListener(evt,reset);
@@ -222,7 +224,8 @@
     const terms=match.advertising_keywords??match.keywords;
     keywords.hidden=!terms.length;
     keywords.textContent=terms.length?'Advertising keywords: '+terms.join(', '):'';
-    el('reason').textContent=prefix+match.reason;
+    const rankings=match.campaign&&match.winner?.startsWith('ad-')?(match.eligible||[]).slice(0,4).map(row=>row.label+' ('+row.hits.join(', ')+')'):[];
+    el('reason').textContent=prefix+match.reason+(rankings.length>1?' Ranked campaigns: '+rankings.join(' • '):'');
     const link=el('destination'),destination=match.campaign?.affiliate_url;
     link.hidden=!destination;
     if(destination){link.href=destination;link.textContent='Shop '+match.campaign.product+' at '+match.campaign.brand;}
@@ -291,7 +294,7 @@
           showMatch(placement.match);
           let ad=placement.generation;
           while(ad&&['queued','generating','approved','executing'].includes(ad.status)){
-            say('Try-on saved. Creating your personalized test ad…');
+            say('Try-on saved. Creating your personalized ad…');
             await new Promise(r=>setTimeout(r,1800));
             ad=(await api(s,'tick',{generation_id:ad.id})).generation;
           }
@@ -299,7 +302,7 @@
           check(s);
           if(ad&&runtime()?.openConversation)await runtime().openConversation(s.cid);else await runtime()?.syncConversation?.(s.cid);
           check(s);
-          say(brandFallback?'Try-on saved. The sponsored card uses the brand image because the personalized render did not complete.':placement.match.winner?'Try-on and sponsored test ad saved in this Chat.':placement.match.analysis==='unavailable'?'Try-on saved. Product photo analysis was unavailable.':'Try-on saved. No sample campaign matched.');
+          say(brandFallback?'Try-on saved. The sponsored card uses the brand image because the personalized render did not complete.':placement.match.winner?'Try-on and sponsored ad saved in this Chat.':placement.match.analysis==='unavailable'?'Try-on saved. Product photo analysis was unavailable.':'Try-on saved. No campaign matched.');
         }catch(error){if(current(s))say('Try-on saved. '+error.message);}
       }
     }finally{if(current(s)){s.busy=false;update(s);}}

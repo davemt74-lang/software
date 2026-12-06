@@ -82,7 +82,7 @@ try{
   assert.equal(calls.filter(c=>c.action==='try_on_generate').length,prior);
   await get('placement').check();assert.equal(await get('personal').isChecked(),false);
   await get('personal').check();await get('generate').click();
-  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('sponsored test ad saved'));
+  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('sponsored ad saved'));
   assert.deepEqual(calls.filter(c=>c.action==='try_on_generate').at(-1).test_ad,{scenario:'competing',likeness:true});
   assert(calls.some(c=>c.action==='tick'&&c.generation_id==='ad'));
   assert.equal(await get('personal').isChecked(),true);
