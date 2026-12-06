@@ -1236,12 +1236,18 @@
   }
   function renderCallbackPreparation(host,prep){
     if(!prep)return;
-    if(prep.quote){host.append(node('strong',null,'Last saved voicemail'),node('blockquote',null,prep.quote));}
+    if(prep.recorded_at)host.append(node('strong',null,'Last saved voicemail · '+displayTime(prep.recorded_at)));
+    if(voicemailKey(prep.voicemail_id)){
+      const audio=node('audio');audio.controls=true;audio.preload='none';audio.dataset.phoneRecordingKey=prep.voicemail_id;
+      const url=new URL('api/phone-recording-audio-v1.php',new URL(config.urlbase||'/',location.origin));url.searchParams.set('id',prep.voicemail_id);
+      audio.src=url.href;audio.setAttribute('aria-label','Play last voicemail');audioNodes.add(audio);host.append(audio);
+    }
+    if(prep.quote)host.append(node('blockquote',null,prep.quote));
     for(const item of prep.followups||[])host.append(node('p',null,(item.reviewed?'Reviewed follow-up · ':'Open question · ')+item.text));
     if(safeUrl(prep.report_url)){const link=node('a','vp3-phone-report','Open call report');link.href=safeUrl(prep.report_url);host.append(link);}
   }
   function callbackDate(prep,timezone){
-    if(!prep?.recorded_at||!prep.quote||!/\b(call me|call us|call back|give me a call)\b/i.test(prep.quote))return '';
+    if(!prep?.recorded_at||!prep.quote||!/\b(call me|call us|call back|return my call|give me a call)\b/i.test(prep.quote))return '';
     const days=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
     const words=prep.quote.toLowerCase().match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|tomorrow|today)\b/g)||[];
     if(words.length!==1||/\b(next|last|except|not|instead|or)\b/i.test(prep.quote))return '';

@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 
+function vp3_phone_return_settings_install_v1(PDO $pdo,string $suffix): void
+{
+    $pdo->exec('CREATE TABLE IF NOT EXISTS phone_return_schedules_v1(owner_user_id BIGINT NOT NULL,anchor BIGINT NOT NULL,event_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,anchor))'.$suffix);
+    $pdo->exec('CREATE TABLE IF NOT EXISTS phone_caller_name_settings_v1(owner_user_id BIGINT PRIMARY KEY,enabled SMALLINT NOT NULL DEFAULT 0,revision BIGINT NOT NULL)'.$suffix);
+    require_once __DIR__.'/schema-metadata.php';
+    schema_metadata_ensure_index($pdo,'phone_browser_deliveries_v1','idx_phone_return_chat_v1',['owner_user_id','conversation_id','chat_agent_id','chat_message_id']);
+}
+
 /** Private Chat deliveries establish which calls a callback can settle. */
 function vp3_phone_returns_v1(PDO $pdo,array $scope,array $numbers,array $visible=[],array &$cardStates=[]): array
 {
@@ -107,11 +115,11 @@ function vp3_phone_callback_preparation_v1(PDO $pdo,array $scope,array $input): 
     $line=vp3_phone_workspace_number_v1($pdo,$scope,vp3_phone_workspace_id_v1($input['number_id']??null));
     $group=array_column(vp3_phone_returns_v1($pdo,$scope,[$line]),null,'anchor')[$anchor]??null;
     if(!$group)throw new RuntimeException('This call has left your return list.',409);
-    $out=['quote'=>'','recorded_at'=>'','followups'=>[],'report_url'=>''];
+    $out=['quote'=>'','recorded_at'=>'','voicemail_id'=>'','followups'=>[],'report_url'=>''];
     if(!has_permission('artist_listening.access',$scope['user'])||!vp3_phone_recording_schema_ready_v1($pdo))return $out;
     require_once __DIR__.'/agent-operator-followups-v1.php';
     require_once __DIR__.'/agent-chat-boundary-v380.php';
-    $q=$pdo->prepare("SELECT * FROM phone_recording_jobs_v1 WHERE owner_user_id=? AND conversation_id=? AND agent_id=? AND phone_number_id=? AND peer_e164=? AND state='ready' AND session_id>0 ORDER BY created_epoch DESC,id DESC LIMIT 8");
+    $q=$pdo->prepare("SELECT * FROM phone_recording_jobs_v1 WHERE owner_user_id=? AND conversation_id=? AND agent_id=? AND phone_number_id=? AND peer_e164=? AND state='ready' AND error_code<>'recording_unavailable' ORDER BY created_epoch DESC,id DESC LIMIT 8");
     $q->execute([$scope['owner_user_id'],$scope['conversation_id'],$line['agent_id'],$line['id'],$group['peer_e164']]);
     $refs=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
@@ -119,22 +127,26 @@ function vp3_phone_callback_preparation_v1(PDO $pdo,array $scope,array $input): 
         try{$call=vp3_phone_recording_call_v1($pdo,$job);}catch(RuntimeException){continue;}
         if(($call['transport_kind']??'browser')!=='browser'||!empty($call['paired_profile_id'])||(int)($call['conversation_id']??0)!==$scope['conversation_id']
             ||($call['peer_e164']??$call['caller_e164']??'')!==$group['peer_e164'])continue;
+        $latestVoicemail=!$out['recorded_at']&&vp3_phone_voicemail_job_v1($job);
+        if($latestVoicemail){
+            $out['voicemail_id']='job-'.(int)$job['id'];$out['recorded_at']=gmdate(DATE_ATOM,(int)$job['created_epoch']);
+        }
         $ev=vp3_operator_recording_evidence_v1($pdo,$scope['user'],$scope['agent_id'],$job,$call);
         if(empty($ev['transcript_saved']))continue;
         if($ev['report_saved']){
             $refs[]='followup:'.$job['public_id'];
             if(!$out['report_url'])$out['report_url']=url('/artist-listening.php?session='.(int)$job['session_id']);
         }
-        if(!$out['recorded_at']&&vp3_phone_voicemail_job_v1($job)){
-            $out['recorded_at']=gmdate(DATE_ATOM,(int)$job['created_epoch']);
+        if($latestVoicemail){
             $s=$pdo->prepare("SELECT transcript_text FROM artist_transcript_segments_v172 WHERE session_id=? AND segment_type='transcript' ORDER BY segment_index,id LIMIT 12");
             $s->execute([(int)$job['session_id']]);$transcript=trim(implode(' ',$s->fetchAll(PDO::FETCH_COLUMN)));
             // Preserve the actual request, including any qualifier such as “after two”.
-            preg_match('/[^.!?\n]{0,90}\b(?:call me|call us|call back|give me a call)\b[^.!?\n]{0,170}/iu',$transcript,$match);
+            preg_match('/[^.!?\n]{0,90}\b(?:call me|call us|call back|return my call|give me a call)\b[^.!?\n]{0,170}/iu',$transcript,$match);
             $out['quote']=trim($match[0]??mb_substr($transcript,0,260));
         }
     }
     if($refs){
+        require_once __DIR__.'/user-agent-system-v236.php';
         $agent=vp3_agent_chat_resolve_agent_v380($pdo,$scope['user'],$scope['agent_id']);
         $scope['principal']=vp3_agent_chat_principal_v380($scope['user'],$agent);
         $book=vp3_operator_followup_queue_v1($pdo,$scope,new DateTimeImmutable('now'),$refs);

@@ -79,12 +79,11 @@ function vp3_phone_workspace_ensure_schema_v1(PDO $pdo): void
     }
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_preferences_v1(owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,selected_number_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,agent_id))'.$suffix);
     vp3_phone_browser_settings_install_v1($pdo);
-    $pdo->exec('CREATE TABLE IF NOT EXISTS phone_return_schedules_v1(owner_user_id BIGINT NOT NULL,anchor BIGINT NOT NULL,event_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,anchor))'.$suffix);
-    $pdo->exec('CREATE TABLE IF NOT EXISTS phone_caller_name_settings_v1(owner_user_id BIGINT PRIMARY KEY,enabled SMALLINT NOT NULL DEFAULT 0,revision BIGINT NOT NULL)'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_favorites_v1(owner_user_id BIGINT NOT NULL,contact_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,contact_id))'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_numbers_v1(phone_number_id BIGINT PRIMARY KEY,owner_user_id BIGINT NOT NULL,agent_id BIGINT NOT NULL,browser_enabled SMALLINT NOT NULL DEFAULT 0,recording_enabled SMALLINT NOT NULL DEFAULT 0)'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_presence_v1(owner_user_id BIGINT PRIMARY KEY,last_epoch BIGINT NOT NULL,conversation_id BIGINT NULL,chat_agent_id BIGINT NOT NULL DEFAULT 0)'.$suffix);
     $pdo->exec('CREATE TABLE IF NOT EXISTS phone_browser_deliveries_v1(owner_user_id BIGINT NOT NULL,event_key VARCHAR(150) NOT NULL,chat_message_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,chat_agent_id BIGINT NOT NULL,PRIMARY KEY(owner_user_id,event_key))'.$suffix);
+    vp3_phone_return_settings_install_v1($pdo,$suffix);
     require_once __DIR__.'/agent-phone-shell-v1.php';
     vp3_agent_phone_shell_install_v1($pdo);
     require_once __DIR__.'/phone-test-mode-v1.php';

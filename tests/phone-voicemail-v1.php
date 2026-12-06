@@ -135,6 +135,11 @@ try{
  c($counts===['fetch'=>1,'speech'=>1]&&(int)$job['session_id']>0&&(int)$job['analysis_dispatched']===0,'existing worker transcribes voicemail without call analysis');
  $message=$pdo->query('SELECT * FROM chat_messages WHERE id='.(int)$job['report_message_id'])->fetch();$marker=json_decode($message['context_json'],true)['phone_v1'];
  c((int)$message['conversation_id']===12&&$marker['call_id']==='legacy-201'&&$marker['voicemail_id']==='job-'.$id&&str_contains($message['message'],'+16025550999')&&str_contains($message['message'],'Please return my call tomorrow.'),'Chat report preserves original caller call Agent and canonical transcript');
+ $returnScope=['conversation_id'=>12,'agent_id'=>7];
+ $returnState=api('GET',$returnScope)['state'];$toReturn=array_column($returnState['calls_to_return'],null,'public_id')['legacy-201'];
+ $prep=api('GET',$returnScope+['action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']])['preparation'];
+ c($prep['quote']==='Please return my call tomorrow'&&$prep['voicemail_id']==='job-'.$id,'callback preparation reads the signed voicemail transcript and original audio');
+ bad(fn()=>api('GET',['conversation_id'=>11,'agent_id'=>0,'action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']]),'another owner Chat cannot open this caller preparation');
  $media=vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id);c(is_file($media['path']),'voicemail keeps private canonical playback');
  bad(fn()=>vp3_phone_voicemail_post_v1($pdo,$foreignScope,'job-'.$id),'foreign owner cannot post voicemail');bad(fn()=>vp3_phone_voicemail_delete_v1($pdo,array_replace($scope,['agent_id'=>9]),'job-'.$id),'another scoped Agent cannot delete voicemail');
  $saved=vp3_phone_voicemail_save_settings_v1($pdo,$scope,['number_id'=>1,'expected_revision'=>4,'rings'=>4,'transcribe'=>false,'announce'=>false])['voicemail_settings'];
