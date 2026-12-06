@@ -372,7 +372,7 @@ function vp3_image_admit_v1(PDO $pdo,array $user,int $cid,int $aid,?int $turn,st
         $q->execute([$uid,$turn??$id]);$old=$q->fetch(PDO::FETCH_ASSOC);
         if($old){
             $saved=json_decode($old['config_json'],true,16,JSON_THROW_ON_ERROR);
-            $config=$configure($saved['model']);
+            $config=$configure($saved['model'],$saved);
             if(isset($saved['provider_route']))$config['provider_route']=$saved['provider_route'];
             if(isset($saved['funding_source']))$config['funding_source']=$saved['funding_source'];
             if(!isset($saved['count'])&&($config['count']??1)===1)unset($config['count']);

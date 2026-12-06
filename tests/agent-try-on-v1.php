@@ -85,3 +85,26 @@ $updated=$cards()[1];$meta=json_decode($updated['context_json'],true);
 expectTry($sent&&$out['status']==='completed'&&$card['id']===$updated['id']&&$meta['canvas_media']['asset_ids']===[$out['asset']['id']]&&count($cards())===2,'personalized image replaces the fallback in the same sponsored card');
 
 expectTry($meta['actions'][0]['url']===vp3_sample_ads_catalog()['mesa']['affiliate_url']&&str_contains($meta['actions'][0]['label'],'Mesa Field'),'personalization preserves the winning campaign’s complete affiliate URL on the feed card');
+$requests=0;
+$look=static function($photo)use(&$requests,$photos){
+    ++$requests;
+    expectTry($photo==='data:image/png;base64,'.$photos[0]['b64_json'],'only selected product pixels reach visual keyword extraction');
+    return ['ok'=>true,'answer'=>'{"keywords":["shirt","striped","navy"]}'];
+};
+$analyze=static fn($product,$model)=>vp3_try_on_action($pdo,$user,$principal,$ctx,['action'=>'try_on_ad_preview','scenario'=>'photo','product'=>$product],$model)['match'];
+$visual=$analyze($choices[0],$look);
+expectTry($visual['winner']==='northline'&&$visual['brand_evidence']==='none'&&$visual['analysis']==='complete','visual tags match the campaign without a typed description');
+$again=$analyze($choices[0],$look);
+expectTry($again===$visual&&$requests===1,'preview and generation can reuse exact product analysis');
+$photoInput=array_replace($input,['details'=>'','request'=>bin2hex(random_bytes(16)),'test_ad'=>['scenario'=>'photo','likeness'=>false]]);
+$job=$run($photoInput);$tick($job,$render);
+expectTry($result($job)['match']['campaign']['affiliate_url']===$visual['campaign']['affiliate_url'],'real-photo mode delivers the winning affiliate link');
+$_SESSION['vp3_try_on_photo_matches']=[];
+expectTry($run($photoInput)['id']===$job['id'],'generation replay retains its frozen match when the session cache expires');
+$unclear=$analyze($choices[0],static fn()=>['ok'=>true,'answer'=>'{"keywords":[]}']);
+expectTry($unclear['analysis']==='complete'&&$unclear['winner']===null,'unclear product returns no ad');
+$_SESSION['vp3_try_on_photo_matches']=[];
+$failed=$analyze($choices[0],static fn()=>['ok'=>false]);
+expectTry($failed['analysis']==='unavailable'&&$failed['winner']===null,'unavailable vision cannot invent a match');
+$job=$run(array_replace($photoInput,['request'=>bin2hex(random_bytes(16))]));
+expectTry($tick($job,$render)['status']==='completed'&&$result($job)['match']['analysis']==='unavailable','try-on succeeds independently of product analysis failure');

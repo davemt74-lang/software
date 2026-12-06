@@ -20,7 +20,7 @@ function vp3_sample_ads_match(string $scenario,string $details): array
         'competing'=>['shirt',''],
         'eyewear'=>['amber tortoiseshell sunglasses',''],
         'none'=>['ceramic bowl',''],
-        'details'=>[$details,''],
+        'details','photo'=>[$details,''],
         default=>throw new InvalidArgumentException('Choose a sample ad scenario.')
     };
     $words=preg_split('/[^a-z0-9-]+/',strtolower($terms),-1,PREG_SPLIT_NO_EMPTY)?:[];

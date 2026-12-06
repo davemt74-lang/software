@@ -26,7 +26,7 @@ const server=http.createServer(async(req,res)=>{
       if(b.action==='try_on_generate')out={generation:{id:'job',status:'queued'}};
       if(['try_on_ad_preview','try_on_ad_result'].includes(b.action)){
         out={match:{winner:'mesa',campaign:{brand:'Mesa Field',product:'Field overshirt',affiliate_url:'/assets/try-on-samples/mesa.html?ref=vp3-demo&campaign=mesa'},keywords:['shirt'],creative:'/photo',reason:'Matched on shirt.'}};
-        if(b.action==='try_on_ad_result')out.generation={id:'ad',status:'queued'};
+        if(b.action==='try_on_ad_result'&&calls.filter(c=>c.action==='try_on_generate').at(-1)?.test_ad?.likeness)out.generation={id:'ad',status:'queued'};
       }
       if(b.action==='tick')out={generation:{id:'job',status:'completed',asset:{available:true,url:'/photo'}}};
     }
@@ -48,8 +48,10 @@ try{
   const d=page.locator('dialog'),get=n=>d.locator('[data-'+n+']'),open=()=>page.getByRole('button',{name:'Try this on',exact:true}).click();
   await open();await get('file').setInputFiles({name:'product.jpg',mimeType:'image/jpeg',buffer:jpeg});await get('product').waitFor();
   await get('grants').selectOption('0');await get('portrait').waitFor();await get('remember').check();
-  await get('details').fill('Green frames');assert.equal(calls.filter(c=>c.action==='try_on_generate').length,0);
-  await get('generate').click();await get('output').waitFor();assert.equal(calls.find(c=>c.action==='try_on_generate').details,'Green frames');
+  assert.equal(await get('load').innerText(),'Add photo');
+  assert.equal(await get('details').inputValue(),'');assert.equal(calls.filter(c=>c.action==='try_on_generate').length,0);
+  await get('generate').click();await get('output').waitFor();assert.equal(calls.find(c=>c.action==='try_on_generate').details,'');
+  const analysis=calls.find(c=>c.action==='try_on_ad_preview');assert.equal(analysis.scenario,'photo');assert.deepEqual(analysis.product,calls.find(c=>c.action==='try_on_generate').product);assert(!('portrait' in analysis));
   await get('close').click();await open();await get('portrait').waitFor();assert(await get('remember').isChecked());
   await get('screen').click();const range=d.locator('[data-edges] input').first();
   await range.fill('50');await get('use').click();await get('product').waitFor();
