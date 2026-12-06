@@ -285,3 +285,17 @@ limit leaves the itinerary intact. On confirmed arrival, private Agent Chat
 gets the checklist and the paired phone can open it if that list is shared
 with that phone. Push follows the existing list and phone notification settings.
 This release uses the existing place-list, return-reminder and trip tables.
+
+Multiple places per list item
+
+After extracting the release, run Database Upgrade. In Tasks & Lists, open a list
+and choose Add places on an item. Select the trip connection and all saved places
+or confirmed past stops where the item can be completed. Save places with no
+boxes checked to remove that item's places for the selected connection.
+
+Find errands on my route in Agent Chat and On the Way compares the road detours
+for those places. Completing the item removes it from the suggestions for every
+place. At confirmed arrival, the companion's shared list puts open matching
+items first and labels them For this stop. Other items retain their usual order.
+The list must already be shared with that phone. Arrival ordering uses the same
+one-hour window as the existing Ready for this trip notice.

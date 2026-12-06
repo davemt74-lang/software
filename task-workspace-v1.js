@@ -85,6 +85,8 @@
       if (item.kind === 'list') actions.append(button('Share with phones',() => shareView(item)),button('Follow-through',() => followthroughView(item)));
       if (['task','list'].includes(item.kind)&&!item.archived_at&&Number(scope.agent)===0)
         actions.append(button(item.kind==='list'?'Request list research':'Request item research',()=>act({action:'research_interest'})));
+      if (list&&!list.archived_at&&item.kind==='task'&&!item.archived_at&&Number(scope.agent)===0)
+        actions.append(button('Add places',()=>itemPlacesView(item)));
       if (item.kind==='list'&&!item.archived_at&&Number(scope.agent)===0) actions.append(button('Attach to a place',()=>placeView(item)));
       if (item.reminder) actions.append(button('History & follow-ups',() => historyView(item)));
       if (item.archived_at) actions.append(button('Restore',() => act({action:'restore'})));
@@ -349,6 +351,39 @@
         if(!data.events.length)body.append(el('p','No follow-through activity recorded yet.'));
         const states={off:'Alerts off',pending:'Waiting for reminder worker',queued:'Push queued',push_accepted:'Push service accepted',device_reported_display:'Device reported display',opened:'Opened',not_configured:'Phone notifications not configured',unavailable:'Phone delivery unavailable',cancelled:'No longer current',skipped:'Queue capacity reached',retry:'Push retry pending'};
         for(const e of data.events){const entry=el('article','','vp3-task-entry');entry.append(el('strong',e.title),el('p',e.phone+' · '+e.kind.replaceAll('_',' ')+(e.note?' · '+e.note:'')),el('small',new Date(e.created_epoch*1000).toLocaleString()+' · '+(states[e.notice_state]||e.notice_state.replaceAll('_',' '))+' · Chat '+e.owner_delivery));body.append(entry);}
+      }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
+    }
+    async function itemPlacesView(item){
+      if(!live()||busy||!list)return;
+      const token=extensionView('item-places'),listId=list.id;
+      try{
+        const data=await request(scope,{action:'item_places_read',id:item.id,list_id:listId},controller.signal);
+        if(!live()||token!==generation)return;
+        notice('');
+        const form=el('form','','vp3-task-editor');form.append(el('h3','Places for '+item.title));
+        const device=field(form,'Trip connection','select'),places=el('fieldset'),save=el('button','Save places');
+        for(const d of data.devices)device.append(new Option(d.name,d.id));
+        const first=data.devices.find(d=>data.selections[d.id]?.keys.length);
+        if(first)device.value=first.id;
+        function render(){
+          places.replaceChildren(el('legend','Places where you can finish this item'));
+          const selection=data.selections[device.value],sources=data.sources.filter(s=>!s.device||s.device===device.value);
+          for(const s of sources){
+            const label=el('label'),check=el('input');check.type='checkbox';check.value=s.key;
+            check.checked=Boolean(selection?.keys.includes(s.key));label.append(check,el('span',s.label));places.append(label);
+          }
+          if(!sources.length)places.append(el('p','Save a place or confirm a trip stop to choose it here.'));
+          if(!data.devices.length)places.append(el('p','Pair a trip companion to save item places.'));
+          save.disabled=!selection;
+        }
+        device.onchange=render;save.type='submit';
+        form.onsubmit=event=>{
+          event.preventDefault();
+          const keys=[...places.querySelectorAll('input:checked')].map(input=>input.value);
+          if(data.selections[device.value])void command(null,{action:'item_places_save',id:item.id,list_id:listId,device_id:device.value,
+            source_keys:keys,rule_version:data.selections[device.value].revision});
+        };
+        render();form.append(places,save);body.replaceChildren(form);
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
     }
     async function placeView(item) {

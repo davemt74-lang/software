@@ -1,3 +1,4 @@
+import {exerciseItemPlaces} from './item-places-browser-v1.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
@@ -71,4 +72,5 @@ export async function exerciseRouteErrands({desktop,handset,unrelated,db,site,ow
     assert.ok(!otherLists.lists.some(l=>l.name==='Cable errands'));
   }finally{stopDurations.delete(-112.04);if(!page.isClosed())await page.close();}
   await data(await ownerAPI('owner_trip_end',{device_id:device.id,share_ref:loc.point.share_ref}));
+  await exerciseItemPlaces({desktop,handset,unrelated,db,site,owner,ownerAPI,phoneAPI,data,device,destination});
 }

@@ -48,6 +48,23 @@ function vp3_checklist_recap_schema_v1(PDO $pdo,string $tail):void
     )".$tail);
 }
 
+function vp3_item_places_schema_v1(PDO $pdo,string $tail):void
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_item_places_v1 (
+        list_id BIGINT UNSIGNED NOT NULL,task_id BIGINT UNSIGNED NOT NULL,device_id CHAR(32) NOT NULL,
+        credential_hash CHAR(64) NOT NULL,source_key VARCHAR(40) NOT NULL,conversation_id BIGINT UNSIGNED NOT NULL,
+        version CHAR(32) NOT NULL UNIQUE,PRIMARY KEY(device_id,list_id,task_id,source_key),
+        FOREIGN KEY(device_id) REFERENCES vp3_phone_devices_v1(id) ON DELETE CASCADE,
+        FOREIGN KEY(list_id,task_id) REFERENCES agent_task_list_items_v1(list_id,task_id) ON DELETE CASCADE,
+        FOREIGN KEY(conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE
+    )".$tail);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_item_place_notice_v1 (
+        notice_ref CHAR(32) NOT NULL,version CHAR(32) NOT NULL,PRIMARY KEY(notice_ref,version),
+        FOREIGN KEY(notice_ref) REFERENCES agent_place_list_phone_v1(notice_ref) ON DELETE CASCADE,
+        FOREIGN KEY(version) REFERENCES agent_item_places_v1(version) ON DELETE CASCADE
+    )".$tail);
+}
+
 function vp3_task_place_list_schema_v1(PDO $pdo): void
 {
     $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -91,6 +108,7 @@ function vp3_task_place_list_schema_v1(PDO $pdo): void
         conversation_id BIGINT NOT NULL,created_epoch BIGINT NOT NULL,PRIMARY KEY(owner_user_id,kind,record_id,conversation_id),
         FOREIGN KEY(owner_user_id) REFERENCES users(id) ON DELETE CASCADE
     )".$tail);
+    vp3_item_places_schema_v1($pdo,$tail);
     if($sqlite)$pdo->exec('CREATE INDEX IF NOT EXISTS idx_place_list_fix ON agent_place_lists_v1(owner_user_id,device_id)');
 }
 function vp3_task_lists_ready_v1(PDO $pdo): bool
