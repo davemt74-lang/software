@@ -26,15 +26,25 @@
     root.querySelector('[data-cfh280-sites]').innerHTML=(report.sites||[]).length?(report.sites||[]).map(site).join(''):'<div class="cfh280-empty">No origin-reported federation health state yet.</div>';
     root.querySelector('[data-cfh280-history]').innerHTML=(report.history||[]).length?(report.history||[]).slice(0,40).map(history).join(''):'<div class="cfh280-empty">No mirrored federation health events yet.</div>';
   }
+  let activeRequest=null;
   async function load(){
+    if(activeRequest||document.hidden)return;
+    const controller=new AbortController();activeRequest=controller;
+    const timer=setTimeout(()=>controller.abort(),12000);
     const status=root.querySelector('[data-cfh280-status]');status.textContent='Refreshing…';
-    const response=await fetch(endpoint,{credentials:'same-origin',headers:{'Accept':'application/json'}});
-    const data=await response.json();
-    if(!response.ok||data.ok===false)throw new Error(data.error||'Federation Agent health unavailable.');
-    render(data.federation_agent_health||{});
-    status.textContent='Origin-reported mirror · Cloud read only';
+    try{
+      const response=await fetch(endpoint,{credentials:'same-origin',headers:{Accept:'application/json'},signal:controller.signal});
+      const data=await response.json();
+      if(!response.ok||data.ok===false)throw new Error(data.error||'Federation Agent health unavailable.');
+      render(data.federation_agent_health||{});
+      status.textContent='Origin-reported mirror · Cloud read only';
+    }catch(error){
+      render({});status.textContent=error.name==='AbortError'?'Health refresh timed out. Try again.':error.message;
+    }finally{clearTimeout(timer);activeRequest=null;}
   }
-  root.querySelector('[data-cfh280-refresh]')?.addEventListener('click',()=>load().catch(err=>root.querySelector('[data-cfh280-status]').textContent=err.message));
+  root.querySelector('[data-cfh280-refresh]')?.addEventListener('click',load);
   window.loadCloudFederationAgentHealth=load;
-  load().catch(err=>root.querySelector('[data-cfh280-status]').textContent=err.message);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void load();});
+  setInterval(load,10000);
+  void load();
 })();
