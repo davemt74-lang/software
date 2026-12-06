@@ -268,6 +268,39 @@ function tracky_v280_fah_ingest(PDO $pdo,int $userId,string $reportingSiteId,arr
     return ['accepted'=>true,'changed'=>1,'stale'=>0,'idempotent'=>0];
 }
 
+/** Apply the recovery rule to stored snapshots, including those from earlier senders. */
+function tracky_v280_fah_read_projection(array $health,array $pendingSites=[]): array
+{
+    foreach(['sites','active_issues'] as $section){
+        foreach($health[$section]??[] as $index=>$site){
+            $id=$site['site_id']??'';
+            $pending=in_array($site['state']??'',['recovering','reconciling'],true)||!empty($site['reconciliation_required']);
+            if(!$pending&&!isset($pendingSites[$id]))continue;
+            if($section==='sites' && $id!=='')$pendingSites[$id]=true;
+            if(isset($site['fresh']))$site['fresh']=false;
+            if(isset($site['recovery_complete']))$site['recovery_complete']=false;
+            foreach(['semantic_state'=>'stale','physical_claims'=>'do_not_claim_current','agent_use'=>'qualified_stale'] as $key=>$value){
+                if(($site['trust'][$key]??null)==='current')$site['trust'][$key]=$value;
+            }
+            if(($site['trust']['reason']??null)==='authoritative_reconciliation_current'){
+                $site['trust']['reason']='authoritative_reconciliation_not_current';
+            }
+            if(isset($pendingSites[$id])&&($site['state']??null)==='current')$site['state']='reconciling';
+            $health[$section][$index]=$site;
+        }
+    }
+    if(isset($health['counts'],$health['sites'])){
+        $states=array_count_values(array_column($health['sites'],'state'));
+        $health['counts']['current']=$states['current']??0;
+        $health['counts']['recovering']=($states['recovering']??0)+($states['reconciling']??0);
+        $health['counts']['degraded']=$health['counts']['recovering']+($states['degraded']??0)+($states['stale']??0);
+    }
+    if(is_array($health['agent_context']??null)){
+        $health['agent_context']=tracky_v280_fah_read_projection($health['agent_context'],$pendingSites);
+    }
+    return $health;
+}
+
 function tracky_v280_fah_report(PDO $pdo,int $userId): array
 {
     if($userId<1)return ['available'=>false,'protocol'=>VP3_TRACKY_AGENT_HEALTH_PROTOCOL_V280];
@@ -277,7 +310,7 @@ function tracky_v280_fah_report(PDO $pdo,int $userId): array
     foreach($q->fetchAll()?:[] as $row){
         $decoded=json_decode((string)($row['snapshot_json']??''),true);
         if(!is_array($decoded))continue;
-        $snapshots[]=['reporting_site_id'=>(string)$row['reporting_site_id'],'updated_at'=>(string)$row['updated_at'],'health'=>$decoded];
+        $snapshots[]=['reporting_site_id'=>(string)$row['reporting_site_id'],'updated_at'=>(string)$row['updated_at'],'health'=>tracky_v280_fah_read_projection($decoded)];
     }
     return [
       'available'=>!empty($snapshots),

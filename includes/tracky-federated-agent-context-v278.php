@@ -468,6 +468,10 @@ function tracky_v278_agent_context_report(PDO $pdo,int $userId): array
     foreach($q->fetchAll()?:[] as $row){
         $decoded=json_decode((string)($row['context_json']??''),true);
         if(!is_array($decoded))continue;
+        if(is_array($decoded['federation_agent_health']??null)){
+            require_once __DIR__.'/tracky-federation-agent-health-v280.php';
+            $decoded['federation_agent_health']=tracky_v280_fah_read_projection($decoded['federation_agent_health']);
+        }
         $snapshots[]=[
           'reporting_site_id'=>(string)$row['reporting_site_id'],
           'updated_at'=>(string)$row['updated_at'],
