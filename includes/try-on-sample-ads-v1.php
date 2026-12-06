@@ -1,0 +1,143 @@
+<?php
+declare(strict_types=1);
+
+/** Test inventory only. Bids are simulated cents. No merchant, ledger or affiliate calls. */
+function vp3_sample_ads_catalog(): array
+{
+    return [
+        'northline'=>['affiliate_url'=>url('/assets/try-on-samples/northline.html?ref=vp3-demo&campaign=northline'),'brand'=>'Northline Studio','product'=>'Harbor stripe shirt','category'=>'shirt','keywords'=>['shirt','striped','navy','button-down'],'bid'=>35],
+        'mesa'=>['affiliate_url'=>url('/assets/try-on-samples/mesa.html?ref=vp3-demo&campaign=mesa'),'brand'=>'Mesa Field','product'=>'Everyday field overshirt','category'=>'shirt','keywords'=>['shirt','olive','overshirt'],'bid'=>65],
+        'sol'=>['affiliate_url'=>url('/assets/try-on-samples/sol.html?ref=vp3-demo&campaign=sol'),'brand'=>'Sol Arcade','product'=>'Amber lens frames','category'=>'sunglasses','keywords'=>['sunglasses','amber','tortoiseshell'],'bid'=>50],
+    ];
+}
+
+function vp3_sample_ads_match(string $scenario,string $details): array
+{
+    $catalog=vp3_sample_ads_catalog();
+    [$terms,$brand]=match($scenario){
+        'brand'=>['shirt','northline'],
+        'striped'=>['navy striped shirt',''],
+        'competing'=>['shirt',''],
+        'eyewear'=>['amber tortoiseshell sunglasses',''],
+        'none'=>['ceramic bowl',''],
+        'details'=>[$details,''],
+        default=>throw new InvalidArgumentException('Choose a sample ad scenario.')
+    };
+    $words=preg_split('/[^a-z0-9-]+/',strtolower($terms),-1,PREG_SPLIT_NO_EMPTY)?:[];
+    $aliases=['shirts'=>'shirt','overshirts'=>'overshirt','stripes'=>'striped','eyewear'=>'sunglasses','sunglass'=>'sunglasses'];
+    $words=array_map(static fn($w)=>$aliases[$w]??$w,$words);
+    if(in_array('overshirt',$words,true))$words[]='shirt';
+    $words=array_values(array_unique($words));$eligible=[];
+    foreach($catalog as $id=>$ad){
+        if(!in_array($ad['category'],$words,true))continue;
+        $hits=array_values(array_intersect($ad['keywords'],$words));
+        $eligible[]=['id'=>$id,'hits'=>$hits,'priority'=>$brand===$id,'bid'=>$ad['bid']];
+    }
+    usort($eligible,static fn($a,$b)=>($b['priority']<=>$a['priority'])?:(count($b['hits'])<=>count($a['hits']))?:($b['bid']<=>$a['bid'])?:strcmp($a['id'],$b['id']));
+    $winner=$eligible[0]??null;
+    $reason=!$winner?'No sample campaign targets this product category.':($winner['priority']?'This preset simulates a link to a Northline catalog item. Northline gets the first opportunity.':'Matched on product keywords. Equal matches are ranked by simulated bid.');
+    return ['scenario'=>$scenario,'brand_evidence'=>$brand!==''?'simulated_catalog_link':'none','keywords'=>$words,'eligible'=>$eligible,'winner'=>$winner['id']??null,'reason'=>$reason];
+}
+
+function vp3_sample_ads_preview(array $match): array
+{
+    $id=$match['winner'];$ad=$id?vp3_sample_ads_catalog()[$id]:null;
+    return $match+['campaign'=>$ad,'creative'=>$id?url('/assets/try-on-samples/'.$id.'.jpg'):null];
+}
+
+/** Store the supplied campaign image once per owner. Caller holds the owner lock. */
+function vp3_sample_ads_asset(PDO $db,int $owner,string $id): int
+{
+    $ad=vp3_sample_ads_catalog()[$id]??throw new InvalidArgumentException('Unknown test campaign.');
+    $bytes=file_get_contents(dirname(__DIR__).'/assets/try-on-samples/'.$id.'.jpg');
+    if(!$bytes)throw new RuntimeException('Sample campaign image unavailable.');
+    $file='sample-ad-'.$id.'-'.substr(hash('sha256',$bytes),0,16).'.jpg';
+    $relative='private/user-media/'.$owner.'/'.$file;
+    $q=$db->prepare("SELECT id FROM user_media_assets WHERE user_id=? AND file_path=? AND source='try_on_ad_sample' ORDER BY id LIMIT 1");
+    $q->execute([$owner,$relative]);$existing=$q->fetchColumn();
+    $root=media_studio_ensure_user_root($owner);$path=$root.'/'.$file;
+    if(!is_file($path)||hash_file('sha256',$path)!==hash('sha256',$bytes)){
+        $tmp=tempnam($root,'test-ad-');
+        try{if(!$tmp||file_put_contents($tmp,$bytes)!==strlen($bytes)||!rename($tmp,$path))throw new RuntimeException('Could not save the sample creative.');}
+        finally{if($tmp&&is_file($tmp))unlink($tmp);}
+    }
+    if($existing)return (int)$existing;
+    $now=gmdate('Y-m-d H:i:s');
+    $db->prepare("INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,metadata_json,created_at,updated_at) VALUES(?,'photo',?,'image/jpeg',?,?,0,'try_on_ad_sample','{}',?,?)")
+        ->execute([$owner,$ad['brand'].' · '.$ad['product'],$relative,strlen($bytes),$now,$now]);
+    return (int)$db->lastInsertId();
+}
+
+function vp3_sample_ads_text(string $id,bool $personal): string
+{
+    $ad=vp3_sample_ads_catalog()[$id];
+    return 'Sponsored · Test ad · '.$ad['brand']."\n".$ad['product'].($personal?' · Personalized preview':'');
+}
+
+function vp3_sample_ads_card(PDO $db,array $row,array $match): array
+{
+    $owner=(int)$row['owner_user_id'];$chat=(int)$row['conversation_id'];$parent=$row['generation_id'];
+    $db->beginTransaction();
+    try{
+        vp3_image_lock_owner_v1($db,$owner);
+        vp3_image_lock_conversation_v1($db,$owner,$chat,(int)$row['agent_id']);
+        $q=$db->prepare("SELECT id,context_json FROM chat_messages WHERE conversation_id=? AND role='assistant' AND context_json LIKE ? ORDER BY id LIMIT 1");
+        $q->execute([$chat,'%"test_ad_parent":"'.$parent.'"%']);$card=$q->fetch(PDO::FETCH_ASSOC);
+        if($card){
+            $meta=json_decode($card['context_json'],true,16,JSON_THROW_ON_ERROR);
+            $db->commit();return ['message'=>(int)$card['id'],'creative'=>$meta['creative_asset']];
+        }
+        $id=$match['winner'];$asset=vp3_sample_ads_asset($db,$owner,$id);
+        $campaign=vp3_sample_ads_catalog()[$id];
+        $actions=[['type'=>'open_url','url'=>$campaign['affiliate_url'],'label'=>'Shop '.$campaign['product'].' at '.$campaign['brand']]];
+        $meta=['actions'=>$actions,'source'=>'try_on_sample_ad','test_ad_parent'=>$parent,'campaign'=>$id,'creative_asset'=>$asset,'canvas_media'=>['asset_ids'=>[$asset],'generation_ids'=>[]]];
+        $now=gmdate('Y-m-d H:i:s');
+        $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
+            ->execute([$chat,vp3_sample_ads_text($id,false),json_encode($meta,JSON_THROW_ON_ERROR),$now]);
+        $cardId=(int)$db->lastInsertId();
+        $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$chat,$owner]);
+        $db->commit();return ['message'=>$cardId,'creative'=>$asset];
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+}
+
+function vp3_sample_ads_follow(PDO $db,array $user,array $row): array
+{
+    $parent=json_decode($row['config_json'],true,16,JSON_THROW_ON_ERROR);
+    $test=$parent['test_ad']??null;
+    if(($parent['mode']??null)!=='try_on'||!$test||empty($row['asset_id'])||isset($parent['ad_delivery']))throw new DomainException('Complete a try-on with sample ads enabled first.',409);
+    $user=vp3_image_authority_v1($db,$user,$row);
+    $match=$test['match'];$result=['match'=>vp3_sample_ads_preview($match)];
+    if(!$match['winner'])return $result;
+    $card=vp3_sample_ads_card($db,$row,$match);
+    if(!$test['likeness'])return $result;
+    $owner=(int)$user['id'];$agent=(int)$row['agent_id'];$chat=(int)$row['conversation_id'];
+    $principal=['kind'=>$agent?'user_agent':'system','owner_user_id'=>$owner,'agent_id'=>$agent];
+    $key=hash('sha256','sample-ad-v1:'.$row['generation_id']);
+    $job=vp3_image_queue_work_v1($db,$user,$principal,['conversation_id'=>$chat],$key,
+        static function(string $model)use($db,$user,$agent,$chat,$card,$parent,$row,$match):array{
+            vp3_image_reference_cloud_v1($db,$user,$agent);
+            $portrait=vp3_try_on_reference($db,$user,$agent,$chat,$parent['references'][0],true,true);
+            unset($portrait['bytes']);
+            $source=vp3_image_reference_source_v1($db,$user,$card['creative'],true);
+            $product=vp3_try_on_reference($db,$user,$agent,$chat,['kind'=>'media','id'=>$card['creative'],'revision'=>$source['revision']],false,true);
+            unset($product['bytes']);
+            $id=$match['winner'];$ad=vp3_sample_ads_catalog()[$id];
+            return ['mode'=>'try_on','model'=>$model,'title'=>vp3_sample_ads_text($id,true),'size'=>'1024x1024','quality'=>'medium','count'=>1,'background'=>'opaque',
+                'ad_delivery'=>['message'=>$card['message'],'parent'=>$row['generation_id'],'campaign'=>$id],
+                'references'=>[$portrait,$product],'prompt'=>'Create a sample fashion campaign photograph. Show the person in Reference 1 wearing the exact product from Reference 2. Preserve likeness, product cut, colors, pattern and materials. Adapt the lighting and background from Reference 2. No lettering. Product: '.$ad['product']];
+        });
+    return $result+['generation'=>$job];
+}
+
+function vp3_sample_ads_deliver(PDO $db,array $row,array $delivery,int $asset): void
+{
+    $q=$db->prepare("SELECT context_json FROM chat_messages WHERE id=? AND conversation_id=? AND role='assistant'");
+    $key=[$delivery['message'],$row['conversation_id']];$q->execute($key);
+    $meta=json_decode((string)$q->fetchColumn(),true);
+    if(($meta['source']??null)!=='try_on_sample_ad'||$meta['test_ad_parent']!==$delivery['parent']||$meta['campaign']!==$delivery['campaign'])throw new RuntimeException('Sample placement changed.');
+    $meta['canvas_media']['asset_ids']=[$asset];$meta['personalized']=true;
+    $db->prepare('UPDATE chat_messages SET message=?,context_json=? WHERE id=? AND conversation_id=?')
+        ->execute([vp3_sample_ads_text($delivery['campaign'],true),json_encode($meta,JSON_THROW_ON_ERROR),...$key]);
+    $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')
+        ->execute([gmdate('Y-m-d H:i:s'),$row['conversation_id'],$row['owner_user_id']]);
+}

@@ -24,6 +24,10 @@ const server=http.createServer(async(req,res)=>{
       if(b.action==='try_on_portrait')out={image:data};
       if(b.action==='reference')out={reference:{revision:'rev'+b.asset_id},asset:{id:b.asset_id,url:'/photo'}};
       if(b.action==='try_on_generate')out={generation:{id:'job',status:'queued'}};
+      if(['try_on_ad_preview','try_on_ad_result'].includes(b.action)){
+        out={match:{winner:'mesa',campaign:{brand:'Mesa Field',product:'Field overshirt',affiliate_url:'/assets/try-on-samples/mesa.html?ref=vp3-demo&campaign=mesa'},keywords:['shirt'],creative:'/photo',reason:'Matched on shirt.'}};
+        if(b.action==='try_on_ad_result')out.generation={id:'ad',status:'queued'};
+      }
       if(b.action==='tick')out={generation:{id:'job',status:'completed',asset:{available:true,url:'/photo'}}};
     }
     res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,...out}));
@@ -63,6 +67,19 @@ try{
   assert.equal(await page.evaluate(p=>VP3TryOn.fromCompanion({...p,owner:9}),payload),false);
   assert.equal(await page.evaluate(p=>VP3TryOn.fromCompanion(p),payload),true);assert.equal(await get('details').inputValue(),'Amber lenses');
   assert.equal(await get('generate').isEnabled(),true);
+  await get('testing').locator('summary').click();
+  await get('scenario').selectOption('competing');
+  const prior=calls.filter(c=>c.action==='try_on_generate').length;
+  await get('match').click();await get('creative').waitFor();
+  assert.equal(await get('destination').getAttribute('href'),'/assets/try-on-samples/mesa.html?ref=vp3-demo&campaign=mesa');
+  assert.match(await get('reason').innerText(),/Mesa Field/);
+  assert.equal(calls.filter(c=>c.action==='try_on_generate').length,prior);
+  await get('placement').check();assert.equal(await get('personal').isChecked(),false);
+  await get('personal').check();await get('generate').click();
+  await page.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('sponsored test ad saved'));
+  assert.deepEqual(calls.filter(c=>c.action==='try_on_generate').at(-1).test_ad,{scenario:'competing',likeness:true});
+  assert(calls.some(c=>c.action==='tick'&&c.generation_id==='ad'));
+  assert.equal(await get('personal').isChecked(),false);
   await page.evaluate(()=>window.dispatchEvent(new Event('stonefellow:chat-context-changing')));await d.waitFor({state:'hidden'});
   assert.equal(await get('product').getAttribute('src'),null);assert.deepEqual(errors,[]);
   console.log('Passed upload, approved and reused portraits, two-reference generation, one-time screen crop, camera and extension handoff journeys.');

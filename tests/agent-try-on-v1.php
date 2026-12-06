@@ -49,3 +49,39 @@ $out=$tick($job,static function($url,$body,$key)use($pdo,$transport){$answer=$tr
 expectTry($out['status']==='failed'&&count($out['assets'])===0,'revocation during generation suppresses publication');
 $input['portrait']=$choices[1];$input['request']=bin2hex(random_bytes(16));$job=$run($input);
 $out=$tick($job,static fn()=>image_fixture_response_v1());expectTry($out['status']==='completed','uploaded portrait works independently of participant grants');
+$preview=static fn($scenario,$details='')=>$call('try_on_ad_preview',['scenario'=>$scenario,'details'=>$details])['match'];
+$jobs=static fn()=>(int)$pdo->query('SELECT COUNT(*) FROM agent_image_generations_v1')->fetchColumn();
+$before=$jobs();
+expectTry($preview('brand')['brand_evidence']==='simulated_catalog_link'&&$preview('brand')['winner']==='northline','a simulated catalog link reserves the matching campaign');
+expectTry($preview('competing')['winner']==='mesa','equal shirt matches use the simulated bid');
+expectTry($preview('details','Northline navy striped shirt')['brand_evidence']==='none'&&$preview('details','Northline navy striped shirt')['eligible'][0]['priority']===false,'brand text cannot grant catalog priority');
+expectTry($preview('details','navy striped shirt')['winner']==='northline','extra relevant terms outrank the larger bid');
+expectTry($preview('eyewear')['winner']==='sol'&&$preview('none')['winner']===null&&$preview('details','amber')['winner']===null&&$jobs()===$before,'match previews need no render and filter by category');
+$shirt=$preview('striped');
+expectTry($shirt['winner']==='northline'&&$shirt['brand_evidence']==='none','an unbranded striped shirt matches Northline on its campaign keywords');
+foreach(vp3_sample_ads_catalog() as $ad){
+    expectTry(is_file(dirname(__DIR__).parse_url($ad['affiliate_url'],PHP_URL_PATH))&&str_contains($ad['affiliate_url'],'ref=vp3-demo&campaign='),'sample affiliate link includes a referral ID and a destination page for '.$ad['brand']);
+}
+$sample=static fn($scenario,$likeness)=>$run(array_replace($input,['request'=>bin2hex(random_bytes(16)),'test_ad'=>compact('scenario','likeness')]));
+$result=static fn($job)=>$call('try_on_ad_result',['parent'=>$job['id']]);
+$cards=static fn()=>$pdo->query("SELECT id,context_json FROM chat_messages WHERE conversation_id=11 AND context_json LIKE '%try_on_sample_ad%' ORDER BY id")->fetchAll();
+$render=static fn()=>image_fixture_response_v1();
+$job=$sample('none',true);$tick($job,$render);
+expectTry($result($job)['match']['winner']===null&&$cards()===[]&&$jobs()===$before+1,'unmatched try-on creates no sponsored card or second job');
+$job=$sample('brand',false);$tick($job,$render);
+expectTry(count($cards())===1&&!isset($result($job)['generation'])&&count($cards())===1&&$jobs()===$before+2,'static placement is posted automatically once without a likeness render');
+denyTry(fn()=>vp3_try_on_action($pdo,$user,$principal,['conversation_id'=>12],['action'=>'try_on_ad_result','parent'=>$job['id']]),'only the original Chat can reconcile its ad');
+$job=$sample('competing',true);$tick($job,$render);
+$child=$result($job)['generation'];$card=$cards()[1];
+expectTry($result($job)['generation']['id']===$child['id']&&$jobs()===$before+4,'separate likeness opt-in queues one idempotent ad render');
+$sent=false;
+$out=$tick($child,static function($url,$body)use(&$sent,$photos){
+    $sent=true;
+    expectTry($body['images'][0]['image_url']==='data:image/png;base64,'.$photos[1]['b64_json'],'ad uses approved portrait');
+    expectTry($body['images'][1]['image_url']==='data:image/jpeg;base64,'.base64_encode(file_get_contents(dirname(__DIR__).'/assets/try-on-samples/mesa.jpg')),'ad uses the winning campaign product image');
+    return image_fixture_response_v1();
+});
+$updated=$cards()[1];$meta=json_decode($updated['context_json'],true);
+expectTry($sent&&$out['status']==='completed'&&$card['id']===$updated['id']&&$meta['canvas_media']['asset_ids']===[$out['asset']['id']]&&count($cards())===2,'personalized image replaces the fallback in the same sponsored card');
+
+expectTry($meta['actions'][0]['url']===vp3_sample_ads_catalog()['mesa']['affiliate_url']&&str_contains($meta['actions'][0]['label'],'Mesa Field'),'personalization preserves the winning campaign’s complete affiliate URL on the feed card');

@@ -585,11 +585,19 @@ function vp3_image_execute_v1(PDO $pdo,array $user,array $claim,?callable $trans
             $pdo->prepare('INSERT INTO agent_image_generation_assets_v1(generation_id,owner_user_id,sequence_no,asset_id) VALUES(?,?,?,?)')->execute([$row['generation_id'],(int)$user['id'],$index+1,$asset]);
         }
         $pdo->prepare('UPDATE agent_image_generations_v1 SET asset_id=?,error_code=\'\' WHERE generation_id=? AND owner_user_id=?')->execute([$assets[0],$row['generation_id'],(int)$user['id']]);
-        if($tryOn)vp3_try_on_deliver($pdo,$row,$assets[0]);
+        if($tryOn){
+            if(isset($config['ad_delivery']))vp3_sample_ads_deliver($pdo,$row,$config['ad_delivery'],$assets[0]);
+            else vp3_try_on_deliver($pdo,$row,$assets[0]);
+        }
         if($creative)vp3_participant_creative_deliver($pdo,$row,$config,$assets[0]);
         $receipt=agent_worker_cloud_result_v1910($pdo,$user,$claim,true,$count===1?'Requested image saved in the private media library.':'Requested images saved in the private media library.',
             ['asset_id'=>$assets[0],'image_asset_ids'=>$assets,'image_count'=>$count,'generation_id'=>$row['generation_id'],'effect_state'=>'image_saved']
                 +($specialistRuntime!==null?['specialist_receipt'=>$specialistRuntime->receipt()]:[]),'',false);$pdo->commit();$committed=true;
+        if($tryOn&&isset($config['test_ad'])){
+            // The shopper's image is committed. Reopening its result can recover a deferred test placement.
+            try{vp3_sample_ads_follow($pdo,$user,vp3_image_row_v1($pdo,$user,$row['generation_id']));}
+            catch(Throwable $e){error_log('VP3 sample ad deferred for '.$row['generation_id'].' ('.get_class($e).')');}
+        }
         if($callImage){try{vp3_call_image_reconcile_v1($pdo,$user,$row);}catch(Throwable){/* Status polling recovers the committed outcome without regenerating. */}}
         if($icon)return ['ok'=>true,'reason'=>'completed','receipt'=>$receipt];
         if($marketing){
