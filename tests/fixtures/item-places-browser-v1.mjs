@@ -39,7 +39,10 @@ export async function exerciseItemPlaces({desktop,handset,unrelated,db,site,owne
       const message=document.createElement('article');message.id='list-answer';document.body.append(message);
       window.VP3TaskChatActionsV1.bind(message,{tool_receipt:{capability:'tasks.lists',operation:'claim_status',status:'read_complete',record_id:id}},{current:()=>true});
     },list);
+    const noteLoaded=page.waitForResponse(r=>r.url().endsWith('/api/task-notes-v1.php'));
     await page.locator('#list-answer').getByRole('button',{name:'Open list'}).click();
+    const opened=await noteLoaded;
+    assert.equal(opened.status(),200,await opened.text());
     await page.getByRole('region',{name:'Weekend errands'}).waitFor();
   }finally{await page.close();}
   const keys=[near,far].map(p=>'saved:'+p.id).sort();

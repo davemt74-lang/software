@@ -53,6 +53,14 @@ try{
     $winner=nativeReadFtV4('a',$l)['items'][0]['followthrough']['assignment']==='this_phone'?'a':'b';
     $other=$winner==='a'?'b':'a';
     ck(nativeReadFtV4($other,$l)['items'][0]['followthrough']['claimed_by']==='Phone '.$winner,'second connection sees the committed claimant');
+    $mine=nativeReadFtV4($winner,$l);
+    $filtered=nativePhoneFtV4($winner,'task_list_read',['share_ref'=>$mine['ref'],'view'=>'mine'])['list'];
+    ck(array_column($filtered['items'],'id')===[$t['id']],'native My items uses the same owner-scoped winning assignment');
+    $free=nativePhoneFtV4($winner,'task_list_read',['share_ref'=>$mine['ref'],'view'=>'available'])['list'];
+    ck($free['items']===[],'claimed item is absent from Available on native MySQL');
+    require_once dirname(__DIR__).'/includes/shared-list-chat-v1.php';
+    $reply=vp3_shared_list_answer_v1($pdo,$u,$p,1,['claim','Native shared work','Concurrent claim']);
+    ck(str_contains($reply['answer'],'Phone '.$winner.' claimed')&&$reply['tool_receipt']['record_id']===$l['id'],'native Chat links the list and names the committed winning phone');
     $release=nativePhoneInputFtV4(nativeReadFtV4($winner,$l),$t['id'],['choice'=>'release']);
     nativePhoneFtV4($winner,'task_list_reply',$release);
     ck(nativePhoneFtV4($winner,'task_list_reply',$release)['replayed'],'release acknowledgement retries are idempotent');
