@@ -361,10 +361,34 @@ function vp3_profile_webmcp_reward_transfer_contact_hash_v183(array $row): strin
     ]);
 }
 
+/** New personal transfers use the viewer's ledger on any native Profile surface. */
+function vp3_profile_webmcp_reward_transfer_context_v183(array $context,int $viewerId): array
+{
+    if($viewerId<1||($context['surface']??'')!=='native_profile'||($context['viewer_user_id']??0)!==$viewerId){
+        throw new RuntimeException('Reward transfer requires the signed-in viewer on a native Profile.');
+    }
+    $context['owner_user_id']=$viewerId;
+    $context['secret']=vp3_profile_webmcp_native_signing_secret_v150($viewerId);
+    return $context;
+}
+
+function vp3_profile_webmcp_reward_transfer_replay_v183(PDO $pdo,int $viewerId,array $action,array $intent): array
+{
+    if(($action['result_type']??'')!=='reward_transfer')throw new RuntimeException('Committed Reward transfer result is unavailable.');
+    $q=$pdo->prepare('SELECT t.public_id AS transfer_public_id,t.delivery_mode,t.status,ri.public_id AS reward_public_id
+        FROM reward_transfers t JOIN reward_issuances ri ON ri.id=t.reward_issuance_id
+        WHERE t.id=? AND t.sent_by_user_id=? AND ri.public_id=?');
+    $q->execute([(int)$action['result_id'],$viewerId,$intent['reward_public_id']]);
+    $transfer=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$transfer)throw new RuntimeException('Committed Reward transfer result is unavailable.');
+    return $transfer+['idempotent_replay'=>true];
+}
+
 function vp3_profile_webmcp_reward_transfer_prepare_v183(PDO $pdo,array $profile,array $viewer,array $context,array $input): array
 {
     if(!vp3_profile_webmcp_actions_schema_ready_v150($pdo))throw new RuntimeException('Reward confirmation ledger is unavailable.');
     $viewerId=(int)($viewer['id']??0);
+    $context=vp3_profile_webmcp_reward_transfer_context_v183($context,$viewerId);
     $reward=vp3_profile_webmcp_reward_holder_by_public_id_v182($pdo,$viewerId,(string)($input['reward_public_id']??''));
     if(!in_array((string)$reward['status'],['issued','sent','viewed'],true)||(int)$reward['remaining_quantity']<1)throw new RuntimeException('This Reward can no longer be sent.');
     if(!empty($reward['expires_at'])&&strtotime((string)$reward['expires_at'])<=time())throw new RuntimeException('This Reward has expired.');
@@ -372,6 +396,7 @@ function vp3_profile_webmcp_reward_transfer_prepare_v183(PDO $pdo,array $profile
     $contact=vp3_profile_webmcp_reward_transfer_contact_v183($pdo,$viewerId,(string)($input['recipient_public_id']??''));
     $intent=[
         'viewer_user_id'=>$viewerId,
+        'ledger_scope'=>'viewer',
         'reward_public_id'=>(string)$reward['public_id'],
         'reward_state_hash'=>vp3_profile_webmcp_reward_state_hash_v182($reward),
         'recipient_public_id'=>(string)$contact['public_id'],
@@ -398,8 +423,10 @@ function vp3_profile_webmcp_reward_transfer_confirm_v183(PDO $pdo,array $profile
     $viewerId=(int)($viewer['id']??0);
     if($viewerId<1||(int)($intent['viewer_user_id']??0)!==$viewerId)throw new RuntimeException('Reward transfer belongs to a different viewer.');
     $operation='reward.transfer';
+    // The signed payload distinguishes existing Profile-owned intents during their original lifetime.
+    if(($intent['ledger_scope']??null)==='viewer')$context=vp3_profile_webmcp_reward_transfer_context_v183($context,$viewerId);
     $verified=vp3_profile_webmcp_scheduling_token_verify_v150($confirmationToken,$context,$operation,$intent);
-    $intentId=(string)$verified['intent_id'];$owner=(int)$profile['user_id'];
+    $intentId=(string)$verified['intent_id'];$owner=(int)$context['owner_user_id'];
     $idem=vp3_profile_webmcp_idempotency_hash_v150($owner,$operation,$idempotencyKey);
     $lock='vp3_webmcp_idem_'.substr($idem,0,32);
     $ls=$pdo->prepare('SELECT GET_LOCK(?,5)');$ls->execute([$lock]);
@@ -413,16 +440,16 @@ function vp3_profile_webmcp_reward_transfer_confirm_v183(PDO $pdo,array $profile
         if(!hash_equals((string)$action['payload_hash'],vp3_profile_webmcp_payload_hash_v150($intent)))throw new RuntimeException('Prepared Reward transfer payload changed.');
         if((string)$action['state']==='committed'){
             if(!hash_equals((string)$action['idempotency_hash'],$idem))throw new RuntimeException('This Reward transfer was already confirmed with a different idempotency key.');
-            $result=json_decode((string)($action['result_json']??''),true);if(!is_array($result))throw new RuntimeException('Committed Reward transfer result is unavailable.');
-            $result['idempotent_replay']=true;if($started)$pdo->commit();return $result;
+            $result=vp3_profile_webmcp_reward_transfer_replay_v183($pdo,$viewerId,$action,$intent);
+            if($started)$pdo->commit();return $result;
         }
         if((string)$action['state']!=='prepared')throw new RuntimeException('Prepared Reward transfer is no longer executable.');
         $existing=vp3_profile_webmcp_action_by_idempotency_v150($pdo,$owner,$operation,$idem,true);
         if($existing&&(int)$existing['id']!==(int)$action['id']){
             if(!hash_equals((string)$existing['payload_hash'],(string)$action['payload_hash']))throw new RuntimeException('Idempotency key was already used for a different Reward transfer.');
             if((string)$existing['state']!=='committed')throw new RuntimeException('That Reward transfer is still in progress.');
-            $result=json_decode((string)($existing['result_json']??''),true);if(!is_array($result))throw new RuntimeException('Committed Reward transfer result is unavailable.');
-            $result['idempotent_replay']=true;if($started)$pdo->commit();return $result;
+            $result=vp3_profile_webmcp_reward_transfer_replay_v183($pdo,$viewerId,$existing,$intent);
+            if($started)$pdo->commit();return $result;
         }
         $expires=(new DateTimeImmutable((string)$action['expires_at'],new DateTimeZone('UTC')))->getTimestamp();
         if($expires<time())throw new RuntimeException('Reward transfer confirmation expired. Prepare the transfer again.');
