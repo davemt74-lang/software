@@ -33,6 +33,10 @@ function vp3_operator_dispatch_block_labels_v1():array
         'source_backoff'=>'GitHub requests are waiting for the provider retry time.',
         'source_budget'=>'The worker reached its GitHub verification budget.',
         'source_proof_expired'=>'The short pre-call GitHub verification expired.',
+        'carrier_not_sent'=>'The call was stopped before contacting the carrier. Check the assigned line and carrier settings.',
+        'carrier_rejected'=>'The carrier rejected the call request.',
+        'carrier_invalid_destination'=>'The carrier rejected the destination number. Check the contact number.',
+        'carrier_unverified_destination'=>'The carrier requires a verified destination for this account.',
         'carrier_changed'=>'The carrier account or callback route changed.',
     ];
 }
@@ -66,7 +70,7 @@ function vp3_operator_outreach_decision_v1(string $state,int $now):array
 function vp3_operator_outreach_schema_ready_v1(PDO $pdo):bool
 {
     try{
-        $pdo->query('SELECT owner_user_id,contact_id,conversation_id,chat_agent_id,number_id,destination_hash,topics,questions,review_missed,review_account,enabled,revision,checked_epoch FROM phone_operator_agendas_v1 WHERE 1=0');
+        $pdo->query('SELECT owner_user_id,contact_id,conversation_id,chat_agent_id,number_id,destination_hash,topics,questions,review_missed,review_account,enabled,revision,checked_epoch,decision,decision_epoch FROM phone_operator_agendas_v1 WHERE 1=0');
         $pdo->query('SELECT owner_user_id,contact_id,reason_hash,event_id,agenda_revision,purpose,missed_event_id FROM phone_operator_outreach_uses_v1 WHERE 1=0');
         return true;
     }catch(PDOException){return false;}

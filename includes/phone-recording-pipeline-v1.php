@@ -49,6 +49,9 @@ function vp3_phone_recording_ensure_schema_v1(PDO $pdo): void
         error_code VARCHAR(80) NOT NULL DEFAULT '',last_error VARCHAR(300) NOT NULL DEFAULT '',
         read_epoch BIGINT NOT NULL DEFAULT 0,created_epoch BIGINT NOT NULL,updated_epoch BIGINT NOT NULL$jobIndexes)$tail");
     if($sqlite){$pdo->exec('CREATE INDEX IF NOT EXISTS idx_phone_recording_queue_v1 ON phone_recording_jobs_v1(state,id)');$pdo->exec('CREATE INDEX IF NOT EXISTS idx_phone_recording_owner_v1 ON phone_recording_jobs_v1(owner_user_id,agent_id,id)');}
+    require_once __DIR__.'/schema-metadata.php';
+    schema_metadata_ensure_index($pdo,'phone_recording_jobs_v1','idx_phone_recording_call_jobs_v1',
+        ['owner_user_id','origin_kind','call_id','id']);
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_recording_legacy_reads_v1 (owner_user_id BIGINT NOT NULL,recording_id BIGINT NOT NULL,read_epoch BIGINT NOT NULL,PRIMARY KEY(owner_user_id,recording_id))$tail");
     $pdo->exec("CREATE TABLE IF NOT EXISTS phone_recording_speech_budget_v1 (owner_user_id BIGINT NOT NULL,job_id BIGINT NOT NULL,seconds INTEGER NOT NULL,reserved_epoch BIGINT NOT NULL,PRIMARY KEY(owner_user_id,job_id))$tail");
     vp3_phone_voicemail_install_v1($pdo);

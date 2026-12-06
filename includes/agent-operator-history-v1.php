@@ -82,6 +82,23 @@ function vp3_operator_recording_evidence_v1(PDO $pdo,array $user,int $agentId,ar
     return $out;
 }
 
+/** Limit each visible call to its newest ten jobs even when older jobs are numerous. */
+function vp3_operator_history_jobs_v1(PDO $pdo,int $owner,array $calls):array
+{
+    if(!$calls)return [];
+    $queries=[];$params=[];$byCall=[];
+    foreach($calls as $index=>$call){
+        $queries[]="SELECT * FROM (SELECT * FROM phone_recording_jobs_v1
+            WHERE owner_user_id=? AND origin_kind=? AND call_id=? ORDER BY id DESC LIMIT 10) jobs_".(int)$index;
+        array_push($params,$owner,$call['source_kind'],$call['id']);
+        $byCall[$call['source_kind'].':'.$call['id']]=[];
+    }
+    $q=$pdo->prepare(implode(' UNION ALL ',$queries));
+    $q->execute($params);
+    while($job=$q->fetch(PDO::FETCH_ASSOC))$byCall[$job['origin_kind'].':'.$job['call_id']][]=$job;
+    return $byCall;
+}
+
 /** Only the explicitly opened private Operator view gets contact details. */
 function vp3_operator_history_v1(PDO $pdo,array $user,int $agentId,int $cid): array
 {
@@ -104,6 +121,11 @@ function vp3_operator_history_v1(PDO $pdo,array $user,int $agentId,int $cid): ar
         $calls=array_slice($calls,0,50);
         $known=vp3_phone_caller_contacts_lookup_v1($pdo,$scope['owner_user_id'],array_column($calls,'peer_e164'));
         $recordingReady=vp3_phone_recording_schema_ready_v1($pdo);$recordingCoverage=$recordingReady?'ready':'unavailable';
+        $historyJobs=[];
+        if($recordingReady){
+            try{$historyJobs=vp3_operator_history_jobs_v1($pdo,$scope['owner_user_id'],$calls);}
+            catch(PDOException){/* Fall back to the per-source read for older deployments. */}
+        }
         $out=[];
         foreach ($calls as $call) {
             $peer=(string)$call['peer_e164'];$contact=$known[$peer]??null;
@@ -129,7 +151,12 @@ function vp3_operator_history_v1(PDO $pdo,array $user,int $agentId,int $cid): ar
                         }
                     }
                     $jobs=[];$legacyIds=[];
-                    foreach ($sources as $source) {
+                    foreach ($sources as $key=>$source) {
+                        if(isset($historyJobs[$key])){
+                            array_push($jobs,...$historyJobs[$key]);
+                            if($source['source_kind']==='legacy')$legacyIds[]=$source['id'];
+                            continue;
+                        }
                         $q=$pdo->prepare("SELECT * FROM phone_recording_jobs_v1 WHERE owner_user_id=? AND origin_kind=? AND call_id=? ORDER BY id DESC LIMIT 10");
                         $q->execute([$scope['owner_user_id'],$source['source_kind'],$source['id']]);
                         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $job) $jobs[]=$job;

@@ -7,17 +7,18 @@ function vp3_operator_submit_scheduled_v1(array $plan, ?callable $http=null):arr
 {
     $fields=[];
     foreach(['From','To','TimeLimit','Url','Method','StatusCallback','StatusCallbackMethod'] as $key){
-        if(!isset($plan['fields'][$key]))throw new InvalidArgumentException('Incomplete scheduled call.');
+        if(!isset($plan['fields'][$key]))throw new VP3PhoneBeforeSendException('Incomplete scheduled call.');
         $fields[$key]=$plan['fields'][$key];
     }
     $http??='vp3_phone_twilio_http_v100';
-    [$account]=vp3_phone_twilio_credentials_v100();
-    if($account!==($plan['account_sid']??null))throw new RuntimeException('The assigned carrier account changed before submission.');
+    try{[$account]=vp3_phone_twilio_credentials_v100();}
+    catch(RuntimeException $error){throw new VP3PhoneBeforeSendException($error->getMessage(),0,$error);}
+    if($account!==($plan['account_sid']??null))throw new VP3PhoneBeforeSendException('The assigned carrier account changed before submission.');
     return $http('POST','/2010-04-01/Accounts/'.$account.'/Calls.json',$fields);
 }
 
 /** Scan a snapshot of due times. Each reservation rechecks the current clock and grants. */
-function vp3_operator_dispatch_tick_v1(PDO $pdo,callable $carrier,?int $clock=null):array
+function vp3_operator_dispatch_tick_v1(PDO $pdo,callable $carrier,?int $clock=null,int $afterEvent=0,?array &$sourceBudget=null):array
 {
     // Verify receipt, conversation and recording storage before a carrier can accept a call.
     if(!vp3_operator_schedule_assignment_ready_v1($pdo)||!vp3_phone_recording_schema_ready_v1($pdo)){
@@ -31,12 +32,12 @@ function vp3_operator_dispatch_tick_v1(PDO $pdo,callable $carrier,?int $clock=nu
     $after=[0,0,0];
     $counts=['submitted'=>0,'uncertain'=>0,'skipped'=>0,'errors'=>0];
     // One shared budget also covers GitHub requests prepared by an earlier worker.
-    $sourceBudget=['remaining'=>10,'deadline'=>microtime(true)+25];
+    $sourceBudget??=['remaining'=>10,'deadline'=>microtime(true)+25];
     $query=$pdo->prepare("SELECT start_epoch,owner_user_id,event_id FROM phone_operator_occurrences_v1
-        WHERE state='prepared' AND start_epoch<=? AND end_epoch>? AND (start_epoch,owner_user_id,event_id)>(?,?,?)
+        WHERE state='prepared' AND start_epoch<=? AND end_epoch>? AND event_id>? AND (start_epoch,owner_user_id,event_id)>(?,?,?)
         ORDER BY start_epoch,owner_user_id,event_id LIMIT 100");
     do{
-        $query->execute([$cutoff,$clock??time(),...$after]);
+        $query->execute([$cutoff,$clock??time(),$afterEvent,...$after]);
         $batch=$query->fetchAll(PDO::FETCH_ASSOC);
         foreach($batch as $row){
             $after=[(int)$row['start_epoch'],(int)$row['owner_user_id'],(int)$row['event_id']];

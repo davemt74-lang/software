@@ -1026,18 +1026,22 @@
     if(!worker)return 'Cloud worker status unavailable';
     if(worker.state!=='stale'&&worker.state!=='observed')return 'No run observed';
     const lastRun=worker.state==='stale'?'Last run is overdue':'Recent run';
-    const mode=worker.mode==='dispatch'?'Last run allowed dialing':worker.mode==='prepare'?'Last run was preparation only':'Last run mode unknown';
+    const mode=worker.mode==='dispatch'?'Dispatch mode':worker.mode==='prepare'?'Last run was preparation only':'Last run mode unknown';
     return [lastRun,worker.outcome==='failed'&&'Last run reported an error',mode,worker.last_observed_at&&displayTime(worker.last_observed_at)].filter(Boolean).join(' · ');
   }
   function renderContactSchedules(host,draft,g){
     const section=node('section','vp3-phone-contact-schedules');section.append(node('h3',null,'Scheduled calls'),node('p','vp3-phone-empty','Choose when Operator should call, or turn Operator off to save a reminder.'));
-    section.append(node('p','vp3-phone-meta','Cloud schedule worker · '+scheduleWorkerStatus(state?.schedule_worker)));
+    section.append(node('p','vp3-phone-meta','Last cron run · '+scheduleWorkerStatus(state?.schedule_worker)));
     if(!draft.schedules?.available){section.append(node('p','vp3-phone-empty','Run the Cloud Calendar upgrade to manage scheduled calls.'));host.append(section);return;}
     const blocked=draft.saving||draft.dirty||Boolean(stateError);
     if(draft.dirty)section.append(node('p','vp3-phone-empty','Save the contact changes before editing a schedule.'));
     if(draft.schedule){renderContactScheduleForm(section,draft,g);host.append(section);return;}
     for(const schedule of draft.schedules.items){
       const card=node('article','vp3-phone-scheduled-call');card.append(node('strong',null,({none:'One time',daily:'Every day',weekly:'Every week'})[schedule.recurrence]),node('p','vp3-phone-meta',schedule.next_label||'No upcoming occurrence'));
+      const latest=schedule.last_occurrence;
+      if(latest&&Number.isSafeInteger(latest.start_epoch)&&latest.start_epoch>0&&typeof latest.description==='string'){
+        card.append(node('p','vp3-phone-meta','Latest call · '+new Date(latest.start_epoch*1000).toLocaleString()+' · '+latest.description.slice(0,400)));
+      }
       if(schedule.objectives)card.append(node('p','vp3-phone-schedule-objectives',schedule.objectives));
       const actions=node('div','vp3-phone-actions'),edit=button('Edit schedule',()=>{if(current(g)&&phoneContactDraft===draft&&!draft.saving&&!draft.dirty&&!stateError&&schedule.editable){draft.schedule=newContactSchedule(schedule);draft.cancelId=0;render();}});
       const cancel=button('Cancel schedule',()=>{if(current(g)&&phoneContactDraft===draft&&!draft.saving&&!draft.dirty&&!stateError){draft.cancelId=schedule.event_id;render();}});edit.disabled=blocked||!schedule.editable;cancel.disabled=blocked;actions.append(edit,cancel);
@@ -1104,7 +1108,7 @@
         if(!Number.isSafeInteger(start)||start<=0)continue;
         const reason=typeof entry.description==='string'?entry.description.slice(0,400):(reasons[entry.reason]||'Call status is unavailable. Refresh its result.');
         const outcome=entry.state==='missed'&&!['dispatch_window_expired','window_ended'].includes(entry.reason)?'Call window ended. Last dialing check: '+reason:reason;
-        const row=node('article','vp3-phone-history-entry');row.append(node('p','vp3-phone-meta',[new Date(start*1000).toLocaleString(),'Schedule #'+entry.event_id,outcome].join(' · ')));
+        const row=node('article','vp3-phone-history-entry');row.dataset.scheduleReceipt='scheduled:'+entry.event_id+':'+start;row.append(node('p','vp3-phone-meta',[new Date(start*1000).toLocaleString(),'Schedule #'+entry.event_id,outcome].join(' · ')));
         const recovery=entry.recovery;
         if(recovery&&typeof recovery.message==='string')row.append(node('p','vp3-phone-meta',recovery.message.slice(0,400)));
         if(recovery?.state==='ready'&&recovery.event_id===entry.event_id&&recovery.start_epoch===start&&/^[a-f0-9]{64}$/.test(recovery.revision||'')){
@@ -2326,6 +2330,21 @@
       const focused=document.activeElement,focusKey=item.host.contains(focused)?focused?.dataset?.phoneFocusKey:'',selection=focusKey&&'selectionStart' in focused?[focused.selectionStart,focused.selectionEnd]:null;
       if(!authorized){item.host.replaceChildren(node('p',null,'Phone access is unavailable.'));continue;}
       if(item.generation!==generation){item.host.replaceChildren(button('Open current Phone workspace',()=>open()));continue;}
+      if(item.kind==='scheduled_outcome'){
+        const action=button('View scheduled call result',async()=>{
+          const g=item.generation;
+          if(!current(g)||item.conversationId!==Number(context.conversation_id))return;
+          open();
+          if(!state)await refresh();
+          if(!current(g)||!opened||phoneContactDraft?.dirty||phoneContactDraft?.schedule||phoneContactDraft?.editingAgenda)return;
+          await openPhoneContact(item.contactId);
+          if(!current(g)||!opened||phoneContactDraft?.id!==item.contactId)return;
+          const receipt=panel.querySelector('[data-schedule-receipt="'+item.callId+'"]');
+          if(receipt){const history=receipt.closest('details');if(history)history.open=true;receipt.scrollIntoView?.({block:'nearest'});}
+          else if(phoneContactDraft.model&&!phoneContactDraft.feedback){phoneContactDraft.feedback='This result is outside the recent history shown here. The original outcome is saved in Chat.';render();}
+        });
+        replacePhoneContent(item.host,action);continue;
+      }
       if(item.kind==='voicemail'){const voicemail=state?.voicemails.find(row=>voicemailKey(row.id)===item.voicemailId);replacePhoneContent(item.host,voicemail?voicemailCard(voicemail):button('Open voicemail',()=>{open();selectTab('voicemail');}));}
       else{const pendingCall=pending.get(item.callId),entry=active?.info.public_id===item.callId?active:pendingCall,call=entry?.info||state?.calls.find(row=>row.public_id===item.callId);replacePhoneContent(item.host,call?callCard(call,entry):button('Open call history',()=>{open();selectTab('calls');}));}
       if(focusKey){const replacement=[...item.host.querySelectorAll('[data-phone-focus-key]')].find(field=>field.dataset.phoneFocusKey===focusKey);if(replacement&&!replacement.disabled){replacement.focus({preventScroll:true});if(selection)try{replacement.setSelectionRange(...selection);}catch(_){}}}
@@ -2339,8 +2358,10 @@
     }
   }
   function bindMessage(element,payload){
-    if(!authorized||disposed||!element?.append||!payload||!['call','voicemail'].includes(payload.kind))return;
-    const callId=callKey(payload.call_id),voicemailId=voicemailKey(payload.voicemail_id);
+    if(!authorized||disposed||!element?.append||!payload||!['call','voicemail','scheduled_outcome'].includes(payload.kind))return;
+    const scheduled=payload.kind==='scheduled_outcome';
+    if(scheduled&&(!/^scheduled:[1-9][0-9]{0,14}:[1-9][0-9]{0,14}$/.test(payload.call_id)||!positive(payload.contact_id)||!positive(payload.conversation_id)||Number(payload.conversation_id)!==Number(context.conversation_id)))return;
+    const callId=scheduled?payload.call_id:callKey(payload.call_id),voicemailId=voicemailKey(payload.voicemail_id);
     if(payload.kind==='call'&&!callId||payload.kind==='voicemail'&&!voicemailId)return;
     if(callId&&!element.closest('[data-phone-announcement]'))removeAnnouncements(callId);
     let item=[...cards].find(row=>row.element===element);if(item){if(item.callId===callId&&item.voicemailId===voicemailId&&item.generation===generation)return;item.host.remove();cards.delete(item);}
@@ -2348,7 +2369,7 @@
     // A canonical Chat message is an avatar/content grid. A third direct child
     // falls into the narrow avatar column, so cards belong inside its body.
     const messageBody=element.querySelector?.('.message-body');(messageBody||element).append(host);element.classList?.add('vp3-phone-message');
-    item={element,host,kind:payload.kind,callId,voicemailId,generation};cards.add(item);
+    item={element,host,kind:payload.kind,callId,voicemailId,contactId:Number(payload.contact_id),conversationId:Number(payload.conversation_id),generation};cards.add(item);
     if(cards.size>100){const first=cards.values().next().value;first.host.remove();cards.delete(first);}
     renderCards();if(!state||(item.kind==='voicemail'&&!state.voicemails.some(row=>row.id===item.voicemailId))||(item.kind==='call'&&!state.calls.some(row=>row.public_id===item.callId)))void refresh();
   }

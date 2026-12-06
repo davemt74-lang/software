@@ -82,6 +82,10 @@ function vp3_operator_carrier_attempt_v1(PDO $pdo,int $owner,int $series,int $st
             if(is_array($reply)&&vp3_managed_transport_sid_v1($reply['sid']??null)
                 &&($reply['account_sid']??null)===$reserved['account']&&($reply['from']??null)===$fields['From']
                 &&($reply['to']??null)===$fields['To'])$sid=$reply['sid'];
+        }catch(VP3PhoneBeforeSendException){
+            $veto='carrier_not_sent';
+        }catch(VP3PhoneCallRejectedException $error){
+            $veto=in_array($error->getMessage(),['carrier_invalid_destination','carrier_unverified_destination'],true)?$error->getMessage():'carrier_rejected';
         }catch(Throwable){ /* A timeout can arrive after carrier acceptance. Keep the claim. */ }
     }
     $receiptTransaction=isset($reserved['plan']['owner_github_request_id'])?'vp3_operator_owner_github_receipt_transaction_v1':'section12_owner_transaction';
@@ -99,8 +103,10 @@ function vp3_operator_carrier_attempt_v1(PDO $pdo,int $owner,int $series,int $st
             $state='uncertain';
             $update->execute([$state,null,...$key]);
         }
-        $pdo->prepare('UPDATE phone_operator_occurrences_v1 SET state=?,reason=? WHERE '.$where." AND state='submitting'")
-            ->execute([$state,$veto??'carrier_'.$state,...$key]);
+        $pdo->prepare("UPDATE phone_operator_occurrences_v1 SET state=?,reason=?,observed_epoch=?,
+                chat_notice_after=CASE WHEN contact_id>0 AND ?='blocked' THEN ? ELSE chat_notice_after END
+            WHERE ".$where." AND state='submitting'")
+            ->execute([$state,$veto??'carrier_'.$state,$clock??time(),$state,$clock??time(),...$key]);
         if($state==='submitted'){
             $attempt=vp3_operator_recording_attempt_v1($pdo,$key[0],$sid,true);
             vp3_operator_recording_bind_call_v1($pdo,$attempt,$reserved['plan'],$clock??time());

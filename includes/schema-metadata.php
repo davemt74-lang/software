@@ -41,3 +41,29 @@ function schema_metadata_column_exists(PDO $pdo, string $table, string $column):
         return isset($state->columns[$table][$column]);
     } catch (Throwable $e) { return false; }
 }
+
+function schema_metadata_index_exists(PDO $pdo,string $table,string $index):bool
+{
+    $sql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+        ? "SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name=? AND name=?"
+        : 'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=? LIMIT 1';
+    $check=$pdo->prepare($sql);
+    $check->execute([$table,$index]);
+    return (bool)$check->fetchColumn();
+}
+
+/** Install an index from an internal schema declaration, including on existing tables. */
+function schema_metadata_ensure_index(PDO $pdo,string $table,string $index,array $columns):void
+{
+    foreach([$table,$index,...$columns] as $identifier){
+        if(!preg_match('/^[a-z][a-z0-9_]*$/D',$identifier))throw new InvalidArgumentException('Invalid schema identifier.');
+    }
+    $definition=$index.' ON '.$table.'('.implode(',',$columns).')';
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
+        $pdo->exec('CREATE INDEX IF NOT EXISTS '.$definition);
+        return;
+    }
+    if(schema_metadata_index_exists($pdo,$table,$index))return;
+    try{$pdo->exec('CREATE INDEX '.$definition);}
+    catch(PDOException $error){if((int)($error->errorInfo[1]??0)!==1061)throw $error;}
+}

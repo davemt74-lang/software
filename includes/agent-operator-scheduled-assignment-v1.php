@@ -34,6 +34,17 @@ function vp3_operator_schedule_receipts_v1(PDO $pdo,array $scope,?int $contact=n
         'carrier_busy'=>'The recipient line was busy.','carrier_no_answer'=>'The call went unanswered.',
         'carrier_failed'=>'The carrier could not complete the call.','carrier_canceled'=>'The call was canceled.',
         'answer_consented'=>'The recipient agreed to the recorded conversation.',
+        'answer_prompted'=>'Waiting for the recipient’s consent.',
+        'answer_no_input'=>'The recipient gave no response to the consent prompt.',
+        'answer_permission_changed'=>'Permission or availability changed before the conversation started.',
+        'conversation_active'=>'The carrier accepted the call and the conversation started.',
+        'conversation_opted_out'=>'The recipient asked Operator to stop calling.',
+        'conversation_silent'=>'The conversation ended while waiting for a reply.',
+        'conversation_turn_limit'=>'The conversation reached its turn limit.',
+        'conversation_reply_withheld'=>'Permission changed before Operator could reply.',
+        'conversation_model_failed'=>'Operator could not generate a reply.',
+        'conversation_ended'=>'The call ended during the conversation.',
+        'ended_before_consent'=>'The call ended before the recipient confirmed.',
         'answer_declined'=>'The recipient declined the conversation.',
         'conversation_completed'=>'The recipient ended the conversation.',
     ];
@@ -95,6 +106,10 @@ function vp3_operator_schedule_assignment_install_v1(PDO $pdo,string $suffix): v
         try{$pdo->exec('ALTER TABLE phone_operator_occurrences_v1 ADD COLUMN chat_notice_after BIGINT NOT NULL DEFAULT 0');}
         catch(PDOException $e){if(!schema_metadata_column_exists($pdo,'phone_operator_occurrences_v1','chat_notice_after'))throw $e;}
     }
+    schema_metadata_ensure_index($pdo,'phone_operator_scheduled_assignments_v1','idx_operator_due_v1',
+        ['enabled','next_due_epoch','owner_user_id','event_id']);
+    schema_metadata_ensure_index($pdo,'phone_operator_occurrences_v1','idx_operator_dispatch_v1',
+        ['state','start_epoch','owner_user_id','event_id','end_epoch']);
     // Historical rows can only be attributed when the exact original assignment still exists.
     $match='a.owner_user_id=phone_operator_occurrences_v1.owner_user_id AND a.event_id=phone_operator_occurrences_v1.event_id
         AND a.revision=phone_operator_occurrences_v1.assignment_revision AND a.conversation_id>0';

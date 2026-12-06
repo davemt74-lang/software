@@ -356,6 +356,10 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
         if(!$q->fetchColumn()){if($strictChat)vp3_phone_workspace_error_v1($scopeError,409,'The original call conversation is unavailable.');$aid=0;$q=$pdo->prepare('SELECT id FROM chat_conversations WHERE user_id=? AND user_agent_id IS NULL ORDER BY updated_at DESC,id DESC LIMIT 1');$q->execute([$owner]);$cid=(int)$q->fetchColumn();
             if(!$cid){$pdo->prepare("INSERT INTO chat_conversations(user_id,user_agent_id,title,created_at,updated_at) VALUES (?,NULL,'Phone',?,?)")->execute([$owner,gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s')]);$cid=(int)$pdo->lastInsertId();}}
         $context=['phone_v1'=>['kind'=>$kind,'call_id'=>(string)$call['public_id']]];
+        if($kind==='scheduled_outcome'&&(int)($call['contact_id']??0)>0){
+            $context['phone_v1']['contact_id']=(int)$call['contact_id'];
+            $context['phone_v1']['conversation_id']=$cid;
+        }
         $incoming=$kind==='call'&&(($call['direction']??'')==='inbound'||(str_starts_with((string)$call['public_id'],'legacy-')&&array_key_exists('caller_e164',$call)));
         $newVoicemail=$kind==='voicemail'&&str_starts_with($eventKey,'phone-recording:')&&($extra['voicemail_offer']??false)===true&&!in_array($extra['status']??'',['failed','deleted'],true);
         if($incoming||$newVoicemail)$context['phone_v1']['operator_signal']=['version'=>1,'specialist'=>'operator','priority'=>'high','kind'=>$incoming?'incoming':'voicemail','announced_epoch'=>0];

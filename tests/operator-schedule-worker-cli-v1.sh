@@ -67,6 +67,19 @@ worker --dispatch > withdrawn-dispatch.json
     if($preview["preview"]!==["assignment_changed"=>1]||
        $dispatch["dispatch"]!==["submitted"=>0,"uncertain"=>0,"skipped"=>1,"errors"=>0]||(int)$attempts!==(int)file_get_contents("attempt-count"))exit(1);
 '
+# Even with an incomplete outreach upgrade, check due calls and defer a notice whose private Chat is unavailable.
+"$php_bin" -r '
+    $db=new PDO("sqlite:schedule.sqlite");
+    $db->exec("ALTER TABLE phone_operator_agendas_v1 DROP COLUMN decision");
+    $db->exec("UPDATE phone_operator_occurrences_v1 SET reason=\"awaiting_dispatch_checks\" WHERE state=\"prepared\"");
+    $db->prepare("INSERT INTO phone_operator_occurrences_v1(owner_user_id,event_id,start_epoch,end_epoch,assignment_revision,state,reason,observed_epoch,contact_id,conversation_id,chat_agent_id,chat_notice_after)
+        VALUES(1,1,?,?,1,?,?,?,?,11,0,?)")->execute([time()-600,time()-300,"missed","window_ended",time(),1,time()]);
+'
+if worker --dispatch > partial.json; then exit 1; else test "$?" = 1; fi
+"$php_bin" -r '
+    $v=json_decode(file_get_contents("partial.json"),true,512,JSON_THROW_ON_ERROR);
+    if($v["failed_phases"]!==["outreach"]||$v["dispatch"]["skipped"]!==1||$v["chat_deferred"]!==1||$v["errors"]!==1)exit(1);
+'
 # Break the fixture deliberately. Failed previews must preserve the last real observation.
 cp "$heartbeat" dispatch-health.json
 mv schedule.sqlite before-failure.sqlite
