@@ -150,7 +150,7 @@ foreach($musicTables as $table=>$column)foreach(['missing-get','missing-post','p
     $musicFaultModes['music-'.$table.'-'.$fault]=[$table,$column,$fault];
 $musicModes=array_merge(['music-ready-get','music-preserve-post'],array_keys($musicFaultModes));
 if (!isset($argv[1])) {
-    $modes=array_merge(['post', 'already-ready', 'missing-db', 'csrf', 'get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],array_map(fn($table)=>'missing-'.$table,$newTables),array_keys($partialSpeech),$phoneContactModes,$operatorPolicyModes,$ownerPhoneModes,$musicModes);
+    $modes=array_merge(['post', 'already-ready', 'missing-db', 'csrf', 'get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-operator-dispatch-index','missing-canvas-source-index'],array_map(fn($table)=>'missing-'.$table,$newTables),array_keys($partialSpeech),$phoneContactModes,$operatorPolicyModes,$ownerPhoneModes,$musicModes);
     $modes[]='missing-vp3_video_rough_cut_saves_v1';
     $modes[]='missing-vp3_video_exports_v1';
     foreach ($modes as $mode) {
@@ -378,7 +378,7 @@ $missingRoughCut=in_array($mode,['missing-vp3_video_rough_cut_saves_v1','missing
 $missingTrip=in_array($mode,array_map(fn($table)=>'missing-'.$table,$tripTables),true);
 $missingShotList=in_array($mode,array_map(fn($table)=>'missing-'.$table,$shotTables),true);
 $missingTable=$missingShotList||$missingTrip||$missingRoughCut||$missingDeskTasks||$missingGithubCi||$mode==='missing-phone_browser_account_settings_v1'||str_starts_with($mode,'missing-vp3_phone_test_')||str_starts_with($mode,'missing-agent_')||str_starts_with($mode,'missing-profile_')||$missingYouTube||$missingHardware||$missingGithubCalls||$missingGithubChat||str_starts_with($mode,'missing-vp3_canvas_image_chat_')||str_starts_with($mode,'missing-vp3_call_')||$mode==='missing-vp3_profile_canvases_v1'||str_starts_with($mode,'missing-vp3_coding_canvas_image_');
-$modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
+$modern=in_array($mode,['already-ready','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-operator-dispatch-index','missing-canvas-source-index'],true)||$missingTable||isset($partialSpeech[$mode])||$phoneContacts||$operatorPolicies||$ownerPhones||$music;
 $fixture->exec('CREATE TABLE ai_execution_ledger(id INTEGER PRIMARY KEY)');
 if($modern&&$mode!=='missing-ai-service-usage')$fixture->exec('ALTER TABLE ai_execution_ledger ADD COLUMN service_attempt_key TEXT');
 function vp3_ai_service_usage_ready_v1(PDO $pdo): bool
@@ -450,6 +450,17 @@ if($music){
 }
 if($missingTable){$missing=substr($mode,8);if(!in_array($missing,$newTables,true))throw new RuntimeException('Invalid missing table fixture.');$fixture->exec('DROP TABLE '.$missing);}
 if(isset($partialSpeech[$mode])){[$table,$column]=$partialSpeech[$mode];$fixture->exec('ALTER TABLE '.$table.' RENAME COLUMN '.$column.' TO removed_'.$column);unset(schema_metadata_state($fixture)->columns[$table][$column]);}
+// This page fixture isolates the broad Phone installers. Represent their indexed
+// columns in SQLite so the real metadata checks can distinguish an old database.
+foreach([
+    ['phone_operator_scheduled_assignments_v1','idx_operator_due_v1',['enabled','next_due_epoch','owner_user_id','event_id']],
+    ['phone_operator_occurrences_v1','idx_operator_dispatch_v1',['state','start_epoch','owner_user_id','event_id','end_epoch']],
+    ['phone_recording_jobs_v1','idx_phone_recording_call_jobs_v1',['owner_user_id','origin_kind','call_id','id']],
+] as [$table,$index,$columns]){
+    $fixture->exec('CREATE TABLE IF NOT EXISTS '.$table.' ('.implode(',',$columns).')');
+    schema_metadata_ensure_index($fixture,$table,$index,$columns);
+}
+if($mode==='missing-operator-dispatch-index')$fixture->exec('DROP INDEX idx_operator_dispatch_v1');
 if($mode==='missing-canvas-source-index')$fixture->exec('DROP INDEX vp3_canvas_edit_request_v1');
 if (in_array($mode,['already-ready','tv-only'],true)) tv_schema_v1($fixture);
 if ($mode === 'already-ready') reminder_schema_v1($fixture);
@@ -500,7 +511,7 @@ foreach ($functions as $name => $typed) {
     else eval('function '.$name.'(...$args) { return migration_dependency(__FUNCTION__, $args); }');
 }
 
-$_SERVER['REQUEST_METHOD'] = (in_array($mode, ['get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','phone-contacts-old-get','phone-contacts-ready-get','operator-policy-old-get','operator-policy-ready-get','owner-phone-old-get','owner-phone-ready-get'], true)||$missingTable||isset($partialSpeech[$mode])) ? 'GET' : 'POST';
+$_SERVER['REQUEST_METHOD'] = (in_array($mode, ['get', 'state-only', 'records-only', 'tv-only','lists-only','participants-only','complete-get','missing-orb-shape','missing-ai-service-usage','missing-coding-canvas','missing-operator-dispatch-index','missing-canvas-source-index','phone-contacts-old-get','phone-contacts-ready-get','operator-policy-old-get','operator-policy-ready-get','owner-phone-old-get','owner-phone-ready-get'], true)||$missingTable||isset($partialSpeech[$mode])) ? 'GET' : 'POST';
 if($music)$_SERVER['REQUEST_METHOD']=str_ends_with($mode,'-get')?'GET':'POST';
 // Reproduce the reported deployment: bootstrap does not supply a page-local PDO.
 $pdo = null;
@@ -658,7 +669,7 @@ if($music){
 } elseif ($mode === 'csrf') {
     check($error === 'Session expired. Please try again.' && $dbCalls === 0 && $calls === [], 'CSRF rejection allowed upgrade work');
 } else {
-    $needsConnection = $missingShotList || $missingTrip || $missingRoughCut || $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
+    $needsConnection = $missingShotList || $missingTrip || $missingRoughCut || $missingDeskTasks || str_starts_with($mode,'missing-vp3_phone_test_') || isset($partialSpeech[$mode]) || $missingYouTube || $missingHardware || $missingGithubCalls || $missingGithubChat || $missingGithubCi || str_starts_with($mode,'missing-vp3_canvas_image_chat_') || str_starts_with($mode,'missing-vp3_call_') || str_starts_with($mode,'missing-vp3_coding_canvas_image_') || str_starts_with($mode,'missing-profile_visitor_reply_') || str_starts_with($mode,'missing-profile_reply_followthrough') || in_array($mode,['missing-phone_browser_account_settings_v1','missing-agent_motion_samples_v1','missing-ai-service-usage','missing-coding-canvas','missing-operator-dispatch-index','missing-canvas-source-index','missing-profile_event_clock_activation_v1','missing-vp3_profile_canvases_v1','missing-profile_agent_response_settings_v1','missing-profile_agent_owner_requests_v1','missing-profile_browser_voice_turns_v1','missing-profile_browser_phone_events_v1'],true);
     check(!$complete && $dbCalls === ($needsConnection?1:0) && $calls === [], 'Missing required storage was marked ready or GET performed migrations');
     check(str_contains($html, 'Run Upgrade'), 'Missing required storage must expose the upgrade control');
     if($missingDeskTasks)check(!table_exists(substr($mode,8))&&vp3_desk_ready_v1($fixture),'Missing follow-through storage must leave the existing desk installed and show the upgrade control');
