@@ -83,6 +83,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         <button type="button" role="tab" id="phone-tab-chat" aria-controls="phone-chat" aria-selected="false" tabindex="-1">Chat</button>
         <button type="button" role="tab" id="phone-tab-agent" aria-controls="phone-agent" aria-selected="false" tabindex="-1" hidden>Inbox<span id="phone-agent-unread" class="phone-agent-unread" hidden></span></button>
         <button type="button" role="tab" aria-label="Requests" id="phone-tab-requests" aria-controls="phone-requests" aria-selected="false" tabindex="-1">Requests<span id="phone-requests-count" class="phone-agent-unread" hidden></span></button>
+        <button type="button" role="tab" id="phone-tab-lists" aria-controls="phone-lists" aria-selected="false" tabindex="-1">Lists</button>
         <button type="button" role="tab" id="phone-tab-location" aria-controls="phone-location-page" aria-selected="false" tabindex="-1">Location</button>
         <button type="button" role="tab" id="phone-tab-editor" aria-controls="phone-editor" aria-selected="false" tabindex="-1" hidden>Editor</button>
       </div>
@@ -239,9 +240,12 @@ header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-sr
         </section>
     </details>
   </section>
+  <section id="phone-lists" role="tabpanel" aria-labelledby="phone-tab-lists" hidden>
+    <div class="phone-card"><section id="phone-shared-task-lists" class="phone-shared-lists-v3" hidden></section></div>
+  </section>
   <section id="phone-requests" role="tabpanel" aria-labelledby="phone-tab-requests" hidden>
     <div class="phone-card"><h1>Requests</h1><p id="phone-requests-status" role="status">Connect this phone to review information requests.</p>
-        <section id="phone-shared-task-lists" class="phone-shared-lists-v3" hidden></section>
+        <button type="button" id="phone-open-shared-lists">Open shared lists</button>
         <section id="phone-production-requests" class="phone-media-review-list" hidden></section>
         <section id="phone-media-retake-requests" class="phone-media-review-list" hidden></section>
         <details id="phone-information" class="phone-permission" open hidden>

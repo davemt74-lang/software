@@ -91,7 +91,7 @@
       if (item.reminder) actions.append(button('History & follow-ups',() => historyView(item)));
       if (item.archived_at) actions.append(button('Restore',() => act({action:'restore'})));
       else {
-        if (item.kind === 'list') actions.append(button('Open list',() => { list = item; collection = 'tasks'; filter = 'active'; void load(); }),button('+ Add item',() => { list = item; create('task'); }),button('Save as template',() => templateView(item)));
+        if (item.kind === 'list') actions.append(button('Open list',() => showList(item)),button('+ Add item',() => { list = item; create('task'); }),button('Save as template',() => templateView(item)));
         if (item.kind !== 'reminder') actions.append(button('Edit',() => edit(item)));
         if (item.kind === 'task') actions.append(button(['completed','cancelled'].includes(item.status) ? 'Reopen' : 'Complete task',() => act({action:'status',status:['completed','cancelled'].includes(item.status) ? 'open' : 'completed'})));
         if (item.kind !== 'task' || !['completed','cancelled'].includes(item.status)) {
@@ -179,6 +179,21 @@
       form.append(el('small','Quiet hours use '+record.reminder.timezone+'. Equal start and end times disable quiet hours. Acknowledge, Done, or Dismiss stops follow-ups for this occurrence.'));
       const save=el('button','Save follow-ups');save.type='submit';form.append(save);form.addEventListener('submit',event=>{event.preventDefault();void command(target,{action:'followup_rule',followup_rule:enabled.checked?{enabled:true,delay_minutes:Number(delay.value),max_attempts:Number(attempts.value),quiet_start:start.value,quiet_end:end.value}:{enabled:false,delay_minutes:Number(rule.delay_minutes),max_attempts:Number(rule.max_attempts),quiet_start:rule.quiet_start,quiet_end:rule.quiet_end}},refresh);});body.append(form);
       const details=el('details'),summary=el('summary','Reminder worker status');details.append(summary,el('p',data.worker?'Last observed: '+new Date(data.worker.observed_epoch*1000).toLocaleString()+' · '+(data.worker.succeeded?'completed':'failed'):'Background reminder worker has not been observed. Configure the existing reminder cron.'));body.append(details);
+    }
+    function showList(item) {
+      list = item; collection = 'tasks'; filter = 'active'; search = ''; dayView = 'all';
+      return load();
+    }
+    async function openList(id) {
+      if (!live() || busy) return;
+      controller?.abort(); controller = new AbortController(); const token = ++generation;
+      notice('Opening list…');
+      try {
+        const data = await request(scope,{action:'read',kind:'list',id},controller.signal);
+        if (!live() || token !== generation) return;
+        if (data.record.archived_at) { notice('This list has been archived.'); return; }
+        await showList(data.record);
+      } catch (error) { if (live() && token === generation && error.name !== 'AbortError') notice(error.message); }
     }
     async function openDelivery(ref){
       if(!live()||busy)return;const token=++generation;try{const data=await request(scope,{action:'delivery_open',event_ref:ref});if(live()&&token===generation)await historyView(data.record);}catch(error){if(live()&&token===generation)notice(error.message);}
@@ -453,7 +468,7 @@
         if(data.more_devices)form.append(el('p','Showing the first 100 phones. Changes apply only to the phones reviewed here.'));
         form.append(button('Refresh phone permissions',()=>shareView(item)));const save=el('button','Save phone sharing');save.type='submit';save.disabled=!rows.length;form.append(save);body.append(form);
         form.addEventListener('submit',e=>{e.preventDefault();const shares=rows.filter(({d,enabled,check,add})=>enabled.checked!==d.enabled||enabled.checked&&(check.checked!==d.can_check||add.checked!==d.can_add)).map(({d,enabled,check,add})=>({device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled:enabled.checked,can_check:enabled.checked&&check.checked,can_add:enabled.checked&&add.checked}));if(!shares.length){notice('No phone permissions changed.');return;}if(shares.length>20){notice('Save up to 20 phone permission changes at a time.');return;}
-          void command(data.record,{action:'share_save',shares},async()=>{busy=false;await shareView(item);notice('Phone permissions saved. Shared lists appear in the phone’s Requests tab.');});});
+          void command(data.record,{action:'share_save',shares},async()=>{busy=false;await shareView(item);notice('Phone permissions saved. Shared lists appear in the phone’s Lists tab.');});});
         body.append(el('h3','Recent phone updates'));if(!data.activity.length)body.append(el('p','No phone changes recorded yet.'));
         for(const e of data.activity)body.append(el('p',e.phone+' · '+e.operation+' · '+e.title+' · '+new Date(e.created_epoch*1000).toLocaleString()));
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
@@ -462,7 +477,7 @@
     const changed = () => { if (live() && !busy && view === 'inventory') void load(); };
     window.addEventListener('vp3:task-record-changed',changed);
     const refreshTimer=setInterval(()=>{if(live()&&view==='inventory'&&list&&!busy&&!pending&&!dictation&&!document.hidden&&!selected.size&&items.length<=12&&!root.querySelector('input:focus,textarea:focus,select:focus'))void load(false,true);},15000);
-    return {create,openDelivery,dispose() { disposed = true; ++generation; clearInterval(refreshTimer); controller?.abort(); productionQueue?.dispose(); reviewInbox?.dispose(); endVoice(); window.removeEventListener('vp3:task-record-changed',changed); root.remove(); }};
+    return {create,openList,openDelivery,dispose() { disposed = true; ++generation; clearInterval(refreshTimer); controller?.abort(); productionQueue?.dispose(); reviewInbox?.dispose(); endVoice(); window.removeEventListener('vp3:task-record-changed',changed); root.remove(); }};
   }
   window.VP3TaskWorkspaceV1 = Object.freeze({mount,request,daysControl});
 })();

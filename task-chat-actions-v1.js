@@ -22,6 +22,11 @@
     const state = {dispose() { box.remove(); }}; bindings.set(element,state);
     const notice = text => { if (hooks.current()) status.textContent = text; };
     const make = (label,fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click',event => { if (event.isTrusted && !busy && hooks.current()) fn(); }); return b; };
+    const sharedListId=receipt?.record_id;
+    if(receipt?.capability==='tasks.lists'&&receipt.status==='read_complete'&&['remaining','claim_status'].includes(receipt.operation)&&Number.isSafeInteger(sharedListId)&&sharedListId>0){
+      box.append(make('Open list',()=>{ if (!window.VP3AgentActivityHub?.openTaskList(sharedListId)) notice('The list workspace is unavailable.'); }));
+      return;
+    }
     async function execute(choice,extra = {}) {
       if (busy || !hooks.current()) return; busy = true; notice('Saving response…');
       const base = {action:'post_execute',message_id:hooks.messageId,choice,...(model?.record ? {revision:model.record.revision} : {}),...extra};

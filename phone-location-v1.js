@@ -170,10 +170,12 @@
     leaveAgent: () => agentWorkspace?.leave() ?? true,
     onTabChange: view => {
       agentWorkspace?.setVisible(view === 'agent');
+      if(view==='lists')void sharedTaskLists?.open();
       if(view==='location')ownerLocation?.visible();
       queueMicrotask(()=>{if(view==='requests'&&el('information'))el('information').open=true;renderInformation();});
     }
   });
+  el('open-shared-lists')?.addEventListener('click',()=>void chat?.openLists());
   el('camera-editor')?.addEventListener('click',()=>{camera?.close?.();void chat?.openEditor?.();});
   const shell=window.VP3PhoneShellV1?.({chat});
   agentWorkspace = window.VP3PhoneAgentWorkspaceV1?.({shell:chat});
@@ -200,7 +202,7 @@
     else if(target.tab==='agent')await agentWorkspace?.openNotification(target.item_ref);
     else if(target.tab==='editor'){if(target.assignment_ref)await productionTasks?.openNotification(target.assignment_ref);else await mediaReviews?.openNotification(target.media_review_ref);}
     else if(target.tab==='requests'&&target.shared_list_ref){
-      if(await chat?.openRequests?.()===false||dead||pending||notification.device_id!==device?.id)return;
+      if(await chat?.openLists?.()===false||dead||pending||notification.device_id!==device?.id)return;
       await sharedTaskLists?.openNotification(target.shared_list_ref,target.shared_task_id);
     }
     else if(target.tab==='requests'&&device?.communication?.request_permission_saved===true){

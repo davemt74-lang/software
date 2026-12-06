@@ -65,7 +65,7 @@ export async function exerciseItemPlaces({desktop,handset,unrelated,db,site,owne
   const companion=await handset.newPage();
   try{
     await companion.goto('/phone-location.php');
-    await companion.getByRole('tab',{name:'Requests',exact:true}).click();
+    await companion.getByRole('tab',{name:'Lists',exact:true}).click();
     const panel=companion.locator('#phone-shared-task-lists');
     await panel.getByRole('button',{name:'Open Weekend errands',exact:true}).click();
     const firstRow=panel.locator('article').first();await firstRow.getByText('For this stop',{exact:true}).waitFor();
@@ -73,6 +73,15 @@ export async function exerciseItemPlaces({desktop,handset,unrelated,db,site,owne
     await panel.getByRole('button',{name:'Load more list items'}).click();
     await panel.getByText('Other errand 51',{exact:true}).waitFor();
     assert.equal(await panel.locator('[data-shared-task]').count(),53);
+    await panel.getByRole('button',{name:'My items',exact:true}).click();
+    await panel.getByText('You have no open items on this list.').waitFor();
+    await panel.getByRole('button',{name:'Available',exact:true}).click();
+    await firstRow.getByText('For this stop',{exact:true}).waitFor();
+    assert.equal(await firstRow.getAttribute('data-shared-task'),String(item));
+    await companion.reload();
+    await companion.getByRole('tab',{name:'Lists',exact:true}).click();
+    await panel.getByRole('heading',{name:'Weekend errands'}).waitFor();
+    await firstRow.getByText('For this stop',{exact:true}).waitFor();
   }finally{await companion.close();}
   const second=await checklist(top.next_cursor);
   assert.deepEqual([...top.items,...second.items].map(r=>r.id),[item,...others]);

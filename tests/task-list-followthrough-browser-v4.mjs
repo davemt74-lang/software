@@ -19,7 +19,16 @@ try{
   const share=await post({action:'share_read',id:list.id});await post({action:'share_save',id:list.id,revision:share.record.revision,shares:share.devices.map(d=>({device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled:true,can_check:true,can_add:true})),request_id:crypto.randomUUID()});
   const page=await browser.newPage({viewport});page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/api/hub**',route=>route.fulfill({json:{ok:true,state:{contract:'vp3.agent.activity.v1',owner_user_id:1,agent_id:7,conversation_id:10,working_attention_binding:'fixture-binding',observed_at:new Date().toISOString(),agent_name:'Agent',poll_seconds:30,coverage:{},pages:Object.fromEntries(['tasks','lists','reminders'].map(k=>[k,{next_cursor:null}])),sections:['tasks','lists','reminders'].map(id=>({id,label:id,items:[]}))}}}));
-  await page.goto(server.base+'/index.html');await page.getByRole('button',{name:'Tasks',exact:true}).click();const popup=page.locator('.vp3-chat-specialist-activity');await popup.getByRole('button',{name:'Open workspace',exact:true}).click();
+  await page.goto(server.base+'/index.html');await page.addScriptTag({path:'task-chat-actions-v1.js'});
+  await page.evaluate(id=>{
+    const message=document.createElement('article');document.body.append(message);
+    window.VP3TaskChatActionsV1.bind(message,{tool_receipt:{capability:'tasks.lists',operation:'claim_status',status:'read_complete',record_id:id}},{current:()=>true});
+  },list.id);
+  await page.getByRole('button',{name:'Open list',exact:true}).click();
+  const popup=page.locator('.vp3-chat-specialist-activity');
+  await popup.locator('[data-task-record="task:'+task.id+'"]').waitFor();
+  ck(await popup.getByText(list.title,{exact:true}).count()===1,'Chat opens the named checklist and its saved items '+suffix);
+  await popup.getByRole('button',{name:'All lists',exact:true}).click();
   const settled=()=>page.waitForFunction(()=>{const n=document.querySelector('[data-task-workspace]');return n&&!n.hasAttribute('aria-busy')&&!/Loading|Saving/.test(n.querySelector('[role=status]')?.textContent||'');});
   await settled();await popup.getByRole('button',{name:'Lists',exact:true}).click();await popup.locator(`[data-task-record="list:${list.id}"]`).getByRole('button',{name:'Follow-through',exact:true}).click();await popup.getByRole('button',{name:'Save follow-through settings',exact:true}).waitFor();await settled();
   ck(await page.getByRole('dialog').count()===1,'assignment controls remain inside the one specialist popup '+suffix);
@@ -35,7 +44,19 @@ try{
   ck(Number((await post({action:'list_followthrough_read',id:list.id})).settings.alerts)===1,'phone opt-in preserves owner list alert setting '+suffix);
   await ar.getByRole('button',{name:'I’ll get this',exact:true}).click();await ar.getByText(/in progress|in_progress/).waitFor();
   ck((await post({action:'read',kind:'task',id:task.id})).record.status==='in_progress','one-click claim persists canonical task state '+suffix);
+  await a.getByRole('button',{name:'My items',exact:true}).click();
+  await ar.getByText('Claimed by you',{exact:true}).waitFor();
+  await a.getByRole('button',{name:'Available',exact:true}).click();
+  await a.getByText('No open items are available.').waitFor();
+  await a.getByRole('button',{name:'My items',exact:true}).click();
   await ar.getByRole('button',{name:'Release claim'}).click();
+  await a.getByText('You have no open items on this list.').waitFor();
+  await a.getByRole('button',{name:'Available',exact:true}).click();
+  await ar.getByRole('button',{name:'I’ll get this'}).waitFor();
+  await a.getByRole('button',{name:'All items',exact:true}).click();
+  await a.reload();
+  await a.getByRole('heading',{name:list.title,exact:true}).waitFor();
+  ck(await ar.getByRole('button',{name:'I’ll get this'}).count()===1,'filtered release and last-list restoration work across reload '+suffix);
   await ar.getByRole('button',{name:'I’ll get this'}).waitFor();
   await b.getByRole('button',{name:'Refresh shared lists'}).click();
   const claimButton=row=>row.getByRole('button',{name:'I’ll get this',exact:true});

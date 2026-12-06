@@ -3203,11 +3203,26 @@
     if(window.VP3ProductionReviewInboxV1)nav.append(button('Review Inbox',()=>switchTo(true)));
     switchTo(reviewFirst&&!!window.VP3ProductionReviewInboxV1);
   }
+  function taskWorkspaceForLink() {
+    if (participant()) return null;
+    if (!(opened && specialistMode && family(selectedSpecialist) === 'tasks')) {
+      if (!openSpecialist('tasks',null,{label:'Tasks & Lists',fullReport:true}) || family(selectedSpecialist) !== 'tasks') return null;
+    }
+    if (!workspace) showWorkspace(true);
+    mountTaskControls(scope(true));
+    return taskControlsView;
+  }
   function openTaskDelivery(ref) {
-    if(typeof ref!=='string'||!/^[a-f0-9]{32}$/.test(ref)||participant())return false;
-    if(!(opened&&specialistMode&&family(selectedSpecialist)==='tasks')&&!openSpecialist('tasks',null,{label:'Tasks & Lists',fullReport:true}))return false;
-    if(!workspace)showWorkspace(true);
-    mountTaskControls(scope(true));void taskControlsView?.openDelivery(ref);return true;
+    if (typeof ref !== 'string' || !/^[a-f0-9]{32}$/.test(ref)) return false;
+    const view = taskWorkspaceForLink();
+    if (view) void view.openDelivery(ref);
+    return Boolean(view);
+  }
+  function openTaskList(id) {
+    if (!Number.isSafeInteger(id) || id < 1) return false;
+    const view = taskWorkspaceForLink();
+    if (view) void view.openList(id);
+    return Boolean(view);
   }
   function renderOfficeCollection(current,data,source) {
     const id = source.id;
@@ -4033,7 +4048,7 @@
     void read();
     return true;
   }
-  window.VP3AgentActivityHub = Object.freeze({open,openSpecialist,openGmailSent,openTaskDelivery,close,
+  window.VP3AgentActivityHub = Object.freeze({open,openSpecialist,openGmailSent,openTaskDelivery,openTaskList,close,
     openProfile:(selection={},trigger=null) => {
       if (!window.VP3ProfileWorkspaceV1?.mountWorkspace || !window.VP3_PROFILE_WORKSPACE_V1?.endpoint) return false;
       return openSpecialist('profile',trigger,{label:'Profile',focusReturn:trigger||document.getElementById('chatInput'),fullReport:true,selection});
