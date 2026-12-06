@@ -217,10 +217,14 @@ try{
   const selectedDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Pacific/Kiritimati',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(zoned.music_performance_v1.snapshot_at));
   equal(zoned.music_performance_v1.selectors.end_date,selectedDate,'Relative dates and immutable snapshot time use the same canonical zone.');
 
+  // A genuine later history collector must inspect this unavailable reminder
+  // after the earlier performance row has already been projected.
+  await f.rows("INSERT INTO chat_messages(conversation_id,role,message,context_json) VALUES(14,'assistant',?,?)",
+    ['An older follow-through reminder.',JSON.stringify({source:'agent_initiative_reminder',initiative_reminder:{message_id:999999},skip_brain_archive:true})]);
   // A second connection revokes an earlier report while a later real collector runs.
   for(const change of ['policy','source']){
     f.arm('history_later',{change});
-    const history=await accepted(f.load());const race=f.race();
+    const history=await accepted(f.load(14,typed.assistant_message_id));const race=f.race();
     equal(race.fired,true,'The later history collector actually committed '+change+' revocation.');
     equal(race.independent_connection,true,'The revocation used an independent database connection.');
     equal(race.projected_before_change,true,'Earlier report details were already projected before the late change.');

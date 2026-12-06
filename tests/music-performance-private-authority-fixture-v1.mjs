@@ -84,10 +84,6 @@ db()->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PrivatePerformanceAuthorityStateme
     // holds a completed SELECT cursor; no data or authority response is mocked.
     await f.rows('PRAGMA journal_mode=WAL');
     await f.rows('CREATE TABLE fixture_private_performance_model(id INTEGER PRIMARY KEY,protocol TEXT,history_json TEXT,context_json TEXT,prompt TEXT)');
-    // A genuine later history collector must inspect this unavailable reminder
-    // after the earlier performance row has already been projected.
-    await f.rows("INSERT INTO chat_messages(conversation_id,role,message,context_json) VALUES(14,'assistant',?,?)",
-      ['An older follow-through reminder.',JSON.stringify({source:'agent_initiative_reminder',initiative_reminder:{message_id:999999},skip_brain_archive:true})]);
     const arm=(mode,extra={})=>{writeFileSync(config,JSON.stringify({mode,fired:false,...extra}));writeFileSync(trace,'');};
     const disarm=()=>writeFileSync(config,'{}');
     return {...f,arm,disarm,
@@ -96,7 +92,7 @@ db()->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PrivatePerformanceAuthorityStateme
       resetTrace:()=>writeFileSync(trace,''),
       clearPolicy:()=>f.rows("DELETE FROM user_agent_data_rules WHERE resource_type='music_performance'"),
       restoreSource:()=>f.rows('UPDATE artist_catalog_tracks_v181 SET source_track_id=331 WHERE id=331'),
-      load:(cid=14)=>f.json('/api/chat-v236.php?agent=7',{action:'load',conversation_id:cid,csrf_token:'fixture'}),
+      load:(cid=14,sourceMessageId=null)=>f.json('/api/chat-v236.php?agent=7',{action:'load',conversation_id:cid,source_message_id:sourceMessageId,csrf_token:'fixture'}),
       top:()=>f.json('/api/agent-top-of-mind-v1.php?agent_id=7&conversation_id=14&scope=chat',undefined,{'X-VP3-Working-Attention':f.binding}),
       voice:async(body)=>{const value=await f.request('/api/chat-stream-v121.php?agent=7',{csrf_token:'fixture',conversation_id:14,...body,agent_context:{user_agent_id:7,...body.agent_context}});
         return {...value,events:value.raw.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line))};},

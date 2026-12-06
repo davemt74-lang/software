@@ -10,7 +10,7 @@ function music_intake_authority_load_permissions_v1(): void
 {
     if(function_exists('music_intake_authority_has_permission_v1'))return;
     $source=file_get_contents(dirname(__DIR__,2).'/includes/permissions.php');
-    foreach(['user_roles','valid_role','user_account_types_for_user_id','user_roles_for_user',
+    foreach(['permission_current_read_suffix_v1','user_roles','valid_role','user_account_types_for_user_id','user_roles_for_user',
         'permission_catalog','permissions_schema_ready','default_role_permissions','role_has_permission','has_permission'] as $name){
         if(!preg_match('/^function '.preg_quote($name,'/').'\([^\n]*\n?\s*\{[\s\S]*?^\}/m',$source,$match))throw new RuntimeException('Missing canonical permission helper: '.$name);
         $definition=$match[0];
