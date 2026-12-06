@@ -28,13 +28,30 @@ try{
   ck((await post({action:'list_followthrough_read',id:list.id})).items[0].assignee==='Kitchen','owner popup saves a real selected-phone assignment '+suffix);
   const a=await phonePage('a',viewport),b=await phonePage('b',viewport);a.on('pageerror',e=>errors.push(e.message));b.on('pageerror',e=>errors.push(e.message));
   await a.getByRole('button',{name:'Open '+list.title,exact:true}).click();await b.getByRole('button',{name:'Open '+list.title,exact:true}).click();
-  const ar=a.locator(`[data-shared-task="${task.id}"]`),br=b.locator(`[data-shared-task="${task.id}"]`);await ar.getByRole('button',{name:'I’ll handle it',exact:true}).waitFor();await br.getByText(/Assigned to another phone/).waitFor();
+  const ar=a.locator(`[data-shared-task="${task.id}"]`),br=b.locator(`[data-shared-task="${task.id}"]`);await ar.getByRole('button',{name:'I’ll get this',exact:true}).waitFor();await br.getByText(/Assigned to another phone/).waitFor();
   ck(await br.getByRole('checkbox').isDisabled()&&await br.getByRole('button',{name:'Done',exact:true}).count()===0,'other phone sees assigned state without unauthorized response controls '+suffix);
   ck(!await a.locator('body').innerText().then(t=>t.includes('Secret recipe')),'phone UI excludes owner private task notes '+suffix);
   await a.getByLabel('Notify me about this shared list',{exact:true}).check();await a.getByRole('button',{name:'Save list alert preference',exact:true}).click();await a.getByText('List alerts requested.',{exact:false}).waitFor();
   ck(Number((await post({action:'list_followthrough_read',id:list.id})).settings.alerts)===1,'phone opt-in preserves owner list alert setting '+suffix);
-  await ar.getByRole('button',{name:'I’ll handle it',exact:true}).click();await ar.getByText(/in progress|in_progress/).waitFor();
+  await ar.getByRole('button',{name:'I’ll get this',exact:true}).click();await ar.getByText(/in progress|in_progress/).waitFor();
   ck((await post({action:'read',kind:'task',id:task.id})).record.status==='in_progress','one-click claim persists canonical task state '+suffix);
+  await ar.getByRole('button',{name:'Release claim'}).click();
+  await ar.getByRole('button',{name:'I’ll get this'}).waitFor();
+  await b.getByRole('button',{name:'Refresh shared lists'}).click();
+  const claimButton=row=>row.getByRole('button',{name:'I’ll get this',exact:true});
+  await claimButton(br).waitFor();
+  await Promise.all([claimButton(ar).click(),claimButton(br).click()]);
+  // Both pages must converge through the mutation responses, including the losing phone.
+  await Promise.all([ar.getByText(/^Claimed by /).waitFor(),br.getByText(/^Claimed by /).waitFor()]);
+  const aWon=await ar.getByText('Claimed by you',{exact:true}).count()>0;
+  const winner=aWon?ar:br,loser=aWon?br:ar;
+  ck(await loser.getByText(aWon?'Claimed by Kitchen':'Claimed by Shopping',{exact:true}).count()===1&&
+    await loser.getByRole('button',{name:'Release claim'}).count()===0,'both phones agree on the first claimant '+suffix);
+  await winner.getByRole('button',{name:'Release claim'}).click();
+  await claimButton(winner).waitFor();
+  await a.getByRole('button',{name:'Refresh shared lists'}).click();
+  await claimButton(ar).click();
+  await ar.getByText('Claimed by you',{exact:true}).waitFor();
   let lost=true;const attempts=[];await a.route('**/api/phone-location-v1.php',async route=>{const input=route.request().postDataJSON();if(input.action==='task_list_reply'&&input.choice==='blocked'){attempts.push(input);if(lost){lost=false;await route.fetch();return route.fulfill({status:503,json:{error:'Saved acknowledgement interrupted'}});}}return route.continue();});
   await ar.getByRole('button',{name:'Blocked',exact:true}).click();await a.getByText('The change could not be confirmed.',{exact:false}).waitFor();await ar.getByRole('button',{name:'Blocked',exact:true}).click();await a.getByText('This response was already saved.',{exact:true}).waitFor();
   ck(attempts.length===2&&attempts[0].request_id===attempts[1].request_id,'interrupted quick reply reuses its request identity '+suffix);

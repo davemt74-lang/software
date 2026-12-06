@@ -61,6 +61,7 @@ function vp3_task_ft_public_v4(PDO $pdo,array $g,array $task): array
     $bound=$ref===null?null:vp3_task_ft_bound_v4($pdo,$ref,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'],time());$valid=$ref===null||$bound&&(int)$bound[0]['can_check'];
     $r=vp3_task_row_v3($pdo,'SELECT wake_epoch,timezone,state,revision FROM agent_task_list_reminders_v4 WHERE owner_user_id=? AND share_ref=? AND task_id=?',[(int)$g['owner_user_id'],$g['share_ref'],$task['id']]);
     return ['assignment_revision'=>(int)$a['revision'],'assignment'=>$ref===null?'unassigned':(!$valid?'unavailable':($ref===$g['share_ref']?'this_phone':'another_phone')),'response'=>$a['response'],
+        'claimed_by'=>$valid&&$ref!==null&&$a['response']==='accepted'?$bound[1]['device_name']:null,
         'can_respond'=>(bool)$g['can_check']&&($ref===null||$ref===$g['share_ref']),
         'reminder'=>$r?['wake_epoch'=>(int)$r['wake_epoch'],'timezone'=>$r['timezone'],'state'=>$r['state'],'revision'=>(int)$r['revision']]:null];
 }
@@ -168,18 +169,22 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
         else $pdo->prepare('INSERT INTO agent_task_list_reminders_v4(reminder_ref,owner_user_id,agent_scope_id,list_id,task_id,share_ref,wake_epoch,timezone) VALUES(?,?,?,?,?,?,?,?)')->execute([bin2hex(random_bytes(16)),(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'],$task['id'],$g['share_ref'],$wake,$zone]);
         vp3_task_ft_event_v4($pdo,$g,$task,'reminder_requested',$request,$now->getTimestamp(),$g['share_ref']);$message='Your phone reminder is saved. It appears in this list when due; push follows your saved opt-ins.';
     }else{
-        $choice=$input['choice']??'';if(!in_array($choice,['claim','done','blocked','reply'],true))throw new InvalidArgumentException('Choose a supported response.');
+        $choice=$input['choice']??'';if(!in_array($choice,['claim','release','done','blocked','reply'],true))throw new InvalidArgumentException('Choose a supported response.');
         $note=reminder_text_v1($input['text']??'',500);if($choice==='reply'&&$note==='')throw new InvalidArgumentException('Enter a reply.');
         if(in_array($task['status'],['completed','cancelled'],true))throw new RuntimeException('This item is already closed. Refresh its current state.',409);
+        if($choice==='release'&&($a['assignee_ref']!==$g['share_ref']||$a['response']!=='accepted'))
+            throw new RuntimeException('Only the phone that claimed this item can release it.',409);
+        if($choice==='claim'&&$a['response']==='accepted'&&$a['assignee_ref']===$g['share_ref'])
+            throw new RuntimeException('This item is already claimed. Refresh the list.',409);
         if($choice!=='reply'){
-            $status=match($choice){'claim'=>'in_progress','done'=>'completed','blocked'=>'waiting'};
+            $status=match($choice){'claim'=>'in_progress','release'=>'open','done'=>'completed','blocked'=>'waiting'};
             $old=$GLOBALS['VP3_AGENT_MEMORY_SCOPE_V410']??null;vp3_agent_memory_scope_set_current_v410((int)$g['owner_user_id'],(int)$g['agent_scope_id']);
             try{if(!agent_task_v123_update($u,$task['id'],$status,'connected_phone'))throw new RuntimeException('The response could not be verified.',409);}finally{if($old===null)unset($GLOBALS['VP3_AGENT_MEMORY_SCOPE_V410']);else $GLOBALS['VP3_AGENT_MEMORY_SCOPE_V410']=$old;}
-            vp3_task_ft_set_assignment_v4($pdo,$g,$task['id'],$g['share_ref'],match($choice){'claim'=>'accepted','done'=>'completed','blocked'=>'blocked'});
+            vp3_task_ft_set_assignment_v4($pdo,$g,$task['id'],$choice==='release'?null:$g['share_ref'],match($choice){'claim'=>'accepted','release'=>'unassigned','done'=>'completed','blocked'=>'blocked'});
             $task=vp3_task_ft_member_v4($pdo,$u,$p,$list,$task['id']);
             if($choice==='done')$pdo->prepare("UPDATE agent_task_list_reminders_v4 SET state='cancelled',revision=revision+1 WHERE owner_user_id=? AND agent_scope_id=? AND task_id=? AND state<>'cancelled'")->execute([(int)$g['owner_user_id'],(int)$g['agent_scope_id'],$task['id']]);
         }
-        vp3_task_ft_event_v4($pdo,$g,$task,match($choice){'claim'=>'accepted','done'=>'completed','blocked'=>'blocked','reply'=>'reply'},$request,$now->getTimestamp(),$g['share_ref'],null,$note);$message=match($choice){'claim'=>'You are handling this item.','done'=>'Item completed.','blocked'=>'Item marked blocked; the owner can review it.','reply'=>'Reply saved for the owner.'};
+        vp3_task_ft_event_v4($pdo,$g,$task,match($choice){'claim'=>'accepted','release'=>'unassigned','done'=>'completed','blocked'=>'blocked','reply'=>'reply'},$request,$now->getTimestamp(),$g['share_ref'],null,$note);$message=match($choice){'claim'=>'You are handling this item.','release'=>'Item released. Another phone can claim it.','done'=>'Item completed.','blocked'=>'Item marked blocked; the owner can review it.','reply'=>'Reply saved for the owner.'};
     }
     vp3_task_ft_receipt_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],$request,$signature,$now);
     return ['list'=>vp3_task_phone_public_list_v3($pdo,$g,$u,$p,$list),'replayed'=>false,'message'=>$message];

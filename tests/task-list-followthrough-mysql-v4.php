@@ -50,6 +50,14 @@ try{
     ck(count($won)===1&&count(array_filter($out,fn($r)=>!empty($r['conflict'])))===3,'four competing phone claims produce one winner under native account locks');
     ck((int)$pdo->query("SELECT COUNT(*) FROM agent_task_list_events_v4 WHERE kind='accepted'")->fetchColumn()===1,'concurrent claim records exactly one native activity event');
     $a=vp3_task_row_v3($pdo,'SELECT * FROM agent_task_list_assignments_v4 WHERE task_id=?',[$t['id']]);ck((int)$a['revision']===1&&$a['assignee_ref']!==null,'native winning claim saves exactly one assignment revision');
+    $winner=nativeReadFtV4('a',$l)['items'][0]['followthrough']['assignment']==='this_phone'?'a':'b';
+    $other=$winner==='a'?'b':'a';
+    ck(nativeReadFtV4($other,$l)['items'][0]['followthrough']['claimed_by']==='Phone '.$winner,'second connection sees the committed claimant');
+    $release=nativePhoneInputFtV4(nativeReadFtV4($winner,$l),$t['id'],['choice'=>'release']);
+    nativePhoneFtV4($winner,'task_list_reply',$release);
+    ck(nativePhoneFtV4($winner,'task_list_reply',$release)['replayed'],'release acknowledgement retries are idempotent');
+    $available=nativeReadFtV4($other,$l);
+    ck($available['items'][0]['status']==='open'&&$available['items'][0]['followthrough']['assignment']==='unassigned','release is visible to the other phone');
     nativeControlFtV4(nativeAssignFtV4($l,$t['id'],'a'));
     $input=nativePhoneInputFtV4(nativeReadFtV4('a',$l),$t['id'],['choice'=>'blocked','text'=>'Awaiting supplies']);$out=parallelFtV4('reply',$input);$oldReply=$input;
     ck(count(array_filter($out,fn($r)=>!empty($r['replayed'])))===3&&(int)$pdo->query("SELECT COUNT(*) FROM agent_task_list_events_v4 WHERE kind='blocked'")->fetchColumn()===1,'four identical native response retries produce one status change and one event');
