@@ -8,24 +8,26 @@
     <div><button data-camera>Take product photo</button> <button data-upload>Upload product photo</button> <button data-screen>Use shared screen</button></div>
     <input data-file type="file" accept="image/*" hidden><input data-native type="file" accept="image/*" capture="environment" hidden></section>
     <section><h3>Your portrait</h3><img data-portrait alt="Portrait for this preview" hidden>
-    <label>Approved portrait<select data-grants><option value="">Choose a portrait</option></select></label>
-    <button data-load>Upload portrait</button> <button data-selfie>Take selfie</button><input data-face type="file" accept="image/*" hidden>
+    <label>Agent Eyes participant portrait<select data-grants><option value="">Choose a portrait</option></select></label>
+    <p>Participants appear here after they approve a portrait for creative images in this Chat.</p>
+    <button data-load>Add photo</button> <button data-selfie>Take selfie</button><input data-face type="file" accept="image/*" hidden>
     <input data-native-face type="file" accept="image/*" capture="user" hidden>
     <label><input data-remember type="checkbox"> Reuse this portrait in this Chat</label></section></div>
     <section data-camera-box hidden><video autoplay muted playsinline></video><button data-snap>Take photo</button> <button data-stop>Cancel camera</button></section>
     <section data-crop hidden><p>Frame the product using the four edges, or drag across the image.</p>
     <canvas aria-label="Frozen screen for selecting a product"></canvas><div data-edges></div><button data-use>Use selected area</button> <button data-discard>Cancel selection</button></section>
-    <label>Product details<input data-details maxlength="500" placeholder="For example, tortoiseshell frames with amber lenses"></label>
+    <label>Product details (optional)<input data-details maxlength="500" placeholder="Add a detail you want in the try-on"></label>
+    <label><input data-placement type="checkbox" checked> Match my product photo to sample ads and show a match in Chat</label>
+    <label data-personal-label><input data-personal type="checkbox"> Use my likeness in direct-to-me ads with this portrait</label>
+    <button data-revoke hidden>Turn off saved ad likeness permission</button>
     <details data-testing><summary>Sponsored ad testing</summary>
     <label>Match scenario<select data-scenario>
-    <option value="striped">Navy striped shirt</option><option value="competing">Shirt with no other details</option>
+    <option value="photo">Analyze my product photo</option><option value="striped">Navy striped shirt</option><option value="competing">Shirt with no other details</option>
     <option value="eyewear">Sunglasses keywords</option><option value="none">Ceramic bowl with no matching ad</option>
     <option value="details">Use the product details I entered</option><option value="brand">Simulate a known catalog product</option></select></label>
-    <p>Each sample ad includes product keywords, campaign artwork and an affiliate link. Test cases simulate the product keywords.</p>
-    <button data-match>Preview ad match</button><p data-reason role="status"></p><img data-creative alt="Selected sample campaign" hidden>
+    <p>Each sample ad includes product keywords, campaign artwork and an affiliate link. Photo analysis reads the product image. The other scenarios simulate a match.</p>
+    <button data-match>Preview ad match</button><p data-observation hidden></p><p data-keywords hidden></p><p data-reason role="status"></p><img data-creative alt="Selected sample campaign" hidden>
     <a data-destination hidden target="_blank" rel="noopener"></a>
-    <label><input data-placement type="checkbox"> Place the matching sample ad in this Chat after my try-on</label>
-    <label hidden data-personal-label><input data-personal type="checkbox"> Use my portrait in this test ad</label>
     <p>Matching uses no ad funds. Personalizing a matched ad runs one additional image generation.</p></details>
     <p>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
     <button data-generate>Generate preview</button><p role="status" data-status></p><img data-output alt="Generated try-on preview" hidden>`;
@@ -46,8 +48,12 @@
       const img=el(name),url=s[name]?.preview;
       img.hidden=!url;if(url)img.src=url;else img.removeAttribute('src');
     }
+    const chosen=s.portrait?.choice,approved=s.likeness?.portrait;
+    const matches=Boolean(approved&&chosen&&approved.kind===chosen.kind&&approved.id===chosen.id&&approved.revision===chosen.revision);
+    el('personal').checked=s.changingLikeness??matches;el('revoke').hidden=!approved||matches;
     el('generate').disabled=!s.product||!s.portrait||s.busy||!!s.frame||!!s.stream;
     for(const button of dialog.querySelectorAll('button:not([data-close]):not([data-generate]),select,input'))button.disabled=s.busy;
+    el('personal').disabled=s.busy||!s.likeness||!s.portrait;
   }
   function stopCamera(s){
     ++s.cameraVersion;s.stream?.getTracks().forEach(t=>t.stop());s.stream=null;
@@ -59,7 +65,7 @@
     for(const url of s.urls)URL.revokeObjectURL(url);
     for(const n of ['product','portrait','output']){el(n).removeAttribute('src');el(n).hidden=true;}
     el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
-    clearMatch();el('placement').checked=false;el('personal').checked=false;el('personal-label').hidden=true;el('testing').open=false;el('scenario').value='striped';
+    clearMatch();el('placement').checked=true;el('personal').checked=false;el('personal-label').hidden=false;el('testing').open=false;el('scenario').value='photo';
     if(dialog.open)dialog.close();
   }
   async function api(s,action,more={}){
@@ -74,7 +80,7 @@
     return {choice:{kind:'media',id,revision:r.reference.revision},preview:r.asset.url};
   }
   function showChoice(s,name,value){
-    check(s);s[name]=value;s.request=null;el('output').hidden=true;update(s);
+    check(s);if(name==='product')changeMatch();s[name]=value;s.request=null;el('output').hidden=true;update(s);
   }
   async function setPortrait(s,choice){
     const token=++s.portraitVersion;
@@ -92,7 +98,7 @@
     session=s;dialog.showModal();update(s);
     const initial=s.portraitVersion;
     try{
-      const {portraits}=await api(s,'try_on_portraits');s.grants=portraits.map(p=>({kind:'portrait',id:Number(p.id),revision:p.revision}));
+      const {portraits,likeness}=await api(s,'try_on_portraits');s.likeness=likeness;update(s);s.grants=portraits.map(p=>({kind:'portrait',id:Number(p.id),revision:p.revision}));
       portraits.forEach((p,i)=>el('grants').add(new Option(p.display_name,String(i))));
       let saved;try{saved=JSON.parse(localStorage.getItem(savedKey(s)));}catch{}
       if(saved&&s.portraitVersion===initial){
@@ -205,11 +211,18 @@
   }
   function clearMatch(){
     el('destination').hidden=true;el('destination').removeAttribute('href');
+    for(const field of ['observation','keywords']){el(field).textContent='';el(field).hidden=true;}
     el('reason').textContent='';el('creative').hidden=true;el('creative').removeAttribute('src');
   }
   function showMatch(match){
     const prefix=match.campaign?match.campaign.brand+' · '+match.campaign.product+'. ':'';
-    el('reason').textContent=prefix+match.reason+' Keywords: '+(match.keywords.join(', ')||'none')+'.';
+    const description=el('observation'),keywords=el('keywords');
+    description.hidden=!match.description;
+    description.textContent=match.description?'What the agent sees: '+match.description:'';
+    const terms=match.advertising_keywords??match.keywords;
+    keywords.hidden=!terms.length;
+    keywords.textContent=terms.length?'Advertising keywords: '+terms.join(', '):'';
+    el('reason').textContent=prefix+match.reason;
     const link=el('destination'),destination=match.campaign?.affiliate_url;
     link.hidden=!destination;
     if(destination){link.href=destination;link.textContent='Shop '+match.campaign.product+' at '+match.campaign.brand;}
@@ -217,10 +230,20 @@
     el('creative').hidden=!match.creative;
     if(match.creative)el('creative').src=match.creative;else el('creative').removeAttribute('src');
   }
+  async function previewMatch(s,product){
+    const scenario=el('scenario').value;
+    if(scenario==='photo'){
+      if(!s.product)throw Error('Add a product photo first.');
+      say('Analyzing the product photo for campaign keywords…');
+      return api(s,'try_on_ad_preview',{scenario,product:product||await upload(s,'product')});
+    }
+    return api(s,'try_on_ad_preview',{scenario,details:el('details').value});
+  }
   el('match').onclick=act(async s=>{
-    const revision=s.matchVersion;
-    const r=await api(s,'try_on_ad_preview',{scenario:el('scenario').value,details:el('details').value});
-    if(s.matchVersion===revision)showMatch(r.match);
+    if(s.busy)return;
+    s.busy=true;update(s);
+    try{const result=await previewMatch(s);showMatch(result.match);say('');}
+    finally{if(current(s)){s.busy=false;update(s);}}
   });
   function changeMatch(){
     if(session){session.request=null;session.matchVersion=(session.matchVersion||0)+1;}
@@ -228,11 +251,20 @@
   }
   el('details').oninput=changeMatch;el('scenario').onchange=changeMatch;
   el('placement').onchange=()=>{
-    el('personal-label').hidden=!el('placement').checked;
-    if(!el('placement').checked)el('personal').checked=false;
     if(session)session.request=null;
   };
-  el('personal').onchange=()=>{if(session)session.request=null;};
+  async function saveLikeness(s,enabled){
+    if(s.busy||!s.likeness)return;
+    s.changingLikeness=enabled;s.busy=true;update(s);
+    try{
+      const portrait=enabled?await upload(s,'portrait'):null;
+      const result=await api(s,'try_on_likeness',{enabled,version:s.likeness.version,portrait});
+      s.likeness=result.likeness;s.request=null;
+      say(enabled?'Likeness enabled for ads using this portrait.':'Likeness turned off for future ads.');
+    }finally{if(current(s)){delete s.changingLikeness;s.busy=false;update(s);}}
+  }
+  el('personal').onchange=act(s=>saveLikeness(s,el('personal').checked));
+  el('revoke').onclick=act(s=>saveLikeness(s,false));
 
   el('generate').onclick=act(async s=>{
     if(!current(s)||s.busy||!s.product||!s.portrait)return;
@@ -241,6 +273,10 @@
       say('Preparing both references…');const portrait=await upload(s,'portrait'),product=await upload(s,'product');
       if(el('remember').checked){try{localStorage.setItem(savedKey(s),JSON.stringify(portrait));}catch{}}
       const test=el('placement').checked?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
+      if(test.test_ad?.scenario==='photo'){
+        const preview=await previewMatch(s,product);
+        showMatch(preview.match);
+      }
       let {generation}=await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
       while(['queued','generating','approved','executing'].includes(generation.status)){
         say('Creating your preview. It will also appear in this Chat.');await new Promise(r=>setTimeout(r,1800));
@@ -259,13 +295,12 @@
             await new Promise(r=>setTimeout(r,1800));
             ad=(await api(s,'tick',{generation_id:ad.id})).generation;
           }
-          if(ad&&ad.status!=='completed')throw Error('The personalized render did not complete.');
+          const brandFallback=ad&&ad.status!=='completed';
           check(s);
           if(ad&&runtime()?.openConversation)await runtime().openConversation(s.cid);else await runtime()?.syncConversation?.(s.cid);
           check(s);
-          say(placement.match.winner?'Try-on and sponsored test ad saved in this Chat.':'Try-on saved. No sample campaign matched.');
+          say(brandFallback?'Try-on saved. The sponsored card uses the brand image because the personalized render did not complete.':placement.match.winner?'Try-on and sponsored test ad saved in this Chat.':placement.match.analysis==='unavailable'?'Try-on saved. Product photo analysis was unavailable.':'Try-on saved. No sample campaign matched.');
         }catch(error){if(current(s))say('Try-on saved. '+error.message);}
-        finally{if(current(s)&&el('personal').checked){el('personal').checked=false;s.request=null;}}
       }
     }finally{if(current(s)){s.busy=false;update(s);}}
   });

@@ -71,8 +71,15 @@ expectTry($result($job)['match']['winner']===null&&$cards()===[]&&$jobs()===$bef
 $job=$sample('brand',false);$tick($job,$render);
 expectTry(count($cards())===1&&!isset($result($job)['generation'])&&count($cards())===1&&$jobs()===$before+2,'static placement is posted automatically once without a likeness render');
 denyTry(fn()=>vp3_try_on_action($pdo,$user,$principal,['conversation_id'=>12],['action'=>'try_on_ad_result','parent'=>$job['id']]),'only the original Chat can reconcile its ad');
+$permission=$call('try_on_likeness',['enabled'=>true,'version'=>'','portrait'=>$choices[1]])['likeness'];
+expectTry($call('try_on_portraits')['likeness']===$permission,'reopening Try This On restores saved likeness permission');
+expectTry(!vp3_ad_likeness_matches($permission,$choices[0]),'likeness permission is limited to the selected portrait');
+denyTry(fn()=>$call('try_on_likeness',['enabled'=>false,'version'=>'']),'stale settings cannot overwrite a newer decision');
+$brand=json_decode($cards()[0]['context_json'],true);
+expectTry($brand['canvas_media']['asset_ids']===[$brand['creative_asset']],'a brand-only sponsored card contains exactly its supplied image');
 $job=$sample('competing',true);$tick($job,$render);
-$child=$result($job)['generation'];$card=$cards()[1];
+$child=$result($job)['generation'];
+expectTry(count($cards())===1,'personalized placement waits for the selected image before publishing');
 expectTry($result($job)['generation']['id']===$child['id']&&$jobs()===$before+4,'separate likeness opt-in queues one idempotent ad render');
 $sent=false;
 $out=$tick($child,static function($url,$body)use(&$sent,$photos){
@@ -82,6 +89,54 @@ $out=$tick($child,static function($url,$body)use(&$sent,$photos){
     return image_fixture_response_v1();
 });
 $updated=$cards()[1];$meta=json_decode($updated['context_json'],true);
-expectTry($sent&&$out['status']==='completed'&&$card['id']===$updated['id']&&$meta['canvas_media']['asset_ids']===[$out['asset']['id']]&&count($cards())===2,'personalized image replaces the fallback in the same sponsored card');
+expectTry($sent&&$out['status']==='completed'&&$meta['canvas_media']['asset_ids']===[$out['asset']['id']]&&count($cards())===2,'the personalized card publishes only the rendered image');
 
 expectTry($meta['actions'][0]['url']===vp3_sample_ads_catalog()['mesa']['affiliate_url']&&str_contains($meta['actions'][0]['label'],'Mesa Field'),'personalization preserves the winning campaign’s complete affiliate URL on the feed card');
+$requests=0;
+$look=static function($photo)use(&$requests,$photos){
+    ++$requests;
+    expectTry($photo==='data:image/png;base64,'.$photos[0]['b64_json'],'only selected product pixels reach visual keyword extraction');
+    return ['ok'=>true,'answer'=>'{"description":"A navy shirt with thin white stripes and long sleeves.","keywords":["shirt","striped","navy","long sleeves"]}'];
+};
+$analyze=static fn($product,$model)=>vp3_try_on_action($pdo,$user,$principal,$ctx,['action'=>'try_on_ad_preview','scenario'=>'photo','product'=>$product],$model)['match'];
+$visual=$analyze($choices[0],$look);
+expectTry($visual['winner']==='northline'&&$visual['brand_evidence']==='none'&&$visual['analysis']==='complete','visual tags match the campaign without a typed description');
+expectTry($visual['description']==='A navy shirt with thin white stripes and long sleeves.'&&$visual['advertising_keywords']===['shirt','striped','navy','long sleeves'],'preview preserves the observation and the selected advertising phrases');
+$again=$analyze($choices[0],$look);
+expectTry($again===$visual&&$requests===1,'preview and generation can reuse exact product analysis');
+$photoInput=array_replace($input,['details'=>'','request'=>bin2hex(random_bytes(16)),'test_ad'=>['scenario'=>'photo','likeness'=>false]]);
+$job=$run($photoInput);$tick($job,$render);
+expectTry($result($job)['match']['description']===$visual['description']&&$requests===1,'one analysis supplies both the preview and the saved placement');
+expectTry($result($job)['match']['campaign']['affiliate_url']===$visual['campaign']['affiliate_url'],'real-photo mode delivers the winning affiliate link');
+$_SESSION['vp3_try_on_photo_matches']=[];
+expectTry($run($photoInput)['id']===$job['id'],'generation replay retains its frozen match when the session cache expires');
+$unclear=$analyze($choices[0],static fn()=>['ok'=>true,'answer'=>'{"description":"The product is too blurry to identify.","keywords":[]}']);
+expectTry($unclear['analysis']==='complete'&&$unclear['winner']===null,'unclear product returns no ad');
+$_SESSION['vp3_try_on_photo_matches']=[];
+$missing=$analyze($choices[0],static fn()=>['ok'=>true,'answer'=>'{"keywords":["shirt"]}']);
+expectTry($missing['analysis']==='unavailable'&&$missing['winner']===null,'keywords alone cannot place an ad without an observation');
+$_SESSION['vp3_try_on_photo_matches']=[];
+$failed=$analyze($choices[0],static fn()=>['ok'=>false]);
+expectTry($failed['analysis']==='unavailable'&&$failed['winner']===null,'unavailable vision cannot invent a match');
+$job=$run(array_replace($photoInput,['request'=>bin2hex(random_bytes(16))]));
+expectTry($tick($job,$render)['status']==='completed'&&$result($job)['match']['analysis']==='unavailable','try-on succeeds independently of product analysis failure');
+
+$pending=$sample('competing',true);$tick($pending,$render);
+$pendingAd=$result($pending)['generation'];
+$off=$call('try_on_likeness',['enabled'=>false,'version'=>$permission['version']])['likeness'];
+$called=false;
+$blocked=$tick($pendingAd,static function()use(&$called,$render){$called=true;return $render();});
+$allCards=$cards();$last=json_decode(end($allCards)['context_json'],true);
+expectTry(!$called&&$blocked['status']==='failed'&&$last['canvas_media']['asset_ids']===[$last['creative_asset']],'turning likeness off before dispatch leaves one brand image');
+$manual=$sample('competing',true);$tick($manual,$render);
+expectTry(!isset($result($manual)['generation'])&&!$off['portrait'],'a client flag alone cannot generate a personalized ad');
+$back=$call('try_on_likeness',['enabled'=>true,'version'=>$off['version'],'portrait'=>$choices[1]])['likeness'];
+$mid=$sample('competing',true);$tick($mid,$render);$ad=$result($mid)['generation'];
+$priorCount=count($cards());
+$late=$tick($ad,static function()use($call,$back,$render){
+    $call('try_on_likeness',['enabled'=>false,'version'=>$back['version']]);
+    return $render();
+});
+$result($mid);$result($mid);$allCards=$cards();$one=json_decode(end($allCards)['context_json'],true);
+expectTry($late['status']==='failed'&&count($allCards)===$priorCount+1&&$one['canvas_media']['asset_ids']===[$one['creative_asset']],'revocation during rendering publishes only one brand image even after replay');
+expectTry($one['actions'][0]['url']===vp3_sample_ads_catalog()['mesa']['affiliate_url'],'fallback keeps the winning affiliate URL');
