@@ -78,6 +78,9 @@ function vp3_try_on_job_sources(PDO $db,array $user,array $row,array $config,boo
     $refs=$config['references']??[];
     if(!array_is_list($refs)||count($refs)!==2)throw new RuntimeException('image_reference_changed');
     if(isset($config['ad_delivery'])){
+        $campaign=$config['ad_delivery']['campaign'];
+        if(str_starts_with($campaign,'ad-')&&!vp3_ad_live($db,$campaign,false,$lock))
+            throw new DomainException('The advertising campaign changed or is paused.',409);
         $pref=vp3_ad_likeness($db,(int)$user['id'],$lock);
         if(!vp3_ad_likeness_matches($pref,$refs[0])||($config['ad_delivery']['permission']??null)!==$pref['version'])
             throw new DomainException('Likeness permission changed.',409);
@@ -110,6 +113,14 @@ function vp3_try_on_photo_match(PDO $db,array $user,array $principal,array $cont
     if(isset($cache[$key])&&$cache[$key]['expires']>time())return $cache[$key]['match'];
     $guard=static fn():bool=>hash_equals($ref['sha256'],$source()['sha256']);
     $image='data:'.$ref['mime_type'].';base64,'.base64_encode($ref['bytes']);
+    $match=vp3_ad_analyze_image($user,$agent,$chat,$image,$guard,$analyze);
+    $cache[$key]=['match'=>$match,'expires'=>time()+($match['analysis']==='complete'?1800:30)];
+    $_SESSION['vp3_try_on_photo_matches']=array_slice($cache,-12,null,true);
+    return $match;
+}
+
+function vp3_ad_analyze_image(array $user,int $agent,int $chat,string $image,Closure $guard,?Closure $analyze=null): array
+{
     $analyze??=static fn($photo)=>ai_v100_with_service_context([
         'service'=>'conversation','stage'=>'product_keywords','agent_id'=>$agent,'conversation_id'=>$chat,'background'=>false
     ],static fn()=>ai_generate_chat_response('Describe the visible product, then select advertising keywords from that description.',[],[],$user,'main_ai',
@@ -132,8 +143,6 @@ function vp3_try_on_photo_match(PDO $db,array $user,array $principal,array $cont
         $match['reason']='Product photo analysis was unavailable. Your try-on can still render.';
     }
     if(!$guard())throw new DomainException('The product changed. Choose the photo again.',409);
-    $cache[$key]=['match'=>$match,'expires'=>time()+($match['analysis']==='complete'?1800:30)];
-    $_SESSION['vp3_try_on_photo_matches']=array_slice($cache,-12,null,true);
     return $match;
 }
 
@@ -148,7 +157,7 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
         return vp3_sample_ads_follow($db,$user,$row);
     }
     if($in['action']==='try_on_ad_preview'&&($in['scenario']??'')==='photo'){
-        return ['match'=>vp3_sample_ads_preview(vp3_try_on_photo_match($db,$user,$principal,$context,$in['product']??[],$analyze))];
+        return ['match'=>vp3_sample_ads_preview(vp3_ad_rank($db,vp3_try_on_photo_match($db,$user,$principal,$context,$in['product']??[],$analyze)))];
     }
     if($in['action']==='try_on_ad_preview')return ['match'=>vp3_sample_ads_preview(vp3_sample_ads_match((string)($in['scenario']??''),mb_substr((string)($in['details']??''),0,500)))];
     if($in['action']==='try_on_portraits')return ['likeness'=>vp3_ad_likeness($db,(int)$user['id']),'portraits'=>vp3_try_on_portraits($db,(int)$user['id'],$agent,$chat)];
@@ -176,7 +185,7 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
                 if($test['scenario']==='photo'){
                     $key=vp3_try_on_photo_key($user,$agent,$chat,$refs[1]);
                     $entry=$_SESSION['vp3_try_on_photo_matches'][$key]??null;
-                    $match=$previous['test_ad']['match']??($entry['match']??null);
+                    $match=$previous['test_ad']['match']??(isset($entry['match'])?vp3_ad_rank($db,$entry['match']):null);
                     if(($match['scenario']??null)!=='photo')throw new DomainException('Analyze the selected product photo again.',409);
                 }else $match=vp3_sample_ads_match($test['scenario'],$details);
                 $sample=['test_ad'=>['match'=>$match,'likeness'=>$test['likeness']]];

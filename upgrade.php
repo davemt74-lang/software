@@ -215,6 +215,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && artist_listening_v237_schema_ready()
         && studio_participants_schema_ready()
         && studio_participants_local_consent_ready()
+        && table_exists('vp3_ad_campaigns_v1')
         && table_exists('vp3_ad_likeness_v1')
         && table_exists('vp3_participant_creative_photos_v1')
         && studio_voice_profile_schema_ready()
@@ -622,6 +623,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             studio_participants_ensure_schema();
             require_once __DIR__.'/includes/participant-creative-photos-v1.php';
             vp3_participant_creative_install($pdo);
+            require_once __DIR__.'/includes/advertising-campaigns-v1.php';
+            vp3_ad_install($pdo);
             require_once __DIR__.'/includes/agent-eyes-photoshoot.php';
             vp3_shoot_install($pdo);
             studio_voice_profile_ensure_schema();

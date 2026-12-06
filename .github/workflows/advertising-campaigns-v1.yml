@@ -1,0 +1,41 @@
+name: Advertising Specialist
+on:
+  pull_request:
+    paths:
+      - 'advertising*'
+      - 'includes/advertising-campaigns-v1.php'
+      - 'includes/try-on-sample-ads-v1.php'
+      - 'includes/agent-try-on-v1.php'
+      - 'tests/advertising-*'
+      - 'tests/fixtures/advertising-*'
+      - '.github/workflows/advertising-campaigns-v1.yml'
+permissions:
+  contents: read
+jobs:
+  campaign-journey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_sqlite
+          coverage: none
+      - name: Verify campaign matching and both private render paths
+        run: php tests/advertising-campaigns-v1.php
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Identify the photographed product with a pretrained visual classifier
+        run: |
+          pip install 'numpy==2.2.6' 'pillow==11.3.0' 'onnxruntime==1.22.1'
+          python tests/advertising-photo-model.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exercise actual campaign forms on mobile and desktop
+        run: |
+          npm install --no-save --package-lock=false playwright@1.55.1
+          npx playwright install --with-deps chromium
+          node tests/advertising-browser.mjs

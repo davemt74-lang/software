@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)(process.env.VP3_PLAYWRIGHT_MODULE||'playwright');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-ad-web-'));
+const photo=path.resolve('tests/fixtures/advertising-espresso.jpg');
+const socket=net.createServer();await new Promise(ok=>socket.listen(0,'127.0.0.1',ok));
+const port=socket.address().port;await new Promise(ok=>socket.close(ok));
+fs.mkdirSync(path.join(root,'includes'));
+for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
+fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css'])fs.copyFileSync(name,path.join(root,name));
+const server=spawn(process.env.VP3_PHP||'php',['-S','127.0.0.1:'+port,'-t',root],{env:{...process.env,ADVERTISING_WEB_DB:path.join(root,'test.sqlite'),ADVERTISING_PHOTO_SHA:createHash('sha256').update(fs.readFileSync(photo)).digest('hex')},stdio:['ignore','ignore','pipe']});
+let log='';server.stderr.on('data',chunk=>log+=chunk);
+let browser;
+try{
+  const url='http://127.0.0.1:'+port+'/advertising.php';
+  for(let i=0;i<70;i++){try{const r=await fetch(url);if(r.status!==200)throw Error('HTTP '+r.status);break;}catch(e){if(i===69)throw e;await new Promise(ok=>setTimeout(ok,100));}}
+  browser=await chromium.launch({headless:true,...(process.env.VP3_CHROMIUM?{executablePath:process.env.VP3_CHROMIUM}:{}),args:['--no-sandbox']});
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(url);
+  const f=n=>page.locator('#campaign [name="'+n+'"]');
+  await f('brand').fill('Studio Cafe');await f('source').selectOption('vp3');await f('product_id').selectOption('23');
+  assert.match(await page.locator('#catalog-description').innerText(),/Ceramic espresso cup/);
+  await f('affiliate_url').fill('https://shop.example/espresso?ref=vp3&sub=coffee%2Bcup');
+  await f('category').fill('cup');await f('keywords').fill('espresso, saucer');
+  await f('ppr').fill('0.35');await f('ppc').fill('0.15');
+  await f('likeness_instructions').fill('Warm light on the cafe table.');
+  await f('artwork').setInputFiles(photo);await f('status').selectOption('active');
+  await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();
+  assert(await page.locator('#current-image').evaluate(async img=>{await img.decode();return img.naturalWidth===600}));
+  await page.locator('[name=test_photo]').setInputFiles(photo);await page.getByRole('button',{name:'Test match'}).click();
+  await page.getByText('This campaign won.').waitFor();assert.match(await page.locator('ol').innerText(),/Studio Cafe/);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.setViewportSize({width:1280,height:850});
+  await page.getByRole('link',{name:'New campaign'}).click();await f('brand').fill('Outside Studio');
+  await f('product').fill('Tea cup');await f('description').fill('A porcelain cup');await f('product_url').fill('https://store.example/cup');
+  await f('affiliate_url').fill('https://affiliate.example/p?ref=vp3');
+  await f('category').fill('cup');await f('artwork').setInputFiles(photo);
+  await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();
+  assert.equal(await f('source').inputValue(),'external');assert.equal(await f('status').inputValue(),'draft');
+  await page.getByRole('link',{name:/Studio Espresso Cup/}).click();await f('status').selectOption('paused');
+  await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();
+  assert.equal(await f('status').inputValue(),'paused');assert.deepEqual(errors,[]);
+  console.log('PASS desktop and mobile create, catalog prefill, supplied image, real photo preview, external product, revision and pause');
+}catch(error){console.error(log.slice(-4500));throw error;}
+finally{await browser?.close();server.kill();fs.rmSync(root,{force:true,recursive:true});}

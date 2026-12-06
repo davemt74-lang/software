@@ -1,0 +1,91 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/includes/bootstrap.php';
+require_once __DIR__.'/includes/agent-try-on-v1.php';
+require_once __DIR__.'/includes/agent-specialist-runtime-v1.php';
+require_permission('chat.access');
+$db=db();$user=current_user();$owner=(int)$user['id'];
+header('Cache-Control: private, no-store');
+if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
+if(!table_exists('vp3_ad_campaigns_v1'))redirect(url('/upgrade.php'));
+try{vp3_specialist_runtime_assert_v1($db,$user,'advertising');}
+catch(Vp3SpecialistUnavailableV1){http_response_code(403);exit('Enable Advertising Specialist in your specialist settings.');}
+
+$id=(string)($_GET['id']??$_POST['id']??'');$row=null;$error='';$test=null;
+if($id!==''){
+    $q=$db->prepare('SELECT id,revision,status,category,product_id,brief,ppr,ppc FROM vp3_ad_campaigns_v1 WHERE owner_user_id=? AND id=?');
+    $q->execute([$owner,$id]);$row=$q->fetch(PDO::FETCH_ASSOC)?:null;
+    if(!$row&&isset($_GET['id'])){http_response_code(404);exit('Campaign unavailable.');}
+}
+function vp3_ad_upload(string $key): ?string
+{
+    $file=$_FILES[$key]??[];
+    if(($file['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE)return null;
+    if($file['error']!==UPLOAD_ERR_OK||$file['size']>2097152||!is_uploaded_file($file['tmp_name']))throw new InvalidArgumentException('Choose an image up to 2 MB.');
+    $bytes=file_get_contents($file['tmp_name']);if(!is_string($bytes))throw new RuntimeException('Could not read the upload.');
+    return $bytes;
+}
+if($_SERVER['REQUEST_METHOD']==='POST'){
+    try{
+        if(!verify_csrf())throw new DomainException('Refresh the page and try again.',403);
+        if(($_POST['action']??'')==='test'&&$row){
+            $guard=static function()use($db,$user):bool{
+                vp3_specialist_runtime_assert_v1($db,$user,'advertising');
+                vp3_image_reference_cloud_v1($db,$user,0);
+                return vp3_participant_scope_v1()===null;
+            };
+            if(!$guard())throw new DomainException('Open your own account.',403);
+            $photo=vp3_ad_upload('test_photo')??throw new InvalidArgumentException('Choose a test photograph.');
+            $image='data:'.vp3_ad_image_type($photo).';base64,'.base64_encode($photo);
+            $test=vp3_ad_rank($db,vp3_ad_analyze_image($user,0,0,$image,$guard),$row);
+        }elseif(($_POST['action']??'')==='save'){
+            $id=vp3_ad_save($db,$owner,$_POST,vp3_ad_upload('artwork'));
+            redirect(url('/advertising.php?id='.$id.'&saved=1'));
+        }else throw new InvalidArgumentException('Choose a saved campaign.');
+    }catch(DomainException|InvalidArgumentException $e){$error=$e->getMessage();http_response_code($e->getCode()===403?403:422);}
+    catch(Throwable $e){$error='The request could not be completed. Reopen the saved campaign before retrying.';http_response_code(409);}
+}
+$q=$db->prepare('SELECT id,brief,status FROM vp3_ad_campaigns_v1 WHERE owner_user_id=? ORDER BY updated_at DESC,id');$q->execute([$owner]);$campaigns=$q->fetchAll(PDO::FETCH_ASSOC);
+$q=$db->prepare('SELECT id,title,description,is_active FROM agent_commerce_products_v800 WHERE owner_user_id=? AND (is_active=1 OR id=?) ORDER BY title,id');
+$q->execute([$owner,(int)($row['product_id']??0)]);$products=$q->fetchAll(PDO::FETCH_ASSOC);
+$brief=$row?json_decode($row['brief'],true):[];$source=empty($row['product_id'])?'external':'vp3';
+$form=['id'=>$row['id']??bin2hex(random_bytes(16)),'revision'=>$row['revision']??0,'source'=>$source,
+    'category'=>$row['category']??'','keywords'=>implode(', ',array_slice($brief['keywords']??[],1)),
+    'ppr'=>number_format(($row['ppr']??0)/100,2,'.',''),'ppc'=>number_format(($row['ppc']??0)/100,2,'.',''),
+    'status'=>$row['status']??'draft','product_id'=>$row['product_id']??'','likeness_instructions'=>$brief['instructions']??'']+$brief;
+if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url'],'') as $k=>$_)
+    if(isset($_POST[$k])&&is_string($_POST[$k]))$form[$k]=$_POST[$k];
+$v=static fn($k)=>e((string)($form[$k]??''));
+?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising Specialist · VP3</title>
+<link rel="stylesheet" href="<?=e(url('/advertising.css'))?>"></head><body>
+<header><a href="<?=e(url('/commerce.php'))?>">VP3 Commerce</a><a href="<?=e(url('/chat.php'))?>">Agent Chat</a></header>
+<main><h1>Advertising Specialist</h1><div class="layout"><nav aria-label="Your campaigns"><a class="new" href="<?=e(url('/advertising.php'))?>">+ New campaign</a>
+<?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'].' · '.ucfirst($item['status']))?></small></a><?php endforeach;?></nav>
+<div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
+<?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
+<form method="post" enctype="multipart/form-data" id="campaign"><?=csrf_field()?>
+<input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?=$v('id')?>"><input type="hidden" name="revision" value="<?=$v('revision')?>">
+<fieldset><legend>Product</legend><label>Brand<input name="brand" maxlength="120" required value="<?=$v('brand')?>"></label>
+<label>Product source<select name="source"><option value="external">External store</option><option value="vp3" <?=$form['source']==='vp3'?'selected':''?>>VP3 catalog</option></select></label>
+<section id="catalog"><label>VP3 product<select name="product_id"><option value="">Select a product</option><?php foreach($products as $p):?><option data-description="<?=e($p['description'])?>" value="<?=(int)$p['id']?>" <?=(int)$form['product_id']===(int)$p['id']?'selected':''?>><?=e($p['title'])?></option><?php endforeach;?></select></label><p id="catalog-description"></p></section>
+<section id="external"><label>Product name<input name="product" maxlength="190" value="<?=$v('product')?>"></label>
+<label>Store product URL<input name="product_url" type="url" value="<?=$v('product_url')?>"></label><label>Product description<textarea name="description" maxlength="1000"><?=$v('description')?></textarea></label></section>
+<label>Affiliate link<input name="affiliate_url" type="url" maxlength="2000" required value="<?=$v('affiliate_url')?>"></label></fieldset>
+<fieldset><legend>Ad creative</legend><?php if($row):?><img id="current-image" src="<?=e(url('/advertising-image.php?creative='.vp3_ad_key($row)))?>" alt="Saved brand artwork"><?php endif;?>
+<label><?=$row?'Replace brand image':'Brand image'?><input name="artwork" type="file" accept="image/jpeg,image/webp,image/png" <?=$row?'':'required'?>></label><small>JPEG, PNG or WebP, up to 2 MB.</small>
+<label>Likeness instructions<textarea name="likeness_instructions" maxlength="1000" placeholder="Describe the scene, styling and lighting for a personalized ad."><?=$v('likeness_instructions')?></textarea></label></fieldset>
+<fieldset><legend>Matching and bids</legend><label>Primary product keyword<input name="category" required maxlength="80" placeholder="espresso cup" value="<?=$v('category')?>"></label>
+<label>Additional keywords<input name="keywords" maxlength="600" placeholder="ceramic, saucer, espresso" value="<?=$v('keywords')?>"></label>
+<div class="pair"><label>Pay per render bid (USD)<input name="ppr" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppr')?>"></label>
+<label>Pay per click bid (USD)<input name="ppc" type="number" min="0" max="999999.99" step=".01" required value="<?=$v('ppc')?>"></label></div>
+<small>The primary term qualifies a campaign. More matching terms win, followed by PPR and then PPC. Bids rank placements. This release does not debit ad spend.</small></fieldset>
+<div class="save"><label>Campaign status<select name="status"><?php foreach(['draft'=>'Draft','active'=>'Published','paused'=>'Paused'] as $k=>$name):?><option value="<?=$k?>" <?=$k===$form['status']?'selected':''?>><?=$name?></option><?php endforeach;?></select></label>
+<button>Save campaign</button></div></form>
+<?php if($row):?><section class="test"><h2>Test with a product photo</h2><p>Compare this saved campaign with published campaigns. The photo goes to your configured vision service.</p>
+<form method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="action" value="test"><input type="hidden" name="id" value="<?=e($id)?>">
+<label>Product photograph<input type="file" accept="image/jpeg,image/png,image/webp" name="test_photo" required></label><button>Test match</button></form>
+<?php if($test):?><div role="status"><p><?=e($test['description']??$test['reason'])?></p><p>Advertising keywords · <?=e(implode(', ',$test['advertising_keywords']??[]))?></p>
+<?php if($test['analysis']==='complete'):?><strong><?=$test['winner']===vp3_ad_key($row)?'This campaign won.':'This campaign did not win.'?></strong>
+<p><?=e($test['reason'])?></p><?php if(!isset(vp3_ad_observed_terms($test['advertising_keywords'])[$row['category']])):?><p>Required keyword missing · <?=e($row['category'])?></p><?php endif;?>
+<ol><?php foreach($test['eligible'] as $candidate):?><li><?=e($candidate['label']??$candidate['id'])?> · <?=e(implode(', ',$candidate['hits']))?></li><?php endforeach;?></ol><?php endif;?></div><?php endif;?></section><?php endif;?>
+</div></div></main><script src="<?=e(url('/advertising.js'))?>"></script></body></html>

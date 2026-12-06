@@ -24,6 +24,7 @@ function vp3_specialist_catalog_v1(): array
         'canvas'=>['Canvas Apps', 'extra', false, 'Help you work with your saved interactive canvas apps.'],
         'mission'=>['Missions', 'extra', false, 'Coordinate sustained objectives and their verified outcomes.'],
         'connected-sites'=>['Connected Sites', 'extra', false, 'Review and coordinate work across your connected sites.'],
+        'advertising'=>['Advertising Specialist', 'basic', true, 'Create product campaigns and match sponsored placements to shopping photos.'],
         'marketing'=>['Marketing', 'extra', false, 'Prepare marketing opportunities and review campaign results.'],
         'commerce'=>['Commerce', 'extra', false, 'Review products, orders and the business work you authorize.'],
         'eyes'=>['Agent Eyes', 'extra', false, 'Use the screen or camera context you explicitly share.'],
@@ -35,7 +36,7 @@ function vp3_specialist_catalog_v1(): array
     foreach ($rows as $id=>[$label, $kind, $default, $description]) {
         $group = $kind === 'extra' ? ($id === 'app-suggestions' ? 'coding' : $id) : null;
         $catalog[$id] = ['id'=>$id, 'label'=>$label, 'kind'=>$kind, 'category'=>$kind,
-            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id,['video','production'],true)?'on_request':'proactive',
+            'default_enabled'=>$default, 'default_activity_mode'=>in_array($id,['video','production','advertising'],true)?'on_request':'proactive',
             'soul_role'=>$id === 'gmail' ? 'email' : $id,
             'slot_group'=>$group, 'uses_slot'=>$kind === 'extra', 'description'=>$description,
             'admin_only'=>$id === 'development',

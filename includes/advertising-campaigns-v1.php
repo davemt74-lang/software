@@ -1,0 +1,153 @@
+<?php
+declare(strict_types=1);
+
+/** Brand-submitted creatives live separately from private shopper portraits. */
+function vp3_ad_install(PDO $db): void
+{
+    $index=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?', INDEX ad_match(status,category), INDEX ad_owner(owner_user_id)':'';
+    $db->exec("CREATE TABLE IF NOT EXISTS vp3_ad_campaigns_v1 (
+        id CHAR(32) PRIMARY KEY, owner_user_id INT UNSIGNED NOT NULL, revision INT NOT NULL,
+        status VARCHAR(12) NOT NULL, category VARCHAR(80) NOT NULL, product_id BIGINT NULL,
+        brief TEXT NOT NULL, ppr INT NOT NULL, ppc INT NOT NULL, mime VARCHAR(32) NOT NULL,
+        artwork MEDIUMBLOB NOT NULL, updated_at DATETIME NOT NULL $index)");
+}
+
+function vp3_ad_field(array $input,string $key,int $max,bool $required=true): string
+{
+    $value=$input[$key]??'';
+    if(!is_string($value)||mb_strlen($value)>$max||($required&&trim($value)===''))throw new InvalidArgumentException('Review the '.str_replace('_',' ',$key).' field.');
+    return trim($value);
+}
+
+function vp3_ad_url(array $input,string $key): string
+{
+    $url=vp3_ad_field($input,$key,2000);
+    $parts=parse_url($url);
+    if(!filter_var($url,FILTER_VALIDATE_URL)||!is_array($parts)||!in_array(strtolower($parts['scheme']??''),['https','http'],true)
+        ||empty($parts['host'])||isset($parts['user'])||isset($parts['pass'])||str_contains($url,'\\')||preg_match('/[\x00-\x20\x7f]/',$url))
+        throw new InvalidArgumentException('Enter a full web address for '.str_replace('_',' ',$key).'.');
+    return $url;
+}
+
+function vp3_ad_cents(string $value): int
+{
+    if(!preg_match('/\A(0|[1-9][0-9]{0,5})(?:\.([0-9]{1,2}))?\z/D',$value,$parts))
+        throw new InvalidArgumentException('Enter bids in USD with up to two decimal places.');
+    return (int)$parts[1]*100+(int)str_pad($parts[2]??'',2,'0');
+}
+
+function vp3_ad_term(string $word): string
+{
+    return trim(preg_replace('/[^\pL\pN]+/u',' ',mb_strtolower($word)));
+}
+
+function vp3_ad_image_type(string $bytes): string
+{
+    $im=strlen($bytes)<=2097152?@getimagesizefromstring($bytes):false;
+    if(!$im||!in_array($im['mime'],['image/jpeg','image/png','image/webp'],true)||max($im[0],$im[1])>4096||min($im[0],$im[1])<1)
+        throw new InvalidArgumentException('Choose a JPEG, PNG or WebP ad image up to 2 MB and 4096 pixels per side.');
+    return $im['mime'];
+}
+
+function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
+{
+    $id=$input['id']??'';$rev=filter_var($input['revision']??null,FILTER_VALIDATE_INT);
+    $status=$input['status']??'';
+    if($owner<1||!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id)||$rev===false||$rev<0||!in_array($status,['draft','active','paused'],true))
+        throw new InvalidArgumentException('Reopen the campaign editor.');
+    $mime=$image===null?null:vp3_ad_image_type($image);
+    if(!$rev&&$image===null)throw new InvalidArgumentException('Supply the brand image for this ad.');
+    $brand=vp3_ad_field($input,'brand',120);$category=vp3_ad_term(vp3_ad_field($input,'category',80));
+    $terms=array_map('vp3_ad_term',explode(',',vp3_ad_field($input,'keywords',600,false)));
+    $terms=array_values(array_unique(array_filter(array_merge([$category],$terms),'strlen')));
+    if($category===''||count($terms)>24||max(array_map('mb_strlen',$terms))>80)throw new InvalidArgumentException('Choose a product keyword and up to 23 related terms.');
+    $ppr=vp3_ad_cents(vp3_ad_field($input,'ppr',10));$ppc=vp3_ad_cents(vp3_ad_field($input,'ppc',10));
+    $affiliate=vp3_ad_url($input,'affiliate_url');$instructions=vp3_ad_field($input,'likeness_instructions',1000,false);
+    $productId=null;$productUrl='';
+    if(($input['source']??'')==='vp3'){
+        $productId=(int)($input['product_id']??0);
+        $product=agent_commerce_product_v800($db,$productId,$owner);
+        if(!$product||empty($product['is_active']))throw new DomainException('Choose an active VP3 product you own.',403);
+        $name=$product['title'];$description=$product['description'];
+    }elseif(($input['source']??'')==='external'){
+        $name=vp3_ad_field($input,'product',190);$description=vp3_ad_field($input,'description',1000,false);
+        $productUrl=vp3_ad_url($input,'product_url');
+    }else throw new InvalidArgumentException('Choose VP3 or external product.');
+    $brief=json_encode(['brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
+        'affiliate_url'=>$affiliate,'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
+    $now=gmdate('Y-m-d H:i:s');
+    if(!$rev){
+        $q=$db->prepare('INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)');
+        $q->execute([$id,$owner,$status,$category,$productId,$brief,$ppr,$ppc,$mime,$image,$now]);
+    }else{
+        $args=[$status,$category,$productId,$brief,$ppr,$ppc,$now];
+        $sql='UPDATE vp3_ad_campaigns_v1 SET revision=revision+1,status=?,category=?,product_id=?,brief=?,ppr=?,ppc=?,updated_at=?';
+        if($image!==null){$sql.=',mime=?,artwork=?';array_push($args,$mime,$image);}
+        $q=$db->prepare($sql.' WHERE id=? AND owner_user_id=? AND revision=?');$q->execute([...$args,$id,$owner,$rev]);
+        if($q->rowCount()!==1)throw new DomainException('Campaign changed. Reopen it before saving.',409);
+    }
+    return $id;
+}
+
+/** Preserve complete phrase matches, and recognize an individual noun inside a phrase. */
+function vp3_ad_observed_terms(array $keywords): array
+{
+    $terms=[];
+    foreach($keywords as $phrase){
+        $words=explode(' ',vp3_ad_term($phrase));
+        foreach($words as $i=>$word){
+            if($word==='')continue;
+            for($n=1;$n<=count($words)-$i;$n++){
+                $term=implode(' ',array_slice($words,$i,$n));$terms[$term]=true;
+                if(strlen($term)>3&&str_ends_with($term,'s')&&!str_ends_with($term,'ss'))$terms[substr($term,0,-1)]=true;
+            }
+        }
+    }
+    return $terms;
+}
+
+function vp3_ad_live_sql(): string
+{
+    return " FROM vp3_ad_campaigns_v1 c JOIN users u ON u.id=c.owner_user_id AND u.is_active=1
+        LEFT JOIN agent_commerce_products_v800 p ON p.id=c.product_id AND p.owner_user_id=c.owner_user_id
+        WHERE c.status='active' AND (c.product_id IS NULL OR p.is_active=1)";
+}
+
+function vp3_ad_key(array $row): string{return 'ad-'.$row['id'].'-'.$row['revision'];}
+
+function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?array
+{
+    if(!preg_match('/\Aad-([a-f0-9]{32})-([1-9][0-9]*)\z/D',$key,$parts))return null;
+    $q=$db->prepare('SELECT c.brief,c.mime'.($pixels?',c.artwork':'').vp3_ad_live_sql() .' AND c.id=? AND c.revision=?'.($lock&&$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q->execute([$parts[1],$parts[2]]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    return $row?json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR)+$row:null;
+}
+
+function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null): array
+{
+    if(($match['analysis']??'')!=='complete'||!table_exists('vp3_ad_campaigns_v1'))return $match;
+    $terms=vp3_ad_observed_terms($match['advertising_keywords']??[]);
+    if(!$terms)return $match;
+    $q=$db->prepare('SELECT c.id,c.revision,c.brief,c.category,c.ppr,c.ppc'.vp3_ad_live_sql().' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')');
+    $q->execute(array_keys($terms));$eligible=[];
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    if($testCampaign&&$testCampaign['status']!=='active'&&isset($terms[$testCampaign['category']]))$rows[]=$testCampaign;
+    foreach($rows as $row){
+        $ad=json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR);
+        $hits=array_values(array_filter($ad['keywords'],static fn($term)=>isset($terms[$term])));
+        $eligible[]=['id'=>vp3_ad_key($row),'label'=>$ad['brand'].' · '.$ad['product'],'hits'=>$hits,
+            'ppr'=>(int)$row['ppr'],'ppc'=>(int)$row['ppc'],'ad'=>$ad];
+    }
+    if(!$eligible){
+        if(!$testCampaign&&!$db->query('SELECT 1'.vp3_ad_live_sql().' LIMIT 1')->fetchColumn())return $match;
+        $match['winner']=null;$match['eligible']=[];$match['reason']='No published campaign targets a product keyword observed in this photo.';
+        return $match;
+    }
+    usort($eligible,static fn($a,$b)=>(count($b['hits'])<=>count($a['hits']))?:($b['ppr']<=>$a['ppr'])?:($b['ppc']<=>$a['ppc'])?:strcmp($a['id'],$b['id']));
+    $top=$eligible[0];$ad=$top['ad'];
+    $match['winner']=$top['id'];$match['reason']='Matched '.implode(', ',$top['hits']).'. Relevance ranks first. Equal matches use the render bid, then the click bid.';
+    $match['eligible']=array_map(static fn($item)=>array_intersect_key($item,array_flip(['id','label','hits'])),array_slice($eligible,0,15));
+    $match['campaign']=array_intersect_key($ad,array_flip(['brand','product','affiliate_url']));
+    $match['creative']=url('/advertising-image.php?creative='.rawurlencode($top['id']));
+    return $match;
+}
