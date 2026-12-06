@@ -72,3 +72,14 @@ function ad_deal_action(PDO $db,int $user,string $id,int $version,string $action
             $status,$turn,$action==='counter'?$render:$r['render_bp'],$action==='counter'?$affiliate:$r['affiliate_bp'],$id]);
     });
 }
+
+function ad_admin_end_deal(PDO $db,int $actor,string $id,int $version,string $reason): void
+{
+    ad_tx($db,static function()use($db,$actor,$id,$version,$reason){
+        $reason=ad_text($reason,250);
+        $r=ad_row($db,'SELECT campaign,status,version FROM vp3_ad_deals WHERE id=?'.ad_lock($db),[$id]);
+        if(!$r||(int)$r['version']!==$version||!in_array($r['status'],['offered','countered','accepted'],true))throw new DomainException('Partnership changed. Review it again.');
+        ad_query($db,"UPDATE vp3_ad_deals SET status='withdrawn',version=version+1 WHERE id=?",[$id]);
+        ad_query($db,'INSERT INTO vp3_ad_audit VALUES(?,?,?,?,?,?)',[ad_id(),$r['campaign'],$actor,'withdraw music',$reason,time()]);
+    });
+}

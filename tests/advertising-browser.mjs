@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -55,6 +55,8 @@ try{
   await page.getByRole('link',{name:/Studio Espresso Cup/}).click();await f('status').selectOption('paused');
   await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();
   assert.equal(await f('status').inputValue(),'paused');assert.deepEqual(errors,[]);
+  await f('status').selectOption('active');await page.getByRole('button',{name:'Save campaign'}).click();
+  await page.getByText('Campaign saved.').waitFor();
   const origin=new URL(url).origin;
   const as=async id=>browser.newPage({viewport:{width:390,height:844},extraHTTPHeaders:{'X-Fixture-Owner':String(id)}});
   const band=await as(2), admin=await as(9);
@@ -77,14 +79,34 @@ try{
   await admin.goto(origin+'/admin/advertising.php');
   await admin.getByLabel('Find brand, owner, product or keyword').fill('Studio Cafe');
   await admin.getByRole('button',{name:'Search campaigns'}).click();
-  await admin.getByLabel('Moderation reason').fill('Verify pricing');
-  await admin.getByRole('button',{name:'Suspend campaign'}).click();
-  await admin.getByLabel('Moderation reason').fill('Pricing verified');
-  await admin.getByRole('button',{name:'Reinstate campaign'}).click();
+  const selected=admin.getByRole('article').filter({hasText:'Studio Cafe · Studio Espresso Cup'});
+  await selected.getByLabel('Moderation reason').fill('Verify pricing');
+  await selected.getByRole('button',{name:'Suspend campaign'}).click();
+  await selected.getByLabel('Moderation reason').fill('Pricing verified');
+  await selected.getByRole('button',{name:'Reinstate campaign'}).click();
   await admin.getByRole('link',{name:'Music partnerships'}).click();
   await admin.getByText(/Studio Cafe · accepted/).waitFor();
   await admin.getByRole('link',{name:'Payouts',exact:true}).click();
   await admin.getByText('No records for this view.').waitFor();
+  const delivery=execFileSync(process.env.VP3_PHP||'php',['-r',`
+    require 'includes/bootstrap.php';
+    $db=db();$c=ad_row($db,'SELECT id,revision FROM vp3_ad_campaigns_v1 WHERE product_id=23');
+    $live=vp3_ad_live($db,vp3_ad_key($c));
+    $placement=ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>3,'generation_id'=>ad_id()],['advertising_keywords'=>['espresso','cup']],false));
+    echo $placement['url'];
+  `],{cwd:root,env:{...process.env,ADVERTISING_WEB_DB:path.join(root,'test.sqlite')}}).toString().trim();
+  const shopper=await as(3);
+  const clicked=await shopper.request.get(origin+delivery,{maxRedirects:0});
+  assert.equal(clicked.status(),302);assert.equal(clicked.headers().location,'https://shop.example/espresso?ref=vp3&sub=coffee%2Bcup');
+  await admin.getByRole('link',{name:'Activity',exact:true}).click();
+  const renderRow=admin.getByRole('article').filter({has:admin.getByRole('heading',{name:/ · render$/})});
+  await renderRow.getByLabel('Payment received reference').fill('settled-render-1');
+  await renderRow.getByRole('button',{name:'Confirm funds received'}).click();
+  await admin.getByRole('link',{name:'Payouts',exact:true}).click();
+  await admin.getByLabel('Amount (USD)').fill('0.09');await admin.getByLabel('External payment reference').fill('bank-receipt-123');
+  await admin.getByRole('button',{name:'Submit artist payment'}).click();
+  await admin.getByText(/manual · paid · bank-receipt-123/).waitFor();
+  await band.goto(origin+'/ad-partners.php');await band.getByText(/manual · paid · bank-receipt-123/).waitFor();
   console.log('PASS platform-only moderation, artist listing, brand offer, private band feed, acceptance, excerpt playback and admin terms');
   console.log('PASS desktop and mobile create, catalog prefill, supplied image, real photo preview, external product, revision and pause');
 }catch(error){console.error(log.slice(-4500));throw error;}

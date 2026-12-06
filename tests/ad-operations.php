@@ -40,6 +40,7 @@ ad_visit($pdo,1,$token,false);denyTry(fn()=>ad_visit($pdo,2,$token,true),'other 
 expectTry(ad_visit($pdo,1,$token,true)===($campaign['affiliate_url'].'&subid='.$token)&&ad_visit($pdo,1,$token,true)===($campaign['affiliate_url'].'&subid='.$token),'repeat visits preserve the exact affiliate URL');
 expectTry((int)ad_query($pdo,"SELECT COUNT(*) FROM vp3_ad_events WHERE campaign=?",[$cid])->fetchColumn()===2,'one render and one click across retries');
 ad_moderate($pdo,22,$cid,1,true,'Review product claim');
+denyTry(fn()=>ad_visit($pdo,1,$token,true),'platform suspension blocks historical card destinations');
 vp3_ad_save($pdo,2,array_replace($campaign,['revision'=>2]),null);
 expectTry(vp3_ad_live($pdo,'ad-'.$cid.'-3')===null,'brand edit cannot override platform suspension');
 ad_moderate($pdo,22,$cid,3,false,'Review complete');
@@ -78,4 +79,19 @@ expectTry(ad_balance($pdo,3)===-350,'post-payment refund remains a negative arti
 ad_deal_action($pdo,3,$deal,3,'end');
 $newDeal=ad_offer($pdo,2,$cid,19,2,4,1700,3300,false);
 expectTry((int)ad_row($pdo,'SELECT render_bp FROM vp3_ad_deals WHERE id=?',[$newDeal])['render_bp']===1700,'custom offer uses the brand’s proposed rate');
+$pdo->exec("CREATE TABLE agent_commerce_orders_v800(id INT,order_number TEXT,owner_user_id INT,metadata_json TEXT,amount_paid_cents INT,amount_refunded_cents INT,currency TEXT,payment_status TEXT);
+CREATE TABLE agent_commerce_order_items_v800(order_id INT,product_id INT)");
+ad_query($pdo,'UPDATE vp3_ad_placements SET product=91 WHERE id=?',[$token]);
+expectTry(ad_checkout_attribution($pdo,1,2,91,$token)===$token&&ad_checkout_attribution($pdo,1,2,92,$token)===null&&ad_checkout_attribution($pdo,2,2,91,$token)===null,'VP3 checkout binds the click to the exact shopper, product and merchant');
+ad_query($pdo,'INSERT INTO agent_commerce_orders_v800 VALUES(1,?,?,?,?,?,?,?)',['VP3-719',2,json_encode(['ad_placement'=>$token]),2200,0,'usd','paid']);
+$pdo->exec('INSERT INTO agent_commerce_order_items_v800 VALUES(1,91)');
+denyTry(fn()=>ad_conversion($pdo,22,$token,'wrong-order',100,false),'unrelated VP3 purchase earns no affiliate commission');
+ad_conversion($pdo,22,$token,'VP3-719',500,false);
+ad_conversion($pdo,22,$token,'VP3-719',180,true,'statement-40');
+ad_conversion($pdo,22,$token,'VP3-719',320,true,'statement-41');
+expectTry(ad_balance($pdo,3)===-350,'verified VP3 purchase and partial reversals reconcile to the cent');
+ad_connect($pdo,3,'test','https://vp3.example/ad-partners.php',$api);
+
+ad_admin_end_deal($pdo,22,$newDeal,1,'Rights review');
+denyTry(fn()=>ad_deal_action($pdo,3,$newDeal,1,'accept'),'administrative withdrawal cannot be bypassed with a stale artist response');
 unlink(STONEFELLOW_ROOT.'/test-artist.mp3');

@@ -7,7 +7,7 @@ require_permission('chat.access');
 header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit;}
 $owner=(int)current_user()['id'];
-if(isset($_GET['p']))$r=ad_row(db(),"SELECT d.clip FROM vp3_ad_placements p JOIN vp3_ad_deals d ON d.id=p.deal WHERE p.id=? AND p.shopper=? AND d.status='accepted'",[(string)$_GET['p'],$owner]);
+if(isset($_GET['p']))$r=ad_row(db(),"SELECT d.clip FROM vp3_ad_placements p JOIN vp3_ad_deals d ON d.id=p.deal WHERE p.id=? AND p.shopper=? AND d.status='accepted' AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=p.campaign)",[(string)$_GET['p'],$owner]);
 else $r=ad_row(db(),'SELECT clip FROM vp3_ad_deals WHERE id=? AND (brand=? OR artist=?)',[(string)($_GET['deal']??''),$owner,$owner]);
 if(!$r){http_response_code(404);exit;}
 $size=strlen($r['clip']);

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once dirname(__DIR__).'/includes/bootstrap.php';
 require_once dirname(__DIR__).'/includes/ad-payouts.php';
+require_once dirname(__DIR__).'/includes/ad-partnerships.php';
 require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
 require_login();require_permission('users.manage');
 $user=current_user();$db=db();
@@ -25,6 +26,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         switch($_POST['action']??''){
             case 'suspend':case 'reinstate':
                 ad_moderate($db,$actor,(string)$_POST['campaign'],(int)$_POST['revision'],$_POST['action']==='suspend',(string)$_POST['reason']);break;
+            case 'withdraw_music':ad_admin_end_deal($db,$actor,(string)$_POST['deal'],(int)$_POST['version'],(string)$_POST['reason']);break;
             case 'clear':
                 $receipt=ad_text((string)$_POST['receipt'],150);
                 $n=ad_query($db,"UPDATE vp3_ad_events SET cleared=1,receipt=?,actor=? WHERE id=? AND cleared=0 AND kind IN ('render','click')",[$receipt,$actor,(string)$_POST['event']])->rowCount();
@@ -60,16 +62,17 @@ $items=ad_query($db,"SELECT c.id,c.owner_user_id,c.status,c.revision,c.category,
 <?php foreach(ad_query($db,'SELECT action,note,created_at,actor FROM vp3_ad_audit WHERE campaign=? ORDER BY created_at DESC LIMIT 5',[$c['id']]) as $a):?><small><?=e(gmdate('Y-m-d H:i',$a['created_at']).' UTC · Admin #'.$a['actor'].' · '.$a['action'].' · '.$a['note'])?></small><br><?php endforeach;?></article><?php endforeach;?>
 <?php elseif($tab==='events'):
 $args=[$campaign,$campaign,$search,$search,$search];$where=" WHERE (?='' OR e.campaign=?) AND (?='' OR e.placement=? OR e.reference=?)";
-$items=ad_query($db,"SELECT e.*,p.matched,p.personalized,c.brief FROM vp3_ad_events e JOIN vp3_ad_placements p ON p.id=e.placement JOIN vp3_ad_campaigns_v1 c ON c.id=e.campaign $where ORDER BY e.created_at DESC,e.id LIMIT 41 OFFSET $offset",$args)->fetchAll();
+$items=ad_query($db,"SELECT e.*,p.matched,p.decision,p.ppr,p.ppc,p.shopper,p.brand,p.personalized,c.brief FROM vp3_ad_events e JOIN vp3_ad_placements p ON p.id=e.placement JOIN vp3_ad_campaigns_v1 c ON c.id=e.campaign $where ORDER BY e.created_at DESC,e.id LIMIT 41 OFFSET $offset",$args)->fetchAll();
 ?><section class="admin-card"><h3>Campaign activity</h3><form method="get"><input type="hidden" name="tab" value="events"><input type="hidden" name="campaign" value="<?=e($campaign)?>"><label>Click ID or statement reference <input name="q" value="<?=e($search)?>"></label> <button>Find activity</button></form><?php foreach(ad_query($db,"SELECT kind,COUNT(*) n,SUM(gross) gross,SUM(share) artist FROM vp3_ad_events e $where GROUP BY kind",$args) as $s):?><p><?=e(ucfirst($s['kind']))?> · <?=(int)$s['n']?> · <?=ad_money((int)$s['gross'])?> gross · <?=ad_money((int)$s['artist'])?> artist · <?=ad_money((int)$s['gross']-(int)$s['artist'])?> VP3</p><?php endforeach;?></section>
 <?php foreach(array_slice($items,0,40) as $r):$b=json_decode($r['brief'],true);?><article class="admin-card"><h3><?=e($b['brand'].' · '.$b['product'].' · '.$r['kind'])?></h3><p><?=e(gmdate('Y-m-d H:i',$r['created_at']).' UTC')?> · <?=ad_money((int)$r['gross'])?> gross · <?=ad_money((int)$r['share'])?> artist · <?=e($r['personalized']?'Personalized image':'Brand image')?></p>
-<p>Observed keywords · <?=e(implode(', ',json_decode($r['matched'],true)?:[]))?></p><p>Reference · <?=e($r['reference'])?> · <?=$r['cleared']?'Cleared':'Uncleared'?> <?=e($r['receipt'])?></p>
+<p><?=e($r['decision'])?></p><p>Render <?=ad_money((int)$r['ppr'])?> · Click <?=ad_money((int)$r['ppc'])?> <?=in_array((int)$r['shopper'],[(int)$r['brand'],(int)$r['artist']],true)?' · Owner preview':''?></p><p>Observed keywords · <?=e(implode(', ',json_decode($r['matched'],true)?:[]))?></p><p>Reference · <?=e($r['reference'])?> · <?=$r['cleared']?'Cleared':'Uncleared'?> <?=e($r['receipt'])?></p>
 <?php if(!$r['cleared']&&$r['gross']>0):?><form method="post"><?=csrf_field()?><input type="hidden" name="event" value="<?=e($r['id'])?>"><label>Payment received reference <input name="receipt" required maxlength="150"></label> <button class="button" name="action" value="clear">Confirm funds received</button></form><?php endif;?>
 <?php if($r['kind']==='click'):?><details><summary>Record confirmed affiliate commission</summary><form method="post"><?=csrf_field()?><input type="hidden" name="placement" value="<?=e($r['placement'])?>"><label>Order or affiliate statement reference <input name="reference" required maxlength="125"></label><label>Commission received (USD) <input type="number" min=".01" step=".01" name="commission" required></label><button class="button" name="action" value="sale">Record received commission</button></form></details>
 <?php elseif($r['kind']==='sale'):?><form method="post"><?=csrf_field()?><input type="hidden" name="placement" value="<?=e($r['placement'])?>"><input type="hidden" name="reference" value="<?=e($r['reference'])?>"><label>Refund statement reference <input name="adjustment" maxlength="125" required></label><label>Commission reversed (USD) <input name="commission" type="number" min=".01" step=".01" required></label><button class="button" name="action" value="refund">Record reversal</button></form><?php endif;?></article><?php endforeach;?>
 <?php elseif($tab==='deals'):
-$items=ad_query($db,"SELECT d.title,d.status,d.seconds,d.start_sec,d.render_bp,d.affiliate_bp,c.brief,u.display_name FROM vp3_ad_deals d JOIN vp3_ad_campaigns_v1 c ON c.id=d.campaign JOIN users u ON u.id=d.artist ORDER BY d.created_at DESC,d.id LIMIT 41 OFFSET $offset")->fetchAll();
-foreach(array_slice($items,0,40) as $d):?><article class="admin-card"><h3><?=e($d['display_name'].' · '.$d['title'])?></h3><p><?=e(json_decode($d['brief'],true)['brand'].' · '.$d['status'])?> · Start <?=(int)$d['start_sec']?>s · Duration <?=(int)$d['seconds']?>s · Artist share of PPR <?=($d['render_bp']/100)?>% · Artist share of commissions <?=($d['affiliate_bp']/100)?>%</p></article><?php endforeach;?>
+$items=ad_query($db,"SELECT d.id,d.version,d.title,d.status,d.seconds,d.start_sec,d.render_bp,d.affiliate_bp,c.brief,u.display_name FROM vp3_ad_deals d JOIN vp3_ad_campaigns_v1 c ON c.id=d.campaign JOIN users u ON u.id=d.artist ORDER BY d.created_at DESC,d.id LIMIT 41 OFFSET $offset")->fetchAll();
+foreach(array_slice($items,0,40) as $d):?><article class="admin-card"><h3><?=e($d['display_name'].' · '.$d['title'])?></h3><p><?=e(json_decode($d['brief'],true)['brand'].' · '.$d['status'])?> · Start <?=(int)$d['start_sec']?>s · Duration <?=(int)$d['seconds']?>s · Artist share of PPR <?=($d['render_bp']/100)?>% · Artist share of commissions <?=($d['affiliate_bp']/100)?>%</p>
+<?php if(in_array($d['status'],['offered','countered','accepted'],true)):?><form method="post"><?=csrf_field()?><input type="hidden" name="deal" value="<?=e($d['id'])?>"><input type="hidden" name="version" value="<?=(int)$d['version']?>"><label>Withdrawal reason <input name="reason" required maxlength="250"></label> <button class="button" name="action" value="withdraw_music">Withdraw music from campaign</button></form><?php endif;?></article><?php endforeach;?>
 <?php else:
 $items=ad_query($db,"SELECT u.id,u.display_name,SUM(e.share) earned FROM users u JOIN vp3_ad_events e ON e.artist=u.id GROUP BY u.id,u.display_name ORDER BY u.id LIMIT 41 OFFSET $offset")->fetchAll();
 try{$stripeMode=ad_mode();}catch(DomainException){$stripeMode=null;}
