@@ -155,4 +155,5 @@ if($mysql){
 
 }
 require __DIR__.'/fixtures/production-shot-assignment-cases-v1.php';
+require __DIR__.'/fixtures/production-story-shots-cases-v1.php';
 echo 'PRODUCTION_WORKSPACE_'.($mysql?'MYSQL_':'').'V1=PASS'.PHP_EOL;

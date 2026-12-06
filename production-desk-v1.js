@@ -429,9 +429,9 @@
       if(result&&returnToQueue)returnToQueue();
     });
   }
-  function showProductionSpecialist() {
+  function showProductionSpecialist(initialStory='',initialView='shots') {
     const host=open('Production Specialist'),version=openVersion;
-    productionView=window.VP3ProductionSpecialistV1.mount({host,productionId:selected,
+    productionView=window.VP3ProductionSpecialistV1.mount({host,productionId:selected,initialStory,initialView,
       current:()=>!dead&&dialog.open&&version===openVersion,onChange:()=>{if(selected)void refresh().catch(e=>announce(e.message,true));}});
   }
   function showReviewInbox(filter='pending') {
@@ -493,6 +493,10 @@
     const label=el('strong',readinessLabels[state.state]);
     label.dataset.readiness=state.state;
     const actions=el('div',undefined,'desk-actions');
+    if(data.role==='owner'&&window.VP3ProductionSpecialistV1){
+      actions.append(button('Shot list',()=>showProductionSpecialist(node.id)));
+      if(data.production.state==='active')actions.append(button('Draft rough cut from this story',()=>showProductionSpecialist(node.id,'cut')));
+    }
     actions.append(button('Refresh readiness',async()=>{
       if(busy)return;
       await refresh();

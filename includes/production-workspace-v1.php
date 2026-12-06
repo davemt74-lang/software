@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/phone-tracking-v1.php';
 require_once __DIR__.'/production-desk-schema-v1.php';
+require_once __DIR__.'/production-story-shots-v1.php';
 
 /** Manual production records. Installation is explicit; reading never schedules AI work. */
 function vp3_production_schema_v1(PDO $pdo,string $options): void
@@ -19,6 +20,7 @@ function vp3_production_schema_v1(PDO $pdo,string $options): void
         created_epoch BIGINT NOT NULL,updated_epoch BIGINT NOT NULL,
         FOREIGN KEY(production_id) REFERENCES vp3_productions_v1(id) ON DELETE CASCADE
     )".$options);
+    vp3_story_shot_schema_v1($pdo,$options);
     $pdo->exec("CREATE TABLE IF NOT EXISTS vp3_production_tasks_v1 (
         id CHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,production_id CHAR(32) NOT NULL,
         story_id CHAR(32) NULL,title VARCHAR(190) NOT NULL,instructions TEXT NOT NULL,media_type VARCHAR(8) NOT NULL,
@@ -265,6 +267,7 @@ function vp3_production_owner_v1(PDO $pdo,int $owner,string $action,array $input
         vp3_phone_sql_v1($pdo,'INSERT INTO vp3_production_operations_v1 VALUES(?,?,?,?,?,?,?)',[$op,$owner,'owner',$sig,$id,$action,$now]);
         return ['id'=>$id,'replayed'=>false];
         };
+        if (in_array($action,['shot_list_read','shot_list_save','shot_list_send'],true)) return vp3_story_shot_action_v1($pdo,$owner,$action,$input,$perform);
         if ($action!=='shot_assign') return $perform($action,$input);
         $fields=['id','operation_id','production_id','story_id','title','instructions','media_type','device_id'];
         if (array_diff(array_keys($input),$fields)||array_diff($fields,array_keys($input))) throw new RuntimeException('Choose the shot, story and phone.',422);

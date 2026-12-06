@@ -24,7 +24,7 @@
   const validRange = take => Number.isSafeInteger(take.in_ms) && Number.isSafeInteger(take.out_ms)
     && take.in_ms >= 0 && take.out_ms - take.in_ms >= 100 && take.out_ms <= take.duration_ms;
 
-  function mount({host, scope, current, csrf}) {
+  function mount({host, scope, current, csrf, story=null}) {
     const api = localUrl(endpoint, '/api/video-rough-cut-v1.php');
     if (!api) return null;
     const root = element('section');
@@ -50,7 +50,8 @@
     const save = button('Save rough cut', event => { if (event.isTrusted) void saveDraft(); });
     const picker = element('div');
     picker.className = 'vp3-video-rough-cut-picker';
-    picker.append(label, more, refresh);
+    if(story)picker.append(element('strong',story.title),refresh);
+    else picker.append(label, more, refresh);
     root.append(picker, status, list, previewSlot, summary, save, draft);
     host.replaceChildren(root);
     projects.append(new Option('Choose a saved project', ''));
@@ -78,7 +79,7 @@
       more.hidden = !nextBefore && !projectsFailed;
       more.disabled = saving;
       more.textContent = projectsFailed ? 'Retry projects' : 'More projects';
-      refresh.hidden = !projects.value;
+      refresh.hidden = !story && !projects.value;
       refresh.disabled = request !== null;
       save.hidden = !takes.length || !draft.hidden;
       save.disabled = request !== null || !pendingSave && (!valid || total > 86400000);
@@ -207,7 +208,7 @@
       take.checkbox = element('input');
       take.checkbox.type = 'checkbox';
       take.checkbox.addEventListener('change', () => { take.included = take.checkbox.checked; sync(); });
-      choice.append(take.checkbox, element('span', take.title));
+      choice.append(take.checkbox, element('span', take.shot_title ? take.shot_title+' · '+take.title : take.title));
       const controls = element('div');
       controls.className = 'vp3-video-rough-cut-controls';
       for (const [key, text, field] of [['in_ms','In (s)','inField'],['out_ms','Out (s)','outField']]) {
@@ -248,26 +249,27 @@
       draft.hidden = true;
       draft.removeAttribute('href');
       list.replaceChildren();
-      if (!projects.value) { status.textContent = ''; sync(); return; }
+      if (!story && !projects.value) { status.textContent = ''; sync(); return; }
       status.textContent = 'Loading approved takes…';
-      await call('preview', {project_id:Number(projects.value)}, data => {
+      const source=story?{production_id:story.production_id,story_id:story.story_id}:{project_id:Number(projects.value)};
+      await call(story?'story_preview':'preview', source, data => {
         project = data.project;
         takes = data.takes.map(takeRow);
         list.replaceChildren(...takes.map(take => take.row));
-        status.textContent = takes.length ? '' : 'Approve videos routed to this project in Chat to start a rough cut.';
+        status.textContent = takes.length ? '' : story?'No approved video takes for this story yet. Review submitted takes in Chat.':'Approve videos routed to this project in Chat to start a rough cut.';
       });
     }
     async function saveDraft() {
       if (!project || save.disabled || !active()) return;
       closePreview();
       pendingSave ??= {
-        project_id:project.id, project_revision:project.revision,
+        ...(story?{production_id:story.production_id,story_id:story.story_id}:{project_id:project.id}), project_revision:project.revision,
         operation_id:Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,'0')).join(''),
         takes:takes.filter(take => take.included).map(({asset_id,review_revision,duration_ms,in_ms,out_ms}) =>
           ({asset_id,review_revision,duration_ms,in_ms,out_ms})),
       };
       status.textContent = 'Saving rough cut…';
-      await call('save', pendingSave, data => {
+      await call(story?'story_save':'save', pendingSave, data => {
         const url = localUrl(data.draft?.editor_url, '/video-editor.php');
         if (!url) throw new Error('Invalid editor link');
         const editor = new URL(url);
@@ -282,7 +284,7 @@
         draft.focus({preventScroll:true});
       });
     }
-    void loadProjects();
+    if(story)void loadProject();else void loadProjects();
     return {dispose() {
       closed = true;
       request?.abort();

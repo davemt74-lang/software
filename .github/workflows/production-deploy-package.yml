@@ -125,6 +125,7 @@ jobs:
             "phone_location_checkins": "location-specialist-v1",
             "phone_owner_trip_status": "on-my-way-nearby-confirmed-arrival-ended-v1",
             "phone_owner_trip_upgrade_note": "docs/PHONE-TRIP-STATUS-DEPLOY.txt",
+            "production_story_shots": "saved-order-capture-tracking-and-approved-rough-cuts-v1",
             "production_workspace": "manual-stories-phone-assignments-v1",
             "production_workspace_upgrade_note": "docs/PRODUCTIONS-DEPLOY.txt",
             "production_desk": "shared-content-personal-layout-v1",
@@ -1018,7 +1019,7 @@ jobs:
                       api/production-desk-v1.php includes/production-desk-v1.php includes/production-desk-schema-v1.php includes/production-desk-video-v1.php production-video-v1.js production-video-v1.css \
                       includes/production-video-revisions-v1.php includes/production-video-revision-chat-v1.php production-task-queue-v1.js production-task-queue-v1.css \
                       includes/production-video-review-work-v1.php includes/production-video-review-chat-v1.php production-review-inbox-v1.js production-review-inbox-v1.css \
-                      includes/production-specialist-v1.php production-specialist-v1.js production-specialist-v1.css \
+                      includes/production-specialist-v1.php includes/production-story-shots-v1.php production-specialist-v1.js production-specialist-v1.css \
                       includes/production-desk-sources-v1.php includes/production-desk-email-v1.php docs/PRODUCTION-DESK-DEPLOY.txt \
                       includes/production-desk-email-picker-v1.php includes/production-email-view-v1.php \
                       production-email-v1.js production-email-v1.css docs/PRODUCTION-EMAIL-DEPLOY.txt \
