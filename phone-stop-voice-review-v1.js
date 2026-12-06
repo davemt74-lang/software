@@ -11,8 +11,8 @@
     return null;
   };
 
-  window.VP3PhoneStopVoiceReviewV1=({host,preview,add})=>{
-    const start=button('Hear stop options'),reply=button('Listen for a reply'),accept=button('Add this stop');
+  window.VP3PhoneStopVoiceReviewV1=({host,preview,add,manual=false,current=()=>true,startLabel='Hear stop options'})=>{
+    const start=button(startLabel),reply=button('Listen for a reply'),accept=button('Add this stop');
     const next=button('Next option'),keepGoing=button('Keep going');
     const feedback=document.createElement('p'),controls=document.createElement('div');
     controls.className='phone-drive-voice-review';feedback.setAttribute('role','status');
@@ -20,16 +20,16 @@
     let route=null,turn=null;
     const supported=()=>Boolean(window.speechSynthesis&&window.SpeechSynthesisUtterance&&window.VP3TaskDictationV1
       &&(window.SpeechRecognition||window.webkitSpeechRecognition));
-    const active=session=>turn===session&&route?.live&&route.scope===session.scope&&!document.hidden;
+    const active=session=>turn===session&&current()&&route?.live&&route.scope===session.scope&&!document.hidden;
     const show=value=>{if(feedback.textContent!==value)feedback.textContent=value;feedback.hidden=!value;};
     function render(){
       const ready=route?.live&&route.options.length>0;
-      start.hidden=!supported()||(!ready&&!turn);
+      start.hidden=(!manual&&!supported())||(!ready&&!turn);
       start.disabled=!ready||route.busy||Boolean(turn);
       controls.hidden=!turn;
       const waiting=turn?.phase==='waiting';
       const selectable=['waiting','speaking','listening'].includes(turn?.phase);
-      reply.disabled=!waiting||route?.busy;
+      reply.hidden=!supported();reply.disabled=!waiting||route?.busy;
       accept.disabled=!selectable||route?.busy||!turn?.canAdd;
       next.disabled=!selectable||route?.busy;
     }
@@ -47,6 +47,7 @@
     }
     function speak(session,message,after){
       show(message);
+      if(!supported()){after(false);return;}
       if(window.speechSynthesis.speaking||window.speechSynthesis.pending){after(false);return;}
       const utterance=new window.SpeechSynthesisUtterance(message);
       utterance.lang=document.documentElement.lang||navigator.language||'en-US';
@@ -103,7 +104,7 @@
       }
       if(!option)return conclude(session,'You’ve reached the last stop option. Continuing to your destination.');
       session.option=option;session.preview=null;session.canAdd=true;
-      question(session,`${option.name} is ${minutes(option.eta_seconds)} minutes ahead and ${detour(option.detour_seconds)}. Would you like this stop?`);
+      question(session,`${option.reason?option.reason+' ':''}${option.name} is ${minutes(option.eta_seconds)} minutes ahead and ${detour(option.detour_seconds)}. Would you like this stop?`);
     }
     async function respond(session,intent){
       if(!active(session)||route.busy||!['waiting','speaking','listening'].includes(session.phase))return;
@@ -148,7 +149,7 @@
       }
     }
     function begin(){
-      if(turn||!supported()||!route?.live||route.busy||!route.options.length||document.hidden)return false;
+      if(turn||!current()||(!manual&&!supported())||!route?.live||route.busy||!route.options.length||document.hidden)return false;
       turn={scope:route.scope,routeScope:route.routeScope,searchRef:route.searchRef,limit:route.limit,
         ids:route.options.slice(0,3).map(option=>option.id),index:0};
       offer(turn);return true;

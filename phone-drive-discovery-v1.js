@@ -76,7 +76,11 @@
     let scope='',fields=null,enabled=false,available=false,expanded=false,lastPoll=0,scanning=false,changing=false,error='';
     let stopPlan=null,suggesting=false,suggestionError='',suggestionIntent=null,sentUntil=0;
     let search=null,searchKey='',destinationRevision=null,searching=false,dictation=null,spokenSearch=null;
-    let rendered=[];
+    let rendered=[],errandScope='';
+    const errandHost=node('section');
+    if(owner)host.append(errandHost);
+    const errands=owner?window.VP3RouteErrandsV1?.({host:errandHost,request,scope:()=>fields,current:()=>Boolean(fields&&!errandHost.hidden),
+      onFind:()=>{review?.cancel();dictation?.cancel();spokenSearch=null;},onAdded:()=>void refresh()}):null;
     function showSearchMessage(value){text(searchStatus,value);searchStatus.hidden=!value;}
     function setSearchInputs(value){category.value=value.category;min.value=value.min_minutes;max.value=value.max_minutes;detour.value=value.detour_minutes;}
     function searchControls(){
@@ -87,7 +91,7 @@
     async function submitSearch(settings,spoken=false){
       if(!fields||!available||searchForm.hidden||searching||!enabled)return;
       if(settings.min_minutes>=settings.max_minutes){showSearchMessage('The end of the time window must be later than the start.');return;}
-      review?.cancel();spokenSearch=null;
+      errands?.reset();review?.cancel();spokenSearch=null;
       const attempt=scope;searching=true;searchControls();showSearchMessage('Updating route search…');
       try{
         await request('drive_discovery_search',{...fields,destination_revision:destinationRevision,...settings});
@@ -106,7 +110,7 @@
     voice.addEventListener('click',event=>{
       if(!event.isTrusted||searchForm.hidden||!available)return;
       if(dictation?.active){dictation.cancel();showSearchMessage('');return;}
-      review?.cancel();spokenSearch=null;
+      errands?.reset();review?.cancel();spokenSearch=null;
       const attempt=scope;
       const current=()=>scope===attempt&&!searchForm.hidden&&available&&!document.hidden;
       dictation=window.VP3TaskDictationV1?.capture({current,onStatus:showSearchMessage,onEnd:()=>{dictation=null;searchControls();},onText:(value,final)=>{
@@ -254,6 +258,9 @@
       enabled=Boolean(active&&current.drive);
       available=Boolean(connected&&!busy&&(trip?.drive_ready||enabled||stopPlan?.can_plan));
       host.hidden=!active||(!owner&&!enabled&&!stopPlan?.shared_favorite&&!stopPlan?.suggestion);
+      const key=[next,current?.route_sharing?.revision,stopPlan?.revision,connected].join(':');
+      if(key!==errandScope){errands?.reset();errandScope=key;}
+      errandHost.hidden=!active||!connected;
       if(host.hidden){searchForm.hidden=true;dictation?.cancel();review?.bind(null);renderStops([]);return;}
       const drive=current.drive;
       destinationRevision=current.plan?.destination_revision;

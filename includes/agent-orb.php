@@ -54,6 +54,10 @@ try{if(function_exists('user_calendar_default_timezone_v1300')&&db() instanceof 
 <link rel="stylesheet" href="<?= e(url('/task-workspace-v1.css?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/task-workspace-v1.css'),0,12))) ?>">
 <script src="<?= e(url('/task-controls-voice-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/task-controls-voice-v1.js'),0,12))) ?>" defer></script>
 <script src="<?= e(url('/task-workspace-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/task-workspace-v1.js'),0,12))) ?>" defer></script>
+<?php if (basename($_SERVER['SCRIPT_NAME'] ?? '') === 'chat.php'): ?>
+<script src="<?= e(url('/phone-stop-voice-review-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/phone-stop-voice-review-v1.js'),0,12))) ?>" defer></script>
+<script src="<?= e(url('/phone-route-errands-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/phone-route-errands-v1.js'),0,12))) ?>" defer></script>
+<?php endif; ?>
 <script src="<?= e(url('/task-chat-actions-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/task-chat-actions-v1.js'),0,12))) ?>" defer></script>
 <link rel="stylesheet" href="<?= e(url('/video-rough-cut-v1.css?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/video-rough-cut-v1.css'),0,12))) ?>">
 <script data-rough-cut-endpoint="<?= e(url('/api/video-rough-cut-v1.php')) ?>" src="<?= e(url('/video-rough-cut-v1.js?v=' . substr(hash_file('sha256', dirname(__DIR__) . '/video-rough-cut-v1.js'),0,12))) ?>" defer></script>

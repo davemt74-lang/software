@@ -36,6 +36,13 @@ function vp3_checklist_recap_restore_v1(PDO $pdo,array $d,array $trip,int $now):
 function vp3_checklist_recap_arrival_v1(PDO $pdo,array $d,array $trip,array $place):void
 {
     $key=$place['key'];$uid=(int)$d['owner_user_id'];
+    $row=vp3_phone_trip_stop_row_v1($pdo,$trip['trip_ref']);
+    $stop=json_decode((string)($row['stop_json']??''),true);
+    if(isset($stop['errand'])&&vp3_phone_drive_distance_v1($place,$stop)<=20&&vp3_trip_list_name_v1($place['name'])===vp3_trip_list_name_v1($stop['name'])){
+        require_once __DIR__.'/phone-route-errands-v1.php';
+        $point=vp3_phone_owner_location_row_v1($pdo,$d);
+        if($point)vp3_route_errand_arrival_v1($pdo,$d,$trip,$stop,time(),$point);
+    }
     vp3_phone_sql_v1($pdo,'UPDATE agent_trip_checklist_visits_v1 SET arrived=1 WHERE trip_ref=? AND source_key=? AND departed_epoch=0 AND arrived=0',[$trip['trip_ref'],$key]);
     $rules=vp3_phone_sql_v1($pdo,'SELECT * FROM agent_trip_checklist_returns_v1 WHERE device_id=? AND credential_hash=? AND delivered=0',[$d['id'],$d['token_hash']])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rules as $r){

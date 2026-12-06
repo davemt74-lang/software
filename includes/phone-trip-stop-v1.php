@@ -49,7 +49,7 @@ function vp3_phone_trip_stop_active_v1(PDO $pdo,string $ref):?array
 function vp3_phone_trip_stop_coordinates_v1(?array $row):?array
 {
     $stop=isset($row['stop_json'])?json_decode($row['stop_json'],true):null;
-    if($stop)unset($stop['record_ref']);
+    if($stop)unset($stop['record_ref'],$stop['errand']);
     return $stop;
 }
 
@@ -61,7 +61,7 @@ function vp3_phone_trip_stop_queue_v1(?array $row):array
 function vp3_phone_trip_stop_itinerary_v1(?array $row):array
 {
     $stop=vp3_phone_trip_stop_coordinates_v1($row);
-    return $stop?[$stop,...array_map(static fn(array $queued):array=>array_diff_key($queued,['record_ref'=>true]),vp3_phone_trip_stop_queue_v1($row))]:[];
+    return $stop?[$stop,...array_map(static fn(array $queued):array=>array_diff_key($queued,['record_ref'=>true,'errand'=>true]),vp3_phone_trip_stop_queue_v1($row))]:[];
 }
 
 function vp3_phone_trip_stop_progress_v1(?array $row):array
@@ -126,6 +126,11 @@ function vp3_phone_trip_stop_track_v1(PDO $pdo,array $d,array $previous,array $p
             return;
         }
         if(!$parked&&++$progress['samples']>=3&&$seconds>=VP3_PHONE_STOP_DWELL_V1){
+            $planned=json_decode($row['stop_json'],true);
+            if(isset($planned['errand'])){
+                require_once __DIR__.'/phone-route-errands-v1.php';
+                vp3_route_errand_arrival_v1($pdo,$d,$trip,$planned,$now,$point);
+            }
             vp3_phone_trip_stop_history_park_v1($pdo,json_decode($row['stop_json'],true)['record_ref']??null,min($now,(int)$anchor['fix_at']));
             vp3_phone_trip_stop_progress_write_v1($pdo,$ref,['at_stop'=>true]);
             vp3_phone_trip_route_clear_v1($pdo,$ref,true,true);
@@ -362,6 +367,10 @@ function vp3_phone_trip_stop_suggestion_owner_v1(PDO $pdo,int $owner,array $inpu
 /** Only canonical account places or a current On the Way result can enter a route. */
 function vp3_phone_trip_stop_candidate_v1(PDO $pdo,array $d,array $trip,array $point,array $place,string $kind,string $id,int $now):array
 {
+    if($kind==='errand'){
+        require_once __DIR__.'/phone-route-errands-v1.php';
+        return vp3_route_errand_candidate_v1($pdo,$d,$trip['trip_ref'],$id,$now);
+    }
     if($kind==='favorite'){
         $favorite=vp3_phone_trip_stop_favorite_v1($pdo,(int)$d['owner_user_id'],$id);
         if($favorite)return $favorite;
@@ -392,7 +401,7 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
         ||!is_int($destination)||$destination<0||!is_string($request)||!preg_match('/^[A-Za-z0-9_.:-]{12,100}$/D',$request)
         ||($boundSearch&&(!$compare||$kind!=='suggestion'||!is_string($searchRef)||!preg_match('/^[a-f0-9]{64}$/D',$searchRef)))
         ||($removeQueued&&($compare||$preview!==null||!is_int($queueIndex)||$queueIndex<0||$queueIndex>=VP3_PHONE_STOP_MAX_V1-1))
-        ||($compare?(count($input)!==($boundSearch?8:7)||!($kind==='proposed'?vp3_phone_trip_controls_ref_v1($source):vp3_phone_trip_stop_source_valid_v1($kind,$source)))
+        ||($compare?(count($input)!==($boundSearch?8:7)||!(in_array($kind,['proposed','errand'],true)?vp3_phone_trip_controls_ref_v1($source):vp3_phone_trip_stop_source_valid_v1($kind,$source)))
             :(count($input)!==($removeQueued?7:6)||!array_key_exists('preview_ref',$input)||($preview!==null&&!vp3_phone_trip_controls_ref_v1($preview)))))
         throw new RuntimeException('Choose the active trip and stop.',422);
     if(!vp3_phone_trip_stop_ready_v1($pdo))throw new RuntimeException('Run Database Upgrade to add a trip stop.',503);
@@ -408,7 +417,7 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
         if((int)($row['revision']??0)!==$revision||(int)($controls['destination_revision']??0)!==$destination)
             throw new RuntimeException('The trip changed. Review the current route.',409);
         $base=vp3_phone_trip_route_base_v1();
-        $append=!empty($row['stop_json'])&&($compare?$kind==='favorite':$preview!==null)&&array_key_exists('queue_json',$row);
+        $append=!empty($row['stop_json'])&&($compare?in_array($kind,['favorite','errand'],true):$preview!==null)&&array_key_exists('queue_json',$row);
         $context=$base?vp3_phone_trip_route_context_v1($pdo,$d,$ref,$base,$now,$append):null;
         $suggestion=vp3_phone_trip_stop_suggestion_v1($row,$now);
         if($compare){
@@ -450,6 +459,12 @@ function vp3_phone_trip_stop_owner_v1(PDO $pdo,int $owner,string $action,array $
             if(isset($review['search_ref'])&&($review['search_ref']!==vp3_phone_drive_current_search_ref_v1($pdo,$ref)
                 ||vp3_phone_drive_distance_v1($review['origin'],$context['point'])>300))
                 throw new RuntimeException('The route search or location changed. Review the current stop.',409);
+            if($review['kind']==='errand'){
+                $live=vp3_phone_trip_stop_candidate_v1($pdo,$d,$trip,$share,$context['place'],'errand',$review['source'],$now);
+                if(!vp3_phone_trip_stop_favorite_matches_v1($live,$stop)||$live['detour_limit']<$stop['detour_seconds']
+                    ||vp3_phone_drive_distance_v1($review['origin'],$context['point'])>300)
+                    throw new RuntimeException('The errand or route changed. Find errands again.',409);
+            }
             if($review['kind']==='favorite'){
                 $saved=vp3_phone_trip_stop_candidate_v1($pdo,$d,$trip,$share,$context['place'],'favorite',$review['source'],$now);
                 if(!vp3_phone_trip_stop_favorite_matches_v1($saved,$stop))

@@ -45,7 +45,7 @@ try {
         $action = $input['action'] ?? null;
         if (!in_array($action, ['media_review_get','media_review_mark','media_review_approve','media_review_retake','media_review_cancel','media_review_replace_preview','media_review_replace','push_test_owner','invite','approve','deny','request_start','stop','revoke','set_preferences','editor_access','editor_destination','push_location','owner_trip_start','owner_trip_end','owner_trip_pause','owner_trip_resume','owner_location_fix','owner_location_stop',
             'owner_trip_change_destination','owner_trip_dismiss_pickup','owner_trip_save_shortcut','owner_trip_remove_shortcut','owner_trip_route_set','owner_trip_eta_alerts_set','owner_trip_eta_refresh',
-            'owner_pickup_request_dismiss','owner_trip_here','owner_trip_delay','drive_discovery_set','drive_discovery_scan','drive_discovery_search','location_memory_write','owner_trip_stop_preview','owner_trip_stop_set','owner_trip_stop_suggestion','owner_trip_guest_set','owner_trip_guest_toggle','owner_trip_stop_remember',
+            'owner_pickup_request_dismiss','owner_trip_here','owner_trip_delay','route_errands','drive_discovery_set','drive_discovery_scan','drive_discovery_search','location_memory_write','owner_trip_stop_preview','owner_trip_stop_set','owner_trip_stop_suggestion','owner_trip_guest_set','owner_trip_guest_toggle','owner_trip_stop_remember',
             'set_holder_place_access','request_history','stop_history','delete_history','save_place','delete_place','save_destination','favorite_destination','save_communication_grants','agent_access','information_create','information_cancel','information_delete','information_create_file','information_download','dialer_send','dialer_cancel','managed_prepare','managed_cancel','managed_reconcile','managed_end','managed_pilot_dispatch','managed_recording_withdraw','handoff_approve','handoff_owner_cancel'], true)) {
             throw new RuntimeException('Unknown action.', 422);
         }
@@ -59,8 +59,15 @@ try {
     $owner = (int)$user['id'];
     // These versioned settings use expected_revision; the shared UI also sends a request nonce.
     if(in_array($action,['editor_access','editor_destination','owner_trip_eta_refresh'],true))unset($input['request_id']);
-    if(in_array($action,['drive_discovery_scan','owner_trip_eta_refresh','owner_trip_stop_preview'],true)&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    if(in_array($action,['route_errands','drive_discovery_scan','owner_trip_eta_refresh','owner_trip_stop_preview'],true)&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    if($action==='route_errands'){
+        require_once dirname(__DIR__).'/includes/phone-route-errands-v1.php';
+        $device=$input['device_id']??null;$trip=$input['trip_ref']??null;
+        if(array_diff(array_keys($input),['device_id','trip_ref','request_id'])||
+            (($device!==null||$trip!==null)&&(!vp3_phone_trip_controls_ref_v1($device)||!vp3_phone_trip_controls_ref_v1($trip))))throw new RuntimeException('Choose an active trip.',422);
+    }
     $result = match ($action) {
+        'route_errands'=>['errands'=>vp3_route_errand_choices_v1($pdo,$owner,$device,$trip)],
         'location_memory','location_memory_write'=>vp3_location_memory_owner_v1($pdo,$owner,$action,$input),
         'drive_discovery_set','drive_discovery_scan','drive_discovery_search'=>vp3_phone_drive_owner_v1($pdo,$owner,$action,$input),
         'media_review_get','media_review_mark','media_review_approve','media_review_retake','media_review_cancel','media_review_replace_preview','media_review_replace'
