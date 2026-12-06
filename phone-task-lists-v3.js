@@ -18,11 +18,19 @@
       if(!visible()||loading||saving||voice||(!force&&Date.now()-last<14000))return;
       loading=true;last=Date.now();const token=++serial,ref=selected;status('Refreshing shared lists…');
       try{
+        const loadedCount=listData?.items.length||0;
         const data=await request(ref?'task_list_read':'task_lists',{...fields(),...(ref?{share_ref:ref,cursor:more?(listData?.next_cursor||0):0}:{cursor:more?(next||''):''})});
         if(token!==serial||!visible())return;
+        if(ref&&!more){
+          while(data.list.next_cursor&&data.list.items.length<loadedCount){
+            const page=await request('task_list_read',{...fields(),share_ref:ref,cursor:data.list.next_cursor});
+            if(token!==serial||!visible())return;
+            data.list.items.push(...page.list.items);data.list.next_cursor=page.list.next_cursor;
+          }
+        }
         if(ref){if(more&&listData)data.list.items=[...new Map([...listData.items,...data.list.items].map(i=>[i.id,i])).values()];listData=data.list;}
         else{lists=more?[...new Map([...lists,...data.lists].map(i=>[i.ref,i])).values()]:data.lists;next=data.next_cursor;}
-        render();status('');
+        render();status('');return true;
       }catch(error){if(token!==serial||!visible())return;stopVoice();if([401,403,404,419].includes(error.status)){selected='';lists=[];listData=null;drafts.clear();intents.clear();}frame();host.append(button('Refresh shared lists',()=>refresh(true)));status(errorMessage(error));}
       finally{if(token===serial)loading=false;}
     }
@@ -35,7 +43,13 @@
       try{
         const data=await request(action,{...base,request_id:intents.get(signature)});if(token!==serial||!visible())return;
         intents.delete(signature);if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+':reply:'+payload.task_id);listData=data.list;render();status(data.message||'Saved.');
-      }catch(error){if(token!==serial||!visible())return;if([401,403,404,419].includes(error.status)){selected='';lists=[];listData=null;drafts.clear();intents.clear();frame();host.append(button('Refresh shared lists',()=>refresh(true)));}status(errorMessage(error,true));}
+      }catch(error){if(token!==serial||!visible())return;
+        if((action==='task_list_check'||action==='task_list_remove'||action==='task_list_reply'&&['claim','release','done'].includes(payload.choice))&&[403,404,409].includes(error.status)){
+          intents.delete(signature);saving=false;const updated=await refresh(true);
+          if(updated&&selected===ref)status('The item changed. Showing the current list.');
+          return;
+        }
+        if([401,403,404,419].includes(error.status)){selected='';lists=[];listData=null;drafts.clear();intents.clear();frame();host.append(button('Refresh shared lists',()=>refresh(true)));}status(errorMessage(error,true));}
       finally{saving=false;if(token===serial){host.removeAttribute('aria-busy');disabled.forEach(([n,was])=>{if(n.isConnected)n.disabled=was;});}}
     }
     function render(){
@@ -59,6 +73,10 @@
         label.append(input,el('span',item.title));row.append(label,el('small',item.status.replaceAll('_',' ')+' · Priority '+item.priority_rating+(item.due_at?' · Due '+item.due_at:'')));host.append(row);
         if(item.matches_arrival)row.prepend(el('small','For this stop'));
         if(item.followthrough)renderFollowthrough(row,item);
+        if(item.remove_ref&&listData.can_add)row.append(button('Remove my item',()=>{
+          if(window.confirm('Remove “'+item.title+'” from this shared list for everyone?'))
+            void mutate('task_list_remove',{task_id:item.id,task_revision:item.revision,remove_ref:item.remove_ref});
+        }));
       }
       if(listData.next_cursor)host.append(button('Load more list items',()=>refresh(true,true)));
       if(listData.can_add){
@@ -73,12 +91,14 @@
     function renderFollowthrough(row,item){
       const ft=item.followthrough,closed=['completed','cancelled'].includes(item.status),base={task_id:item.id,task_revision:item.revision,assignment_revision:ft.assignment_revision};
       const names={unassigned:'Unassigned — available to a shared phone',this_phone:'Assigned to this phone',another_phone:'Assigned to another phone',unavailable:'Assigned phone unavailable — ask the owner to reassign'};
-      row.append(el('p',names[ft.assignment]+' · '+ft.response.replaceAll('_',' ')));
+      const claimLabel=ft.claimed_by&&(ft.assignment==='this_phone'?'Claimed by you':'Claimed by '+ft.claimed_by);
+      row.append(el('p',claimLabel||names[ft.assignment]+' · '+ft.response.replaceAll('_',' ')));
       if(!closed&&ft.reminder&&ft.reminder.state!=='cancelled')row.append(el('p',(ft.reminder.state==='fired'?'Reminder due: ':'Your phone reminder: ')+new Date(ft.reminder.wake_epoch*1000).toLocaleString(undefined,{timeZone:ft.reminder.timezone})+' · '+ft.reminder.timezone));
       if(!ft.can_respond||closed)return;
       const actions=el('div');actions.className='phone-shared-list-actions';
       const reply=(choice,text='')=>mutate('task_list_reply',{...base,choice,text});
-      if(ft.response!=='accepted'||ft.assignment!=='this_phone')actions.append(button('I’ll handle it',()=>reply('claim')));
+      if(ft.response!=='accepted'||ft.assignment!=='this_phone')actions.append(button('I’ll get this',()=>reply('claim')));
+      else actions.append(button('Release claim',()=>reply('release')));
       actions.append(button('Done',()=>reply('done')),button('Blocked',()=>reply('blocked')));row.append(actions);
       const reminder=el('div'),days=el('select');days.setAttribute('aria-label','Days until phone reminder for '+item.title);
       for(let d=1;d<=30;d++){const o=el('option',String(d));o.value=String(d);days.append(o);}
@@ -90,16 +110,17 @@
         voice=window.VP3TaskDictationV1?.capture({current:()=>visible()&&form.isConnected,onText:(value,final)=>{
           text.value=value;drafts.set(key,value);if(!final)return;
           const command=value.trim().toLowerCase().replace(/[.!?]+$/,'');
-          if(/^(?:i[’']?ll handle it|i will handle it|claim|i[’']?ve got it)$/.test(command))void reply('claim');
+          if(/^(?:i[’']?ll (?:handle it|get this)|i will (?:handle it|get this)|claim|i[’']?ve got it)$/.test(command))void reply('claim');
+          else if(command==='release claim'&&ft.assignment==='this_phone'&&ft.response==='accepted')void reply('release');
           else if(/^(?:done|complete|completed)$/.test(command))void reply('done');
           else if(/^blocked(?: because .+)?$/.test(command))void reply('blocked',value.replace(/^blocked(?: because)?\s*/i,''));
           else {const match=command.match(/^remind me(?: in)? ([0-9]{1,2}) days?$/);if(match&&Number(match[1])>=1&&Number(match[1])<=30)void mutate('task_list_remind',{...base,days:Number(match[1]),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});else status('Voice reply is ready. Review it and choose Send reply.');}
         },onStatus:status,onEnd:()=>{voice=null;mic.textContent='🎤 Voice reply';}});if(voice&&!voice.active)voice=null;
       });
-      form.append(mic,el('small','Say “I’ll handle it”, “Done”, “Blocked”, or “Remind me in 3 days” to save that response. Other speech stays here for review.'));
+      form.append(mic,el('small','Say “I’ll get this”, “Release claim”, “Done”, “Blocked”, or “Remind me in 3 days” to save that response. Other speech stays here for review.'));
       const send=el('button','Send reply');send.type='submit';form.append(send);form.addEventListener('submit',event=>{event.preventDefault();void reply('reply',text.value);});row.append(form);
     }
-    const timer=setInterval(()=>{if(!host.querySelector('input:focus,textarea:focus,select:focus')&&(selected?(listData?.items.length||0)<=50:lists.length<=20))void refresh();},15000);
+    const timer=setInterval(()=>{if(!host.querySelector('input:focus,textarea:focus,select:focus')&&(selected||lists.length<=20))void refresh();},15000);
     const tab=document.getElementById('phone-tab-requests');const open=()=>{if(enabled){stopVoice();frame();status('Checking current list access…');setTimeout(()=>void refresh(true),0);}};tab?.addEventListener('click',open);
     const navigation=event=>{if(event.target.closest?.('[role="tab"]'))queueMicrotask(()=>{if(!visible())stopVoice();});};
     document.addEventListener('click',navigation);document.addEventListener('keydown',navigation);

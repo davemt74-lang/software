@@ -442,7 +442,7 @@
       if(!live()||busy)return;const token=extensionView('share');
       try{
         const data=await request(scope,{action:'share_read',id:item.id},controller.signal);if(!live()||token!==generation)return;notice('');body.replaceChildren();
-        const form=el('form','','vp3-task-editor');form.append(el('h3','Share with phones: '+data.record.title),el('p','Choose connected phones. Sharing includes the list name, item titles, status, priority, and due dates. Private notes and other lists stay private.'));
+        const form=el('form','','vp3-task-editor');form.append(el('h3','Share with phones: '+data.record.title),el('p','Choose connected phones. Shared phones see item titles, status, priority, due dates, and the name of a phone that claims an item. Checking lets a phone claim and release items. Adding lets it remove its own additions. Private notes and other lists stay private.'));
         const rows=[];for(const d of data.devices){const box=el('fieldset'),legend=el('legend',d.name+(d.available ? '' : ' · Unavailable'));box.append(legend);form.append(box);
           const enabled=field(box,'Share list with '+d.name,'input','checkbox');enabled.checked=d.enabled;enabled.disabled=!d.available&&!d.enabled;
           const check=field(box,'Allow '+d.name+' to check off items','input','checkbox');check.checked=d.can_check;

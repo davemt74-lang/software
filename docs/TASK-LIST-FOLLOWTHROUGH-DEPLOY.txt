@@ -22,7 +22,17 @@ Chat updates use saved source-backed records without a provider/AI call.
 The Tasks specialist and Top of Mind summarize current completed, blocked,
 overdue and urgent work after current source and permission checks.
 
-Phone: Requests -> Shared lists. An assigned phone can choose I'll handle it,
+Phone: Requests -> Shared lists. Choose I'll get this on an available item.
+The first claim wins. Shared phones see the claiming phone's display name.
+Release claim returns the item to the list and cancels its personal reminder.
+The other phone can then claim or check off the item. Each phone needs its own
+list share with checking enabled. Adding items requires the separate Add items
+permission for that phone. After Database Upgrade, each newly added item
+records the adding phone. That phone can choose Remove my item while it
+retains Add items permission. This removes the item from this list for every
+shared phone and preserves the task in Tasks & Lists. Older items without a
+verified adding phone stay available for checking and claiming.
+An assigned phone can also choose
 Done, Blocked, Send reply, or Remind me in 1-30 calendar days. The phone's
 personal reminder never changes the owner's reminder or another phone's.
 When due it remains visible in the shared list even without push. The existing
