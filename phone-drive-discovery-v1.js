@@ -79,8 +79,8 @@
     let rendered=[],errandScope='';
     const errandHost=node('section');
     if(owner)host.append(errandHost);
-    const errands=owner&&window.VP3RouteErrandsV1?.({host:errandHost,request,scope:()=>fields,current:()=>Boolean(fields&&!errandHost.hidden),
-      onFind:()=>{review?.cancel();dictation?.cancel();spokenSearch=null;},onAdded:()=>void refresh()});
+    const errands=owner?window.VP3RouteErrandsV1?.({host:errandHost,request,scope:()=>fields,current:()=>Boolean(fields&&!errandHost.hidden),
+      onFind:()=>{review?.cancel();dictation?.cancel();spokenSearch=null;},onAdded:()=>void refresh()}):null;
     function showSearchMessage(value){text(searchStatus,value);searchStatus.hidden=!value;}
     function setSearchInputs(value){category.value=value.category;min.value=value.min_minutes;max.value=value.max_minutes;detour.value=value.detour_minutes;}
     function searchControls(){
