@@ -66,6 +66,16 @@ $normalized=tracky_v280_fah_normalize($bad);
 $officeBad=array_values(array_filter($normalized['sites'],static fn($r)=>$r['site_id']===$office))[0];
 fah_expect($officeBad['recovery_complete']===false,'Cloud accepted recovered without current authoritative freshness');
 
+$historyOnly=$input;
+$historyOnly['events']=[];
+fah_same(tracky_v280_fah_normalize($historyOnly),tracky_v280_fah_normalize($input),'empty event queue preserves history');
+foreach(['events'=>[['event_type'=>'site_recovered']],'cloud_can_mark_recovered'=>true] as $key=>$value){
+    $rejected=false;
+    try{tracky_v280_fah_normalize(array_merge($input,[$key=>$value]));}
+    catch(RuntimeException){$rejected=true;}
+    fah_expect($rejected,'Cloud accepted an unsupported health field: '.$key);
+}
+
 $cap=tracky_v280_fah_public_capability();
 fah_expect($cap['recovery_requires_authoritative_reconciliation']===true,'recovery gate capability');
 fah_expect($cap['connectivity_returned_is_not_recovery']===true,'connectivity rule capability');

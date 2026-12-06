@@ -139,6 +139,12 @@ function tracky_v280_fah_normalize(array $input): array
     if(isset($input['cloud_read_only'])&&!$input['cloud_read_only']){
         throw new RuntimeException('Tracky federation Agent health Cloud projection must remain read-only.');
     }
+    if(!empty($input['events'])){
+        throw new RuntimeException('The Cloud federation health mirror accepts event history only.');
+    }
+    if(!empty($input['cloud_can_mark_recovered'])){
+        throw new RuntimeException('Only the originating HomeServer can confirm federation recovery.');
+    }
     if(!empty($input['authority_mutation'])){
         throw new RuntimeException('Tracky federation Agent health cannot grant Cloud authority mutation.');
     }
