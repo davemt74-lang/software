@@ -16,6 +16,17 @@
     <section data-crop hidden><p>Frame the product using the four edges, or drag across the image.</p>
     <canvas aria-label="Frozen screen for selecting a product"></canvas><div data-edges></div><button data-use>Use selected area</button> <button data-discard>Cancel selection</button></section>
     <label>Product details<input data-details maxlength="500" placeholder="For example, tortoiseshell frames with amber lenses"></label>
+    <details data-testing><summary>Sponsored ad testing</summary>
+    <label>Match scenario<select data-scenario>
+    <option value="striped">Navy striped shirt</option><option value="competing">Shirt with no other details</option>
+    <option value="eyewear">Sunglasses keywords</option><option value="none">Ceramic bowl with no matching ad</option>
+    <option value="details">Use the product details I entered</option><option value="brand">Simulate a known catalog product</option></select></label>
+    <p>Each sample ad includes product keywords, campaign artwork and an affiliate link. Test cases simulate the product keywords.</p>
+    <button data-match>Preview ad match</button><p data-reason role="status"></p><img data-creative alt="Selected sample campaign" hidden>
+    <a data-destination hidden target="_blank" rel="noopener"></a>
+    <label><input data-placement type="checkbox"> Place the matching sample ad in this Chat after my try-on</label>
+    <label hidden data-personal-label><input data-personal type="checkbox"> Use my portrait in this test ad</label>
+    <p>Matching uses no ad funds. Personalizing a matched ad runs one additional image generation.</p></details>
     <p>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
     <button data-generate>Generate preview</button><p role="status" data-status></p><img data-output alt="Generated try-on preview" hidden>`;
   document.body.append(dialog);
@@ -48,6 +59,7 @@
     for(const url of s.urls)URL.revokeObjectURL(url);
     for(const n of ['product','portrait','output']){el(n).removeAttribute('src');el(n).hidden=true;}
     el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
+    clearMatch();el('placement').checked=false;el('personal').checked=false;el('personal-label').hidden=true;el('testing').open=false;el('scenario').value='striped';
     if(dialog.open)dialog.close();
   }
   async function api(s,action,more={}){
@@ -191,14 +203,45 @@
     for(let i=0;i<total;i++)await post('chunk',{token,index:String(i),total_chunks:String(total),chunk:item.blob.slice(i*size,(i+1)*size,'image/jpeg')});
     const done=await post('finish',{token});item.choice=(await getMedia(s,done.asset.id)).choice;return item.choice;
   }
-  el('details').oninput=()=>{if(session)session.request=null;};
+  function clearMatch(){
+    el('destination').hidden=true;el('destination').removeAttribute('href');
+    el('reason').textContent='';el('creative').hidden=true;el('creative').removeAttribute('src');
+  }
+  function showMatch(match){
+    const prefix=match.campaign?match.campaign.brand+' · '+match.campaign.product+'. ':'';
+    el('reason').textContent=prefix+match.reason+' Keywords: '+(match.keywords.join(', ')||'none')+'.';
+    const link=el('destination'),destination=match.campaign?.affiliate_url;
+    link.hidden=!destination;
+    if(destination){link.href=destination;link.textContent='Shop '+match.campaign.product+' at '+match.campaign.brand;}
+    else link.removeAttribute('href');
+    el('creative').hidden=!match.creative;
+    if(match.creative)el('creative').src=match.creative;else el('creative').removeAttribute('src');
+  }
+  el('match').onclick=act(async s=>{
+    const revision=s.matchVersion;
+    const r=await api(s,'try_on_ad_preview',{scenario:el('scenario').value,details:el('details').value});
+    if(s.matchVersion===revision)showMatch(r.match);
+  });
+  function changeMatch(){
+    if(session){session.request=null;session.matchVersion=(session.matchVersion||0)+1;}
+    clearMatch();
+  }
+  el('details').oninput=changeMatch;el('scenario').onchange=changeMatch;
+  el('placement').onchange=()=>{
+    el('personal-label').hidden=!el('placement').checked;
+    if(!el('placement').checked)el('personal').checked=false;
+    if(session)session.request=null;
+  };
+  el('personal').onchange=()=>{if(session)session.request=null;};
+
   el('generate').onclick=act(async s=>{
     if(!current(s)||s.busy||!s.product||!s.portrait)return;
     s.busy=true;update(s);s.request??=crypto.randomUUID().replaceAll('-','');
     try{
       say('Preparing both references…');const portrait=await upload(s,'portrait'),product=await upload(s,'product');
       if(el('remember').checked){try{localStorage.setItem(savedKey(s),JSON.stringify(portrait));}catch{}}
-      let {generation}=await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim()});
+      const test=el('placement').checked?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
+      let {generation}=await api(s,'try_on_generate',{portrait,product,request:s.request,confirmed:true,details:el('details').value.trim(),...test});
       while(['queued','generating','approved','executing'].includes(generation.status)){
         say('Creating your preview. It will also appear in this Chat.');await new Promise(r=>setTimeout(r,1800));
         generation=(await api(s,'tick',{generation_id:generation.id})).generation;
@@ -206,6 +249,24 @@
       if(generation.status!=='completed'||!generation.asset?.available)throw Error(generation.message||'The preview did not complete. Check Image History.');
       el('output').src=generation.asset.url;el('output').hidden=false;say('Preview saved in this Chat. Choose another product to compare.');
       await runtime()?.syncConversation?.(s.cid);
+      if(test.test_ad){
+        try{
+          const placement=await api(s,'try_on_ad_result',{parent:generation.id});
+          showMatch(placement.match);
+          let ad=placement.generation;
+          while(ad&&['queued','generating','approved','executing'].includes(ad.status)){
+            say('Try-on saved. Creating your personalized test ad…');
+            await new Promise(r=>setTimeout(r,1800));
+            ad=(await api(s,'tick',{generation_id:ad.id})).generation;
+          }
+          if(ad&&ad.status!=='completed')throw Error('The personalized render did not complete.');
+          check(s);
+          if(ad&&runtime()?.openConversation)await runtime().openConversation(s.cid);else await runtime()?.syncConversation?.(s.cid);
+          check(s);
+          say(placement.match.winner?'Try-on and sponsored test ad saved in this Chat.':'Try-on saved. No sample campaign matched.');
+        }catch(error){if(current(s))say('Try-on saved. '+error.message);}
+        finally{if(current(s)&&el('personal').checked){el('personal').checked=false;s.request=null;}}
+      }
     }finally{if(current(s)){s.busy=false;update(s);}}
   });
   window.VP3TryOn=Object.freeze({open,fromScreen:async()=>freeze(await open()),fromCompanion:async payload=>{
