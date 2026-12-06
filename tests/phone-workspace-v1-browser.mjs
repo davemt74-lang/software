@@ -788,7 +788,13 @@ try{
    contactDetail={id:18,name:'Ada',phone_e164:'+16025550812',relationship:'Friend',notes:'Private note',revision:'b'.repeat(64)};
    contactHistory=[{event_id:90,start_epoch:1796155920,state:'missed',reason:'calling_window',description:'The call was outside the saved calling hours.',recovery:{state:'ready',event_id:90,start_epoch:1796155920,revision:'d'.repeat(64),number_id:1,timezone:'America/Phoenix',duration_minutes:3,objectives:'Ask about the project',message:'Save one replacement call; the repeating schedule stays unchanged.'}},
     {event_id:89,start_epoch:1796155320,state:'uncertain',reason:'carrier_uncertain',recovery:{state:'blocked',message:'Carrier acceptance is active or uncertain. Wait for a confirmed call result before retrying.'}}];
-   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());await page.getByRole('tab',{name:'Contacts',exact:true}).click();await page.getByRole('button',{name:'Edit contact Ada',exact:true}).click();
+   await page.evaluate(async()=>{
+    await VP3PhoneWorkspaceV1.refresh();
+    VP3PhoneWorkspaceV1.close();
+    const message=document.createElement('article');document.getElementById('chatThread').append(message);
+    VP3PhoneWorkspaceV1.bindMessage(message,{kind:'scheduled_outcome',call_id:'scheduled:90:1796155920',conversation_id:10,contact_id:18});
+   });
+   await page.getByRole('button',{name:'View scheduled call result',exact:true}).click();
    await page.getByRole('button',{name:'Retry call',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Retry call',exact:true}).count(),1,'The uncertain call has no retry action');
    await page.getByRole('button',{name:'Reschedule call',exact:true}).click();const form=page.getByRole('form',{name:'Scheduled call',exact:true});
    assert.equal(await form.getByRole('checkbox',{name:'Operator makes this call',exact:true}).isDisabled(),true);assert.equal(await form.getByLabel('Repeat',{exact:true}).inputValue(),'none');assert.equal(await form.getByLabel('Repeat',{exact:true}).isDisabled(),true);

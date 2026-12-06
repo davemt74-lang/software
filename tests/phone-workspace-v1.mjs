@@ -248,15 +248,34 @@ await test('existing private notes load only in contact detail and dirty fields 
  setPhoneField(b,'contact-detail-phone','+16025550813');assert.equal(b.findButton('+ Scheduled call').disabled,true);assert.match(b.document.querySelector('.vp3-phone-panel').textContent,/Save the contact changes before editing a schedule/);
  b.document.querySelector('.vp3-phone-contact-editor').emit('submit');await flush();const saved=b.calls.find(call=>call.action==='save_phone_contact');assert.equal(saved.contact_id,7);assert.equal(saved.expected_revision,'a'.repeat(64));assert.equal(b.findButton('+ Scheduled call').disabled,false);b.findButton('Back to contacts').click();assert.doesNotMatch(b.document.querySelector('.vp3-phone-panel').textContent,/Private project note/);b.window.VP3PhoneWorkspaceV1.dispose();
 });
+await test('a single schedule shows its own outcome across idle, blocked and accepted runs', async()=>{
+ let reason=null;
+ const b=contactFixture({respond:({body,contact,reply})=>{
+  if(body.action!=='phone_contact_detail')return;
+  const item={event_id:7,revision:'c'.repeat(64),date:'2026-12-06',time:'09:30',timezone:'America/Phoenix',
+   recurrence:'daily',duration_minutes:10,editable:true,objectives:'Review schedule',next_label:'Tomorrow',url:'https://fixture.test/calendar-event.php?id=7',execution_enabled:false,
+   ...(reason?{last_occurrence:{event_id:7,start_epoch:1796155920,description:reason}}:{})};
+  return reply({contact,editable:true,schedules:{available:true,execution_enabled:false,items:[item],history:[]}});
+ }});
+ b.state.schedule_worker={state:'observed',mode:'dispatch',outcome:'completed'};
+ await openContacts(b);b.findButton('Edit').click();await flush();
+ const panel=b.document.querySelector('.vp3-phone-panel');
+ assert.ok(panel.textContent.includes('Dispatch mode')&&!panel.textContent.includes('Latest call'));
+ for(const label of ['Owner Auto Call permission is off.','The carrier accepted the call request.']){
+  reason=label;await b.window.VP3PhoneWorkspaceV1.refresh();await flush();
+  assert.ok(panel.textContent.includes('Latest call')&&panel.textContent.includes(label),label);
+ }
+ b.window.VP3PhoneWorkspaceV1.dispose();
+});
 await test('scheduled contact shows the last Cloud worker mode, errors and overdue runs',async()=>{
  const b=contactFixture();
  await openContacts(b);b.findButton('Edit').click();await flush();
  const panel=b.document.querySelector('.vp3-phone-panel');
- assert.match(panel.textContent,/Cloud worker status unavailable/);
+ assert.match(panel.textContent,/Last cron run · Cloud worker status unavailable/);
  for(const [state,mode,outcome,label] of [
    ['observed','prepare','completed','Last run was preparation only'],
-   ['observed','dispatch','completed','Last run allowed dialing'],
-   ['stale','dispatch','failed','Last run is overdue · Last run reported an error · Last run allowed dialing'],
+   ['observed','dispatch','completed','Dispatch mode'],
+   ['stale','dispatch','failed','Last run is overdue · Last run reported an error · Dispatch mode'],
    ['observed',undefined,'completed','Last run mode unknown'],
    ['never_seen',undefined,'','No run observed']
  ]){

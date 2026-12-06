@@ -48,7 +48,10 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
 {
     $counts=['delivered'=>0,'deferred'=>0,'errors'=>0];
     $missedReasons=implode(',',array_map([$pdo,'quote'],['dispatch_window_expired',...array_keys(vp3_operator_dispatch_block_labels_v1())]));
-    $terminal="(state='ended' OR (state='missed' AND reason IN ({$missedReasons})))";
+    // Owner escalation calls have their own notices. Only add newly covered
+    // terminal states for contact calls bound to their original private Chat.
+    $contactTerminal="(contact_id>0 AND chat_notice_after>0 AND (state='blocked' OR (state='missed' AND reason='window_ended')))";
+    $terminal="({$contactTerminal} OR state='ended' OR (state='missed' AND reason IN ({$missedReasons})))";
     $query=$pdo->prepare("SELECT owner_user_id,event_id,start_epoch FROM phone_operator_occurrences_v1
         WHERE {$terminal} AND conversation_id>0 AND chat_notice_after BETWEEN 0 AND ?
         ORDER BY chat_notice_after,start_epoch,owner_user_id,event_id LIMIT ".max(1,min(100,$limit)));
@@ -69,7 +72,9 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                     require_once __DIR__.'/agent-operator-owner-github-v1.php';
                     $scope=vp3_operator_owner_github_private_scope_v1($pdo,['id'=>$owner],(int)$row['chat_agent_id'],(int)$row['conversation_id'],true);
                 }else $scope=vp3_phone_workspace_scope_v1($pdo,['id'=>$owner],['conversation_id'=>$row['conversation_id'],'agent_id'=>$row['chat_agent_id']]);
-                $labels=['dispatch_window_expired'=>'The call window ended before dialing.',
+                $labels=['window_ended'=>'The worker first saw this call after its dialing window ended.',
+                    'contact_or_line_changed'=>'The contact or assigned line changed.',
+                    'dispatch_window_expired'=>'The call window ended before dialing.',
                     'answer_consented'=>'The recipient agreed to a recorded and transcribed conversation.',
                     'conversation_completed'=>'The recipient ended the conversation by voice.',
                     'conversation_opted_out'=>'The recipient asked the agent to stop calling this number. Future calls to this number are blocked.',
@@ -84,6 +89,7 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                     'carrier_no_answer'=>'The call went unanswered.','carrier_canceled'=>'The call was canceled.',
                     'ended_before_consent'=>'The call ended before the recipient confirmed.'];
                 $label=$labels[$row['reason']]??'The call ended.';
+                if($row['state']==='blocked')$label=vp3_operator_dispatch_block_labels_v1()[$row['reason']]??$labels[$row['reason']]??'The scheduled call was blocked.';
                 if($row['state']==='missed'&&isset(vp3_operator_dispatch_block_labels_v1()[$row['reason']]))
                     $label='The call window ended before dialing. Last dialing check: '.vp3_operator_dispatch_block_labels_v1()[$row['reason']];
                 $event=user_calendar_event_v1300($pdo,$owner,$key[1]);
@@ -109,7 +115,7 @@ function vp3_operator_outcome_chat_tick_v1(PDO $pdo,int $now,int $limit=40):arra
                 $text=$title.' · '.gmdate('Y-m-d H:i \U\T\C',$key[2])."\n".$label;
                 $receipt='scheduled:'.$key[1].':'.$key[2];
                 vp3_phone_workspace_delivery_v1($pdo,['owner_user_id'=>$owner,'conversation_id'=>$scope['conversation_id'],
-                    'chat_agent_id'=>$scope['agent_id'],'public_id'=>$receipt],'scheduled_outcome',$receipt,$text,['status'=>$row['reason']]);
+                    'chat_agent_id'=>$scope['agent_id'],'public_id'=>$receipt,'contact_id'=>(int)$row['contact_id']],'scheduled_outcome',$receipt,$text,['status'=>$row['reason']]);
                 $pdo->prepare('UPDATE phone_operator_occurrences_v1 SET chat_notice_after=-1 WHERE '.$where)->execute([...$key,$now]);
                 return 'delivered';
             });

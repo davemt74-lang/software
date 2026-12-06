@@ -174,18 +174,38 @@ function vp3_phone_twilio_credentials_v100(): array
     return [(string)$state['account_sid'],$token];
 }
 
+/** Proven outcomes from the call-create transport. Never attach raw provider responses. */
+class VP3PhoneBeforeSendException extends RuntimeException {}
+class VP3PhoneCallRejectedException extends RuntimeException {}
+
+function vp3_phone_twilio_call_refusal_v1(int $status,string $raw):?string
+{
+    if($status!==400)return null;
+    $error=json_decode($raw,true);
+    if(!is_array($error)||($error['status']??null)!==$status||isset($error['sid']))return null;
+    return match($error['code']??null){
+        21211=>'carrier_invalid_destination',
+        21219=>'carrier_unverified_destination',
+        default=>null,
+    };
+}
+
 function vp3_phone_twilio_http_v100(string $method, string $resource, array $fields=[]): array
 {
-    [$sid,$token]=vp3_phone_twilio_credentials_v100();
+    try{[$sid,$token]=vp3_phone_twilio_credentials_v100();}
+    catch(RuntimeException $error){throw new VP3PhoneBeforeSendException($error->getMessage(),0,$error);}
     if (!preg_match('#^/2010-04-01/Accounts/'.preg_quote($sid,'#').'/[A-Za-z0-9/.?=&_-]+$#D',$resource)
         && $resource !== '/2010-04-01/Accounts/'.$sid.'.json') {
+        if($method==='POST'&&preg_match('#^/2010-04-01/Accounts/AC[a-fA-F0-9]{32}/Calls\.json$#D',$resource)){
+            throw new VP3PhoneBeforeSendException('The assigned carrier account changed before submission.');
+        }
         throw new InvalidArgumentException('Unsupported carrier API path.');
     }
     if (!in_array($method,['GET','POST'],true) || !function_exists('curl_init')) {
-        throw new RuntimeException('Carrier API transport is unavailable.');
+        throw new VP3PhoneBeforeSendException('Carrier API transport is unavailable.');
     }
     $ch=curl_init('https://api.twilio.com'.$resource);
-    if ($ch===false) throw new RuntimeException('Could not initialize the carrier connection.');
+    if ($ch===false) throw new VP3PhoneBeforeSendException('Could not initialize the carrier connection.');
     $options=[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>15,
         CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_USERPWD=>$sid.':'.$token,
         CURLOPT_HTTPAUTH=>CURLAUTH_BASIC,CURLOPT_USERAGENT=>'VP3-Phone-Cloud/1.0'];
@@ -196,6 +216,10 @@ function vp3_phone_twilio_http_v100(string $method, string $resource, array $fie
     curl_setopt_array($ch,$options);
     $raw=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);
     if (!is_string($raw) || $status<200 || $status>=300) {
+        if(is_string($raw)&&$method==='POST'&&$resource==='/2010-04-01/Accounts/'.$sid.'/Calls.json'){
+            $refusal=vp3_phone_twilio_call_refusal_v1($status,$raw);
+            if($refusal!==null)throw new VP3PhoneCallRejectedException($refusal);
+        }
         throw new RuntimeException('Twilio request was not confirmed (HTTP '.($status?:'unavailable').'). Review your account before retrying any purchase.');
     }
     $json=json_decode($raw,true);

@@ -3613,7 +3613,9 @@
       ||(typeof marker.voicemail_id==='string'&&/^(?:job|legacy)-[1-9][0-9]{0,14}$/.test(marker.voicemail_id));
     const validVoicemail=marker.kind==='voicemail'&&validVoiceId
       &&(validCall||validLegacyCall);
-    if(!(marker.kind==='call'&&(validCall||validLegacyCall))&&!validVoicemail)return;
+    const scheduled=marker.kind==='scheduled_outcome'&&/^scheduled:[1-9][0-9]{0,14}:[1-9][0-9]{0,14}$/.test(marker.call_id)
+      &&Number.isSafeInteger(marker.contact_id)&&marker.contact_id>0&&Number.isSafeInteger(marker.conversation_id)&&marker.conversation_id>0;
+    if(!(marker.kind==='call'&&(validCall||validLegacyCall))&&!validVoicemail&&!scheduled)return;
     if(validVoicemail&&marker.status==='deleted'){
       // Persisted deletion receipts can arrive while this message is already
       // visible. Remove its transcript and controls without restoring media.

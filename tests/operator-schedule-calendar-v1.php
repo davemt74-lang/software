@@ -42,6 +42,15 @@ require_once dirname(__DIR__).'/includes/agent-operator-dispatch-preview-v1.php'
 $pdo->exec('DELETE FROM agent_scheduling_bookings');
 vp3_operator_auto_call_ensure_schema_v1($pdo);
 vp3_phone_recording_ensure_schema_v1($pdo);
+$index='idx_operator_due_v1';
+$assignmentsTable='phone_operator_scheduled_assignments_v1';
+$pdo->exec($mysql?"DROP INDEX $index ON $assignmentsTable":"DROP INDEX $index");
+c(!schema_metadata_index_exists($pdo,$assignmentsTable,$index),'a pre-index deployment is detectable by Database Upgrade');
+vp3_operator_auto_call_ensure_schema_v1($pdo);
+c(schema_metadata_index_exists($pdo,$assignmentsTable,$index)
+    &&schema_metadata_index_exists($pdo,'phone_operator_occurrences_v1','idx_operator_dispatch_v1')
+    &&schema_metadata_index_exists($pdo,'phone_recording_jobs_v1','idx_phone_recording_call_jobs_v1'),'repeat upgrade restores all Operator read indexes');
+
 vp3_phone_browser_number_policy_set_v1($pdo,1,true,true);
 vp3_phone_recording_save_policy_v1($pdo,user(),7,['enabled'=>true,'retain_audio'=>true,'transcribe'=>true,'analyze'=>false]);
 $scope=vp3_phone_workspace_scope_v1($pdo,user(),['agent_id'=>0,'conversation_id'=>11]);
@@ -117,6 +126,37 @@ c($rotationBlocked&&$rotationSends===0,'account rotation after approval blocks t
 c($plan['fields']['Url']==='https://cloud.example/api/phone-operator-answer-v1.php?event=answer'
     &&$plan['fields']['StatusCallback']==='https://cloud.example/api/phone-operator-answer-v1.php?event=status'
     &&$plan['fields']['Method']==='POST'&&$plan['fields']['StatusCallbackMethod']==='POST','preview and submission bind the same verified callbacks');
+// Both proven refusals keep a durable claim. Exercise the same worker-level adapter
+// entry used in production and reset only the disposable fixture between scenarios.
+foreach(['preflight','rejection'] as $case){
+    $wire=0;
+    $reason=$case==='preflight'?'carrier_not_sent':'carrier_unverified_destination';
+    $state=$attempt(function($request)use($case,&$wire,$carrierSettings){
+        if($case==='preflight')$GLOBALS['settings']['phone_twilio_account_sid']='AC'.str_repeat('d',32);
+        try{
+            return vp3_operator_submit_scheduled_v1($request,static function()use(&$wire){
+                ++$wire;
+                $reason=vp3_phone_twilio_call_refusal_v1(400,'{"status":400,"code":21219}');
+                throw new VP3PhoneCallRejectedException($reason);
+            });
+        }finally{$GLOBALS['settings']=$carrierSettings;}
+    });
+    c($state==='blocked'&&$wire===($case==='preflight'?0:1)&&$read()['last_occurrence']['reason']===$reason,'known refusal keeps its exact outcome');
+    c($attempt($unexpected)==='blocked','a refused occurrence cannot be automatically redialed');
+    $pdo->prepare('DELETE FROM phone_operator_carrier_attempts_v1 WHERE owner_user_id=1 AND event_id=? AND start_epoch=?')->execute([$eventId,$callTime]);
+    $pdo->prepare("UPDATE phone_operator_occurrences_v1 SET state='prepared',reason='awaiting_dispatch_checks' WHERE owner_user_id=1 AND event_id=? AND start_epoch=?")->execute([$eventId,$callTime]);
+}
+c(vp3_phone_twilio_call_refusal_v1(500,'{"status":400,"code":21219}')===null&&vp3_phone_twilio_call_refusal_v1(400,'{}')===null,'ambiguous transport replies cannot prove refusal');
+require_once dirname(__DIR__).'/includes/agent-operator-outcome-chat-v1.php';
+// Pre-upgrade rows still appear in history without flooding Chat on installation.
+$pdo->prepare("INSERT INTO phone_operator_occurrences_v1(owner_user_id,event_id,start_epoch,end_epoch,assignment_revision,state,reason,observed_epoch,contact_id,conversation_id,chat_agent_id)
+    VALUES(?,?,?,?,1,'missed','window_ended',?,?,11,0)")->execute([1,$eventId,$due-604800,$due-604700,$due,$id]);
+$early=vp3_operator_outcome_chat_tick_v1($pdo,$callTime);
+c($early['delivered']===3&&array_sum(vp3_operator_outcome_chat_tick_v1($pdo,$callTime))===0,'late window, opt-out and calendar collision reach original Chat exactly once');
+$q=$pdo->prepare('SELECT m.context_json FROM phone_browser_deliveries_v1 d JOIN chat_messages m ON m.id=d.chat_message_id WHERE d.event_key=? AND d.conversation_id=11');
+$q->execute(['scheduled:'.$eventId.':'.$third]);
+$marker=json_decode((string)$q->fetchColumn(),true)['phone_v1'];
+c($marker['status']==='window_ended'&&$marker['contact_id']===$id&&$marker['conversation_id']===11,'missed window receipt opens the exact contact in the original Chat');
 $sent=0;
 $scenario=$argv[1]??'success';
 $worker=vp3_operator_dispatch_tick_v1($pdo,function($request)use(&$sent,$plan,$pdo,$attempt,$unexpected,$scenario){
@@ -184,8 +224,17 @@ foreach([['answer',[],'bad signature'],['answer',['AccountSid'=>'AC'.str_repeat(
     c($rejected,'signature and carrier account must match');
 }
 $unknown=['CallSid'=>'CA'.str_repeat('e',32)];
-c(str_contains($answer('answer',$unknown),'event=retry')&&str_contains($answer('retry',$unknown),'event=last')
-    &&$answer('last',$unknown)===$hangup,'early callbacks wait briefly for the committed receipt and then stop');
+$steps=['answer','retry','wait2','wait3','wait4','wait5','last'];$wait=0;
+foreach(array_slice($steps,0,-1) as $i=>$stage){
+    $response=$answer($stage,$unknown);
+    c(preg_match('/<Pause length="([0-9]+)"/',$response,$pause)===1&&str_contains($response,'event='.$steps[$i+1]),'unknown SID advances one bounded signed step');
+    $wait+=(int)$pause[1];
+}
+c($wait===18&&$answer('last',$unknown)===$hangup,'unbound SID waits through the transport deadline then stops');
+$pdo->beginTransaction();
+try{
+    c(str_contains($answer('wait5'),'<Gather')&&$recordStarts===0,'late bound SID reaches consent without starting recording');
+}finally{$pdo->rollBack();}
 c($answer('confirm',['Digits'=>'1'])===$hangup&&$answer('answer',['To'=>'+16025550189'])===$hangup
     &&$read()['last_occurrence']['reason']==='carrier_submitted','wrong route and out-of-order responses cannot change history');
 foreach(['decline','spoken refusal','ambiguous','negated','mixed','silence','withdrawn'] as $case){

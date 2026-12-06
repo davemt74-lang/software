@@ -10,7 +10,9 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
 {
     $clock=is_int($now)?static fn()=>$now:($now??'time');
     $url=static fn(string $step)=>vp3_phone_browser_callback_v1('operator_answer',['event'=>$step]);
-    if(!in_array($event,['answer','retry','last','confirm','status','recording'],true)&&!preg_match('/^turn[1-8]$/D',$event))throw new InvalidArgumentException('Unknown answer event.');
+    // Poll for at most 18 seconds across signed callbacks. No PHP process sleeps.
+    $waits=['answer'=>[1,'retry'],'retry'=>[2,'wait2'],'wait2'=>[3,'wait3'],'wait3'=>[4,'wait4'],'wait4'=>[4,'wait5'],'wait5'=>[4,'last']];
+    if(!isset($waits[$event])&&!in_array($event,['last','confirm','status','recording'],true)&&!preg_match('/^turn[1-8]$/D',$event))throw new InvalidArgumentException('Unknown answer event.');
     $sid=vp3_phone_browser_verify_v1($form,$signature,$url($event));
     $query=$pdo->prepare("SELECT owner_user_id FROM phone_operator_carrier_attempts_v1 WHERE provider_sid=? AND state='submitted'");
     $query->execute([$sid]);
@@ -19,10 +21,9 @@ function vp3_operator_answer_v1(PDO $pdo,string $event,array $form,string $signa
     $hangup=vp3_phone_browser_hangup_v1();
     if($owner===false){
         if($event==='status')throw new RuntimeException('Submission receipt is unavailable.');
-        // An answer can beat the REST response that binds this SID. Give it two seconds to commit.
-        if($event==='answer'||$event==='retry'){
-            $next=$event==='answer'?'retry':'last';
-            return '<Response><Pause length="1"/><Redirect method="POST">'.vp3_phone_browser_xml_v1($url($next)).'</Redirect></Response>';
+        if(isset($waits[$event])){
+            [$seconds,$next]=$waits[$event];
+            return '<Response><Pause length="'.$seconds.'"/><Redirect method="POST">'.vp3_phone_browser_xml_v1($url($next)).'</Redirect></Response>';
         }
         return $hangup;
     }
