@@ -16,7 +16,7 @@ function vp3_item_places_request_v1(PDO $pdo,array $u,array $p,int $cid,array $i
     if(!schema_metadata_table_exists($pdo,'agent_item_places_v1'))throw new RuntimeException('Run Database Upgrade to use item places.',503);
     $uid=(int)$u['id'];$list=vp3_task_controls_id_v1($in['list_id']??0);$task=vp3_task_controls_id_v1($in['id']??0);
     return vp3_phone_transaction_v1($pdo,static function()use($pdo,$u,$p,$uid,$cid,$list,$task,$in):array{
-        reminder_owner_lock_v1($pdo,$uid);vp3_task_controls_scope_v1($pdo,$u,$p,$cid);
+        vp3_phone_account_v1($pdo,$uid,true);vp3_task_controls_scope_v1($pdo,$u,$p,$cid);
         // A workspace with no selected conversation uses the private system Agent.
         if(!$cid)$cid=vp3_phone_main_chat_v1($pdo,$uid,'Item places');
         vp3_place_list_scope_v1($pdo,$uid,$cid,true);

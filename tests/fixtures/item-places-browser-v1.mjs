@@ -62,6 +62,18 @@ export async function exerciseItemPlaces({desktop,handset,unrelated,db,site,owne
     await data(await ownerAPI('owner_location_fix',{device_id:device.id,share_ref:loc.point.share_ref,latitude:33.45,longitude:-112.09,accuracy:3,fix_at:Math.floor(Date.now()/1000)}));
   }
   const top=await checklist();assert.equal(top.items[0].id,item);assert.equal(top.items[0].matches_arrival,true);
+  const companion=await handset.newPage();
+  try{
+    await companion.goto('/phone-location.php');
+    await companion.getByRole('tab',{name:'Requests',exact:true}).click();
+    const panel=companion.locator('#phone-shared-task-lists');
+    await panel.getByRole('button',{name:'Open Weekend errands',exact:true}).click();
+    const firstRow=panel.locator('article').first();await firstRow.getByText('For this stop',{exact:true}).waitFor();
+    assert.equal(await firstRow.getAttribute('data-shared-task'),String(item));
+    await panel.getByRole('button',{name:'Load more list items'}).click();
+    await panel.getByText('Other errand 51',{exact:true}).waitFor();
+    assert.equal(await panel.locator('[data-shared-task]').count(),53);
+  }finally{await companion.close();}
   const second=await checklist(top.next_cursor);
   assert.deepEqual([...top.items,...second.items].map(r=>r.id),[item,...others]);
   const other=(await data(await phoneAPI(unrelated,'status'))).device;
