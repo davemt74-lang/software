@@ -226,7 +226,7 @@ function vp3_trip_list_request_v1(PDO $pdo,array $u,array $principal,int $cid,ar
 }
 
 /** Issue a list reference only to the trip phone's existing, credential-bound share. */
-function vp3_trip_list_phone_notice_v1(PDO $pdo,array $d,int $list,int $now):void
+function vp3_trip_list_phone_notice_v1(PDO $pdo,array $d,int $list,int $now,?string $arrivalKey=null):void
 {
     if(!schema_metadata_table_exists($pdo,'agent_task_phone_shares_v3'))return;
     $uid=(int)$d['owner_user_id'];
@@ -240,6 +240,11 @@ function vp3_trip_list_phone_notice_v1(PDO $pdo,array $d,int $list,int $now):voi
     vp3_phone_sql_v1($pdo,'DELETE FROM agent_place_list_phone_v1 WHERE share_ref=? OR (owner_user_id=? AND created_epoch<?)',[$g['share_ref'],$uid,$now-3600]);
     vp3_phone_sql_v1($pdo,'INSERT INTO agent_place_list_phone_v1(share_ref,notice_ref,created_epoch,setting_revision,preference_revision,owner_user_id) VALUES(?,?,?,?,?,?)',
         [$g['share_ref'],$ref,$now,(int)($settings['revision']??0),(int)($pref['revision']??0),$uid]);
+    if($arrivalKey!==null&&schema_metadata_table_exists($pdo,'agent_item_place_notice_v1')){
+        vp3_phone_sql_v1($pdo,'INSERT INTO agent_item_place_notice_v1(notice_ref,version)
+            SELECT ?,version FROM agent_item_places_v1 WHERE list_id=? AND device_id=? AND credential_hash=? AND source_key=?',
+            [$ref,$list,$d['id'],$d['token_hash'],$arrivalKey]);
+    }
     if(!empty($settings['alerts'])&&!empty($pref['enabled'])){
         vp3_phone_push_event_enqueue_v1($pdo,$d,['type'=>'shared_list','id'=>$ref,'revision'=>1,'grant_id'=>$g['share_ref'],'expires_epoch'=>$now+3600],$now);
     }

@@ -245,6 +245,6 @@ function vp3_place_list_deliver_v1(PDO $pdo,array $device,array $trip,int $cid,i
     if(schema_metadata_table_exists($pdo,'agent_trip_list_offers_v1')){
         require_once __DIR__.'/trip-list-suggestions-v1.php';
         vp3_trip_list_shown_v1($pdo,$device,$trip,$cid,$id,$key,$now,$mid);
-        vp3_trip_list_phone_notice_v1($pdo,$device,$id,$now);
+        vp3_trip_list_phone_notice_v1($pdo,$device,$id,$now,$arrived?$key:null);
     }
 }

@@ -43,6 +43,17 @@ function vp3_checklist_recap_arrival_v1(PDO $pdo,array $d,array $trip,array $pla
         $point=vp3_phone_owner_location_row_v1($pdo,$d);
         if($point)vp3_route_errand_arrival_v1($pdo,$d,$trip,$stop,time(),$point);
     }
+    // A confirmed visit can also occur without a planned waypoint.
+    if(schema_metadata_table_exists($pdo,'agent_item_places_v1')){
+        $links=vp3_phone_sql_v1($pdo,'SELECT list_id,conversation_id,task_id,version FROM agent_item_places_v1
+            WHERE device_id=? AND credential_hash=? AND source_key=? ORDER BY list_id,task_id',[$d['id'],$d['token_hash'],$key])->fetchAll(PDO::FETCH_ASSOC);
+        if($links){
+            require_once __DIR__.'/phone-route-errands-v1.php';
+            $bindings=array_map(static fn($r)=>[(int)$r['list_id'],(int)$r['conversation_id'],(int)$r['task_id'],'item:'.$r['version']],$links);
+            $point=vp3_phone_owner_location_row_v1($pdo,$d);
+            if($point)vp3_route_errand_arrival_v1($pdo,$d,$trip,$place+['errand'=>['key'=>$key,'bindings'=>$bindings]],time(),$point);
+        }
+    }
     vp3_phone_sql_v1($pdo,'UPDATE agent_trip_checklist_visits_v1 SET arrived=1 WHERE trip_ref=? AND source_key=? AND departed_epoch=0 AND arrived=0',[$trip['trip_ref'],$key]);
     $rules=vp3_phone_sql_v1($pdo,'SELECT * FROM agent_trip_checklist_returns_v1 WHERE device_id=? AND credential_hash=? AND delivered=0',[$d['id'],$d['token_hash']])->fetchAll(PDO::FETCH_ASSOC);
     foreach($rules as $r){

@@ -57,6 +57,7 @@
         const row=el('article'),label=el('label'),input=el('input');row.dataset.sharedTask=String(item.id);input.type='checkbox';input.setAttribute('aria-label','Complete '+item.title);input.checked=['completed','cancelled'].includes(item.status);input.disabled=!listData.can_check||item.followthrough&&!item.followthrough.can_respond;
         input.addEventListener('change',()=>{const done=input.checked;input.checked=['completed','cancelled'].includes(item.status);void mutate('task_list_check',{task_id:item.id,task_revision:item.revision,done});});
         label.append(input,el('span',item.title));row.append(label,el('small',item.status.replaceAll('_',' ')+' · Priority '+item.priority_rating+(item.due_at?' · Due '+item.due_at:'')));host.append(row);
+        if(item.matches_arrival)row.prepend(el('small','For this stop'));
         if(item.followthrough)renderFollowthrough(row,item);
       }
       if(listData.next_cursor)host.append(button('Load more list items',()=>refresh(true,true)));

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/trip-checklist-recap-v1.php';
 
-/** Only a list attachment or an undelivered next-visit request supplies a candidate. */
+/** Read explicit whole-list, item-place and next-visit bindings for this trip credential. */
 function vp3_route_errands_v1(PDO $pdo,array $d,int $now):array
 {
     $uid=(int)$d['owner_user_id'];
@@ -13,6 +13,12 @@ function vp3_route_errands_v1(PDO $pdo,array $d,int $now):array
         SELECT r.list_id,r.source_key,r.conversation_id,r.task_id,r.checklist_id AS binding FROM agent_trip_checklist_returns_v1 r
         JOIN agent_task_lists_v1 l ON l.id=r.list_id WHERE l.owner_user_id=? AND r.device_id=? AND r.credential_hash=? AND r.delivered=0
         ORDER BY source_key,list_id,conversation_id,task_id",[...$args,...$args])->fetchAll(PDO::FETCH_ASSOC);
+    if(schema_metadata_table_exists($pdo,'agent_item_places_v1')){
+        $links=vp3_phone_sql_v1($pdo,'SELECT i.list_id,i.source_key,i.conversation_id,i.task_id,i.version FROM agent_item_places_v1 i
+            JOIN agent_task_lists_v1 l ON l.id=i.list_id WHERE l.owner_user_id=? AND i.device_id=? AND i.credential_hash=?
+            ORDER BY i.source_key,i.list_id,i.conversation_id,i.task_id',$args);
+        foreach($links as $r){$r['binding']='item:'.$r['version'];$rules[]=$r;}
+    }
     $places=[];$lists=[];
     foreach($rules as $r){
         $cid=(int)$r['conversation_id'];$list=(int)$r['list_id'];$key=$r['source_key'];
@@ -134,7 +140,11 @@ function vp3_route_errand_arrival_v1(PDO $pdo,array $d,array $trip,array $stop,i
     $processed=[];
     foreach($binding['bindings'] as [$list,$cid,$task,$version]){
         if(!vp3_checklist_recap_allowed_v1($pdo,$uid,$cid,$list))continue;
-        if($task){
+        $itemPlace=str_starts_with((string)$version,'item:');
+        if($itemPlace){
+            $exists=vp3_phone_sql_v1($pdo,'SELECT 1 FROM agent_item_places_v1 WHERE device_id=? AND credential_hash=? AND list_id=? AND source_key=? AND task_id=? AND conversation_id=? AND version=?',
+                [$d['id'],$d['token_hash'],$list,$key,$task,$cid,substr($version,5)])->fetchColumn();
+        }elseif($task){
             $exists=vp3_phone_sql_v1($pdo,'SELECT 1 FROM agent_trip_checklist_returns_v1 WHERE device_id=? AND credential_hash=? AND list_id=? AND source_key=? AND task_id=? AND conversation_id=? AND checklist_id=? AND delivered=0',
                 [$d['id'],$d['token_hash'],$list,$key,$task,$cid,$version])->fetchColumn();
         }else{
@@ -150,7 +160,7 @@ function vp3_route_errand_arrival_v1(PDO $pdo,array $d,array $trip,array $stop,i
             if(!$task&&$rule['frequency']==='next')vp3_phone_sql_v1($pdo,'DELETE FROM agent_place_lists_v1 WHERE list_id=? AND version=?',[$list,$version]);
             elseif(!$task)vp3_phone_sql_v1($pdo,'UPDATE agent_place_lists_v1 SET saw_outside=0,inside_since=0,last_fix=?,share_ref=?,publisher_ref=? WHERE list_id=? AND version=?',[$point['fix_at'],$point['share_ref'],$point['publisher_ref'],$list,$version]);
         }
-        if($task)vp3_phone_sql_v1($pdo,'UPDATE agent_trip_checklist_returns_v1 SET delivered=1 WHERE device_id=? AND credential_hash=? AND list_id=? AND source_key=? AND task_id=? AND conversation_id=? AND checklist_id=?',
+        if($task&&!$itemPlace)vp3_phone_sql_v1($pdo,'UPDATE agent_trip_checklist_returns_v1 SET delivered=1 WHERE device_id=? AND credential_hash=? AND list_id=? AND source_key=? AND task_id=? AND conversation_id=? AND checklist_id=?',
             [$d['id'],$d['token_hash'],$list,$key,$task,$cid,$version]);
         $processed[$list]=true;
     }

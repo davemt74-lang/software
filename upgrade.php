@@ -348,6 +348,8 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_trip_list_offers_v1')
         && table_exists('agent_trip_list_dwell_v1')
         && table_exists('agent_place_list_phone_v1')
+        && table_exists('agent_item_places_v1')
+        && table_exists('agent_item_place_notice_v1')
         && table_exists('agent_task_research_interest_v1')
         && table_exists('agent_task_list_items_v1')
         && table_exists('agent_task_list_actions_v1')
