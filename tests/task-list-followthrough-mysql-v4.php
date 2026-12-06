@@ -43,7 +43,7 @@ try{
     ftMysqlBaseV4($pdo);vp3_task_lists_schema_v1($pdo);reminder_schema_v1($pdo);vp3_task_controls_schema_v1($pdo);vp3_task_daily_schema_v2($pdo);vp3_phone_schema_v1($pdo);vp3_task_routines_schema_v3($pdo);vp3_task_phone_shares_schema_v3($pdo);vp3_task_ft_schema_v4($pdo);vp3_task_ft_schema_v4($pdo);
     ck(vp3_task_ft_ready_v4(),'native MySQL installs all five follow-through tables idempotently');
     foreach(['a','b'] as $letter)$pdo->prepare("INSERT INTO vp3_phone_devices_v1(id,owner_user_id,token_hash,device_name,device_role,device_status,generation,location_state,created_at,expires_at,last_seen_at) VALUES(?,1,?,?,'companion','approved',1,'off',?,?,?)")->execute([str_repeat($letter,32),vp3_extension_hash_v2000(str_repeat($letter,43)),'Phone '.$letter,time(),time()+86400*400,time()]);
-    $l=nativeMakeFtV4('list','Native shared work');$t=nativeMakeFtV4('task','Concurrent claim',['list_id'=>$l['id']]);$share=nativeControlFtV4(['action'=>'share_read','id'=>$l['id']]);$changes=[];foreach($share['devices'] as $d)$changes[]=['device_id'=>$d['id'],'fingerprint'=>$d['fingerprint'],'expected_revision'=>$d['revision'],'enabled'=>true,'can_check'=>true,'can_add'=>false];
+    $l=nativeMakeFtV4('list','Native shared work');$t=nativeMakeFtV4('task','Concurrent claim',['list_id'=>$l['id']]);$share=nativeControlFtV4(['action'=>'share_read','id'=>$l['id']]);$changes=[];foreach($share['devices'] as $d)$changes[]=['device_id'=>$d['id'],'fingerprint'=>$d['fingerprint'],'expected_revision'=>$d['revision'],'enabled'=>true,'can_check'=>true,'can_add'=>true];
     nativeControlFtV4(['action'=>'share_save','id'=>$l['id'],'revision'=>$share['record']['revision'],'shares'=>$changes,'request_id'=>'native-ft-share']);
     $claims=[];foreach(['a','b'] as $letter)$claims[$letter]=nativePhoneInputFtV4(nativeReadFtV4($letter,$l),$t['id'],['choice'=>'claim','text'=>'']);
     $out=parallelFtV4('claim',$claims);$won=array_values(array_filter($out,fn($r)=>empty($r['conflict'])));
@@ -78,6 +78,19 @@ try{
     $pdo->exec("CREATE TRIGGER task_ft_fail_v4 BEFORE INSERT ON agent_task_list_events_v4 FOR EACH ROW BEGIN IF NEW.note='Injected late failure' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Injected late follow-through failure'; END IF; END");
     $failed=false;try{nativePhoneFtV4('a','task_list_reply',$input);}catch(PDOException){$failed=true;}$pdo->exec('DROP TRIGGER task_ft_fail_v4');
     ck($failed&&$snapshot===[vp3_task_controls_record_v1($pdo,$u,$p,'task',$t['id'])['revision'],vp3_task_row_v3($pdo,'SELECT * FROM agent_task_list_assignments_v4 WHERE task_id=?',[$t['id']]),(int)$pdo->query('SELECT COUNT(*) FROM agent_task_control_requests_v1')->fetchColumn()],'late native activity failure rolls back canonical task, assignment and receipt together');
+    $view=nativeReadFtV4('a',$l);
+    $added=nativePhoneFtV4('a','task_list_add',['title'=>'Shared milk','list_revision'=>$view['revision'],'share_ref'=>$view['ref'],'share_revision'=>$view['share_revision'],'request_id'=>'phone-milk-add']);
+    $milk=array_values(array_filter($added['list']['items'],fn($row)=>$row['title']==='Shared milk'))[0];
+    $secondList=nativeMakeFtV4('list','Second membership');
+    vp3_task_list_attach_task_v1($pdo,$u,$p,$secondList,$milk['id'],$milk['title']);
+    $current=nativeReadFtV4('a',$l);
+    $input=nativePhoneInputFtV4($current,$milk['id'],['remove_ref'=>$milk['remove_ref']]);
+    unset($input['assignment_revision']);
+    nativePhoneFtV4('a','task_list_remove',$input);
+    ck(nativePhoneFtV4('a','task_list_remove',$input)['replayed'],'native removal retry returns its original receipt');
+    $remaining=$pdo->prepare('SELECT list_id FROM agent_task_list_items_v1 WHERE task_id=?');
+    $remaining->execute([$milk['id']]);
+    ck(array_map('intval',$remaining->fetchAll(PDO::FETCH_COLUMN))===[$secondList['id']],'native removal retains another list membership');
     $input=nativePhoneInputFtV4(nativeReadFtV4('a',$l),$t['id'],['days'=>1,'timezone'=>'UTC']);nativePhoneFtV4('a','task_list_remind',$input);$pdo->exec('UPDATE users SET is_active=0 WHERE id=1');$now=$now->modify('+2 days');
     ck(vp3_task_ft_tick_v4($pdo,$now)===0&&(int)$pdo->query("SELECT COUNT(*) FROM agent_task_list_reminders_v4 WHERE state='pending'")->fetchColumn()===0,'inactive native owner cancels pending work without breaking the reminder worker');
     $pdo->exec('DELETE FROM users WHERE id=1');foreach(['settings','assignments','phone_prefs','reminders','events'] as $name)ck((int)$pdo->query('SELECT COUNT(*) FROM agent_task_list_'.$name.'_v4')->fetchColumn()===0,'native owner cleanup cascades '.$name);

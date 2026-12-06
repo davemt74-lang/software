@@ -44,7 +44,7 @@
         const data=await request(action,{...base,request_id:intents.get(signature)});if(token!==serial||!visible())return;
         intents.delete(signature);if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+':reply:'+payload.task_id);listData=data.list;render();status(data.message||'Saved.');
       }catch(error){if(token!==serial||!visible())return;
-        if((action==='task_list_check'||action==='task_list_reply'&&['claim','release','done'].includes(payload.choice))&&[403,409].includes(error.status)){
+        if((action==='task_list_check'||action==='task_list_remove'||action==='task_list_reply'&&['claim','release','done'].includes(payload.choice))&&[403,404,409].includes(error.status)){
           intents.delete(signature);saving=false;const updated=await refresh(true);
           if(updated&&selected===ref)status('The item changed. Showing the current list.');
           return;
@@ -73,6 +73,10 @@
         label.append(input,el('span',item.title));row.append(label,el('small',item.status.replaceAll('_',' ')+' · Priority '+item.priority_rating+(item.due_at?' · Due '+item.due_at:'')));host.append(row);
         if(item.matches_arrival)row.prepend(el('small','For this stop'));
         if(item.followthrough)renderFollowthrough(row,item);
+        if(item.remove_ref&&listData.can_add)row.append(button('Remove my item',()=>{
+          if(window.confirm('Remove “'+item.title+'” from this shared list for everyone?'))
+            void mutate('task_list_remove',{task_id:item.id,task_revision:item.revision,remove_ref:item.remove_ref});
+        }));
       }
       if(listData.next_cursor)host.append(button('Load more list items',()=>refresh(true,true)));
       if(listData.can_add){

@@ -59,6 +59,20 @@ try{
  await phone('a','task_list_reply',release,403);
  await respond('b','done');
  ck((await readPhone('a')).items.find(i=>i.id===extra.id).status==='completed','next phone checks off released item for both');
+ const add=async(letter,title)=>{const v=await readPhone(letter);return phone(letter,'task_list_add',{share_ref:v.ref,share_revision:v.share_revision,list_revision:v.revision,title,request_id:nonce()});};
+ const title='Shared apples';
+ const newItem=(await add('a',title)).list.items.find(i=>i.title===title);
+ ck(!!newItem.remove_ref,'only a newly added item receives removal authority');
+ await add('b',title);
+ const otherView=await readPhone('b'),otherItem=otherView.items.find(i=>i.id===newItem.id);
+ ck(!otherItem.remove_ref&&!otherView.items.find(i=>i.id===task.id).remove_ref,'duplicate adds and owner-created tasks confer no removal authority');
+ const removal=(v,i,ref)=>({share_ref:v.ref,share_revision:v.share_revision,task_id:i.id,task_revision:i.revision,remove_ref:ref,request_id:nonce()});
+ await phone('b','task_list_remove',removal(otherView,otherItem,newItem.remove_ref),403);
+ const ownView=await readPhone('a'),remove=removal(ownView,newItem,newItem.remove_ref);
+ await phone('a','task_list_remove',{...remove,task_revision:'stale'},409);
+ await phone('a','task_list_remove',remove);
+ ck((await phone('a','task_list_remove',remove)).replayed,'retry after removal is acknowledged once');
+ ck(!(await readPhone('b')).items.some(i=>i.id===newItem.id)&&(await owner({action:'read',kind:'task',id:newItem.id})).record.title===title,'removal updates both phones and preserves the underlying task');
  const history=await owner(read);ck(history.events.some(e=>e.kind==='completed')&&history.events.every(e=>!('credential_hash' in e)),'owner history retains actual completion without credentials');
  console.log(`TASK_LIST_FOLLOWTHROUGH_API=PASS (${checks} cases)`);
 }finally{await server.stop();}

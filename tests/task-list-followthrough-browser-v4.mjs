@@ -16,7 +16,7 @@ try{
  for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
   const suffix=String(viewport.width),list=(await post({action:'save',kind:'list',title:'Shared shift '+suffix,request_id:crypto.randomUUID()})).record;
   const task=(await post({action:'save',kind:'task',title:'Prep '+suffix,notes:'Secret recipe '+suffix,list_id:list.id,request_id:crypto.randomUUID()})).record;
-  const share=await post({action:'share_read',id:list.id});await post({action:'share_save',id:list.id,revision:share.record.revision,shares:share.devices.map(d=>({device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled:true,can_check:true,can_add:false})),request_id:crypto.randomUUID()});
+  const share=await post({action:'share_read',id:list.id});await post({action:'share_save',id:list.id,revision:share.record.revision,shares:share.devices.map(d=>({device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled:true,can_check:true,can_add:true})),request_id:crypto.randomUUID()});
   const page=await browser.newPage({viewport});page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/api/hub**',route=>route.fulfill({json:{ok:true,state:{contract:'vp3.agent.activity.v1',owner_user_id:1,agent_id:7,conversation_id:10,working_attention_binding:'fixture-binding',observed_at:new Date().toISOString(),agent_name:'Agent',poll_seconds:30,coverage:{},pages:Object.fromEntries(['tasks','lists','reminders'].map(k=>[k,{next_cursor:null}])),sections:['tasks','lists','reminders'].map(id=>({id,label:id,items:[]}))}}}));
   await page.goto(server.base+'/index.html');await page.getByRole('button',{name:'Tasks',exact:true}).click();const popup=page.locator('.vp3-chat-specialist-activity');await popup.getByRole('button',{name:'Open workspace',exact:true}).click();
@@ -80,6 +80,19 @@ try{
   if(!ownerFits||!phoneFits)console.log('LAYOUT',JSON.stringify({ownerFits,phoneFits,owner:await popup.evaluate(n=>({width:n.clientWidth,scroll:n.scrollWidth,wide:[...n.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>n.getBoundingClientRect().right).map(e=>({tag:e.tagName,cls:e.className,text:e.textContent.slice(0,50),width:e.getBoundingClientRect().width})).slice(-10)})),phone:await a.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}))}));
   ck(ownerFits&&phoneFits,'owner and phone controls fit the viewport without horizontal overflow '+suffix);
   ck(!await a.evaluate(title=>Object.values(localStorage).some(v=>String(v).includes(title)),task.title),'list replies and content are not cached in local storage '+suffix);
+  const addedTitle='Phone-added item '+suffix;
+  await a.getByLabel('New shared item',{exact:true}).fill(addedTitle);
+  await a.getByRole('button',{name:'Add shared item',exact:true}).click();
+  const own=a.locator('[data-shared-task]').filter({hasText:addedTitle}),other=b.locator('[data-shared-task]').filter({hasText:addedTitle});
+  await own.getByRole('button',{name:'Remove my item'}).waitFor();
+  await b.getByRole('button',{name:'Refresh shared lists'}).click();await other.waitFor();
+  ck(await other.getByRole('button',{name:'Remove my item'}).count()===0,'only the adding phone has the remove control '+suffix);
+  a.once('dialog',dialog=>dialog.dismiss());
+  await own.getByRole('button',{name:'Remove my item'}).click();await own.waitFor();
+  a.once('dialog',dialog=>dialog.accept());
+  await own.getByRole('button',{name:'Remove my item'}).click();await own.waitFor({state:'detached'});
+  await b.getByRole('button',{name:'Refresh shared lists'}).click();await other.waitFor({state:'detached'});
+  ck(await ar.count()===1&&await br.count()===1,'removing an addition keeps other shared items on both phones '+suffix);
   const permissions=await post({action:'share_read',id:list.id}),d=permissions.devices.find(d=>d.name==='Kitchen');await post({action:'share_save',id:list.id,revision:permissions.record.revision,shares:[{device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled:false,can_check:false,can_add:false}],request_id:crypto.randomUUID()});
   await a.getByRole('button',{name:'Refresh shared lists',exact:true}).click();await a.getByText('List access changed.',{exact:false}).waitFor();
   ck(await a.getByText(task.title,{exact:true}).count()===0,'share revocation clears visible task content '+suffix);
