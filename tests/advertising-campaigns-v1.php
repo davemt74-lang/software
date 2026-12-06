@@ -11,6 +11,19 @@ $make=static fn($name)=>['id'=>bin2hex(random_bytes(16)),'revision'=>0,'brand'=>
     'product_url'=>'https://shop.example/products/cup','affiliate_url'=>'https://affiliate.example/cup?ref=vp3&sub=espresso%2Bcup',
     'category'=>'cup','keywords'=>'espresso, coffee, mug, saucer, porcelain','likeness_instructions'=>'Warm window light and a wooden cafe table.',
     'ppr'=>'0.27','ppc'=>'0.45','status'=>'active'];
+// For the independent model run, publish a competing campaign for
+// each of the fixture's plausible product classes before asking which ones match.
+if(getenv('VP3_AD_PHOTO_MODEL_RUN')){
+    $observedPhoto=json_decode(getenv('VP3_AD_PHOTO_OBSERVATION'),true,8,JSON_THROW_ON_ERROR);
+    foreach(['cup','espresso','coffee mug'] as $keyword){
+        $probe=array_replace($make('Photo probe'),['category'=>$keyword,'product'=>'Cafe '.$keyword]);
+        vp3_ad_save($pdo,2,$probe,$design);
+    }
+    $actual=vp3_ad_rank($pdo,['analysis'=>'complete','advertising_keywords'=>$observedPhoto['keywords']]);
+    expectTry(!empty($actual['winner'])&&in_array(substr($actual['campaign']['product'],5),$observedPhoto['keywords'],true),'independent visual inference selects a published ad from actual predicted terms');
+    echo 'Photograph matched campaign: '.$actual['campaign']['product'].PHP_EOL;
+    $pdo->exec("DELETE FROM vp3_ad_campaigns_v1");
+}
 $ext=$make('Cafe Studio');vp3_ad_save($pdo,2,$ext,$design);$key='ad-'.$ext['id'].'-1';
 $native=array_replace($make('Catalog Studio'),['source'=>'vp3','product_id'=>91,'keywords'=>'steel, matte','ppr'=>'0.01']);
 vp3_ad_save($pdo,2,$native,$design);$nkey='ad-'.$native['id'].'-1';
@@ -29,7 +42,7 @@ $pdo->prepare("INSERT INTO user_media_assets(user_id,media_type,title,mime_type,
 $aid=(int)$pdo->lastInsertId();$product=['kind'=>'media','id'=>$aid,'revision'=>vp3_image_reference_source_v1($pdo,$user,$aid)['revision']];
 // A real photograph by Rachel Michetti, Pikolo Espresso Bar (CC0), from scikit-image v0.21.0.
 // The CI image-classification job supplies observations from the pinned pretrained model.
-$observed=getenv('VP3_AD_PHOTO_OBSERVATION')?:'{"description":"An espresso cup sits on a saucer with a spoon.","keywords":["cup","espresso","saucer"]}';
+$observed='{"description":"An espresso cup sits on a saucer with a spoon.","keywords":["cup","espresso","saucer"]}';
 $model=static function($image)use($photo,$observed){
     expectTry($image==='data:image/jpeg;base64,'.base64_encode($photo),'the original real shopping photograph reaches visual analysis');
     return ['ok'=>true,'answer'=>$observed];

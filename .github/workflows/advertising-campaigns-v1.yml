@@ -39,3 +39,29 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.55.1
           npx playwright install --with-deps chromium
           node tests/advertising-browser.mjs
+  production-database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: advertising-ci
+          MYSQL_DATABASE: advertising_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent" --health-interval=5s
+          --health-timeout=5s --health-retries=24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql
+          coverage: none
+      - name: Install and exercise the campaign store using MySQL
+        env:
+          AD_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=advertising_test;charset=utf8mb4
+          AD_TEST_PASSWORD: advertising-ci
+        run: php tests/advertising-mysql.php

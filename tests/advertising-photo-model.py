@@ -32,9 +32,9 @@ labels = {504: 'coffee mug', 967: 'espresso', 968: 'cup'}
 top = np.argsort(scores)[::-1][:5].tolist()
 observations = [labels[i] for i in top if i in labels]
 assert observations, f'Expected recognizable coffee or drinkware among top five ImageNet classes, got {top}'
-keywords = list(dict.fromkeys(['cup', *observations, *('coffee' for word in observations if word in ('coffee mug', 'espresso'))]))
+keywords = list(dict.fromkeys(word for label in observations for word in (label, *label.split())))
 print('Real-photo inference:', observations, 'top-five class IDs:', top, flush=True)
-env = dict(os.environ, VP3_AD_PHOTO_OBSERVATION=json.dumps({
+env = dict(os.environ, VP3_AD_PHOTO_MODEL_RUN='1', VP3_AD_PHOTO_OBSERVATION=json.dumps({
     'description': 'The photographed product is identified as ' + ', '.join(observations) + '.',
     'keywords': keywords,
 }))
