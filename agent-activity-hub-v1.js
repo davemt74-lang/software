@@ -1338,7 +1338,7 @@
       workspace=true;host.dataset.workspace='true';workspaceButton.hidden=true;backButton.hidden=true;
       status.hidden=true;coordinationHost.hidden=true;specialistsHost.hidden=true;
       const binding=specialistScope;
-      productionView=window.VP3ProductionSpecialistV1.mount({host:sections,productionId:selection?.productionId||'',
+      productionView=window.VP3ProductionSpecialistV1.mount({host:sections,productionId:selection?.productionId||'',chatScope:scope(true),
         current:()=>opened&&selectedSpecialist===key&&!participant()&&binding===signature(scope(true))});
       heading.focus({preventScroll:true});
     } else if (profileWorkspace) {

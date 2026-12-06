@@ -16,13 +16,18 @@ function vp3_story_shot_schema_v1(PDO $pdo, string $options): void
     )".$options);
 }
 
+function vp3_story_shot_ready_v1(PDO $pdo): bool
+{
+    return schema_metadata_table_exists($pdo,'vp3_story_shot_lists_v1') && schema_metadata_table_exists($pdo,'vp3_story_shots_v1');
+}
+
 function vp3_story_shot_scope_v1(PDO $pdo,int $owner,array $input,bool $write): array
 {
     $production=vp3_production_row_v1($pdo,$owner,'production',vp3_phone_camera_id_v1($input['production_id']??null));
     $story=vp3_production_row_v1($pdo,$owner,'story',vp3_phone_camera_id_v1($input['story_id']??null));
     if ($story['production_id']!==$production['id']) throw new RuntimeException('Story unavailable in this production.',404);
     if ($write && $production['state']!=='active') throw new RuntimeException('Restore this production before editing its shot list.',409);
-    if (!schema_metadata_table_exists($pdo,'vp3_story_shots_v1')) throw new RuntimeException('Run Database Upgrade for story shot lists.',503);
+    if (!vp3_story_shot_ready_v1($pdo)) throw new RuntimeException('Run Database Upgrade for story shot lists.',503);
     return [$production,$story];
 }
 
@@ -111,7 +116,7 @@ function vp3_story_shot_send_v1(array $story,array $state,mixed $ids,string $ope
         if (isset($seen[$id])||!$r||!$r['device_id']||($task && $task['state']!=='draft')) throw new RuntimeException('Choose unsent shots with a connected phone.',409);
         $seen[$id]=true;
         if (!$task) $perform('task_save',['id'=>$id,'expected_revision'=>0,'operation_id'=>substr(hash('sha256',$operation.$id.'save'),0,32),
-            'production_id'=>$story['production_id'],'story_id'=>$story['id'],'title'=>$r['title'],'instructions'=>$r['instructions']?:$r['title'],
+            'production_id'=>$story['production_id'],'story_id'=>$story['id'],'title'=>$r['title'],'instructions'=>$r['instructions']===''?$r['title']:$r['instructions'],
             'media_type'=>$r['media_type'],'due_epoch'=>0]);
         $perform('task_assign',['id'=>$id,'expected_revision'=>(int)($task['revision']??1),'operation_id'=>substr(hash('sha256',$operation.$id.'send'),0,32),'device_id'=>$r['device_id']]);
     }

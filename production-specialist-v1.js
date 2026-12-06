@@ -50,7 +50,7 @@
     }
     panel.ontoggle=()=>{if(panel.open&&!loaded)void load();};return panel;
   }
-  function mount({host,productionId='',initialStory='',initialView='shots',current=()=>true,onChange=()=>{}}){
+  function mount({host,productionId='',initialStory='',initialView='shots',chatScope=null,current=()=>true,onChange=()=>{}}){
     const config=cfg(),root=el('section'),nav=el('div'),body=el('div'),status=el('p');
     root.className='vp3-production-specialist';root.setAttribute('aria-label','Production specialist workspace');
     status.setAttribute('role','status');root.append(nav,status,body);host.replaceChildren(root);
@@ -178,8 +178,9 @@
         if(b.can_manage)body.append(button('Draft rough cut from this story',()=>storyRoughCut(b,s)));
       }catch(e){report(e,t);}
     }
-    async function capturePanel(b,task){
+    async function capturePanel(b,task,story=null){
       const t=start(task.title);
+      if(story)body.append(button('Back to shot list',()=>shotPlan(b,story)));
       try{
         const d=await api('detail',{id:b.id},active.signal,true);if(!valid(t))return;
         const c=d.tasks.find(x=>x.id===task.id);if(!c)throw Error('Capture assignment unavailable.');
@@ -232,8 +233,8 @@
             const options=[['','Choose a phone'],...phones.map(p=>[p.id,p.name])];
             if(r.device_id&&!phones.some(p=>p.id===r.device_id))options.push([r.device_id,'Previously selected phone · unavailable']);
             const phone=select(row,'Connected phone',options);phone.value=r.device_id||'';phone.onchange=()=>{r.device_id=phone.value||null;};
-          }else if(r.phone_name)row.append(el('p',r.phone_name));
-          if(r.sent)row.append(button('Open capture',()=>capturePanel(b,r)));
+          }else if(r.phone_name)row.append(el('p',r.phone_name+(r.sent&&!r.available&&['assigned','accepted','retake_requested'].includes(r.state)?' · Phone unavailable':'')));
+          if(r.sent)row.append(button('Open capture',()=>capturePanel(b,r,story)));
           if(editable){
             const move=offset=>{rows.splice(index,1);rows.splice(index+offset,0,r);render();list.children[index+offset].querySelector('button')?.focus();};
             const up=button('Move up',()=>move(-1)),down=button('Move down',()=>move(1));up.disabled=index===0;down.disabled=index===rows.length-1;
@@ -286,7 +287,7 @@
     function storyRoughCut(b,story){
       const t=start('Draft rough cut · '+story.title),host=el('div');
       body.append(button('Back to shot list',()=>shotPlan(b,story)),host);
-      nested=window.VP3VideoRoughCutV1?.mount({host,scope:{binding:config.binding},csrf:config.csrf,current:()=>valid(t),
+      nested=window.VP3VideoRoughCutV1?.mount({host,scope:{...chatScope,binding:config.binding},csrf:config.csrf,current:()=>valid(t),
         story:{production_id:b.id,story_id:story.native_id,title:story.title}});
       if(!nested)tell('Reload this page to open the Video Specialist rough-cut editor.');
     }

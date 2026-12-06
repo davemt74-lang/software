@@ -69,7 +69,9 @@ try {
     $message = match ($status) {
         500=>'The rough cut could not be saved. Retry the same draft.',
         401=>'Sign in to use the Video Specialist.',
-        403=>'Open the Video Specialist from an authorized private owner session.',
+        403=>$error instanceof Vp3SpecialistUnavailableV1 && in_array($error->reason,['owner_disabled','user_disabled'],true)
+            ? 'Enable Video Specialist in your specialist settings, then reopen the rough cut.'
+            : 'Open the Video Specialist from an authorized private owner session.',
         default=>$error->getMessage(),
     };
     echo json_encode(['ok'=>false,'error'=>$message],JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
