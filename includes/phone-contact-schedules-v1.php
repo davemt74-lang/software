@@ -185,7 +185,7 @@ function vp3_phone_contact_schedule_range_v1(array $input): array
 
 function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,int $now): array
 {
-    $allowed=['action','csrf_token','agent_id','conversation_id','contact_id','contact_revision','number_id','event_id','expected_revision','mutation_id','date','time','timezone','recurrence','duration_minutes','objectives','confirmed','operator_call','assignment_revision'];
+    $allowed=['action','csrf_token','agent_id','conversation_id','contact_id','contact_revision','number_id','event_id','expected_revision','mutation_id','date','time','timezone','recurrence','duration_minutes','objectives','confirmed','operator_call','assignment_revision','return_anchor'];
     if(array_diff(array_keys($input),$allowed)||($input['confirmed']??null)!==true)
         vp3_phone_workspace_error_v1('phone_contact_schedule_invalid',422,'Review and save the scheduled call.');
     $contact=vp3_phone_workspace_id_v1($input['contact_id']??null);$id=vp3_phone_workspace_id_v1($input['event_id']??0,true);
@@ -211,6 +211,14 @@ function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,i
         $scope=vp3_phone_contact_private_v1($pdo,$scope,$input);$person=vp3_phone_contact_row_v1($pdo,$scope,$contact);
         if(!hash_equals(section12_revision($person),$revision))vp3_phone_workspace_error_v1('phone_contact_changed',409,'This contact changed. Reload it before saving a schedule.');
         $line=vp3_phone_workspace_number_v1($pdo,$scope,$number);
+        $anchor=null;
+        if(array_key_exists('return_anchor',$input)){
+            if(!vp3_phone_return_links_ready_v1($pdo))vp3_phone_workspace_error_v1('phone_upgrade_required',503,'Run Database Upgrade to schedule callbacks.');
+            $anchor=vp3_phone_workspace_id_v1($input['return_anchor']);
+            $outstanding=array_column(vp3_phone_returns_v1($pdo,$scope,[$line]),null,'anchor')[$anchor]??null;
+            if($id||$recurrence!=='none'||!$outstanding||$outstanding['peer_e164']!==vp3_phone_caller_contacts_e164_v1((string)$person['phone']))
+                throw new RuntimeException('This callback changed. Refresh Calls to return.',409);
+        }
         $old=$id>0?vp3_phone_contact_schedule_event_v1($pdo,$scope,$contact,$id):null;
         if($old&&($old['status']!=='active'||!hash_equals(section12_revision($old),$expected)))vp3_phone_workspace_error_v1('phone_contact_schedule_changed',409,'This schedule changed. Reload it before saving.');
         $source=VP3_OPERATOR_CALENDAR_PREFIX_V1.$contact.':'.(int)$line['agent_id'].':'.hash('sha256','contact-schedule:'.$person['public_id'].':'.$mutation);
@@ -223,6 +231,7 @@ function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,i
                 if($replay['status']!=='active')vp3_phone_workspace_error_v1('phone_contact_schedule_changed',409,'This schedule was canceled. Create a new schedule.');
                 return ['schedule'=>vp3_phone_contact_schedule_operator_v1($pdo,$scope,$input,$replay,$person,$line,$now,true),'created'=>false,'execution_enabled'=>false];
             }
+            if(isset($outstanding['scheduled_event_id']))throw new RuntimeException('A callback is already scheduled. Open it in Calendar.',409);
             $q=$pdo->prepare("SELECT COUNT(*) FROM user_calendar_events WHERE owner_user_id=? AND source='user' AND source_reference LIKE ? AND status='active' AND (end_at_utc>? OR recurrence IN ('daily','weekly'))");
             $q->execute([$scope['owner_user_id'],VP3_OPERATOR_CALENDAR_PREFIX_V1.$contact.':%',gmdate('Y-m-d H:i:s',$now)]);
             if((int)$q->fetchColumn()>=20)vp3_phone_workspace_error_v1('phone_contact_schedule_limit',422,'Keep up to 20 active schedules per contact. Cancel one before adding another.');
@@ -247,6 +256,10 @@ function vp3_phone_contact_schedule_save_v1(PDO $pdo,array $scope,array $input,i
         if($old){
             $event=user_calendar_update_event_locked_v1300($pdo,$scope['user'],$id,$values+$local);
         }else $event=user_calendar_create_event_locked_v1300($pdo,$scope['user'],$values,'user',null,$source);
+        if($anchor!==null){
+            $pdo->prepare('DELETE FROM phone_return_schedules_v1 WHERE owner_user_id=? AND anchor=?')->execute([$scope['owner_user_id'],$anchor]);
+            $pdo->prepare('INSERT INTO phone_return_schedules_v1(owner_user_id,anchor,event_id) VALUES(?,?,?)')->execute([$scope['owner_user_id'],$anchor,(int)$event['id']]);
+        }
         return ['schedule'=>vp3_phone_contact_schedule_operator_v1($pdo,$scope,$input,$event,$person,$line,$now),'created'=>$old===null,'execution_enabled'=>false];
     });
 }

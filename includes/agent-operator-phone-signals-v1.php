@@ -96,6 +96,14 @@ function vp3_operator_phone_signal_action_v1(PDO $pdo,array $scope,array $input)
             $sameOffer=($latest['voicemail_id']??null)===($row['phone']['voicemail_id']??null)&&(($latest['voicemail_offer']??false)===true||($latest['operator_signal']['kind']??null)==='voicemail');
             $speech=$signal['kind']==='incoming'?'Operator: '.($ringing?'You have an incoming phone call.':'You received a phone call.').' The call card is in Chat.':
                 'Operator: You have a new voicemail. '.($sameOffer?($row['source']['transcript']!==''?'Would you like me to read it?':'Would you like to hear the recording?').' Reply YES in Chat.':'Open its voicemail card in Chat to listen.');
+            if($signal['kind']==='incoming'&&empty($call['paired_profile_id'])&&vp3_phone_caller_names_v1($pdo,$scope['owner_user_id'])['enabled']){
+                $peer=$call['peer_e164']??$call['caller_e164']??'';
+                $contacts=vp3_phone_caller_contacts_lookup_v1($pdo,$scope['owner_user_id'],[$peer]);
+                $name=trim((string)($contacts[$peer]['name']??''));
+                if($name!==''&&mb_strlen($name)<=80&&preg_match("/^[\p{L}\p{M} .’'-]+$/uD",$name)){
+                    $speech='Operator: '.($ringing?'Incoming call from ':'You received a call from ').$name.'. The call card is in Chat.';
+                }
+            }
             return ['signal'=>['message_id'=>$mid,'claim'=>$signal['claim'],'priority'=>'high','specialist'=>'operator','kind'=>$signal['kind'],
                 'owner_user_id'=>$scope['owner_user_id'],'agent_id'=>$scope['agent_id'],'conversation_id'=>$scope['conversation_id'],'speech'=>$speech]];
         }
