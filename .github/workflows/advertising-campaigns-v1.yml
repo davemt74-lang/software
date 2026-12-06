@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   campaign-journey:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -37,10 +37,14 @@ jobs:
       - name: Exercise actual campaign forms on mobile and desktop
         run: |
           npm install --no-save --package-lock=false playwright@1.55.1
-          npx playwright install --with-deps chromium
+          if command -v google-chrome >/dev/null; then
+            export VP3_CHROMIUM="$(command -v google-chrome)"
+          else
+            npx playwright install --with-deps chromium
+          fi
           node tests/advertising-browser.mjs
   production-database:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     services:
       mysql:
