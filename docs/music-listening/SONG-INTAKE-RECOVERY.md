@@ -41,6 +41,35 @@ An optional project failure preserves that draft, its listening master and artwo
 No upload publishes a song, grants external streaming access, changes rights, or
 activates earnings.
 
+## Current authority before private output and durable writes
+
+Intake scope requires the current active account's `account.access` grant and its
+current Music Workspace management access. The same checks apply to saved reads,
+exact retries, chunks and state changes. Removing a grant blocks a previously
+prepared upload or retained completion receipt; restoring access permits an
+explicit retry against that same identity and original file evidence.
+
+The native intake page rechecks its complete scope after collecting the private
+album list. The project-import page checks account permission before reading
+private project details and again after collecting project/stem state, before
+releasing its HTML and browser configuration. Its consumed source query is closed
+so a later permission read can observe current SQLite state.
+
+Intake mutations own their transaction. On MySQL, each uses READ COMMITTED for
+that transaction only, keeps the canonical workspace/session locks, and repeats
+current scope after its work and before commit. This final check can observe an
+independently committed permission change and roll back all song, metadata,
+asset-reference, intake-state and receipt writes together. The sealed verified
+assets object selects this transaction path for staged catalog saves. Ordinary
+catalog writes keep their existing transaction behavior; canonical nested helpers
+reuse the owned transaction. An ambient caller transaction is rejected.
+
+A rejected save preserves the original staged files and removes its unreferenced
+final media copies. Copy preparation may initialize the two existing deny-all
+Apache storage controls; tests require their exact paths and contents and allow
+no other new final file. Account revocation does not renew a staging lease or
+silently create a replacement session.
+
 ## Recovery has an explicit next action
 
 The browser stores only bounded identifiers, file descriptors and stable operation
@@ -118,7 +147,7 @@ cron is required; bounded cleanup accompanies explicit work and retries. See the
 | --- | --- | --- |
 | 1 | Multiple intended songs have distinct canonical identities | Actual multi-row upload; one catalog/recording/Player identity per explicit row |
 | 2 | File associations survive reload | Master/artwork/ZIP descriptors, exact content reselection, no filename-only association |
-| 3 | Current scope and actual upload content are enforced | Owner/workspace/role/CSRF, host/body/size/content/path validation and revoked access |
+| 3 | Current scope and actual upload content are enforced | Owner/workspace/account grant/role/CSRF, host/body/size/content/path validation, revoked native-page access and independently committed revocation before durable writes |
 | 4 | Recovery uses durable server progress | Reload without writes, acknowledged offsets, missing staging, real process interruption |
 | 5 | Retries and concurrent tabs cannot duplicate effects | Lost init/chunk/row/placement replies, byte-before-state interruption and independent connection locks |
 | 6 | Pause, cancel and expiry are distinct | Absolute lease, retained tombstones, completed-resource preservation and bounded durable cleanup |
@@ -129,3 +158,19 @@ cron is required; bounded cleanup accompanies explicit work and retries. See the
 
 Controlled fixture evidence does not certify physical devices or a live deployed
 host. This implementation does not perform a production migration or deployment.
+
+The focused account-authority suite exercises 102 actual PHP HTTP checks, including
+both native pages, JSON/multipart requests, a grant revoked after initial scope,
+retained retries and exact file/row preservation. Its permission readers are the
+canonical implementation backed by SQL role grants; login and legacy host schema
+remain explicit fixture adapters. The native suite adds 28 real database checks,
+including a separate connection revoking permission after a canonical insert,
+full rollback, unchanged ordinary transaction isolation and rejected ambient
+transactions. The PHP 8.1 and PHP 8.3 jobs each configure MySQL 8 and run the
+retained intake, retained v79 recovery and focused authority native suites, with
+their explicit isolated-database reset guards. Both jobs also retain the actual
+HTTP coverage. These two hosted native gates remain pending until their exact
+candidate logs are inspected; CI registration alone is not execution evidence.
+Local MariaDB results are identified separately and do not substitute for hosted
+MySQL 8 qualification on either supported PHP version. The existing browser and
+retained importer gates remain part of complete release qualification.

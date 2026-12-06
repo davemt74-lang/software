@@ -107,6 +107,8 @@ function music_intake_native_worker(string $mode,string $name,string $directory)
     }catch(Throwable $error){music_intake_native_write($directory.'/'.$name.'.json',['ok'=>false,'code'=>$error->getCode(),'error'=>$error->getMessage()]);exit(0);}
 }
 
+if(defined('MUSIC_INTAKE_NATIVE_LIBRARY_ONLY'))return;
+
 $pdo=music_intake_native_connection();$GLOBALS['musicSongTestConnection']=$pdo;define('MUSIC_INTAKE_TEST_LIBRARY_ONLY',true);
 if(($argv[1]??'')==='worker'){
     if(!in_array($argv[2]??'',['chunk','chunk-hold','commit','commit-hold','after-commit'],true)||!preg_match('/\A[a-z-]+\z/D',$argv[3]??'')||!is_dir($argv[4]??''))throw new RuntimeException('Invalid native worker.');

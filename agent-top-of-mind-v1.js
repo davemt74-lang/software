@@ -2,6 +2,7 @@
   'use strict';
   if (window.VP3TopOfMindFeedV1) return;
   let host=null,open=false,timer=0,controller=null,generation=0,snapshot=null,error='',closed=false,failures=0;
+  let performanceGeneration=0;
   let gmailUpdating=false,gmailStatus='';
   let triageView=null,triageRequest=null;
   let renderedHost=null,renderedMarkup='';
@@ -710,7 +711,8 @@
       &&report.reference?.kind==='snapshot'&&/^[a-f0-9]{32}$/.test(report.reference.id||'')
       &&/^[a-f0-9]{64}$/.test(report.result_hash||'')&&Number.isSafeInteger(report.workspace?.id)&&report.workspace.id>0
       &&typeof report.workspace.name==='string'&&report.workspace.name.length<=190
-      &&['dated','totals'].includes(report.view)&&Number.isFinite(Date.parse(report.snapshot_at))?report:null;
+      &&['dated','totals'].includes(report.view)&&Number.isFinite(Date.parse(report.snapshot_at))
+      &&window.VP3_MUSIC_PERFORMANCE_V1?.workspaceAvailable?.(report,performanceGeneration)!==false?report:null;
   }
   function renderMusicPerformance(current){
     const report=musicPerformanceReport(current);if(!report)return '';
@@ -956,6 +958,7 @@
     if(!sent){stop();snapshot=null;render();return;}
     if(!sent.endpoint){snapshot=null;render();return;}
     const sentKey=key(sent),mine=++generation,request=new AbortController();controller=request;
+    const startedPerformance=window.VP3_MUSIC_PERFORMANCE_V1?.authorityGeneration?.()??0;
     let timeout=0;
     try{
       const url=new URL(sent.endpoint,location.href);url.searchParams.set('agent_id',String(sent.agent));url.searchParams.set('conversation_id',String(sent.cid));
@@ -974,6 +977,8 @@
         throw Object.assign(new Error('Work status does not match this Agent.'),{status:403});
       }
       if(triageView&&triageView.mailbox!==next.gmail_inbox?.triage?.generation)clearTriage();
+      if(next.music_performance_v1&&window.VP3_MUSIC_PERFORMANCE_V1?.workspaceAvailable?.(next.music_performance_v1,startedPerformance)===false)next.music_performance_v1=null;
+      performanceGeneration=startedPerformance;
       snapshot=next;error='';failures=0;
       render();
     }catch(failure){
@@ -1187,6 +1192,15 @@
   window.addEventListener('vp3:activity-center-view',event=>mount(event.detail?.topOfMindHost,event.detail?.open===true&&event.detail?.tab==='brain'));
   window.addEventListener('vp3:chat-specialists-changed',()=>{if(visible())render();});
   window.addEventListener('vp3:music-performance-reviewed',()=>{if(visible()){stop();void refresh();}});
+  window.addEventListener('vp3:music-performance-access-changed',event=>{
+    const current=scope(),detail=event.detail,report=snapshot?.music_performance_v1;
+    if(!current||detail?.owner_user_id!==current.owner||detail.agent_id!==current.agent
+      ||report?.workspace?.id!==detail.workspace_id
+      ||window.VP3_MUSIC_PERFORMANCE_V1?.workspaceAvailable?.(report,performanceGeneration)!==false)return;
+    // Clear only this optional source. In-flight polls keep their original
+    // authority generation and cannot bring its earlier figures back.
+    snapshot.music_performance_v1=null;if(visible())render();
+  });
   window.addEventListener('vp3:orb-conversation-changed',()=>{if(visible())render();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){stop();clearTriage();}else if(visible()){render();void refresh();}});
   window.addEventListener('pagehide',()=>{closed=true;stop();clearTriage();});

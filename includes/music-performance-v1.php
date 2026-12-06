@@ -65,6 +65,15 @@ function vp3_music_performance_hash_v1(mixed $value): string
 function vp3_music_performance_lock_v1(PDO $pdo): string
 {return $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';}
 
+/** Mutation guards observe commits made after an earlier callback/read. The
+ * analytics pair keeps its separate consistent, read-only snapshot below. */
+function vp3_music_performance_begin_v1(PDO $pdo): void
+{
+    if($pdo->inTransaction())throw new RuntimeException('Start the report operation outside an existing transaction.',409);
+    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    $pdo->beginTransaction();
+}
+
 function vp3_music_performance_scope_v1(PDO $pdo,array $user,int $agentId,int $conversationId,bool $lock=false): array
 {
     if($agentId<0||$conversationId<1||(int)($user['id']??0)<1||(function_exists('db')&&db()!==$pdo)
@@ -84,9 +93,97 @@ function vp3_music_performance_scope_v1(PDO $pdo,array $user,int $agentId,int $c
     try{$agent=vp3_agent_chat_resolve_agent_v380($pdo,$user,$agentId);$principal=vp3_agent_chat_principal_v380($user,$agent);
         $live=vp3_capability_live_user_v1($pdo,$user,$principal,['conversation_id'=>$conversationId],null);}
     catch(RuntimeException $error){if($error instanceof PDOException)throw $error;throw new RuntimeException('The selected Agent is unavailable.',403,$error);}
-    if(!has_permission('account.access',$live)||!vp3_agent_chat_conversation_v380($pdo,$conversationId,(int)$live['id'],$agent,$lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'))
+    if(!has_permission('account.access',$live)||!has_permission('chat.access',$live)||!vp3_agent_chat_conversation_v380($pdo,$conversationId,(int)$live['id'],$agent,$lock&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'))
         throw new RuntimeException('Performance Chat access changed.',403);
     return ['owner_user_id'=>(int)$live['id'],'agent_id'=>$agentId,'conversation_id'=>$conversationId,'user'=>$live,'principal'=>$principal];
+}
+
+/** Workspace membership and the owner's named-Agent data choice are distinct. */
+function vp3_music_performance_workspace_v1(PDO $pdo,array $scope,int $workspaceId): array
+{
+    if(!music_analytics_v1_can_view($pdo,$scope['user'],$workspaceId))throw new RuntimeException('Current workspace management permission is required.',403);
+    if($scope['agent_id']>0&&!user_data_policy_can_use_v236($pdo,$scope['principal'],$scope['owner_user_id'],'music_performance',(string)$workspaceId,false))
+        throw new RuntimeException('This Agent cannot read the selected workspace performance.',403);
+    $q=$pdo->prepare('SELECT id,artist_user_id,workspace_name FROM artist_workspaces_v181 WHERE id=?');$q->execute([$workspaceId]);$workspace=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$workspace||(int)$workspace['artist_user_id']<1)throw new RuntimeException('The workspace is unavailable.',403);
+    return $workspace;
+}
+
+/** Bounded source identities captured inside the same snapshot as both periods.
+ * This is private provenance, never a second listening ledger or public DTO. */
+function vp3_music_performance_source_capture_v1(PDO $pdo,array $normalized,array $current): array
+{
+    if(!$pdo->inTransaction())throw new LogicException('Capture source identities with the analytics snapshot.');
+    $selectors=$normalized['selectors'];$wid=$selectors['workspace_id'];
+    $q=$pdo->prepare('SELECT artist_user_id FROM artist_workspaces_v181 WHERE id=?');$q->execute([$wid]);$owner=(int)$q->fetchColumn();
+    if($owner<1)throw new RuntimeException('The workspace is unavailable.',403);
+    $rows=$normalized['view']==='dated'?$current['tracks']:$current['groups']['rows'];
+    if(count($rows)>20)throw new LogicException('The performance ranking exceeded its bound.');
+    $records=[];$albums=[];$sites=[];$labels=['recording'=>null,'album'=>null,'site'=>null];
+    foreach($rows as $row){$records[$row['recording_id']]=(int)$row['catalog_track_id'];if(!empty($row['album_id']))$albums[(int)$row['album_id']]=true;}
+    if(($selectors['recording_id']??'')!=='')$records[$selectors['recording_id']]=$records[$selectors['recording_id']]??null;
+    if(($selectors['album_id']??0)>0)$albums[$selectors['album_id']]=true;
+    foreach($current['sites']??[] as $site)$sites[$site['site_id']]=true;
+    if(($selectors['site_id']??'')!=='')$sites[$selectors['site_id']]=true;
+    if(count($records)>21||count($albums)>21||count($sites)>100)throw new RuntimeException('Report source evidence exceeds its bound.',422);
+    foreach($records as $rid=>$catalog){
+        $q=$pdo->prepare('SELECT m.catalog_track_id,m.source_track_id,c.source_track_id AS catalog_source,c.album_id,c.title FROM music_recordings_v1 m JOIN artist_catalog_tracks_v181 c ON c.id=m.catalog_track_id AND c.workspace_id=m.workspace_id WHERE m.workspace_id=? AND m.recording_id=?');$q->execute([$wid,$rid]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row||($catalog!==null&&(int)$row['catalog_track_id']!==$catalog)||(int)$row['source_track_id']!==(int)$row['catalog_source'])throw new RuntimeException('A report recording association changed. Request a fresh report.',404);
+        $source=(int)$row['source_track_id'];$album=(int)$row['album_id'];
+        if($source>0){$q=$pdo->prepare('SELECT id FROM tracks WHERE id=? AND workspace_id=?');$q->execute([$source,$wid]);if(!$q->fetchColumn())throw new RuntimeException('A report Player source association changed. Request a fresh report.',404);}
+        $records[$rid]=['album_id'=>$album,'catalog_track_id'=>(int)$row['catalog_track_id'],'source_track_id'=>$source];
+        if($album>0)$albums[$album]=true;
+        if(($selectors['recording_id']??'')===$rid)$labels['recording']=music_analytics_v1_text($row['title']);
+    }
+    if(count($albums)>21)throw new RuntimeException('Report source evidence exceeds its bound.',422);
+    foreach($albums as $album=>$_){
+        $q=$pdo->prepare('SELECT title FROM artist_catalog_albums_v181 WHERE workspace_id=? AND id=?');$q->execute([$wid,$album]);$title=$q->fetchColumn();
+        if(!is_string($title))throw new RuntimeException('A report album association changed. Request a fresh report.',404);
+        if(($selectors['album_id']??0)===$album)$labels['album']=music_analytics_v1_text($title);
+    }
+    foreach($sites as $site=>$_){
+        $q=$pdo->prepare('SELECT origin,label FROM music_provider_sites_v1 WHERE workspace_id=? AND site_id=?');$q->execute([$wid,$site]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row)throw new RuntimeException('A report site association changed. Request a fresh report.',404);
+        $sites[$site]=hash('sha256',(string)$row['origin']);
+        if(($selectors['site_id']??'')===$site)$labels['site']=music_analytics_v1_text($row['label'],120);
+    }
+    ksort($records,SORT_STRING);ksort($albums,SORT_NUMERIC);ksort($sites,SORT_STRING);
+    return ['binding'=>['version'=>1,'workspace_owner_user_id'=>$owner,'recordings'=>$records,'albums'=>array_keys($albums),'sites'=>$sites],'labels'=>$labels];
+}
+
+/** No aggregate: only the retained, bounded association set is revalidated. */
+function vp3_music_performance_source_check_v1(PDO $pdo,array $scope,int $workspaceId,mixed $binding): void
+{
+    if(!is_array($binding)||array_diff(array_keys($binding),['version','workspace_owner_user_id','recordings','albums','sites'])
+        ||($binding['version']??null)!==1||!is_int($binding['workspace_owner_user_id']??null)
+        ||!is_array($binding['recordings']??null)||count($binding['recordings'])>21||!is_array($binding['albums']??null)||!array_is_list($binding['albums'])||count($binding['albums'])>21
+        ||!is_array($binding['sites']??null)||count($binding['sites'])>100)
+        throw new RuntimeException('This saved report needs an explicit Refresh to capture current source authority.',409);
+    $workspace=vp3_music_performance_workspace_v1($pdo,$scope,$workspaceId);
+    if((int)$workspace['artist_user_id']!==$binding['workspace_owner_user_id'])throw new RuntimeException('The workspace owner changed. Request a fresh report.',403);
+    foreach($binding['recordings'] as $rid=>$record){
+        if(!is_string($rid)||music_analytics_v1_uuid($rid)!==$rid||!is_array($record)||array_keys($record)!==['album_id','catalog_track_id','source_track_id']
+            ||!is_int($record['album_id'])||$record['album_id']<0
+            ||!is_int($record['catalog_track_id'])||$record['catalog_track_id']<1||!is_int($record['source_track_id'])||$record['source_track_id']<0)
+            throw new RuntimeException('Saved report recording provenance is unavailable.',409);
+        $q=$pdo->prepare('SELECT m.catalog_track_id,m.source_track_id,c.source_track_id AS catalog_source,c.album_id FROM music_recordings_v1 m JOIN artist_catalog_tracks_v181 c ON c.id=m.catalog_track_id AND c.workspace_id=m.workspace_id WHERE m.workspace_id=? AND m.recording_id=?');$q->execute([$workspaceId,$rid]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row||(int)$row['catalog_track_id']!==$record['catalog_track_id']||(int)$row['source_track_id']!==$record['source_track_id']||(int)$row['catalog_source']!==$record['source_track_id']||(int)$row['album_id']!==$record['album_id'])
+            throw new RuntimeException('A report recording is no longer associated with its original workspace source.',404);
+        if($record['source_track_id']>0){$q=$pdo->prepare('SELECT id FROM tracks WHERE id=? AND workspace_id=?');$q->execute([$record['source_track_id'],$workspaceId]);if(!$q->fetchColumn())throw new RuntimeException('A report Player source is no longer in its original workspace.',404);}
+    }
+    foreach($binding['albums'] as $id){
+        if(!is_int($id)||$id<1)throw new RuntimeException('Saved report album provenance is unavailable.',409);
+        $q=$pdo->prepare('SELECT id FROM artist_catalog_albums_v181 WHERE workspace_id=? AND id=?');$q->execute([$workspaceId,$id]);if(!$q->fetchColumn())throw new RuntimeException('A report album is unavailable in its original workspace.',404);
+    }
+    foreach($binding['sites'] as $id=>$origin){
+        if(!is_string($id)||music_analytics_v1_uuid($id)!==$id||!is_string($origin)||!preg_match('/\A[a-f0-9]{64}\z/D',$origin))throw new RuntimeException('Saved report site provenance is unavailable.',409);
+        $q=$pdo->prepare('SELECT origin FROM music_provider_sites_v1 WHERE workspace_id=? AND site_id=?');$q->execute([$workspaceId,$id]);$current=$q->fetchColumn();
+        if(!is_string($current)||!hash_equals($origin,hash('sha256',$current)))throw new RuntimeException('A report site is unavailable in its original workspace.',404);
+    }
+    // A later dependency read must not retain an earlier account/policy grant.
+    $scope=vp3_music_performance_scope_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id'],$pdo->inTransaction());
+    $workspace=vp3_music_performance_workspace_v1($pdo,$scope,$workspaceId);
+    if((int)$workspace['artist_user_id']!==$binding['workspace_owner_user_id'])throw new RuntimeException('The workspace owner changed. Request a fresh report.',403);
 }
 
 function vp3_music_performance_reference_v1(array $reference): array
@@ -143,9 +240,11 @@ function vp3_music_performance_row_v1(PDO $pdo,array $scope,array $reference,boo
 
 function vp3_music_performance_load_v1(PDO $pdo,array $scope,array $row,string $hash,bool $requireBound=true): array
 {
+    $scope=vp3_music_performance_scope_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id'],$pdo->inTransaction());
     $original=vp3_music_performance_scope_v1($pdo,$scope['user'],$scope['agent_id'],(int)$row['conversation_id'],$pdo->inTransaction());
     if((int)$row['owner_user_id']!==$scope['owner_user_id']||(int)$row['agent_id']!==$scope['agent_id']
-        ||!music_analytics_v1_can_view($pdo,$scope['user'],(int)$row['workspace_id']))throw new RuntimeException('Workspace report access changed.',403);
+        )throw new RuntimeException('Workspace report access changed.',403);
+    vp3_music_performance_workspace_v1($pdo,$scope,(int)$row['workspace_id']);
     $identity=vp3_music_performance_json_v1($row['request_json']);$core=vp3_music_performance_json_v1($row['result_json']);
     if(!hash_equals((string)$row['request_hash'],vp3_music_performance_hash_v1($identity))
         ||!hash_equals((string)$row['result_hash'],$hash)||!hash_equals($hash,vp3_music_performance_hash_v1($core))
@@ -168,6 +267,13 @@ function vp3_music_performance_load_v1(PDO $pdo,array $scope,array $row,string $
                 throw new RuntimeException('The original report reply is unavailable.',409);
         }elseif($requireBound)throw new RuntimeException('The report reply is still being recovered. Retry the original request.',409);
     }
+    vp3_music_performance_source_check_v1($pdo,$original,(int)$row['workspace_id'],$core['private_source_v1']??null);
+    // Complete source/message projection before the final current scope check.
+    $scope=vp3_music_performance_scope_v1($pdo,$scope['user'],$scope['agent_id'],$scope['conversation_id'],$pdo->inTransaction());
+    vp3_music_performance_scope_v1($pdo,$scope['user'],$scope['agent_id'],(int)$row['conversation_id'],$pdo->inTransaction());
+    vp3_music_performance_source_check_v1($pdo,$scope,(int)$row['workspace_id'],$core['private_source_v1']);
+    vp3_music_performance_scope_v1($pdo,$scope['user'],$scope['agent_id'],(int)$row['conversation_id'],$pdo->inTransaction());
+    unset($core['private_source_v1']);
     $core['reference']=['kind'=>'snapshot','id'=>$row['id']];
     $core['conversation_id']=$scope['conversation_id'];$core['origin']=['conversation_id'=>(int)$row['conversation_id'],'message_id'=>$row['assistant_message_id']===null?null:(int)$row['assistant_message_id']];
     $core['result_hash']=$hash;return $core;
@@ -216,10 +322,11 @@ function vp3_music_performance_aggregate_v1(PDO $pdo,array $user,array $normaliz
     try{
         if(!music_analytics_v1_can_view($pdo,$user,$wid))throw new RuntimeException('Workspace access changed.',403);
         $current=$normalized['view']==='dated'?music_analytics_v1_snapshot($pdo,$filters,$now):music_listening_totals_v1_snapshot($pdo,$filters,$now);
-        $prior=$previous===null?null:music_analytics_v1_snapshot($pdo,$previous,$now);$pdo->commit();
+        $prior=$previous===null?null:music_analytics_v1_snapshot($pdo,$previous,$now);
+        $sources=vp3_music_performance_source_capture_v1($pdo,$normalized,$current);$pdo->commit();
     }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
     if(!music_analytics_v1_can_view($pdo,$user,$wid))throw new RuntimeException('Workspace access changed.',403);
-    return [$current,$prior];
+    return [$current,$prior,$sources];
 }
 
 function vp3_music_performance_comparison_v1(array $current,array $previous,int $now): array
@@ -351,15 +458,18 @@ function vp3_music_performance_report_v1(PDO $pdo,array $user,int $agentId,int $
     }
     $now=$context['now_ms']??(int)floor(microtime(true)*1000);if(!is_int($now)||$now<1||$now>9007199254740991)throw new RuntimeException('Invalid report clock.',422);
     $normalized=vp3_music_performance_normalize_v1($request,$now);
+    vp3_music_performance_workspace_v1($pdo,$scope,$normalized['selectors']['workspace_id']);
     if(($context['kind']??'api')==='chat')vp3_music_performance_user_turn_v1($pdo,$scope,$context['chat_user_message_id'],$context['query_hash']);
-    [$current,$previous]=vp3_music_performance_aggregate_v1($pdo,$scope['user'],$normalized,$now);
+    [$current,$previous,$sources]=vp3_music_performance_aggregate_v1($pdo,$scope['user'],$normalized,$now);
     $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$conversationId);
     $id=bin2hex(random_bytes(16));$core=vp3_music_performance_core_v1($pdo,$scope,$normalized,$current,$previous,$now,$id);
+    $core['private_source_v1']=$sources['binding'];$core['selection_labels']=$sources['labels'];
+    vp3_music_performance_source_check_v1($pdo,$scope,$normalized['selectors']['workspace_id'],$sources['binding']);
     $body=vp3_music_performance_encode_v1($core);if(strlen($body)>262144)throw new RuntimeException('This performance report exceeds its saved evidence bound.',422);
-    $pdo->beginTransaction();
+    vp3_music_performance_begin_v1($pdo);
     try{
         $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$conversationId,true);
-        if(!music_analytics_v1_can_view($pdo,$scope['user'],$normalized['selectors']['workspace_id']))throw new RuntimeException('Workspace access changed.',403);
+        vp3_music_performance_workspace_v1($pdo,$scope,$normalized['selectors']['workspace_id']);
         $prior=vp3_music_performance_request_row_v1($pdo,$scope['owner_user_id'],$identity['key'],true);$replayed=$prior!==null;
         if($prior!==null){if(!hash_equals($prior['request_hash'],$identity['hash']))throw new RuntimeException('This request identifier belongs to a different report.',409);$row=$prior;}
         else{
@@ -380,7 +490,7 @@ function vp3_music_performance_replay_proof_v1(PDO $pdo,array $user,int $agentId
 {
     $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$currentConversationId);$row=vp3_music_performance_row_v1($pdo,$scope,$reference);
     vp3_music_performance_load_v1($pdo,$scope,$row,$resultHash,false);
-    if(!hash_equals($row['request_key'],$originalRequestKey)||(int)$row['requested_conversation_id']!==$originalRequestedConversationId||(int)$row['user_message_id']!==$originalUserMessageId)
+    if($row['origin_kind']!=='chat'||(int)$row['conversation_id']!==$currentConversationId||!hash_equals($row['request_key'],$originalRequestKey)||(int)$row['requested_conversation_id']!==$originalRequestedConversationId||(int)$row['user_message_id']!==$originalUserMessageId)
         throw new RuntimeException('The original report request does not match.',409);
     return vp3_music_performance_proof_v1($row);
 }
@@ -388,16 +498,17 @@ function vp3_music_performance_replay_proof_v1(PDO $pdo,array $user,int $agentId
 function vp3_music_performance_review_v1(PDO $pdo,array $user,int $agentId,int $conversationId,array $reference,string $resultHash,string $token,string $generation): array
 {
     if($pdo->inTransaction())throw new RuntimeException('Review the report outside an existing transaction.',409);
-    $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$conversationId);$pdo->beginTransaction();
+    $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$conversationId);vp3_music_performance_begin_v1($pdo);
     try{
         $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$conversationId,true);$row=vp3_music_performance_row_v1($pdo,$scope,$reference,true);
         vp3_music_performance_load_v1($pdo,$scope,$row,$resultHash);
+        if((int)$row['conversation_id']!==$conversationId)throw new RuntimeException('Acknowledge the live report only in its original private Chat.',409);
         $expected=hash('sha256',vp3_music_performance_encode_v1([$row['review_nonce'],$row['id'],$row['result_hash'],(string)$row['sequence_id']]));
         if($generation!==(string)$row['sequence_id']||!hash_equals($expected,$token))throw new RuntimeException('The displayed report acknowledgment is invalid.',409);
         $replayed=$row['reviewed_at']!==null;
         if(!$replayed){if((int)$row['review_expires_at']<time())throw new RuntimeException('This report acknowledgment expired. Open a fresh report to review it.',410);$row['reviewed_at']=time();
             $pdo->prepare('UPDATE music_performance_snapshots_v1 SET reviewed_at=? WHERE id=? AND reviewed_at IS NULL')->execute([$row['reviewed_at'],$row['id']]);}
-        $pdo->commit();
+        vp3_music_performance_load_v1($pdo,$scope,$row,$resultHash);$pdo->commit();
     }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
     return ['ok'=>true,'reference'=>$reference,'result_hash'=>$resultHash,'reviewed_at'=>gmdate('c',(int)$row['reviewed_at']),'replayed'=>$replayed,'generation'=>$generation];
 }
@@ -411,5 +522,17 @@ function vp3_music_performance_latest_reviewed_v1(PDO $pdo,array $user,int $agen
     $q->execute([$scope['owner_user_id'],$agentId]);$row=$q->fetch(PDO::FETCH_ASSOC);if(!$row)return null;
     try{$result=vp3_music_performance_load_v1($pdo,$scope,$row,$row['result_hash']);}
     catch(RuntimeException $error){if(in_array((int)$error->getCode(),[403,404,409,410,503],true))return null;throw $error;}
-    return array_intersect_key($result,array_flip(['protocol','owner_user_id','agent_id','conversation_id','reference','result_hash','workspace','view','snapshot_at','period','selectors','summary','coverage','availability','actions','observations','recommendation','origin']));
+    return array_intersect_key($result,array_flip(['protocol','owner_user_id','agent_id','conversation_id','reference','result_hash','workspace','view','snapshot_at','period','selectors','selection_labels','summary','coverage','availability','actions','observations','recommendation','origin']));
+}
+
+/** Final optional-source guard: no new lookup, aggregate, proof or review. */
+function vp3_music_performance_latest_guard_v1(PDO $pdo,array $user,int $agentId,int $cid,?array $projection): ?array
+{
+    if($projection===null)return null;
+    try{
+        if(($projection['protocol']??null)!==VP3_MUSIC_PERFORMANCE_PROTOCOL_V1||($projection['owner_user_id']??null)!==(int)$user['id']
+            ||($projection['agent_id']??null)!==$agentId||($projection['conversation_id']??null)!==$cid||!is_array($projection['reference']??null)||!is_string($projection['result_hash']??null))return null;
+        $current=vp3_music_performance_read_v1($pdo,$user,$agentId,$cid,$projection['reference'],$projection['result_hash']);
+        return array_intersect_key($current,array_flip(['protocol','owner_user_id','agent_id','conversation_id','reference','result_hash','workspace','view','snapshot_at','period','selectors','selection_labels','summary','coverage','availability','actions','observations','recommendation','origin']));
+    }catch(Throwable){return null;}
 }

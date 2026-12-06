@@ -15,6 +15,8 @@ catch(MusicIntakeUpgradeRequiredV1 $error){http_response_code(503);?><!doctype h
 catch(Throwable $error){http_response_code(403);exit('This Music Workspace is unavailable with your current access.');}
 $albums=artist_music_v185_albums($pdo,$workspaceId,true);
 $albumOptions=array_map(static fn(array $album):array=>['id'=>(int)$album['id'],'title'=>(string)$album['title']],$albums);
+try{$scope=music_intake_scope_v1($pdo,$user,$workspaceId);}
+catch(Throwable $error){http_response_code(403);exit('This Music Workspace is unavailable with your current access.');}
 $config=['owner_user_id'=>(int)$user['id'],'workspace_id'=>$workspaceId,'csrf_token'=>csrf_token(),
     'endpoint'=>url('/api/music-intake-v1.php'),'stem_endpoint'=>url('/api/stem-direct-v79.php'),'albums'=>$albumOptions];
 $memberHeaderUser=$user;$memberHeaderTitle='Add several songs';$memberHeaderSubtitle=$scope['workspace']['name'];$memberHeaderActions='';

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {startMusicPerformanceFixture,startMusicPerformanceDestinationFixture,performanceRoute} from './music-performance-fixture-v1.mjs';
@@ -280,7 +281,23 @@ const plan={operation:'music_performance_read',ids:['music.performance.read'],wo
 const ready=page=>page.waitForFunction(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87?.isReady?.());
 const cardReady=page=>page.waitForFunction(()=>document.querySelector('.vp3-music-performance')?.dataset.performanceState==='ready');
 const send=async(page,text)=>{await page.locator('#chatInput').fill(text);await page.locator('#sendChatButton').click();};
-const capture=async(page,name)=>{await page.screenshot({path:join(artifacts,name),fullPage:false});screenshots.push(name);};
+const capture=async(page,name,anchor=null)=>{
+  if(anchor)await anchor.evaluate(async node=>{
+    node.scrollIntoView({block:'start'});
+    await new Promise((resolve,reject)=>{
+      const started=performance.now();let previous=null,stable=0;
+      const check=now=>{
+        const top=node.getBoundingClientRect().top;
+        stable=previous!==null&&Math.abs(previous-top)<.1?stable+1:0;previous=top;
+        if(stable>=4&&now-started>=100)resolve();
+        else if(now-started>3000)reject(new Error('The normal Chat scroll did not settle before capture.'));
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    });
+  });
+  await page.screenshot({path:join(artifacts,name),fullPage:false});screenshots.push(name);
+};
 const geometry=async(page,card,label)=>{
   const result=await card.evaluate(node=>({viewport:innerWidth,documentWidth:document.documentElement.scrollWidth,
     cardWidth:node.getBoundingClientRect().width,cardScroll:node.scrollWidth,cardClient:node.clientWidth,
@@ -291,6 +308,23 @@ const geometry=async(page,card,label)=>{
   ok(result.controls.every(x=>x.height>=44),label+' controls and disclosures have44px targets');
   evidence.push({label,geometry:result});
 };
+const mountActivityCenter=async page=>{
+  await page.evaluate(()=>{
+    const cfg=window.STONEFELLOW_CHAT;
+    window.STONEFELLOW_NOTIFICATION_DRAWER={endpoint:'/api/_fixture-notifications.php',topOfMindEndpoint:'/api/agent-top-of-mind-v1.php',
+      userId:cfg.userId,agentId:cfg.agentId,csrf:cfg.csrf,workingAttentionBinding:cfg.workingAttentionBinding};
+    const menu=document.createElement('div');menu.id='chatNotificationMenu';
+    const button=document.createElement('button');button.id='chatNotificationButton';button.type='button';button.className='chat-icon-button';button.textContent='○';button.setAttribute('aria-label','Activity Center');menu.append(button);
+    const actions=document.createElement('div');actions.className='chat-topbar-actions';
+    const profile=document.createElement('div');profile.id='chatProfileMenu';actions.append(menu,profile);document.querySelector('.chat-topbar').append(actions);
+  });
+  for(const file of ['agent-top-of-mind-v1.css','chat-notifications-drawer-v240.css'])await page.addStyleTag({url:f.base+'/'+file});
+  for(const file of ['chat-notifications-drawer-v240.js','agent-top-of-mind-v1.js'])await page.addScriptTag({url:f.base+'/'+file});
+};
+const barrier=()=>{let release;const promise=new Promise(resolve=>release=resolve);return {promise,release};};
+const waitForGate=async(gate,label)=>{let timer;try{return await Promise.race([gate.promise,new Promise((_,reject)=>{
+  timer=setTimeout(()=>reject(new Error(label+' did not reach the actual HTTP boundary.')),20000);
+})]);}finally{clearTimeout(timer);}};
 try{
   await f.plan(query,plan);
   browser=await playwright[browserName].launch(launch);
@@ -382,11 +416,11 @@ try{
 
   for(const [width,height,label] of [[1440,1000,'desktop'],[390,844,'phone390'],[320,700,'phone320']]){
     await page.setViewportSize({width,height});await card.evaluate(n=>n.scrollIntoView({block:'start'}));await geometry(page,card,label);
-    await capture(page,'report-'+label+'.png');
+    await capture(page,'report-'+label+'.png',card);
     await card.getByText('Source-page activity (2)',{exact:true}).click();
     await card.getByText('Source-page activity (2)',{exact:true}).scrollIntoViewIfNeeded();
     ok((await card.textContent()).includes('Registered site · reported page'),label+' states reported source-page provenance');
-    await capture(page,'sources-'+label+'.png');
+    await capture(page,'sources-'+label+'.png',card.getByText('Source-page activity (2)',{exact:true}).locator('..'));
     await card.getByText('Source-page activity (2)',{exact:true}).click();
     const action=card.locator('[data-performance-refresh]');await action.scrollIntoViewIfNeeded();
     await card.locator('.vp3-performance-actions a').focus();await page.keyboard.press('Tab');
@@ -619,15 +653,79 @@ try{
   equal(await other.evaluate(value=>window.VP3_MUSIC_PERFORMANCE_V1.open(value),projected),true,'Same-Agent rediscovery uses the currently open authorized Chat');await cardReady(other);
   await geometry(other,other.locator('.vp3-music-performance'),'Rediscovered desktop report');
   equal((await f.latest(15)).reference,previousReviewed,'Read-only rediscovery cannot replace Last report');
-  await f.rows('UPDATE artist_workspaces_v181 SET artist_user_id=2 WHERE id=330');
-  await other.locator('[data-performance-refresh]').click();
-  await other.waitForFunction(()=>document.querySelector('.vp3-music-performance')?.dataset.performanceState==='error');
-  ok(!(await other.locator('#chatThread').textContent()).includes('Performance Studio'),'Current authority loss clears workspace and figures from the whole message');
-  equal(await other.locator('.vp3-music-performance a,.vp3-music-performance [data-performance-refresh]').count(),0,'Revoked card exposes no report or refresh action');
-  await geometry(other,other.locator('.vp3-music-performance'),'Unavailable rediscovered report');
-  await other.locator('.vp3-music-performance').evaluate(n=>n.scrollIntoView({block:'start'}));
+  equal(await other.evaluate(value=>window.VP3_MUSIC_PERFORMANCE_V1.open(value),projected),true,'A second currently authorized card opens the same workspace snapshot');
+  const sameWorkspace=other.locator('.vp3-music-performance');equal(await sameWorkspace.count(),2,'Two private330 report cards are present before revocation');
+  await f.rows('INSERT INTO artist_workspaces_v181(id,artist_user_id,workspace_name) VALUES(331,1,?)',['Unrelated Studio']);
+  const independent=(await f.performance('report',{conversation_id:15,request_id:randomUUID(),view:'dated',selectors:{...report.selectors,workspace_id:331}}));
+  equal(independent.response.status,200,'An unrelated owned workspace has its own actual canonical report');
+  equal(await other.evaluate(value=>window.VP3_MUSIC_PERFORMANCE_V1.open(value),independent.data.performance),true,'The unrelated workspace report opens alongside the private cards');
+  const firstPrivate=sameWorkspace.nth(0),secondPrivate=sameWorkspace.nth(1),unrelated=sameWorkspace.nth(2);
+  equal(await unrelated.locator('h3').textContent(),'Unrelated Studio','The third card belongs to a distinct authorized workspace');
+  await mountActivityCenter(other);
+
+  // Hold real successful replies from before revocation, then allow a second
+  // real refresh to observe the committed loss of workspace authority. Neither
+  // the older card reply nor a delayed Last report poll may restore private data.
+  const oldReportReady=barrier(),oldReportRelease=barrier(),oldReportDone=barrier();
+  const deniedReady=barrier(),deniedRelease=barrier(),deniedDone=barrier();
+  let reportsIntercepted=0,oldReportStatus,deniedStatus;
+  await other.route('**'+performanceRoute,async route=>{
+    if(route.request().postDataJSON()?.action!=='report'){await route.continue();return;}
+    reportsIntercepted++;
+    if(reportsIntercepted===1){
+      const response=await route.fetch();oldReportStatus=response.status();oldReportReady.release();
+      await oldReportRelease.promise;try{await route.fulfill({response});}catch(error){
+        if(!/closed|cancelled|canceled|aborted|not found|already handled/i.test(error.message))throw error;
+      }finally{oldReportDone.release();}return;
+    }
+    if(reportsIntercepted===2){
+      deniedReady.release();await deniedRelease.promise;
+      const response=await route.fetch();deniedStatus=response.status();await route.fulfill({response});deniedDone.release();return;
+    }
+    await route.continue();
+  });
+  await secondPrivate.locator('[data-performance-refresh]').click();await waitForGate(oldReportReady,'The pre-revocation refresh');
+  equal(oldReportStatus,200,'The delayed report was authorized by the real server before revocation');
+  await firstPrivate.locator('[data-performance-refresh]').click();await waitForGate(deniedReady,'The second explicit refresh');
+  await other.evaluate(()=>window.STONEFELLOW_NOTIFICATION_CENTER.openBrain());
+  const mountedLast=other.locator('[aria-label="Last music performance report"]');await mountedLast.waitFor();
+  ok((await mountedLast.textContent()).includes('Performance Studio'),'The mounted Last report initially contains the same private workspace');
+  const oldPollReady=barrier(),oldPollRelease=barrier(),oldPollDone=barrier();let oldPoll;
+  await other.route('**/api/agent-top-of-mind-v1.php*',async route=>{
+    const response=await route.fetch();oldPoll=await response.json();oldPollReady.release();
+    await oldPollRelease.promise;try{await route.fulfill({response});}catch(error){
+      if(!/closed|cancelled|canceled|aborted|not found|already handled/i.test(error.message))throw error;
+    }finally{oldPollDone.release();}
+  });
+  await other.evaluate(()=>window.dispatchEvent(new Event('vp3:music-performance-reviewed')));
+  await waitForGate(oldPollReady,'The pre-revocation Last report poll');
+  equal(oldPoll.state.music_performance_v1.workspace.id,330,'The delayed actual Top of Mind response contains the previously authorized workspace');
+  await f.rows('UPDATE artist_workspaces_v181 SET artist_user_id=2 WHERE id=330');deniedRelease.release();
+  await waitForGate(deniedDone,'The refresh denied after revocation');equal(deniedStatus,403,'The actual current-authority check rejects the revoked workspace');
+  await other.waitForFunction(()=>[...document.querySelectorAll('.vp3-music-performance')].slice(0,2).every(node=>node.dataset.performanceState==='error'));
+  for(const [index,privateCard] of [[1,firstPrivate],[2,secondPrivate]]){
+    ok(!(await privateCard.textContent()).includes('Performance Studio'),'Revocation removes private workspace text from card'+index);
+    equal(await privateCard.locator('.vp3-performance-metrics,a,[data-performance-refresh]').count(),0,'Revocation removes figures and report actions from card'+index);
+  }
+  equal(await unrelated.getAttribute('data-performance-state'),'ready','The unrelated authorized workspace remains usable');
+  equal(await unrelated.locator('.vp3-performance-metrics strong').allTextContents(),['0','0 s','Unknown','0'],'The unrelated canonical figures are preserved');
+  equal(await unrelated.locator('a,[data-performance-refresh]').count(),3,'The unrelated report retains its native, recommendation and Refresh actions');
+  await other.waitForFunction(()=>!document.querySelector('[aria-label="Last music performance report"]'));
+  ok(!(await other.locator('#chatNotificationDrawer').textContent()).includes('Performance Studio'),'Workspace denial clears the mounted private Last report');
+  oldReportRelease.release();oldPollRelease.release();await waitForGate(oldReportDone,'The delayed report completion');await waitForGate(oldPollDone,'The delayed Last report completion');
+  await other.waitForLoadState('networkidle');
+  await other.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  equal(await firstPrivate.getAttribute('data-performance-state'),'error','Late successful replies cannot restore the first revoked card');
+  equal(await secondPrivate.getAttribute('data-performance-state'),'error','Late successful replies cannot restore the second revoked card');
+  equal(await mountedLast.count(),0,'A delayed previously authorized poll cannot restore Last report');
+  equal(await unrelated.getAttribute('data-performance-state'),'ready','Delayed private replies do not disturb the unrelated workspace');
+  await other.locator('#chatNotificationDrawer').screenshot({path:join(artifacts,'revoked-top-of-mind-desktop.png')});screenshots.push('revoked-top-of-mind-desktop.png');
+  await other.evaluate(()=>window.STONEFELLOW_NOTIFICATION_CENTER.close());
+  await other.waitForFunction(()=>document.getElementById('chatNotificationDrawer')?.hidden);
+  await other.unroute('**'+performanceRoute);await other.unroute('**/api/agent-top-of-mind-v1.php*');
+  await geometry(other,firstPrivate,'Unavailable rediscovered report');
   equal(await f.latest(15),null,'Revocation also clears Last report on the server');
-  await capture(other,'revoked-desktop.png');await flushNative(other);await other.close();
+  await capture(other,'revoked-desktop.png',firstPrivate);await flushNative(other);await other.close();
   await f.rows('UPDATE artist_workspaces_v181 SET artist_user_id=1 WHERE id=330');
   await f.rows('UPDATE music_listening_sessions_v1 SET accepted_played_ms=20000 WHERE session_id=3301');
 
@@ -641,7 +739,7 @@ try{
     if(body?.action==='send'){sends.push(body);const response=await route.fetch();if(!lostTurn){lostTurn=await response.json();await route.abort('failed');return;}await route.fulfill({response});return;}await route.continue();});
   await send(first,query);await first.waitForFunction(()=>!window.STONEFELLOW_CHAT_CONTINUITY_V87.isBusy());
   ok(lostTurn?.ok,'The first Chat response committed before transport acknowledgement was lost');
-  await first.reload();await ready(first);
+  await first.waitForLoadState('networkidle');await first.reload();await ready(first);
   equal(await first.evaluate(()=>window.STONEFELLOW_CHAT.initialConversationId),lostTurn.conversation_id,'Reloaded server selects the newly allocated positive Chat');
   equal(await first.evaluate(()=>window.STONEFELLOW_CHAT_CONTINUITY_V87.conversationId()),0,'Saved uncertain turn retains original zero despite server default');
   equal(await first.locator('#chatInput').inputValue(),query,'The uncertain draft survives reload');
@@ -650,6 +748,54 @@ try{
   equal(sends.map(x=>x.conversation_id),[0,0],'Both transports retain original Chat zero');
   equal(await count('chat_conversations'),firstCounts.chats+1);equal(await count('chat_messages'),firstCounts.messages+2);equal(await count('fixture_model_calls'),firstCounts.models+1);
   await capture(first,'chat-zero-recovered-phone390.png');await flushNative(first);await firstContext.close();
+
+  // The selected source names must remain visible even when the actual dated
+  // report has no matching activity and therefore no ranked-song rows.
+  const albumTitle='Midnight Sessions — Northern Lights / Acoustic Edition with Previously Unreleased Live Performances from the Desert Studio';
+  await f.rows('INSERT INTO artist_catalog_albums_v181(id,workspace_id,title) VALUES(339,330,?)',[albumTitle]);
+  const selectedResponse=await f.performance('report',{request_id:randomUUID(),view:'dated',selectors:{workspace_id:330,period:'custom',
+    start_date:'2020-01-01',end_date:'2020-01-01',timezone:'America/Phoenix',channel:'provider',traffic:'audience',
+    recording_id:f.seed.recording_id,album_id:339,site_id:f.seed.site_id}});
+  equal(selectedResponse.response.status,200,'The actual filtered zero-activity report is accepted');
+  const selectedReport=selectedResponse.data.performance;
+  equal(selectedReport.ranking.items,[],'The selected report has no ranked rows to supply incidental source names');
+  equal(selectedReport.selection_labels,{recording:'Performance song',album:albumTitle,site:'Artist site'},'The backend captures exact selected names independently of measured activity');
+  const selectedContext=await browser.newContext({viewport:{width:1440,height:1000}}),selectedPage=await selectedContext.newPage();
+  await observePage(selectedPage,'selected-report');
+  await selectedPage.goto(f.base+'/chat.php?conversation_id=14');await ready(selectedPage);
+  equal(await selectedPage.evaluate(value=>window.VP3_MUSIC_PERFORMANCE_V1.open(value),selectedReport),true,'The actual saved selected report opens through the shipped controller');
+  const selectedCard=selectedPage.locator('.vp3-music-performance').last(),selection=selectedCard.locator('.vp3-performance-selection');
+  await selection.waitFor();
+  equal(await selection.locator('dt').allTextContents(),['Recording','Album','Site'],'Every active filter has its own visible label');
+  equal(await selection.locator('dd').allTextContents(),['Performance song',albumTitle,'Artist site'],'The shipped card renders exact canonical selected names');
+  equal(await selectedCard.locator('.vp3-performance-metrics strong').allTextContents(),['0','0 s','Unknown','0'],'Selected names do not fabricate listening or completion');
+  for(const [width,height,label] of [[1440,1000,'desktop'],[390,844,'phone390'],[320,700,'phone320']]){
+    await selectedPage.setViewportSize({width,height});await selectedCard.evaluate(n=>n.scrollIntoView({block:'start'}));
+    await selectedPage.waitForFunction(()=>[...document.querySelectorAll('.vp3-performance-selection dt,.vp3-performance-selection dd')].every(item=>{
+      const r=item.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      return r.top>=0&&r.bottom<=innerHeight&&Boolean(hit&&(hit===item||item.contains(hit)));
+    }));
+    await geometry(selectedPage,selectedCard,'Selected zero-activity '+label);
+    const labels=await selection.evaluate(n=>{
+      const luminance=value=>{const rgb=value.match(/[\d.]+/g)?.slice(0,3).map(Number);if(!rgb||rgb.length!==3)return null;
+        return rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((total,v,index)=>total+v*[.2126,.7152,.0722][index],0);};
+      const background=luminance(getComputedStyle(n).backgroundColor);
+      return [...n.querySelectorAll('dt,dd')].map(item=>{const rect=item.getBoundingClientRect(),foreground=luminance(getComputedStyle(item).color);
+        const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+        return {text:item.textContent,wraps:item.scrollWidth<=item.clientWidth+1,visible:rect.top>=0&&rect.bottom<=innerHeight&&Boolean(hit&&(hit===item||item.contains(hit))),
+          contrast:background===null||foreground===null?0:(Math.max(background,foreground)+.05)/(Math.min(background,foreground)+.05)};});
+    });
+    ok(labels.every(item=>item.wraps),label+' exact selector labels wrap without truncation or horizontal scroll');
+    ok(labels.every(item=>item.visible),label+' all selected labels are visible and unobstructed: '+JSON.stringify(labels));
+    ok(labels.every(item=>item.contrast>=4.5),label+' selected labels meet4.5:1 text contrast using computed colors');
+    evidence.push({label:'selected-labels-'+label,labels});await capture(selectedPage,'selected-zero-'+label+'.png');
+  }
+  const selectedRefresh=selectedCard.locator('[data-performance-refresh]');await selectedRefresh.scrollIntoViewIfNeeded();
+  await selectedCard.locator('.vp3-performance-actions a').focus();await selectedPage.keyboard.press('Tab');
+  equal(await selectedRefresh.evaluate(n=>document.activeElement===n&&getComputedStyle(n).outlineStyle==='solid'),true,'The selected320px report retains visible keyboard focus on Refresh');
+  ok(await selectedRefresh.evaluate(n=>{const r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return hit===n||n.contains(hit);}),
+    'The selected320px report action stays clear of the composer');
+  await capture(selectedPage,'selected-zero-actions-phone320.png');await selectedPage.waitForLoadState('networkidle');await flushNative(selectedPage);await selectedContext.close();
 
   // Open the exact action emitted by a report against the actual native page.
   const nativeContext=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'UTC',extraHTTPHeaders:{'X-User':'11'}});

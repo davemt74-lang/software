@@ -111,9 +111,11 @@ $emptyRequest=['view'=>'dated','selectors'=>['workspace_id'=>330,'period'=>'cust
 $empty=vp3_music_performance_report_v1($pdo,$user,17,170,$emptyRequest,array_replace($context,['request_id'=>performance_uuid()]))['performance'];
 performance_check($empty['summary']['starts']===0&&$empty['summary']['completion_percent']===null&&$empty['recommendation']['kind']==='collect_evidence','empty measured cohorts stay unknown for completion and suggest collecting evidence');
 $pdo->exec("UPDATE artist_workspaces_v181 SET artist_user_id=2 WHERE id=330; INSERT INTO artist_team_members(artist_user_id,member_user_id,team_role) VALUES(2,1,'manager')");
-performance_check(vp3_music_performance_read_v1($pdo,$user,17,170,$p['reference'],$p['result_hash'])['workspace']['id']===330,'current workspace manager can reopen aggregate artist evidence');
+performance_denied(static fn()=>vp3_music_performance_read_v1($pdo,$user,17,170,$p['reference'],$p['result_hash']),[403],'ownership transfer cannot relabel an older owner-bound snapshot');
+$managed=vp3_music_performance_report_v1($pdo,$user,17,170,$request,array_replace($context,['request_id'=>performance_uuid()]))['performance'];
+performance_check($managed['workspace']['id']===330,'current workspace manager can explicitly capture fresh aggregate artist evidence');
 $pdo->exec("UPDATE artist_team_members SET team_role='producer' WHERE artist_user_id=2 AND member_user_id=1");
-performance_denied(static fn()=>vp3_music_performance_read_v1($pdo,$user,17,170,$p['reference'],$p['result_hash']),[403],'producer access does not substitute for workspace track management');
+performance_denied(static fn()=>vp3_music_performance_read_v1($pdo,$user,17,170,$managed['reference'],$managed['result_hash']),[403],'producer access does not substitute for workspace track management');
 $pdo->exec('DELETE FROM artist_team_members WHERE artist_user_id=2 AND member_user_id=1; UPDATE artist_workspaces_v181 SET artist_user_id=1 WHERE id=330');
 require_once dirname(__DIR__).'/includes/participant-updates-v1.php';
 $GLOBALS['VP3_PARTICIPANT_RESOURCE_SCOPE_V1']=['owner'=>1,'agent'=>17,'participant'=>1];

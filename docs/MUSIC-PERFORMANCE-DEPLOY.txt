@@ -22,6 +22,19 @@ workspace reporting retain separate access. Unknown completion remains unknown.
 Period changes are observations, not causal explanations or unique-listener counts.
 All-time means retained measured history; removed/pre-tracking data is unknown.
 
+Private report hardening is additive to the existing snapshot storage. Named
+Agents require the music_performance resource policy for the exact workspace.
+New snapshots retain a private versioned source binding inside their hashed
+payload; public responses omit that binding. Saved snapshots created before
+the binding was available require an explicit Refresh. No inferred provenance
+is backfilled and no saved analytics are silently recalculated.
+
+Changing a workspace owner or moving/deleting a referenced recording, album or
+provider site withdraws the saved report. Current authority is rechecked at the
+completed live, history and Top of Mind response boundaries. Subsequent model
+history carries only a generic private-report marker. Voice retry identities
+retain the original requested Chat; review acknowledgments require that origin.
+
 The exact scoped acceptance and release record belongs to the implementation PR
 and docs/music-listening/ARTIST-PERFORMANCE-ASSISTANT.md. Automated fixtures use
 controlled model classification and synthetic listening evidence. Development

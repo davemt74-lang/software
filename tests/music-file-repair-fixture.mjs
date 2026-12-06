@@ -15,7 +15,7 @@ function require_permission($key):void{if(!has_permission($key,current_user())){
 function can_view_track(array $t,?array $u=null):bool{return can_manage_track_production($t,$u);}
 function require_login():void{if(!current_user()){http_response_code(401);exit('Sign in');}}
 function user_has_role(string $role,?array $u=null):bool{return ($u??current_user())['role']===$role;}
-function has_permission(string $key,?array $u=null):bool{return $key==='chat.access';}
+function has_permission(string $key,?array $u=null):bool{return !empty(($u??current_user())['is_active'])&&in_array($key,['chat.access','account.access'],true);}
 function music_workspace_enabled_v320(array $u):bool{return !empty($u['enabled']);}
 function table_exists(string $t):bool{$q=db()->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");$q->execute([$t]);return (bool)$q->fetchColumn();}
 function column_exists(string $t,string $c):bool{return in_array($c,array_column(db()->query('PRAGMA table_info('.$t.')')->fetchAll(),'name'),true);}

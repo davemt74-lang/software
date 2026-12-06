@@ -77,22 +77,88 @@ function vp3_music_performance_chat_reply_v1(array $performance,?array $proof=nu
 
 function vp3_music_performance_chat_clarify_v1(string $message,array $choices=[]): array
 {
-    if($choices)$message.=' '.implode('; ',array_map(static fn(array $row):string=>$row['name'].' (workspace '.$row['id'].')',array_slice($choices,0,10))).'.';
+    $choices=array_slice($choices,0,10);
+    if($choices)$message.=' '.implode('; ',array_map(static fn(array $row):string=>$row['name'].' (workspace '.$row['id'].')',$choices)).'.';
     return ['handled'=>true,'music_performance_handled_v1'=>true,'answer'=>$message,'actions'=>[],'sources'=>[],
-        'tool_receipt'=>vp3_tool_receipt_v1('music.performance.read','read','clarification_required')];
+        'tool_receipt'=>vp3_tool_receipt_v1('music.performance.read','read','clarification_required')]
+        +($choices?['music_performance_choices_v1'=>array_map(static fn(array $row):array=>[
+            'id'=>$row['id'],'owner_user_id'=>$row['owner_user_id']],$choices)]:[]);
+}
+
+/** Live-only choices are reprojected after later collectors, immediately before output. */
+function vp3_music_performance_chat_choices_release_v1(PDO $pdo,array $user,int $agentId,int $conversationId,array $tool): string
+{
+    $references=$tool['music_performance_choices_v1']??null;
+    if($references===null)return (string)($tool['answer']??'');
+    if(($tool['tool_receipt']['capability']??null)!=='music.performance.read'||($tool['tool_receipt']['status']??null)!=='clarification_required'
+        ||!is_array($references)||!array_is_list($references)||!$references||count($references)>10)
+        throw new RuntimeException('The current workspace choices could not be verified.',409);
+    $scope=vp3_music_performance_scope_v1($pdo,$user,$agentId,$conversationId);$choices=[];$seen=[];
+    foreach($references as $reference){
+        if(!is_array($reference)||array_keys($reference)!==['id','owner_user_id']||!is_int($reference['id'])||$reference['id']<1
+            ||!is_int($reference['owner_user_id'])||$reference['owner_user_id']<1||isset($seen[$reference['id']]))
+            throw new RuntimeException('The current workspace choices could not be verified.',409);
+        $seen[$reference['id']]=true;
+        try{$row=vp3_music_performance_workspace_v1($pdo,$scope,$reference['id']);}
+        catch(RuntimeException $error){if($error instanceof PDOException||!in_array((int)$error->getCode(),[403,404],true))throw $error;continue;}
+        if((int)$row['artist_user_id']!==$reference['owner_user_id'])continue;
+        $choices[]=['id'=>$reference['id'],'owner_user_id'=>$reference['owner_user_id'],'name'=>music_analytics_v1_text($row['workspace_name'])];
+    }
+    // A later choice lookup must not retain an earlier changed source.
+    foreach($choices as $index=>$choice){
+        try{$row=vp3_music_performance_workspace_v1($pdo,$scope,$choice['id']);}
+        catch(RuntimeException $error){if($error instanceof PDOException||!in_array((int)$error->getCode(),[403,404],true))throw $error;unset($choices[$index]);continue;}
+        if((int)$row['artist_user_id']!==$choice['owner_user_id']||music_analytics_v1_text($row['workspace_name'])!==$choice['name'])unset($choices[$index]);
+    }
+    vp3_music_performance_scope_v1($pdo,$scope['user'],$agentId,$conversationId);
+    return vp3_music_performance_chat_clarify_v1($choices?'Which Music Workspace should I report on?':
+        'I could not find a currently authorized Music Workspace matching that request. Choose its exact workspace.',array_values($choices))['answer'];
+}
+
+/** Clarification names are live choices, not retained report evidence. */
+function vp3_music_performance_chat_storage_v1(array $tool,string $answer,array $context): array
+{
+    if(($tool['tool_receipt']['capability']??null)!=='music.performance.read')return [$answer,$context];
+    unset($context['music_performance_choices_v1']);
+    $context['music_performance_private_v1']=true;$context['skip_brain_archive']=true;
+    foreach(['sources','actions','media','stem_media','cards','agent_context','knowledge','cognitive_turn','sticky_notes'] as $field)$context[$field]=[];
+    foreach(['canvas_media','navigation_context','task_context','transcript_context','system_app_plan','system_app_action_card','profile_webmcp_plan','profile_webmcp_return'] as $field)$context[$field]=null;
+    $context['playlist_title']='';
+    return ['A private Music Workspace report needed a more specific request. Ask again to see current choices.',$context];
 }
 
 function vp3_music_performance_chat_execute_v1(PDO $pdo,array $user,array $principal,array $plan,array $context=[]): array
 {
     if(is_array($context['music_performance_context_v1']??null))$context=array_replace($context,$context['music_performance_context_v1']);
     $query=$context['query']??'';if(!is_string($query)||trim($query)==='')throw new RuntimeException('Use the current saved request for a performance report.',409);$query=trim($query);
-    $plan=vp3_music_performance_plan_v1($plan,$query);$agent=(int)($principal['agent_id']??0);$cid=(int)($context['conversation_id']??0);
+    $agent=(int)($principal['agent_id']??0);$cid=(int)($context['conversation_id']??0);
     $scope=vp3_music_performance_scope_v1($pdo,$user,$agent,$cid);
+    if(($principal['kind']??null)!==$scope['principal']['kind']||($agent>0&&(int)($principal['owner_user_id']??0)!==$scope['owner_user_id']))throw new RuntimeException('Use the current owner Agent in a private Chat.',403);
     if(($context['authority']??null) instanceof Closure)($context['authority'])();
+    $mid=(int)($context['user_message_id']??0);$requestId=(string)($context['request_id']??'');
+    if($requestId===''){
+        if($mid<1)throw new RuntimeException('A stable performance request is required.',409);
+        $hex=hash('sha256',vp3_music_performance_encode_v1(['legacy-performance',$scope['owner_user_id'],$agent,$cid,$mid,hash('sha256',$query)]));
+        $requestId=substr($hex,0,8).'-'.substr($hex,8,4).'-4'.substr($hex,13,3).'-a'.substr($hex,17,3).'-'.substr($hex,20,12);
+    }
+    $existing=vp3_music_performance_chat_replay_v1($pdo,$scope['user'],$agent,$requestId,$context['requested_conversation_id']??$cid,$query);
+    if($existing!==null)return $existing['tool_result'];
+    $plan=vp3_music_performance_plan_v1($plan,$query);
     // A model can choose report semantics, but cannot choose an arbitrary
     // authorized workspace or a private entity identifier the owner did not name.
-    preg_match_all('/\bworkspace\s*(?:id\s*)?[:=#]?\s*([0-9]{1,16})(?![0-9])/iu',$query,$matches);
-    $explicitIds=array_values(array_unique($matches[1]??[]));
+    if(preg_match('/\bworkspaces?\s*(?:ids?\s*)?[:=#]?\s*[0-9]+\s*(?:[,\x2f&]|\b(?:and|or)\b)\s*[0-9]/iu',$query))
+        return vp3_music_performance_chat_clarify_v1('Choose one exact Music Workspace for this report.');
+    preg_match_all('/\bworkspaces?\s*(?:ids?\s*)?[:=#]?\s*([+-]?[0-9][\p{L}\p{N}_.+-]*)/iu',$query,$matches);
+    $explicitIds=[];
+    foreach($matches[1]??[] as $token){
+        // A sentence-ending period is punctuation. A decimal, exponent, signed
+        // or suffixed token is not a partial integer or an unspecified scope.
+        $id=rtrim($token,'.');
+        if(!preg_match('/\A[1-9][0-9]{0,9}\z/D',$id)||(float)$id>2147483647)
+            return vp3_music_performance_chat_clarify_v1('Use one valid integer Music Workspace identifier for this report.');
+        $explicitIds[]=$id;
+    }
+    $explicitIds=array_values(array_unique($explicitIds));
     if(count($explicitIds)>1)return vp3_music_performance_chat_clarify_v1('Choose one exact Music Workspace for this report.');
     if($explicitIds){
         $explicit=$explicitIds[0];
@@ -105,21 +171,23 @@ function vp3_music_performance_chat_execute_v1(PDO $pdo,array $user,array $princ
     if(($plan['album_id']??0)>0&&!preg_match('/\balbum\s*(?:id\s*)?[:=#]?\s*'.preg_quote((string)$plan['album_id'],'/').'(?![0-9])/iu',$query))
         return vp3_music_performance_chat_clarify_v1('Choose the exact album identifier for this report, or ask for the whole workspace.');
     if(isset($plan['workspace_id'])){
-        if(!music_analytics_v1_can_view($pdo,$scope['user'],$plan['workspace_id']))throw new RuntimeException('This workspace report is not currently available to you.',403);
+        vp3_music_performance_workspace_v1($pdo,$scope,$plan['workspace_id']);
         $wid=$plan['workspace_id'];
     }else{
-        $choices=vp3_music_performance_workspaces_v1($pdo,$scope['user'],$plan['workspace']??null);
+        $choices=[];
+        foreach(vp3_music_performance_workspaces_v1($pdo,$scope['user'],$plan['workspace']??null) as $workspace){
+            try{$row=vp3_music_performance_workspace_v1($pdo,$scope,$workspace['id']);}
+            catch(RuntimeException $error){if($error instanceof PDOException)throw $error;continue;}
+            $choices[]=['id'=>$workspace['id'],'owner_user_id'=>(int)$row['artist_user_id'],'name'=>music_analytics_v1_text($row['workspace_name'])];
+        }
         if(count($choices)!==1)return vp3_music_performance_chat_clarify_v1(!$choices?'I could not find a currently authorized Music Workspace matching that request. Choose its exact workspace.':'Which Music Workspace should I report on?',$choices);
         $wid=$choices[0]['id'];
     }
     $selectors=array_intersect_key($plan,array_flip(['period','start_date','end_date','timezone','channel','traffic','recording_id','album_id','site_id']));$selectors['workspace_id']=$wid;
-    if($plan['view']==='dated'&&!isset($selectors['timezone'])&&isset($context['timezone']))$selectors['timezone']=$context['timezone'];
-    $mid=(int)($context['user_message_id']??0);$requestId=(string)($context['request_id']??'');
-    if($requestId===''){
-        // Legacy callers can recover only their original canonical user turn.
-        if($mid<1)throw new RuntimeException('A stable performance request is required.',409);
-        $hex=hash('sha256',vp3_music_performance_encode_v1(['legacy-performance',$scope['owner_user_id'],$agent,$cid,$mid,hash('sha256',$query)]));
-        $requestId=substr($hex,0,8).'-'.substr($hex,8,4).'-4'.substr($hex,13,3).'-a'.substr($hex,17,3).'-'.substr($hex,20,12);
+    if($plan['view']==='dated'&&!isset($selectors['timezone'])){
+        if(!function_exists('agent_scheduling_schema_ready_v430'))require_once __DIR__.'/agent-scheduling-v430.php';
+        if(!function_exists('user_calendar_default_timezone_v1300'))require_once __DIR__.'/user-calendar-v1300.php';
+        $selectors['timezone']=user_calendar_default_timezone_v1300($pdo,$scope['user']);
     }
     $response=vp3_music_performance_report_v1($pdo,$scope['user'],$agent,$cid,['view'=>$plan['view'],'selectors'=>$selectors],
         ['kind'=>'chat','request_id'=>$requestId,'requested_conversation_id'=>$context['requested_conversation_id']??$cid,
@@ -145,7 +213,14 @@ function vp3_music_performance_chat_history_v1(PDO $pdo,array $user,int $agentId
 {
     foreach($rows as &$row){
         if(($row['role']??null)!=='assistant')continue;$context=json_decode((string)($row['context_json']??''),true);
-        if(!is_array($context)||!array_key_exists('music_performance_v1',$context))continue;
+        if(!is_array($context))continue;
+        if(!array_key_exists('music_performance_v1',$context)){
+            if(!empty($context['music_performance_private_v1'])||($context['tool_receipt']['capability']??null)==='music.performance.read'){
+                [$row['message'],$context]=vp3_music_performance_chat_storage_v1(['tool_receipt'=>['capability'=>'music.performance.read']],(string)$row['message'],$context);
+                $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+            }
+            continue;
+        }
         $marker=$context['music_performance_v1'];unset($context['music_performance_v1'],$context['music_performance_review_v1']);
         $context['sources']=$context['actions']=$context['media']=[];$context['skip_brain_archive']=true;
         try{
@@ -155,6 +230,34 @@ function vp3_music_performance_chat_history_v1(PDO $pdo,array $user,int $agentId
         }catch(RuntimeException $error){if(!in_array((int)$error->getCode(),[403,404,409,410,422,503],true))throw $error;
             $row['message']='This saved artist performance report is unavailable with current access.';unset($context['tool_receipt']);}
         $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    }unset($row);return vp3_music_performance_history_guard_v1($pdo,$user,$agentId,$conversationId,$rows);
+}
+
+/** Call again after other history collectors; every surviving reply is exact. */
+function vp3_music_performance_history_guard_v1(PDO $pdo,array $user,int $agentId,int $cid,array $rows): array
+{
+    foreach($rows as &$row){
+        if(($row['role']??null)!=='assistant')continue;$context=json_decode((string)($row['context_json']??''),true);
+        if(!is_array($context)||!array_key_exists('music_performance_v1',$context))continue;
+        $marker=$context['music_performance_v1'];unset($context['music_performance_v1'],$context['music_performance_review_v1']);
+        $context['sources']=$context['actions']=$context['media']=$context['stem_media']=[];$context['canvas_media']=null;$context['skip_brain_archive']=true;
+        try{
+            if(!is_array($marker))throw new RuntimeException('The saved performance marker is invalid.',409);
+            $tool=vp3_music_performance_chat_project_v1($pdo,$user,$agentId,$cid,$marker,(int)$row['id']);
+            $row['message']=$tool['answer'];$context['music_performance_v1']=$tool['music_performance_snapshot_v1'];$context['tool_receipt']=$tool['tool_receipt'];
+        }catch(Throwable){$row['message']='This saved artist performance report is unavailable with current access.';unset($context['tool_receipt']);}
+        $row['context_json']=json_encode($context,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    }unset($row);return $rows;
+}
+
+/** A private saved report is not context for an unrelated model turn. */
+function vp3_music_performance_model_history_v1(array $rows): array
+{
+    foreach($rows as &$row){
+        if(($row['role']??null)!=='assistant')continue;$context=json_decode((string)($row['context_json']??''),true);
+        if(!is_array($context)||(!array_key_exists('music_performance_v1',$context)&&empty($context['music_performance_private_v1'])&&($context['tool_receipt']['capability']??null)!=='music.performance.read'))continue;
+        $row['message']='This prior turn concerned a private Music Workspace report.';
+        $row['context_json']='{"music_performance_private_v1":true,"skip_brain_archive":true,"sources":[],"actions":[]}';
     }unset($row);return $rows;
 }
 
@@ -165,7 +268,7 @@ function vp3_music_performance_chat_bind_reply_v1(PDO $pdo,array $user,array $pr
     $marker=$toolResult['music_performance_snapshot_v1']??null;
     if(!is_array($marker))throw new RuntimeException('An exact performance result is required.',409);
     $agent=(int)($principal['agent_id']??0);$scope=vp3_music_performance_scope_v1($pdo,$user,$agent,$conversationId);
-    $pdo->beginTransaction();
+    vp3_music_performance_begin_v1($pdo);
     try{
         $scope=vp3_music_performance_scope_v1($pdo,$user,$agent,$conversationId,true);
         $row=vp3_music_performance_row_v1($pdo,$scope,$marker['reference']??[],true);
@@ -180,6 +283,7 @@ function vp3_music_performance_chat_bind_reply_v1(PDO $pdo,array $user,array $pr
         if(!$already){
             $tool=vp3_music_performance_chat_reply_v1($performance,$proof,!empty($toolResult['replayed']),(int)$row['user_message_id']);
             $mid=$persistAssistant($tool,vp3_music_performance_chat_reference_v1($performance));
+            if(!$pdo->inTransaction())throw new LogicException('The report persistence callback changed its transaction.');
             if(!is_int($mid)||$mid<1)throw new RuntimeException('The report reply could not be saved.',409);
             $row['assistant_message_id']=$mid;
             $q=$pdo->prepare('UPDATE music_performance_snapshots_v1 SET assistant_message_id=? WHERE id=? AND assistant_message_id IS NULL');$q->execute([$mid,$row['id']]);

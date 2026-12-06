@@ -4,7 +4,9 @@
   if (window.VP3_MUSIC_PERFORMANCE_V1) return;
   const config = window.VP3_MUSIC_PERFORMANCE_V1_CONFIG || {};
   const protocol = 'vp3_music_performance_v1';
-  const records = new Set(), attached = new WeakMap();
+  const records = new Set(), attached = new WeakMap(), workspaceAccess = new Map();
+  let authorityVersion = 0;
+  const accessChangedMessage = 'Workspace access changed. Reopen this report after confirming your access.';
   const id = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
   const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
@@ -42,6 +44,16 @@
       && id(value.reference.id) && hash(value.result_hash)
       ? {protocol,owner_user_id:value.owner_user_id,agent_id:value.agent_id,conversation_id:value.conversation_id,
         reference:{kind:'snapshot',id:value.reference.id},result_hash:value.result_hash} : null;
+  }
+  function workspaceKey(value, workspaceId) {
+    return positive(value?.owner_user_id) && Number.isSafeInteger(value.agent_id) && value.agent_id >= 0 && positive(workspaceId)
+      ? [value.owner_user_id,value.agent_id,workspaceId].join(':') : null;
+  }
+  function workspaceAvailable(value, startedGeneration = authorityVersion) {
+    const exact = marker(value), key = exact && workspaceKey(exact,value.workspace?.id);
+    if (!key || !count(startedGeneration)) return false;
+    const access = workspaceAccess.get(key);
+    return !access || !access.blocked && access.generation <= startedGeneration;
   }
   function current(record, action = false) {
     return records.has(record) && attached.get(record.message) === record && record.card.isConnected
@@ -85,6 +97,13 @@
       && (value.completion_percent === null || typeof value.completion_percent === 'number'
         && Number.isFinite(value.completion_percent) && value.completion_percent >= 0 && value.completion_percent <= 100);
   }
+  function selectionLabels(value) {
+    if (value === undefined || value === null) return true;
+    const limits = {recording:190,album:190,site:120};
+    return typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([key,label]) =>
+      Object.prototype.hasOwnProperty.call(limits,key) && (label === null || typeof label === 'string'
+        && Array.from(label).length <= limits[key] && !/[\u0000-\u001f\u007f]/.test(label)));
+  }
   function validReport(value, expected) {
     const ref = marker(value);
     if (!ref || ref.reference.id !== expected.reference.id || ref.result_hash !== expected.result_hash
@@ -94,7 +113,7 @@
       || !Array.isArray(value.ranking?.items) || value.ranking.items.length > 20
       || !value.ranking.items.every(item => metrics(item?.metrics) && typeof item.title === 'string')
       || !['listening_ms','qualified_plays'].includes(value.ranking.metric)
-      || !Array.isArray(value.actions) || value.actions.length > 4) return false;
+      || !Array.isArray(value.actions) || value.actions.length > 4 || !selectionLabels(value.selection_labels)) return false;
     if (value.view === 'dated' && (!value.period || typeof value.period.start_date !== 'string'
       || typeof value.period.end_date !== 'string' || typeof value.period.timezone !== 'string')) return false;
     if (value.comparison && (value.view !== 'dated' || value.comparison.basis !== 'preceding_equal_calendar_days_v1'
@@ -149,6 +168,18 @@
     const period = report.view === 'totals' ? 'All retained listening' : report.period.start_date + ' — ' + report.period.end_date + ' · ' + report.period.timezone;
     intro.append(node('p',period),node('p','Snapshot: ' + stamp(report.snapshot_at,report.period?.timezone || 'UTC'),'vp3-performance-muted'));
     heading.append(intro); record.card.append(heading);
+    if (report.view === 'dated') {
+      const filters = node('dl','','vp3-performance-selection'); filters.setAttribute('aria-label','Report filters');
+      for (const [key,label,active] of [['recording','Recording',Boolean(report.selectors.recording_id)],
+        ['album','Album',positive(report.selectors.album_id)],['site','Site',Boolean(report.selectors.site_id)]]) {
+        if (!active) continue;
+        const value = report.selection_labels?.[key];
+        const row = node('div'); row.dataset.performanceSelection = key;
+        row.append(node('dt',label),node('dd',typeof value === 'string' && value.trim() ? value : 'Name unavailable in this snapshot'));
+        filters.append(row);
+      }
+      if (filters.children.length) record.card.append(filters);
+    }
     const selected = report.selectors.site_id ? ['provider'] : report.selectors.channel === 'all' ? ['native','provider'] : [report.selectors.channel];
     const measured = selected.some(key => ['native','provider'].includes(key) && report.availability[key] === 'available');
     const metricGrid = node('div','','vp3-performance-metrics');
@@ -305,8 +336,39 @@
       if (record.reviewController === controller) {record.reviewController = null;record.reviewing = false;}
     }
   }
+  function redactWorkspaceRecord(record) {
+    record.controller?.abort(); record.reviewController?.abort(); record.observer?.disconnect();
+    record.controller = record.reviewController = null; record.attempt++; record.refreshAttempt++;
+    record.report = null; record.pending = null; record.proof = null; record.live = false;
+    record.busy = record.reviewing = record.reviewed = record.reviewAttempted = false;
+    const transcript = record.message.querySelector('.message-text');
+    if (transcript) transcript.textContent = accessChangedMessage;
+    record.card.removeAttribute('aria-busy'); record.card.dataset.performanceState = 'error';
+    record.card.replaceChildren(node('h3','Music performance report'),node('p',accessChangedMessage,'vp3-performance-notice'));
+    if (record.temporary) record.card.append(button('Close report',() => dispose(record)));
+  }
+  function invalidateWorkspace(record) {
+    const key = workspaceKey(record.marker,record.workspaceId);
+    if (!key) return false;
+    workspaceAccess.set(key,{generation:++authorityVersion,blocked:true});
+    for (const item of records) if (workspaceKey(item.marker,item.workspaceId) === key) redactWorkspaceRecord(item);
+    window.dispatchEvent(new CustomEvent('vp3:music-performance-access-changed',{detail:{
+      owner_user_id:record.marker.owner_user_id,agent_id:record.marker.agent_id,conversation_id:record.marker.conversation_id,
+      workspace_id:record.workspaceId,generation:authorityVersion}}));
+    return true;
+  }
+  function acceptWorkspace(record, report, startedGeneration) {
+    record.workspaceId = report.workspace.id;
+    const access = workspaceAccess.get(workspaceKey(record.marker,record.workspaceId));
+    // A later successful read cannot authorize a response that began before
+    // the known access change. Keep its generation after reauthorization.
+    if (access && access.generation > startedGeneration) {redactWorkspaceRecord(record);return false;}
+    if (access) access.blocked = false;
+    return true;
+  }
   function fail(record,error,retry) {
     if (!current(record)) { dispose(record); return; }
+    if (error.status === 403 && invalidateWorkspace(record)) return;
     record.reviewController?.abort(); record.reviewController = null; record.reviewing = false;
     record.report = null; record.observer?.disconnect(); record.card.removeAttribute('aria-busy'); record.card.dataset.performanceState = 'error';
     record.card.replaceChildren(node('h3','Music performance report'),node('p',text(error.message) || 'This report could not be opened.','vp3-performance-notice'));
@@ -315,7 +377,7 @@
   }
   async function read(record) {
     if (!current(record)) {dispose(record);return;}
-    record.controller?.abort(); const controller = new AbortController(); record.controller = controller; const attempt = ++record.attempt;
+    record.controller?.abort(); const controller = new AbortController(); record.controller = controller; const attempt = ++record.attempt, startedAuthority = authorityVersion;
     record.report = null; record.card.replaceChildren(node('h3','Music performance report'),node('p','Opening the saved report…'));
     record.card.dataset.performanceState = 'loading'; record.card.setAttribute('aria-busy','true');
     const timeout = setTimeout(() => controller.abort(),15000);
@@ -323,6 +385,7 @@
       const data = await request(record,{action:'read',reference:record.marker.reference,result_hash:record.marker.result_hash},controller.signal);
       if (!current(record) || attempt !== record.attempt) return;
       if (!validReport(data.performance,record.marker)) throw new Error('The saved music report could not be verified.');
+      if (!acceptWorkspace(record,data.performance,startedAuthority)) return;
       render(record,data.performance);
     } catch (error) { if (attempt === record.attempt) fail(record,error,() => void read(record)); }
     finally { clearTimeout(timeout); }
@@ -336,7 +399,7 @@
       if (!uuid(requestId)) return;
       record.pending = {action:'report',request_id:requestId,view:action.view,selectors:copy(action.selectors)};
     }
-    record.busy = true; const attempt = ++record.refreshAttempt;
+    record.busy = true; const attempt = ++record.refreshAttempt, startedAuthority = authorityVersion;
     const controller = new AbortController(); record.controller?.abort(); record.controller = controller;
     record.reviewController?.abort(); record.reviewController = null; record.reviewing = false;
     record.observer?.disconnect(); record.proof = null;
@@ -349,6 +412,7 @@
       if (!current(record) || attempt !== record.refreshAttempt) return;
       const next = marker(data.performance);
       if (!next || !validReport(data.performance,next)) throw new Error('The refreshed report could not be verified.');
+      if (!acceptWorkspace(record,data.performance,startedAuthority)) return;
       record.marker = next; record.pending = null; record.live = true; record.proof = data.music_performance_review_v1 || null;
       record.reviewed = false; record.reviewAttempted = false; render(record,data.performance);
     } catch (error) {
@@ -375,10 +439,14 @@
     const transcript = message?.querySelector?.('.message-text');
     if (transcript) transcript.textContent = exact ? 'Music Workspace performance report' : 'This music performance report is unavailable in the current Chat.';
     if (!message?.isConnected || !exact) return null;
-    const old = attached.get(message); if (old) dispose(old);
+    const old = attached.get(message);
+    const known = positive(value.workspace?.id) ? value.workspace.id : [...records].find(item =>
+      item.marker.owner_user_id === exact.owner_user_id && item.marker.agent_id === exact.agent_id
+      && item.marker.reference.id === exact.reference.id && item.marker.result_hash === exact.result_hash && positive(item.workspaceId))?.workspaceId || 0;
+    if (old) dispose(old);
     const card = node('section','','vp3-music-performance'); card.setAttribute('aria-label','Artist performance report');
     (message.querySelector('.message-body') || message).append(card);
-    const record = {message,card,marker:exact,report:null,attempt:0,controller:null,reviewController:null,observer:null,
+    const record = {message,card,marker:exact,workspaceId:known,report:null,attempt:0,controller:null,reviewController:null,observer:null,
       live:options.live === true,proof:options.music_performance_review_v1 || null,reviewed:false,reviewAttempted:false,reviewing:false,
       pending:null,busy:false,refreshAttempt:0,temporary:options.temporary === true};
     records.add(record); attached.set(message,record); await read(record); return current(record) ? record : null;
@@ -397,7 +465,7 @@
       body.append(node('div','Music Workspace','message-role'),node('div','','message-text'));
       host.append(avatar,body); thread.append(host);
     }
-    const record = await attach(host,exact,{live:false,temporary:!message});
+    const record = await attach(host,value,{live:false,temporary:!message});
     if (!record) {if(!message)host.remove();return false;}
     record.card.tabIndex = -1; record.card.focus({preventScroll:true}); record.card.scrollIntoView({block:'start'}); return true;
   }
@@ -424,7 +492,7 @@
     if (pendingTurn?.id !== requestId) return;
     pendingTurn = null; try { sessionStorage.removeItem(retryKey); } catch (_) {}
   }
-  function clear() {for (const record of [...records]) dispose(record);}
+  function clear() {for (const record of [...records]) dispose(record);workspaceAccess.clear();authorityVersion=0;}
   for (const event of ['stonefellow:chat-context-changing','vp3:participant-selection-changed','pagehide']) window.addEventListener(event,clear);
   document.addEventListener('visibilitychange',() => {
     for (const record of [...records]) {
@@ -435,5 +503,5 @@
       else void read(record);
     }
   });
-  window.VP3_MUSIC_PERFORMANCE_V1 = Object.freeze({attach,open,requestId,completeRequest});
+  window.VP3_MUSIC_PERFORMANCE_V1 = Object.freeze({attach,open,requestId,completeRequest,workspaceAvailable,authorityGeneration:() => authorityVersion});
 })();
