@@ -44,19 +44,20 @@
       finally{if(token===serial)loading=false;}
     }
     async function mutate(action,payload){
-      if(!visible()||saving||loading||!listData)return;
+      if(!visible()||saving||!listData)return;
+      loading=false; // The serial below fences a refresh that was already in progress.
       saving=true;stopVoice();const token=++serial,ref=selected;
       const base={...fields(),share_ref:ref,share_revision:listData.share_revision,...payload},signature=JSON.stringify([action,base]);
       if(!intents.has(signature))intents.set(signature,crypto.randomUUID());status('Saving…');host.setAttribute('aria-busy','true');
       const disabled=[...host.querySelectorAll('button,input,select,textarea')].map(n=>[n,n.disabled]);disabled.forEach(([n])=>n.disabled=true);
       try{
         const data=await request(action,{...base,request_id:intents.get(signature)});if(token!==serial||!visible())return;
-        intents.delete(signature);if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+':reply:'+payload.task_id);if(view!=='all'){
+        intents.delete(signature);if(action==='task_list_add')drafts.delete(ref);if(action==='task_list_reply')drafts.delete(ref+(payload.choice==='replacement'?':replacement:':':reply:')+payload.task_id);if(view!=='all'){
           saving=false;if(!await refresh(true))return;
         }else{listData=data.list;render();}
         status(data.message||'Saved.');
       }catch(error){if(token!==serial||!visible())return;
-        if((action==='task_list_check'||action==='task_list_remove'||action==='task_list_reply'&&['claim','release','done'].includes(payload.choice))&&[403,404,409].includes(error.status)){
+        if((action==='task_list_check'||action==='task_list_remove'||action==='task_list_reply'&&['claim','release','done','replacement'].includes(payload.choice))&&[403,404,409].includes(error.status)){
           intents.delete(signature);saving=false;const updated=await refresh(true);
           if(updated&&selected===ref)status('The item changed. Showing the current list.');
           return;
@@ -112,11 +113,33 @@
       const claimLabel=ft.claimed_by&&(ft.assignment==='this_phone'?'Claimed by you':'Claimed by '+ft.claimed_by);
       row.append(el('p',claimLabel||names[ft.assignment]+' · '+ft.response.replaceAll('_',' ')));
       if(!closed&&ft.reminder&&ft.reminder.state!=='cancelled')row.append(el('p',(ft.reminder.state==='fired'?'Reminder due: ':'Your phone reminder: ')+new Date(ft.reminder.wake_epoch*1000).toLocaleString(undefined,{timeZone:ft.reminder.timezone})+' · '+ft.reminder.timezone));
+      const proposal=ft.replacement;
+      if(proposal){
+        const labels={pending:'Waiting for owner · '+proposal.suggestion,use:'Replacement approved for '+proposal.original,look:'Keep looking for '+proposal.original,skip:'Owner skipped this item'};
+        row.append(el('p',labels[proposal.decision]));
+      }
       if(!ft.can_respond||closed)return;
       const actions=el('div');actions.className='phone-shared-list-actions';
       const reply=(choice,text='')=>mutate('task_list_reply',{...base,choice,text});
       if(ft.response!=='accepted'||ft.assignment!=='this_phone')actions.append(button('I’ll get this',()=>reply('claim')));
-      else actions.append(button('Release claim',()=>reply('release')));
+      else {
+        actions.append(button('Release claim',()=>reply('release')));
+        if(listData.replacements_enabled&&proposal?.decision!=='pending'){
+          const details=el('details'),summary=el('summary','Can’t find it'),form=el('form');
+          const label=el('label','Suggest a replacement'),field=el('textarea'),key=selected+':replacement:'+item.id;
+          field.required=true;field.maxLength=180;field.value=drafts.get(key)||'';details.open=drafts.has(key);
+          field.addEventListener('input',()=>drafts.set(key,field.value));label.append(field);
+          const mic=button('Dictate replacement',()=>{
+            if(voice){stopVoice();return;}
+            voice=window.VP3TaskDictationV1?.capture({current:()=>visible()&&form.isConnected,
+              onText:value=>{field.value=value;drafts.set(key,value);},onStatus:status});
+            if(voice&&!voice.active)voice=null;
+          });
+          const send=el('button','Ask owner');send.type='submit';form.append(label,mic,send);
+          form.addEventListener('submit',event=>{event.preventDefault();if(field.value.trim())void reply('replacement',field.value.trim());});
+          details.append(summary,form);row.append(details);
+        }
+      }
       actions.append(button('Done',()=>reply('done')),button('Blocked',()=>reply('blocked')));row.append(actions);
       const reminder=el('div'),days=el('select');days.setAttribute('aria-label','Days until phone reminder for '+item.title);
       for(let d=1;d<=30;d++){const o=el('option',String(d));o.value=String(d);days.append(o);}

@@ -24,7 +24,7 @@ $newTables=['vp3_phone_test_tabs_v1','vp3_phone_test_runs_v1','vp3_hardware_buil
     'vp3_initiative_youtube_playlist_v1','vp3_profile_canvases_v1','vp3_coding_canvas_image_permissions_v1','vp3_coding_canvas_image_requests_v1','vp3_coding_canvas_image_reuse_v1','vp3_coding_canvas_image_selections_v1','vp3_coding_canvas_image_selection_ops_v1','vp3_canvas_image_chat_v1','vp3_call_image_grants_v1','vp3_call_image_requests_v1','vp3_call_image_reviews_v1','vp3_call_image_review_actions_v1','vp3_call_image_followups_v1','vp3_call_visual_proposals_v1','vp3_call_app_requests_v1'];
 $githubCiTables=['agent_github_ci_insights_v1','agent_github_releases_v1','agent_github_linked_plans_v1','homeserver_linked_release_evidence_v1'];
 $newTables=array_merge($newTables,$githubCallTables,$githubChatTables,$githubCiTables);
-$sharedListTables=['agent_task_phone_item_authors_v1','agent_task_list_settings_v4','agent_task_list_assignments_v4','agent_task_list_phone_prefs_v4','agent_task_list_reminders_v4','agent_task_list_events_v4'];
+$sharedListTables=['agent_task_replacements_v1','agent_task_phone_item_authors_v1','agent_task_list_settings_v4','agent_task_list_assignments_v4','agent_task_list_phone_prefs_v4','agent_task_list_reminders_v4','agent_task_list_events_v4'];
 $newTables=array_merge($newTables,$sharedListTables);
 $shotTables=['vp3_story_shot_lists_v1','vp3_story_shots_v1'];
 $newTables=array_merge($newTables,$shotTables);

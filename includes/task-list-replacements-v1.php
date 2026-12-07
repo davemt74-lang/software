@@ -1,0 +1,107 @@
+<?php
+declare(strict_types=1);
+
+function vp3_replacement_current_v1(array $r,array $task,array $a,?array $grant): bool
+{
+    return $grant && $grant['can_check'] && $grant['share_ref']===$r['share_ref']
+        && (int)$grant['revision']===(int)$r['share_revision']
+        && $a['assignee_ref']===$r['share_ref'] && $a['response']==='accepted'
+        && (int)$a['revision']===(int)$r['assignment_revision']
+        && $task['revision']===$r['task_revision'] && !in_array($task['status'],['cancelled','completed'],true);
+}
+
+function vp3_replacement_chat_v1(PDO $pdo,array $u,int $agent,int $preferred): int
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    $sql='SELECT * FROM chat_conversations WHERE user_id=? AND '.($agent?'user_agent_id=?':'user_agent_id IS NULL');
+    $args=[$u['id']];if($agent)$args[]=$agent;$args[]=$preferred;
+    $q=$pdo->prepare($sql.' ORDER BY CASE WHEN id=? THEN 0 ELSE 1 END,updated_at DESC,id DESC');$q->execute($args);
+    $cid=0;
+    while($row=$q->fetch(PDO::FETCH_ASSOC)){
+        if(empty($row['team_workspace_id'])&&empty($row['artist_workspace_id'])&&empty($row['is_shared'])){$cid=(int)$row['id'];break;}
+    }
+    $q->closeCursor();
+    if(!$cid){
+        require_once __DIR__.'/agent-chat-boundary-v380.php';
+        $cid=(int)vp3_agent_chat_create_conversation_v380($pdo,$u,vp3_private_owner_agent_v1($pdo,$u,$agent,true),'Shared list requests')['id'];
+    }
+    $scope=vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,true);
+    if(!empty($scope['conversation']['artist_workspace_id']))throw new RuntimeException('Open a private Chat.',403);
+    return $cid;
+}
+
+/** The caller owns the account lock and has verified the phone credential and item revision. */
+function vp3_replacement_ask_v1(PDO $pdo,array $u,array $g,array $list,array $task,array $a,mixed $text,DateTimeImmutable $now): string
+{
+    if(!table_exists('agent_task_replacements_v1'))throw new RuntimeException('Run Database Upgrade for replacement requests.',503);
+    if($a['assignee_ref']!==$g['share_ref']||$a['response']!=='accepted')throw new RuntimeException('Claim this item first.',403);
+    if(in_array($task['status'],['cancelled','completed'],true))throw new RuntimeException('This item is closed.',409);
+    if(!is_string($text)||mb_strlen(trim($text))>180)throw new InvalidArgumentException('Enter up to 180 characters.');
+    $title=vp3_task_list_text_v1($text,180);
+    if($title===''||vp3_task_list_key_v1($title)===vp3_task_list_key_v1($task['title']))throw new InvalidArgumentException('Enter a different replacement item.');
+    $last=vp3_task_row_v3($pdo,'SELECT * FROM agent_task_replacements_v1 WHERE list_id=? AND task_id=? ORDER BY message_id DESC LIMIT 1',[$list['id'],$task['id']]);
+    if($last&&$last['decision']==='pending'){
+        if(vp3_replacement_current_v1($last,$task,$a,$g))throw new RuntimeException('A replacement is awaiting a decision.',409);
+        $pdo->prepare("UPDATE agent_task_replacements_v1 SET decision='expired' WHERE message_id=?")->execute([$last['message_id']]);
+    }
+    $owner=(int)$u['id'];$agent=(int)$g['agent_scope_id'];
+    $s=vp3_task_ft_settings_v4($pdo,$owner,$agent,$list['id']);$cid=vp3_replacement_chat_v1($pdo,$u,$agent,(int)$s['conversation_id']);
+    $context=['skip_brain_archive'=>true,'task_context'=>['replacement_request'=>true]];
+    $pdo->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json) VALUES(?,NULL,'assistant',?,?)")->execute([$cid,'Tasks & Lists · A shopper is asking about a replacement.',json_encode($context,JSON_THROW_ON_ERROR)]);
+    $mid=(int)$pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO agent_task_replacements_v1(message_id,conversation_id,owner_user_id,agent_scope_id,list_id,task_id,share_ref,share_revision,assignment_revision,task_revision,original_title,suggestion) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+        ->execute([$mid,$cid,$owner,$agent,$list['id'],$task['id'],$g['share_ref'],$g['revision'],$a['revision'],$task['revision'],$task['title'],$title]);
+    $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now->format('Y-m-d H:i:s'),$cid,$owner]);
+    return 'Replacement request sent to Agent Chat.';
+}
+
+function vp3_replacement_page_v1(PDO $pdo,int $list,array $ids): array
+{
+    if(!$ids||!table_exists('agent_task_replacements_v1'))return [];
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    $q=$pdo->prepare("SELECT r.* FROM agent_task_replacements_v1 r JOIN (SELECT MAX(message_id) AS mid FROM agent_task_replacements_v1 WHERE list_id=? AND task_id IN ($marks) GROUP BY task_id) latest ON latest.mid=r.message_id");
+    $q->execute([$list,...$ids]);return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'task_id');
+}
+
+function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $input,DateTimeImmutable $now): array
+{
+    require_once __DIR__.'/private-owner-chat-v1.php';
+    require_once __DIR__.'/phone-tracking-v1.php';
+    $mid=vp3_task_controls_id_v1($input['message_id']??null);
+    return vp3_phone_transaction_v1($pdo,function()use($pdo,$u,$p,$cid,$input,$mid,$now):array{
+        $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);
+        vp3_phone_account_v1($pdo,$owner,true);
+        $scope=vp3_private_owner_chat_scope_v1($pdo,$u,$agent,$cid,true);
+        if(!empty($scope['conversation']['artist_workspace_id']))throw new RuntimeException('Open the original private Chat.',403);
+        $r=vp3_task_row_v3($pdo,"SELECT r.* FROM agent_task_replacements_v1 r JOIN chat_messages m ON m.id=r.message_id AND m.conversation_id=r.conversation_id AND m.role='assistant' WHERE r.message_id=? AND r.conversation_id=? AND r.owner_user_id=? AND r.agent_scope_id=?",[$mid,$cid,$owner,$agent]);
+        if(!$r)throw new RuntimeException('Replacement request unavailable.',404);
+        $list=vp3_task_controls_record_v1($pdo,$u,$p,'list',(int)$r['list_id']);
+        if($list['archived_at']!==null)throw new RuntimeException('The list is archived.',409);
+        $task=vp3_task_ft_member_v4($pdo,$u,$p,$list,(int)$r['task_id']);
+        $state=$r['decision'];
+        if($state==='pending'){
+            $bound=vp3_task_ft_bound_v4($pdo,$r['share_ref'],$owner,$agent,$list['id'],$now->getTimestamp());
+            $a=vp3_task_ft_assignment_v4($pdo,$r,$task['id']);
+            if(!vp3_replacement_current_v1($r,$task,$a,$bound[0]??null))$state='expired';
+        }
+        if($input['action']==='replacement_decide'){
+            $choice=$input['choice']??null;
+            if(!in_array($choice,['use','look','skip'],true))throw new InvalidArgumentException('Choose a replacement decision.');
+            if($state!=='pending'&&$state!==$choice)throw new RuntimeException('The request changed. Refresh the decision.',409);
+            if($state==='pending'){
+                if($choice==='use'){
+                    if(vp3_task_row_v3($pdo,'SELECT 1 FROM agent_task_list_items_v1 a JOIN agent_task_list_items_v1 b ON a.list_id=b.list_id WHERE a.task_id=? AND b.item_key=? AND b.task_id<>a.task_id',[$task['id'],vp3_task_list_key_v1($r['suggestion'])]))
+                        throw new RuntimeException('The replacement is already on a list containing this item.',409);
+                    $change=['action'=>'save','title'=>$r['suggestion'],'notes'=>$task['notes']===$task['title']?'':$task['notes'],'due_at'=>$task['due_at'],'priority_rating'=>$task['priority_rating']];
+                }elseif($choice==='skip')$change=['action'=>'status','status'=>'cancelled'];
+                if(isset($change))vp3_task_controls_execute_v1($pdo,$u,$p,$cid,$change+['kind'=>'task','id'=>$task['id'],'revision'=>$task['revision'],'request_id'=>'replacement:'.$mid.':'.$choice],$now);
+                if($choice==='skip'){
+                    vp3_task_ft_set_assignment_v4($pdo,$r,$task['id'],null,'unassigned');
+                    $pdo->prepare("UPDATE agent_task_list_reminders_v4 SET state='cancelled',revision=revision+1 WHERE list_id=? AND task_id=? AND state<>'cancelled'")->execute([$list['id'],$task['id']]);
+                }
+                $pdo->prepare('UPDATE agent_task_replacements_v1 SET decision=? WHERE message_id=?')->execute([$choice,$mid]);$state=$choice;
+            }
+        }
+        return ['ok'=>true,'decision'=>$state,'original'=>$r['original_title'],'suggestion'=>$r['suggestion'],'list'=>$list['title']];
+    });
+}

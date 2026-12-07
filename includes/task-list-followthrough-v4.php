@@ -12,7 +12,14 @@ function vp3_task_ft_schema_v4(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_phone_prefs_v4(share_ref CHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,enabled INT NOT NULL DEFAULT 0,revision INT NOT NULL DEFAULT 1,enabled_since BIGINT NOT NULL DEFAULT 0,$owner)$tail");
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_reminders_v4(reminder_ref CHAR(32) PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,agent_scope_id BIGINT NOT NULL,list_id BIGINT NOT NULL,task_id BIGINT NOT NULL,share_ref CHAR(32) NOT NULL,revision INT NOT NULL DEFAULT 1,wake_epoch BIGINT NOT NULL,timezone VARCHAR(64) NOT NULL,state VARCHAR(16) NOT NULL DEFAULT 'pending',UNIQUE(share_ref,task_id),$owner)$tail");
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_list_events_v4(event_ref CHAR(32) PRIMARY KEY,dedupe_key CHAR(64) NOT NULL UNIQUE,owner_user_id INT UNSIGNED NOT NULL,agent_scope_id BIGINT NOT NULL,list_id BIGINT NOT NULL,task_id BIGINT NOT NULL,conversation_id BIGINT NOT NULL,actor_ref CHAR(32) NULL,target_ref CHAR(32) NULL,kind VARCHAR(24) NOT NULL,note TEXT NOT NULL,phone_name VARCHAR(48) NOT NULL,assignment_revision INT NOT NULL,settings_revision INT NOT NULL,preference_revision INT NOT NULL,task_status VARCHAR(24) NOT NULL,reminder_ref CHAR(32) NULL,reminder_revision INT NOT NULL DEFAULT 0,created_epoch BIGINT NOT NULL,available_epoch BIGINT NOT NULL,owner_delivery VARCHAR(16) NOT NULL,owner_message_id BIGINT NULL,notice_state VARCHAR(24) NOT NULL,expires_epoch BIGINT NOT NULL,$owner)$tail");
-    foreach(['agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_replacements_v1(
+        message_id BIGINT UNSIGNED PRIMARY KEY,conversation_id BIGINT UNSIGNED NOT NULL,owner_user_id INT UNSIGNED NOT NULL,
+        agent_scope_id BIGINT NOT NULL,list_id BIGINT UNSIGNED NOT NULL,task_id BIGINT UNSIGNED NOT NULL,share_ref CHAR(32) NOT NULL,
+        share_revision INT NOT NULL,assignment_revision INT NOT NULL,task_revision CHAR(64) NOT NULL,
+        original_title VARCHAR(180) NOT NULL,suggestion VARCHAR(180) NOT NULL,decision VARCHAR(12) NOT NULL DEFAULT 'pending',
+        $owner,FOREIGN KEY(list_id,task_id) REFERENCES agent_task_list_items_v1(list_id,task_id) ON DELETE CASCADE,
+        FOREIGN KEY(message_id) REFERENCES chat_messages(id) ON DELETE CASCADE)$tail");
+    foreach(['agent_task_replacements_v1'=>['latest'=>'list_id,task_id,message_id'],'agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
         $name='idx_'.$table.'_'.$key;
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table($columns)");
         else{$q=$pdo->prepare('SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=?');$q->execute([$table,$name]);if(!$q->fetchColumn())$pdo->exec("CREATE INDEX $name ON $table($columns)");}
@@ -55,12 +62,19 @@ function vp3_task_ft_can_act_v4(array $g,array $assignment): void
     if(!(int)$g['can_check'])throw new RuntimeException('Checking off items has not been shared with this phone.',403);
     if($assignment['assignee_ref']!==null&&$assignment['assignee_ref']!==$g['share_ref'])throw new RuntimeException('This item is assigned to another phone. Ask the owner to reassign it.',403);
 }
-function vp3_task_ft_public_v4(PDO $pdo,array $g,array $task): array
+function vp3_task_ft_public_v4(PDO $pdo,array $g,array $task,?array $proposal=null): array
 {
     $a=vp3_task_ft_assignment_v4($pdo,$g,$task['id']);$ref=$a['assignee_ref'];
     $bound=$ref===null?null:vp3_task_ft_bound_v4($pdo,$ref,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'],time());$valid=$ref===null||$bound&&(int)$bound[0]['can_check'];
     $r=vp3_task_row_v3($pdo,'SELECT wake_epoch,timezone,state,revision FROM agent_task_list_reminders_v4 WHERE owner_user_id=? AND share_ref=? AND task_id=?',[(int)$g['owner_user_id'],$g['share_ref'],$task['id']]);
-    return ['assignment_revision'=>(int)$a['revision'],'assignment'=>$ref===null?'unassigned':(!$valid?'unavailable':($ref===$g['share_ref']?'this_phone':'another_phone')),'response'=>$a['response'],
+    $replacement=null;
+    if($proposal){
+        $decision=$proposal['decision'];
+        if((in_array($decision,['pending','look'],true)&&vp3_replacement_current_v1($proposal,$task,$a,$bound[0]??null))
+            ||($decision==='use'&&$task['title']===$proposal['suggestion'])||($decision==='skip'&&$task['status']==='cancelled'))
+            $replacement=['decision'=>$decision,'original'=>$proposal['original_title'],'suggestion'=>$proposal['suggestion']];
+    }
+    return ['replacement'=>$replacement,'assignment_revision'=>(int)$a['revision'],'assignment'=>$ref===null?'unassigned':(!$valid?'unavailable':($ref===$g['share_ref']?'this_phone':'another_phone')),'response'=>$a['response'],
         'claimed_by'=>$valid&&$ref!==null&&$a['response']==='accepted'?$bound[1]['device_name']:null,
         'can_respond'=>(bool)$g['can_check']&&($ref===null||$ref===$g['share_ref']),
         'reminder'=>$r?['wake_epoch'=>(int)$r['wake_epoch'],'timezone'=>$r['timezone'],'state'=>$r['state'],'revision'=>(int)$r['revision']]:null];
@@ -168,6 +182,8 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
         if($r)$pdo->prepare("UPDATE agent_task_list_reminders_v4 SET wake_epoch=?,timezone=?,state='pending',revision=revision+1 WHERE reminder_ref=?")->execute([$wake,$zone,$r['reminder_ref']]);
         else $pdo->prepare('INSERT INTO agent_task_list_reminders_v4(reminder_ref,owner_user_id,agent_scope_id,list_id,task_id,share_ref,wake_epoch,timezone) VALUES(?,?,?,?,?,?,?,?)')->execute([bin2hex(random_bytes(16)),(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'],$task['id'],$g['share_ref'],$wake,$zone]);
         vp3_task_ft_event_v4($pdo,$g,$task,'reminder_requested',$request,$now->getTimestamp(),$g['share_ref']);$message='Your phone reminder is saved. It appears in this list when due; push follows your saved opt-ins.';
+    }elseif($action==='task_list_reply'&&($input['choice']??null)==='replacement'){
+        $message=vp3_replacement_ask_v1($pdo,$u,$g,$list,$task,$a,$input['text']??null,$now);
     }else{
         $choice=$input['choice']??'';if(!in_array($choice,['claim','release','done','blocked','reply'],true))throw new InvalidArgumentException('Choose a supported response.');
         $note=reminder_text_v1($input['text']??'',500);if($choice==='reply'&&$note==='')throw new InvalidArgumentException('Enter a reply.');

@@ -139,16 +139,17 @@ function vp3_task_phone_public_list_v3(PDO $pdo,array $g,array $u,array $p,array
             $q->execute([$list['id'],$g['device_id'],$g['credential_hash'],...$page]);
             $authors=$q->fetchAll(PDO::FETCH_KEY_PAIR);
         }
+        $proposals=$followthrough?vp3_replacement_page_v1($pdo,(int)$list['id'],$page):[];
         foreach($page as $id)try{
             $r=vp3_task_controls_record_v1($pdo,$u,$p,'task',(int)$id);if($r['archived_at']!==null)continue;
-            $ft=$followthrough?vp3_task_ft_public_v4($pdo,$g,$r):null;
+            $ft=$followthrough?vp3_task_ft_public_v4($pdo,$g,$r,$proposals[$id]??null):null;
             if($view!=='all'&&(in_array($r['status'],['completed','cancelled'],true)
                 ||($ft['assignment']??'unassigned')!==($view==='mine'?'this_phone':'unassigned')))continue;
             $items[]=['id'=>$r['id'],'title'=>$r['title'],'status'=>$r['status'],'priority_rating'=>$r['priority_rating'],'due_at'=>$r['due_at'],'revision'=>$r['revision']]+(isset($authors[$id])?['remove_ref'=>$authors[$id]]:[])+(isset($matches[$id])?['matches_arrival'=>true]:[])+($ft?['followthrough'=>$ft]:[]);
         }catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404],true))throw $e;}
         $after=$next;
     }while($view!=='all'&&!$items&&$next!==null);
-    return ['ref'=>$g['share_ref'],'name'=>$list['title'],'revision'=>vp3_task_phone_list_revision_v3($g,$list),'share_revision'=>(int)$g['revision'],'can_check'=>(bool)$g['can_check'],'can_add'=>(bool)$g['can_add'],'items'=>$items,'next_cursor'=>$next]+(vp3_task_ft_ready_v4()?['followthrough'=>['preferences'=>array_intersect_key(vp3_task_ft_pref_v4($pdo,$g),array_flip(['enabled','revision'])),'alerts_allowed'=>(bool)vp3_task_ft_settings_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'])['alerts']]]:[]);
+    return ['ref'=>$g['share_ref'],'name'=>$list['title'],'revision'=>vp3_task_phone_list_revision_v3($g,$list),'share_revision'=>(int)$g['revision'],'can_check'=>(bool)$g['can_check'],'can_add'=>(bool)$g['can_add'],'replacements_enabled'=>table_exists('agent_task_replacements_v1'),'items'=>$items,'next_cursor'=>$next]+(vp3_task_ft_ready_v4()?['followthrough'=>['preferences'=>array_intersect_key(vp3_task_ft_pref_v4($pdo,$g),array_flip(['enabled','revision'])),'alerts_allowed'=>(bool)vp3_task_ft_settings_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'])['alerts']]]:[]);
 }
 /** The cookie holder reaches only its current explicit list grants, never owner APIs or Chat. */
 function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $input,?DateTimeImmutable $now=null): array
