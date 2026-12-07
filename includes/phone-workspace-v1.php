@@ -222,6 +222,22 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
 {
     require_once __DIR__.'/phone-browser-v1.php';
     $scope=vp3_phone_workspace_scope_v1($pdo,$user,$input);$numbers=vp3_phone_workspace_numbers_v1($pdo,$scope);
+    $ready=vp3_phone_browser_config_state_v1();$selected=vp3_phone_workspace_selected_v1($pdo,$scope,$numbers);$voice=false;$browser=false;$selectedAgent=0;foreach($numbers as $n)if($n['id']===$selected){$voice=$n['voice_enabled'];$browser=$n['browser_enabled'];$selectedAgent=$n['agent_id'];}
+    if(!$voice)$ready=['ready'=>false,'reason'=>'Voice is not enabled for the selected assigned number.'];
+    elseif(!$browser)$ready=['ready'=>false,'reason'=>'Browser calling is off. Turn it on in your user menu.'];
+    elseif(!vp3_phone_package_v100($pdo,$scope['owner_user_id'])['voice'])$ready=['ready'=>false,'reason'=>'The account voice allowance is not active.'];
+    $connection=['numbers'=>$numbers,'selected_number_id'=>$selected,'readiness'=>['ready'=>(bool)$ready['ready'],'reason'=>(string)$ready['reason']],
+        'browser_calling'=>vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']),
+        'transcripts_visible'=>vp3_phone_voicemail_owner_private_v1()&&has_permission('artist_listening.access',$scope['user'])];
+    if(($input['view']??'')==='idle'){
+        $recent=[];
+        if($scope['conversation_id']>0&&vp3_phone_voicemail_owner_private_v1()){
+            $q=$pdo->prepare("SELECT event_key FROM phone_browser_deliveries_v1 WHERE owner_user_id=? AND conversation_id=? AND chat_agent_id=? AND event_key LIKE 'call:%' ORDER BY chat_message_id DESC LIMIT 8");
+            $q->execute([$scope['owner_user_id'],$scope['conversation_id'],$scope['agent_id']]);
+            foreach($q->fetchAll(PDO::FETCH_COLUMN) as $key)$recent[]=substr($key,5);
+        }
+        return $connection+['view'=>'idle','recent_call_ids'=>$recent,'calls'=>[],'voicemails'=>[]];
+    }
     $contactsReady=vp3_phone_workspace_contacts_ready_v1($pdo);$contacts=vp3_phone_workspace_contacts_v1($pdo,$scope['owner_user_id']);
     // Saved tabs are a local projection. Carrier reconciliation (up to 15s)
     // remains on the existing call preparation/credentials and visitor poll
@@ -247,9 +263,9 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
     $recordingReadiness=['ready'=>$recordingReady,'reason'=>$recordingReady?'':'Phone recordings need the Cloud database upgrade. Ask an administrator to run upgrade.php, then retry.'];
     $voicemails=[];
     if($recordingReady&&function_exists('vp3_phone_recording_workspace_v1'))$voicemails=vp3_phone_recording_workspace_v1($pdo,$scope['user'],$scope['agent_id']);
-    elseif($recordingReady&&table_exists('phone_voice_recordings_v130')){
-        $sql="SELECT r.id,r.call_id,r.created_at,r.duration_seconds,c.caller_e164,c.agent_id FROM phone_voice_recordings_v130 r JOIN phone_voice_calls_v130 c ON c.id=r.call_id AND c.owner_user_id=r.owner_user_id WHERE r.owner_user_id=? AND r.recording_status='completed'";$args=[$scope['owner_user_id']];if($scope['agent_id']>0){$sql.=' AND c.agent_id=?';$args[]=$scope['agent_id'];}$q=$pdo->prepare($sql.' ORDER BY r.id DESC LIMIT 50');$q->execute($args);
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$voicemails[]=['id'=>(int)$r['id'],'call_id'=>'legacy-'.(int)$r['call_id'],'peer_e164'=>(string)$r['caller_e164'],'audio_url'=>url('/api/phone-voice-audio-v130.php?id='.(int)$r['id']),'transcript'=>'','report_url'=>'','created_at'=>(string)$r['created_at'],'duration_seconds'=>(int)$r['duration_seconds'],'read'=>false];
+    elseif($recordingReady&&vp3_phone_voicemail_owner_private_v1()&&table_exists('phone_voice_recordings_v130')){
+        $sql="SELECT r.id,r.call_id,r.created_at,r.duration_seconds,c.caller_e164,c.called_e164,c.phone_number_id,c.agent_id FROM phone_voice_recordings_v130 r JOIN phone_voice_calls_v130 c ON c.id=r.call_id AND c.owner_user_id=r.owner_user_id WHERE r.owner_user_id=? AND r.recording_status='completed'";$args=[$scope['owner_user_id']];if($scope['agent_id']>0){$sql.=' AND c.agent_id=?';$args[]=$scope['agent_id'];}$q=$pdo->prepare($sql.' ORDER BY r.id DESC LIMIT 50');$q->execute($args);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$voicemails[]=['id'=>(int)$r['id'],'call_id'=>'legacy-'.(int)$r['call_id'],'peer_e164'=>(string)$r['caller_e164'],'phone_e164'=>(string)$r['called_e164'],'phone_number_id'=>(int)$r['phone_number_id'],'agent_id'=>(int)$r['agent_id'],'audio_url'=>url('/api/phone-voice-audio-v130.php?id='.(int)$r['id']),'transcript'=>'','report_url'=>'','created_at'=>(string)$r['created_at'],'duration_seconds'=>(int)$r['duration_seconds'],'read'=>false];
     }
     $cardStates=[];
     $returns=vp3_phone_returns_v1($pdo,$scope,$numbers,array_column($calls,'public_id'),$cardStates);
@@ -280,10 +296,6 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
         foreach($contacts as $contact)if(!isset($book[$contact['id']]))$book[$contact['id']]=$contact;
         $contacts=array_slice(array_values($book),0,250);
     }
-    require_once __DIR__.'/phone-browser-v1.php';$ready=vp3_phone_browser_config_state_v1();$selected=vp3_phone_workspace_selected_v1($pdo,$scope,$numbers);$voice=false;$browser=false;$selectedAgent=0;foreach($numbers as $n)if($n['id']===$selected){$voice=$n['voice_enabled'];$browser=$n['browser_enabled'];$selectedAgent=$n['agent_id'];}
-    if(!$voice)$ready=['ready'=>false,'reason'=>'Voice is not enabled for the selected assigned number.'];
-    elseif(!$browser)$ready=['ready'=>false,'reason'=>'Browser calling is off. Turn it on in your user menu.'];
-    elseif(!vp3_phone_package_v100($pdo,$scope['owner_user_id'])['voice'])$ready=['ready'=>false,'reason'=>'The account voice allowance is not active.'];
     $policy=$recordingReady&&function_exists('vp3_phone_recording_policy_v1')&&$selectedAgent>0?vp3_phone_recording_policy_v1($pdo,$scope['user'],$selectedAgent):null;
     $liveCaption=['available'=>false,'eligible'=>false,'call_id'=>'','state'=>'off','reason'=>''];
     if(vp3_operator_live_schema_ready_v1($pdo)){
@@ -300,12 +312,12 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
             $trace[]=['call_id'=>$phone['call_id'],'message_id'=>(int)$delivery['chat_message_id'],'browser_route'=>$phone['browser_route']??''];
         }
     }
-    return ['calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'numbers'=>$numbers,'browser_calling'=>vp3_phone_browser_settings_v1($pdo,$scope['owner_user_id']),'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
+    return $connection+['calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
         'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
         'companion_cards'=>vp3_phone_companion_cards_v1($pdo,$scope,$calls),'operator_trace'=>$trace,'operator_live'=>$liveCaption,'voicemail_settings'=>$selected>0?vp3_phone_voicemail_settings_v1($pdo,$scope,$selected):['available'=>false],
         'operator_admission_available'=>$scope['conversation_id']>0&&vp3_operator_admission_schema_ready_v1($pdo)&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),
         'auto_call'=>vp3_operator_auto_call_book_v1($pdo,$scope,$selected,$contacts),
-        'readiness'=>['ready'=>(bool)$ready['ready'],'reason'=>(string)$ready['reason']],'recording_readiness'=>$recordingReadiness,'contact_write_ready'=>vp3_phone_caller_contacts_schema_ready_v1($pdo),'contact_details_ready'=>vp3_phone_contact_details_schema_ready_v1($pdo),'active_call'=>$active,'selected_number_id'=>$selected,'post_call_policy'=>$policy,
+        'recording_readiness'=>$recordingReadiness,'contact_write_ready'=>vp3_phone_caller_contacts_schema_ready_v1($pdo),'contact_details_ready'=>vp3_phone_contact_details_schema_ready_v1($pdo),'active_call'=>$active,'post_call_policy'=>$policy,
         'outreach_review'=>vp3_operator_outreach_last_review_v1($pdo,$scope),
         'schedule_history'=>vp3_operator_schedule_receipts_v1($pdo,$scope),
         'question_preparation_review'=>$preparations?reset($preparations):null,

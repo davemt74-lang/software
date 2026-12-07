@@ -7,7 +7,7 @@ require_once dirname(__DIR__).'/includes/phone-workspace-v1.php';
 require_once dirname(__DIR__).'/includes/phone-cloud-v100.php';
 require_once dirname(__DIR__).'/includes/phone-voice-v130.php';
 $user=current_user();$pdo=db();
-if (!$user || !$pdo instanceof PDO || !vp3_phone_workspace_available_v1($pdo,$user)) {
+if (!$user || !$pdo instanceof PDO || !vp3_phone_voicemail_owner_private_v1() || !vp3_phone_workspace_available_v1($pdo,$user)) {
     http_response_code(403);header('Content-Type: application/json; charset=UTF-8');
     header('Cache-Control: no-store');
     echo json_encode(['ok'=>false,'error'=>'Phone features require a number assigned by your administrator to an active agent.']);exit;

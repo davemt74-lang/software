@@ -17,7 +17,7 @@ function table_exists(string $table): bool{$q=db()->prepare($GLOBALS['mysql']?'S
 function column_exists(string $table,string $column): bool{if($GLOBALS['mysql']){$q=db()->prepare('SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?');$q->execute([$table,$column]);return (bool)$q->fetchColumn();}return in_array($column,array_column(db()->query('PRAGMA table_info('.$table.')')->fetchAll(PDO::FETCH_ASSOC),'name'),true);}
 function agent_scheduling_schema_ready_v430(?PDO $pdo=null):bool{return table_exists('agent_scheduling_bookings');}
 function ddl(string $sql): void{if($GLOBALS['mysql'])$sql=str_replace(['INTEGER PRIMARY KEY AUTOINCREMENT','provider_call_sid TEXT','contact_e164 TEXT'],['INTEGER AUTO_INCREMENT PRIMARY KEY','provider_call_sid VARCHAR(40)','contact_e164 VARCHAR(20)'],$sql);db()->exec($sql);}
-function has_permission(string $key,?array $user=null): bool{return !empty($user['is_active'])&&empty($user['denied']);}
+function has_permission(string $key,?array $user=null): bool{return !empty($user['is_active'])&&empty($user['denied'])&&($key!=='artist_listening.access'||empty($GLOBALS['deny_transcript']));}
 function subscription_has_entitlement(?array $user,string $key): bool{return !empty($user['plan'])&&($key!=='phone.voice'||empty($GLOBALS['phone_fixture_voice_denied']));}
 function subscription_entitlement_limit(?array $user,string $key,?int $default=null): ?int{return 20;}
 function setting(string $key,mixed $default=''): mixed{return $GLOBALS['settings'][$key]??$default;}
@@ -137,6 +137,20 @@ try{
  c((int)$message['conversation_id']===12&&$marker['call_id']==='legacy-201'&&$marker['voicemail_id']==='job-'.$id&&str_contains($message['message'],'+16025550999')&&str_contains($message['message'],'Please return my call tomorrow.'),'Chat report preserves original caller call Agent and canonical transcript');
  $returnScope=['conversation_id'=>12,'agent_id'=>7];
  $returnState=api('GET',$returnScope)['state'];$toReturn=array_column($returnState['calls_to_return'],null,'public_id')['legacy-201'];
+ $findVm=static fn(array $state)=>array_column($state['voicemails'],null,'id')['job-'.$id];
+ $visible=$findVm($returnState);
+ c(str_contains($visible['transcript'],'Please return my call tomorrow.')&&$visible['transcript_session_id']>0,'permitted owner receives voicemail transcript');
+ $GLOBALS['deny_transcript']=true;
+ $restricted=$findVm(api('GET',$returnScope)['state']);
+ c($restricted['transcript']===''&&$restricted['transcript_url']===''&&$restricted['report_url']===''&&$restricted['transcript_session_id']===0&&$restricted['report_message_id']===0&&$restricted['recording_refs']===[]&&!$restricted['can_transcribe']&&$restricted['audio_url']!=='','revocation removes transcript and report references while keeping owner playback');
+ c(!str_contains(vp3_phone_voicemail_text_v1($pdo,$job,$returnScope),'Please return'),'new Chat posts honor revoked transcription access');
+ unset($GLOBALS['deny_transcript']);
+ $idle=api('GET',$returnScope+['view'=>'idle'])['state'];
+ c($idle['view']==='idle'&&$idle['calls']===[]&&$idle['voicemails']===[]&&$idle['numbers']===$returnState['numbers']&&$idle['readiness']===$returnState['readiness']&&in_array('legacy-201',$idle['recent_call_ids'],true),'idle state retains routing and scoped call IDs without history');
+ $GLOBALS['fixture_participant_scope']=['participant_id'=>99,'owner_user_id'=>1];
+ c(api('GET',$returnScope)['state']['voicemails']===[]&&api('GET',$returnScope+['view'=>'idle'])['state']['recent_call_ids']===[],'participant view omits private recordings and call notification IDs');
+ bad(fn()=>vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id),'private playback rechecks participant scope');
+ unset($GLOBALS['fixture_participant_scope']);
  $prep=api('GET',$returnScope+['action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']])['preparation'];
  c($prep['quote']==='Please return my call tomorrow'&&$prep['voicemail_id']==='job-'.$id,'callback preparation reads the signed voicemail transcript and original audio');
  bad(fn()=>api('GET',['conversation_id'=>11,'agent_id'=>0,'action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']]),'another owner Chat cannot open this caller preparation');

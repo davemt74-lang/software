@@ -246,16 +246,16 @@ function vp3_phone_recording_job_id_v1(mixed $id): int
     if(!is_string($id)||!preg_match('/^job-([1-9][0-9]{0,17})$/D',$id,$match))throw new RuntimeException('Recording not found.',404);
     return (int)$match[1];
 }
-function vp3_phone_recording_public_v1(array $job): array
+function vp3_phone_recording_public_v1(array $job,bool $transcripts=true): array
 {
-    $session=(int)$job['session_id'];$key=(string)$job['recording_key'];
+    $session=$transcripts?(int)$job['session_id']:0;$key=(string)$job['recording_key'];
     $voicemail=vp3_phone_voicemail_job_v1($job);if($job['state']==='deleted')return ['id'=>'job-'.(int)$job['id'],'call_id'=>$job['call_public_id'],'kind'=>'voicemail','state'=>'deleted','audio_url'=>'','transcript_url'=>'','report_url'=>'','recording_refs'=>[],'transcript'=>''];
-    return ['id'=>'job-'.(int)$job['id'],'kind'=>$voicemail?'voicemail':'call_recording','can_delete'=>$voicemail,'can_post'=>$voicemail,'can_transcribe'=>$voicemail&&!(int)$job['speech_dispatched']&&!(int)$job['analysis_dispatched']&&!in_array($job['state'],['transcribing','analyzing'],true)&&$job['error_code']!=='recording_unavailable','public_id'=>$job['public_id'],'call_id'=>$job['call_public_id'],'state'=>$job['state'],'stage'=>$job['stage'],
+    return ['id'=>'job-'.(int)$job['id'],'kind'=>$voicemail?'voicemail':'call_recording','can_delete'=>$voicemail,'can_post'=>$voicemail,'can_transcribe'=>$transcripts&&$voicemail&&!(int)$job['speech_dispatched']&&!(int)$job['analysis_dispatched']&&!in_array($job['state'],['transcribing','analyzing'],true)&&$job['error_code']!=='recording_unavailable','public_id'=>$job['public_id'],'call_id'=>$job['call_public_id'],'state'=>$job['state'],'stage'=>$job['stage'],
         'transcription_requested'=>$voicemail&&!empty(vp3_phone_recording_decode_v1($job['policy_json']??'{}')['transcribe']),
         'duration_seconds'=>(int)$job['duration_seconds'],'transcript_session_id'=>$session,'recording_refs'=>$session>0&&$key!==''?[['session_id'=>$session,'key'=>$key]]:[],
         'audio_url'=>$job['error_code']==='recording_unavailable'?'':url('/api/phone-recording-audio-v1.php?id=job-'.(int)$job['id']),'transcript_url'=>$session>0?url('/artist-listening.php?session='.$session):'',
-        'report_message_id'=>(int)$job['report_message_id'],'conversation_id'=>(int)$job['conversation_id'],'error_code'=>$job['error_code'],'error'=>$job['last_error'],
-        'peer_e164'=>$job['peer_e164'],'phone_number_id'=>(int)$job['phone_number_id'],'agent_id'=>(int)$job['agent_id'],
+        'report_message_id'=>$transcripts?(int)$job['report_message_id']:0,'conversation_id'=>(int)$job['conversation_id'],'error_code'=>$job['error_code'],'error'=>$job['last_error'],
+        'peer_e164'=>$job['peer_e164'],'phone_e164'=>(string)$job['phone_e164'],'phone_number_id'=>(int)$job['phone_number_id'],'agent_id'=>(int)$job['agent_id'],
         'read'=>(int)($job['read_epoch']??0)>0,'created_at'=>gmdate(DATE_ATOM,(int)$job['created_epoch']),
         'report_url'=>$session>0?url('/artist-listening.php?session='.$session):'',
         'retry_available'=>$job['state']==='failed'&&$job['error_code']!=='recording_unavailable'&&!(int)$job['speech_dispatched']&&!(int)$job['analysis_dispatched'],'created_epoch'=>(int)$job['created_epoch']];
@@ -263,29 +263,33 @@ function vp3_phone_recording_public_v1(array $job): array
 function vp3_phone_recording_workspace_v1(PDO $pdo,array $user,int $agentId=0): array
 {
     $user=vp3_phone_recording_owner_v1($pdo,(int)($user['id']??0));
+    if(!vp3_phone_voicemail_owner_private_v1())return [];
+    $transcripts=has_permission('artist_listening.access',$user);
     $sql="SELECT * FROM phone_recording_jobs_v1 WHERE owner_user_id=? AND state<>'deleted'";$args=[(int)$user['id']];if($agentId>0){$sql.=' AND agent_id=?';$args[]=$agentId;}
     $q=$pdo->prepare($sql.' ORDER BY id DESC LIMIT 50');$q->execute($args);$rows=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
         if(vp3_phone_voicemail_deleted_v1($pdo,(string)$job['provider_recording_sid']))continue;
         if(!vp3_phone_voicemail_job_v1($job)){try{$v=$pdo->prepare('SELECT id FROM phone_voice_recordings_v130 WHERE provider_recording_sid=? AND owner_user_id=?');$v->execute([$job['provider_recording_sid'],$job['owner_user_id']]);$job['voicemail_message']=(bool)$v->fetchColumn();}catch(PDOException){}}
-        $row=vp3_phone_recording_public_v1($job);$row['transcript']='';
+        $row=vp3_phone_recording_public_v1($job,$transcripts);$row['transcript']='';
         if((int)$job['session_id']>0){$s=$pdo->prepare('SELECT id FROM artist_transcript_sessions_v172 WHERE id=? AND created_by_user_id=? AND discarded_at IS NULL');$s->execute([(int)$job['session_id'],(int)$user['id']]);
             if(!$s->fetchColumn()){$row['transcript_url']='';$row['report_url']='';$row['audio_url']='';$row['recording_refs']=[];}
-            else{$t=$pdo->prepare("SELECT transcript_text FROM artist_transcript_segments_v172 WHERE session_id=? AND segment_type='transcript' ORDER BY segment_index,id LIMIT 5");$t->execute([(int)$job['session_id']]);$row['transcript']=mb_substr(implode("\n",array_column($t->fetchAll(PDO::FETCH_ASSOC),'transcript_text')),0,8000);if($row['transcript']!=='')$row['can_transcribe']=false;}}
+            elseif($transcripts){$t=$pdo->prepare("SELECT transcript_text FROM artist_transcript_segments_v172 WHERE session_id=? AND segment_type='transcript' ORDER BY segment_index,id LIMIT 5");$t->execute([(int)$job['session_id']]);$row['transcript']=mb_substr(implode("\n",array_column($t->fetchAll(PDO::FETCH_ASSOC),'transcript_text')),0,8000);if($row['transcript']!=='')$row['can_transcribe']=false;}}
         $rows[]=$row;}
     // Existing saved voicemails remain available without inventing a new paid job.
     try{$pdo->query('SELECT id FROM phone_voice_recordings_v130 WHERE 1=0');$legacy=true;}catch(PDOException){$legacy=false;}
     if($legacy){
         $sql="SELECT r.*,c.agent_id,c.phone_number_id,c.caller_e164,c.called_e164,c.provider_call_sid,rr.read_epoch FROM phone_voice_recordings_v130 r JOIN phone_voice_calls_v130 c ON c.id=r.call_id AND c.owner_user_id=r.owner_user_id LEFT JOIN phone_recording_legacy_reads_v1 rr ON rr.owner_user_id=r.owner_user_id AND rr.recording_id=r.id WHERE r.owner_user_id=? AND r.provider='twilio' AND r.recording_status='completed' AND NOT EXISTS (SELECT 1 FROM phone_recording_jobs_v1 j WHERE j.provider_recording_sid=r.provider_recording_sid)";
         $args=[(int)$user['id']];if($agentId>0){$sql.=' AND c.agent_id=?';$args[]=$agentId;}$q=$pdo->prepare($sql.' ORDER BY r.id DESC LIMIT 50');$q->execute($args);
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $recording)$rows[]=vp3_phone_recording_legacy_public_v1($recording);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $recording){
+            $row=vp3_phone_recording_legacy_public_v1($recording);$row['can_transcribe']=$transcripts;$rows[]=$row;
+        }
     }
     usort($rows,static fn($a,$b)=>($b['created_epoch']<=>$a['created_epoch'])?:strcmp($b['id'],$a['id']));return array_slice($rows,0,50);
 }
 function vp3_phone_recording_legacy_public_v1(array $row): array
 {
     $id=(int)$row['id'];$epoch=strtotime((string)($row['created_at']??''))?:0;
-    return ['id'=>'legacy-'.$id,'kind'=>'voicemail','can_delete'=>true,'can_post'=>true,'can_transcribe'=>true,'call_id'=>'legacy-'.(int)$row['call_id'],'state'=>'ready','stage'=>'ready','peer_e164'=>(string)$row['caller_e164'],'phone_number_id'=>(int)$row['phone_number_id'],'agent_id'=>(int)$row['agent_id'],
+    return ['id'=>'legacy-'.$id,'kind'=>'voicemail','can_delete'=>true,'can_post'=>true,'can_transcribe'=>true,'call_id'=>'legacy-'.(int)$row['call_id'],'state'=>'ready','stage'=>'ready','peer_e164'=>(string)$row['caller_e164'],'phone_e164'=>(string)($row['called_e164']??''),'phone_number_id'=>(int)$row['phone_number_id'],'agent_id'=>(int)$row['agent_id'],
         'audio_url'=>url('/api/phone-recording-audio-v1.php?id=legacy-'.$id),'transcript'=>'','report_url'=>'','transcript_url'=>'','recording_refs'=>[],'transcript_session_id'=>0,'read'=>(int)($row['read_epoch']??0)>0,'created_at'=>(string)($row['created_at']??''),'created_epoch'=>$epoch,'duration_seconds'=>(int)$row['duration_seconds'],'retry_available'=>false];
 }
 function vp3_phone_recording_legacy_row_v1(PDO $pdo,array $user,int $id,int $agentId=0): array
@@ -295,6 +299,7 @@ function vp3_phone_recording_legacy_row_v1(PDO $pdo,array $user,int $id,int $age
 }
 function vp3_phone_recording_mark_read_v1(PDO $pdo,array $user,string $opaqueId,int $agentId=0): array
 {
+    vp3_phone_voicemail_require_private_v1();
     $user=vp3_phone_recording_owner_v1($pdo,(int)($user['id']??0));
     if(preg_match('/^legacy-([1-9][0-9]{0,17})$/D',$opaqueId,$match)){
         $row=vp3_phone_recording_legacy_row_v1($pdo,$user,(int)$match[1],$agentId);$q=$pdo->prepare('SELECT read_epoch FROM phone_recording_legacy_reads_v1 WHERE owner_user_id=? AND recording_id=?');$q->execute([(int)$user['id'],(int)$row['id']]);
@@ -303,7 +308,7 @@ function vp3_phone_recording_mark_read_v1(PDO $pdo,array $user,string $opaqueId,
     }
     $id=vp3_phone_recording_job_id_v1($opaqueId);$job=vp3_phone_recording_row_v1($pdo,$id);
     if((int)$job['owner_user_id']!==(int)$user['id']||($agentId>0&&(int)$job['agent_id']!==$agentId))throw new RuntimeException('Recording not found.',404);
-    $pdo->prepare('UPDATE phone_recording_jobs_v1 SET read_epoch=? WHERE id=? AND owner_user_id=?')->execute([time(),$id,(int)$user['id']]);return vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id));
+    $pdo->prepare('UPDATE phone_recording_jobs_v1 SET read_epoch=? WHERE id=? AND owner_user_id=?')->execute([time(),$id,(int)$user['id']]);return vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id),has_permission('artist_listening.access',$user));
 }
 function vp3_phone_recording_call_jobs_v1(PDO $pdo,array $user,string $kind,int $callId): array
 {
@@ -311,13 +316,14 @@ function vp3_phone_recording_call_jobs_v1(PDO $pdo,array $user,string $kind,int 
 }
 function vp3_phone_recording_retry_v1(PDO $pdo,array $user,int $id): array
 {
+    vp3_phone_voicemail_require_private_v1();
     $job=vp3_phone_recording_row_v1($pdo,$id);if((int)$job['owner_user_id']!==(int)$user['id'])throw new RuntimeException('Recording not found.',404);
     $authority=vp3_phone_recording_authorize_v1($pdo,$job);
     if(($authority['call']['transport_kind']??'')==='managed_callback')vp3_phone_recording_authorize_v1($pdo,$job,true);
     if($job['state']!=='failed'||$job['error_code']==='recording_unavailable'||(int)$job['speech_dispatched']||(int)$job['analysis_dispatched'])throw new RuntimeException('This provider attempt needs review before any additional paid work. It will not replay automatically.',409);
     $policy=vp3_phone_recording_policy_v1($pdo,$user,(int)$job['agent_id']);
     $pdo->prepare("UPDATE phone_recording_jobs_v1 SET state='queued',stage='queued',policy_json=?,error_code='',last_error='',lease_token='',lease_until=0,updated_epoch=? WHERE id=? AND state='failed' AND speech_dispatched=0 AND analysis_dispatched=0")->execute([vp3_phone_recording_json_v1($policy),time(),$id]);
-    return vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id));
+    return vp3_phone_recording_public_v1(vp3_phone_recording_row_v1($pdo,$id),has_permission('artist_listening.access',$user));
 }
 /** Fixed provider address. RecordingUrl from a callback is deliberately never used. */
 function vp3_phone_recording_fetch_v1(array $job,?callable $transport=null): string
@@ -459,7 +465,9 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
 {
     if(!function_exists('vp3_phone_workspace_delivery_v1'))throw new RuntimeException('Phone Chat delivery is unavailable.');
     if(!vp3_phone_voicemail_announce_allowed_v1($pdo,$job))return ['message_id'=>0,'conversation_id'=>(int)$job['conversation_id'],'suppressed'=>true];
-    $view=vp3_phone_recording_public_v1($job);$text=vp3_phone_voicemail_job_v1($job)?vp3_phone_voicemail_text_v1($pdo,$job,$call):vp3_phone_recording_report_text_v1($analysis,$transcribed);
+    $transcripts=vp3_phone_voicemail_owner_private_v1()&&has_permission('artist_listening.access',vp3_phone_recording_owner_v1($pdo,(int)$job['owner_user_id']));
+    if(!$transcripts){$analysis=[];$transcribed=false;}
+    $view=vp3_phone_recording_public_v1($job,$transcripts);$text=vp3_phone_voicemail_job_v1($job)?vp3_phone_voicemail_text_v1($pdo,$job,$call):vp3_phone_recording_report_text_v1($analysis,$transcribed);
     if($job['origin_kind']==='browser'&&!vp3_phone_voicemail_job_v1($job)&&$transcribed){
         $agenda=vp3_operator_objectives_resolve_v1($pdo,$call);
         if($agenda['state']==='bound'){
@@ -468,7 +476,7 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
         }
     }
     if(vp3_phone_recording_has_call_images_v1($pdo,$job,$call))$text.="\n\nCall images\nOpen an image in this original Chat → Call image summary to review its versions, phone display receipts and saved follow-ups.";
-    if((int)$job['session_id']>0)$text.="\n\nTranscript: ".url('/artist-listening.php?session='.(int)$job['session_id']);
+    if($view['transcript_url']!=='')$text.="\n\nTranscript: ".url('/artist-listening.php?session='.(int)$job['session_id']);
     if($job['origin_kind']==='browser'&&($call['transport_kind']??'')!=='managed_callback'&&!vp3_phone_voicemail_job_v1($job)&&$transcribed&&!empty(vp3_phone_recording_decode_v1($job['policy_json'])['analyze']))
         $text.="\n\nFor a task or reminder from this call, ask “show call follow-ups” in this Chat. You can review the exact proposal before saving.";
     $event='phone-recording-report:'.$job['public_id'];
@@ -476,7 +484,7 @@ function vp3_phone_recording_deliver_v1(PDO $pdo,array $job,array $call,array $a
     // audio-only report exists. Replayed completion uses the same source hash.
     if(vp3_phone_voicemail_job_v1($job)&&$transcribed)$event.=':'.$job['transcript_hash'];
     return vp3_phone_workspace_delivery_v1($pdo,$call,'voicemail',$event,$text,
-        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>'ready','voicemail_offer'=>vp3_phone_voicemail_job_v1($job),'recording_refs'=>$view['recording_refs'],'transcript_session_id'=>(int)$job['session_id'],'report'=>['text'=>$text,'review_state'=>'unreviewed','source_hash'=>$job['transcript_hash']]]);
+        ['voicemail_id'=>'job-'.(int)$job['id'],'status'=>'ready','voicemail_offer'=>vp3_phone_voicemail_job_v1($job),'recording_refs'=>$view['recording_refs'],'transcript_session_id'=>$view['transcript_session_id'],'report'=>['text'=>$text,'review_state'=>'unreviewed','source_hash'=>$transcripts?$job['transcript_hash']:'']]);
 }
 /** One bounded job; adapters are server-injected test transports, never request input. */
 function vp3_phone_recording_worker_once_v1(PDO $pdo,array $adapters=[]): array
@@ -622,6 +630,7 @@ function vp3_phone_recording_audio_v1(PDO $pdo,array $user,int $id): array
 }
 function vp3_phone_recording_audio_any_v1(PDO $pdo,array $user,string $id): array
 {
+    vp3_phone_voicemail_require_private_v1();
     if(str_starts_with($id,'job-'))return vp3_phone_recording_audio_v1($pdo,$user,vp3_phone_recording_job_id_v1($id));
     $user=vp3_phone_recording_owner_v1($pdo,(int)($user['id']??0));
     if(!preg_match('/^legacy-([1-9][0-9]{0,17})$/D',$id,$match))throw new RuntimeException('Recording not found.',404);
