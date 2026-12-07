@@ -331,6 +331,7 @@ try{
  c($summaries[0]['announcement_state']==='unknown'&&!$summaries[0]['announced'],'Top of Mind labels a lost speech receipt unknown instead of spoken');
  c(action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>$claim['claim'],'spoken'=>true])['acknowledged'],'late exact playback acknowledgement can reconcile the same source without replay');
 
+ require __DIR__.'/fixtures/operator-specialist-training-v1.php';
  echo 'PHONE_VOICEMAIL_V1=PASS ('.$checks.' checks)'.PHP_EOL;
 }finally{
  $iterator=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);foreach($iterator as $file){$file->isDir()?rmdir($file->getPathname()):unlink($file->getPathname());}rmdir($directory);
