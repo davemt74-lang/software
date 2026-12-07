@@ -73,6 +73,72 @@ function vp3_replacement_page_v1(PDO $pdo,int $list,array $ids): array
     $q->execute([$list,...$ids]);return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'task_id');
 }
 
+function vp3_replacement_pref_v1(PDO $pdo,int $list,string $original): ?array
+{
+    if(!table_exists('agent_task_replacement_prefs_v1'))return null;
+    return vp3_task_row_v3($pdo,'SELECT original_title,replacement,version FROM agent_task_replacement_prefs_v1 WHERE list_id=? AND item_key=?',[$list,vp3_task_list_key_v1($original)]);
+}
+
+/** Only the original name and the chosen substitute carry forward to later shopping trips. */
+function vp3_replacement_pref_write_v1(PDO $pdo,int $list,string $original,string $name): void
+{
+    $key=vp3_task_list_key_v1($original);
+    $pdo->prepare('DELETE FROM agent_task_replacement_prefs_v1 WHERE list_id=? AND item_key=?')->execute([$list,$key]);
+    if($name!=='')$pdo->prepare('INSERT INTO agent_task_replacement_prefs_v1(list_id,item_key,original_title,replacement,version) VALUES(?,?,?,?,?)')
+        ->execute([$list,$key,$original,$name,bin2hex(random_bytes(16))]);
+}
+
+function vp3_replacement_pref_edit_v1(PDO $pdo,array $u,array $p,array $input): array
+{
+    require_once __DIR__.'/phone-tracking-v1.php';
+    return vp3_phone_transaction_v1($pdo,function()use($pdo,$u,$p,$input){
+        vp3_phone_account_v1($pdo,(int)$u['id'],true);
+        $list=vp3_task_controls_record_v1($pdo,$u,$p,'list',vp3_task_controls_id_v1($input['list_id']??null));
+        if($list['archived_at']!==null)throw new RuntimeException('Restore this list first.',409);
+        $task=vp3_task_ft_member_v4($pdo,$u,$p,$list,vp3_task_controls_id_v1($input['id']??null));
+        $original=$task['title'];
+        $pref=vp3_replacement_pref_v1($pdo,$list['id'],$original);
+        if(!$pref){
+            // Approval renames this occurrence. Its card still identifies the original grocery.
+            $request=vp3_replacement_page_v1($pdo,$list['id'],[$task['id']])[$task['id']]??null;
+            if($request&&$request['decision']==='remember'&&$request['suggestion']===$original){
+                $original=$request['original_title'];
+                $pref=vp3_replacement_pref_v1($pdo,$list['id'],$original);
+            }
+        }
+        if($input['action']==='replacement_pref_save'){
+            $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);
+            $key='replacement-pref:'.hash('sha256',vp3_task_ft_request_key_v4($input['request_id']??null));
+            $signature=hash('sha256',json_encode($input,JSON_THROW_ON_ERROR));
+            $prior=vp3_task_row_v3($pdo,'SELECT payload_hash FROM agent_task_control_requests_v1 WHERE owner_user_id=? AND agent_scope_id=? AND request_key=?',[$owner,$agent,$key]);
+            if($prior){
+                if(!hash_equals($prior['payload_hash'],$signature))throw new RuntimeException('Replacement edit changed. Reopen the item.',409);
+                return ['ok'=>true,'record'=>$task,'message'=>'This replacement change was already saved.','replayed'=>true];
+            }
+            if(!$pref||$pref['version']!==($input['expected_revision']??null))
+                throw new RuntimeException('The item or replacement changed. Reopen its replacement settings.',409);
+            $name=vp3_task_list_text_v1($input['title']??null,180);
+            if(vp3_task_list_key_v1($name)===vp3_task_list_key_v1($original))throw new InvalidArgumentException('Choose a different replacement.');
+            vp3_replacement_pref_write_v1($pdo,$list['id'],$original,$name);
+            vp3_task_ft_receipt_v4($pdo,$owner,$agent,$key,$signature,reminder_now_v1());
+            return ['ok'=>true,'record'=>$task,'message'=>$name===''?'Replacement forgotten.':'Replacement updated.'];
+        }
+        return ['ok'=>true,'preference'=>$pref,'record'=>$task];
+    });
+}
+
+function vp3_replacement_list_options_v1(PDO $pdo,int $list,array $ids): array
+{
+    if(!$ids||!table_exists('agent_task_replacement_prefs_v1')||!table_exists('agent_task_replacement_pickups_v1'))return [];
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    $q=$pdo->prepare("SELECT i.task_id,p.replacement,p.version,r.replacement AS picked_up,r.assignment_revision
+        FROM agent_task_list_items_v1 i LEFT JOIN agent_task_replacement_prefs_v1 p ON p.list_id=i.list_id AND p.item_key=i.item_key
+        LEFT JOIN agent_task_replacement_pickups_v1 r ON r.list_id=i.list_id AND r.task_id=i.task_id
+        WHERE i.list_id=? AND i.task_id IN ($marks)");
+    $q->execute([$list,...$ids]);
+    return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'task_id');
+}
+
 function vp3_replacement_photo_v1(PDO $pdo,int $mid): ?string
 {
     if(!table_exists('agent_task_replacement_photos_v1'))return null;
@@ -104,10 +170,14 @@ function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $inp
         }
         if($input['action']==='replacement_decide'){
             $choice=$input['choice']??null;
-            if(!in_array($choice,['use','look','skip'],true))throw new InvalidArgumentException('Choose a replacement decision.');
+            if(!in_array($choice,['use','remember','look','skip'],true))throw new InvalidArgumentException('Choose a replacement decision.');
             if($state!=='pending'&&$state!==$choice)throw new RuntimeException('The request changed. Refresh the decision.',409);
             if($state==='pending'){
-                if($choice==='use'){
+                if(in_array($choice,['use','remember'],true)){
+                    if($choice==='remember'){
+                        if(!table_exists('agent_task_replacement_prefs_v1'))throw new RuntimeException('Run Database Upgrade to remember replacements.',503);
+                        vp3_replacement_pref_write_v1($pdo,$list['id'],$r['original_title'],$r['suggestion']);
+                    }
                     if(vp3_task_row_v3($pdo,'SELECT 1 FROM agent_task_list_items_v1 a JOIN agent_task_list_items_v1 b ON a.list_id=b.list_id WHERE a.task_id=? AND b.item_key=? AND b.task_id<>a.task_id',[$task['id'],vp3_task_list_key_v1($r['suggestion'])]))
                         throw new RuntimeException('The replacement is already on a list containing this item.',409);
                     $change=['action'=>'save','title'=>$r['suggestion'],'notes'=>$task['notes']===$task['title']?'':$task['notes'],'due_at'=>$task['due_at'],'priority_rating'=>$task['priority_rating']];
@@ -120,6 +190,6 @@ function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $inp
                 $pdo->prepare('UPDATE agent_task_replacements_v1 SET decision=? WHERE message_id=?')->execute([$choice,$mid]);$state=$choice;
             }
         }
-        return ['ok'=>true,'decision'=>$state,'original'=>$r['original_title'],'suggestion'=>$r['suggestion'],'list'=>$list['title'],'photo'=>vp3_replacement_photo_v1($pdo,$mid)];
+        return ['ok'=>true,'decision'=>$state,'can_remember'=>table_exists('agent_task_replacement_prefs_v1'),'original'=>$r['original_title'],'suggestion'=>$r['suggestion'],'list'=>$list['title'],'photo'=>vp3_replacement_photo_v1($pdo,$mid)];
     });
 }

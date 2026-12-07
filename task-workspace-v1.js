@@ -85,6 +85,8 @@
       if (item.kind === 'list') actions.append(button('Share with phones',() => shareView(item)),button('Follow-through',() => followthroughView(item)));
       if (['task','list'].includes(item.kind)&&!item.archived_at&&Number(scope.agent)===0)
         actions.append(button(item.kind==='list'?'Request list research':'Request item research',()=>act({action:'research_interest'})));
+      if (list&&!list.archived_at&&item.kind==='task'&&!item.archived_at)
+        actions.append(button('Approved replacement',()=>replacementView(item)));
       if (list&&!list.archived_at&&item.kind==='task'&&!item.archived_at&&Number(scope.agent)===0)
         actions.append(button('Add places',()=>itemPlacesView(item)));
       if (item.kind==='list'&&!item.archived_at&&Number(scope.agent)===0) actions.append(button('Attach to a place',()=>placeView(item)));
@@ -367,6 +369,26 @@
         const states={off:'Alerts off',pending:'Waiting for reminder worker',queued:'Push queued',push_accepted:'Push service accepted',device_reported_display:'Device reported display',opened:'Opened',not_configured:'Phone notifications not configured',unavailable:'Phone delivery unavailable',cancelled:'No longer current',skipped:'Queue capacity reached',retry:'Push retry pending'};
         for(const e of data.events){const entry=el('article','','vp3-task-entry');entry.append(el('strong',e.title),el('p',e.phone+' · '+e.kind.replaceAll('_',' ')+(e.note?' · '+e.note:'')),el('small',new Date(e.created_epoch*1000).toLocaleString()+' · '+(states[e.notice_state]||e.notice_state.replaceAll('_',' '))+' · Chat '+e.owner_delivery));body.append(entry);}
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
+    }
+    async function replacementView(item){
+      if(!live()||busy||!list)return;
+      const currentList=list,token=extensionView('replacement');
+      try{
+        const data=await request(scope,{action:'replacement_pref_read',id:item.id,list_id:currentList.id},controller.signal);
+        if(!live()||token!==generation)return;
+        notice('');const pref=data.preference;
+        body.append(el('h3','Approved replacement for '+(pref?.original_title||item.title)));
+        if(pref){
+          const form=el('form','','vp3-task-editor'),name=field(form,'Replacement name');
+          name.maxLength=180;name.required=true;name.value=pref.replacement;
+          const save=el('button','Save replacement');save.type='submit';form.append(save);
+          const change=title=>command(data.record,{action:'replacement_pref_save',list_id:currentList.id,title,expected_revision:pref.version},
+            async(_,result)=>{busy=false;await replacementView(item);notice(result.message);});
+          form.addEventListener('submit',event=>{event.preventDefault();if(name.value.trim())void change(name.value.trim());});
+          body.append(form,button('Forget replacement',()=>change('')));
+        }else body.append(el('p','No replacement saved for this item on this list.'));
+        body.append(button('Back to list',()=>showList(currentList)));
+      }catch(error){if(live()&&token===generation&&error.name!=='AbortError')notice(error.message);}
     }
     async function itemPlacesView(item){
       if(!live()||busy||!list)return;

@@ -33,3 +33,38 @@ ftFails(fn()=>$decide($mid,'skip'),409,'contradictory decisions cannot overwrite
 ck($project('b')['title']==='2% milk'&&$project('a')['followthrough']['claimed_by']==='Kitchen'&&ftFresh($product)['notes']==='Owner note'&&ftFresh($product)['priority_rating']===8,'approval retains claim, notes and priority');
 $send('a','replacement','Oat milk');$mid=$lastMessage();$decide($mid,'skip');
 ck($project('a')['status']==='cancelled'&&$project('b')['followthrough']['replacement']['decision']==='skip','skip closes the item on both phones');
+
+ck(vp3_replacement_pref_v1($pdo,$shopping['id'],'Whole milk')===null,'use once and skip create no saved preference');
+$original=ftMake('task','Oat milk',['list_id'=>$shopping['id']]);
+$act=static fn($phone,$id,$choice,$extra=[])=>ftPhone($phone,'task_list_reply',ftInput(ftRead($phone,$shopping),$id,['choice'=>$choice]+$extra));
+$act('a',$original['id'],'claim');
+$act('a',$original['id'],'replacement',['text'=>'Store oat milk']);$mid=$lastMessage();
+$decide($mid,'remember');$decide($mid,'remember');
+$editBase=['id'=>$original['id'],'list_id'=>$shopping['id']];
+$edit=runControl(['action'=>'replacement_pref_read']+$editBase);
+ck($edit['preference']['original_title']==='Oat milk','renamed approved item opens its original list preference');
+$next=ftMake('task','OAT milk',['list_id'=>$shopping['id']]);
+$readItem=static fn($phone)=>array_values(array_filter(ftRead($phone,$shopping)['items'],fn($i)=>$i['id']===$next['id']))[0];
+$pref=$readItem('b')['followthrough']['approved_replacement'];
+ck($pref['name']==='Store oat milk'&&array_keys($pref)===['name','version'],'matching new item gets the list preference without request details');
+ck(vp3_replacement_pref_v1($pdo,$l['id'],'Oat milk')===null,'identical name on another list has no preference');
+ftFails(fn()=>$act('b',$next['id'],'pickup',['preference_version'=>$pref['version']]),403,'pickup requires a current claim');
+$act('b',$next['id'],'claim');
+ftFails(fn()=>$act('a',$next['id'],'pickup',['preference_version'=>$pref['version']]),403,'a competing phone cannot complete the pickup');
+$editArgs=['action'=>'replacement_pref_save','revision'=>$edit['record']['revision'],'expected_revision'=>$pref['version']]+$editBase;
+$saveEdit=$editArgs+['title'=>'Barista oat milk','request_id'=>'edit-oat-milk'];
+runControl($saveEdit);
+ck(runControl($saveEdit)['replayed'],'retry of an acknowledged owner edit preserves its version');
+ftFails(fn()=>$act('b',$next['id'],'pickup',['preference_version'=>$pref['version']]),409,'stale pickup cannot silently use an edited substitute');
+ftFails(fn()=>runControl($editArgs+['title'=>'','request_id'=>'stale-forget-oat']),409,'stale editor cannot forget a newer approval');
+$version=$readItem('b')['followthrough']['approved_replacement']['version'];
+$payload=ftInput(ftRead('b',$shopping),$next['id'],['choice'=>'pickup','preference_version'=>$version]);
+ftPhone('b','task_list_reply',$payload);
+ck(ftPhone('b','task_list_reply',$payload)['replayed'],'pickup retries do not create a second completion');
+runControl(['expected_revision'=>$version]+$editArgs+['title'=>'','request_id'=>'forget-oat-milk']);
+foreach(['a','b'] as $phone){
+    $row=$readItem($phone);
+    ck($row['status']==='completed'&&$row['followthrough']['picked_up']==='Barista oat milk'&&!isset($row['followthrough']['approved_replacement']),'phone '.$phone.' retains actual pickup after the owner forgets the preference');
+}
+ftPhone('b','task_list_check',array_diff_key(ftInput(ftRead('b',$shopping),$next['id'],['done'=>false]),['assignment_revision'=>1]));
+ck(!isset($readItem('b')['followthrough']['picked_up']),'reopening the item clears its prior pickup');

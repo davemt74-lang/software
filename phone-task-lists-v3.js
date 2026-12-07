@@ -152,6 +152,8 @@
       const claimLabel=ft.claimed_by&&(ft.assignment==='this_phone'?'Claimed by you':'Claimed by '+ft.claimed_by);
       row.append(el('p',claimLabel||names[ft.assignment]+' · '+ft.response.replaceAll('_',' ')));
       if(!closed&&ft.reminder&&ft.reminder.state!=='cancelled')row.append(el('p',(ft.reminder.state==='fired'?'Reminder due: ':'Your phone reminder: ')+new Date(ft.reminder.wake_epoch*1000).toLocaleString(undefined,{timeZone:ft.reminder.timezone})+' · '+ft.reminder.timezone));
+      if(ft.picked_up)row.append(el('p','Picked up: '+ft.picked_up));
+      else if(!closed&&ft.approved_replacement)row.append(el('p','Approved replacement: '+ft.approved_replacement.name));
       const proposal=ft.replacement;
       if(proposal){
         const labels={pending:'Waiting for owner · '+proposal.suggestion,use:'Replacement approved for '+proposal.original,look:'Keep looking for '+proposal.original,skip:'Owner skipped this item'};
@@ -172,6 +174,9 @@
       const reply=(choice,text='')=>mutate('task_list_reply',{...base,choice,text});
       if(ft.response!=='accepted'||ft.assignment!=='this_phone')actions.append(button('I’ll get this',()=>reply('claim')));
       else {
+        if(ft.approved_replacement)actions.append(button('Got the replacement',()=>mutate('task_list_reply',{
+          ...base,choice:'pickup',preference_version:ft.approved_replacement.version
+        })));
         actions.append(button('Release claim',()=>reply('release')));
         if(listData.replacements_enabled&&proposal?.decision!=='pending'){
           const details=el('details'),summary=el('summary','Can’t find it'),form=el('form');

@@ -37,9 +37,16 @@
         }
         if(data.decision==='pending'){
           notice('');
-          for(const [choice,label] of [['use','Use '+data.suggestion],['look','Keep looking'],['skip','Skip this time']])
+          const use=make('Use '+data.suggestion,()=>{
+            if(!data.can_remember){void update('use');return;}
+            card.replaceChildren(title,proposal);
+            card.append(make('Use once',()=>update('use')),make('Remember for this list',()=>update('remember')),make('Back',()=>render(data)));
+            card.querySelector('button').focus();
+          });
+          card.append(use);
+          for(const [choice,label] of [['look','Keep looking'],['skip','Skip this time']])
             card.append(make(label,()=>update(choice)));
-        }else notice(({use:'Replacement approved.',look:'Keep looking for the original item.',skip:'Item skipped.',expired:'The item or claim changed. This request has expired.'})[data.decision]);
+        }else notice(({use:'Replacement approved.',remember:'Replacement approved and remembered for this list.',look:'Keep looking for the original item.',skip:'Item skipped.',expired:'The item or claim changed. This request has expired.'})[data.decision]);
       }
       async function update(choice){
         if(busy||!hooks.current())return;busy=true;
