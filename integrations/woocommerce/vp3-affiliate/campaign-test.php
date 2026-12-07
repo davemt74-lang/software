@@ -15,15 +15,13 @@ function vp3wc_private_order(array $input,string $action): array {
         throw new RuntimeException('Choose a purchasable USD staging product with a price.');
     if(!in_array($action,['view','checkout','refund','resend'],true))throw new RuntimeException('Unknown test action.');
     global $wpdb;
-    $key='vp3_private_'.$test;
-    if((int)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,5)',$key))!==1)throw new RuntimeException('The test order is being updated. Refresh to retry.');
+    $lock='vp3_private_'.$test;
+    // WC_Order keeps 22 characters. Bind the Woo order key to this store without exposing it in VP3.
+    $digest=hash_hmac('sha256',$config['id'].'|'.$test,wp_salt('auth'),true);
+    $key=substr(strtr(base64_encode($digest),'+/','-_'),0,22);
+    if((int)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,5)',$lock))!==1)throw new RuntimeException('The test order is being updated. Refresh to retry.');
     try{
         $id=wc_get_order_id_by_order_key($key);
-        if(!$id){
-            $matches=wc_get_orders(['limit'=>1,'return'=>'ids','type'=>'shop_order','meta_key'=>'_vp3_private_test','meta_value'=>$test]);
-            // Older order stores may ignore meta query arguments. Verify the match before adopting it.
-            if($matches&&wc_get_order($matches[0])->get_meta('_vp3_private_test')===$test)$id=$matches[0];
-        }
         $order=$id?wc_get_order($id):null;
         if($order&&($order->get_meta('_vp3_private_test')!==$test||$order->get_meta('_vp3_test_store')!==$config['id']))throw new RuntimeException('This test order belongs to another connection.');
         if($action==='checkout'&&!$order){
@@ -44,7 +42,7 @@ function vp3wc_private_order(array $input,string $action): array {
             vp3wc_send_report(['type'=>'campaign_test','test'=>$test,'order'=>(string)$order->get_id(),'item'=>$item,'currency'=>'USD','gross'=>$gross,'returned'=>$returned]);
         }
         return [$product,$order];
-    }finally{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$key));}
+    }finally{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock));}
 }
 
 add_filter('woocommerce_can_reduce_order_stock',static function($allow,$order){return $order&&$order->get_created_via()==='vp3_private_test'?false:$allow;},10,2);

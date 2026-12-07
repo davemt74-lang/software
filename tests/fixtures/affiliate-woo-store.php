@@ -7,9 +7,14 @@ require getenv('VP3_TEST_WORDPRESS_ROOT').'/wp-load.php';
 $mode=$argv[1];
 if($mode==='setup'){
     // Only the disposable integration store may call the loopback VP3 receiver.
+    delete_transient('_wc_activation_redirect');
+    update_option('woocommerce_onboarding_profile',['completed'=>true]);
     wp_mkdir_p(WPMU_PLUGIN_DIR);
     file_put_contents(WPMU_PLUGIN_DIR.'/vp3-ci-receiver.php', <<<'PLUGIN'
 <?php
+add_filter('pre_http_request',static function($response,$args,$url){
+    return parse_url($url,PHP_URL_HOST)==='127.0.0.1'?$response:new WP_Error('fixture_offline','External requests disabled in this isolated store.');
+},10,3);
 $endpoint=(string)(get_option('vp3_affiliate_store',[])['endpoint']??'');
 if(wp_get_environment_type()==='staging'&&parse_url($endpoint,PHP_URL_HOST)==='127.0.0.1'){
     add_filter('http_request_host_is_external',static fn($allowed,$host)=>$host==='127.0.0.1'||$allowed,10,2);
