@@ -16,6 +16,10 @@ function agent_commerce_project_paid_pa2(PDO $pdo,array $order): void
 {
     if($pdo->inTransaction())throw new RuntimeException('Commerce projections require a committed receipt.',503);
     if((string)($order['order_status']??'')==='payment_review')throw new RuntimeException('Commerce payment projection requires review.',409);
+    if (!empty($order['metadata_json']) && str_contains((string)$order['metadata_json'],'ad_placement')) {
+        require_once __DIR__.'/ad-operations.php';
+        ad_project_paid_order($pdo,$order);
+    }
     profile_promotion_attribution_touch_order_v1($pdo,$order);
     foreach(['profile_conversion_commerce_order_v179','vp3_profile_webmcp_commerce_record_purchase_v160'] as $fn){
         if(function_exists($fn))$fn($pdo,$order);

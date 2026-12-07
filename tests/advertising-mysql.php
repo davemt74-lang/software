@@ -20,6 +20,11 @@ function verify(bool $result, string $label): void
     if (!$result) throw new RuntimeException($label);
     echo "PASS $label\n";
 }
+if (($argv[1]??'')==='--save-offer') {
+    echo "ready\n"; flush(); fgets(STDIN);
+    ad_save_offer($db,18,$argv[2]);
+    exit;
+}
 if(($argv[1]??'')==='--competing-payout'){
     require_once dirname(__DIR__).'/includes/ad-payouts.php';
     echo "ready\n";flush();fgets(STDIN);
@@ -70,6 +75,18 @@ $placement=ad_tx($db,fn()=>ad_record_delivery($db,$live,$row,['advertising_keywo
 parse_str(parse_url($placement['url'],PHP_URL_QUERY),$query);
 ad_visit($db,18,$query['p'],true);ad_visit($db,18,$query['p'],true);
 verify((int)$db->query('SELECT COUNT(*) FROM vp3_ad_events')->fetchColumn()===2,'MySQL repeat click has a single billable receipt');
+$saving=[];
+for ($i=0;$i<2;$i++) {
+    $process=proc_open([PHP_BINARY,__FILE__,'--save-offer',$query['p']],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if (!is_resource($process)||trim(fgets($pipes[1]))!=='ready') throw new RuntimeException('Save worker did not start');
+    $saving[]=[$process,$pipes];
+}
+foreach ($saving as [$process,$pipes]) {fwrite($pipes[0],"go\n");fclose($pipes[0]);}
+foreach ($saving as [$process,$pipes]) {
+    $error=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+    if (proc_close($process)!==0) throw new RuntimeException($error);
+}
+verify(count(ad_inbox_offers($db,18,'considering'))===1 && (int)ad_query($db,"SELECT COUNT(*) FROM vp3_ad_events WHERE kind='save' AND gross=0 AND share=0")->fetchColumn()===1,'concurrent shoppers saving the same placement create one free Inbox receipt');
 ad_query($db,'UPDATE vp3_ad_placements SET artist=19,affiliate_bp=3500 WHERE id=?',[$query['p']]);
 ad_conversion($db,17,$query['p'],'merchant-order-229',1000,false);
 ad_conversion($db,17,$query['p'],'merchant-order-229',222,true,'refund-1');

@@ -6,10 +6,11 @@ if(!cfg.endpoint)return;
 
 const routes=Object.assign({
   inbox:'/reward-inbox.php',
+  considering:'/reward-considering.php',
   sent:'/reward-sent.php',
   claimed:'/reward-claimed.php'
 },cfg.routes||{});
-const pageBucket=['inbox','sent','claimed'].includes(cfg.pageBucket)?cfg.pageBucket:'';
+const pageBucket=['inbox','sent','claimed','considering'].includes(cfg.pageBucket)?cfg.pageBucket:'';
 let state={tray:{inbox:[],sent:[],claimed:[],counts:{inbox:0,sent:0,claimed:0}},contacts:[]};
 let claimCtx=null;
 
@@ -43,7 +44,7 @@ const getState=async()=>{
 
 function renderCounts(){
   const counts=state.tray?.counts||{};
-  ['inbox','sent','claimed'].forEach(k=>{
+  ['inbox','sent','claimed','considering'].forEach(k=>{
     document.querySelectorAll('[data-reward-count="'+k+'"]').forEach(el=>{el.textContent=String(Number(counts[k]||0));});
   });
 }
@@ -64,6 +65,12 @@ function fmtClaimTime(v,timezone){
 }
 
 function card(row,bucket){
+  if (['inbox','considering'].includes(bucket) && row.kind==='saved_ad_offer') {
+    const label=bucket==='considering'?'Considering':row.paid?'Purchased':'Free offer';
+    const shop=row.shop_url?'<a href="'+esc(row.shop_url)+'">Shop now</a>':'<span>Offer unavailable</span>';
+    const promo=row.promo_url?'<a href="'+esc(row.promo_url)+'">'+esc(row.attachment)+'</a>':'';
+    return '<article class="reward-cert"><div class="reward-cert-kicker">'+label+' · '+esc(row.brand)+'</div><h3>'+esc(row.product)+'</h3><div class="reward-cert-actions">'+shop+promo+'</div></article>';
+  }
   const exp=row.expires_at?'<span>Expires '+esc(fmtDate(row.expires_at))+'</span>':'';
   const sent=row.sent_at?'<span>Sent '+esc(fmtDate(row.sent_at))+'</span>':'';
   const claimed=row.claimed_at?'<span>Claimed '+esc(fmtClaimTime(row.claimed_at,row.claim_location_timezone))+'</span>':'';
@@ -86,16 +93,18 @@ function render(bucket){
   if(!list)return;
   const rows=Array.isArray(state.tray?.[bucket])?state.tray[bucket]:[];
   const names={
-    inbox:['Inbox','Certificates available to send or claim.'],
+    considering:['Considering','Paid offers saved for later checkout.'],
+    inbox:['Inbox','Saved offers and certificates available to send or claim.'],
     sent:['Sent','Certificates you sent to your CRM contacts.'],
     claimed:['Claimed','Your claimed certificate history.']
   };
   if(title)title.textContent=names[bucket][0];
   if(sub)sub.textContent=names[bucket][1];
-  list.innerHTML=rows.length?rows.map(r=>card(r,bucket)).join(''):'<div class="reward-tray-empty"><strong>No '+esc(names[bucket][0].toLowerCase())+' certificates</strong><span>Your Reward activity will appear here.</span></div>';
+  list.innerHTML=rows.length?rows.map(r=>card(r,bucket)).join(''):'<div class="reward-tray-empty"><strong>No '+esc(names[bucket][0].toLowerCase())+(bucket==='considering'?' offers':' items')+'</strong><span>Your activity will appear here.</span></div>';
 }
 
 const tabIcons={
+  considering:'M6 3h12v18l-6-4-6 4V3Z',
   inbox:'M4 5h16l2 9v5H2v-5l2-9Zm-2 9h6l2 2h4l2-2h6',
   sent:'m3 10 18-7-7 18-4-7-7-4Zm7 4 11-11',
   claimed:'M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 8 2 2 4-4'
@@ -116,8 +125,8 @@ function ensureHeaderTabs(){
     const nav=document.createElement('nav');
     nav.id='rewardTrayTabs';
     nav.className='reward-tray-tabs';
-    nav.setAttribute('aria-label','Reward certificates');
-    nav.innerHTML=['inbox','sent','claimed'].map(tabHtml).join('');
+    nav.setAttribute('aria-label','Post purchase product management');
+    nav.innerHTML=['inbox','sent','claimed','considering'].map(tabHtml).join('');
     top.insertBefore(nav,spacer||actions||top.firstChild);
   }
 
@@ -224,6 +233,7 @@ async function prepareClaim(id){
 function wire(){
   ensureHeaderTabs();
   installModals();
+  window.addEventListener('vp3-ad-offer-saved',()=>getState().catch(showError));
 
   document.addEventListener('click',e=>{
     const send=e.target.closest('[data-reward-send]');

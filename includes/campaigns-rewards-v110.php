@@ -179,7 +179,7 @@ function campaigns_rewards_tray_row_v110(array $row,string $bucket): array
     ];
 }
 
-function campaigns_rewards_reward_tray_v110(PDO $pdo,int $userId): array
+function campaigns_rewards_reward_tray_v110(PDO $pdo,int $userId,bool $includeSavedOffers=false): array
 {
     if($userId<1||!campaigns_rewards_v110_schema_ready($pdo))return ['inbox'=>[],'sent'=>[],'claimed'=>[],'counts'=>['inbox'=>0,'sent'=>0,'claimed'=>0]];
     $inboxStmt=$pdo->prepare("SELECT ri.*,rp.name reward_name,
@@ -224,7 +224,18 @@ function campaigns_rewards_reward_tray_v110(PDO $pdo,int $userId): array
       WHERE t.sent_by_user_id=? ORDER BY t.transferred_at DESC,t.id DESC LIMIT 250");
     $sentStmt->execute([$userId]);$sent=[];
     foreach($sentStmt->fetchAll()?:[] as $row)$sent[]=campaigns_rewards_tray_row_v110($row,'sent');
-    return ['inbox'=>$inbox,'sent'=>$sent,'claimed'=>$claimed,'counts'=>['inbox'=>count($inbox),'sent'=>count($sent),'claimed'=>count($claimed)]];
+    $considering=[];
+    if ($includeSavedOffers && table_exists('vp3_ad_offers')) {
+        require_once __DIR__.'/ad-operations.php';
+        require_once __DIR__.'/participant-updates-v1.php';
+        if (vp3_participant_scope_v1() === null) {
+            foreach (ad_inbox_offers($pdo, $userId,'considering') as $offer) $considering[] = ['kind'=>'saved_ad_offer'] + $offer;
+            foreach (ad_inbox_offers($pdo, $userId) as $offer) $inbox[] = ['kind'=>'saved_ad_offer'] + $offer;
+        }
+    }
+    $tray=['inbox'=>$inbox,'sent'=>$sent,'claimed'=>$claimed,'counts'=>['inbox'=>count($inbox),'sent'=>count($sent),'claimed'=>count($claimed)]];
+    if($includeSavedOffers){$tray['considering']=$considering;$tray['counts']['considering']=count($considering);}
+    return $tray;
 }
 
 function campaigns_rewards_send_contacts_v110(PDO $pdo,int $userId): array

@@ -14,7 +14,16 @@ const port=socket.address().port;await new Promise(ok=>socket.close(ok));
 fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
-for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','feed.php'])fs.copyFileSync(name,path.join(root,name));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
+require __DIR__.'/includes/bootstrap.php';
+$tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
+foreach (['inbox','considering'] as $bucket) {
+    $tray[$bucket]=array_map(fn($row)=>['kind'=>'saved_ad_offer']+$row,ad_inbox_offers(db(),current_user()['id'],$bucket));
+    $tray['counts'][$bucket]=count($tray[$bucket]);
+}
+header('Content-Type: application/json');echo json_encode(['ok'=>true,'tray'=>$tray]);
+`);
 fs.mkdirSync(path.join(root,'admin'));
 fs.copyFileSync('admin/advertising.php',path.join(root,'admin/advertising.php'));
 fs.writeFileSync(path.join(root,'admin/_header.php'),'<html><body>');
@@ -96,6 +105,35 @@ try{
     echo $placement['url'];
   `],{cwd:root,env:{...process.env,ADVERTISING_WEB_DB:path.join(root,'test.sqlite')}}).toString().trim();
   const shopper=await as(3);
+  await shopper.goto(url);
+  const csrf=await shopper.locator('input[name=csrf_token]').first().inputValue();
+  const saveUrl=origin+delivery.replace('ad-visit.php','ad-offer.php');
+  assert.equal((await shopper.request.get(saveUrl)).status(),405);
+  assert.equal((await shopper.request.post(saveUrl,{form:{csrf_token:'invalid'}})).status(),403);
+  await shopper.addScriptTag({url:origin+'/ad-offer-chat.js'});
+  await shopper.evaluate(({csrf,saveUrl})=>{
+    const view=window.VP3AdOfferActions(csrf,()=>true);
+    const card=document.createElement('section');
+    card.innerHTML=view(new URL(saveUrl),{label:'Save to Considering'});
+    document.body.append(card);
+  },{csrf,saveUrl});
+  await shopper.getByRole('button',{name:'Save to Considering'}).click();
+  await shopper.getByRole('button',{name:'In Considering'}).waitFor();
+  assert(await shopper.getByRole('button',{name:'In Considering'}).isDisabled());
+  await shopper.evaluate(()=>{
+    document.body.innerHTML='<header class="chat-topbar"></header><div id="rewardTrayList"></div>';
+    window.VP3_REWARD_TRAY_V110={endpoint:'tray-test.php',pageBucket:'considering'};
+  });
+  await shopper.addScriptTag({url:origin+'/reward-tray-v110.js'});
+  await shopper.getByRole('heading',{name:'Studio Espresso Cup'}).waitFor();
+  assert.equal(await shopper.locator('[data-reward-count=inbox]').textContent(),'0');
+  assert.equal(await shopper.locator('[data-reward-count=considering]').textContent(),'1');
+  assert.equal(await shopper.getByRole('link',{name:'Shop now'}).getAttribute('href'),delivery);
+  assert.equal(await shopper.locator('[data-reward-send],[data-reward-claim]').count(),0);
+  const save=()=>shopper.request.post(saveUrl,{form:{csrf_token:csrf}});
+  assert.deepEqual((await Promise.all([save(),save()])).map(r=>r.status()),[200,200]);
+  await admin.getByRole('link',{name:'Activity',exact:true}).click();
+  await admin.getByText('Renders 1 · Saves 1 · Clicks 0 · Purchases 0').waitFor();
   const clicked=await shopper.request.get(origin+delivery,{maxRedirects:0});
   assert.equal(clicked.status(),302);assert.equal(clicked.headers().location,'https://shop.example/espresso?ref=vp3&sub=coffee%2Bcup');
   await admin.getByRole('link',{name:'Activity',exact:true}).click();

@@ -5,10 +5,11 @@ require_login();
 $user=current_user();
 $pdo=db();
 $bucket=isset($rewardTrayPageBucket)?trim((string)$rewardTrayPageBucket):'inbox';
-if(!in_array($bucket,['inbox','sent','claimed'],true))$bucket='inbox';
-$labels=['inbox'=>'Inbox','sent'=>'Sent','claimed'=>'Claimed'];
+if(!in_array($bucket,['inbox','sent','claimed','considering'],true))$bucket='inbox';
+$labels=['inbox'=>'Inbox','sent'=>'Sent','claimed'=>'Claimed','considering'=>'Considering'];
 $routes=[
     'inbox'=>url('/reward-inbox.php'),
+    'considering'=>url('/reward-considering.php'),
     'sent'=>url('/reward-sent.php'),
     'claimed'=>url('/reward-claimed.php'),
 ];
@@ -21,11 +22,11 @@ $memberHeaderTitle='';
 $memberHeaderSubtitle='';
 $memberHeaderShowTitle=false;
 $memberHeaderActions='';
-$memberHeaderLeadingHtml='<nav id="rewardTrayTabs" class="reward-tray-tabs" aria-label="Reward certificates">'
+$memberHeaderLeadingHtml='<nav id="rewardTrayTabs" class="reward-tray-tabs" aria-label="Post purchase product management">'
     .implode('',array_map(static function(string $key)use($bucket,$routes,$labels):string{
         $active=$key===$bucket;
         return '<a class="reward-tray-tab'.($active?' active':'').'" href="'.e($routes[$key]).'" data-reward-tray-tab="'.e($key).'"'.($active?' aria-current="page"':'').'>'.strtoupper($labels[$key]).' <span class="reward-tray-count" data-reward-count="'.e($key).'">0</span></a>';
-    },['inbox','sent','claimed']))
+    },['inbox','sent','claimed','considering']))
     .'</nav>';
 ?>
 <!doctype html>
@@ -54,7 +55,7 @@ require __DIR__.'/workspace-sidebar-v82.php';
 <?php else: ?>
 <div id="rewardTrayStatus" class="reward-tray-status" hidden></div>
 <?php endif; ?>
-<div id="rewardTrayList" class="reward-tray-list"><div class="reward-tray-empty"><strong>Loading <?= e(strtolower($labels[$bucket])) ?> certificates…</strong></div></div>
+<div id="rewardTrayList" class="reward-tray-list"><div class="reward-tray-empty"><strong>Loading <?= e(strtolower($labels[$bucket])) ?> items…</strong></div></div>
 </section>
 </main>
 </div>
@@ -67,6 +68,6 @@ require __DIR__.'/workspace-sidebar-v82.php';
     'autoClaimPublicId'=>$autoClaimPublicId,
 ],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE) ?>;</script>
 <script data-reward-qr-v113 src="<?= e(url('/reward-qr-v110.js?v=113')) ?>"></script>
-<script data-reward-tray-v113 src="<?= e(url('/reward-tray-v110.js?v=114-voucher-foundation-header-row')) ?>"></script>
+<script data-reward-tray-v113 src="<?= e(url('/reward-tray-v110.js?v=114-voucher-foundation-header-row-offers')) ?>"></script>
 </body>
 </html>

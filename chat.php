@@ -109,6 +109,7 @@ $html = str_replace($chatScript,
     . e(url('/phone-chat-owner-reply-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-chat-owner-reply-v1.js'),0,12))) . '"></script>'
     . '<link rel="stylesheet" href="'.e(url('/phone-media-review-v1.css?v='.substr(hash_file('sha256',__DIR__.'/phone-media-review-v1.css'),0,12))).'">'
     . '<script data-review-endpoint="'.e(url('/api/phone-tracking-v1.php')).'" src="'.e(url('/phone-media-review-owner-v1.js?v='.substr(hash_file('sha256',__DIR__.'/phone-media-review-owner-v1.js'),0,12))).'"></script>'
+    . '<script src="'.e(url('/ad-offer-chat.js?v='.substr(hash_file('sha256',__DIR__.'/ad-offer-chat.js'),0,12))).'"></script>'
     . $chatScript, $html);
 $html = str_replace('chat.js?v=101', 'chat.js?v=' . $controlBuild, $html);
 $html = str_replace('chat.css?v=206-source-light-20260905', 'chat.css?v=' . $controlBuild, $html);
@@ -890,12 +891,13 @@ $rewardTrayRuntime = function_exists('campaigns_rewards_v110_schema_ready')
         . ',csrf:' . json_encode(csrf_token(),JSON_UNESCAPED_SLASHES)
         . ',routes:' . json_encode([
             'inbox'=>url('/reward-inbox.php'),
+            'considering'=>url('/reward-considering.php'),
             'sent'=>url('/reward-sent.php'),
             'claimed'=>url('/reward-claimed.php'),
         ],JSON_UNESCAPED_SLASHES)
         . '};</script>'
         . '<script data-reward-qr-v110 src="' . e(url('/reward-qr-v110.js?v=113')) . '"></script>'
-        . '<script data-reward-tray-v110 src="' . e(url('/reward-tray-v110.js?v=113-header-row')) . '"></script>'
+        . '<script data-reward-tray-v110 src="' . e(url('/reward-tray-v110.js?v=113-header-row-offers')) . '"></script>'
     : '';
 
 $runtime = $headerUiRuntime

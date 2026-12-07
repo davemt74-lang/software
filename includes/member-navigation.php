@@ -90,6 +90,7 @@ function member_navigation_active_key(?string $scriptName = null): string
         'campaigns.php'=>'campaigns',
         'rewards.php'=>'rewards',
         'reward-inbox.php'=>'chat',
+        'reward-considering.php'=>'chat',
         'reward-sent.php'=>'chat',
         'reward-claimed.php'=>'chat',
         'rewards-wallet.php'=>'chat',

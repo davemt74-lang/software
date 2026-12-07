@@ -101,12 +101,14 @@ function vp3_sample_ads_card(PDO $db,array $row,array $match,bool $prepareOnly=f
             $placement=ad_record_delivery($db,$campaign,$row,$match,$render!==null);
             $actions[0]['url']=$placement['url'];
             if($placement['audio'])$actions[]=['type'=>'open_url','url'=>$placement['audio'],'label'=>'Play '. $placement['title']];
+            if($placement['id'])$actions[]=['type'=>'open_url','url'=>url('/ad-offer.php?p='.$placement['id']),'label'=>$placement['requires_checkout']?'Save to Considering':'Save offer to Inbox','offer_id'=>$placement['id']];
         }
         $meta=['actions'=>$actions,'source'=>'try_on_sample_ad','test_ad_parent'=>$parent,'campaign'=>$id,'creative_asset'=>$asset,'personalized'=>$render!==null,'canvas_media'=>['asset_ids'=>[$render??$asset],'generation_ids'=>[]]];
         $now=gmdate('Y-m-d H:i:s');
         $db->prepare("INSERT INTO chat_messages(conversation_id,user_id,role,message,context_json,created_at) VALUES(?,NULL,'assistant',?,?,?)")
             ->execute([$chat,vp3_sample_ads_text($id,$render!==null,$campaign),json_encode($meta,JSON_THROW_ON_ERROR),$now]);
         $cardId=(int)$db->lastInsertId();
+        if(!empty($placement['id']))ad_query($db,'UPDATE vp3_ad_offers SET message_id=? WHERE placement=?',[$cardId,$placement['id']]);
         $db->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now,$chat,$owner]);
         if($ownTransaction)$db->commit();return ['message'=>$cardId,'creative'=>$asset];
     }catch(Throwable $e){if($ownTransaction&&$db->inTransaction())$db->rollBack();throw $e;}
