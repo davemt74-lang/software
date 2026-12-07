@@ -71,3 +71,15 @@ The central training home should answer three questions for the signed-in user: 
 2. Add a private training home and a versioned registry. Register the first four courses. Offer Resume and Practice again, and verify that setup tests never award lesson credit.
 3. Add skill-level evidence and a learner-facing “Why this is complete” view. Test permission loss, deleted sources, content revisions, explicit reset and multi-device resume.
 4. Pilot the remaining specialists in groups by evidence type. Exercise privileged actions, external sends, paid providers, hardware and live services with clearly marked practice fixtures before enabling optional real-world exercises.
+
+## Account dashboard and first list
+
+Open **Specialist Training** in the member menu to see every registered specialist, including those turned off or restricted for the account. Published courses show earned checkpoints and a way back to the lesson. Upcoming courses have no progress score. Operator setup tests are excluded.
+
+**Edit specialist** opens the selected entry in Chat Settings. The same private editor manages the display name, activity and versioned Soul. A specialist photo references an owned JPEG, PNG or WebP in Media Library. Clearing the photo removes the association and leaves the media asset available.
+
+**My first list** saves a real list and task in the main Agent workspace through the existing task controls. The four checkpoints are list creation, item creation, completion and reopening the list with the same completed item. Each checkpoint and its native change commit together. Practicing with a new list preserves the earlier records and best verified progress.
+
+A specialist can have multiple lessons. When shared shopping practice is installed, Tasks & Lists also shows its three native checkpoints and returns the owner to the latest eligible Agent workspace. Each published lesson counts once in the dashboard total.
+
+The curriculum in `includes/specialist-training-curriculum-v1.php` lists two or more lessons for every canonical specialist. A lesson is identified by its specialist ID and lesson key. A new published lesson registers its own progress reader, checkpoint count, availability, and launch or resume URL. The dashboard renders the same course collection for every specialist. Planned lessons stay visible beside published lessons and contribute no completion credit. One edit action always refers to the specialist profile shared by its lessons.

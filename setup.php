@@ -114,6 +114,8 @@ try {
     vp3_phone_stream_ensure_v150($pdo);
     vp3_phone_worker_health_ensure_v171($pdo);
     vp3_phone_workspace_ensure_schema_v1($pdo);
+    require_once __DIR__.'/includes/specialist-training-first-list-v1.php';
+    vp3_training_first_list_install_v1($pdo);
     vp3_phone_recording_ensure_schema_v1($pdo);
     vp3_operator_auto_call_ensure_schema_v1($pdo);
     vp3_operator_live_ensure_schema_v1($pdo);

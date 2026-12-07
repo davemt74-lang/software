@@ -44,3 +44,5 @@
 .sm1-history>button{margin:10px 8px 8px 0}
 .sm1-soul-review pre,.sm1-history-preview{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.55;padding:12px;background:#f3f5f7;border-radius:7px}
 @media(max-width:520px){.sm1-panel{padding:14px}.sm1-panel button{min-height:44px}.sm1-field input,.sm1-field select,.sm1-field textarea{font-size:16px}.sm1-actions button{flex:1 1 150px}}
+
+.sm1-photo>img{border-radius:50%;object-fit:cover}.sm1-photo>button,.sm1-photo>a{margin:.3rem}
