@@ -79,3 +79,5 @@ Open **Specialist Training** in the member menu to see every registered speciali
 **Edit specialist** opens the selected entry in Chat Settings. The same private editor manages the display name, activity and versioned Soul. A specialist photo references an owned JPEG, PNG or WebP in Media Library. Clearing the photo removes the association and leaves the media asset available.
 
 **My first list** saves a real list and task in the main Agent workspace through the existing task controls. The four checkpoints are list creation, item creation, completion and reopening the list with the same completed item. Each checkpoint and its native change commit together. Practicing with a new list preserves the earlier records and best verified progress.
+
+A specialist can have multiple lessons. When shared shopping practice is installed, Tasks & Lists also shows its three native checkpoints and returns the owner to the latest eligible Agent workspace. Each published lesson counts once in the dashboard total.
