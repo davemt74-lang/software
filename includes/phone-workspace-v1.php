@@ -230,6 +230,9 @@ function vp3_phone_incoming_timelines_v1(PDO $pdo,array $scope,array $calls,arra
         $timelines[$id]=['chat'=>null,'voice'=>'unconfirmed','announced_at'=>null,'voicemail_id'=>null];
     }
     if(!$keys)return [];
+    foreach($parentCalls as $legacy=>$browser){
+        if(isset($timelines[$browser]))$timelines[$browser]['legacy_call_id']=(int)substr($legacy,7);
+    }
     foreach($voicemails as $vm){
         if(($vm['kind']??'')!=='voicemail'||($vm['state']??'')==='deleted')continue;
         $id=$parentCalls[$vm['call_id']]??$vm['call_id'];

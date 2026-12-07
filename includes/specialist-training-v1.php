@@ -62,6 +62,9 @@ function vp3_training_candidates_v1(array $state,array $run): array
     foreach($state['calls'] as $call){
         $id=$call['public_id'];$floor=$call['source_kind']==='legacy'?$run['legacy_floor']:$run['browser_floor'];
         if($call['direction']!=='inbound'||(int)$call['number_id']!==(int)$run['number_id']||vp3_training_line_key_v1(['id'=>$call['number_id'],'agent_id'=>$call['agent_id'],'phone_e164'=>$call['phone_e164']])!==$run['line_key']||(int)$call['id']<=(int)$floor||!isset($state['delivery_timelines'][$id]))continue;
+        // A delayed browser record can refer to a carrier call already present at the checkpoint.
+        $legacyParent=$state['delivery_timelines'][$id]['legacy_call_id']??null;
+        if($legacyParent!==null&&(int)$legacyParent<=(int)$run['legacy_floor'])continue;
         $out[$id]=$call;
     }
     return $out;

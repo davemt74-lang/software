@@ -25,6 +25,11 @@ c((int)$getRun()['stage']===0&&vp3_training_results_v1($getRun())['User heard th
 $training('voice_on',['call_id'=>$call['public_id'],'heard'=>'yes'],2);
 bad(fn()=>$training('voice_on',['call_id'=>$call['public_id'],'heard'=>'yes'],2),'stale tabs cannot overwrite newer evidence');
 bad(fn()=>$training('voice_off',['call_id'=>$call['public_id'],'heard'=>'no'],3),'first call cannot count again for voice off');
+$afterFirst=$getRun();
+$lateBrowser=['id'=>(int)$afterFirst['browser_floor']+1,'source_kind'=>'browser','public_id'=>str_repeat('7',32),'direction'=>'inbound','number_id'=>1,'phone_e164'=>$line['phone_e164'],'agent_id'=>$line['agent_id']];
+$aliasedState=['calls'=>[$lateBrowser],'delivery_timelines'=>[$lateBrowser['public_id']=>['legacy_call_id'=>(int)$afterFirst['legacy_floor']]]];
+c(vp3_training_candidates_v1($aliasedState,$afterFirst)===[],'delayed browser mirror of an earlier carrier call cannot earn a new checkpoint');
+
 $pdo->exec('UPDATE team_user_presence SET agent_voice_enabled=0 WHERE user_id=1');
 [$quiet]=$incomingTraining(77002);
 $pdo->prepare("INSERT INTO phone_voice_recordings_v130(id,call_id,owner_user_id,provider,provider_recording_sid,recording_status,duration_seconds,created_at) VALUES(77002,77002,1,'twilio',?,'completed',12,?)")->execute(['RE'.str_pad(dechex(77002),32,'0',STR_PAD_LEFT),gmdate('Y-m-d H:i:s')]);
