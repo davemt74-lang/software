@@ -188,6 +188,7 @@ function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $inp
                     $pdo->prepare("UPDATE agent_task_list_reminders_v4 SET state='cancelled',revision=revision+1 WHERE list_id=? AND task_id=? AND state<>'cancelled'")->execute([$list['id'],$task['id']]);
                 }
                 $pdo->prepare('UPDATE agent_task_replacements_v1 SET decision=? WHERE message_id=?')->execute([$choice,$mid]);$state=$choice;
+                if(in_array($choice,['use','remember'],true))vp3_shopping_approval_v1($pdo,$u,$p,$r,$choice);
             }
         }
         return ['ok'=>true,'decision'=>$state,'can_remember'=>table_exists('agent_task_replacement_prefs_v1'),'original'=>$r['original_title'],'suggestion'=>$r['suggestion'],'list'=>$list['title'],'photo'=>vp3_replacement_photo_v1($pdo,$mid)];

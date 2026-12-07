@@ -20,7 +20,7 @@
     row.append(button('Remind in',() => act({action:'remind',schedule:{days:Number(select.value),timezone:zone(),recurrence:'none',delivery:'both'}})),select,el('span','days'));
     return row;
   }
-  function mount({host,scope,current,onChange = () => {}}) {
+  function mount({host,scope,current,onChange = () => {},shoppingTraining=false}) {
     let disposed = false, generation = 0, controller = null, dictation = null, busy = false, pending = null;
     let productionQueue = null, reviewInbox = null;
     let collection = 'tasks', filter = 'active', search = '', list = null, items = [], cursor = null, view = 'inventory', record = null, dayView = 'all';
@@ -36,6 +36,7 @@
       if (view !== 'review') { reviewInbox?.dispose(); reviewInbox=null; }
       nav.replaceChildren();
       if (view !== 'inventory') { nav.append(button('Back',() => { endVoice(); view = 'inventory'; void load(); })); return; }
+      nav.append(button('Specialist Training',()=>practiceView()));
       if (list) nav.append(button('All lists',() => { list = null; collection = 'lists'; void load(); }),el('strong',list.title));
       else for (const [key,label] of [['tasks','Tasks'],['lists','Lists'],['reminders','Reminders']]) { const b = button(label,() => { collection = key; void load(); }); b.setAttribute('aria-pressed',String(collection === key)); nav.append(b); }
       if (window.VP3ProductionTaskQueueV1) nav.append(button('My Production Tasks',showProductionTasks));
@@ -475,7 +476,53 @@
         body.replaceChildren(form,result);
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
     }
-    async function shareView(item) {
+    async function practiceView(id=0,cursor=0,earlier=[]) {
+      if(!live()||busy)return;
+      const token=extensionView('shopping-practice');
+      try{
+        const data=await request(scope,{action:'shopping_practice_read',list_id:id,cursor},controller.signal);
+        if(!live()||token!==generation)return;
+        notice('');body.append(el('h3','Practice a shared shopping trip'),
+          el('p','Optional Tasks & Lists training. Leave at any step and return whenever you like.'));
+        const start=(previous=0)=>command(null,{action:'shopping_practice_start',list_id:previous},async r=>{
+          busy=false;await practiceView(r.id);
+        });
+        if(!data.practice){
+          body.append(el('p','Use a separate practice list to claim oat milk, suggest a replacement, and pick it up on the next shop. You choose which phone can participate.'),
+            button('Start practice trip',()=>start()));return;
+        }
+        const r=data.record,practice=data.practice;
+        body.append(el('strong',r.title),el('p',practice.completed+' of 3 checkpoints'));
+        const steps=el('ol');
+        for(const step of practice.steps)steps.append(el('li',step.label+' — '+(step.done?'Complete':'Pending')));
+        body.append(steps);
+        if(r.archived_at)body.append(el('p','This practice list is archived. Restore it in Tasks & Lists to continue.'));
+        else{
+          body.append(el('p',practice.next));
+          if(practice.completed<3){
+            body.append(button('Share practice list with a phone',()=>shareView(r,true)),button('Manage practice assignments',()=>followthroughView(r)));
+            if(practice.completed===0)body.append(el('small','Enable check-off permission for the shopper. The practice list appears in their companion’s Lists tab.'));
+          }
+          if(data.request){
+            const chat=el('a','Review replacement in Agent Chat');
+            const url=new URL('../chat.php',new URL(cfg.taskControlsEndpoint,location.href));
+            url.search=new URLSearchParams({agent:scope.agent||'system',conversation_id:data.request.conversation_id,message_id:data.request.message_id});
+            chat.href=url.href;body.append(chat);
+          }
+          body.append(button('Open practice list',()=>showList(r)));
+        }
+        body.append(button('Refresh progress',()=>practiceView(r.id)));
+        if(r.id===data.latest)body.append(button('Start a separate practice trip',()=>start(r.id)));
+        const history=[...earlier,...data.history];
+        if(history.length){
+          const section=el('details'),summary=el('summary','Other practice trips');section.open=cursor>0;section.append(summary);
+          for(const old of history)section.append(button(old.title+' · '+old.completed+'/3',()=>practiceView(old.id)));
+          if(data.next_cursor)section.append(button('Earlier practice trips',()=>practiceView(r.id,data.next_cursor,history)));
+          body.append(section);
+        }
+      }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
+    }
+    async function shareView(item,practice=false) {
       if(!live()||busy)return;const token=extensionView('share');
       try{
         const data=await request(scope,{action:'share_read',id:item.id},controller.signal);if(!live()||token!==generation)return;notice('');body.replaceChildren();
@@ -488,14 +535,15 @@
         }
         if(!rows.length)form.append(el('p','Approve a connected phone first, then refresh this panel.'));
         if(data.more_devices)form.append(el('p','Showing the first 100 phones. Changes apply only to the phones reviewed here.'));
-        form.append(button('Refresh phone permissions',()=>shareView(item)));const save=el('button','Save phone sharing');save.type='submit';save.disabled=!rows.length;form.append(save);body.append(form);
+        form.append(button('Refresh phone permissions',()=>shareView(item,practice)));const save=el('button','Save phone sharing');save.type='submit';save.disabled=!rows.length;form.append(save);body.append(form);
         form.addEventListener('submit',e=>{e.preventDefault();const shares=rows.filter(({d,enabled,check,add})=>enabled.checked!==d.enabled||enabled.checked&&(check.checked!==d.can_check||add.checked!==d.can_add)).map(({d,enabled,check,add})=>({device_id:d.id,fingerprint:d.fingerprint,expected_revision:d.revision,enabled:enabled.checked,can_check:enabled.checked&&check.checked,can_add:enabled.checked&&add.checked}));if(!shares.length){notice('No phone permissions changed.');return;}if(shares.length>20){notice('Save up to 20 phone permission changes at a time.');return;}
-          void command(data.record,{action:'share_save',shares},async()=>{busy=false;await shareView(item);notice('Phone permissions saved. Shared lists appear in the phone’s Lists tab.');});});
+          void command(data.record,{action:'share_save',shares},async()=>{busy=false;await shareView(item,practice);notice('Phone permissions saved. Shared lists appear in the phone’s Lists tab.');});});
+        if(practice)body.append(button('Return to practice trip',()=>practiceView(item.id)));
         body.append(el('h3','Recent phone updates'));if(!data.activity.length)body.append(el('p','No phone changes recorded yet.'));
         for(const e of data.activity)body.append(el('p',e.phone+' · '+e.operation+' · '+e.title+' · '+new Date(e.created_epoch*1000).toLocaleString()));
       }catch(e){if(live()&&token===generation&&e.name!=='AbortError')notice(e.message);}
     }
-    void load();
+    if(shoppingTraining)void practiceView();else void load();
     const changed = () => { if (live() && !busy && view === 'inventory') void load(); };
     window.addEventListener('vp3:task-record-changed',changed);
     const refreshTimer=setInterval(()=>{if(live()&&view==='inventory'&&list&&!busy&&!pending&&!dictation&&!document.hidden&&!selected.size&&items.length<=12&&!root.querySelector('input:focus,textarea:focus,select:focus'))void load(false,true);},15000);

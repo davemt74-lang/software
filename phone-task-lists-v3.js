@@ -75,6 +75,11 @@
         if(next)host.append(button('Load more shared lists',()=>refresh(true,true)));return;
       }
       if(!listData)return;host.append(el('h3',listData.name),el('p',listData.can_check?(listData.can_add?'You can check off and add items.':'You can check off items.'):(listData.can_add?'You can add items.':'View only.')));
+      if(listData.practice){
+        const lesson=listData.practice,section=el('section');
+        section.append(el('h4','Practice a shared shopping trip'),el('p',lesson.completed+' of 3 checkpoints · Resume anytime'),el('p',lesson.next));
+        host.append(section);
+      }
       const filters=el('div');filters.className='phone-shared-list-actions';filters.setAttribute('role','group');filters.setAttribute('aria-label','Show items');
       for(const [key,label] of [['mine','My items'],['available','Available'],['all','All items']]){
         const tab=button(label,()=>{if(view===key||saving)return;stopVoice();++serial;loading=false;view=key;listData=null;frame();void refresh(true);});
@@ -87,7 +92,9 @@
       }
       if(!listData.items.length)host.append(el('p',view==='mine'?'You have no open items on this list.':view==='available'?'No open items are available.':'No visible items on this page.'));
       for(const item of listData.items){
-        const row=el('article'),label=el('label'),input=el('input');row.dataset.sharedTask=String(item.id);input.type='checkbox';input.setAttribute('aria-label','Complete '+item.title);input.checked=['completed','cancelled'].includes(item.status);input.disabled=!listData.can_check||item.followthrough&&!item.followthrough.can_respond;
+        const row=el('article'),label=el('label'),input=el('input');row.dataset.sharedTask=String(item.id);
+        if(listData.practice?.target===item.id)row.append(el('strong','Current practice item'));
+        input.type='checkbox';input.setAttribute('aria-label','Complete '+item.title);input.checked=['completed','cancelled'].includes(item.status);input.disabled=!listData.can_check||item.followthrough&&!item.followthrough.can_respond;
         input.addEventListener('change',()=>{const done=input.checked;input.checked=['completed','cancelled'].includes(item.status);void mutate('task_list_check',{task_id:item.id,task_revision:item.revision,done});});
         label.append(input,el('span',item.title));row.append(label,el('small',item.status.replaceAll('_',' ')+' · Priority '+item.priority_rating+(item.due_at?' · Due '+item.due_at:'')));host.append(row);
         if(item.matches_arrival)row.prepend(el('small','For this stop'));

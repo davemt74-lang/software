@@ -8,6 +8,7 @@ require_once __DIR__.'/task-routines-v3.php';
 require_once __DIR__.'/task-list-phone-shares-v3.php';
 require_once __DIR__.'/task-list-followthrough-v4.php';
 require_once __DIR__.'/task-list-replacements-v1.php';
+require_once __DIR__.'/task-shopping-training-v1.php';
 
 /** A Chat button is bound to a saved assistant post and its exact source. */
 function vp3_task_controls_post_v1(PDO $pdo,array $u,array $p,int $cid,int $mid,bool $current=true): array
@@ -183,6 +184,7 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
         require_once __DIR__.'/task-place-lists-v1.php';
         return vp3_place_lists_request_v1($pdo,$u,$p,$cid,$input);
     }
+    if(in_array($action,['shopping_practice_read','shopping_practice_start'],true))return vp3_shopping_owner_v1($pdo,$u,$p,$cid,$input);
     if(in_array($action,['replacement_pref_read','replacement_pref_save'],true))return vp3_replacement_pref_edit_v1($pdo,$u,$p,$input);
     if(in_array($action,['replacement_read','replacement_decide'],true))return vp3_replacement_owner_v1($pdo,$u,$p,$cid,$input,$now);
     if(in_array($action,['post_read','post_execute'],true))return vp3_task_controls_post_request_v1($pdo,$u,$p,$cid,$input,$now);

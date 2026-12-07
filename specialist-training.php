@@ -1,6 +1,24 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/includes/bootstrap.php';
+if(($_GET['lesson']??'')==='shared-shopping'){
+    header('Cache-Control: private, no-store');
+    header('Referrer-Policy: same-origin');
+    if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET'){http_response_code(405);exit;}
+    $user=current_user();
+    if(!$user||function_exists('vp3_participant_scope_v1')&&vp3_participant_scope_v1()!==null){http_response_code(403);exit('Sign in to your private Tasks & Lists workspace.');}
+    $agent=filter_var($_GET['agent']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+    if($agent===false){http_response_code(422);exit('Choose a valid agent.');}
+    ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tasks &amp; Lists · Specialist Training</title>
+    <link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"><link rel="stylesheet" href="<?=e(url('/task-workspace-v1.css'))?>">
+    </head><body><main><header><div>Tasks &amp; Lists</div><h1>Specialist Training</h1></header>
+    <section id="shopping-practice" data-owner="<?=(int)$user['id']?>" data-agent="<?=$agent?>" data-endpoint="<?=e(url('/api/agent-task-controls-v1.php'))?>" data-csrf="<?=e(csrf_token())?>"></section></main>
+    <script defer src="<?=e(url('/specialist-training.js').'?v='.filemtime(__DIR__.'/specialist-training.js'))?>"></script>
+    <script defer src="<?=e(url('/task-workspace-v1.js').'?v='.filemtime(__DIR__.'/task-workspace-v1.js'))?>"></script>
+    </body></html><?php return;
+}
+
 require_once __DIR__.'/includes/phone-workspace-v1.php';
 require_once __DIR__.'/includes/specialist-training-v1.php';
 header('Cache-Control: private, no-store');
@@ -51,6 +69,7 @@ function training_fields(array $run,string $action): void{
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Operator · Specialist Training</title>
 <link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head><body><main>
 <header><div>Operator</div><h1>Specialist Training</h1></header>
+<?php if($user):?><p><a href="<?=e(url('/specialist-training.php').'?lesson=shared-shopping'.($line?'&agent='.(int)$line['agent_id']:''))?>">Tasks &amp; Lists · Practice a shared shopping trip</a></p><?php endif;?>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php endif;?>
 <?php if($ready):?>
 <p>Assigned number <strong><?=e($line['phone_e164'])?></strong></p>
