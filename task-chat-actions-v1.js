@@ -12,7 +12,7 @@
       return;
     }
     const receipt = context.tool_receipt;
-    if (!context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
+    if (!context.task_context?.replacement_request && !context.task_context?.trip_checklist_recap && !context.task_context?.trip_list_offer && !context.task_context?.place_list && !context.reminder && !context.task_context?.pending_token && !context.sticky_notes?.some(r => r.kind === 'task_list')
       && !['tasks.lists','tasks.manage'].includes(receipt?.capability)) return;
     if (!hooks.current()) return;
     const box = document.createElement('div'); box.className = 'vp3-task-chat-actions';
@@ -22,6 +22,35 @@
     const state = {dispose() { box.remove(); }}; bindings.set(element,state);
     const notice = text => { if (hooks.current()) status.textContent = text; };
     const make = (label,fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click',event => { if (event.isTrusted && !busy && hooks.current()) fn(); }); return b; };
+    if(context.task_context?.replacement_request){
+      const card=document.createElement('div');box.prepend(card);
+      const request=(action,choice)=>window.VP3TaskWorkspaceV1.request(hooks.scope,{action,message_id:hooks.messageId,...(choice?{choice}:{})});
+      function render(data){
+        if(!hooks.current()||!box.isConnected)return;
+        card.replaceChildren();
+        const title=document.createElement('strong'),proposal=document.createElement('p');
+        title.textContent=data.list+' · '+data.original;proposal.textContent='Suggested replacement: '+data.suggestion;
+        card.append(title,proposal);
+        if(data.decision==='pending'){
+          notice('');
+          for(const [choice,label] of [['use','Use '+data.suggestion],['look','Keep looking'],['skip','Skip this time']])
+            card.append(make(label,()=>update(choice)));
+        }else notice(({use:'Replacement approved.',look:'Keep looking for the original item.',skip:'Item skipped.',expired:'The item or claim changed. This request has expired.'})[data.decision]);
+      }
+      async function update(choice){
+        if(busy||!hooks.current())return;busy=true;
+        try{
+          render(await request(choice?'replacement_decide':'replacement_read',choice));
+          if(choice&&hooks.current())window.dispatchEvent(new CustomEvent('vp3:task-record-changed'));
+        }catch(error){
+          if(!hooks.current())return;card.replaceChildren();
+          if(choice&&error.status===409){try{render(await request('replacement_read'));}catch{}}
+          notice(error.message);
+          if(!card.childElementCount)card.append(make('Refresh request',()=>update()));
+        }finally{busy=false;}
+      }
+      void update();return;
+    }
     const sharedListId=receipt?.record_id;
     if(receipt?.capability==='tasks.lists'&&receipt.status==='read_complete'&&['remaining','claim_status'].includes(receipt.operation)&&Number.isSafeInteger(sharedListId)&&sharedListId>0){
       box.append(make('Open list',()=>{ if (!window.VP3AgentActivityHub?.openTaskList(sharedListId)) notice('The list workspace is unavailable.'); }));

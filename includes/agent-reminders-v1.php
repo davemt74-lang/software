@@ -84,7 +84,8 @@ function reminder_lock_v1(PDO $pdo): string{return $pdo->getAttribute(PDO::ATTR_
  * account deactivation while a saved delivery or cancellation commits. */
 function reminder_owner_lock_v1(PDO $pdo,int $uid): bool
 {
-    if(!$pdo->inTransaction())throw new LogicException('Reminder ownership requires a transaction.');
+    $active=function_exists('vp3_phone_transaction_active_v1')?vp3_phone_transaction_active_v1($pdo):$pdo->inTransaction();
+    if(!$active)throw new LogicException('Reminder ownership requires a transaction.');
     $q=$pdo->prepare('SELECT is_active FROM users WHERE id=?'.reminder_lock_v1($pdo));$q->execute([$uid]);
     return (int)$q->fetchColumn()===1;
 }

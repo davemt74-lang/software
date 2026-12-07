@@ -65,3 +65,8 @@ remain opaque and contain no task titles, notes, replies or private endpoints.
 Deployment acceptance: test two physical phones, claim/assignment permissions,
 revocation, microphone capture, installed reminder cron and real phone push.
 Automated tests use isolated accounts, database and transport fixtures only.
+
+Run Database Upgrade to enable replacement requests. On a claimed item,
+choose Can’t find it, type or dictate a suggestion and tap Ask owner. In
+private Agent Chat, Use accepts the suggestion and keeps the claimant, Keep
+looking keeps the original, and Skip this time closes the item as cancelled.

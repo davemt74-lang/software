@@ -7,6 +7,7 @@ require_once __DIR__.'/task-daily-controls-v2.php';
 require_once __DIR__.'/task-routines-v3.php';
 require_once __DIR__.'/task-list-phone-shares-v3.php';
 require_once __DIR__.'/task-list-followthrough-v4.php';
+require_once __DIR__.'/task-list-replacements-v1.php';
 
 /** A Chat button is bound to a saved assistant post and its exact source. */
 function vp3_task_controls_post_v1(PDO $pdo,array $u,array $p,int $cid,int $mid,bool $current=true): array
@@ -182,6 +183,7 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
         require_once __DIR__.'/task-place-lists-v1.php';
         return vp3_place_lists_request_v1($pdo,$u,$p,$cid,$input);
     }
+    if(in_array($action,['replacement_read','replacement_decide'],true))return vp3_replacement_owner_v1($pdo,$u,$p,$cid,$input,$now);
     if(in_array($action,['post_read','post_execute'],true))return vp3_task_controls_post_request_v1($pdo,$u,$p,$cid,$input,$now);
     if($action==='list')return ['ok'=>true,...vp3_task_controls_inventory_v1($pdo,$u,$p,$input,$now)];
     if(in_array($action,['template_preview','template_catalog','template_save','template_state','template_instantiate','routine_catalog','routine_save','routine_state','routine_history'],true))return vp3_task_routines_execute_v3($pdo,$u,$p,$cid,$input,$now);
@@ -194,7 +196,7 @@ function vp3_task_controls_execute_v1(PDO $pdo,array $u,array $p,int $cid,array 
     if(!in_array($action,['save','archive','restore','status','remind','pause','resume','occurrence','confirm_list','cancel_list'],true))throw new InvalidArgumentException('Unknown task control.');
     $key=$input['request_id']??'';if(!is_string($key)||!preg_match('/\A[A-Za-z0-9:_-]{8,80}\z/D',$key))throw new InvalidArgumentException('A unique save request is required.');
     $owner=(int)$u['id'];$agent=vp3_task_list_agent_v1($p);$hash=hash('sha256',json_encode([$cid,$input],JSON_THROW_ON_ERROR));
-    $ownTransaction=!$pdo->inTransaction();if($ownTransaction)$pdo->beginTransaction();
+    $ownTransaction=!$pdo->inTransaction()&&!(function_exists('vp3_phone_transaction_active_v1')&&vp3_phone_transaction_active_v1($pdo));if($ownTransaction)$pdo->beginTransaction();
     try{
         if(!reminder_owner_lock_v1($pdo,$owner))throw new RuntimeException('Account unavailable.',403);
         vp3_task_controls_scope_v1($pdo,$u,$p,$cid);

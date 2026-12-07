@@ -103,6 +103,7 @@ $remaining=$ask('What’s left on the grocery list?');
 ck(str_contains($remaining['answer'],'Pantry 0')&&str_contains($remaining['answer'],'see the rest'),'remaining-items answer identifies the list and discloses its display limit');
 $duplicate=ftMake('list','Second shop');ftMake('task','Milk',['list_id'=>$duplicate['id']]);
 ck(str_contains($ask('Who’s getting the milk?')['answer'],'Which list'),'ambiguous item claims ask which list to use');
+require __DIR__.'/fixtures/task-list-replacements-v1.php';
 $dst=new DateTimeImmutable('2027-03-13T13:00:00Z');$now=$dst;$a=ftRead('a',$l);ftPhone('a','task_list_remind',ftInput($a,$t2['id'],['days'=>1,'timezone'=>'America/New_York']));
 $wake=ftRead('a',$l)['items'][0]['followthrough']['reminder']['wake_epoch'];ck($wake-$dst->getTimestamp()===23*3600&&(new DateTimeImmutable('@'.$wake))->setTimezone(new DateTimeZone('America/New_York'))->format('H:i')==='08:00','phone calendar days retain local clock across spring DST');
 $quiet=['quiet_start'=>'22:00','quiet_end'=>'08:00'];ck(vp3_task_daily_quiet_until_v2($quiet,'America/Phoenix',new DateTimeImmutable('2027-01-01T06:00:00Z'))===(new DateTimeImmutable('2027-01-01T15:00:00Z'))->getTimestamp(),'cross-midnight quiet hours defer phone wakes until local morning');
