@@ -91,7 +91,7 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
         $token,$row['generation_id'],$cid,$campaign['revision'],$owner,$brand,$campaign['product_id']??null,$p['artist'],$deal['id']??'',$deal['render_bp']??0,$deal['affiliate_bp']??0,
         $ppr,$ppc,ad_affiliate_destination($campaign['affiliate_url'],$campaign['affiliate_subid']??'',$token),json_encode(array_values($match['advertising_keywords']??[]),JSON_THROW_ON_ERROR),(string)($match['reason']??''),(int)$personal,time()]);
     if(($campaign['affiliate_mode']??'outside')==='vp3'){
-        ad_query($db,'INSERT INTO vp3_aff_clicks VALUES(?,?,?,?)',[$token,$campaign['store'],$campaign['store_item'],$campaign['commission_bp']]);
+        ad_query($db,'INSERT INTO vp3_aff_clicks VALUES(?,?,?,?)',[$token,$campaign['store'],$campaign['store_item'],($owner===$brand||($owner>0&&$owner===$p['artist']))?0:$campaign['commission_bp']]);
     }
     if(!$publicLink)ad_event($db,$p,'render',$token,$ppr,ad_share($ppr,(int)($deal['render_bp']??0)));
     $supportsOffers=table_exists('vp3_ad_offers');

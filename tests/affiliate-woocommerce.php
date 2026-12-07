@@ -1,6 +1,14 @@
 <?php
 // Executed by WP-CLI against a disposable installation with the actual WooCommerce plugin.
 $root=getenv('VP3_AFF_REPO');
+if(!function_exists('vp3wc_attach')||!has_action('woocommerce_payment_complete','vp3wc_queue'))throw new RuntimeException('Activate the VP3 WooCommerce plugin for the integration test.');
+add_filter('pre_wp_mail','__return_true');
+$scheduled=[];
+add_action('action_scheduler_stored_action',static function($actionId)use(&$scheduled){
+    $action=ActionScheduler::store()->fetch_action($actionId);
+    if($action->get_hook()==='vp3_affiliate_send_order')$scheduled[]=$actionId;
+});
+
 $bridge=static function(string $mode,string $arg='',string $stdin='')use($root):string{
     $cmd=[PHP_BINARY,$root.'/tests/affiliate-network.php',$mode];if($arg!=='')$cmd[]=$arg;
     $proc=proc_open($cmd,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
@@ -22,8 +30,9 @@ $order=wc_create_order();
 $order->add_product($product,1);$order->set_currency('USD');$order->calculate_totals();
 do_action('woocommerce_checkout_create_order',$order,[]);$order->save();$order->payment_complete('vp3-test-transaction');
 if(!wc_get_order($order->get_id())->get_date_paid())throw new RuntimeException('Woo did not mark the order paid');
-if(!as_has_scheduled_action('vp3_affiliate_send_order',[$order->get_id(),0],'vp3-affiliate'))throw new RuntimeException('Paid hook did not enqueue reporting');
-do_action('vp3_affiliate_send_order',$order->get_id(),0);
+if(wc_get_order($order->get_id())->get_meta('_vp3_affiliate_click')!==$click)throw new RuntimeException('Woo checkout did not persist the click ID');
+if(!$scheduled)throw new RuntimeException('No affiliate delivery queued: '.wp_json_encode(['paid_hook'=>did_action('woocommerce_payment_complete'),'status'=>$order->get_status(),'scheduler'=>did_action('action_scheduler_init'),'database_error'=>$GLOBALS['wpdb']->last_error]));
+ActionScheduler::runner()->process_action($scheduled[0],'VP3 integration test');
 $item=array_key_first($order->get_items());
 foreach([25,75] as $amount){
     $refund=wc_create_refund(['order_id'=>$order->get_id(),'amount'=>$amount,'reason'=>'VP3 integration test',

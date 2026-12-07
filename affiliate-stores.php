@@ -16,17 +16,11 @@ function aff_host(string $value): string {
 if(isset($_GET['package'])){
     $store=ad_row($db,'SELECT id,platform,client FROM vp3_aff_stores WHERE id=? AND brand=? AND active=1',[(string)$_GET['package'],$brand]);
     if(!$store||!in_array($store['platform'],['shopify','woocommerce'],true)){http_response_code(404);exit;}
-    $type=$store['platform'];$root=__DIR__.'/integrations/'.$type;
-    $tmp=tempnam(sys_get_temp_dir(),'vp3-aff');$path=$tmp.'.zip';unlink($tmp);
-    try{
-        $zip=new PharData($path,0,null,Phar::ZIP);
-        foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS)) as $file){
-            $name=substr($file->getPathname(),strlen($root)+1);$content=file_get_contents($file->getPathname());
-            if($name==='shopify.app.toml')$content=strtr($content,['VP3_CLIENT_ID'=>$store['client'],'VP3_APP_URL'=>agent_commerce_absolute_url_v800('/affiliate-stores.php'),'VP3_REPORT_URL'=>agent_commerce_absolute_url_v800('/affiliate-report.php?store='.$store['id'])]);
-            $zip->addFromString($name,$content);
-        }
-        unset($zip);header('Content-Type: application/zip');header('Content-Disposition: attachment; filename="vp3-affiliate-'.$type.'.zip"');readfile($path);
-    }finally{if(is_file($path))unlink($path);}exit;
+    require_once __DIR__.'/includes/affiliate-packages.php';
+    $type=$store['platform'];
+    $package=aff_connector_package($type,['VP3_CLIENT_ID'=>$store['client'],'VP3_APP_URL'=>agent_commerce_absolute_url_v800('/affiliate-stores.php'),
+        'VP3_REPORT_URL'=>agent_commerce_absolute_url_v800('/affiliate-report.php?store='.$store['id'])]);
+    header('Content-Type: application/zip');header('Content-Disposition: attachment; filename="vp3-affiliate-'.$type.'.zip"');echo $package;exit;
 }
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!verify_csrf()){http_response_code(403);exit;}

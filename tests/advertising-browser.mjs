@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import {spawn,execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -14,7 +14,7 @@ const port=socket.address().port;await new Promise(ok=>socket.close(ok));
 fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
-for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','affiliate.php','affiliate-report.php','affiliate-stores.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
 fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
 $tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
@@ -24,6 +24,7 @@ foreach (['inbox','considering'] as $bucket) {
 }
 header('Content-Type: application/json');echo json_encode(['ok'=>true,'tray'=>$tray]);
 `);
+fs.symlinkSync(path.resolve('integrations'),path.join(root,'integrations'));
 fs.mkdirSync(path.join(root,'admin'));
 fs.copyFileSync('admin/advertising.php',path.join(root,'admin/advertising.php'));
 fs.writeFileSync(path.join(root,'admin/_header.php'),'<html><body>');
@@ -31,7 +32,7 @@ fs.writeFileSync(path.join(root,'admin/_footer.php'),'</body></html>');
 fs.symlinkSync(path.resolve('feed-app'),path.join(root,'feed-app'));
 const frame = Buffer.concat([Buffer.from('fffb9064','hex'), Buffer.alloc(413)]);
 fs.writeFileSync(path.join(root,'morning.mp3'), Buffer.concat(Array(1200).fill(frame)));
-const server=spawn(process.env.VP3_PHP||'php',['-S','127.0.0.1:'+port,'-t',root],{env:{...process.env,ADVERTISING_WEB_DB:path.join(root,'test.sqlite'),ADVERTISING_PHOTO_SHA:createHash('sha256').update(fs.readFileSync(photo)).digest('hex')},stdio:['ignore','ignore','pipe']});
+const server=spawn(process.env.VP3_PHP||'php',['-S','127.0.0.1:'+port,'-t',root],{env:{...process.env,ADVERTISING_WEB_DB:path.join(root,'test.sqlite'),ADVERTISING_ORIGIN:'http://127.0.0.1:'+port,ADVERTISING_PHOTO_SHA:createHash('sha256').update(fs.readFileSync(photo)).digest('hex')},stdio:['ignore','ignore','pipe']});
 let log='';server.stderr.on('data',chunk=>log+=chunk);
 let browser;
 try{
@@ -147,6 +148,48 @@ try{
   await admin.getByRole('button',{name:'Submit artist payment'}).click();
   await admin.getByText(/manual · paid · bank-receipt-123/).waitFor();
   await band.goto(origin+'/ad-partners.php');await band.getByText(/manual · paid · bank-receipt-123/).waitFor();
+  await page.goto(origin+'/affiliate-stores.php');
+  await page.getByLabel('Storefront hostname').fill('testshop.example');
+  await page.getByRole('button',{name:'Connect store'}).click();
+  const secret=await page.locator('code').innerText();
+  const endpoint=await page.getByLabel('Reporting URL').inputValue();
+  const store=new URL(endpoint).searchParams.get('store');
+  const wooZip=await page.request.get(origin+'/affiliate-stores.php'+await page.getByRole('link',{name:'Download WooCommerce plugin'}).getAttribute('href'));
+  assert.equal(wooZip.status(),200);
+  assert.equal((await wooZip.body()).subarray(0,2).toString(),'PK');
+  await page.goto(url);
+  assert.equal(await f('affiliate_mode').inputValue(),'vp3');
+  await f('brand').fill('Network store');await f('product').fill('Affiliate shirt');
+  await f('product_url').fill('https://testshop.example/shirt');await f('category').fill('shirt');
+  await f('store').selectOption(store);await f('store_item').fill('53');await f('commission_rate').fill('10');
+  await f('artwork').setInputFiles(photo);await f('status').selectOption('active');
+  await page.getByRole('button',{name:'Save campaign'}).click();
+  const shared=await page.getByLabel('Shareable VP3 affiliate link').inputValue();
+  await shopper.goto(shared);
+  const action=await shopper.request.post(shared,{form:{csrf_token:await shopper.locator('[name=csrf_token]').inputValue()},maxRedirects:0});
+  assert.equal(action.status(),303);
+  const click=new URL(action.headers().location).searchParams.get('vp3_click');
+  const send=async refunded=>{
+    const raw=JSON.stringify({status:'paid',click,order:'woo-http-53',currency:'USD',lines:[{product:'53',eligible:10000,refunded}]});
+    const time=String(Math.floor(Date.now()/1000));
+    return page.request.post(endpoint,{data:raw,headers:{'content-type':'application/json','X-VP3-Timestamp':time,'X-VP3-Signature':createHmac('sha256',secret).update(store+'.'+time+'.'+raw).digest('hex')}});
+  };
+  assert.equal((await send(0)).status(),204);
+  await page.goto(origin+'/affiliate-stores.php');
+  await page.getByText(/woo-http-53.*Commission \$10.00/).waitFor();
+  assert.equal((await send(10000)).status(),204);
+  await page.reload();await page.getByText(/woo-http-53.*Refunded \$100.00.*Due \$0.00/).waitFor();
+  await page.getByLabel('Platform').selectOption('shopify');
+  await page.getByLabel('Storefront hostname').fill('another.example');
+  await page.getByText('Shopify custom app credentials').click();
+  await page.getByLabel('Shop domain').fill('another.myshopify.com');
+  await page.getByLabel('Client ID').fill('0123456789abcdef0123456789abcdef');
+  await page.getByLabel('App secret').fill('only-a-shopify-signature-fixture');
+  await page.getByRole('button',{name:'Connect store'}).click();
+  const packageLink=await page.getByRole('link',{name:'Download configured Shopify app'}).getAttribute('href');
+  const shopZip=await page.request.get(origin+'/affiliate-stores.php'+packageLink);
+  assert.equal(shopZip.status(),200);assert.equal((await shopZip.body()).subarray(0,2).toString(),'PK');
+  console.log('PASS merchant connections, installable downloads, first-party link, signed purchase, refund and merchant reporting');
   console.log('PASS platform-only moderation, artist listing, brand offer, private band feed, acceptance, excerpt playback and admin terms');
   console.log('PASS desktop and mobile create, catalog prefill, supplied image, real photo preview, external product, revision and pause');
 }catch(error){console.error(log.slice(-4500));throw error;}

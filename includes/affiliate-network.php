@@ -31,6 +31,7 @@ function aff_campaign_terms(PDO $db,int $brand,array $input,array $prior,?array 
     $rate=array_key_exists('commission_rate',$input)?ad_percent((string)$input['commission_rate']):(int)($prior['commission_bp']??0);
     $store='native';$item=(string)($product['id']??'');
     if($product){
+        if(strtoupper((string)($product['currency']??'USD'))!=='USD')throw new DomainException('Choose a USD product for this affiliate program.');
         $profile=ad_row($db,'SELECT username FROM user_profiles WHERE user_id=? AND is_public=1',[$brand]);
         if(!$profile)throw new DomainException('Publish the merchant profile to link this VP3 product.');
         require_once __DIR__.'/profile-commerce-v900.php';
@@ -92,7 +93,8 @@ function aff_report(PDO $db,string $store,string $click,string $order,string $cu
             ad_query($db,'UPDATE vp3_aff_orders SET returned=?,commission=?,funded=?,artist_funded=?,updated=? WHERE id=?',[$refund,$commission,$funded,$artist,time(),$id]);
         }
         if(!$o||$refund===$gross){
-            $origin=ad_row($db,'SELECT m.conversation_id FROM vp3_ad_offers o JOIN chat_messages m ON m.id=o.message_id JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=o.shopper WHERE o.placement=?',[$click]);
+            $hasMessage=ad_row($db,'SELECT message_id FROM vp3_ad_offers WHERE placement=? AND message_id IS NOT NULL',[$click]);
+            $origin=$hasMessage?ad_row($db,'SELECT m.conversation_id FROM vp3_ad_offers o JOIN chat_messages m ON m.id=o.message_id JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=o.shopper WHERE o.placement=?',[$click]):[];
             if($origin){
                 $notice=$refund===$gross?'Refund confirmed':'Purchase confirmed';
                 $context=['source'=>'vp3_affiliate_order','actions'=>[['type'=>'open_url','label'=>'Open in Inbox','url'=>url('/reward-inbox.php')]]];

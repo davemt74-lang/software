@@ -12,6 +12,7 @@ function aff_shopify_order(array $order): ?array
     if($click==='')return null;
     $lines=[];
     foreach($order['line_items']??[] as $item){
+        if(empty($item['product_id']))continue; // Custom non-catalog lines cannot be the advertised product.
         $quantity=filter_var($item['quantity']??null,FILTER_VALIDATE_INT);
         if(!$quantity||$quantity<1)throw new InvalidArgumentException('Invalid line quantity.');
         $amount=aff_decimal($item['price']??null)*$quantity;

@@ -3,6 +3,8 @@ declare(strict_types=1);
 session_start();
 if(!defined('STONEFELLOW_ROOT'))define('STONEFELLOW_ROOT',dirname(__DIR__));
 require_once __DIR__.'/functions.php';
+$config=['site'=>['base_url'=>getenv('ADVERTISING_ORIGIN')?:'https://vp3.example'],'commerce'=>['encryption_key'=>'dedicated-test-only-commerce-key']];
+require_once __DIR__.'/agent-commerce-v800-part1.php';
 require_once __DIR__.'/agent-commerce-v800-part2.php';
 require_once __DIR__.'/advertising-campaigns-v1.php';
 function db(): PDO{
