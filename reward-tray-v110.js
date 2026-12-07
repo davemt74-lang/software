@@ -64,6 +64,11 @@ function fmtClaimTime(v,timezone){
 }
 
 function card(row,bucket){
+  if (bucket==='inbox' && row.kind==='saved_ad_offer') {
+    const shop=row.shop_url?'<a href="'+esc(row.shop_url)+'">Shop now</a>':'<span>Offer unavailable</span>';
+    const promo=row.promo_url?'<a href="'+esc(row.promo_url)+'">'+esc(row.attachment)+'</a>':'';
+    return '<article class="reward-cert"><div class="reward-cert-kicker">Saved offer · '+esc(row.brand)+'</div><h3>'+esc(row.product)+'</h3><div class="reward-cert-actions">'+shop+promo+'</div></article>';
+  }
   const exp=row.expires_at?'<span>Expires '+esc(fmtDate(row.expires_at))+'</span>':'';
   const sent=row.sent_at?'<span>Sent '+esc(fmtDate(row.sent_at))+'</span>':'';
   const claimed=row.claimed_at?'<span>Claimed '+esc(fmtClaimTime(row.claimed_at,row.claim_location_timezone))+'</span>':'';
@@ -86,7 +91,7 @@ function render(bucket){
   if(!list)return;
   const rows=Array.isArray(state.tray?.[bucket])?state.tray[bucket]:[];
   const names={
-    inbox:['Inbox','Certificates available to send or claim.'],
+    inbox:['Inbox','Saved offers and certificates available to send or claim.'],
     sent:['Sent','Certificates you sent to your CRM contacts.'],
     claimed:['Claimed','Your claimed certificate history.']
   };
@@ -224,6 +229,7 @@ async function prepareClaim(id){
 function wire(){
   ensureHeaderTabs();
   installModals();
+  window.addEventListener('vp3-ad-offer-saved',()=>getState().catch(showError));
 
   document.addEventListener('click',e=>{
     const send=e.target.closest('[data-reward-send]');

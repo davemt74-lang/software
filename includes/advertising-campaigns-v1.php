@@ -83,7 +83,19 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
         $name=vp3_ad_field($input,'product',190);$description=vp3_ad_field($input,'description',1000,false);
         $productUrl=vp3_ad_url($input,'product_url');
     }else throw new InvalidArgumentException('Choose VP3 or external product.');
-    $brief=json_encode(['brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
+    $attachmentKey=vp3_ad_field($input,'attachment_key',80,false);
+    $attachmentName='';
+    if(!array_key_exists('attachment_key',$input)&&$rev){
+        $existing=ad_row($db,'SELECT brief FROM vp3_ad_campaigns_v1 WHERE id=? AND owner_user_id=? AND revision=?',[$id,$owner,$rev]);
+        $prior=json_decode($existing['brief']??'{}',true);
+        $attachmentKey=$prior['attachment_key']??'';
+        $attachmentName=$prior['attachment_name']??'';
+    }elseif($attachmentKey!==''){
+        $choice=ad_offer_choices($db,$owner)[$attachmentKey]??null;
+        if(!$choice)throw new InvalidArgumentException('Choose a published promotion or reward you own.');
+        $attachmentName=$choice['label'];
+    }
+    $brief=json_encode(['attachment_key'=>$attachmentKey,'attachment_name'=>$attachmentName,'brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
         'affiliate_url'=>$affiliate,'affiliate_subid'=>$subid,'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
     $now=gmdate('Y-m-d H:i:s');
     if(!$rev){

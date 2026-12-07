@@ -37,7 +37,7 @@ try{
     if($method==='GET'&&$action==='state'){
         reward_tray_json_v110(200,[
             'ok'=>true,
-            'tray'=>campaigns_rewards_reward_tray_v110($pdo,$userId),
+            'tray'=>campaigns_rewards_reward_tray_v110($pdo,$userId,true),
             'contacts'=>campaigns_rewards_send_contacts_v110($pdo,$userId),
         ]);
     }
@@ -56,7 +56,7 @@ try{
         );
         reward_tray_json_v110(200,[
             'ok'=>true,'transfer'=>$result,
-            'tray'=>campaigns_rewards_reward_tray_v110($pdo,$userId),
+            'tray'=>campaigns_rewards_reward_tray_v110($pdo,$userId,true),
             'contacts'=>campaigns_rewards_send_contacts_v110($pdo,$userId),
         ]);
     }
@@ -82,7 +82,7 @@ try{
         );
         reward_tray_json_v110(200,[
             'ok'=>true,'claim'=>$claim,
-            'tray'=>campaigns_rewards_reward_tray_v110($pdo,$userId),
+            'tray'=>campaigns_rewards_reward_tray_v110($pdo,$userId,true),
         ]);
     }
 

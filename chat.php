@@ -895,7 +895,7 @@ $rewardTrayRuntime = function_exists('campaigns_rewards_v110_schema_ready')
         ],JSON_UNESCAPED_SLASHES)
         . '};</script>'
         . '<script data-reward-qr-v110 src="' . e(url('/reward-qr-v110.js?v=113')) . '"></script>'
-        . '<script data-reward-tray-v110 src="' . e(url('/reward-tray-v110.js?v=113-header-row')) . '"></script>'
+        . '<script data-reward-tray-v110 src="' . e(url('/reward-tray-v110.js?v=113-header-row-offers')) . '"></script>'
     : '';
 
 $runtime = $headerUiRuntime

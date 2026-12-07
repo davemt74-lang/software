@@ -7,7 +7,7 @@ require_permission('chat.access');
 $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
-if(!table_exists('vp3_ad_holds'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_ad_offers'))redirect(url('/upgrade.php'));
 $access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
 if(!$access['allowed']){
     if($access['reason']!=='user_disabled'){
@@ -71,7 +71,7 @@ $form=['id'=>$row['id']??bin2hex(random_bytes(16)),'revision'=>$row['revision']?
     'category'=>$row['category']??'','keywords'=>implode(', ',array_slice($brief['keywords']??[],1)),
     'ppr'=>number_format(($row['ppr']??0)/100,2,'.',''),'ppc'=>number_format(($row['ppc']??0)/100,2,'.',''),
     'status'=>$row['status']??'draft','product_id'=>$row['product_id']??'','likeness_instructions'=>$brief['instructions']??'']+$brief;
-if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url','affiliate_subid'],'') as $k=>$_)
+if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url','affiliate_subid','attachment_key'],'') as $k=>$_)
     if(isset($_POST[$k])&&is_string($_POST[$k]))$form[$k]=$_POST[$k];
 $v=static fn($k)=>e((string)($form[$k]??''));
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advertising Specialist · VP3</title>
@@ -90,6 +90,9 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <label>Store product URL<input name="product_url" type="url" value="<?=$v('product_url')?>"></label><label>Product description<textarea name="description" maxlength="1000"><?=$v('description')?></textarea></label></section>
 <label>Affiliate link<input name="affiliate_url" type="url" maxlength="2000" required value="<?=$v('affiliate_url')?>"></label>
 <label>Affiliate network click-ID parameter (optional)<input name="affiliate_subid" maxlength="40" placeholder="subid" value="<?=$v('affiliate_subid')?>"></label><small>Use the parameter your network returns on commission statements.</small></fieldset>
+<fieldset><legend>Inbox offer</legend><label>Attach a promotion or reward<select name="attachment_key"><option value="">Product offer only</option>
+<?php foreach(ad_offer_choices($db,$owner) as $key=>$choice):?><option value="<?=e($key)?>" <?=($form['attachment_key']??'')===$key?'selected':''?>><?=e($choice['label'])?></option><?php endforeach;?></select></label>
+<small>Shoppers can save the product and open its attached promotion from their Inbox.</small></fieldset>
 <fieldset><legend>Ad creative</legend><?php if($row):?><img id="current-image" src="<?=e(url('/advertising-image.php?creative='.vp3_ad_key($row)))?>" alt="Saved brand artwork"><?php endif;?>
 <label><?=$row?'Replace brand image':'Brand image'?><input name="artwork" type="file" accept="image/jpeg,image/webp,image/png" <?=$row?'':'required'?>></label><small>JPEG, PNG or WebP, up to 2 MB.</small>
 <label>Likeness instructions<textarea name="likeness_instructions" maxlength="1000" placeholder="Describe the scene, styling and lighting for a personalized ad."><?=$v('likeness_instructions')?></textarea></label></fieldset>
