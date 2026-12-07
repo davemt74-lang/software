@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright';
 import {taskControlsServer} from './fixtures/task-controls-http-v1.mjs';
 import {taskDailyPage} from './fixtures/task-daily-page-v2.mjs';
@@ -108,6 +109,29 @@ try{
   await own.getByRole('button',{name:'Remove my item'}).waitFor();
   await b.getByRole('button',{name:'Refresh shared lists'}).click();await other.waitFor();
   ck(await other.getByRole('button',{name:'Remove my item'}).count()===0,'only the adding phone has the remove control '+suffix);
+  await own.getByRole('button',{name:'I’ll get this',exact:true}).click();
+  await own.getByText('Can’t find it',{exact:true}).click();
+  await own.getByRole('button',{name:'Dictate replacement'}).click();
+  const suggested='Alternate '+suffix;
+  await a.evaluate(value=>emitVoice(value),suggested);
+  assert.equal(await own.getByLabel('Suggest a replacement').inputValue(),suggested);
+  await own.getByRole('button',{name:'Ask owner'}).click();
+  await own.getByText('Waiting for owner · '+suggested,{exact:true}).waitFor();
+  const saved=JSON.parse(execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
+    '$db=new PDO("sqlite:".$argv[1]); echo json_encode($db->query("SELECT m.id,m.context_json,m.conversation_id FROM chat_messages m JOIN agent_task_replacements_v1 r ON r.message_id=m.id ORDER BY m.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC));',server.tmp+'/state.sqlite'],{encoding:'utf8'}));
+  const ownerChat=await browser.newPage({viewport});await ownerChat.goto(server.base+'/index.html');
+  await ownerChat.addScriptTag({path:'task-chat-actions-v1.js'});
+  await ownerChat.evaluate(saved=>{
+    const post=document.createElement('article');document.body.append(post);
+    window.VP3TaskChatActionsV1.bind(post,JSON.parse(saved.context_json),{scope:{owner:1,agent:7,cid:Number(saved.conversation_id)},messageId:Number(saved.id),current:()=>true});
+  },saved);
+  await ownerChat.getByRole('button',{name:'Use '+suggested,exact:true}).click();
+  await ownerChat.getByText('Replacement approved.',{exact:true}).waitFor();await ownerChat.close();
+  for(const device of [a,b])await device.getByRole('button',{name:'Refresh shared lists'}).click();
+  await own.getByText('Claimed by you',{exact:true}).waitFor();await other.getByText('Claimed by Kitchen',{exact:true}).waitFor();
+  ck(await own.getByRole('checkbox',{name:'Complete '+suggested,exact:true}).count()===1&&await other.getByRole('checkbox',{name:'Complete '+suggested,exact:true}).isDisabled(),'Chat approval reaches both phones and preserves the claimant '+suffix);
+  await own.getByRole('button',{name:'Done',exact:true}).click();
+  await own.getByRole('checkbox',{name:'Complete '+suggested,exact:true}).waitFor();
   a.once('dialog',dialog=>dialog.dismiss());
   await own.getByRole('button',{name:'Remove my item'}).click();await own.waitFor();
   a.once('dialog',dialog=>dialog.accept());

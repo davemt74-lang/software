@@ -1,0 +1,26 @@
+<?php
+$shopping=ftMake('list','Replacement groceries');
+$product=ftMake('task','Whole milk',['list_id'=>$shopping['id'],'notes'=>'Owner note','priority_rating'=>8]);
+ftShare($shopping,['a'=>[true,false],'b'=>[true,false]]);
+$send=static fn($letter,$choice,$text='')=>ftPhone($letter,'task_list_reply',ftInput(ftRead($letter,$shopping),$product['id'],['choice'=>$choice,'text'=>$text]));
+$lastMessage=static fn()=>(int)$pdo->query('SELECT MAX(message_id) FROM agent_task_replacements_v1')->fetchColumn();
+$decide=static fn($mid,$choice)=>runControl(['action'=>'replacement_decide','message_id'=>$mid,'choice'=>$choice]);
+$project=static fn($phone)=>ftRead($phone,$shopping)['items'][0];
+ftFails(fn()=>$send('a','replacement','2% milk'),403,'unclaimed item cannot start a substitution');
+$send('a','claim');
+ftFails(fn()=>$send('b','replacement','2% milk'),403,'second phone cannot suggest for another phone’s claim');
+$payload=ftInput(ftRead('a',$shopping),$product['id'],['choice'=>'replacement','text'=>'2% milk']);
+ftPhone('a','task_list_reply',$payload);$mid=$lastMessage();
+ck(ftPhone('a','task_list_reply',$payload)['replayed']&&$lastMessage()===$mid,'retry posts exactly one decision card');
+ftFails(fn()=>$send('a','replacement','Skim milk'),409,'second outstanding request is rejected');
+ck(runControl(['action'=>'replacement_read','message_id'=>$mid])['suggestion']==='2% milk'&&$project('b')['followthrough']['replacement']['decision']==='pending','private Chat and phones use the saved proposal');
+ftFails(fn()=>vp3_task_controls_execute_v1($pdo,$u,$p,11,['action'=>'replacement_decide','message_id'=>$mid,'choice'=>'skip'],$now),403,'another conversation cannot act on the card');
+ck($decide($mid,'look')['decision']==='look'&&$project('a')['title']==='Whole milk'&&$project('b')['followthrough']['replacement']['decision']==='look','keep looking preserves the original item and informs both phones');
+$send('a','replacement','2% milk');$mid=$lastMessage();$send('a','release');
+ftFails(fn()=>$decide($mid,'use'),409,'releasing a claim expires the outstanding card');
+$send('a','claim');$send('a','replacement','2% milk');$mid=$lastMessage();
+$decide($mid,'use');$decide($mid,'use');
+ftFails(fn()=>$decide($mid,'skip'),409,'contradictory decisions cannot overwrite an approval');
+ck($project('b')['title']==='2% milk'&&$project('a')['followthrough']['claimed_by']==='Kitchen'&&ftFresh($product)['notes']==='Owner note'&&ftFresh($product)['priority_rating']===8,'approval retains claim, notes and priority');
+$send('a','replacement','Oat milk');$mid=$lastMessage();$decide($mid,'skip');
+ck($project('a')['status']==='cancelled'&&$project('b')['followthrough']['replacement']['decision']==='skip','skip closes the item on both phones');

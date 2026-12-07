@@ -22,9 +22,10 @@ if($mode!==''){
     $inputs=json_decode(getenv('VP3_TASK_FOLLOWTHROUGH_INPUT_V4')?:'{}',true,64,JSON_THROW_ON_ERROR);$index=(int)($argv[2]??0);$letter=$mode==='claim'?($index%2?'b':'a'):'a';
     try{
         if($mode==='tick')$out=['created'=>vp3_task_ft_tick_v4($pdo,$now)];
+        elseif($mode==='decision')$out=nativeControlFtV4($inputs+['choice'=>$index%2?'look':'use']);
         elseif($mode==='owner')$out=vp3_task_controls_execute_v1($pdo,$u,$p,1,$inputs,$now);
         else{$input=$mode==='claim'?$inputs[$letter]:$inputs;if($mode==='claim')$input['request_id']='competing-claim-'.$index;$action=$mode==='remind'?'task_list_remind':'task_list_reply';$out=vp3_task_phone_holder_v3($pdo,str_repeat($letter,43),$action,['device_id'=>str_repeat($letter,32),'generation'=>1]+$input,$now);}
-    }catch(RuntimeException $e){if(!in_array($mode,['claim','owner'],true)||!in_array($e->getCode(),[403,409],true))throw $e;$out=['conflict'=>true,'code'=>$e->getCode()];}
+    }catch(RuntimeException $e){if(!in_array($mode,['claim','owner','decision'],true)||!in_array($e->getCode(),[403,409],true))throw $e;$out=['conflict'=>true,'code'=>$e->getCode()];}
     echo json_encode($out,JSON_THROW_ON_ERROR);exit;
 }
 function parallelFtV4(string $mode,array $input):array{
@@ -99,6 +100,18 @@ try{
     $remaining=$pdo->prepare('SELECT list_id FROM agent_task_list_items_v1 WHERE task_id=?');
     $remaining->execute([$milk['id']]);
     ck(array_map('intval',$remaining->fetchAll(PDO::FETCH_COLUMN))===[$secondList['id']],'native removal retains another list membership');
+    $newItem=nativeMakeFtV4('task','Canned beans',['list_id'=>$l['id']]);
+    $holder=static fn($choice,$text='')=>nativePhoneFtV4('a','task_list_reply',nativePhoneInputFtV4(nativeReadFtV4('a',$l),$newItem['id'],['choice'=>$choice,'text'=>$text]));
+    $holder('claim');$holder('replacement','Black beans');
+    $mid=(int)$pdo->query('SELECT MAX(message_id) FROM agent_task_replacements_v1')->fetchColumn();
+    $answers=parallelFtV4('decision',['action'=>'replacement_decide','message_id'=>$mid]);
+    $decisions=array_unique(array_column($answers,'decision'));
+    ck(count($decisions)===1&&count(array_filter($answers,fn($answer)=>!empty($answer['conflict'])))===2,'contradictory owner decisions commit one outcome across four connections');
+    $decision=reset($decisions);
+    foreach(['a','b'] as $letter){
+        $row=array_values(array_filter(nativeReadFtV4($letter,$l)['items'],fn($i)=>$i['id']===$newItem['id']))[0];
+        ck($row['followthrough']['replacement']['decision']===$decision&&$row['followthrough']['claimed_by']==='Phone a'&&$row['title']===($decision==='use'?'Black beans':'Canned beans'),'phone '.$letter.' agrees on the decision, item and claimant');
+    }
     $input=nativePhoneInputFtV4(nativeReadFtV4('a',$l),$t['id'],['days'=>1,'timezone'=>'UTC']);nativePhoneFtV4('a','task_list_remind',$input);$pdo->exec('UPDATE users SET is_active=0 WHERE id=1');$now=$now->modify('+2 days');
     ck(vp3_task_ft_tick_v4($pdo,$now)===0&&(int)$pdo->query("SELECT COUNT(*) FROM agent_task_list_reminders_v4 WHERE state='pending'")->fetchColumn()===0,'inactive native owner cancels pending work without breaking the reminder worker');
     $pdo->exec('DELETE FROM users WHERE id=1');foreach(['settings','assignments','phone_prefs','reminders','events'] as $name)ck((int)$pdo->query('SELECT COUNT(*) FROM agent_task_list_'.$name.'_v4')->fetchColumn()===0,'native owner cleanup cascades '.$name);
