@@ -31,6 +31,10 @@
         const title=document.createElement('strong'),proposal=document.createElement('p');
         title.textContent=data.list+' · '+data.original;proposal.textContent='Suggested replacement: '+data.suggestion;
         card.append(title,proposal);
+        if(data.photo){
+          const img=document.createElement('img');img.src=data.photo;img.alt='Shopper’s replacement photo';
+          img.style.maxWidth='100%';img.style.maxHeight='24rem';card.append(img);
+        }
         if(data.decision==='pending'){
           notice('');
           for(const [choice,label] of [['use','Use '+data.suggestion],['look','Keep looking'],['skip','Skip this time']])

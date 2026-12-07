@@ -10,7 +10,16 @@ ftFails(fn()=>$send('a','replacement','2% milk'),403,'unclaimed item cannot star
 $send('a','claim');
 ftFails(fn()=>$send('b','replacement','2% milk'),403,'second phone cannot suggest for another phone’s claim');
 $payload=ftInput(ftRead('a',$shopping),$product['id'],['choice'=>'replacement','text'=>'2% milk']);
+$jpeg='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAJAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDNooor6g9M/9k=';
+ftFails(fn()=>ftPhone('a','task_list_reply',$payload+['photo'=>base64_encode('plain text')]),422,'invalid photo cannot create a Chat card');
+$payload['photo']=$jpeg;
 ftPhone('a','task_list_reply',$payload);$mid=$lastMessage();
+$photoRead=static fn($letter)=>ftPhone($letter,'task_list_read',['share_ref'=>ftRead($letter,$shopping)['ref'],'photo_message'=>$mid]);
+ck($photoRead('a')['photo']==='data:image/jpeg;base64,'.$jpeg,'submitting credential can reopen its saved photo');
+ftFails(fn()=>$photoRead('b'),404,'another connected phone cannot fetch a guessed photo');
+ck(!isset($project('b')['followthrough']['replacement']['photo_message']),'shared projection omits the private photo reference');
+ck(runControl(['action'=>'replacement_read','message_id'=>$mid])['photo']===$photoRead('a')['photo'],'private owner card returns the saved photo');
+
 ck(ftPhone('a','task_list_reply',$payload)['replayed']&&$lastMessage()===$mid,'retry posts exactly one decision card');
 ftFails(fn()=>$send('a','replacement','Skim milk'),409,'second outstanding request is rejected');
 ck(runControl(['action'=>'replacement_read','message_id'=>$mid])['suggestion']==='2% milk'&&$project('b')['followthrough']['replacement']['decision']==='pending','private Chat and phones use the saved proposal');

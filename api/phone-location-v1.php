@@ -54,7 +54,7 @@ try {
     if ($multipart && (int)($_SERVER['CONTENT_LENGTH']??0)>VP3_PHONE_RECORD_CHUNK_V1+16384) throw new RuntimeException('Recording chunk too large.',413);
     $mediaSubmission=($_GET['media_submit']??null)==='1';
     if ($mediaSubmission && !$multipart) throw new RuntimeException('Use a media file upload.',422);
-    $input = $multipart ? ['action'=>$mediaSubmission?'media_submit_chunk':'camera_record_chunk'] : (($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_attach_file']):vp3_phone_http_json_v1(['camera_offer','camera_map_offer','camera_chat_offer','production_question','production_decline']));
+    $input = $multipart ? ['action'=>$mediaSubmission?'media_submit_chunk':'camera_record_chunk'] : (($_GET['information_file']??null)==='1'?vp3_phone_file_http_json_v1(['information_attach_file']):vp3_phone_http_json_v1(['camera_offer','camera_map_offer','camera_chat_offer','production_question','production_decline'],['task_list_reply'=>270336]));
     $action = $input['action'] ?? null;
     unset($input['action']);
     $cameraAction = in_array($action, ['camera_status','camera_prepare','camera_start','camera_offer','camera_stop','camera_map_offer','camera_chat_offer'],true);

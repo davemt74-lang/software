@@ -19,6 +19,9 @@ function vp3_task_ft_schema_v4(PDO $pdo): void
         original_title VARCHAR(180) NOT NULL,suggestion VARCHAR(180) NOT NULL,decision VARCHAR(12) NOT NULL DEFAULT 'pending',
         $owner,FOREIGN KEY(list_id,task_id) REFERENCES agent_task_list_items_v1(list_id,task_id) ON DELETE CASCADE,
         FOREIGN KEY(message_id) REFERENCES chat_messages(id) ON DELETE CASCADE)$tail");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_replacement_photos_v1(
+        message_id BIGINT UNSIGNED PRIMARY KEY, jpeg MEDIUMBLOB NOT NULL,
+        FOREIGN KEY(message_id) REFERENCES agent_task_replacements_v1(message_id) ON DELETE CASCADE)$tail");
     foreach(['agent_task_replacements_v1'=>['latest'=>'list_id,task_id,message_id'],'agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
         $name='idx_'.$table.'_'.$key;
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table($columns)");
@@ -72,7 +75,7 @@ function vp3_task_ft_public_v4(PDO $pdo,array $g,array $task,?array $proposal=nu
         $decision=$proposal['decision'];
         if((in_array($decision,['pending','look'],true)&&vp3_replacement_current_v1($proposal,$task,$a,$bound[0]??null))
             ||($decision==='use'&&$task['title']===$proposal['suggestion'])||($decision==='skip'&&$task['status']==='cancelled'))
-            $replacement=['decision'=>$decision,'original'=>$proposal['original_title'],'suggestion'=>$proposal['suggestion']];
+            $replacement=['decision'=>$decision,'original'=>$proposal['original_title'],'suggestion'=>$proposal['suggestion']]+($proposal['share_ref']===$g['share_ref']&&!empty($proposal['has_photo'])?['photo_message'=>(int)$proposal['message_id']]:[]);
     }
     return ['replacement'=>$replacement,'assignment_revision'=>(int)$a['revision'],'assignment'=>$ref===null?'unassigned':(!$valid?'unavailable':($ref===$g['share_ref']?'this_phone':'another_phone')),'response'=>$a['response'],
         'claimed_by'=>$valid&&$ref!==null&&$a['response']==='accepted'?$bound[1]['device_name']:null,
@@ -183,7 +186,7 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
         else $pdo->prepare('INSERT INTO agent_task_list_reminders_v4(reminder_ref,owner_user_id,agent_scope_id,list_id,task_id,share_ref,wake_epoch,timezone) VALUES(?,?,?,?,?,?,?,?)')->execute([bin2hex(random_bytes(16)),(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'],$task['id'],$g['share_ref'],$wake,$zone]);
         vp3_task_ft_event_v4($pdo,$g,$task,'reminder_requested',$request,$now->getTimestamp(),$g['share_ref']);$message='Your phone reminder is saved. It appears in this list when due; push follows your saved opt-ins.';
     }elseif($action==='task_list_reply'&&($input['choice']??null)==='replacement'){
-        $message=vp3_replacement_ask_v1($pdo,$u,$g,$list,$task,$a,$input['text']??null,$now);
+        $message=vp3_replacement_ask_v1($pdo,$u,$g,$list,$task,$a,$input['text']??null,$now,$input['photo']??null);
     }else{
         $choice=$input['choice']??'';if(!in_array($choice,['claim','release','done','blocked','reply'],true))throw new InvalidArgumentException('Choose a supported response.');
         $note=reminder_text_v1($input['text']??'',500);if($choice==='reply'&&$note==='')throw new InvalidArgumentException('Enter a reply.');
