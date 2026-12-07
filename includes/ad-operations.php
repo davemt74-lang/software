@@ -3,10 +3,12 @@ declare(strict_types=1);
 
 require_once __DIR__.'/ad-saved-offers.php';
 require_once __DIR__.'/affiliate-network.php';
+require_once __DIR__.'/ad-campaign-test.php';
 
 function ad_ops_install(PDO $db): void
 {
     aff_install($db);
+    ad_test_install($db);
     $tables = [
         'holds' => 'campaign CHAR(32) PRIMARY KEY, actor BIGINT NOT NULL, reason VARCHAR(250) NOT NULL',
         'audit' => 'id CHAR(32) PRIMARY KEY, campaign CHAR(32) NOT NULL, actor BIGINT NOT NULL, action VARCHAR(24) NOT NULL, note VARCHAR(250) NOT NULL, created_at BIGINT NOT NULL',

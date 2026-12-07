@@ -150,6 +150,10 @@ function vp3_try_on_action(PDO $db,array $user,array $principal,array $context,a
 {
     if(vp3_participant_scope_v1()!==null)throw new DomainException('Open the owner’s private Chat.',403);
     $agent=(int)($principal['agent_id']??0);$chat=(int)$context['conversation_id'];
+    if(str_starts_with($in['action'],'try_on_campaign_')){
+        require_once __DIR__.'/try-on-campaign-test.php';
+        return vp3_campaign_test_action($db,$user,$principal,$context,$in);
+    }
     if($in['action']==='try_on_likeness')return vp3_try_on_save_likeness($db,$user,$agent,$chat,$in);
     if($in['action']==='try_on_ad_result'){
         $row=vp3_image_row_v1($db,$user,(string)($in['parent']??''));

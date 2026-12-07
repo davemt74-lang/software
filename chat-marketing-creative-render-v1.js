@@ -326,5 +326,5 @@
     if (level >= 5 && level <= 7) productCutout(await readImage(address, signal), removeBackground === true, tolerance);
   }
 
-  window.VP3MarketingCreativeRender = {render, validateSource};
+  window.VP3MarketingCreativeRender = {render, validateSource, productCutout};
 })();

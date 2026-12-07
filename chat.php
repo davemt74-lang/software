@@ -673,6 +673,7 @@ $cognitiveCardsRuntime .= '<link rel="stylesheet" href="'.e(url('/chat-image-com
         'agentId'=>(int)($activeUserAgent['id']??0),'workingAttentionBinding'=>$workingAttentionBinding,
     ],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_SLASHES).';</script>'
     . '<script src="'.e(url('/chat-image-composer-v1.js?v='.substr(hash_file('sha256',__DIR__.'/chat-image-composer-v1.js'),0,12))).'"></script>'
+    . '<script src="'.e(url('/chat-campaign-test.js?v='.substr(hash_file('sha256',__DIR__.'/chat-campaign-test.js'),0,12))).'"></script>'
     . '<link rel="stylesheet" href="'.e(url('/chat-try-on.css?v='.substr(hash_file('sha256',__DIR__.'/chat-try-on.css'),0,12))).'"><script src="'.e(url('/chat-try-on.js?v='.substr(hash_file('sha256',__DIR__.'/chat-try-on.js'),0,12))).'"></script>'
     . '<link rel="stylesheet" href="'.e(url('/chat-image-studio-v1.css?v='.substr(hash_file('sha256',__DIR__.'/chat-image-studio-v1.css'),0,12))).'">'
     . '<script>window.VP3_IMAGE_STUDIO_V1='.json_encode([

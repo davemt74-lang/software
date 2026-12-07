@@ -142,6 +142,7 @@ function ad_inbox_offers(PDO $db, int $shopper, string $bucket='inbox'): array
             'shop_url'=>$row['held'] ? null : url('/ad-visit.php?p='.$token),
             'promo_url'=>$row['refunded'] || $considering || $row['held'] || !$row['attachment_key'] ? null : url('/ad-offer.php?promo='.$token)];
     }
+    if($shopper>0&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null)&&table_exists('vp3_ad_tests'))$offers=array_merge($offers,ad_test_offers($db,$shopper,$considering));
     return $offers;
 }
 

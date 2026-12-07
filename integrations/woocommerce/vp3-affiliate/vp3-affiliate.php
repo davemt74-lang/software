@@ -2,11 +2,12 @@
 /**
  * Plugin Name: VP3 Affiliate for WooCommerce
  * Description: Carries VP3 affiliate clicks through checkout and reports paid merchandise and refunds to VP3.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires Plugins: woocommerce
  * Requires PHP: 8.1
  */
 defined('ABSPATH') || exit;
+require_once __DIR__.'/campaign-test.php';
 
 add_action('before_woocommerce_init',static function(){
     if(class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)){
@@ -39,6 +40,7 @@ function vp3wc_test_connection(): string {
 }
 function vp3wc_settings(): void {
     if(!current_user_can('manage_woocommerce'))return;
+    if(isset($_GET['vp3_test'])){vp3wc_test_checkout_screen();return;}
     $config=get_option('vp3_affiliate_store',[]);
     if(isset($_POST['vp3wc_save'])){
         check_admin_referer('vp3wc_settings');
@@ -68,6 +70,7 @@ add_action('template_redirect',static function(){
     }
 });
 function vp3wc_attach($order): void {
+    if($order->get_created_via()==='vp3_private_test')return;
     $click=$_COOKIE['vp3_affiliate_click']??'';
     if(!$order->get_meta('_vp3_affiliate_click')&&is_string($click)&&preg_match('/^[a-f0-9]{32}$/D',$click))$order->update_meta_data('_vp3_affiliate_click',$click);
 }
@@ -76,7 +79,7 @@ add_action('woocommerce_store_api_checkout_update_order_from_request','vp3wc_att
 
 function vp3wc_queue($id): void {
     $order=wc_get_order($id);
-    if(!$order||!$order->get_meta('_vp3_affiliate_click'))return;
+    if(!$order||$order->get_created_via()==='vp3_private_test'||!$order->get_meta('_vp3_affiliate_click'))return;
     as_enqueue_async_action('vp3_affiliate_send_order',[(int)$id,0],'vp3-affiliate');
 }
 add_action('woocommerce_payment_complete','vp3wc_queue');
@@ -85,7 +88,7 @@ add_action('woocommerce_order_status_completed','vp3wc_queue');
 add_action('woocommerce_order_refunded','vp3wc_queue');
 
 function vp3wc_snapshot($order): ?array {
-    if(!$order->get_date_paid()||!$order->get_meta('_vp3_affiliate_click'))return null;
+    if($order->get_created_via()==='vp3_private_test'||!$order->get_date_paid()||!$order->get_meta('_vp3_affiliate_click'))return null;
     $lines=[];$full=(float)$order->get_total()>0 && (int)round((float)$order->get_total_refunded()*100)>=(int)round((float)$order->get_total()*100);
     foreach($order->get_items() as $id=>$item){
         $eligible=(int)round(100*(float)$item->get_total());

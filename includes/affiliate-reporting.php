@@ -56,6 +56,10 @@ function aff_receive(PDO $db,array $connection,array $headers,string $raw,string
         if(!preg_match('/^[0-9]{10}$/D',$time)||abs(time()-(int)$time)>300||
             !hash_equals(hash_hmac('sha256',$connection['id'].'.'.$time.'.'.$raw,$secret),$headers['signature']))throw new UnexpectedValueException('Invalid report signature.');
         $report=json_decode($raw,true,32,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
+        if(($report['type']??'')==='campaign_test'){
+            ad_test_report($db,$connection,$report);
+            return null;
+        }
         if(($report['type']??'')==='connection_test')return aff_probe($db,$connection,$report,(int)$time);
         if(($report['status']??'')!=='paid')throw new InvalidArgumentException('A confirmed paid-order snapshot is required.');
     }

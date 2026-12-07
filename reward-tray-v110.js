@@ -66,8 +66,8 @@ function fmtClaimTime(v,timezone){
 
 function card(row,bucket){
   if (['inbox','considering'].includes(bucket) && row.kind==='saved_ad_offer') {
-    const label=bucket==='considering'?'Considering':row.refunded?'Refunded':row.paid?'Purchased':'Free offer';
-    const shop=row.shop_url?'<a href="'+esc(row.shop_url)+'">Shop now</a>':'<span>Offer unavailable</span>';
+    const label=(row.private_test?'Private test · ':'')+(bucket==='considering'?'Considering':row.refunded?'Refunded':row.paid?'Purchased':'Free offer');
+    const shop=row.shop_url?'<a href="'+esc(row.shop_url)+'">'+(row.private_test?'View test':'Shop now')+'</a>':'<span>Offer unavailable</span>';
     const promo=row.promo_url?'<a href="'+esc(row.promo_url)+'">'+esc(row.attachment)+'</a>':'';
     return '<article class="reward-cert"><div class="reward-cert-kicker">'+label+' · '+esc(row.brand)+'</div><h3>'+esc(row.product)+'</h3><div class="reward-cert-actions">'+shop+promo+'</div></article>';
   }

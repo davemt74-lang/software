@@ -7,10 +7,13 @@ $config=['site'=>['base_url'=>getenv('ADVERTISING_ORIGIN')?:'https://vp3.example
 require_once __DIR__.'/agent-commerce-v800-part1.php';
 require_once __DIR__.'/agent-commerce-v800-part2.php';
 require_once __DIR__.'/advertising-campaigns-v1.php';
+class AdWebTestPDO extends PDO {
+    public function prepare(string $query,array $options=[]):PDOStatement|false{return parent::prepare(str_replace(' FOR UPDATE','',$query),$options);}
+}
 function db(): PDO{
     static $db=null;
     if(!$db){
-        $db=new PDO('sqlite:'.getenv('ADVERTISING_WEB_DB'),null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        $db=new AdWebTestPDO('sqlite:'.getenv('ADVERTISING_WEB_DB'),null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
         $db->exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,is_active INTEGER,display_name TEXT);INSERT OR IGNORE INTO users VALUES(1,1,'Studio Cafe'),(2,1,'Cafe Band'),(3,1,'Shopper'),(9,1,'Admin');
         CREATE TABLE IF NOT EXISTS artist_workspaces_v181(id INTEGER PRIMARY KEY,artist_user_id INTEGER,workspace_name TEXT);
         CREATE TABLE IF NOT EXISTS artist_catalog_tracks_v181(id INTEGER PRIMARY KEY,workspace_id INTEGER,title TEXT,audio_path TEXT,visibility TEXT,is_published INTEGER);
@@ -18,6 +21,10 @@ function db(): PDO{
         INSERT OR IGNORE INTO artist_catalog_tracks_v181 VALUES(71,42,'Cafe Session','morning.mp3','public',1);
         CREATE TABLE IF NOT EXISTS agent_commerce_products_v800(id INTEGER PRIMARY KEY,owner_user_id INTEGER,is_active INTEGER,title TEXT,description TEXT);
         INSERT OR IGNORE INTO agent_commerce_products_v800 VALUES(23,1,1,'Studio Espresso Cup','Ceramic espresso cup with saucer');");
+        $db->exec("CREATE TABLE IF NOT EXISTS chat_conversations(id INTEGER PRIMARY KEY,user_id INT,user_agent_id INT,updated_at TEXT);
+            INSERT OR IGNORE INTO chat_conversations VALUES(11,1,NULL,'');
+            CREATE TABLE IF NOT EXISTS chat_messages(id INTEGER PRIMARY KEY,conversation_id INT,user_id INT,role TEXT,message TEXT,context_json TEXT,created_at TEXT);
+            CREATE TABLE IF NOT EXISTS user_media_assets(id INTEGER PRIMARY KEY,user_id INT,media_type TEXT,title TEXT,mime_type TEXT,file_path TEXT,file_size INT,duration_seconds INT,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT);");
         vp3_ad_install($db);
     }
     return $db;
