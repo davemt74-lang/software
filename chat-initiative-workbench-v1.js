@@ -112,7 +112,9 @@
   const reload = button('Reload sources', () => { requestedSourceRevision = ''; void loadSources(source.value, product.value); });
   const review = button('Review source', () => void previewSource());
   const create = button('Create private draft', () => void createResult());
-  actions.append(reload, review, create);
+  const adRevision=make('a','Use Marketing creative in this campaign');
+  adRevision.hidden=true;
+  actions.append(adRevision, reload, review, create);
   const status = make('p');
   status.setAttribute('role', 'status');
   const reviewPanel = make('div');
@@ -136,6 +138,7 @@
   let returnFocus = null;
   let requestedSourceRevision = '';
   let requestedMarketingPrefill = null;
+  let campaignReturn = null;
   let productCreated = null;
   let listingHandoff = false;
   let movingToCanvas = false;
@@ -199,6 +202,7 @@
     productDescription.disabled = !active || !!pending;
     productLabel.hidden = lane.value !== 'marketing';
     product.disabled = !active || !!pending;
+    adRevision.hidden=!active||lane.value!=='marketing'||!campaignReturn;
     const needsProduct = lane.value === 'marketing' && product.options.length === 1;
     productStart.hidden = !needsProduct;
     startProduct.disabled = !active || !!pending || choosingImage || !/^[1-9][0-9]*$/.test(source.value);
@@ -239,6 +243,10 @@
     requestedSourceRevision = sourceRevision;
     campaignBrief = tool === 'marketing' && validCampaignBrief(options?.campaignBrief) ? {...options.campaignBrief} : null;
     const hints = tool === 'marketing' ? options?.marketingPrefill : null;
+    campaignReturn=tool==='marketing'&&/^[a-f0-9]{32}$/.test(options?.campaignTest||'') ? {test:options.campaignTest,source:sourceId} : null;
+    if(campaignReturn){
+      const target=new URL('ad-art-draft.php',location.href);target.searchParams.set('t',campaignReturn.test);adRevision.href=target.href;
+    }else adRevision.removeAttribute('href');
     requestedMarketingPrefill = hints && Number.isInteger(hints.level) && hints.level >= 1 && hints.level <= 10
       ? {level:hints.level, prompt:typeof hints.prompt === 'string' ? hints.prompt.slice(0,600) : ''} : null;
     productCreated = tool === 'product' && typeof options?.productCreated === 'function' ? options.productCreated : null;
@@ -684,6 +692,7 @@
     const opened = window.VP3MarketingCanvas.open(
       {draft_id:draftId, product_id:productId, source_id:sourceId},
       {endpoint:account.endpoint, mediaEndpoint:account.mediaEndpoint, ownerKey:account.owner, csrf:account.csrf, scope:bound, isCurrent,
+        advertisingTest:sameScope()&&campaignReturn?.source===sourceId?campaignReturn.test:null,
         validateImage:(asset, selection) => validateImageSelection(asset, {tool:'marketing', productId, bound,
           isCurrent:() => isCurrent() && selection.isCurrent(), signal:selection.signal})},
       designSettings ? {...designSettings, sourceChange:{product_id:productId, source_id:sourceId, ...bound, owner_key:account.owner}}

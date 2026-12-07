@@ -51,7 +51,11 @@ function vp3_campaign_test_action(PDO $db,array $user,array $principal,array $co
         }
         $review=['marketing_asset'=>$marketingAsset,'product'=>$brief['product'],'product_id'=>(int)$campaign['product_id']];
         if($match['analysis']!=='complete')return ['match'=>$match]+$review;
-        $r=ad_test_begin($db,$owner,$campaign,$match,(string)($in['request']??''),$chat,$agent,is_array($in['portrait']??null)?$in['portrait']:null);
+        $evidence=null;
+        if($marketingAsset&&preg_match('/^[a-f0-9]{64}$/D',(string)($in['photo_sha256']??''))){
+            $evidence=['sha256'=>$in['photo_sha256'],'pixels'=>$in['pixels'],'color'=>(string)($in['color']??''),'source_asset'=>$marketingAsset];
+        }
+        $r=ad_test_begin($db,$owner,$campaign,$match,(string)($in['request']??''),$chat,$agent,is_array($in['portrait']??null)?$in['portrait']:null,$evidence);
         $saved=json_decode($r['snapshot'],true);
         if($saved['keywords']!==$match['advertising_keywords']||$saved['winner']!==$match['winner'])throw new DomainException('The match changed. Start a fresh test.',409);
         return ['match'=>$match,'test'=>$r['id'],'won'=>$saved['won']]+$review;

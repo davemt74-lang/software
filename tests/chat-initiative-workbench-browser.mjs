@@ -697,6 +697,29 @@ try {
   assert.deepEqual(accountFixture.errors,[]);assert.deepEqual(legacyFixture.errors,[]);
   pass('A controlled standalone Workbench without Chat configuration retains explicit source review');
 
+  const privatePage = await browser.newPage();
+  const privateFixture = await fixture(privatePage);
+  const campaignTest = 'a'.repeat(32);
+  await privatePage.evaluate(t => window.VP3InitiativeWorkbench.open('marketing','105-31',{campaignTest:t}),campaignTest);
+  await privateFixture.button('Review source').click();
+  await privateFixture.button('Save private marketing draft').click();
+  await privateFixture.button('Design promotion in Canvas').click();
+  const privateCanvas = privatePage.locator('[data-marketing-canvas]');
+  assert.equal(await privateCanvas.locator('[data-marketing-level]').getAttribute('max'),'4');
+  await privateCanvas.getByRole('button',{name:'Review graphic settings'}).click();
+  await privateCanvas.getByRole('button',{name:'Create private graphic'}).click();
+  await privateCanvas.getByRole('button',{name:'Save to Media Library'}).click();
+  const returnLink = privateCanvas.getByRole('link',{name:'Use Marketing creative in this campaign'});
+  await returnLink.waitFor();
+  const returnUrl = new URL(await returnLink.getAttribute('href'));
+  assert.equal(returnUrl.pathname,'/ad-art-draft.php');
+  assert.equal(returnUrl.searchParams.get('t'),campaignTest);
+  assert.ok(returnUrl.searchParams.get('creative'));
+  assert.equal(await privateCanvas.getByRole('button',{name:'Review publication'}).isVisible(),false);
+  assert.equal(privateFixture.calls.some(call => call.action==='creative_tick'),false);
+  await privatePage.close();
+  pass('Private advertising review returns the saved Marketing design to its campaign with free layouts and explicit brand publication');
+
   const promotionPage = await browser.newPage({viewport:{width:390,height:844}});
   const promotionFixture = await fixture(promotionPage);
   const canvas = promotionPage.locator('#chatThread > [data-marketing-canvas]');

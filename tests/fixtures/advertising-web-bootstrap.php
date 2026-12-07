@@ -31,6 +31,8 @@ function db(): PDO{
 }
 function table_exists($table):bool{$q=db()->prepare('SELECT 1 FROM sqlite_master WHERE type=? AND name=?');$q->execute(['table',$table]);return (bool)$q->fetchColumn();}
 function current_user():array{return ['id'=>(int)($_SERVER['HTTP_X_FIXTURE_OWNER']??1),'is_active'=>1];}
+require_once __DIR__.'/media-studio-v86.php';
+function has_permission($perm,$user):bool{return !empty($user['is_active']);}
 function require_permission($permission):void{if($permission==='users.manage'&&current_user()['id']!==9){http_response_code(403);exit;}}
 function require_login():void{}
 function subscription_is_internal_admin($user):bool{return $user['id']===9;}
