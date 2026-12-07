@@ -12,6 +12,7 @@ const campaigns=read('campaigns.php');
 const rewards=read('rewards.php');
 const wallet=read('rewards-wallet.php');
 const inboxPage=read('reward-inbox.php');
+const consideringPage=read('reward-considering.php');
 const sentPage=read('reward-sent.php');
 const claimedPage=read('reward-claimed.php');
 const trayPage=read('includes/reward-tray-page-v113.php');
@@ -39,8 +40,8 @@ const checks=[
  ['Tray claim delegates to canonical online three-factor engine',runtime.includes('campaigns_rewards_process_claim_v100')&&runtime.includes("'online'=>true")&&runtime.includes("'expected_merchant_id'=>$merchantId")&&runtime.includes("campaigns_rewards_platform_assert_can_v100($pdo,$merchantId,$actorUserId,'claims.process')")],
  ['API requires login chat access CSRF and no-store',api.includes('current_user()')&&api.includes("'chat.access'")&&api.includes('hash_equals(csrf_token()')&&api.includes('Cache-Control: no-store')],
  ['API exposes state send prepare_claim and claim actions',api.includes("$action==='state'")&&api.includes("$action==='send'")&&api.includes("$action==='prepare_claim'")&&api.includes("$action==='claim'")],
- ['Agent Chat loads Reward Tray CSS local QR and routed tabs',chat.includes('reward-tray-v110.css?v=113')&&chat.includes('reward-qr-v110.js?v=113')&&chat.includes('reward-tray-v110.js?v=113')&&trayPage.includes('reward-tray-v110.js?v=114-voucher-foundation')&&chat.includes('/reward-inbox.php')&&chat.includes('/reward-sent.php')&&chat.includes('/reward-claimed.php')],
- ['Header tray contains routed INBOX SENT CLAIMED links with live count badges',tray.includes("['inbox','sent','claimed']")&&tray.includes('data-reward-count')&&tray.includes('reward-tray-tabs')&&tray.includes("href=\"'+esc(routes[key])+'\"")],
+ ['Agent Chat loads Reward Tray CSS local QR and routed tabs',chat.includes('reward-tray-v110.css?v=113')&&chat.includes('reward-qr-v110.js?v=113')&&chat.includes('reward-tray-v110.js?v=113')&&trayPage.includes('reward-tray-v110.js?v=114-voucher-foundation')&&chat.includes('/reward-inbox.php')&&chat.includes('/reward-sent.php')&&chat.includes('/reward-claimed.php')&&chat.includes('/reward-considering.php')],
+ ['PPPM header routes Inbox, Sent, Claimed and Considering with live count badges',tray.includes("['inbox','sent','claimed','considering']")&&tray.includes('data-reward-count')&&tray.includes('reward-tray-tabs')&&tray.includes("href=\"'+esc(routes[key])+'\"")],
  ['Reward certificate tabs stay out of the left sidebar',!sidebar.includes('reward-sidebar-subnav')&&!sidebar.includes('data-reward-tray-tab="<?= e($rewardBucket) ?>"')],
  ['Header tabs insert before the flexible spacer so they float left in the right-column header',tray.includes("const actions=qs('.chat-topbar-actions',top),spacer=qs('.chat-topbar-spacer',top)")&&tray.includes('top.insertBefore(nav,spacer||actions||top.firstChild)')],
  ['Reward header counts update every matching badge hook',tray.includes("document.querySelectorAll('[data-reward-count=\"'+k+'\"]')")],
@@ -58,7 +59,7 @@ const checks=[
  ['Rewards manages reusable products inventory Campaign attachments and CRM issuance',rewards.includes('campaigns_rewards_save_reward_workspace_v110')&&rewards.includes('inventory_on_hand')&&rewards.includes('campaign_ids[]')&&rewards.includes('CRM Contact')],
  ['Navigation has separate Campaigns and Rewards destinations',nav.includes("$add($links,'campaigns','Campaigns',url('/campaigns.php'),'agent')")&&nav.includes("$add($links,'rewards','Rewards',url('/rewards.php'),'agent')")],
  ['Reward Wallet is absent from nav and legacy route redirects to dedicated Inbox',!nav.includes("$add($links,'reward_wallet','Reward Wallet'")&&nav.includes("'rewards-wallet.php'=>'chat'")&&wallet.includes('/reward-inbox.php')],
- ['Dedicated Inbox Sent and Claimed routes each load the shared Reward page shell',inboxPage.includes("$rewardTrayPageBucket='inbox'")&&sentPage.includes("$rewardTrayPageBucket='sent'")&&claimedPage.includes("$rewardTrayPageBucket='claimed'")&&trayPage.includes("require __DIR__.'/workspace-sidebar-v82.php'")],
+ ['All four PPPM routes load the shared Reward page shell',inboxPage.includes("$rewardTrayPageBucket='inbox'")&&sentPage.includes("$rewardTrayPageBucket='sent'")&&claimedPage.includes("$rewardTrayPageBucket='claimed'")&&consideringPage.includes("$rewardTrayPageBucket='considering'")&&trayPage.includes("require __DIR__.'/workspace-sidebar-v82.php'")],
  ['Each Reward tab is a real page link and SEND/CLAIM navigate to the resulting page',trayPage.includes("href=\"'.e($routes[$key]).'\"")&&tray.includes('location.assign(routes.sent)')&&tray.includes('location.assign(routes.claimed)')],
  ['Shared member header supports left-side Reward tabs without moving user actions',memberHeader.includes('$memberHeaderLeadingHtml')&&memberHeader.includes('<?= $memberHeaderLeadingHtml ?>')&&memberHeader.indexOf('<?= $memberHeaderLeadingHtml ?>')<memberHeader.indexOf('chat-topbar-title member-header-title')],
  ['Reward routed pages render tabs/actions only in the top header',trayPage.includes('$memberHeaderShowTitle=false')&&trayPage.includes("$memberHeaderTitle=''")&&trayPage.includes("$memberHeaderSubtitle=''")],

@@ -97,5 +97,5 @@ denyTry(fn()=>ad_deal_action($pdo,3,$newDeal,1,'accept'),'administrative withdra
 $pdo->exec("UPDATE vp3_ad_campaigns_v1 SET status='paused'");
 $inactive=vp3_ad_rank($pdo,['winner'=>'northline','analysis'=>'complete','advertising_keywords'=>['shirt']]);
 expectTry($inactive['winner']===null,'withdrawn commercial inventory does not revive sample placements in the shopper flow');
-unlink(STONEFELLOW_ROOT.'/test-artist.mp3');
 require __DIR__.'/ad-inbox-offers.php';
+unlink(STONEFELLOW_ROOT.'/test-artist.mp3');

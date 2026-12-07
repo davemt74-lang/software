@@ -22,6 +22,8 @@ $shirtCampaign = array_replace($make('Clothing Studio'), ['product'=>'Shirt','ca
     'affiliate_url'=>'https://affiliate.example/shirt?ref=artist','affiliate_subid'=>'clickid','attachment_key'=>'campaign-50-reward-70','offer_cost'=>'free','ppc'=>'0.75']);
 denyTry(fn()=>vp3_ad_save($pdo,2,array_replace($shirtCampaign,['attachment_key'=>'campaign-51']),$design),'forged attachment cannot publish another brand’s promotion');
 vp3_ad_save($pdo,2,$shirtCampaign,$design);
+$shirtDeal=ad_offer($pdo,2,$shirtCampaign['id'],19,2,8,1500,3500,false);
+ad_deal_action($pdo,3,$shirtDeal,1,'accept');
 $shirt=file_get_contents(__DIR__.'/fixtures/advertising-shirt.jpg');
 file_put_contents($dir.'/shirt.jpg',$shirt);
 $pdo->prepare("INSERT INTO user_media_assets(user_id,media_type,title,mime_type,file_path,file_size,duration_seconds,source,metadata_json,created_at,updated_at) VALUES(1,'photo','Shirt','image/jpeg',?,?,0,'upload','{}',UTC_TIMESTAMP(),UTC_TIMESTAMP())")->execute(['private/user-media/1/shirt.jpg',strlen($shirt)]);
@@ -50,6 +52,10 @@ parse_str(parse_url($offer[0]['shop_url'],PHP_URL_QUERY),$query);
 expectTry($query['p']===$placement && ad_visit($pdo,1,$placement,true)===('https://affiliate.example/shirt?ref=artist&clickid='.$placement),'shopping from Inbox uses the immutable affiliate click ID');
 ad_visit($pdo,1,$placement,true);
 expectTry((int)ad_query($pdo,"SELECT COUNT(*) FROM vp3_ad_events WHERE placement=? AND kind='click' AND gross=75",[$placement])->fetchColumn()===1,'first shop click is recorded once at the original bid');
+ad_deal_action($pdo,3,$shirtDeal,2,'end');
+ad_conversion($pdo,22,$placement,'shirt-commission',1000,false);
+$commission=ad_row($pdo,"SELECT artist,share FROM vp3_ad_events WHERE placement=? AND kind='sale'",[$placement]);
+expectTry((int)$commission['artist']===3 && (int)$commission['share']===350,'shopping from the saved shirt pays the original artist share after partnership changes');
 ad_moderate($pdo,22,$shirtCampaign['id'],1,true,'Review inventory');
 expectTry($shirtOffers()[0]['shop_url']===null,'admin hold disables shopping from a previously saved offer');
 denyTry(fn()=>ad_inbox_promotion($pdo,1,$placement),'held placement cannot open reward link');
@@ -90,3 +96,14 @@ expectTry(count(ad_inbox_offers($pdo,1,'considering'))===1,'payment under review
 $pdo->exec("UPDATE agent_commerce_orders_v800 SET order_status='completed' WHERE id=99");
 ad_project_paid_order($pdo,$order);ad_project_paid_order($pdo,$order);
 expectTry(ad_inbox_offers($pdo,1,'considering')===[] && count(array_filter(ad_inbox_offers($pdo,1),fn($o)=>$o['product']==='Paid catalog shirt'))===1,'committed paid native order unlocks exactly one Inbox item across projection retries');
+
+$direct=ad_tx($pdo,fn()=>ad_record_delivery($pdo,$paidAd,['owner_user_id'=>1,'generation_id'=>ad_id()],[],false))['id'];
+ad_visit($pdo,1,$direct,true);
+denyTry(fn()=>ad_confirm_external_purchase($pdo,22,$direct,'external-123'),'an external receipt cannot unlock a second placement');
+ad_confirm_external_purchase($pdo,22,$direct,'external-direct-124');
+expectTry((int)ad_query($pdo,"SELECT COUNT(*) FROM vp3_ad_offers WHERE placement=? AND saved_at IS NOT NULL AND considered_at IS NULL",[$direct])->fetchColumn()===1,'a direct confirmed checkout reaches Inbox without bookmarking first');
+
+$freeAgain=vp3_ad_live($pdo,'ad-'.$shirtCampaign['id'].'-3');
+$beforePriceUpdate=ad_tx($pdo,fn()=>ad_record_delivery($pdo,$freeAgain,['owner_user_id'=>1,'generation_id'=>ad_id()],[],false))['id'];
+vp3_ad_save($pdo,2,array_replace($shirtCampaign,['revision'=>3,'offer_cost'=>'paid']),null);
+expectTry(ad_save_offer($pdo,1,$beforePriceUpdate)==='In Considering','a previously free offer repriced before bookmarking requires checkout');

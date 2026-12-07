@@ -29,6 +29,12 @@ function ad_offer_choices(PDO $db, int $brand): array
     return $choices;
 }
 
+function ad_catalog_requires_checkout(PDO $db,int $product,int $brand): bool
+{
+    $row=ad_row($db,'SELECT * FROM agent_commerce_products_v800 WHERE id=? AND owner_user_id=?',[$product,$brand]);
+    return ($row['payment_mode']??'full')!=='free' || (int)($row['price_cents']??0)>0;
+}
+
 function ad_offer_chat_label(PDO $db, ?int $messageId, string $token, string $label): void
 {
     if (!$messageId) return;
@@ -53,9 +59,17 @@ function ad_save_offer(PDO $db, int $shopper, string $token): string
         if ($offer['considered_at'] !== null) return 'In Considering';
         if (ad_row($db, 'SELECT campaign FROM vp3_ad_holds WHERE campaign=?'.ad_lock($db), [$placement['campaign']])) throw new DomainException('Offer unavailable.');
         $paid = (bool)$offer['requires_checkout'];
+        if (!$paid) {
+            if ($placement['product']) {
+                $paid=ad_catalog_requires_checkout($db,(int)$placement['product'],(int)$placement['brand']);
+            } else {
+                $campaign=ad_row($db,'SELECT brief FROM vp3_ad_campaigns_v1 WHERE id=? AND owner_user_id=?',[$placement['campaign'],$placement['brand']]);
+                $paid=(json_decode($campaign['brief']??'{}',true)['offer_cost']??'paid')!=='free';
+            }
+        }
         $field = $paid ? 'considered_at' : 'saved_at';
         $label = $paid ? 'In Considering' : 'In Inbox';
-        ad_query($db, "UPDATE vp3_ad_offers SET $field=? WHERE placement=?", [time(),$token]);
+        ad_query($db, "UPDATE vp3_ad_offers SET $field=?,requires_checkout=? WHERE placement=?", [time(),(int)$paid,$token]);
         ad_event($db, $placement, 'save', $token, 0, 0, $shopper, true);
         ad_offer_chat_label($db, (int)$offer['message_id'], $token, $label);
         return $label;
@@ -74,8 +88,8 @@ function ad_record_purchase(PDO $db, array $placement, string $reference, int $a
     }
     ad_event($db,$placement,'purchase',$reference,0,0,$actor,true);
     $offer = ad_row($db,'SELECT * FROM vp3_ad_offers WHERE placement=?'.ad_lock($db),[$token]);
-    if (!$offer || !(int)$offer['requires_checkout'] || $offer['saved_at'] !== null) return;
-    ad_query($db,'UPDATE vp3_ad_offers SET saved_at=? WHERE placement=?',[time(),$token]);
+    if (!$offer) return;
+    ad_query($db,'UPDATE vp3_ad_offers SET requires_checkout=1,saved_at=COALESCE(saved_at,?) WHERE placement=?',[time(),$token]);
     ad_offer_chat_label($db,(int)$offer['message_id'],$token,'In Inbox');
 }
 

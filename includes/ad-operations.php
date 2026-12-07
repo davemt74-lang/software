@@ -92,8 +92,7 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
     $supportsOffers=table_exists('vp3_ad_offers');
     $paid=($campaign['offer_cost']??'paid')!=='free';
     if($supportsOffers&&!empty($campaign['product_id'])){
-        $product=ad_row($db,'SELECT * FROM agent_commerce_products_v800 WHERE id=? AND owner_user_id=?',[$campaign['product_id'],$brand]);
-        $paid=($product['payment_mode']??'full')!=='free' || (int)($product['price_cents']??0)>0;
+        $paid=ad_catalog_requires_checkout($db,(int)$campaign['product_id'],$brand);
     }
     if($supportsOffers)ad_query($db,'INSERT INTO vp3_ad_offers(placement,shopper,product_name,brand_name,attachment_key,attachment_name,requires_checkout) VALUES(?,?,?,?,?,?,?)',
         [$token,$owner,$campaign['product'],$campaign['brand'],$campaign['attachment_key']??'',$campaign['attachment_name']??'',(int)$paid]);
