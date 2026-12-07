@@ -119,3 +119,25 @@ $order['financial_status']='refunded';$deliver('orders/updated',$order);
 check((int)ad_row($db,'SELECT commission FROM vp3_aff_orders WHERE placement=?',[$pay])['commission']===0,'hosted Shopify signed refund reverses commission');
 $deliver('app/uninstalled',['myshopify_domain'=>$domain]);$connect(2);
 check(count($subscriptions)===2,'Shopify reinstall rotates the private webhook address');
+
+$woo['host']='shop.example';
+$sign=static function(array $report,bool $tamper=false)use($db,$woo,$secret){
+    $raw=json_encode($report,JSON_THROW_ON_ERROR);$time=(string)time();
+    $headers=['timestamp'=>$time,'signature'=>hash_hmac('sha256',$woo['id'].'.'.$time.'.'.$raw,$secret)];
+    return ad_tx($db,fn()=>aff_receive($db,$woo,$headers,$raw,$tamper?'incorrect':$secret));
+};
+$probe=['type'=>'connection_test','host'=>$woo['host'],'probe'=>ad_id()];
+$countOrders=(int)$db->query('SELECT COUNT(*) FROM vp3_aff_orders')->fetchColumn();
+rejects(fn()=>$sign($probe,true),'unsigned probes cannot update connection health');
+rejects(fn()=>$sign(['host'=>'elsewhere.example']+$probe),'a different storefront cannot confirm the connection');
+check($sign($probe)===$probe['probe']&&$sign($probe)===$probe['probe'],'test receipt echoed and safe to replay');
+check((int)$db->query('SELECT COUNT(*) FROM vp3_aff_probes')->fetchColumn()===1&&(int)$db->query('SELECT COUNT(*) FROM vp3_aff_orders')->fetchColumn()===$countOrders,'connection tests record one status and no order');
+$r=['status'=>'paid','currency'=>'USD','order'=>'debug-1','lines'=>[['product'=>'other','eligible'=>500,'refunded'=>0]]];
+check($sign($r)==='missing_click'&&$sign(['click'=>str_repeat('c',32)]+$r)==='unmatched_click','authenticated unmatched orders have actionable reasons');
+$sign(['click'=>$click]+$r);$sign(['click'=>$click]+$r);
+check((int)$db->query('SELECT COUNT(*) FROM vp3_aff_issues')->fetchColumn()===3,'unmatched products and missing clicks are deduplicated');
+$t=aff_trace($db,2,$woo['id'],$click);
+check(count($t['orders'])===1&&(int)$t['orders'][0]['commission']===0&&count(array_filter($t['steps'],fn($s)=>str_contains($s['label'],'refund · Order')))===2,'purchase trace retains each refund and final commission');
+check(aff_trace_matches($db,2,$woo['id'],'order-A')[0]['placement']===$click&&aff_trace_matches($db,3,$woo['id'],'order-A')===[]&&aff_trace($db,2,'other',$click)===[],'trace lookup isolates brand and store');
+$db->exec('DELETE FROM vp3_aff_order_steps');
+check(aff_trace($db,2,$woo['id'],$click)['orders'][0]['order_ref']==='order-A','orders predating the trace keep their known totals');

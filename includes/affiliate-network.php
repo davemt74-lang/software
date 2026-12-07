@@ -1,16 +1,21 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/affiliate-trace.php';
 
 /** A store owns its reporting credential. Each click freezes its store, product and commission. */
 function aff_install(PDO $db): void
 {
     foreach ([
+        'order_steps'=>"order_id CHAR(64) NOT NULL, returned BIGINT NOT NULL, commission BIGINT NOT NULL, received BIGINT NOT NULL, PRIMARY KEY(order_id,returned)",
+        'probes'=>"store CHAR(32) PRIMARY KEY, probe CHAR(32) NOT NULL, sent BIGINT NOT NULL, received BIGINT NOT NULL",
+        'issues'=>"id CHAR(64) PRIMARY KEY, store CHAR(32) NOT NULL, order_ref VARCHAR(100) NOT NULL, placement CHAR(32) NOT NULL, reason VARCHAR(32) NOT NULL, received BIGINT NOT NULL",
         'shop_bindings'=>"shop VARCHAR(100) PRIMARY KEY, store CHAR(32) NOT NULL UNIQUE",
         'stores'=>"id CHAR(32) PRIMARY KEY, brand BIGINT NOT NULL, platform VARCHAR(12) NOT NULL, host VARCHAR(190) NOT NULL, shop VARCHAR(190) NOT NULL, client VARCHAR(100) NOT NULL, secret TEXT NOT NULL, active INT NOT NULL, UNIQUE(brand,platform,host)",
         'clicks'=>"placement CHAR(32) PRIMARY KEY, store CHAR(32) NOT NULL, item VARCHAR(100) NOT NULL, rate INT NOT NULL",
         'orders'=>"id CHAR(64) PRIMARY KEY, placement CHAR(32) NOT NULL, store CHAR(32) NOT NULL, order_ref VARCHAR(100) NOT NULL, eligible BIGINT NOT NULL, returned BIGINT NOT NULL, commission BIGINT NOT NULL, funded BIGINT NOT NULL, artist_funded BIGINT NOT NULL, receipt VARCHAR(150) NOT NULL, updated BIGINT NOT NULL",
     ] as $name=>$schema) {
         $index=$name==='orders' && $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?', INDEX by_click(placement), INDEX by_store(store,updated)':'';
+        if($name==='issues' && $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')$index=', INDEX by_store(store,received), INDEX by_order(store,order_ref)';
         $db->exec("CREATE TABLE IF NOT EXISTS vp3_aff_$name ($schema$index)");
     }
 }
@@ -68,7 +73,7 @@ function aff_report(PDO $db,string $store,string $click,string $order,string $cu
     ad_tx($db,static function()use($db,$store,$click,$order,$lines){
         $p=ad_row($db,'SELECT * FROM vp3_ad_placements WHERE id=?'.ad_lock($db),[$click]);
         $c=ad_row($db,'SELECT * FROM vp3_aff_clicks WHERE placement=? AND store=?',[$click,$store]);
-        if(!$p||!$c||!ad_row($db,"SELECT id FROM vp3_ad_events WHERE placement=? AND kind='click'",[$click]))throw new DomainException('No matching clicked placement for this store.');
+        if(!$p||!$c||!ad_row($db,"SELECT id FROM vp3_ad_events WHERE placement=? AND kind='click'",[$click]))throw new AffiliateUnmatchedClick('No matching clicked placement for this store.');
         $gross=0;$refund=0;
         foreach($lines as $line){
             if(!is_array($line))throw new InvalidArgumentException('Invalid product line.');
@@ -77,7 +82,10 @@ function aff_report(PDO $db,string $store,string $click,string $order,string $cu
             if(aff_id($line['product']??null)!==$c['item'])continue;
             $gross+=$amount;$refund+=$returned;
         }
-        if(!$gross)return; // An unrelated basket earns no commission and grants no product.
+        if(!$gross){
+            aff_issue($db,$store,$order,'unmatched_product',$click);
+            return;
+        }
         aff_minor($gross);
         $id=hash('sha256',json_encode([$p['brand'],$store,$order],JSON_THROW_ON_ERROR));
         $o=ad_row($db,'SELECT * FROM vp3_aff_orders WHERE id=?'.ad_lock($db),[$id]);
@@ -93,6 +101,7 @@ function aff_report(PDO $db,string $store,string $click,string $order,string $cu
             if($funded<(int)$o['funded'])ad_event($db,$p,'affiliate_refund',$id.'-'.$refund,$funded-(int)$o['funded'],$artist-(int)$o['artist_funded'],0,true,$id);
             ad_query($db,'UPDATE vp3_aff_orders SET returned=?,commission=?,funded=?,artist_funded=?,updated=? WHERE id=?',[$refund,$commission,$funded,$artist,time(),$id]);
         }
+        ad_query($db,'INSERT INTO vp3_aff_order_steps VALUES(?,?,?,?)',[$id,$refund,$commission,time()]);
         if(!$o||$refund===$gross){
             $hasMessage=ad_row($db,'SELECT message_id FROM vp3_ad_offers WHERE placement=? AND message_id IS NOT NULL',[$click]);
             $origin=$hasMessage?ad_row($db,'SELECT m.conversation_id FROM vp3_ad_offers o JOIN chat_messages m ON m.id=o.message_id JOIN chat_conversations c ON c.id=m.conversation_id AND c.user_id=o.shopper WHERE o.placement=?',[$click]):[];

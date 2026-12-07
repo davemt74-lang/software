@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+
+export async function wooJourney({page,shopper,origin,root,store,secret,endpoint,productId}) {
+  const config=JSON.stringify({id:store,secret,endpoint});
+  const wp=(...args)=>execFileSync('php',['tests/fixtures/affiliate-woo-store.php',...args],{
+    env:{...process.env,VP3_WOO_REPORT_CONFIG:config},encoding:'utf8'}).trim();
+  const receipt=wp('probe');
+  await page.goto(origin+'/affiliate-trace.php?store='+store+'&test=1');
+  await page.getByText(receipt,{exact:true}).waitFor();
+
+  // Deliver a sponsored placement for the campaign the merchant just created.
+  const php=`require 'includes/bootstrap.php';
+    $db=db();
+    foreach(ad_query($db,'SELECT id,revision FROM vp3_ad_campaigns_v1 WHERE owner_user_id=1') as $row){
+       $live=vp3_ad_live($db,vp3_ad_key($row));
+       if(($live['store']??null)===getenv('VP3_WOO_STORE'))break;
+    }
+    if(($live['store']??null)!==getenv('VP3_WOO_STORE'))throw new LogicException('Missing merchant campaign');
+    echo ad_tx($db,fn()=>ad_record_delivery($db,$live,['owner_user_id'=>3,'generation_id'=>ad_id()],['advertising_keywords'=>['shirt']],false))['url'];`;
+  const path=execFileSync('php',['-r',php],{cwd:root,encoding:'utf8',env:{...process.env,
+    ADVERTISING_WEB_DB:root+'/test.sqlite',VP3_WOO_STORE:store}}).trim();
+  const click=new URL(path,origin).searchParams.get('p');
+  await shopper.goto(origin+'/advertising.php');
+  const csrf=await shopper.locator('[name=csrf_token]').first().inputValue();
+  await shopper.addScriptTag({url:origin+'/ad-offer-chat.js'});
+  await shopper.evaluate(({csrf,saveUrl})=>{
+    document.body.innerHTML=window.VP3AdOfferActions(csrf,()=>true)(new URL(saveUrl),{label:'Save to Considering'});
+  },{csrf,saveUrl:origin+path.replace('ad-visit.php','ad-offer.php')});
+  await shopper.getByRole('button',{name:'Save to Considering'}).click();
+  await shopper.getByRole('button',{name:'In Considering'}).waitFor();
+  async function tray(bucket){
+    await shopper.goto(origin+'/advertising.php');
+    await shopper.evaluate(bucket=>{
+      document.body.innerHTML='<header class="chat-topbar"></header><div id="rewardTrayList"></div>';
+      window.VP3_REWARD_TRAY_V110={endpoint:'tray-test.php',pageBucket:bucket};
+    },bucket);
+    await shopper.addScriptTag({url:origin+'/reward-tray-v110.js'});
+    await shopper.getByRole('heading',{name:'Affiliate shirt'}).waitFor();
+    return shopper.locator('#rewardTrayList').getByRole('heading',{name:'Affiliate shirt'}).locator('..');
+  }
+  await tray('considering');
+  const shopLink=shopper.getByRole('link',{name:'Shop now'}).and(shopper.locator('[href="'+path+'"]'));
+  const redirect=await shopper.request.get(new URL(await shopLink.getAttribute('href'),origin).href,{maxRedirects:0});
+  assert.equal(redirect.status(),302);
+  const target=new URL(redirect.headers().location);
+  assert.equal(target.hostname,'testshop.example');assert.equal(target.searchParams.get('vp3_click'),click);
+  // The disposable WordPress storefront runs on HTTP on a dedicated local port.
+  const woo='http://testshop.example:18882';
+  const land=await shopper.request.get(woo+'/?p='+productId+'&'+target.searchParams);
+  assert(land.ok(),String(land.status()));
+  assert((await shopper.context().cookies(woo)).some(cookie=>cookie.name==='vp3_affiliate_click'&&cookie.value===click));
+  const api=woo+'/?rest_route=/wc/store/v1/';
+  const cart=await shopper.request.get(api+'cart');
+  const token=cart.headers()['cart-token'];assert(token,'WooCommerce cart token');
+  const headers={'Cart-Token':token};
+  async function post(route,data){
+    const response=await shopper.request.post(api+route,{headers,data});
+    const json=await response.json();assert(response.ok(),JSON.stringify(json));return json;
+  }
+  await post('cart/add-item',{id:Number(productId),quantity:1});
+  const result=await post('checkout',{billing_address:{first_name:'Fixture',last_name:'Shopper',address_1:'1 Test Street',
+    city:'Phoenix',state:'AZ',postcode:'85001',country:'US',email:'shopper@example.test'},payment_method:'bacs',payment_data:[]});
+  const order=String(result.order_id);assert(Number(order)>0);
+  await tray('considering');
+  wp('pay',order,click);
+  await tray('inbox');await shopper.getByText('Purchased · Network store',{exact:true}).waitFor();
+  wp('refund',order,click,'25');
+  const trace=origin+'/affiliate-trace.php?store='+store+'&q='+order;
+  await page.goto(trace);
+  await page.getByText(/Partial refund · Order .*Commission \$7.50/).waitFor();
+  wp('refund',order,click,'75');
+  await tray('inbox');await shopper.getByText('Refunded · Network store',{exact:true}).waitFor();
+  await page.goto(trace);
+  for(const stage of ['Sponsored ad rendered','Saved to Considering','Shopper followed the affiliate link','Payment confirmed','Added to Inbox','Full refund']){
+    await page.getByRole('listitem').filter({hasText:stage}).waitFor();
+  }
+  await page.getByText(/Current commission \$0.00/).waitFor();
+  console.log('PASS one sponsored placement, Considering, real WooCommerce Store API checkout, Inbox, partial and full refunds, merchant trace');
+}

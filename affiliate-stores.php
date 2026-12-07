@@ -7,7 +7,7 @@ require_permission('account.access');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit;}
 header('Cache-Control: private, no-store');header('Referrer-Policy: no-referrer');
 $db=db();$brand=(int)current_user()['id'];$error='';$issued='';
-if(!table_exists('vp3_aff_stores'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_aff_probes'))redirect(url('/upgrade.php'));
 function aff_host(string $value): string {
     $host=strtolower(trim($value));
     if(!filter_var($host,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)||!str_contains($host,'.')||strlen($host)>190)throw new InvalidArgumentException('Enter a storefront hostname without a path.');
@@ -26,7 +26,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!verify_csrf()){http_response_code(403);exit;}
     try{
         if(($_POST['action']??'')==='disable'){
-            ad_query($db,"UPDATE vp3_aff_stores SET active=0,secret='' WHERE brand=? AND id=?",[$brand,(string)$_POST['id']]);
+            $id=(string)$_POST['id'];
+            ad_tx($db,static function()use($db,$brand,$id){
+                if(!ad_row($db,'SELECT id FROM vp3_aff_stores WHERE brand=? AND id=?'.ad_lock($db),[$brand,$id]))return;
+                ad_query($db,"UPDATE vp3_aff_stores SET active=0,secret='' WHERE id=?",[$id]);
+                ad_query($db,'DELETE FROM vp3_aff_probes WHERE store=?',[$id]);
+            });
             redirect(url('/affiliate-stores.php'));
         }
         $kind=(string)($_POST['platform']??'');if(!in_array($kind,['direct','woocommerce','shopify'],true))throw new InvalidArgumentException('Choose a store type.');
@@ -56,9 +61,9 @@ $stores=ad_query($db,'SELECT id,host,platform,active FROM vp3_aff_stores WHERE b
 <label>Storefront hostname<input name="host" required placeholder="shop.example.com"></label>
 <details><summary>Shopify custom app credentials</summary><label>Shop domain<input name="shop" placeholder="merchant.myshopify.com"></label><label>Client ID<input name="client"></label><label>App secret<input type="password" name="secret" autocomplete="off"></label></details>
 <button>Connect store</button></form>
-<?php foreach($stores as $s):?><section><h2><?=e($s['host'])?></h2><p><?=e($s['platform'])?> · <?=$s['active']?'Connected':'Disconnected'?></p><?php if($s['active']):?>
+<?php foreach($stores as $s):?><section><h2><?=e($s['host'])?></h2><p><?=e($s['platform'])?> · <?=$s['active']?'Connected':'Disconnected'?></p><p><a href="<?=e(url('/affiliate-trace.php?store='.$s['id']))?>">Purchase trace</a><?php if($s['active']&&in_array($s['platform'],['woocommerce','direct'],true)):?> · <a href="<?=e(url('/affiliate-trace.php?store='.$s['id'].'&test=1'))?>">Test store connection</a><?php endif;?></p><?php if($s['active']):?>
 <?php if($s['platform']!=='shopify_app'):?><label>Reporting URL<input readonly value="<?=e(agent_commerce_absolute_url_v800('/affiliate-report.php?store='.$s['id']))?>"></label><?php endif;?>
 <?php if(in_array($s['platform'],['woocommerce','shopify'],true)):?><a href="?package=<?=e($s['id'])?>">Download <?=$s['platform']==='shopify'?'configured Shopify app':'WooCommerce plugin'?></a><?php endif;?>
 <?php if($s['platform']==='woocommerce'):?><p>In WordPress, upload and activate the ZIP under Plugins. Enter the reporting URL and signing key in WooCommerce → VP3 Affiliate.</p><?php elseif($s['platform']==='shopify_app'):?><p>In Shopify, enable VP3 affiliate tracking under Themes → Customize → App embeds.</p><?php elseif($s['platform']==='shopify'):?><p>Deploy the downloaded project with Shopify CLI, install the app on your store, then enable its theme app embed. Setup instructions are in the ZIP.</p><?php else:?><p><a href="<?=e(url('/integrations/affiliate-reporting.txt'))?>">Purchase and refund reporting contract</a></p><?php endif;?>
 <form method="post"><?=csrf_field()?><input type="hidden" name="id" value="<?=e($s['id'])?>"><button name="action" value="disable">Disconnect</button></form><?php endif;?></section><?php endforeach;?>
-<h2>Affiliate orders</h2><?php foreach(ad_query($db,'SELECT o.* FROM vp3_aff_orders o JOIN vp3_ad_placements p ON p.id=o.placement WHERE p.brand=? ORDER BY o.updated DESC LIMIT 100',[$brand]) as $o):?><p><?=e($o['order_ref'])?> · Eligible $<?=number_format($o['eligible']/100,2)?> · Refunded $<?=number_format($o['returned']/100,2)?> · Commission $<?=number_format($o['commission']/100,2)?> · Due $<?=number_format(($o['commission']-$o['funded'])/100,2)?></p><?php endforeach;?></main></html>
+<h2>Affiliate orders</h2><p><a href="<?=e(url('/affiliate-trace.php?store=native'))?>">VP3 Shop purchase trace</a></p><?php foreach(ad_query($db,'SELECT o.* FROM vp3_aff_orders o JOIN vp3_ad_placements p ON p.id=o.placement WHERE p.brand=? ORDER BY o.updated DESC LIMIT 100',[$brand]) as $o):?><p><a href="<?=e(url('/affiliate-trace.php?'.http_build_query(['store'=>$o['store'],'q'=>$o['order_ref']])))?>"><?=e($o['order_ref'])?></a> · Eligible $<?=number_format($o['eligible']/100,2)?> · Refunded $<?=number_format($o['returned']/100,2)?> · Commission $<?=number_format($o['commission']/100,2)?> · Due $<?=number_format(($o['commission']-$o['funded'])/100,2)?></p><?php endforeach;?></main></html>

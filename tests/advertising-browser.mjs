@@ -14,7 +14,7 @@ const port=socket.address().port;await new Promise(ok=>socket.close(ok));
 fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
-for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','affiliate.php','affiliate-report.php','affiliate-stores.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
 fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
 $tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
@@ -161,16 +161,21 @@ try{
   assert.equal(await f('affiliate_mode').inputValue(),'vp3');
   await f('brand').fill('Network store');await f('product').fill('Affiliate shirt');
   await f('product_url').fill('https://testshop.example/shirt');await f('category').fill('shirt');
-  await f('store').selectOption(store);await f('store_item').fill('53');await f('commission_rate').fill('10');
+  await f('store').selectOption(store);await f('store_item').fill(process.env.VP3_WOO_PRODUCT||'53');await f('commission_rate').fill('10');
   await f('artwork').setInputFiles(photo);await f('status').selectOption('active');
   await page.getByRole('button',{name:'Save campaign'}).click();
   const shared=await page.getByLabel('Shareable VP3 affiliate link').inputValue();
+  if(process.env.VP3_WOO_PRODUCT){
+    const {wooJourney}=await import('./affiliate-woo-journey.mjs');
+    await wooJourney({page,shopper,origin,root,store,secret,endpoint,productId:process.env.VP3_WOO_PRODUCT});
+    await page.goto(origin+'/affiliate-stores.php');
+  }
   await shopper.goto(shared);
   const action=await shopper.request.post(shared,{form:{csrf_token:await shopper.locator('[name=csrf_token]').inputValue()},maxRedirects:0});
   assert.equal(action.status(),303);
   const click=new URL(action.headers().location).searchParams.get('vp3_click');
   const send=async refunded=>{
-    const raw=JSON.stringify({status:'paid',click,order:'woo-http-53',currency:'USD',lines:[{product:'53',eligible:10000,refunded}]});
+    const raw=JSON.stringify({status:'paid',click,order:'woo-http-53',currency:'USD',lines:[{product:process.env.VP3_WOO_PRODUCT||'53',eligible:10000,refunded}]});
     const time=String(Math.floor(Date.now()/1000));
     return page.request.post(endpoint,{data:raw,headers:{'content-type':'application/json','X-VP3-Timestamp':time,'X-VP3-Signature':createHmac('sha256',secret).update(store+'.'+time+'.'+raw).digest('hex')}});
   };
@@ -179,6 +184,23 @@ try{
   await page.getByText(/woo-http-53.*Commission \$10.00/).waitFor();
   assert.equal((await send(10000)).status(),204);
   await page.reload();await page.getByText(/woo-http-53.*Refunded \$100.00.*Due \$0.00/).waitFor();
+  await page.getByRole('link',{name:'woo-http-53',exact:true}).click();
+  await page.getByLabel('Order number or VP3 click ID').fill(click);
+  await page.getByRole('button',{name:'Find purchase'}).click();
+  await page.getByText(/Full refund · Order woo-http-53/).waitFor();
+  assert.equal((await band.request.get(page.url())).status(),404);
+  await page.goto(origin+'/affiliate-stores.php');
+  await page.getByRole('link',{name:'Test store connection'}).click();
+  const probe='b'.repeat(32);
+  const raw=JSON.stringify({type:'connection_test',host:'testshop.example',probe});
+  const time=String(Math.floor(Date.now()/1000));
+  const headers={'X-VP3-Timestamp':time,'X-VP3-Signature':createHmac('sha256',secret).update(store+'.'+time+'.'+raw).digest('hex')};
+  assert.equal((await page.request.post(endpoint,{data:raw,headers:{...headers,'X-VP3-Signature':'bad'}})).status(),401);
+  const ack=await page.request.post(endpoint,{data:raw,headers});
+  assert.equal(ack.status(),204);assert.equal(ack.headers()['x-vp3-test-receipt'],probe);
+  await page.getByRole('link',{name:'Refresh test result'}).click();await page.getByText(probe,{exact:true}).waitFor();
+  await page.goto(origin+'/affiliate-stores.php');
+  console.log('PASS signed probe and acknowledgment, merchant trace lookup and cross-brand denial');
   await page.getByLabel('Platform').selectOption('shopify');
   await page.getByLabel('Storefront hostname').fill('another.example');
   await page.getByText('Shopify custom app credentials').click();

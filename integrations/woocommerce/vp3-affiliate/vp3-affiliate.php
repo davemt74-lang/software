@@ -2,7 +2,7 @@
 /**
  * Plugin Name: VP3 Affiliate for WooCommerce
  * Description: Carries VP3 affiliate clicks through checkout and reports paid merchandise and refunds to VP3.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Requires Plugins: woocommerce
  * Requires PHP: 8.1
  */
@@ -16,6 +16,27 @@ add_action('before_woocommerce_init',static function(){
 add_action('admin_menu',static function(){
     add_submenu_page('woocommerce','VP3 Affiliate','VP3 Affiliate','manage_woocommerce','vp3-affiliate','vp3wc_settings');
 });
+function vp3wc_send_report(array $body): void {
+    $config=get_option('vp3_affiliate_store',[]);
+    if(empty($config['secret']))throw new RuntimeException('Save the VP3 reporting URL and signing key first.');
+    $raw=wp_json_encode($body);$time=(string)time();
+    $signature=hash_hmac('sha256',$config['id'].'.'.$time.'.'.$raw,$config['secret']);
+    $result=wp_safe_remote_post($config['endpoint'],['body'=>$raw,'timeout'=>12,'redirection'=>0,
+        'headers'=>['Content-Type'=>'application/json','X-VP3-Timestamp'=>$time,'X-VP3-Signature'=>$signature]]);
+    if(is_wp_error($result))throw new RuntimeException('Could not reach VP3. Check the reporting URL and try again.');
+    $code=wp_remote_retrieve_response_code($result);
+    if($code!==204)throw new RuntimeException(match($code){
+        401=>'VP3 rejected the signature. Check the saved key, store connection and server clock.',
+        409=>'VP3 could not match this report. Check the store hostname and purchase trace.',
+        default=>'VP3 did not confirm receipt (HTTP '.(int)$code.'). Check the reporting URL and retry.'
+    });
+    if(isset($body['probe'])&&!hash_equals($body['probe'],(string)wp_remote_retrieve_header($result,'x-vp3-test-receipt')))throw new RuntimeException('VP3 did not return the matching test receipt. Check the reporting URL and VP3 version.');
+}
+function vp3wc_test_connection(): string {
+    $probe=bin2hex(random_bytes(16));
+    vp3wc_send_report(['type'=>'connection_test','host'=>strtolower((string)wp_parse_url(home_url(),PHP_URL_HOST)),'probe'=>$probe]);
+    return $probe;
+}
 function vp3wc_settings(): void {
     if(!current_user_can('manage_woocommerce'))return;
     $config=get_option('vp3_affiliate_store',[]);
@@ -29,10 +50,16 @@ function vp3wc_settings(): void {
             update_option('vp3_affiliate_store',$config,false);echo '<p>VP3 settings saved.</p>';
         }else echo '<p>Enter the HTTPS reporting URL and signing key provided by VP3 Commerce.</p>';
     }
+    if(isset($_POST['vp3wc_test'])){
+        check_admin_referer('vp3wc_test');
+        try{echo '<p role="status">VP3 confirmed the test. Receipt <code>'.esc_html(vp3wc_test_connection()).'</code></p>';}
+        catch(RuntimeException $e){echo '<p role="alert">'.esc_html($e->getMessage()).'</p>';}
+    }
     ?><div class="wrap"><h1>VP3 Affiliate</h1><form method="post"><?php wp_nonce_field('vp3wc_settings'); ?>
     <p><label>Reporting URL <input class="regular-text" name="endpoint" type="url" required value="<?=esc_attr($config['endpoint']??'')?>"></label></p>
     <p><label>Signing key <input class="regular-text" name="secret" type="password" autocomplete="new-password" placeholder="<?=empty($config['secret'])?'':'Current key saved'?>"></label></p>
-    <button class="button button-primary" name="vp3wc_save" value="1">Save connection</button></form></div><?php
+    <button class="button button-primary" name="vp3wc_save" value="1">Save connection</button></form>
+    <?php if(!empty($config['secret'])):?><form method="post"><?php wp_nonce_field('vp3wc_test'); ?><p><button class="button" name="vp3wc_test" value="1">Send test report</button></p></form><?php endif;?></div><?php
 }
 add_action('template_redirect',static function(){
     $click=wp_unslash($_GET['vp3_click']??'');
@@ -74,11 +101,7 @@ add_action('vp3_affiliate_send_order',static function($id,$attempt){
     $order=wc_get_order($id);if(!$order)return;
     try{
         $body=vp3wc_snapshot($order);if(!$body)return;
-        $config=get_option('vp3_affiliate_store',[]);if(empty($config['secret']))throw new RuntimeException('Configure VP3 Affiliate.');
-        $raw=wp_json_encode($body);$time=(string)time();
-        $signature=hash_hmac('sha256',$config['id'].'.'.$time.'.'.$raw,$config['secret']);
-        $r=wp_safe_remote_post($config['endpoint'],['body'=>$raw,'timeout'=>12,'redirection'=>0,'headers'=>['Content-Type'=>'application/json','X-VP3-Timestamp'=>$time,'X-VP3-Signature'=>$signature]]);
-        if(is_wp_error($r)||wp_remote_retrieve_response_code($r)!==204)throw new RuntimeException('VP3 did not confirm receipt.');
+        vp3wc_send_report($body);
     }catch(Throwable $e){
         if($attempt<8)as_schedule_single_action(time()+min(6*HOUR_IN_SECONDS,60*(2**$attempt)),'vp3_affiliate_send_order',[(int)$id,$attempt+1],'vp3-affiliate');
         else $order->add_order_note('VP3 Affiliate needs review. Check the store connection and refund allocations, then use the order action to resend.');
