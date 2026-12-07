@@ -1384,8 +1384,8 @@
         row.append(details);returnActions(row,call,null,renderGeneration,false);
       }
       const timeline=incomingDeliveryDetails(call,expanded);
-      if(timeline){const group=node('div','vp3-phone-delivery-group');group.append(row,timeline);contents.push(group);}
-      else contents.push(row);
+      if(timeline){row.classList.add('vp3-phone-delivery-group');row.append(timeline);}
+      contents.push(row);
     }
     replacePhoneContent(host,...contents);
   }
