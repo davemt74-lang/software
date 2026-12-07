@@ -389,7 +389,7 @@ function vp3_specialist_management_project_v1(PDO $pdo, array $user, ?array $rol
         }
         $entitlementRevision = hash('sha256', json_encode([$package['entitlement_revision'], $legacy, $itemPolicy], JSON_THROW_ON_ERROR));
         $rows[] = $definition + ['display_name'=>$preference['display_name'] !== '' ? $preference['display_name'] : $definition['label'],
-            'custom_name'=>$preference['display_name'], 'enabled'=>$preference['enabled'], 'available'=>$available,
+            'photo_asset_id'=>(int)($preference['photo_asset_id'] ?? 0), 'custom_name'=>$preference['display_name'], 'enabled'=>$preference['enabled'], 'available'=>$available,
             'active'=>$active, 'allowed'=>$active, 'rail_visible'=>$active, 'reason'=>$reason,
             'activity_mode'=>$preference['activity_mode'], 'revision'=>$record['revision'],
             'generation'=>$preference['generation'], 'global_generation'=>$g['generation'], 'account_generation'=>$o['generation'],
@@ -461,7 +461,7 @@ function vp3_specialist_management_update_v1(PDO $pdo, array $user, string $spec
     $id = vp3_specialist_management_id_v1($specialist);
     if ($pdo->inTransaction()) throw new LogicException('Save specialist preferences outside an existing transaction.');
     if (!preg_match('/\A[a-f0-9]{64}\z/D', $revision) || !$changes
-        || array_diff(array_keys($changes), ['enabled','display_name','activity_mode'])) {
+        || array_diff(array_keys($changes), ['enabled','display_name','activity_mode','photo_asset_id'])) {
         throw new InvalidArgumentException('Open the current specialist settings before editing.');
     }
     if (array_key_exists('enabled', $changes) && !is_bool($changes['enabled'])) throw new InvalidArgumentException('Choose whether the specialist is enabled.');
@@ -476,6 +476,16 @@ function vp3_specialist_management_update_v1(PDO $pdo, array $user, string $spec
         $live = vp3_specialist_management_owner_v1($pdo, $user, true);
         $record = vp3_specialist_management_record_v1($pdo, $live, $rollout, true);
         if (!hash_equals($record['revision'], $revision)) throw new RuntimeException('Specialist settings changed in another tab. Reload before saving.', 409);
+        if (array_key_exists('photo_asset_id', $changes)) {
+            $photo = $changes['photo_asset_id'];
+            if (!is_int($photo) || $photo < 0) throw new InvalidArgumentException('Choose a photo from your Media Library.');
+            if ($photo > 0) {
+                $asset = media_studio_asset($photo, $live);
+                if (!$asset || $asset['media_type'] !== 'photo' || !in_array($asset['mime_type'], ['image/jpeg','image/png','image/webp'], true)) {
+                    throw new InvalidArgumentException('Choose an available JPEG, PNG or WebP from your Media Library.');
+                }
+            }
+        }
         $old = $record['preferences'][$id];
         $next = array_replace($old, $changes);
         $record['preferences'][$id] = $next;

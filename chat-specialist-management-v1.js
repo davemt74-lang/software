@@ -10,6 +10,8 @@
   let participantActor = 0, accessDenied = false;
   const ownerContext = () => !accessDenied && participantActor <= 0 && !window.VP3ParticipantContinuity?.selectedContext?.();
   let host, catalog, detail, notice, retry, plan, groups, usageView;
+  const query = new URLSearchParams(location.search);
+  let requestedEditor = query.get('edit_specialist') || (query.get('specialist') === 'annotation' ? 'annotation' : '');
   const rows = new Map(), drafts = new Map(), pendingEnabled = new Map();
   const modes = new Map([['on_request','When asked'],['proactive','Proactive']]);
   const reasonLabels = {
@@ -97,6 +99,11 @@
     window.dispatchEvent(new CustomEvent('vp3:specialist-management-updated',{detail:{state,ownerBinding:cfg.ownerBinding}}));
     renderCatalog();
     renderDetail();
+    if (requestedEditor && host && window.VP3ChatSettings && ownerContext()) {
+      const id = requestedEditor;
+      requestedEditor = '';
+      if (rowFor(id)) openSpecialist(id);
+    }
   }
   async function refresh({quiet = false} = {}) {
     if (busy || loading || !ownerContext()) return false;
@@ -215,22 +222,23 @@
     let draft = drafts.get(item.id);
     if (!draft) {
       draft = {name:preferenceName(item),mode:item.activity_mode || 'on_request',
-        savedName:preferenceName(item),savedMode:item.activity_mode || 'on_request',preferenceRevision:state.revision,
+        savedName:preferenceName(item),savedMode:item.activity_mode || 'on_request',photo:item.photo_asset_id || 0,savedPhoto:item.photo_asset_id || 0,preferenceRevision:state.revision,
         preferenceConflict:false,soul:null,soulText:'',history:[],soulDirty:false,soulConflict:false,soulLoading:false};
       drafts.set(item.id,draft);
     }
     if (!preferenceDirty(draft) && !draft.preferenceConflict) {
-      const changed = draft.savedName !== preferenceName(item) || draft.savedMode !== (item.activity_mode || 'on_request');
+      const changed = draft.savedName !== preferenceName(item) || draft.savedMode !== (item.activity_mode || 'on_request') || draft.savedPhoto !== (item.photo_asset_id || 0);
       if (changed && selected === item.id && detail?.dataset.specialistId === item.id) draft.preferenceConflict = true;
       else {
         draft.name = draft.savedName = preferenceName(item);
         draft.mode = draft.savedMode = item.activity_mode || 'on_request';
+        draft.photo = draft.savedPhoto = item.photo_asset_id || 0;
         draft.preferenceRevision = state.revision;
       }
     }
     return draft;
   }
-  const preferenceDirty = draft => draft.name !== draft.savedName || draft.mode !== draft.savedMode;
+  const preferenceDirty = draft => draft.name !== draft.savedName || draft.mode !== draft.savedMode || draft.photo !== draft.savedPhoto;
   function autoSize(textarea) { textarea.style.height = 'auto'; textarea.style.height = `${Math.max(140,textarea.scrollHeight)}px`; }
   function renderDetail() {
     if (!detail) return;
@@ -245,7 +253,7 @@
       detail.querySelector('[data-sm1-heading]').textContent = nameFor(item);
       detail.querySelector('[data-sm1-type]').textContent = item.label + ' · ' + (item.kind !== 'extra' ? 'Included' : 'Extra specialist');
       detail.querySelector('[data-sm1-mode-status]').textContent = enabledCopy(item);
-      refreshDetailButtons(draft); return;
+      showPhoto(draft); refreshDetailButtons(draft); return;
     }
     detail.dataset.specialistId = selected; detail.replaceChildren();
     detail.append(button('← All specialists',() => openSpecialist(''),'sm1-back'));
@@ -272,6 +280,7 @@
       if (!await refresh()) return;
       const current = rowFor(item.id); if (!current) return;
       draft.savedName = preferenceName(current); draft.savedMode = current.activity_mode || 'on_request';
+      draft.savedPhoto = current.photo_asset_id || 0;
       draft.preferenceRevision = state.revision; draft.preferenceConflict = false;
       feedback(`Current saved name: ${nameFor(current)}. Activity: ${modes.get(current.activity_mode) || 'When asked'}. Your draft is still below.`);
       refreshDetailButtons(draft);
@@ -280,18 +289,56 @@
     form.addEventListener('submit',event => {
       event.preventDefault();
       if (draft.preferenceConflict || !preferenceDirty(draft)) return;
-      void update(item.id,{display_name:draft.name,activity_mode:draft.mode},draft.preferenceRevision,() => {
+      const changes = {display_name:draft.name,activity_mode:draft.mode};
+      if (draft.photo !== draft.savedPhoto) changes.photo_asset_id = draft.photo;
+      void update(item.id,changes,draft.preferenceRevision,() => {
         const current = rowFor(item.id); if (!current) return;
         draft.savedName = draft.name = preferenceName(current);
         draft.savedMode = draft.mode = current.activity_mode;
+        draft.savedPhoto = draft.photo = current.photo_asset_id || 0;
         draft.preferenceRevision = state.revision;
         name.value = draft.name; activity.value = draft.mode;
       });
     });
     detail.append(form);
+    const photos = el('section','','sm1-soul-section');
+    const image = el('img');
+    image.alt = 'Specialist photo'; image.width = 64; image.height = 64;
+    image.style.objectFit = 'cover';
+    image.addEventListener('error',() => {image.hidden = true;});
+    const pickerHost = el('div');
+    const choose = button('Choose photo',() => {
+      try {
+        window.VP3MediaLibraryPicker.open({host:pickerHost, ownerKey:cfg.ownerId, title:'Choose specialist photo',
+          endpoint:new URL('media-library-v86.php',endpoint).href,
+          isCurrent:() => ownerContext() && selected === item.id && pickerHost.isConnected,
+          onSelect:asset => { draft.photo = asset.id; showPhoto(draft); refreshDetailButtons(draft); return true; }});
+      } catch { feedback('Could not open Media Library. Refresh and try again.',true); }
+    });
+    const remove = button('Remove photo',() => {draft.photo = 0; showPhoto(draft); refreshDetailButtons(draft);});
+    const upload = el('a','Upload a photo in Media Library');
+    upload.href = new URL('../media-library.php',endpoint).href; upload.target = '_blank'; upload.rel = 'noopener';
+    photos.append(el('h4','Specialist photo'),image,choose,remove,upload,pickerHost);
+    photos.classList.add('sm1-photo');
+    photos.dataset.sm1Photo = '';
+    form.insertBefore(photos,conflict);
+    showPhoto(draft);
     const soulSection = el('section','','sm1-soul-section'); soulSection.dataset.sm1SoulSection = '';
     detail.append(soulSection);
     renderSoul(item,draft); refreshDetailButtons(draft);
+  }
+  function showPhoto(draft) {
+    const section = detail.querySelector('[data-sm1-photo]');
+    if (!section) return;
+    const image = section.querySelector('img'), remove = section.querySelectorAll('button')[1];
+    const id = draft.photo;
+    if (image.dataset.assetId !== String(id)) {
+      image.dataset.assetId = String(id); image.hidden = !id;
+      if (id) image.src = new URL('../media-library-file-v86.php?id='+id,endpoint).href;
+      else image.removeAttribute('src');
+    }
+    remove.hidden = !id;
+    for (const control of Array.from(section.children).filter(node=>node.tagName === 'BUTTON')) control.disabled = busy || !state.ready;
   }
   function refreshDetailButtons(draft) {
     const ready = state?.ready === true;
@@ -426,7 +473,9 @@
       const section = el('section','','sm1-group'), list = el('div','','sm1-list');
       section.append(el('h3',label),list); catalog.append(section); groups[kind] = {section,list};
     }
-    host.append(plan,usageHost,notice,retry,catalog,detail);
+    const training = el('a','Specialist Training');
+    training.href = new URL('../specialist-training-dashboard.php',endpoint).href;
+    host.append(training,plan,usageHost,notice,retry,catalog,detail);
     void refresh();
   }
   window.addEventListener('vp3:chat-settings-ready',install);
@@ -451,8 +500,6 @@
   }
   window.addEventListener('vp3:participant-selection-changed',contextChanged);
   window.addEventListener('vp3:participant-task-context',event => {participantActor = Number(event.detail?.participant_id) || 0; contextChanged();});
-  const requestedSpecialist=new URLSearchParams(location.search).get('specialist');
-  if(requestedSpecialist==='annotation')setTimeout(()=>openSpecialist('annotation'),0);
   window.VP3SpecialistManagement = Object.freeze({open:openSpecialist,refresh,
     snapshot:() => state && ownerContext() ? {state,ownerBinding:cfg.ownerBinding} : null,isBusy:() => busy});
   install();

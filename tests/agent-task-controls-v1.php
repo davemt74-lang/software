@@ -108,4 +108,5 @@ $lease=reminder_present_v1($pdo,1,['action'=>'claim','thread'=>'10'],$at)['item'
 $GLOBALS['denied']['brain:'.$present['id']]=true;
 $ack=reminder_present_v1($pdo,1,['action'=>'ack','id'=>(int)$lease['id'],'token'=>$lease['token']],$at);
 ck(!$ack['acknowledged'],'source revocation after claim fences presentation acknowledgement');unset($GLOBALS['denied']['brain:'.$present['id']]);
+require __DIR__.'/fixtures/specialist-training-first-list-v1.php';
 echo "TASK_CONTROLS=PASS ($checks cases)\n";

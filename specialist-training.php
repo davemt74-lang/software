@@ -50,6 +50,7 @@ function training_fields(array $run,string $action): void{
 }
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Operator · Specialist Training</title>
 <link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head><body><main>
+<nav><a href="<?=e(url('/specialist-training-dashboard.php'))?>">All Specialist Training</a></nav>
 <header><div>Operator</div><h1>Specialist Training</h1></header>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php endif;?>
 <?php if($ready):?>

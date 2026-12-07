@@ -13,7 +13,7 @@ import {fileURLToPath} from 'node:url';
 const source=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'vp3-sm1-http-browser-'));
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
-const files=['chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
+const files=['specialist-training-dashboard.php','specialist-training.css','media-library-picker-v1.js','chat-settings-v237.js','chat-settings-v237.css','chat-specialist-management-v1.js',
   'chat-specialist-management-v1.css','specialist-usage-v1.js','specialist-usage-v1.css','chat-specialist-rail-v1.js','chat-specialist-rail-v1.css','chat-mobile-specialists-v1.js',
   'api/specialist-management-v1.php','admin/specialists.php'];
 for(const dir of ['api','admin','includes'])await fs.mkdir(path.join(root,dir));
@@ -21,6 +21,12 @@ for(const file of files)await fs.copyFile(path.join(source,file),path.join(root,
 await fs.writeFile(path.join(root,'admin/_header.php'),'<!doctype html><html><body>');
 await fs.writeFile(path.join(root,'admin/_footer.php'),'</body></html>');
 await fs.writeFile(path.join(root,'includes/bootstrap.php'),`<?php require ${quote(path.join(source,'tests/fixtures/specialist-management-http-v1.php'))};
+require_once ${quote(path.join(source,'includes/media-studio-v86.php'))};
+if(!table_exists('user_media_assets')){
+    db()->exec('CREATE TABLE user_media_assets(id INTEGER PRIMARY KEY,user_id INTEGER,media_type TEXT,title TEXT,mime_type TEXT,file_path TEXT,file_size INTEGER,duration_seconds REAL,source TEXT,metadata_json TEXT,created_at TEXT,updated_at TEXT)');
+    db()->exec("INSERT INTO user_media_assets(id,user_id,media_type,mime_type,title) VALUES(51,1,'photo','image/png','Portrait'),(52,2,'photo','image/png','Other portrait'),(53,1,'video','video/mp4','Clip')");
+}
+function personal_capability_has_v242(string $key,?array $user=null):bool{return true;}
 function require_login():void{if(!current_user()){http_response_code(401);exit('Sign in');}}
 function require_permission(string $key):void{if(!has_permission($key,current_user())){http_response_code(403);exit('Denied');}}
 function verify_csrf():bool{return ($_POST['csrf_token']??'')===csrf_token();}
@@ -30,6 +36,8 @@ function url(string $value):string{return $value;}
 `);
 await fs.writeFile(path.join(root,'includes/agent-specialist-management-http-v1.php'),`<?php require_once ${quote(path.join(source,'includes/agent-specialist-management-http-v1.php'))};`);
 await fs.writeFile(path.join(root,'api/chat-settings-v237.php'),`<?php header('Content-Type: application/json'); echo json_encode(['ok'=>true,'chat'=>['presence_mode'=>'online','social_chat_enabled'=>true,'sound_enabled'=>true,'agent_voice_enabled'=>false]]);`);
+await fs.writeFile(path.join(root,'includes/specialist-training-dashboard-v1.php'),`<?php require_once ${quote(path.join(source,'includes/specialist-training-dashboard-v1.php'))};`);
+await fs.writeFile(path.join(root,'chat.php'),"<?php require __DIR__.'/index.php';");
 const chat=await fs.readFile(path.join(source,'chat.php'),'utf8');
 const runtime=chat.slice(chat.indexOf('$chatSettingsRuntime ='),chat.indexOf('\n$cognitiveCardsRuntime ='));
 assert.match(runtime,/STONEFELLOW_SPECIALIST_MANAGEMENT/);
@@ -48,7 +56,7 @@ body.chat-nav-open #chatSidebar{display:block;position:fixed;left:0;top:45px;wid
 <div id="chatMobileHomePanel"></div><section data-chat-mobile-specialists><p data-chat-specialist-mobile-empty>No active specialists</p>
 <ul data-chat-specialist-mobile-list></ul></section></aside>
 <script>document.getElementById('openChatSidebar').onclick=()=>document.body.classList.add('chat-nav-open');document.getElementById('closeChatSidebar').onclick=()=>document.body.classList.remove('chat-nav-open');</script>
-<?php echo $chatSettingsRuntime; ?><script src="/chat-specialist-rail-v1.js"></script><script src="/chat-mobile-specialists-v1.js"></script></body></html>`);
+<?php echo $chatSettingsRuntime; ?><script src="/media-library-picker-v1.js"></script><script src="/chat-specialist-rail-v1.js"></script><script src="/chat-mobile-specialists-v1.js"></script></body></html>`);
 await fs.writeFile(path.join(root,'ready.txt'),'ready');
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));
 const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
@@ -78,6 +86,39 @@ try{
   const idle=()=>page.waitForFunction(()=>window.VP3SpecialistManagement&&!VP3SpecialistManagement.isBusy());
   const toggle=async(id,value)=>{await page.locator(`[data-specialist-toggle="${id}"]`).setChecked(value);await idle();};
   const back=async()=>{await page.getByRole('button',{name:'All specialists',exact:false}).click();};
+  await check('Dashboard covers the canonical roster, handles no assigned line and opens the selected private editor',async()=>{
+    await page.goto(base+'/specialist-training-dashboard.php');
+    const ids=(await api()).state.specialists.map(row=>row.id).sort();
+    assert.deepEqual((await page.locator('article[id^=specialist-]').evaluateAll(cards=>cards.map(c=>c.id.slice(11)))).sort(),ids);
+    await page.getByRole('link',{name:'Edit specialist · Research',exact:true}).click();
+    await page.locator('[data-sm1-name]').waitFor();
+    assert.equal(await page.locator('[data-sm1-heading]').innerText(),'Research');
+    assert.equal(await page.getByRole('button',{name:'Choose photo'}).count(),1);
+    await page.route('**/api/media-library-v86.php?**',route=>route.fulfill({json:{ok:true,assets:[
+      {id:51,title:'Portrait',available:true,media_type:'photo',mime_type:'image/png',file_size:90,url:base+'/media-library-file-v86.php?id=51'}]}}));
+    await page.route('**/media-library-file-v86.php?id=51',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD2cAAAAASUVORK5CYII=','base64')}));
+    await page.getByRole('button',{name:'Choose photo'}).click();
+    await page.locator('[data-media-picker-asset="51"]').click();
+    await page.getByRole('button',{name:'Use image',exact:true}).click();
+    await page.getByRole('button',{name:'Save preferences'}).click();await idle();
+    assert.equal(item((await api()).state,'research').photo_asset_id,51);
+    for(const photo of [52,53]){
+      const state=(await api()).state;
+      const res=await fetch(endpoint,{method:'POST',headers:headers(1),body:JSON.stringify({action:'update',specialist:'research',revision:state.revision,changes:{photo_asset_id:photo}})});
+      assert.equal(res.status,422);
+    }
+    await page.goto(base+'/specialist-training-dashboard.php');
+    assert.equal(await page.locator('#specialist-research img').getAttribute('src'),'/media-library-file-v86.php?id=51');
+    await page.setViewportSize({width:320,height:700});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.setViewportSize({width:1280,height:900});
+    await page.getByRole('link',{name:'Edit specialist · Research',exact:true}).click();
+    await page.getByRole('button',{name:'Remove photo'}).click();
+    await page.getByRole('button',{name:'Save preferences'}).click();await idle();
+    assert.equal(item((await api()).state,'research').photo_asset_id,0);
+    const denied=await page.request.get(base+'/specialist-training-dashboard.php',{headers:{'X-Fixture-Participant':'1'}});
+    assert.equal(denied.status(),403);assert.ok(!(await denied.text()).includes('Edit specialist'));
+  });
   await page.goto(base);
   await page.waitForFunction(()=>window.VP3ChatSpecialists?.snapshot({includeResults:true}).length===5);
   await page.locator('#chatSettingsButton').click();await page.getByRole('tab',{name:'Specialists',exact:true}).click();

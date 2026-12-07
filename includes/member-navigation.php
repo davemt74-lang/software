@@ -156,6 +156,8 @@ function member_navigation_menu_links(?array $user = null): array
     $accountAllowed=member_navigation_package_permission($user,'account.access',has_permission('account.access',$user));
     $add($links,'home','Home',url('/home.php'),'primary');
     if($chatAllowed)$add($links,'chat','Main Feed',url('/chat.php'),'primary');
+    if($accountAllowed && $chatAllowed && (!function_exists('vp3_participant_scope_v1') || vp3_participant_scope_v1() === null))
+        $add($links,'specialist_training','Specialist Training',url('/specialist-training-dashboard.php'),'agent');
 
     $profileUrl=member_navigation_profile_url($user);if($profileUrl!=='')$add($links,'profile','View Profile',$profileUrl,'identity');
     if($accountAllowed){
