@@ -193,5 +193,42 @@ try{
   ck(await a.getByText(task.title,{exact:true}).count()===0,'share revocation clears visible task content '+suffix);
   ck(errors.length===0,'no browser runtime errors '+suffix);await page.close();await a.close();await b.close();
  }
+ for(const file of ['specialist-training.php','specialist-training.js','specialist-training.css','task-workspace-v1.js','task-workspace-v1.css'])
+   fs.copyFileSync(file,server.tmp+'/'+file);
+ const owner=await browser.newPage({viewport:{width:1280,height:900}}),shopper=await phonePage('a',{width:390,height:844});
+ const lessonUrl=server.base+'/specialist-training.php?lesson=shared-shopping&agent=7';
+ await owner.goto(lessonUrl);
+ await owner.getByRole('button',{name:'Start practice trip',exact:true}).click();
+ await owner.getByRole('button',{name:'Share practice list with a phone'}).click();
+ await owner.getByLabel('Share list with Kitchen',{exact:true}).check();
+ await owner.getByLabel('Allow Kitchen to check off items',{exact:true}).check();
+ await owner.getByRole('button',{name:'Save phone sharing'}).click();
+ await owner.getByText('Phone permissions saved.',{exact:false}).waitFor();
+ await owner.getByRole('button',{name:'Return to practice trip'}).click();
+ const lesson=()=>post({action:'shopping_practice_read'});
+ const started=await lesson();
+ await shopper.getByRole('button',{name:'Refresh shared lists'}).click();
+ await shopper.getByRole('button',{name:'Open '+started.record.title,exact:true}).click();
+ const target=shopper.locator('[data-shared-task]').filter({hasText:'Current practice item'});
+ await target.getByRole('button',{name:'I’ll get this'}).click();
+ await shopper.getByText('1 of 3 checkpoints',{exact:false}).waitFor();
+ await shopper.reload();
+ await target.getByText('Can’t find it',{exact:true}).click();
+ await target.getByLabel('Suggest a replacement').fill('Barista blend');
+ await target.getByRole('button',{name:'Ask owner'}).click();
+ await target.getByText('Waiting for owner · Barista blend').waitFor();
+ await owner.reload();
+ await owner.getByText('1 of 3 checkpoints',{exact:true}).waitFor();
+ const review=owner.getByRole('link',{name:'Review replacement in Agent Chat'});
+ const link=new URL(await review.getAttribute('href')),card=(await lesson()).request;
+ ck(Number(link.searchParams.get('message_id'))===card.message_id&&Number(link.searchParams.get('conversation_id'))===card.conversation_id,'reopened lesson links to the original private approval card');
+ await post({action:'replacement_decide',message_id:card.message_id,choice:'remember',conversation_id:card.conversation_id});
+ await shopper.reload();
+ await target.getByRole('button',{name:'I’ll get this'}).click();
+ await target.getByRole('button',{name:'Got the replacement'}).click();
+ await shopper.getByText('3 of 3 checkpoints',{exact:false}).waitFor();
+ await owner.reload();await owner.getByText('3 of 3 checkpoints',{exact:true}).waitFor();
+ ck(await shopper.getByText('Picked up: Barista blend',{exact:true}).count()===1,'mobile shopper and desktop owner resume the same completed real pickup');
+ await owner.close();await shopper.close();
  console.log(`TASK_LIST_FOLLOWTHROUGH_BROWSER=PASS (${checks} cases)`);
 }finally{await browser.close();await server.stop();}

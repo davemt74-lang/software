@@ -9,7 +9,7 @@ export async function taskControlsServer({phone=false,followthrough=false}={}) {
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vp3-task-controls-'));
   fs.mkdirSync(path.join(tmp,'includes'));fs.mkdirSync(path.join(tmp,'api'));
   if(phone)fs.cpSync('includes',path.join(tmp,'includes'),{recursive:true});
-  const dependencies=['task-list-replacements-v1.php','task-list-followthrough-v4.php','task-routines-v3.php','task-list-phone-shares-v3.php','phone-transactions-v1.php','task-daily-controls-v2.php','task-reminder-followthrough-v2.php','agent-task-controls-v1.php','agent-task-controls-state-v1.php','agent-task-lists-v1.php','agent-tool-receipts-v1.php','agent-tool-json-v1.php','agent-conversation-intent-v1.php','agent-reminders-v1.php','agent-memory-scope-v410.php','agent-brain-v122.php','agent-memory-lifecycle-v123.php','agent-task-lifecycle-v123.php','agent-chat-boundary-v380.php'];
+  const dependencies=['task-shopping-training-v1.php','task-list-replacements-v1.php','task-list-followthrough-v4.php','task-routines-v3.php','task-list-phone-shares-v3.php','phone-transactions-v1.php','task-daily-controls-v2.php','task-reminder-followthrough-v2.php','agent-task-controls-v1.php','agent-task-controls-state-v1.php','agent-task-lists-v1.php','agent-tool-receipts-v1.php','agent-tool-json-v1.php','agent-conversation-intent-v1.php','agent-reminders-v1.php','agent-memory-scope-v410.php','agent-brain-v122.php','agent-memory-lifecycle-v123.php','agent-task-lifecycle-v123.php','agent-chat-boundary-v380.php'];
   for(const file of dependencies)fs.copyFileSync('includes/'+file,path.join(tmp,'includes',file));
   for(const file of ['knowledge-retrieval-v162.php','participant-updates-v1.php'])fs.writeFileSync(path.join(tmp,'includes',file),'<?php');
   fs.copyFileSync('api/agent-task-controls-v1.php',path.join(tmp,'api/agent-task-controls-v1.php'));
@@ -23,6 +23,7 @@ export async function taskControlsServer({phone=false,followthrough=false}={}) {
   bootstrap+=`
 function current_user(){return isset($_SERVER['HTTP_X_FIXTURE_ANONYMOUS'])?null:['id'=>(int)($_SERVER['HTTP_X_FIXTURE_USER']??1),'is_active'=>1];}
 function csrf_token(){return 'fixture';}
+function e($value){return htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8');}
 function user_agent_get_v236($pdo,$uid,$aid){return (($uid===1&&in_array($aid,[7,8],true))||($uid===2&&$aid===9))?['id'=>$aid,'owner_user_id'=>$uid,'is_active'=>1]:null;}
 function user_agent_principal_v236($u,$a){return $a?['kind'=>'user_agent','owner_user_id'=>(int)$u['id'],'agent_id'=>(int)$a['id']]:['kind'=>'system','agent_id'=>0];}
 function vp3_participant_scope_v1(){return isset($_SERVER['HTTP_X_FIXTURE_PARTICIPANT'])?['participant_id'=>1]:null;}

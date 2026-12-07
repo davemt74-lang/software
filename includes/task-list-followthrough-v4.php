@@ -30,7 +30,12 @@ function vp3_task_ft_schema_v4(PDO $pdo): void
         list_id BIGINT UNSIGNED NOT NULL,task_id BIGINT UNSIGNED NOT NULL,assignment_revision INT NOT NULL,
         replacement VARCHAR(180) NOT NULL,PRIMARY KEY(list_id,task_id),
         FOREIGN KEY(list_id,task_id) REFERENCES agent_task_list_items_v1(list_id,task_id) ON DELETE CASCADE)$tail");
-    foreach(['agent_task_replacements_v1'=>['latest'=>'list_id,task_id,message_id'],'agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
+    $pdo->exec("CREATE TABLE IF NOT EXISTS specialist_training_shopping_v1(
+        list_id BIGINT UNSIGNED PRIMARY KEY,owner_user_id INT UNSIGNED NOT NULL,agent_scope_id BIGINT NOT NULL,
+        first_task_id BIGINT UNSIGNED NOT NULL,next_task_id BIGINT UNSIGNED NULL,claim_event CHAR(32) NULL,
+        approval_message BIGINT UNSIGNED NULL,pickup_event CHAR(32) NULL,
+        FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE)$tail");
+    foreach(['specialist_training_shopping_v1'=>['owner'=>'owner_user_id,agent_scope_id,list_id'],'agent_task_replacements_v1'=>['latest'=>'list_id,task_id,message_id'],'agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
         $name='idx_'.$table.'_'.$key;
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table($columns)");
         else{$q=$pdo->prepare('SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=?');$q->execute([$table,$name]);if(!$q->fetchColumn())$pdo->exec("CREATE INDEX $name ON $table($columns)");}
@@ -225,7 +230,8 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
                 ->execute([$list['id'],$task['id'],$assignment['revision'],$pickup]);
             $note='Picked up '.$pickup.' for '.$task['title'].'.';
         }
-        vp3_task_ft_event_v4($pdo,$g,$task,match($choice){'claim'=>'accepted','release'=>'unassigned','done'=>'completed','blocked'=>'blocked','reply'=>'reply'},$request,$now->getTimestamp(),$g['share_ref'],null,$note);$message=match($choice){'claim'=>'You are handling this item.','release'=>'Item released. Another phone can claim it.','done'=>'Item completed.','blocked'=>'Item marked blocked; the owner can review it.','reply'=>'Reply saved for the owner.'};
+        $event=vp3_task_ft_event_v4($pdo,$g,$task,match($choice){'claim'=>'accepted','release'=>'unassigned','done'=>'completed','blocked'=>'blocked','reply'=>'reply'},$request,$now->getTimestamp(),$g['share_ref'],null,$note);$message=match($choice){'claim'=>'You are handling this item.','release'=>'Item released. Another phone can claim it.','done'=>'Item completed.','blocked'=>'Item marked blocked; the owner can review it.','reply'=>'Reply saved for the owner.'};
+        if($choice==='claim'||$pickup!==null)vp3_shopping_phone_event_v1($pdo,$event,$pickup!==null);
     }
     if(isset($pickup))$message=$note;
     vp3_task_ft_receipt_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],$request,$signature,$now);

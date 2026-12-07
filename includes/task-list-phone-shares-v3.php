@@ -156,7 +156,14 @@ function vp3_task_phone_public_list_v3(PDO $pdo,array $g,array $u,array $p,array
         }catch(RuntimeException $e){if(!in_array($e->getCode(),[403,404],true))throw $e;}
         $after=$next;
     }while($view!=='all'&&!$items&&$next!==null);
-    return ['ref'=>$g['share_ref'],'name'=>$list['title'],'revision'=>vp3_task_phone_list_revision_v3($g,$list),'share_revision'=>(int)$g['revision'],'can_check'=>(bool)$g['can_check'],'can_add'=>(bool)$g['can_add'],'photo_enabled'=>table_exists('agent_task_replacement_photos_v1'),'replacements_enabled'=>table_exists('agent_task_replacements_v1'),'items'=>$items,'next_cursor'=>$next]+(vp3_task_ft_ready_v4()?['followthrough'=>['preferences'=>array_intersect_key(vp3_task_ft_pref_v4($pdo,$g),array_flip(['enabled','revision'])),'alerts_allowed'=>(bool)vp3_task_ft_settings_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'])['alerts']]]:[]);
+    $practice=vp3_shopping_run_v1($pdo,$list['id']);
+    $lesson=[];
+    if($practice){
+        $progress=vp3_shopping_progress_v1($practice);
+        if(!in_array($progress['target'],array_column($items,'id'),true))$progress['target']=null;
+        $lesson=['practice'=>$progress];
+    }
+    return $lesson+['ref'=>$g['share_ref'],'name'=>$list['title'],'revision'=>vp3_task_phone_list_revision_v3($g,$list),'share_revision'=>(int)$g['revision'],'can_check'=>(bool)$g['can_check'],'can_add'=>(bool)$g['can_add'],'photo_enabled'=>table_exists('agent_task_replacement_photos_v1'),'replacements_enabled'=>table_exists('agent_task_replacements_v1'),'items'=>$items,'next_cursor'=>$next]+(vp3_task_ft_ready_v4()?['followthrough'=>['preferences'=>array_intersect_key(vp3_task_ft_pref_v4($pdo,$g),array_flip(['enabled','revision'])),'alerts_allowed'=>(bool)vp3_task_ft_settings_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],(int)$g['list_id'])['alerts']]]:[]);
 }
 /** The cookie holder reaches only its current explicit list grants, never owner APIs or Chat. */
 function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $input,?DateTimeImmutable $now=null): array
