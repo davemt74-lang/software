@@ -13,6 +13,10 @@ if(($argv[1]??'')==='--woo-receive'){
     $report=json_decode(stream_get_contents(STDIN),true,32,JSON_THROW_ON_ERROR);
     aff_receive($db,$woo,$report['headers'],$report['body'],$secret);exit;
 }
+if(($argv[1]??'')==='--woo-balance'){
+    $o=$db->query('SELECT commission FROM vp3_aff_orders')->fetch();
+    check($o && (int)$o['commission']===(int)$argv[2],'WooCommerce commission is '.$argv[2].' cents');exit;
+}
 if(($argv[1]??'')==='--woo-verify'){
     $o=$db->query('SELECT * FROM vp3_aff_orders')->fetch();
     check((int)$o['eligible']===10000&&(int)$o['returned']===10000&&(int)$o['commission']===0,'real WooCommerce sends a paid order, partial refund and full refund to VP3');

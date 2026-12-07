@@ -1,7 +1,10 @@
 <?php
-// Executed by WP-CLI against a disposable installation with the actual WooCommerce plugin.
+// Run inside a disposable WordPress installation with the shipped WooCommerce plugin ZIP.
+define('DISABLE_WP_CRON', true);
+$_SERVER['HTTP_HOST']='shop.example';
+require getenv('VP3_TEST_WORDPRESS_ROOT').'/wp-load.php';
 $root=getenv('VP3_AFF_REPO');
-if(!function_exists('vp3wc_attach')||!has_action('woocommerce_payment_complete','vp3wc_queue'))throw new RuntimeException('Activate the VP3 WooCommerce plugin for the integration test.');
+if(!function_exists('vp3wc_attach')||false===has_action('woocommerce_payment_complete','vp3wc_queue'))throw new RuntimeException('Missing VP3 checkout or payment hook. Active plugins: '.implode(', ',get_option('active_plugins',[])));
 add_filter('pre_wp_mail','__return_true');
 $scheduled=[];
 add_action('action_scheduler_stored_action',static function($actionId)use(&$scheduled){
@@ -33,6 +36,7 @@ if(!wc_get_order($order->get_id())->get_date_paid())throw new RuntimeException('
 if(wc_get_order($order->get_id())->get_meta('_vp3_affiliate_click')!==$click)throw new RuntimeException('Woo checkout did not persist the click ID');
 if(!$scheduled)throw new RuntimeException('No affiliate delivery queued: '.wp_json_encode(['paid_hook'=>did_action('woocommerce_payment_complete'),'status'=>$order->get_status(),'scheduler'=>did_action('action_scheduler_init'),'database_error'=>$GLOBALS['wpdb']->last_error]));
 ActionScheduler::runner()->process_action($scheduled[0],'VP3 integration test');
+echo $bridge('--woo-balance','1000')."\n";
 $item=array_key_first($order->get_items());
 foreach([25,75] as $amount){
     $refund=wc_create_refund(['order_id'=>$order->get_id(),'amount'=>$amount,'reason'=>'VP3 integration test',
@@ -40,5 +44,6 @@ foreach([25,75] as $amount){
     if(is_wp_error($refund))throw new RuntimeException($refund->get_error_message());
     do_action('vp3_affiliate_send_order',$order->get_id(),0);
     do_action('vp3_affiliate_send_order',$order->get_id(),0);
+    echo $bridge('--woo-balance',$amount===25?'750':'0')."\n";
 }
 echo $bridge('--woo-verify')."\n";

@@ -251,6 +251,8 @@ jobs:
           wp_test db create
           wp_test core install --url=https://shop.example --title=VP3 --admin_user=vp3test --admin_password="$(openssl rand -hex 24)" --admin_email=test@example.invalid --skip-email
           wp_test plugin install woocommerce --version=10.2.2 --activate
-          cp -r integrations/woocommerce/vp3-affiliate "$RUNNER_TEMP/vp3-wordpress/wp-content/plugins/"
-          wp_test plugin activate vp3-affiliate
-          wp_test eval-file "$GITHUB_WORKSPACE/tests/affiliate-woocommerce.php"
+          php -r 'require "includes/affiliate-packages.php"; file_put_contents($argv[1], aff_connector_package("woocommerce", []));' "$RUNNER_TEMP/vp3-affiliate.zip"
+          wp_test plugin install "$RUNNER_TEMP/vp3-affiliate.zip" --activate
+          wp_test plugin is-active vp3-affiliate
+          export VP3_TEST_WORDPRESS_ROOT="$RUNNER_TEMP/vp3-wordpress"
+          php tests/affiliate-woocommerce.php
