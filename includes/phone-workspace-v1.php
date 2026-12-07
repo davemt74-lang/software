@@ -218,6 +218,44 @@ function vp3_phone_workspace_legacy_calls_v1(PDO $pdo,array $scope,bool $termina
     }
     return $rows;
 }
+function vp3_phone_incoming_timelines_v1(PDO $pdo,array $scope,array $calls,array $voicemails,array $parentCalls): array
+{
+    if(!vp3_phone_voicemail_owner_private_v1())return [];
+    $timelines=[];$keys=[];
+    foreach($calls as $call){
+        if($call['direction']!=='inbound')continue;
+        $id=$call['public_id'];$keys[]='call:'.$id;
+        $timelines[$id]=['chat'=>null,'voice'=>'unconfirmed','announced_at'=>null,'voicemail_id'=>null];
+    }
+    if(!$keys)return [];
+    foreach($voicemails as $vm){
+        if(($vm['kind']??'')!=='voicemail'||($vm['state']??'')==='deleted')continue;
+        $id=$parentCalls[$vm['call_id']]??$vm['call_id'];
+        if(isset($timelines[$id])&&$timelines[$id]['voicemail_id']===null)$timelines[$id]['voicemail_id']=$vm['id'];
+    }
+    $slots=implode(',',array_fill(0,count($keys),'?'));
+    $query=$pdo->prepare("SELECT d.event_key,d.chat_message_id,d.conversation_id,d.chat_agent_id,m.context_json,m.created_at
+        FROM phone_browser_deliveries_v1 d
+        JOIN chat_conversations c ON c.id=d.conversation_id AND c.user_id=d.owner_user_id AND COALESCE(c.user_agent_id,0)=d.chat_agent_id
+        JOIN chat_messages m ON m.id=d.chat_message_id AND m.conversation_id=c.id AND m.role='assistant'
+        WHERE d.owner_user_id=? AND d.event_key IN ($slots)");
+    $query->execute([$scope['owner_user_id'],...$keys]);
+    foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
+        $id=substr($row['event_key'],5);$phone=json_decode((string)$row['context_json'],true)['phone_v1']??[];
+        if(($phone['kind']??null)!=='call'||($phone['call_id']??null)!==$id)continue;
+        $timelines[$id]['chat']=['conversation_id'=>(int)$row['conversation_id'],'agent_id'=>(int)$row['chat_agent_id'],
+            'message_id'=>(int)$row['chat_message_id'],'posted_at'=>$row['created_at']];
+        if(in_array($phone['browser_route']??null,['another_call','no_registered_browser','different_agent','line_disabled','browser_unavailable'],true))$timelines[$id]['browser_route']=$phone['browser_route'];
+        $signal=$phone['operator_signal']??[];
+        if(($signal['version']??null)!==1||($signal['specialist']??null)!=='operator'||($signal['kind']??null)!=='incoming')continue;
+        $epoch=(int)($signal['announced_epoch']??0);
+        if($epoch>0){
+            $timelines[$id]['voice']='spoken';$timelines[$id]['announced_at']=gmdate(DATE_ATOM,$epoch);
+        }elseif(($signal['voice_state']??null)==='deferred')$timelines[$id]['voice']='deferred';
+        elseif(!isset($signal['voice_state'])&&($signal['voice_enabled_at_arrival']??null)===false)$timelines[$id]['voice']='off';
+    }
+    return $timelines;
+}
 function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): array
 {
     require_once __DIR__.'/phone-browser-v1.php';
@@ -245,9 +283,10 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
     $parentState=table_exists('phone_voice_calls_v130')?
         "(SELECT v.state FROM phone_voice_calls_v130 v WHERE v.id=b.voice_call_id AND v.owner_user_id=b.owner_user_id AND v.provider_call_sid=b.provider_call_sid)":'NULL';
     $sql="SELECT b.*, $parentState AS parent_voice_state FROM phone_browser_calls_v1 b WHERE b.owner_user_id=?";$args=[$scope['owner_user_id']];if($scope['agent_id']>0){$sql.=' AND b.agent_id=?';$args[]=$scope['agent_id'];}
-    $q=$pdo->prepare($sql.' ORDER BY id DESC LIMIT 50');$q->execute($args);$calls=[];$active=null;
+    $q=$pdo->prepare($sql.' ORDER BY id DESC LIMIT 50');$q->execute($args);$calls=[];$active=null;$parentCalls=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
         $card=vp3_phone_workspace_call_projection_v1($r);
+        if($r['direction']==='inbound'&&$r['parent_voice_state']!==null)$parentCalls['legacy-'.$r['voice_call_id']]=$card['public_id'];
         if(($r['transport_kind']??'')==='managed_callback'){
             require_once __DIR__.'/phone-managed-control-v1.php';
             $card['managed_control']=vp3_managed_control_view_v1($pdo,$scope,$r);
@@ -280,6 +319,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
         }
         return $row+['contact_id'=>(int)($contact['id']??0),'contact_name'=>(string)($contact['name']??''),'caller_familiar'=>$prior];
     };
+    $timelines=vp3_phone_incoming_timelines_v1($pdo,$scope,$calls,$voicemails,$parentCalls);
     $reports=vp3_phone_card_reports_v1($pdo,$scope,$calls,$voicemails);
     $preparations=vp3_operator_question_receipts_v1($pdo,$scope,time());
     $calls=array_map(static function(array $call)use($identity,$preparations,$cardStates,$reports):array{
@@ -312,7 +352,7 @@ function vp3_phone_workspace_state_v1(PDO $pdo,array $user,array $input=[]): arr
             $trace[]=['call_id'=>$phone['call_id'],'message_id'=>(int)$delivery['chat_message_id'],'browser_route'=>$phone['browser_route']??''];
         }
     }
-    return $connection+['calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
+    return $connection+['delivery_timelines'=>$timelines,'calls_to_return'=>array_map($identity,$returns),'caller_names'=>vp3_phone_voicemail_owner_private_v1()?vp3_phone_caller_names_v1($pdo,$scope['owner_user_id']):null,'contacts'=>$contacts,'contacts_readiness'=>['ready'=>$contactsReady],
         'favorites'=>array_values(array_filter($contacts,static fn($c)=>$c['favorite'])),'calls'=>$calls,'voicemails'=>$voicemails,
         'companion_cards'=>vp3_phone_companion_cards_v1($pdo,$scope,$calls),'operator_trace'=>$trace,'operator_live'=>$liveCaption,'voicemail_settings'=>$selected>0?vp3_phone_voicemail_settings_v1($pdo,$scope,$selected):['available'=>false],
         'operator_admission_available'=>$scope['conversation_id']>0&&vp3_operator_admission_schema_ready_v1($pdo)&&(!function_exists('vp3_participant_scope_v1')||vp3_participant_scope_v1()===null),
@@ -382,6 +422,14 @@ function vp3_phone_workspace_delivery_v1(PDO $pdo,array $call,string $kind,strin
         $incoming=$kind==='call'&&(($call['direction']??'')==='inbound'||(str_starts_with((string)$call['public_id'],'legacy-')&&array_key_exists('caller_e164',$call)));
         $newVoicemail=$kind==='voicemail'&&str_starts_with($eventKey,'phone-recording:')&&($extra['voicemail_offer']??false)===true&&!in_array($extra['status']??'',['failed','deleted'],true);
         if($incoming||$newVoicemail)$context['phone_v1']['operator_signal']=['version'=>1,'specialist'=>'operator','priority'=>'high','kind'=>$incoming?'incoming':'voicemail','announced_epoch'=>0];
+        // Only an explicitly saved preference is evidence of the setting at arrival.
+        if($incoming){
+            try{
+                $pref=$pdo->prepare('SELECT agent_voice_enabled FROM team_user_presence WHERE user_id=?');
+                $pref->execute([$owner]);$saved=$pref->fetchColumn();
+                if(in_array($saved,[0,'0',1,'1'],true))$context['phone_v1']['operator_signal']['voice_enabled_at_arrival']=(bool)$saved;
+            }catch(PDOException){/* Older installs can still deliver the incoming call. */}
+        }
         if(($extra['voicemail_offer']??false)===true){
             $context['phone_v1']['voicemail_offer']=true;
             $text.="\n\nOperator: A new voicemail is available. Reply YES to read its saved transcript or hear the original recording.";

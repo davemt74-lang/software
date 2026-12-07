@@ -1324,6 +1324,42 @@
       }catch(error){if(current(g))say(error.phonePublicMessage||'Could not open the callback schedule.');}
     });schedule.disabled=!available()||!sameLine();host.append(schedule);
   }
+  const browserRouteLabels={another_call:'Another call occupied the line',no_registered_browser:'No recent browser registration',different_agent:'Browser registered to another Agent',line_disabled:'Browser calls disabled for this line',browser_unavailable:'Browser routing unavailable'};
+  function incomingDeliveryDetails(call,expanded){
+    const id=call.public_id,timeline=state.delivery_timelines?.[id];
+    if(call.direction!=='inbound'||!timeline)return null;
+    const details=node('details','vp3-phone-delivery'),summary=node('summary',null,'View delivery details');
+    details.dataset.deliveryCall=id;details.open=expanded.has(id);summary.dataset.phoneFocusKey='delivery-'+id;details.append(summary);
+    const events=node('ol');details.append(events);
+    const entry=(label,value,time)=>{
+      const item=node('li');item.append(node('strong',null,label),node('span',null,[value,displayTime(time)].filter(Boolean).join(' · ')));events.append(item);return item;
+    };
+    entry('Incoming call',call.phone_e164?'To '+call.phone_e164:'Received',call.created_at);
+    if(browserRouteLabels[timeline.browser_route])entry('Browser routing',browserRouteLabels[timeline.browser_route]);
+    const chat=timeline.chat;
+    if(chat&&positive(chat.conversation_id)&&positive(chat.message_id)&&Number.isSafeInteger(chat.agent_id)&&chat.agent_id>=0){
+      const item=entry('Agent Chat','Call card posted',chat.posted_at),link=node('a','vp3-phone-report','Open Chat message');
+      const url=new URL('chat.php',new URL(config.urlbase||'/',location.origin));
+      url.searchParams.set('agent',chat.agent_id||'system');url.searchParams.set('conversation_id',chat.conversation_id);
+      url.searchParams.set('message_id',chat.message_id);link.href=url.href;item.append(link);
+    }else entry('Agent Chat','No saved Chat receipt');
+    const voice={spoken:'Browser reported announcement played',deferred:'Announcement deferred',off:'Agent Voice was off at arrival'};
+    entry('Agent Voice',voice[timeline.voice]||'Playback unconfirmed',timeline.voice==='spoken'?timeline.announced_at:null);
+    const vm=state.voicemails.find(row=>row.id===timeline.voicemail_id&&row.kind==='voicemail');
+    const outcomes={answered:'Answered',conversation_active:'Agent answered',no_answer:'Missed',busy:'Busy',declined:'Declined',voicemail_ready:'Sent to voicemail',voicemail_offered:'Voicemail offered'};
+    const outcome=vm?'Sent to voicemail':call.agent_conversation_active?'Agent answered':call.source_kind==='browser'&&call.state==='completed'&&call.duration_seconds>0?'Answered · Call completed':outcomes[call.state]||displayState(call.state);
+    const last=entry('Call outcome',outcome);
+    if(vm){
+      const g=generation;
+      last.append(button('View voicemail',()=>{
+        if(!current(g)||state?.delivery_timelines?.[id]?.voicemail_id!==vm.id)return;
+        selectTab('voicemail');
+        const card=[...sections.voicemail.querySelectorAll('[data-delivery-voicemail]')].find(row=>row.dataset.deliveryVoicemail===vm.id);
+        if(card){card.focus();card.scrollIntoView?.({block:'nearest'});}
+      }));
+    }
+    return details;
+  }
   function renderCalls(){
     const host=sections.calls;if(!state||(!state.calls.length&&!state.calls_to_return?.length)){host.replaceChildren();listEmpty(host,state?'No recent calls.':'Recent calls are unavailable.');return;}
     const renderGeneration=generation,contents=[];
@@ -1336,11 +1372,26 @@
       }
       contents.push(group,node('h3',null,'Recent calls'));
     }
-    for(const call of state.calls){if((call.transport_kind==='managed_callback'&&Number(call.conversation_id)===context.conversation_id)||agendaReviewAvailable(call)||questionPreparationSummary(call.question_preparation)){contents.push(callCard(call));continue;}const row=node('article','vp3-phone-row'),details=node('div','vp3-phone-row-copy'),contact=callerContact(call);details.append(node('strong',null,contact?.name||callPeerName(call)));if(contact)details.append(node('span',null,call.peer_e164));details.append(node('span',null,[displayState(localStates.get(call.public_id)||call.state),displayTime(call.created_at)].filter(Boolean).join(' · ')));row.append(details);returnActions(row,call,null,renderGeneration,false);contents.push(row);}replacePhoneContent(host,...contents);
+    const expanded=new Set([...host.querySelectorAll('[data-delivery-call]')].filter(item=>item.open).map(item=>item.dataset.deliveryCall));
+    for(const call of state.calls){
+      let row;
+      if((call.transport_kind==='managed_callback'&&Number(call.conversation_id)===context.conversation_id)||agendaReviewAvailable(call)||questionPreparationSummary(call.question_preparation))row=callCard(call);
+      else{
+        row=node('article','vp3-phone-row');
+        const details=node('div','vp3-phone-row-copy'),contact=callerContact(call);
+        details.append(node('strong',null,contact?.name||callPeerName(call)));if(contact)details.append(node('span',null,call.peer_e164));
+        details.append(node('span',null,[displayState(localStates.get(call.public_id)||call.state),displayTime(call.created_at)].filter(Boolean).join(' · ')));
+        row.append(details);returnActions(row,call,null,renderGeneration,false);
+      }
+      const timeline=incomingDeliveryDetails(call,expanded);
+      if(timeline){row.classList.add('vp3-phone-delivery-group');row.append(timeline);}
+      contents.push(row);
+    }
+    replacePhoneContent(host,...contents);
   }
   function voicemailCard(voicemail){
     const renderGeneration=generation;
-    const card=node('article','vp3-phone-voicemail');card.append(node('strong',null,(voicemail.kind==='call_recording'?'Call recording from ':'Voicemail from ')+peerName(voicemail.peer_e164)),node('p','vp3-phone-meta',[displayTime(voicemail.created_at),displayState(voicemail.state||voicemail.stage||'saved')].filter(Boolean).join(' · ')));
+    const card=node('article','vp3-phone-voicemail');card.dataset.deliveryVoicemail=voicemail.id;card.tabIndex=-1;card.append(node('strong',null,(voicemail.kind==='call_recording'?'Call recording from ':'Voicemail from ')+peerName(voicemail.peer_e164)),node('p','vp3-phone-meta',[displayTime(voicemail.created_at),displayState(voicemail.state||voicemail.stage||'saved')].filter(Boolean).join(' · ')));
     const contact=callerContact(voicemail);if(contact){card.querySelector('strong').textContent=(voicemail.kind==='call_recording'?'Call recording from ':'Voicemail from ')+text(contact.name).slice(0,180);card.append(node('p','vp3-phone-peer-number',voicemail.peer_e164));}
     if(voicemail.state==='failed'||voicemail.error||voicemail.last_error)card.append(node('p','vp3-phone-processing-error',voicemail.error||voicemail.last_error||'Call processing needs attention.'));
     appendRecording(card,voicemail,renderGeneration);
@@ -2727,7 +2778,7 @@
   pollTimer=setInterval(()=>{if((windowOwner||deviceSession||document.visibilityState==='visible')&&(opened||deviceSession||cards.size||config.operator_signals===true||state?.browser_calling?.enabled===true))void refresh(idlePhone());},10000);
   function operatorDiagnostics(conversation,agent){
     if(!current(generation)||stateError||!state||!context.ready||!positive(conversation)||context.conversation_id!==conversation||context.agent_id!==agent)return null;
-    const routes={another_call:'Another call occupied the line',no_registered_browser:'No recent browser registration',different_agent:'Browser registered to another Agent',line_disabled:'Browser calls disabled for this line',browser_unavailable:'Browser routing unavailable'};
+
     const pairs=[['Browser',deviceSession?.phase==='registered'?'Registered in this tab':'Unregistered in this tab'],
       ['Voicemail timeout',state.voicemail_settings?.ring_seconds?state.voicemail_settings.ring_seconds+' seconds':'Unavailable'],
       ['Recording worker',displayState(state.processing_worker?.state||'unknown')]];
@@ -2753,7 +2804,7 @@
       const call=state.calls.find(row=>row.public_id===trace.call_id);
       const voicemail=state.voicemails.find(row=>row.call_id===trace.call_id&&row.kind==='voicemail');
       const rendered=[...cards].some(item=>item.callId===trace.call_id&&item.host.isConnected);
-      pairs.push(['Chat message '+trace.message_id,[call?.created_at&&displayTime(call.created_at),displayState(call?.state||'saved'),routes[trace.browser_route],
+      pairs.push(['Chat message '+trace.message_id,[call?.created_at&&displayTime(call.created_at),displayState(call?.state||'saved'),browserRouteLabels[trace.browser_route],
         call?.incoming_choice&&('Requested '+call.incoming_choice),rendered?'Card rendered':'Card saved',voicemail&&('Voicemail '+displayState(voicemail.state)),voicemail?.transcript&&'Transcript ready'].filter(Boolean).join(' · ')]);
     }
     return {pairs,working:Boolean(active||pending.size),registered:deviceSession?.phase==='registered'};
