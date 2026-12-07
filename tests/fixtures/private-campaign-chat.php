@@ -1,6 +1,5 @@
 <?php
 require __DIR__.'/includes/bootstrap.php';
-function has_permission($perm,$user):bool{return !empty($user['is_active']);}
 require_once __DIR__.'/includes/agent-capability-chat-v1.php';
 require_once __DIR__.'/includes/agent-chat-boundary-v380.php';
 require_once __DIR__.'/includes/media-studio-v86.php';

@@ -37,7 +37,7 @@
     <label>Vertical position<input data-fit-y type="range" min="0" max="95" value="43"></label>
     <label>Product width<input data-fit-size type="range" min="10" max="120" value="65"></label>
     <button data-adjust>Preview fit</button><p><a data-trace hidden>Open private purchase trace</a></p>
-    <button data-marketing hidden>Review creative with Marketing</button> <a href="chat.php">Exit test</a></section>
+    <p data-retest-note hidden>Opening Marketing saves the tested product photo privately for side-by-side retests.</p><button data-marketing hidden>Review creative with Marketing</button> <a href="chat.php">Exit test</a></section>
     <p data-provider-note>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
     <button data-generate>Generate preview</button><p role="status" data-status></p><img data-output alt="Generated try-on preview" hidden>`;
   document.body.append(dialog);
@@ -77,7 +77,7 @@
     for(const n of ['product','portrait','output']){el(n).removeAttribute('src');el(n).hidden=true;}
     el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
     clearMatch();el('placement').checked=true;el('personal').checked=false;el('personal-label').hidden=false;el('testing').open=false;el('scenario').value='photo';
-    el('trace').hidden=true;el('marketing').hidden=true;
+    el('trace').hidden=true;el('marketing').hidden=true;el('retest-note').hidden=true;
     if(dialog.open)dialog.close();
   }
   async function api(s,action,more={}){
@@ -92,7 +92,7 @@
     return {choice:{kind:'media',id,revision:r.reference.revision},preview:r.asset.url};
   }
   function showChoice(s,name,value){
-    check(s);if(name==='product')changeMatch();s[name]=value;s.request=null;el('output').hidden=true;update(s);
+    check(s);if(name==='product'){changeMatch();s.testId=null;s.brandAsset=null;el('marketing').hidden=true;el('retest-note').hidden=true;el('trace').hidden=true;}s[name]=value;s.request=null;el('output').hidden=true;update(s);
   }
   async function setPortrait(s,choice){
     const token=++s.portraitVersion;
@@ -300,10 +300,17 @@
   el('approved').onclick=act(s=>setPortrait(s,s.likeness.portrait));
   el('adjust').onclick=act(privateFit);
   for(const n of ['fit-x','fit-y','fit-size'])el(n).onchange=act(async s=>{s.request=null;await privateFit(s);});
-  el('marketing').onclick=act(s=>{
+  el('marketing').onclick=act(async s=>{
     if(!s.brandAsset||!window.VP3InitiativeWorkbench)throw Error('Open Marketing in your private Agent Chat.');
     const source=String(s.brandAsset),prompt=s.marketingPrompt;
-    reset();window.VP3InitiativeWorkbench.open('marketing',source,{productId:s.marketingProduct,marketingPrefill:{level:1,prompt}});
+    const campaignTest=s.testId;
+    if(campaignTest){
+      const form=new FormData();form.set('csrf_token',cfg.csrf);form.set('action','capture');form.set('product',s.product.blob,'product.jpg');
+      const target=new URL('ad-art-draft.php',location.href);target.searchParams.set('t',campaignTest);
+      const response=await fetch(target,{method:'POST',body:form,signal:s.controller.signal,credentials:'same-origin'});
+      check(s);if(!response.ok)throw Error((await response.text()).slice(0,200));
+    }
+    reset();window.VP3InitiativeWorkbench.open('marketing',source,{productId:s.marketingProduct,campaignTest,marketingPrefill:{level:1,prompt}});
   });
   async function privateTest(s){
     const fit=await privateFit(s);
@@ -311,8 +318,11 @@
       const choice=await upload(s,'portrait');
       try{localStorage.setItem(savedKey(s),JSON.stringify(choice));}catch{}
     }
-    const result=await api(s,'try_on_campaign_match',{campaign:campaignKey,request:s.request,portrait:s.portrait?.choice||null,...fit.observation});
+    const digest=await crypto.subtle.digest('SHA-256',await s.product.blob.arrayBuffer());
+    const photo_sha256=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+    const result=await api(s,'try_on_campaign_match',{campaign:campaignKey,request:s.request,photo_sha256,portrait:s.portrait?.choice||null,...fit.observation});
     showMatch(result.match);el('trace').hidden=true;
+    s.testId=result.test||null;el('retest-note').hidden=!s.testId||!result.marketing_asset;
     s.brandAsset=result.marketing_asset;s.marketingProduct=result.product_id;
     s.marketingPrompt=('Review this private campaign test for '+result.product+'. Observed: '+result.match.description+
       ' Matching terms: '+result.match.advertising_keywords.join(', ')+'. Suggest one creative change for owner review.').slice(0,600);

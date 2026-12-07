@@ -22,11 +22,11 @@ function ad_test_campaign(PDO $db,int $owner,string $key,bool $lock=false): arra
     return $row;
 }
 
-function ad_test_begin(PDO $db,int $owner,array $campaign,array $match,string $request,int $chat,int $agent,?array $portrait=null): array
+function ad_test_begin(PDO $db,int $owner,array $campaign,array $match,string $request,int $chat,int $agent,?array $portrait=null,?array $evidence=null): array
 {
     if(!preg_match('/^[0-9a-f]{32}$/D',$request)||($match['analysis']??'')!=='complete')throw new InvalidArgumentException('Analyze the product photo first.');
     $key=vp3_ad_key($campaign);$id=substr(hash('sha256',$owner.'|'.$chat.'|'.$agent.'|'.$key.'|'.$request),0,32);
-    return ad_tx($db,static function()use($db,$owner,$key,$id,$match,$chat,$agent,$portrait){
+    return ad_tx($db,static function()use($db,$owner,$key,$id,$match,$chat,$agent,$portrait,$evidence){
         $campaign=ad_test_campaign($db,$owner,$key,true);
         if($prior=ad_row($db,'SELECT * FROM vp3_ad_tests WHERE id=? AND owner=?',[$id,$owner]))return $prior;
         $brief=json_decode($campaign['brief'],true,16,JSON_THROW_ON_ERROR);
@@ -34,6 +34,7 @@ function ad_test_begin(PDO $db,int $owner,array $campaign,array $match,string $r
         $snapshot=['brand'=>$brief['brand'],'product'=>$brief['product'],'destination'=>$brief['affiliate_url'],
             'winner'=>$match['winner']??null,'eligible'=>$match['eligible']??[],'description'=>$match['description'],
             'keywords'=>$match['advertising_keywords'],'reason'=>$match['reason'],'won'=>$won,'product_id'=>(int)$campaign['product_id']];
+        if($evidence)$snapshot['photo_evidence']=$evidence;
         $pref=vp3_ad_likeness($db,$owner,true);
         if($portrait&&isset($portrait['kind'],$portrait['id'],$portrait['revision'])&&vp3_ad_likeness_matches($pref,$portrait)){
             $snapshot['likeness']=$pref;

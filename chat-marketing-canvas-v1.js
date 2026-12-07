@@ -146,11 +146,12 @@
 
     const settings = node('fieldset');
     settings.className = 'vp3-marketing-settings';
-    const level = range(1, 10, 1);
+    const privateTest = Boolean(state.connection.advertisingTest);
+    const level = range(1, privateTest ? 4 : 10, 1);
     level.id = 'vp3MarketingImageLevel';
     level.dataset.marketingLevel = '';
     level.setAttribute('aria-describedby', 'vp3MarketingImageTreatment');
-    const rangeEnds = node('small', '1 · Keep original       10 · New scene');
+    const rangeEnds = node('small', privateTest ? 'Private campaign test · Four free layouts' : '1 · Keep original       10 · New scene');
     const levelHelp = node('output');
     levelHelp.id = 'vp3MarketingImageTreatment';
     levelHelp.setAttribute('for', level.id);
@@ -233,6 +234,8 @@
     const refresh = action('Refresh image status', () => void poll(state, true));
     const cancel = action('Cancel image generation', () => void cancelGeneration(state));
     const retryRender = action('Retry graphic preview', () => void work(state, 'Rendering your graphic…', () => receiveVariant(state, state.variant)));
+    const advertising=node('a','Use Marketing creative in this campaign');
+    advertising.hidden=true;
     const save = action('Save to Media Library', () => void saveGraphic(state));
     const campaign = node('select');
     campaign.add(new Option('No campaign', ''));
@@ -250,7 +253,7 @@
     mediaLibrary.rel = 'noopener noreferrer';
     const controls = node('div');
     controls.className = 'vp3-marketing-controls';
-    controls.append(prepare, retry, refresh, cancel, retryRender, save, campaignLabel, publishReview, mediaLibrary, management);
+    controls.append(prepare, retry, refresh, cancel, retryRender, save, advertising, campaignLabel, publishReview, mediaLibrary, management);
 
     const live = node('div');
     live.className = 'vp3-marketing-live';
@@ -265,7 +268,7 @@
       promptLabel, style, removeBackground, cutout, tolerance, toleranceLabel, sourceImage, visitorImage,
       chooseImage, pickerHost, sourceChoice, choiceImage, choiceTitle, reviewImage, keepImage,
       productLink, placeholder, listingHint, confirmation, confirmationText, generate,
-      publish, back, prepare, retry, refresh, cancel, retryRender, save, campaign, campaignLabel, publishReview, management, mediaLibrary, live,
+      publish, back, prepare, retry, refresh, cancel, retryRender, save, advertising, campaign, campaignLabel, publishReview, management, mediaLibrary, live,
       liveStatus, publicLink, pause};
   }
 
@@ -358,8 +361,8 @@
     const confirmGenerate = approval?.action === 'generate';
     const confirmPublish = approval?.action === 'publish';
     const disabled = busy || inProgress;
-    ui.level.setAttribute('aria-valuetext', level + ' of 10');
-    ui.levelHelp.textContent = level + ' / 10 · ' + tiers.find(([end]) => level <= end)[1];
+    ui.level.setAttribute('aria-valuetext', level + ' of ' + ui.level.max);
+    ui.levelHelp.textContent = level + ' / ' + ui.level.max + ' · ' + tiers.find(([end]) => level <= end)[1];
     ui.promptLabel.hidden = level < 5;
     ui.cutout.hidden = level < 5 || level > 7;
     ui.toleranceLabel.hidden = !ui.removeBackground.checked;
@@ -387,13 +390,20 @@
     ui.save.hidden = !state.rendered || stored;
     ui.retryRender.hidden = busy || Boolean(state.rendered) || variant?.status !== 'ready';
     ui.save.disabled = busy;
+    const test=state.connection.advertisingTest;
+    ui.advertising.hidden=!stored||busy||!/^[a-f0-9]{32}$/.test(test||'');
+    if(!ui.advertising.hidden){
+      const target=new URL('ad-art-draft.php',location.href);
+      target.searchParams.set('t',test);target.searchParams.set('creative',variant.id);ui.advertising.href=target.href;
+    }else ui.advertising.removeAttribute('href');
     const campaignId = Number(ui.campaign.value) || null;
     ui.campaignLabel.hidden = !stored || (!state.campaigns.size && !variant?.campaign_id) || Boolean(approval);
     ui.campaign.disabled = busy;
     ui.publishReview.hidden = !stored || Boolean(approval)
       || Boolean(draft?.campaign_brief)
       || (variant?.status === 'published' && campaignId === (variant.campaign_id ?? null));
-    if(draft?.campaign_brief)ui.campaignLabel.hidden=true;
+    if(draft?.campaign_brief || test)ui.campaignLabel.hidden=true;
+    if(test)ui.publishReview.hidden=true;
     ui.publishReview.disabled = busy;
     ui.mediaLibrary.hidden = !stored;
     ui.confirmation.hidden = !approval;
@@ -422,7 +432,7 @@
     ui.listingHint.hidden = !proposed || !ui.productLink.hidden;
     setLink(ui.management, draft?.management_url, '/profile-commerce-products.php');
     ui.mediaLibrary.href = new URL('../media-library.php', state.connection.endpoint).href;
-    ui.live.hidden = !promotion;
+    ui.live.hidden = !promotion || Boolean(test);
     const liveCampaign = state.campaigns.get(promotion?.campaign_id);
     ui.liveStatus.textContent = promotion?.public_url ? `Live on your public profile${liveCampaign ? ` · ${liveCampaign.name}` : ''}`
       : promotion ? 'Published design is currently unavailable to visitors.' : '';
@@ -431,7 +441,7 @@
   }
 
   function rememberVariant(state, variant) {
-    if (!variant || typeof variant.id !== 'string') return;
+    if (!variant || typeof variant.id !== 'string' || (state.connection.advertisingTest && variant.level > 4 && !saved.has(variant.status))) return;
     const known = state.variants.get(variant.id);
     state.variants.set(variant.id, variant);
     if (!known || known.status !== variant.status) {
@@ -530,6 +540,7 @@
         && sourceChange.source_id === state.reference.source_id && sourceChange.owner_key === state.connection.ownerKey
         && sourceChange.agent_id === state.connection.scope.agent_id && sourceChange.conversation_id === state.connection.scope.conversation_id;
       state.variant = carrySettings ? null : !hints || working.has(creative?.status) ? creative : null;
+      if (state.connection.advertisingTest && state.variant?.level > 4 && !saved.has(state.variant.status)) state.variant = null;
       for (const item of data.variants || []) rememberVariant(state, item);
       fillSettings(state, state.variant);
       if (hints && !state.variant) {
@@ -566,6 +577,7 @@
     await work(state, 'Checking your graphic settings…', async () => {
       const settings = graphicSettings(state);
       const {level} = settings;
+      if (state.connection.advertisingTest && level > 4) throw new Error('Choose a free layout for this private test.');
       if (level >= 5 && level <= 7 && window.VP3MarketingCreativeRender?.validateSource) {
         await window.VP3MarketingCreativeRender.validateSource({
           originalUrl:state.draft.image_url, level, removeBackground:settings.remove_background,

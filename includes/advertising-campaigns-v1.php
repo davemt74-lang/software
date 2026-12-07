@@ -153,7 +153,7 @@ function vp3_ad_live(PDO $db,string $key,bool $pixels=false,bool $lock=false): ?
     return $row?json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR)+$row:null;
 }
 
-function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null): array
+function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null,bool $replaceCandidate=false): array
 {
     if(($match['analysis']??'')!=='complete'||!table_exists('vp3_ad_campaigns_v1'))return $match;
     if(!table_exists('vp3_ad_holds'))return array_replace($match,['winner'=>null,'eligible'=>[],'reason'=>'Advertising is awaiting Database Upgrade.']);
@@ -162,7 +162,10 @@ function vp3_ad_rank(PDO $db,array $match,?array $testCampaign=null): array
     $q=$db->prepare('SELECT c.id,c.revision,c.brief,c.category,c.ppr,c.ppc'.vp3_ad_live_sql().' AND c.category IN ('.implode(',',array_fill(0,count($terms),'?')).')');
     $q->execute(array_keys($terms));$eligible=[];
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
-    if($testCampaign&&$testCampaign['status']!=='active'&&isset($terms[$testCampaign['category']]))$rows[]=$testCampaign;
+    if($testCampaign&&$replaceCandidate){
+        $rows=array_filter($rows,static fn($row)=>$row['id']!==$testCampaign['id']);
+    }
+    if($testCampaign&&($replaceCandidate||$testCampaign['status']!=='active')&&isset($terms[$testCampaign['category']]))$rows[]=$testCampaign;
     foreach($rows as $row){
         $ad=json_decode($row['brief'],true,16,JSON_THROW_ON_ERROR);
         $hits=array_values(array_filter($ad['keywords'],static fn($term)=>isset($terms[$term])));

@@ -16,3 +16,8 @@ textarea{min-height:5rem}button{cursor:pointer;background:#24543f;color:white;bo
 [role=alert]{color:#922f25}@media(max-width:700px){.layout{grid-template-columns:1fr;gap:1rem}nav{padding:.75rem 1rem}}
 
 .affiliate-trace{overflow-wrap:anywhere}.affiliate-trace h2{margin-top:1.5rem}.affiliate-trace li{margin-block:.7rem}
+
+.art-revision{max-width:60rem;margin:auto;padding:1rem}.art-revision fieldset{margin:1rem 0}.art-revision form{margin-block:1rem}
+.art-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.art-pair article{min-width:0}
+.art-pair img,.draft-preview{display:block;max-width:100%;max-height:22rem;object-fit:contain;margin-block:.75rem}
+.draft-preview[hidden]{display:none}@media(max-width:480px){.art-pair{gap:.6rem}.art-pair h3{font-size:1rem}}
