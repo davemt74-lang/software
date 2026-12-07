@@ -7,7 +7,7 @@ require_permission('chat.access');
 $db=db();$user=current_user();$owner=(int)$user['id'];
 header('Cache-Control: private, no-store');
 if(vp3_participant_scope_v1()!==null){http_response_code(403);exit('Open Advertising from your own account.');}
-if(!table_exists('vp3_ad_offers'))redirect(url('/upgrade.php'));
+if(!table_exists('vp3_aff_stores'))redirect(url('/upgrade.php'));
 $access=vp3_specialist_runtime_access_v1($db,$user,'advertising');
 if(!$access['allowed']){
     if($access['reason']!=='user_disabled'){
@@ -68,7 +68,8 @@ $q=$db->prepare('SELECT id,title,description,is_active FROM agent_commerce_produ
 $q->execute([$owner,(int)($row['product_id']??0)]);$products=$q->fetchAll(PDO::FETCH_ASSOC);
 $brief=$row?json_decode($row['brief'],true):[];$source=empty($row['product_id'])?'external':'vp3';
 $form=['id'=>$row['id']??bin2hex(random_bytes(16)),'revision'=>$row['revision']??0,'source'=>$source,
-    'category'=>$row['category']??'','keywords'=>implode(', ',array_slice($brief['keywords']??[],1)),
+    'affiliate_mode'=>$brief['affiliate_mode']??($row?'outside':'vp3'),'commission_rate'=>number_format(($brief['commission_bp']??0)/100,2,'.',''),
+    'store'=>$brief['store']??'','store_item'=>$brief['store_item']??'','category'=>$row['category']??'','keywords'=>implode(', ',array_slice($brief['keywords']??[],1)),
     'ppr'=>number_format(($row['ppr']??0)/100,2,'.',''),'ppc'=>number_format(($row['ppc']??0)/100,2,'.',''),
     'status'=>$row['status']??'draft','product_id'=>$row['product_id']??'','likeness_instructions'=>$brief['instructions']??'']+$brief;
 if($error!==''&&($_POST['action']??'')==='save')foreach($form+array_fill_keys(['brand','product','description','product_url','affiliate_url','affiliate_subid','attachment_key','offer_cost'],'') as $k=>$_)
@@ -81,6 +82,7 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <?php foreach($campaigns as $item): $info=json_decode($item['brief'],true);?><a href="?id=<?=e($item['id'])?>" <?=$row&&$row['id']===$item['id']?'aria-current="page"':''?>><?=e($info['product'])?><small><?=e($info['brand'].' · '.ucfirst($item['status']))?></small></a><?php endforeach;?></nav>
 <div class="editor"><h2><?=$row?'Edit campaign':'New campaign'?></h2>
 <?php if($error!==''):?><p role="alert"><?=e($error)?></p><?php elseif(isset($_GET['saved'])):?><p role="status">Campaign saved.</p><?php endif;?>
+<?php if($row && $row['status']==='active' && ($brief['affiliate_mode']??'')==='vp3'):?><label>Shareable VP3 affiliate link<input readonly onclick="this.select()" value="<?=e(agent_commerce_absolute_url_v800('/affiliate.php?c='.$row['id']))?>"></label><?php endif;?>
 <form method="post" enctype="multipart/form-data" id="campaign"><?=csrf_field()?>
 <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?=$v('id')?>"><input type="hidden" name="revision" value="<?=$v('revision')?>">
 <fieldset><legend>Product</legend><label>Brand<input name="brand" maxlength="120" required value="<?=$v('brand')?>"></label>
@@ -89,8 +91,11 @@ $v=static fn($k)=>e((string)($form[$k]??''));
 <section id="external"><label>Product name<input name="product" maxlength="190" value="<?=$v('product')?>"></label>
 <label>External product checkout<select name="offer_cost"><option value="paid">Payment required</option><option value="free" <?=($form['offer_cost']??'paid')==='free'?'selected':''?>>Free item</option></select></label>
 <label>Store product URL<input name="product_url" type="url" value="<?=$v('product_url')?>"></label><label>Product description<textarea name="description" maxlength="1000"><?=$v('description')?></textarea></label></section>
-<label>Affiliate link<input name="affiliate_url" type="url" maxlength="2000" required value="<?=$v('affiliate_url')?>"></label>
-<label>Affiliate network click-ID parameter (optional)<input name="affiliate_subid" maxlength="40" placeholder="subid" value="<?=$v('affiliate_subid')?>"></label><small>Use the parameter your network returns on commission statements.</small></fieldset>
+<label>Affiliate tracking<select name="affiliate_mode"><option value="vp3">VP3 affiliate link</option><option value="outside" <?=$form['affiliate_mode']==='outside'?'selected':''?>>Use an existing affiliate link</option></select></label>
+<div id="vp3-program"><label>Commission on eligible merchandise (%)<input type="number" name="commission_rate" min="0" max="100" step=".01" value="<?=$v('commission_rate')?>"></label>
+<div id="affiliate-store"><label>Connected store<select name="store"><option value="">Choose a store</option><?php foreach(ad_query($db,'SELECT id,host FROM vp3_aff_stores WHERE brand=? AND active=1 ORDER BY host',[$owner]) as $s):?><option value="<?=e($s['id'])?>" <?=$form['store']===$s['id']?'selected':''?>><?=e($s['host'])?></option><?php endforeach;?></select></label><label>Store product ID<input name="store_item" maxlength="100" value="<?=$v('store_item')?>"></label><a href="<?=e(url('/affiliate-stores.php'))?>">Connect a store in Commerce</a></div></div>
+<div id="outside-program"><label>Affiliate link<input name="affiliate_url" type="url" maxlength="2000" required value="<?=$v('affiliate_url')?>"></label>
+<label>Affiliate network click-ID parameter (optional)<input name="affiliate_subid" maxlength="40" placeholder="subid" value="<?=$v('affiliate_subid')?>"></label><small>Use the parameter your network returns on commission statements.</small></div></fieldset>
 <fieldset><legend>Inbox offer</legend><label>Attach a promotion or reward<select name="attachment_key"><option value="">Product offer only</option>
 <?php foreach(ad_offer_choices($db,$owner) as $key=>$choice):?><option value="<?=e($key)?>" <?=($form['attachment_key']??'')===$key?'selected':''?>><?=e($choice['label'])?></option><?php endforeach;?></select></label>
 <small>Free items go to Inbox. Paid items can be saved to Considering until checkout is confirmed. VP3 catalog items use their catalog payment terms.</small></fieldset>

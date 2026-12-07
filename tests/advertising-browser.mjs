@@ -44,6 +44,7 @@ try{
   const f=n=>page.locator('#campaign [name="'+n+'"]');
   await f('brand').fill('Studio Cafe');await f('source').selectOption('vp3');await f('product_id').selectOption('23');
   assert.match(await page.locator('#catalog-description').innerText(),/Ceramic espresso cup/);
+  await f('affiliate_mode').selectOption('outside');
   await f('affiliate_url').fill('https://shop.example/espresso?ref=vp3&sub=coffee%2Bcup');
   await f('category').fill('cup');await f('keywords').fill('espresso, saucer');
   await f('ppr').fill('0.35');await f('ppc').fill('0.15');
@@ -57,6 +58,7 @@ try{
   await page.setViewportSize({width:1280,height:850});
   await page.getByRole('link',{name:'New campaign'}).click();await f('brand').fill('Outside Studio');
   await f('product').fill('Tea cup');await f('description').fill('A porcelain cup');await f('product_url').fill('https://store.example/cup');
+  await f('affiliate_mode').selectOption('outside');
   await f('affiliate_url').fill('https://affiliate.example/p?ref=vp3');
   await f('category').fill('cup');await f('artwork').setInputFiles(photo);
   await page.getByRole('button',{name:'Save campaign'}).click();await page.getByText('Campaign saved.').waitFor();

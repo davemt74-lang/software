@@ -10,7 +10,7 @@ if(!subscription_is_internal_admin($user)||vp3_participant_scope_v1()!==null){ht
 header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
 if(!table_exists('vp3_ad_events')){http_response_code(503);exit('Run Database Upgrade to install Advertising oversight.');}
 $actor=(int)$user['id'];$error='';
-$tabs=['campaigns'=>'Campaigns','events'=>'Activity','deals'=>'Music partnerships','payouts'=>'Payouts'];
+$tabs=['campaigns'=>'Campaigns','events'=>'Activity','affiliate'=>'Affiliate orders','deals'=>'Music partnerships','payouts'=>'Payouts'];
 $tab=(string)($_GET['tab']??'campaigns');if(!isset($tabs[$tab]))$tab='campaigns';
 $campaign=(string)($_GET['campaign']??'');$search=trim((string)($_GET['q']??''));$page=max(1,min(100000,(int)($_GET['page']??1)));$offset=($page-1)*40;
 function ad_admin_url(array $params): string {return url('/admin/advertising.php?'.http_build_query($params));}
@@ -33,6 +33,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 if(!$n)throw new DomainException('This event has already been cleared or is unavailable.');break;
             case 'confirm_purchase':
                 ad_confirm_external_purchase($db,$actor,(string)$_POST['placement'],(string)$_POST['reference']);break;
+            case 'affiliate_funds':
+                aff_settle($db,$actor,(string)$_POST['order_id'],(string)$_POST['receipt'],(int)$_POST['expected']);break;
             case 'sale':case 'refund':
                 ad_conversion($db,$actor,(string)$_POST['placement'],(string)$_POST['reference'],vp3_ad_cents((string)($_POST['commission']??'0')),$_POST['action']==='refund',(string)($_POST['adjustment']??''));break;
             case 'payout':
@@ -73,6 +75,10 @@ $counts=array_column($totals,'n','kind');?><p>Renders <?=intval($counts['render'
 <?php if($r['kind']==='click'&&empty($r['product'])):?><details><summary>Confirm external checkout</summary><form method="post"><?=csrf_field()?><input type="hidden" name="placement" value="<?=e($r['placement'])?>"><label>Verified paid order or merchant receipt <input name="reference" required maxlength="125"></label><button name="action" value="confirm_purchase">Confirm payment received</button></form></details><?php endif;?>
 <?php if($r['kind']==='click'):?><details><summary>Record confirmed affiliate commission</summary><form method="post"><?=csrf_field()?><input type="hidden" name="placement" value="<?=e($r['placement'])?>"><label>Order or affiliate statement reference <input name="reference" required maxlength="125"></label><label>Commission received (USD) <input type="number" min=".01" step=".01" name="commission" required></label><button class="button" name="action" value="sale">Record received commission</button></form></details>
 <?php elseif($r['kind']==='sale'):?><form method="post"><?=csrf_field()?><input type="hidden" name="placement" value="<?=e($r['placement'])?>"><input type="hidden" name="reference" value="<?=e($r['reference'])?>"><label>Refund statement reference <input name="adjustment" maxlength="125" required></label><label>Commission reversed (USD) <input name="commission" type="number" min=".01" step=".01" required></label><button class="button" name="action" value="refund">Record reversal</button></form><?php endif;?></article><?php endforeach;?>
+<?php elseif($tab==='affiliate'):
+$items=ad_query($db,"SELECT o.*,p.brand,p.affiliate_bp FROM vp3_aff_orders o JOIN vp3_ad_placements p ON p.id=o.placement ORDER BY updated DESC,o.id LIMIT 41 OFFSET $offset")->fetchAll();
+foreach(array_slice($items,0,40) as $o):$due=(int)$o['commission']-(int)$o['funded'];?><article class="admin-card"><h3><?=e($o['order_ref'])?></h3><p>Brand #<?=(int)$o['brand']?> · Merchandise <?=ad_money((int)$o['eligible'])?> · Refunded <?=ad_money((int)$o['returned'])?> · Net commission <?=ad_money((int)$o['commission'])?> · Artist share <?=ad_money(ad_share((int)$o['commission'],(int)$o['affiliate_bp']))?></p>
+<?php if($due>0):?><form method="post"><?=csrf_field()?><input type="hidden" name="order_id" value="<?=e($o['id'])?>"><input type="hidden" name="expected" value="<?=$due?>"><label>Merchant payment receipt <input required name="receipt" maxlength="125"></label><button name="action" value="affiliate_funds">Confirm <?=ad_money($due)?> received</button></form><?php else:?><p>Balance due $0.00</p><?php endif;?></article><?php endforeach;?>
 <?php elseif($tab==='deals'):
 $items=ad_query($db,"SELECT d.id,d.version,d.title,d.status,d.seconds,d.start_sec,d.render_bp,d.affiliate_bp,c.brief,u.display_name FROM vp3_ad_deals d JOIN vp3_ad_campaigns_v1 c ON c.id=d.campaign JOIN users u ON u.id=d.artist ORDER BY d.created_at DESC,d.id LIMIT 41 OFFSET $offset")->fetchAll();
 foreach(array_slice($items,0,40) as $d):?><article class="admin-card"><h3><?=e($d['display_name'].' · '.$d['title'])?></h3><p><?=e(json_decode($d['brief'],true)['brand'].' · '.$d['status'])?> · Start <?=(int)$d['start_sec']?>s · Duration <?=(int)$d['seconds']?>s · Artist share of PPR <?=($d['render_bp']/100)?>% · Artist share of commissions <?=($d['affiliate_bp']/100)?>%</p>

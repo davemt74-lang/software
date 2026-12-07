@@ -1,0 +1,11 @@
+VP3 merchant purchase reporting (USD)
+Capture vp3_click from the product URL and retain it on the order when checkout begins. From your server, POST a complete snapshot to the reporting URL from Commerce after the order is fully paid and again after each completed refund. The signing key stays on your server.
+
+Content-Type: application/json
+X-VP3-Timestamp: current Unix epoch seconds
+X-VP3-Signature: lowercase hex HMAC-SHA256 using the displayed signing key as text over STORE_ID + "." + TIMESTAMP + "." + EXACT_REQUEST_BODY
+
+{"status":"paid","click":"32-character VP3 click ID","order":"unique-store-order-id","currency":"USD","lines":[{"product":"catalog-product-id","eligible":10000,"refunded":0}]}
+
+The store ID is the store query parameter in the reporting URL. Amounts are integer cents. Eligible is the original product merchandise amount after discounts, excluding shipping and tax. Refunded is the cumulative completed merchandise refund on that line, from zero up to eligible. Send all product lines; VP3 matches the campaign product. For a $25 partial return on the example order, resend the same order with refunded set to 2500. Keep original amounts and store order IDs stable. Do not include customer contact information.
+HTTP 204 acknowledges a report. Retry delivery with a fresh timestamp and signature on temporary errors. Repeated snapshots never add another commission. Investigate HTTP 401 (signature/time), 403 (disconnected), 409 (conflict or unsupported settlement), or 422 (invalid amounts/IDs).

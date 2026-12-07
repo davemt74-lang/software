@@ -96,6 +96,7 @@ function ad_record_purchase(PDO $db, array $placement, string $reference, int $a
 function ad_confirm_external_purchase(PDO $db, int $actor, string $token, string $reference): void
 {
     ad_tx($db, static function () use ($db,$actor,$token,$reference) {
+        if(table_exists('vp3_aff_clicks')&&ad_row($db,'SELECT placement FROM vp3_aff_clicks WHERE placement=?',[$token]))throw new DomainException('This store reports checkout through VP3.');
         $order = ad_text($reference,125);
         $p = ad_row($db,'SELECT * FROM vp3_ad_placements WHERE id=?'.ad_lock($db),[$token]);
         if ($actor<1 || !$p || $p['product'] || !ad_row($db,"SELECT id FROM vp3_ad_events WHERE placement=? AND kind='click'",[$token])) {
@@ -129,16 +130,17 @@ function ad_inbox_offers(PDO $db, int $shopper, string $bucket='inbox'): array
     $considering = $bucket==='considering';
     $predicate = $considering ? 'o.considered_at IS NOT NULL AND o.saved_at IS NULL' : 'o.saved_at IS NOT NULL';
     $date = $considering ? 'considered_at' : 'saved_at';
-    $rows = ad_query($db, "SELECT o.placement,o.product_name,o.brand_name,o.attachment_name,o.attachment_key,o.requires_checkout,h.campaign held
+    $refunded=table_exists('vp3_aff_orders')?"(SELECT CASE WHEN COUNT(*)>0 AND SUM(a.eligible-a.returned)=0 THEN 1 ELSE 0 END FROM vp3_aff_orders a WHERE a.placement=o.placement)":"0";
+    $rows = ad_query($db, "SELECT $refunded refunded,o.placement,o.product_name,o.brand_name,o.attachment_name,o.attachment_key,o.requires_checkout,h.campaign held
         FROM vp3_ad_offers o JOIN vp3_ad_placements p ON p.id=o.placement
         LEFT JOIN vp3_ad_holds h ON h.campaign=p.campaign
         WHERE o.shopper=? AND $predicate ORDER BY o.$date DESC,o.placement DESC", [$shopper]);
     $offers = [];
     foreach ($rows as $row) {
         $token = $row['placement'];
-        $offers[] = ['product'=>$row['product_name'],'brand'=>$row['brand_name'],'attachment'=>$row['attachment_name'],'paid'=>(bool)$row['requires_checkout'],
+        $offers[] = ['product'=>$row['product_name'],'brand'=>$row['brand_name'],'attachment'=>$row['attachment_name'],'paid'=>(bool)$row['requires_checkout'],'refunded'=>(bool)$row['refunded'],
             'shop_url'=>$row['held'] ? null : url('/ad-visit.php?p='.$token),
-            'promo_url'=>$considering || $row['held'] || !$row['attachment_key'] ? null : url('/ad-offer.php?promo='.$token)];
+            'promo_url'=>$row['refunded'] || $considering || $row['held'] || !$row['attachment_key'] ? null : url('/ad-offer.php?promo='.$token)];
     }
     return $offers;
 }
@@ -148,6 +150,7 @@ function ad_inbox_promotion(PDO $db, int $shopper, string $token): string
     $offer = ad_row($db, 'SELECT p.brand,o.attachment_key FROM vp3_ad_offers o JOIN vp3_ad_placements p ON p.id=o.placement
         WHERE o.placement=? AND o.shopper=? AND o.saved_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM vp3_ad_holds h WHERE h.campaign=p.campaign)', [$token,$shopper]);
     if (!$offer) throw new DomainException('Promotion unavailable.');
+    if(table_exists('vp3_aff_orders')&&ad_row($db,'SELECT placement FROM vp3_aff_orders WHERE placement=? GROUP BY placement HAVING SUM(eligible-returned)=0',[$token]))throw new DomainException('This order was refunded.');
     $target = ad_offer_choices($db, (int)$offer['brand'])[$offer['attachment_key']] ?? null;
     if (!$target) throw new DomainException('This promotion has ended or is unavailable.');
     return campaigns_rewards_campaign_url_v100($target['slug']);

@@ -1,0 +1,35 @@
+<?php
+// Executed by WP-CLI against a disposable installation with the actual WooCommerce plugin.
+$root=getenv('VP3_AFF_REPO');
+$bridge=static function(string $mode,string $arg='',string $stdin='')use($root):string{
+    $cmd=[PHP_BINARY,$root.'/tests/affiliate-network.php',$mode];if($arg!=='')$cmd[]=$arg;
+    $proc=proc_open($cmd,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    fwrite($pipes[0],$stdin);fclose($pipes[0]);$out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+    if(proc_close($proc)!==0)throw new RuntimeException($err.$out);
+    return trim($out);
+};
+$product=new WC_Product_Simple();$product->set_name('VP3 shirt');$product->set_regular_price('100.00');$product->set_status('publish');$product->save();
+$click=$bridge('--woo-setup',(string)$product->get_id());
+if(!preg_match('/^[a-f0-9]{32}$/D',$click))throw new RuntimeException('Missing click');
+update_option('vp3_affiliate_store',['id'=>str_repeat('a',32),'secret'=>str_repeat('b',64),'endpoint'=>'https://store-report.example/affiliate-report.php?store='.str_repeat('a',32)],false);
+add_filter('pre_http_request',static function($response,$args,$url)use($bridge){
+    if(!str_starts_with($url,'https://store-report.example/'))return $response;
+    $bridge('--woo-receive','',wp_json_encode(['body'=>$args['body'],'headers'=>['timestamp'=>$args['headers']['X-VP3-Timestamp'],'signature'=>$args['headers']['X-VP3-Signature']]]));
+    return ['headers'=>[],'body'=>'','response'=>['code'=>204,'message'=>'No Content'],'cookies'=>[]];
+},10,3);
+$_COOKIE['vp3_affiliate_click']=$click;
+$order=wc_create_order();
+$order->add_product($product,1);$order->set_currency('USD');$order->calculate_totals();
+do_action('woocommerce_checkout_create_order',$order,[]);$order->save();$order->payment_complete('vp3-test-transaction');
+if(!wc_get_order($order->get_id())->get_date_paid())throw new RuntimeException('Woo did not mark the order paid');
+if(!as_has_scheduled_action('vp3_affiliate_send_order',[$order->get_id(),0],'vp3-affiliate'))throw new RuntimeException('Paid hook did not enqueue reporting');
+do_action('vp3_affiliate_send_order',$order->get_id(),0);
+$item=array_key_first($order->get_items());
+foreach([25,75] as $amount){
+    $refund=wc_create_refund(['order_id'=>$order->get_id(),'amount'=>$amount,'reason'=>'VP3 integration test',
+        'refund_payment'=>false,'line_items'=>[$item=>['qty'=>0,'refund_total'=>$amount,'refund_tax'=>[]]]]);
+    if(is_wp_error($refund))throw new RuntimeException($refund->get_error_message());
+    do_action('vp3_affiliate_send_order',$order->get_id(),0);
+    do_action('vp3_affiliate_send_order',$order->get_id(),0);
+}
+echo $bridge('--woo-verify')."\n";
