@@ -70,3 +70,9 @@ Run Database Upgrade to enable replacement requests. On a claimed item,
 choose Can’t find it, type or dictate a suggestion and tap Ask owner. In
 private Agent Chat, Use accepts the suggestion and keeps the claimant, Keep
 looking keeps the original, and Skip this time closes the item as cancelled.
+
+Optional replacement photos
+Run Database Upgrade to enable the photo attachment. A claimant can use
+Take photo or Choose photo, review or remove the preview, then tap Ask owner.
+Only that paired phone and the owner in the original private Chat can open
+the submitted photo. Other shared phones see the replacement decision.

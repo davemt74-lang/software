@@ -136,7 +136,7 @@
 
   async function request(action, data = {}, keepalive = false) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), action === 'chat_send' ? 90000 : ['information_attach_file','information_download'].includes(action)?30000:10000);
+    const timer = setTimeout(() => controller.abort(), action === 'chat_send' ? 90000 : (['information_attach_file','information_download'].includes(action)||(action==='task_list_reply'&&data.photo))?30000:10000);
     const target=new URL(endpoint);
     if(action==='information_attach_file')target.searchParams.set('information_file','1');
     try {

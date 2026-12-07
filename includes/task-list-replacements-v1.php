@@ -31,7 +31,7 @@ function vp3_replacement_chat_v1(PDO $pdo,array $u,int $agent,int $preferred): i
 }
 
 /** The caller owns the account lock and has verified the phone credential and item revision. */
-function vp3_replacement_ask_v1(PDO $pdo,array $u,array $g,array $list,array $task,array $a,mixed $text,DateTimeImmutable $now): string
+function vp3_replacement_ask_v1(PDO $pdo,array $u,array $g,array $list,array $task,array $a,mixed $text,DateTimeImmutable $now,mixed $photo=null): string
 {
     if(!table_exists('agent_task_replacements_v1'))throw new RuntimeException('Run Database Upgrade for replacement requests.',503);
     if($a['assignee_ref']!==$g['share_ref']||$a['response']!=='accepted')throw new RuntimeException('Claim this item first.',403);
@@ -51,6 +51,15 @@ function vp3_replacement_ask_v1(PDO $pdo,array $u,array $g,array $list,array $ta
     $mid=(int)$pdo->lastInsertId();
     $pdo->prepare('INSERT INTO agent_task_replacements_v1(message_id,conversation_id,owner_user_id,agent_scope_id,list_id,task_id,share_ref,share_revision,assignment_revision,task_revision,original_title,suggestion) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
         ->execute([$mid,$cid,$owner,$agent,$list['id'],$task['id'],$g['share_ref'],$g['revision'],$a['revision'],$task['revision'],$task['title'],$title]);
+    if($photo!==null){
+        if(!table_exists('agent_task_replacement_photos_v1'))throw new RuntimeException('Run Database Upgrade to attach photos.',503);
+        if(!is_string($photo)||strlen($photo)>262144)throw new RuntimeException('Photo too large.',413);
+        require_once __DIR__.'/phone-information-exchange-v1.php';
+        require_once __DIR__.'/phone-information-files-v1.php';
+        $file=vp3_phone_file_parse_v1($photo,true);
+        if($file['mime']!=='image/jpeg')throw new RuntimeException('Choose a JPEG replacement preview.',422);
+        $pdo->prepare('INSERT INTO agent_task_replacement_photos_v1(message_id,jpeg) VALUES(?,?)')->execute([$mid,$file['bytes']]);
+    }
     $pdo->prepare('UPDATE chat_conversations SET updated_at=? WHERE id=? AND user_id=?')->execute([$now->format('Y-m-d H:i:s'),$cid,$owner]);
     return 'Replacement request sent to Agent Chat.';
 }
@@ -59,8 +68,17 @@ function vp3_replacement_page_v1(PDO $pdo,int $list,array $ids): array
 {
     if(!$ids||!table_exists('agent_task_replacements_v1'))return [];
     $marks=implode(',',array_fill(0,count($ids),'?'));
-    $q=$pdo->prepare("SELECT r.* FROM agent_task_replacements_v1 r JOIN (SELECT MAX(message_id) AS mid FROM agent_task_replacements_v1 WHERE list_id=? AND task_id IN ($marks) GROUP BY task_id) latest ON latest.mid=r.message_id");
+    $hasPhoto=table_exists('agent_task_replacement_photos_v1')?'EXISTS(SELECT 1 FROM agent_task_replacement_photos_v1 f WHERE f.message_id=r.message_id)':'0';
+    $q=$pdo->prepare("SELECT r.*,$hasPhoto AS has_photo FROM agent_task_replacements_v1 r JOIN (SELECT MAX(message_id) AS mid FROM agent_task_replacements_v1 WHERE list_id=? AND task_id IN ($marks) GROUP BY task_id) latest ON latest.mid=r.message_id");
     $q->execute([$list,...$ids]);return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'task_id');
+}
+
+function vp3_replacement_photo_v1(PDO $pdo,int $mid): ?string
+{
+    if(!table_exists('agent_task_replacement_photos_v1'))return null;
+    $q=$pdo->prepare('SELECT jpeg FROM agent_task_replacement_photos_v1 WHERE message_id=?');
+    $q->execute([$mid]);$jpeg=$q->fetchColumn();
+    return $jpeg===false?null:'data:image/jpeg;base64,'.base64_encode($jpeg);
 }
 
 function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $input,DateTimeImmutable $now): array
@@ -102,6 +120,6 @@ function vp3_replacement_owner_v1(PDO $pdo,array $u,array $p,int $cid,array $inp
                 $pdo->prepare('UPDATE agent_task_replacements_v1 SET decision=? WHERE message_id=?')->execute([$choice,$mid]);$state=$choice;
             }
         }
-        return ['ok'=>true,'decision'=>$state,'original'=>$r['original_title'],'suggestion'=>$r['suggestion'],'list'=>$list['title']];
+        return ['ok'=>true,'decision'=>$state,'original'=>$r['original_title'],'suggestion'=>$r['suggestion'],'list'=>$list['title'],'photo'=>vp3_replacement_photo_v1($pdo,$mid)];
     });
 }

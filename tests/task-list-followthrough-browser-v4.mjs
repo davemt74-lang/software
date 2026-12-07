@@ -115,6 +115,24 @@ try{
   const suggested='Alternate '+suffix;
   await a.evaluate(value=>emitVoice(value),suggested);
   assert.equal(await own.getByLabel('Suggest a replacement').inputValue(),suggested);
+  const sample=await a.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=600;canvas.height=400;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#f7f2d2';ctx.fillRect(0,0,600,400);
+    ctx.font='bold 45px sans-serif';ctx.fillStyle='#252525';ctx.fillText('32 oz · $4.49',35,170);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const picked={name:'label.png',mimeType:'image/png',buffer:Buffer.from(sample,'base64')};
+  for(const label of ['Take photo','Choose photo']){
+    const [picker]=await Promise.all([a.waitForEvent('filechooser'),own.getByRole('button',{name:label,exact:true}).click()]);
+    assert.equal(await picker.element().getAttribute('capture'),label==='Take photo'?'environment':null);
+    await picker.setFiles(picked);
+    await own.getByAltText('Replacement photo preview').waitFor();
+    if(label==='Take photo'){
+      await own.getByRole('button',{name:'Remove photo',exact:true}).click();
+      assert.equal(await own.getByAltText('Replacement photo preview').count(),0);
+    }
+  }
+  const preview=await own.getByAltText('Replacement photo preview').getAttribute('src');
   await own.getByRole('button',{name:'Ask owner'}).click();
   await own.getByText('Waiting for owner · '+suggested,{exact:true}).waitFor();
   const saved=JSON.parse(execFileSync(process.env.VP3_PHP_BINARY||'php',['-r',
@@ -125,6 +143,11 @@ try{
     const post=document.createElement('article');document.body.append(post);
     window.VP3TaskChatActionsV1.bind(post,JSON.parse(saved.context_json),{scope:{owner:1,agent:7,cid:Number(saved.conversation_id)},messageId:Number(saved.id),current:()=>true});
   },saved);
+  await ownerChat.getByAltText('Shopper’s replacement photo').waitFor();
+  assert.equal(await ownerChat.getByAltText('Shopper’s replacement photo').getAttribute('src'),preview);
+  await own.getByRole('button',{name:'View your photo',exact:true}).click();
+  await own.getByAltText('Submitted replacement photo').waitFor();
+  ck(await own.getByAltText('Submitted replacement photo').getAttribute('src')===preview,'requesting phone and private Chat display the reviewed image '+suffix);
   await ownerChat.getByRole('button',{name:'Use '+suggested,exact:true}).click();
   await ownerChat.getByText('Replacement approved.',{exact:true}).waitFor();await ownerChat.close();
   for(const device of [a,b])await device.getByRole('button',{name:'Refresh shared lists'}).click();

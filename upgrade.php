@@ -356,6 +356,7 @@ function vp3_upgrade_complete(?PDO $schemaConnection = null): bool
         && table_exists('agent_task_list_items_v1')
         && table_exists('agent_task_list_actions_v1')
         && table_exists('agent_task_list_settings_v4')
+        && table_exists('agent_task_replacement_photos_v1')
         && table_exists('agent_task_replacements_v1')
         && table_exists('agent_task_list_assignments_v4')
         && table_exists('agent_task_list_phone_prefs_v4')
