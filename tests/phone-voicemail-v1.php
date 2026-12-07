@@ -151,6 +151,12 @@ try{
  c(api('GET',$returnScope)['state']['voicemails']===[]&&api('GET',$returnScope+['view'=>'idle'])['state']['recent_call_ids']===[],'participant view omits private recordings and call notification IDs');
  bad(fn()=>vp3_phone_recording_audio_any_v1($pdo,user(),'job-'.$id),'private playback rechecks participant scope');
  unset($GLOBALS['fixture_participant_scope']);
+ $timeline=$returnState['delivery_timelines']['legacy-201'];
+ c($timeline['chat']['conversation_id']===12&&$timeline['chat']['agent_id']===7&&$timeline['chat']['message_id']>0&&$timeline['chat']['posted_at']!==''&&$timeline['voice']==='unconfirmed'&&$timeline['voicemail_id']==='job-'.$id,'legacy delivery links the exact owner Chat and saved voicemail without inventing playback');
+ c(!isset($idle['delivery_timelines']),'idle polling skips call timelines');
+ $GLOBALS['fixture_participant_scope']=['participant_id'=>99,'owner_user_id'=>1];
+ c(api('GET',$returnScope)['state']['delivery_timelines']===[],'participant never receives owner delivery receipts');
+ unset($GLOBALS['fixture_participant_scope']);
  $prep=api('GET',$returnScope+['action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']])['preparation'];
  c($prep['quote']==='Please return my call tomorrow'&&$prep['voicemail_id']==='job-'.$id,'callback preparation reads the signed voicemail transcript and original audio');
  bad(fn()=>api('GET',['conversation_id'=>11,'agent_id'=>0,'action'=>'callback_preparation','number_id'=>1,'anchor'=>$toReturn['anchor']]),'another owner Chat cannot open this caller preparation');
@@ -230,10 +236,21 @@ try{
  $pdo->exec('DELETE FROM phone_browser_deliveries_v1');
  $pdo->exec("UPDATE phone_recording_jobs_v1 SET state='failed' WHERE state IN ('queued','transcribing','analyzing')");
  $vmSettings=vp3_phone_voicemail_raw_v1($pdo,1,7,1);$vmSettings['transcribe']=0;$vmSettings['announce']=1;vp3_phone_voicemail_write_v1($pdo,$vmSettings);
+ $pdo->exec('CREATE TEMPORARY TABLE team_user_presence(user_id INTEGER PRIMARY KEY,agent_voice_enabled INTEGER)');
+ $pdo->exec('INSERT INTO team_user_presence VALUES(1,0)');
  $signalCall=vm_call(950);$signalCall['conversation_id']=11;$signalCall['chat_agent_id']=0;
  $incoming=vp3_phone_workspace_delivery_v1($pdo,$signalCall,'call','call:legacy-950','Incoming phone call.');
  $incomingAgain=vp3_phone_workspace_delivery_v1($pdo,$signalCall,'call','call:legacy-950','Incoming phone call.');
  c($incoming===$incomingAgain,'incoming signal and Chat card are idempotent on the original carrier receipt');
+ $timeline950=static fn()=>api('GET',['conversation_id'=>11,'agent_id'=>0])['state']['delivery_timelines']['legacy-950'];
+ $pdo->exec('UPDATE team_user_presence SET agent_voice_enabled=1 WHERE user_id=1');
+ c($timeline950()['voice']==='off'&&$timeline950()['chat']['message_id']===$incoming['message_id'],'arrival-time saved Off survives a later preference change and repeated carrier delivery');
+ $receiptId=(int)$incoming['message_id'];
+ $pdo->exec('UPDATE phone_browser_deliveries_v1 SET chat_message_id='.((int)$incoming['message_id']+1000000)." WHERE owner_user_id=1 AND event_key='call:legacy-950'");
+ c($timeline950()['chat']===null&&$timeline950()['voice']==='unconfirmed','missing original message never resolves to a guessed Chat or voice receipt');
+ $pdo->exec("UPDATE phone_browser_deliveries_v1 SET chat_message_id=$receiptId WHERE owner_user_id=1 AND event_key='call:legacy-950'");
+ c(!isset(api('GET',['conversation_id'=>21,'agent_id'=>0],2)['state']['delivery_timelines']['legacy-950']),'another assigned owner cannot read a call timeline');
+ $pdo->exec('DROP TABLE team_user_presence');
  $signals=vp3_operator_phone_signal_summary_v1($pdo,$scope);
  c(count($signals)===1&&$signals[0]['kind']==='incoming'&&$signals[0]['priority']==='high'&&$signals[0]['message_id']===$incoming['message_id'],'Operator summary points to the exact high-priority Chat call card');
  c(vp3_operator_phone_signal_summary_v1($pdo,$foreignScope)===[],'another owner cannot see Operator signals');
@@ -244,6 +261,7 @@ try{
  c(action('operator_signal_claim')['signal']===null,'another tab cannot claim the same active announcement lease');
  $denied=false;try{action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>str_repeat('f',32),'spoken'=>true]);}catch(RuntimeException){$denied=true;}c($denied,'forged acknowledgement cannot consume the signal');
  c(action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>$claim['claim'],'spoken'=>false])['acknowledged'],'interrupted announcement releases its native lease');
+ c($timeline950()['voice']==='deferred'&&$timeline950()['announced_at']===null,'deferred playback is not a completed announcement');
  c(!str_contains($claim['speech'],'Mine'),'default incoming announcement omits the saved contact name');
  $names=action('set_caller_names',['enabled'=>true,'revision'=>0])['caller_names'];
  c($names['enabled']&&$names['revision']===1&&!vp3_phone_caller_names_v1($pdo,2)['enabled'],'spoken names are an opt-in per account');
@@ -251,6 +269,7 @@ try{
  action('set_caller_names',['enabled'=>false,'revision'=>1]);
  c(action('operator_signal_ack',['message_id'=>$claim['message_id'],'claim'=>$claim['claim'],'spoken'=>true])['acknowledged'],'completed native playback acknowledges the signal');
  c(action('operator_signal_claim')['signal']===null,'completed announcement is not repeated on the next page or poll');
+ c($timeline950()['voice']==='spoken'&&$timeline950()['announced_at']!==null,'only confirmed playback gets an announcement time');
  c(vp3_operator_phone_signal_summary_v1($pdo,$scope)[0]['announced'],'Top of Mind reports the completed announcement without removing its call card');
 
  $received=vm_receipt($signalCall,950);$signalJobId=vp3_phone_recording_job_id_v1($received['recording']['id']);

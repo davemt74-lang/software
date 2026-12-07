@@ -460,6 +460,23 @@ try{
  await check('a new Chat initializes through its canonical conversation before phone credentials',async()=>{await enable();assert.equal(apiCalls.find(c=>c.action==='token').conversation_id,12);});
  await check('mobile drawer has one body scroll and unclipped controls',async()=>{await page.setViewportSize({width:320,height:740});const bounds=await page.locator('.vp3-phone-panel').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=321);const layout=await page.locator('.vp3-phone-panel').evaluate(panel=>({width:panel.clientWidth,scroll:panel.scrollWidth,body:getComputedStyle(panel.querySelector('.vp3-phone-body')).overflowY}));assert.ok(layout.scroll<=layout.width+1);assert.equal(layout.body,'auto');const labels=await page.locator('.vp3-phone-tabs button').evaluateAll(buttons=>buttons.map(button=>{const range=document.createRange();range.selectNodeContents(button);return {width:range.getBoundingClientRect().width,available:button.clientWidth-4,lines:range.getClientRects().length,height:button.clientHeight};}));assert.ok(labels.every(label=>label.lines===1&&label.width<=label.available+1&&label.height>=44),'Mobile tab labels fit on one line with touch-sized buttons');await fs.mkdir(path.join(root,'tests/artifacts'),{recursive:true});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-mobile.png')});await page.setViewportSize({width:1360,height:900});await page.screenshot({path:path.join(root,'tests/artifacts/phone-workspace-desktop.png')});});
  await fresh();await enable();
+ await check('owner delivery timeline keeps exact Chat and voicemail destinations through polling',async()=>{
+  const id='legacy-81';state.calls=[historyCall(id,{source_kind:'legacy',state:'voicemail_ready'})];
+  state.voicemails=[{id:'job-82',kind:'voicemail',call_id:id,state:'ready',peer_e164:'+16025550777'}];
+  state.delivery_timelines={[id]:{chat:{conversation_id:10,agent_id:2,message_id:83,posted_at:'2026-11-23 14:00:00'},voice:'deferred',announced_at:null,voicemail_id:'job-82'}};
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());await page.getByRole('tab',{name:'Recent calls',exact:true}).click();
+  const details=page.locator('[data-delivery-call="legacy-81"]');
+  await details.locator('summary').click();assert.match(await details.innerText(),/Announcement deferred/);
+  assert.match(await details.getByRole('link',{name:'Open Chat message'}).getAttribute('href'),/chat\.php\?agent=2&conversation_id=10&message_id=83$/);
+  state.delivery_timelines[id].voice='spoken';state.delivery_timelines[id].announced_at='2026-11-23T14:00:03Z';
+  await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());assert.equal(await details.evaluate(el=>el.open),true);
+  assert.match(await details.innerText(),/Browser reported announcement played/);
+  await details.getByRole('button',{name:'View voicemail'}).click();
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.deliveryVoicemail),'job-82');
+  state.delivery_timelines={};await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());
+  assert.equal(await page.locator('[data-delivery-call]').count(),0);
+ });
+ await fresh();await enable();
  await check('Recent calls combines browser and legacy history; legacy Chat callback starts a new authorized call',async()=>{
   state.calls=[{id:90,public_id:'d'.repeat(32),call_id:'d'.repeat(32),direction:'outbound',peer_e164:'+16025550666',phone_e164:'+16025550111',state:'completed',source_kind:'browser',browser_control:true,created_at:'2026-11-23T12:00:00Z'},{id:91,public_id:'legacy-91',call_id:'legacy-91',number_id:1,direction:'inbound',peer_e164:'+16025550777',phone_e164:'+16025550111',state:'voicemail_ready',source_kind:'legacy',browser_control:false,created_at:'2026-11-23T11:00:00Z'}];
   await page.evaluate(()=>VP3PhoneWorkspaceV1.refresh());await page.getByRole('tab',{name:'Recent calls',exact:true}).click();assert.equal(await page.locator('.vp3-phone-section:not([hidden]) .vp3-phone-row').count(),2);

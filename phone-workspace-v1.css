@@ -144,3 +144,11 @@
 
 .vp3-phone-live-caption .vp3-phone-suggestion .vp3-phone-danger{justify-self:start;width:100%;min-height:44px}
 .vp3-phone-live-caption .vp3-phone-suggestion .vp3-phone-primary{justify-self:start;width:100%;min-height:44px}
+
+.vp3-phone-delivery-group{border-bottom:1px solid #edf0f4}
+.vp3-phone-delivery-group>.vp3-phone-row{border-bottom:0}
+.vp3-phone-delivery{padding:0 0 10px;min-width:0}
+.vp3-phone-delivery summary{cursor:pointer;padding:8px 0;font-weight:600}
+.vp3-phone-delivery ol{margin:0;padding-inline-start:24px}
+.vp3-phone-delivery li{padding:4px 0;overflow-wrap:anywhere}
+.vp3-phone-delivery li>strong,.vp3-phone-delivery li>span{display:block}
