@@ -111,6 +111,8 @@ class LegacyPhoneTaskPDO extends ListTestPDO {public function inTransaction():bo
 $legacyRoot=sys_get_temp_dir().'/task-phone-legacy-'.bin2hex(random_bytes(8));mkdir($legacyRoot,0700);$legacyFile=$legacyRoot.'/state.sqlite';$pdo->exec('VACUUM INTO '.$pdo->quote($legacyFile));$original=$pdo;
 try{
     $pdo=new LegacyPhoneTaskPDO('sqlite:'.$legacyFile);$pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);$pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);$pdo->sqliteCreateFunction('NOW',fn()=>gmdate('Y-m-d H:i:s'));$pdo->sqliteCreateFunction('LAST_INSERT_ID',fn($n)=>$n);
+    $lock=vp3_phone_transaction_v1($pdo,fn()=>['active'=>reminder_owner_lock_v1($pdo,1)]);
+    ck($lock['active'],'owner decision recognizes a coordinator-owned SQLite transaction before PHP 8.4');
     $catalog=phone('b','task_lists');ck(count($catalog['lists'])===1,'phone reads honor coordinator-owned transactions on legacy SQLite PDO');
     $view=phoneRead('b',$catalog['lists'][0]['ref']);$item=$view['items'][0];phone('b','task_list_check',phoneCheck($view['ref'],$view,$item,!in_array($item['status'],['completed','cancelled'],true)));ck(true,'legacy SQLite phone check-off joins the canonical transaction');
     phone('b','task_list_add',['share_ref'=>$view['ref'],'share_revision'=>$view['share_revision'],'list_revision'=>$view['revision'],'title'=>'Legacy SQLite item','request_id'=>'legacy-phone-item']);ck(true,'legacy SQLite phone add joins the canonical transaction');
