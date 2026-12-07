@@ -189,6 +189,25 @@ try{
   const packageLink=await page.getByRole('link',{name:'Download configured Shopify app'}).getAttribute('href');
   const shopZip=await page.request.get(origin+'/affiliate-stores.php'+packageLink);
   assert.equal(shopZip.status(),200);assert.equal((await shopZip.body()).subarray(0,2).toString(),'PK');
+  const storefront=await browser.newPage();
+  await storefront.route('**/products/test-shirt?*',r=>r.fulfill({contentType:'text/html',body:'<html><head></head></html>'}));
+  let writes=0;
+  await storefront.route('**/fr/cart/update.js',r=>{
+    writes++;
+    assert.equal(r.request().method(),'POST');
+    assert.deepEqual(r.request().postDataJSON(),{attributes:{vp3_click:click}});
+    return r.fulfill({json:{ok:true}});
+  });
+  await storefront.addInitScript(()=>{window.Shopify={routes:{root:'/fr/'}}});
+  const embed=path.resolve('integrations/shopify/extensions/vp3-affiliate/assets/vp3-click.js');
+  await storefront.goto(origin+'/products/test-shirt?vp3_click=invalid');
+  await storefront.addScriptTag({path:embed});
+  assert.equal(writes,0);
+  await storefront.goto(origin+'/products/test-shirt?vp3_click='+click);
+  const saved=storefront.waitForResponse('**/fr/cart/update.js');
+  await storefront.addScriptTag({path:embed});await saved;assert.equal(writes,1);
+  await storefront.close();
+  console.log('PASS Shopify theme embed carries a valid click into the localized storefront cart');
   console.log('PASS merchant connections, installable downloads, first-party link, signed purchase, refund and merchant reporting');
   console.log('PASS platform-only moderation, artist listing, brand offer, private band feed, acceptance, excerpt playback and admin terms');
   console.log('PASS desktop and mobile create, catalog prefill, supplied image, real photo preview, external product, revision and pause');

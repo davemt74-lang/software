@@ -5,6 +5,7 @@ declare(strict_types=1);
 function aff_install(PDO $db): void
 {
     foreach ([
+        'shop_bindings'=>"shop VARCHAR(100) PRIMARY KEY, store CHAR(32) NOT NULL UNIQUE",
         'stores'=>"id CHAR(32) PRIMARY KEY, brand BIGINT NOT NULL, platform VARCHAR(12) NOT NULL, host VARCHAR(190) NOT NULL, shop VARCHAR(190) NOT NULL, client VARCHAR(100) NOT NULL, secret TEXT NOT NULL, active INT NOT NULL, UNIQUE(brand,platform,host)",
         'clicks'=>"placement CHAR(32) PRIMARY KEY, store CHAR(32) NOT NULL, item VARCHAR(100) NOT NULL, rate INT NOT NULL",
         'orders'=>"id CHAR(64) PRIMARY KEY, placement CHAR(32) NOT NULL, store CHAR(32) NOT NULL, order_ref VARCHAR(100) NOT NULL, eligible BIGINT NOT NULL, returned BIGINT NOT NULL, commission BIGINT NOT NULL, funded BIGINT NOT NULL, artist_funded BIGINT NOT NULL, receipt VARCHAR(150) NOT NULL, updated BIGINT NOT NULL",

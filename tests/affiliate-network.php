@@ -85,3 +85,37 @@ aff_native_order($db,$native);$native['payment_status']='partially_refunded';$na
 check((int)ad_row($db,'SELECT commission FROM vp3_aff_orders WHERE placement=?',[$n])['commission']===750,'native Commerce paid order and confirmed refund use the same rates');
 $native['amount_refunded_cents']=10000;$native['payment_status']='refunded';aff_native_order($db,$native);
 check((int)ad_row($db,'SELECT commission FROM vp3_aff_orders WHERE placement=?',[$n])['commission']===0,'native full refund closes commission');
+
+require_once dirname(__DIR__).'/includes/affiliate-shopify-install.php';
+$domain='hosted.myshopify.com';
+$state=['brand'=>2,'until'=>time()+90,'nonce'=>'nonce','shop'=>$domain];
+$query=['code'=>'code','shop'=>$domain,'state'=>'nonce'];
+$query['hmac']=hash_hmac('sha256',http_build_query($query,'','&',PHP_QUERY_RFC3986),$secret);
+check(aff_shopify_callback_valid($query,$state,2,$secret)&&!aff_shopify_callback_valid($query,$state,3,$secret)&&!aff_shopify_callback_valid(['state'=>'changed']+$query,$state,2,$secret),'Shopify install verifies the callback signature, shop, actor and nonce');
+$subscriptions=[];
+$http=static function($method,$url,$headers,$body)use($domain,&$subscriptions){
+    if(str_ends_with($url,'/access_token'))return ['json'=>['access_token'=>'temporary-token','expires_in'=>3600,'scope'=>'read_orders']];
+    if(!str_ends_with($url,'/2026-10/graphql.json')||!in_array('X-Shopify-Access-Token: temporary-token',$headers,true))throw new LogicException('Unexpected API target or token');
+    $vars=(array)$body['variables'];$q=$body['query'];
+    if(str_contains($q,'myshopifyDomain'))$data=['shop'=>['myshopifyDomain'=>$domain,'primaryDomain'=>['host'=>'merchant.example']]];
+    elseif(isset($vars['topic'])){
+        $subscriptions[$vars['input']['uri']][]=['topic'=>$vars['topic']];$data=['webhookSubscriptionCreate'=>['webhookSubscription'=>['id'=>'sub'],'userErrors'=>[]]];
+    }else $data=['webhookSubscriptions'=>['nodes'=>$subscriptions[$vars['uri']]??[]]];
+    return ['json'=>['data'=>$data]];
+};
+$connect=static fn(int $brand)=>aff_shopify_install($db,$brand,$domain,'code','app-client',$secret,'https://vp3.example/affiliate-report.php',$http);
+$connect(2);$connect(2);
+$installed=ad_row($db,'SELECT * FROM vp3_aff_stores WHERE shop=?',[$domain]);
+$callback=array_key_first($subscriptions);
+check($installed['active']&&$installed['host']==='merchant.example'&&count($subscriptions[$callback])===3&&!str_contains(json_encode($installed),'temporary-token'),'hosted Shopify verifies ownership, registers three subscriptions once and discards OAuth credentials');
+rejects(fn()=>$connect(3),'another VP3 brand cannot claim an installed Shopify store');
+$pay=linkFor($installed['id'],'53');$order['note_attributes'][0]['value']=$pay;$order['refunds']=[];$order['financial_status']='paid';
+$deliver=static function($topic,$payload)use($db,$installed,$secret){
+    $raw=json_encode($payload);aff_receive($db,$installed,['topic'=>$topic,'shop'=>$installed['shop'],'shopify_hmac'=>base64_encode(hash_hmac('sha256',$raw,$secret,true))],$raw,$secret);
+};
+$deliver('orders/paid',$order);
+check((int)ad_row($db,'SELECT commission FROM vp3_aff_orders WHERE placement=?',[$pay])['commission']===1000,'hosted Shopify signed paid order posts commission');
+$order['financial_status']='refunded';$deliver('orders/updated',$order);
+check((int)ad_row($db,'SELECT commission FROM vp3_aff_orders WHERE placement=?',[$pay])['commission']===0,'hosted Shopify signed refund reverses commission');
+$deliver('app/uninstalled',['myshopify_domain'=>$domain]);$connect(2);
+check(count($subscriptions)===2,'Shopify reinstall rotates the private webhook address');

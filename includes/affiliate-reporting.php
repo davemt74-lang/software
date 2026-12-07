@@ -40,13 +40,13 @@ function aff_shopify_order(array $order): ?array
 function aff_receive(PDO $db,array $connection,array $headers,string $raw,string $secret): void
 {
     if(!$connection['active']||$secret==='')throw new UnexpectedValueException('Disconnected store.');
-    if($connection['platform']==='shopify'){
+    if(in_array($connection['platform'],['shopify','shopify_app'],true)){
         $signature=base64_encode(hash_hmac('sha256',$raw,$secret,true));
         if(!hash_equals($signature,$headers['shopify_hmac'])||$headers['shop']!==$connection['shop'])throw new UnexpectedValueException('Invalid Shopify signature.');
         $body=json_decode($raw,true,64,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
         if($headers['topic']==='app/uninstalled'){
             if(($body['myshopify_domain']??'')!==$connection['shop']||isset($body['financial_status']))throw new UnexpectedValueException('Invalid uninstall payload.');
-            ad_query($db,'UPDATE vp3_aff_stores SET active=0 WHERE id=?',[$connection['id']]);return;
+            ad_query($db,"UPDATE vp3_aff_stores SET active=0,secret='' WHERE id=?",[$connection['id']]);return;
         }
         if(!in_array($headers['topic'],['orders/paid','orders/updated'],true))throw new InvalidArgumentException('Unsupported topic.');
         $report=aff_shopify_order($body);
