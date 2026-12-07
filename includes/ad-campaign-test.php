@@ -49,7 +49,7 @@ function ad_test_consider(PDO $db,int $owner,string $id): void
 {
     ad_tx($db,static function()use($db,$id,$owner){
         $r=ad_row($db,'SELECT * FROM vp3_ad_tests WHERE id=? AND owner=?'.ad_lock($db),[$id,$owner]);
-        if(!$r||!json_decode($r['snapshot'],true)['won'])throw new DomainException('Test offer unavailable.',404);
+        if(!$r||!$r['message_id']||!json_decode($r['snapshot'],true)['won'])throw new DomainException('Test offer unavailable.',404);
         if(!$r['considered'])ad_query($db,'UPDATE vp3_ad_tests SET considered=? WHERE id=?',[time(),$id]);
     });
 }

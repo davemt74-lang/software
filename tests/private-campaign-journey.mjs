@@ -24,8 +24,10 @@ export async function privateCampaignJourney({page,band,origin,root,store,secret
   const result=JSON.parse(sql(`echo $db->query("SELECT context_json FROM chat_messages WHERE context_json LIKE '%private_campaign_test%' ORDER BY id DESC LIMIT 1")->fetchColumn();`));
   assert.equal(result.personalized,false);assert.equal(result.canvas_media.asset_ids.length,1);
   await dialog.getByRole('button',{name:'Review creative with Marketing'}).click();
-  const marketing=await page.evaluate(()=>window.testMarketingReview);assert.equal(marketing[0],'marketing');
-  assert.match(marketing[2].marketingPrefill.prompt,/shirt/);
+  const marketing=page.locator('#vp3InitiativeWorkbench');
+  await marketing.getByRole('option',{name:/Network store · Affiliate shirt/}).waitFor({state:'attached'});
+  assert.equal(await marketing.locator('[data-workbench-tool]').inputValue(),'marketing');
+  assert.equal(await marketing.locator('[data-workbench-source]').inputValue(),String(result.canvas_media.asset_ids[0]));
   assert.equal((await band.request.get(trace)).status(),404);
   await page.goto(trace);
   await page.getByRole('button',{name:'Save test to Considering'}).click();

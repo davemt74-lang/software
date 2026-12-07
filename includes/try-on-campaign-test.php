@@ -49,7 +49,7 @@ function vp3_campaign_test_action(PDO $db,array $user,array $principal,array $co
         if(vp3_specialist_runtime_access_v1($db,$user,'marketing')['allowed']){
             $marketingAsset=vp3_sample_ads_asset($db,$owner,vp3_ad_key($campaign),$brief+$campaign);
         }
-        $review=['marketing_asset'=>$marketingAsset,'product'=>$brief['product']];
+        $review=['marketing_asset'=>$marketingAsset,'product'=>$brief['product'],'product_id'=>(int)$campaign['product_id']];
         if($match['analysis']!=='complete')return ['match'=>$match]+$review;
         $r=ad_test_begin($db,$owner,$campaign,$match,(string)($in['request']??''),$chat,$agent,is_array($in['portrait']??null)?$in['portrait']:null);
         $saved=json_decode($r['snapshot'],true);

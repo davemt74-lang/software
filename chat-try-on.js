@@ -303,13 +303,17 @@
   el('marketing').onclick=act(s=>{
     if(!s.brandAsset||!window.VP3InitiativeWorkbench)throw Error('Open Marketing in your private Agent Chat.');
     const source=String(s.brandAsset),prompt=s.marketingPrompt;
-    reset();window.VP3InitiativeWorkbench.open('marketing',source,{marketingPrefill:{level:1,prompt}});
+    reset();window.VP3InitiativeWorkbench.open('marketing',source,{productId:s.marketingProduct,marketingPrefill:{level:1,prompt}});
   });
   async function privateTest(s){
     const fit=await privateFit(s);
+    if(el('remember').checked){
+      const choice=await upload(s,'portrait');
+      try{localStorage.setItem(savedKey(s),JSON.stringify(choice));}catch{}
+    }
     const result=await api(s,'try_on_campaign_match',{campaign:campaignKey,request:s.request,portrait:s.portrait?.choice||null,...fit.observation});
     showMatch(result.match);el('trace').hidden=true;
-    s.brandAsset=result.marketing_asset;
+    s.brandAsset=result.marketing_asset;s.marketingProduct=result.product_id;
     s.marketingPrompt=('Review this private campaign test for '+result.product+'. Observed: '+result.match.description+
       ' Matching terms: '+result.match.advertising_keywords.join(', ')+'. Suggest one creative change for owner review.').slice(0,600);
     el('marketing').hidden=!s.brandAsset||!window.VP3InitiativeWorkbench;
