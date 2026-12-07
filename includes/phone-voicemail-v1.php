@@ -249,7 +249,7 @@ function vp3_phone_voicemail_post_v1(PDO $pdo,array $scope,string $opaque): arra
 function vp3_phone_voicemail_text_v1(PDO $pdo,?array $job,array $call): string
 {
     $peer=(string)($call['peer_e164']??$call['caller_e164']??'');$text='Voicemail'.($peer!==''?' from '.$peer:'').'.';
-    if($job&&(int)$job['session_id']>0){$q=$pdo->prepare("SELECT s.transcript_text FROM artist_transcript_segments_v172 s JOIN artist_transcript_sessions_v172 t ON t.id=s.session_id WHERE t.id=? AND t.created_by_user_id=? AND t.discarded_at IS NULL AND s.segment_type='transcript' ORDER BY s.segment_index,s.id LIMIT 50");$q->execute([(int)$job['session_id'],(int)$job['owner_user_id']]);$transcript=mb_substr(implode("\n",array_column($q->fetchAll(PDO::FETCH_ASSOC),'transcript_text')),0,8000);if($transcript!=='')$text.="\n\nTranscript\n".$transcript;}
+    if($job&&(int)$job['session_id']>0&&vp3_phone_voicemail_owner_private_v1()&&has_permission('artist_listening.access',vp3_phone_recording_owner_v1($pdo,(int)$job['owner_user_id']))){$q=$pdo->prepare("SELECT s.transcript_text FROM artist_transcript_segments_v172 s JOIN artist_transcript_sessions_v172 t ON t.id=s.session_id WHERE t.id=? AND t.created_by_user_id=? AND t.discarded_at IS NULL AND s.segment_type='transcript' ORDER BY s.segment_index,s.id LIMIT 50");$q->execute([(int)$job['session_id'],(int)$job['owner_user_id']]);$transcript=mb_substr(implode("\n",array_column($q->fetchAll(PDO::FETCH_ASSOC),'transcript_text')),0,8000);if($transcript!=='')$text.="\n\nTranscript\n".$transcript;}
     return $text;
 }
 function vp3_phone_voicemail_chat_ids_v1(PDO $pdo,int $owner,string $sid,string $public='',int $conversationId=0): array
