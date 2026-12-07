@@ -19,6 +19,7 @@ function agent_commerce_project_paid_pa2(PDO $pdo,array $order): void
     if (!empty($order['metadata_json']) && str_contains((string)$order['metadata_json'],'ad_placement')) {
         require_once __DIR__.'/ad-operations.php';
         ad_project_paid_order($pdo,$order);
+        aff_native_order($pdo,$order);
     }
     profile_promotion_attribution_touch_order_v1($pdo,$order);
     foreach(['profile_conversion_commerce_order_v179','vp3_profile_webmcp_commerce_record_purchase_v160'] as $fn){
@@ -192,7 +193,13 @@ function agent_commerce_refresh_refund_totals_v800(PDO $pdo,int $orderId): array
     $newStatus=$completed>0?($completed>=(int)$order['amount_paid_cents']?'refunded':'partially_refunded'):(string)$order['payment_status'];
     if($completed>0){$pdo->prepare("UPDATE agent_commerce_orders_v800 SET amount_refunded_cents=?,payment_status=?,order_status=?,refunded_at=IF(?='refunded',COALESCE(refunded_at,NOW()),refunded_at),updated_at=NOW() WHERE id=?")->execute([$completed,$newStatus,$newStatus,$newStatus,$orderId]);}
     $fresh=agent_commerce_order_v800($pdo,$orderId)?:$order;
-    if($completed>0)profile_promotion_attribution_touch_order_v1($pdo,$fresh);
+    if($completed>0){
+        profile_promotion_attribution_touch_order_v1($pdo,$fresh);
+        if(str_contains((string)($fresh['metadata_json']??''),'ad_placement')){
+            require_once __DIR__.'/ad-operations.php';
+            aff_native_order($pdo,$fresh);
+        }
+    }
     return $fresh;
 }
 function agent_commerce_payment_refund_reserved_v800(PDO $pdo,int $paymentId): int

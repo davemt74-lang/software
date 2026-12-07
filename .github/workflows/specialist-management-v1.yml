@@ -189,7 +189,9 @@ jobs:
           extensions: mbstring, pdo_sqlite
           coverage: none
       - name: Verify campaign matching and both private render paths
-        run: php tests/advertising-campaigns-v1.php
+        run: |
+          php tests/advertising-campaigns-v1.php
+          php tests/affiliate-network.php
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -211,7 +213,7 @@ jobs:
           node tests/advertising-browser.mjs
   advertising-production-database:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     services:
       mysql:
         image: mysql:8.0
@@ -228,10 +230,30 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: mbstring, pdo_mysql
+          extensions: mbstring, pdo_mysql, pdo_sqlite, mysqli
           coverage: none
       - name: Install and exercise the campaign store using MySQL
         env:
           AD_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=advertising_test;charset=utf8mb4
           AD_TEST_PASSWORD: advertising-ci
         run: php tests/advertising-mysql.php
+
+      - name: Complete and refund a WooCommerce order through the installed VP3 plugin
+        env:
+          VP3_AFF_TEST_DB: ${{ runner.temp }}/vp3-affiliate.sqlite
+          VP3_AFF_REPO: ${{ github.workspace }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar -o "$RUNNER_TEMP/wp-cli.phar"
+          wp_test() { php "$RUNNER_TEMP/wp-cli.phar" --path="$RUNNER_TEMP/vp3-wordpress" "$@"; }
+          mkdir "$RUNNER_TEMP/vp3-wordpress"
+          wp_test core download --version=6.8.3
+          wp_test config create --dbname=vp3_woo --dbuser=root --dbpass=advertising-ci --dbhost=127.0.0.1
+          wp_test db create
+          wp_test core install --url=https://shop.example --title=VP3 --admin_user=vp3test --admin_password="$(openssl rand -hex 24)" --admin_email=test@example.invalid --skip-email
+          wp_test plugin install woocommerce --version=10.2.2 --activate
+          php -r 'require "includes/affiliate-packages.php"; file_put_contents($argv[1], aff_connector_package("woocommerce", []));' "$RUNNER_TEMP/vp3-affiliate.zip"
+          # Keep Woo's first-run onboarding redirect out of WP-CLI's administrative install request.
+          wp_test --skip-plugins=woocommerce plugin install "$RUNNER_TEMP/vp3-affiliate.zip" --activate
+          wp_test --skip-plugins=woocommerce plugin is-active vp3-affiliate
+          export VP3_TEST_WORDPRESS_ROOT="$RUNNER_TEMP/vp3-wordpress"
+          php tests/affiliate-woocommerce.php

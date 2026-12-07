@@ -406,6 +406,13 @@ jobs:
           test -f _deploy/includes/music-stem-recovery-v1.php
           test -f _deploy/assets/js/music-intake-v1.js
           test -f _deploy/assets/css/music-intake-v1.css
+          # Verify both merchant downloads against the exact files shipped.
+          (
+            cd _deploy
+            php -r 'require "includes/affiliate-packages.php"; foreach (["shopify", "woocommerce"] as $platform) { file_put_contents(getenv("RUNNER_TEMP")."/vp3-".$platform.".zip", aff_connector_package($platform, [])); }'
+            unzip -t "$RUNNER_TEMP/vp3-shopify.zip"
+            unzip -t "$RUNNER_TEMP/vp3-woocommerce.zip"
+          )
           test -f _deploy/admin/stem-browser-zip-v79.js
           test -f _deploy/api/stem-direct-v79.php
           test -f _deploy/docs/MUSIC-INTAKE-DEPLOY.txt

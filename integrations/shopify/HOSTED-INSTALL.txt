@@ -1,0 +1,6 @@
+VP3-hosted installation
+
+
+VP3 operators can also distribute a shared app. Use the hosted configuration in the source distribution, substitute the app client ID and your canonical HTTPS VP3 URLs, and deploy the configuration and theme extension with Shopify CLI. Set VP3_SHOPIFY_CLIENT_ID and VP3_SHOPIFY_CLIENT_SECRET on the VP3 server. Use the distribution supported for your pilot stores. A public App Store release requires separate Shopify submission and review.
+
+Merchants then open Commerce → Affiliate stores → Connect Shopify, enter the myshopify.com shop domain, approve order access and enable the VP3 theme embed. VP3 verifies the storefront domain and registers each store’s webhook subscriptions at installation. The access token is used only during setup.

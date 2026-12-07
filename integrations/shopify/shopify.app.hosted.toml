@@ -1,0 +1,14 @@
+client_id = "VP3_CLIENT_ID"
+name = "VP3 Affiliate"
+application_url = "https://vp3.me/affiliate-stores.php"
+embedded = false
+
+[access_scopes]
+scopes = "read_orders"
+use_legacy_install_flow = true
+
+[auth]
+redirect_urls = ["https://vp3.me/affiliate-shopify.php"]
+
+[webhooks]
+api_version = "2026-10"

@@ -1,0 +1,22 @@
+client_id = "VP3_CLIENT_ID"
+name = "VP3 Affiliate"
+application_url = "VP3_APP_URL"
+embedded = false
+
+[access_scopes]
+scopes = "read_orders"
+
+[auth]
+redirect_urls = ["VP3_APP_URL"]
+
+[webhooks]
+api_version = "2026-10"
+
+[[webhooks.subscriptions]]
+topics = ["orders/paid", "orders/updated"]
+uri = "VP3_REPORT_URL"
+include_fields = ["id", "note_attributes", "line_items", "financial_status", "currency", "refunds", "test"]
+
+[[webhooks.subscriptions]]
+topics = ["app/uninstalled"]
+uri = "VP3_REPORT_URL"

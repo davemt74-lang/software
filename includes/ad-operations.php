@@ -2,9 +2,11 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ad-saved-offers.php';
+require_once __DIR__.'/affiliate-network.php';
 
 function ad_ops_install(PDO $db): void
 {
+    aff_install($db);
     $tables = [
         'holds' => 'campaign CHAR(32) PRIMARY KEY, actor BIGINT NOT NULL, reason VARCHAR(250) NOT NULL',
         'audit' => 'id CHAR(32) PRIMARY KEY, campaign CHAR(32) NOT NULL, actor BIGINT NOT NULL, action VARCHAR(24) NOT NULL, note VARCHAR(250) NOT NULL, created_at BIGINT NOT NULL',
@@ -78,17 +80,20 @@ function ad_affiliate_destination(string $url,string $parameter,string $token): 
     return $parts[0].(str_contains($parts[0],'?')?'&':'?').$parameter.'='.$token.(isset($parts[1])?'#'.$parts[1]:'');
 }
 /** Called inside the same transaction as the newly delivered chat card. */
-function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool $personal): array
+function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool $personal,bool $publicLink=false): array
 {
     $cid=$campaign['id'];$brand=(int)$campaign['owner_user_id'];$owner=(int)$row['owner_user_id'];
     $deal=ad_row($db,"SELECT id,artist,render_bp,affiliate_bp,title FROM vp3_ad_deals WHERE campaign=? AND status='accepted'".ad_lock($db),[$cid]);
     $token=ad_id();$p=['id'=>$token,'campaign'=>$cid,'artist'=>(int)($deal['artist']??0)];
     $charge=$owner!==$brand&&$owner!==$p['artist'];
-    $ppr=$charge?(int)$campaign['ppr']:0;$ppc=$charge?(int)$campaign['ppc']:0;
+    $ppr=$charge&&!$publicLink?(int)$campaign['ppr']:0;$ppc=$charge&&!$publicLink?(int)$campaign['ppc']:0;
     ad_query($db,'INSERT INTO vp3_ad_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[
         $token,$row['generation_id'],$cid,$campaign['revision'],$owner,$brand,$campaign['product_id']??null,$p['artist'],$deal['id']??'',$deal['render_bp']??0,$deal['affiliate_bp']??0,
         $ppr,$ppc,ad_affiliate_destination($campaign['affiliate_url'],$campaign['affiliate_subid']??'',$token),json_encode(array_values($match['advertising_keywords']??[]),JSON_THROW_ON_ERROR),(string)($match['reason']??''),(int)$personal,time()]);
-    ad_event($db,$p,'render',$token,$ppr,ad_share($ppr,(int)($deal['render_bp']??0)));
+    if(($campaign['affiliate_mode']??'outside')==='vp3'){
+        ad_query($db,'INSERT INTO vp3_aff_clicks VALUES(?,?,?,?)',[$token,$campaign['store'],$campaign['store_item'],($owner===$brand||($owner>0&&$owner===$p['artist']))?0:$campaign['commission_bp']]);
+    }
+    if(!$publicLink)ad_event($db,$p,'render',$token,$ppr,ad_share($ppr,(int)($deal['render_bp']??0)));
     $supportsOffers=table_exists('vp3_ad_offers');
     $paid=($campaign['offer_cost']??'paid')!=='free';
     if($supportsOffers&&!empty($campaign['product_id'])){
@@ -112,6 +117,7 @@ function ad_visit(PDO $db,int $shopper,string $token,bool $click): string
 function ad_conversion(PDO $db,int $actor,string $token,string $reference,int $commission,bool $refund,string $adjustment=''): void
 {
     ad_tx($db,static function()use($db,$actor,$token,$reference,$commission,$refund,$adjustment){
+        if(table_exists('vp3_aff_clicks')&&ad_row($db,'SELECT placement FROM vp3_aff_clicks WHERE placement=?',[$token]))throw new DomainException('Use the VP3 affiliate order to reconcile this placement.');
         $ref=ad_text($reference,125);
         $p=ad_row($db,'SELECT * FROM vp3_ad_placements WHERE id=?'.ad_lock($db),[$token]);
         if(!$p||!ad_row($db,"SELECT id FROM vp3_ad_events WHERE placement=? AND kind='click'",[$token]))throw new DomainException('Choose a placement with a recorded click.');

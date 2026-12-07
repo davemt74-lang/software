@@ -70,9 +70,8 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
     $terms=array_values(array_unique(array_filter(array_merge([$category],$terms),'strlen')));
     if($category===''||count($terms)>24||max(array_map('mb_strlen',$terms))>80)throw new InvalidArgumentException('Choose a product keyword and up to 23 related terms.');
     $ppr=vp3_ad_cents(vp3_ad_field($input,'ppr',10));$ppc=vp3_ad_cents(vp3_ad_field($input,'ppc',10));
-    $affiliate=vp3_ad_url($input,'affiliate_url');
-    $subid=vp3_ad_field($input,'affiliate_subid',40,false);
-    ad_affiliate_destination($affiliate,$subid,'preview');$instructions=vp3_ad_field($input,'likeness_instructions',1000,false);
+    $product=null;
+    $instructions=vp3_ad_field($input,'likeness_instructions',1000,false);
     $productId=null;$productUrl='';
     if(($input['source']??'')==='vp3'){
         $productId=(int)($input['product_id']??0);
@@ -101,8 +100,11 @@ function vp3_ad_save(PDO $db,int $owner,array $input,?string $image): string
         if(!$choice)throw new InvalidArgumentException('Choose a published promotion or reward you own.');
         $attachmentName=$choice['label'];
     }
-    $brief=json_encode(['offer_cost'=>$offerCost??'paid','attachment_key'=>$attachmentKey,'attachment_name'=>$attachmentName,'brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
-        'affiliate_url'=>$affiliate,'affiliate_subid'=>$subid,'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
+    $previous=$rev?ad_row($db,'SELECT brief FROM vp3_ad_campaigns_v1 WHERE id=? AND owner_user_id=? AND revision=?',[$id,$owner,$rev]):[];
+    $termsOfSale=aff_campaign_terms($db,$owner,$input,json_decode($previous['brief']??'{}',true),$product,$productUrl);
+    ad_affiliate_destination($termsOfSale['affiliate_url'],$termsOfSale['affiliate_subid'],'preview');
+    $brief=json_encode($termsOfSale+['offer_cost'=>$offerCost??'paid','attachment_key'=>$attachmentKey,'attachment_name'=>$attachmentName,'brand'=>$brand,'product'=>$name,'description'=>$description,'product_url'=>$productUrl,
+        'keywords'=>$terms,'instructions'=>$instructions],JSON_THROW_ON_ERROR);
     $now=gmdate('Y-m-d H:i:s');
     if(!$rev){
         $q=$db->prepare('INSERT INTO vp3_ad_campaigns_v1(id,owner_user_id,revision,status,category,product_id,brief,ppr,ppc,mime,artwork,updated_at) VALUES(?,?,1,?,?,?,?,?,?,?,?,?)');
