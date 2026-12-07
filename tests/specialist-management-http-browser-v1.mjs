@@ -90,6 +90,12 @@ try{
     await page.goto(base+'/specialist-training-dashboard.php');
     const ids=(await api()).state.specialists.map(row=>row.id).sort();
     assert.deepEqual((await page.locator('article[id^=specialist-]').evaluateAll(cards=>cards.map(c=>c.id.slice(11)))).sort(),ids);
+    for(const card of await page.locator('.training-card').all()){
+      const published=await card.locator('progress').count(), planned=await card.locator('.training-planned li').count();
+      assert.ok(published+planned>=2,'Each canonical specialist has a multi-lesson curriculum.');
+    }
+    await page.locator('#specialist-github summary').click();
+    await page.getByText('Verify which commit a check tested',{exact:true}).waitFor();
     await page.getByRole('link',{name:'Edit specialist · Research',exact:true}).click();
     await page.locator('[data-sm1-name]').waitFor();
     assert.equal(await page.locator('[data-sm1-heading]').innerText(),'Research');

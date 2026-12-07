@@ -2,12 +2,13 @@
 declare(strict_types=1);
 require_once __DIR__.'/agent-specialist-management-v1.php';
 require_once __DIR__.'/specialist-training-v1.php';
+require_once __DIR__.'/specialist-training-curriculum-v1.php';
 require_once __DIR__.'/phone-workspace-v1.php';
 
 /** Only eligible, still-assigned numbers may supply a lesson resume link. Tests never award credit. */
 function vp3_training_operator_card_v1(PDO $pdo, array $user): array
 {
-    $card = ['lesson'=>'Learn incoming calls','total'=>4,'best'=>0,'action'=>'','url'=>'','note'=>''];
+    $card = ['total'=>4,'best'=>0,'action'=>'','url'=>'','note'=>''];
     if (!table_exists('specialist_training_runs_v1')) {
         $card['note'] = 'Run the Cloud database upgrade to enable this lesson.';
         return $card;
@@ -39,7 +40,7 @@ function vp3_training_operator_card_v1(PDO $pdo, array $user): array
 function vp3_training_shopping_card_v1(PDO $pdo, int $owner): ?array
 {
     if (!is_file(__DIR__.'/task-shopping-training-v1.php')) return null;
-    $card = ['lesson'=>'Practice a shared shopping trip','total'=>3,'best'=>0,'action'=>'','url'=>'','note'=>''];
+    $card = ['total'=>3,'best'=>0,'action'=>'','url'=>'','note'=>''];
     if (!table_exists('specialist_training_shopping_v1')) {
         $card['note']='Run the Cloud database upgrade to enable this lesson.';
         return $card;
@@ -60,8 +61,8 @@ function vp3_training_dashboard_v1(PDO $pdo, array $user): array
 {
     $user = vp3_specialist_management_owner_v1($pdo,$user);
     $state = vp3_specialist_management_state_v1($pdo,$user);
-    $courses = ['operator'=>[vp3_training_operator_card_v1($pdo,$user)]];
-    $tasks = ['lesson'=>'My first list','total'=>4,'best'=>0,'url'=>'','action'=>'','note'=>''];
+    $courses = ['operator'=>['incoming'=>vp3_training_operator_card_v1($pdo,$user)]];
+    $tasks = ['total'=>4,'best'=>0,'url'=>'','action'=>'','note'=>''];
     if (table_exists('specialist_training_first_list_v1')) {
         $q=$pdo->prepare('SELECT stage,best_stage FROM specialist_training_first_list_v1 WHERE owner_user_id=?');
         $q->execute([$user['id']]); $progress=$q->fetch(PDO::FETCH_ASSOC);
@@ -69,27 +70,18 @@ function vp3_training_dashboard_v1(PDO $pdo, array $user): array
         $tasks['action']=!$progress || !(int)$progress['stage'] ? 'Open lesson' : ((int)$progress['stage']===4 ? 'Review lesson' : 'Resume lesson');
         $tasks['url']=url('/specialist-training-first-list.php');
     } else $tasks['note']='Run the Cloud database upgrade to enable this lesson.';
-    $courses['tasks']=[$tasks];
+    $courses['tasks']['first-list']=$tasks;
     $shopping=vp3_training_shopping_card_v1($pdo,(int)$user['id']);
-    if ($shopping) $courses['tasks'][]=$shopping;
-    $planned = [
-        'planning'=>'Reschedule a practice event','research'=>'Trace a finding to its source',
-        'production'=>'Save and reopen a story shot list','brainstorm'=>'Revise an idea after a new constraint',
-        'curiosity'=>'Answer or defer an Agent question','profile'=>'Preview what a visitor can see',
-        'media'=>'Reorder a queue and resume playback','gmail'=>'Draft a reply to an approved message',
-        'github'=>'Find the blocking job on a pull request','coding'=>'Check a saved project revision',
-        'app-suggestions'=>'Review and decide on an app suggestion','transcripts'=>'Review a transcript correction',
-        'video'=>'Build a rough cut from approved takes','image-generator'=>'Revise an image from a reference',
-        'annotation'=>'Reopen a saved highlight','canvas'=>'Save and reopen a canvas change',
-        'mission'=>'Verify a mission checkpoint','connected-sites'=>'Read a site connection result',
-        'advertising'=>'Test your first campaign','marketing'=>'Draft a campaign follow-up',
-        'commerce'=>'Trace a test refund','eyes'=>'Start and stop a scoped sharing session',
-        'location'=>'End sharing on a practice trip','development'=>'Review a workflow test result',
-    ];
+    if ($shopping) $courses['tasks']['shared-shopping']=$shopping;
+    $curriculum=vp3_training_curriculum_v1();
     $cards=[];
     foreach ($state['specialists'] as $row) {
         $id=$row['id'];
-        $lessons=$courses[$id] ?? [];
+        $lessons=[]; $planned=[];
+        foreach ($curriculum[$id] ?? [] as $lessonId=>$title) {
+            if (isset($courses[$id][$lessonId])) $lessons[$lessonId]=$courses[$id][$lessonId]+['lesson'=>$title];
+            else $planned[$lessonId]=$title;
+        }
         if ($id==='tasks' && (!$row['active'] || !personal_capability_has_v242('agent_brain.access',$user))) {
             foreach ($lessons as $index=>$lesson) {
                 $lessons[$index]['url']='';
@@ -98,7 +90,7 @@ function vp3_training_dashboard_v1(PDO $pdo, array $user): array
         }
         $cards[$id]=['name'=>$row['display_name'],'label'=>$row['label'],'id'=>$id,'description'=>$row['description'],
             'photo'=>(int)$row['photo_asset_id'],'admin_only'=>$row['admin_only'],'active'=>$row['active'],'available'=>$row['available'],
-            'planned'=>$planned[$id] ?? '', 'courses'=>$lessons,'edit'=>url('/chat.php').'?edit_specialist='.rawurlencode($id)];
+            'planned'=>$planned, 'courses'=>$lessons,'edit'=>url('/chat.php').'?edit_specialist='.rawurlencode($id)];
     }
     return $cards;
 }

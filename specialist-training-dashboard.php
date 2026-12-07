@@ -15,7 +15,8 @@ try {
     $error = $denied ? $ex->getMessage() : 'Specialist Training could not load. Refresh to try again.';
 }
 $published=array_filter($cards,static fn(array $card)=>!empty($card['courses']));
-$lessons=array_merge([], ...array_values(array_column($published,'courses')));
+$lessons=[];
+foreach ($published as $card) array_push($lessons,...array_values($card['courses']));
 $complete=count(array_filter($lessons,static fn(array $course)=>$course['best']===$course['total']));
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Specialist Training</title><link rel="stylesheet" href="<?=e(url('/specialist-training.css'))?>"></head>
 <body><main class="training-dashboard"><nav><a href="<?=e(url('/home.php'))?>">Home</a> · <a href="<?=e(url('/chat.php'))?>">Agent Chat</a></nav>
@@ -32,7 +33,9 @@ $complete=count(array_filter($lessons,static fn(array $course)=>$course['best']=
 <?php if ($course['note']): ?><p><?=e($course['note'])?></p><?php endif; ?>
 <?php if ($course['url']): ?><p><a class="training-start" aria-label="<?=e($course['action'].' · '.$course['lesson'])?>" href="<?=e($course['url'])?>"><?=e($course['action'])?></a></p><?php endif; ?>
 <?php endforeach; ?>
-<?php if (!$card['courses']): ?><?php if ($card['planned']): ?><h4><?=e($card['planned'])?></h4><?php endif; ?><p><?=e($card['description'])?></p><?php endif; ?>
+<?php if (!$card['courses']): ?><p><?=e($card['description'])?></p><?php endif; ?>
+<?php if ($card['planned']): ?><details class="training-planned"><summary>Upcoming lessons (<?=count($card['planned'])?>)</summary>
+<ul><?php foreach ($card['planned'] as $title): ?><li><?=e($title)?></li><?php endforeach; ?></ul></details><?php endif; ?>
 <div class="training-links">
 <a aria-label="<?=e('Edit specialist · '.$card['name'])?>" href="<?=e($card['edit'])?>">Edit specialist</a></div></article>
 <?php endforeach; ?></div></section><?php endforeach; ?></main></body></html>

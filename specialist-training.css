@@ -21,3 +21,5 @@ textarea{font: .9rem/1.5 ui-monospace,monospace;white-space:pre-wrap}a{color:#07
 .training-card progress{width:100%;height:.6rem;accent-color:#145f57}
 .training-links{display:flex;flex-wrap:wrap;align-items:center;gap:.9rem;margin-top:auto;padding-top:1rem}
 .training-start{background:#145f57;color:white;padding:.5rem .85rem;border-radius:.35rem;text-decoration:none}
+
+.training-planned{margin-top:.6rem}.training-planned summary{cursor:pointer;color:#075b57}.training-planned ul{padding-left:1.3rem}
