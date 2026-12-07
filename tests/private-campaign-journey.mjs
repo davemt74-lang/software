@@ -39,11 +39,26 @@ export async function privateCampaignJourney({page,band,origin,root,store,secret
     const wp=(action,env)=>execFileSync('php',['tests/fixtures/affiliate-woo-store.php','private-'+action,signed],{encoding:'utf8',
       env:{...process.env,WP_ENVIRONMENT_TYPE:env,VP3_WOO_REPORT_CONFIG:JSON.stringify({id:store,secret,endpoint})}}).trim();
     assert.equal(wp('denied','production'),'denied');
-    const order=wp('checkout','staging');assert.match(order,/^[1-9][0-9]*$/);
-    assert.equal(wp('checkout','staging'),order);
-    let lists=await tray();assert(!lists.considering.some(x=>x.private_test));assert(lists.inbox.some(x=>x.private_test&&!x.refunded));
-    assert.equal(wp('refund','staging'),order);assert.equal(wp('resend','staging'),order);
-    lists=await tray();assert(lists.inbox.some(x=>x.private_test&&x.refunded));
+    const storeSession=await page.context().browser().newContext();
+    const host='http://testshop.example:18882';
+    try{
+      const cookies=JSON.parse(wp('session','staging'));
+      await storeSession.addCookies(Object.entries(cookies).map(([name,value])=>({name,value,url:host,httpOnly:true})));
+      const checkout=await storeSession.newPage();
+      const url=new URL(signed);
+      await checkout.goto(host+url.pathname+url.search,{waitUntil:'domcontentloaded'});
+      await checkout.getByRole('button',{name:'Complete test checkout'}).click();
+      const orderText=await checkout.getByText(/^Test order [0-9]+/).innerText();
+      const order=orderText.match(/^Test order ([0-9]+)/)[1];
+      assert.equal(wp('checkout','staging'),order);
+      let lists=await tray();
+      assert(!lists.considering.some(x=>x.private_test));assert(lists.inbox.some(x=>x.private_test&&!x.refunded));
+      await checkout.getByRole('button',{name:'Refund test order'}).click();
+      await checkout.getByText(/Test order [0-9]+ · Refunded/).waitFor();
+      await checkout.getByRole('button',{name:'Resend test report'}).click();
+      assert.equal(wp('resend','staging'),order);
+    }finally{await storeSession.close();}
+    const lists=await tray();assert(lists.inbox.some(x=>x.private_test&&x.refunded));
     await page.reload();await page.getByText(/Full refund/).waitFor();
     console.log('PASS private WooCommerce checkout, signed paid receipt, Inbox, full refund, duplicate retries and production-store denial');
   }

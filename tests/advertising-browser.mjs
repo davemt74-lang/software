@@ -163,7 +163,7 @@ try{
   await f('brand').fill('Network store');await f('product').fill('Affiliate shirt');
   await f('product_url').fill('https://testshop.example/shirt');await f('category').fill('shirt');
   await f('store').selectOption(store);await f('store_item').fill(process.env.VP3_WOO_PRODUCT||'53');await f('commission_rate').fill('10');
-  await f('artwork').setInputFiles(photo);await f('status').selectOption('active');
+  await f('artwork').setInputFiles('tests/fixtures/advertising-shirt.jpg');await f('status').selectOption('active');
   await page.getByRole('button',{name:'Save campaign'}).click();
   const shared=await page.getByLabel('Shareable VP3 affiliate link').inputValue();
   const {privateCampaignJourney}=await import('./private-campaign-journey.mjs');
