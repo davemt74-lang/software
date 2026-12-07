@@ -2,6 +2,8 @@
   'use strict';
   const cfg=window.VP3_IMAGE_COMPOSER_V1, tools=document.querySelector('#chatToolsContent');
   if(!cfg||!tools||window.VP3TryOn)return;
+  const requestedCampaign=new URL(location.href).searchParams.get('vp3_campaign_test');
+  const campaignKey=/^ad-[a-f0-9]{32}-[1-9][0-9]*$/.test(requestedCampaign||'')?requestedCampaign:null;
   const dialog=document.createElement('dialog');dialog.className='vp3-try-on';dialog.setAttribute('aria-labelledby','vp3-try-title');
   dialog.innerHTML=`<header><h2 id="vp3-try-title">Try this on</h2><button data-close aria-label="Close try-on">×</button></header>
     <div class="try-pair"><section><h3>Product</h3><img data-product alt="Product to try on" hidden>
@@ -25,11 +27,18 @@
     <option value="photo">Analyze my product photo</option><option value="striped">Navy striped shirt</option><option value="competing">Shirt with no other details</option>
     <option value="eyewear">Sunglasses keywords</option><option value="none">Ceramic bowl with no matching ad</option>
     <option value="details">Use the product details I entered</option><option value="brand">Simulate a known catalog product</option></select></label>
-    <p>Photo analysis compares your product with published campaigns. The other scenarios use sample ads.</p>
+    <p data-live-only>Photo analysis compares your product with published campaigns. The other scenarios use sample ads.</p>
     <button data-match>Preview ad match</button><p data-observation hidden></p><p data-keywords hidden></p><p data-reason role="status"></p><img data-creative alt="Selected campaign artwork" hidden>
     <a data-destination hidden target="_blank" rel="noopener"></a>
-    <p>Matching uses no ad funds. Personalizing a matched ad runs one additional image generation.</p></details>
-    <p>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
+    <p data-live-only>Matching uses no ad funds. Personalizing a matched ad runs one additional image generation.</p></details>
+    <section data-trial hidden><h3>Private campaign test</h3><p data-test-title></p><button data-approved hidden>Use approved ad portrait</button>
+    <p>Use a centered apparel photo on a plain background. The on-device fitting places the product over your portrait. The test uses no paid AI.</p>
+    <label>Horizontal position<input data-fit-x type="range" min="0" max="100" value="50"></label>
+    <label>Vertical position<input data-fit-y type="range" min="0" max="95" value="43"></label>
+    <label>Product width<input data-fit-size type="range" min="10" max="120" value="65"></label>
+    <button data-adjust>Preview fit</button><p><a data-trace hidden>Open private purchase trace</a></p>
+    <button data-marketing hidden>Review creative with Marketing</button> <a href="chat.php">Exit test</a></section>
+    <p data-provider-note>Generating saves uploaded photos in your private Media Library and sends both references to your configured image provider.</p>
     <button data-generate>Generate preview</button><p role="status" data-status></p><img data-output alt="Generated try-on preview" hidden>`;
   document.body.append(dialog);
   const el=n=>dialog.querySelector('[data-'+n+']'),runtime=()=>window.STONEFELLOW_CHAT_CONTINUITY_V87;
@@ -51,9 +60,11 @@
     const chosen=s.portrait?.choice,approved=s.likeness?.portrait;
     const matches=Boolean(approved&&chosen&&approved.kind===chosen.kind&&approved.id===chosen.id&&approved.revision===chosen.revision);
     el('personal').checked=s.changingLikeness??matches;el('revoke').hidden=!approved||matches;
-    el('generate').disabled=!s.product||!s.portrait||s.busy||!!s.frame||!!s.stream;
+    el('generate').disabled=(campaignKey&&!s.campaignReady)||!s.product||!s.portrait||s.busy||!!s.frame||!!s.stream;
     for(const button of dialog.querySelectorAll('button:not([data-close]):not([data-generate]),select,input'))button.disabled=s.busy;
-    el('personal').disabled=s.busy||!s.likeness||!s.portrait;
+    if(campaignKey){el('placement').disabled=true;el('scenario').disabled=true;el('match').hidden=true;}
+    el('personal').disabled=Boolean(campaignKey)||s.busy||!s.likeness||!s.portrait;
+    if(campaignKey){el('approved').hidden=!approved;el('revoke').hidden=true;}
   }
   function stopCamera(s){
     ++s.cameraVersion;s.stream?.getTracks().forEach(t=>t.stop());s.stream=null;
@@ -66,6 +77,7 @@
     for(const n of ['product','portrait','output']){el(n).removeAttribute('src');el(n).hidden=true;}
     el('grants').replaceChildren(new Option('Choose a portrait',''));el('details').value='';el('remember').checked=false;say('');
     clearMatch();el('placement').checked=true;el('personal').checked=false;el('personal-label').hidden=false;el('testing').open=false;el('scenario').value='photo';
+    el('trace').hidden=true;el('marketing').hidden=true;
     if(dialog.open)dialog.close();
   }
   async function api(s,action,more={}){
@@ -96,6 +108,15 @@
     if(session?.awaitingShare&&session.cid===cid){session.awaitingShare=false;dialog.showModal();update(session);return session;}
     reset();const s={cid,controller:new AbortController(),urls:[],cameraVersion:0,productVersion:0,portraitVersion:0,busy:false};
     session=s;dialog.showModal();update(s);
+    if(campaignKey){
+      el('trial').hidden=false;el('provider-note').hidden=true;el('generate').textContent='Run private test';el('testing').open=true;
+      el('scenario').parentElement.hidden=true;el('placement').parentElement.hidden=true;el('details').parentElement.hidden=true;
+      dialog.querySelectorAll('[data-live-only]').forEach(note=>note.hidden=true);
+      try{
+        const info=await api(s,'try_on_campaign_info',{campaign:campaignKey});
+        el('test-title').textContent=info.product;s.campaignReady=true;
+      }catch(error){if(current(s))say(error.message);return s;}
+    }
     const initial=s.portraitVersion;
     try{
       const {portraits,likeness}=await api(s,'try_on_portraits');s.likeness=likeness;update(s);s.grants=portraits.map(p=>({kind:'portrait',id:Number(p.id),revision:p.revision}));
@@ -228,7 +249,8 @@
     el('reason').textContent=prefix+match.reason+(rankings.length>1?' Ranked campaigns: '+rankings.join(' • '):'');
     const link=el('destination'),destination=match.campaign?.affiliate_url;
     link.hidden=!destination;
-    if(destination){link.href=destination;link.textContent='Shop '+match.campaign.product+' at '+match.campaign.brand;}
+    if(campaignKey){link.hidden=true;link.removeAttribute('href');}
+    else if(destination){link.href=destination;link.textContent='Shop '+match.campaign.product+' at '+match.campaign.brand;}
     else link.removeAttribute('href');
     el('creative').hidden=!match.creative;
     if(match.creative)el('creative').src=match.creative;else el('creative').removeAttribute('src');
@@ -269,10 +291,49 @@
   el('personal').onchange=act(s=>saveLikeness(s,el('personal').checked));
   el('revoke').onclick=act(s=>saveLikeness(s,false));
 
+  async function privateFit(s){
+    if(!s.product||!s.portrait)throw Error('Choose your product and portrait first.');
+    const result=await window.VP3PrivateCampaignTest.fit(s.portrait.preview,s.product.preview,
+      Number(el('fit-x').value)/100,Number(el('fit-y').value)/100,Number(el('fit-size').value)/100);
+    check(s);el('output').src=result.canvas.toDataURL('image/jpeg',.88);el('output').hidden=false;return result;
+  }
+  el('approved').onclick=act(s=>setPortrait(s,s.likeness.portrait));
+  el('adjust').onclick=act(privateFit);
+  for(const n of ['fit-x','fit-y','fit-size'])el(n).onchange=act(async s=>{s.request=null;await privateFit(s);});
+  el('marketing').onclick=act(s=>{
+    if(!s.brandAsset||!window.VP3InitiativeWorkbench)throw Error('Open Marketing in your private Agent Chat.');
+    const source=String(s.brandAsset),prompt=s.marketingPrompt;
+    reset();window.VP3InitiativeWorkbench.open('marketing',source,{marketingPrefill:{level:1,prompt}});
+  });
+  async function privateTest(s){
+    const fit=await privateFit(s);
+    const result=await api(s,'try_on_campaign_match',{campaign:campaignKey,request:s.request,portrait:s.portrait?.choice||null,...fit.observation});
+    showMatch(result.match);el('trace').hidden=true;
+    s.brandAsset=result.marketing_asset;
+    s.marketingPrompt=('Review this private campaign test for '+result.product+'. Observed: '+result.match.description+
+      ' Matching terms: '+result.match.advertising_keywords.join(', ')+'. Suggest one creative change for owner review.').slice(0,600);
+    el('marketing').hidden=!s.brandAsset||!window.VP3InitiativeWorkbench;
+    if(!result.test){say(result.match.reason);return;}
+    const trace=new URL('ad-campaign-test.php',location.href);trace.searchParams.set('t',result.test);
+    el('trace').href=trace;el('trace').hidden=false;
+    if(!result.match.winner){say('No campaign matched. Review the observed keywords.');return;}
+    let render=null,portrait=null;
+    if(el('personal').checked){
+      portrait=await upload(s,'portrait');
+      const artwork=new URL(result.match.creative,location.href);
+      if(artwork.origin!==location.origin)throw Error('Campaign artwork is unavailable.');
+      s.personalized={blob:await window.VP3PrivateCampaignTest.personalize(fit.canvas,artwork.href)};
+      render=await upload(s,'personalized');
+    }
+    await api(s,'try_on_campaign_card',{campaign:campaignKey,test:result.test,render,portrait,permission:s.likeness?.version||''});
+    await runtime()?.syncConversation?.(s.cid);
+    say(result.won?'Your campaign won. The private sponsored card is in this Chat.':'Another campaign won. Its private preview is in this Chat.');
+  }
   el('generate').onclick=act(async s=>{
     if(!current(s)||s.busy||!s.product||!s.portrait)return;
     s.busy=true;update(s);s.request??=crypto.randomUUID().replaceAll('-','');
     try{
+      if(campaignKey){await privateTest(s);return;}
       say('Preparing both references…');const portrait=await upload(s,'portrait'),product=await upload(s,'product');
       if(el('remember').checked){try{localStorage.setItem(savedKey(s),JSON.stringify(portrait));}catch{}}
       const test=el('placement').checked?{test_ad:{scenario:el('scenario').value,likeness:el('personal').checked}}:{};
@@ -307,6 +368,11 @@
       }
     }finally{if(current(s)){s.busy=false;update(s);}}
   });
+  if(campaignKey){
+    let launched=false;
+    const start=()=>{if(!launched&&privateChat()){launched=true;void act(open)();}};
+    window.addEventListener('vp3:chat-context-ready',start);queueMicrotask(start);
+  }
   window.VP3TryOn=Object.freeze({open,fromScreen:async()=>freeze(await open()),fromCompanion:async payload=>{
     if(!privateChat()||String(payload.owner)!==owner||Number(payload.agent)!==agent||(payload.chat&&Number(payload.chat)!==chat()))return false;
     if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(payload.image)||payload.image.length>450000)return false;

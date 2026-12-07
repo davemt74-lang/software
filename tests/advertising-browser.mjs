@@ -14,7 +14,7 @@ const port=socket.address().port;await new Promise(ok=>socket.close(ok));
 fs.mkdirSync(path.join(root,'includes'));
 for(const name of fs.readdirSync('includes'))if(name!=='bootstrap.php')fs.symlinkSync(path.resolve('includes',name),path.join(root,'includes',name));
 fs.copyFileSync('tests/fixtures/advertising-web-bootstrap.php',path.join(root,'includes/bootstrap.php'));
-for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
+for(const name of ['advertising.php','advertising-image.php','advertising.js','advertising.css','ad-partners.php','ad-clip.php','ad-visit.php','ad-offer.php','ad-offer-chat.js','chat-try-on.js','chat-campaign-test.js','chat-marketing-creative-render-v1.js','ad-campaign-test.php','affiliate.php','affiliate-report.php','affiliate-stores.php','affiliate-trace.php','reward-tray-v110.js','feed.php'])fs.copyFileSync(name,path.join(root,name));
 fs.writeFileSync(path.join(root,'tray-test.php'),`<?php
 require __DIR__.'/includes/bootstrap.php';
 $tray=['sent'=>[],'claimed'=>[],'counts'=>['sent'=>0,'claimed'=>0]];
@@ -24,6 +24,7 @@ foreach (['inbox','considering'] as $bucket) {
 }
 header('Content-Type: application/json');echo json_encode(['ok'=>true,'tray'=>$tray]);
 `);
+fs.copyFileSync('tests/fixtures/private-campaign-chat.php',path.join(root,'chat.php'));
 fs.symlinkSync(path.resolve('integrations'),path.join(root,'integrations'));
 fs.mkdirSync(path.join(root,'admin'));
 fs.copyFileSync('admin/advertising.php',path.join(root,'admin/advertising.php'));
@@ -165,6 +166,8 @@ try{
   await f('artwork').setInputFiles(photo);await f('status').selectOption('active');
   await page.getByRole('button',{name:'Save campaign'}).click();
   const shared=await page.getByLabel('Shareable VP3 affiliate link').inputValue();
+  const {privateCampaignJourney}=await import('./private-campaign-journey.mjs');
+  await privateCampaignJourney({page,band,origin,root,store,secret,endpoint,woo:Boolean(process.env.VP3_WOO_PRODUCT)});
   if(process.env.VP3_WOO_PRODUCT){
     const {wooJourney}=await import('./affiliate-woo-journey.mjs');
     await wooJourney({page,shopper,origin,root,store,secret,endpoint,productId:process.env.VP3_WOO_PRODUCT});

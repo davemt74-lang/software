@@ -5,7 +5,7 @@ declare(strict_types=1);
 function aff_connector_package(string $platform,array $configuration): string
 {
     $files=match($platform){
-        'woocommerce'=>['vp3-affiliate/vp3-affiliate.php'],
+        'woocommerce'=>['vp3-affiliate/vp3-affiliate.php','vp3-affiliate/campaign-test.php'],
         'shopify'=>['shopify.app.toml','package.json','INSTALL.txt','extensions/vp3-affiliate/shopify.extension.toml',
             'extensions/vp3-affiliate/blocks/attribution.liquid','extensions/vp3-affiliate/assets/vp3-click.js','extensions/vp3-affiliate/locales/en.default.json'],
         default=>throw new InvalidArgumentException('Unknown connector.')

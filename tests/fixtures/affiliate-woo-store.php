@@ -21,6 +21,18 @@ if(parse_url($config['endpoint'],PHP_URL_HOST)!=='127.0.0.1')throw new RuntimeEx
 update_option('vp3_affiliate_store',$config,false);
 add_filter('http_request_host_is_external',static fn($allowed,$host)=>$host==='127.0.0.1'||$allowed,10,2);
 add_filter('http_allowed_safe_ports',static fn($ports)=>array_merge($ports,[(int)parse_url($config['endpoint'],PHP_URL_PORT)]));
+if(str_starts_with($mode,'private-')){
+    require_once ABSPATH.'wp-admin/includes/user.php';
+    $admins=get_users(['role'=>'administrator','number'=>1]);wp_set_current_user($admins[0]->ID);
+    parse_str(parse_url($argv[2],PHP_URL_QUERY),$params);
+    if($mode==='private-denied'){
+        try{vp3wc_private_order($params,'view');}catch(RuntimeException){echo 'denied';exit;}
+        throw new RuntimeException('Test checkout was available in production.');
+    }
+    [$product,$order]=vp3wc_private_order($params,substr($mode,8));
+    if($order&&($order->get_payment_method()!==''||$order->get_created_via()!=='vp3_private_test'))throw new RuntimeException('Expected gateway-free staging order.');
+    echo $order?$order->get_id():'ready';exit;
+}
 if($mode==='probe'){echo vp3wc_test_connection();exit;}
 $order=wc_get_order((int)$argv[2]);
 if(!$order||$order->get_meta('_vp3_affiliate_click')!==$argv[3])throw new RuntimeException('Store checkout lost attribution.');

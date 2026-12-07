@@ -15,6 +15,9 @@ if(!$store){http_response_code(404);exit('Store unavailable.');}
 $testing=isset($_GET['test'])&&in_array($store['platform'],['woocommerce','direct'],true);
 $probe=$testing?ad_row($db,'SELECT * FROM vp3_aff_probes WHERE store=?',[$id]):[];
 $q=substr(trim((string)($_GET['q']??'')),0,100);
+if($q!==''&&table_exists('vp3_ad_tests')){
+    $trial=ad_row($db,"SELECT id FROM vp3_ad_tests WHERE owner=? AND store=? AND (id=? OR (order_ref<>'' AND order_ref=?)) ORDER BY created_at DESC LIMIT 1",[$brand,$id,$q,$q]);
+}else $trial=[];
 $matches=$q!==''?aff_trace_matches($db,$brand,$id,$q):[];
 $trace=count($matches)===1?aff_trace($db,$brand,$id,$matches[0]['placement']):[];
 $args=[$id];$filter='';
@@ -39,13 +42,14 @@ $title=$testing?'Test store connection':'Purchase trace';
 <a href="<?=e(url('/affiliate-trace.php?store='.$id.'&test=1'))?>">Refresh test result</a>
 <?php endif; else:?>
 <form method="get"><input type="hidden" name="store" value="<?=e($id)?>"><label>Order number or VP3 click ID<input name="q" maxlength="100" required value="<?=e($q)?>"></label><button>Find purchase</button></form>
+<?php if($trial):?><p><a href="<?=e(url('/ad-campaign-test.php?t='.$trial['id']))?>">Open private campaign test trace</a></p><?php endif;?>
 <?php if($trace): $p=$trace['placement'];?><h2><?=e($p['product_name']?:'Product')?></h2><p>Store product <?=e($p['item'])?> · Commission rate <?=number_format($p['rate']/100,2)?>%</p>
 <p>Click ID <code><?=e($p['id'])?></code></p>
 <?php if($trace['steps']):?><ol><?php foreach($trace['steps'] as $step):?><li><?=e($step['label'])?> <small><?=e($date($step['time']))?></small></li><?php endforeach;?></ol><?php endif;?>
 <?php if(!$trace['orders']):?><p>Awaiting a matched paid order.</p><?php endif;?>
 <?php foreach($trace['orders'] as $o):?><p><strong>Order <?=e($o['order_ref'])?></strong> · Eligible $<?=number_format($o['eligible']/100,2)?> · Refunded $<?=number_format($o['returned']/100,2)?> · Current commission $<?=number_format($o['commission']/100,2)?></p><?php endforeach;?>
 <?php elseif($matches):?><h2>Matching placements</h2><?php foreach($matches as $m):?><p><a href="<?=e($link($m['placement']))?>"><?=e($m['placement'])?></a></p><?php endforeach;?>
-<?php elseif($q!==''&&!$issues):?><p>No matching order or click for this store.</p><?php endif;?>
+<?php elseif($q!==''&&!$issues&&!$trial):?><p>No matching order or click for this store.</p><?php endif;?>
 <?php if($recent):?><h2>Recent placements</h2><?php foreach($recent as $r):?><p><a href="<?=e($link($r['placement']))?>"><?=e($r['product_name']?:'Product')?> · <?=e($r['placement'])?></a></p><?php endforeach;endif;?>
 <?php if($issues):?><h2>Unmatched reports</h2><?php foreach($issues as $issue):?><p>Order <?=e($issue['order_ref'])?> · <?=e($date($issue['received']))?><br><?=e($reasons[$issue['reason']]??'Review the store report.')?>
 <?php if($issue['placement']):?><a href="<?=e($link($issue['placement']))?>">View click</a><?php endif;?></p><?php endforeach;endif;?>

@@ -84,3 +84,29 @@ vp3_ad_save($pdo,2,array_replace($tie,['revision'=>1,'ppr'=>'0.28','ppc'=>'0.02'
 expectTry(vp3_ad_rank($pdo,$raw)['winner']==='ad-'.$tie['id'].'-2','equal relevance and PPR take higher click bid');
 $unrelated=vp3_ad_rank($pdo,['analysis'=>'complete','advertising_keywords'=>['shoe','brown'],'winner'=>null,'eligible'=>[]]);
 expectTry($unrelated['winner']===null,'an unrelated product cannot win on color alone');
+
+// Exercise both private card choices against the actual portrait grants and media store.
+require_once dirname(__DIR__).'/includes/try-on-campaign-test.php';
+$trial=array_replace($make('Private apparel'),['category'=>'shirt','product'=>'Shirt','keywords'=>'shirt, gray','status'=>'draft']);
+vp3_ad_save($pdo,1,$trial,$design);
+$trialKey='ad-'.$trial['id'].'-1';
+$campaign=ad_test_campaign($pdo,1,$trialKey);
+$trialMatch=vp3_ad_rank($pdo,['analysis'=>'complete','advertising_keywords'=>['shirt','gray'],'description'=>'A gray shirt.','eligible'=>[],'winner'=>null],$campaign);
+expectTry($trialMatch['winner']===$trialKey,'owner can rehearse draft without publishing it');
+denyTry(fn()=>ad_test_campaign($pdo,2,$trialKey),'another brand cannot open draft test');
+denyTry(fn()=>ad_test_campaign($pdo,1,'ad-'.$trial['id'].'-2'),'unknown revision rejected');
+$pref=$call('try_on_portraits')['likeness'];
+$begin=static fn()=>ad_test_begin($pdo,1,$campaign,$trialMatch,ad_id(),11,7,$choices[1]);
+$privateCard=static fn($test,$version)=>$call('try_on_campaign_card',['campaign'=>$trialKey,'test'=>$test['id'],'render'=>$choices[0],'portrait'=>$choices[1],'permission'=>$version]);
+$test=$begin();$trialJobs=$jobs();
+$card=$privateCard($test,$pref['version']);
+$metadata=json_decode(ad_row($pdo,'SELECT context_json FROM chat_messages WHERE id=?',[$card['message']])['context_json'],true);
+expectTry($metadata['personalized']&&$metadata['canvas_media']['asset_ids']===[$choices[0]['id']]&&$privateCard($test,$pref['version'])['message']===$card['message'],'authorized private composite is the only image, retry returns original message');
+$test=$begin();
+$disabled=$call('try_on_likeness',['enabled'=>false,'version'=>$pref['version']])['likeness'];
+$renewed=$call('try_on_likeness',['enabled'=>true,'version'=>$disabled['version'],'portrait'=>$choices[1]])['likeness'];
+$card=$privateCard($test,$renewed['version']);
+expectTry(!$card['personalized']&&$jobs()===$trialJobs,'revocation and regrant fall back to brand image without a provider job');
+$lost=ad_test_begin($pdo,1,$campaign,array_replace($trialMatch,['winner'=>null]),ad_id(),11,7);
+denyTry(fn()=>ad_test_consider($pdo,1,$lost['id']),'unmatched test cannot enter Considering');
+expectTry(ad_test_observe(base64_encode(str_repeat(chr(0),196)),'blue')['analysis']==='unavailable','blank input cannot select an ad');
