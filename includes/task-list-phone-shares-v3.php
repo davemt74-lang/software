@@ -140,9 +140,16 @@ function vp3_task_phone_public_list_v3(PDO $pdo,array $g,array $u,array $p,array
             $authors=$q->fetchAll(PDO::FETCH_KEY_PAIR);
         }
         $proposals=$followthrough?vp3_replacement_page_v1($pdo,(int)$list['id'],$page):[];
+        $options=$followthrough?vp3_replacement_list_options_v1($pdo,$list['id'],$page):[];
         foreach($page as $id)try{
             $r=vp3_task_controls_record_v1($pdo,$u,$p,'task',(int)$id);if($r['archived_at']!==null)continue;
             $ft=$followthrough?vp3_task_ft_public_v4($pdo,$g,$r,$proposals[$id]??null):null;
+            $option=$options[$id]??null;
+            if($ft&&$option){
+                if($option['replacement']!==null)$ft['approved_replacement']=['name'=>$option['replacement'],'version'=>$option['version']];
+                if($option['picked_up']!==null&&$r['status']==='completed'&&$ft['assignment_revision']===(int)$option['assignment_revision'])
+                    $ft['picked_up']=$option['picked_up'];
+            }
             if($view!=='all'&&(in_array($r['status'],['completed','cancelled'],true)
                 ||($ft['assignment']??'unassigned')!==($view==='mine'?'this_phone':'unassigned')))continue;
             $items[]=['id'=>$r['id'],'title'=>$r['title'],'status'=>$r['status'],'priority_rating'=>$r['priority_rating'],'due_at'=>$r['due_at'],'revision'=>$r['revision']]+(isset($authors[$id])?['remove_ref'=>$authors[$id]]:[])+(isset($matches[$id])?['matches_arrival'=>true]:[])+($ft?['followthrough'=>$ft]:[]);
@@ -156,7 +163,7 @@ function vp3_task_phone_holder_v3(PDO $pdo,string $token,string $action,array $i
 {
     $now??=reminder_now_v1();$read=$action==='task_lists';$exact=$action==='task_list_read';
     $common=['device_id','generation'];$follow=in_array($action,['task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true);
-    $extra=match($action){'task_list_reply'=>['task_id','task_revision','assignment_revision','choice','text',...(($input['choice']??null)==='replacement'?['photo']:[])],'task_list_preferences'=>['enabled','preference_revision'],'task_list_remind'=>['task_id','task_revision','assignment_revision','days','timezone'],'task_list_reminder_cancel'=>['task_id','task_revision','assignment_revision'],default=>[]};
+    $extra=match($action){'task_list_reply'=>['task_id','task_revision','assignment_revision','choice','text',...(($input['choice']??null)==='pickup'?['preference_version']:[]),...(($input['choice']??null)==='replacement'?['photo']:[])],'task_list_preferences'=>['enabled','preference_revision'],'task_list_remind'=>['task_id','task_revision','assignment_revision','days','timezone'],'task_list_reminder_cancel'=>['task_id','task_revision','assignment_revision'],default=>[]};
     $fields=$read?[...$common,'cursor']:($exact?[...$common,'share_ref','cursor','view','photo_message']:[...$common,'share_ref','share_revision','request_id',...($follow?$extra:match($action){'task_list_check'=>['task_id','task_revision','done'],'task_list_remove'=>['task_id','task_revision','remove_ref'],default=>['title','list_revision']})]);
     if(!in_array($action,['task_lists','task_list_read','task_list_check','task_list_add','task_list_remove','task_list_reply','task_list_preferences','task_list_remind','task_list_reminder_cancel'],true)||array_diff(array_keys($input),$fields)||array_diff($common,array_keys($input)))throw new RuntimeException('Invalid shared list request.',422);
     if(!vp3_task_phone_shares_ready_v3())throw new RuntimeException('Upgrade required.',503);

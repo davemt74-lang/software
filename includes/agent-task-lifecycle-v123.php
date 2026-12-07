@@ -23,6 +23,10 @@ function agent_task_v123_update(array $user,int $memoryId,string $status,string 
     if(in_array($status,['completed','cancelled'],true))$meta['closed_at']=date('c');else unset($meta['closed_at']);
     $confidence=max((float)$row['confidence'],$reason==='explicit_user'?0.92:0.72);agent_memory_v123_write_row($memoryId,$meta,$confidence,null);
     try{$verify=$pdo->prepare($sql);$verify->execute($args);$saved=$verify->fetch();if(!$saved||(agent_memory_v123_metadata($saved)['task_status']??'open')!==$status)return null;}catch(Throwable $e){return null;}
+    if($from==='completed'&&$status!=='completed'&&table_exists('agent_task_replacement_pickups_v1')){
+        $pdo->prepare('DELETE FROM agent_task_replacement_pickups_v1 WHERE task_id=? AND list_id IN (SELECT list_id FROM agent_task_list_items_v1 WHERE task_id=?)')
+            ->execute([$memoryId,$memoryId]);
+    }
     if(in_array($status,['completed','cancelled'],true)&&function_exists('vp3_task_controls_pause_v1'))vp3_task_controls_pause_v1($pdo,$uid,(int)($row['user_agent_id']??0),'task',$memoryId,'closed');
     $row['metadata_json']=json_encode($meta,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);$row['confidence']=$confidence;
     return ['memory_id'=>$memoryId,'task_key'=>$meta['task_key'],'status'=>$status,'previous_status'=>$from,'title'=>(string)$row['subject'],'text'=>(string)$row['memory_text'],'confidence'=>agent_memory_v123_effective_confidence($row),'status_history'=>$meta['status_history']];

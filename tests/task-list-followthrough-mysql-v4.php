@@ -112,6 +112,18 @@ try{
         $row=array_values(array_filter(nativeReadFtV4($letter,$l)['items'],fn($i)=>$i['id']===$newItem['id']))[0];
         ck($row['followthrough']['replacement']['decision']===$decision&&$row['followthrough']['claimed_by']==='Phone a'&&$row['title']===($decision==='use'?'Black beans':'Canned beans'),'phone '.$letter.' agrees on the decision, item and claimant');
     }
+    $coffee=nativeMakeFtV4('task','Ground coffee',['list_id'=>$l['id']]);
+    $reply=static fn($item,$choice,$text='')=>nativePhoneFtV4('a','task_list_reply',nativePhoneInputFtV4(nativeReadFtV4('a',$l),$item['id'],['choice'=>$choice,'text'=>$text]));
+    $reply($coffee,'claim');$reply($coffee,'replacement','House blend');
+    $card=(int)$pdo->query('SELECT MAX(message_id) FROM agent_task_replacements_v1')->fetchColumn();
+    nativeControlFtV4(['action'=>'replacement_decide','message_id'=>$card,'choice'=>'remember']);
+    $later=nativeMakeFtV4('task','Ground coffee',['list_id'=>$l['id']]);$reply($later,'claim');
+    $pref=vp3_replacement_pref_v1($pdo,$l['id'],'Ground coffee');
+    $pickup=nativePhoneInputFtV4(nativeReadFtV4('a',$l),$later['id'],['choice'=>'pickup','preference_version'=>$pref['version']]);
+    $receipts=parallelFtV4('pickup',$pickup);
+    ck(count(array_filter($receipts,fn($r)=>$r['replayed']))===3,'four simultaneous replacement pickups commit once');
+    $otherRows=array_column(nativeReadFtV4('b',$l)['items'],null,'id');
+    ck($otherRows[$later['id']]['followthrough']['picked_up']==='House blend'&&$otherRows[$later['id']]['status']==='completed','another phone reads the committed pickup on MySQL');
     $input=nativePhoneInputFtV4(nativeReadFtV4('a',$l),$t['id'],['days'=>1,'timezone'=>'UTC']);nativePhoneFtV4('a','task_list_remind',$input);$pdo->exec('UPDATE users SET is_active=0 WHERE id=1');$now=$now->modify('+2 days');
     ck(vp3_task_ft_tick_v4($pdo,$now)===0&&(int)$pdo->query("SELECT COUNT(*) FROM agent_task_list_reminders_v4 WHERE state='pending'")->fetchColumn()===0,'inactive native owner cancels pending work without breaking the reminder worker');
     $pdo->exec('DELETE FROM users WHERE id=1');foreach(['settings','assignments','phone_prefs','reminders','events'] as $name)ck((int)$pdo->query('SELECT COUNT(*) FROM agent_task_list_'.$name.'_v4')->fetchColumn()===0,'native owner cleanup cascades '.$name);

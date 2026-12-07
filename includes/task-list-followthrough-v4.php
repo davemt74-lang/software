@@ -22,6 +22,14 @@ function vp3_task_ft_schema_v4(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_replacement_photos_v1(
         message_id BIGINT UNSIGNED PRIMARY KEY, jpeg MEDIUMBLOB NOT NULL,
         FOREIGN KEY(message_id) REFERENCES agent_task_replacements_v1(message_id) ON DELETE CASCADE)$tail");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_replacement_prefs_v1(
+        list_id BIGINT UNSIGNED NOT NULL,item_key CHAR(64) NOT NULL,original_title VARCHAR(180) NOT NULL,
+        replacement VARCHAR(180) NOT NULL,version CHAR(32) NOT NULL,PRIMARY KEY(list_id,item_key),
+        FOREIGN KEY(list_id) REFERENCES agent_task_lists_v1(id) ON DELETE CASCADE)$tail");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS agent_task_replacement_pickups_v1(
+        list_id BIGINT UNSIGNED NOT NULL,task_id BIGINT UNSIGNED NOT NULL,assignment_revision INT NOT NULL,
+        replacement VARCHAR(180) NOT NULL,PRIMARY KEY(list_id,task_id),
+        FOREIGN KEY(list_id,task_id) REFERENCES agent_task_list_items_v1(list_id,task_id) ON DELETE CASCADE)$tail");
     foreach(['agent_task_replacements_v1'=>['latest'=>'list_id,task_id,message_id'],'agent_task_list_reminders_v4'=>['wake'=>'state,wake_epoch,reminder_ref'],'agent_task_list_events_v4'=>['notice'=>'notice_state,available_epoch,event_ref','owner'=>'owner_user_id,agent_scope_id,list_id,created_epoch,event_ref']] as $table=>$indexes)foreach($indexes as $key=>$columns){
         $name='idx_'.$table.'_'.$key;
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$pdo->exec("CREATE INDEX IF NOT EXISTS $name ON $table($columns)");
@@ -74,8 +82,8 @@ function vp3_task_ft_public_v4(PDO $pdo,array $g,array $task,?array $proposal=nu
     if($proposal){
         $decision=$proposal['decision'];
         if((in_array($decision,['pending','look'],true)&&vp3_replacement_current_v1($proposal,$task,$a,$bound[0]??null))
-            ||($decision==='use'&&$task['title']===$proposal['suggestion'])||($decision==='skip'&&$task['status']==='cancelled'))
-            $replacement=['decision'=>$decision,'original'=>$proposal['original_title'],'suggestion'=>$proposal['suggestion']]+($proposal['share_ref']===$g['share_ref']&&!empty($proposal['has_photo'])?['photo_message'=>(int)$proposal['message_id']]:[]);
+            ||(in_array($decision,['use','remember'],true)&&$task['title']===$proposal['suggestion'])||($decision==='skip'&&$task['status']==='cancelled'))
+            $replacement=['decision'=>$decision==='remember'?'use':$decision,'original'=>$proposal['original_title'],'suggestion'=>$proposal['suggestion']]+($proposal['share_ref']===$g['share_ref']&&!empty($proposal['has_photo'])?['photo_message'=>(int)$proposal['message_id']]:[]);
     }
     return ['replacement'=>$replacement,'assignment_revision'=>(int)$a['revision'],'assignment'=>$ref===null?'unassigned':(!$valid?'unavailable':($ref===$g['share_ref']?'this_phone':'another_phone')),'response'=>$a['response'],
         'claimed_by'=>$valid&&$ref!==null&&$a['response']==='accepted'?$bound[1]['device_name']:null,
@@ -188,7 +196,14 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
     }elseif($action==='task_list_reply'&&($input['choice']??null)==='replacement'){
         $message=vp3_replacement_ask_v1($pdo,$u,$g,$list,$task,$a,$input['text']??null,$now,$input['photo']??null);
     }else{
-        $choice=$input['choice']??'';if(!in_array($choice,['claim','release','done','blocked','reply'],true))throw new InvalidArgumentException('Choose a supported response.');
+        $pickup=null;
+        if(($input['choice']??null)==='pickup'){
+            if($a['assignee_ref']!==$g['share_ref']||$a['response']!=='accepted')throw new RuntimeException('Claim this item first.',403);
+            $pref=vp3_replacement_pref_v1($pdo,$list['id'],$task['title']);
+            if(!$pref||$pref['version']!==($input['preference_version']??null))throw new RuntimeException('The approved replacement changed. Refresh the list.',409);
+            $pickup=$pref['replacement'];
+        }
+        $choice=$pickup===null?($input['choice']??''):'done';if(!in_array($choice,['claim','release','done','blocked','reply'],true))throw new InvalidArgumentException('Choose a supported response.');
         $note=reminder_text_v1($input['text']??'',500);if($choice==='reply'&&$note==='')throw new InvalidArgumentException('Enter a reply.');
         if(in_array($task['status'],['completed','cancelled'],true))throw new RuntimeException('This item is already closed. Refresh its current state.',409);
         if($choice==='release'&&($a['assignee_ref']!==$g['share_ref']||$a['response']!=='accepted'))
@@ -203,8 +218,16 @@ function vp3_task_ft_holder_locked_v4(PDO $pdo,array $d,array $g,array $u,array 
             $task=vp3_task_ft_member_v4($pdo,$u,$p,$list,$task['id']);
             if($choice==='done')$pdo->prepare("UPDATE agent_task_list_reminders_v4 SET state='cancelled',revision=revision+1 WHERE owner_user_id=? AND agent_scope_id=? AND task_id=? AND state<>'cancelled'")->execute([(int)$g['owner_user_id'],(int)$g['agent_scope_id'],$task['id']]);
         }
+        if($pickup!==null){
+            $assignment=vp3_task_ft_assignment_v4($pdo,$g,$task['id']);
+            $pdo->prepare('DELETE FROM agent_task_replacement_pickups_v1 WHERE list_id=? AND task_id=?')->execute([$list['id'],$task['id']]);
+            $pdo->prepare('INSERT INTO agent_task_replacement_pickups_v1(list_id,task_id,assignment_revision,replacement) VALUES(?,?,?,?)')
+                ->execute([$list['id'],$task['id'],$assignment['revision'],$pickup]);
+            $note='Picked up '.$pickup.' for '.$task['title'].'.';
+        }
         vp3_task_ft_event_v4($pdo,$g,$task,match($choice){'claim'=>'accepted','release'=>'unassigned','done'=>'completed','blocked'=>'blocked','reply'=>'reply'},$request,$now->getTimestamp(),$g['share_ref'],null,$note);$message=match($choice){'claim'=>'You are handling this item.','release'=>'Item released. Another phone can claim it.','done'=>'Item completed.','blocked'=>'Item marked blocked; the owner can review it.','reply'=>'Reply saved for the owner.'};
     }
+    if(isset($pickup))$message=$note;
     vp3_task_ft_receipt_v4($pdo,(int)$g['owner_user_id'],(int)$g['agent_scope_id'],$request,$signature,$now);
     return ['list'=>vp3_task_phone_public_list_v3($pdo,$g,$u,$p,$list),'replayed'=>false,'message'=>$message];
 }
