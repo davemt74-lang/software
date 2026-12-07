@@ -1,0 +1,40 @@
+<?php
+// CLI driver for an isolated WooCommerce store. Shopper checkout itself runs over the Store API.
+if(PHP_SAPI!=='cli'||!getenv('VP3_TEST_WORDPRESS_ROOT'))exit(2);
+define('DISABLE_WP_CRON',true);
+$_SERVER['HTTP_HOST']='testshop.example:18882';
+require getenv('VP3_TEST_WORDPRESS_ROOT').'/wp-load.php';
+$mode=$argv[1];
+if($mode==='setup'){
+    update_option('home','http://testshop.example:18882');
+    update_option('siteurl','http://testshop.example:18882');
+    update_option('woocommerce_coming_soon','no');
+    update_option('woocommerce_enable_guest_checkout','yes');
+    update_option('woocommerce_bacs_settings',['enabled'=>'yes','title'=>'Test bank transfer']);
+    $product=new WC_Product_Simple();
+    $product->set_name('Affiliate shirt');$product->set_regular_price('100.00');
+    $product->set_virtual(true);$product->set_tax_status('none');$product->set_status('publish');$product->save();
+    echo $product->get_id();exit;
+}
+$config=json_decode(getenv('VP3_WOO_REPORT_CONFIG'),true,16,JSON_THROW_ON_ERROR);
+if(parse_url($config['endpoint'],PHP_URL_HOST)!=='127.0.0.1')throw new RuntimeException('Expected the isolated VP3 receiver.');
+update_option('vp3_affiliate_store',$config,false);
+add_filter('http_request_host_is_external',static fn($allowed,$host)=>$host==='127.0.0.1'||$allowed,10,2);
+add_filter('http_allowed_safe_ports',static fn($ports)=>array_merge($ports,[(int)parse_url($config['endpoint'],PHP_URL_PORT)]));
+if($mode==='probe'){echo vp3wc_test_connection();exit;}
+$order=wc_get_order((int)$argv[2]);
+if(!$order||$order->get_meta('_vp3_affiliate_click')!==$argv[3])throw new RuntimeException('Store checkout lost attribution.');
+if($mode==='pay'){
+    if($order->get_date_paid())throw new RuntimeException('Expected an unpaid checkout.');
+    if(!$order->payment_complete('isolated-woo-payment'))throw new RuntimeException('Test payment failed.');
+}elseif($mode==='refund'){
+    $amount=(int)$argv[4];$item=array_key_first($order->get_items());
+    $refund=wc_create_refund(['order_id'=>$order->get_id(),'amount'=>$amount,'refund_payment'=>false,'line_items'=>[$item=>['qty'=>0,'refund_total'=>$amount,'refund_tax'=>[]]]]);
+    if(is_wp_error($refund))throw new RuntimeException($refund->get_error_message());
+}else throw new RuntimeException('Unknown test stage.');
+$jobs=as_get_scheduled_actions(['hook'=>'vp3_affiliate_send_order','group'=>'vp3-affiliate','status'=>'pending','per_page'=>100]);
+$sent=0;
+foreach($jobs as $id=>$job)if((int)($job->get_args()[0]??0)===$order->get_id()){
+    ActionScheduler::runner()->process_action($id,'VP3 checkout test');$sent++;
+}
+if(!$sent)throw new RuntimeException('WooCommerce did not enqueue a report.');

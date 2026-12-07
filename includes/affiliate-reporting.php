@@ -37,7 +37,7 @@ function aff_shopify_order(array $order): ?array
     return ['click'=>$click,'order'=>aff_id($order['id']),'currency'=>$order['currency'],'lines'=>array_values($lines)];
 }
 
-function aff_receive(PDO $db,array $connection,array $headers,string $raw,string $secret): void
+function aff_receive(PDO $db,array $connection,array $headers,string $raw,string $secret): ?string
 {
     if(!$connection['active']||$secret==='')throw new UnexpectedValueException('Disconnected store.');
     if(in_array($connection['platform'],['shopify','shopify_app'],true)){
@@ -46,18 +46,31 @@ function aff_receive(PDO $db,array $connection,array $headers,string $raw,string
         $body=json_decode($raw,true,64,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
         if($headers['topic']==='app/uninstalled'){
             if(($body['myshopify_domain']??'')!==$connection['shop']||isset($body['financial_status']))throw new UnexpectedValueException('Invalid uninstall payload.');
-            ad_query($db,"UPDATE vp3_aff_stores SET active=0,secret='' WHERE id=?",[$connection['id']]);return;
+            ad_query($db,"UPDATE vp3_aff_stores SET active=0,secret='' WHERE id=?",[$connection['id']]);return null;
         }
         if(!in_array($headers['topic'],['orders/paid','orders/updated'],true))throw new InvalidArgumentException('Unsupported topic.');
         $report=aff_shopify_order($body);
-        if(!$report)return;
+        if(!$report)return null;
     }else{
         $time=$headers['timestamp'];
         if(!preg_match('/^[0-9]{10}$/D',$time)||abs(time()-(int)$time)>300||
             !hash_equals(hash_hmac('sha256',$connection['id'].'.'.$time.'.'.$raw,$secret),$headers['signature']))throw new UnexpectedValueException('Invalid report signature.');
         $report=json_decode($raw,true,32,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
+        if(($report['type']??'')==='connection_test')return aff_probe($db,$connection,$report,(int)$time);
         if(($report['status']??'')!=='paid')throw new InvalidArgumentException('A confirmed paid-order snapshot is required.');
     }
     if(!is_array($report['lines']??null)||count($report['lines'])>1000)throw new InvalidArgumentException('Invalid merchandise lines.');
-    aff_report($db,$connection['id'],(string)($report['click']??''),aff_id($report['order']??null),(string)($report['currency']??''),$report['lines']);
+    $order=aff_id($report['order']??null);
+    $click=$report['click']??'';
+    if(!is_string($click)||!preg_match('/^[a-f0-9]{32}$/D',$click)){
+        aff_issue($db,$connection['id'],$order,'missing_click');
+        return 'missing_click';
+    }
+    try{
+        aff_report($db,$connection['id'],$click,$order,(string)($report['currency']??''),$report['lines']);
+    }catch(AffiliateUnmatchedClick){
+        aff_issue($db,$connection['id'],$order,'unmatched_click');
+        return 'unmatched_click';
+    }
+    return null;
 }

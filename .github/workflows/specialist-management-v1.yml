@@ -120,7 +120,7 @@ jobs:
 
   settings-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       mysql:
         image: mysql:8.0
@@ -213,7 +213,7 @@ jobs:
           node tests/advertising-browser.mjs
   advertising-production-database:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       mysql:
         image: mysql:8.0
@@ -257,3 +257,18 @@ jobs:
           wp_test --skip-plugins=woocommerce plugin is-active vp3-affiliate
           export VP3_TEST_WORDPRESS_ROOT="$RUNNER_TEMP/vp3-wordpress"
           php tests/affiliate-woocommerce.php
+
+      - name: Follow a sponsored placement through the real storefront checkout and both VP3 views
+        env:
+          VP3_TEST_WORDPRESS_ROOT: ${{ runner.temp }}/vp3-wordpress
+        run: |
+          echo '127.0.0.1 testshop.example' | sudo tee -a /etc/hosts
+          export NO_PROXY="localhost,127.0.0.1,testshop.example" no_proxy="localhost,127.0.0.1,testshop.example"
+          export VP3_WOO_PRODUCT="$(php tests/fixtures/affiliate-woo-store.php setup)"
+          [[ "$VP3_WOO_PRODUCT" =~ ^[0-9]+$ ]]
+          php -S 127.0.0.1:18882 -t "$VP3_TEST_WORDPRESS_ROOT" > "$RUNNER_TEMP/vp3-woo-http.log" 2>&1 &
+          woo_pid=$!
+          trap 'kill "$woo_pid" || true' EXIT
+          npm install --no-save --package-lock=false playwright@1.55.1
+          export VP3_CHROMIUM="$(command -v google-chrome)"
+          node tests/advertising-browser.mjs
