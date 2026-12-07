@@ -101,7 +101,7 @@ function vp3_sample_ads_card(PDO $db,array $row,array $match,bool $prepareOnly=f
             $placement=ad_record_delivery($db,$campaign,$row,$match,$render!==null);
             $actions[0]['url']=$placement['url'];
             if($placement['audio'])$actions[]=['type'=>'open_url','url'=>$placement['audio'],'label'=>'Play '. $placement['title']];
-            if($placement['id'])$actions[]=['type'=>'open_url','url'=>url('/ad-offer.php?p='.$placement['id']),'label'=>'Save offer to Inbox','offer_id'=>$placement['id']];
+            if($placement['id'])$actions[]=['type'=>'open_url','url'=>url('/ad-offer.php?p='.$placement['id']),'label'=>$placement['requires_checkout']?'Save to Considering':'Save offer to Inbox','offer_id'=>$placement['id']];
         }
         $meta=['actions'=>$actions,'source'=>'try_on_sample_ad','test_ad_parent'=>$parent,'campaign'=>$id,'creative_asset'=>$asset,'personalized'=>$render!==null,'canvas_media'=>['asset_ids'=>[$render??$asset],'generation_ids'=>[]]];
         $now=gmdate('Y-m-d H:i:s');

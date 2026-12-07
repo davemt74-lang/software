@@ -11,7 +11,7 @@ function ad_ops_install(PDO $db): void
         'rates' => 'track BIGINT PRIMARY KEY, artist BIGINT NOT NULL, render_bp INT NOT NULL, affiliate_bp INT NOT NULL',
         'deals' => 'id CHAR(32) PRIMARY KEY, campaign CHAR(32) NOT NULL, brand BIGINT NOT NULL, artist BIGINT NOT NULL, track BIGINT NOT NULL, title VARCHAR(190) NOT NULL, start_sec INT NOT NULL, seconds INT NOT NULL, render_bp INT NOT NULL, affiliate_bp INT NOT NULL, turn BIGINT NOT NULL, status VARCHAR(16) NOT NULL, version INT NOT NULL, clip MEDIUMBLOB NULL, created_at BIGINT NOT NULL',
         'placements' => 'id CHAR(32) PRIMARY KEY, parent_key VARCHAR(80) NOT NULL UNIQUE, campaign CHAR(32) NOT NULL, revision INT NOT NULL, shopper BIGINT NOT NULL, brand BIGINT NOT NULL, product BIGINT NULL, artist BIGINT NOT NULL, deal CHAR(32) NOT NULL, render_bp INT NOT NULL, affiliate_bp INT NOT NULL, ppr INT NOT NULL, ppc INT NOT NULL, destination TEXT NOT NULL, matched TEXT NOT NULL, decision TEXT NOT NULL, personalized INT NOT NULL, created_at BIGINT NOT NULL',
-        'offers' => 'placement CHAR(32) PRIMARY KEY, shopper BIGINT NOT NULL, product_name VARCHAR(190) NOT NULL, brand_name VARCHAR(120) NOT NULL, attachment_key VARCHAR(80) NOT NULL, attachment_name TEXT NOT NULL, message_id BIGINT NULL, saved_at BIGINT NULL',
+        'offers' => 'placement CHAR(32) PRIMARY KEY, shopper BIGINT NOT NULL, product_name VARCHAR(190) NOT NULL, brand_name VARCHAR(120) NOT NULL, attachment_key VARCHAR(80) NOT NULL, attachment_name TEXT NOT NULL, message_id BIGINT NULL, requires_checkout INT NOT NULL, considered_at BIGINT NULL, saved_at BIGINT NULL',
         'events' => 'id CHAR(64) PRIMARY KEY, placement CHAR(32) NOT NULL, campaign CHAR(32) NOT NULL, artist BIGINT NOT NULL, kind VARCHAR(16) NOT NULL, reference VARCHAR(130) NOT NULL, origin_ref VARCHAR(130) NOT NULL, evidence CHAR(64) UNIQUE, gross BIGINT NOT NULL, share BIGINT NOT NULL, cleared INT NOT NULL, receipt VARCHAR(150) NOT NULL, actor BIGINT NOT NULL, created_at BIGINT NOT NULL',
         'accounts' => "artist BIGINT PRIMARY KEY, test_account VARCHAR(100) NOT NULL DEFAULT '', live_account VARCHAR(100) NOT NULL DEFAULT ''",
         'payouts' => "id CHAR(32) PRIMARY KEY, artist BIGINT NOT NULL, amount BIGINT NOT NULL, returned BIGINT NOT NULL DEFAULT 0, attempted_at BIGINT NOT NULL DEFAULT 0, mode VARCHAR(16) NOT NULL, status VARCHAR(16) NOT NULL, destination VARCHAR(100) NOT NULL, reference VARCHAR(150) NULL, actor BIGINT NOT NULL, created_at BIGINT NOT NULL, UNIQUE(mode,reference)",
@@ -65,7 +65,7 @@ function ad_event(PDO $db,array $p,string $kind,string $ref,int $gross,int $shar
 {
     $id=hash('sha256',json_encode([$p['campaign'],$kind,$ref],JSON_THROW_ON_ERROR));
     ad_query($db,'INSERT INTO vp3_ad_events(id,placement,campaign,artist,kind,reference,origin_ref,evidence,gross,share,cleared,receipt,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [$id,$p['id'],$p['campaign'],$p['artist'],$kind,$ref,$origin,in_array($kind,['sale','refund'],true)?hash('sha256',json_encode([$p['brand'],$kind,$ref])):null,$gross,$share,(int)$cleared,'',$actor,time()]);
+        [$id,$p['id'],$p['campaign'],$p['artist'],$kind,$ref,$origin,in_array($kind,['sale','refund','purchase'],true)?hash('sha256',json_encode([$p['brand'],$kind,$ref])):null,$gross,$share,(int)$cleared,'',$actor,time()]);
 }
 function ad_affiliate_destination(string $url,string $parameter,string $token): string
 {
@@ -90,9 +90,14 @@ function ad_record_delivery(PDO $db,array $campaign,array $row,array $match,bool
         $ppr,$ppc,ad_affiliate_destination($campaign['affiliate_url'],$campaign['affiliate_subid']??'',$token),json_encode(array_values($match['advertising_keywords']??[]),JSON_THROW_ON_ERROR),(string)($match['reason']??''),(int)$personal,time()]);
     ad_event($db,$p,'render',$token,$ppr,ad_share($ppr,(int)($deal['render_bp']??0)));
     $supportsOffers=table_exists('vp3_ad_offers');
-    if($supportsOffers)ad_query($db,'INSERT INTO vp3_ad_offers(placement,shopper,product_name,brand_name,attachment_key,attachment_name) VALUES(?,?,?,?,?,?)',
-        [$token,$owner,$campaign['product'],$campaign['brand'],$campaign['attachment_key']??'',$campaign['attachment_name']??'']);
-    return ['id'=>$supportsOffers?$token:null,'url'=>url('/ad-visit.php?p='.$token),'audio'=>$deal?url('/ad-clip.php?p='.$token):null,'title'=>$deal['title']??''];
+    $paid=($campaign['offer_cost']??'paid')!=='free';
+    if($supportsOffers&&!empty($campaign['product_id'])){
+        $product=ad_row($db,'SELECT * FROM agent_commerce_products_v800 WHERE id=? AND owner_user_id=?',[$campaign['product_id'],$brand]);
+        $paid=($product['payment_mode']??'full')!=='free' || (int)($product['price_cents']??0)>0;
+    }
+    if($supportsOffers)ad_query($db,'INSERT INTO vp3_ad_offers(placement,shopper,product_name,brand_name,attachment_key,attachment_name,requires_checkout) VALUES(?,?,?,?,?,?,?)',
+        [$token,$owner,$campaign['product'],$campaign['brand'],$campaign['attachment_key']??'',$campaign['attachment_name']??'',(int)$paid]);
+    return ['requires_checkout'=>$paid,'id'=>$supportsOffers?$token:null,'url'=>url('/ad-visit.php?p='.$token),'audio'=>$deal?url('/ad-clip.php?p='.$token):null,'title'=>$deal['title']??''];
 }
 function ad_visit(PDO $db,int $shopper,string $token,bool $click): string
 {

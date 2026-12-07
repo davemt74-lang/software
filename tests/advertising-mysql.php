@@ -86,7 +86,7 @@ foreach ($saving as [$process,$pipes]) {
     $error=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
     if (proc_close($process)!==0) throw new RuntimeException($error);
 }
-verify(count(ad_inbox_offers($db,18))===1 && (int)ad_query($db,"SELECT COUNT(*) FROM vp3_ad_events WHERE kind='save' AND gross=0 AND share=0")->fetchColumn()===1,'concurrent shoppers saving the same placement create one free Inbox receipt');
+verify(count(ad_inbox_offers($db,18,'considering'))===1 && (int)ad_query($db,"SELECT COUNT(*) FROM vp3_ad_events WHERE kind='save' AND gross=0 AND share=0")->fetchColumn()===1,'concurrent shoppers saving the same placement create one free Inbox receipt');
 ad_query($db,'UPDATE vp3_ad_placements SET artist=19,affiliate_bp=3500 WHERE id=?',[$query['p']]);
 ad_conversion($db,17,$query['p'],'merchant-order-229',1000,false);
 ad_conversion($db,17,$query['p'],'merchant-order-229',222,true,'refund-1');

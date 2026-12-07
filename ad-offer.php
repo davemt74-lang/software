@@ -16,8 +16,9 @@ try {
     }
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); header('Allow: POST'); exit; }
     if (!verify_csrf()) { http_response_code(403); exit; }
-    ad_save_offer(db(), $shopper, (string)($_GET['p'] ?? ''));
-    http_response_code(204);
+    $label=ad_save_offer(db(), $shopper, (string)($_GET['p'] ?? ''));
+    header('Content-Type: application/json');
+    echo json_encode(['label'=>$label], JSON_THROW_ON_ERROR);
 } catch (DomainException $e) {
     http_response_code(404);
     header('Content-Type: text/plain; charset=UTF-8');

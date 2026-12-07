@@ -1977,40 +1977,14 @@
       +'</section>';
   }
 
-  const savedAdOffers = new Set();
-  document.addEventListener('click', async event => {
-    const button = event.target.closest?.('button[data-ad-offer]');
-    if (!button || button.disabled) return;
-    if (historyParticipant || window.VP3ParticipantContinuity?.selectedContext?.()) return;
-    const token = button.dataset.adOffer;
-    const status = button.nextElementSibling;
-    const endpoint = new URL('ad-offer.php', location.href);
-    endpoint.searchParams.set('p', token);
-    button.disabled = true;
-    status.textContent = '';
-    try {
-      const response = await fetch(endpoint, {method:'POST', credentials:'same-origin', redirect:'error',
-        body:new URLSearchParams({csrf_token:cfg.csrf})});
-      if (response.status !== 204) throw new Error('Save failed');
-      savedAdOffers.add(token);
-      button.textContent = 'Saved';
-      window.dispatchEvent(new Event('vp3-ad-offer-saved'));
-    } catch (_) {
-      button.disabled = false;
-      status.textContent = 'Could not save this offer. Try again.';
-    }
-  });
+  const offerButton = window.VP3AdOfferActions?.(cfg.csrf, () =>
+    !historyParticipant && !window.VP3ParticipantContinuity?.selectedContext?.());
 
   function agentActionHtml(action) {
     if (!action) return '';
     if (action.type === 'open_url' && typeof action.url === 'string') {
       const clip = codingCanvasLocalUrl(action.url);
-      if (clip?.pathname === new URL('ad-offer.php', location.href).pathname) {
-        const token = clip.searchParams.get('p') || '';
-        if (!/^[a-f0-9]{32}$/.test(token) || historyParticipant || window.VP3ParticipantContinuity?.selectedContext?.()) return '';
-        const saved = action.label === 'Saved' || savedAdOffers.has(token);
-        return '<button type="button" class="chat-agent-action-button" data-ad-offer="'+token+'"'+(saved?' disabled':'')+'>'+(saved?'Saved':'Save offer to Inbox')+'</button><span role="status"></span>';
-      }
+      if (clip?.pathname === new URL('ad-offer.php', location.href).pathname) return offerButton?.(clip,action) || '';
       if (clip?.pathname.endsWith('/ad-clip.php') && /^[a-f0-9]{32}$/.test(clip.searchParams.get('p') || '')) {
         return '<audio controls preload="none" aria-label="'+escapeHtml(action.label || 'Sponsored music excerpt')+'" src="'+escapeHtml(clip.href)+'"></audio>';
       }

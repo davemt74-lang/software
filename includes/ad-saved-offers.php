@@ -29,41 +29,102 @@ function ad_offer_choices(PDO $db, int $brand): array
     return $choices;
 }
 
-function ad_save_offer(PDO $db, int $shopper, string $token): void
+function ad_offer_chat_label(PDO $db, ?int $messageId, string $token, string $label): void
 {
-    ad_tx($db, static function () use ($db, $shopper, $token) {
+    if (!$messageId) return;
+    $message = ad_row($db, 'SELECT context_json FROM chat_messages WHERE id=?'.ad_lock($db), [$messageId]);
+    if (!$message) return;
+    $context = json_decode($message['context_json'], true, 32, JSON_THROW_ON_ERROR);
+    foreach ($context['actions'] as &$action) {
+        if (($action['offer_id'] ?? '') === $token) $action['label'] = $label;
+    }
+    unset($action);
+    ad_query($db, 'UPDATE chat_messages SET context_json=? WHERE id=?', [json_encode($context, JSON_THROW_ON_ERROR),$messageId]);
+}
+
+function ad_save_offer(PDO $db, int $shopper, string $token): string
+{
+    return ad_tx($db, static function () use ($db, $shopper, $token) {
         $placement = ad_row($db, 'SELECT * FROM vp3_ad_placements WHERE id=? AND shopper=?'.ad_lock($db), [$token,$shopper]);
         if (!$placement) throw new DomainException('Offer unavailable.');
-        $offer = ad_row($db, 'SELECT saved_at,message_id FROM vp3_ad_offers WHERE placement=?'.ad_lock($db), [$token]);
+        $offer = ad_row($db, 'SELECT * FROM vp3_ad_offers WHERE placement=?'.ad_lock($db), [$token]);
         if (!$offer) throw new DomainException('Offer unavailable.');
-        if ($offer['saved_at'] !== null) return;
+        if ($offer['saved_at'] !== null) return 'In Inbox';
+        if ($offer['considered_at'] !== null) return 'In Considering';
         if (ad_row($db, 'SELECT campaign FROM vp3_ad_holds WHERE campaign=?'.ad_lock($db), [$placement['campaign']])) throw new DomainException('Offer unavailable.');
-        ad_query($db, 'UPDATE vp3_ad_offers SET saved_at=? WHERE placement=?', [time(),$token]);
+        $paid = (bool)$offer['requires_checkout'];
+        $field = $paid ? 'considered_at' : 'saved_at';
+        $label = $paid ? 'In Considering' : 'In Inbox';
+        ad_query($db, "UPDATE vp3_ad_offers SET $field=? WHERE placement=?", [time(),$token]);
         ad_event($db, $placement, 'save', $token, 0, 0, $shopper, true);
-        if (!$offer['message_id']) return;
-        $message = ad_row($db, 'SELECT context_json FROM chat_messages WHERE id=?'.ad_lock($db), [$offer['message_id']]);
-        if (!$message) return;
-        $context = json_decode($message['context_json'], true, 32, JSON_THROW_ON_ERROR);
-        foreach ($context['actions'] as &$action) {
-            if (($action['offer_id'] ?? '') === $token) $action['label'] = 'Saved';
-        }
-        unset($action);
-        ad_query($db, 'UPDATE chat_messages SET context_json=? WHERE id=?', [json_encode($context, JSON_THROW_ON_ERROR),$offer['message_id']]);
+        ad_offer_chat_label($db, (int)$offer['message_id'], $token, $label);
+        return $label;
     });
 }
 
-function ad_inbox_offers(PDO $db, int $shopper): array
+/** The caller holds the placement lock and has verified the order with the relevant store. */
+function ad_record_purchase(PDO $db, array $placement, string $reference, int $actor): void
 {
-    $rows = ad_query($db, "SELECT o.placement,o.product_name,o.brand_name,o.attachment_name,o.attachment_key,h.campaign held
+    $token = $placement['id'];
+    $prior = ad_row($db, "SELECT placement FROM vp3_ad_events WHERE evidence=?".ad_lock($db),
+        [hash('sha256',json_encode([$placement['brand'],'purchase',$reference]))]);
+    if ($prior) {
+        if ($prior['placement'] !== $token) throw new DomainException('That order belongs to a different placement.');
+        return;
+    }
+    ad_event($db,$placement,'purchase',$reference,0,0,$actor,true);
+    $offer = ad_row($db,'SELECT * FROM vp3_ad_offers WHERE placement=?'.ad_lock($db),[$token]);
+    if (!$offer || !(int)$offer['requires_checkout'] || $offer['saved_at'] !== null) return;
+    ad_query($db,'UPDATE vp3_ad_offers SET saved_at=? WHERE placement=?',[time(),$token]);
+    ad_offer_chat_label($db,(int)$offer['message_id'],$token,'In Inbox');
+}
+
+function ad_confirm_external_purchase(PDO $db, int $actor, string $token, string $reference): void
+{
+    ad_tx($db, static function () use ($db,$actor,$token,$reference) {
+        $order = ad_text($reference,125);
+        $p = ad_row($db,'SELECT * FROM vp3_ad_placements WHERE id=?'.ad_lock($db),[$token]);
+        if ($actor<1 || !$p || $p['product'] || !ad_row($db,"SELECT id FROM vp3_ad_events WHERE placement=? AND kind='click'",[$token])) {
+            throw new DomainException('Choose an external checkout with an attributed click.');
+        }
+        ad_record_purchase($db,$p,$order,$actor);
+    });
+}
+
+/** Runs from the existing retryable Commerce projection after the payment transaction commits. */
+function ad_project_paid_order(PDO $db, array $order): void
+{
+    $metadata=json_decode((string)($order['metadata_json']??''),true);
+    $token=$metadata['ad_placement']??null;
+    if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/D',$token) || !table_exists('vp3_ad_offers')) return;
+    ad_tx($db,static function () use ($db,$order,$token) {
+        $p=ad_row($db,'SELECT * FROM vp3_ad_placements WHERE id=?'.ad_lock($db),[$token]);
+        if (!$p || !$p['product']) return;
+        $paid=ad_row($db,"SELECT o.order_number,o.metadata_json FROM agent_commerce_orders_v800 o
+            JOIN agent_commerce_order_items_v800 i ON i.order_id=o.id
+            WHERE o.id=? AND o.owner_user_id=? AND i.product_id=? AND o.payment_status='paid'
+            AND o.order_status<>'payment_review' AND o.amount_due_cents=0 AND o.amount_paid_cents>o.amount_refunded_cents",
+            [(int)$order['id'],$p['brand'],$p['product']]);
+        if (!$paid || (json_decode($paid['metadata_json'],true)['ad_placement']??null)!==$token) return;
+        ad_record_purchase($db,$p,$paid['order_number'],0);
+    });
+}
+
+function ad_inbox_offers(PDO $db, int $shopper, string $bucket='inbox'): array
+{
+    $considering = $bucket==='considering';
+    $predicate = $considering ? 'o.considered_at IS NOT NULL AND o.saved_at IS NULL' : 'o.saved_at IS NOT NULL';
+    $date = $considering ? 'considered_at' : 'saved_at';
+    $rows = ad_query($db, "SELECT o.placement,o.product_name,o.brand_name,o.attachment_name,o.attachment_key,o.requires_checkout,h.campaign held
         FROM vp3_ad_offers o JOIN vp3_ad_placements p ON p.id=o.placement
         LEFT JOIN vp3_ad_holds h ON h.campaign=p.campaign
-        WHERE o.shopper=? AND o.saved_at IS NOT NULL ORDER BY o.saved_at DESC,o.placement DESC", [$shopper]);
+        WHERE o.shopper=? AND $predicate ORDER BY o.$date DESC,o.placement DESC", [$shopper]);
     $offers = [];
     foreach ($rows as $row) {
         $token = $row['placement'];
-        $offers[] = ['product'=>$row['product_name'],'brand'=>$row['brand_name'],'attachment'=>$row['attachment_name'],
+        $offers[] = ['product'=>$row['product_name'],'brand'=>$row['brand_name'],'attachment'=>$row['attachment_name'],'paid'=>(bool)$row['requires_checkout'],
             'shop_url'=>$row['held'] ? null : url('/ad-visit.php?p='.$token),
-            'promo_url'=>$row['held'] || !$row['attachment_key'] ? null : url('/ad-offer.php?promo='.$token)];
+            'promo_url'=>$considering || $row['held'] || !$row['attachment_key'] ? null : url('/ad-offer.php?promo='.$token)];
     }
     return $offers;
 }
